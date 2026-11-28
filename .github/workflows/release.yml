@@ -45,9 +45,9 @@ jobs:
           prerelease=false
           [[ "$tag" == *-beta.* ]] && prerelease=true
           # The tags endpoint does not return drafts, so search the list.
-          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-            --jq ".[] | select(.tag_name == \"$tag\") | .id" | head -n 1)"
-          if [ -z "$id" ]; then
+          # release-target.sh reads that release's draft flag and refuses one that is already published.
+          decision="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" | tools/ci/release-target.sh "$tag")"
+          if [ "$decision" = create ]; then
             cat > "$RUNNER_TEMP/body.md" <<'BODY'
           Unsigned desktop builds. macOS Gatekeeper and Windows SmartScreen will warn because these artifacts are not signed or notarized.
           Linux ships a .deb and an .AppImage. macOS ships one .dmg for Apple silicon and one for Intel. Windows ships an NSIS installer.
@@ -63,6 +63,7 @@ jobs:
               --jq .id)"
             echo "Created draft release $id for $tag"
           else
+            id="$decision"
             echo "Using existing release $id for $tag"
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
