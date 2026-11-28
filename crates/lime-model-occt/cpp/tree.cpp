@@ -35,13 +35,14 @@
 #include <Standard_VersionInfo.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
-#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
-#include <TopTools_IndexedMapOfShape.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_List.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <NCollection_IndexedMap.hxx>
 #include <Geom2d_Curve.hxx>
 #include <gp_Pnt2d.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
-#include <TopTools_ListIteratorOfListOfShape.hxx>
 #include <gp_Vec.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <gp_Mat.hxx>
@@ -75,7 +76,7 @@ struct LimeShape {
     std::vector<int> created;
     std::vector<int> from_face;
     /// Each edge's faces, read the first time an edge's kind is asked.
-    TopTools_IndexedDataMapOfShapeListOfShape edge_faces;
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edge_faces;
     bool edge_faces_ready = false;
 };
 
@@ -116,7 +117,7 @@ void set_error(char** out, const std::string& message) {
 }
 
 void set_failure(char** out, const Standard_Failure& failure) {
-    const char* message = failure.GetMessageString();
+    const char* message = failure_text(failure);
     if (message == nullptr || message[0] == '\0') {
         set_error(out, "Open CASCADE failed");
         return;
@@ -172,13 +173,13 @@ void note_lineage(LimeShape& out, const LimeShape& from, const Handle(BRepTools_
     };
     for (int parent = 0; parent < from.held.faces.Extent(); ++parent) {
         const TopoDS_Shape face = from.held.faces(parent + 1);
-        for (TopTools_ListIteratorOfListOfShape it(history->Modified(face)); it.More(); it.Next()) {
+        for (NCollection_List<TopoDS_Shape>::Iterator it(history->Modified(face)); it.More(); it.Next()) {
             claim(parent, it.Value());
         }
     }
     for (int parent = 0; parent < from.held.faces.Extent(); ++parent) {
         const TopoDS_Shape face = from.held.faces(parent + 1);
-        for (TopTools_ListIteratorOfListOfShape it(history->Generated(face)); it.More(); it.Next()) {
+        for (NCollection_List<TopoDS_Shape>::Iterator it(history->Generated(face)); it.More(); it.Next()) {
             claim(parent, it.Value());
         }
     }
@@ -356,7 +357,7 @@ bool planar_within(const TopoDS_Face& face, double tol) {
         return false;
     }
     GeomLib_IsPlanarSurface planar(surface, tol);
-    return planar.IsPlanar() == Standard_True;
+    return planar.IsPlanar() == true;
 }
 
 }  // namespace
@@ -851,18 +852,18 @@ int lime_tree_edge_end_faces(LimeShape* shape, int edge, int* out, int capacity)
         if (edge < 0 || edge >= shape->held.edges.Extent()) {
             return 0;
         }
-        TopTools_IndexedDataMapOfShapeListOfShape at_vertex;
+        NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> at_vertex;
         TopExp::MapShapesAndAncestors(shape->held.shape, TopAbs_VERTEX, TopAbs_FACE, at_vertex);
         TopoDS_Vertex a;
         TopoDS_Vertex b;
         TopExp::Vertices(TopoDS::Edge(shape->held.edges(edge + 1)), a, b);
         int count = 0;
         for (const TopoDS_Vertex& v : {a, b}) {
-            const TopTools_ListOfShape* faces = v.IsNull() ? nullptr : at_vertex.Seek(v);
+            const NCollection_List<TopoDS_Shape>* faces = v.IsNull() ? nullptr : at_vertex.Seek(v);
             if (faces == nullptr) {
                 continue;
             }
-            for (TopTools_ListIteratorOfListOfShape it(*faces); it.More(); it.Next()) {
+            for (NCollection_List<TopoDS_Shape>::Iterator it(*faces); it.More(); it.Next()) {
                 const int index = shape->held.faces.FindIndex(it.Value()) - 1;
                 if (index >= 0 && count < capacity && std::find(out, out + count, index) == out + count) {
                     out[count++] = index;
@@ -1008,7 +1009,7 @@ int lime_tree_edge_chain(LimeShape* shape, int edge, double max_deg, int* out, i
         if (edge < 0 || edge >= shape->held.edges.Extent() || capacity < 1) {
             return 0;
         }
-        TopTools_IndexedDataMapOfShapeListOfShape at_vertex;
+        NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> at_vertex;
         TopExp::MapShapesAndAncestors(shape->held.shape, TopAbs_VERTEX, TopAbs_EDGE, at_vertex);
         const TopoDS_Edge start = TopoDS::Edge(shape->held.edges(edge + 1));
         const int kind = edge_kinds(shape->held.shape, {start}).front();
@@ -1036,13 +1037,13 @@ int lime_tree_edge_chain(LimeShape* shape, int edge, double max_deg, int* out, i
         const auto walk = [&](TopoDS_Edge e, TopoDS_Vertex v, bool forward) {
             while (static_cast<int>(chain.size()) < capacity) {
                 const gp_Vec arriving = leaving(e, v).Reversed();
-                const TopTools_ListOfShape* around = at_vertex.Seek(v);
+                const NCollection_List<TopoDS_Shape>* around = at_vertex.Seek(v);
                 if (around == nullptr || arriving.Magnitude() <= 1e-12) {
                     return;
                 }
                 TopoDS_Edge next;
                 int found = 0;
-                for (TopTools_ListIteratorOfListOfShape it(*around); it.More(); it.Next()) {
+                for (NCollection_List<TopoDS_Shape>::Iterator it(*around); it.More(); it.Next()) {
                     const TopoDS_Edge other = TopoDS::Edge(it.Value());
                     if (other.IsSame(e) || BRep_Tool::Degenerated(other)) {
                         continue;
@@ -1230,12 +1231,12 @@ int lime_tree_edge_sig(LimeShape* shape, int index, double flat, double* out) {
         out[1] = dir.X();
         out[2] = dir.Y();
         out[3] = dir.Z();
-        const TopTools_ListOfShape* faces = shape->edge_faces.Seek(edge);
+        const NCollection_List<TopoDS_Shape>* faces = shape->edge_faces.Seek(edge);
         if (faces == nullptr) {
             return 1;
         }
         std::vector<TopoDS_Face> unique;
-        for (TopTools_ListIteratorOfListOfShape it(*faces); it.More(); it.Next()) {
+        for (NCollection_List<TopoDS_Shape>::Iterator it(*faces); it.More(); it.Next()) {
             const TopoDS_Face face = TopoDS::Face(it.Value());
             if (std::none_of(unique.begin(), unique.end(), [&](const TopoDS_Face& have) { return have.IsSame(face); })) {
                 unique.push_back(face);
@@ -1636,7 +1637,7 @@ char* lime_tree_surfaces(const LimeShape* shape) {
 /// on exactly two faces.
 void lime_tree_check(const LimeShape* shape, int* out) {
     const TopoDS_Shape& solid = shape->held.shape;
-    TopTools_IndexedMapOfShape solids;
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
     TopExp::MapShapes(solid, TopAbs_SOLID, solids);
     out[0] = solids.Extent();
     out[1] = shape->held.faces.Extent();
@@ -1649,7 +1650,7 @@ int lime_tree_bounds(const LimeShape* shape, double* out) {
     try {
         LIME_CATCH_FAULTS;
         Bnd_Box box;
-        BRepBndLib::AddOptimal(shape->held.shape, box, Standard_False, Standard_False);
+        BRepBndLib::AddOptimal(shape->held.shape, box, false, false);
         if (box.IsVoid()) {
             return 0;
         }
@@ -3266,7 +3267,7 @@ LimeShape* lime_tree_trim_split(
                     place[0], place[1], place[2], place[9],
                     place[3], place[4], place[5], place[10],
                     place[6], place[7], place[8], place[11]);
-                cutter = BRepBuilderAPI_Transform(cutter, trsf, Standard_True).Shape();
+                cutter = BRepBuilderAPI_Transform(cutter, trsf, true).Shape();
             }
         } else {
             SheetSpec spec;
@@ -3338,7 +3339,7 @@ LimeShape* lime_tree_replace_face(
                     place[0], place[1], place[2], place[9],
                     place[3], place[4], place[5], place[10],
                     place[6], place[7], place[8], place[11]);
-                replacement = BRepBuilderAPI_Transform(replacement, trsf, Standard_True).Shape();
+                replacement = BRepBuilderAPI_Transform(replacement, trsf, true).Shape();
             }
         } else {
             SheetSpec spec;
@@ -3926,7 +3927,7 @@ int lime_tree_write_step_many(const LimeShape* const* shapes, const char* const*
                     trsf.SetScaleFactor(scale);
                 }
                 trsf.SetTranslationPart(gp_Vec(p[9], p[10], p[11]));
-                BRepBuilderAPI_Transform moved(solid, trsf, Standard_True);
+                BRepBuilderAPI_Transform moved(solid, trsf, true);
                 if (!moved.IsDone() || moved.Shape().IsNull()) {
                     set_error(error, "Open CASCADE did not place these solids");
                     return 0;
@@ -4094,7 +4095,7 @@ LimeShape* lime_tree_test_place(const LimeShape* shape, int mirror, const double
         if (mirror != 0) {
             gp_Trsf trsf;
             trsf.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)));
-            BRepBuilderAPI_Transform transform(shape->held.shape, trsf, Standard_True);
+            BRepBuilderAPI_Transform transform(shape->held.shape, trsf, true);
             made = transform.Shape();
         } else {
             gp_Trsf trsf;
@@ -4122,7 +4123,7 @@ char* lime_tree_test_last_fill() {
 LimeShape* lime_tree_test_nurbs(const LimeShape* shape, char** error) {
     try {
         LIME_CATCH_FAULTS;
-        BRepBuilderAPI_NurbsConvert convert(shape->held.shape, Standard_True);
+        BRepBuilderAPI_NurbsConvert convert(shape->held.shape, true);
         if (!convert.IsDone()) {
             set_error(error, "Open CASCADE did not convert the solid");
             return nullptr;

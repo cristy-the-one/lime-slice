@@ -233,8 +233,7 @@ void reparam_01(const Handle(Geom_BSplineCurve)& curve) {
     if (!(span > 1e-15)) return;
     if (std::abs(a) < 1e-14 && std::abs(span - 1.0) < 1e-14) return;
     const int n = curve->NbKnots();
-    TColStd_Array1OfReal knots(1, n);
-    curve->Knots(knots);
+    NCollection_Array1<double> knots(curve->Knots());
     for (int i = 1; i <= n; ++i) knots.SetValue(i, (knots.Value(i) - a) / span);
     curve->SetKnots(knots);
 }
@@ -251,7 +250,7 @@ Handle(Geom_BSplineCurve) with_extra_knots(
     reparam_01(curve);
     if (curve->Degree() < min_degree) curve->IncreaseDegree(min_degree);
     for (double t : extra) {
-        if (t > 1e-5 && t < 1.0 - 1e-5) curve->InsertKnot(t, 1, 1e-9, Standard_False);
+        if (t > 1e-5 && t < 1.0 - 1e-5) curve->InsertKnot(t, 1, 1e-9, false);
     }
     return curve;
 }
@@ -261,16 +260,12 @@ bool unify_pair(Handle(Geom_BSplineCurve)& a, Handle(Geom_BSplineCurve)& b, std:
     if (a->Degree() < deg) a->IncreaseDegree(deg);
     if (b->Degree() < deg) b->IncreaseDegree(deg);
     for (int pass = 0; pass < 2; ++pass) {
-        TColStd_Array1OfReal ka(1, a->NbKnots());
-        TColStd_Array1OfInteger ma(1, a->NbKnots());
-        a->Knots(ka);
-        a->Multiplicities(ma);
-        b->InsertKnots(ka, ma, 1e-10, Standard_False);
-        TColStd_Array1OfReal kb(1, b->NbKnots());
-        TColStd_Array1OfInteger mb(1, b->NbKnots());
-        b->Knots(kb);
-        b->Multiplicities(mb);
-        a->InsertKnots(kb, mb, 1e-10, Standard_False);
+        const NCollection_Array1<double>& ka = a->Knots();
+        const NCollection_Array1<int>& ma = a->Multiplicities();
+        b->InsertKnots(ka, ma, 1e-10, false);
+        const NCollection_Array1<double>& kb = b->Knots();
+        const NCollection_Array1<int>& mb = b->Multiplicities();
+        a->InsertKnots(kb, mb, 1e-10, false);
     }
     if (a->NbPoles() != b->NbPoles() || a->Degree() != b->Degree()) {
         error = "The fill could not give the opposite edges one knot vector.";
@@ -308,15 +303,15 @@ Handle(Geom_BSplineCurve) half_curve(const Handle(Geom_BSplineCurve)& full, bool
 }
 
 Handle(Geom_BSplineCurve) cubic_bezier(const gp_Pnt& q0, const gp_Pnt& q1, const gp_Pnt& q2, const gp_Pnt& q3) {
-    TColgp_Array1OfPnt poles(1, 4);
+    NCollection_Array1<gp_Pnt> poles(1, 4);
     poles.SetValue(1, q0);
     poles.SetValue(2, q1);
     poles.SetValue(3, q2);
     poles.SetValue(4, q3);
-    TColStd_Array1OfReal knots(1, 2);
+    NCollection_Array1<double> knots(1, 2);
     knots.SetValue(1, 0.0);
     knots.SetValue(2, 1.0);
-    TColStd_Array1OfInteger mults(1, 2);
+    NCollection_Array1<int> mults(1, 2);
     mults.SetValue(1, 4);
     mults.SetValue(2, 4);
     return new Geom_BSplineCurve(poles, knots, mults, 3);
@@ -523,8 +518,8 @@ Transverse transverse_at(const TopoDS_Face& face, const gp_Pnt& point, const gp_
                 for (TopExp_Explorer explorer(face, TopAbs_EDGE); explorer.More(); explorer.Next()) {
                     const TopoDS_Edge edge = TopoDS::Edge(explorer.Current());
                     if (BRep_Tool::Degenerated(edge)) continue;
-                    Standard_Real first = 0.0;
-                    Standard_Real last = 0.0;
+                    double first = 0.0;
+                    double last = 0.0;
                     const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
                     if (curve.IsNull() || !(last > first)) continue;
                     GeomAPI_ProjectPointOnCurve proj(point, curve, first, last);
@@ -533,11 +528,11 @@ Transverse transverse_at(const TopoDS_Face& face, const gp_Pnt& point, const gp_
                     nearest = edge;
                     nearest_param = proj.LowerDistanceParameter();
                 }
-                Standard_Real pfirst = 0.0;
-                Standard_Real plast = 0.0;
+                double pfirst = 0.0;
+                double plast = 0.0;
                 const Handle(Geom2d_Curve) pcurve = nearest.IsNull() ? Handle(Geom2d_Curve)() : BRep_Tool::CurveOnSurface(nearest, face, pfirst, plast);
-                Standard_Real cfirst = 0.0;
-                Standard_Real clast = 0.0;
+                double cfirst = 0.0;
+                double clast = 0.0;
                 if (!nearest.IsNull()) BRep_Tool::Curve(nearest, cfirst, clast);
                 if (!pcurve.IsNull() && plast > pfirst && clast > cfirst) {
                     const double frac = std::clamp((nearest_param - cfirst) / (clast - cfirst), 0.0, 1.0);
@@ -616,8 +611,8 @@ bool leaving_direction(const TopoDS_Face& face, const gp_Pnt& point, gp_Vec& out
         for (TopExp_Explorer explorer(face, TopAbs_EDGE); explorer.More(); explorer.Next()) {
             const TopoDS_Edge edge = TopoDS::Edge(explorer.Current());
             if (BRep_Tool::Degenerated(edge)) continue;
-            Standard_Real first = 0.0;
-            Standard_Real last = 0.0;
+            double first = 0.0;
+            double last = 0.0;
             const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
             if (curve.IsNull() || !(last > first)) continue;
             GeomAPI_ProjectPointOnCurve proj(point, curve, first, last);
@@ -627,11 +622,11 @@ bool leaving_direction(const TopoDS_Face& face, const gp_Pnt& point, gp_Vec& out
             nearest_param = proj.LowerDistanceParameter();
         }
         if (nearest.IsNull()) return false;
-        Standard_Real pfirst = 0.0;
-        Standard_Real plast = 0.0;
+        double pfirst = 0.0;
+        double plast = 0.0;
         const Handle(Geom2d_Curve) pcurve = BRep_Tool::CurveOnSurface(nearest, face, pfirst, plast);
-        Standard_Real cfirst = 0.0;
-        Standard_Real clast = 0.0;
+        double cfirst = 0.0;
+        double clast = 0.0;
         BRep_Tool::Curve(nearest, cfirst, clast);
         if (pcurve.IsNull() || !(plast > pfirst) || !(clast > cfirst)) return false;
         const double frac = std::clamp((nearest_param - cfirst) / (clast - cfirst), 0.0, 1.0);
@@ -1567,23 +1562,19 @@ BuiltPiece build_one_piece(
         }
     }
 
-    TColgp_Array2OfPnt grid(1, n_u, 1, n_v);
+    NCollection_Array2<gp_Pnt> grid(1, n_u, 1, n_v);
     for (int i = 0; i < n_u; ++i) {
         for (int j = 0; j < n_v; ++j) grid.SetValue(i + 1, j + 1, poles[static_cast<size_t>(i)][static_cast<size_t>(j)]);
     }
-    TColStd_Array1OfReal uk(1, v0->NbKnots());
-    TColStd_Array1OfInteger um(1, v0->NbKnots());
-    v0->Knots(uk);
-    v0->Multiplicities(um);
-    TColStd_Array1OfReal vk(1, u0->NbKnots());
-    TColStd_Array1OfInteger vm(1, u0->NbKnots());
-    u0->Knots(vk);
-    u0->Multiplicities(vm);
+    const NCollection_Array1<double>& uk = v0->Knots();
+    const NCollection_Array1<int>& um = v0->Multiplicities();
+    const NCollection_Array1<double>& vk = u0->Knots();
+    const NCollection_Array1<int>& vm = u0->Multiplicities();
     Handle(Geom_BSplineSurface) surface;
     try {
         const bool rational = v0->IsRational() || v1->IsRational() || u0->IsRational() || u1->IsRational();
         if (rational) {
-            TColStd_Array2OfReal weights(1, n_u, 1, n_v);
+            NCollection_Array2<double> weights(1, n_u, 1, n_v);
             for (int i = 1; i <= n_u; ++i) {
                 for (int j = 1; j <= n_v; ++j) weights.SetValue(i, j, 1.0);
             }
@@ -1600,7 +1591,7 @@ BuiltPiece build_one_piece(
             surface = new Geom_BSplineSurface(grid, uk, vk, um, vm, deg_u, deg_v);
         }
     } catch (const Standard_Failure& failure) {
-        error = failure.GetMessageString() ? failure.GetMessageString() : "Open CASCADE could not fill this opening.";
+        error = failure_text(failure) ? failure_text(failure) : "Open CASCADE could not fill this opening.";
         return {};
     }
 
@@ -1618,8 +1609,8 @@ BuiltPiece build_one_piece(
             } catch (const Standard_Failure&) {
             }
             try {
-                surface->InsertUKnot(0.5, 1, 1e-9, Standard_False);
-                surface->InsertVKnot(0.5, 1, 1e-9, Standard_False);
+                surface->InsertUKnot(0.5, 1, 1e-9, false);
+                surface->InsertVKnot(0.5, 1, 1e-9, false);
             } catch (const Standard_Failure&) {
             }
             const int depth = min_degree >= 5 ? 2 : 1;
@@ -2115,7 +2106,7 @@ TopoDS_Shape fill_hermite_blend(
             tail->Segment(t, b->LastParameter());
             head->Segment(b->FirstParameter(), t);
             GeomConvert_CompCurveToBSplineCurve joined(tail);
-            if (!joined.Add(head, kHermiteGapMm, Standard_True)) {
+            if (!joined.Add(head, kHermiteGapMm, true)) {
                 error = "These closed rims could not be lined up. Give each rim as one closed edge.";
                 return {};
             }
@@ -2161,7 +2152,7 @@ TopoDS_Shape fill_hermite_blend(
         const int n = ua->NbPoles();
         const std::vector<double> flat_u = flat_knots(ua);
         const int deg_u = ua->Degree();
-        TColgp_Array2OfPnt grid(1, n, 1, nv);
+        NCollection_Array2<gp_Pnt> grid(1, n, 1, nv);
         for (int i = 1; i <= n; ++i) {
             grid.SetValue(i, 1, ua->Pole(i));
             grid.SetValue(i, nv, ub->Pole(i));
@@ -2252,12 +2243,10 @@ TopoDS_Shape fill_hermite_blend(
                 grid.SetValue(i + 1, nv - 2, gp_Pnt(p1.XYZ() - t1[static_cast<size_t>(i)].XYZ() * 2.0 / v_end.alpha0 + a1[static_cast<size_t>(i)].XYZ() / (v_end.alpha0 * v_end.beta)));
             }
         }
-        TColStd_Array1OfReal uk(1, ua->NbKnots());
-        TColStd_Array1OfInteger um(1, ua->NbKnots());
-        ua->Knots(uk);
-        ua->Multiplicities(um);
-        TColStd_Array1OfReal vk(1, 2);
-        TColStd_Array1OfInteger vm(1, 2);
+        const NCollection_Array1<double>& uk = ua->Knots();
+        const NCollection_Array1<int>& um = ua->Multiplicities();
+        NCollection_Array1<double> vk(1, 2);
+        NCollection_Array1<int> vm(1, 2);
         vk.SetValue(1, 0.0);
         vk.SetValue(2, 1.0);
         vm.SetValue(1, deg_v + 1);
@@ -2265,7 +2254,7 @@ TopoDS_Shape fill_hermite_blend(
         const bool rational = ua->IsRational() || ub->IsRational();
         try {
             if (rational) {
-                TColStd_Array2OfReal weights(1, n, 1, nv);
+                NCollection_Array2<double> weights(1, n, 1, nv);
                 // Hermite blend of the rim weights. The rows that carry ∂S/∂v,
                 // and ∂²S/∂v² when the span is quintic, keep that rim's weight.
                 // ∂w/∂v and ∂²w/∂v² are then 0 on the rim, so the Cartesian end
@@ -2282,7 +2271,7 @@ TopoDS_Shape fill_hermite_blend(
                 surface = new Geom_BSplineSurface(grid, uk, vk, um, vm, deg_u, deg_v);
             }
         } catch (const Standard_Failure& failure) {
-            error = failure.GetMessageString() ? failure.GetMessageString() : "Open CASCADE could not bridge these edges.";
+            error = failure_text(failure) ? failure_text(failure) : "Open CASCADE could not bridge these edges.";
             return {};
         }
         BRepBuilderAPI_MakeFace maker(surface, 1e-7);

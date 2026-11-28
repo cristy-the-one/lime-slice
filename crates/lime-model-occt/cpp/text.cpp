@@ -51,7 +51,6 @@
 #include <Extrema_ExtPC.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GCPnts_UniformAbscissa.hxx>
-#include <GCE2d_MakeSegment.hxx>
 #include <Geom2d_BezierCurve.hxx>
 #include <Geom_ConicalSurface.hxx>
 #include <Geom_CylindricalSurface.hxx>
@@ -64,11 +63,13 @@
 #include <IntTools_Context.hxx>
 #include <ShapeFix_Face.hxx>
 #include <Standard_Failure.hxx>
-#include <TColgp_Array1OfPnt2d.hxx>
+#include <NCollection_Array1.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
-#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
-#include <TopTools_IndexedMapOfShape.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <NCollection_List.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <NCollection_IndexedMap.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Iterator.hxx>
@@ -284,16 +285,16 @@ TopoDS_Face glyph_face(const GlyphIn& glyph, const Handle(Geom_Surface)& plane) 
                 if (at.Distance(to) < 1e-9) {
                     continue;
                 }
-                curve = GCE2d_MakeSegment(at, to).Value();
+                curve = GC_MakeSegment2d(at, to).Value();
             } else if (seg.kind == SegKind::Quad) {
-                TColgp_Array1OfPnt2d poles(1, 3);
+                NCollection_Array1<gp_Pnt2d> poles(1, 3);
                 poles(1) = at;
                 poles(2) = gp_Pnt2d(seg.p[0], seg.p[1]);
                 to = gp_Pnt2d(seg.p[2], seg.p[3]);
                 poles(3) = to;
                 curve = new Geom2d_BezierCurve(poles);
             } else {
-                TColgp_Array1OfPnt2d poles(1, 4);
+                NCollection_Array1<gp_Pnt2d> poles(1, 4);
                 poles(1) = at;
                 poles(2) = gp_Pnt2d(seg.p[0], seg.p[1]);
                 poles(3) = gp_Pnt2d(seg.p[2], seg.p[3]);
@@ -312,7 +313,7 @@ TopoDS_Face glyph_face(const GlyphIn& glyph, const Handle(Geom_Surface)& plane) 
     if (wires.empty()) {
         throw Standard_Failure("A letter has no outline.");
     }
-    BRepBuilderAPI_MakeFace face(plane, wires[0], Standard_True);
+    BRepBuilderAPI_MakeFace face(plane, wires[0], true);
     for (size_t k = 1; k < wires.size(); ++k) {
         face.Add(wires[k]);
     }
@@ -431,7 +432,7 @@ TopoDS_Shape splice(const TopoDS_Shape& current, const TopoDS_Face& face, const 
             for (const TopoDS_Face& one : fresh) {
                 builder.Add(shell, one);
             }
-            shell.Closed(Standard_True);
+            shell.Closed(true);
             builder.Add(solid, shell);
         }
         if (current.ShapeType() == TopAbs_SOLID) {
@@ -449,7 +450,7 @@ TopoDS_Shape splice(const TopoDS_Shape& current, const TopoDS_Face& face, const 
 
 /// Whether every edge of `shape` lies on exactly two faces (a seam's two sides count as two).
 bool closed_shape(const TopoDS_Shape& shape) {
-    TopTools_IndexedDataMapOfShapeListOfShape edges;
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edges;
     TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edges);
     for (int i = 1; i <= edges.Extent(); ++i) {
         if (BRep_Tool::Degenerated(TopoDS::Edge(edges.FindKey(i)))) {
@@ -485,7 +486,7 @@ void add_walls_and_cap(const TopoDS_Face& glyph, const Handle(Geom_Surface)& top
         }
         tops.push_back(top_wire.Wire());
     }
-    BRepBuilderAPI_MakeFace cap(top, tops[0], Standard_True);
+    BRepBuilderAPI_MakeFace cap(top, tops[0], true);
     for (size_t k = 1; k < tops.size(); ++k) {
         cap.Add(tops[k]);
     }
@@ -654,7 +655,7 @@ private:
 /// consistently oriented. Every other face is the one the part had before, and was valid then. The part's whole-shape check costs seconds on
 /// a part of a hundred freeform faces.
 bool valid_after_splice(const TopoDS_Shape& result, const std::vector<TopoDS_Face>& fresh) {
-    TopTools_IndexedMapOfShape mine;
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> mine;
     for (const TopoDS_Face& face : fresh) {
         if (!BRepCheck_Analyzer(face).IsValid()) {
             return false;
@@ -702,7 +703,7 @@ TopoDS_Shape build_direct(
             if (hole.IsSame(outer)) {
                 continue;
             }
-            BRepBuilderAPI_MakeFace counter(plane, TopoDS::Wire(hole.Reversed()), Standard_True);
+            BRepBuilderAPI_MakeFace counter(plane, TopoDS::Wire(hole.Reversed()), true);
             ShapeFix_Face fix(counter.Face());
             fix.Perform();
             counters.push_back(fix.Face());
@@ -763,7 +764,7 @@ TopoDS_Shape build_direct(
         if (corner.More()) {
             about = BRep_Tool::Pnt(TopoDS::Vertex(corner.Current()));
         }
-        TopTools_IndexedMapOfShape mine;
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> mine;
         for (const TopoDS_Face& face : fresh) {
             mine.Add(face);
         }
@@ -1151,7 +1152,7 @@ TopoDS_Shape build_on_ground(
             };
             result = build_direct(current, before, volume, ground.face, faces, surface, top, looks_wrong, history, why);
         } catch (const Standard_Failure& failure) {
-            why = failure.GetMessageString() == nullptr ? "Open CASCADE failed" : failure.GetMessageString();
+            why = failure_text(failure) == nullptr ? "Open CASCADE failed" : failure_text(failure);
         }
         if (!result.IsNull()) {
             if (volume > 1e-6 && std::abs(volume - before) > 1e-9) {
@@ -1173,7 +1174,7 @@ TopoDS_Shape build_on_ground(
             tools.push_back(glyph_tool(glyph, low, high));
         }
     } catch (const Standard_Failure& failure) {
-        error = failure.GetMessageString() == nullptr ? "Open CASCADE did not build a letter." : failure.GetMessageString();
+        error = failure_text(failure) == nullptr ? "Open CASCADE did not build a letter." : failure_text(failure);
         return TopoDS_Shape();
     }
     return combine_profile_tools(current, before, cut ? "cut" : "fuse", tools, "text", volume, error);
@@ -1390,7 +1391,7 @@ TopoDS_Shape build_lettering(
             };
             result = build_direct(current, before, volume, target, faces, plane, top, looks_wrong, history, why);
         } catch (const Standard_Failure& failure) {
-            why = failure.GetMessageString() == nullptr ? "Open CASCADE failed" : failure.GetMessageString();
+            why = failure_text(failure) == nullptr ? "Open CASCADE failed" : failure_text(failure);
         }
         if (!result.IsNull()) {
             if (volume > 1e-6 && std::abs(volume - before) > 1e-9) {
@@ -1702,7 +1703,7 @@ std::string text_checks_json(const TopoDS_Shape& shape, const double point[3]) {
                 const gp_Pnt centre = on.Translated(gp_Vec(side) * (gap + radius));
                 const gp_Dir plane_normal = along.Crossed(side);
                 BRepBuilderAPI_MakeWire ring(BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(centre, plane_normal), radius)).Edge());
-                const std::vector<TopoDS_Face> inks = {BRepBuilderAPI_MakeFace(ring.Wire(), Standard_True).Face()};
+                const std::vector<TopoDS_Face> inks = {BRepBuilderAPI_MakeFace(ring.Wire(), true).Face()};
                 const bool fast = ink_near_edges(inks, face);
                 const std::vector<TopoDS_Edge> nearby = edges_near_ink(inks, face);
                 const bool exact = !nearby.empty() && exactly_near(inks, nearby);
@@ -1734,7 +1735,7 @@ std::string text_checks_json(const TopoDS_Shape& shape, const double point[3]) {
             bow.Add(gp_Pnt(1, 0, 0));
             bow.Add(gp_Pnt(0, 1, 0));
             bow.Close();
-            const TopoDS_Face crossed = BRepBuilderAPI_MakeFace(bow.Wire(), Standard_True).Face();
+            const TopoDS_Face crossed = BRepBuilderAPI_MakeFace(bow.Wire(), true).Face();
             out << "\"faces\":" << mine.size() << ",\"whole\":" << (BRepCheck_Analyzer(solid).IsValid() ? "true" : "false")
                 << ",\"intact\":" << (valid_after_splice(intact, mine) ? "true" : "false")
                 << ",\"turned\":" << (valid_after_splice(turned, {face}) ? "true" : "false")

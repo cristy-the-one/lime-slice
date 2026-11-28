@@ -9,7 +9,8 @@
 #include <vector>
 
 #include <TopAbs_ShapeEnum.hxx>
-#include <TopTools_IndexedMapOfShape.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
@@ -19,6 +20,8 @@
 
 #include <BRepTools_History.hxx>
 #include <Standard_ErrorHandler.hxx>
+
+#include "occt_compat.h"
 
 namespace lime_occt {
 
@@ -68,8 +71,8 @@ void watch_faults();
 /// and edge numbering, and its description stay valid for as long as a tree node holds it.
 struct Held {
     TopoDS_Shape shape;
-    TopTools_IndexedMapOfShape faces;
-    TopTools_IndexedMapOfShape edges;
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
     double volume = 0;
     /// Gauss-Kronrod volume with spans at 1e-6 (`exact_volume_gk`). A node's solid never changes, so this is
     /// worked out once. The step guard keeps `volume`, the quick measure.

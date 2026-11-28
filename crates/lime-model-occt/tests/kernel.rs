@@ -255,8 +255,9 @@ fn kernel_through_the_tree() {
 fn box_faces_edges_and_distance(json: &Value) {
     near(volume(json), 6000.0);
     let stats = parse(&lime_model_occt::stats());
+    let version = stats["version"].as_str().unwrap_or("");
     assert!(
-        stats["version"].as_str().unwrap_or("").starts_with("7.9"),
+        version.starts_with("7.9") || version.starts_with("8.0"),
         "{stats}"
     );
 
