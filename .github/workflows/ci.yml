@@ -1682,9 +1682,10 @@ jobs:
       - name: Test the dynamic link
         run: cargo test -p lime-model -p lime-model-occt --locked -- --nocapture
 
-  # docs/plan-occt-8.md O1: build and cache Open CASCADE 8.0.2 beside the OCCT_VERSION every other job uses. Not required,
-  # and no gate needs it (D5); a docs-only or bump-only change skips it with the rest. It builds no bridge yet (O2).
-  # The summary and the occt8-preview-* artifact give the build minutes and the install size.
+  # docs/plan-occt-8.md O1–O2: build and cache Open CASCADE 8.0.2 beside the OCCT_VERSION every other job uses,
+  # then build the bridge against it and run the crate tests. Not required, and no gate needs it (D5); a docs-only
+  # or bump-only change skips it with the rest. The summary and the occt8-preview-* artifact give the build minutes
+  # and the install size. The job name stays "Open CASCADE 8 preview".
   occt8-preview:
     name: Open CASCADE 8 preview (${{ matrix.label }})
     needs: changes
@@ -1703,6 +1704,7 @@ jobs:
     timeout-minutes: 360
     env:
       OCCT_PREVIEW_VERSION: "8.0.2"
+      CARGO_BUILD_JOBS: "4"
     defaults:
       run:
         shell: bash
@@ -1790,3 +1792,95 @@ jobs:
         with:
           name: occt8-preview-${{ runner.os }}-${{ runner.arch }}
           path: ${{ runner.temp }}/occt8-report/report.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # build.rs reads OCCT_ROOT. PATH is set only in the test step: the bundled-layout load must not see these DLLs on PATH.
+      - name: Point the bridge at Open CASCADE 8.0.2
+        run: |
+          echo "OCCT_ROOT=$OCCT_PREVIEW_ROOT" >> "$GITHUB_ENV"
+          echo "LIME_REQUIRE_OCCT=1" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            echo "LD_LIBRARY_PATH=$OCCT_PREVIEW_ROOT/lib" >> "$GITHUB_ENV"
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            echo "DYLD_LIBRARY_PATH=$OCCT_PREVIEW_ROOT/lib" >> "$GITHUB_ENV"
+          fi
+
+      # macOS keeps the compiler log. cargo's default warnings, with no extra -W and no silencing.
+      - name: Build the bridge against Open CASCADE 8.0.2
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cargo build -p lime-model -p lime-model-occt --locked 2>&1 | tee "$RUNNER_TEMP/occt8-bridge-build.log"
+          else
+            cargo build -p lime-model -p lime-model-occt --locked
+          fi
+
+      # docs/plan-occt-8.md O2: fail on a warning whose path is under $OCCT_ROOT/include, or on
+      # -Wdeprecated-declarations / #pragma-messages in crates/lime-model-occt/cpp.
+      - name: Check the macOS build log for Open CASCADE warnings
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/occt8-bridge-build.log" "$OCCT_ROOT" <<'PY'
+          import re, sys
+          log_path, root = sys.argv[1], sys.argv[2]
+          ansi = re.compile(r"\x1b\[[0-9;]*m")
+          root = root.rstrip("/\\")
+          include_marks = (root + "/include", root + "\\include")
+          cpp_marks = ("crates/lime-model-occt/cpp", "crates\\lime-model-occt\\cpp")
+          flags = ("[-Wdeprecated-declarations]", "[-W#pragma-messages]")
+          bad = []
+          with open(log_path, errors="replace") as fh:
+              lines = fh.readlines()
+          for lineno, raw in enumerate(lines, 1):
+              line = ansi.sub("", raw.rstrip("\n"))
+              if "warning:" not in line:
+                  continue
+              in_occt = any(mark in line for mark in include_marks)
+              in_bridge = any(mark in line for mark in cpp_marks) and any(flag in line for flag in flags)
+              if in_occt or in_bridge:
+                  bad.append(f"{lineno}: {line}")
+          print(f"macOS log check: {len(bad)} failing warning line(s) of {len(lines)} log lines")
+          for item in bad:
+              print(item)
+          if bad:
+              sys.exit(1)
+          print("macOS log check: no Open CASCADE header warning and no deprecation warning in the bridge")
+          PY
+
+      - name: Test lime-model and lime-model-occt
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export PATH="$OCCT_ROOT/bin:$OCCT_ROOT/lib:$PATH"
+          fi
+          cargo test -p lime-model -p lime-model-occt --locked -- --nocapture
+
+      - name: Load the bridge from the bundled layout without PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build -p lime-model-occt --locked
+          $root = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PWD "target" }
+          $dll = $null
+          foreach ($rel in @("debug\lime_model_occt.dll", "debug\deps\lime_model_occt.dll")) {
+            $candidate = Join-Path $root $rel
+            if (Test-Path -LiteralPath $candidate) { $dll = $candidate; break }
+          }
+          if (-not $dll) { throw "bridge dll missing under $root" }
+          $env:LIME_OCCT_BRIDGE_DLL = (Resolve-Path -LiteralPath $dll).Path
+          cargo test -p lime-model-load --test bundled_layout --locked -- --nocapture
+
+      - name: STEP import regression through the loaded bridge
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $PWD "target/step-occt"
+          New-Item -ItemType Directory -Force $bundle | Out-Null
+          Copy-Item -LiteralPath "target/debug/lime_model_occt.dll" -Destination (Join-Path $bundle "lime_model_occt.dll")
+          Get-ChildItem "$env:OCCT_ROOT/bin/*.dll", "$env:OCCT_ROOT/lib/*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $bundle
+          $env:LIME_OCCT_BRIDGE = Join-Path $bundle "lime_model_occt.dll"
+          cargo test -p lime-model-load --test step_import --locked -- --nocapture

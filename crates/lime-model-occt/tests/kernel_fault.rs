@@ -116,14 +116,15 @@ fn ok(reply: Value) -> Value {
     reply
 }
 
-/// A step that crashed Open CASCADE 7.9.2 on Windows is refused there with one of `refusals`. Linux and macOS round
-/// differently and may not reach the null edge, so there a solid is fine too; a refusal is still one of `refusals`.
+/// A step answers with a positive-volume solid or with one of `refusals`, on every system.
+/// Open CASCADE 7.9.2 refused the 3.1.1 wall push on Windows; 8.0.2 may build that solid
+/// (docs/plan-occt-8.md D6). The deliberate fault-hook test is separate and still requires the sentence.
 fn survived(reply: &Value, refusals: &[&str]) {
     match reply.get("error") {
         Some(error) => assert!(refusals.iter().any(|said| error == &json!(said)), "{reply}"),
         None => assert!(
-            !cfg!(windows) && reply["volumeMm3"].as_f64().is_some_and(|v| v > 0.0),
-            "refused on Windows: {reply}"
+            reply["volumeMm3"].as_f64().is_some_and(|v| v > 0.0),
+            "a solid needs a positive volume: {reply}"
         ),
     }
 }
@@ -190,8 +191,8 @@ fn a_wall_push_beside_raised_lettering_is_refused_instead_of_crashing() {
     let lettered = ok(apply("wall", 0, 1, text("B", &TEXT_B[..5])));
     let wall = face_of(&lettered, [-1.0, 0.0, 0.0], 600.0);
 
-    // The drag's probe and the Apply both meet the crash, and both refuse. On Windows the fault becomes an OCCT error
-    // that the move's own handler words; on Linux and macOS the signal guard answers with the internal-error sentence.
+    // The drag's probe and the Apply both used to crash. Each must come back as a solid or as one of the refusals,
+    // on every system: 7.9.2 refused this on Windows, and 8.0.2 may build the solid instead.
     let probed = call(
         json!({ "call": "probe", "key": "wall", "node": 1, "op": push(wall, -0.05), "preview": true }),
     );
