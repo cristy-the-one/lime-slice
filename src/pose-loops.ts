@@ -558,8 +558,16 @@ export function removeLoop(assembly: Assembly, which: string, other?: string): {
   return { assembly: withClosures(assembly, rows.filter((row) => row !== hit)) };
 }
 
+/** Columns of ∂Φ/∂q for every loop joint, the forward differences the rank test and the damped solve use. A hinge column is per degree, a slide column per mm. */
+export function loopNumericJacobian(assembly: Assembly, poseOf: PoseOf = () => undefined): { ids: string[]; columns: number[][] } {
+  const ids: string[] = [];
+  for (const closure of assembly.closures ?? []) for (const id of loopJointIds(assembly, closure)) if (!ids.includes(id)) ids.push(id);
+  const dofs = ids.flatMap((id) => dofsOf(assembly, id));
+  return { ids: dofs.map((dof) => dof.id), columns: jacobian(assembly, dofs, poseOf, () => undefined) };
+}
+
 /** Relative residual below which a driven column counts as lying in the free columns' span. */
-const DRIVE_SPAN = 1e-6;
+export const DRIVE_SPAN = 1e-6;
 
 /** Closures that share a loop joint. Both pins of the can press are one group: they share the ram. */
 function closureGroups(assembly: Assembly): Closure[][] {
@@ -603,7 +611,7 @@ function normOf(column: number[]): number {
 }
 
 /** ||J x + column|| / |column|. Zero when the column is already in the column space, or is itself zero. */
-function relativeResidual(free: number[][], column: number[]): number {
+export function relativeResidual(free: number[][], column: number[]): number {
   const scale = normOf(column);
   if (!(scale > 1e-15)) return 0;
   const resid = column.slice();

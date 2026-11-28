@@ -10,13 +10,17 @@
  *   and clutches are Coulomb friction. All are velocity impulses solved at each step.
  * - The step is Moreau's midpoint (Moreau–Jean): half a step of positions, the forces and the impulses at the midpoint,
  *   half a step of positions. Free motion is then the position Verlet scheme: symplectic, second order.
+ * - A pin or a line that ties a chain admits the joints on that chain (their axes move). One independent coordinate is
+ *   integrated; the reduced inertia is Gᵀ M(q) G (docs/plan-loop-dynamics.md, D-L1). A chain with no closure is refused.
  *
  * Units inside: mm, g, s, radians. A torque is g·mm²/s² (1 N·mm = 1e6), an energy the same (1 µJ = 1e3).
  */
-import { bodyOf as assemblyBody, couplingNames, frameOf, rootOf, type Assembly, type Coupling } from "./assembly.ts";
+import { bodyOf as assemblyBody, couplingNames, frameOf, jointAt, rootOf, solveAssembly, type Assembly, type Coupling } from "./assembly.ts";
 import { trainScales } from "./gear-train.ts";
+import { reducedLoop, type LoopModel, type MassPiece } from "./loop-dynamics.ts";
 import { aboutAxis, bodyOf as massBodyOf, G_MM_S2, movingBody, partIntegrals, type BodyPart } from "./mass.ts";
-import { applyPose, turnDir, type Affine } from "./model-space.ts";
+import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
+import { loopJointIds } from "./pose-loops.ts";
 
 export type Vec3 = [number, number, number];
 export const N_MM = 1e6;
@@ -143,6 +147,11 @@ export interface System {
   notes: string[];
   /** The ratchets between coordinates (they are not reduced into a train): which way each holds, for the drive's sense. */
   ratchets?: RatchetLink[];
+  /**
+   * Set when a pin or a line ties a chain. The stepper integrates the independent coordinate; this holds M(q), the
+   * Coriolis term, the dependent rates and the projection. Absent on a clock, and the step is unchanged.
+   */
+  loop?: LoopModel;
 }
 
 /** A ratchet's two sides, as bodies (`part` −1: the frame), its free way and its ratio, and its name for a sentence. */
@@ -211,6 +220,10 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
   const memberOf = (id: string) => assembly.members.find((row) => row.object === id);
   const clicks = new Set((assembly.couplings ?? []).flatMap((row) => (row.click ? [row.click.object] : [])));
   for (const row of assembly.couplings ?? []) if (row.carrier) return { reason: `${row.carrier.name} carries a planet: a train with a planet carrier is not covered.` };
+  // A pin or a line admits every joint on its two paths up to the frame. Without one, a joint on a moving part is refused below.
+  const tied = new Set<string>();
+  for (const closure of assembly.closures ?? []) for (const id of loopJointIds(assembly, closure)) tied.add(id);
+  const tiedPoses = tied.size ? solveAssembly(assembly, () => IDENTITY_POSE).poses : null;
   // Bodies: jointed members whose joint sits on the root. A click rides with the part it sits on.
   const bodyIds: string[] = [];
   const riders = new Map<string, string[]>();
@@ -218,7 +231,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
     if (!member.joint) continue;
     if (member.joint.kind === "ball") return { reason: `${name(nameOf, member.object)} turns on a ball joint: only hinges and slides are covered.` };
     const frame = frameOf(assembly, member.object);
-    if (frame === root.object) { bodyIds.push(member.object); continue; }
+    if (frame === root.object || tied.has(member.object)) { bodyIds.push(member.object); continue; }
     if (clicks.has(member.object) && member.parent) {
       const carrier = assemblyBody(assembly, member.parent);
       if (carrier && !("reason" in carrier)) { riders.set(carrier.body, [...(riders.get(carrier.body) ?? []), member.object]); continue; }
@@ -230,6 +243,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
   if (!bodyIds.length) return { reason: "Nothing in the assembly moves: give a part a hinge or a slide on the frame." };
 
   const bodies: Body[] = [];
+  const massPieces = new Map<string, MassPiece[]>();
   let firstHinge: { id: string; axis: Vec3 } | null = null;
   for (const id of bodyIds) {
     const member = memberOf(id)!;
@@ -244,6 +258,16 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
       const integrals = partIntegrals(mesh.positions, name(nameOf, part));
       if ("reason" in integrals) return integrals;
       rows.push({ integrals, pose: mesh.pose, densityGCm3: inputs.densityGCm3 });
+    }
+    if (tiedPoses) {
+      const pieces: MassPiece[] = [];
+      for (let i = 0; i < ids.length; i += 1) {
+        const part = ids[i]!;
+        const at = tiedPoses.get(part);
+        if (!at) return { reason: `${name(nameOf, part)} has no pose to weigh.` };
+        pieces.push({ integrals: rows[i]!.integrals, density: inputs.densityGCm3, local: relativePose(at, partOf.get(part)!.pose), member: part });
+      }
+      massPieces.set(id, pieces);
     }
     const mass = massBodyOf(rows);
     const pose = partOf.get(id)!.frame ?? partOf.get(id)!.pose;
@@ -278,6 +302,14 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
     if (!driveBody) return { reason: `${name(nameOf, drive.member)} does not move: it has no joint, or it is held.` };
     const given = [drive.torqueNmm, drive.weightG].filter((x) => x !== undefined).length;
     if (given !== 1) return { reason: "A drive is a torque or a weight: give one of them." };
+  }
+
+  if (tied.size) {
+    const made = reducedLoop(assembly, bodies, massPieces, inputs, nameOf, g, drive, driveBody);
+    if ("reason" in made) return made;
+    const elements: Element[] = [];
+    for (const [c, coord] of made.coords.entries()) if (Number.isFinite(coord.lo) || Number.isFinite(coord.hi)) elements.push(limitElement(c, coord, made.coords.length));
+    return { coords: made.coords, bodies, elements, restitution: inputs.restitution, notes: made.notes, loop: made.loop };
   }
 
   // Coordinates: each rigid train once, its lead the drive's body or its first body.
@@ -577,15 +609,23 @@ export class Stepper {
     return sum;
   }
 
-  /** Potential energy: the drive's weights only, or every body but them. */
+  /** Potential energy: the drive's weights only, or every body but them. A loop reads the centres at the current pose. */
   potential(drive: boolean, q: ArrayLike<number> = this.q): number {
+    if (this.system.loop) return this.system.loop.potential(drive);
     let sum = 0;
     for (const body of this.system.bodies) if (body.drives === drive) sum += potentialOf(body, this.delta(body, q), this.g);
     return sum;
   }
 
-  /** Generalized forces at `q`: gravity, the weights, the drive's torque. */
+  /** The reduced inertia of coordinate `c` for this step, in place of the constant one a clock stores. */
+  setReduced(c: number, inertia: number): void {
+    this.system.coords[c]!.inertia = inertia;
+    this.inv[c] = 1 / inertia;
+  }
+
+  /** Generalized forces at `q`: gravity, the weights, the drive's torque. A loop replaces this with Gᵀ Q. */
   forces(q: ArrayLike<number>, out: Float64Array): void {
+    if (this.system.loop) { this.system.loop.forces(this, q, out); return; }
     for (let c = 0; c < this.n; c += 1) out[c] = this.system.coords[c]!.torque;
     for (const body of this.system.bodies) out[body.coord] = out[body.coord]! + body.scale * gravityOn(body, this.delta(body, q), this.g);
   }
@@ -620,11 +660,16 @@ export class Stepper {
 
   private advance(h: number, depth: number): void {
     const { n, system } = this;
+    const loop = system.loop;
+    if (loop?.stopped) return;
     const q0 = this.q, v0 = this.v;
+    const torque0 = this.torqueWork;
+    if (loop && !loop.begin(this, h)) { loop.restore(); return; }
     const qm = new Float64Array(n);
     for (let c = 0; c < n; c += 1) qm[c] = q0[c]! + 0.5 * h * v0[c]!;
     const f = this.f;
     this.forces(qm, f);
+    if (loop?.broke) { loop.restore(); return; }
     const v = new Float64Array(n);
     for (let c = 0; c < n; c += 1) {
       const coord = system.coords[c]!;
@@ -651,6 +696,7 @@ export class Stepper {
       }
       if (changes) {
         if (depth === 0) { this.refined += 1; if (closing) this.refinedClosing += 1; }
+        loop?.restore();
         for (let k = 0; k < REFINE; k += 1) this.advance(h / REFINE, depth + 1);
         return;
       }
@@ -675,6 +721,7 @@ export class Stepper {
     const q = new Float64Array(n);
     for (let c = 0; c < n; c += 1) q[c] = qm[c]! + 0.5 * h * v[c]!;
     for (let c = 0; c < n; c += 1) this.torqueWork += system.coords[c]!.torque * (q[c]! - q0[c]!);
+    if (loop && loop.finish(this, q, v, h)) { this.torqueWork = torque0; return; }
     this.q = q;
     this.v = v;
     for (const element of system.elements) element.after?.(q);
@@ -804,4 +851,57 @@ export function ellipticK(k: number): number {
 /** A pendulum's period at amplitude `amplitude` (radians), from its small-swing period: T₀ · 2K(sin(a/2))/π. */
 export function largeSwingPeriod(smallPeriod: number, amplitude: number): number {
   return (smallPeriod * 2 * ellipticK(Math.sin(amplitude / 2))) / Math.PI;
+}
+
+/** One sample of a loop run: the simulated time, each loop joint in its own unit (degrees or mm), and the greatest closure gap. */
+export interface LoopSample { t: number; joints: Record<string, number>; gap: number }
+
+export interface LoopRun {
+  stepper: Stepper;
+  assembly: Assembly;
+  stopped: string | null;
+  /** The last accepted time. A stop keeps this, and the series, at the last step whose pin held. */
+  endedAtS: number;
+  projections: number;
+  series: LoopSample[];
+  maxGap: number;
+  independent: string;
+}
+
+/**
+ * Integrate a loop system for `seconds`. The assembly buildSystem stored on the loop is moved; build a fresh system
+ * for another run. `onStep` sees every step, including the start. The series keeps one sample per `keepEvery` steps.
+ */
+export function runLoop(system: System, options: { seconds: number; dt?: number; onStep?: (sample: LoopSample, stepper: Stepper) => void; keepEvery?: number }): LoopRun | Refusal {
+  const loop = system.loop;
+  if (!loop) return { reason: "This assembly has no closed loop to run." };
+  const dt = options.dt ?? 5e-5;
+  const stepper = new Stepper(system, dt);
+  stepper.ledger.out.projection = stepper.ledger.out.projection ?? 0;
+  const series: LoopSample[] = [];
+  let maxGap = 0;
+  const keepEvery = Math.max(1, options.keepEvery ?? 1);
+  const take = (index: number) => {
+    const joints: Record<string, number> = {};
+    for (const id of loop.jointIds) {
+      const member = loop.assembly.members.find((row) => row.object === id);
+      joints[id] = jointAt(member?.joint);
+    }
+    maxGap = Math.max(maxGap, loop.gap);
+    const sample = { t: stepper.t, joints, gap: loop.gap };
+    if (index % keepEvery === 0) series.push(sample);
+    options.onStep?.(sample, stepper);
+  };
+  take(0);
+  const total = Math.round(options.seconds / dt);
+  for (let s = 0; s < total; s += 1) {
+    if (loop.stopped) break;
+    const tBefore = stepper.t;
+    stepper.step();
+    if (loop.stopped) break;
+    if (stepper.t === tBefore) break;
+    if (!Number.isFinite(stepper.q[0]!)) return { reason: "The run blew up (a number went infinite): use a smaller dt." };
+    take(s + 1);
+  }
+  return { stepper, assembly: loop.assembly, stopped: loop.stopped, endedAtS: stepper.t, projections: loop.projections, series, maxGap, independent: loop.independent };
 }

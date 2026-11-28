@@ -66,6 +66,7 @@ mcp/couplings.test.ts
 src/mass.test.ts
 src/mesh-holes.test.ts
 src/dynamics.test.ts
+src/loop-dynamics.test.ts
 src/escapement.test.ts
 mcp/mass.test.ts
 mcp/contact.test.ts
