@@ -1,12 +1,14 @@
 //! Pins the `lime_occt_tree` JSON text of open, apply, probe, and goto.
 //!
-//! The expected files are the raw replies on that OS. Open CASCADE's mesh
-//! differs per platform, the same way `mesh_angle` keeps separate Windows soup
-//! hashes, so each `target_os` has its own directory. A map compare would hide
-//! a key move, so the test matches the bytes. The pins were recaptured when the
-//! mesher became Watson: the triangulation's `positions` (and the triangles that
-//! follow) are not Delabella's. The key order is the order from before that.
+//! The expected files are the raw replies on that OS and that Open CASCADE.
+//! The mesh differs per platform, the same way `mesh_angle` keeps separate
+//! Windows soup hashes, and 8.0.2 numbers triangles in a different order from
+//! 7.9.2 (docs/plan-occt-8.md). Each `target_os` and each kernel has its own
+//! directory. A map compare would hide a key move, so the test matches the
+//! bytes. The 7.9.2 pins are the Watson recapture. The 8.0.2 pins are the
+//! preview job's replies, byte for byte.
 
+use base64::Engine;
 use serde_json::Value;
 use std::ffi::{CStr, CString};
 
@@ -45,19 +47,50 @@ fn call_tree(request: &str) -> String {
     reply
 }
 
-fn pinned(name: &str) -> String {
+/// The linked kernel, as `lime_occt_stats` reports it (`7.9.2` or `8.0.2`). The workflow's
+/// `OCCT_VERSION` stays `7.9.2` on the preview job; the pin follows the library that answered.
+fn bridge_version() -> String {
+    let stats: Value = serde_json::from_str(&lime_model_occt::stats()).unwrap_or(Value::Null);
+    stats
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn pin_dir(version: &str) -> &'static str {
+    if version.starts_with("8.0") {
+        "8.0.2"
+    } else if version.starts_with("7.9") {
+        "7.9.2"
+    } else {
+        panic!("Open CASCADE version {version:?} has no JSON pin");
+    }
+}
+
+fn pin_path(name: &str, version_dir: &str) -> String {
     let os = std::env::consts::OS;
-    let path = format!(
-        "{}/tests/fixtures/json_pin/{os}/{name}.json",
+    format!(
+        "{}/tests/fixtures/json_pin/{os}/{version_dir}/{name}.json",
         env!("CARGO_MANIFEST_DIR")
-    );
+    )
+}
+
+fn pinned(name: &str, version_dir: &str) -> Result<String, String> {
+    let path = pin_path(name, version_dir);
     match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => panic!(
-            "no JSON pin fixture for {os} ({name}). Expected {path}, the raw lime_occt_tree text of 512f6e0a on {os}. Open CASCADE's mesh is not the same bytes on every OS, so this check is not compared against another platform's fixture."
-        ),
+        Ok(text) => Ok(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(path),
         Err(err) => panic!("pin {name} at {path}: {err}"),
     }
+}
+
+/// The whole reply, so a preview log holds the exact bytes. The comparison stays byte equality.
+fn print_pin(version_dir: &str, name: &str, got: &str) {
+    let os = std::env::consts::OS;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(got.as_bytes());
+    let len = got.len();
+    println!("OCCT_PIN_B64 {os} {version_dir} {name} {len} {encoded}");
 }
 
 fn keys_of(text: &str) -> String {
@@ -121,6 +154,9 @@ fn open_apply_probe_and_goto_json_matches_the_pre_binary_ipc_bytes() {
         );
         return;
     }
+    let version = bridge_version();
+    let version_dir = pin_dir(&version);
+    let mut replies = Vec::new();
     for (name, request) in CALLS {
         let got = if *name == "open" {
             open.clone()
@@ -133,6 +169,29 @@ fn open_apply_probe_and_goto_json_matches_the_pre_binary_ipc_bytes() {
                 .is_some_and(|v| v.get("error").is_none()),
             "{name} failed: {got}"
         );
-        assert_bytes(name, &got, &pinned(name));
+        replies.push((*name, got));
+    }
+    let mut mismatched = false;
+    for (name, got) in &replies {
+        match pinned(name, version_dir) {
+            Ok(expected) if got == &expected => {}
+            _ => mismatched = true,
+        }
+    }
+    if mismatched {
+        for (name, got) in &replies {
+            print_pin(version_dir, name, got);
+        }
+    }
+    for (name, got) in &replies {
+        match pinned(name, version_dir) {
+            Ok(expected) => assert_bytes(name, got, &expected),
+            Err(path) => {
+                let os = std::env::consts::OS;
+                panic!(
+                    "no JSON pin for {os} {version_dir} ({name}). Expected {path}. The OCCT_PIN_B64 lines above are the raw lime_occt_tree text of this run."
+                );
+            }
+        }
     }
 }
