@@ -28,7 +28,7 @@ export interface BodyMass {
 const ID9 = new Float64Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
 function hypot3(x: number, y: number, z: number): number {
-  return Math.hypot(x, y, z);
+  return Math.sqrt(x * x + y * y + z * z);
 }
 
 /** `out = A * B`, row-major 3×3, the same product `matMul` uses. */
@@ -45,10 +45,8 @@ function mulMV(a: Float64Array, ao: number, x: number, y: number, z: number, out
   out[oo + 2] = a[ao + 6]! * x + a[ao + 7]! * y + a[ao + 8]! * z;
 }
 
-/** Rodrigues, the same matrix `rotAbout` returns, written into `out`. */
-function rotInto(out: Float64Array, axis: Float64Array, ao: number, radians: number): void {
-  const len = Math.hypot(axis[ao]!, axis[ao + 1]!, axis[ao + 2]!) || 1;
-  const x = axis[ao]! / len, y = axis[ao + 1]! / len, z = axis[ao + 2]! / len;
+/** Rodrigues for an axis that is already a unit vector. */
+function rotUnit(out: Float64Array, x: number, y: number, z: number, radians: number): void {
   const c = Math.cos(radians), s = Math.sin(radians), t = 1 - c;
   out[0] = t * x * x + c;
   out[1] = t * x * y - s * z;
@@ -87,6 +85,12 @@ export class PoseRig {
   private readonly restM: Float64Array;
   private readonly restT: Float64Array;
   private readonly axis: Float64Array;
+  /** Original axis length. A slide's travel is `q / axisLen` along the unit axis. */
+  private readonly axisLen: Float64Array;
+  /** `restM * pivot + restT`, constant for a hinge. */
+  private readonly pivotParent: Float64Array;
+  /** Unit direction of a slide in the parent frame. */
+  private readonly slideDir: Float64Array;
   private readonly pivot: Float64Array;
   private readonly localM: Float64Array;
   private readonly localT: Float64Array;
@@ -104,6 +108,8 @@ export class PoseRig {
 
   /** The assembly whose members this rig writes. Rebuilt when a caller replaces that assembly. */
   readonly assembly: Assembly;
+  /** Bumped on every pose refresh, so a Jacobian can skip a second frame cache at the same pose. */
+  gen = 0;
 
   constructor(assembly: Assembly, loopIds: readonly string[]) {
     this.assembly = assembly;
@@ -116,6 +122,9 @@ export class PoseRig {
     this.restM = new Float64Array(n * 9);
     this.restT = new Float64Array(n * 3);
     this.axis = new Float64Array(n * 3);
+    this.axisLen = new Float64Array(n);
+    this.pivotParent = new Float64Array(n * 3);
+    this.slideDir = new Float64Array(n * 3);
     this.pivot = new Float64Array(n * 3);
     this.localM = new Float64Array(n * 9);
     this.localT = new Float64Array(n * 3);
@@ -136,6 +145,28 @@ export class PoseRig {
         this.axis.set(joint.axis, i * 3);
         this.pivot.set(joint.pivot, i * 3);
         this.q[i] = jointAt(joint);
+      }
+    }
+    for (let i = 0; i < n; i += 1) {
+      const kind = this.kind[i]!;
+      if (kind === 0) continue;
+      const a = i * 3;
+      const len = hypot3(this.axis[a]!, this.axis[a + 1]!, this.axis[a + 2]!) || 1;
+      this.axisLen[i] = len;
+      this.axis[a] = this.axis[a]! / len;
+      this.axis[a + 1] = this.axis[a + 1]! / len;
+      this.axis[a + 2] = this.axis[a + 2]! / len;
+      if (kind === 1) {
+        mulMV(this.restM, i * 9, this.pivot[a]!, this.pivot[a + 1]!, this.pivot[a + 2]!, this.v3, 0);
+        this.pivotParent[a] = this.v3[0]! + this.restT[a]!;
+        this.pivotParent[a + 1] = this.v3[1]! + this.restT[a + 1]!;
+        this.pivotParent[a + 2] = this.v3[2]! + this.restT[a + 2]!;
+      } else {
+        mulMV(this.restM, i * 9, this.axis[a]!, this.axis[a + 1]!, this.axis[a + 2]!, this.v3, 0);
+        const nrm = hypot3(this.v3[0]!, this.v3[1]!, this.v3[2]!) || 1;
+        this.slideDir[a] = this.v3[0]! / nrm;
+        this.slideDir[a + 1] = this.v3[1]! / nrm;
+        this.slideDir[a + 2] = this.v3[2]! / nrm;
       }
     }
     const order: number[] = [];
@@ -262,11 +293,8 @@ export class PoseRig {
   jointWorld(member: number, axis: Float64Array, point: Float64Array): void {
     const o = member * 9;
     const a = member * 3;
-    mulMV(this.worldM, o, this.axis[a]!, this.axis[a + 1]!, this.axis[a + 2]!, this.v3, 0);
-    const n = hypot3(this.v3[0]!, this.v3[1]!, this.v3[2]!) || 1;
-    axis[0] = this.v3[0]! / n;
-    axis[1] = this.v3[1]! / n;
-    axis[2] = this.v3[2]! / n;
+    // The stored axis is a unit vector and the world pose is a rotation, so the image is already unit.
+    mulMV(this.worldM, o, this.axis[a]!, this.axis[a + 1]!, this.axis[a + 2]!, axis, 0);
     mulMV(this.worldM, o, this.pivot[a]!, this.pivot[a + 1]!, this.pivot[a + 2]!, this.v3, 0);
     const t = member * 3;
     point[0] = this.v3[0]! + this.worldT[t]!;
@@ -279,37 +307,61 @@ export class PoseRig {
    * `withMass` does. Writes into `out`, which the caller owns.
    */
   massOf(pieces: readonly BakedPiece[], grams: number, out: BodyMass): void {
-    let volume = 0;
-    const first = this.scratchMassFirst;
-    const second = this.scratchMassSecond;
-    first.fill(0);
-    second.fill(0);
-    for (const piece of pieces) {
-      this.poseScaled(piece);
-      volume += this.posedVolume;
-      first[0] += this.posedFirst[0]!;
-      first[1] += this.posedFirst[1]!;
-      first[2] += this.posedFirst[2]!;
-      for (let k = 0; k < 9; k += 1) second[k] += this.posedSecond[k]!;
+    let mass: number;
+    let f0: number, f1: number, f2: number;
+    let s0: number, s1: number, s2: number, s3: number, s4: number, s5: number, s6: number, s7: number, s8: number;
+    if (pieces.length === 1) {
+      this.poseScaled(pieces[0]!);
+      mass = this.posedVolume;
+      f0 = this.posedFirst[0]!; f1 = this.posedFirst[1]!; f2 = this.posedFirst[2]!;
+      const B = this.posedSecond;
+      s0 = B[0]!; s1 = B[1]!; s2 = B[2]!; s3 = B[3]!; s4 = B[4]!; s5 = B[5]!; s6 = B[6]!; s7 = B[7]!; s8 = B[8]!;
+    } else {
+      const first = this.scratchMassFirst;
+      const second = this.scratchMassSecond;
+      first.fill(0);
+      second.fill(0);
+      for (const piece of pieces) {
+        this.poseScaled(piece);
+        first[0] += this.posedFirst[0]!;
+        first[1] += this.posedFirst[1]!;
+        first[2] += this.posedFirst[2]!;
+        for (let k = 0; k < 9; k += 1) second[k] += this.posedSecond[k]!;
+      }
+      mass = this.summedVolume(pieces);
+      f0 = first[0]!; f1 = first[1]!; f2 = first[2]!;
+      s0 = second[0]!; s1 = second[1]!; s2 = second[2]!; s3 = second[3]!; s4 = second[4]!; s5 = second[5]!; s6 = second[6]!; s7 = second[7]!; s8 = second[8]!;
     }
-    const mass = volume;
     const c = out.c;
-    c[0] = mass > 0 ? first[0]! / mass : 0;
-    c[1] = mass > 0 ? first[1]! / mass : 0;
-    c[2] = mass > 0 ? first[2]! / mass : 0;
+    c[0] = mass > 0 ? f0 / mass : 0;
+    c[1] = mass > 0 ? f1 / mass : 0;
+    c[2] = mass > 0 ? f2 / mass : 0;
     const inertia = out.inertia;
-    let trace = 0;
-    for (let k = 0; k < 9; k += 1) {
-      const sg = second[k]! - mass * c[Math.floor(k / 3)]! * c[k % 3]!;
-      inertia[k] = sg;
-      if (k % 4 === 0) trace += sg;
-    }
-    for (let k = 0; k < 9; k += 1) inertia[k] = k % 4 === 0 ? trace - inertia[k]! : -inertia[k]!;
+    const g0 = s0 - mass * c[0]! * c[0]!;
+    const g1 = s1 - mass * c[0]! * c[1]!;
+    const g2 = s2 - mass * c[0]! * c[2]!;
+    const g3 = s3 - mass * c[1]! * c[0]!;
+    const g4 = s4 - mass * c[1]! * c[1]!;
+    const g5 = s5 - mass * c[1]! * c[2]!;
+    const g6 = s6 - mass * c[2]! * c[0]!;
+    const g7 = s7 - mass * c[2]! * c[1]!;
+    const g8 = s8 - mass * c[2]! * c[2]!;
+    const trace = g0 + g4 + g8;
+    inertia[0] = trace - g0; inertia[1] = -g1; inertia[2] = -g2;
+    inertia[3] = -g3; inertia[4] = trace - g4; inertia[5] = -g5;
+    inertia[6] = -g6; inertia[7] = -g7; inertia[8] = trace - g8;
     if (grams > 0 && mass > 0 && grams !== mass) {
       const scale = grams / mass;
       for (let k = 0; k < 9; k += 1) inertia[k] *= scale;
       out.mass = grams;
     } else out.mass = mass;
+  }
+
+  /** Volume of several pieces. `poseScaled` leaves only the last piece's volume, so the sum is taken on its own. */
+  private summedVolume(pieces: readonly BakedPiece[]): number {
+    let volume = 0;
+    for (const piece of pieces) volume += piece.volume;
+    return volume;
   }
 
   private readonly scratchMassFirst = new Float64Array(3);
@@ -336,17 +388,23 @@ export class PoseRig {
     // second_out = A * S * Aᵀ + af tᵀ + t afᵀ + vol t tᵀ
     const S = piece.second;
     const B = this.posedSecond;
-    for (let r = 0; r < 3; r += 1) {
-      for (let c = 0; c < 3; c += 1) {
-        let sum = 0;
-        for (let k = 0; k < 3; k += 1) {
-          // (S Aᵀ)[k, c] = S[k, :] · A[c, :]
-          const sk0 = S[k * 3]! * A[o + c * 3]! + S[k * 3 + 1]! * A[o + c * 3 + 1]! + S[k * 3 + 2]! * A[o + c * 3 + 2]!;
-          sum += A[o + r * 3 + k]! * sk0;
-        }
-        B[r * 3 + c] = sum;
-      }
-    }
+    // B = A * S * Aᵀ. C = S * Aᵀ is formed once; the old triple loop rebuilt each column per row.
+    const A0 = A[o]!, A1 = A[o + 1]!, A2 = A[o + 2]!;
+    const A3 = A[o + 3]!, A4 = A[o + 4]!, A5 = A[o + 5]!;
+    const A6 = A[o + 6]!, A7 = A[o + 7]!, A8 = A[o + 8]!;
+    const S0 = S[0]!, S1 = S[1]!, S2 = S[2]!, S3 = S[3]!, S4 = S[4]!, S5 = S[5]!, S6 = S[6]!, S7 = S[7]!, S8 = S[8]!;
+    const C0 = S0 * A0 + S1 * A1 + S2 * A2, C1 = S0 * A3 + S1 * A4 + S2 * A5, C2 = S0 * A6 + S1 * A7 + S2 * A8;
+    const C3 = S3 * A0 + S4 * A1 + S5 * A2, C4 = S3 * A3 + S4 * A4 + S5 * A5, C5 = S3 * A6 + S4 * A7 + S5 * A8;
+    const C6 = S6 * A0 + S7 * A1 + S8 * A2, C7 = S6 * A3 + S7 * A4 + S8 * A5, C8 = S6 * A6 + S7 * A7 + S8 * A8;
+    B[0] = A0 * C0 + A1 * C3 + A2 * C6;
+    B[1] = A0 * C1 + A1 * C4 + A2 * C7;
+    B[2] = A0 * C2 + A1 * C5 + A2 * C8;
+    B[3] = A3 * C0 + A4 * C3 + A5 * C6;
+    B[4] = A3 * C1 + A4 * C4 + A5 * C7;
+    B[5] = A3 * C2 + A4 * C5 + A5 * C8;
+    B[6] = A6 * C0 + A7 * C3 + A8 * C6;
+    B[7] = A6 * C1 + A7 * C4 + A8 * C7;
+    B[8] = A6 * C2 + A7 * C5 + A8 * C8;
     const af0s = af0, af1s = af1, af2s = af2;
     B[0] = B[0]! + af0s * t0 + t0 * af0s + vol * t0 * t0;
     B[1] = B[1]! + af0s * t1 + t0 * af1s + vol * t0 * t1;
@@ -377,6 +435,7 @@ export class PoseRig {
         this.worldT[i * 3 + 2] = this.v3[2]! + this.worldT[p * 3 + 2]!;
       }
     }
+    this.gen += 1;
   }
 
   /** Local pose in the parent frame at the current joint value. A hinge rotates about its pivot; a slide shifts. */
@@ -384,25 +443,20 @@ export class PoseRig {
     const o = i * 9;
     const kind = this.kind[i]!;
     if (kind === 1) {
-      rotInto(this.rot, this.axis, i * 3, this.q[i]! * DEG);
+      const a = i * 3;
+      rotUnit(this.rot, this.axis[a]!, this.axis[a + 1]!, this.axis[a + 2]!, this.q[i]! * DEG);
       mulMM(this.localM, o, this.restM, o, this.rot, 0);
-      mulMV(this.restM, o, this.pivot[i * 3]!, this.pivot[i * 3 + 1]!, this.pivot[i * 3 + 2]!, this.v3, 0);
-      const px = this.v3[0]! + this.restT[i * 3]!;
-      const py = this.v3[1]! + this.restT[i * 3 + 1]!;
-      const pz = this.v3[2]! + this.restT[i * 3 + 2]!;
-      mulMV(this.localM, o, this.pivot[i * 3]!, this.pivot[i * 3 + 1]!, this.pivot[i * 3 + 2]!, this.v3b, 0);
-      this.localT[i * 3] = px - this.v3b[0]!;
-      this.localT[i * 3 + 1] = py - this.v3b[1]!;
-      this.localT[i * 3 + 2] = pz - this.v3b[2]!;
+      mulMV(this.localM, o, this.pivot[a]!, this.pivot[a + 1]!, this.pivot[a + 2]!, this.v3b, 0);
+      this.localT[a] = this.pivotParent[a]! - this.v3b[0]!;
+      this.localT[a + 1] = this.pivotParent[a + 1]! - this.v3b[1]!;
+      this.localT[a + 2] = this.pivotParent[a + 2]! - this.v3b[2]!;
     } else if (kind === 2) {
+      const a = i * 3;
       this.localM.set(this.restM.subarray(o, o + 9), o);
-      mulMV(this.restM, o, this.axis[i * 3]!, this.axis[i * 3 + 1]!, this.axis[i * 3 + 2]!, this.v3, 0);
-      const len = hypot3(this.axis[i * 3]!, this.axis[i * 3 + 1]!, this.axis[i * 3 + 2]!) || 1;
-      const n = hypot3(this.v3[0]!, this.v3[1]!, this.v3[2]!) || 1;
-      const disp = this.q[i]! / len;
-      this.localT[i * 3] = this.restT[i * 3]! + (this.v3[0]! / n) * disp;
-      this.localT[i * 3 + 1] = this.restT[i * 3 + 1]! + (this.v3[1]! / n) * disp;
-      this.localT[i * 3 + 2] = this.restT[i * 3 + 2]! + (this.v3[2]! / n) * disp;
+      const disp = this.q[i]! / (this.axisLen[i] || 1);
+      this.localT[a] = this.restT[a]! + this.slideDir[a]! * disp;
+      this.localT[a + 1] = this.restT[a + 1]! + this.slideDir[a + 1]! * disp;
+      this.localT[a + 2] = this.restT[a + 2]! + this.slideDir[a + 2]! * disp;
     } else {
       this.localM.set(this.restM.subarray(o, o + 9), o);
       this.localT[i * 3] = this.restT[i * 3]!;
