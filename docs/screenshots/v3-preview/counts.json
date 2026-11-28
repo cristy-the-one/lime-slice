@@ -1,0 +1,28 @@
+{
+  "viewport": [1440, 1000],
+  "canvas": [1056, 884],
+  "pixels": 933504,
+  "theme": "dark",
+  "note": "Exact per-channel RGB, no tolerance. diff is abs RGB. diff-x8 is max channel times 8. The pictures in this folder, other than geom-fixture-wide-diff-x8.png, are the landed fallback: 30 mm cube, Toughness, cameras aimed so the bead-width lists match. The geometry variant was measured on the aligned 20 mm speed fixture; its wide view was not 0, so it was not landed.",
+  "landed": "fallback",
+  "fallback": {
+    "model": "30 mm cube, Toughness",
+    "wide": { "differ": 0, "maxChannel": 0 },
+    "px5-box": { "differ": 0, "maxChannel": 0 },
+    "px4-box": { "differ": 0, "maxChannel": 0 },
+    "px3-box": { "differ": 0, "maxChannel": 0 },
+    "lines": { "differ": 0, "maxChannel": 0 },
+    "middle": { "differ": 11393, "maxChannel": 150 },
+    "section": { "differ": 22830, "maxChannel": 205 }
+  },
+  "geometryFixture": {
+    "model": "20 mm cube, canned speed slice",
+    "wide": { "differ": 126488, "maxChannel": 186 },
+    "px5-box": { "differ": 73039, "maxChannel": 199 },
+    "px4-box": { "differ": 51106, "maxChannel": 144 },
+    "px3-box": { "differ": 28653, "maxChannel": 151 },
+    "lines": { "differ": 0, "maxChannel": 0 },
+    "middle": { "differ": 5504, "maxChannel": 155 },
+    "section": { "differ": 3756, "maxChannel": 150 }
+  }
+}
