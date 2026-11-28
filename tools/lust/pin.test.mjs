@@ -55,16 +55,18 @@ function printKey(script, env) {
   }
 }
 
+// The host row is whichever package this machine installs. Windows CI is x86_64-windows; Linux CI is x86_64-linux.
+const hostKey = process.platform === "win32" ? "x86_64-windows" : process.platform === "darwin" ? (process.arch === "arm64" ? "aarch64-macos" : "x86_64-macos") : "x86_64-linux";
 const intel = printKey("install.sh", { LUST_TARGET: "x86_64-apple-darwin" });
 check("install.sh selects x86_64-macos for x86_64-apple-darwin", intel.status === 0 && intel.stdout === "x86_64-macos", JSON.stringify(intel));
 const intelKey = printKey("install.sh", { LUST_TARGET: "x86_64-macos" });
 check("install.sh selects x86_64-macos for the package key", intelKey.status === 0 && intelKey.stdout === "x86_64-macos", JSON.stringify(intelKey));
 const host = printKey("install.sh", { LUST_TARGET: "" });
-check("install.sh without LUST_TARGET stays on this host", host.status === 0 && host.stdout === "x86_64-linux", JSON.stringify(host));
+check("install.sh without LUST_TARGET stays on this host", host.status === 0 && host.stdout === hostKey, JSON.stringify(host));
 const zig = printKey("zig.sh", { LUST_TARGET: "x86_64-apple-darwin" });
 check("zig.sh selects x86_64-macos for x86_64-apple-darwin", zig.status === 0 && zig.stdout === "x86_64-macos", JSON.stringify(zig));
 const zigHost = printKey("zig.sh", { LUST_TARGET: "" });
-check("zig.sh without LUST_TARGET stays on this host", zigHost.status === 0 && zigHost.stdout === "x86_64-linux", JSON.stringify(zigHost));
+check("zig.sh without LUST_TARGET stays on this host", zigHost.status === 0 && zigHost.stdout === hostKey, JSON.stringify(zigHost));
 
 if (failed > 0) {
   console.error(`pin: ${failed} failed`);
