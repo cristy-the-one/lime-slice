@@ -8,7 +8,7 @@ import { buildCutPlane, disposeTree, previewFrame, splitDragAt } from "./cut-pla
 import { GIZMO_SCREEN_PX, gizmoRadiusForPixels, parkLeftCameraSpace, snapStep } from "./gizmo-math";
 import { clampSplit, roundSplit, type AxisBounds } from "./split-at";
 import { fillHiddenKindMask, INNER_HALF_SCALE, KIND_SHIFT, layerUp, MARGIN_SHADE, MAX_KINDS, meshCenter, ODD_LAYER_BIT, scenePoint, STYLE_WORDS, WEIGHT_STEPS, type PointRun, type PreviewChunk, type PreviewGeometry } from "./preview-geom";
-import { beadWidthPx, interiorWindow, layerKindsOf, layoutBeads, lineMode, revealInterior, shellEnclosed, shellFromLayerKinds, visibleSpans, type InteriorWindow, type KindLayout, type LayerKinds } from "./preview-draw";
+import { beadLod, beadWidthPx, interiorWindow, layerKindsOf, layoutBeads, revealInterior, shellEnclosed, shellFromLayerKinds, visibleSpans, type BeadLod, type InteriorWindow, type KindLayout, type LayerKinds } from "./preview-draw";
 import { aimSection, anchor, clampOffset, normalize, sectionReach, threeClip, type SectionSpec, type Vec3 } from "./section-plane";
 import { beltStripLength, tiltPose, type BeltSettings } from "./belt";
 import { planeLean } from "./belt-scene";
@@ -273,15 +273,10 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     centre: { value: new THREE.Vector2() },
     layerUp: { value: new THREE.Vector3(...layerUp(null)) },
     sectionPlane,
+    viewport: { value: new THREE.Vector2(1, 1) },
   };
   let stressStudied: ((object: number) => boolean) | null = null;
-  const marginMat = pathMaterial(pathUniforms, MARGIN_SHADE, 1, { side: THREE.DoubleSide });
-  const faceMat = pathMaterial(pathUniforms, 1, 1, {
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
+  const beadMat = pathMaterial(pathUniforms, 1, 1, { side: THREE.DoubleSide });
   const travelMat = pathMaterial(pathUniforms, 1, 0.7, { transparent: true });
   const lineMat = pathMaterial(pathUniforms, 1, 1, {});
   let planeSpec: { axis: "x" | "y"; at: number } | null = null;
@@ -326,8 +321,9 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       // The sharp frame after the camera settles uses the resting window. While moving, interior infill is the top layers only.
       applyFocus();
     }
-    updateLineModes();
+    updateBeadLods();
     fitSection();
+    pathUniforms.viewport.value.set(Math.max(1, canvas.width), Math.max(1, canvas.height));
     renderer.render(scene, camera);
     drawMeasure();
     const host = window as unknown as {
@@ -342,7 +338,21 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     }
     if (host.__previewPump) requestRender();
   }
-  (window as unknown as { __previewReframe?: () => void }).__previewReframe = () => {
+  const previewHooks = window as unknown as {
+    __previewReframe?: () => void;
+    __previewAimBeadPx?: (px: number) => { px: number; lod: BeadLod; nominal: number }[];
+    __previewForceLod?: (lod: BeadLod | null) => void;
+    __previewBeadStats?: () => { px: number; lod: BeadLod; nominal: number }[];
+  };
+  previewHooks.__previewAimBeadPx = aimBeadPx;
+  previewHooks.__previewBeadStats = beadStats;
+  previewHooks.__previewForceLod = (lod) => {
+    forcedLod = lod;
+    updateBeadLods();
+    applyFocus();
+    requestRender();
+  };
+  previewHooks.__previewReframe = () => {
     if (!haveHome) return;
     camera.position.copy(homePos);
     controls.target.copy(homeTarget);
@@ -396,15 +406,13 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   }
 
   function ensureBeads(draw: BeadDraw, n: number) {
-    while (draw.box.length < n) {
-      const box = new THREE.Mesh(instanced(BOX_CORNERS, BOX_INDEX, draw.cull), marginMat);
-      const face = new THREE.Mesh(instanced(FACE_CORNERS, FACE_INDEX, draw.cull), faceMat);
+    while (draw.solid.length < n) {
+      const solid = new THREE.Mesh(beadGeometry(draw.cull), beadMat);
       const line = new THREE.LineSegments(instanced(LINE_CORNERS, null, draw.cull), lineMat);
       line.visible = false;
-      draw.box.push(box);
-      draw.face.push(face);
+      draw.solid.push(solid);
       draw.line.push(line);
-      draw.group?.add(box, face, line);
+      draw.group?.add(solid, line);
     }
   }
 
@@ -412,22 +420,22 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   function showBeads(draw: BeadDraw, lo: number, hi: number, interior: InteriorWindow) {
     const spans = visibleSpans(draw.layouts, kinds, lo, hi, hidden, interior);
     ensureBeads(draw, spans.length);
-    for (let i = 0; i < draw.box.length; i++) {
+    for (let i = 0; i < draw.solid.length; i++) {
       const span = spans[i];
-      const box = draw.box[i];
-      const face = draw.face[i];
+      const solid = draw.solid[i];
       const line = draw.line[i];
-      if (!span || !box || !face || !line) {
-        if (box) box.visible = false;
-        if (face) face.visible = false;
+      if (!span || !solid || !line) {
+        if (solid) solid.visible = false;
         if (line) line.visible = false;
         continue;
       }
-      const asLines = draw.linesOn;
-      box.visible = !asLines;
-      face.visible = !asLines;
+      const asLines = draw.lod === "line";
+      solid.visible = !asLines;
       line.visible = asLines;
-      for (const mesh of [box, face, line]) {
+      const solidGeometry = solid.geometry as THREE.InstancedBufferGeometry;
+      const faceOnly = draw.lod === "face";
+      solidGeometry.setDrawRange(faceOnly ? FACE_INDEX_START : 0, faceOnly ? FACE_INDEX_COUNT : FACE_INDEX_START + FACE_INDEX_COUNT);
+      for (const mesh of [solid, line]) {
         const geometry = mesh.geometry as THREE.InstancedBufferGeometry;
         geometry.instanceCount = span.count;
         if (mesh.userData.spanFrom === span.from) continue;
@@ -441,8 +449,10 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   }
 
   const beadCenter = new THREE.Vector3();
-  /** Boxes while a bead is wide on screen; lines once it is clearly under the threshold. The choice sticks per chunk. */
-  function updateLineModes() {
+  /** Set by the orbit spec to hold every chunk on one shape while a picture is taken. */
+  let forcedLod: BeadLod | null = null;
+  /** Boxes while a bead is wide, the bright face in the middle, lines once it is thin. The choice sticks per chunk. */
+  function updateBeadLods() {
     let flipped = false;
     const height = canvas.clientHeight || 1;
     for (const c of chunks) {
@@ -451,13 +461,57 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       beadCenter.copy(draw.center);
       draw.group.localToWorld(beadCenter);
       const px = beadWidthPx(camera.position.distanceTo(beadCenter), draw.nominalWidth, height, camera.fov, camera.zoom);
-      const next = lineMode(draw.linesOn, px);
-      if (next !== draw.linesOn) {
-        draw.linesOn = next;
+      const next = forcedLod ?? beadLod(draw.lod, px);
+      if (next !== draw.lod) {
+        draw.lod = next;
         flipped = true;
       }
     }
     if (flipped) applyFocus();
+  }
+
+  function beadStats(): { px: number; lod: BeadLod; nominal: number }[] {
+    const height = canvas.clientHeight || 1;
+    const out: { px: number; lod: BeadLod; nominal: number }[] = [];
+    for (const c of chunks) {
+      const draw = c.beads;
+      if (!(draw.nominalWidth > 0) || !draw.group) continue;
+      beadCenter.copy(draw.center);
+      draw.group.localToWorld(beadCenter);
+      out.push({
+        px: beadWidthPx(camera.position.distanceTo(beadCenter), draw.nominalWidth, height, camera.fov, camera.zoom),
+        lod: draw.lod,
+        nominal: draw.nominalWidth,
+      });
+    }
+    return out;
+  }
+
+  /** Move along the current view so the first chunk's bead is `px` pixels wide. The home pose stays put. */
+  function aimBeadPx(px: number): { px: number; lod: BeadLod; nominal: number }[] {
+    const draw = chunks.map((c) => c.beads).find((row) => row.nominalWidth > 0 && row.group);
+    if (draw?.group) {
+      beadCenter.copy(draw.center);
+      draw.group.localToWorld(beadCenter);
+      const height = canvas.clientHeight || 1;
+      const dist = (draw.nominalWidth * height * Math.max(camera.zoom, 1e-6)) / (2 * Math.max(px, 1e-3) * Math.tan((camera.fov * Math.PI) / 360));
+      const dir = camera.position.clone().sub(controls.target);
+      if (dir.lengthSq() < 1e-12) dir.set(1, 0.4, 1);
+      dir.normalize();
+      const offset = controls.target.clone().sub(beadCenter);
+      const b = dir.dot(offset);
+      const c0 = offset.lengthSq() - dist * dist;
+      const disc = b * b - c0;
+      const along = disc > 0 ? -b + Math.sqrt(disc) : dist;
+      camera.position.copy(controls.target).addScaledVector(dir, Math.max(along, 0.05));
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = true;
+    }
+    updateBeadLods();
+    applyFocus();
+    requestRender();
+    return beadStats();
   }
 
   /** True when every object that has beads is closed by walls and by top and bottom skin. */
@@ -856,7 +910,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
 
   function dropChunks(drop: Iterable<ChunkMeshes>) {
     for (const c of drop) {
-      for (const mesh of [...c.beads.box, ...c.beads.face, ...c.beads.line, ...c.travel.meshes]) {
+      for (const mesh of [...c.beads.solid, ...c.beads.line, ...c.travel.meshes]) {
         mesh.removeFromParent();
         mesh.geometry.dispose();
       }
@@ -982,7 +1036,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
         homeTarget.copy(controls.target);
         haveHome = true;
       }
-      updateLineModes();
+      updateBeadLods();
       applyFocus();
       placeSection();
     },
@@ -1177,19 +1231,19 @@ interface ChunkMeshes {
   travel: PointDraw;
 }
 
-/** Instanced bead draws. One box and face pair per visible span, sharing the kind-ordered buffers. */
+/** Instanced bead draws. One solid mesh per visible span (box and face in one geometry), plus a line mesh. */
 interface BeadDraw {
   layouts: KindLayout[];
   xyz: THREE.InstancedInterleavedBuffer;
   style: THREE.InstancedInterleavedBuffer;
   /** Stress and safety factor of the segment starting at each point; −1 has no reading. */
   values: THREE.InstancedInterleavedBuffer;
-  box: THREE.Mesh[];
-  face: THREE.Mesh[];
-  /** Same spans as the boxes, drawn when the beads are under a pixel and a half wide. */
+  /** Box and face together. The face index range is drawn alone in the middle band. */
+  solid: THREE.Mesh[];
+  /** Same spans, drawn when the beads are under a pixel and a half wide. */
   line: THREE.LineSegments[];
-  /** True once this chunk's beads project under the line threshold. Starts false so the framed view stays boxes. */
-  linesOn: boolean;
+  /** Starts as boxes so the framed view is unchanged until the width says otherwise. */
+  lod: BeadLod;
   /** Usual bead width, millimetres. 0 when the chunk has no bead. */
   nominalWidth: number;
   /** Bead bounds centre, in the chunk group's local space. */
@@ -1218,6 +1272,12 @@ const BOX_CORNERS = [0, 1, 0, 0, -1, 0, 1, 1, 0, 1, -1, 0, 0, 1, 1, 0, -1, 1, 1,
 const BOX_INDEX = [1, 3, 2, 1, 2, 0, 5, 6, 7, 5, 4, 6, 0, 2, 6, 0, 6, 4, 1, 7, 3, 1, 5, 7];
 const FACE_CORNERS = [0, INNER_HALF_SCALE, 0, 0, -INNER_HALF_SCALE, 0, 1, INNER_HALF_SCALE, 0, 1, -INNER_HALF_SCALE, 0];
 const FACE_INDEX = [1, 3, 2, 1, 2, 0];
+/** Box corners, then the bright face. One geometry, so a span is one draw. */
+const BEAD_CORNERS = [...BOX_CORNERS, ...FACE_CORNERS];
+const BEAD_SHADE = [...Array<number>(BOX_CORNERS.length / 3).fill(MARGIN_SHADE), ...Array<number>(FACE_CORNERS.length / 3).fill(1)];
+const BEAD_INDEX = [...BOX_INDEX, ...FACE_INDEX.map((index) => index + BOX_CORNERS.length / 3)];
+const FACE_INDEX_START = BOX_INDEX.length;
+const FACE_INDEX_COUNT = FACE_INDEX.length;
 const LINE_CORNERS = [0, 0, 0, 1, 0, 0];
 
 function chunkMeshes(chunk: PreviewChunk, sphere: THREE.Sphere, travel: THREE.Material): ChunkMeshes {
@@ -1227,10 +1287,9 @@ function chunkMeshes(chunk: PreviewChunk, sphere: THREE.Sphere, travel: THREE.Ma
     xyz: new THREE.InstancedInterleavedBuffer(laid.xyz, 3),
     style: new THREE.InstancedInterleavedBuffer(laid.style, STYLE_WORDS),
     values: new THREE.InstancedInterleavedBuffer(new Float32Array((laid.xyz.length / 3) * 2).fill(-1), 2),
-    box: [],
-    face: [],
+    solid: [],
     line: [],
-    linesOn: false,
+    lod: "box",
     nominalWidth: laid.nominalWidth,
     center: new THREE.Vector3(laid.center[0], laid.center[1], laid.center[2]),
     group: null,
@@ -1340,6 +1399,16 @@ function loadStressField(uniforms: Record<string, THREE.IUniform>, cells: Stress
   for (const texture of old) texture.dispose();
 }
 
+function beadGeometry(sphere: THREE.Sphere) {
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setAttribute("corner", new THREE.Float32BufferAttribute(BEAD_CORNERS, 3));
+  geometry.setAttribute("vertShade", new THREE.Float32BufferAttribute(BEAD_SHADE, 1));
+  geometry.setIndex(BEAD_INDEX);
+  geometry.boundingSphere = sphere.clone();
+  geometry.instanceCount = 0;
+  return geometry;
+}
+
 function instanced(corners: number[], index: number[] | null, sphere: THREE.Sphere) {
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setAttribute("corner", new THREE.Float32BufferAttribute(corners, 3));
@@ -1410,6 +1479,7 @@ const LAYER_ALTERNATION = 0.12;
  */
 const PATH_VERTEX = `
 attribute vec3 corner;
+attribute float vertShade;
 attribute vec3 segA;
 attribute vec3 segB;
 attribute vec4 segStyle;
@@ -1421,11 +1491,35 @@ uniform float shade;
 uniform vec4 sectionPlane;
 uniform vec2 centre;
 uniform vec3 layerUp;
+uniform vec2 viewport;
 varying vec3 vColor;
 varying float vSectionDist;
 varying vec3 vPart;
 varying float vLit;
 varying float vStudied;
+vec3 windowAt(vec3 c) {
+  vec3 run = segB - segA;
+  vec3 along = run - layerUp * dot(run, layerUp);
+  float len = length(along);
+  vec3 side = len > 0.0 ? cross(layerUp, along / len) : vec3(0.0);
+  vec3 point = mix(segA, segB, c.x) + side * (segStyle.z * 0.001 * c.y) - layerUp * (segStyle.w * 0.001 * c.z);
+  vec4 clip = projectionMatrix * modelViewMatrix * vec4(point, 1.0);
+  vec3 ndc = clip.xyz / clip.w;
+  vec2 xy = vec2((ndc.x * 0.5 + 0.5) * viewport.x, (ndc.y * 0.5 + 0.5) * viewport.y);
+  return vec3(xy, ndc.z * 0.5 + 0.5);
+}
+float depthSlope(vec3 a, vec3 b, vec3 c) {
+  vec3 p0 = windowAt(a);
+  vec3 p1 = windowAt(b);
+  vec3 p2 = windowAt(c);
+  vec2 e1 = p1.xy - p0.xy;
+  vec2 e2 = p2.xy - p0.xy;
+  float det = e1.x * e2.y - e2.x * e1.y;
+  if (abs(det) < 1e-4) return 0.0;
+  float dzdx = (e2.y * (p1.z - p0.z) - e1.y * (p2.z - p0.z)) / det;
+  float dzdy = (e1.x * (p2.z - p0.z) - e2.x * (p1.z - p0.z)) / det;
+  return max(abs(dzdx), abs(dzdy));
+}
 void main() {
   float slot = floor(segStyle.x / ${KIND_SHIFT.toFixed(1)});
   int kind = int(slot);
@@ -1458,9 +1552,18 @@ void main() {
   vec3 normal = normalize(layerUp * (1.0 - corner.z * ${FLANK_SAG.toFixed(2)}) + outward * tilt);
   vec3 view = normalize(normalMatrix * normal);
   float lit = ${AMBIENT.toFixed(2)} + ${KEY.toFixed(2)} * max(dot(view, ${KEY_DIR}), 0.0) + ${FILL.toFixed(2)} * max(dot(view, ${FILL_DIR}), 0.0);
-  vLit = shade * lit * (1.0 - ${LAYER_ALTERNATION.toFixed(2)} * odd);
+  float beadShade = vertShade > 0.0 ? vertShade : shade;
+  vLit = beadShade * lit * (1.0 - ${LAYER_ALTERNATION.toFixed(2)} * odd);
   vColor = color * vLit;
   gl_Position = projectionMatrix * mvPosition;
+  // The bright face used to be a second mesh with polygonOffset(-2, -2). The same
+  // window-depth pull, from this face triangle, is added at every face vertex.
+  // Box vertices are not moved, so the wide picture stays the box-and-face one.
+  if (vertShade > 0.9) {
+    float slope = depthSlope(vec3(0.0, ${(-INNER_HALF_SCALE).toFixed(2)}, 0.0), vec3(1.0, ${(-INNER_HALF_SCALE).toFixed(2)}, 0.0), vec3(1.0, ${INNER_HALF_SCALE.toFixed(2)}, 0.0));
+    float windowBias = -2.0 * slope - 2.0 / 16777216.0;
+    gl_Position.z += windowBias * 2.0 * gl_Position.w;
+  }
 }`;
 
 const PATH_FRAGMENT = `
@@ -1525,12 +1628,15 @@ function pathMaterial(
   alpha: number,
   params: THREE.ShaderMaterialParameters,
 ) {
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     ...params,
     uniforms: { ...shared, shade: { value: shade }, alpha: { value: alpha } },
     vertexShader: PATH_VERTEX,
     fragmentShader: PATH_FRAGMENT,
   });
+  // A mesh without vertShade (travel, lines) keeps the uniform shade. 0 is that signal.
+  (material.defaultAttributeValues as { vertShade?: number[] }).vertShade = [0];
+  return material;
 }
 
 type Axis = "x" | "y" | "z";

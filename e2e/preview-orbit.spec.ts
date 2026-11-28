@@ -33,6 +33,19 @@ const INFILL = ["sparse", "infill", "solid"];
 /** Dolly steps that take the framed 30 mm view past the line threshold and leave the orbit there. */
 const ZOOM_OUT_STEPS = 12;
 const ZOOM_OUT_DELTA = 150;
+/** Bead width, in pixels, for the wide (box), middle (face) and line pictures and timings. */
+const WIDE_PX = 10;
+const MIDDLE_PX = 2.6;
+const LINE_AIM_PX = 0.8;
+const v3Dir = process.env.LIME_V3_DIR;
+/** Main has no face shape. It still aims to the same widths so the pictures line up. */
+const v3Main = process.env.LIME_V3_MAIN === "1";
+
+interface BeadStat {
+  px: number;
+  lod: string;
+  nominal: number;
+}
 
 function boxStl(size: number): string {
   const p = [
@@ -187,6 +200,23 @@ test("orbit frame cost of Speed, Efficiency and Toughness @perf", async ({ page 
     await orbit(page, 3000);
     const zoomed = await readOrbit(page);
 
+    await reframe(page);
+    const wideStats = await aimBeadPx(page, WIDE_PX);
+    if (!wideStats.length || Math.abs(wideStats[0]!.px - WIDE_PX) / WIDE_PX > 0.08) {
+      throw new Error(`wide aim landed at ${JSON.stringify(wideStats)}, wanted ${WIDE_PX} px`);
+    }
+    const wideAll = await previewFrames(page, REST_MS, true);
+    const wide = frameStats(wideAll.slice(REST_WARMUP));
+    const middleStats = await aimBeadPx(page, MIDDLE_PX);
+    if (!middleStats.length || Math.abs(middleStats[0]!.px - MIDDLE_PX) / MIDDLE_PX > 0.08) {
+      throw new Error(`middle aim landed at ${JSON.stringify(middleStats)}, wanted ${MIDDLE_PX} px`);
+    }
+    const middleAll = await previewFrames(page, REST_MS, true);
+    const middleRest = frameStats(middleAll.slice(REST_WARMUP));
+    await beginOrbit(page);
+    await orbit(page, 3000);
+    const middleOrbit = await readOrbit(page);
+
     if (shotPrefix && card === "toughness") {
       await dollyIn(page);
       await page.evaluate(() => (window as unknown as { __previewReframe?: () => void }).__previewReframe?.());
@@ -209,6 +239,38 @@ test("orbit frame cost of Speed, Efficiency and Toughness @perf", async ({ page 
       await setKinds(page, INFILL, true);
     }
 
+    if (v3Dir && card === "toughness") {
+      await reframe(page);
+      await forceLod(page, null);
+      await aimBeadPx(page, WIDE_PX);
+      await v3shot(page, "wide");
+      for (const px of [5, 4, 3]) {
+        await aimBeadPx(page, px);
+        if (v3Main) {
+          await v3shot(page, `px${px}-box`);
+        } else {
+          await forceLod(page, "box");
+          await v3shot(page, `px${px}-box`);
+          await forceLod(page, "face");
+          await v3shot(page, `px${px}-face`);
+          await forceLod(page, null);
+        }
+      }
+      await aimBeadPx(page, MIDDLE_PX);
+      await v3shot(page, "middle");
+      await aimBeadPx(page, LINE_AIM_PX);
+      const lined = await page.evaluate(() => (window as unknown as { __previewBeadStats?: () => BeadStat[] }).__previewBeadStats?.() ?? []);
+      if (!lined.length || lined.some((row) => row.px > 1.15)) throw new Error(`line aim stayed wide: ${JSON.stringify(lined)}`);
+      await v3shot(page, "lines");
+      await aimBeadPx(page, MIDDLE_PX);
+      await setKinds(page, WALLS, false);
+      await page.locator('#toolRail [data-tool="section"]').click();
+      await expect(page.locator("#sectionOn")).toBeChecked();
+      await settle(page);
+      await v3shot(page, "section");
+      await setKinds(page, WALLS, true);
+    }
+
     out[card] = {
       layers,
       rest,
@@ -219,6 +281,15 @@ test("orbit frame cost of Speed, Efficiency and Toughness @perf", async ({ page 
       orbitZoomed: zoomed,
       infillHidden: hidden,
       zoomOutSteps: ZOOM_OUT_STEPS,
+      wide,
+      wideSamples: wideAll.length,
+      wideStats,
+      widePx: WIDE_PX,
+      middle: middleRest,
+      middleSamples: middleAll.length,
+      middleStats,
+      middlePx: MIDDLE_PX,
+      middleOrbit,
     };
     console.log(`PREVIEW_ORBIT ${card} ${JSON.stringify(out[card])}`);
   }
@@ -322,6 +393,39 @@ async function dragView(page: Page, dyFrac: number) {
   for (let i = 1; i <= steps; i++) await page.mouse.move(cx, cy + (dy * i) / steps);
   await page.mouse.up();
   await settle(page);
+}
+
+async function aimBeadPx(page: Page, px: number): Promise<BeadStat[]> {
+  const stats = await page.evaluate((px) => {
+    const aim = (window as unknown as { __previewAimBeadPx?: (px: number) => BeadStat[] }).__previewAimBeadPx;
+    if (!aim) throw new Error("preview aim hook is missing");
+    return aim(px);
+  }, px);
+  await page.waitForTimeout(500);
+  return stats;
+}
+
+async function forceLod(page: Page, lod: "box" | "face" | "line" | null) {
+  await page.evaluate((lod) => {
+    const force = (window as unknown as { __previewForceLod?: (lod: string | null) => void }).__previewForceLod;
+    if (!force) throw new Error("preview lod hook is missing");
+    force(lod);
+  }, lod);
+  await page.waitForTimeout(300);
+}
+
+function medianPx(stats: BeadStat[]): number {
+  const xs = stats.map((row) => row.px).sort((a, b) => a - b);
+  return xs.length ? xs[Math.floor((xs.length - 1) / 2)]! : 0;
+}
+
+async function v3shot(page: Page, name: string) {
+  if (!v3Dir) return;
+  const dir = path.resolve(v3Dir);
+  fs.mkdirSync(dir, { recursive: true });
+  const stats = await page.evaluate(() => (window as unknown as { __previewBeadStats?: () => BeadStat[] }).__previewBeadStats?.() ?? []);
+  console.log(`V3_SHOT ${name} ${JSON.stringify(stats)}`);
+  await page.locator("#view3d").screenshot({ path: path.join(dir, `${name}.png`) });
 }
 
 async function saveShot(page: Page, name: string) {
