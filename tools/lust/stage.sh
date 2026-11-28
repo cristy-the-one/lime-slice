@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Lays lust's release package (tools/lust/install.sh) out for the installers, beside the MCP server.
 # Usage: tools/lust/stage.sh <package folder> <dest> [zig]
-#   <package folder>  the unpacked lust-<version>-<platform> folder: two levels up from the binary install.sh prints
+#   <package folder>  the unpacked lust-<version>-<platform> folder: two levels up from the binary install.sh prints.
+#                     The Intel dmg passes the x86_64-macos folder (install.sh with LUST_TARGET=x86_64-apple-darwin);
+#                     the folder's name selects that row of LUST_SHA256.
 #   <dest>            the installers use src-tauri/resources/mcp/lust
-#   [zig]             the folder tools/lust/zig.sh prints
+#   [zig]             the folder tools/lust/zig.sh prints (the same LUST_TARGET, so Intel gets the x86_64 zig)
 #
 # The package already has the layout lust runs from (it finds lib/lust from its own executable, so nothing has to be
 # set at run time), and it is copied as it is. This adds zig and the licence names the installers carry:

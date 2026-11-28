@@ -55,7 +55,7 @@ The escapement above was built and run over MCP with `motion_run`: from a 3.5° 
 
 ### Plugins and recipes
 
-A recipe is a short Rust program that builds a part or a whole assembly. The desktop app compiles it with lust 0.3.2. Checks and rebuilds are faster. A recipe kept as a plugin goes into your plugin library, and **Features → Plugins…** (Ctrl+Alt+L) runs it on the open part or as a new one, with a form for its values, a face or an outline you pick, and saved presets. A plugin's step stays live in History: change a value and it is built again. The same panel lists ingredients (shared code), presets, and lessons, the notes an agent left about each kind of step, and `guide {kind}` shows the built-in lessons for that kind after a person's own (25 technique lessons ship). From 7.4.0, a queued step the kernel refuses, and that the recipe never reads, fails the run and nothing is kept, both over MCP and in the Plugins panel. `//! strict: false` was removed after 7.5.1: a recipe that carries it runs strict and gets one note. `guide {topic:"recipes", section:"api"}` lists every public type and function of `lime_recipe`, generated from the crate. Plugins export as one file you can share, and an imported plugin shows its code before its first run. Recipes run in the desktop app and over MCP, not in a plain browser.
+A recipe is a short Rust program that builds a part or a whole assembly. The desktop app compiles it with lust 0.4.0. Checks and rebuilds are faster. A recipe kept as a plugin goes into your plugin library, and **Features → Plugins…** (Ctrl+Alt+L) runs it on the open part or as a new one, with a form for its values, a face or an outline you pick, and saved presets. A plugin's step stays live in History: change a value and it is built again. The same panel lists ingredients (shared code), presets, and lessons, the notes an agent left about each kind of step, and `guide {kind}` shows the built-in lessons for that kind after a person's own (25 technique lessons ship). From 7.4.0, a queued step the kernel refuses, and that the recipe never reads, fails the run and nothing is kept, both over MCP and in the Plugins panel. `//! strict: false` was removed after 7.5.1: a recipe that carries it runs strict and gets one note. `guide {topic:"recipes", section:"api"}` lists every public type and function of `lime_recipe`, generated from the crate. Plugins export as one file you can share, and an imported plugin shows its code before its first run. Recipes run in the desktop app and over MCP, not in a plain browser.
 
 ### Slice
 
@@ -147,7 +147,7 @@ The same web UI draws a phone-sized shell with `?layout=compact`, or Interface l
 
 ## Install
 
-Installers are attached to each GitHub Release: an NSIS installer for Windows, a `.deb` and an `.AppImage` for Linux, and a `.dmg` each for Apple silicon and Intel Macs. They are unsigned, so Windows SmartScreen and macOS Gatekeeper warn on first start. The desktop app carries the engine, Open CASCADE, the MCP server and, except on Intel Macs, the lust compiler that recipes need.
+Installers are attached to each GitHub Release: an NSIS installer for Windows, a `.deb` and an `.AppImage` for Linux, and a `.dmg` each for Apple silicon and Intel Macs. They are unsigned, so Windows SmartScreen and macOS Gatekeeper warn on first start. The desktop app carries the engine, Open CASCADE, the MCP server and the lust compiler that recipes need, on Windows, Linux, Apple silicon and Intel Macs.
 
 ## Run from source
 
@@ -202,7 +202,7 @@ Clipper2 (`clipper2c-sys`) compiles its C++ sources with the Rust `cc` crate. Th
 
 ## Releases
 
-`.github/workflows/release.yml` builds unsigned installers when a tag named `v*` is pushed, and when someone runs the workflow by hand. The artifacts are attached to a **draft** GitHub Release. Linux is a `.deb` plus an `.AppImage` (Ubuntu 24.04). macOS is two `.dmg` files, Apple silicon and Intel, rather than one universal binary; only the Apple silicon one carries lust, which recipes need, because lust's macOS build is proven on arm64 only. Windows is an NSIS installer. The existing CI jobs are unchanged.
+`.github/workflows/release.yml` builds unsigned installers when a tag named `v*` is pushed, and when someone runs the workflow by hand. The artifacts are attached to a **draft** GitHub Release. Linux is a `.deb` plus an `.AppImage` (Ubuntu 24.04). macOS is two `.dmg` files, Apple silicon and Intel, rather than one universal binary. Both carry lust 0.4.0, which recipes need: the Apple silicon dmg has the arm64 package and the Intel dmg has the x86_64 package. Windows is an NSIS installer. The existing CI jobs are unchanged.
 
 These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, and the AppImage is not signed either. Code signing, notarization, and the Tauri updater plugin are not part of this workflow. A later signing setup would fill these secrets; none of them are read today:
 

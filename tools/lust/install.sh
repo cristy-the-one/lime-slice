@@ -4,8 +4,9 @@
 # .sha256 file the release carries, then unpacked. Nothing is built: no Rust toolchain, no C compiler, no tinycc build.
 # Usage: tools/lust/install.sh [dir]   (default ~/.lime-slice/lust-<version>). Prints the lust binary's path last;
 #        its package folder (two levels up) is what tools/lust/stage.sh takes.
-# Hosts: the three lust-lang packages: Windows x86_64 (Git Bash), Linux x86_64, macOS arm64. Intel macOS has none, so
-# the Intel dmg ships without lust.
+# Hosts: Windows x86_64 (Git Bash), Linux x86_64, macOS arm64 and macOS x86_64. LUST_TARGET names another package when
+# this machine is not the one it runs on (the Intel dmg is built on an arm64 runner): a package key (x86_64-macos) or
+# a Rust triple (x86_64-apple-darwin). Unset, the package is this host's.
 # A new lust: tools/lust/pin.sh <version> writes LUST_VERSION and LUST_SHA256 from that release.
 # A lust of your own (an unreleased commit): build it there and name its binary in LIME_LUST; nothing here is needed.
 # LUST_RELEASE_BASE names another place for the packages (a mirror, or file:///… for a package built locally), with
@@ -13,12 +14,27 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 version=$(tr -d '[:space:]' < "$here/LUST_VERSION")
-case "$(uname -s)-$(uname -m)" in
+# LUST_TARGET selects the package. Unset, the package is this host's.
+picked="${LUST_TARGET:-}"
+case "$picked" in
+  "") picked="$(uname -s)-$(uname -m)" ;;
+  x86_64-windows|x86_64-pc-windows-msvc|x86_64-pc-windows-gnu) picked="MINGW64-x86_64" ;;
+  x86_64-linux|x86_64-unknown-linux-gnu) picked="Linux-x86_64" ;;
+  aarch64-macos|aarch64-apple-darwin) picked="Darwin-arm64" ;;
+  x86_64-macos|x86_64-apple-darwin) picked="Darwin-x86_64" ;;
+  *) echo "install.sh: LUST_TARGET '$picked' is not a pinned lust package" >&2; exit 1 ;;
+esac
+case "$picked" in
   MINGW*-x86_64|MSYS*-x86_64|CYGWIN*-x86_64) key=x86_64-windows ext=zip exe=.exe ;;
   Linux-x86_64) key=x86_64-linux ext=tar.gz exe="" ;;
   Darwin-arm64) key=aarch64-macos ext=tar.gz exe="" ;;
+  Darwin-x86_64) key=x86_64-macos ext=tar.gz exe="" ;;
   *) echo "install.sh: lust-lang has no release package for $(uname -s) $(uname -m)" >&2; exit 1 ;;
 esac
+if [ "${1:-}" = "--print-key" ]; then
+  printf '%s\n' "$key"
+  exit 0
+fi
 name="lust-$version-$key"
 want=$(awk -v k="$key" '$1 == k { print $2 }' "$here/LUST_SHA256")
 [ -n "$want" ] || { echo "install.sh: tools/lust/LUST_SHA256 has no line for $key (tools/lust/pin.sh $version writes it)" >&2; exit 1; }

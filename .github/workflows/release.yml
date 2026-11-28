@@ -85,8 +85,8 @@ jobs:
             engine: liblime_mcp_engine.so
             # deb is the local Linux default; the release also builds an AppImage.
             args: --bundles deb,appimage --config src-tauri/tauri.occt.json
-          # macOS is back (6.1.0): lust builds on Apple silicon. The Apple silicon dmg ships lust; the Intel one does
-          # not, because lust's macOS build is proven on arm64 only and this runner is arm64 (see the lust steps).
+          # macOS is back (6.1.0): lust builds on Apple silicon. Both dmgs ship lust 0.4.0. The Intel one is
+          # cross-built on this arm64 runner and stages the x86_64-macos package (see the lust steps).
           - label: macos-arm
             platform: macos-latest
             target: aarch64-apple-darwin
@@ -265,30 +265,30 @@ jobs:
         shell: bash
         run: touch src-tauri/resources/mcp/stable.identity
 
-      # recipe_run builds recipes with lust and its tinycc: lust-lang's release package for this runner, pinned in
+      # recipe_run builds recipes with lust and its tinycc: lust-lang's release package, pinned in
       # tools/lust/LUST_VERSION and checked against tools/lust/LUST_SHA256, not built here. They ship in mcp/lust
-      # beside server.mjs, which finds them there (mcp/recipe.ts findLust). The Intel dmg carries none: lust-lang
-      # has no Intel macOS package. recipe_run answers "Recipes need lust" there.
+      # beside server.mjs, which finds them there (mcp/recipe.ts findLust). The arm64 dmg takes this runner's own
+      # package. The Intel dmg is cross-built here, so it stages the x86_64-macos package (LUST_TARGET) the same way.
       - name: Cache lust
-        if: matrix.label != 'macos-intel'
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/lust
-          key: lust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lust/LUST_VERSION', 'tools/lust/LUST_SHA256', 'tools/lust/install.sh') }}
+          key: lust-${{ runner.os }}-${{ matrix.label == 'macos-intel' && 'X64' || runner.arch }}-${{ hashFiles('tools/lust/LUST_VERSION', 'tools/lust/LUST_SHA256', 'tools/lust/install.sh') }}
 
-      # zig for lust's optimised recipe builds (`--opt=bg`, zig cc): the official release for this runner, checked
-      # against tools/lust/ZIG_SHA256, staged trimmed in mcp/lust/zig by stage.sh.
+      # zig for lust's optimised recipe builds (`--opt=bg`, zig cc): the official release for this package's target,
+      # checked against tools/lust/ZIG_SHA256, staged trimmed in mcp/lust/zig by stage.sh.
       - name: Cache zig
-        if: matrix.label != 'macos-intel'
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/zig
-          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lust/ZIG_VERSION', 'tools/lust/ZIG_SHA256') }}
+          key: zig-${{ runner.os }}-${{ matrix.label == 'macos-intel' && 'X64' || runner.arch }}-${{ hashFiles('tools/lust/ZIG_VERSION', 'tools/lust/ZIG_SHA256', 'tools/lust/zig.sh') }}
 
       - name: Fetch lust and stage it beside the MCP server
-        if: matrix.label != 'macos-intel'
         timeout-minutes: 15
         shell: bash
+        env:
+          # Empty on every label except macos-intel, where install.sh and zig.sh fetch the x86_64 packages.
+          LUST_TARGET: ${{ matrix.label == 'macos-intel' && 'x86_64-apple-darwin' || '' }}
         run: |
           set -euo pipefail
           lust=$(tools/lust/install.sh "$RUNNER_TEMP/lust" | tail -n 1)
@@ -298,6 +298,8 @@ jobs:
 
       # A recipe built and run by the staged copy, with the bundled server's engine; then the same with the staged
       # zig, every build lust's optimised one (LIME_LUST_OPT=now), and the background build landing (recipe-opt).
+      # The Intel dmg's lust is x86_64 and this runner's node is arm64, so the recipe gate stays on the native
+      # packages. The Intel binary's arch and version are checked in CI (MCP server (macOS)).
       - name: Run recipes with the staged lust
         if: matrix.label != 'macos-intel'
         timeout-minutes: 20
