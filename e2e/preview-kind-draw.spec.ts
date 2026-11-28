@@ -52,8 +52,9 @@ test("hiding solid infill leaves its instances out of the preview draw", async (
   await page.waitForTimeout(300);
   const lined = frameStats(await previewFrames(page, 400, true));
   expect(lined.instances).toBeGreaterThan(0);
-  // One draw per span, so the summed instance count matches the boxed frame.
-  // It used to be smaller here only because each boxed span was drawn twice.
+  // Framed beads on this slice sit in the middle band, and the wheel-out lands on lines.
+  // Both draw each span once, so the summed instance count matches. Box mode still
+  // draws the box and the face; this zoom does not reach it.
   expect(lined.instances).toBe(restored.instances);
   for (let i = 0; i < 12; i++) await page.mouse.wheel(0, -200);
   await page.waitForTimeout(300);
