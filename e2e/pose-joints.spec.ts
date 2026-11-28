@@ -110,11 +110,37 @@ test("Link, type a hinge, turn its ring, undo and save the assembled pose", asyn
   await expect(panel.getByLabel("Angle °")).toHaveValue("0");
   await panel.getByRole("button", { name: "Redo", exact: true }).click();
   await expect.poll(async () => Math.abs(Number(await panel.getByLabel("Angle °").inputValue()))).toBeGreaterThan(5);
+  const posed = { name: "posed.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(after)) };
+  const kneeListed = async () => {
+    await page.locator(`#posePanel [data-object='${knee}']`).click();
+    await expect(page.locator("html")).toHaveAttribute("data-stage", "pose");
+    await expect.poll(async () => Math.abs(Number(await page.locator("#posePanel").getByLabel("Angle °").inputValue()))).toBeGreaterThan(5);
+  };
+
+  // Open, then Pose, while the file is still reading. adoptBytes used to switch to Prepare after
+  // that click, and the knee never reached the panel (CI, main run 46140241987).
   await page.reload();
-  await page.locator("#projectFile").setInputFiles({ name: "posed.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(after)) });
+  const projectPack = /assets\/project-pack-[^/]*\.js$/;
+  let releasePack = () => {};
+  const packHeld = new Promise<void>((done) => { releasePack = done; });
+  let packRequests = 0;
+  await page.route(projectPack, async (route) => {
+    packRequests += 1;
+    await packHeld;
+    await route.continue();
+  });
+  await page.locator("#projectFile").setInputFiles(posed);
+  await expect.poll(() => packRequests).toBeGreaterThan(0);
   await page.locator("#tabPose").click();
-  await page.locator(`#posePanel [data-object='${knee}']`).click();
-  await expect.poll(async () => Math.abs(Number(await page.locator("#posePanel").getByLabel("Angle °").inputValue()))).toBeGreaterThan(5);
+  releasePack();
+  await page.unroute(projectPack);
+  await kneeListed();
+
+  // Pose is already open when the same file is read.
+  await page.reload();
+  await page.locator("#tabPose").click();
+  await page.locator("#projectFile").setInputFiles(posed);
+  await kneeListed();
 });
 
 
