@@ -6,11 +6,11 @@
  * the run. A joint whose parent moves is a body only when one of these closures ties its chain; that choice is made
  * in buildSystem.
  */
-import { jointAt, solveAssembly, type Assembly, type Member } from "./assembly.ts";
-import { bodyOf, withMass, type Integrals, type Mat3, type MassBody } from "./mass.ts";
-import { applyPose, IDENTITY_POSE, thenPose, turnDir, type Affine } from "./model-space.ts";
-import { turnInAssembly } from "./pose.ts";
-import { closureGapMm, DRIVE_SPAN, loopFollowerIds, loopJointIds, loopKeyRefusals, loopSentence, relativeResidual, solveLoops } from "./pose-loops.ts";
+import { solveAssembly, type Assembly, type Member } from "./assembly.ts";
+import { bakePiece, PoseRig, type BakedPiece, type BodyMass } from "./loop-rig.ts";
+import { type Integrals } from "./mass.ts";
+import { applyPose, IDENTITY_POSE, turnDir, type Affine } from "./model-space.ts";
+import { closureGapMm, DRIVE_SPAN, loopFollowerIds, loopJointIds, loopKeyRefusals, loopSentence, solveLoops } from "./pose-loops.ts";
 
 /** 1 N·mm in g·mm²/s², the same unit src/dynamics.ts uses. */
 const N_MM = 1e6;
@@ -90,8 +90,6 @@ const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const applyMat = (m: Mat3, v: Vec3): Vec3 => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
-
 function memberOf(assembly: Assembly, id: string): Member | undefined {
   return assembly.members.find((row) => row.object === id);
 }
@@ -120,19 +118,6 @@ function kindOf(assembly: Assembly, id: string): Kind | null {
 /** Degrees (a hinge) or mm (a slide) for a coordinate step `dq`. `g` is ∂(rad or mm)/∂qᵢ. */
 function nativeStep(kind: Kind, g: number, dq: number): number {
   return kind === "hinge" ? (g * dq) / DEG : g * dq;
-}
-
-function writeJoints(assembly: Assembly, values: ReadonlyMap<string, number>): Assembly {
-  let current = assembly;
-  for (const [id, value] of values) {
-    const at = jointAt(memberOf(current, id)?.joint);
-    const delta = value - at;
-    if (!(Math.abs(delta) > 1e-12)) continue;
-    const next = turnInAssembly(current, id, delta);
-    if ("reason" in next) return current;
-    current = next;
-  }
-  return current;
 }
 
 function jointWorld(assembly: Assembly, poses: ReadonlyMap<string, Affine>, id: string): { kind: Kind; axis: Vec3; point: Vec3 } | null {
@@ -228,36 +213,6 @@ function constraintColumns(assembly: Assembly, perDegree: boolean): Columns | nu
   return { ids, columns, error: errors, gap };
 }
 
-/**
- * One Newton step of the dependent joints at a fixed independent joint. The rate update follows the tangent; this puts
- * the pose back on the position constraint so the gap does not accumulate. A step that would move a joint by more than
- * a small correction is left to solveLoops.
- */
-function projectDependents(assembly: Assembly, ids: string[], independent: number): Assembly {
-  const built = constraintColumns(assembly, false);
-  if (!built || built.gap <= 1e-8) return assembly;
-  const kept: number[] = [];
-  const keptCols: number[][] = [];
-  for (let j = 0; j < built.columns.length; j += 1) {
-    if (j === independent) continue;
-    if (relativeResidual(keptCols, built.columns[j]!) > DRIVE_SPAN) { kept.push(j); keptCols.push(built.columns[j]!); }
-  }
-  if (!kept.length) return assembly;
-  const sol = leastSquares(keptCols, built.error.map((value) => -value));
-  if (!sol) return assembly;
-  const values = new Map<string, number>();
-  for (let i = 0; i < kept.length; i += 1) {
-    const j = kept[i]!;
-    const id = ids[j]!;
-    const kind = kindOf(assembly, id);
-    const delta = sol[i]!;
-    if (!Number.isFinite(delta) || Math.abs(delta) > (kind === "slide" ? 0.5 : 0.02)) return assembly;
-    const step = kind === "hinge" ? delta / DEG : delta;
-    values.set(id, jointAt(memberOf(assembly, id)?.joint) + step);
-  }
-  return writeJoints(assembly, values);
-}
-
 /** The numeric jacobian's units: hinge columns per degree, slide columns per mm. For the D-L1 check against `loopNumericJacobian`. */
 export function loopAnalyticColumns(assembly: Assembly): { ids: string[]; columns: number[][] } | { reason: string } {
   const built = constraintColumns(assembly, true);
@@ -265,11 +220,16 @@ export function loopAnalyticColumns(assembly: Assembly): { ids: string[]; column
   return { ids: built.ids, columns: built.columns };
 }
 
+let augScratch = new Float64Array(64);
+let solScratch = new Float64Array(16);
+
 function leastSquares(cols: number[][], rhs: number[]): Float64Array | null {
   const n = cols.length, m = rhs.length;
   if (!n || !m) return null;
   const w = n + 1;
-  const aug = new Float64Array(n * w);
+  if (augScratch.length < n * w) augScratch = new Float64Array(n * w);
+  if (solScratch.length < n) solScratch = new Float64Array(n);
+  const aug = augScratch;
   let scaleA = 0;
   for (let i = 0; i < n; i += 1) {
     const ci = cols[i]!;
@@ -298,7 +258,7 @@ function leastSquares(cols: number[][], rhs: number[]): Float64Array | null {
       for (let c = col; c <= n; c += 1) aug[r * w + c]! -= f * aug[col * w + c]!;
     }
   }
-  const out = new Float64Array(n);
+  const out = solScratch;
   for (let r = 0; r < n; r += 1) out[r] = aug[r * w + n]!;
   return out;
 }
@@ -307,22 +267,86 @@ function leastSquares(cols: number[][], rhs: number[]): Float64Array | null {
  * G with Gᵢ = 1 and J_d G_d = −Jᵢ. A dependent column already in the span of the others is dropped, the same residual
  * test as the kinematic rank. Null when the remaining block cannot cancel the independent column.
  */
+let rhsScratch: number[] = [];
+let residScratch: number[] = [];
+
+function negated(column: ArrayLike<number>): number[] {
+  const m = column.length;
+  if (rhsScratch.length !== m) rhsScratch = new Array<number>(m);
+  for (let i = 0; i < m; i += 1) rhsScratch[i] = -(column[i] ?? 0);
+  return rhsScratch;
+}
+
+let residBuf: number[] = [];
+let workBuf: number[] = [];
+const basisBuf: number[][] = [];
+
+/** `relativeResidual` without a fresh array per column. The same drop and the same ratio. */
+function residualOf(free: number[][], column: number[]): number {
+  const m = column.length;
+  let scale = 0;
+  for (let i = 0; i < m; i += 1) { const v = column[i] ?? 0; scale += v * v; }
+  scale = Math.sqrt(scale);
+  if (!(scale > 1e-15)) return 0;
+  if (residBuf.length !== m) residBuf = column.slice();
+  else for (let i = 0; i < m; i += 1) residBuf[i] = column[i] ?? 0;
+  let biggest = scale;
+  for (const col of free) {
+    let sum = 0;
+    for (let i = 0; i < m; i += 1) { const v = col[i] ?? 0; sum += v * v; }
+    const nrm = Math.sqrt(sum);
+    if (nrm > biggest) biggest = nrm;
+  }
+  const drop = biggest * 1e-8;
+  let bcount = 0;
+  if (workBuf.length !== m) workBuf = new Array<number>(m);
+  for (const source of free) {
+    for (let i = 0; i < m; i += 1) workBuf[i] = source[i] ?? 0;
+    for (let b = 0; b < bcount; b += 1) {
+      const q = basisBuf[b]!;
+      let dot = 0;
+      for (let i = 0; i < m; i += 1) dot += workBuf[i]! * q[i]!;
+      for (let i = 0; i < m; i += 1) workBuf[i]! -= dot * q[i]!;
+    }
+    let vn = 0;
+    for (let i = 0; i < m; i += 1) vn += workBuf[i]! * workBuf[i]!;
+    vn = Math.sqrt(vn);
+    if (vn < drop) continue;
+    let q = basisBuf[bcount];
+    if (!q || q.length !== m) { q = new Array<number>(m); basisBuf[bcount] = q; }
+    const inv = 1 / vn;
+    for (let i = 0; i < m; i += 1) q[i] = workBuf[i]! * inv;
+    bcount += 1;
+  }
+  for (let b = 0; b < bcount; b += 1) {
+    const q = basisBuf[b]!;
+    let dot = 0;
+    for (let i = 0; i < m; i += 1) dot += residBuf[i]! * q[i]!;
+    for (let i = 0; i < m; i += 1) residBuf[i]! -= dot * q[i]!;
+  }
+  let rn = 0;
+  for (let i = 0; i < m; i += 1) rn += residBuf[i]! * residBuf[i]!;
+  return Math.sqrt(rn) / scale;
+}
+
 function reducedG(columns: number[][], independent: number): Float64Array | null {
   const n = columns.length;
   const G = new Float64Array(n);
   G[independent] = 1;
-  const rhs = columns[independent]!.map((value) => -value);
+  const rhs = negated(columns[independent]!);
   const kept: number[] = [];
   const keptCols: number[][] = [];
   for (let j = 0; j < n; j += 1) {
     if (j === independent) continue;
-    if (relativeResidual(keptCols, columns[j]!) > DRIVE_SPAN) { kept.push(j); keptCols.push(columns[j]!); }
+    if (residualOf(keptCols, columns[j]!) > DRIVE_SPAN) { kept.push(j); keptCols.push(columns[j]!); }
   }
   const scaleRhs = Math.hypot(...rhs);
   if (!kept.length) return scaleRhs < 1e-8 ? G : null;
   const sol = leastSquares(keptCols, rhs);
   if (!sol) return null;
-  const resid = rhs.slice();
+  if (residScratch.length !== rhs.length) residScratch = rhs.slice();
+  else for (let r = 0; r < rhs.length; r += 1) residScratch[r] = rhs[r]!;
+  const resid = residScratch;
   kept.forEach((j, i) => {
     G[j] = sol[i]!;
     const col = keptCols[i]!;
@@ -337,48 +361,7 @@ function reducedG(columns: number[][], independent: number): Float64Array | null
 function driverOk(columns: number[][], independent: number): boolean {
   const free: number[][] = [];
   columns.forEach((column, j) => { if (j !== independent) free.push(column); });
-  return relativeResidual(free, columns[independent]!) <= DRIVE_SPAN;
-}
-
-interface MassEval { M: number[][]; Q: number[] }
-
-function massAt(poses: ReadonlyMap<string, Affine>, pieces: readonly MassPiece[], grams: number): MassBody {
-  const mass = bodyOf(pieces.map((piece) => ({ integrals: piece.integrals, densityGCm3: piece.density, pose: thenPose(piece.local, poses.get(piece.member) ?? IDENTITY_POSE) })));
-  return grams > 0 && mass.massG > 0 && grams !== mass.massG ? withMass(mass, grams) : mass;
-}
-
-/** Joint-space M(q) and gravity's Q. Pieces of one body move together; a joint moves a body when it is that body or above it. */
-function massMatrix(assembly: Assembly, ids: string[], bodies: ReadonlyMap<string, BodyLike>, pieces: ReadonlyMap<string, MassPiece[]>, g: number): MassEval {
-  const poses = solveAssembly(assembly, () => IDENTITY_POSE).poses;
-  const n = ids.length;
-  const M = Array.from({ length: n }, () => new Array<number>(n).fill(0));
-  const Q = new Array<number>(n).fill(0);
-  const down: Vec3 = [0, 0, -g];
-  for (const id of bodies.keys()) {
-    const body = bodies.get(id)!;
-    const rows = pieces.get(id);
-    if (!rows?.length) continue;
-    const mass = massAt(poses, rows, body.massG);
-    const ancestors = new Set(chain(assembly, id));
-    const Jv: Vec3[] = [];
-    const Jw: Vec3[] = [];
-    for (const jointId of ids) {
-      if (!ancestors.has(jointId)) { Jv.push([0, 0, 0]); Jw.push([0, 0, 0]); continue; }
-      const world = jointWorld(assembly, poses, jointId);
-      if (!world) { Jv.push([0, 0, 0]); Jw.push([0, 0, 0]); continue; }
-      if (world.kind === "slide") { Jv.push(world.axis); Jw.push([0, 0, 0]); }
-      else { Jv.push(cross(world.axis, sub(mass.centreMm, world.point))); Jw.push(world.axis); }
-    }
-    for (let i = 0; i < n; i += 1) {
-      Q[i]! += mass.massG * dot(Jv[i]!, down);
-      for (let j = i; j < n; j += 1) {
-        const value = mass.massG * dot(Jv[i]!, Jv[j]!) + dot(Jw[i]!, applyMat(mass.inertiaGmm2, Jw[j]!));
-        M[i]![j]! += value;
-        if (i !== j) M[j]![i]! += value;
-      }
-    }
-  }
-  return { M, Q };
+  return residualOf(free, columns[independent]!) <= DRIVE_SPAN;
 }
 
 function quad(G: ArrayLike<number>, M: number[][]): number {
@@ -392,7 +375,7 @@ function quad(G: ArrayLike<number>, M: number[][]): number {
   return sum;
 }
 
-function dotG(G: ArrayLike<number>, Q: number[]): number {
+function dotG(G: ArrayLike<number>, Q: ArrayLike<number>): number {
   let sum = 0;
   for (let i = 0; i < Q.length; i += 1) sum += G[i]! * Q[i]!;
   return sum;
@@ -422,15 +405,193 @@ function coriolisForce(Q: number, dMr: number, Mr: number, v0: number, h: number
 
 interface State { columns: number[][]; G: Float64Array; M: number[][]; Q: number[]; Mr: number; gap: number }
 
-function evaluate(assembly: Assembly, ids: string[], independent: number, bodies: ReadonlyMap<string, BodyLike>, pieces: ReadonlyMap<string, MassPiece[]>, g: number): State | null {
-  const columns = constraintColumns(assembly, false);
-  if (!columns) return null;
-  const G = reducedG(columns.columns, independent);
-  if (!G || !driverOk(columns.columns, independent)) return null;
-  const mass = massMatrix(assembly, ids, bodies, pieces, g);
-  const Mr = quad(G, mass.M);
+interface EvalBuf {
+  cols: number[][];
+  error: number[];
+  M: number[][];
+  Q: number[];
+  Jv: Float64Array;
+  Jw: Float64Array;
+  applied: Float64Array;
+  mass: BodyMass;
+}
+
+function makeBuf(n: number, m: number): EvalBuf {
+  return {
+    cols: Array.from({ length: n }, () => new Array<number>(m).fill(0)),
+    error: new Array<number>(m).fill(0),
+    M: Array.from({ length: n }, () => new Array<number>(n).fill(0)),
+    Q: new Array<number>(n).fill(0),
+    Jv: new Float64Array(n * 3),
+    Jw: new Float64Array(n * 3),
+    applied: new Float64Array(3),
+    mass: { mass: 0, c: new Float64Array(3), inertia: new Float64Array(9) },
+  };
+}
+
+function rowCount(assembly: Assembly): number {
+  let m = 0;
+  for (const closure of assembly.closures ?? []) m += closure.kind === "line" && closure.b.along ? 2 : 3;
+  return m;
+}
+
+const spa = new Float64Array(3);
+const spb = new Float64Array(3);
+const sva = new Float64Array(3);
+const svb = new Float64Array(3);
+const saxis = new Float64Array(3);
+const spoint = new Float64Array(3);
+const sat = new Float64Array(3);
+const salong = new Float64Array(3);
+const sspin = new Float64Array(3);
+let jAx = new Float64Array(48);
+let jPt = new Float64Array(48);
+
+/** Unit axis and pivot of every loop joint, once per pose. */
+function cacheFrames(rig: PoseRig, n: number): void {
+  if (jAx.length < n * 3) { jAx = new Float64Array(n * 3); jPt = new Float64Array(n * 3); }
+  for (let j = 0; j < n; j += 1) {
+    rig.jointWorld(rig.jointMember(j), saxis, spoint);
+    jAx[j * 3] = saxis[0]!; jAx[j * 3 + 1] = saxis[1]!; jAx[j * 3 + 2] = saxis[2]!;
+    jPt[j * 3] = spoint[0]!; jPt[j * 3 + 1] = spoint[1]!; jPt[j * 3 + 2] = spoint[2]!;
+  }
+}
+
+/** ∂(point)/∂q for loop joint `joint`, mm per radian or mm per mm. Zero when the joint does not move `member`. */
+function rateInto(rig: PoseRig, member: number, x: number, y: number, z: number, joint: number, out: Float64Array): void {
+  if (member < 0 || !rig.drives(member, joint)) { out[0] = 0; out[1] = 0; out[2] = 0; return; }
+  const o = joint * 3;
+  const ax = jAx[o]!, ay = jAx[o + 1]!, az = jAx[o + 2]!;
+  rig.pointAt(member, x, y, z, sat, 0);
+  if (rig.jointKind(joint) === 2) { out[0] = ax; out[1] = ay; out[2] = az; return; }
+  const dx = sat[0]! - jPt[o]!, dy = sat[1]! - jPt[o + 1]!, dz = sat[2]! - jPt[o + 2]!;
+  out[0] = ay * dz - az * dy;
+  out[1] = az * dx - ax * dz;
+  out[2] = ax * dy - ay * dx;
+}
+
+/** Analytic ∂Φ/∂q into reused columns, per radian or per mm. Returns the greatest closure gap, mm. */
+function columnsFromRig(rig: PoseRig, assembly: Assembly, cols: number[][], error: number[]): number {
+  const closures = assembly.closures ?? [];
+  const n = cols.length;
+  cacheFrames(rig, n);
+  let row = 0, gap = 0;
+  for (const closure of closures) {
+    const a = rig.memberOf(closure.a.member), b = rig.memberOf(closure.b.member);
+    const aa = closure.a.at, bb = closure.b.at;
+    rig.pointAt(a, aa[0], aa[1], aa[2], spa, 0);
+    rig.pointAt(b, bb[0], bb[1], bb[2], spb, 0);
+    const dx = spa[0]! - spb[0]!, dy = spa[1]! - spb[1]!, dz = spa[2]! - spb[2]!;
+    const line = closure.kind === "line" && closure.b.along ? closure.b.along : null;
+    const width = line ? 2 : 3;
+    if (!line) { error[row] = dx; error[row + 1] = dy; error[row + 2] = dz; }
+    else {
+      rig.dirAt(b, line[0], line[1], line[2], salong);
+      const s = dx * salong[0]! + dy * salong[1]! + dz * salong[2]!;
+      const rx = dx - salong[0]! * s, ry = dy - salong[1]! * s, rz = dz - salong[2]! * s;
+      const basis = lineBasis(salong as unknown as Vec3);
+      error[row] = basis.u[0] * rx + basis.u[1] * ry + basis.u[2] * rz;
+      error[row + 1] = basis.v[0] * rx + basis.v[1] * ry + basis.v[2] * rz;
+    }
+    for (let j = 0; j < n; j += 1) {
+      rateInto(rig, a, aa[0], aa[1], aa[2], j, sva);
+      rateInto(rig, b, bb[0], bb[1], bb[2], j, svb);
+      const ddx = sva[0]! - svb[0]!, ddy = sva[1]! - svb[1]!, ddz = sva[2]! - svb[2]!;
+      const col = cols[j]!;
+      if (!line) { col[row] = ddx; col[row + 1] = ddy; col[row + 2] = ddz; }
+      else {
+        const spins = rig.jointKind(j) === 1 && rig.drives(b, j);
+        if (spins) {
+          const o = j * 3;
+          sspin[0] = jAx[o + 1]! * salong[2]! - jAx[o + 2]! * salong[1]!;
+          sspin[1] = jAx[o + 2]! * salong[0]! - jAx[o]! * salong[2]!;
+          sspin[2] = jAx[o]! * salong[1]! - jAx[o + 1]! * salong[0]!;
+        } else { sspin[0] = 0; sspin[1] = 0; sspin[2] = 0; }
+        const pair = lineRate(salong as unknown as Vec3, [dx, dy, dz], [ddx, ddy, ddz], sspin as unknown as Vec3);
+        col[row] = pair[0];
+        col[row + 1] = pair[1];
+      }
+    }
+    let sum = 0;
+    for (let k = 0; k < width; k += 1) sum += (error[row + k] ?? 0) ** 2;
+    gap = Math.max(gap, Math.sqrt(sum));
+    row += width;
+  }
+  return gap;
+}
+
+function massFromRig(rig: PoseRig, bodies: ReadonlyMap<string, BodyLike>, baked: ReadonlyMap<string, BakedPiece[]>, g: number, buf: EvalBuf): void {
+  const n = buf.Q.length;
+  const M = buf.M, Q = buf.Q;
+  for (let i = 0; i < n; i += 1) {
+    Q[i] = 0;
+    for (let j = 0; j < n; j += 1) M[i]![j] = 0;
+  }
+  const { Jv, Jw, applied, mass } = buf;
+  cacheFrames(rig, n);
+  for (const id of bodies.keys()) {
+    const body = bodies.get(id)!;
+    const rows = baked.get(id);
+    if (!rows?.length) continue;
+    const member = rig.memberOf(id);
+    rig.massOf(rows, body.massG, mass);
+    for (let j = 0; j < n; j += 1) {
+      const jv = j * 3;
+      if (member < 0 || !rig.drives(member, j)) {
+        Jv[jv] = 0; Jv[jv + 1] = 0; Jv[jv + 2] = 0;
+        Jw[jv] = 0; Jw[jv + 1] = 0; Jw[jv + 2] = 0;
+        continue;
+      }
+      const o = j * 3;
+      const ax = jAx[o]!, ay = jAx[o + 1]!, az = jAx[o + 2]!;
+      if (rig.jointKind(j) === 2) {
+        Jv[jv] = ax; Jv[jv + 1] = ay; Jv[jv + 2] = az;
+        Jw[jv] = 0; Jw[jv + 1] = 0; Jw[jv + 2] = 0;
+      } else {
+        const dx = mass.c[0]! - jPt[o]!, dy = mass.c[1]! - jPt[o + 1]!, dz = mass.c[2]! - jPt[o + 2]!;
+        Jv[jv] = ay * dz - az * dy;
+        Jv[jv + 1] = az * dx - ax * dz;
+        Jv[jv + 2] = ax * dy - ay * dx;
+        Jw[jv] = ax; Jw[jv + 1] = ay; Jw[jv + 2] = az;
+      }
+    }
+    const I = mass.inertia;
+    for (let i = 0; i < n; i += 1) {
+      const iv = i * 3;
+      Q[i]! += mass.mass * Jv[iv + 2]! * -g;
+      for (let j = i; j < n; j += 1) {
+        const jv = j * 3;
+        const vx = Jv[iv]! * Jv[jv]! + Jv[iv + 1]! * Jv[jv + 1]! + Jv[iv + 2]! * Jv[jv + 2]!;
+        const wx = Jw[jv]!, wy = Jw[jv + 1]!, wz = Jw[jv + 2]!;
+        applied[0] = I[0]! * wx + I[1]! * wy + I[2]! * wz;
+        applied[1] = I[3]! * wx + I[4]! * wy + I[5]! * wz;
+        applied[2] = I[6]! * wx + I[7]! * wy + I[8]! * wz;
+        const ww = Jw[iv]! * applied[0]! + Jw[iv + 1]! * applied[1]! + Jw[iv + 2]! * applied[2]!;
+        const value = mass.mass * vx + ww;
+        M[i]![j]! += value;
+        if (i !== j) M[j]![i]! += value;
+      }
+    }
+  }
+}
+
+/** G, M(q) and the gap at the rig's current pose. Columns stay in `buf` for the caller that projects. */
+function poseState(rig: PoseRig, assembly: Assembly, independent: number, bodies: ReadonlyMap<string, BodyLike>, baked: ReadonlyMap<string, BakedPiece[]>, g: number, buf: EvalBuf): State | null {
+  const gap = columnsFromRig(rig, assembly, buf.cols, buf.error);
+  const G = reducedG(buf.cols, independent);
+  if (!G || !driverOk(buf.cols, independent)) return null;
+  massFromRig(rig, bodies, baked, g, buf);
+  const Mr = quad(G, buf.M);
   if (!(Mr > 0) || !Number.isFinite(Mr)) return null;
-  return { columns: columns.columns, G, M: mass.M, Q: mass.Q, Mr, gap: columns.gap };
+  return { columns: buf.cols, G, M: buf.M, Q: buf.Q, Mr, gap };
+}
+
+function bakeBodies(rig: PoseRig, pieces: ReadonlyMap<string, MassPiece[]>): Map<string, BakedPiece[]> {
+  const out = new Map<string, BakedPiece[]>();
+  for (const [id, rows] of pieces) {
+    out.set(id, rows.map((piece) => bakePiece(piece.integrals, piece.local, piece.density, rig.memberOf(piece.member))));
+  }
+  return out;
 }
 
 function round(value: number, digits: number): number {
@@ -453,10 +614,11 @@ class LoopRuntime implements LoopModel {
   gap: number;
   stopped: string | null = null;
   broke = false;
+  private rig: PoseRig;
   private readonly index: number;
   private readonly kinds: Kind[];
   private readonly bodies: ReadonlyMap<string, BodyLike>;
-  private readonly pieces: ReadonlyMap<string, MassPiece[]>;
+  private readonly baked: ReadonlyMap<string, BakedPiece[]>;
   private readonly g: number;
   private readonly names: (id: string) => string;
   private readonly coord: CoordLike;
@@ -464,21 +626,32 @@ class LoopRuntime implements LoopModel {
   /** Torque on a hinge, g·mm²/s², in that hinge's sense. Mapped through G each step. */
   private readonly torqueJoint: number;
   private readonly torque: number;
-  private snap = new Map<string, number>();
+  private readonly buf: EvalBuf;
+  private readonly snapQ: Float64Array;
+  private readonly workQ: Float64Array;
+  private readonly projQ: Float64Array;
+  private readonly plusQ: Float64Array;
+  private readonly heldMass: BodyMass;
+  private readonly anyDrive: boolean;
+  private readonly anyHeld: boolean;
+  private readonly forceQ: Float64Array;
+  private endQ: Float64Array | null = null;
+  private endG: Float64Array | null = null;
   private savedInertia = 0;
   private savedTorque = 0;
   private G0: Float64Array | null = null;
   private Gmid: Float64Array | null = null;
   private h = 0;
 
-  constructor(assembly: Assembly, ids: string[], independent: string, bodies: ReadonlyMap<string, BodyLike>, pieces: ReadonlyMap<string, MassPiece[]>, g: number, names: (id: string) => string, coord: CoordLike, lead: BodyLike, torqueJoint: number, torque: number, gap: number) {
+  constructor(assembly: Assembly, ids: string[], independent: string, bodies: ReadonlyMap<string, BodyLike>, baked: ReadonlyMap<string, BakedPiece[]>, g: number, names: (id: string) => string, coord: CoordLike, lead: BodyLike, torqueJoint: number, torque: number, gap: number, rig: PoseRig) {
     this.assembly = assembly;
+    this.rig = rig;
     this.jointIds = ids;
     this.independent = independent;
     this.index = ids.indexOf(independent);
     this.kinds = ids.map((id) => kindOf(assembly, id) ?? "hinge");
     this.bodies = bodies;
-    this.pieces = pieces;
+    this.baked = baked;
     this.g = g;
     this.names = names;
     this.coord = coord;
@@ -486,23 +659,28 @@ class LoopRuntime implements LoopModel {
     this.torqueJoint = torqueJoint;
     this.torque = torque;
     this.gap = gap;
+    this.buf = makeBuf(ids.length, rowCount(assembly));
+    this.snapQ = new Float64Array(ids.length);
+    this.workQ = new Float64Array(ids.length);
+    this.projQ = new Float64Array(ids.length);
+    this.plusQ = new Float64Array(ids.length);
+    this.forceQ = new Float64Array(ids.length);
+    this.heldMass = { mass: 0, c: new Float64Array(3), inertia: new Float64Array(9) };
+    this.anyDrive = [...bodies.values()].some((body) => body.drives);
+    this.anyHeld = [...bodies.values()].some((body) => !body.drives);
   }
 
   potential(drive: boolean): number {
-    const poses = solveAssembly(this.assembly, () => IDENTITY_POSE).poses;
+    if (drive ? !this.anyDrive : !this.anyHeld) return 0;
     let sum = 0;
     for (const body of this.bodies.values()) {
       if (body.drives !== drive) continue;
-      const rows = this.pieces.get(body.object);
-      if (!rows) continue;
-      const mass = massAt(poses, rows, body.massG);
-      sum += mass.massG * this.g * mass.centreMm[2];
+      const rows = this.baked.get(body.object);
+      if (!rows?.length) continue;
+      this.rig.massOf(rows, body.massG, this.heldMass);
+      sum += this.heldMass.mass * this.g * this.heldMass.c[2]!;
     }
     return sum;
-  }
-
-  private read(): Map<string, number> {
-    return new Map(this.jointIds.map((id) => [id, jointAt(memberOf(this.assembly, id)?.joint)]));
   }
 
   private nativeOf(q: number): number {
@@ -510,19 +688,40 @@ class LoopRuntime implements LoopModel {
     return this.lead.start + q * per;
   }
 
+  private sameQ(a: Float64Array, b: Float64Array): boolean {
+    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  /** G and the gap at the rig's pose. Reuses the previous step's finish when the joints have not moved. */
+  private eval(): State | null {
+    return poseState(this.rig, this.assembly, this.index, this.bodies, this.baked, this.g, this.buf);
+  }
+
   private vRef: number | null = null;
 
   begin(step: LoopStep, h: number): boolean {
     this.broke = false;
     this.h = h;
-    this.snap = this.read();
+    // A caller may replace the assembly between steps (a test that opens a pin). The rig then follows the new joints.
+    if (this.rig.assembly !== this.assembly) {
+      this.rig = new PoseRig(this.assembly, this.jointIds);
+      this.endG = null;
+    }
+    this.rig.read(this.snapQ);
     this.savedInertia = this.coord.inertia;
     this.savedTorque = this.coord.torque;
     this.vRef = step.v[0] ?? 0;
-    const state = evaluate(this.assembly, this.jointIds, this.index, this.bodies, this.pieces, this.g);
+    if (this.endQ && this.endG && this.sameQ(this.endQ, this.snapQ)) {
+      this.G0 = this.endG;
+      return true;
+    }
+    const state = this.eval();
     if (!state) {
+      this.rig.publish();
       this.stopped = withTime(loopSentence(this.assembly, this.independent, this.names, { gap: this.gap, closure: this.assembly.closures?.[0] }), step.t);
       this.G0 = null;
+      this.endG = null;
       return false;
     }
     this.G0 = state.G;
@@ -531,39 +730,73 @@ class LoopRuntime implements LoopModel {
   }
 
   restore(): void {
-    this.assembly = writeJoints(this.assembly, this.snap);
+    this.rig.write(this.snapQ);
+    this.rig.publish();
+    this.endG = null;
     this.coord.inertia = this.savedInertia;
     this.coord.torque = this.savedTorque;
     this.broke = false;
   }
 
-  private shift(base: Assembly, baseValues: ReadonlyMap<string, number>, G: Float64Array, eps: number): Assembly {
-    const values = new Map(baseValues);
-    this.jointIds.forEach((id, j) => values.set(id, (baseValues.get(id) ?? 0) + nativeStep(this.kinds[j]!, G[j]!, eps)));
-    return writeJoints(base, values);
+  /** One Newton step of the dependents, matching `projectDependents`: drop a redundant column, and skip a large correction. */
+  private project(): void {
+    const gap = columnsFromRig(this.rig, this.assembly, this.buf.cols, this.buf.error);
+    if (gap <= 1e-8) return;
+    const kept: number[] = [];
+    const keptCols: number[][] = [];
+    for (let j = 0; j < this.jointIds.length; j += 1) {
+      if (j === this.index) continue;
+      if (residualOf(keptCols, this.buf.cols[j]!) > DRIVE_SPAN) { kept.push(j); keptCols.push(this.buf.cols[j]!); }
+    }
+    if (!kept.length) return;
+    const rhs = negated(this.buf.error);
+    const sol = leastSquares(keptCols, rhs);
+    if (!sol) return;
+    this.rig.read(this.projQ);
+    for (let i = 0; i < kept.length; i += 1) {
+      const delta = sol[i]!;
+      const kind = this.kinds[kept[i]!]!;
+      if (!Number.isFinite(delta) || Math.abs(delta) > (kind === "slide" ? 0.5 : 0.02)) return;
+    }
+    for (let i = 0; i < kept.length; i += 1) {
+      const j = kept[i]!;
+      this.projQ[j] = this.projQ[j]! + (this.kinds[j] === "hinge" ? sol[i]! / DEG : sol[i]!);
+    }
+    this.rig.write(this.projQ);
+  }
+
+  private shift(base: Float64Array, G: Float64Array, eps: number): void {
+    for (let j = 0; j < base.length; j += 1) this.plusQ[j] = base[j]! + nativeStep(this.kinds[j]!, G[j]!, eps);
+    this.rig.write(this.plusQ);
   }
 
   forces(step: LoopStep, q: ArrayLike<number>, out: Float64Array): void {
     const G0 = this.G0;
     if (!G0) { this.broke = true; this.stop(step.t); return; }
     const v = step.v[0] ?? 0;
-    const midValues = new Map(this.snap);
-    midValues.set(this.independent, this.nativeOf(q[0] ?? 0));
-    this.jointIds.forEach((id, j) => {
-      if (id === this.independent) return;
-      midValues.set(id, (this.snap.get(id) ?? 0) + 0.5 * this.h * nativeStep(this.kinds[j]!, G0[j]!, v));
-    });
-    this.assembly = projectDependents(writeJoints(this.assembly, midValues), this.jointIds, this.index);
-    const mid = evaluate(this.assembly, this.jointIds, this.index, this.bodies, this.pieces, this.g);
+    this.workQ.set(this.snapQ);
+    this.workQ[this.index] = this.nativeOf(q[0] ?? 0);
+    for (let j = 0; j < this.workQ.length; j += 1) {
+      if (j === this.index) continue;
+      this.workQ[j] = this.snapQ[j]! + 0.5 * this.h * nativeStep(this.kinds[j]!, G0[j]!, v);
+    }
+    this.rig.write(this.workQ);
+    this.project();
+    const mid = this.eval();
     if (!mid) { this.broke = true; this.stop(step.t); return; }
     this.Gmid = mid.G;
-    const plus = evaluate(this.shift(this.assembly, midValues, mid.G, MASS_EPS), this.jointIds, this.index, this.bodies, this.pieces, this.g);
-    const minus = evaluate(this.shift(this.assembly, midValues, mid.G, -MASS_EPS), this.jointIds, this.index, this.bodies, this.pieces, this.g);
+    this.forceQ.set(mid.Q);
+    // The derivative is about the tangent midpoint, as the assembly path was: the projection corrects the pose Mr is
+    // read at, and the shift is applied to the unprojected values. Q is copied first: the buffer is reused by the shifts.
+    this.shift(this.workQ, mid.G, MASS_EPS);
+    const plus = this.eval();
+    this.shift(this.workQ, mid.G, -MASS_EPS);
+    const minus = this.eval();
     const dMr = plus && minus ? (plus.Mr - minus.Mr) / (2 * MASS_EPS) : 0;
     const reducedTorque = this.torqueJoint >= 0 ? mid.G[this.torqueJoint]! * this.torque : 0;
     // Mᵣ a = Gᵀ Q − ½ (∂Mᵣ/∂q) v². v² is v₀² − v₀v₁ + v₁², the value that cancels the step's kinetic change
     // when Mᵣ varies; v₀² alone leaves a drift that halves with dt. Q already has gravity.
-    const force = coriolisForce(dotG(mid.G, mid.Q) + reducedTorque, dMr, mid.Mr, v, this.h);
+    const force = coriolisForce(dotG(mid.G, this.forceQ) + reducedTorque, dMr, mid.Mr, v, this.h);
     this.coord.torque = reducedTorque;
     step.setReduced(0, mid.Mr);
     out[0] = force;
@@ -575,18 +808,20 @@ class LoopRuntime implements LoopModel {
     if (!G0 || !Gmid) { this.broke = true; this.restore(); return true; }
     const v0 = this.vRef ?? 0;
     const v1 = v[0] ?? 0;
-    const values = new Map(this.snap);
-    values.set(this.independent, this.nativeOf(q[0] ?? 0));
-    this.jointIds.forEach((id, j) => {
-      if (id === this.independent) return;
+    this.workQ.set(this.snapQ);
+    this.workQ[this.index] = this.nativeOf(q[0] ?? 0);
+    for (let j = 0; j < this.workQ.length; j += 1) {
+      if (j === this.index) continue;
       const moved = 0.5 * h * nativeStep(this.kinds[j]!, G0[j]!, v0) + 0.5 * h * nativeStep(this.kinds[j]!, Gmid[j]!, v1);
-      values.set(id, (this.snap.get(id) ?? 0) + moved);
-    });
-    this.assembly = projectDependents(writeJoints(this.assembly, values), this.jointIds, this.index);
-    let state = evaluate(this.assembly, this.jointIds, this.index, this.bodies, this.pieces, this.g);
-    let gap = state?.gap ?? closureGapMm(this.assembly, () => IDENTITY_POSE);
+      this.workQ[j] = this.snapQ[j]! + moved;
+    }
+    this.rig.write(this.workQ);
+    this.project();
+    let state = this.eval();
+    let gap = state?.gap ?? this.gapOfAssembly();
     if (gap > CLOSE_MM) {
       const before = this.held(state?.Mr ?? this.coord.inertia, v1);
+      this.rig.publish();
       const solved = solveLoops(this.assembly, { driven: new Set([this.independent]), names: this.names });
       this.projections += 1;
       if (solved.gap > FAIL_MM) {
@@ -596,17 +831,17 @@ class LoopRuntime implements LoopModel {
         return true;
       }
       this.assembly = solved.assembly;
-      state = evaluate(this.assembly, this.jointIds, this.index, this.bodies, this.pieces, this.g);
+      this.rig = new PoseRig(this.assembly, this.jointIds);
+      state = this.eval();
       if (!state) {
-        const sentence = loopSentence(this.snapAssembly(), this.independent, this.names, solved.cause, solved.assembly);
+        const sentence = loopSentence(this.posedSnap(), this.independent, this.names, solved.cause, solved.assembly);
         this.restore();
         this.stopped = withTime(sentence, step.t);
         return true;
       }
       gap = state.gap;
       const after = this.held(state.Mr, v1);
-      const work = before - after;
-      step.ledger.out.projection = (step.ledger.out.projection ?? 0) + work;
+      step.ledger.out.projection = (step.ledger.out.projection ?? 0) + (before - after);
     }
     if (!state) {
       this.restore();
@@ -614,19 +849,30 @@ class LoopRuntime implements LoopModel {
       return true;
     }
     this.gap = gap;
+    this.rig.publish();
+    if (!this.endQ) this.endQ = new Float64Array(this.snapQ.length);
+    this.rig.read(this.endQ);
+    this.endG = state.G;
     step.setReduced(0, state.Mr);
     return false;
   }
 
-  /** The pose the step started from, for a sentence after `restore` has put the joints back. */
-  private snapAssembly(): Assembly {
-    return writeJoints(this.assembly, this.snap);
+  private gapOfAssembly(): number {
+    this.rig.publish();
+    return closureGapMm(this.assembly, () => IDENTITY_POSE);
+  }
+
+  /** The pose the step started from, posed onto the assembly for a sentence. */
+  private posedSnap(): Assembly {
+    this.rig.write(this.snapQ);
+    this.rig.publish();
+    return this.assembly;
   }
 
   /** The step cannot be taken. The sentence quotes the last held pose, and the run stops. */
   private stop(t: number): void {
     if (this.stopped) return;
-    this.stopped = withTime(loopSentence(this.snapAssembly(), this.independent, this.names, { gap: this.gap, closure: this.assembly.closures?.[0] }), t);
+    this.stopped = withTime(loopSentence(this.posedSnap(), this.independent, this.names, { gap: this.gap, closure: this.assembly.closures?.[0] }), t);
   }
 
   /** Kinetic plus the bodies' potential. A drive weight's fall is booked by the stepper, not here. */
@@ -677,7 +923,9 @@ export function reducedLoop(assembly: Assembly, bodies: BodyLike[], pieces: Read
   const index = ids.indexOf(picked);
   if (index < 0) return { reason: `${lead.name} is not a joint of this loop.` };
   const byId = new Map(bodies.map((body) => [body.object, body]));
-  const state = evaluate(owned, ids, index, byId, pieces, g);
+  const rig = new PoseRig(owned, ids);
+  const baked = bakeBodies(rig, pieces);
+  const state = poseState(rig, owned, index, byId, baked, g, makeBuf(ids.length, rowCount(owned)));
   if (!state) return { reason: loopSentence(owned, picked, names, { gap: closureGapMm(owned, () => IDENTITY_POSE), closure: owned.closures?.[0] }) };
   if (inputs.friction > 0 && lead.kind === "hinge") {
     lead.pinLoadG = lead.massG;
@@ -697,6 +945,6 @@ export function reducedLoop(assembly: Assembly, bodies: BodyLike[], pieces: Read
   };
   const jointIndex = torqueJoint === -2 ? ids.indexOf(driveBody!.object) : -1;
   coord.torque = jointIndex >= 0 ? state.G[jointIndex]! * torque : 0;
-  const loop = new LoopRuntime(owned, ids, picked, byId, pieces, g, names, coord, lead, jointIndex, torque, state.gap);
+  const loop = new LoopRuntime(owned, ids, picked, byId, baked, g, names, coord, lead, jointIndex, torque, state.gap, rig);
   return { coords: [coord], notes, loop };
 }

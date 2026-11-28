@@ -7,7 +7,8 @@ import { jointAt, solveAssembly, type Assembly, type Closure, type Member } from
 import { box } from "./box-mesh.ts";
 import { buildSystem, runLoop, Stepper, type DynamicsInputs, type DynPart } from "./dynamics.ts";
 import { loopAnalyticColumns } from "./loop-dynamics.ts";
-import { prepareMotion } from "./motion.ts";
+import { motionJob, prepareMotion, type MotionReport } from "./motion.ts";
+import { sampleAnimation } from "./pose-anim.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
 import { closureGapMm, loopNumericJacobian, solveLoops } from "./pose-loops.ts";
 import { moveSlide, turnHinge, turnInAssembly } from "./pose.ts";
@@ -199,8 +200,45 @@ const refused = built({ id: "r", name: "R", members: [frame, { object: "x", pare
 check("a moving joint with no closure is still refused", "reason" in refused && refused.reason.includes("is hinged on x, which moves"), "reason" in refused ? refused.reason : "built");
 
 const slider = crankSlider(100);
-const motion = prepareMotion(slider, [], { densityGCm3: PLA }, (id) => id);
-check("prepareMotion still refuses a loop", "reason" in motion && motion.reason === "Loops are not simulated yet.", "reason" in motion ? motion.reason : "ran");
+const motion = prepareMotion(slider, partsOf(slider), { densityGCm3: PLA, friction: 0, viscous: 0 }, (id) => id);
+check("prepareMotion accepts a crank-slider loop", !("reason" in motion), "reason" in motion ? motion.reason : "ran");
+
+function finishJob(prepared: ReturnType<typeof prepareMotion>): MotionReport | { reason: string } {
+  if ("reason" in prepared) return prepared;
+  const job = motionJob(prepared, (id) => id);
+  for (;;) {
+    const step = job.next();
+    if (step.done) return step.value;
+  }
+}
+
+{
+  const prepared = prepareMotion(slider, partsOf(slider), { densityGCm3: PLA, friction: 0, viscous: 0, seconds: 0.15, sweep: false, fps: 20, drive: { member: "crank", torqueNmm: 1 } }, (id) => id);
+  const report = finishJob(prepared);
+  check("a crank-slider run plays back", !("reason" in report) && !!report.animation, "reason" in report ? report.reason : "no keys");
+  if (!("reason" in report) && report.animation) {
+    const keyed = new Set(report.animation.keys.flatMap((key) => Object.keys(key.set ?? {})));
+    check("playback keys the crank, and the ram and the link follow", keyed.has("crank") && !keyed.has("Ram") && !keyed.has("Link L"), [...keyed].join(","));
+    const played = sampleAnimation(report.animation, slider, () => IDENTITY_POSE, partsOf(slider).map((part) => ({ object: part.object, name: part.name, positions: part.positions as Float32Array })), { interference: false });
+    if ("issues" in played) check("playback samples the crank-slider", false, JSON.stringify(played.issues));
+    else {
+      const startRam = jointAt(slider.members.find((member) => member.object === "Ram")?.joint);
+      const startLink = jointAt(slider.members.find((member) => member.object === "Link L")?.joint);
+      let worst = 0, ramMoved = 0, linkMoved = 0;
+      for (const frame of played.frames) {
+        const theta = jointAt(frame.assembly.members.find((member) => member.object === "crank")?.joint);
+        const travel = jointAt(frame.assembly.members.find((member) => member.object === "Ram")?.joint);
+        const link = jointAt(frame.assembly.members.find((member) => member.object === "Link L")?.joint);
+        worst = Math.max(worst, Math.abs(travel - zrOf(theta)), closureGapMm(frame.assembly, () => IDENTITY_POSE));
+        ramMoved = Math.max(ramMoved, Math.abs(travel - startRam));
+        linkMoved = Math.max(linkMoved, Math.abs(link - startLink));
+      }
+      console.log(`playback: ${played.frames.length} frames, ram moved ${ramMoved.toFixed(3)} mm, link moved ${linkMoved.toFixed(3)}°, worst pin or ram error ${worst.toExponential(3)} mm`);
+      check("playback moves the ram and the link and holds the pin", ramMoved > 0.5 && linkMoved > 0.5 && worst <= 0.01, `ram ${ramMoved} link ${linkMoved} worst ${worst}`);
+    }
+    check("a loop run says the pins are frictionless and the links are rigid", report.leftOut.includes("closure pins are frictionless") && report.leftOut.includes("the links are rigid"), report.leftOut.join(" | "));
+  }
+}
 
 for (const [label, assembly] of [["crank-slider", slider], ["four-bar", fourBar()], ["line slot", lineSlot()], ["twin-pin", twinPress(120)]] as const) {
   const err = columnError(assembly);
@@ -275,6 +313,17 @@ for (const row of full) {
       check("dead point keeps the crank on its branch", crank > 140 && crank < 280, String(crank));
       check("dead point held the pin up to the stop", run.maxGap <= 0.01, String(run.maxGap));
     }
+  }
+  const dead = crankSlider(140);
+  const reported = finishJob(prepareMotion(dead, partsOf(dead), { densityGCm3: PLA, friction: 0, viscous: 0, seconds: 1, sweep: false, fps: 10, drive: { member: "Ram", weightG: 400 } }, (id) => id));
+  if ("reason" in reported) check("dead point motion_run", false, reported.reason);
+  else {
+    const said = reported.sentences.join(" ");
+    const keyed = new Set((reported.animation?.keys ?? []).flatMap((key) => Object.keys(key.set ?? {})));
+    console.log(`dead-point motion: ${said}`);
+    console.log(`dead-point keys: ${[...keyed].join(",")}`);
+    check("motion_run stops a dead point with its sentence", said.includes("dead point"), said);
+    check("playback keys the ram when the ram is the coordinate", keyed.has("Ram"), [...keyed].join(","));
   }
 }
 

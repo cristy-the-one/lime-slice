@@ -4,12 +4,14 @@
  * Skips without LIME_OCCT_BRIDGE, the MCP addon, or lust; in CI LIME_RECIPE_REQUIRED=1 makes a missing one a failure.
  */
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpus, platform, release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { jointAt } from "../src/assembly.ts";
-import { applyPose, seatLift, type Affine } from "../src/model-space.ts";
+import { buildSystem, Stepper } from "../src/dynamics.ts";
+import { applyPose, seatLift, thenPose, type Affine } from "../src/model-space.ts";
+import { sampleAnimation, type PoseAnimation } from "../src/pose-anim.ts";
 import type { Vec3 } from "../src/model-tree.ts";
 import type { AnimationPart } from "../src/pose-anim.ts";
 import { runAnimation } from "./animation-run.ts";
@@ -134,6 +136,91 @@ if (played.result.warnings.length) console.log(played.result.warnings.map((warni
 check("every frame keeps each link pin within 0.01 mm of the ram pin", worstPin <= 0.01, worstPin);
 check("every frame's ram pin height matches zr(θ) within 0.01 mm", worstTravel <= 0.01, worstTravel);
 check("no collision warnings", collisions.length === 0, collisions.length);
+
+// D-L2: motion_run drives the lever for 2 s. D7 budgets the 40,000-step run (dt 5e-5), not the dt/2 repeat motion_run also does.
+const leverAtStart = jointAt(assembly.members.find((member) => member.object === leverId)?.joint);
+const machine = `${platform()} ${release()}, Node ${process.version}, ${cpus().length} cores, ${cpus()[0]?.model ?? "unknown"}`;
+console.log(`can-press motion machine: ${machine}`);
+const dynParts = assembly.members.map((member) => {
+  const row = session.objects.find((object) => object.id === member.object) as PlateObject | undefined;
+  if (!row) throw new Error(`missing member ${member.object}`);
+  const solid = !!row.solid && row.solid.positions.length >= 9;
+  return solid
+    ? { object: row.id, name: row.name, positions: row.solid!.positions, pose: row.modelPose }
+    : { object: row.id, name: row.name, positions: row.source, pose: thenPose(seatLift(row.seatMm), row.modelPose), frame: row.modelPose };
+});
+const nameOf = (id: string) => session.objects.find((object) => object.id === id)?.name ?? id;
+const TORQUE = 50;
+function press40k(): { ms: number; stopped: string | null; gap: number } {
+  const sys = buildSystem(assembly, dynParts, { densityGCm3: 1.24, friction: 0, pinRadiusMm: 1.5, restitution: 0, viscous: 0, drive: { member: leverId, torqueNmm: TORQUE } }, nameOf);
+  if ("reason" in sys || !sys.loop) return { ms: NaN, stopped: "reason" in sys ? sys.reason : "no loop", gap: NaN };
+  const stepper = new Stepper(sys, 5e-5);
+  const t0 = performance.now();
+  for (let i = 0; i < 40000; i += 1) stepper.step();
+  return { ms: performance.now() - t0, stopped: sys.loop.stopped, gap: sys.loop.gap };
+}
+const warm = press40k();
+check("the warm-up 40,000-step run holds the loop", warm.stopped === null, warm.stopped ?? "");
+const samples: number[] = [];
+for (let trial = 0; trial < 5; trial += 1) {
+  const row = press40k();
+  samples.push(row.ms);
+  check(`40,000-step trial ${trial + 1} holds the loop`, row.stopped === null, row.stopped ?? "");
+}
+const ordered = [...samples].sort((a, b) => a - b);
+const medianMs = ordered[Math.floor(ordered.length / 2)]!;
+console.log(`CAN_PRESS_STEP command=node --experimental-strip-types mcp/can-press.test.ts samplesMs=${samples.map((ms) => ms.toFixed(1)).join(",")} medianMs=${medianMs.toFixed(1)} perStepUs=${((medianMs / 40000) * 1000).toFixed(3)} warmupMs=${warm.ms.toFixed(1)}`);
+const onCiLinux = (process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true") && platform() === "linux";
+if (onCiLinux) check("40,000 steps of the lever-torque run finish in under 1 s", medianMs < 1000, medianMs);
+else console.log("the 1 s budget is asserted on CI's Linux runner; this machine only prints it");
+
+const waitMotion = async (reply: Record<string, unknown>): Promise<Record<string, unknown>> => {
+  let current = reply;
+  while (current.status === "running" && typeof current.job === "string") current = await session.call("slice_wait", { job: current.job, timeoutS: 120 });
+  return current;
+};
+const motionStarted = performance.now();
+const motion = await waitMotion(await session.call("motion_run", { object: leverId, seconds: 2, friction: 0, viscous: 0, sweep: false, density: 1.24, keys: true, fps: 10, drive: { member: leverId, torque: TORQUE } }));
+const motionMs = performance.now() - motionStarted;
+console.log(`CAN_PRESS_MOTION wallMs=${motionMs.toFixed(1)} (motion_run, 2 s at dt and at dt/2) ok=${motion.ok} verdict=${motion.verdict}`);
+check("motion_run accepts the can press", motion.ok === true, motion.reason ?? motion.sentences ?? motion);
+const said = Array.isArray(motion.sentences) ? motion.sentences.join(" ") : "";
+check("the 2 s run is not stopped by the loop", motion.ok === true && !said.includes("dead point") && !said.includes("cannot close"), said);
+const leftOut = Array.isArray(motion.leftOut) ? motion.leftOut.join(" ") : "";
+check("the reply says the pins are frictionless and the links are rigid", leftOut.includes("closure pins are frictionless") && leftOut.includes("the links are rigid"), leftOut);
+const leverAfterRun = jointAt(session.assemblies[0]?.members.find((member) => member.object === leverId)?.joint);
+check("motion_run does not write the joints back", Math.abs(leverAfterRun - leverAtStart) < 1e-9, [leverAtStart, leverAfterRun]);
+const animation = motion.animation as PoseAnimation | undefined;
+check("motion_run returns keys", !!animation && animation.keys.length > 2, animation ? animation.keys.length : "none");
+if (animation) {
+  const keyed = new Set(animation.keys.flatMap((key) => Object.keys(key.set ?? {})));
+  check("the keys name the lever", keyed.has("Lever"), [...keyed].join(","));
+  const played = sampleAnimation(animation, assembly, poseOf, parts);
+  if ("issues" in played) check("the motion keys sample in Pose", false, JSON.stringify(played.issues));
+  else {
+    let worstPinRun = 0, worstZr = 0, leverMin = Infinity, leverMax = -Infinity, ramMin = Infinity, ramMax = -Infinity, linkMin = Infinity, linkMax = -Infinity;
+    for (const frame of played.frames) {
+      const angle = jointAt(frame.assembly.members.find((member) => member.object === leverId)?.joint);
+      const travel = jointAt(frame.assembly.members.find((member) => member.object === ramId)?.joint);
+      const link = jointAt(frame.assembly.members.find((member) => member.object === linkIds[0])?.joint);
+      leverMin = Math.min(leverMin, angle); leverMax = Math.max(leverMax, angle);
+      ramMin = Math.min(ramMin, travel); ramMax = Math.max(ramMax, travel);
+      linkMin = Math.min(linkMin, link); linkMax = Math.max(linkMax, link);
+      const height = ramZ(TH0 + angle);
+      for (const closure of frame.assembly.closures ?? []) {
+        worstPinRun = Math.max(worstPinRun, pinError(frame.poses, closure));
+        if (closure.a.member === ramId || closure.b.member === ramId) worstZr = Math.max(worstZr, Math.abs(ramPinZ(frame.poses, closure) - height));
+      }
+    }
+    const collisionsRun = played.warnings.filter((warning) => /intersect|overlap/i.test(warning.reason));
+    console.log(`CAN_PRESS_MOTION frames=${played.frames.length} leverSpanDeg=${(leverMax - leverMin).toFixed(3)} ramSpanMm=${(ramMax - ramMin).toFixed(3)} linkSpanDeg=${(linkMax - linkMin).toFixed(3)} worstPinMm=${worstPinRun} worstRamVsZrMm=${worstZr} collisionWarnings=${collisionsRun.length}`);
+    if (collisionsRun.length) console.log(collisionsRun.map((warning) => warning.reason).join("\n"));
+    check("every motion frame keeps each pin within 0.01 mm", worstPinRun <= 0.01, worstPinRun);
+    check("every motion frame's ram matches zr(θ) within 0.05 mm", worstZr <= 0.05, worstZr);
+    check("the lever, the ram and a link move in the playback", leverMax - leverMin > 5 && ramMax - ramMin > 0.5 && linkMax - linkMin > 0.5, [leverMax - leverMin, ramMax - ramMin, linkMax - linkMin]);
+    check("the motion playback has no collision warnings", collisionsRun.length === 0, collisionsRun.length);
+  }
+}
 
 const linkBefore = linkIds.map((id) => jointAt(assembly.members.find((member) => member.object === id)?.joint));
 const ramBefore = jointAt(ram?.joint);

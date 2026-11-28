@@ -574,6 +574,11 @@ export class Stepper {
   readonly system: System;
   readonly h: number;
   readonly g: number;
+  /** Reused step vectors for a loop, so a step does not allocate q and v. Two slots, because the stored ones are the next step's start. */
+  private loopSlot = 0;
+  private loopQ: [Float64Array, Float64Array] | null = null;
+  private loopV: [Float64Array, Float64Array] | null = null;
+  private loopQm: Float64Array | null = null;
 
   constructor(system: System, h: number, q0?: ArrayLike<number>, v0?: ArrayLike<number>, g = G_MM_S2) {
     this.system = system;
@@ -665,12 +670,31 @@ export class Stepper {
     const q0 = this.q, v0 = this.v;
     const torque0 = this.torqueWork;
     if (loop && !loop.begin(this, h)) { loop.restore(); return; }
-    const qm = new Float64Array(n);
+    let qm: Float64Array;
+    let v: Float64Array;
+    let q: Float64Array;
+    if (loop) {
+      if (!this.loopQ || this.loopQ[0].length !== n) {
+        this.loopQ = [new Float64Array(this.q), new Float64Array(n)];
+        this.loopV = [new Float64Array(this.v), new Float64Array(n)];
+        this.loopQm = new Float64Array(n);
+        this.q = this.loopQ[0];
+        this.v = this.loopV[0];
+        this.loopSlot = 0;
+      }
+      const next = 1 - this.loopSlot;
+      qm = this.loopQm!;
+      v = this.loopV![next]!;
+      q = this.loopQ[next]!;
+    } else {
+      qm = new Float64Array(n);
+      v = new Float64Array(n);
+      q = new Float64Array(n);
+    }
     for (let c = 0; c < n; c += 1) qm[c] = q0[c]! + 0.5 * h * v0[c]!;
     const f = this.f;
     this.forces(qm, f);
     if (loop?.broke) { loop.restore(); return; }
-    const v = new Float64Array(n);
     for (let c = 0; c < n; c += 1) {
       const coord = system.coords[c]!;
       const free = v0[c]! + h * f[c]! * this.inv[c]!;
@@ -689,7 +713,7 @@ export class Stepper {
       let closing = false;
       for (const row of rows) if (row.kind === "normal" && row.gap !== undefined && row.gap > CLOSING) closing = true;
       let changes = closing;
-      if (!changes) {
+      if (!changes && system.elements.some((element) => element.signature)) {
         const end = new Float64Array(n);
         for (let c = 0; c < n; c += 1) end[c] = q0[c]! + h * v0[c]!;
         for (const element of system.elements) if (element.signature && element.signature(q0) !== element.signature(end)) { changes = true; break; }
@@ -702,26 +726,25 @@ export class Stepper {
       }
     }
     // Normal rows first, then friction, then the bounds.
-    const order = rows.map((_, i) => i).sort((a, b) => rank(rows[a]!) - rank(rows[b]!));
-    const p = new Float64Array(rows.length);
-    if (rows.length) solveRows(rows, order, p, v, v0, this.inv, system.restitution, h);
-    // The work each impulse did, over the step's mean velocity: together they close the energy balance exactly. (Booking
-    // each Gauss-Seidel update's kinetic-energy change instead was tried for 2.8: from the free velocity it charges a
-    // held ratchet h²F²/2M a step, 5x the drive's work; measured from half the force's increment it closes the balance but
-    // splits coupled rows arbitrarily, a drum's pin going negative. Neither is used.)
-    this.lastRows = [];
-    for (let k = 0; k < rows.length; k += 1) {
-      if (p[k] === 0) continue;
-      const row = rows[k]!;
-      let w = 0;
-      for (let c = 0; c < n; c += 1) w += row.j[c]! * (v[c]! + v0[c]!) * 0.5;
-      this.add(row.ledger, -p[k]! * w);
-      this.lastRows.push({ row, p: p[k]! });
+    this.lastRows.length = 0;
+    if (rows.length) {
+      const order = rows.map((_, i) => i).sort((a, b) => rank(rows[a]!) - rank(rows[b]!));
+      const p = new Float64Array(rows.length);
+      solveRows(rows, order, p, v, v0, this.inv, system.restitution, h);
+      // The work each impulse did, over the step's mean velocity: together they close the energy balance exactly.
+      for (let k = 0; k < rows.length; k += 1) {
+        if (p[k] === 0) continue;
+        const row = rows[k]!;
+        let w = 0;
+        for (let c = 0; c < n; c += 1) w += row.j[c]! * (v[c]! + v0[c]!) * 0.5;
+        this.add(row.ledger, -p[k]! * w);
+        this.lastRows.push({ row, p: p[k]! });
+      }
     }
-    const q = new Float64Array(n);
     for (let c = 0; c < n; c += 1) q[c] = qm[c]! + 0.5 * h * v[c]!;
     for (let c = 0; c < n; c += 1) this.torqueWork += system.coords[c]!.torque * (q[c]! - q0[c]!);
     if (loop && loop.finish(this, q, v, h)) { this.torqueWork = torque0; return; }
+    if (loop) this.loopSlot = 1 - this.loopSlot;
     this.q = q;
     this.v = v;
     for (const element of system.elements) element.after?.(q);
