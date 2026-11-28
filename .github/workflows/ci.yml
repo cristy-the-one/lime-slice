@@ -1345,7 +1345,8 @@ jobs:
           node --experimental-strip-types mcp/scenario.test.ts
           node --experimental-strip-types mcp/stdio.test.ts
 
-      # lust-lang packages lust for Apple silicon (tools/lust/install.sh fetches it; there is no Intel macOS package).
+      # This job's recipes use the arm64 package (tools/lust/install.sh on this runner). The step below stages
+      # the Intel dmg's x86_64 package the same way release.yml does, and checks the binary.
       - name: Cache lust
         uses: actions/cache@v6
         with:
@@ -1355,6 +1356,43 @@ jobs:
       - name: Fetch lust
         timeout-minutes: 5
         run: echo "LIME_LUST=$(tools/lust/install.sh "$RUNNER_TEMP/lust")" >> "$GITHUB_ENV"
+
+      # The Intel dmg stages this package on the arm64 release runner (release.yml, LUST_TARGET). No installer is built.
+      # lipo and file must say x86_64, and the staged binary must print the pinned version (0.4.0).
+      - name: Stage the Intel macOS lust package
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          pinned=$(tr -d '[:space:]' < tools/lust/LUST_VERSION)
+          echo "pinned version: $pinned"
+          test "$pinned" = "0.4.0"
+          dest="$RUNNER_TEMP/lust-intel-stage"
+          rm -rf "$dest"
+          lust=$(LUST_TARGET=x86_64-apple-darwin tools/lust/install.sh "$RUNNER_TEMP/lust-intel" | tail -n 1)
+          zig=$(LUST_TARGET=x86_64-apple-darwin bash tools/lust/zig.sh "$RUNNER_TEMP/zig-intel" | tail -n 1)
+          package=$(basename "$(dirname "$(dirname "$lust")")")
+          echo "package: $package"
+          case "$package" in
+            *x86_64-macos) ;;
+            *) echo "install.sh staged $package, not the x86_64-macos package"; exit 1 ;;
+          esac
+          tools/lust/stage.sh "$(dirname "$(dirname "$lust")")" "$dest" "$zig"
+          bin="$dest/bin/lust"
+          archs=$(lipo -archs "$bin")
+          echo "lipo -archs: $archs"
+          test "$archs" = "x86_64"
+          kind=$(file "$bin")
+          echo "file: $kind"
+          case "$kind" in
+            *x86_64*) ;;
+            *) echo "file does not say x86_64"; exit 1 ;;
+          esac
+          ver=$("$bin" --version)
+          echo "lust --version: $ver"
+          case "$ver" in
+            *"$pinned"*) ;;
+            *) echo "staged lust says '$ver', not $pinned"; exit 1 ;;
+          esac
 
       - name: Recipes
         env:

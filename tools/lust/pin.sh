@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pins a lust-lang release: writes tools/lust/LUST_VERSION and tools/lust/LUST_SHA256 from the .sha256 files the
-# release carries for its three packages (Windows x86_64, Linux x86_64, macOS arm64).
+# release carries for its four packages (Windows x86_64, Linux x86_64, macOS arm64, macOS x86_64).
 # Usage: tools/lust/pin.sh <version>   (0.3.0, not v0.3.0)
 # Run it once when moving to a new lust, look at the diff, and commit both files. From then on install.sh takes only
 # a package with these hashes, so a release whose assets are replaced later no longer installs.
@@ -12,7 +12,7 @@ version=${version#v}
 base=${LUST_RELEASE_BASE:-https://github.com/cristy-the-one/lust-lang/releases/download}
 tmp=$(mktemp)
 trap 'rm -f "$tmp" "$tmp.one"' EXIT
-for pair in x86_64-windows:zip x86_64-linux:tar.gz aarch64-macos:tar.gz; do
+for pair in x86_64-windows:zip x86_64-linux:tar.gz aarch64-macos:tar.gz x86_64-macos:tar.gz; do
   key=${pair%%:*}
   file="lust-$version-$key.${pair##*:}"
   curl -fsSL --retry 5 --retry-delay 5 -o "$tmp.one" "$base/v$version/$file.sha256"

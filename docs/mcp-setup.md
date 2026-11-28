@@ -63,7 +63,7 @@ The setup is the same. Only the paths differ:
 - macOS: `/Applications/Lime Slice.app/Contents/Resources/mcp/server.mjs`. Claude Desktop's config is `~/Library/Application Support/Claude/claude_desktop_config.json`.
 - Linux (`.deb`): `/usr/lib/Lime Slice/mcp/server.mjs`. Claude Desktop's config is `~/.config/Claude/claude_desktop_config.json`.
 
-Paths use forward slashes. Set `LIME_MCP_WORKSPACE` the same way. Recipes on Linux need the C headers of `libc6-dev`: the `.deb` installs it, and an AppImage user runs `sudo apt install libc6-dev`. The Apple silicon macOS app ships lust, so recipes run there as on Linux and Windows. The Intel macOS app has no recipes: it ships without lust, and `recipe_run` answers that it needs lust.
+Paths use forward slashes. Set `LIME_MCP_WORKSPACE` the same way. Recipes on Linux need the C headers of `libc6-dev`: the `.deb` installs it, and an AppImage user runs `sudo apt install libc6-dev`. Both macOS apps ship lust, so recipes run there as on Linux and Windows.
 
 ### What it does
 
