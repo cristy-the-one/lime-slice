@@ -1851,13 +1851,15 @@ jobs:
           print("macOS log check: no Open CASCADE header warning and no deprecation warning in the bridge")
           PY
 
+      # --no-fail-fast is cargo's flag: a failing binary does not skip the rest. The geometry
+      # failures 8.0.2 adds stay asserted; the log has to list every one (docs/plan-occt-8.md D4, O3).
       - name: Test lime-model and lime-model-occt
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = "Windows" ]; then
             export PATH="$OCCT_ROOT/bin:$OCCT_ROOT/lib:$PATH"
           fi
-          cargo test -p lime-model -p lime-model-occt --locked -- --nocapture
+          cargo test --no-fail-fast -p lime-model -p lime-model-occt --locked -- --nocapture
 
       - name: Load the bridge from the bundled layout without PATH
         if: runner.os == 'Windows'
