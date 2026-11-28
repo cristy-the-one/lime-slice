@@ -1861,8 +1861,10 @@ jobs:
           fi
           cargo test --no-fail-fast -p lime-model -p lime-model-occt --locked -- --nocapture
 
+      # always(): a failing crate test must not skip the load. The OS check keeps
+      # this Windows-only; Linux and macOS have no bundled-layout step.
       - name: Load the bridge from the bundled layout without PATH
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         shell: pwsh
         run: |
           cargo build -p lime-model-occt --locked
@@ -1877,7 +1879,7 @@ jobs:
           cargo test -p lime-model-load --test bundled_layout --locked -- --nocapture
 
       - name: STEP import regression through the loaded bridge
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         shell: pwsh
         run: |
           $bundle = Join-Path $PWD "target/step-occt"
