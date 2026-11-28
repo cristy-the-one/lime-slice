@@ -881,7 +881,14 @@ export function animationOf(p: Prepared, keys: { t: number; q: number[] }[], fps
   }
   return {
     fps,
-    keys: keys.map((row) => ({ t: round(row.t, 9), set: Object.fromEntries(chosen.map(({ body }) => [rigName(body.object), body.start + jointRate(body) * row.q[body.coord]!])) })),
+    // A stop can leave the coordinate a fraction of a step past the joint's limit. A key outside the limits is refused
+    // when Pose samples it, so the key sits on the limit.
+    keys: keys.map((row) => ({ t: round(row.t, 9), set: Object.fromEntries(chosen.map(({ body }) => {
+      let value = body.start + jointRate(body) * row.q[body.coord]!;
+      if (body.min !== undefined && value < body.min) value = body.min;
+      if (body.max !== undefined && value > body.max) value = body.max;
+      return [rigName(body.object), value];
+    })) })),
   };
 }
 

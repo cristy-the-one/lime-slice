@@ -150,7 +150,8 @@ const dynParts = assembly.members.map((member) => {
     : { object: row.id, name: row.name, positions: row.source, pose: thenPose(seatLift(row.seatMm), row.modelPose), frame: row.modelPose };
 });
 const nameOf = (id: string) => session.objects.find((object) => object.id === id)?.name ?? id;
-const TORQUE = 50;
+// 50 N·mm lost to the lever's weight and sat on the −5° stop. This drives the lever through the stroke.
+const TORQUE = 2000;
 function press40k(): { ms: number; stopped: string | null; gap: number } {
   const sys = buildSystem(assembly, dynParts, { densityGCm3: 1.24, friction: 0, pinRadiusMm: 1.5, restitution: 0, viscous: 0, drive: { member: leverId, torqueNmm: TORQUE } }, nameOf);
   if ("reason" in sys || !sys.loop) return { ms: NaN, stopped: "reason" in sys ? sys.reason : "no loop", gap: NaN };

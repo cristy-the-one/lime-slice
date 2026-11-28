@@ -240,6 +240,21 @@ function finishJob(prepared: ReturnType<typeof prepareMotion>): MotionReport | {
   }
 }
 
+{
+  const limited = {
+    ...slider,
+    members: slider.members.map((member) => member.object === "crank" && member.joint?.kind === "hinge" ? { ...member, joint: { ...member.joint, min: 90, max: 110 } } : member),
+  };
+  const stopped = finishJob(prepareMotion(limited, partsOf(limited), { densityGCm3: PLA, friction: 0, viscous: 0, seconds: 0.2, sweep: false, fps: 20, drive: { member: "crank", torqueNmm: 5 } }, (id) => id));
+  check("a joint stop still returns keys", !("reason" in stopped) && !!stopped.animation, "reason" in stopped ? stopped.reason : "no keys");
+  if (!("reason" in stopped) && stopped.animation) {
+    const angles = stopped.animation.keys.map((key) => key.set?.crank).filter((value): value is number => typeof value === "number");
+    const played = sampleAnimation(stopped.animation, limited, () => IDENTITY_POSE, partsOf(limited).map((part) => ({ object: part.object, name: part.name, positions: part.positions as Float32Array })), { interference: false });
+    console.log(`stop keys: ${angles.map((angle) => angle.toFixed(4)).join(", ")}`);
+    check("a key held on a joint stop stays inside the limits and samples", angles.every((angle) => angle >= 90 && angle <= 110) && angles.some((angle) => angle === 110) && !("issues" in played), "issues" in played ? JSON.stringify(played.issues) : angles);
+  }
+}
+
 for (const [label, assembly] of [["crank-slider", slider], ["four-bar", fourBar()], ["line slot", lineSlot()], ["twin-pin", twinPress(120)]] as const) {
   const err = columnError(assembly);
   console.log(`${label} analytic against numeric jacobian: max |Δ| ${err.worst.toExponential(3)} mm per degree or mm (${err.joints})`);
