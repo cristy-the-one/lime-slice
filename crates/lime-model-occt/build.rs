@@ -49,6 +49,7 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/fault.cpp");
     println!("cargo:rerun-if-changed=cpp/text.cpp");
     println!("cargo:rerun-if-changed=cpp/kernel.h");
+    println!("cargo:rerun-if-changed=cpp/occt_compat.h");
     let Ok(root) = env::var("OCCT_ROOT") else {
         return;
     };

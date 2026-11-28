@@ -57,8 +57,9 @@ mod occt {
                 .map_err(|_| "Open CASCADE version is not UTF-8".to_string())?
                 .to_string()
         };
-        if !version.starts_with("7.9") {
-            return Err(format!("Open CASCADE version {version} is not 7.9"));
+        // 7.9.2 is what the release links. 8.0.2 is the preview job (docs/plan-occt-8.md O2).
+        if !(version.starts_with("7.9") || version.starts_with("8.0")) {
+            return Err(format!("Open CASCADE version {version} is not 7.9 or 8.0"));
         }
         Ok(Session { version })
     }

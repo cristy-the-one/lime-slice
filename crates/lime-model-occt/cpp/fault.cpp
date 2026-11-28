@@ -141,10 +141,8 @@ void on_fault(int signal, siginfo_t* info, void* context) {
         sigemptyset(&unblock);
         sigaddset(&unblock, signal);
         pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
-        const Handle(Standard_Failure) failure = Standard_Failure::NewInstance(lime_occt::kInternalError);
-        t_jumping = false;
-        // Jumps to the nearest OCC_CATCH_SIGNALS, which throws this as a C++ exception from there.
-        failure->Jump();
+        // Jumps to the nearest OCC_CATCH_SIGNALS, which throws the failure as a C++ exception from there.
+        lime_occt::abort_occt_signal(signal, lime_occt::kInternalError, t_jumping);
     }
     for (size_t i = 0; i < sizeof kSignals / sizeof kSignals[0]; ++i) {
         if (kSignals[i] != signal) {
