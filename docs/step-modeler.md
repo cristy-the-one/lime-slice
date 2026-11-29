@@ -1,6 +1,6 @@
 # STEP modeler
 
-`docs/step-modeler-evaluation.md` is the decision. This note is the contract for Model mode: a kernel crate that dynamically links Open CASCADE Technology 7.9.2, and the window that drives it. `crates/lime-slice-core` is the slicer. It does not link Open CASCADE.
+`docs/step-modeler-evaluation.md` is the decision. This note is the contract for Model mode: a kernel crate that dynamically links Open CASCADE Technology 8.0.2, and the window that drives it. `crates/lime-slice-core` is the slicer. It does not link Open CASCADE.
 
 ## What is linked
 
@@ -10,7 +10,7 @@
 
 The core, the `lime-slice` CLI, and the Tauri shell do not depend on this crate. Opening the app and slicing a file stay on the path they have today. Truck remains the reader of an unedited STEP file when the bridge is absent. An edited solid tessellates into the existing `sourcePos` / `encodeStl` path, and the STEP button writes that solid back out (see "STEP write").
 
-`tools/occt/install.py` compiles tag `V7_9_2` as shared libraries. The pin, the archive URL, and the SHA-256 are in `third_party/occt/NOTICE.md`. The toolkit list is the modeling set through `TKMesh` and `TKShHealing`, plus `TKDESTEP` so Model mode can read and write a solid. CMake pulls `TKXCAF`, `TKV3d`, and `TKService` for that reader. FreeType and OpenGL stay off, and those toolkits build without them.
+`tools/occt/install.py` compiles tag `V8_0_2` as shared libraries into a folder outside the user profile, such as `D:\occt-8.0.2`. The pin, the archive URL, and the SHA-256 are in `third_party/occt/NOTICE.md`. The toolkit list is the modeling set through `TKMesh` and `TKShHealing`, plus `TKDESTEP` so Model mode can read and write a solid. CMake pulls `TKXCAF`, `TKV3d`, and `TKService` for that reader. FreeType and OpenGL stay off, and those toolkits build without them. On Windows the build uses Visual Studio 2022 Build Tools' own CMake (`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin`). A MinGW CMake on `PATH` cannot find Visual Studio. The bridge DLL needs the Open CASCADE DLLs beside it.
 
 `tools/occt/stage_bundle.py` copies those shared libraries and the three notice files. The release workflow stages them at `src-tauri/resources/occt` and passes `src-tauri/tauri.occt.json`, which bundles that directory as `occt/`. A local `tauri build` does not pass that overlay and does not need OCCT. The staged directory is gitignored.
 
@@ -678,7 +678,7 @@ OCCT handles units and placements. For legacy assemblies with bare representatio
 The regression fixture `crates/lime-slice-core/tests/fixtures/duck-plate.step` is the original 17-face modeler export (about 500 KB), including closed spline wings and trimmed sphere/loft faces. OCCT's reference solid has volume 32645.87 mm³ and area 6100.4 mm². At the default 0.05 mm chord, the test requires both mesh measurements within 0.5%, checks bounds and preview/load agreement, and exercises inch units and assembly instances. Run:
 
 ```powershell
-$env:OCCT_ROOT = "D:/occt-7.9.2"
+$env:OCCT_ROOT = "D:/occt-8.0.2"
 cargo build -p lime-model-occt
 # Point at a bundle containing the bridge and its OCCT DLLs.
 $env:LIME_OCCT_BRIDGE = "<bundle>/lime_model_occt.dll"

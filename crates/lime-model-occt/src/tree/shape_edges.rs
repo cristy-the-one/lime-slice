@@ -15,6 +15,7 @@ use super::ffi::{
     lime_tree_edge_kinds,
     lime_tree_edge_sig,
     lime_tree_face,
+    lime_tree_face_normal,
     lime_tree_face_from,
     lime_tree_face_loops,
     lime_tree_face_region,
@@ -192,6 +193,41 @@ impl Shape {
             mid,
             area_mm2: area,
         })
+    }
+
+    /// Outward unit normal at the face's parameter midpoint.
+    pub(super) fn face_normal(&mut self, index: i32) -> Option<[f64; 3]> {
+        let mut normal = [0.0; 3];
+        let found = unsafe { lime_tree_face_normal(self.0.as_ptr(), index, normal.as_mut_ptr()) };
+        (found != 0).then_some(normal)
+    }
+
+    /// The named faces and edges, as the persistent-reference check reads them: a face's centre of area and
+    /// outward normal, and an edge's parameter midpoint. `bounds` is the part box. `meshBounds` is the box of
+    /// mesh vertices already on the shape, when it carries a triangulation.
+    pub(super) fn named_refs(&mut self, faces: &[i32], edges: &[i32]) -> Result<String, String> {
+        let mut face_rows = Vec::with_capacity(faces.len());
+        for &index in faces {
+            let face = self.face(index).ok_or_else(|| format!("face {index} is not on this solid"))?;
+            let normal = self.face_normal(index).ok_or_else(|| format!("face {index} has no normal"))?;
+            face_rows.push(json!({
+                "index": index,
+                "centroid": face.mid,
+                "normal": normal,
+            }));
+        }
+        let mut edge_rows = Vec::with_capacity(edges.len());
+        for &index in edges {
+            let edge = self.edge(index).ok_or_else(|| format!("edge {index} is not on this solid"))?;
+            edge_rows.push(json!({ "index": index, "mid": edge.mid }));
+        }
+        Ok(json!({
+            "faces": face_rows,
+            "edges": edge_rows,
+            "bounds": self.bounds(),
+            "meshBounds": self.mesh_extent(),
+        })
+        .to_string())
     }
 
     /// The one face whose centre and area match `want`. None when no face does; an error when several do.

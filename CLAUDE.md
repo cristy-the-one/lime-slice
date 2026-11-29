@@ -20,7 +20,7 @@ Project memory (`~/.claude/projects/C--Users-marius-lime-slice/memory/`) holds t
 |---|---|---|
 | GitHub (PRs, CI, releases) | `gh` CLI (logged in) | PR state through the desktop app's `ccd_pr` tools: bind, monitor, auto-merge |
 | UI tests | Playwright, headless Chromium | never Edge or Chrome; see `verify-ui` |
-| Rust build | `cargo`, `CARGO_BUILD_JOBS=4` | OCCT at `C:\Users\marius\.lime-slice\occt-7.9.2` for `lime-model-occt` |
+| Rust build | `cargo`, `CARGO_BUILD_JOBS=4` | OCCT 8.0.2 at `D:\occt-8.0.2` for `lime-model-occt`, with the DLLs beside the bridge |
 | Slicer A/B | `tools/golden.sh`, stored runs in `~/.lime-slice/golden` | never re-slice old code for a baseline |
 | Driving the app | the lime-slice MCP server | the installed `server.mjs`; never edit the owner's MCP config |
 | Plans | `docs/plan-*.md`, reviewed as docs-only PRs | the plan is the spec an implementation follows |

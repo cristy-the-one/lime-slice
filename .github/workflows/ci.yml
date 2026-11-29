@@ -5,17 +5,16 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # A manual run is the Open CASCADE 8 preview alone (docs/plan-occt-8.md D5): "what changed" says so below.
+  # A manual run is a normal CI run. Open CASCADE 8.0.2 is the kernel every OCCT job builds.
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
   # The Open CASCADE every OCCT job builds against: its install folder, its cache key and install.py --version.
-  # 8.0.2 runs only in the non-required "Open CASCADE 8 preview" job until docs/plan-occt-8.md's O4 switches this.
   # Each OCCT cache restore also lists restore-keys: a cache of this version from an earlier install.py is restored,
   # and install.py keeps it only when its stamp's build fingerprint is this version's (a change to how it builds
   # this version rebuilds), so a change that leaves this version's build alone costs no 25-35 minute cold build.
-  OCCT_VERSION: "7.9.2"
+  OCCT_VERSION: "8.0.2"
 
 jobs:
   # A change to docs/ or Markdown alone builds and tests nothing. Every other job
@@ -30,7 +29,6 @@ jobs:
       macos: ${{ steps.diff.outputs.macos }}
       bump: ${{ steps.diff.outputs.bump }}
       recipes: ${{ steps.diff.outputs.recipes }}
-      occt8: ${{ steps.diff.outputs.occt8 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,21 +39,11 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
-          if [ "${{ github.event_name }}" = workflow_dispatch ]; then
-            echo "code=false" >> "$GITHUB_OUTPUT"
-            echo "macos=false" >> "$GITHUB_OUTPUT"
-            echo "bump=false" >> "$GITHUB_OUTPUT"
-            echo "recipes=false" >> "$GITHUB_OUTPUT"
-            echo "occt8=true" >> "$GITHUB_OUTPUT"
-            echo "Manual run: the Open CASCADE 8 preview only"
-            exit 0
-          fi
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "code=true" >> "$GITHUB_OUTPUT"
             echo "macos=true" >> "$GITHUB_OUTPUT"
             echo "bump=false" >> "$GITHUB_OUTPUT"
             echo "recipes=true" >> "$GITHUB_OUTPUT"
-            echo "occt8=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           code=false
@@ -67,9 +55,6 @@ jobs:
           # or runs against changed: lust's pin, the lime-recipe crate, the recipe host, the op JSON the session and
           # src/modeling answer with, or the corpus itself. About 15 s in the MCP jobs, which already build lust.
           recipes=false
-          # The Open CASCADE 8 preview (docs/plan-occt-8.md D5) runs when something that builds or links OCCT changed:
-          # install.py, the two OCCT crates, or a workflow. It builds 8.0.2 cold, 25+ minutes per platform.
-          occt8=false
           while IFS= read -r file; do
             # tools/readme-media makes the README's pictures by hand (docs/readme-media.md). No job runs it and the
             # typecheck covers src/ only, so a change there is documentation, like the pictures it writes.
@@ -83,9 +68,6 @@ jobs:
             case "$file" in
               tools/lust/*|crates/lime-recipe*|tools/mcp/bundle.mjs|mcp/fixtures/plugins/*|mcp/recipe*|mcp/plugin*|mcp/session.ts|mcp/session/*|mcp/refusals.ts|src/recipe/*|src/modeling/*|src/model-tree*|src/plugin-step*|.github/workflows/ci.yml) recipes=true ;;
             esac
-            case "$file" in
-              tools/occt/*|tools/occt_ab.py|tools/occt_ab-accepted.json|crates/lime-model-occt/*|crates/lime-model/*|.github/workflows/ci.yml|.github/workflows/release.yml) occt8=true ;;
-            esac
           done < <(git diff --name-only "$BASE...$HEAD")
           # A version bump and nothing else: skip every heavy job. Anything the script doubts is not a bump.
           bump=false
@@ -94,14 +76,12 @@ jobs:
             code=false
             macos=false
             recipes=false
-            occt8=false
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "bump=$bump" >> "$GITHUB_OUTPUT"
           echo "recipes=$recipes" >> "$GITHUB_OUTPUT"
-          echo "occt8=$occt8" >> "$GITHUB_OUTPUT"
-          echo "Code changed: $code, macOS-relevant: $macos, version bump only: $bump, plugin corpus: $recipes, OCCT 8 preview: $occt8"
+          echo "Code changed: $code, macOS-relevant: $macos, version bump only: $bump, plugin corpus: $recipes"
 
   # The one check a bump-only change runs. It builds nothing; it makes sure the bump is complete: every version
   # agrees, and Cargo.lock is current (--locked fails if Cargo.toml would change the lock).
@@ -236,21 +216,6 @@ jobs:
             cargo test --workspace --locked --lib --bins --tests --no-fail-fast
           fi
 
-      # The same two crates the Open CASCADE 8 preview tests, recorded for the kernel A/B.
-      # The workspace Test above stays as it was: this step is the 7.9.2 side of that pair.
-      - name: Record the kernel on Open CASCADE 7.9.2
-        env:
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-7.9.2-crate.jsonl
-        run: cargo test -p lime-model -p lime-model-occt --locked -- --nocapture
-
-      - name: Upload the Open CASCADE 7.9.2 kernel record
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt-ab-7.9.2-crate
-          path: ${{ runner.temp }}/occt-ab-7.9.2-crate.jsonl
-          if-no-files-found: warn
-
       - name: Doctests
         run: cargo test --workspace --doc --locked
 
@@ -354,7 +319,7 @@ jobs:
           cargo build -p lime-mcp-engine -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/occt.test.ts
+          node --experimental-strip-types mcp/occt.test.ts
           node --experimental-strip-types mcp/vars-drive.test.ts
           node --experimental-strip-types mcp/step-solids.test.ts
           node --experimental-strip-types mcp/split-shells-brep.test.ts
@@ -371,39 +336,39 @@ jobs:
           # A pattern in one boolean (combine: true): every pattern kind against the per-copy solid, the refusals, undo, save and reopen.
           node --experimental-strip-types mcp/pattern-combine.test.ts
           # The rib network (ribNet) on flat, sloped, cylinder and freeform shells, and the ribs leak on a sloped floor.
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/rib-net-occt.test.ts
+          node --experimental-strip-types mcp/rib-net-occt.test.ts
           # Auto ribs end to end: ribWall on kernel meshes, ribs_plan as a job, ribs_apply, zones, an obstacle, cancel, verify, a curved wall, the flange table.
           # Its load-case sections (5b, 5c) run in the auto-ribs job (mcp/auto-ribs-cases-occt.test.ts).
           # The frequency goal is mcp/frequency-occt.test.ts on that same job, not here.
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/auto-ribs-occt.test.ts
+          node --experimental-strip-types mcp/auto-ribs-occt.test.ts
           # ribs_plan replies against the planner at abeb0353 (mcp/fixtures/plan-refs-abeb0353.json). Clock fields are stripped. A resin reply with plan.vents may also drop notes, plan.notes and plan.vents.
           node --experimental-strip-types mcp/plan-refs-abeb0353.test.ts
           # The step guard on a ribbed shell: cuts at a wall are probed and applied, an edge-only touch is refused by both.
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/step-guard-occt.test.ts
+          node --experimental-strip-types mcp/step-guard-occt.test.ts
           node --experimental-strip-types mcp/assemblies-m1.test.ts
           node --experimental-strip-types mcp/assemblies-m3.test.ts
           node --experimental-strip-types mcp/assembly.test.ts
           node --experimental-strip-types mcp/large-profile.test.ts
           # A window cut as one closed spline and as a polyline: no thin wall in either (docs/plan-mcp-reliability.md, item 3).
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/thin-spline-occt.test.ts
+          node --experimental-strip-types mcp/thin-spline-occt.test.ts
           # S1–S2: nurbs-eval.ts against Geom_BSplineCurve / Geom_BSplineSurface, within 1e-6 mm. Not an MCP tool.
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/nurbs-parity-occt.test.ts
+          node --experimental-strip-types mcp/nurbs-parity-occt.test.ts
           node --experimental-strip-types mcp/interference-exact.test.ts
           # A kernel gear step: solid_new {gear}, the gear op, two gears that mesh within their backlash (docs/plan-native-recipes.md milestone 8).
           node --experimental-strip-types mcp/gear.test.ts
           # Fasteners (docs/plan-mech-parts.md milestone 1): solid_new of each kind, the mesh box, a closed washer cut by a nut.
           node --experimental-strip-types mcp/part.test.ts
           # A train of real gears with no frame or hand-made hinge: Couple gears, the root turning on the plate, exact volume at each turn (docs/plan-gear-kinds.md).
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/gear-train-occt.test.ts
+          node --experimental-strip-types mcp/gear-train-occt.test.ts
           # Contact in poses with exact: the kernel's word at the answer and past it, on a flat pallet and a round pin.
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/contact-occt.test.ts
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/assembly-friction-occt.test.ts
+          node --experimental-strip-types mcp/contact-occt.test.ts
+          node --experimental-strip-types mcp/assembly-friction-occt.test.ts
           node --experimental-strip-types mcp/assembly-export.test.ts
           # The frame section calls findLust. This job already fetches lust, and the rest of the test needs real OCCT, so the flag stays on this line instead of the Linux lust list.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/pose-export.test.ts
           node --experimental-strip-types mcp/assembly-part-frame.test.ts
           # Tandem live shapes: a commit sends shape and Model history together, a fast-forward of what the window holds.
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/tandem-history-occt.test.ts
+          node --experimental-strip-types mcp/tandem-history-occt.test.ts
           # A Model edit between two sliced solves needs OCCT, so the sim region test runs here, not in the mcp job.
           node --experimental-strip-types mcp/sim-region.test.ts
           # recipe_run end to end: lust builds, OCCT cuts, a failed or dry run is taken back.
@@ -439,15 +404,7 @@ jobs:
         run: |
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
-          LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/can-press.test.ts
-
-      - name: Upload the Open CASCADE 7.9.2 kernel record
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt-ab-7.9.2-mcp
-          path: ${{ runner.temp }}/occt-ab-7.9.2-mcp.jsonl
-          if-no-files-found: warn
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/can-press.test.ts
 
   # The folded-shell study, on its own so the shared Open CASCADE job keeps its 25 minutes. Same setup as that job.
   # The reference is the sliced Stress study (solid infill, six walls), not a Tet10 solid: continuum mode only meshes beams.
@@ -520,7 +477,6 @@ jobs:
         timeout-minutes: 25
         env:
           CARGO_BUILD_JOBS: "2"
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-7.9.2-folded.jsonl
         run: |
           cargo build -p lime-mcp-engine -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
@@ -549,14 +505,6 @@ jobs:
           node --experimental-strip-types mcp/pipe-caps-occt.test.ts
           # A thin tube fused along a trimmed loft: the quick volume measure must not refuse a fuse that adds material.
           node --experimental-strip-types mcp/fuse-volume-occt.test.ts
-
-      - name: Upload the Open CASCADE 7.9.2 kernel record
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt-ab-7.9.2-folded
-          path: ${{ runner.temp }}/occt-ab-7.9.2-folded.jsonl
-          if-no-files-found: warn
 
   # Auto ribs plans that solve many times (load cases, and later the frequency goal and resin vents), on their own
   # so neither the shared Open CASCADE job nor the folded-shell job runs near its 25 minutes. Same setup as those jobs.
@@ -629,7 +577,6 @@ jobs:
         timeout-minutes: 25
         env:
           CARGO_BUILD_JOBS: "2"
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-7.9.2-ribs.jsonl
         run: |
           cargo build -p lime-mcp-engine -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
@@ -646,14 +593,6 @@ jobs:
           # A buckling goal through ribs_plan: the factor before and after, the refusals, a named case, apply with and without verify.
           # On this job, not the shared one: a buckling plan eigen-solves many times, as a frequency plan does.
           node --experimental-strip-types mcp/buckling-occt.test.ts
-
-      - name: Upload the Open CASCADE 7.9.2 kernel record
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt-ab-7.9.2-ribs
-          path: ${{ runner.temp }}/occt-ab-7.9.2-ribs.jsonl
-          if-no-files-found: warn
 
   # Clippy and the stress solver's GPU feature: lint-only, about 5 minutes.
   rust-clippy:
@@ -1681,19 +1620,9 @@ jobs:
           key: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
 
       - name: Test the dynamic link
-        env:
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-7.9.2-windows.jsonl
         run: |
           $env:PATH = "$env:OCCT_ROOT\bin;$env:OCCT_ROOT\lib;" + $env:PATH
           cargo test -p lime-model -p lime-model-occt --locked -- --nocapture
-
-      - name: Upload the Open CASCADE 7.9.2 kernel record
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt-ab-7.9.2-windows
-          path: ${{ runner.temp }}/occt-ab-7.9.2-windows.jsonl
-          if-no-files-found: warn
 
       # The step above puts the Open CASCADE DLLs on PATH, which is why a
       # LoadLibrary that ignores the bridge's own folder still passed. This
@@ -1768,168 +1697,25 @@ jobs:
           path: ${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}
           key: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
 
-      - name: Test the dynamic link
-        env:
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-7.9.2-macos.jsonl
-        run: cargo test -p lime-model -p lime-model-occt --locked -- --nocapture
-
-      - name: Upload the Open CASCADE 7.9.2 kernel record
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt-ab-7.9.2-macos
-          path: ${{ runner.temp }}/occt-ab-7.9.2-macos.jsonl
-          if-no-files-found: warn
-
-  # docs/plan-occt-8.md O1–O2: build and cache Open CASCADE 8.0.2 beside the OCCT_VERSION every other job uses,
-  # then build the bridge against it and run the crate tests. Not required, and no gate needs it (D5); a docs-only
-  # or bump-only change skips it with the rest. The summary and the occt8-preview-* artifact give the build minutes
-  # and the install size. The job name stays "Open CASCADE 8 preview".
-  occt8-preview:
-    name: Open CASCADE 8 preview (${{ matrix.label }})
-    needs: changes
-    if: needs.changes.outputs.occt8 == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: Linux
-            os: ubuntu-24.04
-          - label: Windows
-            os: windows-latest
-          - label: macOS arm64
-            os: macos-latest
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 360
-    env:
-      OCCT_PREVIEW_VERSION: "8.0.2"
-      CARGO_BUILD_JOBS: "4"
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Free disk space
-        if: runner.os == 'Linux'
-        run: |
-          df -h / | tail -1
-          sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift > /dev/null 2>&1 &
-
-      - name: Point at the OCCT install
-        run: echo "OCCT_PREVIEW_ROOT=${{ runner.temp }}/occt-${{ env.OCCT_PREVIEW_VERSION }}" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      # The OCCT_VERSION jobs build with Ninja on Linux (from apt) and with the Visual Studio generator on Windows.
-      - name: Install CMake and Ninja (Linux)
-        if: runner.os == 'Linux'
-        timeout-minutes: 20
-        run: |
-          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f || true
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build
-
-      - name: Install CMake (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          if ! command -v cmake >/dev/null 2>&1; then
-            brew install cmake
-          fi
-          cmake --version
-
-      - name: Restore the OCCT 8 shared libraries
-        id: occt-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/occt-${{ env.OCCT_PREVIEW_VERSION }}
-          key: occt-${{ env.OCCT_PREVIEW_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
-          restore-keys: occt-${{ env.OCCT_PREVIEW_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Build OCCT 8 shared libraries
-        if: steps.occt-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 300
-        run: |
-          start=$(date +%s)
-          python tools/occt/install.py --version "$OCCT_PREVIEW_VERSION" --prefix "$OCCT_PREVIEW_ROOT"
-          echo "OCCT_PREVIEW_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
-
-      - name: Save the OCCT 8 shared libraries
-        if: steps.occt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/occt-${{ env.OCCT_PREVIEW_VERSION }}
-          key: occt-${{ env.OCCT_PREVIEW_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
-
-      # "cold" is a full build, "restored" a cache of an earlier install.py that install.py kept, "cached" an exact hit.
-      - name: Report the build time and install size
-        env:
-          CACHE_HIT: ${{ steps.occt-cache.outputs.cache-hit }}
-          RESTORED_KEY: ${{ steps.occt-cache.outputs.cache-matched-key }}
-          PLATFORM: ${{ matrix.label }}
-        run: |
-          set -euo pipefail
-          seconds="${OCCT_PREVIEW_SECONDS:-0}"
-          if [ "$CACHE_HIT" = true ]; then
-            source=cached
-          elif [ -n "$RESTORED_KEY" ] && [ "$seconds" -lt 120 ]; then
-            source=restored
-          else
-            source=cold
-          fi
-          mb=$(du -sm "$OCCT_PREVIEW_ROOT" | cut -f1)
-          files=$(find "$OCCT_PREVIEW_ROOT" -type f | wc -l | tr -d ' ')
-          headers=$(find "$OCCT_PREVIEW_ROOT/include/opencascade" -type f | wc -l | tr -d ' ')
-          libs=$(find "$OCCT_PREVIEW_ROOT/lib" "$OCCT_PREVIEW_ROOT/bin" -type f \( -name 'libTK*.so*' -o -name 'libTK*.dylib' -o -name 'TK*.dll' \) 2>/dev/null | wc -l | tr -d ' ')
-          head -2 "$OCCT_PREVIEW_ROOT/lime-occt-version.txt"
-          line="OCCT $OCCT_PREVIEW_VERSION on $PLATFORM: $source, build $((seconds / 60)) min $((seconds % 60)) s, install $mb MB ($files files, $headers headers, $libs TK libraries)"
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          mkdir -p "$RUNNER_TEMP/occt8-report"
-          printf '{"version":"%s","platform":"%s","source":"%s","build_seconds":%s,"install_mb":%s,"files":%s,"headers":%s,"tk_libraries":%s}\n' \
-            "$OCCT_PREVIEW_VERSION" "$PLATFORM" "$source" "$seconds" "$mb" "$files" "$headers" "$libs" > "$RUNNER_TEMP/occt8-report/report.json"
-          cat "$RUNNER_TEMP/occt8-report/report.json"
-
-      - name: Upload the report
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt8-preview-${{ runner.os }}-${{ runner.arch }}
-          path: ${{ runner.temp }}/occt8-report/report.json
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      # build.rs reads OCCT_ROOT. PATH is set only in the test step: the bundled-layout load must not see these DLLs on PATH.
-      - name: Point the bridge at Open CASCADE 8.0.2
-        run: |
-          echo "OCCT_ROOT=$OCCT_PREVIEW_ROOT" >> "$GITHUB_ENV"
-          echo "LIME_REQUIRE_OCCT=1" >> "$GITHUB_ENV"
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            echo "LD_LIBRARY_PATH=$OCCT_PREVIEW_ROOT/lib" >> "$GITHUB_ENV"
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            echo "DYLD_LIBRARY_PATH=$OCCT_PREVIEW_ROOT/lib" >> "$GITHUB_ENV"
-          fi
-
       # macOS keeps the compiler log. cargo's default warnings, with no extra -W and no silencing.
-      - name: Build the bridge against Open CASCADE 8.0.2
+      - name: Build the bridge
         run: |
           set -euo pipefail
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            cargo build -p lime-model -p lime-model-occt --locked 2>&1 | tee "$RUNNER_TEMP/occt8-bridge-build.log"
-          else
-            cargo build -p lime-model -p lime-model-occt --locked
-          fi
+          cargo build -p lime-model -p lime-model-occt --locked 2>&1 | tee "$RUNNER_TEMP/occt-bridge-build.log"
 
-      # docs/plan-occt-8.md O2: fail on a warning whose path is under $OCCT_ROOT/include, or on
+      # Fail on a warning whose path is under $OCCT_ROOT/include, or on
       # -Wdeprecated-declarations / #pragma-messages in crates/lime-model-occt/cpp.
+      # No -Wno, no -isystem, no pragma: the log itself has to be clean.
       - name: Check the macOS build log for Open CASCADE warnings
-        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          python3 - "$RUNNER_TEMP/occt8-bridge-build.log" "$OCCT_ROOT" <<'PY'
+          echo "grep: 'sprintf' is deprecated"
+          if grep -n "sprintf' is deprecated" "$RUNNER_TEMP/occt-bridge-build.log"; then
+            echo "sprintf deprecation warnings are present"
+            exit 1
+          fi
+          echo "grep: no 'sprintf' is deprecated warnings"
+          python3 - "$RUNNER_TEMP/occt-bridge-build.log" "$OCCT_ROOT" <<'PY'
           import re, sys
           log_path, root = sys.argv[1], sys.argv[2]
           ansi = re.compile(r"\x1b\[[0-9;]*m")
@@ -1956,310 +1742,5 @@ jobs:
           print("macOS log check: no Open CASCADE header warning and no deprecation warning in the bridge")
           PY
 
-      # --no-fail-fast is cargo's flag: a failing binary does not skip the rest. The geometry
-      # failures 8.0.2 adds stay asserted; the log has to list every one (docs/plan-occt-8.md D4, O3).
-      # LIME_OCCT_AB records each JSON request for the kernel A/B against the 7.9.2 jobs.
-      - name: Test lime-model and lime-model-occt
-        env:
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-8.0.2-${{ runner.os }}.jsonl
-        run: |
-          set -euo pipefail
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            export PATH="$OCCT_ROOT/bin:$OCCT_ROOT/lib:$PATH"
-          fi
-          cargo test --no-fail-fast -p lime-model -p lime-model-occt --locked -- --nocapture
-
-      # always(): a failing crate test must not skip the load. The OS check keeps
-      # this Windows-only; Linux and macOS have no bundled-layout step.
-      - name: Load the bridge from the bundled layout without PATH
-        if: always() && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          cargo build -p lime-model-occt --locked
-          $root = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PWD "target" }
-          $dll = $null
-          foreach ($rel in @("debug\lime_model_occt.dll", "debug\deps\lime_model_occt.dll")) {
-            $candidate = Join-Path $root $rel
-            if (Test-Path -LiteralPath $candidate) { $dll = $candidate; break }
-          }
-          if (-not $dll) { throw "bridge dll missing under $root" }
-          $env:LIME_OCCT_BRIDGE_DLL = (Resolve-Path -LiteralPath $dll).Path
-          cargo test -p lime-model-load --test bundled_layout --locked -- --nocapture
-
-      - name: STEP import regression through the loaded bridge
-        if: always() && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bundle = Join-Path $PWD "target/step-occt"
-          New-Item -ItemType Directory -Force $bundle | Out-Null
-          Copy-Item -LiteralPath "target/debug/lime_model_occt.dll" -Destination (Join-Path $bundle "lime_model_occt.dll")
-          Get-ChildItem "$env:OCCT_ROOT/bin/*.dll", "$env:OCCT_ROOT/lib/*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $bundle
-          $env:LIME_OCCT_BRIDGE = Join-Path $bundle "lime_model_occt.dll"
-          cargo test -p lime-model-load --test step_import --locked -- --nocapture
-
-      - name: Upload the Open CASCADE 8.0.2 kernel record
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt-ab-8.0.2-${{ runner.os }}
-          path: ${{ runner.temp }}/occt-ab-8.0.2-${{ runner.os }}.jsonl
-          if-no-files-found: warn
-
-      # The release bench smoke builds this same bridge in release. Here it links 8.0.2.
-      - name: Release OCCT bridge
-        if: always()
-        run: |
-          set -euo pipefail
-          cargo build -p lime-model-occt --release --locked
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            test -f target/release/lime_model_occt.dll
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            test -f target/release/liblime_model_occt.dylib
-          else
-            test -f target/release/liblime_model_occt.so
-          fi
-
-      # A LIMEBREP written on 7.9.2 read on 8.0.2, and one written on 8.0.2 read on 7.9.2.
-      # Each version keeps its own target dir, so switching OCCT_ROOT does not relink the other.
-      - name: Restore Open CASCADE 7.9.2
-        if: always()
-        id: occt792
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/occt-7.9.2
-          key: occt-7.9.2-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
-          restore-keys: occt-7.9.2-model-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Build Open CASCADE 7.9.2
-        if: always() && steps.occt792.outputs.cache-hit != 'true'
-        timeout-minutes: 300
-        run: python tools/occt/install.py --version 7.9.2 --prefix "${{ runner.temp }}/occt-7.9.2"
-
-      - name: BRep cross-read
-        if: always()
-        run: |
-          set -euo pipefail
-          root792="${{ runner.temp }}/occt-7.9.2"
-          root802="$OCCT_ROOT"
-          here="$RUNNER_TEMP/brep-cross"
-          mkdir -p "$here"
-          run_one() {
-            local root="$1" tdir="$2" mode="$3" file="$4"
-            export OCCT_ROOT="$root"
-            export CARGO_TARGET_DIR="$tdir"
-            export LIME_REQUIRE_OCCT=1
-            if [ "$RUNNER_OS" = "Linux" ]; then
-              export LD_LIBRARY_PATH="$root/lib"
-            elif [ "$RUNNER_OS" = "macOS" ]; then
-              export DYLD_LIBRARY_PATH="$root/lib"
-            else
-              export PATH="$root/bin:$root/lib:$PATH"
-            fi
-            if [ "$mode" = write ]; then
-              LIME_OCCT_BREP_WRITE="$file" cargo test -p lime-model-occt --test brep_crossread --locked -- --nocapture
-            else
-              LIME_OCCT_BREP_READ="$file" cargo test -p lime-model-occt --test brep_crossread --locked -- --nocapture
-            fi
-          }
-          run_one "$root792" "$PWD/target-occt792" write "$here/from-792.brep"
-          run_one "$root802" "$PWD/target" read "$here/from-792.brep"
-          run_one "$root802" "$PWD/target" write "$here/from-802.brep"
-          run_one "$root792" "$PWD/target-occt792" read "$here/from-802.brep"
-
-      # The three Open CASCADE jobs' *-occt tests, and the can-press step, against 8.0.2.
-      # Linux only: those jobs are Linux. always(): a red crate test must not skip them.
-      - name: Free disk space
-        if: always() && runner.os == 'Linux'
-        run: |
-          df -h / | tail -1
-          sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift > /dev/null 2>&1 &
-
-      - uses: actions/setup-node@v7
-        if: always() && runner.os == 'Linux'
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install npm dependencies
-        if: always() && runner.os == 'Linux'
-        run: npm ci
-
-      - name: Cache lust
-        if: always() && runner.os == 'Linux'
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/lust
-          key: lust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lust/LUST_VERSION', 'tools/lust/LUST_SHA256', 'tools/lust/install.sh') }}
-
-      - name: Fetch lust
-        if: always() && runner.os == 'Linux'
-        timeout-minutes: 5
-        run: echo "LIME_LUST=$(tools/lust/install.sh "$RUNNER_TEMP/lust")" >> "$GITHUB_ENV"
-
-      - name: MCP server against real Open CASCADE
-        if: always() && runner.os == 'Linux'
-        timeout-minutes: 25
-        env:
-          CARGO_BUILD_JOBS: "4"
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-8.0.2-mcp.jsonl
-          LIME_REQUIRE_OCCT: "1"
-        run: |
-          set -euo pipefail
-          cargo build -p lime-mcp-engine -p lime-model-occt --locked
-          export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
-          export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
-          node --experimental-strip-types mcp/occt.test.ts
-          node --experimental-strip-types mcp/rib-net-occt.test.ts
-          node --experimental-strip-types mcp/auto-ribs-occt.test.ts
-          node --experimental-strip-types mcp/step-guard-occt.test.ts
-          node --experimental-strip-types mcp/thin-spline-occt.test.ts
-          node --experimental-strip-types mcp/nurbs-parity-occt.test.ts
-          node --experimental-strip-types mcp/gear-train-occt.test.ts
-          node --experimental-strip-types mcp/contact-occt.test.ts
-          node --experimental-strip-types mcp/assembly-friction-occt.test.ts
-          node --experimental-strip-types mcp/tandem-history-occt.test.ts
-
-      - name: Folded shell against real Open CASCADE
-        if: always() && runner.os == 'Linux'
-        timeout-minutes: 25
-        env:
-          CARGO_BUILD_JOBS: "4"
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-8.0.2-folded.jsonl
-          LIME_REQUIRE_OCCT: "1"
-        run: |
-          set -euo pipefail
-          cargo build -p lime-mcp-engine -p lime-model-occt --locked
-          export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
-          export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
-          node --experimental-strip-types mcp/folded-shell-occt.test.ts
-          node --experimental-strip-types mcp/draft-occt.test.ts
-          node --experimental-strip-types mcp/moulding-occt.test.ts
-          node --experimental-strip-types mcp/organic-contract-occt.test.ts
-          node --experimental-strip-types mcp/sketch-nurbs-closed-occt.test.ts
-          node --experimental-strip-types mcp/nurbs-surface-occt.test.ts
-          node --experimental-strip-types mcp/one-vocabulary-occt.test.ts
-          node --experimental-strip-types mcp/e3-speed-occt.test.ts
-          node --experimental-strip-types mcp/pipe-caps-occt.test.ts
-          node --experimental-strip-types mcp/fuse-volume-occt.test.ts
-
-      - name: Auto ribs against real Open CASCADE
-        if: always() && runner.os == 'Linux'
-        timeout-minutes: 25
-        env:
-          CARGO_BUILD_JOBS: "4"
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-8.0.2-ribs.jsonl
-          LIME_REQUIRE_OCCT: "1"
-        run: |
-          set -euo pipefail
-          cargo build -p lime-mcp-engine -p lime-model-occt --locked
-          export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
-          export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
-          node --experimental-strip-types mcp/auto-ribs-cases-occt.test.ts
-          node --experimental-strip-types mcp/vents-occt.test.ts
-          node --experimental-strip-types mcp/frequency-occt.test.ts
-          node --experimental-strip-types mcp/buckling-occt.test.ts
-
-      - name: Can press loop proof
-        if: always() && runner.os == 'Linux'
-        timeout-minutes: 40
-        env:
-          CARGO_BUILD_JOBS: "4"
-          LIME_RECIPE_REQUIRED: "1"
-          LIME_MCP_MODEL_TIMEOUT_S: "120"
-          LIME_OCCT_AB: ${{ runner.temp }}/occt-ab-8.0.2-can-press.jsonl
-          LIME_REQUIRE_OCCT: "1"
-        run: |
-          set -euo pipefail
-          cargo build -p lime-mcp-engine -p lime-model-occt --locked
-          export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
-          export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
-          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/can-press.test.ts
-
-      - name: Upload the Open CASCADE 8.0.2 MCP kernel records
-        if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v7
-        with:
-          name: occt-ab-8.0.2-mcp
-          path: |
-            ${{ runner.temp }}/occt-ab-8.0.2-mcp.jsonl
-            ${{ runner.temp }}/occt-ab-8.0.2-folded.jsonl
-            ${{ runner.temp }}/occt-ab-8.0.2-ribs.jsonl
-            ${{ runner.temp }}/occt-ab-8.0.2-can-press.jsonl
-          if-no-files-found: warn
-
-  # Pairs the 7.9.2 records with the 8.0.2 records. Not a required check: a difference the
-  # owner has not accepted fails this job and leaves every 7.9.2 check as it was.
-  occt-ab:
-    name: Open CASCADE kernel A/B
-    needs: [changes, rust-tests, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, occt-windows, occt-macos, occt8-preview]
-    if: always() && needs.changes.outputs.occt8 == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: occt-ab-*
-          path: ab
-
-      - name: Compare kernel records
-        run: |
-          set -euo pipefail
-          find ab -type f -name '*.jsonl' | sort
-          python3 tools/occt_ab.py --self-test
-          fail=0
-          pair() {
-            local name="$1"
-            shift
-            echo "===== $name ====="
-            if ! python3 tools/occt_ab.py --accept tools/occt_ab-accepted.json "$@"; then
-              fail=1
-            fi
-          }
-          one() {
-            local label="$1"
-            shift
-            local args=()
-            local missing=0
-            for path in "$@"; do
-              case "$path" in
-                --left|--right) args+=("$path"); continue ;;
-              esac
-              if [ -f "$path" ]; then
-                args+=("$path")
-              else
-                echo "missing record: $path"
-                missing=1
-              fi
-            done
-            if [ "$missing" -ne 0 ]; then
-              fail=1
-              return
-            fi
-            pair "$label" "${args[@]}"
-          }
-          one "Linux crate" \
-            --left ab/occt-ab-7.9.2-crate/occt-ab-7.9.2-crate.jsonl \
-            --right ab/occt-ab-8.0.2-Linux/occt-ab-8.0.2-Linux.jsonl
-          one "Windows crate" \
-            --left ab/occt-ab-7.9.2-windows/occt-ab-7.9.2-windows.jsonl \
-            --right ab/occt-ab-8.0.2-Windows/occt-ab-8.0.2-Windows.jsonl
-          one "macOS crate" \
-            --left ab/occt-ab-7.9.2-macos/occt-ab-7.9.2-macos.jsonl \
-            --right ab/occt-ab-8.0.2-macOS/occt-ab-8.0.2-macOS.jsonl
-          one "MCP server" \
-            --left ab/occt-ab-7.9.2-mcp/occt-ab-7.9.2-mcp.jsonl \
-            --right ab/occt-ab-8.0.2-mcp/occt-ab-8.0.2-mcp.jsonl \
-            --right ab/occt-ab-8.0.2-mcp/occt-ab-8.0.2-can-press.jsonl
-          one "folded shell" \
-            --left ab/occt-ab-7.9.2-folded/occt-ab-7.9.2-folded.jsonl \
-            --right ab/occt-ab-8.0.2-mcp/occt-ab-8.0.2-folded.jsonl
-          one "auto ribs" \
-            --left ab/occt-ab-7.9.2-ribs/occt-ab-7.9.2-ribs.jsonl \
-            --right ab/occt-ab-8.0.2-mcp/occt-ab-8.0.2-ribs.jsonl
-          exit "$fail"
+      - name: Test the dynamic link
+        run: cargo test -p lime-model -p lime-model-occt --locked -- --nocapture

@@ -8,6 +8,7 @@ use super::Fingerprint;
 use super::ffi::{
     lime_model_occt_string_free,
     lime_tree_bounds,
+    lime_tree_mesh_extent,
     lime_tree_check,
     lime_tree_counts,
     lime_tree_editable,
@@ -139,6 +140,13 @@ impl Shape {
         let mut out = [0.0; 6];
         // SAFETY: `out` has the six slots the kernel writes.
         let found = unsafe { lime_tree_bounds(self.raw(), out.as_mut_ptr()) };
+        (found != 0).then_some(out)
+    }
+
+    /// The box of mesh vertices already on the shape. None when it carries no triangulation.
+    pub(super) fn mesh_extent(&self) -> Option<[f64; 6]> {
+        let mut out = [0.0; 6];
+        let found = unsafe { lime_tree_mesh_extent(self.raw(), out.as_mut_ptr()) };
         (found != 0).then_some(out)
     }
 

@@ -18,6 +18,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
+#include <Poly_Triangulation.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <GeomLib_IsPlanarSurface.hxx>
 #include <BRepBuilderAPI_NurbsConvert.hxx>
@@ -119,7 +120,7 @@ void set_error(char** out, const std::string& message) {
 }
 
 void set_failure(char** out, const Standard_Failure& failure) {
-    const char* message = failure_text(failure);
+    const char* message = failure.what();
     if (message == nullptr || message[0] == '\0') {
         set_error(out, "Open CASCADE failed");
         return;
@@ -362,8 +363,6 @@ bool planar_within(const TopoDS_Face& face, double tol) {
     return planar.IsPlanar() == true;
 }
 
-#if OCC_VERSION_HEX >= 0x080000
-
 double point_axis(const gp_Pnt& point, int axis) {
     if (axis == 0) {
         return point.X();
@@ -498,7 +497,27 @@ void add_bspline_extrema(const TopoDS_Shape& shape, Bnd_Box& box) {
     }
 }
 
-#endif
+/// Mesh vertices lie on the real surface, so a box that also holds them cannot come out smaller than the shape.
+/// Only a triangulation the shape already carries is read. A face with none keeps the box it already has.
+void add_mesh_vertices(const TopoDS_Shape& shape, Bnd_Box& box) {
+    for (TopExp_Explorer explorer(shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(TopoDS::Face(explorer.Current()), location);
+        if (mesh.IsNull() || mesh->NbNodes() < 1) {
+            continue;
+        }
+        const bool move = !location.IsIdentity();
+        const gp_Trsf& trsf = location.Transformation();
+        const int count = mesh->NbNodes();
+        for (int i = 1; i <= count; ++i) {
+            gp_Pnt point = mesh->Node(i);
+            if (move) {
+                point.Transform(trsf);
+            }
+            box.Add(point);
+        }
+    }
+}
 
 }  // namespace
 
@@ -1785,15 +1804,31 @@ void lime_tree_check(const LimeShape* shape, int* out) {
     out[3] = every_edge_shared_by_two(solid) ? 1 : 0;
 }
 
-/// The solid's box, x, y, z least then greatest, from its geometry rather than its mesh. 0 when it has no extent.
+/// The solid's box, x, y, z least then greatest. Geometry first, then any mesh vertices the shape already carries,
+/// so the box cannot come out smaller than the shape. 0 when it has no extent.
 int lime_tree_bounds(const LimeShape* shape, double* out) {
     try {
         LIME_CATCH_FAULTS;
         Bnd_Box box;
         BRepBndLib::AddOptimal(shape->held.shape, box, false, false);
-#if OCC_VERSION_HEX >= 0x080000
         add_bspline_extrema(shape->held.shape, box);
-#endif
+        add_mesh_vertices(shape->held.shape, box);
+        if (box.IsVoid()) {
+            return 0;
+        }
+        box.Get(out[0], out[1], out[2], out[3], out[4], out[5]);
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
+/// The box of the mesh vertices alone, least corner then greatest. 0 when the shape carries no triangulation.
+int lime_tree_mesh_extent(const LimeShape* shape, double* out) {
+    try {
+        LIME_CATCH_FAULTS;
+        Bnd_Box box;
+        add_mesh_vertices(shape->held.shape, box);
         if (box.IsVoid()) {
             return 0;
         }
@@ -2852,6 +2887,43 @@ int lime_tree_face(LimeShape* shape, int index, double* mid, double* area) {
     std::memcpy(mid, info.mid, sizeof(info.mid));
     *area = info.area;
     return 1;
+}
+
+/// Outward unit normal at the face's parameter midpoint. 0 when the face has no finite normal.
+int lime_tree_face_normal(LimeShape* shape, int index, double* out) {
+    if (index < 0 || index >= shape->held.faces.Extent()) {
+        return 0;
+    }
+    try {
+        LIME_CATCH_FAULTS;
+        const TopoDS_Face face = TopoDS::Face(shape->held.faces(index + 1));
+        BRepAdaptor_Surface surface(face);
+        const double u0 = surface.FirstUParameter();
+        const double u1 = surface.LastUParameter();
+        const double v0 = surface.FirstVParameter();
+        const double v1 = surface.LastVParameter();
+        if (!std::isfinite(u0) || !std::isfinite(u1) || !std::isfinite(v0) || !std::isfinite(v1)) {
+            return 0;
+        }
+        gp_Pnt point;
+        gp_Vec du;
+        gp_Vec dv;
+        surface.D1((u0 + u1) * 0.5, (v0 + v1) * 0.5, point, du, dv);
+        gp_Vec normal = du.Crossed(dv);
+        if (!(normal.SquareMagnitude() > 1e-18)) {
+            return 0;
+        }
+        if (face.Orientation() == TopAbs_REVERSED) {
+            normal.Reverse();
+        }
+        normal.Normalize();
+        out[0] = normal.X();
+        out[1] = normal.Y();
+        out[2] = normal.Z();
+        return 1;
+    } catch (...) {
+        return 0;
+    }
 }
 
 /// 1 when the shape can be edited, else 0 and the refusal every edit answers.

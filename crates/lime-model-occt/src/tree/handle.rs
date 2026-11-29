@@ -314,6 +314,14 @@ impl Store {
                     .map_err(Failure::Message)?;
                 Ok(Answer::Plain(format!(r#"{{"exactVolumeMm3":{text}}}"#)))
             }
+            Request::Refs { key, node, faces, edges } => {
+                self.ensure(&key, node)?;
+                let text = doc_in(&mut self.docs, &key)?
+                    .shape(node)
+                    .named_refs(&faces, &edges)
+                    .map_err(Failure::Message)?;
+                Ok(Answer::Plain(text))
+            }
             Request::Drop { key, node } => self.drop_branch(key, node),
             Request::Close { key } => {
                 if self.names_tool(&key, None) {
