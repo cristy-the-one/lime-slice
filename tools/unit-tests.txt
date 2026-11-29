@@ -324,6 +324,7 @@ mcp/pipe-caps.test.ts
 src/viewport-grab.test.ts
 src/model-grab.test.ts
 src/measure-points.test.ts
+src/measure-feature.test.ts
 src/orbit-glide.test.ts
 src/modeling/measured-fits.test.ts
 mcp/measured-fits.test.ts
