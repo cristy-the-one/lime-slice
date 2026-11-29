@@ -180,7 +180,7 @@ Each is its own PR with this plan as its spec. O1 and O2 change nothing a user s
 
 The slicer's golden A/B (`tools/golden_ab.sh`) compares G-code. The slicer does not link OCCT, so the golden A/B says nothing here. Model needs its own A/B.
 
-- **Record.** A debug-only hook in `lime_model_occt::tree` (the JSON entry point every Rust test and the MCP engine call) appends one line per request when `LIME_OCCT_AB=<file>` is set. The line holds a hash of the request and the reply's result: for a solid, faces, edges, volume and bounding box; for a mesh, the triangle count; for a refusal, its text. It writes nothing otherwise and is compiled out of release, as `LIME_OCCT_TEST_HOOKS` is.
+- **Record.** A debug-only hook in `lime_model_occt::tree` (the JSON entry point every Rust test and the MCP engine call) appends one line per request when `LIME_OCCT_AB=<file>` is set. The line holds a hash of the request and the reply's result: for a solid, faces, edges, volume and bounding box; for a mesh, the triangle count; for a refusal, its text. A request with nothing to rewrite hashes its raw bytes, which is the hash an allowlist entry names. Left out of the hash: a saved solid, a STEP file, and an STL; a `stepPath`; an allocated `node` or `last`; an edge `sig`; the kernel's `edges` and `openFaces` indexes (their count stays). A coordinate is taken to 1e-6 mm. When that hash differs from the raw bytes, the line also carries `raw`, and a difference whose two sides share it is still the allowlist's entry. A request that still matches on only one side is named with that payload. It writes nothing otherwise and is compiled out of release, as `LIME_OCCT_TEST_HOOKS` is.
 - **Run.** The whole `lime-model-occt` test suite, and the MCP `*-occt.test.ts` files of the three OCCT jobs, once on each version from the same commit. O2's dual build makes that possible.
 - **Compare.** `tools/occt_ab.py` pairs lines by request hash:
   - a face or edge count that differs is a difference;
@@ -191,6 +191,8 @@ The slicer's golden A/B (`tools/golden_ab.sh`) compares G-code. The slicer does 
 - **Decide.** Each difference is listed in O3's PR with the upstream change that explains it. The owner accepts it (D4), or it becomes a fix before O4.
 
 Only the repo's own tests feed the A/B. No company part data goes into it.
+
+The 8.0.2 install in `tools/occt/install.py` patches `GeomFill_GuideTrihedronAC::D2` (OCCT issue 1681). Remove that patch when an OCCT release carries the fix.
 
 ## 7. Where it goes (CLAUDE.md)
 
