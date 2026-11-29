@@ -45,7 +45,7 @@ export const MESH_EDIT = "Model edits need a STEP file or a new solid. This part
 export const UNKNOWN_OBJECT = "That object is not on the plate. Call plate_list for the current handles.";
 
 /**
- * A part given to model_place's object, a plant's object, or pose_animate's object.
+ * A part given where a tool takes one plate object.
  * An id wins. A unique name is that part's id. A shared name is refused with the ids.
  * An unknown name is returned unchanged, so the caller keeps the sentence it already uses.
  */

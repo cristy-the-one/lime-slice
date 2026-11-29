@@ -6,7 +6,25 @@ import { organicFirstProblem, organicProblem } from "./organic-checks.ts";
 import { nurbsSurfaceProblem } from "./nurbs-surface-checks.ts";
 import { ALIGN_RELATIONS } from "../src/place-snap.ts";
 
-const handle = { type: "string", minLength: 1, maxLength: 64, description: "obj_N. Default: the selected." };
+const ONE_PART = new WeakSet<object>();
+const PART_LITERALS = new WeakMap<object, readonly string[]>();
+
+/** One plate object. An id wins; a unique name is that id. `literals` are left as written, so "bed" and "any" stay keywords. */
+function onePart<T extends object>(schema: T, literals: readonly string[] = []): T {
+  ONE_PART.add(schema);
+  if (literals.length > 0) PART_LITERALS.set(schema, literals);
+  return schema;
+}
+
+export function isOnePart(schema: unknown): schema is object {
+  return typeof schema === "object" && schema !== null && ONE_PART.has(schema);
+}
+
+export function partLiterals(schema: object): readonly string[] {
+  return PART_LITERALS.get(schema) ?? [];
+}
+
+const handle = onePart({ type: "string", minLength: 1, maxLength: 64, description: "obj_N, or one part's unique name (an ambiguous name lists the ids). Default: the selected." });
 /** A model_place number: mm or degrees, or an expression over model_params names. The handler reads and checks it. */
 const placeNumber = { description: "Number or expression." };
 const jobHandle ={ type: "string", minLength: 1, maxLength: 64, description: "job_N from slice_start or a long call." };
@@ -1323,6 +1341,11 @@ function opBranch(kind: string): Record<string, unknown> | undefined {
   return (op.oneOf as Record<string, unknown>[]).find((branch) => (branch.properties as { kind?: { const?: unknown } }).kind?.const === kind);
 }
 
+/** The same branch, for a call that names a part inside an op whose schema does not spell the fields out. */
+export function opBranchFor(kind: string): Record<string, unknown> | undefined {
+  return opBranch(kind);
+}
+
 /** Every op kind, in schema order. */
 export const OP_KINDS: readonly string[] = (op.oneOf as Record<string, unknown>[]).map((branch) => String((branch.properties as { kind: { const: unknown } }).kind.const));
 
@@ -1575,7 +1598,7 @@ export const TOOLS: ToolSpec[] = [
           type: "object",
           additionalProperties: false,
           required: ["to", "how"],
-          properties: { to: { type: "string", description: "Object id, or bed." }, how: { enum: [...ALIGN_RELATIONS] } },
+          properties: { to: onePart({ type: "string", description: "Object id or unique name, or bed." }, ["bed"]), how: { enum: [...ALIGN_RELATIONS] } },
         },
         turn: {
           type: "object",
@@ -1662,7 +1685,7 @@ export const TOOLS: ToolSpec[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        object: { ...handle, description: "An object: list its own settings instead of the plate's." },
+        object: onePart({ ...handle, description: "An object, by obj_N or its unique name: list its own settings instead of the plate's." }),
         level: { enum: ["simple", "advanced", "expert"], description: "Panel level." },
         query: { type: "string", minLength: 1, description: "Search text." },
         all: { type: "boolean", description: "Every key, including defaults." },
@@ -1905,7 +1928,7 @@ export const TOOLS: ToolSpec[] = [
       properties: {
         scope: { enum: ["part", "assembly", "plate-assembled", "plate-print"], description: "What to write: part, assembly, plate-assembled, or plate-print." },
         format: { enum: ["step", "stl", "3mf", "obj", "glb", "pose"], description: "How to write it. part: step, stl, 3mf, obj, glb. assembly and plate-assembled: those plus pose. plate-print: 3mf or stl." },
-        object: { type: "string", minLength: 1, description: "For scope part: the object handle or name. Defaults to the selected object." },
+        object: onePart({ type: "string", minLength: 1, description: "For scope part: obj_N or one unique name (an ambiguous name lists the ids). Defaults to the selected object." }),
         assembly: { type: "string", minLength: 1, maxLength: 120, description: "For scope assembly: assembly name, id, or a member handle. Defaults to the selected object's assembly." },
         frame: {
           type: "object",
@@ -1928,7 +1951,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "export_3mf",
     description: "Write the plate as a 3MF in the workspace. Not G-code. Overwrites the same name. name is a file name or a path inside the workspace (\"plate\" or \"out/plate.3mf\"; .3mf is added when missing, and folders are made). The same as export {scope:\"plate-print\", format:\"3mf\"}.",
-    inputSchema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1 }, object: { ...handle, description: "Write only this object, as posed on the plate. With pieces: the object to split." }, pieces: { type: "boolean", description: "Instead: the object's split to print pieces, named <name>-<n>." }, stl: { type: "boolean", description: "With pieces: one STL each." } } },
+    inputSchema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1 }, object: onePart({ ...handle, description: "obj_N or one unique name. Write only this object, as posed on the plate. With pieces: the object to split." }), pieces: { type: "boolean", description: "Instead: the object's split to print pieces, named <name>-<n>." }, stl: { type: "boolean", description: "With pieces: one STL each." } } },
   },
   {
     name: "mesh_stats",
@@ -2048,14 +2071,14 @@ export const TOOLS: ToolSpec[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        object: { ...handle, description: "obj_N, or one part's unique name (an ambiguous name lists the ids). Default: the selected." },
+        object: handle,
         x: placeNumber,
         y: placeNumber,
         z: placeNumber,
         turnX: placeNumber,
         turnY: placeNumber,
         turnZ: placeNumber,
-        to: { type: "string", minLength: 1, maxLength: 64, description: "Sit on this part: the numbers are its frame." },
+        to: onePart({ type: "string", minLength: 1, maxLength: 64, description: "Sit on this part, by id or unique name: the numbers are its frame." }),
         assembly: { type: "string", minLength: 1, maxLength: 80, description: "Assembly name." },
         frame: { enum: ["part", "model"], description: "Frame of later Model numbers. Default part for a member, else model." },
         joint: { oneOf: [{ type: "object" }, { enum: [null] }], description: "Joint or null. guide {kind:\"pose\"}." },
@@ -2070,7 +2093,7 @@ export const TOOLS: ToolSpec[] = [
           properties: {
             at: { ...vec3, description: "Part-frame point." },
             to: { ...vec3, description: "Model-space target." },
-            from: { type: "string", minLength: 1, maxLength: 64, description: "Stop the chain at this part." },
+            from: onePart({ type: "string", minLength: 1, maxLength: 64, description: "Stop the chain at this part, by id or unique name." }),
             plant: {
               type: "array",
               description: "Hold each member's point where it stands, then reach.",
@@ -2079,7 +2102,7 @@ export const TOOLS: ToolSpec[] = [
                 additionalProperties: false,
                 required: ["object", "at"],
                 properties: {
-                  object: { type: "string", minLength: 1, maxLength: 64, description: "obj_N, or one member's unique name (an ambiguous name lists the ids)." },
+                  object: onePart({ type: "string", minLength: 1, maxLength: 64, description: "obj_N, or one member's unique name (an ambiguous name lists the ids)." }),
                   at: { type: "array", description: "Point in that member's frame." },
                 },
               },
@@ -2092,7 +2115,7 @@ export const TOOLS: ToolSpec[] = [
           required: ["contact", "dir"],
           description: "Drive the part's joint (its hinge or slide, or that of the part it is seated on without a joint), with its gear train and everything seated on it, from where it stands until a part it moves first touches contact, and leave it there: one Undo step. Contact is the mesh pass's (model_check {interference}) on the parts' triangles: the pose is the last clear one, within tolerance mm of travel of the first that crosses, so the clearance left (contact.clearanceMm, measured) is at most the tolerance. The search steps by the measured clearance, so it cannot step over a part, and gives the same answer every time. Curved faces of a solid are meshed as flat facets within the kernel's chord (0.05 mm) of the true face, inside a round pin: there the search also keeps the meshes that chord apart (contact.boundMm, the chords at the contact), so the true parts cannot overlap, and mesh gives the facets' own contact it stopped short of. With exact (default, two solids) the kernel then decides: it measures the pair's common volume at the facets' contact; clear or a touch (under 0.01 mm³) there, it stands there; crossing, the joint backs off and the kernel's checks are bisected to the tolerance, to the last pose it calls clear or a touch. At most 12 kernel checks, each a boolean of the two solids, timed in kernelMs; flat faces take two. exact replies atContact (the kernel at the pose placed), meshAnswer, past, agrees (false: the kernel found shared volume at the facets' contact), placed (kernel or mesh), backedOff (degrees or mm, and mm of travel), kernelCalls and kernelMs; when no clear pose is found within the budget, placed is mesh and the note says so. Replies angle (or travel), contact {moving, other, clearanceMm, boundMm, past, check}, mesh, searched, the train's angles, moved, exact and a note. A part already crossing at the start is left out of any (ignored) and refused when named. If nothing is touched within the range, the call is refused with no-contact and nothing moves. A long search answers with a job: slice_wait returns its result, slice_cancel stops it before anything moves. docs/plan-contact-poses.md.",
           properties: {
-            contact: { type: "string", minLength: 1, maxLength: 64, description: "The part to touch (one that does not move with the joint), or \"any\": every member of the assembly that stays." },
+            contact: onePart({ type: "string", minLength: 1, maxLength: 64, description: "The part to touch (one that does not move with the joint), by id or unique name, or \"any\": every member of the assembly that stays." }, ["any"]),
             dir: { enum: [1, -1], description: "1: the joint's own sense (a hinge's right-hand turn about its axis, a slide's axis); -1 against it." },
             max: { type: "number", minimum: 0, description: "How far to search: degrees for a hinge (default 360), mm for a slide (default its limit). A joint limit in the train stops it sooner." },
             tolerance: { type: "number", minimum: 0.002, maximum: 1, description: "mm. Default 0.01: the most clearance left at the answer." },
@@ -2107,26 +2130,26 @@ export const TOOLS: ToolSpec[] = [
           required: ["to", "at", "toAt"],
           description: "Close a loop: this part's at meets to's toAt. along keeps at on that line.",
           properties: {
-            to: { type: "string", minLength: 1, maxLength: 64, description: "The other member." },
+            to: onePart({ type: "string", minLength: 1, maxLength: 64, description: "The other member, by id or unique name." }),
             at: { ...vec3, description: "Point in this part's frame." },
             toAt: { ...vec3, description: "Point in to's frame." },
             along: { ...vec3, description: "Line direction in to's frame." },
           },
         },
-        unloop: { type: "string", minLength: 1, maxLength: 64, description: "Drop this loop id, or the loop with this member." },
+        unloop: onePart({ type: "string", minLength: 1, maxLength: 64, description: "Drop this loop id, or the loop with this member (id or unique name)." }),
         couple: {
           type: "object",
           additionalProperties: false,
           required: ["driven"],
           description: "Declare a coupling from this part's joint (the driver: its hinge or slide, or that of the part it sits on without a joint) to driven's, in the same assembly, so turning either moves the other; no gears needed. kind ratio (default): driven moves ratio degrees (or mm, for a slide) per degree (or mm) of the driver. winch: a drum on a hinge pulls a load on a slide, 2πr/360 mm a degree for radius r; wind in (default): turning the drum forward (+) draws the load toward it. ratchet: the wheel (this part, on a hinge) carries driven (the part its click sits on, coaxial, or one that stays: the frame) one to one turning against free, and runs free the other way; a fixed driven makes the wheel turn one way only. With click (a part on its own hinge, seated on driven, in its notch when declared) and the wheel's teeth, tip and root radii (horology's Ratchet), the click is horology's click for that wheel, its arm read from where its hinge stands. Left out, teeth, tip and root are read from the stamp of the shipped Ratchet wheel plugin on this part (else of Ratchet click on the click), and free from how that wheel is cut on its hinge; the reply's read says so: it rides each tooth's back at the least lift that clears it (horology's lift_deg at the tip) and drops into the next notch; turned back, it first rides down to its seat. A click of the other hand (its body off the side its nose would be) is refused. clutch: driven follows at ratio (default 1) unless its side is held, locked or turned on its own: then it slips (no torque is computed). A key on the driven side of a clutch in pose_animate turns it on its own. Replaces a declared coupling between the same two parts; remove: true drops it. gears:\"list\" lists every coupling; gears:\"couple\" and \"uncouple\" leave declared ones as they are. One plate_undo step; nothing moves until the next turn. docs/plan-coupling-kinds.md.",
           properties: {
-            driven: { type: "string", minLength: 1, maxLength: 64, description: "The part that follows: its body's joint is coupled." },
+            driven: onePart({ type: "string", minLength: 1, maxLength: 64, description: "The part that follows, by id or unique name: its body's joint is coupled." }),
             kind: { enum: ["ratio", "winch", "ratchet", "clutch"], description: "Default ratio." },
             ratio: { type: "number", description: "ratio (required) and clutch: driven's move per unit of the driver's." },
             radius: { type: "number", exclusiveMinimum: 0, description: "winch: the drum's radius, mm, where the cord winds." },
             wind: { enum: ["in", "out"], description: "winch: turning the drum forward winds the cord in (default) or pays it out." },
             free: { enum: [1, -1], description: "ratchet: the way the wheel runs free under its click, 1 forward (default) or -1 back." },
-            click: { type: "string", minLength: 1, maxLength: 64, description: "ratchet: the click part, on a hinge of its own seated on driven." },
+            click: onePart({ type: "string", minLength: 1, maxLength: 64, description: "ratchet: the click part, by id or unique name, on a hinge of its own seated on driven." }),
             teeth: { type: "integer", minimum: 6, maximum: 200, description: "ratchet with click: the wheel's teeth (horology's Ratchet)." },
             tip: { type: "number", exclusiveMinimum: 0, description: "ratchet with click: the wheel's tip radius, mm." },
             root: { type: "number", exclusiveMinimum: 0, description: "ratchet with click: the wheel's root radius, mm." },
@@ -2142,7 +2165,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "assembly_link",
     description: "Link a child part to a parent, making an assembly when the parent is free. Both keep their positions. guide {kind:\"assembly\"}.",
-    inputSchema: { type: "object", additionalProperties: false, required: ["child", "parent"], properties: { child: { type: "string", minLength: 1, maxLength: 64, description: "The part that sits on the parent." }, parent: { type: "string", minLength: 1, maxLength: 64, description: "The part it sits on. A free parent starts an assembly named after it." } } },
+    inputSchema: { type: "object", additionalProperties: false, required: ["child", "parent"], properties: { child: onePart({ type: "string", minLength: 1, maxLength: 64, description: "The part that sits on the parent, by id or unique name." }), parent: onePart({ type: "string", minLength: 1, maxLength: 64, description: "The part it sits on, by id or unique name. A free parent starts an assembly named after it." }) } },
   },
   {
     name: "assembly_merge",
@@ -2267,7 +2290,7 @@ export const TOOLS: ToolSpec[] = [
         onError: { enum: ["rollback", "stop", "skip"], description: "rollback, stop, or skip." },
         commit: { type: "boolean", description: "Put the result on the plate (default true)." },
         resume: { type: "boolean", description: "Reuse a refused build with this base (default true)." },
-        object: { type: "string", description: "An earlier build to rebuild in place, reusing its matching ops. Alone with params: rerun its recipe." },
+        object: onePart({ type: "string", description: "An earlier build to rebuild in place, by id or unique name, reusing its matching ops. Alone with params: rerun its recipe." }),
       },
     },
   },
@@ -2493,7 +2516,7 @@ export const TOOLS: ToolSpec[] = [
     name: "pose_animate",
     description: "Run an animation script (source, path or plugin) against an assembly and sample its frames; the assembly's pose is left as it was. A number keyed on a slide is its travel in mm, as a number on a hinge is degrees. Without out it answers the frame count, keys, the rig and any warnings. With out it also draws every frame and writes a GIF (out.gif) and/or numbered PNG frames (out.frames, a folder) in the workspace. An export can run for minutes: past about 45 s the call answers with a job, slice_wait {job} returns the result when the last frame is written, and slice_cancel stops it between frames. Files are written under a .partial name and take their own names only when the last frame is done, so a cancel or a failure leaves no half-written GIF or short run of frames. The GIF is encoded a frame at a time, so its length is not limited by memory. Warnings name each pair of parts that cross: on how many frames, the first frame and its time (pair, frames, firstFrame, timeS). The check is the mesh pass, as model_check {interference} makes it: meshes that overlap no deeper than 0.05 mm (the kernel's mesh chord) touch. A pair that already overlaps at rest, as the plate holds it, and keeps that pose to each other is one warning with atRest, not one a frame. ignore [[a, b], ...] leaves pairs out of that check, by member name or handle: a friction fit whose parts move against each other (a collet slipping on its pin) overlaps on every frame by design. The reply's ignored {pairs, reason} says which pairs were left out and that the call named them; a name that is not a member is refused before the script builds. Frame k is at exactly k/fps, from 0 to the first k/fps at or after the end (3 s at 12 fps is 37 frames; an end off that grid is shown by the next frame, which holds the last pose), and durationS is the last frame's time; frameTiming says when keys fall between frames, where a frame is interpolated between two keys, so a pose checked at a key is not the pose such a frame shows. Frames are drawn with each part in its own colour: partColours (part handle or unique name to #rrggbb, as render_view takes it) over the script's colours, over a fixed palette by the part's place in the assembly. fit frames the picture: a model-space box {min, max}, as render_view takes it, or a list of part names or handles, framed by their box over every frame; by default every part over every frame. Both need out. A GIF loops, so a last frame that shows the first one's poses and colours is left out of it (files.gifFrames). keep {title, description} keeps the script as a kind: animation plugin in the library when the run succeeds, versioned like recipe_run's keep: the reply's kept names its id, version and memberParams, the text parameters whose value the run used as a member name (keepRefused says why one was not kept; the run stands). An export that became a job keeps when its last frame is written, and its slice_wait result carries kept; a cancelled or failed run keeps nothing. A plugin whose member an assembly lacks is refused before it builds, naming the parameter to set; pass the assembly's own member names in params to play it on another assembly.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      object: { ...handle, description: "obj_N, or one part's unique name (an ambiguous name lists the ids). Default: the selected." },
+      object: handle,
       name: { type: "string", minLength: 1, maxLength: 80, description: "Name kept with the project; with keep, a plugin id to add a version to." },
       source: { type: "string", description: "Rust source." },
       path: { type: "string", description: "Source file in the workspace." },
@@ -2555,14 +2578,14 @@ export const TOOLS: ToolSpec[] = [
       seconds: { type: "number", exclusiveMinimum: 0, maximum: 600, description: "Simulated seconds of each run; default 30." },
       dt: { type: "number", minimum: 0.000001, maximum: 0.002, description: "Time step, s; default 0.00005. The check runs at dt/2 too." },
       drive: { type: "object", additionalProperties: false, required: ["member"], description: "What drives the train: a torque or a weight.", properties: {
-        member: { type: "string", description: "The driven part's handle." },
+        member: onePart({ type: "string", description: "The driven part, by id or unique name." }),
         torque: { type: "number", description: "N·mm on its hinge, in the hinge's sense." },
         weight: { type: "number", exclusiveMinimum: 0, description: "Grams hanging on its winch, or on a cord round radius." },
         radius: { type: "number", exclusiveMinimum: 0, description: "A cord on this hinge's drum, mm: the weight has no part of its own." },
         dir: { enum: [1, -1], description: "The hinge's way the cord unwinds as the weight falls." },
       } },
       escapement: { type: "object", additionalProperties: false, required: ["wheel", "anchor", "teeth", "tip", "root", "lean", "span"], description: "A Graham escapement by horology's numbers.", properties: {
-        wheel: { type: "string", description: "The escape wheel's handle." }, anchor: { type: "string", description: "The anchor's handle." },
+        wheel: onePart({ type: "string", description: "The escape wheel, by id or unique name." }), anchor: onePart({ type: "string", description: "The anchor, by id or unique name." }),
         teeth: { type: "integer", minimum: 12, maximum: 200, description: "Escape wheel teeth." }, tip: { type: "number", description: "Tip radius, mm." }, root: { type: "number", description: "Root radius, mm." },
         lean: { type: "number", description: "Teeth lean, degrees." }, span: { type: "number", description: "Teeth the pallets span (7.5, say)." },
         lock: { type: "number", description: "Lock, anchor degrees; default 1.5." }, impulse: { type: "number", description: "Impulse, anchor degrees; default 2.5." },
@@ -2570,7 +2593,7 @@ export const TOOLS: ToolSpec[] = [
         armWidth: { type: "number", description: "Arm width, mm, if not horology's default." }, hubRadius: { type: "number", description: "Hub radius, mm, if not the default." },
         clearance: { type: "number", description: "Clearance, mm; default 0.2." }, rootShare: { type: "number", description: "A tooth root's share of the pitch; default 1/3." },
       } },
-      pendulum: { type: "string", description: "Without an escapement: the part whose swing is measured." },
+      pendulum: onePart({ type: "string", description: "Without an escapement: the part whose swing is measured, by id or unique name." }),
       friction: { type: "number", minimum: 0, maximum: 1, description: "Coulomb coefficient at pins and pallets; default 0.3." },
       palletFriction: { type: "number", minimum: 0, maximum: 1, description: "At the pallets, if not friction." },
       pinRadius: { type: "number", exclusiveMinimum: 0, maximum: 50, description: "Pin radius, mm; default 1.5." },
@@ -2582,7 +2605,7 @@ export const TOOLS: ToolSpec[] = [
       findStart: { type: "boolean", description: "With an escapement: also find the smallest push that starts it (short runs at dt, bisected to 0.05°). Default false." },
       designPeriod: { type: "number", exclusiveMinimum: 0, description: "The period the train is counted for, s." },
       hand: { type: "object", additionalProperties: false, required: ["member"], description: "Read the designed period from the train.", properties: {
-        member: { type: "string", description: "A part in the escape wheel's train, such as the minute arbor." },
+        member: onePart({ type: "string", description: "A part in the escape wheel's train, such as the minute arbor, by id or unique name." }),
         turnsPerHour: { type: "number", exclusiveMinimum: 0, description: "Its turns an hour; default 1." },
       } },
       drop: { type: "number", exclusiveMinimum: 0, description: "The weight's fall available, mm, for its run time." },
@@ -2896,7 +2919,7 @@ export const TOOLS: ToolSpec[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        object: { type: "string", description: "Handle." },
+        object: onePart({ type: "string", description: "Handle or unique name." }),
         beam: {
           type: "object",
           additionalProperties: false,
@@ -2975,7 +2998,7 @@ export const TOOLS: ToolSpec[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        object: { type: "string", description: "Handle." },
+        object: onePart({ type: "string", description: "Handle or unique name." }),
         includeSlicerMass: { type: "boolean", description: "Grams from a finished slice." },
         checkResolution: { type: "boolean", description: "A second cell size. Default true." },
       },
@@ -2989,7 +3012,7 @@ export const TOOLS: ToolSpec[] = [
       additionalProperties: false,
       required: ["field"],
       properties: {
-        object: { type: "string", description: "Handle." },
+        object: onePart({ type: "string", description: "Handle or unique name." }),
         field: { type: "string", minLength: 1, description: "Field name." },
         points: { type: "array", maxItems: 100, items: { type: "array", minItems: 3, maxItems: 3, items: { type: "number" } }, description: "Points, mm." },
         box: {
@@ -3016,7 +3039,7 @@ export const TOOLS: ToolSpec[] = [
       additionalProperties: false,
       required: ["variants"],
       properties: {
-        object: { type: "string", description: "Handle." },
+        object: onePart({ type: "string", description: "Handle or unique name." }),
         variants: {
           type: "array",
           maxItems: 32,
@@ -3065,7 +3088,7 @@ export const TOOLS: ToolSpec[] = [
       additionalProperties: false,
       required: ["wall"],
       properties: {
-        object: { type: "string", description: "Handle of the solid; default the selected object." },
+        object: onePart({ type: "string", description: "Handle of the solid, or its unique name; default the selected object." }),
         wall: {
           type: "object",
           additionalProperties: false,
@@ -3176,14 +3199,14 @@ export const TOOLS: ToolSpec[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        object: { type: "string", description: "Handle; default the plan's object." },
+        object: onePart({ type: "string", description: "Handle or unique name; default the plan's object." }),
         job: { type: "string", description: "A finished ribs_plan job (job_N), whose plan is applied." },
         plan: {
           type: "object",
           required: ["ribs"],
           description: "Ribs to build: a ribs_plan result's plan as it is (other fields are kept or ignored), or edited.",
           properties: {
-            object: { type: "string", description: "The planned object." },
+            object: onePart({ type: "string", description: "The planned object, by id or unique name." }),
             node: { type: "string", description: "The step it was planned on; the part must still be there." },
             fingerprint: { type: "object", description: "{volumeMm3, faces, edges} of the solid it was planned on, as ribs_plan gives it. Required: a plan for another shape is refused." },
             request: { type: "object", description: "The ribs_plan request, kept in the History row." },

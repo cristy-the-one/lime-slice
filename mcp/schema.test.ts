@@ -3,6 +3,7 @@ import { AREA_NAMES, catalogTools, firstSentence, search, toolDoc } from "./cata
 import { EXAMPLES } from "./examples.ts";
 import { FIRST_TOOLS, groupOf, TOOL_GROUPS } from "./groups.ts";
 import { DISCOVERY_INSTRUCTIONS } from "./protocol.ts";
+import { onePartFields } from "./part-ref.ts";
 import { advertisedTools, annotationsFor, guideShapes, listedTools, OP_KINDS, OP_SUMMARY, TOOLS, UNLISTED_TOOLS, validateTool, type ToolSpec } from "./schema.ts";
 
 let failed = 0;
@@ -183,6 +184,10 @@ for (const tool of reachable) {
   if (size > REPLY_BUDGET) docProblems.push(`${tool.name}: guide {tool} is ~${size} tokens, over ${REPLY_BUDGET}`);
 }
 check(`guide {tool} explains every tool: a description, a line per field, an example${docProblems.length ? `: ${docProblems.join("; ")}` : ""}`, docProblems.length === 0);
+const partFields = onePartFields();
+const brokenLines = partFields.filter((field) => field.description.length === 0 || field.description.includes("\n"));
+check(`every one-part field is one line (${partFields.length} fields)`, brokenLines.length === 0, brokenLines.map((field) => field.path).join(", "));
+check("model_describe and model_check take one part", ["model_describe.object", "model_check.object", "model_place.object", "pose_animate.object", "model_place.reach.plant[].object"].every((path) => partFields.some((field) => field.path === path)));
 const badExamples = Object.entries(EXAMPLES).flatMap(([name, list]) => list.map((args) => [name, validateTool(name, args)] as const).filter(([, problem]) => problem !== null).map(([n, problem]) => `${n}: ${problem}`));
 check(`every example is a valid call${badExamples.length ? `: ${badExamples.join("; ")}` : ""}`, badExamples.length === 0);
 check("every example is of a tool", Object.keys(EXAMPLES).every((name) => names.has(name)));
