@@ -63,42 +63,44 @@ fn mended_open_edges(bytes: &[u8]) -> usize {
         coords.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as f64);
     }
     const WELD: f64 = 1e-3;
-    let mut cells: std::collections::HashMap<i32, Vec<usize>> = std::collections::HashMap::new();
     let mut points: Vec<[f64; 3]> = Vec::new();
-    let key = |i: i32, j: i32, k: i32| i.wrapping_mul(73856093) ^ j.wrapping_mul(19349663) ^ k.wrapping_mul(83492791);
-    let mut id_of = |x: f64, y: f64, z: f64| -> usize {
-        let (i, j, k) = ((x / WELD).floor() as i32, (y / WELD).floor() as i32, (z / WELD).floor() as i32);
-        for di in -1..=1 {
-            for dj in -1..=1 {
-                for dk in -1..=1 {
-                    if let Some(row) = cells.get(&key(i + di, j + dj, k + dk)) {
-                        for &id in row {
-                            let p = points[id];
-                            if (p[0] - x).abs() <= WELD && (p[1] - y).abs() <= WELD && (p[2] - z).abs() <= WELD {
-                                return id;
+    let mut tris = {
+        let mut cells: std::collections::HashMap<i32, Vec<usize>> = std::collections::HashMap::new();
+        let key = |i: i32, j: i32, k: i32| i.wrapping_mul(73856093) ^ j.wrapping_mul(19349663) ^ k.wrapping_mul(83492791);
+        let mut id_of = |x: f64, y: f64, z: f64| -> usize {
+            let (i, j, k) = ((x / WELD).floor() as i32, (y / WELD).floor() as i32, (z / WELD).floor() as i32);
+            for di in -1..=1 {
+                for dj in -1..=1 {
+                    for dk in -1..=1 {
+                        if let Some(row) = cells.get(&key(i + di, j + dj, k + dk)) {
+                            for &id in row {
+                                let p = points[id];
+                                if (p[0] - x).abs() <= WELD && (p[1] - y).abs() <= WELD && (p[2] - z).abs() <= WELD {
+                                    return id;
+                                }
                             }
                         }
                     }
                 }
             }
+            let id = points.len();
+            points.push([x, y, z]);
+            cells.entry(key(i, j, k)).or_default().push(id);
+            id
+        };
+        let mut tris = Vec::new();
+        let mut at = 0;
+        while at + 8 < coords.len() {
+            let a = id_of(coords[at], coords[at + 1], coords[at + 2]);
+            let b = id_of(coords[at + 3], coords[at + 4], coords[at + 5]);
+            let c = id_of(coords[at + 6], coords[at + 7], coords[at + 8]);
+            at += 9;
+            if a != b && b != c && a != c {
+                tris.extend([a, b, c]);
+            }
         }
-        let id = points.len();
-        points.push([x, y, z]);
-        cells.entry(key(i, j, k)).or_default().push(id);
-        id
+        tris
     };
-    let mut tris = Vec::new();
-    let mut at = 0;
-    while at + 8 < coords.len() {
-        let a = id_of(coords[at], coords[at + 1], coords[at + 2]);
-        let b = id_of(coords[at + 3], coords[at + 4], coords[at + 5]);
-        let c = id_of(coords[at + 6], coords[at + 7], coords[at + 8]);
-        at += 9;
-        if a != b && b != c && a != c {
-            tris.extend([a, b, c]);
-        }
-    }
-    drop(id_of);
     let edge_key = |a: usize, b: usize| {
         let (lo, hi) = if a < b { (a, b) } else { (b, a) };
         ((lo as u64) << 32) | hi as u64

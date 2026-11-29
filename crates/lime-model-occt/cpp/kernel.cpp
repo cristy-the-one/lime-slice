@@ -961,7 +961,7 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape) {
         const int i = static_cast<int>(std::floor(x / kWeld));
         const int j = static_cast<int>(std::floor(y / kWeld));
         const int k = static_cast<int>(std::floor(z / kWeld));
-        const auto near = [&](int id) {
+        const auto within_weld = [&](int id) {
             return std::abs(points[static_cast<size_t>(id) * 3] - x) <= kWeld
                 && std::abs(points[static_cast<size_t>(id) * 3 + 1] - y) <= kWeld
                 && std::abs(points[static_cast<size_t>(id) * 3 + 2] - z) <= kWeld;
@@ -971,7 +971,7 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape) {
                 for (int dk = -1; dk <= 1; ++dk) {
                     const auto found = cells.find(cell_key(i + di, j + dj, k + dk));
                     if (found == cells.end()) continue;
-                    for (const int id : found->second) if (near(id)) return id;
+                    for (const int id : found->second) if (within_weld(id)) return id;
                 }
             }
         }
@@ -1359,9 +1359,10 @@ Mesh tessellate(Held& held, double chord, bool display, bool plate_normals) {
         // A merged boolean of a point-capped taper can leave a closed solid whose plate mesh, at half a radian,
         // still has a crack the 0.05 mm mend cannot close: the bore meets the taper within a few hundredths of a
         // millimetre, and the two faces sample that edge apart. A finer angle stitches it. The chord stays.
-        // Most solids never reach this; the ones that do try a modest angle before the fine one.
-        if (plate_mesh_stays_open(held.shape)) {
-            for (const double angle : {0.2, 0.05}) {
+        // A sheet's border is open on purpose, so only a solid is retried. Most solids never reach this.
+        if (has_solid(held.shape) && plate_mesh_stays_open(held.shape)) {
+            const double retry_angle[] = {0.2, 0.05};
+            for (const double angle : retry_angle) {
                 BRepTools::Clean(held.shape);
                 mesh_faces(held.shape, chord, angle);
                 if (!plate_mesh_stays_open(held.shape)) break;
