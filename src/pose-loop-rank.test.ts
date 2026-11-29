@@ -113,6 +113,22 @@ const jointSolved = solveLoops(movedJoint, { driven: thigh, poseOf });
 check("a joint change builds the rank again", loopRankBuilds() === jointBuilds + 1, `builds ${loopRankBuilds()}`);
 check("the new joint limits still close", jointSolved.closed && Math.abs(angle(jointSolved.assembly, "Shin")) < 0.05, `gap ${jointSolved.gap}`);
 
+const hinged: Assembly = {
+  ...opened,
+  members: [...opened.members, { object: "spare", parent: "Body", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 1, 0], angle: 0, min: -360, max: 360 } }],
+};
+const spareBuilds = loopRankBuilds();
+const spareSolved = solveLoops(hinged, { driven: thigh, poseOf });
+const tilted: Assembly = {
+  ...hinged,
+  members: hinged.members.map((row) => row.object === "spare" && row.joint?.kind === "hinge" ? { ...row, joint: { ...row.joint, axis: [0, 0, 1] } } : row),
+};
+const axisBuilds = loopRankBuilds();
+const axisSolved = solveLoops(tilted, { driven: thigh, poseOf });
+check("adding a joint builds the rank again", axisBuilds === spareBuilds + 1, `builds ${axisBuilds}`);
+check("a joint axis change builds the rank again", loopRankBuilds() === axisBuilds + 1, `builds ${loopRankBuilds()}`);
+check("an axis change off the loop still closes", spareSolved.closed && axisSolved.closed && Math.abs(angle(axisSolved.assembly, "Shin")) < 0.05, `gaps ${spareSolved.gap} ${axisSolved.gap}`);
+
 const coupled: Assembly = { ...opened, couplings: [{ driver: "Rod A", driven: "Rod B", ratio: 1, kind: "ratio" }] };
 const couplingBuilds = loopRankBuilds();
 solveLoops(coupled, { driven: thigh, poseOf });
