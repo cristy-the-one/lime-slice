@@ -12,10 +12,11 @@ import { mirrorPlate, type BridgeMessage } from "../src/bridge.ts";
 import { placeMesh } from "../src/mesh-place.ts";
 import { builtinLibrary, fileFromSelection, heatFor, serializeMachineFile } from "../src/ui/machine-library.ts";
 
-import { FAKE_LAYER_SECONDS, fakeEngine, fakeSliceGcode } from "./engine.ts";
+import { FAKE_LAYER_SECONDS, FAKE_PART_HOLD, fakeEngine, fakeSliceGcode } from "./engine.ts";
 import { exportGcode } from "./export-gcode.ts";
 import { TOOLS } from "./schema.ts";
 import { Session } from "./session.ts";
+import { standsOnNothing } from "./session/shared.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-numbers-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
@@ -109,13 +110,34 @@ const review = Array.isArray(summary.review) ? summary.review as { text: string 
 const reviewText = review.map((line) => line.text).join("\n");
 check("the review lists M502 and M500", reviewText.includes("M502") && reviewText.includes("M500"), JSON.stringify(review));
 check("slice_start asks the engine for the part-bead check", (JSON.parse(engine.lastSlice) as { partHold?: boolean }).partHold === true);
-const hold = summary.standsOnNothing as { unheldMm: number; danglingMm: number; longestSpanMm: number; partMm: number; patches: number; largest: { mm: number; longestSpanMm: number; layers: number[]; at: number[] }[] } | undefined;
+const hold = summary.standsOnNothing as { unheldMm: number; danglingMm: number; longestSpanMm: number; partMm: number; patches: number; largest: { mm: number; longestSpanMm: number; layers: number[]; at: number[]; object?: string; name?: string }[] } | undefined;
 check(
   "gcode_summary reports the part beads that stand on nothing, rounded",
   hold?.unheldMm === 61.3 && hold.danglingMm === 40.5 && hold.partMm === 1234.6 && hold.patches === 2
     && hold.longestSpanMm === 8.2 && hold.largest[1]?.longestSpanMm === 2.4
     && hold.largest[0]?.mm === 50 && hold.largest[0]?.layers.join() === "12,13" && hold.largest[0]?.at.join() === "10.1,20.5,2.6",
   JSON.stringify(hold),
+);
+check(
+  "standsOnNothing entries name the sliced object",
+  !!hold && hold.largest[0]?.object === first.object && hold.largest[0]?.name === speedStart.name && hold.largest.every((row) => row.object === first.object && row.name === speedStart.name && Array.isArray(row.at)),
+  JSON.stringify(hold?.largest),
+);
+const bareHold = hold && {
+  ...hold,
+  largest: hold.largest.map(({ object: _object, name: _name, ...row }) => row),
+};
+check(
+  "naming a patch leaves the rest of standsOnNothing as it was",
+  JSON.stringify(bareHold) === JSON.stringify(standsOnNothing(FAKE_PART_HOLD).standsOnNothing),
+  JSON.stringify(bareHold),
+);
+const withLines = await call("gcode_summary", { job: reviewedStart.job, lines: true });
+const lineHold = withLines.standsOnNothing as { largest?: { object?: string; name?: string; at?: number[] }[] } | undefined;
+check(
+  "gcode_summary lines:true names the sliced object too",
+  lineHold?.largest?.[0]?.object === first.object && lineHold?.largest?.[0]?.name === speedStart.name && lineHold?.largest?.[0]?.at?.join() === "10.1,20.5,2.6",
+  JSON.stringify(lineHold?.largest?.[0]),
 );
 
 const layers = await call("layer_summary", { job: reviewedStart.job });
@@ -156,6 +178,40 @@ check("two points are still a distance", points.ok === true && points.distanceMm
 await call("settings_apply", { layerHeight: 0.28 });
 const settingsMirror = session.bridgeSnapshot()?.settings as { layerHeight?: number } | undefined;
 check("the settings mirror carries 0.28", settingsMirror?.layerHeight === 0.28);
+
+// A plate slice names the one object whose box holds the patch. A patch in no box is not given a guessed name.
+{
+  const plate = new Session(fakeEngine());
+  const callPlate = (name: string, args: unknown = {}) => plate.call(name, args);
+  const ledge = await callPlate("mesh_import", { path: fileURLToPath(cube) });
+  const other = await callPlate("mesh_import", { path: fileURLToPath(cube) });
+  await callPlate("object_select", { object: ledge.object, name: "Ledge" });
+  await callPlate("object_select", { object: other.object, name: "Other" });
+  await callPlate("object_place", { object: ledge.object, centreX: 10, centreY: 20 });
+  await callPlate("object_place", { object: other.object, centreX: 180, centreY: 180 });
+  await callPlate("object_select", { object: other.object });
+  const one = await callPlate("slice_start", { scope: "object" });
+  await callPlate("slice_wait", { job: one.job });
+  const oneHold = (await callPlate("gcode_summary", { job: one.job })).standsOnNothing as { largest: { object?: string; name?: string }[] };
+  check(
+    "one sliced object is named even when the patch is outside its box",
+    oneHold.largest.every((row) => row.object === other.object && row.name === "Other"),
+    JSON.stringify(oneHold.largest),
+  );
+  const whole = await callPlate("slice_start", { scope: "plate" });
+  await callPlate("slice_wait", { job: whole.job });
+  const wholeHold = (await callPlate("gcode_summary", { job: whole.job })).standsOnNothing as { largest: { object?: string; name?: string; at?: number[] }[] };
+  check(
+    "a plate patch is named from the one object whose box holds it",
+    wholeHold.largest[0]?.object === ledge.object && wholeHold.largest[0]?.name === "Ledge" && wholeHold.largest[0]?.at?.join() === "10.1,20.5,2.6",
+    JSON.stringify(wholeHold.largest[0]),
+  );
+  check(
+    "a patch in no object's box is not given a guessed name",
+    wholeHold.largest[1]?.object === undefined && wholeHold.largest[1]?.name === undefined && wholeHold.largest[1]?.at?.join() === "1,2,6.2",
+    JSON.stringify(wholeHold.largest[1]),
+  );
+}
 
 if (failed) {
   console.error(`${failed} failed`);

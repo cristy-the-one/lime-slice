@@ -1,4 +1,4 @@
-import { beltAdvanceMm, beltArrowRun, beltRunTooLong, beltSliceField, beltStripLength, buildDirection, coerceBelt, defaultBelt, tiltPose } from "./belt.ts";
+import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltAdvanceMm, beltArrowRun, beltPlaneHeight, beltRunTooLong, beltSliceField, beltStripLength, buildDirection, coerceBelt, defaultBelt, tiltPose } from "./belt.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { recipeKey } from "./slice-action.ts";
 
@@ -33,6 +33,11 @@ const topZ = pose.z + (pose.slopeMm / 2) * Math.sin(pose.rotationX);
 near("the top edge is at the printable height", topY, 250, 1e-9);
 near("the top edge is 250 mm toward +Y, over the part the belt carries out", -topZ, 250, 1e-9);
 check("a flatter plane leans further toward the back", tiltPose(200, 250, 30).z < pose.z);
+near("the nozzle plane is drawn 15 mm above the tallest part", beltPlaneHeight(250, 40), 55);
+near("an empty belt still shows 30 mm of the plane", beltPlaneHeight(250, null), 30);
+near("a short part still shows 30 mm of the plane", beltPlaneHeight(250, 5), 30);
+near("a part as tall as the printer stops the plane at the printable height", beltPlaneHeight(250, 300), 250);
+check("the plane is a hint: its fill is faint and its outline dimmer than solid", BELT_PLANE_FILL <= 0.06 && BELT_PLANE_EDGE < 0.5);
 
 const arrow = beltArrowRun(100, 124);
 near("the belt arrow's tail is just before the part's front end", arrow.tailY, 90);

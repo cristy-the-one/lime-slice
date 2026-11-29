@@ -228,5 +228,61 @@ const notMember = await call("pose_animate", { object: finger, source, ignore: [
 assert.equal(notMember.ok, false);
 assert.equal(notMember.code, "bad-argument");
 assert.ok(String(notMember.reason).startsWith('ignore: "Collet" is not a member of this assembly.'), String(notMember.reason));
+
+// reply:"summary" is the warnings, the unreached goals and slip. The default reply, with no reply, stays byte for byte.
+{
+  const fresh = new Session(fakeEngine());
+  const made = async (name: string) => String((await fresh.call("solid_new", { primitive: "box", dx: 2, dy: 2, dz: 2, name })).object);
+  const rootId = await made("Root");
+  const fingerId = await made("Finger");
+  await fresh.call("model_place", { object: fingerId, to: rootId, x: 4 });
+  await fresh.call("model_place", { object: fingerId, joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1], min: -90, max: 90 } });
+  const swing = `use lime_recipe::{anim::*, Session};
+fn main() {
+  let mut s = Session::start();
+  let mut a = Animation::new(4);
+  a.key(0.0, Pose::rest());
+  a.key(1.0, Pose::new().set("Finger", 60.0));
+  s.animate(&a).unwrap();
+}`;
+  const plain = await fresh.call("pose_animate", { object: fingerId, source: swing });
+  assert.equal(JSON.stringify(plain), '{"ok":true,"frames":5,"durationS":1,"fps":4,"keys":[{"t":0,"line":5},{"t":1,"line":6}],"rig":[{"name":"Root","parent":null},{"name":"Finger","parent":"Root","joint":{"kind":"hinge","pivot":[0,0,0],"axis":[0,0,1],"angle":0,"min":-90,"max":90},"aligned":0}]}');
+  const reach = `use lime_recipe::{anim::*, Session};
+fn main() {
+  let mut s = Session::start();
+  let mut a = Animation::new(4);
+  a.key(0.0, Pose::rest());
+  a.key(1.0, Pose::new().set("Finger", Aim::Reach { at: [1.0, 0.0, 0.0], to: [1000.0, 0.0, 0.0] }));
+  s.animate(&a).unwrap();
+}`;
+  const full = await fresh.call("pose_animate", { object: fingerId, source: reach, partColours: { Finger: "#00ff00" } });
+  let brief: Record<string, unknown>;
+  try {
+    brief = await fresh.call("pose_animate", { object: fingerId, source: reach, partColours: { Finger: "#00ff00" }, reply: "summary" });
+  } catch (err) {
+    brief = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+  assert.equal(brief.ok, true, JSON.stringify(brief));
+  const allowed = new Set(["ok", "warnings", "unreached", "slip"]);
+  assert.ok(Object.keys(brief).every((key) => allowed.has(key)), Object.keys(brief).join(","));
+  assert.equal("keys" in brief, false);
+  assert.equal("rig" in brief, false);
+  assert.equal("slip" in brief, false, "R3 has not added slip; the summary does not invent it");
+  assert.deepEqual(brief.warnings, full.warnings);
+  assert.deepEqual(brief.unreached, (full.keys as { reached?: boolean }[]).filter((key) => key.reached === false));
+  let summaryOf: ((full: Record<string, unknown>, slip?: unknown) => Record<string, unknown>) | undefined;
+  try {
+    summaryOf = (await import("./session/animation.ts")).animationSummary;
+  } catch {
+    summaryOf = undefined;
+  }
+  assert.equal(typeof summaryOf, "function");
+  const slipped = summaryOf!({ ok: true, keys: [{ t: 1, reached: false, distanceMm: 4 }], rig: [{ name: "Finger" }], warnings: [{ reason: "crossed" }] }, { mm: 0.2 });
+  assert.deepEqual(slipped, { ok: true, warnings: [{ reason: "crossed" }], unreached: [{ t: 1, reached: false, distanceMm: 4 }], slip: { mm: 0.2 } });
+  assert.equal("keys" in slipped, false);
+  assert.equal("rig" in slipped, false);
+  const { KIND_GUIDES } = await import("./guides.ts");
+  assert.ok(KIND_GUIDES.animation.includes('reply:"summary"'), "the animation guide names reply summary");
+}
 console.log("pose-animate: colours, framing and ignore passed");
 console.log("pose-animate: sample, GIF, PNG, background, refusal, unchanged pose, export job and cancel passed");

@@ -6,7 +6,7 @@
  * the run. A joint whose parent moves is a body only when one of these closures ties its chain; that choice is made
  * in buildSystem.
  */
-import { solveAssembly, type Assembly, type Member } from "./assembly.ts";
+import { jointAt, solveAssembly, type Assembly, type Coupling, type Member } from "./assembly.ts";
 import { bakePiece, PoseRig, type BakedPiece, type BodyMass } from "./loop-rig.ts";
 import { type Integrals } from "./mass.ts";
 import { applyPose, IDENTITY_POSE, turnDir, type Affine } from "./model-space.ts";
@@ -682,6 +682,7 @@ class LoopRuntime implements LoopModel {
   private readonly anyDrive: boolean;
   private readonly anyHeld: boolean;
   private readonly forceQ: Float64Array;
+  private readonly followers: readonly CoupledFollower[];
   private massList: MassBody[];
   private endQ: Float64Array | null = null;
   private endG: Float64Array | null = null;
@@ -691,7 +692,7 @@ class LoopRuntime implements LoopModel {
   private Gmid: Float64Array | null = null;
   private h = 0;
 
-  constructor(assembly: Assembly, ids: string[], independent: string, bodies: ReadonlyMap<string, BodyLike>, baked: ReadonlyMap<string, BakedPiece[]>, g: number, names: (id: string) => string, coord: CoordLike, lead: BodyLike, torqueJoint: number, torque: number, gap: number, rig: PoseRig) {
+  constructor(assembly: Assembly, ids: string[], independent: string, bodies: ReadonlyMap<string, BodyLike>, baked: ReadonlyMap<string, BakedPiece[]>, g: number, names: (id: string) => string, coord: CoordLike, lead: BodyLike, torqueJoint: number, torque: number, gap: number, rig: PoseRig, followers: readonly CoupledFollower[] = []) {
     this.assembly = assembly;
     this.rig = rig;
     this.jointIds = ids;
@@ -717,6 +718,7 @@ class LoopRuntime implements LoopModel {
     this.heldMass = { mass: 0, c: new Float64Array(3), inertia: new Float64Array(9) };
     this.anyDrive = [...bodies.values()].some((body) => body.drives);
     this.anyHeld = [...bodies.values()].some((body) => !body.drives);
+    this.followers = followers;
   }
 
   potential(drive: boolean): number {
@@ -826,7 +828,9 @@ class LoopRuntime implements LoopModel {
 
   forces(step: LoopStep, q: ArrayLike<number>, out: Float64Array): void {
     const G0 = this.G0;
-    if (!G0) { this.broke = true; this.stop(step.t); return; }
+    // A reading before a step (the pendulum's rest, the escapement's fit) is not a closure that failed.
+    // Stopping here would publish the unset pose and mark the loop stopped.
+    if (!G0) { out[0] = 0; return; }
     const v = step.v[0] ?? 0;
     this.workQ.set(this.snapQ);
     this.workQ[this.index] = this.nativeOf(q[0] ?? 0);
@@ -905,6 +909,14 @@ class LoopRuntime implements LoopModel {
     }
     this.gap = gap;
     this.rig.publish();
+    const limited = this.dependentPast();
+    if (limited) {
+      const sentence = loopSentence(this.assembly, this.independent, this.names, { gap, closure: this.assembly.closures?.[0], limited }, this.assembly);
+      this.restore();
+      this.stopped = withTime(sentence, step.t);
+      return true;
+    }
+    this.placeFollowers();
     if (!this.endQ) this.endQ = new Float64Array(this.snapQ.length);
     this.rig.read(this.endQ);
     this.endG = state.G;
@@ -930,6 +942,34 @@ class LoopRuntime implements LoopModel {
     this.stopped = withTime(loopSentence(this.posedSnap(), this.independent, this.names, { gap: this.gap, closure: this.assembly.closures?.[0] }), t);
   }
 
+  /** A dependent joint outside its own limits. The independent joint's stop stays a Gauss–Seidel row. */
+  private dependentPast(): string | null {
+    for (let j = 0; j < this.jointIds.length; j += 1) {
+      if (j === this.index) continue;
+      const id = this.jointIds[j]!;
+      const body = this.bodies.get(id);
+      if (!body) continue;
+      const at = this.rig.at(j);
+      if (body.min !== undefined && at < body.min - 1e-6) return id;
+      if (body.max !== undefined && at > body.max + 1e-6) return id;
+    }
+    return null;
+  }
+
+  /** The ratio coupling's follower, from the driver's move since the run started. Not a second coordinate. */
+  private placeFollowers(): void {
+    if (!this.followers.length) return;
+    for (const row of this.followers) {
+      const driven = this.assembly.members.find((member) => member.object === row.id);
+      const joint = driven?.joint;
+      if (joint?.kind !== "hinge" && joint?.kind !== "slide") continue;
+      const now = jointAt(this.assembly.members.find((member) => member.object === row.driver)?.joint);
+      const next = row.start + row.ratio * (now - row.driverStart);
+      if (joint.kind === "hinge") joint.angle = next;
+      else joint.travel = next;
+    }
+  }
+
   /** Kinetic plus the bodies' potential. A drive weight's fall is booked by the stepper, not here. */
   private held(mr: number, v: number): number {
     return 0.5 * mr * v * v + this.potential(false);
@@ -947,10 +987,30 @@ function pickIndependent(assembly: Assembly, prefer: string | null, names: (id: 
   return { reason: loopSentence(assembly, driver, names, { gap: closureGapMm(assembly, () => IDENTITY_POSE), closure: assembly.closures?.[0] }) };
 }
 
+/**
+ * A rigid coupling whose driver is a loop joint and whose follower is not. The follower is not a coordinate: each
+ * accepted step sets it from the driver's move at `ratio`. A ratchet, a clutch or a planet carrier is not one of these.
+ */
+export function loopFollowers(assembly: Assembly, loopIds: ReadonlySet<string>): { id: string; driver: string; ratio: number }[] {
+  const out: { id: string; driver: string; ratio: number }[] = [];
+  for (const row of assembly.couplings ?? []) {
+    if (!rigidCoupling(row) || !loopIds.has(row.driver) || loopIds.has(row.driven)) continue;
+    out.push({ id: row.driven, driver: row.driver, ratio: row.ratio });
+  }
+  return out;
+}
+
+function rigidCoupling(row: Coupling): boolean {
+  return row.kind !== "ratchet" && row.kind !== "clutch" && !row.carrier;
+}
+
+interface CoupledFollower { id: string; driver: string; ratio: number; start: number; driverStart: number }
+
 /** The system of a tied chain: one reduced coordinate, or why the pose is already a dead point. */
 export function reducedLoop(assembly: Assembly, bodies: BodyLike[], pieces: ReadonlyMap<string, MassPiece[]>, inputs: { friction: number; pinRadiusMm: number; restitution: number; drive?: DriveLike }, nameOf: (id: string) => string, g: number, drive: DriveLike | undefined, driveBody: BodyLike | undefined): ReducedBuilt | { reason: string } {
   const names = (id: string) => nameOf(id);
-  const prefer = driveBody?.object ?? null;
+  const onLoop = (id: string) => (assembly.closures ?? []).some((closure) => loopJointIds(assembly, closure).includes(id));
+  const prefer = driveBody && onLoop(driveBody.object) ? driveBody.object : null;
   const picked = pickIndependent(assembly, prefer, names);
   if (typeof picked !== "string") return picked;
   const lead = bodies.find((body) => body.object === picked);
@@ -958,16 +1018,16 @@ export function reducedLoop(assembly: Assembly, bodies: BodyLike[], pieces: Read
   const notes: string[] = [];
   let torqueJoint = -1;
   let torque = 0;
-  if (drive?.torqueNmm !== undefined) {
+  if (prefer && drive?.torqueNmm !== undefined) {
     if (!driveBody || driveBody.kind !== "hinge") return { reason: `${driveBody?.name ?? nameOf(drive.member)} slides: a torque drives a hinge. Give a weight, or drive its drum.` };
     torqueJoint = -2;
     torque = drive.torqueNmm * N_MM;
-  } else if (drive?.weightG !== undefined && drive.radiusMm === undefined && driveBody?.kind === "slide") {
+  } else if (prefer && drive?.weightG !== undefined && drive.radiusMm === undefined && driveBody?.kind === "slide") {
     const solid = driveBody.massG;
     driveBody.massG = drive.weightG;
     driveBody.drives = true;
     notes.push(`The weight is ${driveBody.name}, taken as ${drive.weightG} g in place of its solid's ${round(solid, 1)} g, on an inextensible, massless cord; it does not swing.`);
-  } else if (drive?.weightG !== undefined || drive?.radiusMm !== undefined) {
+  } else if (prefer && (drive?.weightG !== undefined || drive?.radiusMm !== undefined)) {
     return { reason: "A weight hangs on a cord: couple a drum to the weight's slide (Couplings: Winch), or give the drum's radius." };
   }
   lead.coord = 0;
@@ -1000,6 +1060,11 @@ export function reducedLoop(assembly: Assembly, bodies: BodyLike[], pieces: Read
   };
   const jointIndex = torqueJoint === -2 ? ids.indexOf(driveBody!.object) : -1;
   coord.torque = jointIndex >= 0 ? state.G[jointIndex]! * torque : 0;
-  const loop = new LoopRuntime(owned, ids, picked, byId, baked, g, names, coord, lead, jointIndex, torque, state.gap, rig);
+  const followerRows = loopFollowers(owned, new Set(ids)).map((row) => ({
+    ...row,
+    start: jointAt(owned.members.find((member) => member.object === row.id)?.joint),
+    driverStart: jointAt(owned.members.find((member) => member.object === row.driver)?.joint),
+  }));
+  const loop = new LoopRuntime(owned, ids, picked, byId, baked, g, names, coord, lead, jointIndex, torque, state.gap, rig, followerRows);
   return { coords: [coord], notes, loop };
 }
