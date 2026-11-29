@@ -158,6 +158,54 @@ function freeJoints(assembly: Assembly, driven: ReadonlySet<string>): string[] {
   return oneLead(assembly, free);
 }
 
+/**
+ * The rank depends on who the members are and how they are parented, on each joint's kind, axis, pivot and limits,
+ * and on the closures, the couplings and the driven set. A hinge's angle and a slide's travel are written into the
+ * member's offset and turn, so those posed numbers are joint values and are not part of the key: a drag or an
+ * animation reuses the rank. Editing a member, a joint, a closure, a coupling or the driven set is a new key, and
+ * the previous rank is never read for that solve.
+ */
+interface LoopRank { moved: readonly string[]; free: readonly string[] }
+const RANK_SLOTS = 8;
+const rankCache = new Map<string, LoopRank>();
+let rankBuilds = 0;
+
+/** How many times the loop rank was built. The same structure and driven set does not add another. */
+export function loopRankBuilds(): number {
+  return rankBuilds;
+}
+
+function jointKey(joint: Joint | undefined): string {
+  if (!joint) return "";
+  const pivot = joint.pivot.join(",");
+  if (joint.kind === "ball") return `b,${pivot},${joint.cone ?? ""}`;
+  return `${joint.kind === "hinge" ? "h" : "s"},${pivot},${joint.axis.join(",")},${joint.min ?? ""},${joint.max ?? ""}`;
+}
+
+function rankKey(assembly: Assembly, driven: ReadonlySet<string>): string {
+  const members = assembly.members.map((member) =>
+    `${member.object},${member.parent ?? ""},${member.held ? 1 : 0},${jointKey(member.joint)}`).join(";");
+  const closures = (assembly.closures ?? []).map((row) =>
+    `${row.id},${row.kind},${row.a.member},${row.a.at.join(",")},${row.b.member},${row.b.at.join(",")},${row.b.along?.join(",") ?? ""}`).join(";");
+  const couplings = (assembly.couplings ?? []).map((row) =>
+    `${row.driver},${row.driven},${row.kind ?? ""},${row.carrier?.body ?? ""},${row.click?.object ?? ""}`).join(";");
+  return `${members}|${closures}|${couplings}|${[...driven].sort().join(",")}`;
+}
+
+function loopRank(assembly: Assembly, driven: ReadonlySet<string>, poseOf: PoseOf): LoopRank {
+  const key = rankKey(assembly, driven);
+  const hit = rankCache.get(key);
+  if (hit) return hit;
+  rankBuilds += 1;
+  const rank: LoopRank = { moved: loopMovedIds(assembly, driven, poseOf), free: freeJoints(assembly, driven) };
+  rankCache.set(key, rank);
+  if (rankCache.size > RANK_SLOTS) {
+    const oldest = rankCache.keys().next().value;
+    if (oldest !== undefined) rankCache.delete(oldest);
+  }
+  return rank;
+}
+
 function dofsOf(assembly: Assembly, id: string): Dof[] {
   const joint = memberOf(assembly, id)?.joint;
   if (joint?.kind === "hinge" || joint?.kind === "slide") return [{ id, kind: joint.kind }];
@@ -316,7 +364,7 @@ export interface LoopSolve { assembly: Assembly; closed: boolean; gap: number; c
 export function solveLoops(assembly: Assembly, options: LoopDriver = {}): LoopSolve {
   const first = solveClamped(assembly, options);
   if (first.closed || !assembly.closures?.length) return first;
-  const free = loopMovedIds(assembly, options.driven ?? new Set<string>(), options.poseOf ?? (() => undefined));
+  const free = loopRank(assembly, options.driven ?? new Set<string>(), options.poseOf ?? (() => undefined)).moved;
   const limits = new Map<string, { min?: number; max?: number }>();
   for (const id of free) {
     const joint = memberOf(assembly, id)?.joint;
@@ -388,9 +436,11 @@ function solveClamped(assembly: Assembly, options: LoopDriver): LoopSolve {
   if (opened.gap <= CLOSE_MM) return { assembly, closed: true, gap: opened.gap, cause: { gap: opened.gap } };
   // The rank test drops a joint the loop leaves free (the shin). A chain whose extra joints are only a faster way
   // to the same pin (six hinges, one pin) still closes with every free joint, or the damped steps would bisect.
-  const ranked = loopMovedIds(assembly, driven, poseOf);
-  const all = freeJoints(assembly, driven);
-  const run = (free: string[], cap: number): LoopSolve => {
+  // The all-joints solve runs only when the ranked solve did not close.
+  const rank = loopRank(assembly, driven, poseOf);
+  const ranked = rank.moved;
+  const all = rank.free;
+  const run = (free: readonly string[], cap: number): LoopSolve => {
     let current = assembly;
     let lambda = 1e-3;
     let skip = new Set<string>();
@@ -754,7 +804,7 @@ setReachSettle((assembly, poseOf, driven, centreOf) => {
   // one at a time, the grabbed part first, and keep a chain joint when releasing it is not what lets the links close.
   const blocked = [...chain].filter((id) => {
     const rest = new Set([...chain].filter((other) => other !== id));
-    return loopMovedIds(assembly, rest, poseOf).includes(id);
+    return loopRank(assembly, rest, poseOf).moved.includes(id);
   });
   let failed = first;
   let who: ReadonlySet<string> = chain;
