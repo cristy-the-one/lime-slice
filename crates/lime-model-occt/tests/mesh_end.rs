@@ -1,6 +1,11 @@
 //! An Apply that asks for no mesh (`mesh: false`) and a request that asks for its kernel timing (`{"timing":true,`).
 //! `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure. The store is process-wide, so everything runs in one test.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
 use serde_json::{json, Value};
 
 fn require() -> bool {
@@ -140,4 +145,94 @@ fn a_request_that_starts_with_the_marker_is_timed() {
     // Without the marker the answer has no timing; the same step again is a jump to it.
     let plain = exported(&request);
     assert!(plain.get("kernelUs").is_none(), "{plain}");
+}
+
+/// Twenty booleans, each on the microsecond clock. A millisecond timer (or a ceil to the next
+/// millisecond) makes every `booleanUs` a multiple of 1000. One of them may be, by chance.
+#[test]
+fn boolean_us_is_not_a_whole_millisecond() {
+    if call(json!({ "call": "open", "key": "us20", "box": [40.0, 40.0, 20.0] }))
+        .get("error")
+        .is_some()
+    {
+        assert!(!require(), "OCCT was required");
+        return;
+    }
+    let mut samples = Vec::new();
+    let mut multiples = 0u32;
+    for i in 0..20u64 {
+        let request = json!({
+            "call": "apply", "key": "us20", "parent": i, "node": i + 1,
+            "op": boss(-16.0 + i as f64 * 1.5, "fuse"),
+        })
+        .to_string();
+        let timed = exported(&format!("{{\"timing\":true,{}", &request[1..]));
+        assert!(timed.get("error").is_none(), "{timed}");
+        let kernel = &timed["kernelUs"];
+        let boolean = kernel["booleanUs"].as_u64().expect("booleanUs");
+        let counted: u64 = ["booleanUs", "volumeUs", "meshUs", "readoutUs", "describeUs"]
+            .iter()
+            .map(|name| kernel[name].as_u64().unwrap())
+            .sum();
+        assert!(
+            counted <= kernel["us"].as_u64().unwrap() + 50,
+            "the parts are inside the whole: {timed}"
+        );
+        assert!(boolean > 0, "the boolean was timed: {timed}");
+        if boolean % 1000 == 0 {
+            multiples += 1;
+        }
+        samples.push(boolean);
+    }
+    eprintln!("booleanUs across 20 booleans ({multiples} multiples of 1000): {samples:?}");
+    assert!(
+        multiples < 20,
+        "booleanUs was a whole millisecond all 20 times: {samples:?}"
+    );
+}
+
+/// A capabilities call does no boolean. Its `booleanUs` is only this call's, so a boolean finishing
+/// on another thread during the call must not be added in whole at that boolean's end.
+#[test]
+fn a_timed_call_does_not_count_another_calls_boolean() {
+    if call(json!({ "call": "open", "key": "racer", "box": [40.0, 20.0, 20.0] }))
+        .get("error")
+        .is_some()
+    {
+        assert!(!require(), "OCCT was required");
+        return;
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = Arc::clone(&stop);
+    let worker = thread::spawn(move || {
+        let mut i = 0u64;
+        while !worker_stop.load(Ordering::Relaxed) && i < 40 {
+            let reply = call(json!({
+                "call": "apply", "key": "racer", "parent": i, "node": i + 1,
+                "op": boss(-12.0 + (i % 6) as f64 * 4.0, "fuse"),
+            }));
+            if reply.get("error").is_some() {
+                break;
+            }
+            i += 1;
+        }
+        i
+    });
+    thread::sleep(Duration::from_millis(30));
+    let mut foreign = Vec::new();
+    for _ in 0..40 {
+        let timed = exported("{\"timing\":true,\"call\":\"capabilities\"}");
+        assert!(timed.get("error").is_none(), "{timed}");
+        let boolean = timed["kernelUs"]["booleanUs"].as_u64().expect("booleanUs");
+        if boolean > 0 {
+            foreign.push(boolean);
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let built = worker.join().expect("racer");
+    assert!(
+        foreign.is_empty(),
+        "another call's boolean was counted {} times while the racer built {built}: {foreign:?}",
+        foreign.len()
+    );
 }

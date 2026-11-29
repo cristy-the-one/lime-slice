@@ -245,34 +245,44 @@ pub unsafe extern "C" fn lime_occt_tree(request: *const c_char) -> *mut c_char {
 /// first in the body. Any other request is answered as it always was, with no extra work.
 const TIMING_PREFIX: &str = "{\"timing\":true,";
 
-/// One call, with `kernelUs` added to its answer: the microseconds the call spent in the bridge, and of those in
-/// booleans, volume integration, meshing, reading the mesh out, and measuring faces and edges (the kernel's own
-/// counters, taken before and after), and how many booleans and meshes it made. What is in `us` and in none of the
-/// others is the rest of the bridge: building the tools, checks, the history store, and the reply's text.
+/// One call, with `kernelUs` added to its answer: the microseconds the call spent in the bridge (`us`,
+/// `std::time::Instant`), and of those in booleans, volume integration, meshing, reading the mesh out, and
+/// measuring faces and edges. Those phases are this thread's own, from `std::chrono::steady_clock` in the
+/// kernel, so a phase ending on another thread is not included. What is in `us` and in none of the others is
+/// the rest of the bridge: building the tools, checks, the history store, and the reply's text.
 fn timed_tree(request: &str) -> String {
-    let before = kernel_counts();
+    #[cfg(lime_occt)]
+    let mut close = native::TimingClose::begin();
     let started = std::time::Instant::now();
     let text = tree(request);
     let us = started.elapsed().as_micros() as u64;
-    let after = kernel_counts();
-    let delta = |name: &str| {
-        after
-            .get(name)
-            .copied()
-            .unwrap_or(0)
-            .saturating_sub(before.get(name).copied().unwrap_or(0))
-    };
+    #[cfg(lime_occt)]
+    let phases = close.end();
+    #[cfg(not(lime_occt))]
+    let phases = PhaseUs::default();
     let kernel = format!(
         "{{\"us\":{us},\"booleanUs\":{},\"volumeUs\":{},\"meshUs\":{},\"readoutUs\":{},\"describeUs\":{},\"builds\":{},\"meshes\":{}}}",
-        delta("booleanUs"),
-        delta("volumeUs"),
-        delta("meshUs"),
-        delta("readoutUs"),
-        delta("describeUs"),
-        delta("builds"),
-        delta("meshes"),
+        phases.boolean_us,
+        phases.volume_us,
+        phases.mesh_us,
+        phases.readout_us,
+        phases.describe_us,
+        phases.builds,
+        phases.meshes,
     );
     with_kernel_timing(&text, &kernel)
+}
+
+/// Phases of one timed call, in microseconds, plus how many booleans and meshes it made.
+#[derive(Clone, Copy, Default)]
+struct PhaseUs {
+    boolean_us: u64,
+    volume_us: u64,
+    mesh_us: u64,
+    readout_us: u64,
+    describe_us: u64,
+    builds: u64,
+    meshes: u64,
 }
 
 /// `text` (a JSON object) with `"kernelUs": kernel` as its last field; any other text is returned as it is.
@@ -282,19 +292,6 @@ fn with_kernel_timing(text: &str, kernel: &str) -> String {
         Some(_) => format!("{{\"kernelUs\":{kernel}}}"),
         None => text.to_string(),
     }
-}
-
-/// The kernel's work counters now, by the names `stats` gives them; empty without the kernel.
-fn kernel_counts() -> std::collections::HashMap<String, u64> {
-    let mut out = std::collections::HashMap::new();
-    if let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&stats()) {
-        for (name, value) in map {
-            if let Some(n) = value.as_u64() {
-                out.insert(name, n);
-            }
-        }
-    }
-    out
 }
 
 /// # Safety
@@ -355,12 +352,69 @@ mod native {
 
     type FlatTriangulate = unsafe extern "C" fn(*const f64, i32, *const i32, i32, *const i32, i32, *mut i32, i32) -> i32;
 
+    #[repr(C)]
+    struct KernelPhaseUs {
+        boolean_us: i64,
+        volume_us: i64,
+        mesh_us: i64,
+        readout_us: i64,
+        describe_us: i64,
+        builds: i64,
+        meshes: i64,
+    }
+
     extern "C" {
         fn lime_model_occt_stats() -> *mut c_char;
         fn lime_model_occt_string_free(text: *mut c_char);
         fn lime_model_occt_whole_meshes(on: std::os::raw::c_int);
         fn lime_model_occt_flat_triangulator(triangulate: FlatTriangulate);
         fn lime_model_occt_flat_mesher_holes(holes: i64);
+        fn lime_model_occt_timing_begin();
+        fn lime_model_occt_timing_end(out: *mut KernelPhaseUs);
+    }
+
+    /// Opens a per-thread phase record. Dropped unread if the call panics.
+    pub struct TimingClose {
+        open: bool,
+    }
+
+    impl TimingClose {
+        pub fn begin() -> Self {
+            unsafe { lime_model_occt_timing_begin() }
+            Self { open: true }
+        }
+
+        pub fn end(&mut self) -> super::PhaseUs {
+            self.open = false;
+            let mut raw = KernelPhaseUs {
+                boolean_us: 0,
+                volume_us: 0,
+                mesh_us: 0,
+                readout_us: 0,
+                describe_us: 0,
+                builds: 0,
+                meshes: 0,
+            };
+            unsafe { lime_model_occt_timing_end(&mut raw) }
+            let us = |n: i64| u64::try_from(n).unwrap_or(0);
+            super::PhaseUs {
+                boolean_us: us(raw.boolean_us),
+                volume_us: us(raw.volume_us),
+                mesh_us: us(raw.mesh_us),
+                readout_us: us(raw.readout_us),
+                describe_us: us(raw.describe_us),
+                builds: us(raw.builds),
+                meshes: us(raw.meshes),
+            }
+        }
+    }
+
+    impl Drop for TimingClose {
+        fn drop(&mut self) {
+            if self.open {
+                unsafe { lime_model_occt_timing_end(std::ptr::null_mut()) }
+            }
+        }
     }
 
     /// Hands the kernel the triangulation for flat faces with many holes, once, before its first call. The kernel
