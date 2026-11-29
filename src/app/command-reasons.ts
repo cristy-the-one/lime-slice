@@ -40,6 +40,20 @@ export function setLoopFacts(next: LoopFacts): void {
   loopFacts = next;
 }
 
+/** Why Plant cannot run while Reach is the tool. Choosing the command while Reach is not the tool opens Reach. */
+export interface PlantFacts {
+  reachTool: boolean;
+  reason: string | null;
+}
+
+const EMPTY_PLANT: PlantFacts = { reachTool: false, reason: null };
+let plantFacts: PlantFacts = { ...EMPTY_PLANT };
+
+/** Pose publishes this whenever the Reach panel is rebuilt. */
+export function setPlantFacts(next: PlantFacts): void {
+  plantFacts = next;
+}
+
 /** Pose publishes this whenever the animation panel is rebuilt, including before that panel is on screen. */
 export function setAnimationFacts(next: AnimationFacts): void {
   animationFacts = next;
@@ -117,6 +131,10 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "pose") return "Glass is in Pose.";
       if (!state.plate.selectedId) return "Select a part.";
       return null;
+    case "pose-plant":
+      if (state.stage !== "pose") return "Plant is in Pose.";
+      if (!plantFacts.reachTool) return null;
+      return plantFacts.reason;
     case "pose-close-loop":
       if (state.stage !== "pose") return "Close loop is in Pose.";
       if (!loopFacts.jointTool) return "Close loop is in the Joint tool.";
