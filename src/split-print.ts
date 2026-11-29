@@ -10,7 +10,7 @@ import { clampTilt, formatMm, splitBase, tiltedNormal, tiltOf, type FacePlane, t
 import { applyPose, turnDir, type Affine } from "./model-space.ts";
 import { fromSolidOp, toSolidOp } from "./model-solid-op.ts";
 import type { ModelOp, PartitionModelOp, Vec3 } from "./model-tree.ts";
-import { clipSection, connectorNames, defaultsFor, fillPartition, fitPrinter, jointFootprint, mm, NO_FIT_SENTENCE, notBuiltYet, noRoomSentence, placeCut, profileRefusals, shapedFlats, type Flat, type PartitionDefaults, type PlacedConnector, type Profile, type ResolvedProfile, type Section, type UV, type Axis, type Box, type ConnectorFit, type ConnectorSpec, type FillContext, type PartitionOp, type ResolvedConnector, type Target } from "./modeling/partition.ts";
+import { clipSection, connectorNames, defaultU, defaultsFor, fillPartition, fitPrinter, jointFootprint, mm, NO_FIT_SENTENCE, notBuiltYet, noRoomSentence, placeCut, profileRefusals, shapedFlats, type Flat, type PartitionDefaults, type PlacedConnector, type Profile, type ResolvedProfile, type Section, type UV, type Axis, type Box, type ConnectorFit, type ConnectorSpec, type FillContext, type PartitionOp, type ResolvedConnector, type Target } from "./modeling/partition.ts";
 import { planKey, planStep, planZigzag, sectionRuns, sliverFloor } from "./modeling/profile-shift.ts";
 import { sectionLoops } from "./section-cap.ts";
 import { storedOrient, type OrientChoice } from "./modeling/joint-down.ts";
@@ -504,6 +504,13 @@ export interface Placement {
   shaped?: (ShapedInfo | null)[];
 }
 
+/** Every fixed connector point of this cut sits in `section`. */
+function fixedPointsHeld(at: number, section: Section | null, types: readonly ResolvedConnector[], floor: number): boolean {
+  if (!section) return false;
+  const placed = placeCut(at + 1, section, types, floor);
+  return placed.placed.length > 0 && placed.dropped.length === 0;
+}
+
 /** The hole a resolved connector leaves, and how far it reaches across the cut, for the ghost. */
 function holeOf(spec: ResolvedConnector): { radius: number; depth: number } {
   const clearance = spec.clearance ?? 0;
@@ -554,6 +561,31 @@ export function storedPartition(op: PartitionOp, ctx: FillContext, pose: Affine,
   // --- Milestone 8. A lap or a tongue is sized on the section the solid has at its cut: the planner's numbers are
   // millimetres from the cut's origin along its own U and V, so a replay builds the same joint.
   const shapedFloor = defaultsFor(filled.target, ctx);
+  // The section, the cut and every connector point are one frame: the frame the section was measured in, then
+  // converted once into the solid. `toSolidOp` is that conversion when the numbers were typed in model space.
+  // A recipe that measured the section on the solid itself (a loft's own frame, which need not be the identity)
+  // already has its numbers there. Running those through the assembly pose, and taking U from the posed box,
+  // reads them in a different frame, and a point that sits in the section is reported outside it. When the
+  // converted plane does not hold the fixed points and the unconverted plane does, the measurement frame is
+  // the solid's, and that one conversion is the identity.
+  if (solid && solid.positions.length >= 9) {
+    const positions = solid.positions instanceof Float32Array ? solid.positions : Float32Array.from(solid.positions);
+    const solidBox = boundsOf(positions);
+    for (const [at, cut] of own.cuts.entries()) {
+      const resolved = filled.cuts[at]!.connectors;
+      const fixed = resolved.on && resolved.types.some((spec) => spec.place === "fixed" && spec.at.length > 0);
+      if (!fixed) continue;
+      const converted = sectionLoops(solid.positions, cut.origin, cut.normal, cut.u!);
+      if (fixedPointsHeld(at, converted, resolved.types, shapedFloor.wallFloorMm)) continue;
+      const typedCut = filled.cuts[at]!;
+      const u = op.cuts[at]?.u ? typedCut.u : defaultU(typedCut.normal, { min: solidBox.min, max: solidBox.max });
+      const measured = sectionLoops(solid.positions, typedCut.origin, typedCut.normal, u);
+      if (!fixedPointsHeld(at, measured, resolved.types, shapedFloor.wallFloorMm)) continue;
+      cut.origin = [typedCut.origin[0], typedCut.origin[1], typedCut.origin[2]];
+      cut.normal = [typedCut.normal[0], typedCut.normal[1], typedCut.normal[2]];
+      cut.u = [u[0], u[1], u[2]];
+    }
+  }
   const shaped: (ShapedInfo | null)[] = own.cuts.map(() => null);
   for (const [at, cut] of own.cuts.entries()) {
     const resolved = filled.cuts[at]!.profile;
