@@ -146,16 +146,16 @@ const plainReach = { object: ankle, reach: { at: [0, 0, 0], to: [20, 8, 0] } };
 const plain = await arm.call("model_place", plainReach) as Record<string, unknown>;
 expect("a reach without plant is today's reply", plain.ok === true && "reached" in plain && "distanceMm" in plain && "point" in plain && "anchor" in plain && "sweeps" in plain && !("plants" in plain) && !("held" in plain) && !("stopped" in plain), JSON.stringify(plain));
 const plainJson = JSON.stringify(plain);
-assert.equal((await arm.call("plate_undo")).ok, true);
+assert.equal((await arm.call("plate_undo", {})).ok, true);
 const emptyPlant = await ask({ object: ankle, reach: { at: [0, 0, 0], to: [20, 8, 0], plant: [] } });
 expect("plant: [] matches the reach with plant omitted, byte for byte", JSON.stringify(emptyPlant) === plainJson, `omitted ${plainJson}\nempty ${JSON.stringify(emptyPlant)}`);
-if (emptyPlant.ok === true) assert.equal((await arm.call("plate_undo")).ok, true);
+if (emptyPlant.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
 const plainAngles = await arm.call("model_place", { ...plainReach, reply: "angles" }) as Record<string, unknown>;
 const plainAnglesJson = JSON.stringify(plainAngles);
-assert.equal((await arm.call("plate_undo")).ok, true);
+assert.equal((await arm.call("plate_undo", {})).ok, true);
 const emptyAngles = await ask({ object: ankle, reach: { at: [0, 0, 0], to: [20, 8, 0], plant: [] }, reply: "angles" });
 expect("plant: [] with reply angles matches the omitted reach, byte for byte", JSON.stringify(emptyAngles) === plainAnglesJson, `omitted ${plainAnglesJson}\nempty ${JSON.stringify(emptyAngles)}`);
-if (emptyAngles.ok === true) assert.equal((await arm.call("plate_undo")).ok, true);
+if (emptyAngles.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
 
 const plantShape = validateTool("model_place", { object: knee, reach: { at: [10, 0, 0], to: [1, 2, 3], plant: [{ object: ankle, at: [10, 0, 0] }] } });
 expect("the schema accepts reach.plant", plantShape === null, plantShape ?? "");
@@ -182,7 +182,7 @@ expect("the planted reply keeps the reach fields and the plant's distance", plan
 expect("the reply lists the ankle angle the plant turned", (planted.angles as { object?: string }[] | undefined)?.some((row) => row.object === ankle) === true, JSON.stringify(planted.angles));
 expect("the ankle point stayed and the knee reached", gap(worldOf(ankle, [10, 0, 0]), foldAnkle) <= 0.01 && gap(worldOf(knee, [10, 0, 0]), kneeThere) <= 0.05, `ankle ${gap(worldOf(ankle, [10, 0, 0]), foldAnkle)} knee ${gap(worldOf(knee, [10, 0, 0]), kneeThere)}`);
 expect("one planted reach is one undo step", arm.undoStack.length === beforePlant + 1, String(arm.undoStack.length - beforePlant));
-if (planted.ok === true) assert.equal((await arm.call("plate_undo")).ok, true);
+if (planted.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
 expect("undo restores the fold", JSON.stringify(anglesNow()) === JSON.stringify(foldAngles) && arm.undoStack.length === beforePlant, JSON.stringify(anglesNow()));
 
 await poseAt(0, 0, 0);
@@ -194,7 +194,7 @@ expect("a clamp is held at the clamped pose, not reached, and stopped says why",
 expect("the clamped plant stays within 0.01 mm", Number(clampedPlants?.[0]?.distanceMm) <= 0.01, JSON.stringify(clamped.plants));
 expect("the body stays put", gap(arm.find(body)!.modelPose.t, [0, 0, 0]) < 1e-6, arm.find(body)!.modelPose.t.join(","));
 expect("the clamp is one undo step", arm.undoStack.length === beforeClampUndo + 1, String(arm.undoStack.length - beforeClampUndo));
-if (clamped.ok === true) assert.equal((await arm.call("plate_undo")).ok, true);
+if (clamped.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
 expect("undo of a clamp restores the straight chain", plateNow() === beforeClamp, "plate changed");
 
 const frame = await part("Frame"), peg = await part("Peg");
