@@ -1,7 +1,12 @@
 import { KIND_SHIFT, STYLE_WORDS, type PointRun } from "./preview-geom.ts";
 import {
+  FACE_HYST_PX,
+  FACE_PX,
+  LINE_HYST_PX,
+  LINE_PX,
   SHELL_BAND_LAYERS,
   TOP_INFILL_LAYERS,
+  beadLod,
   beadWidthPx,
   interiorWindow,
   layerKindsOf,
@@ -194,6 +199,24 @@ check("inside the band a box chunk stays boxes", lineMode(false, 1.3) === false)
 check("a line chunk stays lines through the band", lineMode(true, 1.6) === true);
 check("well above the threshold lines switch back", lineMode(true, 1.9) === false);
 
+// Three lods. The line edge stays at 1.5 px. The face edge is where a bead's sides stop reading as a side.
+const lineLo = LINE_PX - LINE_HYST_PX;
+const lineHi = LINE_PX + LINE_HYST_PX;
+const faceLo = FACE_PX - FACE_HYST_PX;
+const faceHi = FACE_PX + FACE_HYST_PX;
+check("the face step sits above the lines", FACE_PX > LINE_PX && faceLo > lineHi);
+check("a wide bead stays a box", beadLod("box", FACE_PX + 2) === "box");
+check("a box becomes the face once it is clearly under the face edge", beadLod("box", faceLo - 0.05) === "face");
+check("a box stays a box through the face band", beadLod("box", FACE_PX) === "box");
+check("a face stays a face through the face band", beadLod("face", FACE_PX) === "face");
+check("a face becomes a box once it is clearly over the face edge", beadLod("face", faceHi + 0.05) === "box");
+check("a face stays a face through the line band", beadLod("face", LINE_PX) === "face");
+check("a face becomes lines once it is clearly under the line edge", beadLod("face", lineLo - 0.05) === "line");
+check("lines stay lines through the line band", beadLod("line", LINE_PX) === "line");
+check("lines become the face once they are clearly over the line edge", beadLod("line", lineHi + 0.05) === "face");
+check("lines become boxes when the width has cleared the face band", beadLod("line", faceHi + 0.05) === "box");
+check("a box skips to lines when one frame crosses both bands", beadLod("box", lineLo - 0.05) === "line");
+
 const px = beadWidthPx(100, 0.45, 1000, 40, 1);
 const expectPx = 0.45 * 1000 / (2 * 100 * Math.tan((40 * Math.PI) / 360));
 check("projected width follows distance, fov, and nominal width", Math.abs(px - expectPx) < 1e-6, `${px} vs ${expectPx}`);
@@ -202,4 +225,4 @@ if (failed) {
   console.error(`${failed} failed`);
   throw new Error(`${failed} failed`);
 }
-console.log("preview-draw: kind spans, resting infill, and line hysteresis");
+console.log("preview-draw: kind spans, resting infill, and bead lod hysteresis");

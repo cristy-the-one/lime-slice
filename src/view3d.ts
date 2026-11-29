@@ -8,7 +8,7 @@ import { buildCutPlane, disposeTree, previewFrame, splitDragAt } from "./cut-pla
 import { GIZMO_SCREEN_PX, gizmoRadiusForPixels, parkLeftCameraSpace, snapStep } from "./gizmo-math";
 import { clampSplit, roundSplit, type AxisBounds } from "./split-at";
 import { fillHiddenKindMask, INNER_HALF_SCALE, KIND_SHIFT, layerUp, MARGIN_SHADE, MAX_KINDS, meshCenter, ODD_LAYER_BIT, scenePoint, STYLE_WORDS, WEIGHT_STEPS, type PointRun, type PreviewChunk, type PreviewGeometry } from "./preview-geom";
-import { beadWidthPx, interiorWindow, layerKindsOf, layoutBeads, lineMode, revealInterior, shellEnclosed, shellFromLayerKinds, visibleSpans, type InteriorWindow, type KindLayout, type LayerKinds } from "./preview-draw";
+import { beadLod, beadWidthPx, interiorWindow, layerKindsOf, layoutBeads, revealInterior, shellEnclosed, shellFromLayerKinds, visibleSpans, type BeadLod, type InteriorWindow, type KindLayout, type LayerKinds } from "./preview-draw";
 import { aimSection, anchor, clampOffset, normalize, sectionReach, threeClip, type SectionSpec, type Vec3 } from "./section-plane";
 import { beltStripLength, tiltPose, type BeltSettings } from "./belt";
 import { planeLean } from "./belt-scene";
@@ -326,7 +326,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       // The sharp frame after the camera settles uses the resting window. While moving, interior infill is the top layers only.
       applyFocus();
     }
-    updateLineModes();
+    updateBeadLods();
     fitSection();
     renderer.render(scene, camera);
     drawMeasure();
@@ -342,7 +342,21 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     }
     if (host.__previewPump) requestRender();
   }
-  (window as unknown as { __previewReframe?: () => void }).__previewReframe = () => {
+  const previewHooks = window as unknown as {
+    __previewReframe?: () => void;
+    __previewAimBeadPx?: (px: number) => { px: number; lod: BeadLod; nominal: number }[];
+    __previewForceLod?: (lod: BeadLod | null) => void;
+    __previewBeadStats?: () => { px: number; lod: BeadLod; nominal: number }[];
+  };
+  previewHooks.__previewAimBeadPx = aimBeadPx;
+  previewHooks.__previewBeadStats = beadStats;
+  previewHooks.__previewForceLod = (lod) => {
+    forcedLod = lod;
+    updateBeadLods();
+    applyFocus();
+    requestRender();
+  };
+  previewHooks.__previewReframe = () => {
     if (!haveHome) return;
     camera.position.copy(homePos);
     controls.target.copy(homeTarget);
@@ -408,7 +422,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     }
   }
 
-  /** One instanced draw per visible kind span. Hidden kinds are not submitted; the shader mask stays as a fallback. */
+  /** Box mode draws the box and the offset face. The middle band draws the face alone. Lines are the thin step. */
   function showBeads(draw: BeadDraw, lo: number, hi: number, interior: InteriorWindow) {
     const spans = visibleSpans(draw.layouts, kinds, lo, hi, hidden, interior);
     ensureBeads(draw, spans.length);
@@ -423,8 +437,8 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
         if (line) line.visible = false;
         continue;
       }
-      const asLines = draw.linesOn;
-      box.visible = !asLines;
+      const asLines = draw.lod === "line";
+      box.visible = draw.lod === "box";
       face.visible = !asLines;
       line.visible = asLines;
       for (const mesh of [box, face, line]) {
@@ -441,8 +455,10 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   }
 
   const beadCenter = new THREE.Vector3();
-  /** Boxes while a bead is wide on screen; lines once it is clearly under the threshold. The choice sticks per chunk. */
-  function updateLineModes() {
+  /** Set by the orbit spec to hold every chunk on one shape while a picture is taken. */
+  let forcedLod: BeadLod | null = null;
+  /** Boxes while a bead is wide, the bright face in the middle, lines once it is thin. The choice sticks per chunk. */
+  function updateBeadLods() {
     let flipped = false;
     const height = canvas.clientHeight || 1;
     for (const c of chunks) {
@@ -451,13 +467,57 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       beadCenter.copy(draw.center);
       draw.group.localToWorld(beadCenter);
       const px = beadWidthPx(camera.position.distanceTo(beadCenter), draw.nominalWidth, height, camera.fov, camera.zoom);
-      const next = lineMode(draw.linesOn, px);
-      if (next !== draw.linesOn) {
-        draw.linesOn = next;
+      const next = forcedLod ?? beadLod(draw.lod, px);
+      if (next !== draw.lod) {
+        draw.lod = next;
         flipped = true;
       }
     }
     if (flipped) applyFocus();
+  }
+
+  function beadStats(): { px: number; lod: BeadLod; nominal: number }[] {
+    const height = canvas.clientHeight || 1;
+    const out: { px: number; lod: BeadLod; nominal: number }[] = [];
+    for (const c of chunks) {
+      const draw = c.beads;
+      if (!(draw.nominalWidth > 0) || !draw.group) continue;
+      beadCenter.copy(draw.center);
+      draw.group.localToWorld(beadCenter);
+      out.push({
+        px: beadWidthPx(camera.position.distanceTo(beadCenter), draw.nominalWidth, height, camera.fov, camera.zoom),
+        lod: draw.lod,
+        nominal: draw.nominalWidth,
+      });
+    }
+    return out;
+  }
+
+  /** Move along the current view so the first chunk's bead is `px` pixels wide. The home pose stays put. */
+  function aimBeadPx(px: number): { px: number; lod: BeadLod; nominal: number }[] {
+    const draw = chunks.map((c) => c.beads).find((row) => row.nominalWidth > 0 && row.group);
+    if (draw?.group) {
+      beadCenter.copy(draw.center);
+      draw.group.localToWorld(beadCenter);
+      const height = canvas.clientHeight || 1;
+      const dist = (draw.nominalWidth * height * Math.max(camera.zoom, 1e-6)) / (2 * Math.max(px, 1e-3) * Math.tan((camera.fov * Math.PI) / 360));
+      const dir = camera.position.clone().sub(controls.target);
+      if (dir.lengthSq() < 1e-12) dir.set(1, 0.4, 1);
+      dir.normalize();
+      const offset = controls.target.clone().sub(beadCenter);
+      const b = dir.dot(offset);
+      const c0 = offset.lengthSq() - dist * dist;
+      const disc = b * b - c0;
+      const along = disc > 0 ? -b + Math.sqrt(disc) : dist;
+      camera.position.copy(controls.target).addScaledVector(dir, Math.max(along, 0.05));
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = true;
+    }
+    updateBeadLods();
+    applyFocus();
+    requestRender();
+    return beadStats();
   }
 
   /** True when every object that has beads is closed by walls and by top and bottom skin. */
@@ -982,7 +1042,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
         homeTarget.copy(controls.target);
         haveHome = true;
       }
-      updateLineModes();
+      updateBeadLods();
       applyFocus();
       placeSection();
     },
@@ -1177,19 +1237,21 @@ interface ChunkMeshes {
   travel: PointDraw;
 }
 
-/** Instanced bead draws. One box and face pair per visible span, sharing the kind-ordered buffers. */
+/** Instanced bead draws. Wide beads draw the box and the offset face. The middle band draws the face alone. */
 interface BeadDraw {
   layouts: KindLayout[];
   xyz: THREE.InstancedInterleavedBuffer;
   style: THREE.InstancedInterleavedBuffer;
   /** Stress and safety factor of the segment starting at each point; −1 has no reading. */
   values: THREE.InstancedInterleavedBuffer;
+  /** Full bead, drawn when the bead is wide. Hidden in the middle band. */
   box: THREE.Mesh[];
+  /** Bright crown. Drawn with the box, and alone in the middle band. */
   face: THREE.Mesh[];
-  /** Same spans as the boxes, drawn when the beads are under a pixel and a half wide. */
+  /** Same spans, drawn when the beads are under a pixel and a half wide. */
   line: THREE.LineSegments[];
-  /** True once this chunk's beads project under the line threshold. Starts false so the framed view stays boxes. */
-  linesOn: boolean;
+  /** Starts as boxes so the framed view is unchanged until the width says otherwise. */
+  lod: BeadLod;
   /** Usual bead width, millimetres. 0 when the chunk has no bead. */
   nominalWidth: number;
   /** Bead bounds centre, in the chunk group's local space. */
@@ -1230,7 +1292,7 @@ function chunkMeshes(chunk: PreviewChunk, sphere: THREE.Sphere, travel: THREE.Ma
     box: [],
     face: [],
     line: [],
-    linesOn: false,
+    lod: "box",
     nominalWidth: laid.nominalWidth,
     center: new THREE.Vector3(laid.center[0], laid.center[1], laid.center[2]),
     group: null,
@@ -1525,12 +1587,13 @@ function pathMaterial(
   alpha: number,
   params: THREE.ShaderMaterialParameters,
 ) {
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     ...params,
     uniforms: { ...shared, shade: { value: shade }, alpha: { value: alpha } },
     vertexShader: PATH_VERTEX,
     fragmentShader: PATH_FRAGMENT,
   });
+  return material;
 }
 
 type Axis = "x" | "y" | "z";
