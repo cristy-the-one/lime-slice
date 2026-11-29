@@ -183,17 +183,31 @@ export function setReachSettle(fn: ReachSettle | null): void {
  * Cyclic coordinate descent from the grabbed member toward its first fixed ancestor. The point `at` is in the
  * grabbed member's part frame; `target` is in model space. Inputs are never mutated, so a drag can solve from its
  * starting pose for every pointer event. Ball cone limits need each ball member's centre in its own part frame.
+ * `stop` is omitted for today's climb. `stop.from` is the anchor and does not turn. `stop.locked` stays as it stands.
  */
 export function solvePose(
   original: Assembly, poseOf: PoseOf, object: string, at: Vec3, target: Vec3,
   centreOf: (id: string) => Vec3 | undefined = () => undefined,
+  stop?: { from?: string; locked?: ReadonlySet<string> },
 ): ReachResult | { reason: string } {
   if (!at.every(Number.isFinite) || !target.every(Number.isFinite)) return { reason: "Reach needs finite points." };
   const root = original.members.find((member) => member.parent === null);
   if (!root || !poseOf(root.object)) return { reason: "The assembly needs a fixed root pose." };
-  const chain = [...poseChain([original], object)];
+  let chain = [...poseChain([original], object)];
+  let anchor = chain.length ? original.members.find((member) => member.object === chain[chain.length - 1])?.parent : undefined;
+  // Omitted, or a lock that is not on this chain: the same chain and the same anchor as before.
+  const cut = stop;
+  if (cut && (cut.from || (cut.locked?.size && chain.some((id) => cut.locked!.has(id))))) {
+    if (cut.from) {
+      const atFrom = chain.indexOf(cut.from);
+      if (atFrom < 0) return { reason: "Reach stops at a part of this chain." };
+      chain = chain.slice(0, atFrom);
+      anchor = cut.from;
+    }
+    if (cut.locked?.size) chain = chain.filter((id) => !cut.locked!.has(id));
+    if (!cut.from) anchor = chain.length ? original.members.find((member) => member.object === chain[chain.length - 1])?.parent : undefined;
+  }
   if (!chain.length) return { reason: "This part has no jointed chain to reach with." };
-  const anchor = original.members.find((member) => member.object === chain[chain.length - 1])?.parent;
   if (!anchor) return { reason: "The jointed chain needs a fixed anchor." };
   let assembly = original;
   let poses = solveAssembly(assembly, poseOf).poses;

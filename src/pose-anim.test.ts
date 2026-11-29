@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { type Assembly, memberPose, rotationQuaternion } from "./assembly.ts";
-import { IDENTITY_POSE } from "./model-space.ts";
+import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { animationRig, rigGroup, sampleAnimation, slerp, type AnimationPart, type PoseAnimation } from "./pose-anim.ts";
+import { solvePose } from "./pose.ts";
 
 const rig: Assembly = { id: "arm", name: "Arm", members: [
   { object: "root", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
@@ -191,6 +192,72 @@ assert.ok(constrained.keys[0]!.distanceMm! > 0.05 && constrained.keys[0]!.clampe
 const reach = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Finger: { reach: { at: [10,0,0], to: [0,10,0] } } } }] }, rig, poseOf, parts);
 if ("issues" in reach) throw Error(JSON.stringify(reach.issues));
 assert.ok(reach.keys[0]!.reached && reach.keys[0]!.distanceMm! < 0.05);
+// R1 (docs/plan-rig.md): a joint keyed in the frame stays, and Reach {from} stops the chain there.
+// The figure is built here: a body hung from a fixed ground on a hinge, and a two-hinge leg under it.
+{
+  const hinge = (object: string, parent: string, x: number) => ({ object, parent, offset: [x, 0, 0] as [number, number, number], turn: [0, 0, 0] as [number, number, number], joint: { kind: "hinge" as const, pivot: [0, 0, 0] as [number, number, number], axis: [0, 0, 1] as [number, number, number], angle: 0, min: -170, max: 170 } });
+  const figure: Assembly = { id: "fig", name: "Figure", members: [
+    { object: "ground", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    hinge("body", "ground", 0),
+    hinge("thigh", "body", 10),
+    hinge("foot", "thigh", 10),
+  ] };
+  const figureParts: AnimationPart[] = [
+    { object: "ground", name: "Ground" }, { object: "body", name: "Body" }, { object: "thigh", name: "Thigh" }, { object: "foot", name: "Foot" },
+  ];
+  const groundPose = (id: string) => id === "ground" ? IDENTITY_POSE : undefined;
+  const hingeAngle = (assembly: Assembly, object: string) => {
+    const joint = assembly.members.find((member) => member.object === object)?.joint;
+    return joint?.kind === "hinge" ? joint.angle ?? 0 : Number.NaN;
+  };
+  const footDistance = (poses: Map<string, Affine>, to: [number, number, number]) => {
+    const point = applyPose(poses.get("foot")!, [10, 0, 0]);
+    return Math.hypot(point[0] - to[0], point[1] - to[1], point[2] - to[2]);
+  };
+  // [0, 20, 0] is within the two-link leg of the body held at 30°, and past the leg while the body stays at 0.
+  const heldTarget: [number, number, number] = [0, 20, 0];
+  const before = structuredClone(figure);
+  const keyed = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Body: 30, Foot: { reach: { at: [10, 0, 0], to: heldTarget } } } }] }, figure, groundPose, figureParts);
+  if ("issues" in keyed) throw Error(JSON.stringify(keyed.issues));
+  assert.equal(hingeAngle(keyed.frames[0]!.assembly, "body"), 30, "a keyed body stays at its key");
+  assert.ok(footDistance(keyed.frames[0]!.poses, heldTarget) <= 0.05, `foot distance ${footDistance(keyed.frames[0]!.poses, heldTarget)}`);
+  assert.deepEqual(figure, before, "sampling does not write the assembly it was given");
+  const climbed = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Foot: { reach: { at: [10, 0, 0], to: heldTarget } } } }] }, figure, groundPose, figureParts);
+  if ("issues" in climbed) throw Error(JSON.stringify(climbed.issues));
+  const climbedSolve = solvePose(figure, groundPose, "foot", [10, 0, 0], heldTarget);
+  if ("reason" in climbedSolve) throw Error(climbedSolve.reason);
+  assert.equal(hingeAngle(climbed.frames[0]!.assembly, "body"), hingeAngle(climbedSolve.assembly, "body"), "no key above the grab is today's climb");
+  assert.notEqual(hingeAngle(climbed.frames[0]!.assembly, "body"), 0);
+  // [0, 10, 0] is within the leg while the body stays at 0.
+  const fromTarget: [number, number, number] = [0, 10, 0];
+  const stopped = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Foot: { reach: { at: [10, 0, 0], to: fromTarget, from: "Body" } } } }] }, figure, groundPose, figureParts);
+  if ("issues" in stopped) throw Error(JSON.stringify(stopped.issues));
+  assert.equal(hingeAngle(stopped.frames[0]!.assembly, "body"), 0, "from naming the body leaves it still");
+  assert.ok(footDistance(stopped.frames[0]!.poses, fromTarget) <= 0.05, `from distance ${footDistance(stopped.frames[0]!.poses, fromTarget)}`);
+  const usedUp = sampleAnimation({ fps: 4, keys: [{ t: 0, line: 8, set: { Foot: { reach: { at: [10, 0, 0], to: fromTarget, from: "Foot" } } } }] }, figure, groundPose, figureParts);
+  assert.ok("issues" in usedUp && usedUp.issues.some((issue) => issue.line === undefined && issue.reason === "This part has no jointed chain to reach with."), JSON.stringify(usedUp));
+  assert.deepEqual(figure, before, "an empty chain leaves the assembly that was passed in");
+  const offChain = sampleAnimation({ fps: 4, keys: [{ t: 0, line: 12, set: { Foot: { reach: { at: [10, 0, 0], to: fromTarget, from: "Ground" } } } }] }, figure, groundPose, figureParts);
+  assert.ok("issues" in offChain && offChain.issues.some((issue) => issue.line === 12 && issue.reason.includes("Reach stops at a part of this chain.")), JSON.stringify(offChain));
+  assert.deepEqual(figure, before, "a from off the chain leaves the assembly that was passed in");
+  // One reach, nothing keyed above the grab: the three-hinge chain of src/pose.test.ts.
+  const link = hinge;
+  const leg: Assembly = { id: "leg", name: "leg", members: [
+    { object: "body", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    link("hip", "body", 0), link("knee2", "hip", 10), link("ankle", "knee2", 10),
+  ] };
+  const legParts: AnimationPart[] = [
+    { object: "body", name: "Body" }, { object: "hip", name: "Hip" }, { object: "knee2", name: "Knee" }, { object: "ankle", name: "Ankle" },
+  ];
+  const legPose = (id: string) => id === "body" ? IDENTITY_POSE : undefined;
+  const legTarget: [number, number, number] = [17, 17, 0];
+  const legSolve = solvePose(leg, legPose, "ankle", [10, 0, 0], legTarget);
+  if ("reason" in legSolve) throw Error(legSolve.reason);
+  const legSample = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Ankle: { reach: { at: [10, 0, 0], to: legTarget } } } }] }, leg, legPose, legParts);
+  if ("issues" in legSample) throw Error(JSON.stringify(legSample.issues));
+  for (const id of ["hip", "knee2", "ankle"]) assert.equal(hingeAngle(legSample.frames[0]!.assembly, id), hingeAngle(legSolve.assembly, id), id);
+  console.log(`reach chain stops: keyed body ${hingeAngle(keyed.frames[0]!.assembly, "body")} foot ${footDistance(keyed.frames[0]!.poses, heldTarget)} mm; free body ${hingeAngle(climbed.frames[0]!.assembly, "body")}; from body ${hingeAngle(stopped.frames[0]!.assembly, "body")} foot ${footDistance(stopped.frames[0]!.poses, fromTarget)} mm`);
+}
 // A slide's keys are millimetres of travel: they interpolate, clamp to the joint, and rest like a hinge.
 const slideRig: Assembly = { id: "press", name: "Press", members: [
   { object: "frame", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },

@@ -698,10 +698,18 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   }
   let reach: ReturnType<typeof solvePose> | undefined;
   if (input.reach !== undefined) {
-    const points = input.reach as { at: Vec3; to: Vec3 };
+    const points = input.reach as { at: Vec3; to: Vec3; from?: unknown };
     if (![points.at, points.to].every((v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n)))) return refuse("bad-placement", "Reach needs two finite three-number points.");
     const centre = (id: string): Vec3 | undefined => (w.find(id) ? w.world.centre(id) : undefined);
-    reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre);
+    // from omitted is the same call as before. A named part is the anchor and does not turn.
+    if (points.from === undefined) {
+      reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre);
+    } else {
+      if (typeof points.from !== "string" || !points.from) return refuse("bad-placement", "Reach stops at a part of this chain.");
+      const named = assembly.members.some((member) => member.object === points.from) ? points.from : undefined;
+      if (!named || !poseChain([assembly], obj.id).has(named)) return refuse("bad-placement", "Reach stops at a part of this chain.");
+      reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre, { from: named });
+    }
     if ("reason" in reach) return refuse("bad-placement", reach.reason);
     assembly = reach.assembly;
   }

@@ -10,7 +10,7 @@ import { loopFollowerIds, loopKeyRefusals, loopSentence, solveLoops, walkLoops }
 import { memberNamesOf, nameMatcher } from "./anim-members.ts";
 
 export type Quaternion = [number, number, number, number];
-export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: number } | { rotation: Quaternion } | { reach: { at: Vec3; to: Vec3 } };
+export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: number } | { rotation: Quaternion } | { reach: { at: Vec3; to: Vec3; from?: string } };
 export interface PoseKey { t: number; line?: number; ease?: "linear" | "inOut"; hold?: number; set?: Record<string, Aim>; rest?: boolean; colors?: Record<string, string> }
 export interface PoseAnimation { fps: number; keys: PoseKey[]; colors?: Record<string, string>; background?: string }
 /** A background as a script, a tool call or the save dialog gives it. */
@@ -32,7 +32,7 @@ export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<s
  * that says so. Present only when the check ran and a pair was named.
  */
 export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string } }
-type Value = { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; blend?: number; segment?: number };
+type Value = { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const finiteVec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n));
@@ -75,7 +75,9 @@ function resolveAim(member: Member, aim: Aim, driven = false): Value | string {
   if (joint.kind === "slide" && driven) return "A slide moves with its pinion: key the pinion's angle.";
   if (typeof aim === "object" && aim !== null && "reach" in aim) {
     if (member.parent === null) return "A root turns on the plate; it has no chain to reach with.";
-    return finiteVec(aim.reach?.at) && finiteVec(aim.reach?.to) ? { kind: "reach", at: aim.reach.at, to: aim.reach.to } : "Reach needs two finite three-number points.";
+    const from = aim.reach && "from" in aim.reach ? aim.reach.from : undefined;
+    if (from !== undefined && (typeof from !== "string" || from.length === 0)) return "Reach stops at a part of this chain.";
+    return finiteVec(aim.reach?.at) && finiteVec(aim.reach?.to) ? { kind: "reach", at: aim.reach.at, to: aim.reach.to, ...(typeof from === "string" ? { from } : {}) } : "Reach needs two finite three-number points.";
   }
   if (joint.kind === "ball") {
     if (aim === "rest") return { kind: "rotation", value: joint.rest ?? rotationQuaternion(memberPose(member).m) };
@@ -117,7 +119,7 @@ function atTime(points: Point[], time: number, activeTime: (time: number) => num
       if (before.value.kind === "angle" && after.value.kind === "angle") return { kind: "angle", value: lerp(before.value.value, after.value.value, f) };
       if (before.value.kind === "travel" && after.value.kind === "travel") return { kind: "travel", value: lerp(before.value.value, after.value.value, f) };
       if (before.value.kind === "rotation" && after.value.kind === "rotation") return { kind: "rotation", value: slerp(before.value.value, after.value.value, f) };
-      if (before.value.kind === "reach" && after.value.kind === "reach") return { kind: "reach", at: pointLerp(before.value.at, after.value.at, f), to: pointLerp(before.value.to, after.value.to, f) };
+      if (before.value.kind === "reach" && after.value.kind === "reach") return { kind: "reach", at: pointLerp(before.value.at, after.value.at, f), to: pointLerp(before.value.to, after.value.to, f), ...(after.value.from ? { from: after.value.from } : {}) };
       return before.value;
     }
     before = after;
@@ -331,6 +333,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         const value = resolveAim(member, aim, member.joint?.kind === "slide" && trainOf(original, row.object).has(row.object));
         if (typeof value === "string") { issue(`${row.name}: ${value}`); continue; }
         if (value.kind === "reach" && !poseChain([original], row.object).size) { issue(`${row.name}: no jointed chain can reach.`); continue; }
+        if (value.kind === "reach" && value.from && !poseChain([original], row.object).has(rig.find((other) => other.name === value.from)?.object ?? "")) { issue(`${row.name}: Reach stops at a part of this chain.`); continue; }
         if (member.joint?.kind === "ball" && member.joint.cone !== undefined) {
           const centre = partCentre(row.object);
           if (!centre) { issue(`${row.name}: a cone-limited ball needs its part centre.`); continue; }
@@ -369,7 +372,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     for (let i = 1; i < points.length; i++) if (points[i - 1]!.until > points[i]!.time) issues.push({ ...(keys[points[i - 1]!.key]?.line !== undefined ? { line: keys[points[i - 1]!.key]!.line } : {}), reason: `${rig.find((row) => row.object === id)!.name}: a hold extends past the next key.` });
     if (points[0]!.time > 0) {
       const first = points[0]!.value;
-      const initial: Value = first.kind === "reach" ? { kind: "reach", at: first.at, to: applyPose(initialPoses.get(id) ?? memberPose(member), first.at) } : member.joint?.kind === "hinge" ? { kind: "angle", value: member.joint.angle ?? 0 } : member.joint?.kind === "slide" ? { kind: "travel", value: member.joint.travel ?? 0 } : { kind: "rotation", value: rotationQuaternion(memberPose(member).m) };
+      const initial: Value = first.kind === "reach" ? { kind: "reach", at: first.at, to: applyPose(initialPoses.get(id) ?? memberPose(member), first.at), ...(first.from ? { from: first.from } : {}) } : member.joint?.kind === "hinge" ? { kind: "angle", value: member.joint.angle ?? 0 } : member.joint?.kind === "slide" ? { kind: "travel", value: member.joint.travel ?? 0 } : { kind: "rotation", value: rotationQuaternion(memberPose(member).m) };
       points.unshift({ time: 0, until: 0, ease: "linear", value: initial, key: -1 });
     }
   }
@@ -409,9 +412,12 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     }
     const settled = assembly;
     const reaches: { id: string; value: Extract<Value, { kind: "reach" }> }[] = [];
+    // A joint this frame set to an angle, a travel or a rotation stays there: no reach turns it.
+    const locked = new Set<string>();
     for (const [id, points] of tracks) {
       const value = atTime(points, time, activeTime), member = assembly.members.find((row) => row.object === id)!;
       if (value.kind === "reach") { reaches.push({ id, value }); continue; }
+      locked.add(id);
       if (value.kind === "travel") {
         const current = member.joint?.kind === "slide" ? member.joint.travel ?? 0 : 0;
         const turned = trainTurn(assembly, id, value.value - current, { separate, ...(original.closures?.length ? { followLoops: false, poseOf, names: rigName } : {}) });
@@ -446,7 +452,13 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         }
         target = pointLerp(start, value.to, value.blend);
       }
-      const solved = solvePose(assembly, poseOf, id, value.at, target, centre);
+      const fromId = value.from ? rig.find((row) => row.name === value.from)?.object : undefined;
+      if (value.from && (!fromId || !poseChain([assembly], id).has(fromId))) return { issues: [{ reason: `${rig.find((row) => row.object === id)!.name}: Reach stops at a part of this chain.` }] };
+      const chain = [...poseChain([assembly], id)];
+      const locks = locked.size > 0 && chain.some((joint) => locked.has(joint));
+      const solved = fromId || locks
+        ? solvePose(assembly, poseOf, id, value.at, target, centre, { ...(fromId ? { from: fromId } : {}), ...(locks ? { locked } : {}) })
+        : solvePose(assembly, poseOf, id, value.at, target, centre);
       if ("reason" in solved) return { issues: [{ reason: solved.reason }] };
       assembly = solved.assembly;
     }
@@ -494,7 +506,10 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       key.reached = (key.reached ?? true) && distance <= 0.05;
       key.distanceMm = Math.max(key.distanceMm ?? 0, distance);
       if (distance > 0.05) {
-        const clamped = [...poseChain([assembly], id)].flatMap((jointId) => {
+        const fromId = point.value.from ? rig.find((row) => row.name === point.value.from)?.object : undefined;
+        const clamped = [...poseChain([assembly], id)].flatMap((jointId, index, chain) => {
+          if (locked.has(jointId)) return [];
+          if (fromId) { const stopAt = chain.indexOf(fromId); if (stopAt >= 0 && index >= stopAt) return []; }
           const joint = assembly.members.find((row) => row.object === jointId)?.joint;
           if (joint?.kind !== "hinge" && joint?.kind !== "slide") return [];
           const at = joint.kind === "hinge" ? joint.angle ?? 0 : joint.travel ?? 0;
