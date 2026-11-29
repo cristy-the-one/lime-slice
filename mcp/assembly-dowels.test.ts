@@ -78,8 +78,10 @@ const call = (name: string, input: Record<string, unknown> = {}) => s.call(name,
 /** The stand-in kernel answers a loft with a cube on the origin. The torso's solid is the loft's own box. */
 function seatLoft(id: string) {
   const obj = s.find(id)!;
-  obj.solid!.positions = mesh;
-  obj.solid!.bounds = boundsOf(mesh);
+  const seated = new Float32Array(mesh.length);
+  seated.set(mesh);
+  obj.solid!.positions = seated;
+  obj.solid!.bounds = boundsOf(seated);
 }
 
 const made = await call("solid_new", { feature: loft, name: "Torso" });
@@ -150,7 +152,7 @@ if (!("reason" in modelCut)) {
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
   assert.ok(stored.origin.every((value, index) => near(value, centre[index]!)), JSON.stringify(stored.origin));
   assert.ok(stored.normal.every((value, index) => near(value, normal[index]!)), JSON.stringify(stored.normal));
-  assert.equal(modelCut.op.cuts[0]!.connectors.placed?.length, 1);
+  assert.equal(stored.connectors?.placed?.length, 1);
 }
 
 console.log("assembly dowels: ok");
