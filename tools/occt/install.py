@@ -93,6 +93,21 @@ VERSIONS = {
             "ModelingData",
             "Visualization",
         ],
+        # https://github.com/Open-Cascade-SAS/OCCT/issues/1681
+        # GeomFill_GuideTrihedronAC::D2 uses TN.SquareMagnitude() where the other
+        # trihedrons use the derivative's square magnitude. D2 has returned true
+        # since 922935041 (#1182), so the sweep approximation trusts that value
+        # and an auxiliary-spine pipe misses a straight section (a 6 mm square
+        # along 40 mm measured 1421.6 mm³ instead of 1440; a 90° twist 1072.6
+        # instead of 1080). One token, the fix the issue gives. 7.9.2 is unchanged.
+        "patches": [
+            {
+                "file": "src/ModelingAlgorithms/TKGeomAlgo/GeomFill/GeomFill_GuideTrihedronAC.cxx",
+                "old": "  double TN2 = TN.SquareMagnitude();\n",
+                "new": "  // https://github.com/Open-Cascade-SAS/OCCT/issues/1681\n"
+                "  double TN2 = DTN.SquareMagnitude();\n",
+            }
+        ],
     },
 }
 
@@ -149,6 +164,11 @@ def fingerprint(version: str) -> str:
         "toolkits": TOOLKITS,
         "recipe": RECIPE,
     }
+    # Only a version that carries source patches hashes them. 7.9.2 has none, so
+    # its fingerprint stays the pre-table one and an existing 7.9.2 cache is kept.
+    # 8.0.2's patch changes the fingerprint, so a cache of the unpatched build is rebuilt.
+    if "patches" in row:
+        data["patches"] = row["patches"]
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
@@ -208,6 +228,20 @@ def windows_generator() -> list[str]:
         if name in listed:
             return ["-G", name, "-A", "x64"]
     raise SystemExit("cmake lists neither Visual Studio 18 2026 nor Visual Studio 17 2022")
+
+
+def apply_patches(version: str, source: Path) -> None:
+    """Apply this version's source fixes. A second run leaves an already patched file."""
+    for patch in VERSIONS[version].get("patches", []):
+        path = source / patch["file"]
+        text = path.read_text(encoding="utf-8")
+        old, new = patch["old"], patch["new"]
+        if old not in text:
+            if new not in text:
+                raise SystemExit(f"OCCT {version} patch did not match {patch['file']}")
+            continue
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+        print(f"patched {patch['file']}", flush=True)
 
 
 def cmake_configure(version: str, source: Path, build: Path, prefix: Path) -> None:
@@ -354,6 +388,7 @@ def main() -> None:
         work.mkdir(parents=True, exist_ok=True)
         with tarfile.open(archive) as tar:
             tar.extractall(work)
+    apply_patches(version, source)
     if build.exists():
         shutil.rmtree(build)
     prefix.mkdir(parents=True, exist_ok=True)

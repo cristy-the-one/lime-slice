@@ -11343,6 +11343,18 @@ bool round_seam_ok(const TopoDS_Shape& solid, const TopoDS_Wire& end, std::strin
     return true;
 }
 
+#if OCC_VERSION_HEX >= 0x080000
+/// One straight edge. A polyline of a single segment and a two-point polygon are this.
+bool spine_is_one_line(const TopoDS_Wire& spine) {
+    TopExp_Explorer explorer(spine, TopAbs_EDGE);
+    if (!explorer.More()) return false;
+    const TopoDS_Edge edge = TopoDS::Edge(explorer.Current());
+    explorer.Next();
+    if (explorer.More()) return false;
+    return BRepAdaptor_Curve(edge).GetType() == GeomAbs_Line;
+}
+#endif
+
 TopoDS_Shape pipe_solid_from_wires(
     const TopoDS_Wire& spine,
     const std::vector<TopoDS_Wire>& section_wires,
@@ -11353,8 +11365,15 @@ TopoDS_Shape pipe_solid_from_wires(
     BRepOffsetAPI_MakePipeShell pipe(spine);
     if (!aux_wire.IsNull()) {
         // Mode 3 (mode {kind: "auxSpine"}) carries its flags in the binormal's numbers: curvilinear, keep contact.
-        const bool curvilinear = spec.mode != 3 || spec.binormal[0] != 0.0;
+        bool curvilinear = spec.mode != 3 || spec.binormal[0] != 0.0;
         const bool keep_contact = spec.mode == 3 && spec.binormal[1] != 0.0;
+#if OCC_VERSION_HEX >= 0x080000
+        // install.py corrects GeomFill_GuideTrihedronAC::D2 (OCCT issue 1681). Even then,
+        // 8.0.2's curvilinear sweep of a straight spine misses 7.9.2 by 0.0028 mm³ on the
+        // 90° twist (1079.997616 vs 1080.000413). The planar guide law gives 1080.000413.
+        // On a straight spine the two laws are the same frame, so the planar one is used.
+        if (curvilinear && spine_is_one_line(spine)) curvilinear = false;
+#endif
         pipe.SetMode(aux_wire, curvilinear ? true : false,
                      keep_contact ? BRepFill_ContactOnBorder : BRepFill_NoContact);
     } else if (spec.mode == 2) {
@@ -12324,8 +12343,26 @@ TopoDS_Shape build_loft_v2(
             loft.SetContinuity(GeomAbs_C2);
             loft.SetParType(Approx_Centripetal);
         }
-        if (spec.max_degree >= 2 && spec.max_degree <= 10) {
-            loft.SetMaxDegree(spec.max_degree);
+        int degree = spec.max_degree;
+#if OCC_VERSION_HEX >= 0x080000
+        // OCCT 8, a smoothed loft into a point. Filed upstream as
+        // https://github.com/Open-Cascade-SAS/OCCT/issues/1820 .
+        // Minimal reproduction:
+        //   BRepOffsetAPI_ThruSections loft(true, false, 1e-6);
+        //   loft.SetSmoothing(true);
+        //   loft.SetMaxDegree(4);   // 4 or 5 throws; 6 and above build
+        //   loft.AddWire(section);
+        //   loft.AddVertex(apex);
+        //   loft.Build();            // AppDef_Variational::InitParameters throws "zero length", and Build swallows it
+        // Degree 6 and above build, and on 8.0.2 they are one solid (3032.31 mm³
+        // for 6, 7, 8 and 9). 7.9.2 keeps the degree the caller asked for.
+        const bool apex = std::any_of(built_secs.begin(), built_secs.end(), [](const BuiltSec& section) {
+            return section.is_apex;
+        });
+        if (apex && need_smooth && !spec.ruled && degree >= 2 && degree < 6) degree = 6;
+#endif
+        if (degree >= 2 && degree <= 10) {
+            loft.SetMaxDegree(degree);
         }
 
         // Case A: Guide-rail driven loft between sections (when guides provided and no apexes).

@@ -18,6 +18,8 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+#[cfg(lime_occt_test_hooks)]
+mod ab;
 mod build;
 mod doc;
 mod ffi;
@@ -135,7 +137,10 @@ pub fn set_limits(limits: Limits) {
 
 /// Answer one JSON request. See `docs/step-modeler.md` for the calls.
 pub fn call(request: &str) -> String {
-    match dispatch(request) {
+    let result = dispatch(request);
+    #[cfg(lime_occt_test_hooks)]
+    ab::record(request, &result);
+    match result {
         Ok(answer) => answer.into_json(),
         Err(failure) => failure.json(),
     }
@@ -144,7 +149,10 @@ pub fn call(request: &str) -> String {
 /// Answer one JSON request as an `LMB1` binary frame when it carries bulk mesh/inspection buffers,
 /// or as plain UTF-8 JSON bytes otherwise.
 pub fn call_bin(request: &str) -> Vec<u8> {
-    match dispatch(request) {
+    let result = dispatch(request);
+    #[cfg(lime_occt_test_hooks)]
+    ab::record(request, &result);
+    match result {
         Ok(answer) => answer.into_bin(),
         Err(failure) => failure.json().into_bytes(),
     }

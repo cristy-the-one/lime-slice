@@ -121,7 +121,7 @@ fn a_sweep_with_mode_aux_spine_builds() {
     }));
     assert!(reply.get("error").is_none(), "{reply}");
     let volume = reply["volumeMm3"].as_f64().expect("volume");
-    assert!((volume - 36.0 * 40.0).abs() <= 1e-4 * 1440.0, "a 6 mm square along 40 mm: {volume}");
+    assert!((volume - 36.0 * 40.0).abs() <= 1e-6 * 1440.0, "a 6 mm square along 40 mm: {volume}");
     close("contract-sweep-aux");
     // Both spellings at once is refused.
     let both = feature("contract-sweep-aux-both", json!({

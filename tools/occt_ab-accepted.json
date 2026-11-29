@@ -1,0 +1,189 @@
+{
+  "accepted": [
+    {
+      "hash": "de9534c407df565b567b3724e5b99d38808bf79f030149162aea3ce9d42d9be6",
+      "kind": "volume",
+      "reason": "Lettering apply e: 16150.347712486768 mm\u00b3 on 7.9.2 and 16150.294005020687 mm\u00b3 on 8.0.2, the same 7 faces and 15 edges, on all three OSes."
+    },
+    {
+      "hash": "14452696c8aaa1fb5d224a7eb8f61634f8f350225d13cc888eb8deac266bbffd",
+      "kind": "refusal",
+      "reason": "Probe wall: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "b1946cb90913d916068139ce3c58fc4df64e6be7a429de40382865aa7fa29521",
+      "kind": "refusal",
+      "reason": "Apply wall: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "4d042cbbee537f9d1472e5005bdc1884aabf7984217fddfc027d737381e0c563",
+      "kind": "refusal",
+      "reason": "Probe owner: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "94151cbf6547c3f89c7b982b32eea865d5b6b50bfc7a11f398f4c7fa4b60de40",
+      "kind": "refusal",
+      "reason": "Probe owner: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "794e59ad63014cd92f714fbe58cad4de130b7d48ff239ebd985ec76ad9b64bf6",
+      "kind": "refusal",
+      "reason": "Probe owner: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "c8b8ba480a57253571d449a947ab201a08891ca6fe20f992ff8d3c39abaec110",
+      "kind": "volume",
+      "reason": "Lettering apply e-trim: 8.0.2's 120201.3493184992 mm\u00b3 matches an independent common of the kept half; 7.9.2's cut is 2.3698726618 mm\u00b3 higher."
+    },
+    {
+      "hash": "c8b8ba480a57253571d449a947ab201a08891ca6fe20f992ff8d3c39abaec110",
+      "kind": "bbox",
+      "reason": "Lettering apply e-trim box: 7.9.2's low X -40 lies outside the trimmed face; 8.0.2 keeps AddOptimal at -39.6526033821667."
+    },
+    {
+      "hash": "a6405df33ddcfe4ce5f88ab7360b6f07962607360ee28a25b19058a4ad4077d3",
+      "kind": "bbox",
+      "reason": "apply time-ellipsoid-cut box: the same trimmed ellipsoid, an on-face extreme 0.000029314626244 mm short of -40."
+    },
+    {
+      "hash": "ce6570e97f425e2793d43b65ca12e946d4fdcdb8d60f6c79759cd3cb76bee13c",
+      "kind": "bbox",
+      "reason": "apply owner box: high Z differs by 0.000105363011513 mm on Linux, 0.000190538891587 mm on Windows and 0.000105363032831 mm on macOS, below print resolution."
+    },
+    {
+      "hash": "56c2534b678a111f2d507d07232af6924cf598704a894085e3d155c34ef89cda",
+      "kind": "bbox",
+      "reason": "goto owner box: the same high Z as apply owner, below print resolution."
+    },
+    {
+      "hash": "9682adb2f4e6bb102dd17469cb27cb01c0bdf055627c97cbfd90d34772810643",
+      "kind": "bbox",
+      "reason": "apply s5-blend-g2 box: high Z differs by 0.000001154878451 mm, below print resolution."
+    },
+    {
+      "hash": "8a2c5e09bea14dd7425877306dfc78b84e2f120db456050c81d343af5a2306f5",
+      "kind": "bbox",
+      "reason": "apply s5-blend-g2 box: high Z differs by 0.000001154878451 mm, below print resolution."
+    },
+    {
+      "hash": "eb95012d2770500b50dde4a6bac2e7edb5710feb7cffd5daff759af1d1cda4ca",
+      "kind": "only",
+      "reason": "mcp-obj_4 probe: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The apply volume is 42290.499940433525 mm\u00b3 on both."
+    },
+    {
+      "hash": "d1053c93a9ac94f9734be52d044601750ee60c0d29e5ef7336ea1e5520267c93",
+      "kind": "only",
+      "reason": "mcp-obj_4 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume is 42290.499940433525 mm\u00b3 on both."
+    },
+    {
+      "hash": "1e34112d087f14b8f3b94981f5d2eba2c36b428333cad2486a37c3c6d88b2fcb",
+      "kind": "only",
+      "reason": "mcp-obj_4 probe: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The apply volume is 42290.499940433525 mm\u00b3 on both."
+    },
+    {
+      "hash": "90c1ef565d261c4d04428b051abbb90f9ac32241539db1ade93c6c14685b4275",
+      "kind": "only",
+      "reason": "mcp-obj_4 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume is 42290.499940433525 mm\u00b3 on both."
+    },
+    {
+      "hash": "c79a9acebb7f2d4b9c3a11764c5c5c3e424a93f97d79c6f03f0ad375d275a906",
+      "kind": "only",
+      "reason": "mcp-obj_7 probe: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The apply volume is 10990.76676876031 vs 10990.770852254836 mm\u00b3."
+    },
+    {
+      "hash": "03e493addf4e7ebb879b08dd5aff3a55d50efaa939696ba50073f48bfc9f2ab6",
+      "kind": "only",
+      "reason": "mcp-obj_7 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume is 10990.76676876031 vs 10990.770852254836 mm\u00b3."
+    },
+    {
+      "hash": "50b9aac103af2b4e9ea4ff72d20c59858c7a23ec084ce03515762a55c3c99c11",
+      "kind": "only",
+      "reason": "mcp-obj_7 probe: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The apply volume is 10990.76676876031 vs 10990.770852254836 mm\u00b3."
+    },
+    {
+      "hash": "5f3be58373967d26f5e94a5de2082b087dd6d4669ec29997da05e08e958e7273",
+      "kind": "only",
+      "reason": "mcp-obj_7 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume is 10990.76676876031 vs 10990.770852254836 mm\u00b3."
+    },
+    {
+      "hash": "85abe1c896765f697492a6330bc483fea081756e780a16670de24b8535d113d5",
+      "kind": "only",
+      "reason": "mcp-obj_23 probe: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The apply volume is 39578.51160439652 vs 39578.51160316759 mm\u00b3."
+    },
+    {
+      "hash": "4e22b4d9cf21bde32ae763d48c21d264d3fa06cbe8cb37e85fe863815bbe3be4",
+      "kind": "only",
+      "reason": "mcp-obj_23 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume is 39578.51160439652 vs 39578.51160316759 mm\u00b3."
+    },
+    {
+      "hash": "d78277ad56dccc4c72c81c2cacfc0299937a93b0bf783ca3d9e981bd83dea6cc",
+      "kind": "only",
+      "reason": "mcp-obj_23 probe: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The apply volume is 39578.51160439652 vs 39578.51160316759 mm\u00b3."
+    },
+    {
+      "hash": "05e5ebc37c4e3e27eff29b46a419291a3dcdb53f0e77901979ec061f959dabf9",
+      "kind": "only",
+      "reason": "mcp-obj_23 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume is 39578.51160439652 vs 39578.51160316759 mm\u00b3."
+    },
+    {
+      "hash": "4404f6078b309b6f2979b09ecd143c7486738836cbec3ee2eab4cda2bf7185fa",
+      "kind": "only",
+      "reason": "mcp-obj_14 probe: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The apply volume differs by 2.63774676621 mm\u00b3."
+    },
+    {
+      "hash": "00a0bcd5f3e7352d6fbc7382bde93ae02c2468e21bdba579003b83741db311e0",
+      "kind": "only",
+      "reason": "mcp-obj_14 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume differs by 2.63774676621 mm\u00b3 (12686.24951806427 vs 12683.611771298063)."
+    },
+    {
+      "hash": "c57bef5bf3fe8246c9e0c2ff809a8a70701b35c47ee12b11a32b66c15740e96f",
+      "kind": "only",
+      "reason": "mcp-obj_14 probe: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The apply volume differs by 2.63774676621 mm\u00b3."
+    },
+    {
+      "hash": "f4b18f7c5090b869be27c68ed19e591f95acba844a221b3217d4487cde9e6cb6",
+      "kind": "only",
+      "reason": "mcp-obj_14 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume differs by 2.63774676621 mm\u00b3 (12686.24951806427 vs 12683.611771298063)."
+    },
+    {
+      "hash": "5bcfdee3540082e8c40de3a87d494cc47a5f1d4978c44edde8fc1e8fb58da0a7",
+      "kind": "bbox",
+      "reason": "macOS apply s5-blend-ellipse-g1, the open sheet: volume 0 on both; only macOS 8.0.2's AddOptimal high X is 24.448979691836737, 0.051020408160788 mm short of 24.500000099997525."
+    },
+    {
+      "hash": "348bc2e70c917a1b8a070b007b4acc7bdb56c844b770036cacdf9dab85265039",
+      "kind": "bbox",
+      "reason": "macOS apply s5-blend-ellipse-g1: the sewn solid is 10389.899584977644 mm\u00b3 on both; only macOS 8.0.2's AddOptimal high X is 24.448979691836737, 0.051020408160788 mm short."
+    },
+    {
+      "hash": "43df709813fad93b48530567dc89de33a8f9431c829b7bb3a35cf74b1f294eea",
+      "kind": "volume",
+      "reason": "Folded mcp-obj_2 round caps: the flat pipe is identical; the domes differ by 3.0754597250104 mm\u00b3 (0.307885% of 998.8988733138046), no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "43df709813fad93b48530567dc89de33a8f9431c829b7bb3a35cf74b1f294eea",
+      "kind": "bbox",
+      "reason": "Folded mcp-obj_2 round-cap box: the flat pipe is identical; the box moves with the dome (a few thousandths of a millimetre), no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "11d7ca4d0a4b1f421f13d735860a5f93cdb6ec355a5d3ee7602608ebcc862bf9",
+      "kind": "volume",
+      "reason": "Folded mcp-obj_3 point caps: the flat pipe is identical; the domes differ by 0.0205015502181 mm\u00b3 (0.00206767% of 991.5300437492339), no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "11d7ca4d0a4b1f421f13d735860a5f93cdb6ec355a5d3ee7602608ebcc862bf9",
+      "kind": "bbox",
+      "reason": "Folded mcp-obj_3 point-cap box: the flat pipe is identical; high Z differs by 0.0016747704511804 mm with the dome, no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "093c2af1d0442c3b57feefa7638f37dade146819270449c23bee8a755cc3f516",
+      "kind": "volume",
+      "reason": "Folded mcp-obj_4 round cap at the start: the flat pipe is identical; the dome differs by 1.7277793433246 mm\u00b3 (0.176152% of 980.8464475860014), no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "093c2af1d0442c3b57feefa7638f37dade146819270449c23bee8a755cc3f516",
+      "kind": "bbox",
+      "reason": "Folded mcp-obj_4 round-cap box: the flat pipe is identical and the flat end's high X matches; the start end moves with the dome, no exact reference; the tip, the seam and G1 agree."
+    }
+  ]
+}

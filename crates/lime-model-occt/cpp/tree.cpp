@@ -25,6 +25,7 @@
 #include <TopoDS_Vertex.hxx>
 #include <TopLoc_Location.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepClass_FaceClassifier.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <ShapeAnalysis_Surface.hxx>
 #include <BRepGProp.hxx>
@@ -32,6 +33,7 @@
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <Standard_Failure.hxx>
+#include <Standard_Version.hxx>
 #include <Standard_VersionInfo.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -359,6 +361,144 @@ bool planar_within(const TopoDS_Face& face, double tol) {
     GeomLib_IsPlanarSurface planar(surface, tol);
     return planar.IsPlanar() == true;
 }
+
+#if OCC_VERSION_HEX >= 0x080000
+
+double point_axis(const gp_Pnt& point, int axis) {
+    if (axis == 0) {
+        return point.X();
+    }
+    if (axis == 1) {
+        return point.Y();
+    }
+    return point.Z();
+}
+
+double vector_axis(const gp_Vec& vector, int axis) {
+    if (axis == 0) {
+        return vector.X();
+    }
+    if (axis == 1) {
+        return vector.Y();
+    }
+    return vector.Z();
+}
+
+/// Walk `sign` times one coordinate to a stationary point. `sign` is 1 for the
+/// least and -1 for the greatest. The result stays inside the face's parameter range.
+void newton_axis(const BRepAdaptor_Surface& surface, int axis, double sign, double& u, double& v) {
+    const double u0 = surface.FirstUParameter();
+    const double u1 = surface.LastUParameter();
+    const double v0 = surface.FirstVParameter();
+    const double v1 = surface.LastVParameter();
+    for (int step = 0; step < 10; ++step) {
+        gp_Pnt point;
+        gp_Vec du, dv, duu, dvv, duv;
+        surface.D2(u, v, point, du, dv, duu, dvv, duv);
+        const double gu = sign * vector_axis(du, axis);
+        const double gv = sign * vector_axis(dv, axis);
+        const double huu = sign * vector_axis(duu, axis);
+        const double hvv = sign * vector_axis(dvv, axis);
+        const double huv = sign * vector_axis(duv, axis);
+        const double det = huu * hvv - huv * huv;
+        if (!(std::abs(det) > 1e-18)) {
+            return;
+        }
+        const double su = (huv * gv - hvv * gu) / det;
+        const double sv = (huv * gu - huu * gv) / det;
+        if (!std::isfinite(su) || !std::isfinite(sv)) {
+            return;
+        }
+        const double next_u = std::min(std::max(u + su, u0), u1);
+        const double next_v = std::min(std::max(v + sv, v0), v1);
+        const double moved = std::abs(next_u - u) + std::abs(next_v - v);
+        u = next_u;
+        v = next_v;
+        if (moved < 1e-12) {
+            return;
+        }
+    }
+}
+
+/// A point of the supporting surface counts only when this face contains it.
+bool on_face(const TopoDS_Face& face, const gp_Pnt& point) {
+    const BRepClass_FaceClassifier classify(face, point, 1e-7);
+    const TopAbs_State state = classify.State();
+    return state == TopAbs_IN || state == TopAbs_ON;
+}
+
+/// OCCT 8's `BRepBndLib::AddOptimal` samples a B-spline and can stop short of the
+/// surface. On an 80 by 60 by 50 ellipsoid the surface reaches x = -40 and 7.9.2
+/// reports that; 8.0.2 reports -39.6526. These steps find the coordinate extremes
+/// that lie on the face and add them. A trimmed face whose extreme is off the face
+/// keeps the box `AddOptimal` already gave.
+void add_bspline_extrema(const TopoDS_Shape& shape, Bnd_Box& box) {
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        try {
+            const TopoDS_Face face = TopoDS::Face(faces.Current());
+            BRepAdaptor_Surface surface(face);
+            const GeomAbs_SurfaceType type = surface.GetType();
+            if (type != GeomAbs_BSplineSurface && type != GeomAbs_BezierSurface) {
+                continue;
+            }
+            const double u0 = surface.FirstUParameter();
+            const double u1 = surface.LastUParameter();
+            const double v0 = surface.FirstVParameter();
+            const double v1 = surface.LastVParameter();
+            if (!(u1 > u0) || !(v1 > v0)) {
+                continue;
+            }
+            for (int axis = 0; axis < 3; ++axis) {
+                bool have_least = false;
+                bool have_greatest = false;
+                double least = 0;
+                double greatest = 0;
+                gp_Pnt least_at;
+                gp_Pnt greatest_at;
+                auto take = [&](double u, double v) {
+                    const gp_Pnt point = surface.Value(u, v);
+                    const double value = point_axis(point, axis);
+                    if (!std::isfinite(value) || !on_face(face, point)) {
+                        return;
+                    }
+                    if (!have_least || value < least) {
+                        have_least = true;
+                        least = value;
+                        least_at = point;
+                    }
+                    if (!have_greatest || value > greatest) {
+                        have_greatest = true;
+                        greatest = value;
+                        greatest_at = point;
+                    }
+                };
+                constexpr int grid = 4;
+                for (int i = 0; i <= grid; ++i) {
+                    for (int j = 0; j <= grid; ++j) {
+                        const double u = u0 + (u1 - u0) * (static_cast<double>(i) / grid);
+                        const double v = v0 + (v1 - v0) * (static_cast<double>(j) / grid);
+                        for (double sign : {1.0, -1.0}) {
+                            double su = u;
+                            double sv = v;
+                            newton_axis(surface, axis, sign, su, sv);
+                            take(su, sv);
+                        }
+                    }
+                }
+                if (have_least) {
+                    box.Add(least_at);
+                }
+                if (have_greatest) {
+                    box.Add(greatest_at);
+                }
+            }
+        } catch (...) {
+            // One face that will not evaluate keeps the box AddOptimal already gave it.
+        }
+    }
+}
+
+#endif
 
 }  // namespace
 
@@ -1651,6 +1791,9 @@ int lime_tree_bounds(const LimeShape* shape, double* out) {
         LIME_CATCH_FAULTS;
         Bnd_Box box;
         BRepBndLib::AddOptimal(shape->held.shape, box, false, false);
+#if OCC_VERSION_HEX >= 0x080000
+        add_bspline_extrema(shape->held.shape, box);
+#endif
         if (box.IsVoid()) {
             return 0;
         }
