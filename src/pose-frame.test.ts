@@ -159,8 +159,10 @@ check(
   const target: Vec3 = [17, 17, 0];
   const direct = solvePose(leg, legPose, "ankle", [10, 0, 0], target);
   const played = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { ankle: { reach: { at: [10, 0, 0], to: target } } } }] }, leg, legPose, partsOf(leg), { interference: false });
-  if ("reason" in direct || "issues" in played) {
-    check("one reach and no plant matches solvePose", false, "reason" in direct ? direct.reason : played.issues.map((issue) => issue.reason).join(" | "));
+  if ("reason" in direct) {
+    check("one reach and no plant matches solvePose", false, direct.reason);
+  } else if ("issues" in played) {
+    check("one reach and no plant matches solvePose", false, played.issues.map((issue) => issue.reason).join(" | "));
   } else {
     for (const id of ["hip", "knee2", "ankle"]) check(`one reach matches solvePose on ${id}`, angleOf(played.frames[0]!.assembly, id) === angleOf(direct.assembly, id), `${angleOf(played.frames[0]!.assembly, id)} vs ${angleOf(direct.assembly, id)}`);
     check("one reach does not use the frame solve", played.keys[0]?.frame !== true, String(played.keys[0]?.frame));
