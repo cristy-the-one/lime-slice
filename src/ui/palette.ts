@@ -695,6 +695,9 @@ export function runCommand(id: string) {
       document.querySelector<HTMLButtonElement>("#contextBarRestore")?.click();
       return;
     }
+    case "pose-plant":
+      void import("../app/pose.ts").then(({ runPosePlant }) => runPosePlant());
+      return;
     default: {
       const target = COMMANDS.find((command) => command.id === id)?.target;
       if (target) click(target);

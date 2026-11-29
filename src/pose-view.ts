@@ -35,7 +35,8 @@ export interface PoseScene extends PoseLooks {
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
   background?: string;
   gizmo?: { pivot: [number, number, number]; axes: [number, number, number][]; radius: number; slide?: boolean };
-  marks?: { pivot: [number, number, number]; axis?: [number, number, number] }[];
+  /** `plant` is a Reach plant mark. A click on it removes that plant; it is not a joint mark. */
+  marks?: { pivot: [number, number, number]; axis?: [number, number, number]; plant?: number }[];
 }
 
 export type ReachEvent =
@@ -73,6 +74,8 @@ export interface PoseView {
   onTurn(cb: ((event: TurnEvent) => void) | null): void;
   setReach(on: boolean): void;
   onReach(cb: ((event: ReachEvent) => boolean | void) | null): void;
+  /** A click on a plant mark, by the index Pose gave that mark. */
+  onPlantMark(cb: ((index: number) => void) | null): void;
   cancelReach(): void;
   setMove(on: boolean): void;
   onMove(cb: ((event: MoveEvent) => void) | null): void;
@@ -164,6 +167,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   let pickCb: ((id: string | null, hit?: PoseHit) => void) | null = null;
   let turnCb: ((event: TurnEvent) => void) | null = null;
   let reachCb: ((event: ReachEvent) => boolean | void) | null = null;
+  let plantMarkCb: ((index: number) => void) | null = null;
   let reachEnabled = false;
   let moveCb: ((event: MoveEvent) => void) | null = null;
   let moveEnabled = false;
@@ -299,7 +303,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([pivot.clone().sub(axis), pivot.clone().add(axis)]), markLine);
         line.renderOrder = 11; marks.add(line);
       } else {
-        const dot = new THREE.Mesh(markSphere, markBall); dot.position.copy(pivot); dot.renderOrder = 11; marks.add(dot);
+        const dot = new THREE.Mesh(markSphere, markBall); dot.position.copy(pivot); dot.renderOrder = 11;
+        if (mark.plant !== undefined) { dot.userData.plant = mark.plant; dot.scale.setScalar(3); }
+        marks.add(dot);
       }
     }
     gizmos.clear();
@@ -484,7 +490,17 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           const point = mesh.geometry.boundingSphere!.center.clone().applyMatrix4(mesh.matrixWorld).project(camera);
           return `${mesh.userData.id}:${(rect.left + (point.x + 1) * rect.width / 2).toFixed(1)},${(rect.top + (1 - point.y) * rect.height / 2).toFixed(1)}`;
         }).join(" ");
-      } else delete canvas.dataset.reachPoints;
+        const plantRows = marks.children.filter((mark) => typeof mark.userData.plant === "number");
+        if (plantRows.length) {
+          canvas.dataset.plantMarks = plantRows.map((mark) => {
+            const at = mark.getWorldPosition(new THREE.Vector3()).project(camera);
+            return `${mark.userData.plant}:${(rect.left + (at.x + 1) * rect.width / 2).toFixed(1)},${(rect.top + (1 - at.y) * rect.height / 2).toFixed(1)}`;
+          }).join(" ");
+        } else delete canvas.dataset.plantMarks;
+      } else {
+        delete canvas.dataset.reachPoints;
+        delete canvas.dataset.plantMarks;
+      }
       // A test names a direction (`x,y,z`) so a flat face that faces away from Front can be clicked.
       const lookFrom = canvas.dataset.lookFrom;
       if (lookFrom && box) {
@@ -773,6 +789,12 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   canvas.addEventListener("pointerdown", (ev) => {
     if (!reachEnabled || ev.button !== 0 || !reachCb) return;
     rayAt(ev.clientX, ev.clientY);
+    const markHit = raycaster.intersectObjects(marks.children, false).find((row) => typeof row.object.userData.plant === "number");
+    if (markHit) {
+      plantMarkCb?.(markHit.object.userData.plant as number);
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      return;
+    }
     const hit = raycaster.intersectObjects(group.children, false).find((row) => typeof row.object.userData.id === "string");
     if (!hit) return;
     const point = hit.point.clone();
@@ -928,6 +950,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     },
     setReach(on) { reachEnabled = on; canvas.style.cursor = on ? "crosshair" : ""; kick(); },
     onReach(cb) { reachCb = cb; },
+    onPlantMark(cb) { plantMarkCb = cb; },
     cancelReach() { finishReach(true); },
     setMove(on) {
       moveEnabled = on;
