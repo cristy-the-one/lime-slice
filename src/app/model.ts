@@ -28,7 +28,7 @@ export { adoptHeldPieces, adoptSavedTrees, bridgeHistoryOf, historyToSave, relea
 export type { HeldToSave } from "./model/save";
 export { exportSplitNote, exportedPart } from "./model/split-print";
 export { keepStale, requestReaim, transitionStaleNote } from "./model/transition";
-export { frameInModel, frameModel, refreshModelContext, requestModelCheck } from "./model/view";
+export { frameInModel, frameModel, refreshModelContext, requestModelCheck, requestSplitPrint } from "./model/view";
 
 export function bindModelView() {
   bindToolbar();

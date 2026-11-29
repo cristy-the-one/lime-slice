@@ -12,6 +12,7 @@ import {
   type Affine,
 } from "../../model-space";
 import { unionBox } from "../../measure";
+import { notePartHoles, showSolidHoles } from "../../measure-feature";
 import { decodeSurfaceInspect, exactFrom, shownVolumeMm3, type ParsedSolid } from "../../model-reply";
 import { cachedSurface, keepSurface, surfaceKey } from "./surface-cache";
 import { viewRequest } from "../../model-mesh-quality";
@@ -23,7 +24,6 @@ import { type Vec3 } from "../../model-tree";
 import {
   joinPick,
   refreshJoinChoices,
-  openModelTool,
   refreshModelCheck,
   refreshModelGhost,
   setModelEditable,
@@ -45,7 +45,8 @@ import { paintModelInspect, setInspectVolume } from "../../ui/model-inspect";
 import { state } from "../state";
 import { assemblyOfObject } from "../assemblies.ts";
 import { chooseStudyMesh } from "../../sim/study-mesh.ts";
-import { closeSplitPrint } from "../../ui/split-print.ts";
+import { closeSplitPrint, openSplitPrint } from "../../ui/split-print.ts";
+import { openPrepareCheck } from "../../ui/model-check-panel.ts";
 import { closeTransitionCard } from "../../ui/transition-card.ts";
 import { S, takeKeepView } from "./shared";
 import { warmMesh } from "./commit";
@@ -186,6 +187,8 @@ export function present(parsed: ParsedSolid, message: string, view: Lens | null 
   // surfaces-only STEP is no sheet unless its plate object is marked one.
   const marked = state.plate.objects.find((obj) => obj.id === S.open?.objectId)?.sheet === true;
   const isSheet = !view && isOpenSheet(parsed, treeOf(S.open)?.root, parsed.id, marked);
+  if (S.open && !view) notePartHoles(S.open.objectId, parsed);
+  else showSolidHoles(parsed);
   fx.model?.setSolid(parsed, openPose(), isSheet);
   setInspectVolume(parsed.editable ? `${mm(shownVolumeMm3(parsed))} mm³` : "—");
   // The first look at an object frames it, but for one a Ctrl-click selected (the camera stays) and one just added (the
@@ -233,9 +236,9 @@ export function present(parsed: ParsedSolid, message: string, view: Lens | null 
   S.edgeDrag?.sync();
   // --- S2 sketch ---
   S.sketchUi?.sync();
-  // --- A7 model check --- a queued Check opens after the solid is on screen; one already open measures this solid.
-  if (S.checkQueued) openQueuedCheck();
-  else if (openModelTool() === "check") refreshModelCheck();
+  // A Check left open in Prepare measures this solid. A queued Split to print opens on it.
+  refreshModelCheck();
+  takeSplitQueue(true);
   // --- Print transitions: Prepare's Re-aim runs once that object's solid is on screen.
   if (S.reaimQueued) runQueuedReaim();
   // The plate takes this solid's mesh when Model is left: its cracks are closed meanwhile, off the UI's path.
@@ -248,23 +251,33 @@ export function present(parsed: ParsedSolid, message: string, view: Lens | null 
 }
 
 export function requestModelCheck(objectId: string) {
+  openPrepareCheck(objectId);
+}
+
+/** Open Split to print on this part. The card opens once that solid is on screen. */
+export function requestSplitPrint(objectId: string) {
   if (!state.plate.objects.some((obj) => obj.id === objectId)) return;
-  S.checkQueued = objectId;
-  const changed = state.plate.selectedId !== objectId;
-  if (changed) fx.selectPlateObject(objectId);
+  S.splitQueued = objectId;
+  if (state.plate.selectedId !== objectId) fx.selectPlateObject(objectId);
   if (state.stage !== "model") {
     document.querySelector<HTMLButtonElement>("#tabModel")?.click();
     return;
   }
-  if (!changed) openQueuedCheck();
+  takeSplitQueue(false);
 }
 
-export function openQueuedCheck() {
-  // --- D40. Another object on screen first keeps the request for the one Prepare named.
-  if (!S.checkQueued || (S.open?.objectId ?? state.plate.selectedId) !== S.checkQueued) return;
-  S.checkQueued = null;
-  if (openModelTool() === "check") refreshModelCheck();
-  else document.querySelector<HTMLButtonElement>("#modelToolCheck")?.click();
+/** A solid is on screen, or Model has decided this mesh has none. A load still running keeps the request. */
+export function settleSplitPrint() {
+  takeSplitQueue(true);
+}
+
+/** `settled` is a solid now on screen, or a mesh Model has decided has no solid. A load still running keeps the request. */
+function takeSplitQueue(settled: boolean) {
+  if (!S.splitQueued) return;
+  if ((S.open?.objectId ?? state.plate.selectedId) !== S.splitQueued) return;
+  if (!settled && S.open?.objectId !== S.splitQueued) return;
+  S.splitQueued = null;
+  openSplitPrint();
 }
 
 /** The other plate objects, grey, where they sit in model space, but for a join's tool, which is the ghost. */

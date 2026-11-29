@@ -13,6 +13,8 @@ import { applySelectedToState, syncPlateFromState } from "./plate-sync.ts";
 import { session, state } from "./state.ts";
 import { assemblyOfObject, attachTo, liveAssemblies, ungroup } from "./assemblies.ts";
 import { pushToast } from "../ui/toasts.ts";
+import { clearSuggestedPartPercent } from "../scale-fill.ts";
+import { prepareCheckOpen, refreshModelCheck } from "../ui/model-check-panel.ts";
 import { currentRules } from "./rules.ts";
 import { sequentialClearance } from "../settings-rules.ts";
 import type { Bounds } from "../mesh-place.ts";
@@ -229,8 +231,10 @@ export function clearPlateSelection() {
   syncPlateFromState();
   state.plate = { ...state.plate, selectedId: null };
   applySelectedToState(state.plate);
+  clearSuggestedPartPercent();
   place();
   flushEdit();
+  if (prepareCheckOpen()) refreshModelCheck();
 }
 
 export function selectPlateObject(id: string) {
@@ -243,9 +247,11 @@ export function selectPlateObject(id: string) {
   syncPlateFromState();
   state.plate = { ...state.plate, selectedId: id };
   applySelectedToState(state.plate);
+  clearSuggestedPartPercent();
   place();
   flushEdit();
   modelApi()?.followSelection();
+  if (prepareCheckOpen()) refreshModelCheck();
 }
 
 /**

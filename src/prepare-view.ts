@@ -29,9 +29,12 @@ import { arrowHeading, beltArrowGeometry, planeLean } from "./belt-scene";
 import { hexToThree, themeColors } from "./theme";
 import { hoverDrawer, mountHover } from "./hover";
 import { frameFactor, frameGizmoPx, frameLookShift, framePanPx } from "./frame-fit";
-import { unionBox } from "./measure";
+import { featureCalloutTexts, unionBox } from "./measure";
 import { perspectiveMeasure } from "./measure-camera";
+import { holeDiametersOf } from "./measure-feature";
 import { mountMeasureOverlay } from "./measure-overlay";
+import { state } from "./app/state";
+import { scanThinWall, thinMmOf, wallThresholdMm } from "./measure-walls";
 import { mountPointMeasure, type PointMeasure } from "./prepare-measure";
 import { onMeasureChange } from "./measure-pref";
 import { grabAxisForKey, grabDegrees, grabIntent, nearerHit, type GrabAxis, type GrabIntent } from "./viewport-grab";
@@ -174,6 +177,8 @@ export interface PrepareView {
   /** Drop a started strip. True when there was one, so the bar's Esc cancels the strip first and leaves the tool on the next press. */
   cancelStrip(): boolean;
   resize(): void;
+  /** The Check row's box, in the bed frame, or null to clear it. */
+  setCheckBox(box: { min: [number, number, number]; max: [number, number, number] } | null): void;
 }
 
 const ROTATE_SNAP_DEG = 15;
@@ -218,6 +223,8 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
   );
   scene.add(bedEdge);
   const volumeMat = new THREE.LineBasicMaterial({ color: hexToThree(colors.teal), transparent: true, opacity: 0.4 });
+  const checkMat = new THREE.LineBasicMaterial({ color: hexToThree(colors.danger), depthTest: false, transparent: true, toneMapped: false });
+  let checkLines: THREE.LineSegments | null = null;
   const volume = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), volumeMat);
   scene.add(volume);
   const tiltMat = new THREE.MeshBasicMaterial({
@@ -620,6 +627,11 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     const boxes = plateEntries.length > 0 ? plateEntries.filter((entry) => entry.selected) : meshBounds ? [meshBounds] : [];
     return unionBox(boxes);
   }
+  /** Hole diameters of the selected part, and the thin wall scanned when its mesh last changed. Hidden while point Measure's readout is open. */
+  function featureLabels() {
+    if (pointMeasure?.isOn() || !measuredBox()) return [];
+    return featureCalloutTexts(holeDiametersOf(pivotSelected), meshSource ? thinMmOf(meshSource) : null);
+  }
   function drawMeasure() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -629,6 +641,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
       box: measuredBox(),
       cam: frame.fromScene(camera.position),
       bed: { x0: 0, y0: 0, x1: bedSpan.x, y1: bedSpan.y },
+      features: featureLabels(),
       ...perspectiveMeasure(camera, controls.target, w, h, (p, out) => out.set(p[0], p[2], -p[1])),
     });
   }
@@ -2227,6 +2240,24 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     requestRender();
   }
 
+  function setCheckBox(box: { min: [number, number, number]; max: [number, number, number] } | null) {
+    if (checkLines) {
+      scene.remove(checkLines);
+      checkLines.geometry.dispose();
+      checkLines = null;
+    }
+    if (!box) {
+      delete canvas.dataset.checkBox;
+      requestRender();
+      return;
+    }
+    checkLines = new THREE.LineSegments(plateBoxGeometry(box.min, box.max), checkMat);
+    checkLines.renderOrder = 4;
+    scene.add(checkLines);
+    canvas.dataset.checkBox = [...box.min, ...box.max].map((value) => value.toFixed(2)).join(",");
+    requestRender();
+  }
+
   function framePart() {
     if (!meshBounds) return;
     frameBox(meshBounds.min, meshBounds.max);
@@ -2316,6 +2347,8 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
           mesh.matrixAutoUpdate = false;
           scene.add(mesh);
           addOutline(mesh, canonical);
+          // The thin-wall callout is a mesh cost, not a camera cost. The same array does not scan again.
+          scanThinWall(canonical, wallThresholdMm(state.profile.nozzleDiameter), requestRender);
         }
         edgeCache = null;
         edgePick = { kind: "hover", at: null };
@@ -2392,6 +2425,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     onPivotEnd(cb) { pivotEndCb = cb; },
     setViewPreset(preset) { applyViewPreset(preset); },
     frameBounds(bounds) { frameBox(bounds.min, bounds.max); },
+    setCheckBox(box) { setCheckBox(box); },
     setPaint(disks) {
       paintDisks = disks;
       drawPaint();
@@ -2490,6 +2524,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
       material.color.setHex(hexToThree(colors.mesh));
       (bedEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.teal));
       volumeMat.color.setHex(hexToThree(colors.teal));
+      checkMat.color.setHex(hexToThree(colors.danger));
       tiltMat.color.setHex(hexToThree(colors.amber));
       contactMat.color.setHex(hexToThree(colors.teal));
       (tiltEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.amber));

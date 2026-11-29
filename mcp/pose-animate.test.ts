@@ -8,6 +8,38 @@ import { fakeEngine } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
 
+// pose_animate {object} takes a part's unique name, as model_place's object does. These calls are refused
+// before a script is built, so they run without lust. An id still wins, and an unknown name keeps today's sentence.
+{
+  process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-pose-animation-names-"));
+  const names = new Session(fakeEngine());
+  const made = async (name: string) => String((await names.call("solid_new", { primitive: "box", dx: 2, dy: 2, dz: 2, name })).object);
+  const rootId = await made("Root");
+  const fingerId = await made("Finger");
+  assert.equal((await names.call("model_place", { object: fingerId, to: rootId, x: 4 })).ok, true);
+  const byId = await names.call("pose_animate", { object: fingerId });
+  const byName = await names.call("pose_animate", { object: "Finger" });
+  assert.equal(byName.ok, false, JSON.stringify(byName));
+  assert.equal(byName.code, "conflicting-arguments", JSON.stringify(byName));
+  assert.equal(byName.reason, "Pass exactly one of source, path or plugin.");
+  assert.equal(JSON.stringify(byName), JSON.stringify(byId), "a unique part name resolves to that member");
+  const pinA = await made("Pin");
+  const pinB = await made("Pin");
+  const ambiguous = await names.call("pose_animate", { object: "Pin" });
+  assert.equal(ambiguous.ok, false, JSON.stringify(ambiguous));
+  assert.equal(ambiguous.code, "bad-argument");
+  assert.equal(ambiguous.reason, `Part name "Pin" is ambiguous; it matches ${pinA}, ${pinB}.`);
+  const missing = await names.call("pose_animate", { object: "Nope" });
+  assert.equal(missing.code, "no-mesh");
+  assert.equal(missing.reason, "Choose an assembly member first.");
+  const decoy = await made("Decoy");
+  assert.equal((await names.call("object_select", { object: decoy, name: fingerId })).ok, true);
+  const idWins = await names.call("pose_animate", { object: fingerId });
+  assert.equal(idWins.code, "conflicting-arguments", JSON.stringify(idWins));
+  assert.equal(JSON.stringify(idWins), JSON.stringify(byId), "an id still wins over a part of that name");
+  console.log("pose-animate: a part name resolves, an id wins, an ambiguous name is refused, an unknown name is unchanged");
+}
+
 if (!findLust()) {
   if (process.env.LIME_RECIPE_REQUIRED === "1") throw new Error("lust is required");
   console.log("pose-animate: skipped (set LIME_LUST)"); process.exit(0);

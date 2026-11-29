@@ -26,7 +26,7 @@ scope.onmessage = (ev: MessageEvent<CheckJob>) => {
   const { id, positions, minWallMm, nozzleMm, buildMm, belt } = ev.data;
   const part = partBox(positions);
   if (!part) {
-    scope.postMessage({ id, report: { rows: [], warnings: [], note: "Open a solid to check it." } });
+    scope.postMessage({ id, report: { rows: [], warnings: [], note: "Nothing to check." } });
     return;
   }
   const checked = printCheck({ positions, overhangDeg: OVERHANG_DEG, buildMm, ...(belt ? { belt } : {}) });

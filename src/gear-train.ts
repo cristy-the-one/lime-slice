@@ -10,7 +10,7 @@ import { assemblyOf, bodyOf, couplingNames, couplingSeat, declaredOf, drives, fr
 import { gearReach, worldPair, type GearVerdict, type WorldGear } from "./gear-pair.ts";
 import { applyPose, inversePose, poseScale, relativePose, turnDir, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
-import { turnInAssembly } from "./pose.ts";
+import { setReachTrain, turnInAssembly } from "./pose.ts";
 import { followTurn, setLoopTurn } from "./pose-loops.ts";
 import { clickGeometry, clickLift, clickRefusal, faceMiddle } from "./ratchet-click.ts";
 
@@ -1156,3 +1156,9 @@ setLoopTurn(
     return "reason" in turned ? turned : turned.assembly;
   },
 );
+// A reach turns a coupled joint through the same train a key does. Loops settle once, after the reach, not on each step.
+setReachTrain((assembly, id, delta) => {
+  if (!trainOf(assembly, id).has(id)) return null;
+  const turned = trainTurn(assembly, id, delta, { followLoops: false });
+  return "reason" in turned ? turned : turned.assembly;
+});

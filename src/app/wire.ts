@@ -53,6 +53,7 @@ import { toggleDock } from "../ui/splitters";
 import { pushToast } from "../ui/toasts";
 import { isPluginFileName } from "../plugins/file-name";
 import { loadModel, withModel } from "./workspaces";
+import { mountPrepareCheck, openPrepareCheck } from "../ui/model-check-panel.ts";
 import { currentRules } from "./rules";
 import { turnOnSupports } from "./support-actions";
 import {
@@ -76,6 +77,7 @@ import {
 import { importMoonrakerConfig, refreshPrusaJob, rememberPrusaForm, testPrusaLink, uploadToPrusaLink } from "./prusa-actions";
 
 export function wireApp() {
+  mountPrepareCheck();
   bootMachines();
   bindPlaceScrub(document.querySelector("#left")!);
   bindFieldScrub(document.body);
@@ -207,6 +209,16 @@ export function wireApp() {
     const raw = ev.target as HTMLElement;
     // An icon button is hit on its svg; the button is what the ids below name.
     const t = raw.closest<HTMLElement>("button") ?? raw;
+    const orientRow = t.closest<HTMLButtonElement>("[data-orient-row]");
+    if (orientRow) {
+      if (orientRow.getAttribute("aria-disabled") === "true") return;
+      const rotX = Number(orientRow.dataset.rotX);
+      const rotY = Number(orientRow.dataset.rotY);
+      const rotZ = Number(orientRow.dataset.rotZ);
+      if (!Number.isFinite(rotX) || !Number.isFinite(rotY) || !Number.isFinite(rotZ)) return;
+      void import("./orient-ui.ts").then(({ applyOrientTurn }) => applyOrientTurn({ rotX, rotY, rotZ }));
+      return;
+    }
     const railTool = t.closest<HTMLElement>("[data-rail-tool]")?.dataset.railTool;
     if (railTool) {
       document.querySelector<HTMLButtonElement>(`#toolRail [data-tool="${railTool}"]`)?.click();
@@ -293,7 +305,7 @@ export function wireApp() {
     }
     const plateCheck = t.closest<HTMLElement>("[data-plate-check]")?.dataset.plateCheck;
     if (plateCheck) {
-      withModel((model) => model.requestModelCheck(plateCheck));
+      openPrepareCheck(plateCheck);
       return;
     }
     const plateEye = t.closest<HTMLElement>("[data-prep-eye]")?.dataset.prepEye;

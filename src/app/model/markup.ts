@@ -83,7 +83,7 @@ const RAIL = `
             <!-- A mesh has no solid; Measure still reads the face under the pointer, so it is not solid-only. -->
             <button class="model-tool" id="modelToolMeasure" type="button" data-tool="measure" aria-pressed="false" data-tip="Measure: drag two points and read the distance and the face under the pointer" data-cap="Measure">Measure</button>
             <!-- --- A7 model check --- also for a mesh, so not solid-only. -->
-            <button class="model-tool" id="modelToolCheck" type="button" data-tool="check" aria-pressed="false" data-tip="Check: overhangs, ceilings, islands, thin walls, and whether it fits the build volume" data-cap="Check">Check</button>
+            <button class="model-tool" id="modelToolCheck" type="button" data-tool="check" data-command="model-check" aria-pressed="false" data-tip="Check: overhangs, ceilings, islands, thin walls, and whether it fits the build volume" data-cap="Check">Check</button>
             <!-- --- A10. View: section, colour by step, the bed, the sizes. --- -->
             <button class="model-look-open" id="modelLookOpen" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="modelLookPanel" data-tip="View: section, colour by step, the bed" data-cap="View">View</button>
           </div>
@@ -361,8 +361,6 @@ const DOCK = `
                 <label data-for="workplane" data-snap="15"><span class="scrub-label" data-scrub>Turn X</span><input id="modelWpRx" type="number" step="1" value="0" aria-label="Turn the workplane about model x, degrees"></label>
                 <label data-for="workplane" data-snap="15"><span class="scrub-label" data-scrub>Turn Y</span><input id="modelWpRy" type="number" step="1" value="0" aria-label="Turn the workplane about model y, degrees"></label>
                 <label data-for="workplane" data-snap="15"><span class="scrub-label" data-scrub>Turn Z</span><input id="modelWpRz" type="number" step="1" value="0" aria-label="Turn the workplane about model z, degrees"></label>
-                <!-- --- A7 model check --- -->
-                <label data-for="check" data-snap="0.05"><span class="scrub-label" data-scrub>Thin wall</span><input id="modelThin" type="number" step="0.05" min="0.05" max="20" value="0.8" aria-label="Thin wall, mm"></label>
                 <!-- A3 composite features. Each number is one line: the drag checklist reads it that way. -->
                 <label data-for="pocket boss" data-shape="rect arch" data-snap="1" data-tip="U size."><span class="scrub-label" data-scrub>Width</span><input id="modelFeatW" type="number" step="0.1" min="0.1" max="1000" value="10" aria-label="U size"></label>
                 <label data-for="pocket boss" data-shape="rect arch" data-snap="1" data-tip="V size."><span class="scrub-label" data-scrub>Height</span><input id="modelFeatH" type="number" step="0.1" min="0.1" max="1000" value="10" aria-label="V size"></label>
@@ -428,7 +426,6 @@ const DOCK = `
                 <button class="btn mode" id="modelEdgeConcave" type="button" data-edge-filter="concave" aria-pressed="false">Concave</button>
               </div>
               <p class="model-note" id="modelEdgeOf" data-for="fillet chamfer" data-when="step" hidden></p>
-              <div class="model-check-list" id="modelCheckList" data-for="check" role="list" aria-label="Check"></div>
               <div class="modes" id="modelAcrossModes" data-for="boolean create" data-with="primitive" data-prim="polygon" role="group" aria-label="Width across">
                 <button class="btn mode" id="modelCorners" type="button" aria-pressed="false" data-tip="Size the polygon from corner to corner">Corners</button>
                 <button class="btn mode on" id="modelFlats" type="button" aria-pressed="true" data-tip="Size the polygon from flat to flat, as a nut is sized">Flats</button>

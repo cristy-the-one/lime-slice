@@ -32,6 +32,7 @@ import { blendOf } from "./request.ts";
 import { guideByUri } from "./guides.ts";
 import { GROUP_NAMES, groupOf, SCHEMAS_REPLY_CAP, startingGroups } from "./groups.ts";
 import { groupTools, nearestTools } from "./catalog.ts";
+import { rewritePartRefs } from "./part-ref.ts";
 import { annotationsFor, EXPRESSION_TOOLS, OP_WORDS, toolByName, validateTool } from "./schema.ts";
 import { autosavePath, readIdentity, sameProject, shelveAutosave, takePreviousAutosave, writeAutosave, type AutosaveIdentity, type PlanRecovery, type PreviousAutosave } from "./autosave.ts";
 import { withBoxAnchor, isComposite } from "../src/modeling/compose.ts";
@@ -355,6 +356,9 @@ export class Session {
     args = picked.args;
     const problem = validateTool(name, args ?? {});
     if (problem) throw new ProtocolError(problem);
+    const named = rewritePartRefs(name, args ?? {}, this.objects);
+    if ("refusal" in named) return Promise.resolve(named.refusal);
+    args = named.args;
     const input = (args ?? {}) as Record<string, unknown>;
     const changes = !annotationsFor(name).readOnlyHint && (changesPlate(name) || (name === "model_params" && input.rebuild === true));
     const activity = changes && !this.isolated ? crypto.randomUUID() : null;

@@ -23,7 +23,7 @@ import {
   type PlateMesh,
 } from "../../model-tree";
 import { newSolidRequest, openRequest } from "../../model-request";
-import { closeModelTool, fieldPrimitive, panelExprs, openModelTool, refreshModelCheck } from "../../ui/model-chrome";
+import { closeModelTool, fieldPrimitive, panelExprs, refreshModelCheck } from "../../ui/model-chrome";
 import { addedSolid, addedSplit, freshPlateId, meshToModel, meshTokenOf, setMeshSeat } from "../../plate";
 import { livePlate, place } from "../files";
 import { flushEdit, markModelEdit, noteEdit } from "../history";
@@ -41,7 +41,7 @@ import { about, readout } from "./pick";
 import { forgetPlaceSteps } from "./place";
 import type { Opened } from "./shared";
 import { syncUndo } from "./undo";
-import { boxOf, openBox, openPose, openQueuedCheck, present, viewFrame } from "./view";
+import { boxOf, openBox, openPose, present, settleSplitPrint, viewFrame } from "./view";
 import { forgetWorkplaneSteps } from "./workplane";
 
 /**
@@ -209,9 +209,8 @@ export function showEmpty(mesh: boolean, meshStep = false) {
     if (added) fx.model?.reveal(unionBox(boxes)!);
     else fx.model?.frame(unionBox(boxes)!);
   }
-  // --- A7 model check ---
-  if (S.checkQueued) openQueuedCheck();
-  else if (openModelTool() === "check") refreshModelCheck();
+  refreshModelCheck();
+  settleSplitPrint();
 }
 
 export function hideEmpty() {
