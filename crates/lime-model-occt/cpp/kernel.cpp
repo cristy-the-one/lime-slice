@@ -2621,8 +2621,8 @@ bool chamfer_angles_build(
 
 bool every_edge_shared_by_two(const TopoDS_Shape& shape);
 
-/// One solid whose edges each meet two faces. An edge walk, not a full shape check: that check's time
-/// is counted in the boolean, and a timed call only allows the parts 50 µs past the whole.
+/// One solid, valid, every edge on two faces. A merge that loses this is dropped. The edge walk catches a
+/// collapsed seam the shape check can pass.
 bool closed_solid(const TopoDS_Shape& shape) {
     if (shape.IsNull()) {
         return false;
@@ -2634,7 +2634,7 @@ bool closed_solid(const TopoDS_Shape& shape) {
             return false;
         }
     }
-    return solids == 1 && every_edge_shared_by_two(shape);
+    return solids == 1 && BRepCheck_Analyzer(shape).IsValid() && every_edge_shared_by_two(shape);
 }
 
 TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_History)* history) {
