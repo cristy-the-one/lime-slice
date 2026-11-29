@@ -3,7 +3,7 @@
  * Null when it can run, and null for a command this module does not know.
  */
 import { orientReasonFor } from "../orient-reason.ts";
-import { session, state } from "./state.ts";
+import { state } from "./state.ts";
 
 export interface AnimationFacts {
   /** An animation plugin is in this project or the library. */
@@ -184,11 +184,8 @@ export function actionReason(id: string): string | null {
       return null;
     case "preview-bed":
       return state.stage === "prepare" || state.stage === "preview" ? null : "Bed opacity is in Prepare and Preview.";
-    case "orient": {
-      const id = state.plate.selectedId;
-      const inAssembly = !!id && session.assemblies.some((assembly) => assembly.members.some((member) => member.object === id));
-      return orientReasonFor({ stage: state.stage, selected: !!id && !!state.sourcePos, inAssembly });
-    }
+    case "orient":
+      return orientReasonFor({ stage: state.stage, selected: !!state.plate.selectedId && !!state.sourcePos });
     default:
       return null;
   }

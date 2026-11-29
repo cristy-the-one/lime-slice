@@ -38,6 +38,7 @@ src/preview-draw.test.ts
 src/ui/compact/support-edit.test.ts
 src/mesh-place.test.ts
 src/orient-list.test.ts
+src/orient-member.test.ts
 src/pivot.test.ts
 src/chain.test.ts
 src/pose-look.test.ts

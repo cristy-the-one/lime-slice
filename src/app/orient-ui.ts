@@ -4,7 +4,7 @@
  */
 import { defaultBelt } from "../belt.ts";
 import { eulerOrient, type Mat3 } from "../mesh-place.ts";
-import { orientRows } from "../orient-list.ts";
+import { orientMember, orientRows } from "../orient-list.ts";
 import type { OrientPrinter, OrientScore, OrientTurn } from "../orient-score.ts";
 import { html, setHtml } from "../ui/html.ts";
 import { selection } from "../ui/machine-library.ts";
@@ -13,7 +13,7 @@ import { place } from "./files.ts";
 import { noteEdit } from "./history.ts";
 import { loadMachineLibrary } from "./machine-library.ts";
 import { noteGroupToggle, noteSubgroupToggle } from "./settings.ts";
-import { state } from "./state.ts";
+import { session, state } from "./state.ts";
 
 function printerOf(): OrientPrinter {
   const picked = selection(loadMachineLibrary())?.printer;
@@ -62,11 +62,15 @@ export function paintOrient(): void {
   `);
 }
 
-/** One plate step: the row's turn, the way a typed Rx, Ry, Rz replaces the print turn. */
+/** One plate step: the row's turn, the way a typed Rx, Ry, Rz replaces the print turn. A member's assembly is not written. */
 export function applyOrientTurn(turn: OrientTurn): void {
   if (actionReason("orient") || !state.sourcePos) return;
+  const id = state.plate.selectedId;
+  const selected = state.plate.objects.find((obj) => obj.id === id);
+  const assembly = id ? session.assemblies.find((row) => row.members.some((member) => member.object === id)) ?? null : null;
   noteEdit();
-  state.orient = eulerOrient(turn.rotX, turn.rotY, turn.rotZ);
+  const written = orientMember({ orient: state.orient, modelPose: selected?.modelPose }, assembly, eulerOrient(turn.rotX, turn.rotY, turn.rotZ));
+  state.orient = written.object.orient;
   place();
 }
 

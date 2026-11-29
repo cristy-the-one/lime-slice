@@ -96,13 +96,9 @@ check(
 const orient = COMMANDS.find((command) => command.id === "orient");
 check("orient is Orient, in Tools, with no key", !!orient && orient.label === "Orient" && orient.group === "Tools" && !orient.keys?.length);
 
-check("Orient is in Prepare", orientReasonFor({ stage: "model", selected: true, inAssembly: false }) === "Orient is in Prepare.");
-check("nothing selected asks for a part", orientReasonFor({ stage: "prepare", selected: false, inAssembly: false }) === "Select a part to orient.");
-check(
-  "a part in an assembly stays, with the reason",
-  orientReasonFor({ stage: "prepare", selected: true, inAssembly: true }) === "Prepare does not turn a part in an assembly.",
-);
-check("a selected part in Prepare can orient", orientReasonFor({ stage: "prepare", selected: true, inAssembly: false }) === null);
+check("Orient is in Prepare", orientReasonFor({ stage: "model", selected: true }) === "Orient is in Prepare.");
+check("nothing selected asks for a part", orientReasonFor({ stage: "prepare", selected: false }) === "Select a part to orient.");
+check("a selected part in Prepare can orient", orientReasonFor({ stage: "prepare", selected: true }) === null);
 
 if (failed) {
   console.error(`orient-list: ${failed} failed`);
