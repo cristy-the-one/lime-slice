@@ -250,6 +250,36 @@ expect("a plant in another assembly is bad-placement", refused(elsewhere), JSON.
 expect("a plant point that is not three finite numbers is bad-placement", refused(badPoint) && refused(shortPoint), JSON.stringify({ badPoint, shortPoint }));
 expect("a malformed plant moves nothing", plateNow() === beforeRefusal && arm.undoStack.length === beforeRefusalUndo);
 
+// A plant's object takes a part's unique name, as model_place's object does. An id still wins.
+{
+  const reach = { at: [0, 0, 0] as [number, number, number], to: [10, 8, 0] as [number, number, number] };
+  const byId = await ask({ object: knee, reach: { ...reach, plant: [{ object: ankle, at: [10, 0, 0] }] } });
+  expect("a plant by id is held", byId.ok === true && (byId.plants as { object?: string }[] | undefined)?.[0]?.object === ankle, JSON.stringify(byId));
+  if (byId.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
+  const byName = await ask({ object: knee, reach: { ...reach, plant: [{ object: "Ankle", at: [10, 0, 0] }] } });
+  expect("a plant name resolves to that part", byName.ok === true && (byName.plants as { object?: string }[] | undefined)?.[0]?.object === ankle, JSON.stringify(byName));
+  expect("a plant by name matches the plant by id", JSON.stringify(byName) === JSON.stringify(byId), `id ${JSON.stringify(byId)}\nname ${JSON.stringify(byName)}`);
+  if (byName.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
+
+  const twinA = await part("Twin");
+  const twinB = await part("Twin");
+  const beforeAmbiguous = plateNow();
+  const beforeAmbiguousUndo = arm.undoStack.length;
+  const ambiguous = await ask({ object: knee, reach: { at: [0, 0, 0], to: [1, 0, 0], plant: [{ object: "Twin", at: [0, 0, 0] }] } });
+  expect("an ambiguous plant name is refused with the ids", ambiguous.ok === false && ambiguous.code === "bad-argument" && ambiguous.reason === `Part name "Twin" is ambiguous; it matches ${twinA}, ${twinB}.`, JSON.stringify(ambiguous));
+  expect("an ambiguous plant name moves nothing", plateNow() === beforeAmbiguous && arm.undoStack.length === beforeAmbiguousUndo);
+
+  const unknownName = await ask({ object: knee, reach: { at: [0, 0, 0], to: [1, 0, 0], plant: [{ object: "Foot FR", at: [0, 0, 0] }] } });
+  expect("an unknown plant name keeps today's sentence", unknownName.ok === false && unknownName.code === "bad-placement" && unknownName.reason === "A plant names Foot FR, which is not on the plate.", JSON.stringify(unknownName));
+  expect("an unknown plant name moves nothing", plateNow() === beforeAmbiguous && arm.undoStack.length === beforeAmbiguousUndo);
+
+  const decoy = await part("Decoy");
+  assert.equal((await arm.call("object_select", { object: decoy, name: ankle })).ok, true);
+  const idWins = await ask({ object: knee, reach: { ...reach, plant: [{ object: ankle, at: [10, 0, 0] }] } });
+  expect("a plant id still wins over a part of that name", idWins.ok === true && (idWins.plants as { object?: string }[] | undefined)?.[0]?.object === ankle && JSON.stringify(idWins) === JSON.stringify(byId), JSON.stringify(idWins));
+  if (idWins.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
+}
+
 const poseGuide = String((await arm.call("guide", { kind: "pose" })).text);
 expect("guide {kind:pose} says how a reach plants", poseGuide.includes("plant:[{object:") && poseGuide.includes("held") && poseGuide.includes("stopped"));
 

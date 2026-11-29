@@ -31,7 +31,7 @@ import type { FacePick } from "../../src/modeling/compose.ts";
 import { pickSentence } from "../../src/modeling/frames.ts";
 import { isPlainNumber } from "../../src/modeling/params.ts";
 import type { Session } from "../session.ts";
-import { refuse } from "../refusals.ts";
+import { refuse, type Refusal } from "../refusals.ts";
 
 export const OVERLAP = "These parts overlap. Move one before slicing.";
 export const CHORD = 0.05;
@@ -43,6 +43,19 @@ export const STALE_SLICE = "The printer, filament, settings, or placement change
 export const SLICE_CHECK_MCP = "slice_start, then plan again, to mark the rows that hang in the slice too (seenInSlice).";
 export const MESH_EDIT = "Model edits need a STEP file or a new solid. This part is a mesh.";
 export const UNKNOWN_OBJECT = "That object is not on the plate. Call plate_list for the current handles.";
+
+/**
+ * A part given to model_place's object, a plant's object, or pose_animate's object.
+ * An id wins. A unique name is that part's id. A shared name is refused with the ids.
+ * An unknown name is returned unchanged, so the caller keeps the sentence it already uses.
+ */
+export function resolvePartRef(objects: readonly { id: string; name: string }[], requested: string): { id: string } | { refusal: Refusal } {
+  if (objects.some((row) => row.id === requested)) return { id: requested };
+  const named = objects.filter((row) => row.name === requested);
+  if (named.length > 1) return { refusal: refuse("bad-argument", `Part name "${requested}" is ambiguous; it matches ${named.map((row) => row.id).join(", ")}.`) };
+  if (named.length === 1) return { id: named[0]!.id };
+  return { id: requested };
+}
 
 export const PLACE_KEYS = ["x", "y", "z", "turnX", "turnY", "turnZ"] as const;
 

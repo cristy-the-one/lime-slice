@@ -11,9 +11,9 @@ import { posedBounds, relativePose, seatLift, thenPose, type Affine } from "../.
 import { boundsOf } from "../../src/mesh-place.ts";
 import { linkEdit, placeEdit, placeManyEdit, type AssemblyEdit, type AssemblyPart, type AssemblyRefusal, type AssemblyWorld } from "../../src/assembly-edit.ts";
 import { memberFields, readAssemblies, rootOf, samePose, solveAssembly, turnsOnPlate, withCouplings, type Assembly, type Member, type MemberExprs } from "../../src/assembly.ts";
-import { type PlateObject, shownName } from "./shared.ts";
+import { type PlateObject, resolvePartRef, shownName } from "./shared.ts";
 import type { Session } from "../session.ts";
-import { NEXT, refuse } from "../refusals.ts";
+import { NEXT, refuse, type Refusal } from "../refusals.ts";
 
 /** A plate object as an assembly edit reads it. */
 function partOf(obj: PlateObject): AssemblyPart {
@@ -93,6 +93,30 @@ function assemblyMerge(this: Session, input: Record<string, unknown>): Record<st
   return { ok: true, assembly: target.name, merged: source.name, objects: source.members.length, note: "Both assemblies keep their current poses and the destination assembly's name." };
 }
 
+/** Each plant object through the shared part resolver. A row that is not {object, at} is left for the plant check. */
+function withPlantNames(objects: readonly { id: string; name: string }[], input: Record<string, unknown>): { input: Record<string, unknown> } | { refusal: Refusal } {
+  const reach = input.reach;
+  if (!reach || typeof reach !== "object" || Array.isArray(reach)) return { input };
+  const listed = (reach as { plant?: unknown }).plant;
+  if (!Array.isArray(listed)) return { input };
+  const plant: unknown[] = [];
+  for (const row of listed) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      plant.push(row);
+      continue;
+    }
+    const named = (row as { object?: unknown }).object;
+    if (typeof named !== "string" || named === "") {
+      plant.push(row);
+      continue;
+    }
+    const resolved = resolvePartRef(objects, named);
+    if ("refusal" in resolved) return resolved;
+    plant.push(resolved.id === named ? row : { ...(row as Record<string, unknown>), object: resolved.id });
+  }
+  return { input: { ...input, reach: { ...(reach as Record<string, unknown>), plant } } };
+}
+
 /**
  * --- Assemblies M4. Without `to`, the pose in model space, as before; for a member with a parent, its offset from
  * that parent. With `to`, an offset from that part's own frame, which makes this part a member: of `to`'s assembly,
@@ -100,7 +124,9 @@ function assemblyMerge(this: Session, input: Record<string, unknown>): Record<st
  * angles, reach, root, gears and couple too: all of it in `src/assembly-edit.ts`.
  */
 function modelPlace(this: Session, obj: PlateObject, input: Record<string, unknown>): Record<string, unknown> {
-  return this.applyAssemblyEdit(placeEdit(this.assemblyWorld(obj), partOf(obj), input), obj);
+  const planted = withPlantNames(this.objects, input);
+  if ("refusal" in planted) return planted.refusal;
+  return this.applyAssemblyEdit(placeEdit(this.assemblyWorld(obj), partOf(obj), planted.input), obj);
 }
 
 /**
