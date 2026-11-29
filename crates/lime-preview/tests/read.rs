@@ -139,6 +139,15 @@ fn a_thumbnail_inside_a_name_is_not_the_picture() {
     assert!(read.geometry_hash.is_some());
 }
 
+fn large_valid_file() -> String {
+    let mut huge = String::from(
+        r#"{"version":1,"mesh":{"name":"a","hash":"eaa27901f3139a05","bytesBase64":""#,
+    );
+    huge.push_str(&"A".repeat(8 * 1024 * 1024));
+    huge.push_str(r#"","byteLength":8},"placement":{"orient":[1,0,0,0,1,0,0,0,1],"scale":1,"centered":true,"offset":{"x":0,"y":0,"z":0},"stepTolerance":0.05}}"#);
+    huge
+}
+
 #[test]
 fn hostile_input_does_not_panic() {
     assert!(preview(b"").image().is_none());
@@ -147,19 +156,28 @@ fn hostile_input_does_not_panic() {
     assert!(preview(br#"{"thumbnail":{"format":"png""#)
         .image()
         .is_none());
-    let mut huge = String::from(
-        r#"{"version":1,"mesh":{"name":"a","hash":"eaa27901f3139a05","bytesBase64":""#,
-    );
-    huge.push_str(&"A".repeat(8 * 1024 * 1024));
-    huge.push_str(r#"","byteLength":8},"placement":{"orient":[1,0,0,0,1,0,0,0,1],"scale":1,"centered":true,"offset":{"x":0,"y":0,"z":0},"stepTolerance":0.05}}"#);
-    let read = preview(huge.as_bytes());
-    assert_eq!(read.geometry_hash.as_deref(), Some("e55a0c3d9becba93"));
     let mut open = String::from(
         r#"{"version":1,"mesh":{"name":"a","hash":"eaa27901f3139a05","bytesBase64":"AAAA"#,
     );
     assert!(preview(open.as_bytes()).geometry_hash.is_none());
     open.push_str(&"B".repeat(1024 * 1024));
     assert!(preview(open.as_bytes()).image().is_none());
+}
+
+// `preview` stops at READ_BUDGET (500 ms). These two tests call `read_preview`
+// so a slow runner can still hash the file, and a zero budget can stop it.
+#[test]
+fn a_large_valid_file_reads_and_hashes() {
+    let huge = large_valid_file();
+    let read = read_preview(huge.as_bytes(), Duration::from_secs(30));
+    assert_eq!(read.geometry_hash.as_deref(), Some("e55a0c3d9becba93"));
+}
+
+#[test]
+fn the_deadline_stops_a_read() {
+    let huge = large_valid_file();
+    let read = read_preview(huge.as_bytes(), Duration::ZERO);
+    assert!(read.geometry_hash.is_none());
 }
 
 #[test]

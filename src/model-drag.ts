@@ -41,8 +41,8 @@ export const DRAG_FIELDS: Record<ModelTool, readonly string[]> = {
   measure: ["modelAx", "modelAy", "modelAz", "modelBx", "modelBy", "modelBz"],
   place: ["modelPlaceX", "modelPlaceY", "modelPlaceZ", "modelPlaceRx", "modelPlaceRy", "modelPlaceRz"],
   workplane: ["modelWpX", "modelWpY", "modelWpZ", "modelWpRx", "modelWpRy", "modelWpRz"],
-  // --- A7 model check ---
-  check: ["modelThin"],
+  // Check's threshold is typed in Prepare's list, not on this dock.
+  check: [],
   // --- P1: the distance a face push or pull writes. The arrow sits on the face, not on the dock. ---
   pushpull: ["modelPull"],
   // --- A3 composite features ---

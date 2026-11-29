@@ -3,7 +3,7 @@
  * --- A7 model check ---
  */
 import { printCheck } from "./modeling/inspect.ts";
-import { assembleCheck, ceilingBox, checkSummary, defaultThinMm, locatedBoxes, partBox, thinWarning } from "./model-check.ts";
+import { assembleCheck, ceilingBox, checkSummary, defaultThinMm, fitScaleFactor, locatedBoxes, partBox, thinWarning } from "./model-check.ts";
 import type { ThinRegion } from "./modeling/thin.ts";
 
 let failed = 0;
@@ -23,6 +23,10 @@ function check(name: string, ok: boolean) {
 eq("twice a 0.4 mm nozzle", defaultThinMm(0.4), 0.8);
 eq("twice a 0.6 mm nozzle", defaultThinMm(0.6), 1.2);
 eq("a missing nozzle is 0.4 mm", defaultThinMm(0), 0.8);
+// 1.5× too long in X and 1.2× too tall: the uniform factor is the worse axis, 1/1.5.
+eq("a part 1.5× too long and 1.2× too tall scales by 1/1.5", fitScaleFactor([300, 100, 120], [200, 200, 100], ["x", "z"]), 1 / 1.5);
+eq("an axis that already fits does not tighten the factor", fitScaleFactor([300, 50, 120], [200, 200, 100], ["x", "z"]), 1 / 1.5);
+eq("a part that fits is left at 1", fitScaleFactor([100, 100, 50], [200, 200, 100], []), 1);
 
 const slab = ceilingBox([4, 5, 10], 4);
 eq("a ceiling is a slab around its centre", slab, { min: [3, 4, 9.8], max: [5, 6, 10.2] });
@@ -58,7 +62,7 @@ check("the note leads with the warning", report.note.startsWith("The part is lar
 const fitting = assembleCheck({ fit: { fits: true, over: [] }, warnings: [] }, { regions: [], areaMm2: 0 }, part);
 eq("a fitting part", fitting.note, "Nothing in this check needs a change.");
 check("its fit row is not a problem", fitting.rows.length === 1 && fitting.rows[0]!.bad === false);
-eq("no warning and a bad row still says so", checkSummary([{ text: "x", box: part, bad: true }], []), "Something in this check needs a change.");
+eq("no warning and a bad row still says so", checkSummary([{ text: "x", box: part, bad: true, kind: "overhang" }], []), "Something in this check needs a change.");
 
 const warning = thinWarning(0.8, { areaMm2: 3.5, regions: [thin] }, 0.4);
 eq(

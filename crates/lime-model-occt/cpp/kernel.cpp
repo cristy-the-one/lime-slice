@@ -391,20 +391,94 @@ struct Stats {
 
 Stats g_stats;
 
-/// Adds the time from its making to its end to `total`.
+/// One call's phases. `Timed` adds to the call that is open on this thread, so a boolean ending on
+/// another thread is not this call's time. The process-wide counters in `g_stats` stay for `stats`.
+struct CallPhases {
+    long long boolean_us = 0;
+    long long volume_us = 0;
+    long long mesh_us = 0;
+    long long readout_us = 0;
+    long long describe_us = 0;
+    long long builds = 0;
+    long long meshes = 0;
+};
+
+thread_local CallPhases g_call_phases;
+thread_local CallPhases* g_call = nullptr;
+
+/// Microseconds on `std::chrono::steady_clock`, truncating. The same clock for every phase.
+/// Not milliseconds, and not rounded up: a duration of 8612 µs stays 8612, not 9000.
+long long steady_us(std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point end) {
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+    return ns > 0 ? ns / 1000 : 0;
+}
+
+/// Adds the time from its making to its end to `total`, excluding any phase that ran inside it.
+/// A boolean that itself measures a volume counts the volume only as volume.
 class Timed {
 public:
-    explicit Timed(std::atomic<long long>& total) : total_(total), start_(std::chrono::steady_clock::now()) {}
+    explicit Timed(std::atomic<long long>& total)
+        : total_(total), start_(std::chrono::steady_clock::now()), nested_us_(0), outer_(current()) {
+        current() = this;
+    }
     ~Timed() {
-        total_ += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start_).count();
+        const long long span = steady_us(start_, std::chrono::steady_clock::now());
+        const long long exclusive = span > nested_us_ ? span - nested_us_ : 0;
+        if (exclusive > 0) {
+            total_ += exclusive;
+            note_phase(total_, exclusive);
+        }
+        if (outer_ != nullptr) {
+            outer_->nested_us_ += span;
+        }
+        current() = outer_;
     }
     Timed(const Timed&) = delete;
     Timed& operator=(const Timed&) = delete;
 
 private:
+    static Timed*& current() {
+        thread_local Timed* top = nullptr;
+        return top;
+    }
+
+    /// `total` is one of the phase counters. The open call on this thread hears the same microseconds.
+    static void note_phase(std::atomic<long long>& total, long long us) {
+        if (g_call == nullptr) {
+            return;
+        }
+        if (&total == &g_stats.boolean_us) {
+            g_call->boolean_us += us;
+        } else if (&total == &g_stats.volume_us) {
+            g_call->volume_us += us;
+        } else if (&total == &g_stats.mesh_us) {
+            g_call->mesh_us += us;
+        } else if (&total == &g_stats.readout_us) {
+            g_call->readout_us += us;
+        } else if (&total == &g_stats.describe_us) {
+            g_call->describe_us += us;
+        }
+    }
+
     std::atomic<long long>& total_;
     std::chrono::steady_clock::time_point start_;
+    long long nested_us_;
+    Timed* outer_;
 };
+
+void note_build() {
+    g_stats.builds += 1;
+    if (g_call != nullptr) {
+        g_call->builds += 1;
+    }
+}
+
+void note_mesh() {
+    g_stats.meshes += 1;
+    if (g_call != nullptr) {
+        g_call->meshes += 1;
+    }
+}
 
 char* alloc(const std::string& text) {
     char* out = static_cast<char*>(std::malloc(text.size() + 1));
@@ -1175,7 +1249,7 @@ Mesh tessellate(Held& held, double chord, bool display, bool plate_normals) {
     if (display) {
         display_faces(held, chord);
     } else if (held.meshed != chord) {
-        g_stats.meshes += 1;
+        note_mesh();
         const Timed timed(g_stats.mesh_us);
         if (g_whole_meshes.load() || !mesh_around_made(held, chord)) {
             g_stats.full_meshes += 1;
@@ -1928,7 +2002,7 @@ TopoDS_Shape boolean_list(
         error = "The boolean is fuse, cut, or common";
         return {};
     }
-    g_stats.builds += 1;
+    note_build();
     const Timed timed(g_stats.boolean_us);
     NCollection_List<TopoDS_Shape> objects;
     objects.Append(solid);
@@ -2445,7 +2519,7 @@ bool blend_build(
         error = refused;
         return false;
     }
-    g_stats.builds += 1;
+    note_build();
     try {
         TopoDS_Shape shape;
         if (chamfer) {
@@ -2538,7 +2612,7 @@ bool chamfer2_build(
         error = refused;
         return false;
     }
-    g_stats.builds += 1;
+    note_build();
     try {
         BRepFilletAPI_MakeChamfer builder(current);
         for (size_t i = 0; i < edges.size(); ++i) {
@@ -2588,7 +2662,7 @@ bool chamfer_angles_build(
         error = refused;
         return false;
     }
-    g_stats.builds += 1;
+    note_build();
     try {
         BRepFilletAPI_MakeChamfer builder(current);
         for (size_t i = 0; i < edges.size(); ++i) {
@@ -4083,7 +4157,7 @@ bool build_split(
     splitter.SetNonDestructive(true);
     splitter.SetRunParallel(true);
     splitter.SetUseOBB(true);
-    g_stats.builds += 1;
+    note_build();
     splitter.Build();
     if (!splitter.IsDone() || splitter.HasErrors() || splitter.Shape().IsNull()) {
         error = "Open CASCADE did not split this solid";
@@ -4560,7 +4634,7 @@ bool build_partition(
     splitter.SetNonDestructive(true);
     splitter.SetRunParallel(true);
     splitter.SetUseOBB(true);
-    g_stats.builds += 1;
+    note_build();
     Handle(Message_ProgressIndicator) watch;
     splitter.Build(deadline_range(watch));
     if (!splitter.IsDone() || splitter.HasErrors() || splitter.Shape().IsNull()) {
@@ -4908,7 +4982,7 @@ void engrave_numbers(
         cut.SetRunParallel(true);
         cut.SetUseOBB(true);
         cut.SetToFillHistory(false);
-        g_stats.builds += 1;
+        note_build();
         Handle(Message_ProgressIndicator) watch;
         cut.Build(deadline_range(watch));
         if (!cut.IsDone() || cut.HasErrors() || cut.Shape().IsNull()) {
@@ -4946,7 +5020,7 @@ TopoDS_Shape joint_boolean(const TopoDS_Shape& piece, const TopoDS_Shape& tool, 
     arguments.Append(piece);
     NCollection_List<TopoDS_Shape> tools;
     tools.Append(tool);
-    g_stats.builds += 1;
+    note_build();
     Handle(Message_ProgressIndicator) watch;
     if (fuse) {
         BRepAlgoAPI_Fuse op;
@@ -5499,7 +5573,7 @@ bool build_fit_coupon(const FitCoupon& coupon, FitCouponResult& made, std::strin
         cut.SetRunParallel(true);
         cut.SetUseOBB(true);
         cut.SetToFillHistory(false);
-        g_stats.builds += 1;
+        note_build();
         Handle(Message_ProgressIndicator) watch;
         cut.Build(deadline_range(watch));
         const TopoDS_Shape engraved = cut.IsDone() && !cut.HasErrors() ? whole_solid(cut.Shape()) : TopoDS_Shape();
@@ -8648,7 +8722,7 @@ TopoDS_Shape build_shell(
     for (const TopoDS_Face& face : open) {
         faces.Append(face);
     }
-    g_stats.builds += 1;
+    note_build();
     // Sharp inner corners first, as a CAD shell makes them; rounded ones when Open CASCADE cannot intersect the walls.
     TopoDS_Shape out;
     for (GeomAbs_JoinType join : {GeomAbs_Intersection, GeomAbs_Arc}) {
@@ -8846,7 +8920,7 @@ TopoDS_Shape build_face_extrude(
     }
     const int fuse = distance > 0.0 ? 1 : 0;
     if (drafted || up_to != nullptr) {
-        g_stats.builds += 1;
+        note_build();
         try {
             if (drafted) {
                 BRepFeat_MakeDPrism maker(base, face, face, draft_deg * kPi / 180.0, fuse, false);
@@ -8937,7 +9011,7 @@ TopoDS_Shape build_move_faces(
     const TopoDS_Shape solid = as_solid(current);
     const bool only = count_of(solid, TopAbs_FACE) == 1;
     const std::string failed = whole ? closed_failed(faces[0].distance, only) : std::string(kCannotMove);
-    g_stats.builds += 1;
+    note_build();
     TopoDS_Shape out;
     try {
         // Offset 0 on every face, then the moved ones. Intersection joins let the neighbours extend or trim.
@@ -9133,7 +9207,7 @@ TopoDS_Shape build_draft(
         plane = gp_Pln(lowest, pull);
     }
     const TopoDS_Shape solid = as_solid(current);
-    g_stats.builds += 1;
+    note_build();
     try {
         BRepOffsetAPI_DraftAngle draft(solid);
         for (size_t i = 0; i < faces.size(); ++i) {
@@ -11902,7 +11976,7 @@ bool fillet_v2_build(
         error = refused;
         return false;
     }
-    g_stats.builds += 1;
+    note_build();
 
     // Exact G2 quintic NURBS / exact rational Conic-rho path when continuity is G2 or Conic.
     if (spec.continuity == 1 || spec.continuity == 2) {
@@ -14010,6 +14084,38 @@ TopoDS_Shape build_nurbs_surface(const TopoDS_Shape& current, const double* blob
 }  // namespace lime_occt
 
 using namespace lime_occt;
+
+/// The phases of the call open on this thread. Filled by `lime_model_occt_timing_end`.
+struct LimeKernelPhaseUs {
+    long long boolean_us;
+    long long volume_us;
+    long long mesh_us;
+    long long readout_us;
+    long long describe_us;
+    long long builds;
+    long long meshes;
+};
+
+/// Start recording this thread's phases. Another thread's boolean is not included.
+extern "C" void lime_model_occt_timing_begin() {
+    g_call_phases = {};
+    g_call = &g_call_phases;
+}
+
+/// The phases since `lime_model_occt_timing_begin` on this thread, then stop recording.
+/// `out` may be null, which only stops recording (a timed call that panicked).
+extern "C" void lime_model_occt_timing_end(LimeKernelPhaseUs* out) {
+    if (out != nullptr) {
+        out->boolean_us = g_call_phases.boolean_us;
+        out->volume_us = g_call_phases.volume_us;
+        out->mesh_us = g_call_phases.mesh_us;
+        out->readout_us = g_call_phases.readout_us;
+        out->describe_us = g_call_phases.describe_us;
+        out->builds = g_call_phases.builds;
+        out->meshes = g_call_phases.meshes;
+    }
+    g_call = nullptr;
+}
 
 /// The linked Open CASCADE version and the kernel work counted since the library loaded, for tests.
 extern "C" char* lime_model_occt_stats() {
