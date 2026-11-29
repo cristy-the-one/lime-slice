@@ -144,6 +144,46 @@
       "hash": "f4b18f7c5090b869be27c68ed19e591f95acba844a221b3217d4487cde9e6cb6",
       "kind": "only",
       "reason": "mcp-obj_14 apply: rib-net snaps its path points to the mesh and OCCT 8 meshes differently. The volume differs by 2.63774676621 mm\u00b3 (12686.24951806427 vs 12683.611771298063)."
+    },
+    {
+      "hash": "5bcfdee3540082e8c40de3a87d494cc47a5f1d4978c44edde8fc1e8fb58da0a7",
+      "kind": "bbox",
+      "reason": "macOS apply s5-blend-ellipse-g1, the open sheet: volume 0 on both; only macOS 8.0.2's AddOptimal high X is 24.448979691836737, 0.051020408160788 mm short of 24.500000099997525."
+    },
+    {
+      "hash": "348bc2e70c917a1b8a070b007b4acc7bdb56c844b770036cacdf9dab85265039",
+      "kind": "bbox",
+      "reason": "macOS apply s5-blend-ellipse-g1: the sewn solid is 10389.899584977644 mm\u00b3 on both; only macOS 8.0.2's AddOptimal high X is 24.448979691836737, 0.051020408160788 mm short."
+    },
+    {
+      "hash": "43df709813fad93b48530567dc89de33a8f9431c829b7bb3a35cf74b1f294eea",
+      "kind": "volume",
+      "reason": "Folded mcp-obj_2 round caps: the flat pipe is identical; the domes differ by 3.0754597250104 mm\u00b3 (0.307885% of 998.8988733138046), no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "43df709813fad93b48530567dc89de33a8f9431c829b7bb3a35cf74b1f294eea",
+      "kind": "bbox",
+      "reason": "Folded mcp-obj_2 round-cap box: the flat pipe is identical; the box moves with the dome (a few thousandths of a millimetre), no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "11d7ca4d0a4b1f421f13d735860a5f93cdb6ec355a5d3ee7602608ebcc862bf9",
+      "kind": "volume",
+      "reason": "Folded mcp-obj_3 point caps: the flat pipe is identical; the domes differ by 0.0205015502181 mm\u00b3 (0.00206767% of 991.5300437492339), no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "11d7ca4d0a4b1f421f13d735860a5f93cdb6ec355a5d3ee7602608ebcc862bf9",
+      "kind": "bbox",
+      "reason": "Folded mcp-obj_3 point-cap box: the flat pipe is identical; high Z differs by 0.0016747704511804 mm with the dome, no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "093c2af1d0442c3b57feefa7638f37dade146819270449c23bee8a755cc3f516",
+      "kind": "volume",
+      "reason": "Folded mcp-obj_4 round cap at the start: the flat pipe is identical; the dome differs by 1.7277793433246 mm\u00b3 (0.176152% of 980.8464475860014), no exact reference; the tip, the seam and G1 agree."
+    },
+    {
+      "hash": "093c2af1d0442c3b57feefa7638f37dade146819270449c23bee8a755cc3f516",
+      "kind": "bbox",
+      "reason": "Folded mcp-obj_4 round-cap box: the flat pipe is identical and the flat end's high X matches; the start end moves with the dome, no exact reference; the tip, the seam and G1 agree."
     }
   ]
 }
