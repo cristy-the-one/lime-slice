@@ -20,7 +20,7 @@ import { canSwapBack, syncPluginEnv } from "./plugins";
 import { staleView } from "./transition";
 import { redoNode, undoNode } from "./tree";
 
-/** A solid's tools show in the rail only while a solid is open; New solid, Sketch and Check always do. */
+/** A solid's tools show in the rail only while a solid is open; New solid, Sketch, Check and Measure always do. */
 export function showEdits(on: boolean) {
   let changed = false;
   for (const id of ["#railModel", "#railModelFoot"]) {

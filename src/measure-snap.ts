@@ -292,6 +292,13 @@ export function nearestFeature(set: FeatureSet, p: Vec3, radius: number, face?: 
 
 /** Which triangles share an edge, welded as `sharpEdges` welds. Held per mesh. */
 const adjacencyOf = new WeakMap<Float32Array, { ids: Int32Array; edges: Map<number, number[]> }>();
+/** The area `faceCentre` summed for each triangle of a flat face, mm². Zero when that triangle is not one. */
+const faceAreaOf = new WeakMap<Float32Array, Map<number, number>>();
+
+/** The flat-face area last summed for this triangle, or nothing until `faceCentre` has walked it. */
+export function rememberedFaceArea(positions: Float32Array, tri: number): number | undefined {
+  return faceAreaOf.get(positions)?.get(tri);
+}
 
 function adjacency(positions: Float32Array) {
   let held = adjacencyOf.get(positions);
@@ -359,5 +366,9 @@ export function faceCentre(positions: Float32Array, tri: number, memo?: Map<numb
   }
   const centre: Vec3 | null = queue.length < 2 || !(area > 0) ? null : [sum[0]! / area, sum[1]! / area, sum[2]! / area];
   if (memo) for (const t of queue) memo.set(t, centre);
+  let areas = faceAreaOf.get(positions);
+  if (!areas) faceAreaOf.set(positions, (areas = new Map()));
+  const stored = centre ? area : 0;
+  for (const t of queue) areas.set(t, stored);
   return centre;
 }

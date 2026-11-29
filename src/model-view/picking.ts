@@ -271,13 +271,22 @@ export function installPicking(ctx: ViewCtx): void {
     return hits[0] ?? null;
   }
 
+  /** The face and triangle a Measure ray struck, kept with the snap so a click can read them. */
+  function noteStruck(hit: THREE.Intersection, kind: MeasureKind | "surface", object?: string) {
+    const tri = hit.faceIndex;
+    const face = tri != null && hit.object === ctx.mesh && ctx.solid ? ctx.solid.triangles[tri] : undefined;
+    ctx.struck = { kind, object, ...(tri != null ? { tri } : {}), ...(typeof face === "number" ? { face } : {}) };
+  }
+
   /** `feature` is a Measure point: it may land on a grey object, and snaps to the corners, middles and circles of what it strikes. */
   function surfacePoint(x: number, y: number, snap: boolean, feature = false, featureSnap = true): Vec3 | null {
     ctx.snappedTo = null;
-    ctx.struck = null;
-    if (!ctx.mesh) return null;
+    if (!ctx.mesh && !feature) {
+      ctx.struck = null;
+      return null;
+    }
     ctx.rayAt(x, y);
-    let hit = ctx.solidHit(raycaster.intersectObject(ctx.mesh, false));
+    let hit: THREE.Intersection | null = ctx.mesh ? ctx.solidHit(raycaster.intersectObject(ctx.mesh, false)) : null;
     let object: string | undefined;
     if (feature) {
       const other = greyHit();
@@ -286,16 +295,17 @@ export function installPicking(ctx: ViewCtx): void {
         object = String(other.object.userData.id);
       }
     }
+    // A miss keeps the last landing: the handle stays on that point, and the click reads the face under it.
     if (!hit) return null;
-    ctx.struck = { kind: "surface", object };
+    noteStruck(hit, "surface", object);
     if (feature && featureSnap && !snap) {
       const found = featureNear(hit, object);
       if (found) {
-        ctx.struck = { kind: found.kind, object };
+        noteStruck(hit, found.kind, object);
         return [found.at.x, found.at.y, found.at.z];
       }
     }
-    if (object) return [hit.point.x, hit.point.y, hit.point.z];
+    if (object || !ctx.mesh) return [hit.point.x, hit.point.y, hit.point.z];
     // A point the user puts down is a model-space number, like every other tool field.
     const point = hit.point.clone();
     if (snap && hit.faceIndex != null) {

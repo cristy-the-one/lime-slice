@@ -48,6 +48,7 @@ import { selectedEdges } from "../../model-blend";
 import { syncEdgeBadges } from "./surface-tools";
 import { setMode, step } from "./tree";
 import { syncUndo } from "./undo";
+import { treeCall } from "./engine";
 import { boxOf, frameModel, ghostId, inView, objectPose, openBox, openPose, pivotOf, present, refreshModelContext, viewFrame, viewed } from "./view";
 import { endWorkplane, faceWorkplane, plateObjectOpen, printWUp, sameMat, workplaneMoved, workplaneOfOpen, workplaneStep } from "./workplane";
 
@@ -380,6 +381,25 @@ export function bindChrome() {
     // --- A2 shell ---
     shellSeat() {
       return shellSeat();
+    },
+    openSolid() {
+      return viewed();
+    },
+    measurePart(id) {
+      if (!id) {
+        const solid = viewed();
+        return solid && solid.positions.length >= 9 ? { positions: solid.positions, pose: openPose() } : null;
+      }
+      const obj = livePlate().find((item) => item.id === id);
+      return obj && obj.sourcePos.length >= 9 ? { positions: obj.sourcePos, pose: inView(meshToModel(obj)) } : null;
+    },
+    async faceDistance(aFace, bFace) {
+      const at = S.open;
+      const tree = treeOf(at);
+      if (!at || !tree) return null;
+      const [key, node] = S.lens ? [S.lens.key, S.lens.node] : [at.key, tree.current];
+      const body = await treeCall(key, node, { call: "distance", key, node, aKind: "face", aIndex: aFace, bKind: "face", bIndex: bFace });
+      return typeof body.distanceMm === "number" ? body.distanceMm : null;
     },
     parameters: () => currentParams(),
   });

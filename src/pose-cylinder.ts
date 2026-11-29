@@ -2,7 +2,7 @@
 import type { ParsedSolid } from "./model-reply.ts";
 import type { Vec3 } from "./model-tree.ts";
 
-export function cylinderJoint(solid: ParsedSolid, face: number): { pivot: Vec3; axis: Vec3 } | null {
+export function cylinderJoint(solid: ParsedSolid, face: number): { pivot: Vec3; axis: Vec3; span: number } | null {
   const row = solid.faces[face];
   if (row?.surface !== "cylinder" || !row.axis || !row.axisPoint) return null;
   const length = Math.hypot(...row.axis);
@@ -18,5 +18,5 @@ export function cylinderJoint(solid: ParsedSolid, face: number): { pivot: Vec3; 
     }
   }
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi - lo < 1e-10) return null;
-  return { pivot: axis.map((v, i) => row.axisPoint![i]! + v * (lo + hi) / 2) as Vec3, axis };
+  return { pivot: axis.map((v, i) => row.axisPoint![i]! + v * (lo + hi) / 2) as Vec3, axis, span: hi - lo };
 }
