@@ -7,11 +7,21 @@ import { fx } from "../app/fx.ts";
 import { loadMachineLibrary } from "../app/machine-library.ts";
 import { state } from "../app/state.ts";
 import { placeObject } from "../plate.ts";
-import { PROBE_WAIT_MS } from "../model-feasibility.ts";
-import { defaultThinMm, printFrame, type CheckRow, type ModelCheckReport, type MmBox } from "../model-check.ts";
+import type { CheckRow, ModelCheckReport, MmBox } from "../model-check.ts";
 import { selection } from "./machine-library.ts";
 import { setInspectCheck } from "./model-inspect.ts";
 import { fillPartPercent } from "../scale-fill.ts";
+
+/**
+ * The same pause as a typed Model number (`PROBE_WAIT_MS` in model-feasibility.ts).
+ * That module is Model's, so the list does not import it.
+ */
+const THIN_WAIT_MS = 300;
+
+/** Check's print frame and thin-wall pass. Loaded when the list opens, not with the app. */
+function checkApi() {
+  return import("../model-check.ts");
+}
 
 const NOTHING = "Nothing to check.";
 
@@ -122,7 +132,7 @@ function selectedObject() {
 }
 
 /** The part as it prints, or null when it has no triangle. */
-function printedPositions(): Float32Array | null {
+function printedPositions(printFrame: (positions: Float32Array, orient: readonly number[], scale: number) => { positions: Float32Array }): Float32Array | null {
   const obj = selectedObject();
   if (!obj || obj.sourcePos.length < 9) return null;
   return printFrame(obj.sourcePos, obj.orient, obj.partScale).positions;
@@ -200,10 +210,18 @@ export function openPrepareCheck(objectId?: string) {
   if (state.stage !== "prepare") document.querySelector<HTMLButtonElement>("#tabPrepare")?.click();
   const root = panel();
   if (root) root.hidden = false;
-  const input = document.querySelector<HTMLInputElement>("#prepareThin");
-  if (!open && input) input.value = String(defaultThinMm(state.profile.nozzleDiameter));
+  const first = !open;
   open = true;
-  queueModelCheck(false);
+  if (!first) {
+    queueModelCheck(false);
+    return;
+  }
+  void checkApi().then(({ defaultThinMm }) => {
+    if (!open) return;
+    const input = document.querySelector<HTMLInputElement>("#prepareThin");
+    if (input) input.value = String(defaultThinMm(state.profile.nozzleDiameter));
+    queueModelCheck(false);
+  });
 }
 
 export function closeModelCheck() {
@@ -230,7 +248,7 @@ export function refreshModelCheck() {
 /** `typed` waits out a keystroke. Opening, leaving the field, and the end of a drag run at once. */
 export function queueModelCheck(typed: boolean) {
   window.clearTimeout(timer);
-  if (typed) timer = window.setTimeout(() => runCheck(), PROBE_WAIT_MS);
+  if (typed) timer = window.setTimeout(() => runCheck(), THIN_WAIT_MS);
   else runCheck();
 }
 
@@ -251,30 +269,34 @@ function runCheck() {
   const id = ++serial;
   fx.prepare?.setCheckBox(null);
   const input = document.querySelector<HTMLInputElement>("#prepareThin");
-  const thin = thinWallMm(input?.value ?? String(defaultThinMm(state.profile.nozzleDiameter)));
-  if (typeof thin === "string") input?.setAttribute("aria-invalid", "true");
-  else input?.removeAttribute("aria-invalid");
-  if (typeof thin === "string") {
+  const typed = input?.value ?? "";
+  void checkApi().then(({ defaultThinMm, printFrame }) => {
+    if (id !== serial || !open) return;
+    const thin = thinWallMm(input ? typed : String(defaultThinMm(state.profile.nozzleDiameter)));
+    if (typeof thin === "string") input?.setAttribute("aria-invalid", "true");
+    else input?.removeAttribute("aria-invalid");
+    if (typeof thin === "string") {
+      stopRunning();
+      rows = [];
+      render([]);
+      setNote(thin);
+      return;
+    }
+    const positions = printedPositions(printFrame);
+    if (!positions) {
+      rows = [];
+      render([]);
+      setNote(selectedObject() ? NOTHING : "Select a part to check.");
+      return;
+    }
+    setNote("Checking this part…");
+    const copy = new Float32Array(positions);
+    const printer = selection(loadMachineLibrary())?.printer;
+    const belt = printer?.kind === "belt" ? { angleDeg: printer.belt.angleDeg, widthMm: printer.belt.widthMm, maxLengthMm: printer.belt.maxLengthMm } : null;
     stopRunning();
-    rows = [];
-    render([]);
-    setNote(thin);
-    return;
-  }
-  const positions = printedPositions();
-  if (!positions) {
-    rows = [];
-    render([]);
-    setNote(selectedObject() ? NOTHING : "Select a part to check.");
-    return;
-  }
-  setNote("Checking this part…");
-  const copy = new Float32Array(positions);
-  const printer = selection(loadMachineLibrary())?.printer;
-  const belt = printer?.kind === "belt" ? { angleDeg: printer.belt.angleDeg, widthMm: printer.belt.widthMm, maxLengthMm: printer.belt.maxLengthMm } : null;
-  stopRunning();
-  running = id;
-  checkWorker().postMessage({ id, positions: copy, minWallMm: thin, nozzleMm: state.profile.nozzleDiameter || 0.4, buildMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], belt }, [copy.buffer]);
+    running = id;
+    checkWorker().postMessage({ id, positions: copy, minWallMm: thin, nozzleMm: state.profile.nozzleDiameter || 0.4, buildMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], belt }, [copy.buffer]);
+  });
 }
 
 function applyReport(report: ModelCheckReport) {
