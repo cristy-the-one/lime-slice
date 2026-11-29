@@ -10,6 +10,7 @@ import { applyPose, inversePose, isIdentity, poseScale, seatLift, thenPose, turn
 import { meshSeat, meshToModel, modelPoseOf } from "../plate.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
 import { poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
+import { solvePlanted, type Plant } from "../pose-plant.ts";
 import { createPoseView, type MoveEvent, type PoseCamera, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
 import { cylinderJoint } from "../pose-cylinder.ts";
 import { coaxialPinAt, loopPickStatus, pickLoopFace } from "../pose-loop-pick.ts";
@@ -24,7 +25,7 @@ import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
 import { exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
-import { setAnimationFacts, setLoopFacts } from "./command-reasons.ts";
+import { setAnimationFacts, setLoopFacts, setPlantFacts } from "./command-reasons.ts";
 import { session, state } from "./state.ts";
 import { PosePlayback } from "../pose-playback.ts";
 import type { AnimationResult, AnimationPart, PoseAnimation } from "../pose-anim.ts";
@@ -151,8 +152,12 @@ function publishLoopFacts(): void {
 }
 /** What the last Couple gears said: pairs not coupled and why, for the assembly it ran on. */
 let gearNotes: { assembly: string; lines: string[]; made?: string[] } | null = null;
-let reachStart: { assembly: Assembly; object: string; at: Vec3; poses: Map<string, Affine>; centres: Map<string, Vec3>; shift: Affine } | null = null;
+let reachStart: { assembly: Assembly; object: string; at: Vec3; poses: Map<string, Affine>; centres: Map<string, Vec3>; shift: Affine; held?: { assembly: Assembly; poses: Map<string, Affine> } } | null = null;
 let reachDistance: number | null = null;
+let reachStopped: string | null = null;
+/** Plants are view state on Reach: not saved, and not a history step. Leaving Reach drops them. */
+let plants: Plant[] = [];
+let plantArmed = false;
 let lastClashes = new Set<string>();
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
@@ -458,13 +463,14 @@ function setTool(next: Tool): void {
   view?.cancelReach();
   if (next !== "move") view?.cancelMove();
   pickSerial++;
+  if (next !== "reach") { plants = []; plantArmed = false; }
   tool = next;
   view?.setReach(next === "reach");
   view?.setMove(next === "move");
   chainSelected = false;
   linkParent = null;
   if (loopDraft?.arm) loopDraft = { ...loopDraft, arm: null };
-  message = next === "link" ? "Choose the parent, then its child." : next === "reach" ? "Drag a point on a jointed part." : next === "joint" ? "Select a linked part, then click its cylindrical face. Shift-click a mesh to snap its pivot." : next === "move" ? "Drag a part in design space. Right-drag turns it. Alt turns snap off. Shift snaps to 1 mm and 15°." : "";
+  message = next === "link" ? "Choose the parent, then its child." : next === "reach" ? (plantArmed ? "Click a point to plant." : "Drag a point on a jointed part.") : next === "joint" ? "Select a linked part, then click its cylindrical face. Shift-click a mesh to snap its pivot." : next === "move" ? "Drag a part in design space. Right-drag turns it. Alt turns snap off. Shift snaps to 1 mm and 15°." : "";
   const nudge = document.querySelector<HTMLElement>("#gizmoNudge");
   if (nudge && state.stage === "pose") nudge.hidden = next !== "move" || !state.plate.selectedId;
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-pose-tool]")) button.setAttribute("aria-pressed", String(button.dataset.poseTool === tool));
@@ -631,28 +637,121 @@ function turn(event: TurnEvent): void {
   writeAssembly(next);
 }
 
-/** A Reach gesture always solves from its starting pose, and is one undo step. */
+/** Reach's distance sentence, then the planted solve's stopped sentence when this drag had to pull back. */
+function reachStatus(distance: number | null, stopped: string | null): string {
+  const far = distance !== null && distance > 0.05 ? `The grabbed point is ${distance.toFixed(2)} mm from the target.` : "";
+  if (!stopped) return far;
+  return far ? `${far} ${stopped}` : stopped;
+}
+/** Why the Plant control cannot run. Null when the next click may plant. */
+function plantControlReason(): string | null {
+  const id = state.plate.selectedId;
+  if (!id) return null;
+  const assemblies = liveAssemblies();
+  const assembly = assemblyOf(assemblies, id);
+  if (!assembly || !poseChain([assembly], id).size) return "This part has no jointed chain to reach with.";
+  if (plants.length) {
+    const home = assemblyOf(assemblies, plants[0]!.member);
+    if (!home || home.id !== assembly.id) return "A plant is in the same assembly as the drag.";
+  }
+  return null;
+}
+/** The palette's Plant, and the Reach panel's button. Opens Reach, then arms the next click. */
+export function runPosePlant(): void {
+  if (state.stage !== "pose") return;
+  if (!view) showPose();
+  const entering = tool !== "reach";
+  if (entering) setTool("reach");
+  const reason = plantControlReason();
+  if (reason) { plantArmed = false; message = reason; renderPanel(); return; }
+  plantArmed = entering ? true : !plantArmed;
+  message = plantArmed ? "Click a point to plant." : "Drag a point on a jointed part.";
+  renderPanel();
+}
+function placePlant(event: { object: string; point: Vec3 }): void {
+  plantArmed = false;
+  if (!sceneShift) { message = "This part has no jointed chain to reach with."; syncPose(); return; }
+  const assemblies = liveAssemblies();
+  const assembly = assemblyOf(assemblies, event.object);
+  if (!assembly || !poseChain([assembly], event.object).size) { message = "This part has no jointed chain to reach with."; syncPose(); return; }
+  if (plants.length) {
+    const home = assemblyOf(assemblies, plants[0]!.member);
+    if (!home || home.id !== assembly.id) { message = "A plant is in the same assembly as the drag."; syncPose(); return; }
+  }
+  const objectPose = poseOf(event.object);
+  if (!objectPose) { message = "This part has no jointed chain to reach with."; syncPose(); return; }
+  const inModel = applyPose(inversePose(sceneShift), event.point);
+  plants = [...plants, { member: event.object, at: applyPose(inversePose(objectPose), inModel), world: inModel }];
+  message = "Planted. Drag another point.";
+  syncPose();
+}
+function removePlant(index: number): void {
+  if (tool !== "reach" || index < 0 || index >= plants.length) return;
+  plants = plants.filter((_, at) => at !== index);
+  message = "Plant removed.";
+  syncPose();
+}
+function noteReach(target: Vec3, result: { anchor: string; point: Vec3; distance: number }): void {
+  const canvas = document.querySelector<HTMLCanvasElement>("#pose");
+  if (!canvas) return;
+  canvas.dataset.reachAnchor = result.anchor;
+  canvas.dataset.reachTarget = JSON.stringify(target);
+  canvas.dataset.reachPoint = JSON.stringify(result.point);
+  canvas.dataset.reachDistance = String(result.distance);
+}
+/**
+ * A Reach with no plant solves from the pointer-down pose, as it always has, and is one undo step.
+ * With plants, each move starts from the last pose of this gesture that held them.
+ */
 function reach(event: ReachEvent): boolean | void {
   if (event.phase === "start") {
+    if (plantArmed) { placePlant(event); return false; }
+    if (plants.length === 0) {
+      if (!sceneShift) return false;
+      if (event.object !== state.plate.selectedId) fx.selectPlateObject(event.object);
+      const row = selected();
+      if (!row || !poseChain([row.assembly], event.object).size) {
+        message = "This part has no jointed chain to reach with."; renderPanel(); return false;
+      }
+      const objectPose = poseOf(event.object);
+      if (!objectPose) return false;
+      const inModel = applyPose(inversePose(sceneShift), event.point);
+      const poses = new Map(state.plate.objects.map((part) => [part.id, structuredClone(modelPoseOf(part))]));
+      const centres = new Map<string, Vec3>();
+      for (const id of poseChain([row.assembly], event.object)) {
+        const joint = row.assembly.members.find((member) => member.object === id)?.joint;
+        if (joint?.kind === "ball" && joint.cone !== undefined) centres.set(id, centre(id));
+      }
+      reachStart = { assembly: structuredClone(row.assembly), object: event.object, at: applyPose(inversePose(objectPose), inModel), poses, centres, shift: structuredClone(sceneShift) };
+      const canvas = document.querySelector<HTMLCanvasElement>("#pose");
+      if (canvas) { canvas.dataset.reachObject = event.object; canvas.dataset.reachLocal = JSON.stringify(reachStart.at); }
+      reachDistance = null;
+      reachStopped = null;
+      holdEdit(); dragging = true;
+      return true;
+    }
     if (!sceneShift) return false;
     if (event.object !== state.plate.selectedId) fx.selectPlateObject(event.object);
-    const row = selected();
-    if (!row || !poseChain([row.assembly], event.object).size) {
-      message = "This part has no jointed chain to reach with."; renderPanel(); return false;
-    }
+    const assemblies = liveAssemblies();
+    const assembly = assemblyOf(assemblies, event.object);
+    const home = assemblyOf(assemblies, plants[0]!.member);
+    if (!assembly || !home || assembly.id !== home.id) { message = "A plant is in the same assembly as the drag."; renderPanel(); return false; }
     const objectPose = poseOf(event.object);
     if (!objectPose) return false;
     const inModel = applyPose(inversePose(sceneShift), event.point);
     const poses = new Map(state.plate.objects.map((part) => [part.id, structuredClone(modelPoseOf(part))]));
     const centres = new Map<string, Vec3>();
-    for (const id of poseChain([row.assembly], event.object)) {
-      const joint = row.assembly.members.find((member) => member.object === id)?.joint;
+    const free = new Set<string>(poseChain([assembly], event.object));
+    for (const plant of plants) for (const id of poseChain([assembly], plant.member)) free.add(id);
+    for (const id of free) {
+      const joint = assembly.members.find((member) => member.object === id)?.joint;
       if (joint?.kind === "ball" && joint.cone !== undefined) centres.set(id, centre(id));
     }
-    reachStart = { assembly: structuredClone(row.assembly), object: event.object, at: applyPose(inversePose(objectPose), inModel), poses, centres, shift: structuredClone(sceneShift) };
+    reachStart = { assembly: structuredClone(assembly), object: event.object, at: applyPose(inversePose(objectPose), inModel), poses, centres, shift: structuredClone(sceneShift) };
     const canvas = document.querySelector<HTMLCanvasElement>("#pose");
     if (canvas) { canvas.dataset.reachObject = event.object; canvas.dataset.reachLocal = JSON.stringify(reachStart.at); }
     reachDistance = null;
+    reachStopped = null;
     holdEdit(); dragging = true;
     return true;
   }
@@ -661,23 +760,31 @@ function reach(event: ReachEvent): boolean | void {
     const wasDragging = dragging;
     dragging = false; reachStart = null;
     if (wasDragging) { if (cancelled) cancelEdit(); else flushEdit(); }
-    message = cancelled ? "Reach cancelled." : reachDistance !== null && reachDistance > 0.05 ? `The grabbed point is ${reachDistance.toFixed(2)} mm from the target.` : "";
+    message = cancelled ? "Reach cancelled." : reachStatus(reachDistance, reachStopped);
     refreshPoseConsumers();
     return;
   }
   if (!reachStart) return;
   const target = applyPose(inversePose(reachStart.shift), event.target);
-  const result = solvePose(reachStart.assembly, (id) => reachStart?.poses.get(id), reachStart.object, reachStart.at, target, (id) => reachStart?.centres.get(id));
+  if (plants.length === 0) {
+    const result = solvePose(reachStart.assembly, (id) => reachStart?.poses.get(id), reachStart.object, reachStart.at, target, (id) => reachStart?.centres.get(id));
+    if ("reason" in result) { message = result.reason; return; }
+    reachDistance = result.distance;
+    reachStopped = null;
+    noteReach(target, result);
+    writeAssembly(result.assembly, result.poses);
+    return;
+  }
+  const start = reachStart.held ?? reachStart;
+  const result = solvePlanted(start.assembly, (id) => start.poses.get(id), reachStart.object, reachStart.at, target, plants, (id) => reachStart?.centres.get(id), loopNames);
   if ("reason" in result) { message = result.reason; return; }
   reachDistance = result.distance;
-  const canvas = document.querySelector<HTMLCanvasElement>("#pose");
-  if (canvas) {
-    canvas.dataset.reachAnchor = result.anchor;
-    canvas.dataset.reachTarget = JSON.stringify(target);
-    canvas.dataset.reachPoint = JSON.stringify(result.point);
-    canvas.dataset.reachDistance = String(result.distance);
-  }
-  writeAssembly(result.assembly, result.poses);
+  reachStopped = "stopped" in result && result.stopped ? result.stopped : null;
+  const poses = new Map(start.poses);
+  for (const [id, pose] of result.poses) poses.set(id, structuredClone(pose));
+  reachStart.held = { assembly: structuredClone(result.assembly), poses };
+  noteReach(target, result);
+  writeAssembly(result.assembly, poses);
 }
 
 function mount(): PoseView | null {
@@ -688,6 +795,7 @@ function mount(): PoseView | null {
   view.onPick(pick);
   view.onTurn(turn);
   view.onReach(reach);
+  view.onPlantMark(removePlant);
   view.onMove((event) => poseMove(event));
   view.setMove(tool === "move");
   // The tool rail and the view buttons are heard in wire.ts (pickPoseTool, pickPoseView): they are on screen before
@@ -762,7 +870,7 @@ export function syncPose(): void {
     gizmo = { pivot, axes, radius: Math.max(8, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 0.55), ...(slide ? { slide: true } : {}) };
   }
   const chain = poseChain(assemblies, state.plate.selectedId);
-  const marks: { pivot: Vec3; axis?: Vec3 }[] = [];
+  const marks: { pivot: Vec3; axis?: Vec3; plant?: number }[] = [];
   if (sceneShift) for (const id of chain) {
     const part = state.plate.objects.find((object) => object.id === id);
     const joint = assemblyOf(assemblies, id)?.members.find((member) => member.object === id)?.joint;
@@ -770,6 +878,7 @@ export function syncPose(): void {
     const pose = modelPoseOf(part);
     marks.push({ pivot: applyPose(sceneShift, applyPose(pose, joint.pivot)), ...(joint.kind === "hinge" ? { axis: turnDir(pose, joint.axis) } : {}) });
   }
+  if (tool === "reach" && sceneShift) plants.forEach((plant, index) => marks.push({ pivot: applyPose(sceneShift!, plant.world), plant: index }));
   const poseCanvas = document.querySelector<HTMLCanvasElement>("#pose");
   if (poseCanvas) {
     let gap = 0;
@@ -781,6 +890,8 @@ export function syncPose(): void {
     }
     if (any) poseCanvas.dataset.loopGap = gap.toFixed(6);
     else delete poseCanvas.dataset.loopGap;
+    if (tool === "reach" && plants.length) poseCanvas.dataset.plants = JSON.stringify(plants);
+    else delete poseCanvas.dataset.plants;
   }
   view.setBed(bedX, bedY, bedZ);
   // Drawing only: a part with a solid and no normals yet asks for them once, when the app is idle.
@@ -887,10 +998,13 @@ function publishAnimationFacts(): void {
     inLibrary: !!animation && libraryShas.has(animation.plugin.sha),
   });
 }
+function publishPlantFacts(): void {
+  setPlantFacts({ reachTool: state.stage === "pose" && tool === "reach", reason: state.stage === "pose" && tool === "reach" ? plantControlReason() : null });
+}
 function renderPanel(): void {
   publishAnimationFacts();
   const panel = document.querySelector<HTMLElement>("#posePanel");
-  if (!panel || state.stage !== "pose") { publishLoopFacts(); return; }
+  if (!panel || state.stage !== "pose") { publishLoopFacts(); publishPlantFacts(); return; }
   // A Move field being typed in stays where it is: a rebuild that lands mid-typing (a late library read) keeps the number.
   const held = heldMoveCard(panel);
   if (held) for (const node of [...panel.childNodes]) { if (node !== held) node.remove(); }
@@ -898,6 +1012,7 @@ function renderPanel(): void {
   fillPanel(panel);
   if (held) keepMoveCard(held);
   publishLoopFacts();
+  publishPlantFacts();
 }
 function fillPanel(panel: HTMLElement): void {
   addText(panel, "h3", "Parts");
@@ -932,6 +1047,7 @@ function fillPanel(panel: HTMLElement): void {
   }
   glassCard(panel);
   if (tool === "move") appendMoveCard(panel);
+  if (tool === "reach") plantSection(panel);
   const clashRows = assemblyClashes();
   if (clashRows.length) {
     const interference = document.createElement("div");
@@ -1005,7 +1121,11 @@ function fillPanel(panel: HTMLElement): void {
       const label = addText(panel, "p", `Frame ${Number(slider.value) + 1} / ${animation.result.frames.length}`); label.dataset.poseAnimationCount = "";
     }
   } else addText(panel, "p", "No animation plugins in this project or library.");
-  if (message) addText(panel, "p", message);
+  if (message) {
+    const note = addText(panel, "p", message);
+    note.dataset.poseStatus = "";
+    note.setAttribute("role", "status");
+  }
   if (chainSelected) addText(panel, "p", "Chain selected. Press Esc to select the part.");
   const row = selected();
   if (!row) {
@@ -1054,6 +1174,23 @@ function fillPanel(panel: HTMLElement): void {
  * on it without a joint, a solid at the filament's density, its centre of gravity in model space and, on a hinge, its
  * inertia, lever arm and period as a pendulum. Read-only; a mesh that does not close says so instead.
  */
+/** Plant, in the Reach tool. The button stays on screen, disabled, when it cannot run. */
+function plantSection(panel: HTMLElement): void {
+  const box = document.createElement("div");
+  box.dataset.posePlant = "section";
+  panel.append(box);
+  addText(box, "h3", "Plant");
+  const actions = document.createElement("div");
+  actions.className = "pose-buttons";
+  box.append(actions);
+  const control = button(actions, "Plant", "plant");
+  control.setAttribute("aria-pressed", String(plantArmed));
+  const reason = plantControlReason();
+  if (reason) { control.setAttribute("aria-disabled", "true"); control.dataset.tip = `Plant.\n${reason}`; control.title = reason; }
+  else control.dataset.tip = "Plant a point, then drag another. Click a mark to remove it.";
+  if (!plants.length) addText(box, "p", "No plants.");
+  else for (const plant of plants) addText(box, "p", `On ${loopNames(plant.member)}: ${fmt3(plant.world)}`);
+}
 function fmt3(at: Vec3): string {
   return at.map((value) => String(Math.round(value * 100) / 100)).join(", ");
 }
@@ -1948,6 +2085,7 @@ function panelClick(event: Event): void {
     renderPanel();
     return;
   }
+  if (action === "plant") { runPosePlant(); return; }
   if (action === "close-loop") {
     const reason = loopReason(selected()?.member.object ?? null);
     if (reason) { message = reason; renderPanel(); return; }

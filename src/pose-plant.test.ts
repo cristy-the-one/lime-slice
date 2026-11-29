@@ -77,7 +77,7 @@ function ik2(px: number, py: number, sign: 1 | -1): { hip: number; knee: number 
   const held = gapOf(clamped.assembly, poseBody, plant);
   check("a knee target off the straight plant clamps within 0.01 mm", held <= 0.01, String(held));
   check("the clamp leaves the body at its start pose", near(world(clamped.assembly, poseBody, "body", [0, 0, 0]), startBody));
-  check("the clamp sentence names a limit or a dead point", !!clamped.stopped && /cannot (stay|close) past/.test(clamped.stopped) && /(at its limit|dead point)/.test(clamped.stopped), clamped.stopped ?? "");
+  check("a straight chain with no joint at a limit says it is fully stretched", !!clamped.stopped && /cannot stay past/.test(clamped.stopped) && clamped.stopped.endsWith("the chain is fully stretched.") && !/at its limit|dead point/.test(clamped.stopped), clamped.stopped ?? "");
   check("the straight chain was not mutated", straight.members.every((member) => member.joint?.kind !== "hinge" || member.joint.angle === 0));
   check("the plant is not written onto the assembly", clamped.assembly.closures === undefined);
 

@@ -10,15 +10,16 @@
  * it, so a recipe's assembly is the same whichever host ran it. The print layout is never part of it.
  */
 import { frameNote, placeFree, placeNumbers } from "./modeling/placing.ts";
-import { poseScale, relativePose, type Affine, type ObjectFrame } from "./model-space.ts";
+import { applyPose, poseScale, relativePose, type Affine, type ObjectFrame } from "./model-space.ts";
 import { orientEuler } from "./mesh-place.ts";
-import { poseChain, solvePose, turnHinge } from "./pose.ts";
+import { poseChain, solvePose, turnHinge, type ReachResult } from "./pose.ts";
 import type { ModelTree, Vec3 } from "./model-tree.ts";
 import { ratchetFromStamps } from "./plugins/clock-parts.ts";
 import { couplingLine, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, removeDeclared, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Prepared } from "./gear-train.ts";
 import { gearsInTree, type WorldGear } from "./gear-pair.ts";
 import { assemblyOf, attached, DECLARED_KINDS, freshAssemblyId, jointAt, memberFields, memberPose, readJoint, reparentJoint, rerooted, rootOf, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withFound, withMember, withRootAt, type Assembly, type Coupling, type Member, type MemberExprs } from "./assembly.ts";
-import { closeLoop, removeLoop } from "./pose-loops.ts";
+import { closeLoop, closureGapMm, removeLoop } from "./pose-loops.ts";
+import { solvePlanted, type Plant } from "./pose-plant.ts";
 
 /** What a reply says of a part the plate does not hold. */
 export const UNKNOWN_PART = "That object is not on the plate. Call plate_list for the current handles.";
@@ -696,27 +697,65 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     // A clutch that slipped, or a ratchet that stopped the turn once its click was seated (docs/plan-coupling-kinds.md).
     trainNotes = { ...(turned.slipped ? { slipped: turned.slipped } : {}), ...(turned.stopped ? { stopped: turned.stopped } : {}) };
   }
-  let reach: ReturnType<typeof solvePose> | undefined;
+  let reach: (ReachResult & { stopped?: string }) | { reason: string } | undefined;
+  // Set only when plant lists at least one point. Omitted or empty stays solvePose, and the reply fields below stay today's.
+  let plantReply: { plants: { object: string; distanceMm: number }[]; held: boolean; stopped?: string } | undefined;
   if (input.reach !== undefined) {
-    const points = input.reach as { at: Vec3; to: Vec3; from?: unknown };
+    const points = input.reach as { at: Vec3; to: Vec3; from?: unknown; plant?: unknown };
     if (![points.at, points.to].every((v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n)))) return refuse("bad-placement", "Reach needs two finite three-number points.");
     const centre = (id: string): Vec3 | undefined => (w.find(id) ? w.world.centre(id) : undefined);
-    // from omitted is the same call as before. A named part is the anchor and does not turn.
-    if (points.from === undefined) {
-      reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre);
+    const listed = points.plant;
+    if (listed === undefined || (Array.isArray(listed) && listed.length === 0)) {
+      // from omitted is the same call as before. A named part is the anchor and does not turn.
+      if (points.from === undefined) {
+        reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre);
+      } else {
+        if (typeof points.from !== "string" || !points.from) return refuse("bad-placement", "Reach stops at a part of this chain.");
+        const named = assembly.members.some((member) => member.object === points.from) ? points.from : undefined;
+        if (!named || !poseChain([assembly], obj.id).has(named)) return refuse("bad-placement", "Reach stops at a part of this chain.");
+        reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre, { from: named });
+      }
+      if ("reason" in reach) return refuse("bad-placement", reach.reason);
+      assembly = reach.assembly;
     } else {
-      if (typeof points.from !== "string" || !points.from) return refuse("bad-placement", "Reach stops at a part of this chain.");
-      const named = assembly.members.some((member) => member.object === points.from) ? points.from : undefined;
-      if (!named || !poseChain([assembly], obj.id).has(named)) return refuse("bad-placement", "Reach stops at a part of this chain.");
-      reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre, { from: named });
+      if (!Array.isArray(listed)) return refuse("bad-placement", "plant is a list of {object, at}.");
+      const start = solveAssembly(assembly, w.poseOf, w.world.params).poses;
+      const plants: Plant[] = [];
+      for (const row of listed) {
+        if (!row || typeof row !== "object" || Array.isArray(row)) return refuse("bad-placement", "A plant is {object, at}: a member of this assembly and a point in its frame.");
+        const named = (row as { object?: unknown }).object;
+        const at = finitePoint((row as { at?: unknown }).at);
+        if (typeof named !== "string" || !named || !at) return refuse("bad-placement", "A plant is a member of this assembly and a point of three finite numbers.");
+        if (!assembly.members.some((member) => member.object === named)) {
+          const elsewhere = assemblies.some((one) => one.id !== original.id && one.members.some((member) => member.object === named));
+          return refuse("bad-placement", elsewhere || w.find(named) ? "A plant is in the same assembly as the drag." : `A plant names ${named}, which is not on the plate.`);
+        }
+        const pose = start.get(named);
+        if (!pose) return refuse("bad-placement", "A plant is in the same assembly as the drag.");
+        plants.push({ member: named, at, world: applyPose(pose, at) });
+      }
+      const solved = solvePlanted(assembly, w.poseOf, obj.id, points.at, points.to, plants, centre, (id) => w.name(id));
+      if ("reason" in solved) return refuse("bad-placement", solved.reason);
+      assembly = solved.assembly;
+      reach = solved;
+      const placed = solveAssembly(assembly, w.poseOf, w.world.params).poses;
+      const reported = plants.map((plant) => {
+        const now = placed.get(plant.member);
+        const at = now ? applyPose(now, plant.at) : [1e6, 1e6, 1e6] as Vec3;
+        return { object: plant.member, distanceMm: Math.hypot(at[0] - plant.world[0], at[1] - plant.world[1], at[2] - plant.world[2]) };
+      });
+      // 0.01 mm is the clamp tolerance in docs/plan-plant-move.md section 5: held when every plant and every real closure ended inside it.
+      const held = reported.every((row) => row.distanceMm <= 0.01) && closureGapMm(assembly, w.poseOf) <= 0.01;
+      plantReply = { plants: reported, held, ...("stopped" in solved && solved.stopped ? { stopped: solved.stopped } : {}) };
     }
-    if ("reason" in reach) return refuse("bad-placement", reach.reason);
-    assembly = reach.assembly;
   }
   w.remember("Pose");
   w.setAssemblies(assemblies.map((row) => row.id === original.id ? assembly! : row));
   const moved = w.writeSolved(assembly, "", input.reply !== "angles");
-  const angles: ({ object: string; angle: number } | { object: string; travel: number })[] = [...poseChain([assembly], obj.id)].flatMap((id) => {
+  // A plant can turn a joint past the dragged chain (the ankle, under the knee). Those changed angles belong in the reply too.
+  const chainIds = [...poseChain([assembly], obj.id)];
+  const watched = plantReply ? [...new Set([...chainIds, ...assembly.members.map((row) => row.object)])] : chainIds;
+  const angles: ({ object: string; angle: number } | { object: string; travel: number })[] = watched.flatMap((id) => {
     const joint = assembly!.members.find((row) => row.object === id)?.joint;
     const before = original.members.find((row) => row.object === id)?.joint;
     type Row = { object: string; angle: number } | { object: string; travel: number };
@@ -724,10 +763,11 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     return joint?.kind === "hinge" && (before?.kind !== "hinge" || (joint.angle ?? 0) !== (before.angle ?? 0)) ? [{ object: id, angle: joint.angle ?? 0 } as Row] : [];
   });
   for (const row of train) if (!angles.some((one) => one.object === row.object)) angles.push(row);
-  if (input.reply === "angles") return { ok: true, angles, ...trainNotes, ...(reach && !("reason" in reach) ? { reached: reach.reached, distanceMm: reach.distance, point: reach.point, anchor: reach.anchor, sweeps: reach.sweeps } : {}) };
+  const reachFields = reach && !("reason" in reach) ? { reached: reach.reached, distanceMm: reach.distance, point: reach.point, anchor: reach.anchor, sweeps: reach.sweeps, ...(plantReply ?? {}) } : {};
+  if (input.reply === "angles") return { ok: true, angles, ...trainNotes, ...reachFields };
   const current = assembly.members.find((row) => row.object === obj.id)!;
   return { ok: true, assembly: assembly.name, object: obj.id, ...(current.joint ? { joint: current.joint } : { joint: null }), ...moved,
-    ...(angles.length ? { angles } : {}), ...trainNotes, ...(reach && !("reason" in reach) ? { reached: reach.reached, distanceMm: reach.distance, point: reach.point, anchor: reach.anchor, sweeps: reach.sweeps } : {}),
+    ...(angles.length ? { angles } : {}), ...trainNotes, ...reachFields,
     ...(input.compact === true ? {} : { note: "The print layout is unchanged." }) };
 }
 
