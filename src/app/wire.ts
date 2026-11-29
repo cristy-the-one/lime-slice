@@ -207,6 +207,16 @@ export function wireApp() {
     const raw = ev.target as HTMLElement;
     // An icon button is hit on its svg; the button is what the ids below name.
     const t = raw.closest<HTMLElement>("button") ?? raw;
+    const orientRow = t.closest<HTMLButtonElement>("[data-orient-row]");
+    if (orientRow) {
+      if (orientRow.getAttribute("aria-disabled") === "true") return;
+      const rotX = Number(orientRow.dataset.rotX);
+      const rotY = Number(orientRow.dataset.rotY);
+      const rotZ = Number(orientRow.dataset.rotZ);
+      if (!Number.isFinite(rotX) || !Number.isFinite(rotY) || !Number.isFinite(rotZ)) return;
+      void import("./orient-ui.ts").then(({ applyOrientTurn }) => applyOrientTurn({ rotX, rotY, rotZ }));
+      return;
+    }
     const railTool = t.closest<HTMLElement>("[data-rail-tool]")?.dataset.railTool;
     if (railTool) {
       document.querySelector<HTMLButtonElement>(`#toolRail [data-tool="${railTool}"]`)?.click();
