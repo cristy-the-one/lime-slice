@@ -367,6 +367,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   '[data-fly="flyColor"]': ["preview"],
   '[data-fly="flyFeatures"]': ["preview"],
   '[data-fly="flyBed"]': ["prepare", "preview"],
+  '[data-pose-action="plant"]': ["pose"],
   '[data-pose-action="close-loop"]': ["pose"],
   '[data-pose-action="animation-play"]': ["pose"],
   '[data-pose-action="animation-stop"]': ["pose"],
@@ -825,6 +826,10 @@ check(
 const closeLoop = COMMANDS.find((command) => command.id === "pose-close-loop");
 check("pose-close-loop is Close loop, in Tools, in Pose, with no key", !!closeLoop && closeLoop.label === "Close loop" && closeLoop.group === "Tools" && JSON.stringify(closeLoop.when) === JSON.stringify(["pose"]) && !closeLoop.keys?.length);
 check("pose-close-loop targets the Joint tool's Close loop button", closeLoop?.target === '[data-pose-action="close-loop"]');
+
+const plantCommand = COMMANDS.find((command) => command.id === "pose-plant");
+check("pose-plant is Plant, in Tools, in Pose, with no key", !!plantCommand && plantCommand.label === "Plant" && plantCommand.group === "Tools" && JSON.stringify(plantCommand.when) === JSON.stringify(["pose"]) && !plantCommand.keys?.length);
+check("pose-plant targets the Reach panel's Plant button", plantCommand?.target === '[data-pose-action="plant"]');
 
 const animationActions = ["animation-play", "animation-stop", "animation-keep", "animation-save", "animation-library"];
 check("pose still builds close-loop", poseSource.includes(`"close-loop"`));

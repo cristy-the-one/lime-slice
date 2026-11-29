@@ -2062,7 +2062,29 @@ export const TOOLS: ToolSpec[] = [
         angle: { type: "number", description: "Hinge angle in degrees." },
         glass: { type: "boolean", description: "A part of glass: Pose draws it see-through. false: opaque. Drawing only." },
         travel: { type: "number", description: "A slide's travel in mm (a rack's joint, docs/plan-gear-kinds.md): a rack and pinion move together." },
-        reach: { type: "object", additionalProperties: false, required: ["at", "to"], properties: { at: { ...vec3, description: "Part-frame point." }, to: { ...vec3, description: "Model-space target." } }, description: "Reach a point." },
+        reach: {
+          type: "object",
+          additionalProperties: false,
+          required: ["at", "to"],
+          description: "Reach a point.",
+          properties: {
+            at: { ...vec3, description: "Part-frame point." },
+            to: { ...vec3, description: "Model-space target." },
+            plant: {
+              type: "array",
+              description: "Hold each member's point where it stands, then reach.",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["object", "at"],
+                properties: {
+                  object: { type: "string", minLength: 1, maxLength: 64, description: "A member of this assembly." },
+                  at: { type: "array", description: "Point in that member's frame." },
+                },
+              },
+            },
+          },
+        },
         until: {
           type: "object",
           additionalProperties: false,

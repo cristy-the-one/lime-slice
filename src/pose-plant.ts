@@ -444,9 +444,14 @@ function shown(value: number): string {
   return (Math.round(value * 10) / 10).toFixed(1);
 }
 
-/** The clamp sentence, in the shape of `loopSentence`: which plant or loop, and a limit or a dead point. */
+/**
+ * The clamp sentence, in the shape of `loopSentence`. A joint at a stop keeps "<name> is at its limit."
+ * A real loop with nothing at a stop is still a dead point. A plain chain in that case is stretched
+ * straight: there is no toggle to be dead, so the words say that once, here.
+ */
 function plantSentence(assembly: Assembly, dragged: string, names: (id: string) => string, reading: Reading, limited?: string): string {
-  const why = limited ? `${names(limited)} is at its limit.` : "the links are at their dead point.";
+  const loop = (assembly.closures ?? []).length > 0;
+  const why = limited ? `${names(limited)} is at its limit.` : loop ? "the links are at their dead point." : "the chain is fully stretched.";
   const joint = memberOf(assembly, limited ?? dragged)?.joint;
   const value = jointAt(joint);
   const unitText = joint?.kind === "slide" ? " mm" : "°";
