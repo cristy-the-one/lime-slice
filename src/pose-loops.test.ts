@@ -2,6 +2,7 @@
  * Closed loops in Pose (docs/plan-pose-loops.md, L2): a pin or a line solved after forward kinematics.
  * Run: node --experimental-strip-types --no-warnings src/pose-loops.test.ts
  */
+import { cpus } from "node:os";
 import { jointAt, readAssemblies, type Assembly, type Closure, type Member } from "./assembly.ts";
 import { box } from "./box-mesh.ts";
 import { applyPose, IDENTITY_POSE } from "./model-space.ts";
@@ -347,7 +348,7 @@ function zrOf(theta: number): number {
   }
   samples.sort((a, b) => a - b);
   const median = samples[50]!;
-  console.log(`6-free-joint median ${median.toFixed(3)} ms (100 solves; min ${samples[0]!.toFixed(3)}, max ${samples[99]!.toFixed(3)})`);
+  console.log(`6-free-joint median ${median.toFixed(3)} ms (100 solves; min ${samples[0]!.toFixed(3)}, max ${samples[99]!.toFixed(3)}; ${cpus()[0]?.model ?? "unknown"})`);
   check("a 6-free-joint loop solves in under 1 ms", median < 1, String(median));
 }
 
