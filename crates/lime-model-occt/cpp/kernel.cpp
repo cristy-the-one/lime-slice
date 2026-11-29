@@ -12159,8 +12159,9 @@ TopoDS_Shape build_loft_v2(
         }
         int degree = spec.max_degree;
 #if OCC_VERSION_HEX >= 0x080000
-        // OCCT 8, a smoothed loft into a point. Minimal reproduction, for an
-        // upstream report once the owner OKs the post:
+        // OCCT 8, a smoothed loft into a point. Filed upstream as
+        // https://github.com/Open-Cascade-SAS/OCCT/issues/1820 .
+        // Minimal reproduction:
         //   BRepOffsetAPI_ThruSections loft(true, false, 1e-6);
         //   loft.SetSmoothing(true);
         //   loft.SetMaxDegree(4);   // 4 or 5 throws; 6 and above build
