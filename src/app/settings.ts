@@ -284,6 +284,7 @@ export function renderChrome() {
   session.supportUi?.refresh();
   fx.syncPreviewPending?.();
   paintModelExport();
+  scheduleOrient();
 }
 
 /** File → Export… stays visible. An empty plate greys it and says why. */
@@ -795,6 +796,18 @@ function refreshObjectPlace() {
   if (!slot || slot.contains(document.activeElement)) return;
   // The same markup the panel's own draw puts here, built by this module with its values escaped.
   setHtml(slot, raw(objectPlaceHtml()));
+  scheduleOrient();
+}
+
+/** Orient's rows load with the scorer, after the panel is on screen, so the first chunk does not carry it. */
+let orientTicket = 0;
+function scheduleOrient(): void {
+  if (!document.querySelector("#orientSection")) return;
+  const mine = ++orientTicket;
+  void import("./orient-ui.ts").then(({ paintOrient }) => {
+    if (mine !== orientTicket) return;
+    paintOrient();
+  });
 }
 
 /** A row to close the holes of the selected mesh, once its open edges have been counted and there are some. */
@@ -999,6 +1012,7 @@ function objectPlaceHtml(): string {
       <label class="setting" data-label="rotation z" data-keywords="turn angle degrees gizmo"><span class="scrub-label" data-scrub="rz">Rz °</span><input id="placeRz" type="number" step="0.1" value="${formatDeg(euler.rz)}" aria-label="Rotation Z" /></label>
     </div>
     ${alignHtml(state.plate.objects.filter((obj) => obj.id !== state.plate.selectedId).map((obj) => ({ id: obj.id, name: obj.name })))}
+    <div id="orientSection" class="orient" role="group" aria-label="Orient"></div>
       </div>
     </details>
     ${pivotChainHtml(selected)}

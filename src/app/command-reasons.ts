@@ -2,6 +2,7 @@
  * Why a palette command cannot run. The row stays listed, with this sentence in its tip (R5).
  * Null when it can run, and null for a command this module does not know.
  */
+import { orientReasonFor } from "../orient-reason.ts";
 import { state } from "./state.ts";
 
 export interface AnimationFacts {
@@ -183,6 +184,8 @@ export function actionReason(id: string): string | null {
       return null;
     case "preview-bed":
       return state.stage === "prepare" || state.stage === "preview" ? null : "Bed opacity is in Prepare and Preview.";
+    case "orient":
+      return orientReasonFor({ stage: state.stage, selected: !!state.plate.selectedId && !!state.sourcePos });
     default:
       return null;
   }
