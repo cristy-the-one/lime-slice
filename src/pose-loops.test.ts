@@ -3,6 +3,7 @@
  * Run: node --experimental-strip-types --no-warnings src/pose-loops.test.ts
  */
 import { jointAt, readAssemblies, type Assembly, type Closure, type Member } from "./assembly.ts";
+import { box } from "./box-mesh.ts";
 import { applyPose, IDENTITY_POSE } from "./model-space.ts";
 import { moveSlide, turnHinge } from "./pose.ts";
 import { trainTurn } from "./gear-train.ts";
@@ -227,7 +228,7 @@ function zrOf(theta: number): number {
   check("unloop removes the closure", !("reason" in removed) && !removed.assembly.closures?.length);
 }
 
-// Keying the lever drives the ram. Keying a follower is refused. A frame that cannot close is refused. motion_run refuses.
+// Keying the lever drives the ram. Keying a follower is refused. A frame that cannot close is refused. motion_run accepts a loop it can hold.
 {
   const assembly = crankSlider(180);
   const parts: AnimationPart[] = [
@@ -304,8 +305,14 @@ function zrOf(theta: number): number {
   const stuck = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { "the lever": 180 } }, { t: 1, set: { "the lever": 140 } }] }, limited, poseOf, parts);
   const stuckReason = "issues" in stuck ? stuck.issues.map((issue) => issue.reason).join(" ") : "";
   check("a loop that cannot close is refused with the frame", /frame \d+/.test(stuckReason) && stuckReason.includes("Link L"), stuckReason);
-  const motion = prepareMotion(assembly, [], { densityGCm3: 1.24 }, names);
-  check("motion_run refuses a loop", "reason" in motion && motion.reason === "Loops are not simulated yet.", "reason" in motion ? motion.reason : "ran");
+  const poses = solveAssembly(assembly, poseOf).poses;
+  const weighed = assembly.members.map((member) => {
+    const along = member.object === "crank" ? 35 : member.object === "Link L" ? 110 : 16;
+    const positions = member.object === "Ram" ? box(16, 16, 12) : member.object === "frame" ? box(30, 8, 30) : box(along, 4, 4, [along / 2, 0, 0]);
+    return { object: member.object, name: names(member.object), positions, pose: poses.get(member.object)! };
+  });
+  const motion = prepareMotion(assembly, weighed, { densityGCm3: 1.24, friction: 0, viscous: 0 }, names);
+  check("motion_run accepts a crank-slider loop", !("reason" in motion), "reason" in motion ? motion.reason : "");
 }
 
 // Six free joints, median of 100 solves under 1 ms. The chain starts bent, so the pin's jacobian has rank and the solve is the damped step, not a dead point.
