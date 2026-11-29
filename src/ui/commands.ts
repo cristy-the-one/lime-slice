@@ -18,7 +18,8 @@ export type KeyScope =
   | "sketch-draw"
   | "sketch-loft"
   | "workspace"
-  | "model-any";
+  | "model-any"
+  | "model-prepare";
 
 export type StageName = "prepare" | "preview" | "gcode" | "model" | "pose";
 
@@ -137,8 +138,8 @@ export const COMMANDS: CommandSpec[] = [
   // --- D2: Shift+S. Inside a sketch Shift+S stays Slot, and X is free in Model. Shift+P is free: design-space move is Pose's M. ---
   { id: "model-scale", label: "Scale solid", group: "Model", keys: ["Shift+S"], when: "model", target: "#modelToolScale", keywords: "factor" },
   { id: "model-workplane", label: "Workplane", group: "Model", keys: ["Shift+U"], when: "model", target: "#modelToolWorkplane", keywords: "uvw local frame datum face bed origin sketch plane" },
-  // --- A7 model check ---
-  { id: "model-check", label: "Check the solid", group: "Model", keys: ["Shift+K"], when: "model", target: "#modelToolCheck", keywords: "overhang ceiling island thin wall fit printability" },
+  // Check's list is in Prepare. Shift+K opens it from Model and from Prepare. K in Prepare stays Paint seam.
+  { id: "model-check", label: "Check", group: "Tools", keys: ["Shift+K"], when: "model-prepare", keywords: "overhang ceiling island thin wall fit printability" },
   { id: "model-view", label: "View", group: "Model", when: "model", target: "#modelLookOpen", keywords: "section colour color bed look" },
   { id: "model-reset-view", label: "Reset view", group: "Model", keys: ["Home"], when: "model", target: "#modelResetView", keywords: "frame zoom fit camera" },
   { id: "model-frame-all", label: "Frame every object", group: "Model", keys: ["Shift+Home"], when: "model", keywords: "reset view zoom fit camera all" },
@@ -328,6 +329,8 @@ const SCOPES: Record<KeyScope, (c: KeyContext) => boolean> = {
   brush: (c) => !c.helpOpen && c.stage === "prepare" && c.brushOn,
   find: (c) => !c.helpOpen && !c.inGcode && c.stage !== "model",
   model: (c) => !c.helpOpen && c.stage === "model" && !c.running && !c.searching && !c.sketchOpen,
+  // Check's list is in Prepare. Shift+K opens it from Model and from Prepare, and a sketch keeps its own keys.
+  "model-prepare": (c) => !c.helpOpen && !c.running && !c.searching && ((c.stage === "model" && !c.sketchOpen) || c.stage === "prepare"),
   // Parameters stay reachable while a sketch is open. The chord does not belong to the sketch.
   "model-any": (c) => !c.helpOpen && c.stage === "model" && !c.running && !c.searching,
   sketch: (c) => sketching(c),
@@ -458,6 +461,7 @@ const SCOPE_CONTEXT: Record<KeyScope, string> = {
   brush: "While painting",
   find: "",
   model: "Model",
+  "model-prepare": "Model and Prepare",
   "model-any": "Model",
   sketch: "Sketch",
   "sketch-feature": "Sketch, with a feature open",
@@ -486,6 +490,7 @@ const SCOPE_SCREENS: Record<KeyScope, readonly string[]> = {
   brush: ["brush"],
   find: ["prepare", "preview", "gcode", "pose"],
   model: ["model"],
+  "model-prepare": ["model", "prepare"],
   "model-any": ["model", "sketch"],
   sketch: ["sketch"],
   "sketch-feature": ["sketch"],
@@ -510,6 +515,7 @@ const SCOPE_SHEET: Record<KeyScope, readonly string[]> = {
   workspace: ["App"],
   searching: ["App"],
   model: ["Model"],
+  "model-prepare": ["Model", "Prepare"],
   "model-any": ["Model", "Sketch"],
   sketch: ["Sketch"],
   "sketch-feature": ["Sketch"],

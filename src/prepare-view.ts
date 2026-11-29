@@ -177,6 +177,8 @@ export interface PrepareView {
   /** Drop a started strip. True when there was one, so the bar's Esc cancels the strip first and leaves the tool on the next press. */
   cancelStrip(): boolean;
   resize(): void;
+  /** The Check row's box, in the bed frame, or null to clear it. */
+  setCheckBox(box: { min: [number, number, number]; max: [number, number, number] } | null): void;
 }
 
 const ROTATE_SNAP_DEG = 15;
@@ -221,6 +223,8 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
   );
   scene.add(bedEdge);
   const volumeMat = new THREE.LineBasicMaterial({ color: hexToThree(colors.teal), transparent: true, opacity: 0.4 });
+  const checkMat = new THREE.LineBasicMaterial({ color: hexToThree(colors.danger), depthTest: false, transparent: true, toneMapped: false });
+  let checkLines: THREE.LineSegments | null = null;
   const volume = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), volumeMat);
   scene.add(volume);
   const tiltMat = new THREE.MeshBasicMaterial({
@@ -2236,6 +2240,24 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     requestRender();
   }
 
+  function setCheckBox(box: { min: [number, number, number]; max: [number, number, number] } | null) {
+    if (checkLines) {
+      scene.remove(checkLines);
+      checkLines.geometry.dispose();
+      checkLines = null;
+    }
+    if (!box) {
+      delete canvas.dataset.checkBox;
+      requestRender();
+      return;
+    }
+    checkLines = new THREE.LineSegments(plateBoxGeometry(box.min, box.max), checkMat);
+    checkLines.renderOrder = 4;
+    scene.add(checkLines);
+    canvas.dataset.checkBox = [...box.min, ...box.max].map((value) => value.toFixed(2)).join(",");
+    requestRender();
+  }
+
   function framePart() {
     if (!meshBounds) return;
     frameBox(meshBounds.min, meshBounds.max);
@@ -2403,6 +2425,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     onPivotEnd(cb) { pivotEndCb = cb; },
     setViewPreset(preset) { applyViewPreset(preset); },
     frameBounds(bounds) { frameBox(bounds.min, bounds.max); },
+    setCheckBox(box) { setCheckBox(box); },
     setPaint(disks) {
       paintDisks = disks;
       drawPaint();
@@ -2501,6 +2524,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
       material.color.setHex(hexToThree(colors.mesh));
       (bedEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.teal));
       volumeMat.color.setHex(hexToThree(colors.teal));
+      checkMat.color.setHex(hexToThree(colors.danger));
       tiltMat.color.setHex(hexToThree(colors.amber));
       contactMat.color.setHex(hexToThree(colors.teal));
       (tiltEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.amber));
