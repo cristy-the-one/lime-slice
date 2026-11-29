@@ -5,9 +5,11 @@
 import { cpus, platform, release } from "node:os";
 import { jointAt, solveAssembly, type Assembly, type Closure, type Member } from "./assembly.ts";
 import { box } from "./box-mesh.ts";
-import { buildSystem, runLoop, Stepper, type DynamicsInputs, type DynPart } from "./dynamics.ts";
+import { buildSystem, jointRate, runLoop, Stepper, type DynamicsInputs, type DynPart, type System } from "./dynamics.ts";
 import { loopAnalyticColumns } from "./loop-dynamics.ts";
-import { motionJob, prepareMotion, type MotionReport } from "./motion.ts";
+import { motionJob, prepareMotion, runMotion, type MotionReport, type MotionSpec } from "./motion.ts";
+import { clockMeshes } from "./escapement-parts.ts";
+import { escapeWheel, graham, restPose } from "./graham.ts";
 import { sampleAnimation } from "./pose-anim.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
 import { closureGapMm, loopNumericJacobian, solveLoops } from "./pose-loops.ts";
@@ -385,6 +387,228 @@ for (const row of full) {
   const projecting = timeSteps(slider, 2000, 500, 5, "Link L", 2);
   console.log(`crank-slider step that also projects (link opened 2° before each step, so solveLoops runs): median ${projecting.medianMs.toFixed(3)} ms / 2000 = ${projecting.perUs.toFixed(3)} µs/step, projections ${projecting.projected} / ${5 * 2000}`);
   check("opening the pin by 2° is closed by solveLoops", projecting.projected === 5 * 2000, String(projecting.projected));
+}
+
+// D-L3: a ram limit under a lever torque stops the run. The sentence is the kinematic one, with the time.
+{
+  const open = crankSlider(100);
+  const startRam = jointAt(open.members.find((member) => member.object === "Ram")?.joint);
+  const band = 4;
+  const limited = {
+    ...open,
+    members: open.members.map((member) => member.object === "Ram" && member.joint?.kind === "slide"
+      ? { ...member, joint: { ...member.joint, min: startRam - band, max: startRam + band } }
+      : member),
+  };
+  const sys = built(limited, { drive: { member: "crank", torqueNmm: 8 } });
+  if ("reason" in sys) check("a ram limit builds", false, sys.reason);
+  else {
+    const run = runLoop(sys, { seconds: 0.25, dt: DT, keepEvery: 1 });
+    if ("reason" in run) check("a ram limit runs", false, run.reason);
+    else {
+      const endRam = jointAt(run.assembly.members.find((member) => member.object === "Ram")?.joint);
+      let worst = 0, ramOut = false;
+      for (const sample of run.series) {
+        worst = Math.max(worst, sample.gap);
+        const travel = sample.joints.Ram ?? 0;
+        if (travel < startRam - band - 1e-4 || travel > startRam + band + 1e-4) ramOut = true;
+      }
+      console.log(`ram limit: ${run.stopped ?? "(no sentence)"} endedAtS ${run.endedAtS} series ${run.series.length} ram ${endRam.toFixed(4)} mm (start ${startRam.toFixed(4)}, band ±${band}) maxGap ${worst.toExponential(3)}`);
+      check("a ram limit stops with the limit sentence and the time", (run.stopped ?? "").includes("Ram is at its limit") && (run.stopped ?? "").includes("at ") && (run.stopped ?? "").includes(" s"), run.stopped ?? "");
+      check("a ram limit keeps endedAtS and the series up to the stop", !!run.stopped && run.endedAtS > 0 && run.endedAtS < 0.2 && run.series.length >= 2 && Math.abs((run.series.at(-1)?.t ?? -1) - run.endedAtS) < 1e-9, String(run.endedAtS));
+      check("every pin stays ≤ 0.01 mm up to the ram limit", worst <= 0.01 && !ramOut, `gap ${worst} ramOut ${ramOut}`);
+    }
+  }
+  const prepared = prepareMotion(limited, partsOf(limited), { densityGCm3: PLA, friction: 0, viscous: 0, seconds: 0.25, sweep: false, fps: 20, drive: { member: "crank", torqueNmm: 8 } }, (id) => id);
+  const report = finishJob(prepared);
+  if ("reason" in report) check("a ram limit motion_run", false, report.reason);
+  else {
+    const said = report.sentences.join(" ");
+    const ended = report.endedAtS;
+    console.log(`ram-limit motion: ${said} endedAtS ${ended}`);
+    check("Pose's Run and motion_run share the ram-limit sentence", said.includes("Ram is at its limit") && said.includes(" s"), said);
+    check("the motion report uses endedAtS", typeof ended === "number" && ended > 0 && ended < 0.2, String(ended));
+    const keys = report.animation?.keys ?? [];
+    check("frames are kept up to the stop", keys.length >= 1 && keys.every((key) => key.t <= (ended ?? 0) + 1e-9), keys.map((key) => key.t).join(","));
+    if (report.animation) {
+      const played = sampleAnimation(report.animation, limited, () => IDENTITY_POSE, partsOf(limited).map((part) => ({ object: part.object, name: part.name, positions: part.positions as Float32Array })), { interference: false });
+      if ("issues" in played) check("ram-limit frames sample", false, JSON.stringify(played.issues));
+      else {
+        let frameGap = 0, frameOut = false;
+        for (const frame of played.frames) {
+          frameGap = Math.max(frameGap, closureGapMm(frame.assembly, () => IDENTITY_POSE));
+          const travel = jointAt(frame.assembly.members.find((member) => member.object === "Ram")?.joint);
+          if (travel < startRam - band - 0.05 || travel > startRam + band + 0.05) frameOut = true;
+        }
+        check("sampled frames hold the pin and the ram limit", frameGap <= 0.01 && !frameOut, `gap ${frameGap} out ${frameOut}`);
+      }
+    }
+  }
+}
+
+// D-L3: a ratio coupling on a loop joint's train follows. The kinematic version is pose-loops.test.ts (the marker on Link L).
+{
+  const base = crankSlider(110);
+  const link0 = jointAt(base.members.find((member) => member.object === "Link L")?.joint);
+  const marker0 = 12;
+  const marker = hingeY("marker", "frame", marker0);
+  const coupled: Assembly = {
+    ...base,
+    members: [...base.members, marker],
+    couplings: [{ driver: "Link L", driven: "marker", ratio: 2, kind: "ratio", names: ["Link L", "marker"], on: ["hinge", "hinge"] }],
+  };
+  const sys = built(coupled, { drive: { member: "crank", torqueNmm: 2 } });
+  if ("reason" in sys) check("a coupled loop builds", false, sys.reason);
+  else {
+    const run = runLoop(sys, { seconds: 0.12, dt: DT, keepEvery: 1 });
+    if ("reason" in run) check("a coupled loop runs", false, run.reason);
+    else {
+      const link1 = jointAt(run.assembly.members.find((member) => member.object === "Link L")?.joint);
+      const marker1 = jointAt(run.assembly.members.find((member) => member.object === "marker")?.joint);
+      const linkDelta = link1 - link0;
+      const markerDelta = marker1 - marker0;
+      const projected = closureGapMm(run.assembly, () => IDENTITY_POSE);
+      let worst = 0;
+      for (const sample of run.series) worst = Math.max(worst, sample.gap);
+      console.log(`coupling: link Δ ${linkDelta.toFixed(6)}° marker Δ ${markerDelta.toFixed(6)}° (ratio ${linkDelta === 0 ? "—" : (markerDelta / linkDelta).toFixed(6)}) maxGap ${worst.toExponential(3)} projected ${projected.toExponential(3)} coords ${sys.coords.length}`);
+      check("the coupled follower stays within the ratio", Math.abs(linkDelta) > 0.5 && Math.abs(markerDelta - 2 * linkDelta) <= 1e-4, `link ${linkDelta} marker ${markerDelta}`);
+      check("the coupled loop's pin stays ≤ 1e-4 mm projected and ≤ 0.01 mm always", worst <= 0.01 && projected <= 1e-4, `worst ${worst} projected ${projected}`);
+    }
+  }
+}
+
+function jointDegrees(system: System, id: string, q: ArrayLike<number>): number {
+  const body = system.bodies.find((row) => row.object === id);
+  if (!body || body.coord < 0) return NaN;
+  return body.start + q[body.coord]! * jointRate(body);
+}
+
+/** A frame hinge with a stop, alone and beside a loop that does not include it. */
+function gated(loop: boolean, limit = 12): { assembly: Assembly; parts: DynPart[] } {
+  const gate = hingeY("gate", "frame", 0);
+  if (gate.joint?.kind === "hinge") gate.joint = { ...gate.joint, min: -40, max: limit };
+  const slider = crankSlider(100);
+  const members = loop
+    ? [frame, gate, ...slider.members.filter((member) => member.object !== "frame")]
+    : [frame, gate];
+  const assembly: Assembly = { id: loop ? "gated-loop" : "gated", name: "Gated", members, ...(loop ? { closures: slider.closures } : {}) };
+  const sliderParts = partsOf(slider).filter((part) => part.object !== "frame");
+  const poses = solveAssembly(assembly, () => IDENTITY_POSE).poses;
+  const parts: DynPart[] = [
+    { object: "frame", name: "frame", positions: box(30, 8, 30), pose: poses.get("frame")! },
+    { object: "gate", name: "gate", positions: box(40, 8, 8, [20, 0, 0]), pose: poses.get("gate")! },
+    ...(loop ? sliderParts.map((part) => ({ ...part, pose: poses.get(part.object) ?? part.pose })) : []),
+  ];
+  return { assembly, parts };
+}
+
+// D-L3: a frame-mounted limit outside the loop is the same stop as the assembly without the loop.
+{
+  const alone = gated(false);
+  const beside = gated(true);
+  const spec: MotionSpec = { densityGCm3: PLA, friction: 0, viscous: 0, seconds: 0.08, sweep: false, drive: { member: "gate", torqueNmm: 30 } };
+  const a = prepareMotion(alone.assembly, alone.parts, spec, (id) => id);
+  const b = prepareMotion(beside.assembly, beside.parts, spec, (id) => id);
+  if ("reason" in a || "reason" in b) check("a frame limit beside a loop prepares", false, "reason" in a ? a.reason : "reason" in b ? b.reason : "");
+  else {
+    const stepBoth = (p: typeof a, n: number) => {
+      if ("reason" in p) return [] as number[];
+      const stepper = new Stepper(p.system, DT);
+      const out: number[] = [];
+      for (let i = 0; i < n; i += 1) {
+        stepper.step();
+        if (i % 200 === 199) out.push(jointDegrees(p.system, "gate", stepper.q));
+      }
+      return out;
+    };
+    const left = stepBoth(a, 1600);
+    const right = stepBoth(b, 1600);
+    const worst = left.reduce((m, value, i) => Math.max(m, Math.abs(value - (right[i] ?? NaN))), 0);
+    const pin = closureGapMm(b.system.loop?.assembly ?? beside.assembly, () => IDENTITY_POSE);
+    console.log(`frame limit: alone [${left.map((v) => v.toFixed(5)).join(", ")}] beside [${right.map((v) => v.toFixed(5)).join(", ")}] |Δ| ${worst.toExponential(3)}° pin ${pin.toExponential(3)} mm`);
+    check("a frame-mounted limit matches the assembly without the loop", left.length === right.length && left.every((value) => Number.isFinite(value)) && worst < 1e-4, String(worst));
+    check("the loop beside the frame limit keeps its pin", pin <= 0.01, String(pin));
+  }
+}
+
+// D-L3: a frame-mounted escapement outside the loop matches the same clock without the loop.
+{
+  const g = graham(escapeWheel(30, 22.5, 17.5, 12), 7.5);
+  const meshes = clockMeshes(g, (restPose(g) as [number, number])[0] - 0.3);
+  if ("reason" in meshes) check("escapement meshes", false, meshes.reason);
+  else {
+    const d = meshes.pivotDistance;
+    const hinge = (pivot: [number, number, number]) => ({ kind: "hinge" as const, pivot, axis: [0, 1, 0] as [number, number, number] });
+    const clockMembers: Member[] = [
+      { object: "frame", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+      { object: "wheel", parent: "frame", offset: [0, 0, 0], turn: [0, 0, 0], joint: hinge([0, 0, 0]) },
+      { object: "anchor", parent: "frame", offset: [0, 0, 0], turn: [0, 0, 0], joint: hinge([0, 0, d]) },
+      { object: "rod", parent: "anchor", offset: [0, 12, d - 70], turn: [0, 0, 0] },
+      { object: "bob", parent: "anchor", offset: [0, 12, d - 140], turn: [0, 0, 0] },
+    ];
+    const slider = crankSlider(100);
+    const loopMembers = slider.members.filter((member) => member.object !== "frame").map((member) => member.parent === "frame" ? { ...member, parent: "frame" } : member);
+    const clock: Assembly = { id: "clock", name: "Clock", members: clockMembers };
+    const both: Assembly = { id: "clock-loop", name: "Clock", members: [...clockMembers, ...loopMembers], closures: slider.closures };
+    const posesOf = (assembly: Assembly) => solveAssembly(assembly, () => IDENTITY_POSE).poses;
+    const partsFor = (assembly: Assembly): DynPart[] => {
+      const poses = posesOf(assembly);
+      const mesh: Record<string, Float32Array> = { frame: box(120, 4, 200, [0, -10, 40]), wheel: meshes.wheel, anchor: meshes.anchor, rod: box(3, 3, 140), bob: box(30, 6, 30) };
+      for (const part of partsOf(slider)) if (part.object !== "frame") mesh[part.object] = part.positions as Float32Array;
+      return assembly.members.map((member) => ({ object: member.object, name: member.object, positions: mesh[member.object]!, pose: poses.get(member.object)! }));
+    };
+    const escapement = { wheel: "wheel", anchor: "anchor", teeth: 30, tip: 22.5, root: 17.5, lean: 12, span: 7.5 };
+    const spec: MotionSpec = { densityGCm3: PLA, friction: 0, viscous: 0, seconds: 0.04, sweep: false, escapement, drive: { member: "wheel", torqueNmm: 0.25 } };
+    const plain = prepareMotion(clock, partsFor(clock), spec, (id) => id);
+    const mixed = prepareMotion(both, partsFor(both), spec, (id) => id);
+    if ("reason" in plain || "reason" in mixed) check("an escapement beside a loop prepares", false, "reason" in plain ? plain.reason : "reason" in mixed ? mixed.reason : "");
+    else {
+      const take = (p: typeof plain) => {
+        if ("reason" in p) return { wheel: [] as number[], anchor: [] as number[], gap: NaN, stop: "" };
+        const run = runMotion(p, { dt: DT, seconds: 0.04, friction: 0, push: 0 });
+        let end = run.next();
+        while (!end.done) end = run.next();
+        if ("reason" in end.value) return { wheel: [NaN], anchor: [NaN], gap: NaN, stop: end.value.reason };
+        return {
+          wheel: [jointDegrees(p.system, "wheel", end.value.endQ)],
+          anchor: [jointDegrees(p.system, "anchor", end.value.endQ)],
+          gap: end.value.worstGapMm ?? NaN,
+          stop: end.value.loopStop ?? "",
+        };
+      };
+      const left = take(plain);
+      const right = take(mixed);
+      const wheelDelta = Math.abs((left.wheel[0] ?? NaN) - (right.wheel[0] ?? NaN));
+      const anchorDelta = Math.abs((left.anchor[0] ?? NaN) - (right.anchor[0] ?? NaN));
+      console.log(`escapement beside a loop: wheel |Δ| ${wheelDelta.toExponential(3)}° anchor |Δ| ${anchorDelta.toExponential(3)}° (alone wheel ${left.wheel[0]?.toFixed(5)} anchor ${left.anchor[0]?.toFixed(5)}) pin ${right.gap.toExponential(3)} mm${right.stop ? ` stop ${right.stop}` : ""}`);
+      check("a frame-mounted escapement matches the clock without the loop", Number.isFinite(wheelDelta) && Number.isFinite(anchorDelta) && wheelDelta < 1e-4 && anchorDelta < 1e-4, `wheel ${wheelDelta} anchor ${anchorDelta}`);
+      check("the loop beside the escapement keeps its pin", right.gap <= 0.01 && right.stop === "", `gap ${right.gap} ${right.stop}`);
+    }
+  }
+}
+
+// A contact on a joint the loop sets is refused before the first step. Routing it through G is left for later.
+// The joint's own travel limit stays the kinematic stop (the ram-limit block above), which is not a skipped contact.
+{
+  const refuse = (role: "anchor" | "wheel") => {
+    const slider = crankSlider(100);
+    const otherId = role === "anchor" ? "wheel" : "anchor";
+    const other = hingeY(otherId, "frame", 0);
+    const assembly: Assembly = { id: "loop-contact", name: "Loop contact", members: [...slider.members, other], closures: slider.closures };
+    const poses = solveAssembly(assembly, () => IDENTITY_POSE).poses;
+    const parts: DynPart[] = [
+      ...partsOf(slider).map((part) => ({ ...part, pose: poses.get(part.object) ?? part.pose })),
+      { object: otherId, name: otherId, positions: box(20, 4, 20), pose: poses.get(otherId)! },
+    ];
+    const escapement = { wheel: role === "wheel" ? "Link L" : "wheel", anchor: role === "anchor" ? "Link L" : "anchor", teeth: 30, tip: 22.5, root: 17.5, lean: 12, span: 7.5 };
+    const spec: MotionSpec = { densityGCm3: PLA, friction: 0, viscous: 0, seconds: 0.02, sweep: false, escapement, drive: { member: "crank", torqueNmm: 1 } };
+    const prepared = prepareMotion(assembly, parts, spec, (id) => id);
+    const reason = "reason" in prepared ? prepared.reason : "";
+    console.log(`dependent contact (${role}): ${reason || "(prepared, no refusal)"}`);
+    check(`an escapement whose ${role} the loop sets is refused before a step`, reason.includes("Link L") && reason.includes("contact") && reason.includes("joint the loop sets"), reason || "prepared a run");
+  };
+  refuse("anchor");
+  refuse("wheel");
 }
 
 if (failed) { console.error(`loop-dynamics: ${failed} failed`); process.exit(1); }
