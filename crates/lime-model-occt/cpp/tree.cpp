@@ -25,6 +25,7 @@
 #include <TopoDS_Vertex.hxx>
 #include <TopLoc_Location.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepClass_FaceClassifier.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <ShapeAnalysis_Surface.hxx>
 #include <BRepGProp.hxx>
@@ -419,10 +420,18 @@ void newton_axis(const BRepAdaptor_Surface& surface, int axis, double sign, doub
     }
 }
 
+/// A point of the supporting surface counts only when this face contains it.
+bool on_face(const TopoDS_Face& face, const gp_Pnt& point) {
+    const BRepClass_FaceClassifier classify(face, point, 1e-7);
+    const TopAbs_State state = classify.State();
+    return state == TopAbs_IN || state == TopAbs_ON;
+}
+
 /// OCCT 8's `BRepBndLib::AddOptimal` samples a B-spline and can stop short of the
 /// surface. On an 80 by 60 by 50 ellipsoid the surface reaches x = -40 and 7.9.2
 /// reports that; 8.0.2 reports -39.6526. These steps find the coordinate extremes
-/// and add them, so the recorded box meets the surface the way 7.9.2's does.
+/// that lie on the face and add them. A trimmed face whose extreme is off the face
+/// keeps the box `AddOptimal` already gave.
 void add_bspline_extrema(const TopoDS_Shape& shape, Bnd_Box& box) {
     for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
         try {
@@ -449,7 +458,7 @@ void add_bspline_extrema(const TopoDS_Shape& shape, Bnd_Box& box) {
                 auto take = [&](double u, double v) {
                     const gp_Pnt point = surface.Value(u, v);
                     const double value = point_axis(point, axis);
-                    if (!std::isfinite(value)) {
+                    if (!std::isfinite(value) || !on_face(face, point)) {
                         return;
                     }
                     if (!have_least || value < least) {
