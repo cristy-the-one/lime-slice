@@ -255,6 +255,43 @@ check("a reference inside a list is checked", planProblem([{ tool: "a" }, { tool
 const plans = GUIDES.find((row) => row.uri === "lime://guide/plans");
 check("the plans guide is served", !!plans && plans.text.includes("$2.faces.0.index"));
 
+// results as a list of field names, the way other tools take a field list. last, all, step numbers and the default stay byte for byte.
+{
+  const steps = [
+    { tool: "solid_new", args: { primitive: "box", dx: 4, dy: 4, dz: 4 } },
+    { tool: "plate_list", args: {} },
+  ];
+  const run = (results?: unknown) => new Session(fakeEngine()).call("plan_run", { steps, ...(results === undefined ? {} : { results }) });
+  const fields = await reply(new Session(fakeEngine()), "plan_run", { steps, results: ["object"] });
+  const rows = typeof fields === "object" ? fields.steps as { tool?: string; result?: Record<string, unknown> }[] : undefined;
+  check(
+    "results as a field list keeps only those fields of each step",
+    typeof fields === "object" && fields.ok === true && Object.keys(rows?.[0]?.result ?? {}).join() === "object" && rows?.[0]?.result?.object === "obj_1" && rows?.[1]?.result !== undefined && Object.keys(rows[1].result).length === 0,
+    typeof fields === "string" ? fields : JSON.stringify(fields),
+  );
+  const absent = await reply(new Session(fakeEngine()), "plan_run", { steps, results: ["nope"] });
+  const absentRows = typeof absent === "object" ? absent.steps as { result?: Record<string, unknown> }[] : undefined;
+  check("a field the step lacks is omitted, not refused", typeof absent === "object" && absent.ok === true && Object.keys(absentRows?.[0]?.result ?? {}).length === 0, typeof absent === "string" ? absent : JSON.stringify(absent));
+  const mixed = await reply(new Session(fakeEngine()), "plan_run", { steps, results: ["object", 1] });
+  check("a field list mixed with a step number is refused", typeof mixed === "string" && mixed.length > 0, String(mixed));
+  const refused = await reply(new Session(fakeEngine()), "plan_run", { results: ["object"], steps: [steps[0], { tool: "object_select", args: { object: "obj_99" } }] });
+  const refusedRows = typeof refused === "object" ? refused.steps as { result?: { ok?: boolean; reason?: string } }[] : undefined;
+  check(
+    "a refused step stays in full under a field list",
+    typeof refused === "object" && refused.ok === false && refusedRows?.[1]?.result?.ok === false && typeof refusedRows?.[1]?.result?.reason === "string",
+    typeof refused === "string" ? refused : JSON.stringify(refused).slice(0, 500),
+  );
+  const DEFAULT = '{"ok":true,"steps":[{"step":1,"tool":"solid_new","ok":true,"object":"obj_1"},{"step":2,"tool":"plate_list","result":{"ok":true,"objects":[{"object":"obj_1","name":"box","bboxMm":{"min":[109.5,109.5,0],"max":[110.5,110.5,0]},"centreMm":[110,110,0],"assembledMm":{"min":[-2,-2,0],"max":[2,2,4]},"scalePercent":100,"notes":[]}]}}]}';
+  const LAST = DEFAULT;
+  const ALL = '{"ok":true,"steps":[{"step":1,"tool":"solid_new","result":{"ok":true,"object":"obj_1","fingerprint":{"volumeMm3":64,"faces":6,"edges":12},"bounds":{"min":[-2,-2,0],"max":[2,2,4]},"frame":"part","groupOpened":"model"}},{"step":2,"tool":"plate_list","result":{"ok":true,"objects":[{"object":"obj_1","name":"box","bboxMm":{"min":[109.5,109.5,0],"max":[110.5,110.5,0]},"centreMm":[110,110,0],"assembledMm":{"min":[-2,-2,0],"max":[2,2,4]},"scalePercent":100,"notes":[]}]}}]}';
+  const NUMS = '{"ok":true,"steps":[{"step":1,"tool":"solid_new","result":{"ok":true,"object":"obj_1","fingerprint":{"volumeMm3":64,"faces":6,"edges":12},"bounds":{"min":[-2,-2,0],"max":[2,2,4]},"frame":"part","groupOpened":"model"}},{"step":2,"tool":"plate_list","ok":true}]}';
+  check("the default plan reply is unchanged", JSON.stringify(await run()) === DEFAULT, JSON.stringify(await run()));
+  check("results last is unchanged", JSON.stringify(await run("last")) === LAST);
+  check("results all is unchanged", JSON.stringify(await run("all")) === ALL);
+  check("results step numbers are unchanged", JSON.stringify(await run([1])) === NUMS);
+  check("the plans guide says results takes a field list", !!plans && plans.text.includes('results:["object","bounds"]'));
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);
