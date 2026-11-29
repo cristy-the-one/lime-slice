@@ -850,7 +850,16 @@ async function probeMeasured(this: Session, obj: PlateObject, input: Record<stri
 
 function model(this: Session, name: string, input: Record<string, unknown>): Record<string, unknown> | Promise<Record<string, unknown>> {
   if (name === "model_place" && Array.isArray(input.objects)) return this.modelPlaceMany(input);
-  const requested = typeof input.object === "string" ? input.object : "";
+  let requested = typeof input.object === "string" ? input.object : "";
+  // model_place takes a part's unique name, as an animation key does. An id still wins. A shared name is refused with the ids.
+  if (name === "model_place" && requested !== "" && !this.find(requested)) {
+    const named = this.objects.filter((row) => row.name === requested);
+    if (named.length > 1) return refuse("bad-argument", `Part name "${requested}" is ambiguous; it matches ${named.map((row) => row.id).join(", ")}.`);
+    if (named.length === 1) {
+      requested = named[0]!.id;
+      input = { ...input, object: requested };
+    }
+  }
   // --- Split to print (D12). An export target's piece is off the plate and still a part to model.
   const obj = this.find(requested !== "" ? requested : this.selected) ?? this.piecesOffPlate.find((row) => row.id === requested && this.exportCut(row) !== null) ?? null;
   if (!obj) return refuse("no-object", UNKNOWN_OBJECT, undefined, NEXT.plate);

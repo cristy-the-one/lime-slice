@@ -123,7 +123,7 @@ function planRun(this: Session, args: unknown, meta?: CallMeta): Promise<Record<
   if (this.inflight === 0) this.flushAutosave();
   const stop = new AbortController();
   const ctx: CallMeta = { progressToken: meta?.progressToken, signal: stop.signal, planJob: `job_${++this.jobSeq}` };
-  const work = this.callContext.run(ctx, () => this.runPlan(steps, ctx, results === "all" || results === "last" || Array.isArray(results) ? (results as "all" | "last" | number[]) : undefined));
+  const work = this.callContext.run(ctx, () => this.runPlan(steps, ctx, results === "all" || results === "last" || Array.isArray(results) ? (results as "all" | "last" | number[] | string[]) : undefined));
   return this.detachable("plan_run", args as Record<string, unknown>, work, ctx, stop, meta?.signal);
 }
 
@@ -143,9 +143,9 @@ function readPlanFile(path: string): { steps: PlanStep[]; results?: unknown } {
   return { steps: body.steps as PlanStep[], results: (body as { results?: unknown }).results };
 }
 
-/** results as a list of step numbers: each is one of the plan's steps. */
+/** results as a list of step numbers: each is one of the plan's steps. A list of field names is not step numbers. */
 function resultsProblem(results: unknown, count: number): string | null {
-  if (!Array.isArray(results)) return null;
+  if (!Array.isArray(results) || results.every((item) => typeof item === "string")) return null;
   const outside = results.find((n) => !Number.isInteger(n) || n < 1 || n > count);
   if (outside === undefined) return null;
   return `results names step ${JSON.stringify(outside)}, but the plan has ${count} step${count === 1 ? "" : "s"}. Steps are numbered from 1 to ${count}.`;
@@ -183,9 +183,20 @@ function stepContext(ctx: CallMeta, index: number, total: number, label: string)
  * one run, when it was refused, or when a later step's reference names it (what the plan itself read); any other step
  * is {step, tool, ok} with the handles it made. results: "last" gives only the last and a refused one in full, and
  * results: "all" every step's, as before. results: [3, 5] gives steps 3 and 5 in full, and a refused one.
+ * results: ["object", "bounds"] keeps only those fields of each step's result; a refused step stays in full.
  */
-function planSteps(done: Record<string, unknown>[], mode: "all" | "last" | number[] | undefined, named: Set<number>): Record<string, unknown>[] {
+function planSteps(done: Record<string, unknown>[], mode: "all" | "last" | number[] | string[] | undefined, named: Set<number>): Record<string, unknown>[] {
   if (mode === "all") return done;
+  if (Array.isArray(mode) && mode.every((item): item is string => typeof item === "string")) {
+    const fields = mode;
+    return done.map((row) => {
+      const result = row.result as Record<string, unknown> | undefined;
+      if (!result || result.ok === false) return row;
+      const picked: Record<string, unknown> = {};
+      for (const key of fields) if (Object.hasOwn(result, key)) picked[key] = result[key];
+      return { step: row.step, tool: row.tool, result: picked };
+    });
+  }
   const picked = Array.isArray(mode) ? new Set(mode) : null;
   return done.map((row, i) => {
     const result = row.result as Record<string, unknown> | undefined;
@@ -197,7 +208,7 @@ function planSteps(done: Record<string, unknown>[], mode: "all" | "last" | numbe
   });
 }
 
-async function runPlan(this: Session, steps: PlanStep[], ctx: CallMeta, mode?: "all" | "last" | number[]): Promise<Record<string, unknown>> {
+async function runPlan(this: Session, steps: PlanStep[], ctx: CallMeta, mode?: "all" | "last" | number[] | string[]): Promise<Record<string, unknown>> {
   const results: Record<string, unknown>[] = [];
   const done: Record<string, unknown>[] = [];
   const images: InlineImage[] = [];

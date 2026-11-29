@@ -101,6 +101,9 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   const scripted = result.background ? readBackground(result.background) : undefined;
   const background = asked && "rgb" in asked ? asked.rgb : scripted && "rgb" in scripted ? scripted.rgb : BACKGROUND;
   const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
+  // reply:"summary" is taken from this same reply. slip is read off the sample so it is not added to the default reply until a run reports it.
+  const slip = (sampled as { slip?: unknown }).slip;
+  const finish = (full: Record<string, unknown>) => input.reply === "summary" && full.ok !== false ? animationSummary(full, slip) : full;
   // --- docs/plan-animation-plugins.md A1. keep: this run is the check; the plugin records the members it used. It is
   // kept only once the run has done all it was asked: after sampling for a dry run, after the last frame is written for
   // an export (which may have become a job; its slice_wait result then carries kept). A cancel or a failure keeps nothing.
@@ -109,7 +112,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     if (meta?.signal?.aborted) return { keepRefused: "The run was cancelled, so the animation was not kept." };
     return this.keepAnimation(keep, source, typeof input.plugin === "string" ? input.plugin : typeof input.name === "string" ? slugOf(input.name) : undefined, result.used, params, typeof input.name === "string" && input.fromProject !== true ? input.name : undefined, result.colourOnly);
   };
-  if (!out) return { ...summary, ...(await keepNow()), rig: rig.map(({ name, parent, joint, aligned }) => ({ name, parent, joint, ...(aligned === undefined ? {} : { aligned }) })) };
+  if (!out) return finish({ ...summary, ...(await keepNow()), rig: rig.map(({ name, parent, joint, aligned }) => ({ name, parent, joint, ...(aligned === undefined ? {} : { aligned }) })) });
   const written = await this.writeAnimationFrames(sampled, parts, { out, camera: input.camera ?? result.camera, longEdge: input.longEdge, background, ...looks }, meta);
   if ("ok" in written) return written;
   const kept = await keepNow();
@@ -121,7 +124,19 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     if (file && !("reason" in file)) this.projectPlugins.set(file.sha256, file.text);
   }
   this.autosaveDirty = true;
-  return { ...summary, ...kept, files: written.files };
+  return finish({ ...summary, ...kept, files: written.files });
+}
+
+/** reply:"summary": the warnings, the goals a reach did not meet, and slip once a run reports it. No keys or rig. */
+export function animationSummary(full: Record<string, unknown>, slip?: unknown): Record<string, unknown> {
+  const keys = Array.isArray(full.keys) ? full.keys as Record<string, unknown>[] : [];
+  const unreached = keys.filter((key) => key !== null && typeof key === "object" && key.reached === false);
+  const reported = slip !== undefined ? slip : full.slip;
+  const out: Record<string, unknown> = { ok: true };
+  if (full.warnings !== undefined) out.warnings = full.warnings;
+  if (unreached.length > 0) out.unreached = unreached;
+  if (reported !== undefined) out.slip = reported;
+  return out;
 }
 
 /**
