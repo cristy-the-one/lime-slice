@@ -14,7 +14,7 @@ import { trainTurn } from "./gear-train.ts";
 import { applyPose, thenPose, turnDir, type Affine } from "./model-space.ts";
 import { matMul, rotAbout, type Mat3 } from "./mesh-place.ts";
 import type { Vec3 } from "./model-tree.ts";
-import { loopJointIds, loopMovedIds } from "./pose-loops.ts";
+import { DRIVE_SPAN, loopJointIds, loopMovedIds, relativeResidual } from "./pose-loops.ts";
 import { moveSlide, poseChain, solvePose, turnBall, turnHinge, turnInAssembly, type ReachResult } from "./pose.ts";
 
 const CLOSE_MM = 1e-4;
@@ -58,6 +58,8 @@ export interface Plant {
 export interface PlantedReach extends ReachResult {
   /** Why the pointer was pulled back, in the shape of `loopSentence`. */
   stopped?: string;
+  /** Set only by the frame solve. The one-drag plant and `solvePose` leave it unset. */
+  frame?: true;
 }
 
 /** One reach in a frame solve. `from` is the anchor and does not turn. `to` is the world target. */
@@ -608,10 +610,66 @@ function partners(assembly: Assembly, id: string): string[] {
   return out;
 }
 
+function columnNorm(columns: readonly number[][]): number {
+  let sum = 0;
+  for (const column of columns) for (const value of column) sum += value * value;
+  return Math.sqrt(sum);
+}
+
+/** True when every plant and every reach already lies in the other joints' span, each on its own rows. */
+function goalsSpanned(free: number[][], column: number[], blocks: readonly [number, number][]): boolean {
+  if (!column.length) return true;
+  if (!blocks.length) return relativeResidual(free, column) <= DRIVE_SPAN;
+  return blocks.every(([start, end]) => relativeResidual(free.map((other) => other.slice(start, end)), column.slice(start, end)) <= DRIVE_SPAN);
+}
+
 /**
- * Joints one frame may turn. The reach and plant chains, the loop joints `loopMovedIds` would move,
- * minus the frame's keys and whatever `from` cut off. A rank-free loop joint stays put. A gear train
- * keeps its lead.
+ * How the plants and the reaches move when each joint turns. One block per goal, so a reach and a
+ * plant are not required to share a coefficient. Closure rows are not in here: `loopMovedIds`
+ * already decided those.
+ */
+function pointColumns(assembly: Assembly, poseOf: PoseOf, joints: readonly string[], reaches: readonly FrameReach[], plants: readonly Plant[]): { columns: Map<string, number[][]>; blocks: [number, number][] } {
+  const measure = (current: Assembly): { rows: number[]; blocks: [number, number][] } => {
+    const poses = solveAssembly(current, poseOf).poses;
+    const rows: number[] = [];
+    const blocks: [number, number][] = [];
+    const push = (member: string, at: Vec3): void => {
+      const start = rows.length;
+      const pose = poses.get(member);
+      const point = pose ? applyPose(pose, at) : ZERO;
+      rows.push(point[0], point[1], point[2]);
+      blocks.push([start, rows.length]);
+    };
+    for (const plant of plants) push(plant.member, plant.at);
+    for (const reach of reaches) push(reach.member, reach.at);
+    return { rows, blocks };
+  };
+  const base = measure(assembly);
+  const columns = new Map<string, number[][]>();
+  for (const id of joints) {
+    const cols: number[][] = [];
+    for (const dof of dofsOf(assembly, id)) {
+      const nudged = applyDof(assembly, dof, STEP_EPS, () => undefined);
+      if (!nudged) { cols.push(base.rows.map(() => 0)); continue; }
+      const next = measure(nudged).rows;
+      cols.push(next.map((value, index) => (value - base.rows[index]!) / STEP_EPS));
+    }
+    columns.set(id, cols);
+  }
+  return { columns, blocks: base.blocks };
+}
+
+/**
+ * Joints one frame may turn. Each reach and each plant contributes the joints on its chain, cut
+ * at `from`. A key, and a joint `from` held, is removed and counts as driven. A loop joint on
+ * that chain stays put when its motion of every plant and every reach already lies in the span
+ * of the other joints on the chain (`relativeResidual` ≤ `DRIVE_SPAN` on that goal's rows
+ * alone). A joint that does not move those points is left for the loop rank. The smaller motion
+ * is tested first, so the joint that moves the goal more is the one kept when two columns
+ * repeat each other. The loops then add the joints `loopMovedIds` would move with the kept
+ * chain as the input, the same rank the loop solver uses. A joint the goals' rows did not need
+ * is not added back. Nothing here reads a joint's name or its kind. A gear train then keeps its
+ * lead.
  */
 function frameFreeJoints(assembly: Assembly, reaches: readonly FrameReach[], plants: readonly Plant[], locked: ReadonlySet<string>, poseOf: PoseOf): string[] {
   const driven = new Set(locked);
@@ -628,19 +686,30 @@ function frameFreeJoints(assembly: Assembly, reaches: readonly FrameReach[], pla
   if (assembly.closures?.length) {
     const inLoop = new Set<string>();
     for (const closure of assembly.closures) for (const id of loopJointIds(assembly, closure)) inLoop.add(id);
-    // A loop joint on the chain stays put when the shallower chain joints already determine it (the parallelogram's
-    // shin). The joints those leaves drive are added back, so the loops can still close.
-    const ranked = [...chain].filter((id) => inLoop.has(id)).sort((a, b) => depth(assembly, a) - depth(assembly, b));
-    const stayed = new Set<string>();
-    for (const id of ranked) {
-      const shallower = ranked.filter((other) => chain.has(other) && depth(assembly, other) < depth(assembly, id));
-      if (!shallower.length) continue;
-      const predicted = new Set(loopMovedIds(assembly, new Set([...driven, ...shallower]), poseOf));
-      if (!predicted.has(id)) { chain.delete(id); stayed.add(id); }
+    const dropped = new Set<string>();
+    const loopOnChain = [...chain].filter((id) => inLoop.has(id));
+    if (loopOnChain.length && (reaches.length || plants.length)) {
+      const measured = pointColumns(assembly, poseOf, loopOnChain, reaches, plants);
+      const aside = new Set<string>();
+      const ranked = [...loopOnChain].sort((a, b) => columnNorm(measured.columns.get(a) ?? []) - columnNorm(measured.columns.get(b) ?? []));
+      for (const id of ranked) {
+        const free: number[][] = [];
+        for (const other of loopOnChain) {
+          if (other === id || aside.has(other)) continue;
+          for (const column of measured.columns.get(other) ?? []) free.push(column);
+        }
+        const mine = measured.columns.get(id) ?? [];
+        // A zero column does not move this goal, so it is not a repeat of another joint. The loop rank decides it.
+        const covered = mine.length > 0 && mine.every((column) => columnNorm([column]) > 1e-15 && goalsSpanned(free, column, measured.blocks));
+        if (!covered) continue;
+        aside.add(id);
+        dropped.add(id);
+        chain.delete(id);
+      }
     }
-    const held = new Set<string>(driven);
-    for (const id of chain) held.add(id);
-    for (const id of loopMovedIds(assembly, held, poseOf)) if (!driven.has(id) && !stayed.has(id)) chain.add(id);
+    const input = new Set<string>(driven);
+    for (const id of chain) input.add(id);
+    for (const id of loopMovedIds(assembly, input, poseOf)) if (!driven.has(id) && !dropped.has(id)) chain.add(id);
   }
   const skip = new Set<string>();
   for (const id of driven) for (const other of partners(assembly, id)) skip.add(other);
@@ -1072,7 +1141,7 @@ function solveFrame(
   };
   const pack = (assembly: Assembly, reading: Reading, sweeps: number, stopped?: string): PlantedReach => ({
     assembly, poses: new Map(reading.poses), anchor, point: reading.point, distance: reading.distance, sweeps,
-    reached: reading.distance <= REACHED_MM, ...(stopped ? { stopped } : {}),
+    reached: reading.distance <= REACHED_MM, frame: true, ...(stopped ? { stopped } : {}),
   });
   const scoreOf = (assembly: Assembly): Reading => readOf({ ...task, reaches }, assembly, reaches[0]!.to, false);
   const full = dampedFrame(task);

@@ -32,7 +32,7 @@ export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<s
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
  * that says so. Present only when the check ran and a pair was named.
  */
-export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string } }
+export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string } }
 type Value = { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -476,6 +476,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       const solved = solvePlanted(assembly, poseOf, primary.member, primary.at, primary.to, plants, centre, rigName, { reaches: frameReaches, locked, rest });
       if ("reason" in solved) return { issues: [{ reason: solved.reason }] };
       assembly = solved.assembly;
+      if ("frame" in solved && solved.frame) for (const key of keys) if (key.t === time) key.frame = true;
     } else for (const { id, value } of reaches) {
       let target = value.to;
       if (value.blend !== undefined) {

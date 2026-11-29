@@ -9,7 +9,7 @@ import { jointAt, memberFields, solveAssembly, type Assembly, type Closure, type
 import { declareCoupling } from "./gear-train.ts";
 import { applyPose, IDENTITY_POSE, relativePose, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
-import { closureGapMm } from "./pose-loops.ts";
+import { closureGapMm, solveLoops } from "./pose-loops.ts";
 import { solvePose, turnHinge } from "./pose.ts";
 import { solvePlanted, type Plant } from "./pose-plant.ts";
 import { sampleAnimation, type AnimationPart } from "./pose-anim.ts";
@@ -163,6 +163,7 @@ check(
     check("one reach and no plant matches solvePose", false, "reason" in direct ? direct.reason : played.issues.map((issue) => issue.reason).join(" | "));
   } else {
     for (const id of ["hip", "knee2", "ankle"]) check(`one reach matches solvePose on ${id}`, angleOf(played.frames[0]!.assembly, id) === angleOf(direct.assembly, id), `${angleOf(played.frames[0]!.assembly, id)} vs ${angleOf(direct.assembly, id)}`);
+    check("one reach does not use the frame solve", played.keys[0]?.frame !== true, String(played.keys[0]?.frame));
   }
 }
 
@@ -196,6 +197,7 @@ check(
     const distance = Math.hypot(at[0] - near[0], at[1] - near[1], at[2] - near[2]);
     check("a two-way reach stays on the rest side of the elbow", elbow < 0 && Math.abs(elbow - restAngles[1]!) < Math.abs(elbow - 40), `elbow ${elbow} distance ${distance}`);
     check("the rest-side target is reached within 0.05 mm", distance <= 0.05, String(distance));
+    check("the rest-side elbow goes through the frame solve", nearPlay.keys[0]?.frame === true, String(nearPlay.keys[0]?.frame));
   }
   const flipped = armOf([15, 55, -30, 20, -12, 8]);
   const offTip = world(flipped, "j6", tipAt);
@@ -256,6 +258,30 @@ check(
     check("the rank-free shin does not move", Math.abs(angleOf(asm, "Shin")) < 0.05, String(angleOf(asm, "Shin")));
     check("goals names both loops", goals.filter((goal) => goal.kind === "loop").length === 2, JSON.stringify(goals));
   }
+  // The coxa is keyed and the reach is a shin point a thigh turn cannot place (its distance from the thigh pivot changes only when the shin turns).
+  const shinAt: Vec3 = [10, 0, 10];
+  const shinMember = leg.members.find((member) => member.object === "Shin");
+  const bentShin = shinMember ? turnHinge(shinMember, 25) : { reason: "no shin" };
+  if (!shinMember || "reason" in bentShin) check("the shin can bend for the swapped reach", false, "reason" in bentShin ? bentShin.reason : "no shin");
+  else {
+    const bent: Assembly = { ...leg, members: leg.members.map((member) => member.object === "Shin" ? bentShin : member) };
+    const closed = solveLoops(bent, { poseOf: poseGround, driven: new Set(["Shin"]) });
+    const shinPose = solveAssembly(closed.assembly, poseGround).poses.get("Shin");
+    const shinTo = shinPose ? applyPose(shinPose, shinAt) : shinAt;
+    const swapped = sampleAnimation(
+      { fps: 4, keys: [{ t: 0, set: { Coxa: 0, Shin: { reach: { at: shinAt, to: shinTo } } } }] },
+      leg, poseGround, partsOf(leg), { interference: false, plants: [bodyPlant] },
+    );
+    if ("issues" in swapped) check("a reach that needs the shin samples", false, swapped.issues.map((issue) => issue.reason).join(" | "));
+    else {
+      const asm = swapped.frames[0]!.assembly;
+      const at = applyPose(swapped.frames[0]!.poses.get("Shin")!, shinAt);
+      const distance = Math.hypot(at[0] - shinTo[0], at[1] - shinTo[1], at[2] - shinTo[2]);
+      check("the keyed coxa stays put while the shin turns", Math.abs(angleOf(asm, "Coxa")) < 1e-6 && Math.abs(angleOf(asm, "Shin")) > 1, `coxa ${angleOf(asm, "Coxa")} shin ${angleOf(asm, "Shin")} distance ${distance}`);
+      check("the swapped reach is within 0.05 mm and the loops stay closed", distance <= 0.05 && closureGapMm(asm, poseGround) <= 1e-4, `distance ${distance} gap ${closureGapMm(asm, poseGround).toExponential(3)}`);
+      check("the swapped frame uses the frame solve", swapped.keys[0]?.frame === true, String(swapped.keys[0]?.frame));
+    }
+  }
 }
 
 {
@@ -284,6 +310,7 @@ check(
       const goals = goalsOf(played) ?? [];
       check("a coupled base carries its pinion at -4 and its needle at 1", Math.abs(base) > 1 && Math.abs(pinion - (-4 * base)) < 0.05 && Math.abs(needle - base) < 0.05, `base ${base} pinion ${pinion} needle ${needle}`);
       check("goals names the reach and the plant on the coupled frame", goals.some((goal) => goal.kind === "reach" && goal.member === "Arm") && goals.some((goal) => goal.kind === "plant" && goal.member === "frame"), JSON.stringify(goals));
+      check("the coupling ratios go through the frame solve", played.keys[0]?.frame === true, String(played.keys[0]?.frame));
     }
   }
 }
@@ -320,4 +347,4 @@ if (failed) {
   console.error(`${failed} frame-solve checks failed`);
   process.exit(1);
 }
-console.log("pose frame: keyed body, clamp, one reach, rest bias, loop, coupling and timing ok");
+console.log("pose frame: keyed body, clamp, one reach, rest bias, loop, swapped shin, coupling and timing ok");
