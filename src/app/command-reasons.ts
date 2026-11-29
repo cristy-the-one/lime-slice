@@ -55,6 +55,19 @@ export function setPlantFacts(next: PlantFacts): void {
   plantFacts = next;
 }
 
+/** Why From contact cannot run. Null when a hinge or a slide can search at least one way. */
+export interface FromContactFacts {
+  reason: string | null;
+}
+
+const EMPTY_FROM_CONTACT: FromContactFacts = { reason: "From contact is a hinge or a slide." };
+let fromContactFacts: FromContactFacts = { ...EMPTY_FROM_CONTACT };
+
+/** Pose publishes this whenever the Joint panel is rebuilt. */
+export function setFromContactFacts(next: FromContactFacts): void {
+  fromContactFacts = next;
+}
+
 /** Pose publishes this whenever the animation panel is rebuilt, including before that panel is on screen. */
 export function setAnimationFacts(next: AnimationFacts): void {
   animationFacts = next;
@@ -145,6 +158,9 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "pose") return "Plant is in Pose.";
       if (!plantFacts.reachTool) return null;
       return plantFacts.reason;
+    case "pose-from-contact":
+      if (state.stage !== "pose") return "From contact is in Pose.";
+      return fromContactFacts.reason;
     case "pose-close-loop":
       if (state.stage !== "pose") return "Close loop is in Pose.";
       if (!loopFacts.jointTool) return "Close loop is in the Joint tool.";

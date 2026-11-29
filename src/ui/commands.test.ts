@@ -368,6 +368,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   '[data-fly="flyFeatures"]': ["preview"],
   '[data-fly="flyBed"]': ["prepare", "preview"],
   '[data-pose-action="plant"]': ["pose"],
+  '[data-pose-action="from-contact"]': ["pose"],
   '[data-pose-action="close-loop"]': ["pose"],
   '[data-pose-action="animation-play"]': ["pose"],
   '[data-pose-action="animation-stop"]': ["pose"],
@@ -832,6 +833,11 @@ check("pose-close-loop targets the Joint tool's Close loop button", closeLoop?.t
 const plantCommand = COMMANDS.find((command) => command.id === "pose-plant");
 check("pose-plant is Plant, in Tools, in Pose, with no key", !!plantCommand && plantCommand.label === "Plant" && plantCommand.group === "Tools" && JSON.stringify(plantCommand.when) === JSON.stringify(["pose"]) && !plantCommand.keys?.length);
 check("pose-plant targets the Reach panel's Plant button", plantCommand?.target === '[data-pose-action="plant"]');
+
+const fromContact = COMMANDS.find((command) => command.id === "pose-from-contact");
+check("pose-from-contact is From contact, in Tools, in Pose, with no key", !!fromContact && fromContact.label === "From contact" && fromContact.group === "Tools" && JSON.stringify(fromContact.when) === JSON.stringify(["pose"]) && !fromContact.keys?.length);
+check("pose-from-contact targets the Joint panel's From contact button", fromContact?.target === '[data-pose-action="from-contact"]');
+check("pose still builds from-contact", poseSource.includes(`"from-contact"`));
 
 const animationActions = ["animation-play", "animation-stop", "animation-keep", "animation-save", "animation-library"];
 check("pose still builds close-loop", poseSource.includes(`"close-loop"`));

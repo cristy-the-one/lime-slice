@@ -25,7 +25,8 @@ import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
 import { exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
-import { setAnimationFacts, setLoopFacts, setPlantFacts } from "./command-reasons.ts";
+import { setAnimationFacts, setFromContactFacts, setLoopFacts, setPlantFacts } from "./command-reasons.ts";
+import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
 import { PosePlayback } from "../pose-playback.ts";
 import type { AnimationResult, AnimationPart, PoseAnimation } from "../pose-anim.ts";
@@ -178,6 +179,9 @@ let animation: PoseAnimationState | null = null;
 /** "Until contact" (docs/plan-contact-poses.md): the solve running, and what the last one said, for the part it ran on. */
 let contactBusy = false;
 let contactNote: { object: string; text: string } | null = null;
+/** "From contact" (docs/plan-assist.md A5): the last offer, for the part the button ran on. The search sets `contactBusy`. */
+let fromContactNote: { object: string; text: string } | null = null;
+let fromContactRunning = false;
 let contactWorker: Worker | null = null;
 let contactJob = 0;
 /**
@@ -1001,10 +1005,15 @@ function publishAnimationFacts(): void {
 function publishPlantFacts(): void {
   setPlantFacts({ reachTool: state.stage === "pose" && tool === "reach", reason: state.stage === "pose" && tool === "reach" ? plantControlReason() : null });
 }
+function publishFromContactFacts(): void {
+  const row = state.stage === "pose" ? selected() : null;
+  const joint = row ? contactBody(row.assembly, row.member)?.joint : undefined;
+  setFromContactFacts({ reason: state.stage === "pose" ? fromContactBlock(joint) : "From contact is in Pose." });
+}
 function renderPanel(): void {
   publishAnimationFacts();
   const panel = document.querySelector<HTMLElement>("#posePanel");
-  if (!panel || state.stage !== "pose") { publishLoopFacts(); publishPlantFacts(); return; }
+  if (!panel || state.stage !== "pose") { publishLoopFacts(); publishPlantFacts(); publishFromContactFacts(); return; }
   // A Move field being typed in stays where it is: a rebuild that lands mid-typing (a late library read) keeps the number.
   const held = heldMoveCard(panel);
   if (held) for (const node of [...panel.childNodes]) { if (node !== held) node.remove(); }
@@ -1013,6 +1022,7 @@ function renderPanel(): void {
   if (held) keepMoveCard(held);
   publishLoopFacts();
   publishPlantFacts();
+  publishFromContactFacts();
 }
 function fillPanel(panel: HTMLElement): void {
   addText(panel, "h3", "Parts");
@@ -1162,6 +1172,7 @@ function fillPanel(panel: HTMLElement): void {
       field(panel, "Minimum mm", "min", joint.min, "Free"); field(panel, "Maximum mm", "max", joint.max, "Free");
     } else field(panel, "Cone °", "cone", joint.cone, "Free");
   }
+  fromContactSection(panel, row.assembly, row.member);
   if (tool === "joint") loopSection(panel, row);
   contactSection(panel, row.assembly, row.member);
   const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
@@ -1515,6 +1526,30 @@ function contactBody(assembly: Assembly, member: Member): Member | null {
   const driven = assembly.members.find((row) => row.object === body.body);
   return driven && drives(driven.joint) ? driven : null;
 }
+/** "From contact", beside Minimum and Maximum. Disabled, with the reason, when it cannot run. It does not move the joint. */
+function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Member): void {
+  const driven = contactBody(assembly, member);
+  const joint = driven?.joint;
+  const block = fromContactBlock(joint);
+  const actions = document.createElement("div"); actions.className = "pose-buttons"; actions.dataset.poseFromContact = ""; panel.append(actions);
+  const control = button(actions, "From contact", "from-contact");
+  const minBlock = joint && drives(joint) ? slideSideBlock(joint, -1) : null;
+  const maxBlock = joint && drives(joint) ? slideSideBlock(joint, 1) : null;
+  if (block) {
+    control.setAttribute("aria-disabled", "true");
+    control.dataset.tip = `From contact.\n${block}`;
+    control.title = block;
+  } else {
+    const sides = [minBlock ? `Minimum: ${minBlock}` : "", maxBlock ? `Maximum: ${maxBlock}` : ""].filter(Boolean);
+    control.dataset.tip = ["Set Minimum and Maximum to the first contact each way. The angle or travel stays put. One Undo.", ...sides].join("\n");
+  }
+  if (contactBusy) control.disabled = true;
+  control.setAttribute("aria-pressed", String(fromContactRunning));
+  const said = fromContactNote?.object === member.object ? fromContactNote.text : "";
+  const waiting = !said && !block ? [minBlock ? `Minimum: ${minBlock}` : "", maxBlock ? `Maximum: ${maxBlock}` : ""].filter(Boolean).join(" ") : "";
+  const line = said || block || waiting;
+  if (line) { const note = addText(panel, "p", line); note.dataset.poseFromContactNote = ""; note.setAttribute("role", "status"); }
+}
 /** "Until contact", one button for each way, and what the last press found. */
 function contactSection(panel: HTMLElement, assembly: Assembly, member: Member): void {
   const body = contactBody(assembly, member);
@@ -1570,6 +1605,17 @@ async function solveContact(job: ContactJob): Promise<ContactJobReply> {
     worker.postMessage(job, job.parts.map((part) => part.positions.buffer as ArrayBuffer));
   });
 }
+/** Plate meshes in their CAD frames, up by their seat, as Until contact and From contact hand them to the worker. */
+function contactParts(assembly: Assembly): ContactJob["parts"] {
+  return assembly.members.flatMap((member) => {
+    const part = state.plate.objects.find((item) => item.id === member.object);
+    if (!part || part.sourcePos.length < 9) return [];
+    const seat = meshSeat(part.bytes) ?? 0, positions = new Float32Array(part.sourcePos);
+    if (seat) for (let i = 2; i < positions.length; i += 3) positions[i] += seat;
+    const chordMm = contactChord(part);
+    return [{ object: part.id, positions, ...(chordMm ? { chordMm } : {}) }];
+  });
+}
 /**
  * Drive the selected part's joint (with its train) until a part it moves first touches another, by the shared solve
  * (src/contact.ts, the same as model_place {until}), and move it there: one Undo. Nothing moves when nothing is met.
@@ -1580,15 +1626,7 @@ async function untilContact(dir: 1 | -1): Promise<void> {
   const object = row.member.object, assembly = row.assembly;
   if (!contactBody(assembly, row.member)) return;
   const nameOf = (id: string) => state.plate.objects.find((part) => part.id === id)?.name ?? id;
-  const parts = assembly.members.flatMap((member) => {
-    const part = state.plate.objects.find((item) => item.id === member.object);
-    if (!part || part.sourcePos.length < 9) return [];
-    // The plate mesh in its CAD frame, up by its seat, as the animation and the clash check take it.
-    const seat = meshSeat(part.bytes) ?? 0, positions = new Float32Array(part.sourcePos);
-    if (seat) for (let i = 2; i < positions.length; i += 3) positions[i] += seat;
-    const chordMm = contactChord(part);
-    return [{ object: part.id, positions, ...(chordMm ? { chordMm } : {}) }];
-  });
+  const parts = contactParts(assembly);
   const poses = assembly.members.flatMap((member) => { const pose = poseOf(member.object); return pose ? [[member.object, pose] as [string, Affine]] : []; });
   const job: ContactJob = { id: ++contactJob, assembly: structuredClone(assembly), poses, parts, object, dir, names: assembly.members.map((member) => [member.object, nameOf(member.object)]) };
   contactBusy = true; contactNote = null; contactExact = null; renderPanel();
@@ -1620,6 +1658,69 @@ async function untilContact(dir: 1 | -1): Promise<void> {
   const before = structuredClone(assembly);
   editAssembly(answer.assembly);
   if (offer) { contactExact = { object, before, after: JSON.stringify(liveAssemblies().find((item) => item.id === assembly.id)), answer }; renderPanel(); }
+}
+/** The palette's From contact, and the Joint panel's button. Opens the Joint tool, then runs the search. */
+export function runPoseFromContact(): void {
+  if (state.stage !== "pose") return;
+  if (!view) showPose();
+  if (tool !== "joint") setTool("joint");
+  void fromContact();
+}
+/**
+ * Offer Minimum and Maximum from the first contact each way. The joint's angle or travel is not written.
+ * One `replaceMember`, so one Ctrl+Z puts both fields back.
+ */
+async function fromContact(): Promise<void> {
+  const row = selected();
+  if (!row || contactBusy) return;
+  const object = row.member.object, assembly = row.assembly;
+  const driven = contactBody(assembly, row.member);
+  const joint = driven?.joint;
+  const block = fromContactBlock(joint);
+  if (!driven || !joint || !drives(joint) || block) {
+    fromContactNote = { object, text: block ?? FROM_CONTACT_JOINT };
+    renderPanel();
+    return;
+  }
+  const dirs = ([-1, 1] as const).filter((dir) => !slideSideBlock(joint, dir));
+  if (!dirs.length) { fromContactNote = { object, text: FROM_CONTACT_NO_LIMIT }; renderPanel(); return; }
+  const nameOf = (id: string) => state.plate.objects.find((part) => part.id === id)?.name ?? id;
+  const valueBefore = jointAt(joint);
+  const answers = new Map<1 | -1, ContactAnswer | { reason: string }>();
+  const times: string[] = [];
+  contactBusy = true; fromContactRunning = true; fromContactNote = null; contactBusyText = "Finding limits…"; renderPanel();
+  try {
+    for (const dir of dirs) {
+      const poses = assembly.members.flatMap((member) => { const pose = poseOf(member.object); return pose ? [[member.object, pose] as [string, Affine]] : []; });
+      const job: ContactJob = { id: ++contactJob, assembly: structuredClone(assembly), poses, parts: contactParts(assembly), object, dir, names: assembly.members.map((member) => [member.object, nameOf(member.object)]) };
+      const reply = await solveContact(job);
+      answers.set(dir, reply.answer);
+      times.push(`${dir}:${Math.round(reply.ms)}`);
+    }
+  } catch (error) {
+    contactBusy = false; fromContactRunning = false; contactBusyText = null;
+    fromContactNote = { object, text: error instanceof Error ? error.message : String(error) };
+    renderPanel();
+    return;
+  }
+  contactBusy = false; fromContactRunning = false; contactBusyText = null;
+  document.querySelector("#posePanel")?.setAttribute("data-from-contact-ms", times.join(","));
+  if (state.stage !== "pose") return;
+  const now = liveAssemblies().find((item) => item.id === assembly.id);
+  if (!now || JSON.stringify(now) !== JSON.stringify(assembly)) {
+    fromContactNote = { object, text: "The assembly changed while contact was being found. Press From contact again." };
+    renderPanel();
+    return;
+  }
+  const side = (dir: 1 | -1) => slideSideBlock(joint, dir) ? { kind: "skip" as const } : { kind: "answer" as const, answer: answers.get(dir)! };
+  const plan = limitsFromSides(joint, side(-1), side(1), nameOf(driven.object));
+  if (!plan.write || jointAt(plan.joint) !== valueBefore) { fromContactNote = { object, text: plan.text }; renderPanel(); return; }
+  const checked = readJoint(plan.joint);
+  if (!checked || jointAt(checked) !== valueBefore) { fromContactNote = { object, text: "Check the axis, limits and current angle; the joint was not changed." }; renderPanel(); return; }
+  const member = now.members.find((item) => item.object === driven.object);
+  if (!member) return;
+  fromContactNote = { object, text: plan.text };
+  replaceMember(now, { ...member, joint: checked });
 }
 /**
  * "Exact contact": the kernel's contact from the last answer on curved faces (`kernelContact`, the same as model_place
@@ -2042,6 +2143,7 @@ function panelClick(event: Event): void {
   }
   if (action === "select" && target.dataset.object) { pick(target.dataset.object); return; }
   if (action === "contact-back" || action === "contact-on") { void untilContact(action === "contact-on" ? 1 : -1); return; }
+  if (action === "from-contact") { if (target.getAttribute("aria-disabled") === "true") return; void fromContact(); return; }
   if (action === "contact-exact") { void exactContact(); return; }
   if (action === "couple-declared") { coupleDeclared(); return; }
   if (action === "couple-type") {
