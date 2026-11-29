@@ -24,7 +24,7 @@ import { createReinforceVolumeScene, type ShownReinforceVolume } from "./reinfor
 import type { ReinforceDisk } from "./reinforcement";
 import type { SeamDisk } from "./seam-paint";
 import type { PaintDisk, PaintKind, Vec3 } from "./support-paint";
-import { beltArrowRun, beltStripLength, tiltPose, type BeltSettings } from "./belt";
+import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltArrowRun, beltPlaneHeight, beltStripLength, tiltPose, type BeltSettings } from "./belt";
 import { arrowHeading, beltArrowGeometry, planeLean } from "./belt-scene";
 import { hexToThree, themeColors } from "./theme";
 import { hoverDrawer, mountHover } from "./hover";
@@ -224,7 +224,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     color: hexToThree(colors.amber),
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.22,
+    opacity: BELT_PLANE_FILL,
     depthWrite: false,
   });
   const tilt = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), tiltMat);
@@ -235,7 +235,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
       new THREE.Vector3(0.5, 0.5, 0),
       new THREE.Vector3(-0.5, 0.5, 0),
     ]),
-    new THREE.LineBasicMaterial({ color: hexToThree(colors.amber) }),
+    new THREE.LineBasicMaterial({ color: hexToThree(colors.amber), transparent: true, opacity: BELT_PLANE_EDGE, depthWrite: false }),
   );
   tiltEdge.raycast = () => undefined;
   tilt.add(tiltEdge);
@@ -676,7 +676,9 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     triad.position.set(0, 0.2, 0);
     if (belt && strip) {
       const runY = Math.min(spanY, bedY);
-      const pose = tiltPose(spanX, bedZ, belt.angleDeg);
+      const boxes = plateEntries.length > 0 ? plateEntries : meshBounds ? [meshBounds] : [];
+      const top = boxes.length ? Math.max(...boxes.map((b) => b.max[2])) : null;
+      const pose = tiltPose(spanX, beltPlaneHeight(bedZ, top), belt.angleDeg);
       tilt.visible = true;
       tilt.scale.set(spanX, pose.slopeMm, 1);
       tilt.rotation.set(pose.rotationX, 0, 0);

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyPose } from "../src/model-space.ts";
 import { fakeEngine } from "./engine.ts";
+import { KIND_GUIDES } from "./guides.ts";
 import { Session } from "./session.ts";
 import { validateTool } from "./schema.ts";
 
@@ -87,6 +88,44 @@ assert.ok("distanceMm" in shortReach && !Object.hasOwn(shortReach, "moved"));
 assert.equal((await rig.call("model_place", { object: finger, x: 10, reply: "angles" })).ok, false);
 assert.equal((await rig.call("model_place", { objects: [finger], to: base, reply: "angles" })).ok, false);
 
+// A part's unique name is an object, as an animation key already accepts one. An id still wins, and the id reply is unchanged.
+{
+  const names = new Session(fakeEngine());
+  const made = async (dx: number, name: string) => String((await names.call("solid_new", { primitive: "box", dx, dy: dx, dz: dx, name })).object);
+  const pinA = await made(4, "Pin");
+  const pinB = await made(5, "Pin");
+  const cap = await made(6, "Cap");
+  assert.equal(pinA, "obj_1");
+  assert.equal(pinB, "obj_2");
+  assert.equal(cap, "obj_3");
+  const byId = await names.call("model_place", { object: cap, x: 12 });
+  assert.equal(JSON.stringify(byId), JSON.stringify({
+    ok: true, pose: "assembled", x: 12, y: 0, z: 0, turnX: 0, turnY: 0, turnZ: 0, frame: "model",
+    assembledMm: { min: [9, -3, 0], max: [15, 3, 6] },
+    note: "Assembled pose set. The print layout is unchanged. Numbers in later model_probe, model_apply and model_edit calls are read in model space, so they move with the pose, and model_describe, faces_find, edges_find and surface_at answer there too; frame:\"part\" keeps both in the part's own frame.",
+  }));
+  const twin = new Session(fakeEngine());
+  await twin.call("solid_new", { primitive: "box", dx: 4, dy: 4, dz: 4, name: "Pin" });
+  await twin.call("solid_new", { primitive: "box", dx: 5, dy: 5, dz: 5, name: "Pin" });
+  await twin.call("solid_new", { primitive: "box", dx: 6, dy: 6, dz: 6, name: "Cap" });
+  const byName = await twin.call("model_place", { object: "Cap", x: 12 });
+  assert.equal(byName.ok, true, JSON.stringify(byName));
+  assert.equal(JSON.stringify(byName), JSON.stringify(byId));
+  const ambiguous = await twin.call("model_place", { object: "Pin", x: 1 });
+  assert.equal(ambiguous.ok, false, JSON.stringify(ambiguous));
+  assert.equal(ambiguous.code, "bad-argument");
+  assert.match(String(ambiguous.reason), /obj_1/);
+  assert.match(String(ambiguous.reason), /obj_2/);
+  const missing = await twin.call("model_place", { object: "Nope", x: 1 });
+  assert.equal(missing.code, "no-object");
+  await names.call("object_select", { object: pinA, name: "obj_3" });
+  const idWins = await names.call("model_place", { object: "obj_3", x: 4 });
+  assert.equal(idWins.ok, true, JSON.stringify(idWins));
+  assert.equal(idWins.x, 4);
+  assert.deepEqual(idWins.assembledMm, { min: [1, -3, 0], max: [7, 3, 6] });
+  assert.ok(KIND_GUIDES.pose.includes("unique name"), "the pose guide names a unique part name");
+}
+console.log("MCP pose: joint, turn, reach, readback, refusals and undo ok");
 // P3 (docs/plan-plant-move.md, sections 5 and 6): model_place {reach:{plant}} on the fake engine.
 // The three-hinge chain is the arm in src/pose-plant.test.ts: fixed body, hinges 10 mm apart, axis +Z, limits ±170.
 const arm = new Session(fakeEngine());
