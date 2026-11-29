@@ -164,6 +164,8 @@ fn hostile_input_does_not_panic() {
     assert!(preview(open.as_bytes()).image().is_none());
 }
 
+// `preview` stops at READ_BUDGET (500 ms). These two tests call `read_preview`
+// so a slow runner can still hash the file, and a zero budget can stop it.
 #[test]
 fn a_large_valid_file_reads_and_hashes() {
     let huge = large_valid_file();
