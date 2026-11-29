@@ -46,7 +46,8 @@ import { snapStep } from "../gizmo-math";
 import { fx } from "../app/fx";
 import { MODEL_BUILDING, modelActionsShownBusy } from "../app/model/actions";
 import { state } from "../app/state";
-import { closeModelCheck, modelCheckNote, mountModelCheck, openModelCheck, queueModelCheck, refreshModelCheck as rerunModelCheck } from "./model-check-panel.ts";
+import { actionReason } from "../app/command-reasons.ts";
+import { closeModelCheck, modelCheckNote, openPrepareCheck, queueModelCheck, refreshModelCheck as rerunModelCheck } from "./model-check-panel.ts";
 import { evaluate, type Params } from "../modeling/expr.ts";
 import { appParamMessage, isPlainNumber, PATH_KEY } from "../modeling/params.ts";
 import { revealParameters } from "./parameters.ts";
@@ -393,7 +394,7 @@ let wpGrab: readonly number[] | null = null;
 /** Put each tool's shortcut in its tip. A tool with no shortcut keeps the name and no empty key slot. */
 export function refreshModelRailTips() {
   for (const button of document.querySelectorAll<HTMLElement>("#railModel button, #railModelFoot button")) {
-    const command = COMMANDS.find((item) => item.keys && item.target && button.matches(item.target));
+    const command = COMMANDS.find((item) => item.keys && ((item.target && button.matches(item.target)) || button.dataset.command === item.id));
     const owned = command ? shortcutOf(command) : undefined;
     const key = owned && !shortcutShadowed(owned) ? owned : undefined;
     if (key) button.setAttribute("aria-keyshortcuts", key);
@@ -587,6 +588,11 @@ export function mountModelChrome(next: ModelChromeHooks) {
         if (why) pushToast(why, "info");
         return;
       }
+      // Check's list is in Prepare. This button opens that list.
+      if (toolButton.dataset.tool === "check") {
+        openPrepareCheck();
+        return;
+      }
       toggleTool(toolButton.dataset.tool as ModelTool);
       return;
     }
@@ -619,11 +625,7 @@ export function mountModelChrome(next: ModelChromeHooks) {
     }
   });
   document.querySelector("#modelCancel")?.addEventListener("click", () => closeTool());
-  // --- A7 model check ---
-  mountModelCheck({
-    source: () => hooks?.checkSource() ?? null,
-    noteChanged: () => refreshNote(),
-  });
+  // Check's list lives in Prepare. Model's button opens it.
   document.querySelector("#modelPanel")?.addEventListener("change", (ev) => {
     // An open card hears its own fields.
     if (card) return;
@@ -1125,8 +1127,6 @@ function toggleTool(next: ModelTool, editing = false) {
   // With nothing open, the view goes to where the new solid lands.
   if (next === "create" && !hooks?.solidBox()) hooks?.frameNewSolid(fieldPrimitive());
   hooks?.paramsChanged();
-  // --- A7 model check --- after the panel is shown, so the note it writes is the one on screen.
-  if (next === "check") openModelCheck();
   document.dispatchEvent(new CustomEvent("lime-nurbs"));
 }
 
@@ -2455,6 +2455,18 @@ function refreshTools() {
   const legal = hooks?.splitLegal() ?? false;
   document.querySelectorAll<HTMLButtonElement>(".model-tool[data-tool]").forEach((button) => {
     const id = button.dataset.tool ?? "";
+    if (id === "check") {
+      button.dataset.tipIdle ??= button.dataset.tip ?? "";
+      const reason = actionReason("model-check");
+      button.disabled = false;
+      button.setAttribute("aria-disabled", reason ? "true" : "false");
+      button.classList.toggle("is-disabled", !!reason);
+      const idle = button.dataset.tipIdle.split("\n")[0] ?? button.dataset.tipIdle;
+      button.dataset.tip = reason ? `${idle}\n${reason}` : idle;
+      if (reason) button.title = reason;
+      else button.removeAttribute("title");
+      return;
+    }
     button.dataset.tipIdle ??= button.dataset.tip ?? "";
     const held = locked != null && id !== "create" && id !== "check";
     const viewOnly = !editable && !KEEPS_SOLID.has(id) && !(sheetMode && SHEET_TOOLS.has(id));

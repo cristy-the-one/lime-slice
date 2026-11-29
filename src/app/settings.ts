@@ -35,6 +35,7 @@ import { activeHeat, loadMachineLibrary } from "./machine-library";
 import { beltStamp, fieldHeat, machineChipLabel, machinePickHtml, machineSectionHtml } from "../ui/machine-library";
 import { prusaSummary, rememberPrusaForm, syncSendButtons } from "./prusa-actions";
 import { noteEdit } from "./history";
+import { clearSuggestedPartPercent, suggestedPartPercent } from "../scale-fill.ts";
 import { alignHtml } from "./align-ui";
 import { loadProfileLibrary } from "./profile-library";
 import { settingMatches } from "../ui/settings-search";
@@ -284,6 +285,7 @@ export function renderChrome() {
   session.supportUi?.refresh();
   fx.syncPreviewPending?.();
   paintModelExport();
+  scheduleOrient();
 }
 
 /** File → Export… stays visible. An empty plate greys it and says why. */
@@ -795,6 +797,18 @@ function refreshObjectPlace() {
   if (!slot || slot.contains(document.activeElement)) return;
   // The same markup the panel's own draw puts here, built by this module with its values escaped.
   setHtml(slot, raw(objectPlaceHtml()));
+  scheduleOrient();
+}
+
+/** Orient's rows load with the scorer, after the panel is on screen, so the first chunk does not carry it. */
+let orientTicket = 0;
+function scheduleOrient(): void {
+  if (!document.querySelector("#orientSection")) return;
+  const mine = ++orientTicket;
+  void import("./orient-ui.ts").then(({ paintOrient }) => {
+    if (mine !== orientTicket) return;
+    paintOrient();
+  });
 }
 
 /** A row to close the holes of the selected mesh, once its open edges have been counted and there are some. */
@@ -983,12 +997,13 @@ function objectPlaceHtml(): string {
   const z0 = b.min[2].toFixed(1).replace(/^-0\.0$/, "0.0");
   const selectedNotes = limit(b);
   const euler = orientEuler(state.orient);
+  const scaleShown = suggestedPartPercent() ?? Math.round(state.partScale * 100);
   return `
     ${selectedNotes.length ? `<div class="meta warn-text">${selectedNotes.join("; ")}</div>` : ""}
     <div class="grid3" id="placeXY" data-bed-z="${z0}">
       <label class="setting" data-label="position x" data-keywords="placement move bed offset"><span class="scrub-label" data-scrub="x">X mm</span><input id="placeX" type="number" step="0.1" value="${cx}" aria-label="Position X" /></label>
       <label class="setting" data-label="position y" data-keywords="placement move bed offset"><span class="scrub-label" data-scrub="y">Y mm</span><input id="placeY" type="number" step="0.1" value="${cy}" aria-label="Position Y" /></label>
-      <label class="setting" data-label="scale %" data-keywords="placement size percent"><span class="scrub-label" data-scrub="scale">Scale %</span><input id="partScale" type="number" min="10" max="400" step="5" value="${Math.round(state.partScale * 100)}" /></label>
+      <label class="setting" data-label="scale %" data-keywords="placement size percent"><span class="scrub-label" data-scrub="scale">Scale %</span><input id="partScale" type="number" min="10" max="400" step="5" value="${scaleShown}" /></label>
     </div>
     <details class="subgroup" id="objPoseGroup" data-sub="object-pose"${subgroupOpen("object-pose") ? " open" : ""}>
       <summary><span>Rotation and alignment</span><span class="subgroup-sum">${poseSummary(euler)}</span></summary>
@@ -999,6 +1014,7 @@ function objectPlaceHtml(): string {
       <label class="setting" data-label="rotation z" data-keywords="turn angle degrees gizmo"><span class="scrub-label" data-scrub="rz">Rz °</span><input id="placeRz" type="number" step="0.1" value="${formatDeg(euler.rz)}" aria-label="Rotation Z" /></label>
     </div>
     ${alignHtml(state.plate.objects.filter((obj) => obj.id !== state.plate.selectedId).map((obj) => ({ id: obj.id, name: obj.name })))}
+    <div id="orientSection" class="orient" role="group" aria-label="Orient"></div>
       </div>
     </details>
     ${pivotChainHtml(selected)}
@@ -1815,6 +1831,7 @@ export function onSettings(ev: Event) {
   }
   if (t.closest("[data-override-card]")) return;
   if (t.id === "partScale") {
+    clearSuggestedPartPercent();
     noteEdit();
     markProjectDirty();
     state.partScale = (Number(t.value) || 100) / 100;
