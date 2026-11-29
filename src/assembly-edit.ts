@@ -752,9 +752,11 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   w.remember("Pose");
   w.setAssemblies(assemblies.map((row) => row.id === original.id ? assembly! : row));
   const moved = w.writeSolved(assembly, "", input.reply !== "angles");
-  // A plant can turn a joint past the dragged chain (the ankle, under the knee). Those changed angles belong in the reply too.
+  // A plant can turn a joint past the dragged chain (the ankle, under the knee), and a reach that closes a loop turns
+  // the joints the loop sets. Those changed angles belong in the reply too.
   const chainIds = [...poseChain([assembly], obj.id)];
-  const watched = plantReply ? [...new Set([...chainIds, ...assembly.members.map((row) => row.object)])] : chainIds;
+  const watchAll = plantReply !== undefined || (reach !== undefined && (assembly.closures?.length ?? 0) > 0);
+  const watched = watchAll ? [...new Set([...chainIds, ...assembly.members.map((row) => row.object)])] : chainIds;
   const angles: ({ object: string; angle: number } | { object: string; travel: number })[] = watched.flatMap((id) => {
     const joint = assembly!.members.find((row) => row.object === id)?.joint;
     const before = original.members.find((row) => row.object === id)?.joint;
