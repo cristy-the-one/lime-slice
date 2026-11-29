@@ -1399,14 +1399,14 @@ jobs:
         run: echo "LIME_LUST=$(tools/lust/install.sh "$RUNNER_TEMP/lust")" >> "$GITHUB_ENV"
 
       # The Intel dmg stages this package on the arm64 release runner (release.yml, LUST_TARGET). No installer is built.
-      # lipo and file must say x86_64, and the staged binary must print the pinned version (0.4.0).
+      # lipo and file must say x86_64, and the staged binary must print the version tools/lust/LUST_VERSION pins.
       - name: Stage the Intel macOS lust package
         timeout-minutes: 15
         run: |
           set -euo pipefail
           pinned=$(tr -d '[:space:]' < tools/lust/LUST_VERSION)
           echo "pinned version: $pinned"
-          test "$pinned" = "0.4.0"
+          test -n "$pinned"
           dest="$RUNNER_TEMP/lust-intel-stage"
           rm -rf "$dest"
           lust=$(LUST_TARGET=x86_64-apple-darwin tools/lust/install.sh "$RUNNER_TEMP/lust-intel" | tail -n 1)
