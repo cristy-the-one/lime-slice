@@ -1,42 +1,37 @@
 /**
- * The Check panel: a worker runs the print check, and a row frames its box.
- * This module does not import the modeler. The chrome supplies the mesh.
- * --- A7 model check ---
+ * The Check list, in Prepare, for the selected part. A row frames its box.
+ * A bad row's button opens that finding's tool. The list itself changes nothing.
+ * --- A4 Check in Prepare ---
  */
 import { fx } from "../app/fx.ts";
 import { loadMachineLibrary } from "../app/machine-library.ts";
 import { state } from "../app/state.ts";
+import { placeObject } from "../plate.ts";
 import { PROBE_WAIT_MS } from "../model-feasibility.ts";
-import { defaultThinMm, type CheckRow, type ModelCheckReport } from "../model-check.ts";
-import { boxUnder, type Affine } from "../model-space.ts";
+import { defaultThinMm, printFrame, type CheckRow, type ModelCheckReport, type MmBox } from "../model-check.ts";
 import { selection } from "./machine-library.ts";
 import { setInspectCheck } from "./model-inspect.ts";
+import { fillPartPercent } from "../scale-fill.ts";
 
-export interface CheckSource {
-  /** The mesh, in its own frame: the open solid, or a plate mesh when Model has no solid. */
-  positions: Float32Array;
-  /** That frame into model space, where the outline is drawn. */
-  toModel: Affine;
-}
+const NOTHING = "Nothing to check.";
 
-export interface ModelCheckMount {
-  source(): CheckSource | null;
-  /** The note changed. The chrome paints it. */
-  noteChanged(): void;
-}
-
-let mount: ModelCheckMount | null = null;
 let worker: Worker | null = null;
-/** --- D31. The check the worker is running, if any: closing Check or a new solid stops it. */
+/** The check the worker is running. Closing Check or a new part stops it. */
 let running = 0;
 let serial = 0;
 let timer = 0;
 let rows: CheckRow[] = [];
-let pose: Affine | null = null;
-let note = "";
+let open = false;
+let mounted = false;
 
 export function modelCheckNote(): string {
   return note;
+}
+
+let note = "";
+
+export function prepareCheckOpen(): boolean {
+  return open;
 }
 
 /** The check's worker, started on first use and again after it failed or was stopped. */
@@ -48,7 +43,6 @@ function checkWorker(): Worker {
     if (ev.data.id !== serial) return;
     applyReport(ev.data.report);
   };
-  // --- D31. A worker that fails says so, instead of leaving "Checking this solid…" on screen.
   const failed = (why: string) => {
     if (worker === made) worker = null;
     made.terminate();
@@ -57,7 +51,7 @@ function checkWorker(): Worker {
     if (!shown) return;
     rows = [];
     render([]);
-    setNote(`The check stopped: ${why}. Change the thin wall or the solid to try again.`);
+    setNote(`The check stopped: ${why}. Change the thin wall or the part to try again.`);
   };
   made.onerror = (ev) => {
     ev.preventDefault();
@@ -68,7 +62,6 @@ function checkWorker(): Worker {
   return made;
 }
 
-/** Stop a check still running: its answer would be thrown away, and a big part keeps a core busy. */
 function stopRunning() {
   if (!running || !worker) return;
   worker.terminate();
@@ -76,26 +69,140 @@ function stopRunning() {
   running = 0;
 }
 
-export function mountModelCheck(next: ModelCheckMount) {
-  mount = next;
-  document.querySelector("#modelCheckList")?.addEventListener("click", (ev) => {
-    const button = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>("[data-check-row]") : null;
+function panel(): HTMLElement | null {
+  return document.querySelector<HTMLElement>("#prepareCheck");
+}
+
+/** Build the list once, on the Prepare view, and keep it there. */
+export function mountPrepareCheck() {
+  if (mounted) return;
+  const host = document.querySelector("#prepareBody");
+  if (!host) return;
+  mounted = true;
+  const root = document.createElement("div");
+  root.id = "prepareCheck";
+  root.className = "prepare-check";
+  root.hidden = true;
+  root.setAttribute("role", "region");
+  root.setAttribute("aria-label", "Check");
+  root.innerHTML = `
+    <div class="prepare-check-head">
+      <span>Check</span>
+      <button class="btn" id="prepareCheckClose" type="button">Done</button>
+    </div>
+    <label class="prepare-check-thin"><span>Thin wall</span><input id="prepareThin" type="number" step="0.05" min="0.05" max="20" value="0.8" aria-label="Thin wall, mm"></label>
+    <p class="prepare-check-note" id="prepareCheckNote" role="status"></p>
+    <div class="model-check-list" id="prepareCheckList" role="list" aria-label="Check"></div>`;
+  host.append(root);
+  root.querySelector("#prepareCheckClose")?.addEventListener("click", () => closeModelCheck());
+  root.querySelector("#prepareThin")?.addEventListener("input", () => queueModelCheck(true));
+  root.querySelector("#prepareThin")?.addEventListener("change", () => queueModelCheck(false));
+  root.querySelector("#prepareCheckList")?.addEventListener("click", (ev) => {
+    const target = ev.target instanceof Element ? ev.target : null;
+    const fix = target?.closest<HTMLButtonElement>("[data-check-fix]");
+    if (fix) {
+      const index = Number(fix.dataset.checkFix);
+      const row = rows[index];
+      if (row) openFix(row);
+      return;
+    }
+    const button = target?.closest<HTMLButtonElement>("[data-check-row]");
     const index = Number(button?.dataset.checkRow);
     const row = rows[index];
-    if (!button || !row || !pose) return;
-    const box = boxUnder(row.box, pose);
-    fx.model?.setCheckBox(box);
-    fx.model?.frame(box);
-    document.querySelectorAll<HTMLButtonElement>("#modelCheckList [data-check-row]").forEach((item) => {
+    if (!button || !row) return;
+    frameRow(row);
+    document.querySelectorAll<HTMLButtonElement>("#prepareCheckList [data-check-row]").forEach((item) => {
       item.setAttribute("aria-pressed", item === button ? "true" : "false");
     });
   });
 }
 
-/** Check opened: the threshold starts at twice the selected machine's nozzle, then the check runs. */
-export function openModelCheck() {
-  const input = document.querySelector<HTMLInputElement>("#modelThin");
-  if (input) input.value = String(defaultThinMm(state.profile.nozzleDiameter));
+function selectedObject() {
+  return state.plate.objects.find((obj) => obj.id === state.plate.selectedId) ?? null;
+}
+
+/** The part as it prints, or null when it has no triangle. */
+function printedPositions(): Float32Array | null {
+  const obj = selectedObject();
+  if (!obj || obj.sourcePos.length < 9) return null;
+  return printFrame(obj.sourcePos, obj.orient, obj.partScale).positions;
+}
+
+/** The row's box where the part sits on the bed. The check's boxes are in the print frame, which does not include the bed move. */
+function boxOnBed(box: MmBox): { min: [number, number, number]; max: [number, number, number] } {
+  const obj = selectedObject();
+  const fit = rows.find((row) => row.kind === "fit");
+  if (!obj || !fit) return { min: [...box.min], max: [...box.max] };
+  const placed = placeObject(obj, state.profile.bedX, state.profile.bedY).bounds;
+  const shift = [0, 1, 2].map((axis) => placed.min[axis]! - fit.box.min[axis]!) as [number, number, number];
+  return {
+    min: [box.min[0]! + shift[0], box.min[1]! + shift[1], box.min[2]! + shift[2]],
+    max: [box.max[0]! + shift[0], box.max[1]! + shift[1], box.max[2]! + shift[2]],
+  };
+}
+
+function frameRow(row: CheckRow) {
+  const box = boxOnBed(row.box);
+  fx.prepare?.setCheckBox(box);
+  fx.prepare?.frameBounds(box);
+}
+
+function framePart() {
+  const obj = selectedObject();
+  if (!obj) return;
+  const bounds = placeObject(obj, state.profile.bedX, state.profile.bedY).bounds;
+  fx.prepare?.setCheckBox(bounds);
+  fx.prepare?.frameBounds(bounds);
+}
+
+function showTool(name: "paint" | "rotate" | "scale") {
+  const button = document.querySelector<HTMLButtonElement>(`#toolRail button.tool[data-tool="${name}"]`);
+  if (!button || button.getAttribute("aria-disabled") === "true") return;
+  if (button.getAttribute("aria-pressed") !== "true") button.click();
+}
+
+/** The percent the Scale field shows for this multiplier, without rounding it onto the field's step. */
+function percentFor(factor: number): number {
+  return Math.round(state.partScale * factor * 100 * 1e6) / 1e6;
+}
+
+function openFix(row: CheckRow) {
+  if (row.kind === "overhang" || row.kind === "ceiling") {
+    frameRow(row);
+    showTool("paint");
+    return;
+  }
+  if (row.kind === "island") {
+    framePart();
+    showTool("rotate");
+    return;
+  }
+  if (row.kind === "fit") {
+    if (!row.bad || row.scale == null) return;
+    framePart();
+    fillPartPercent(percentFor(row.scale));
+    showTool("scale");
+    return;
+  }
+  if (row.kind === "thin") {
+    const id = state.plate.selectedId;
+    if (!id) return;
+    void import("../app/model.ts").then(({ requestSplitPrint }) => requestSplitPrint(id));
+  }
+}
+
+/** Open the one list for the selected part, or for `objectId` after selecting it. From Model, this is Prepare. */
+export function openPrepareCheck(objectId?: string) {
+  mountPrepareCheck();
+  if (objectId && state.plate.objects.some((obj) => obj.id === objectId) && state.plate.selectedId !== objectId) {
+    fx.selectPlateObject?.(objectId);
+  }
+  if (state.stage !== "prepare") document.querySelector<HTMLButtonElement>("#tabPrepare")?.click();
+  const root = panel();
+  if (root) root.hidden = false;
+  const input = document.querySelector<HTMLInputElement>("#prepareThin");
+  if (!open && input) input.value = String(defaultThinMm(state.profile.nozzleDiameter));
+  open = true;
   queueModelCheck(false);
 }
 
@@ -103,15 +210,20 @@ export function closeModelCheck() {
   serial += 1;
   stopRunning();
   window.clearTimeout(timer);
+  open = false;
   note = "";
   rows = [];
-  pose = null;
+  const root = panel();
+  if (root) root.hidden = true;
   render([]);
-  fx.model?.setCheckBox(null);
+  fx.prepare?.setCheckBox(null);
+  const status = document.querySelector("#prepareCheckNote");
+  if (status) status.textContent = "";
 }
 
-/** The solid on screen changed while Check stays open. The threshold is left as it is. */
+/** The part on screen changed while Check stays open. The threshold is left as it is. */
 export function refreshModelCheck() {
+  if (!open) return;
   queueModelCheck(false);
 }
 
@@ -122,7 +234,7 @@ export function queueModelCheck(typed: boolean) {
   else runCheck();
 }
 
-/** --- D31. The typed thin wall, or why it cannot be used: empty, 0, negative, or past 20 mm is said, not clamped. */
+/** The typed thin wall, or why it cannot be used: empty, 0, negative, or past 20 mm is said, not clamped. */
 export function thinWallMm(text: string): number | string {
   const value = text.trim() === "" ? NaN : Number(text);
   if (!Number.isFinite(value)) return "Type a thin wall in millimetres.";
@@ -135,10 +247,10 @@ const THIN_MIN = 0.05;
 const THIN_MAX = 20;
 
 function runCheck() {
+  if (!open) return;
   const id = ++serial;
-  const source = mount?.source() ?? null;
-  fx.model?.setCheckBox(null);
-  const input = document.querySelector<HTMLInputElement>("#modelThin");
+  fx.prepare?.setCheckBox(null);
+  const input = document.querySelector<HTMLInputElement>("#prepareThin");
   const thin = thinWallMm(input?.value ?? String(defaultThinMm(state.profile.nozzleDiameter)));
   if (typeof thin === "string") input?.setAttribute("aria-invalid", "true");
   else input?.removeAttribute("aria-invalid");
@@ -149,41 +261,46 @@ function runCheck() {
     setNote(thin);
     return;
   }
-  if (!source || source.positions.length < 9) {
-    pose = null;
+  const positions = printedPositions();
+  if (!positions) {
     rows = [];
     render([]);
-    setNote("Open a solid to check it.");
+    setNote(selectedObject() ? NOTHING : "Select a part to check.");
     return;
   }
-  pose = source.toModel;
-  setNote("Checking this solid…");
-  const positions = new Float32Array(source.positions);
-  // On a belt printer the check reads overhangs against the belt's build direction, as model_check does.
+  setNote("Checking this part…");
+  const copy = new Float32Array(positions);
   const printer = selection(loadMachineLibrary())?.printer;
   const belt = printer?.kind === "belt" ? { angleDeg: printer.belt.angleDeg, widthMm: printer.belt.widthMm, maxLengthMm: printer.belt.maxLengthMm } : null;
   stopRunning();
   running = id;
-  checkWorker().postMessage({ id, positions, minWallMm: thin, nozzleMm: state.profile.nozzleDiameter || 0.4, buildMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], belt }, [positions.buffer]);
+  checkWorker().postMessage({ id, positions: copy, minWallMm: thin, nozzleMm: state.profile.nozzleDiameter || 0.4, buildMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], belt }, [copy.buffer]);
 }
 
 function applyReport(report: ModelCheckReport) {
   rows = report.rows;
   render(rows);
   setNote(report.note);
-  // --- E3. Inspect keeps the last check of the open object.
   setInspectCheck(report.note);
 }
 
 function setNote(next: string) {
   note = next;
-  mount?.noteChanged();
+  const status = document.querySelector("#prepareCheckNote");
+  if (status) status.textContent = next;
 }
 
+const FIX: Record<CheckRow["kind"], { command: string; label: string } | null> = {
+  overhang: { command: "paint-supports", label: "Paint supports" },
+  ceiling: { command: "paint-supports", label: "Paint supports" },
+  island: { command: "tool-rotate", label: "Rotate" },
+  fit: { command: "tool-scale", label: "Scale" },
+  thin: { command: "model-split-print", label: "Split to print" },
+};
+
 function render(list: readonly CheckRow[]) {
-  const root = document.querySelector("#modelCheckList");
+  const root = document.querySelector("#prepareCheckList");
   if (!root) return;
-  // --- D31. A list item holds each row's button, which frames that place and is pressed while it is framed.
   root.replaceChildren(
     ...list.map((row, index) => {
       const item = document.createElement("div");
@@ -195,6 +312,16 @@ function render(list: readonly CheckRow[]) {
       button.setAttribute("aria-pressed", "false");
       button.textContent = row.text;
       item.append(button);
+      const fix = row.bad ? FIX[row.kind] : null;
+      if (fix && (row.kind !== "fit" || row.scale != null)) {
+        const action = document.createElement("button");
+        action.type = "button";
+        action.className = "btn model-check-fix";
+        action.dataset.checkFix = String(index);
+        action.dataset.checkCommand = fix.command;
+        action.textContent = fix.label;
+        item.append(action);
+      }
       return item;
     }),
   );

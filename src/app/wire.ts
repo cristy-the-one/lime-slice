@@ -53,6 +53,7 @@ import { toggleDock } from "../ui/splitters";
 import { pushToast } from "../ui/toasts";
 import { isPluginFileName } from "../plugins/file-name";
 import { loadModel, withModel } from "./workspaces";
+import { mountPrepareCheck, openPrepareCheck } from "../ui/model-check-panel.ts";
 import { currentRules } from "./rules";
 import { turnOnSupports } from "./support-actions";
 import {
@@ -76,6 +77,7 @@ import {
 import { importMoonrakerConfig, refreshPrusaJob, rememberPrusaForm, testPrusaLink, uploadToPrusaLink } from "./prusa-actions";
 
 export function wireApp() {
+  mountPrepareCheck();
   bootMachines();
   bindPlaceScrub(document.querySelector("#left")!);
   bindFieldScrub(document.body);
@@ -293,7 +295,7 @@ export function wireApp() {
     }
     const plateCheck = t.closest<HTMLElement>("[data-plate-check]")?.dataset.plateCheck;
     if (plateCheck) {
-      withModel((model) => model.requestModelCheck(plateCheck));
+      openPrepareCheck(plateCheck);
       return;
     }
     const plateEye = t.closest<HTMLElement>("[data-prep-eye]")?.dataset.prepEye;

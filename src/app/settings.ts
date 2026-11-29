@@ -35,6 +35,7 @@ import { activeHeat, loadMachineLibrary } from "./machine-library";
 import { beltStamp, fieldHeat, machineChipLabel, machinePickHtml, machineSectionHtml } from "../ui/machine-library";
 import { prusaSummary, rememberPrusaForm, syncSendButtons } from "./prusa-actions";
 import { noteEdit } from "./history";
+import { clearSuggestedPartPercent, suggestedPartPercent } from "../scale-fill.ts";
 import { alignHtml } from "./align-ui";
 import { loadProfileLibrary } from "./profile-library";
 import { settingMatches } from "../ui/settings-search";
@@ -983,12 +984,13 @@ function objectPlaceHtml(): string {
   const z0 = b.min[2].toFixed(1).replace(/^-0\.0$/, "0.0");
   const selectedNotes = limit(b);
   const euler = orientEuler(state.orient);
+  const scaleShown = suggestedPartPercent() ?? Math.round(state.partScale * 100);
   return `
     ${selectedNotes.length ? `<div class="meta warn-text">${selectedNotes.join("; ")}</div>` : ""}
     <div class="grid3" id="placeXY" data-bed-z="${z0}">
       <label class="setting" data-label="position x" data-keywords="placement move bed offset"><span class="scrub-label" data-scrub="x">X mm</span><input id="placeX" type="number" step="0.1" value="${cx}" aria-label="Position X" /></label>
       <label class="setting" data-label="position y" data-keywords="placement move bed offset"><span class="scrub-label" data-scrub="y">Y mm</span><input id="placeY" type="number" step="0.1" value="${cy}" aria-label="Position Y" /></label>
-      <label class="setting" data-label="scale %" data-keywords="placement size percent"><span class="scrub-label" data-scrub="scale">Scale %</span><input id="partScale" type="number" min="10" max="400" step="5" value="${Math.round(state.partScale * 100)}" /></label>
+      <label class="setting" data-label="scale %" data-keywords="placement size percent"><span class="scrub-label" data-scrub="scale">Scale %</span><input id="partScale" type="number" min="10" max="400" step="5" value="${scaleShown}" /></label>
     </div>
     <details class="subgroup" id="objPoseGroup" data-sub="object-pose"${subgroupOpen("object-pose") ? " open" : ""}>
       <summary><span>Rotation and alignment</span><span class="subgroup-sum">${poseSummary(euler)}</span></summary>
@@ -1815,6 +1817,7 @@ export function onSettings(ev: Event) {
   }
   if (t.closest("[data-override-card]")) return;
   if (t.id === "partScale") {
+    clearSuggestedPartPercent();
     noteEdit();
     markProjectDirty();
     state.partScale = (Number(t.value) || 100) / 100;
