@@ -1,10 +1,7 @@
 //! An Apply that asks for no mesh (`mesh: false`) and a request that asks for its kernel timing (`{"timing":true,`).
 //! `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure. The store is process-wide, so everything runs in one test.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -193,6 +190,9 @@ fn boolean_us_is_not_a_whole_millisecond() {
 
 /// A capabilities call does no boolean. Its `booleanUs` is only this call's, so a boolean finishing
 /// on another thread during the call must not be added in whole at that boolean's end.
+/// The racer always issues the same six fuses: the Open CASCADE 7/8 comparison pairs requests
+/// as a multiset, and a loop that stops when the other thread finishes would record a different
+/// number on each kernel.
 #[test]
 fn a_timed_call_does_not_count_another_calls_boolean() {
     if call(json!({ "call": "open", "key": "racer", "box": [40.0, 20.0, 20.0] }))
@@ -202,23 +202,18 @@ fn a_timed_call_does_not_count_another_calls_boolean() {
         assert!(!require(), "OCCT was required");
         return;
     }
-    let stop = Arc::new(AtomicBool::new(false));
-    let worker_stop = Arc::clone(&stop);
-    let worker = thread::spawn(move || {
-        let mut i = 0u64;
-        while !worker_stop.load(Ordering::Relaxed) && i < 40 {
+    let worker = thread::spawn(|| {
+        let mut built = 0u64;
+        for i in 0..6u64 {
             let reply = call(json!({
                 "call": "apply", "key": "racer", "parent": i, "node": i + 1,
-                "op": boss(-12.0 + (i % 6) as f64 * 4.0, "fuse"),
+                "op": boss(-12.0 + i as f64 * 4.0, "fuse"),
             }));
-            if reply.get("error").is_some() {
-                break;
-            }
-            i += 1;
+            assert!(reply.get("error").is_none(), "{reply}");
+            built += 1;
         }
-        i
+        built
     });
-    thread::sleep(Duration::from_millis(30));
     let mut foreign = Vec::new();
     for _ in 0..40 {
         let timed = exported("{\"timing\":true,\"call\":\"capabilities\"}");
@@ -228,8 +223,8 @@ fn a_timed_call_does_not_count_another_calls_boolean() {
             foreign.push(boolean);
         }
     }
-    stop.store(true, Ordering::Relaxed);
     let built = worker.join().expect("racer");
+    assert_eq!(built, 6, "the racer issues the same six fuses every time");
     assert!(
         foreign.is_empty(),
         "another call's boolean was counted {} times while the racer built {built}: {foreign:?}",
