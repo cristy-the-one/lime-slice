@@ -88,6 +88,19 @@ export function beltStripLength(belt: BeltSettings, partDepthMm: number): { leng
   return { lengthMm: Math.max(wanted, span + 20, 40), unlimited };
 }
 
+/** The nozzle plane's fill and outline opacity: a hint of the layer angle, not a wall in front of the parts. */
+export const BELT_PLANE_FILL = 0.05;
+export const BELT_PLANE_EDGE = 0.35;
+
+/**
+ * How tall the nozzle plane is drawn: a little above the tallest part (`topMm`, print Z), never past the
+ * printable height, and at least 30 mm so it still reads as a slope on an empty belt.
+ */
+export function beltPlaneHeight(printableMm: number, topMm: number | null): number {
+  const wanted = topMm == null || !Number.isFinite(topMm) ? 30 : Math.max(30, topMm + 15);
+  return Math.min(Math.max(printableMm, 10), wanted);
+}
+
 /**
  * Pose of a unit plane that shows the nozzle plane. Scale Y by `slopeMm`.
  * Print X, Y, Z is scene X, −Z, Y. Print Y runs along the belt and the belt
