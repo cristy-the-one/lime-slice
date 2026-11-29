@@ -1072,6 +1072,7 @@ jobs:
           node --experimental-strip-types mcp/batch4.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-floatmath.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe.test.ts
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/walker-fixes.test.ts
           # recipe_run {query}: lust's type and definition at a position of a recipe (lust 0.3.0's `lust query`).
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-query.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/animation-run.test.ts
@@ -1207,6 +1208,8 @@ jobs:
           LIME_RECIPE_REQUIRED: "1"
         run: |
           node --experimental-strip-types mcp/recipe.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --experimental-strip-types mcp/walker-fixes.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --experimental-strip-types mcp/recipe-query.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -1399,6 +1402,7 @@ jobs:
           LIME_RECIPE_REQUIRED: "1"
         run: |
           node --experimental-strip-types mcp/recipe.test.ts
+          node --experimental-strip-types mcp/walker-fixes.test.ts
           node --experimental-strip-types mcp/recipe-query.test.ts
 
       # lust's optimised builds on macOS, the proof Windows has (above): a recipe's own libm calls give rustc's bits,

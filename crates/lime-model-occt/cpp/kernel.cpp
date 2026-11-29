@@ -2670,6 +2670,27 @@ TopoDS_Shape combine(
         }
         return {};
     }
+    // A cut's quick volume (`volume_of`) is the same fixed-order Gauss rule a fuse remeasures above. On a trimmed
+    // loft face it can move by more than the tool, so a graze that takes a few mm³ reads as one that took the tool's
+    // box and then some. The body is still the one solid. Measure again, and report the exact change: a real graze
+    // then fits in the tool, and a cut that truly takes more than its tool still does, so the guard keeps refusing it.
+    if (which == "cut" && before > 0.0) {
+        const double slack = std::max(before * 1.0e-4, 0.01);
+        Bnd_Box box;
+        BRepBndLib::Add(tool, box);
+        double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+        if (!box.IsVoid()) {
+            box.Get(x0, y0, z0, x1, y1, z1);
+        }
+        const double most = std::max(0.0, x1 - x0) * std::max(0.0, y1 - y0) * std::max(0.0, z1 - z0);
+        if (before - volume > most * 1.02 + slack) {
+            const double part_exact = exact_volume(current);
+            const double result_exact = exact_volume(result);
+            if (std::isfinite(part_exact) && std::isfinite(result_exact)) {
+                volume = before + (result_exact - part_exact);
+            }
+        }
+    }
     return result;
 }
 
