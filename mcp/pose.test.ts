@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { applyPose } from "../src/model-space.ts";
 import { fakeEngine } from "./engine.ts";
 import { KIND_GUIDES } from "./guides.ts";
@@ -250,11 +251,130 @@ expect("a plant in another assembly is bad-placement", refused(elsewhere), JSON.
 expect("a plant point that is not three finite numbers is bad-placement", refused(badPoint) && refused(shortPoint), JSON.stringify({ badPoint, shortPoint }));
 expect("a malformed plant moves nothing", plateNow() === beforeRefusal && arm.undoStack.length === beforeRefusalUndo);
 
+// A plant's object takes a part's unique name, as model_place's object does. An id still wins.
+{
+  const reach = { at: [0, 0, 0] as [number, number, number], to: [10, 8, 0] as [number, number, number] };
+  const byId = await ask({ object: knee, reach: { ...reach, plant: [{ object: ankle, at: [10, 0, 0] }] } });
+  expect("a plant by id is held", byId.ok === true && (byId.plants as { object?: string }[] | undefined)?.[0]?.object === ankle, JSON.stringify(byId));
+  if (byId.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
+  const byName = await ask({ object: knee, reach: { ...reach, plant: [{ object: "Ankle", at: [10, 0, 0] }] } });
+  expect("a plant name resolves to that part", byName.ok === true && (byName.plants as { object?: string }[] | undefined)?.[0]?.object === ankle, JSON.stringify(byName));
+  expect("a plant by name matches the plant by id", JSON.stringify(byName) === JSON.stringify(byId), `id ${JSON.stringify(byId)}\nname ${JSON.stringify(byName)}`);
+  if (byName.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
+
+  const twinA = await part("Twin");
+  const twinB = await part("Twin");
+  const beforeAmbiguous = plateNow();
+  const beforeAmbiguousUndo = arm.undoStack.length;
+  const ambiguous = await ask({ object: knee, reach: { at: [0, 0, 0], to: [1, 0, 0], plant: [{ object: "Twin", at: [0, 0, 0] }] } });
+  expect("an ambiguous plant name is refused with the ids", ambiguous.ok === false && ambiguous.code === "bad-argument" && ambiguous.reason === `Part name "Twin" is ambiguous; it matches ${twinA}, ${twinB}.`, JSON.stringify(ambiguous));
+  expect("an ambiguous plant name moves nothing", plateNow() === beforeAmbiguous && arm.undoStack.length === beforeAmbiguousUndo);
+
+  const unknownName = await ask({ object: knee, reach: { at: [0, 0, 0], to: [1, 0, 0], plant: [{ object: "Foot FR", at: [0, 0, 0] }] } });
+  expect("an unknown plant name keeps today's sentence", unknownName.ok === false && unknownName.code === "bad-placement" && unknownName.reason === "A plant names Foot FR, which is not on the plate.", JSON.stringify(unknownName));
+  expect("an unknown plant name moves nothing", plateNow() === beforeAmbiguous && arm.undoStack.length === beforeAmbiguousUndo);
+
+  const decoy = await part("Decoy");
+  assert.equal((await arm.call("object_select", { object: decoy, name: ankle })).ok, true);
+  const idWins = await ask({ object: knee, reach: { ...reach, plant: [{ object: ankle, at: [10, 0, 0] }] } });
+  expect("a plant id still wins over a part of that name", idWins.ok === true && (idWins.plants as { object?: string }[] | undefined)?.[0]?.object === ankle && JSON.stringify(idWins) === JSON.stringify(byId), JSON.stringify(idWins));
+  if (idWins.ok === true) assert.equal((await arm.call("plate_undo", {})).ok, true);
+}
+
 const poseGuide = String((await arm.call("guide", { kind: "pose" })).text);
 expect("guide {kind:pose} says how a reach plants", poseGuide.includes("plant:[{object:") && poseGuide.includes("held") && poseGuide.includes("stopped"));
 
-if (plantFailed) {
-  console.error(`${plantFailed} plant checks failed`);
+// Every tool field that takes one plate object uses the same name rules as model_place's object.
+const UNKNOWN = "That object is not on the plate. Call plate_list for the current handles.";
+let nameFailed = 0;
+function checkName(label: string, ok: boolean, detail = ""): void {
+  if (ok) return;
+  nameFailed += 1;
+  console.error(`FAIL ${label}${detail ? `: ${detail}` : ""}`);
+}
+{
+  const names = new Session(fakeEngine());
+  const made = async (name: string, dx: number) => String((await names.call("solid_new", { primitive: "box", dx, dy: dx, dz: dx, name })).object);
+  const base = await made("Base", 4);
+  const armPart = await made("Arm", 6);
+  const pinA = await made("Pin", 3);
+  const pinB = await made("Pin", 5);
+  const same = async (tool: string, id: string, name: string, extra: Record<string, unknown> = {}) => {
+    const byId = await names.call(tool, { object: id, ...extra });
+    const byName = await names.call(tool, { object: name, ...extra });
+    checkName(`${tool} by a unique name matches the id`, byId.ok === true && JSON.stringify(byName) === JSON.stringify(byId), `id ${JSON.stringify(byId)}\nname ${JSON.stringify(byName)}`);
+  };
+  await same("model_describe", base, "Base");
+  await same("model_check", armPart, "Arm");
+  await same("settings_schema", base, "Base");
+  const ambiguousReason = `Part name "Pin" is ambiguous; it matches ${pinA}, ${pinB}.`;
+  for (const tool of ["model_describe", "model_check", "settings_schema"]) {
+    const ambiguous = await names.call(tool, { object: "Pin" });
+    checkName(`${tool} refuses an ambiguous name with the ids`, ambiguous.ok === false && ambiguous.code === "bad-argument" && ambiguous.reason === ambiguousReason, JSON.stringify(ambiguous));
+    const missing = await names.call(tool, { object: "Nope" });
+    checkName(`${tool} keeps today's sentence for an unknown name`, missing.ok === false && missing.code === "no-object" && missing.reason === UNKNOWN, JSON.stringify(missing));
+  }
+  const described = await names.call("model_describe", { object: base });
+  assert.equal((await names.call("object_select", { object: pinA, name: base })).ok, true);
+  const idWins = await names.call("model_describe", { object: base });
+  checkName("model_describe: an id still wins over a part of that name", described.ok === true && JSON.stringify(idWins) === JSON.stringify(described), JSON.stringify(idWins));
+
+  const posed = new Session(fakeEngine());
+  const posePart = async (name: string) => String((await posed.call("solid_new", { primitive: "box", dx: 2, dy: 2, dz: 2, name })).object);
+  const seat = await posePart("Base");
+  const rider = await posePart("Arm");
+  const joined = await posed.call("model_place", { object: "Arm", to: "Base", x: 10 });
+  checkName("model_place to takes a unique name", joined.ok === true && posed.assemblies.some((row) => row.members.some((member) => member.object === rider && member.parent === seat)), JSON.stringify(joined));
+  const linked = await posed.call("assembly_link", { child: "Nope", parent: "Base" });
+  checkName("assembly_link keeps today's sentence for an unknown name", linked.ok === false && linked.code === "no-object" && linked.reason === UNKNOWN, JSON.stringify(linked));
+
+  const links = new Session(fakeEngine());
+  const linkPart = async (name: string) => String((await links.call("solid_new", { primitive: "box", dx: 2, dy: 2, dz: 2, name })).object);
+  const parent = await linkPart("Base");
+  const child = await linkPart("Arm");
+  const link = await links.call("assembly_link", { child: "Arm", parent: "Base" });
+  checkName("assembly_link takes unique names", link.ok === true && link.child === child && link.parent === parent, JSON.stringify(link));
+
+  const probe = await names.call("model_probe", { object: armPart, op: { kind: "join", op: "cut", toolObject: "Base" } });
+  const probeId = await names.call("model_probe", { object: armPart, op: { kind: "join", op: "cut", toolObject: base } });
+  checkName("model_probe toolObject takes a unique name", probeId.ok !== undefined && JSON.stringify(probe) === JSON.stringify(probeId) && probe.reason !== UNKNOWN, `id ${JSON.stringify(probeId)}\nname ${JSON.stringify(probe)}`);
+
+  const placeOf = async (object: string) => {
+    const session = new Session(fakeEngine());
+    const box = async (name: string, dx: number) => String((await session.call("solid_new", { primitive: "box", dx, dy: dx, dz: dx, name })).object);
+    const id = await box("Cap", 6);
+    await box("Pin", 3);
+    await box("Pin", 5);
+    const moved = await session.call("object_place", { object, centreX: 40, centreY: 12 });
+    const rows = ((await session.call("plate_list", {})).objects ?? []) as { object: string; bboxMm?: { min: number[]; max: number[] } }[];
+    return { moved, box: rows.find((row) => row.object === id)?.bboxMm ?? null };
+  };
+  const placedById = await placeOf(String((await new Session(fakeEngine()).call("solid_new", { primitive: "box", dx: 6, dy: 6, dz: 6, name: "Cap" })).object));
+  const placedByName = await placeOf("Cap");
+  checkName("object_place takes a unique name", placedById.moved.ok === true && placedByName.moved.ok === true && JSON.stringify(placedByName.box) === JSON.stringify(placedById.box), `id ${JSON.stringify(placedById)}\nname ${JSON.stringify(placedByName)}`);
+  const ambiguousPlace = await placeOf("Pin");
+  checkName("object_place refuses an ambiguous name with the ids", ambiguousPlace.moved.ok === false && ambiguousPlace.moved.code === "bad-argument" && ambiguousPlace.moved.reason === `Part name "Pin" is ambiguous; it matches obj_2, obj_3.`, JSON.stringify(ambiguousPlace.moved));
+
+  const beds = new Session(fakeEngine());
+  const cube = fileURLToPath(new URL("../samples/calibration_cube_20mm.stl", import.meta.url));
+  const mover = String((await beds.call("mesh_import", { path: cube })).object);
+  const block = String((await beds.call("mesh_import", { path: cube })).object);
+  assert.equal((await beds.call("object_select", { object: block, name: "Block" })).ok, true);
+  await beds.call("object_place", { object: block, centreX: 120, centreY: 40 });
+  const byId = await beds.call("object_place", { object: mover, align: { to: block, how: "flush-left" } });
+  const leftOf = async () => (((await beds.call("plate_list", {})).objects ?? []) as { object: string; bboxMm?: { min: number[]; max: number[] } }[]).find((row) => row.object === mover)?.bboxMm;
+  const idLeft = (await leftOf())?.min[0];
+  assert.equal((await beds.call("plate_undo", {})).ok, true);
+  const byBlock = await beds.call("object_place", { object: mover, align: { to: "Block", how: "flush-left" } });
+  checkName("align to takes a unique name", byId.ok === true && byBlock.ok === true && (await leftOf())?.min[0] === idLeft, `id ${JSON.stringify(byId)} name ${JSON.stringify(byBlock)}`);
+  assert.equal((await beds.call("object_select", { object: block, name: "bed" })).ok, true);
+  const onBed = await beds.call("object_place", { object: mover, align: { to: "bed", how: "flush-right" } });
+  const far = (await leftOf())?.max[0];
+  checkName("align to bed stays the bed when a part is named bed", onBed.ok === true && far === 220, JSON.stringify({ onBed, far }));
+}
+
+if (plantFailed || nameFailed) {
+  console.error(`${plantFailed} plant checks failed, ${nameFailed} name checks failed`);
   process.exit(1);
 }
 console.log("MCP pose: joint, turn, reach, readback, refusals, undo and plant ok");

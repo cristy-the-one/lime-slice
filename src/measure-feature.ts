@@ -3,7 +3,7 @@
  * neighbours, and every object in Prepare. The features of one mesh are built once and held with it.
  */
 import * as THREE from "three";
-import { faceCentre, featuresOf, nearestFeature, rememberedFaceArea, type FeatureSet, type MeasureKind, type Vec3 } from "./measure-snap.ts";
+import { circlesOf, faceCentre, featuresOf, nearestFeature, rememberedFaceArea, type FeatureSet, type MeasureKind, type Vec3 } from "./measure-snap.ts";
 import type { Affine } from "./model-space.ts";
 import type { ParsedSolid } from "./model-reply.ts";
 import { cylinderJoint } from "./pose-cylinder.ts";
@@ -248,4 +248,79 @@ export function gapSentence(mmGap: number, chordMm?: number): string {
 export async function readPartGap(a: PartMesh, b: PartMesh): Promise<number> {
   const { meshDistance } = await import("./contact.ts");
   return meshDistance(a, b);
+}
+
+/** A fitted circle counts as a hole's rim when its centre is this close to that hole's axis, in millimetres. */
+const RIM_AXIS_MM = 0.05;
+/** Same slack as `commonDiameter`: a circle and a face of one hole. */
+const RIM_DIAMETER_MM = 0.02;
+
+/**
+ * One entry per fitted circle that is a rim of a hole. Two rims of one hole are the same diameter twice, so the
+ * callout shows that size once. A pin is left out. No fitted circle means no diameters, even when a face names a radius.
+ */
+export function holeDiameters(solid: ParsedSolid): number[] {
+  const circles = circlesOf(solid.edges.map((edge) => edge.points));
+  if (circles.length === 0) return [];
+  const out: number[] = [];
+  for (let face = 0; face < solid.faces.length; face += 1) {
+    const row = solid.faces[face];
+    if (!row || row.surface !== "cylinder" || !row.radiusMm || !row.axis || !row.axisPoint) continue;
+    const joint = cylinderJoint(solid, face);
+    if (!joint || cylinderKind(solid, face, joint.pivot, joint.axis) !== "hole") continue;
+    const diameter = row.radiusMm * 2;
+    for (const circle of circles) {
+      if (Math.abs(circle.radius * 2 - diameter) > RIM_DIAMETER_MM) continue;
+      const along =
+        joint.axis[0] * (circle.centre[0] - joint.pivot[0]) +
+        joint.axis[1] * (circle.centre[1] - joint.pivot[1]) +
+        joint.axis[2] * (circle.centre[2] - joint.pivot[2]);
+      const dx = circle.centre[0] - joint.pivot[0] - joint.axis[0] * along;
+      const dy = circle.centre[1] - joint.pivot[1] - joint.axis[1] * along;
+      const dz = circle.centre[2] - joint.pivot[2] - joint.axis[2] * along;
+      if (Math.hypot(dx, dy, dz) > RIM_AXIS_MM) continue;
+      out.push(diameter);
+    }
+  }
+  return out;
+}
+
+const holesByPart = new Map<string, readonly number[]>();
+const printedScale = new Map<string, number>();
+let shownDiameters: readonly number[] = [];
+
+/** Remember this part's hole diameters, and show them on the open solid. */
+export function notePartHoles(objectId: string, solid: ParsedSolid): void {
+  const diameters = holeDiameters(solid);
+  holesByPart.set(objectId, diameters);
+  shownDiameters = diameters;
+}
+
+/** The open solid's holes, without replacing the plate part's remembered diameters. A peeked step uses this. */
+export function showSolidHoles(solid: ParsedSolid): void {
+  shownDiameters = holeDiameters(solid);
+}
+
+/** The plate scale applied to a part's remembered diameters. Model's own callouts stay in model millimetres. */
+export function notePrintedScale(objectId: string, factor: number): void {
+  if (Number.isFinite(factor) && factor > 0) printedScale.set(objectId, factor);
+}
+
+/** Hole diameters for the selected plate part, in printed millimetres. Empty when that part has no noted holes. */
+export function holeDiametersOf(objectId: string | null): readonly number[] {
+  if (!objectId) return [];
+  const raw = holesByPart.get(objectId);
+  if (!raw) return [];
+  const factor = printedScale.get(objectId) ?? 1;
+  return factor === 1 ? raw : raw.map((diameter) => diameter * factor);
+}
+
+/** Hole diameters of the solid Model is showing, in that solid's own millimetres. */
+export function shownHoleDiameters(): readonly number[] {
+  return shownDiameters;
+}
+
+/** Model is showing no solid. The plate part's remembered diameters stay. */
+export function forgetShownHoles(): void {
+  shownDiameters = [];
 }

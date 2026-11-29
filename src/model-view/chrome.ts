@@ -1,5 +1,7 @@
 /** Bed colours, the fit line, the over-volume chip, and the measure callouts. */
-import type { Box } from "../measure";
+import { featureCalloutTexts, type Box } from "../measure";
+import { shownHoleDiameters } from "../measure-feature";
+import { thinMmOf } from "../measure-walls";
 import { bedForBox, fitSentence, liveBox, outerMm } from "../viewport-chrome";
 import { perspectiveMeasure } from "../measure-camera";
 import type { ViewCtx } from "./ctx";
@@ -55,12 +57,15 @@ export function installChrome(ctx: ViewCtx): void {
     const box = shownBox();
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
+    // The point-measure readout owns the view while Measure is the open tool. Feature callouts wait.
+    const features = !box || ctx.measureOpen ? [] : featureCalloutTexts(shownHoleDiameters(), thinMmOf(ctx.solid?.positions));
     measure.render({
       w,
       h,
       box,
       cam: [camera.position.x, camera.position.y, camera.position.z],
       bed: syncBedOrigin(),
+      features,
       ...perspectiveMeasure(camera, controls.target, w, h, (p, out) => out.set(p[0], p[1], p[2])),
     });
   }

@@ -1,5 +1,5 @@
 import {
-  chooseEdges, clearOfBox, cullByDistance, cullLabels, flatEdges, formatMm, keepLonger, labelBeside, majorTicks, nearBedEdges, niceLengthMm, overlaps, sameBox, scaleBar, segmentHitsRect, tickPriority, unionBox,
+  chooseEdges, clearOfBox, commonDiameter, cullByDistance, cullLabels, featureCalloutTexts, flatEdges, formatMm, keepLonger, labelBeside, majorTicks, nearBedEdges, niceLengthMm, overlaps, sameBox, scaleBar, segmentHitsRect, tickPriority, unionBox,
   type Box, type Point, type Rect,
 } from "./measure.ts";
 
@@ -133,6 +133,29 @@ const crowd2 = [label(10, 20, 20, "short"), label(60, 30, 20, "long"), label(30,
 eq("the longer axis keeps the overlap", keepLonger(crowd2, 400, 200).map((item) => item.id), ["long", "side"]);
 const leader = [label(60, 20, 40, "long"), { ...label(8, 30, 18, "short"), segments: [] as [Point, Point][] }];
 eq("a short label on a longer leader goes", keepLonger(leader, 400, 200).map((item) => item.id), ["long"]);
+
+const feature = (id: string, x: number, y: number) => ({ id, kind: "feature" as const, span: 0, x, y, w: 40, h: 14, segments: [] as [Point, Point][] });
+const edgeLabel = (id: string, span: number, x: number, y: number) => ({ id, kind: "edge" as const, span, x, y, w: 40, h: 14, segments: leaderOf(x, y) });
+const yielded = keepLonger([edgeLabel("box", 20, 20, 20), feature("hole", 24, 22)], 400, 200);
+eq("a span-0 feature callout yields to an overlapping box edge", yielded.map((item) => item.id), ["box"]);
+const drawn = keepLonger([
+  edgeLabel("x", 20, 10, 10),
+  edgeLabel("y", 30, 200, 10),
+  edgeLabel("z", 40, 10, 80),
+  feature("hole", 300, 10),
+  feature("wall", 300, 40),
+], 400, 200);
+const featureKind = drawn.filter((item) => item.kind === "feature");
+check("two feature callouts plus the box edges never draw more than two of the feature kind", featureKind.length <= 2 && featureKind.length === 2, String(featureKind.length));
+
+eq("no diameters, no common size", commonDiameter([]), null);
+eq("the size most circles share", commonDiameter([8, 4, 4, 4, 8]), 4);
+eq("a tie keeps the smaller diameter", commonDiameter([8, 4]), 4);
+eq("a fit's slack is still one size", commonDiameter([8, 4, 4.01]), 4);
+eq("one diameter", featureCalloutTexts([8, 4, 4, 4], null).map((item) => item.label), ["Ø4"]);
+eq("a hole and a thin wall, and no third", featureCalloutTexts([4, 8, 2, 2, 2], 0.4).map((item) => `${item.role}:${item.label}`), ["hole:Ø2", "wall:thin wall 0.40 mm"]);
+eq("nothing to call out", featureCalloutTexts([], null), []);
+eq("a missing wall is not a callout", featureCalloutTexts([4], null).map((item) => item.role), ["hole"]);
 
 const beside = labelBeside([100, 100], [0, 1], 40, 14, 6);
 eq("a label below a point has its top edge the gap below it", [beside.x, beside.y], [80, 106]);

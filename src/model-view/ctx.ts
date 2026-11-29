@@ -37,6 +37,8 @@ export interface ViewCtx {
   bed: BuildVolume;
   accent: number;
   measure: MeasureOverlay;
+  /** Twice the nozzle, for the thin-wall callout. A view built without the profile omits it. */
+  wallMinMm?: () => number;
   fit: HTMLParagraphElement;
   overChip: HTMLElement | null;
   context: THREE.Group<THREE.Object3DEventMap>;

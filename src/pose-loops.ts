@@ -113,15 +113,31 @@ function coupled(assembly: Assembly, id: string): boolean {
   return (assembly.couplings ?? []).some((row) => row.kind !== "clutch" && (row.driver === id || row.driven === id || row.carrier?.body === id));
 }
 
-/** Loop joints the caller is not driving, one per gear train (its lead moves the rest). */
-function freeJoints(assembly: Assembly, driven: ReadonlySet<string>): string[] {
-  const held = blocked(assembly, driven);
-  const all: string[] = [];
-  for (const closure of assembly.closures ?? []) for (const id of loopJointIds(assembly, closure)) if (!all.includes(id)) all.push(id);
-  const free = all.filter((id) => !held.has(id) && memberOf(assembly, id)?.joint).sort((a, b) => depth(assembly, a) - depth(assembly, b));
+/**
+ * Joints the loop sets once `driven` stays put. The same rank test a key uses, shallowest first: a joint stays when
+ * the joints not yet kept can already make its motion, so a parallelogram's free joint is not an unknown. One
+ * unknown per gear train, its lead.
+ */
+function loopMovedIds(assembly: Assembly, driven: ReadonlySet<string>, poseOf: PoseOf): string[] {
+  const insisted = blocked(assembly, driven);
+  const movers: string[] = [];
+  for (const group of closureGroups(assembly)) {
+    const span = groupSpan(assembly, group, poseOf);
+    const held = span.joints.filter((id) => insisted.has(id));
+    const rest = span.joints.filter((id) => !insisted.has(id)).sort((a, b) => depth(assembly, a) - depth(assembly, b));
+    for (const id of rest) {
+      if (driverInSpan(span, held, id)) held.push(id);
+      else if (!movers.includes(id)) movers.push(id);
+    }
+  }
+  return oneLead(assembly, movers);
+}
+
+/** The shallowest joint of each gear train, in `ids`' depth order. A clutch does not tie its two sides. */
+function oneLead(assembly: Assembly, ids: readonly string[]): string[] {
   const skip = new Set<string>();
   const out: string[] = [];
-  for (const id of free) {
+  for (const id of [...ids].sort((a, b) => depth(assembly, a) - depth(assembly, b))) {
     if (skip.has(id)) continue;
     out.push(id);
     for (const row of assembly.couplings ?? []) {
@@ -131,6 +147,15 @@ function freeJoints(assembly: Assembly, driven: ReadonlySet<string>): string[] {
     }
   }
   return out;
+}
+
+/** Loop joints the caller is not driving, one per gear train (its lead moves the rest). */
+function freeJoints(assembly: Assembly, driven: ReadonlySet<string>): string[] {
+  const held = blocked(assembly, driven);
+  const all: string[] = [];
+  for (const closure of assembly.closures ?? []) for (const id of loopJointIds(assembly, closure)) if (!all.includes(id)) all.push(id);
+  const free = all.filter((id) => !held.has(id) && memberOf(assembly, id)?.joint);
+  return oneLead(assembly, free);
 }
 
 function dofsOf(assembly: Assembly, id: string): Dof[] {
@@ -291,7 +316,7 @@ export interface LoopSolve { assembly: Assembly; closed: boolean; gap: number; c
 export function solveLoops(assembly: Assembly, options: LoopDriver = {}): LoopSolve {
   const first = solveClamped(assembly, options);
   if (first.closed || !assembly.closures?.length) return first;
-  const free = freeJoints(assembly, options.driven ?? new Set<string>());
+  const free = loopMovedIds(assembly, options.driven ?? new Set<string>(), options.poseOf ?? (() => undefined));
   const limits = new Map<string, { min?: number; max?: number }>();
   for (const id of free) {
     const joint = memberOf(assembly, id)?.joint;
@@ -359,71 +384,81 @@ function solveClamped(assembly: Assembly, options: LoopDriver): LoopSolve {
   const centreOf = options.centreOf ?? (() => undefined);
   const driven = options.driven ?? new Set<string>();
   if (!assembly.closures?.length) return { assembly, closed: true, gap: 0, cause: { gap: 0 } };
-  const free = freeJoints(assembly, driven);
-  const starts = new Map(free.map((id) => [id, jointAt(memberOf(assembly, id)?.joint)]));
-  let current = assembly;
-  let lambda = 1e-3;
-  let skip = new Set<string>();
-  let reading = readingOf(current, poseOf);
-  let gap = reading.gap;
-  for (let iter = 0; iter < 48 && gap > CLOSE_MM; iter += 1) {
-    let dofs = free.flatMap((id) => dofsOf(current, id)).filter((dof) => !skip.has(dofKey(dof)));
-    if (!dofs.length) { skip = new Set(); dofs = free.flatMap((id) => dofsOf(current, id)); }
-    if (!dofs.length) break;
-    const base = reading.errors;
-    const cols = jacobian(current, dofs, poseOf, centreOf, reading);
-    const n = dofs.length;
-    const m = base.length;
-    const w = n + 1;
-    const aug = new Float64Array(n * w);
-    for (let j = 0; j < n; j += 1) {
-      const cj = cols[j]!;
-      for (let k = 0; k < n; k += 1) {
-        const ck = cols[k]!;
-        let sum = j === k ? lambda : 0;
-        for (let i = 0; i < m; i += 1) sum += (cj[i] ?? 0) * (ck[i] ?? 0);
-        aug[j * w + k] = sum;
+  const opened = readingOf(assembly, poseOf);
+  if (opened.gap <= CLOSE_MM) return { assembly, closed: true, gap: opened.gap, cause: { gap: opened.gap } };
+  // The rank test drops a joint the loop leaves free (the shin). A chain whose extra joints are only a faster way
+  // to the same pin (six hinges, one pin) still closes with every free joint, or the damped steps would bisect.
+  const ranked = loopMovedIds(assembly, driven, poseOf);
+  const all = freeJoints(assembly, driven);
+  const run = (free: string[], cap: number): LoopSolve => {
+    let current = assembly;
+    let lambda = 1e-3;
+    let skip = new Set<string>();
+    let reading = opened;
+    let gap = opened.gap;
+    const starts = new Map(free.map((id) => [id, jointAt(memberOf(current, id)?.joint)]));
+    for (let iter = 0; iter < cap && gap > CLOSE_MM; iter += 1) {
+      let dofs = free.flatMap((id) => dofsOf(current, id)).filter((dof) => !skip.has(dofKey(dof)));
+      if (!dofs.length) { skip = new Set(); dofs = free.flatMap((id) => dofsOf(current, id)); }
+      if (!dofs.length) break;
+      const base = reading.errors;
+      const cols = jacobian(current, dofs, poseOf, centreOf, reading);
+      const n = dofs.length;
+      const m = base.length;
+      const w = n + 1;
+      const aug = new Float64Array(n * w);
+      for (let j = 0; j < n; j += 1) {
+        const cj = cols[j]!;
+        for (let k = 0; k < n; k += 1) {
+          const ck = cols[k]!;
+          let sum = j === k ? lambda : 0;
+          for (let i = 0; i < m; i += 1) sum += (cj[i] ?? 0) * (ck[i] ?? 0);
+          aug[j * w + k] = sum;
+        }
+        let sum = 0;
+        for (let i = 0; i < m; i += 1) sum += (cj[i] ?? 0) * (base[i] ?? 0);
+        aug[j * w + n] = -sum;
       }
-      let sum = 0;
-      for (let i = 0; i < m; i += 1) sum += (cj[i] ?? 0) * (base[i] ?? 0);
-      aug[j * w + n] = -sum;
-    }
-    const dx = solveLinear(aug, n);
-    if (!dx) { lambda = Math.min(lambda * 10, 1e12); continue; }
-    const clamped = new Set<string>();
-    let trial = current;
-    let moved = false;
-    for (let j = 0; j < n; j += 1) {
-      let step = dx[j] ?? 0;
-      if (!Number.isFinite(step)) continue;
-      const allowed = Math.min(MAX_STEP, Math.max(0, room(trial, dofs[j]!, step)));
-      if (Math.abs(step) > allowed + 1e-9) {
-        step = Math.sign(step) * allowed;
-        if (allowed < MAX_STEP - 1e-6) clamped.add(dofKey(dofs[j]!));
+      const dx = solveLinear(aug, n);
+      if (!dx) { lambda = Math.min(lambda * 10, 1e12); continue; }
+      const clamped = new Set<string>();
+      let trial = current;
+      let moved = false;
+      for (let j = 0; j < n; j += 1) {
+        let step = dx[j] ?? 0;
+        if (!Number.isFinite(step)) continue;
+        const allowed = Math.min(MAX_STEP, Math.max(0, room(trial, dofs[j]!, step)));
+        if (Math.abs(step) > allowed + 1e-9) {
+          step = Math.sign(step) * allowed;
+          if (allowed < MAX_STEP - 1e-6) clamped.add(dofKey(dofs[j]!));
+        }
+        if (Math.abs(step) < 1e-12) continue;
+        const next = applyDof(trial, dofs[j]!, step, centreOf);
+        if (!next) { clamped.add(dofKey(dofs[j]!)); continue; }
+        trial = next;
+        moved = true;
       }
-      if (Math.abs(step) < 1e-12) continue;
-      const next = applyDof(trial, dofs[j]!, step, centreOf);
-      if (!next) { clamped.add(dofKey(dofs[j]!)); continue; }
-      trial = next;
-      moved = true;
+      const next = moved ? readingOf(trial, poseOf) : reading;
+      const nextGap = moved ? next.gap : Infinity;
+      if (moved && nextGap < gap - 1e-15 && !drifted(trial, starts)) {
+        current = trial;
+        reading = next;
+        gap = nextGap;
+        lambda = Math.max(lambda * 0.3, 1e-8);
+        skip = clamped;
+      } else {
+        lambda = Math.min(lambda * 8, 1e12);
+        skip = clamped.size ? clamped : skip;
+        if (lambda >= 1e12) break;
+      }
     }
-    const next = moved ? readingOf(trial, poseOf) : reading;
-    const nextGap = moved ? next.gap : Infinity;
-    if (moved && nextGap < gap - 1e-15 && !drifted(trial, starts)) {
-      current = trial;
-      reading = next;
-      gap = nextGap;
-      lambda = Math.max(lambda * 0.3, 1e-8);
-      skip = clamped;
-    } else {
-      lambda = Math.min(lambda * 8, 1e12);
-      skip = clamped.size ? clamped : skip;
-      if (lambda >= 1e12) break;
-    }
-  }
-  const worst = worstClosure(current, poseOf);
-  const limited = free.find((id) => id && atLimit(memberOf(current, id)?.joint));
-  return { assembly: current, closed: gap <= CLOSE_MM, gap, cause: { closure: worst, ...(limited ? { limited } : {}), gap } };
+    const worst = worstClosure(current, poseOf);
+    const limited = free.find((id) => id && atLimit(memberOf(current, id)?.joint));
+    return { assembly: current, closed: gap <= CLOSE_MM, gap, cause: { closure: worst, ...(limited ? { limited } : {}), gap } };
+  };
+  const first = run(ranked, ranked.length === all.length ? 48 : 8);
+  if (first.closed || ranked.length === all.length) return first;
+  return run(all, 48);
 }
 
 function worstClosure(assembly: Assembly, poseOf: PoseOf): Closure | undefined {
@@ -710,8 +745,25 @@ function settleOnRead(assembly: Assembly, poseOf: PoseOf): Assembly {
 
 setClosureSettle(settleOnRead);
 setReachSettle((assembly, poseOf, driven, centreOf) => {
-  const solved = solveLoops(assembly, { poseOf, driven: new Set(driven), centreOf });
-  if (solved.closed || solved.gap <= FAIL_MM) return solved.assembly;
+  const chain = new Set(driven);
   const names = (id: string) => id;
-  return { reason: loopSentence(assembly, [...driven][0] ?? assembly.closures?.[0]?.a.member ?? "", names, solved.cause, solved.assembly) };
+  const why = (solved: LoopSolve, who: ReadonlySet<string>) => ({ reason: loopSentence(assembly, [...who][0] ?? assembly.closures?.[0]?.a.member ?? "", names, solved.cause, solved.assembly) });
+  const first = solveLoops(assembly, { poseOf, driven: chain, centreOf });
+  if (first.closed || first.gap <= FAIL_MM) return first.assembly;
+  // The chain held a joint the loop sets (the foot, still at 0) and the links could not close. Release those joints
+  // one at a time, the grabbed part first, and keep a chain joint when releasing it is not what lets the links close.
+  const blocked = [...chain].filter((id) => {
+    const rest = new Set([...chain].filter((other) => other !== id));
+    return loopMovedIds(assembly, rest, poseOf).includes(id);
+  });
+  let failed = first;
+  let who: ReadonlySet<string> = chain;
+  for (const id of blocked) {
+    const insisted = new Set([...chain].filter((other) => other !== id));
+    const solved = solveLoops(assembly, { poseOf, driven: insisted, centreOf });
+    if (solved.closed || solved.gap <= FAIL_MM) return solved.assembly;
+    failed = solved;
+    who = insisted;
+  }
+  return why(failed, who);
 });
