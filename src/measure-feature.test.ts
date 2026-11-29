@@ -3,7 +3,7 @@
  * lookup stays nearestFeature.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { meshDistance } from "./contact.ts";
 import { featureAtHit, gapSentence, pairSentence, readMeshClick, readPartGap, readSolidClick } from "./measure-feature.ts";
 import { featuresOf, nearestFeature, type Vec3 } from "./measure-snap.ts";
@@ -106,7 +106,7 @@ for (let y = 0; y < n; y += 1) for (let x = 0; x < n; x += 1) {
 const mesh = new Float32Array(grid);
 const triangles = mesh.length / 9;
 const set = featuresOf(mesh);
-const cpu = readFileSync("/proc/cpuinfo", "utf8").match(/model name\s*:\s*(.*)/)?.[1] ?? "unknown";
+const cpu = cpus()[0]?.model ?? "unknown";
 const samples: number[] = [];
 const probe: Vec3 = [n / 2, n / 2, 0];
 for (let i = 0; i < 120; i += 1) {
