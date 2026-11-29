@@ -140,6 +140,11 @@ export function prepareMotion(assembly: Assembly, parts: readonly DynPart[], spe
     const wb = bodyOf(e.wheel), ab = bodyOf(e.anchor);
     if (!wb || wb.kind !== "hinge") return { reason: `${nameOf(e.wheel)} does not turn on a hinge on the frame: an escape wheel does.` };
     if (!ab || ab.kind !== "hinge") return { reason: `${nameOf(e.anchor)} does not turn on a hinge on the frame: an anchor does.` };
+    // A contact on a joint the loop sets is not a coordinate. Routing it through G is left for later, so the run is refused before a step rather than started with the contact left out.
+    if (system.loop && (wb.coord < 0 || ab.coord < 0)) {
+      const part = wb.coord < 0 ? wb : ab;
+      return { reason: `${part.name}'s contact is on a joint the loop sets.` };
+    }
     const wp = parts.find((x) => x.object === e.wheel)!, ap = parts.find((x) => x.object === e.anchor)!;
     note?.("Fitting the escapement to the parts…");
     const fitted = fitEscapement(system, g, {

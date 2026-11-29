@@ -587,5 +587,29 @@ function gated(loop: boolean, limit = 12): { assembly: Assembly; parts: DynPart[
   }
 }
 
+// A contact on a joint the loop sets is refused before the first step. Routing it through G is left for later.
+// The joint's own travel limit stays the kinematic stop (the ram-limit block above), which is not a skipped contact.
+{
+  const refuse = (role: "anchor" | "wheel") => {
+    const slider = crankSlider(100);
+    const otherId = role === "anchor" ? "wheel" : "anchor";
+    const other = hingeY(otherId, "frame", 0);
+    const assembly: Assembly = { id: "loop-contact", name: "Loop contact", members: [...slider.members, other], closures: slider.closures };
+    const poses = solveAssembly(assembly, () => IDENTITY_POSE).poses;
+    const parts: DynPart[] = [
+      ...partsOf(slider).map((part) => ({ ...part, pose: poses.get(part.object) ?? part.pose })),
+      { object: otherId, name: otherId, positions: box(20, 4, 20), pose: poses.get(otherId)! },
+    ];
+    const escapement = { wheel: role === "wheel" ? "Link L" : "wheel", anchor: role === "anchor" ? "Link L" : "anchor", teeth: 30, tip: 22.5, root: 17.5, lean: 12, span: 7.5 };
+    const spec: MotionSpec = { densityGCm3: PLA, friction: 0, viscous: 0, seconds: 0.02, sweep: false, escapement, drive: { member: "crank", torqueNmm: 1 } };
+    const prepared = prepareMotion(assembly, parts, spec, (id) => id);
+    const reason = "reason" in prepared ? prepared.reason : "";
+    console.log(`dependent contact (${role}): ${reason || "(prepared, no refusal)"}`);
+    check(`an escapement whose ${role} the loop sets is refused before a step`, reason.includes("Link L") && reason.includes("contact") && reason.includes("joint the loop sets"), reason || "prepared a run");
+  };
+  refuse("anchor");
+  refuse("wheel");
+}
+
 if (failed) { console.error(`loop-dynamics: ${failed} failed`); process.exit(1); }
 console.log("loop-dynamics: all passed");
