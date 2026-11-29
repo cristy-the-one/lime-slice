@@ -530,6 +530,8 @@ export interface MotionReport {
   agree?: { ok: boolean; compared: boolean; differs: string[] };
   /** The smallest push from where the pendulum hangs that has the clock still running at the probe's end. */
   smallestPush?: Record<string, unknown>;
+  /** When a loop stops the run: the last closed step, the same `endedAtS` a confirmed stall already uses. */
+  endedAtS?: number;
   sweep?: Record<string, unknown>[];
   fit?: Fitted["fit"];
   amplitudeOverTime?: { t: number; deg: number; side: 1 | -1 }[];
@@ -775,6 +777,7 @@ function report(p: Prepared, results: RunResult[], labels: string[], o: { second
     amplitudeOverTime: thin(main.amplitudes, 200).map((row) => ({ t: round(row.t, 3), deg: round(row.deg, 4), side: row.side })),
     ...(pend ? { freePeriodS: round(pend.freePeriodS, 7) } : {}),
     ...(p.designPeriodS ? { designPeriodS: round(p.designPeriodS, 7) } : {}),
+    ...(main.loopStop ? { endedAtS: main.endedAtS } : {}),
   };
   void labels;
   const keyed = results.find((r) => r.keys)?.keys;
