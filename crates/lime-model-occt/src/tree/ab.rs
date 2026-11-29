@@ -3,9 +3,10 @@
 //! `build.rs` sets `lime_occt_test_hooks` only for a debug build, the same switch as
 //! `LIME_OCCT_TEST_HOOKS`, so this module is not in a release build. When `LIME_OCCT_AB`
 //! names a file, each JSON request appends one line: a hash of the request and the reply's
-//! result. A request with no embedded solid hashes its raw bytes. A saved solid's version
-//! line, a STEP header and mesh bytes are not part of the hash, so the two kernels pair.
-//! Otherwise it writes nothing.
+//! result. The hash leaves out what the two kernels write differently for one request:
+//! a saved solid, a STEP file, and an STL; a `stepPath`; an allocated `node` or `last`;
+//! an edge `sig`; and the kernel's own edge and face indexes. A request with none of
+//! those hashes its raw bytes, so an allowlist entry keeps its hash. Otherwise it writes nothing.
 
 use std::cell::RefCell;
 use std::fs::OpenOptions;
@@ -101,11 +102,14 @@ fn line_of(
         .and_then(|item| item.as_str())
         .unwrap_or("");
     let key = value.get("key").and_then(|item| item.as_str());
-    let (digest, payload) = pairing(request);
+    let (digest, payload, raw) = pairing(request);
     let mut row = serde_json::json!({
         "hash": digest,
         "call": call,
     });
+    if let Some(raw) = raw {
+        row["raw"] = serde_json::Value::String(raw);
+    }
     if let Some(payload) = payload {
         row["payload"] = serde_json::Value::String(payload.to_string());
     }
@@ -326,33 +330,26 @@ fn stored_bounds(call: &str, value: &serde_json::Value) -> Option<[f64; 6]> {
     doc.nodes.get(&node)?.shape.as_ref()?.bounds()
 }
 
-/// The hash two kernel records pair on, and the payload it had to look past.
+/// The hash two kernel records pair on, what was left out of it, and the raw-byte
+/// hash when that differs.
 ///
-/// No embedded solid: the SHA-256 of the raw request, so an allowlist entry written
-/// against that hash still matches. A `LIMEBREP` contributes the hash of its BinTools
-/// body (the version line and a trailing `LIMEORDER` line are the writer's, and they
-/// name the Open CASCADE version). A STEP file contributes the hash of its `DATA`
-/// section, with CRLF read as LF, so `FILE_NAME` does not split the pair. An STL is
-/// the mesher's bytes and is left out. A font or any other base64 stays in the hash.
-fn pairing(request: &str) -> (String, Option<&'static str>) {
+/// Nothing rewritten: the SHA-256 of the raw request, so an allowlist entry written
+/// against that hash still matches. A saved solid, a STEP file, and an STL are the
+/// writer's bytes and are left out. So is a `stepPath`. An allocated `node` or
+/// `last` is not the geometry. An edge `sig` is the kernel's reading of a curve.
+/// `edges` and `openFaces`, when they are the kernel's indexes, contribute their
+/// count. A coordinate is taken to 1e-6 mm, the same tolerance the comparer uses.
+/// A font or any other base64 stays in the hash.
+fn pairing(request: &str) -> (String, Option<&'static str>, Option<String>) {
+    let raw = hex(&Sha256::digest(request.as_bytes()));
     let Ok(value) = serde_json::from_str::<serde_json::Value>(request) else {
-        return (hex(&Sha256::digest(request.as_bytes())), None);
+        return (raw, None, None);
     };
-    let mut found = Vec::new();
-    collect_payloads(&value, &mut found);
-    if found.is_empty() {
-        return (hex(&Sha256::digest(request.as_bytes())), None);
-    }
-    found.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
-    let mut normalized = request.to_string();
-    let mut kinds: Vec<&str> = Vec::new();
-    for (encoded, token, kind) in &found {
-        let needle = format!("\"{encoded}\"");
-        let replacement = format!("\"{token}\"");
-        if normalized.contains(&needle) {
-            normalized = normalized.replace(&needle, &replacement);
-            kinds.push(kind);
-        }
+    let mut kinds = Vec::new();
+    let mut changed = false;
+    let canonical = canonicalize(&value, &mut kinds, &mut changed);
+    if !changed {
+        return (raw, None, None);
     }
     let payload = if kinds.is_empty() {
         None
@@ -361,31 +358,114 @@ fn pairing(request: &str) -> (String, Option<&'static str>) {
     } else {
         Some("mixed")
     };
-    (hex(&Sha256::digest(normalized.as_bytes())), payload)
+    let text = serde_json::to_string(&canonical).unwrap_or_default();
+    let digest = hex(&Sha256::digest(text.as_bytes()));
+    let raw = if digest == raw { None } else { Some(raw) };
+    (digest, payload, raw)
 }
 
-fn collect_payloads(value: &serde_json::Value, found: &mut Vec<(String, String, &'static str)>) {
+fn canonicalize(
+    value: &serde_json::Value,
+    kinds: &mut Vec<&'static str>,
+    changed: &mut bool,
+) -> serde_json::Value {
     match value {
-        serde_json::Value::String(text) => {
-            if let Some((kind, token)) = payload_token(text) {
-                found.push((text.clone(), token, kind));
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                collect_payloads(item, found);
-            }
-        }
         serde_json::Value::Object(map) => {
-            for item in map.values() {
-                collect_payloads(item, found);
+            let mut out = serde_json::Map::new();
+            for (key, item) in map {
+                if key == "stepPath" && item.is_string() {
+                    out.insert(key.clone(), serde_json::Value::String("step".to_string()));
+                    kinds.push("step");
+                    *changed = true;
+                    continue;
+                }
+                if key == "sig" && !item.is_null() {
+                    out.insert(key.clone(), serde_json::Value::Null);
+                    *changed = true;
+                    continue;
+                }
+                if (key == "node" || key == "last") && allocated_id(item) {
+                    out.insert(key.clone(), serde_json::json!(0));
+                    *changed = true;
+                    continue;
+                }
+                if key == "edges" || key == "openFaces" {
+                    if let Some(count) = integer_count(item) {
+                        out.insert(key.clone(), serde_json::json!(count));
+                        *changed = true;
+                        continue;
+                    }
+                }
+                out.insert(key.clone(), canonicalize(item, kinds, changed));
             }
+            serde_json::Value::Object(out)
         }
-        _ => {}
+        serde_json::Value::Array(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(|item| canonicalize(item, kinds, changed))
+                .collect(),
+        ),
+        serde_json::Value::String(text) => match payload_kind(text) {
+            Some(kind) => {
+                kinds.push(kind);
+                *changed = true;
+                serde_json::Value::String(kind.to_string())
+            }
+            None => value.clone(),
+        },
+        serde_json::Value::Number(number) => match round_mm(number) {
+            Some(rounded) => {
+                *changed = true;
+                rounded
+            }
+            None => value.clone(),
+        },
+        _ => value.clone(),
     }
 }
 
-fn payload_token(text: &str) -> Option<(&'static str, String)> {
+/// `node` and `last` are ids the caller allocates. Zero is already canonical.
+fn allocated_id(value: &serde_json::Value) -> bool {
+    value
+        .as_i64()
+        .or_else(|| value.as_u64().and_then(|number| i64::try_from(number).ok()))
+        .is_some_and(|number| number != 0)
+}
+
+/// The kernel's own indexes: the count is the same request on both versions.
+fn integer_count(value: &serde_json::Value) -> Option<u64> {
+    let items = value.as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    if items
+        .iter()
+        .all(|item| item.as_i64().is_some() || item.as_u64().is_some())
+    {
+        Some(items.len() as u64)
+    } else {
+        None
+    }
+}
+
+/// A coordinate, to 1e-6 mm. An integer and a value that is already there stay as written.
+fn round_mm(number: &serde_json::Number) -> Option<serde_json::Value> {
+    if number.as_i64().is_some() || number.as_u64().is_some() {
+        return None;
+    }
+    let value = number.as_f64()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let rounded = (value * 1_000_000.0).round() / 1_000_000.0;
+    if rounded == value {
+        return None;
+    }
+    serde_json::Number::from_f64(rounded).map(serde_json::Value::Number)
+}
+
+fn payload_kind(text: &str) -> Option<&'static str> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(text.trim())
         .ok()?;
@@ -393,66 +473,20 @@ fn payload_token(text: &str) -> Option<(&'static str, String)> {
         return None;
     }
     if bytes.starts_with(b"LIMEBREP ") {
-        return Some((
-            "brep",
-            format!("brep:{}", hex(&Sha256::digest(bintools_body(&bytes)))),
-        ));
+        return Some("brep");
     }
     if is_step(&bytes) {
-        return Some((
-            "step",
-            format!("step:{}", hex(&Sha256::digest(step_data(&bytes)))),
-        ));
+        return Some("step");
     }
     if is_stl(&bytes) {
-        return Some(("mesh", "mesh".to_string()));
+        return Some("mesh");
     }
     None
-}
-
-/// BinTools, after the header line and without a trailing `LIMEORDER` face-order line.
-fn bintools_body(data: &[u8]) -> &[u8] {
-    let body = match data.iter().position(|byte| *byte == b'\n') {
-        Some(end) => &data[end + 1..],
-        None => data,
-    };
-    let marker = b"\nLIMEORDER ";
-    let Some(start) = body
-        .windows(marker.len())
-        .rposition(|window| window == marker)
-    else {
-        return body;
-    };
-    let tail = &body[start + marker.len()..];
-    let Some(line) = tail.strip_suffix(b"\n") else {
-        return body;
-    };
-    if line.is_empty()
-        || !line
-            .iter()
-            .all(|byte| byte.is_ascii_digit() || *byte == b',' || *byte == b'*' || *byte == b'-')
-    {
-        return body;
-    }
-    &body[..start]
 }
 
 fn is_step(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
     text.trim_start().starts_with("ISO-10303-21")
-}
-
-fn step_data(bytes: &[u8]) -> Vec<u8> {
-    let text = String::from_utf8_lossy(bytes);
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    let Some(start) = normalized.find("DATA;") else {
-        return normalized.into_bytes();
-    };
-    let end = normalized[start..]
-        .find("ENDSEC;")
-        .map(|at| start + at + "ENDSEC;".len())
-        .unwrap_or(normalized.len());
-    normalized.as_bytes()[start..end].to_vec()
 }
 
 fn is_stl(bytes: &[u8]) -> bool {
@@ -537,40 +571,83 @@ mod tests {
         format!(r#"{{"call":"open","dataB64":"{}"}}"#, encoded(bytes))
     }
 
+    fn digest_of(request: &str) -> (String, Option<&'static str>) {
+        let (digest, payload, _) = pairing(request);
+        (digest, payload)
+    }
+
     #[test]
     fn a_request_without_a_payload_hashes_its_raw_bytes() {
         let request = r#"{"call":"open","key":"box"}"#;
-        let (digest, payload) = pairing(request);
+        let (digest, payload, raw) = pairing(request);
         assert_eq!(digest, hex(&Sha256::digest(request.as_bytes())));
         assert!(payload.is_none());
+        assert!(raw.is_none());
     }
 
     #[test]
-    fn a_limebrep_header_and_face_order_are_not_part_of_the_hash() {
+    fn a_saved_solid_is_left_out_and_the_key_is_not() {
         let left = request(b"LIMEBREP 1 7.9.2 1.0 *\nBODY");
-        let right = request(b"LIMEBREP 1 8.0.2 2.5 3,1\nBODY\nLIMEORDER 1,0\n");
-        let (digest, payload) = pairing(&left);
-        assert_eq!(digest, pairing(&right).0);
+        let right = request(b"LIMEBREP 1 8.0.2 2.5 3,1\nOTHER\nLIMEORDER 1,0\n");
+        let (digest, payload) = digest_of(&left);
+        assert_eq!(digest, digest_of(&right).0);
         assert_eq!(payload, Some("brep"));
-        let other = request(b"LIMEBREP 1 8.0.2 2.5 *\nOTHER");
-        assert_ne!(digest, pairing(&other).0);
+        let other_key = format!(
+            r#"{{"call":"open","key":"other","dataB64":"{}"}}"#,
+            encoded(b"LIMEBREP 1 7.9.2 1.0 *\nBODY")
+        );
+        assert_ne!(digest, digest_of(&other_key).0);
     }
 
     #[test]
-    fn a_step_header_is_not_part_of_the_hash() {
+    fn step_bytes_are_left_out_and_a_different_key_is_not() {
         let data = "DATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;";
         let left = request(format!("ISO-10303-21;\nHEADER;\nFILE_NAME('a','2020-01-01');\nENDSEC;\n{data}\nEND-ISO-10303-21;\n").as_bytes());
-        let right = request(
-            format!("ISO-10303-21;\r\nHEADER;\r\nFILE_NAME('b','2026-11-29');\r\nENDSEC;\r\n{data}\r\nEND-ISO-10303-21;\r\n").as_bytes(),
-        );
-        let (digest, payload) = pairing(&left);
-        assert_eq!(digest, pairing(&right).0);
-        assert_eq!(payload, Some("step"));
         let moved = data.replace("(0.,0.,0.)", "(1.,0.,0.)");
-        let other = request(
-            format!("ISO-10303-21;\nHEADER;\nENDSEC;\n{moved}\nEND-ISO-10303-21;\n").as_bytes(),
+        let right = request(
+            format!("ISO-10303-21;\r\nHEADER;\r\nFILE_NAME('b','2026-11-29');\r\nENDSEC;\r\n{moved}\r\nEND-ISO-10303-21;\r\n").as_bytes(),
         );
-        assert_ne!(digest, pairing(&other).0);
+        let (digest, payload) = digest_of(&left);
+        assert_eq!(digest, digest_of(&right).0);
+        assert_eq!(payload, Some("step"));
+        let other_key = format!(
+            r#"{{"call":"open","key":"c","dataB64":"{}"}}"#,
+            encoded(
+                format!("ISO-10303-21;\nHEADER;\nENDSEC;\n{data}\nEND-ISO-10303-21;\n").as_bytes()
+            )
+        );
+        assert_ne!(digest, digest_of(&other_key).0);
+    }
+
+    #[test]
+    fn a_step_path_and_an_allocated_node_are_left_out() {
+        let left = r#"{"call":"open","key":"cubes","stepPath":"/tmp/a/tree-cubes.step"}"#;
+        let right = r#"{"call":"open","key":"cubes","stepPath":"/tmp/b/tree-cubes.step"}"#;
+        let (digest, payload) = digest_of(left);
+        assert_eq!(digest, digest_of(right).0);
+        assert_eq!(payload, Some("step"));
+        let apply = |node: i64| {
+            format!(
+                r#"{{"call":"apply","key":"b-project","node":{node},"op":{{"kind":"lettering","text":"LIME"}}}}"#
+            )
+        };
+        assert_eq!(digest_of(&apply(3)).0, digest_of(&apply(9001)).0);
+        let other = r#"{"call":"apply","key":"b-project","node":3,"op":{"kind":"lettering","text":"LIME 42"}}"#;
+        assert_ne!(digest_of(&apply(3)).0, digest_of(other).0);
+    }
+
+    #[test]
+    fn an_edge_signature_and_the_kernel_indexes_are_left_out() {
+        let left = r#"{"call":"edit","key":"spline","op":{"edges":[{"index":1,"mid":[0.0,1.0,2.0000001],"sig":{"curve":2,"dir":[0.0,1.0,0.0]}}]}}"#;
+        let right = r#"{"call":"edit","key":"spline","op":{"edges":[{"index":1,"mid":[0.0,1.0,2.0000004],"sig":{"curve":1,"dir":[1.0,0.0,0.0]}}]}}"#;
+        assert_eq!(digest_of(left).0, digest_of(right).0);
+        let longer = r#"{"call":"edit","key":"spline","op":{"edges":[1,4]}}"#;
+        let one = r#"{"call":"edit","key":"spline","op":{"edges":[7]}}"#;
+        assert_ne!(digest_of(longer).0, digest_of(one).0);
+        assert_eq!(
+            digest_of(longer).0,
+            digest_of(r#"{"call":"edit","key":"spline","op":{"edges":[2,9]}}"#).0
+        );
     }
 
     #[test]
@@ -578,12 +655,12 @@ mod tests {
         let stl = |name: &str| -> Vec<u8> {
             format!("solid {name}\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid {name}\n").into_bytes()
         };
-        let (digest, payload) = pairing(&request(&stl("one")));
-        assert_eq!(digest, pairing(&request(&stl("two"))).0);
+        let (digest, payload) = digest_of(&request(&stl("one")));
+        assert_eq!(digest, digest_of(&request(&stl("two"))).0);
         assert_eq!(payload, Some("mesh"));
         let font_a = request(b"OTTOfont-bytes-aaaa");
         let font_b = request(b"OTTOfont-bytes-bbbb");
-        assert_ne!(pairing(&font_a).0, pairing(&font_b).0);
-        assert!(pairing(&font_a).1.is_none());
+        assert_ne!(digest_of(&font_a).0, digest_of(&font_b).0);
+        assert!(digest_of(&font_a).1.is_none());
     }
 }

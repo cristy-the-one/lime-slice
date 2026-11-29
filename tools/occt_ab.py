@@ -3,9 +3,13 @@
 
 Each line is one JSON request answered by lime_model_occt::tree when LIME_OCCT_AB
 names a file (docs/plan-occt-8.md, section 6). Lines pair by the request hash.
-A request with no embedded solid hashes its raw bytes. A LIMEBREP version line,
-a STEP header and mesh bytes are left out of the hash. A request that is still
-on only one side is named with that payload, or as a request that does not match.
+A request with nothing rewritten hashes its raw bytes, and that hash is what an
+allowlist entry names. A saved solid, a STEP file, an STL, and a stepPath are
+left out. So are an allocated node or last, an edge signature, and the kernel's
+edge and face indexes. A request that is still on only one side is named with
+its payload, or as a request that does not match. A line may also carry `raw`,
+the hash of the bytes as sent; a difference whose two sides share that hash is
+still the allowlist's entry.
 
 A difference, and a failing one unless named in the allowlist:
 
@@ -171,7 +175,13 @@ def compare_hash(left_rows: list[dict], right_rows: list[dict]) -> list[dict]:
             del pending[match]
     found: list[dict] = []
     for left, right in zip(unmatched_left, pending):
-        found.extend(differences(left, right))
+        paired = differences(left, right)
+        raw_left = left.get("raw")
+        raw_right = right.get("raw")
+        if isinstance(raw_left, str) and raw_left == raw_right:
+            for diff in paired:
+                diff["raw"] = raw_left
+        found.extend(paired)
     extra_left = unmatched_left[len(pending):]
     extra_right = pending[len(unmatched_left):]
     found.extend(only_item("left", row) for row in extra_left)
@@ -195,11 +205,20 @@ def only_item(side: str, row: dict) -> dict:
     }
 
 
+def accepted_reason(diff: dict, allow: dict[tuple[str, str], str]) -> str | None:
+    """The allowlist names the raw request when both sides sent the same bytes."""
+    reason = allow.get((diff["hash"], diff["kind"]))
+    raw = diff.get("raw")
+    if reason is None and isinstance(raw, str):
+        reason = allow.get((raw, diff["kind"]))
+    return reason
+
+
 def summarize(found: list[dict], allow: dict[tuple[str, str], str]) -> tuple[list[dict], list[dict]]:
     unexplained: list[dict] = []
     accepted: list[dict] = []
     for diff in found:
-        reason = allow.get((diff["hash"], diff["kind"]))
+        reason = accepted_reason(diff, allow)
         if diff["failing"] and reason is None:
             unexplained.append(diff)
         elif diff["failing"] and reason is not None:
@@ -405,6 +424,28 @@ def self_test() -> int:
     if plain_only["detail"] != "only on right: the request does not match":
         print(f"self-test request reason: {plain_only['detail']}", file=sys.stderr)
         failed += 1
+    # A difference of one request that both sides sent byte for byte is still the
+    # allowlist's entry when the pairing hash had to look past something else.
+    shared = "e" * 64
+    canonical = "f" * 64
+    kept = {**solid, "hash": canonical, "raw": shared, "volume": 16150.3}
+    moved = {**solid, "hash": canonical, "raw": shared, "volume": 16150.2}
+    fresh = {**solid, "hash": canonical, "raw": "9" * 64, "volume": 10.0}
+    allow_raw = {"accepted": [{"hash": shared, "kind": "volume", "reason": "the same lettering on both kernels"}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        left_path = Path(tmp) / "l.jsonl"
+        right_path = Path(tmp) / "r.jsonl"
+        accept = Path(tmp) / "ok.json"
+        left_path.write_text(json.dumps(kept) + "\n" + json.dumps(fresh) + "\n", encoding="utf-8")
+        right_path.write_text(
+            json.dumps(moved) + "\n" + json.dumps({**fresh, "raw": "8" * 64, "volume": 11.0}) + "\n",
+            encoding="utf-8",
+        )
+        accept.write_text(json.dumps(allow_raw), encoding="utf-8")
+        code = main(["--left", str(left_path), "--right", str(right_path), "--accept", str(accept)])
+        if code != 1:
+            print(f"self-test raw allowlist: exit {code}", file=sys.stderr)
+            failed += 1
     if failed:
         print(f"self-test: {failed} failed", file=sys.stderr)
         return 1
