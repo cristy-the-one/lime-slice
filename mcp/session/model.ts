@@ -40,7 +40,7 @@ import { featureSolidInModel } from "../../src/model-features.ts";
 import { ensureMeshes, noteTreeCall } from "./mesh-end.ts";
 import { eventLoopTurn } from "../animation-run.ts";
 import { modelMass } from "./mass.ts";
-import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName } from "./shared.ts";
+import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, resolvePartRef, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, refusePartReason, type Refusal } from "../refusals.ts";
 
@@ -851,12 +851,11 @@ async function probeMeasured(this: Session, obj: PlateObject, input: Record<stri
 function model(this: Session, name: string, input: Record<string, unknown>): Record<string, unknown> | Promise<Record<string, unknown>> {
   if (name === "model_place" && Array.isArray(input.objects)) return this.modelPlaceMany(input);
   let requested = typeof input.object === "string" ? input.object : "";
-  // model_place takes a part's unique name, as an animation key does. An id still wins. A shared name is refused with the ids.
-  if (name === "model_place" && requested !== "" && !this.find(requested)) {
-    const named = this.objects.filter((row) => row.name === requested);
-    if (named.length > 1) return refuse("bad-argument", `Part name "${requested}" is ambiguous; it matches ${named.map((row) => row.id).join(", ")}.`);
-    if (named.length === 1) {
-      requested = named[0]!.id;
+  if (name === "model_place" && requested !== "") {
+    const resolved = resolvePartRef(this.objects, requested);
+    if ("refusal" in resolved) return resolved.refusal;
+    if (resolved.id !== requested) {
+      requested = resolved.id;
       input = { ...input, object: requested };
     }
   }
