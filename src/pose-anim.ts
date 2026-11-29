@@ -499,14 +499,16 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     const poses = solveAssembly(assembly, poseOf).poses;
     for (const [id, points] of tracks) for (const point of points) {
       if (point.key < 0 || point.value.kind !== "reach" || point.time !== time) continue;
+      // A const keeps the reach narrowing: a later call would otherwise widen point.value back to Value.
+      const reach = point.value;
       const pose = poses.get(id); if (!pose) continue;
-      const actual = applyPose(pose, point.value.at), target = point.value.to;
+      const actual = applyPose(pose, reach.at), target = reach.to;
       const distance = Math.hypot(...actual.map((value, i) => value - target[i]!));
       const key = keys[point.key]!;
       key.reached = (key.reached ?? true) && distance <= 0.05;
       key.distanceMm = Math.max(key.distanceMm ?? 0, distance);
       if (distance > 0.05) {
-        const fromId = point.value.from ? rig.find((row) => row.name === point.value.from)?.object : undefined;
+        const fromId = reach.from ? rig.find((row) => row.name === reach.from)?.object : undefined;
         const clamped = [...poseChain([assembly], id)].flatMap((jointId, index, chain) => {
           if (locked.has(jointId)) return [];
           if (fromId) { const stopAt = chain.indexOf(fromId); if (stopAt >= 0 && index >= stopAt) return []; }
