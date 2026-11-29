@@ -402,6 +402,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   '#toolRail [data-tool="scale"]': ["prepare"],
   '#toolRail [data-tool="pivot"]': ["prepare"],
   "#layflat": ["prepare"],
+  "#orientSection": ["prepare"],
   '#toolRail [data-tool="layflat"]': ["prepare"],
   '#toolRail [data-tool="section"]': ["prepare", "preview", "gcode"],
   '#toolRail [data-tool="supports"]': ["preview", "gcode"],

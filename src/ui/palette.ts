@@ -698,6 +698,9 @@ export function runCommand(id: string) {
     case "pose-plant":
       void import("../app/pose.ts").then(({ runPosePlant }) => runPosePlant());
       return;
+    case "orient":
+      void import("../app/orient-ui.ts").then(({ openOrient }) => openOrient());
+      return;
     default: {
       const target = COMMANDS.find((command) => command.id === id)?.target;
       if (target) click(target);

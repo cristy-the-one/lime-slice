@@ -220,6 +220,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "object-settings", label: "Object settings", group: "Plate", target: "#objInfill", keywords: "infill walls speed per object override" },
   { id: "tool-move", label: "Move", group: "Tools", keys: ["M"], when: "prepare", target: '#toolRail [data-tool="move"]', keywords: "translate gizmo" },
   { id: "tool-rotate", label: "Rotate", group: "Tools", keys: ["R"], when: "prepare", target: '#toolRail [data-tool="rotate"]', keywords: "gizmo" },
+  { id: "orient", label: "Orient", group: "Tools", when: "prepare", target: "#orientSection", keywords: "turn print face down overhang estimate" },
   { id: "tool-scale", label: "Scale", group: "Tools", keys: ["S"], when: "prepare", target: '#toolRail [data-tool="scale"]', keywords: "percent gizmo" },
   { id: "tool-pivot", label: "Pivot", group: "Tools", when: "prepare", target: '#toolRail [data-tool="pivot"]', keywords: "origin joint" },
   { id: "tool-layflat", label: "Lay flat", group: "Tools", keys: ["F"], when: "prepare", target: '#layflat, #toolRail [data-tool="layflat"]', keywords: "bed face" },
