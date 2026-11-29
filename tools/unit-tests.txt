@@ -49,6 +49,7 @@ src/pose.test.ts
 src/pose-anim.test.ts
 src/pose-loops.test.ts
 src/pose-loop-paths.test.ts
+src/pose-loop-rank.test.ts
 src/pose-plant.test.ts
 src/pose-loop-pick.test.ts
 src/anim-members.test.ts
