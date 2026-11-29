@@ -126,6 +126,13 @@ export function actionReason(id: string): string | null {
       return state.stage === "model" ? null : "View is in Model.";
     case "calibrate":
       return state.stage === "prepare" ? null : "Calibrate is in Prepare.";
+    case "model-check": {
+      if (state.stage !== "model" && state.stage !== "prepare") return "Check is in Prepare.";
+      const part = state.plate.objects.find((obj) => obj.id === state.plate.selectedId);
+      if (!part) return "Select a part to check.";
+      if (part.sourcePos.length < 9) return "Nothing to check.";
+      return null;
+    }
     case "model-measure":
       return state.stage === "model" ? null : "Measure is in Model.";
     case "measure-points":

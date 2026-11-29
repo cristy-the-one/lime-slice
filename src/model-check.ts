@@ -50,6 +50,27 @@ export function defaultThinMm(nozzleMm: number): number {
   return Math.round(nozzle * 2 * 100) / 100;
 }
 
+export type CheckKind = "overhang" | "ceiling" | "island" | "thin" | "fit";
+
+const FIT_AXIS: Record<string, number> = { x: 0, y: 1, z: 2 };
+
+/**
+ * The one uniform multiplier that brings every named axis inside its build limit.
+ * A part 1.5× too long and 1.2× too tall is 1/1.5. An axis that already fits does not tighten it. 1 when nothing sticks out.
+ */
+export function fitScaleFactor(sizeMm: readonly number[], buildMm: readonly number[], over: readonly string[]): number {
+  let worst = 1;
+  for (const name of over) {
+    const axis = FIT_AXIS[name.toLowerCase()];
+    if (axis == null) continue;
+    const span = sizeMm[axis] ?? 0;
+    const limit = buildMm[axis] ?? 0;
+    if (!(span > 0) || !(limit > 0)) continue;
+    worst = Math.max(worst, span / limit);
+  }
+  return 1 / worst;
+}
+
 export interface CheckRow {
   /** Size and position, so a row can be read without the view. */
   text: string;
@@ -57,6 +78,10 @@ export interface CheckRow {
   box: MmBox;
   /** Something to change. A part that fits is not one. */
   bad: boolean;
+  /** Which finding this row is, so its button opens that finding's tool. */
+  kind: CheckKind;
+  /** On a fit row that does not fit: the uniform multiplier from `fitScaleFactor`. */
+  scale?: number;
 }
 
 export interface ModelCheckReport {
@@ -129,7 +154,7 @@ function overhangRows(value: unknown): CheckRow[] {
     const centre = readVec(rec.centre);
     const area = Number(rec.areaMm2);
     if (!box || !centre || !Number.isFinite(area)) continue;
-    rows.push({ text: `Overhang ${roundMm(area)} mm² around ${atPhrase(centre)}, ${sizePhrase(box)}.`, box, bad: true });
+    rows.push({ text: `Overhang ${roundMm(area)} mm² around ${atPhrase(centre)}, ${sizePhrase(box)}.`, box, bad: true, kind: "overhang" });
   }
   return rows;
 }
@@ -145,7 +170,7 @@ function ceilingRows(value: unknown): CheckRow[] {
     const z = Number(rec.zMm);
     if (!centre || !Number.isFinite(area) || !Number.isFinite(z)) continue;
     const box = ceilingBox(centre, area);
-    rows.push({ text: `Ceiling ${roundMm(area)} mm² at Z ${roundMm(z)}, around ${atPhrase(centre)}.`, box, bad: true });
+    rows.push({ text: `Ceiling ${roundMm(area)} mm² at Z ${roundMm(z)}, around ${atPhrase(centre)}.`, box, bad: true, kind: "ceiling" });
   }
   return rows;
 }
@@ -159,7 +184,7 @@ function islandRows(value: unknown): CheckRow[] {
     const box = readBox(rec.bbox);
     const floats = Number(rec.floatsMm);
     if (!box || !Number.isFinite(floats)) continue;
-    rows.push({ text: `Island ${sizePhrase(box)}, ${roundMm(floats)} mm above the bed, around ${atPhrase(centreOf(box))}.`, box, bad: true });
+    rows.push({ text: `Island ${sizePhrase(box)}, ${roundMm(floats)} mm above the bed, around ${atPhrase(centreOf(box))}.`, box, bad: true, kind: "island" });
   }
   return rows;
 }
@@ -173,9 +198,20 @@ function thinRows(regions: readonly ThinRegion[]): CheckRow[] {
       text: `Thin wall ${roundMm(region.thinnestMm)} mm over ${roundMm(region.areaMm2)} mm² around ${atPhrase(region.centre)}, ${sizePhrase(box)}.`,
       box,
       bad: true,
+      kind: "thin",
     });
   }
   return rows;
+}
+
+function partSize(part: MmBox): [number, number, number] {
+  return [part.max[0]! - part.min[0]!, part.max[1]! - part.min[1]!, part.max[2]! - part.min[2]!];
+}
+
+/** A belt's unused length is null. Those axes are not limits. */
+function readLimits(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 3).map((item) => (typeof item === "number" && Number.isFinite(item) ? item : Number.NaN));
 }
 
 function fitRow(value: unknown, part: MmBox): CheckRow {
@@ -183,15 +219,17 @@ function fitRow(value: unknown, part: MmBox): CheckRow {
   const over = Array.isArray(rec.over) ? rec.over.filter((axis): axis is string => typeof axis === "string" && axis.length > 0) : [];
   const around = atPhrase(centreOf(part));
   const size = sizePhrase(part);
+  const scale = fitScaleFactor(partSize(part), readLimits(rec.buildVolumeMm), over);
+  const factor = scale < 1 ? scale : undefined;
   // A belt's fit carries a note: it limits the width across it and the height, not the length along it.
   if (typeof rec.note === "string") {
-    if (over.length === 0) return { text: `Fits the belt's width and the printer's height, ${size}, around ${around}.`, box: part, bad: false };
-    return { text: `Larger than the belt allows along ${over.map((axis) => axis.toUpperCase()).join(", ")}, ${size}, around ${around}.`, box: part, bad: true };
+    if (over.length === 0) return { text: `Fits the belt's width and the printer's height, ${size}, around ${around}.`, box: part, bad: false, kind: "fit" };
+    return { text: `Larger than the belt allows along ${over.map((axis) => axis.toUpperCase()).join(", ")}, ${size}, around ${around}.`, box: part, bad: true, kind: "fit", ...(factor ? { scale: factor } : {}) };
   }
-  if (over.length === 0) return { text: `Fits the build volume, ${size}, around ${around}.`, box: part, bad: false };
+  if (over.length === 0) return { text: `Fits the build volume, ${size}, around ${around}.`, box: part, bad: false, kind: "fit" };
   const build = readVec(rec.buildVolumeMm);
   const against = build ? ` against ${build.map((axis) => roundMm(axis)).join(" × ")} mm` : "";
-  return { text: `Larger than the build volume along ${over.map((axis) => axis.toUpperCase()).join(", ")}, ${size}${against}, around ${around}.`, box: part, bad: true };
+  return { text: `Larger than the build volume along ${over.map((axis) => axis.toUpperCase()).join(", ")}, ${size}${against}, around ${around}.`, box: part, bad: true, kind: "fit", ...(factor ? { scale: factor } : {}) };
 }
 
 export function checkSummary(rows: readonly CheckRow[], warnings: readonly string[]): string {
@@ -208,7 +246,7 @@ export function assembleCheck(
   extraWarnings: readonly string[] = [],
 ): ModelCheckReport {
   const warnings = [...(Array.isArray(checked.warnings) ? checked.warnings.filter((line): line is string => typeof line === "string" && line.length > 0) : []), ...extraWarnings];
-  const rows = [...overhangRows(checked.overhang), ...ceilingRows(checked.ceilings), ...islandRows(checked.islands), ...thinRows(thin.regions), fitRow(checked.fit, part)];
+  const rows = [...overhangRows(checked.overhang), ...ceilingRows(checked.ceilings), ...islandRows(checked.islands), ...thinRows(thin.regions), fitRow(checked.fit, part)].sort((a, b) => Number(b.bad) - Number(a.bad));
   // On a belt the note says which way the layers stack, so a reader knows what the overhangs were read against.
   const build = checked.build && typeof checked.build === "object" ? (checked.build as { text?: unknown }).text : undefined;
   const summary = checkSummary(rows, warnings);

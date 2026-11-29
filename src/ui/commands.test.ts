@@ -138,7 +138,7 @@ eq("Q and W pick in Model", [press("Q"), press("Q", { stage: "model" }), press("
 eq("Shift+E edits a Model step, E edits supports in Preview", [press("Shift+E"), press("Shift+E", { stage: "model" }), press("E"), press("E", { stage: "preview", hasResult: true })], [null, "model-edit-step", null, "edit-supports"]);
 eq("Shift+H is Model history, H stays Hole", [press("Shift+H"), press("Shift+H", { stage: "model" }), press("H", { stage: "model" })], [null, "model-history", "model-hole"]);
 eq("Shift+U is the workplane, and only in Model", [press("Shift+U"), press("Shift+U", { stage: "model" }), press("U", { stage: "model" })], [null, "model-workplane", null]);
-eq("Shift+K checks the solid, and K stays Paint seam", [press("Shift+K"), press("Shift+K", { stage: "model" }), press("K")], [null, "model-check", "paint-seam"]);
+eq("Shift+K checks in Prepare and Model, and K stays Paint seam", [press("Shift+K"), press("Shift+K", { stage: "model" }), press("Shift+K", { stage: "preview" }), press("K")], ["model-check", "model-check", null, "paint-seam"]);
 eq("Enter applies a model edit, not from Prepare", [press("Enter"), press("Enter", { stage: "model" })], [null, "model-apply"]);
 // Organic surfaces: Alt+Z/C/I are commands. On macOS Option+Z types "Ω" (Option+C "ç", Option+I a dead key), so the physical key decides.
 const option = (key: string, code: string): KeyEventLike => ({ key, code, ctrlKey: false, metaKey: false, shiftKey: false, altKey: true, repeat: false });
@@ -744,6 +744,7 @@ const BY_ID: Record<string, string> = {
   modelMenuAutoRibs: "model-auto-ribs",
   modelMenuStress: "model-stress",
   modelMenuSplitPrint: "model-split-print",
+  modelToolCheck: "model-check",
 };
 const BY_FILE: Record<string, string> = {
   new: "new-project",
