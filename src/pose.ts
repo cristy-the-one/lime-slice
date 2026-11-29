@@ -180,6 +180,21 @@ export function setReachSettle(fn: ReachSettle | null): void {
 }
 
 /**
+ * A coupled joint's turn during a reach, registered with the gear train. Null means this joint is not coupled, and
+ * the reach turns it on its own. The train is not asked to close loops: the reach settles those once, afterwards.
+ */
+type ReachTrain = (assembly: Assembly, id: string, delta: number) => Assembly | { reason: string } | null;
+let reachTrain: ReachTrain | null = null;
+export function setReachTrain(fn: ReachTrain | null): void {
+  reachTrain = fn;
+}
+
+/** The coupled turn, or null when this joint has no train (or the train chunk has not loaded). */
+function carryTrain(assembly: Assembly, id: string, delta: number): Assembly | { reason: string } | null {
+  return reachTrain ? reachTrain(assembly, id, delta) : null;
+}
+
+/**
  * Cyclic coordinate descent from the grabbed member toward its first fixed ancestor. The point `at` is in the
  * grabbed member's part frame; `target` is in model space. Inputs are never mutated, so a drag can solve from its
  * starting pose for every pointer event. Ball cone limits need each ball member's centre in its own part frame.
@@ -231,6 +246,15 @@ export function solvePose(
         const error = minus(target, applyPose(poses.get(object)!, at));
         const delta = dot(error, axis);
         if (Math.abs(delta) < 1e-9) continue;
+        const carried = carryTrain(assembly, id, delta);
+        if (carried) {
+          if ("reason" in carried) return carried;
+          if (samePose(memberPose(member), memberPose(carried.members.find((row) => row.object === id)!))) continue;
+          changed = true;
+          assembly = carried;
+          poses = solveAssembly(assembly, poseOf).poses;
+          continue;
+        }
         updated = moveSlide(member, delta);
       } else if (joint.kind === "hinge") {
         const axis = turnDir(jointPose, joint.axis);
@@ -238,6 +262,15 @@ export function solvePose(
         const b = minus(toTarget, [axis[0] * dot(toTarget, axis), axis[1] * dot(toTarget, axis), axis[2] * dot(toTarget, axis)]);
         if (length(a) < 1e-9 || length(b) < 1e-9) continue;
         const delta = Math.atan2(dot(axis, cross(a, b)), dot(a, b)) * 180 / Math.PI;
+        const carried = carryTrain(assembly, id, delta);
+        if (carried) {
+          if ("reason" in carried) return carried;
+          if (samePose(memberPose(member), memberPose(carried.members.find((row) => row.object === id)!))) continue;
+          changed = true;
+          assembly = carried;
+          poses = solveAssembly(assembly, poseOf).poses;
+          continue;
+        }
         updated = turnHinge(member, delta);
       } else {
         const a = unit(toEnd), b = unit(toTarget);
