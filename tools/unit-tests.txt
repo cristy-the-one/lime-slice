@@ -236,6 +236,7 @@ mcp/session-review.test.ts
 mcp/thumb.test.ts
 mcp/batch4.test.ts
 mcp/compose.test.ts
+mcp/walker-fixes.test.ts
 mcp/build-resume.test.ts
 mcp/anchors.test.ts
 mcp/looks.test.ts

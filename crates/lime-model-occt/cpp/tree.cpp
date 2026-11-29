@@ -4512,6 +4512,75 @@ int lime_tree_eval_built_nurbs_surface(const double* blob, int len, const double
     }
 }
 
+/// Debug builds only: the solid's edges. `sameParameter` is how many are flagged same-parameter. `maxPcurveGapMm` is the
+/// farthest a point on an edge's pcurve sits from the 3D curve, sampled at nine stations. A gap past the commit's
+/// crack tolerance is where two faces can mesh the same edge apart.
+char* lime_tree_test_seams(const LimeShape* shape) {
+    try {
+        LIME_CATCH_FAULTS;
+        int edges = 0;
+        int same = 0;
+        int degenerate = 0;
+        double max_tol = 0.0;
+        double max_gap = 0.0;
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> seen;
+        for (TopExp_Explorer face_it(shape->held.shape, TopAbs_FACE); face_it.More(); face_it.Next()) {
+            const TopoDS_Face face = TopoDS::Face(face_it.Current());
+            const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+            for (TopExp_Explorer edge_it(face, TopAbs_EDGE); edge_it.More(); edge_it.Next()) {
+                const TopoDS_Edge edge = TopoDS::Edge(edge_it.Current());
+                const int before = seen.Extent();
+                seen.Add(edge);
+                const bool added = seen.Extent() != before;
+                if (BRep_Tool::Degenerated(edge)) {
+                    if (added) {
+                        degenerate += 1;
+                    }
+                    continue;
+                }
+                if (added) {
+                    edges += 1;
+                    if (BRep_Tool::SameParameter(edge)) {
+                        same += 1;
+                    }
+                    max_tol = std::max(max_tol, BRep_Tool::Tolerance(edge));
+                }
+                if (surface.IsNull()) {
+                    continue;
+                }
+                double first = 0.0;
+                double last = 0.0;
+                const Handle(Geom2d_Curve) pcurve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+                if (pcurve.IsNull() || !(last > first)) {
+                    continue;
+                }
+                const BRepAdaptor_Curve curve(edge);
+                const double t0 = curve.FirstParameter();
+                const double t1 = curve.LastParameter();
+                if (!(t1 > t0) || !std::isfinite(t0) || !std::isfinite(t1)) {
+                    continue;
+                }
+                for (int station = 0; station <= 8; ++station) {
+                    const double at = static_cast<double>(station) / 8.0;
+                    const gp_Pnt on_curve = curve.Value(t0 + (t1 - t0) * at);
+                    const gp_Pnt2d uv = pcurve->Value(first + (last - first) * at);
+                    max_gap = std::max(max_gap, on_curve.Distance(surface->Value(uv.X(), uv.Y())));
+                }
+            }
+        }
+        std::ostringstream out;
+        out.setf(std::ios::fixed);
+        out.precision(9);
+        out << "{\"edges\":" << edges << ",\"sameParameter\":" << same << ",\"degenerate\":" << degenerate
+            << ",\"maxEdgeTolMm\":" << max_tol << ",\"maxPcurveGapMm\":" << max_gap << '}';
+        return alloc(out.str());
+    } catch (const Standard_Failure&) {
+        return alloc("{\"error\":\"seam check failed\"}");
+    } catch (...) {
+        return alloc("{\"error\":\"seam check failed\"}");
+    }
+}
+
 /// Debug builds only, for tests: a curve read off a null edge on the shape's first face. That is the access violation
 /// inside TKBRep (BRep_Tool::CurveOnSurface) a wall push beside raised lettering hit, so a test can prove the guard.
 int lime_tree_test_fault(const LimeShape* shape, char** error) {

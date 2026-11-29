@@ -7,7 +7,7 @@ import { plainModelError } from "../../src/app/model-error.ts";
 import { ID_MATRIX } from "../../src/mesh-place.ts";
 import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
-import { gearOf, placedRoot, type PrimitiveSpec } from "../../src/model-primitive.ts";
+import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { isBrep, newSolidRequest, openRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
 import { listedContinuity, organicFirstProblem, organicProblem } from "../organic-checks.ts";
@@ -1183,18 +1183,21 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
   const centre = askedCentre(input.centre);
   const args = { ...prepared.args };
   delete args.centre;
-  const typed = gear ? primitiveFrom({ ...gear, primitive: "gear", origin: [0, 0, 0], turn: [0, 0, 0] }, "gear") : primitiveFrom(args);
+  const refusedTurn = sphereTurnRefusal(gear ? "gear" : input.primitive, input.turn);
+  if (refusedTurn) return refuse("bad-argument", refusedTurn);
+  const turn = askedTurn(input.turn) ?? [0, 0, 0];
+  const typed = gear ? primitiveFrom({ ...gear, primitive: "gear", origin: [0, 0, 0], turn }, "gear") : primitiveFrom(args);
   if ("reason" in typed) return refusePartReason(typed.reason, "bad-argument");
   const gearWhy = gear ? gearRefusal(gearOf(typed)!, typed.height) : null;
   if (gearWhy) return refuse("bad-argument", gearWhy);
   const kind = typed.primitive;
-  const spec = placedRoot(typed, centre);
+  const spec = solidNewRoot(typed, centre);
   this.seq += 1;
   const id = `obj_${this.seq}`;
   const key = `mcp-${id}`;
   // A part's model_describe box is the mesh box. 0.01 mm keeps that box within 0.02 mm of the analytic solid.
   const chord = kind === "part" ? 0.01 : CHORD;
-  const reply = await this.treeCall(newSolidRequest(key, typed, chord, centre));
+  const reply = await this.treeCall({ ...newSolidRequest(key, typed, chord, centre), primitive: spec });
   const error = typeof reply.error === "string" ? reply.error : "";
   if (error) return refuse("kernel-refused", plainModelError(error, "create"));
   const obj: PlateObject = {

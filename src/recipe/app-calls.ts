@@ -34,7 +34,7 @@ import { probeKey } from "../model-feasibility.ts";
 import type { BeltSettings } from "../belt.ts";
 import { isFeatureTool } from "../model-features.ts";
 import { ID_MATRIX, type Mat3 } from "../mesh-place.ts";
-import { gearOf, rootSpec } from "../model-primitive.ts";
+import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal } from "../model-primitive.ts";
 import { gearRefusal } from "../model-gear.ts";
 import { applyRequest, gotoRequest, joinOp, newSolidRequest, probeRequest } from "../model-request.ts";
 import { applyPose, IDENTITY_POSE, typedPoseOf, type Affine, type ObjectFrame } from "../model-space.ts";
@@ -519,14 +519,18 @@ export class AppRecipeCalls {
     // the window read the gear's fields as a box's.
     const gear = args.gear && typeof args.gear === "object" ? (args.gear as Body) : null;
     if (gear && args.primitive !== undefined) return { ok: false, reason: "Give a primitive or a gear, not both." };
-    const typed = gear ? primitiveFrom({ ...gear, primitive: "gear", origin: [0, 0, 0], turn: [0, 0, 0] }, "gear") : primitiveFrom(args);
+    const refusedTurn = sphereTurnRefusal(gear ? "gear" : args.primitive, args.turn);
+    if (refusedTurn) return { ok: false, reason: refusedTurn };
+    const turn = askedTurn(args.turn) ?? [0, 0, 0];
+    const typed = gear ? primitiveFrom({ ...gear, primitive: "gear", origin: [0, 0, 0], turn }, "gear") : primitiveFrom(args);
     if ("reason" in typed) return { ok: false, reason: typed.reason };
     const gearWhy = gear ? gearRefusal(gearOf(typed)!, typed.height) : null;
     if (gearWhy) return { ok: false, reason: gearWhy };
     const kind = typed.primitive;
     this.seq += 1;
     const named = this.env.newPart?.() ?? { id: `run_${this.seq}`, key: `run-${Date.now().toString(36)}-${this.seq}` };
-    const reply = await this.engine.open(newSolidRequest(named.key, typed, this.env.chordMm));
+    const root = solidNewRoot(typed);
+    const reply = await this.engine.open({ ...newSolidRequest(named.key, typed, this.env.chordMm), primitive: root });
     const error = typeof reply.error === "string" ? reply.error : "";
     if (error) return { ok: false, reason: plainModelError(error, "create") };
     const solid = solidView(reply);
@@ -535,7 +539,7 @@ export class AppRecipeCalls {
       id: named.id,
       name,
       origin: "made",
-      tree: newTree(named.key, { kind: "primitive", solid: rootSpec(typed) }, kind, null),
+      tree: newTree(named.key, { kind: "primitive", solid: root }, kind, null),
       solid,
       body: reply,
       modelPose: IDENTITY_POSE,

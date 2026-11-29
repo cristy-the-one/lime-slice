@@ -898,29 +898,44 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     if (rebuild && branchRebuild && obj === rebuild.obj) obj.groups = [...(obj.groups ?? []), { start: rebuild.from, end, label }];
     else if ((!stamped || obj !== only) && !stampedSet.has(obj.id)) obj.groups = [...(obj.groups ?? []), { start: before, end, label }];
   }
-  // --- I22. A rerun or a replace hands each old object's handle, place, and name to the new object in its turn, so
-  // the part keeps its handle with a new history; old objects with no new one leave the plate.
+  // --- I22. A rerun or a replace matches each new part to an old one of the same name. The match keeps the old
+  // handle, place, and name, with a new history. A new name is a new object. An old name with no new part leaves
+  // the plate, and the reply names it.
   let object = out.done!.object;
   const replaced: string[] = [];
   const removed: string[] = [];
+  const removedNames: string[] = [];
   const repositioned = new Set<string>();
   /** --- API 1.16. Each new part's id and the old handle it took: what the assemblies the run built name. */
   const handed = new Map<string, string>();
   if (replacing) {
     const old = replacing.stored.objects.filter((id) => !created.includes(id) && this.find(id));
-    for (const [i, oldId] of old.entries()) {
-      const newId = created[i];
-      if (newId === undefined) {
-        if ((await this.objectRemove(oldId).catch(() => ({ ok: false }))).ok !== false) removed.push(oldId);
+    const used = new Set<string>();
+    const next: string[] = [];
+    for (const newId of created) {
+      const name = this.find(newId)?.name;
+      const oldId = name === undefined ? undefined : old.find((id) => !used.has(id) && this.find(id)?.name === name);
+      if (oldId === undefined) {
+        next.push(newId);
         continue;
       }
+      used.add(oldId);
       await this.takeOver(oldId, newId, !placed.has(newId), !modelPlaced.has(newId), rebuild?.run.before === null && rebuild.obj.id === oldId);
       handed.set(newId, oldId);
       if (modelPlaced.has(newId)) repositioned.add(oldId);
-      created[i] = oldId;
       if (object === newId) object = oldId;
       replaced.push(oldId);
+      next.push(oldId);
     }
+    for (const oldId of old) {
+      if (used.has(oldId)) continue;
+      const gone = this.find(oldId)?.name ?? oldId;
+      if ((await this.objectRemove(oldId).catch(() => ({ ok: false }))).ok !== false) {
+        removed.push(oldId);
+        removedNames.push(gone);
+      }
+    }
+    created.splice(0, created.length, ...next);
   }
   // --- API 1.16. The assemblies the new run built take the place of the old run's, under the old handles, with their
   // joints and couplings (src/recipe/rerun-assembly.ts).
@@ -1026,12 +1041,14 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     ...(fresh.length ? { created: fresh } : {}),
     ...(replaced.length ? { replaced } : {}),
     ...(removed.length ? { removed } : {}),
+    ...(removedNames.length ? { removedNames } : {}),
     ...(data ? { data: Object.fromEntries([...dataUsed].map(([key, row]) => [key, { sha256: row.sha256, bytes: row.bytes }])) } : {}),
     ...(earlier ? { earlier } : {}),
     recipe: key,
     ...(stamped ? { step: { run: stamped.id, steps: stamped.ids.length } } : {}),
     ...(rebuilt ? { rebuilt } : {}),
     ...report,
+    ...(removedNames.length ? { notes: [...(report.notes ?? []), removedNames.length === 1 ? `${removedNames[0]} is no longer in the recipe.` : `${removedNames.join(", ")} are no longer in the recipe.`] } : {}),
     ...(loopWarnings.length ? { warnings: [...(report.warnings ?? []), ...loopWarnings] } : {}),
     ...(nuggets.length && input.keep === undefined ? { nuggets } : {}),
     ...(await this.keepRun(input.keep, entryKey, built.source, name, objectArg, resolved.used, objectArg !== undefined ? touched.get(objectArg) ?? null : null, data, proof)),

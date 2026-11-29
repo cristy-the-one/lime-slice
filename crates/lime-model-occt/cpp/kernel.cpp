@@ -2693,6 +2693,24 @@ bool chamfer_angles_build(
     }
 }
 
+bool every_edge_shared_by_two(const TopoDS_Shape& shape);
+
+/// One solid, valid, every edge on two faces. A merge that loses this is dropped. The edge walk catches a
+/// collapsed seam the shape check can pass.
+bool closed_solid(const TopoDS_Shape& shape) {
+    if (shape.IsNull()) {
+        return false;
+    }
+    int solids = 0;
+    for (TopExp_Explorer explorer(shape, TopAbs_SOLID); explorer.More(); explorer.Next()) {
+        solids += 1;
+        if (solids > 1) {
+            return false;
+        }
+    }
+    return solids == 1 && BRepCheck_Analyzer(shape).IsValid() && every_edge_shared_by_two(shape);
+}
+
 TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_History)* history) {
     if (shape.IsNull()) {
         return shape;
@@ -2702,6 +2720,14 @@ TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_Histo
         unify.Build();
         const TopoDS_Shape merged = unify.Shape();
         if (merged.IsNull()) {
+            return shape;
+        }
+        // The seam splits one cap of a sphere into two faces of the same surface. Unifying those
+        // faces collapses the seam where it meets the cutting face, down to the lower point, and
+        // sets the edge tolerance to the chord between the seam's two ends. The shape is no
+        // longer a closed solid, and the plate mesh leaves that cap's circle open. Keep the
+        // boolean's own solid.
+        if (closed_solid(shape) && !closed_solid(merged)) {
             return shape;
         }
         if (history != nullptr && !history->IsNull() && !unify.History().IsNull()) {
@@ -2743,6 +2769,27 @@ TopoDS_Shape combine(
             error = "The solids do not overlap";
         }
         return {};
+    }
+    // A cut's quick volume (`volume_of`) is the same fixed-order Gauss rule a fuse remeasures above. On a trimmed
+    // loft face it can move by more than the tool, so a graze that takes a few mm³ reads as one that took the tool's
+    // box and then some. The body is still the one solid. Measure again, and report the exact change: a real graze
+    // then fits in the tool, and a cut that truly takes more than its tool still does, so the guard keeps refusing it.
+    if (which == "cut" && before > 0.0) {
+        const double slack = std::max(before * 1.0e-4, 0.01);
+        Bnd_Box box;
+        BRepBndLib::Add(tool, box);
+        double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+        if (!box.IsVoid()) {
+            box.Get(x0, y0, z0, x1, y1, z1);
+        }
+        const double most = std::max(0.0, x1 - x0) * std::max(0.0, y1 - y0) * std::max(0.0, z1 - z0);
+        if (before - volume > most * 1.02 + slack) {
+            const double part_exact = exact_volume(current);
+            const double result_exact = exact_volume(result);
+            if (std::isfinite(part_exact) && std::isfinite(result_exact)) {
+                volume = before + (result_exact - part_exact);
+            }
+        }
     }
     return result;
 }
