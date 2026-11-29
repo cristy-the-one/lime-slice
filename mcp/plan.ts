@@ -14,10 +14,10 @@ export interface PlanStep {
 const REFERENCE = /^\$([0-9]+)((?:\.[^.]+)*)$/;
 
 export const PLAN_HELP = [
-  `Run up to ${MAX_PLAN_STEPS} tool calls in order, in one call. Each step is checked and applied as if called alone (same refusals, undo, and autosave).`,
-  "A string argument that is exactly \"$N.path\" becomes step N's result at that path: N is an earlier step, from 1; the path is fields and list indexes split by dots, e.g. \"$1.object\" or \"$2.faces.0.index\". \"$N\" alone is the whole result; a string starting \"$$\" is a literal \"$\".",
-  "It stops at the first refused or failed step (failedStep). The reply has the result of the last step, a failed one and any a reference names; the others are {step, tool, ok}.",
-  "plan_run cannot be a step. A plan past about 45 s answers with a job, like a long call: slice_wait {job} returns its result. guide {topic:\"plans\"}.",
+  `Run up to ${MAX_PLAN_STEPS} tool calls in order. Each step is checked and applied as if called alone (same refusals, undo and autosave).`,
+  "A string that is exactly \"$N.path\" becomes step N's result at that path (N from 1; fields and indexes by dots, e.g. \"$1.object\"). \"$N\" is the whole result; \"$$\" is a literal \"$\".",
+  "It stops at the first refused or failed step (failedStep). The reply has the last step, a failed one and any a reference names, in full; the others are {step, tool, ok}.",
+  "plan_run cannot be a step. Past about 45 s it answers with a job: slice_wait {job} returns the result. guide {topic:\"plans\"}.",
 ].join(" ");
 
 function isReference(text: string): boolean {

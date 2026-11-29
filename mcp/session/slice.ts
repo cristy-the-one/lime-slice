@@ -515,6 +515,39 @@ async function ensureGcode(this: Session, job: Job): Promise<{ gcode: string } |
 }
 
 /**
+ * standsOnNothing with the sliced object named on each patch. One sliced object is that object. Several: the one
+ * whose plate box holds the patch's start. A patch in none or in more than one is left unnamed.
+ */
+function namedHold(session: Session, job: Job): { standsOnNothing?: Record<string, unknown> } {
+  const hold = standsOnNothing(job.wire?.partHold);
+  const body = hold.standsOnNothing;
+  if (!body || !Array.isArray(body.largest)) return hold;
+  const sliced = job.slicedIds.flatMap((id) => {
+    const obj = session.find(id);
+    return obj ? [{ id: obj.id, name: shownName(obj.name), bounds: session.placed(obj).bounds }] : [];
+  });
+  const owner = (at: unknown): { object: string; name: string } | undefined => {
+    if (sliced.length === 1) return { object: sliced[0]!.id, name: sliced[0]!.name };
+    if (!Array.isArray(at) || at.length < 3 || at.some((n) => typeof n !== "number" || !Number.isFinite(n))) return undefined;
+    const [x, y, z] = at as number[];
+    const pad = 0.05;
+    const hit = sliced.filter((row) => x! >= row.bounds.min[0] - pad && x! <= row.bounds.max[0] + pad && y! >= row.bounds.min[1] - pad && y! <= row.bounds.max[1] + pad && z! >= row.bounds.min[2] - pad && z! <= row.bounds.max[2] + pad);
+    return hit.length === 1 ? { object: hit[0]!.id, name: hit[0]!.name } : undefined;
+  };
+  return {
+    standsOnNothing: {
+      ...body,
+      largest: body.largest.map((row) => {
+        if (!row || typeof row !== "object") return row;
+        const entry = row as Record<string, unknown>;
+        const who = owner(entry.at);
+        return who ? { ...entry, object: who.object, name: who.name } : entry;
+      }),
+    },
+  };
+}
+
+/**
  * gcode_summary. The first and last 30 G-code lines were 60% of the reply and are rarely what the caller asked for
  * (gcode_read reads any lines), and the numbers came unrounded. So: seconds whole, grams and cost to 0.01, and no head
  * or tail. `lines: true` gives the reply as it was, lines and raw numbers.
@@ -539,7 +572,7 @@ async function gcodeSummary(this: Session, handle?: string, lines = false): Prom
       cost: roundTo(summary.cost, 2),
       features: summary.features.map((row) => ({ label: row.label, seconds: Math.round(row.seconds), grams: roundTo(row.grams, 2) })),
       warnings: summary.warnings,
-      ...standsOnNothing(job.wire.partHold),
+      ...namedHold(this, job),
       review: review.review,
       custom: review.custom,
     };
@@ -551,7 +584,7 @@ async function gcodeSummary(this: Session, handle?: string, lines = false): Prom
     cost: summary.cost,
     features: summary.features,
     warnings: summary.warnings,
-    ...standsOnNothing(job.wire.partHold),
+    ...namedHold(this, job),
     head: review.head,
     tail: review.tail,
     review: review.review,

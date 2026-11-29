@@ -2048,7 +2048,7 @@ export const TOOLS: ToolSpec[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        object: handle,
+        object: { ...handle, description: "obj_N, or one part's unique name (an ambiguous name lists the ids). Default: the selected." },
         x: placeNumber,
         y: placeNumber,
         z: placeNumber,
@@ -2493,6 +2493,7 @@ export const TOOLS: ToolSpec[] = [
       out: { type: "object", additionalProperties: false, description: "Workspace GIF name and/or PNG folder.", properties: {
         gif: { type: "string", minLength: 1, description: "GIF path." }, frames: { type: "string", minLength: 1, description: "PNG folder." },
       } },
+      reply: { enum: ["summary"], description: "summary: warnings, unreached goals and slip. No keys or rig." },
     } },
   },
   {
@@ -2841,8 +2842,12 @@ export const TOOLS: ToolSpec[] = [
           },
         },
         results: {
-          oneOf: [{ enum: ["last", "all"] }, { type: "array", minItems: 1, maxItems: MAX_PLAN_STEPS, items: { type: "integer", minimum: 1 } }],
-          description: "Full results: last step only, all, or step numbers.",
+          oneOf: [
+            { enum: ["last", "all"] },
+            { type: "array", minItems: 1, maxItems: MAX_PLAN_STEPS, items: { type: "integer", minimum: 1 } },
+            { type: "array", minItems: 1, maxItems: 32, items: { type: "string", minLength: 1, maxLength: 64 } },
+          ],
+          description: "last, all, step numbers, or field names.",
         },
       },
     },
