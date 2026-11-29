@@ -403,6 +403,26 @@ impl Store {
                 Ok(Answer::Plain(text))
             }
             #[cfg(lime_occt_test_hooks)]
+            Request::TestCheck { key, node } => {
+                self.ensure(&key, node)?;
+                let shape = doc_in(&mut self.docs, &key)?.shape(node);
+                let check = shape.check();
+                let (solids, shells) = shape.counts();
+                let seams: serde_json::Value =
+                    serde_json::from_str(&shape.test_seams()).unwrap_or_else(|_| json!({}));
+                Ok(Answer::Plain(
+                    json!({
+                        "valid": check.valid,
+                        "brepClosed": check.closed,
+                        "solids": solids,
+                        "shells": shells,
+                        "faces": check.faces,
+                        "seams": seams,
+                    })
+                    .to_string(),
+                ))
+            }
+            #[cfg(lime_occt_test_hooks)]
             Request::TestText { key, node, point } => {
                 self.ensure(&key, node)?;
                 let shape = doc_in(&mut self.docs, &key)?.shape(node);
