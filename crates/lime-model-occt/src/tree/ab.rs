@@ -401,7 +401,7 @@ fn payload_token(text: &str) -> Option<(&'static str, String)> {
     if is_step(&bytes) {
         return Some((
             "step",
-            format!("step:{}", hex(&Sha256::digest(&step_data(&bytes)))),
+            format!("step:{}", hex(&Sha256::digest(step_data(&bytes)))),
         ));
     }
     if is_stl(&bytes) {
@@ -452,7 +452,7 @@ fn step_data(bytes: &[u8]) -> Vec<u8> {
         .find("ENDSEC;")
         .map(|at| start + at + "ENDSEC;".len())
         .unwrap_or(normalized.len());
-    normalized[start..end].as_bytes().to_vec()
+    normalized.as_bytes()[start..end].to_vec()
 }
 
 fn is_stl(bytes: &[u8]) -> bool {
