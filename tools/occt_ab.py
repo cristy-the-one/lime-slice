@@ -15,9 +15,11 @@ A difference, and a failing one unless named in the allowlist:
 - any other kind mismatch
 - a request present on only one side
 
-A different triangle count is listed and is not a failure: 8.0.2 changed the mesher
-on purpose (docs/plan-occt-8.md D4). Mesh triangle counts and volumes inside the
-tolerance above are not listed.
+A request issued more than once is compared as a multiset of answers. The same
+answer any number of times is not a difference: several tests share a short
+request such as closing one key. A different triangle count is listed and is
+not a failure: 8.0.2 changed the mesher on purpose (docs/plan-occt-8.md D4).
+Mesh triangle counts and volumes inside the tolerance above are not listed.
 
 The allowlist (tools/occt_ab-accepted.json) names hashes the owner has accepted.
 Each entry needs the difference kind and the upstream reason. This script does not
@@ -43,12 +45,11 @@ FAILING_KINDS = (
     "refusal",
     "kind",
     "only",
-    "unstable",
 )
 
 
-def load_lines(paths: list[Path]) -> dict[str, dict]:
-    """One result per request hash. Disagreeing repeats are an unstable record."""
+def load_lines(paths: list[Path]) -> dict[str, list[dict]]:
+    """Every answer for a request hash. Repeats stay, so two sides can be compared as a multiset."""
     grouped: dict[str, list[dict]] = defaultdict(list)
     for path in paths:
         text = path.read_text(encoding="utf-8")
@@ -63,15 +64,7 @@ def load_lines(paths: list[Path]) -> dict[str, dict]:
             if not isinstance(digest, str) or not digest:
                 raise SystemExit(f"{path}:{lineno}: a line needs a hash")
             grouped[digest].append(row)
-    out: dict[str, dict] = {}
-    unstable: list[str] = []
-    for digest, rows in grouped.items():
-        first = comparable(rows[0])
-        if any(comparable(row) != first for row in rows[1:]):
-            unstable.append(digest)
-        out[digest] = rows[0]
-        out[digest]["_unstable"] = digest in unstable
-    return out
+    return grouped
 
 
 def comparable(row: dict) -> str:
@@ -95,8 +88,6 @@ def bbox_differs(left: list, right: list) -> bool:
 
 def differences(left: dict, right: dict) -> list[dict]:
     found: list[dict] = []
-    if left.get("_unstable") or right.get("_unstable"):
-        found.append(item("unstable", left, right, "the same request hash answered differently inside one record"))
     lk, rk = left.get("kind"), right.get("kind")
     if lk != rk:
         if "refusal" in (lk, rk):
@@ -162,6 +153,27 @@ def load_allow(path: Path | None) -> dict[tuple[str, str], str]:
             raise SystemExit(f"{path}: an accepted entry needs its upstream reason")
         out[(digest, kind)] = reason.strip()
     return out
+
+
+def compare_hash(left_rows: list[dict], right_rows: list[dict]) -> list[dict]:
+    """Answers that match drop out. What is left is paired one to one and compared."""
+    pending = list(right_rows)
+    unmatched_left: list[dict] = []
+    for row in left_rows:
+        comp = comparable(row)
+        match = next((i for i, other in enumerate(pending) if comparable(other) == comp), None)
+        if match is None:
+            unmatched_left.append(row)
+        else:
+            del pending[match]
+    found: list[dict] = []
+    for left, right in zip(unmatched_left, pending):
+        found.extend(differences(left, right))
+    extra_left = unmatched_left[len(pending):]
+    extra_right = pending[len(unmatched_left):]
+    found.extend(only_item("left", row) for row in extra_left)
+    found.extend(only_item("right", row) for row in extra_right)
+    return found
 
 
 def only_item(side: str, row: dict) -> dict:
@@ -232,16 +244,16 @@ def main(argv: list[str]) -> int:
     allow = load_allow(args.accept)
     found: list[dict] = []
     paired = 0
-    for digest, row in left.items():
+    for digest, rows in left.items():
         other = right.get(digest)
         if other is None:
-            found.append(only_item("left", row))
+            found.extend(only_item("left", row) for row in rows)
             continue
         paired += 1
-        found.extend(differences(row, other))
-    for digest, row in right.items():
+        found.extend(compare_hash(rows, other))
+    for digest, rows in right.items():
         if digest not in left:
-            found.append(only_item("right", row))
+            found.extend(only_item("right", row) for row in rows)
     unexplained, accepted_rows = summarize(found, allow)
     left_n = sum(1 for path in args.left for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
     right_n = sum(1 for path in args.right for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
@@ -288,7 +300,7 @@ def self_test() -> int:
             right_path.write_text(json.dumps(right) + "\n", encoding="utf-8")
             code = main(["--left", str(left_path), "--right", str(right_path)])
             got = load_lines([left_path])
-            diffs = differences(got[solid["hash"]], load_lines([right_path])[solid["hash"]])
+            diffs = compare_hash(got[solid["hash"]], load_lines([right_path])[solid["hash"]])
             got_kinds = {diff["kind"] for diff in diffs if diff["failing"]}
             if code != expect or got_kinds != kinds:
                 print(f"self-test {name}: exit {code} expected {expect}, kinds {got_kinds} expected {kinds}", file=sys.stderr)
@@ -314,6 +326,25 @@ def self_test() -> int:
         code = main(["--left", str(left_path), "--right", str(right_path), "--accept", str(accept)])
         if code != 0:
             print(f"self-test allowlist: exit {code}", file=sys.stderr)
+            failed += 1
+    repeated = solid
+    with tempfile.TemporaryDirectory() as tmp:
+        left_path = Path(tmp) / "l.jsonl"
+        right_path = Path(tmp) / "r.jsonl"
+        left_path.write_text(json.dumps(repeated) + "\n" + json.dumps({**repeated, "volume": 1.0}) + "\n", encoding="utf-8")
+        right_path.write_text(json.dumps({**repeated, "volume": 1.0}) + "\n" + json.dumps(repeated) + "\n", encoding="utf-8")
+        code = main(["--left", str(left_path), "--right", str(right_path)])
+        if code != 0:
+            print(f"self-test repeated answers: exit {code}", file=sys.stderr)
+            failed += 1
+    with tempfile.TemporaryDirectory() as tmp:
+        left_path = Path(tmp) / "l.jsonl"
+        right_path = Path(tmp) / "r.jsonl"
+        left_path.write_text(json.dumps(repeated) + "\n" + json.dumps(repeated) + "\n", encoding="utf-8")
+        right_path.write_text(json.dumps(repeated) + "\n" + json.dumps({**repeated, "volume": 1.0}) + "\n", encoding="utf-8")
+        code = main(["--left", str(left_path), "--right", str(right_path)])
+        if code != 1:
+            print(f"self-test repeated volume: exit {code}", file=sys.stderr)
             failed += 1
     if failed:
         print(f"self-test: {failed} failed", file=sys.stderr)

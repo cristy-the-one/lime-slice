@@ -2105,6 +2105,7 @@ jobs:
           LIME_REQUIRE_OCCT: "1"
         run: |
           set -euo pipefail
+          cargo build -p lime-mcp-engine -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
           node --experimental-strip-types mcp/occt.test.ts
@@ -2127,6 +2128,7 @@ jobs:
           LIME_REQUIRE_OCCT: "1"
         run: |
           set -euo pipefail
+          cargo build -p lime-mcp-engine -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
           node --experimental-strip-types mcp/folded-shell-occt.test.ts
@@ -2149,6 +2151,7 @@ jobs:
           LIME_REQUIRE_OCCT: "1"
         run: |
           set -euo pipefail
+          cargo build -p lime-mcp-engine -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
           node --experimental-strip-types mcp/auto-ribs-cases-occt.test.ts
@@ -2167,6 +2170,7 @@ jobs:
           LIME_REQUIRE_OCCT: "1"
         run: |
           set -euo pipefail
+          cargo build -p lime-mcp-engine -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/can-press.test.ts
