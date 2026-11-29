@@ -10,7 +10,7 @@ import { clampSplit, roundSplit, type AxisBounds } from "./split-at";
 import { fillHiddenKindMask, INNER_HALF_SCALE, KIND_SHIFT, layerUp, MARGIN_SHADE, MAX_KINDS, meshCenter, ODD_LAYER_BIT, scenePoint, STYLE_WORDS, WEIGHT_STEPS, type PointRun, type PreviewChunk, type PreviewGeometry } from "./preview-geom";
 import { beadLod, beadWidthPx, interiorWindow, layerKindsOf, layoutBeads, revealInterior, shellEnclosed, shellFromLayerKinds, visibleSpans, type BeadLod, type InteriorWindow, type KindLayout, type LayerKinds } from "./preview-draw";
 import { aimSection, anchor, clampOffset, normalize, sectionReach, threeClip, type SectionSpec, type Vec3 } from "./section-plane";
-import { beltStripLength, tiltPose, type BeltSettings } from "./belt";
+import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltPlaneHeight, beltStripLength, tiltPose, type BeltSettings } from "./belt";
 import { planeLean } from "./belt-scene";
 import { hexToThree, themeColors, type ThemeColors } from "./theme";
 import { poseAffine, type PlacedPart } from "./mesh-place";
@@ -192,7 +192,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     color: hexToThree(colors.amber),
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.22,
+    opacity: BELT_PLANE_FILL,
     depthWrite: false,
   });
   const tilt = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), tiltMat);
@@ -203,7 +203,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       new THREE.Vector3(0.5, 0.5, 0),
       new THREE.Vector3(-0.5, 0.5, 0),
     ]),
-    new THREE.LineBasicMaterial({ color: hexToThree(colors.amber) }),
+    new THREE.LineBasicMaterial({ color: hexToThree(colors.amber), transparent: true, opacity: BELT_PLANE_EDGE, depthWrite: false }),
   );
   tiltEdge.raycast = () => undefined;
   tilt.add(tiltEdge);
@@ -576,7 +576,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     volume.scale.set(plate.x, bedZ, plate.y);
     volume.position.set(plate.x / 2 - centerX, bedZ / 2, -(plate.y / 2 - centerY));
     if (belt) {
-      const pose = tiltPose(plate.x, bedZ, belt.angleDeg);
+      const pose = tiltPose(plate.x, beltPlaneHeight(bedZ, model ? model.max[2] : null), belt.angleDeg);
       tilt.visible = true;
       tilt.scale.set(plate.x, pose.slopeMm, 1);
       tilt.rotation.set(pose.rotationX, 0, 0);

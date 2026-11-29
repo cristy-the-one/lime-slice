@@ -144,6 +144,7 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
 - Keep with `keep:{title, description}`. Member names written literally become required members — take them as text params.
 - From 7.7.0 a slide can be keyed (mm), dragged and reached.
 - From 7.7.0 a loop is `model_place {loop}` (or `close_loop`): a pin, or a line with `along`. Turning one joint moves the others.
+- `motion_run` drives a loop: one joint is integrated and the others follow. The pins are frictionless and the links are rigid.
 - A reach stops at `from`, or at a joint keyed in that frame; with neither, it climbs to the first fixed part.
 - A reach can plant: `model_place {reach:{at, to, plant:[{object, at}]}}` holds each point where it stands, then reaches; leave plant out, or send [], and the reply is unchanged.
 - From 7.7.0 `model_place {glass:true}` draws a part see-through in Pose (saved with the project; drawing only).
