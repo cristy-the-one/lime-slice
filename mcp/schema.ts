@@ -2070,6 +2070,7 @@ export const TOOLS: ToolSpec[] = [
           properties: {
             at: { ...vec3, description: "Part-frame point." },
             to: { ...vec3, description: "Model-space target." },
+            from: { type: "string", minLength: 1, maxLength: 64, description: "Stop the chain at this part." },
             plant: {
               type: "array",
               description: "Hold each member's point where it stands, then reach.",

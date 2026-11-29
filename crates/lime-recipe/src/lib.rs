@@ -7870,9 +7870,19 @@ pub mod anim {
     pub enum Aim {
         Degrees(f64), Travel(f64), Rest, Aligned, Min, Max, Fraction(f64),
         Rotation([f64; 4]), Reach { at: [f64; 3], to: [f64; 3] },
+        /// A reach whose chain stops at `from`. `Aim::Reach { at, to }.stop(part)` builds it.
+        /// `Aim::Reach { at, to }` still encodes `{at, to}` and climbs to the first fixed part.
+        ReachStop { at: [f64; 3], to: [f64; 3], from: String },
     }
     impl From<f64> for Aim { fn from(value: f64) -> Self { Aim::Degrees(value) } }
     impl Aim {
+        /// Stop this reach's chain at `part`. That part is the anchor and does not turn.
+        pub fn stop(self, part: &str) -> Self {
+            match self {
+                Aim::Reach { at, to } | Aim::ReachStop { at, to, .. } => Aim::ReachStop { at, to, from: part.to_string() },
+                other => other,
+            }
+        }
         fn json(&self) -> Json {
             match self {
                 Aim::Degrees(value) | Aim::Travel(value) => Json::from(*value),
@@ -7881,6 +7891,7 @@ pub mod anim {
                 Aim::Fraction(value) => Json::obj().set("fraction", *value),
                 Aim::Rotation(q) => Json::obj().set("rotation", Json::arr(q.to_vec())),
                 Aim::Reach { at, to } => Json::obj().set("reach", Json::obj().set("at", *at).set("to", *to)),
+                Aim::ReachStop { at, to, from } => Json::obj().set("reach", Json::obj().set("at", *at).set("to", *to).set("from", from.as_str())),
             }
         }
     }
@@ -8147,6 +8158,17 @@ mod animation_tests {
         assert!(pin.at("loop.along").is_none());
         let line = super::close_loop_place("link", [90.0, 0.0, 0.0], "slot", [0.0, 0.0, 0.0], Some([0.0, 0.0, 1.0]));
         assert_eq!(line.at("loop.along").and_then(Json::as_f64s), Some(vec![0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn reach_without_a_stop_encodes_at_and_to_only() {
+        let plain = Pose::new().set("Foot", Aim::Reach { at: [10.0, 0.0, 0.0], to: [0.0, 10.0, 0.0] }).read_json();
+        assert_eq!(plain.at("set.Foot.reach.at").and_then(Json::as_f64s), Some(vec![10.0, 0.0, 0.0]));
+        assert_eq!(plain.at("set.Foot.reach.to").and_then(Json::as_f64s), Some(vec![0.0, 10.0, 0.0]));
+        assert!(plain.at("set.Foot.reach.from").is_none(), "omitted from stays out of the call");
+        let stopped = Pose::new().set("Foot", Aim::Reach { at: [10.0, 0.0, 0.0], to: [0.0, 10.0, 0.0] }.stop("Body")).read_json();
+        assert_eq!(stopped.at("set.Foot.reach.from").and_then(Json::as_str), Some("Body"));
+        assert_eq!(stopped.at("set.Foot.reach.at").and_then(Json::as_f64s), Some(vec![10.0, 0.0, 0.0]));
     }
 
     #[test]
