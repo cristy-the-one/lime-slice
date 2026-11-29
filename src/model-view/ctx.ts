@@ -133,7 +133,7 @@ export interface ViewCtx {
   snapMark: HTMLDivElement;
   snapMarkText: HTMLSpanElement;
   snappedTo: { kind: MeasureKind; at: THREE.Vector3; object?: string; } | null;
-  struck: { kind: MeasureKind | "surface"; object?: string; } | null;
+  struck: { kind: MeasureKind | "surface"; object?: string; face?: number; tri?: number; } | null;
   poseNow: Affine;
   contextList: ContextPart[];
   markedTarget: string | null;

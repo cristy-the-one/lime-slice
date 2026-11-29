@@ -62,7 +62,7 @@ function pointAt(positions: ArrayLike<number>, index: number): Vec3 {
 }
 
 /** Outward normal points toward the axis on a hole, and away from it on a pin. */
-function cylinderKind(solid: ParsedSolid, face: number, axisPoint: Vec3, axis: Vec3): "hole" | "pin" {
+export function cylinderKind(solid: ParsedSolid, face: number, axisPoint: Vec3, axis: Vec3): "hole" | "pin" {
   const pos = solid.positions;
   for (let i = 0; i < solid.triangles.length; i += 1) {
     if (solid.triangles[i] !== face) continue;
@@ -249,18 +249,27 @@ function isOpening(solid: ParsedSolid, face: number, circle: Circle, radial: Vec
   return opened;
 }
 
-/** The circle's centre, moved to halfway through the plate. */
-function midThickness(solid: ParsedSolid, plane: { normal: Vec3; point: Vec3 }, centre: V): Vec3 {
-  const onPlane = add(centre, scale(plane.normal, -dot(sub(centre, plane.point), plane.normal)));
-  let gap: number | null = null;
+/**
+ * The gap, in mm, to the nearest face whose plane faces this one (normals opposed, at least 0.2 mm behind it).
+ * Positive. Null when no such face exists. The same gap `midThickness` walks halfway across.
+ */
+export function oppositeGap(solid: ParsedSolid, plane: { normal: Vec3; point: Vec3 }): number | null {
+  let signed: number | null = null;
   for (let face = 0; face < solid.faces.length; face += 1) {
     const other = facePlane(solid, face);
     if (!other || dot(other.normal, plane.normal) > -0.99) continue;
     const dist = dot(sub(other.point, plane.point), plane.normal);
     if (dist >= -0.2) continue;
-    if (gap === null || dist > gap) gap = dist;
+    if (signed === null || dist > signed) signed = dist;
   }
-  return gap === null ? onPlane : add(onPlane, scale(plane.normal, gap / 2));
+  return signed === null ? null : -signed;
+}
+
+/** The circle's centre, moved to halfway through the plate. */
+export function midThickness(solid: ParsedSolid, plane: { normal: Vec3; point: Vec3 }, centre: V): Vec3 {
+  const onPlane = add(centre, scale(plane.normal, -dot(sub(centre, plane.point), plane.normal)));
+  const gap = oppositeGap(solid, plane);
+  return gap === null ? onPlane : add(onPlane, scale(plane.normal, -gap / 2));
 }
 
 /**

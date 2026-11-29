@@ -80,7 +80,8 @@ const RAIL = `
           <div class="rail-sep"></div>
           <span class="rail-caption" aria-hidden="true" title="Inspect">Check</span>
           <div class="rail-tools">
-            <button class="model-tool" id="modelToolMeasure" type="button" data-tool="measure" data-solid-only aria-pressed="false" data-tip="Measure: drag two points on the solid and read the distance" data-cap="Measure">Measure</button>
+            <!-- A mesh has no solid; Measure still reads the face under the pointer, so it is not solid-only. -->
+            <button class="model-tool" id="modelToolMeasure" type="button" data-tool="measure" aria-pressed="false" data-tip="Measure: drag two points and read the distance and the face under the pointer" data-cap="Measure">Measure</button>
             <!-- --- A7 model check --- also for a mesh, so not solid-only. -->
             <button class="model-tool" id="modelToolCheck" type="button" data-tool="check" aria-pressed="false" data-tip="Check: overhangs, ceilings, islands, thin walls, and whether it fits the build volume" data-cap="Check">Check</button>
             <!-- --- A10. View: section, colour by step, the bed, the sizes. --- -->
