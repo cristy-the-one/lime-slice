@@ -163,6 +163,45 @@ const reason = (reply: Record<string, unknown>) => (reply.ok === false ? `${Stri
   check("reach answers with how near it came", reached.ok === true && typeof reached.distanceMm === "number", reached);
 }
 
+// R1: model_place reach {from} stops the chain. Omitted, the reply is the climb solvePose already makes.
+{
+  const p = new Plate();
+  p.add("ground", "Ground");
+  p.add("body", "Body");
+  p.add("thigh", "Thigh");
+  p.add("foot", "Foot");
+  p.place("body", { to: "ground" });
+  p.place("thigh", { to: "body", x: 10 });
+  p.place("foot", { to: "thigh", x: 10 });
+  const joint = { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1], min: -170, max: 170 };
+  p.place("body", { joint });
+  p.place("thigh", { joint });
+  p.place("foot", { joint });
+  const angle = (id: string) => (p.assemblies[0]!.members.find((member) => member.object === id)!.joint as { angle: number }).angle;
+  const climbed = p.place("foot", { reach: { at: [10, 0, 0], to: [0, 10, 0] } });
+  check("a reach with from omitted still turns the body", climbed.ok === true && climbed.reached === true && Math.abs(angle("body")) > 1, climbed);
+  const q = new Plate();
+  q.add("ground", "Ground");
+  q.add("body", "Body");
+  q.add("thigh", "Thigh");
+  q.add("foot", "Foot");
+  q.place("body", { to: "ground" });
+  q.place("thigh", { to: "body", x: 10 });
+  q.place("foot", { to: "thigh", x: 10 });
+  q.place("body", { joint });
+  q.place("thigh", { joint });
+  q.place("foot", { joint });
+  const before = JSON.stringify(q.assemblies);
+  const stopped = q.place("foot", { reach: { at: [10, 0, 0], to: [0, 10, 0], from: "body" } });
+  const held = (id: string) => (q.assemblies[0]!.members.find((member) => member.object === id)!.joint as { angle: number }).angle;
+  check("from naming the body leaves it still and meets the target", stopped.ok === true && stopped.reached === true && stopped.anchor === "body" && held("body") === 0 && (stopped.distanceMm as number) <= 0.05, stopped);
+  const heldPose = JSON.stringify(q.assemblies);
+  eq("from moved the leg", heldPose !== before, true);
+  const off = q.place("foot", { reach: { at: [10, 0, 0], to: [0, 10, 0], from: "ground" } });
+  eq("from off the chain is refused", reason(off), "bad-placement: Reach stops at a part of this chain.");
+  eq("a refused from changes nothing", JSON.stringify(q.assemblies), heldPose);
+}
+
 // --- Couple gears: hinges given, the assembly made, couplings at the tooth ratio, a turn carried, uncouple.
 {
   const p = new Plate();
