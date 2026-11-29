@@ -2,14 +2,16 @@
  * A torso built by solid_new from a loft, then made an assembly member, then split with dowels
  * (the chameleon session). The loft does not sit on the origin, so its own frame is not the identity.
  * As the assembly root its frame stays model and a move turns that pose; as a child its frame is part.
- * Dowels typed on the loft's own section are placed either way. A point outside that section is refused.
+ * The cut is typed in that declared frame: model space through the root's pose, the loft's own frame
+ * for the child. A dowel inside the section is placed either way. A point outside it is refused,
+ * including one that sits inside the loft and was typed on the root without that pose.
  */
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { boundsOf } from "../src/mesh-place.ts";
-import { applyPose, turnDir, type Affine } from "../src/model-space.ts";
+import { applyPose, turnDir, typedPoseOf, type Affine } from "../src/model-space.ts";
 import { defaultU } from "../src/modeling/partition.ts";
 import { sectionLoops } from "../src/section-cap.ts";
 import { storedPartition } from "../src/split-print.ts";
@@ -103,22 +105,34 @@ const rootPose = s.find(torso)!.modelPose;
 assert.ok(rootPose.t.some((value) => value !== 0) || rootPose.m.some((value, index) => value !== [1, 0, 0, 0, 1, 0, 0, 0, 1][index]), JSON.stringify(rootPose));
 seatLoft(torso);
 
-function dowels(at: [number, number]) {
+/** The loft plane in the frame this part's model_probe reads: its pose when the frame is model, itself when the frame is part. */
+function dowels(id: string, at: [number, number]) {
+  const pose = typedPoseOf(s.find(id)!);
   return {
     kind: "partition",
-    cuts: [{ origin: centre, normal, connectors: { on: true, types: [{ type: "dowel", place: "fixed", at: [at], radius: 2, depth: 6 }] } }],
+    cuts: [{ origin: applyPose(pose, centre), normal: turnDir(pose, normal), connectors: { on: true, types: [{ type: "dowel", place: "fixed", at: [at], radius: 2, depth: 6 }] } }],
   };
 }
 
-const rootInside = await call("model_probe", { object: torso, plan: true, op: dowels(inside) });
+const rootInside = await call("model_probe", { object: torso, plan: true, op: dowels(torso, inside) });
 const rootPlaced = (rootInside.connectors as { placed: { id: string }[] } | undefined)?.placed ?? [];
 assert.equal(rootPlaced.length, 1, JSON.stringify(rootInside.notes ?? rootInside));
 assert.equal(rootPlaced[0]!.id, "c1-1");
 assert.equal(JSON.stringify(rootInside.notes ?? []).includes("lies outside the section"), false, JSON.stringify(rootInside.notes));
 
-const rootOutside = await call("model_probe", { object: torso, plan: true, op: dowels(outside) });
+const rootOutside = await call("model_probe", { object: torso, plan: true, op: dowels(torso, outside) });
 assert.equal(JSON.stringify(rootOutside.notes ?? []).includes("Cut 1: dowel 1 lies outside the section. It was left out."), true, JSON.stringify(rootOutside.notes ?? rootOutside));
 assert.equal(((rootOutside.connectors as { placed: unknown[] } | undefined)?.placed ?? []).length, 0);
+
+// The same inside point, typed as the loft's own numbers on the model-frame root. One conversion through the
+// pose puts it outside the section. It is not placed by rereading those numbers in the loft frame.
+const rootUnposed = await call("model_probe", {
+  object: torso,
+  plan: true,
+  op: { kind: "partition", cuts: [{ origin: centre, normal, connectors: { on: true, types: [{ type: "dowel", place: "fixed", at: [inside], radius: 2, depth: 6 }] } }] },
+});
+assert.equal(JSON.stringify(rootUnposed.notes ?? []).includes("lies outside the section"), true, JSON.stringify(rootUnposed.notes ?? rootUnposed));
+assert.equal(((rootUnposed.connectors as { placed: unknown[] } | undefined)?.placed ?? []).length, 0);
 
 const body = String((await call("solid_new", { primitive: "box", dx: 10, dy: 10, dz: 10, name: "Body" })).object);
 const childMade = await call("solid_new", { feature: loft, name: "Torso" });
@@ -130,9 +144,9 @@ assert.equal(joined.frame, "part");
 assert.equal(s.find(child)!.frame, "part");
 seatLoft(child);
 
-const childInside = await call("model_probe", { object: child, plan: true, op: dowels(inside) });
+const childInside = await call("model_probe", { object: child, plan: true, op: dowels(child, inside) });
 assert.equal(((childInside.connectors as { placed: unknown[] } | undefined)?.placed ?? []).length, 1, JSON.stringify(childInside.notes ?? childInside));
-const childOutside = await call("model_probe", { object: child, plan: true, op: dowels(outside) });
+const childOutside = await call("model_probe", { object: child, plan: true, op: dowels(child, outside) });
 assert.equal(JSON.stringify(childOutside.notes ?? []).includes("lies outside the section"), true, JSON.stringify(childOutside.notes ?? childOutside));
 
 // A cut typed in model space, the root's frame, is still stored in the solid's frame. One conversion.
