@@ -450,8 +450,9 @@ console.log(JSON.stringify({{ before: raw.open, after: closed.open, touching: cl
     Some((parsed["before"].as_u64()? as usize, parsed["after"].as_u64()? as usize, parsed["touching"].as_u64()? as usize))
 }
 
-/// L8: a 1 mm disc fused through an r 0.8 sphere. Two 0.2 mm caps poke through the disc's faces.
-/// The apply must come back as one closed solid whose mesh the plate commit accepts.
+/// L8: a 1 mm disc fused through an r 0.8 sphere, with the session's `merge`. Two 0.2 mm caps poke
+/// through the disc's faces. The apply must come back as one closed solid whose mesh the plate
+/// commit accepts: chord 0.05 mm, half a radian, then the 1 µm weld and the 0.05 mm crack mend.
 #[test]
 fn a_1mm_disc_fused_through_an_r08_sphere_commits_closed() {
     if !kernel() {
@@ -467,7 +468,7 @@ fn a_1mm_disc_fused_through_an_r08_sphere_commits_closed() {
     let fused = call(json!({
         "call": "apply", "key": "lens8", "parent": 0, "node": 1, "chordMm": 0.05,
         "op": {
-            "kind": "boolean", "op": "fuse", "primitive": "cylinder",
+            "kind": "boolean", "op": "fuse", "primitive": "cylinder", "merge": true,
             "origin": [-83.1, 33.0, 164.5], "radius": 5.0, "height": 1.0, "turn": [0.0, 90.0, 0.0]
         }
     }));

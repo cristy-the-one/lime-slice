@@ -355,6 +355,8 @@ jobs:
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
           LIME_OCCT_AB="$RUNNER_TEMP/occt-ab-7.9.2-mcp.jsonl" node --experimental-strip-types mcp/occt.test.ts
+          # A 1 mm disc fused through an r 0.8 sphere: the session commit mesh must close.
+          node --experimental-strip-types mcp/lens-occt.test.ts
           node --experimental-strip-types mcp/vars-drive.test.ts
           node --experimental-strip-types mcp/step-solids.test.ts
           node --experimental-strip-types mcp/split-shells-brep.test.ts
@@ -2113,6 +2115,7 @@ jobs:
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
           node --experimental-strip-types mcp/occt.test.ts
+          node --experimental-strip-types mcp/lens-occt.test.ts
           node --experimental-strip-types mcp/rib-net-occt.test.ts
           node --experimental-strip-types mcp/auto-ribs-occt.test.ts
           node --experimental-strip-types mcp/step-guard-occt.test.ts
