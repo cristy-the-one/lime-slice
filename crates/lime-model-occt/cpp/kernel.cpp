@@ -928,6 +928,180 @@ private:
     Handle(IMeshTools_MeshAlgoFactory) watson_ = new BRepMesh_MeshAlgoFactory;
 };
 
+/// The plate's crack mend (`closeCracks` in src/mesh-check.ts): corners within 1 µm are one point, and an open edge
+/// that passes within 0.05 mm of another open corner is split there. What remains open is a gap the slicer would guess.
+bool plate_mesh_stays_open(const TopoDS_Shape& shape) {
+    constexpr double kWeld = 1e-3;
+    constexpr double kTol = 0.05;
+    std::vector<double> soup;
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(TopoDS::Face(faces.Current()), location);
+        if (mesh.IsNull()) continue;
+        const gp_Trsf place = location.Transformation();
+        for (int t = 1; t <= mesh->NbTriangles(); ++t) {
+            int n[3] = {0, 0, 0};
+            mesh->Triangle(t).Get(n[0], n[1], n[2]);
+            for (const int index : n) {
+                const gp_Pnt point = mesh->Node(index).Transformed(place);
+                soup.push_back(point.X());
+                soup.push_back(point.Y());
+                soup.push_back(point.Z());
+            }
+        }
+    }
+    if (soup.size() < 9) return false;
+    std::unordered_map<int, std::vector<int>> cells;
+    std::vector<double> points;
+    std::vector<int> tris;
+    const auto cell_key = [](int i, int j, int k) {
+        return static_cast<int>(static_cast<unsigned>(i) * 73856093u ^ static_cast<unsigned>(j) * 19349663u ^ static_cast<unsigned>(k) * 83492791u);
+    };
+    const auto id_of = [&](double x, double y, double z) {
+        const int i = static_cast<int>(std::floor(x / kWeld));
+        const int j = static_cast<int>(std::floor(y / kWeld));
+        const int k = static_cast<int>(std::floor(z / kWeld));
+        const auto near = [&](int id) {
+            return std::abs(points[static_cast<size_t>(id) * 3] - x) <= kWeld
+                && std::abs(points[static_cast<size_t>(id) * 3 + 1] - y) <= kWeld
+                && std::abs(points[static_cast<size_t>(id) * 3 + 2] - z) <= kWeld;
+        };
+        for (int di = -1; di <= 1; ++di) {
+            for (int dj = -1; dj <= 1; ++dj) {
+                for (int dk = -1; dk <= 1; ++dk) {
+                    const auto found = cells.find(cell_key(i + di, j + dj, k + dk));
+                    if (found == cells.end()) continue;
+                    for (const int id : found->second) if (near(id)) return id;
+                }
+            }
+        }
+        const int id = static_cast<int>(points.size() / 3);
+        points.push_back(x);
+        points.push_back(y);
+        points.push_back(z);
+        cells[cell_key(i, j, k)].push_back(id);
+        return id;
+    };
+    for (size_t i = 0; i + 8 < soup.size(); i += 9) {
+        const int a = id_of(soup[i], soup[i + 1], soup[i + 2]);
+        const int b = id_of(soup[i + 3], soup[i + 4], soup[i + 5]);
+        const int c = id_of(soup[i + 6], soup[i + 7], soup[i + 8]);
+        if (a == b || b == c || a == c) continue;
+        tris.push_back(a);
+        tris.push_back(b);
+        tris.push_back(c);
+    }
+    const auto edge_key = [](int a, int b) {
+        if (b < a) std::swap(a, b);
+        return (static_cast<unsigned long long>(a) << 32) | static_cast<unsigned>(b);
+    };
+    const auto edge_use = [&](const std::vector<int>& corners) {
+        std::unordered_map<unsigned long long, int> use;
+        for (size_t t = 0; t + 2 < corners.size(); t += 3) {
+            for (int k = 0; k < 3; ++k) {
+                use[edge_key(corners[t + static_cast<size_t>(k)], corners[t + static_cast<size_t>((k + 1) % 3)])] += 1;
+            }
+        }
+        return use;
+    };
+    const double cell = std::max(kTol * 4.0, 0.5);
+    for (int round = 0; round < 4; ++round) {
+        const auto use = edge_use(tris);
+        std::vector<int> open_verts;
+        std::unordered_map<int, int> seen;
+        for (const auto& row : use) {
+            if (row.second != 1) continue;
+            const int a = static_cast<int>(row.first >> 32);
+            const int b = static_cast<int>(row.first & 0xffffffffu);
+            if (seen.insert({a, 1}).second) open_verts.push_back(a);
+            if (seen.insert({b, 1}).second) open_verts.push_back(b);
+        }
+        if (open_verts.empty()) return false;
+        std::map<std::tuple<int, int, int>, std::vector<int>> grid;
+        for (const int v : open_verts) {
+            const auto key = std::make_tuple(
+                static_cast<int>(std::floor(points[static_cast<size_t>(v) * 3] / cell)),
+                static_cast<int>(std::floor(points[static_cast<size_t>(v) * 3 + 1] / cell)),
+                static_cast<int>(std::floor(points[static_cast<size_t>(v) * 3 + 2] / cell)));
+            grid[key].push_back(v);
+        }
+        const auto on_edge = [&](int a, int b) {
+            const double ax = points[static_cast<size_t>(a) * 3];
+            const double ay = points[static_cast<size_t>(a) * 3 + 1];
+            const double az = points[static_cast<size_t>(a) * 3 + 2];
+            const double dx = points[static_cast<size_t>(b) * 3] - ax;
+            const double dy = points[static_cast<size_t>(b) * 3 + 1] - ay;
+            const double dz = points[static_cast<size_t>(b) * 3 + 2] - az;
+            const double len2 = dx * dx + dy * dy + dz * dz;
+            std::vector<std::pair<double, int>> found;
+            if (len2 < 1e-12) return found;
+            const double lo[3] = {std::min(ax, ax + dx) - kTol, std::min(ay, ay + dy) - kTol, std::min(az, az + dz) - kTol};
+            const double hi[3] = {std::max(ax, ax + dx) + kTol, std::max(ay, ay + dy) + kTol, std::max(az, az + dz) + kTol};
+            for (int i = static_cast<int>(std::floor(lo[0] / cell)); i <= static_cast<int>(std::floor(hi[0] / cell)); ++i) {
+                for (int j = static_cast<int>(std::floor(lo[1] / cell)); j <= static_cast<int>(std::floor(hi[1] / cell)); ++j) {
+                    for (int k = static_cast<int>(std::floor(lo[2] / cell)); k <= static_cast<int>(std::floor(hi[2] / cell)); ++k) {
+                        const auto row = grid.find(std::make_tuple(i, j, k));
+                        if (row == grid.end()) continue;
+                        for (const int v : row->second) {
+                            if (v == a || v == b) continue;
+                            const double px = points[static_cast<size_t>(v) * 3] - ax;
+                            const double py = points[static_cast<size_t>(v) * 3 + 1] - ay;
+                            const double pz = points[static_cast<size_t>(v) * 3 + 2] - az;
+                            const double t = (px * dx + py * dy + pz * dz) / len2;
+                            if (t <= 1e-6 || t >= 1.0 - 1e-6) continue;
+                            const double ex = px - t * dx;
+                            const double ey = py - t * dy;
+                            const double ez = pz - t * dz;
+                            if (ex * ex + ey * ey + ez * ez <= kTol * kTol) found.emplace_back(t, v);
+                        }
+                    }
+                }
+            }
+            std::sort(found.begin(), found.end());
+            return found;
+        };
+        std::vector<int> next;
+        bool split = false;
+        for (size_t t = 0; t + 2 < tris.size(); t += 3) {
+            const int corner[3] = {tris[t], tris[t + 1], tris[t + 2]};
+            bool done = false;
+            for (int k = 0; k < 3 && !done; ++k) {
+                const int a = corner[k];
+                const int b = corner[(k + 1) % 3];
+                const int c = corner[(k + 2) % 3];
+                const auto count = use.find(edge_key(a, b));
+                if (count == use.end() || count->second != 1) continue;
+                const auto between = on_edge(a, b);
+                if (between.empty()) continue;
+                next.push_back(a);
+                next.push_back(between[0].second);
+                next.push_back(c);
+                for (size_t i = 0; i + 1 < between.size(); ++i) {
+                    next.push_back(between[i].second);
+                    next.push_back(between[i + 1].second);
+                    next.push_back(c);
+                }
+                next.push_back(between.back().second);
+                next.push_back(b);
+                next.push_back(c);
+                done = true;
+                split = true;
+            }
+            if (!done) {
+                next.push_back(corner[0]);
+                next.push_back(corner[1]);
+                next.push_back(corner[2]);
+            }
+        }
+        tris.swap(next);
+        if (!split) break;
+    }
+    for (const auto& row : edge_use(tris)) {
+        if (row.second == 1) return true;
+    }
+    return false;
+}
+
 void mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5) {
     IMeshTools_Parameters parameters;
     parameters.Deflection = chord;
@@ -1181,6 +1355,17 @@ Mesh tessellate(Held& held, double chord, bool display, bool plate_normals) {
             g_stats.full_meshes += 1;
             // In parallel: faces mesh apart, after their shared edges, so the mesh is the same as one thread's.
             mesh_faces(held.shape, chord);
+        }
+        // A merged boolean of a point-capped taper can leave a closed solid whose plate mesh, at half a radian,
+        // still has a crack the 0.05 mm mend cannot close: the bore meets the taper within a few hundredths of a
+        // millimetre, and the two faces sample that edge apart. A finer angle stitches it. The chord stays.
+        // Most solids never reach this; the ones that do try a modest angle before the fine one.
+        if (plate_mesh_stays_open(held.shape)) {
+            for (const double angle : {0.2, 0.05}) {
+                BRepTools::Clean(held.shape);
+                mesh_faces(held.shape, chord, angle);
+                if (!plate_mesh_stays_open(held.shape)) break;
+            }
         }
         held.meshed = chord;
     }
