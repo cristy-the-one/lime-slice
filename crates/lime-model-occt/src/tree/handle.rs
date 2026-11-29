@@ -29,7 +29,17 @@ impl Store {
                 // Asked as the view asks (`meshQuality: "display"`), the reply carries the plate mesh's corner normals:
                 // Prepare and Pose shade a stored solid's plate mesh with them. The mesh itself is the same either way.
                 let plate_normals = self.display;
-                Ok(Answer::Object(shape.reply_with(ROOT, chord_mm, false, plate_normals)?))
+                // meshStep keeps no document, so the kernel record notes the box before the shape is dropped.
+                #[cfg(lime_occt_test_hooks)]
+                let mesh_bounds = if std::env::var_os("LIME_OCCT_AB").is_some() {
+                    shape.bounds()
+                } else {
+                    None
+                };
+                let made = shape.reply_with(ROOT, chord_mm, false, plate_normals)?;
+                #[cfg(lime_occt_test_hooks)]
+                super::ab::note_bounds(mesh_bounds);
+                Ok(Answer::Object(made))
             }
             Request::TextFonts => Ok(Answer::Plain(lettering::fonts_reply())),
             Request::TextFontAdd { data_b64, face } => Ok(Answer::Plain(
