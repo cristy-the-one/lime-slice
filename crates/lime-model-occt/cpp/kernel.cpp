@@ -12159,9 +12159,14 @@ TopoDS_Shape build_loft_v2(
         }
         int degree = spec.max_degree;
 #if OCC_VERSION_HEX >= 0x080000
-        // A smoothed loft into a point with max degree 4 or 5 throws
-        // AppDef_Variational::InitParameters ("zero length") from inside
-        // ThruSections::Build, and Build swallows it, so the loft is refused.
+        // OCCT 8, a smoothed loft into a point. Minimal reproduction, for an
+        // upstream report once the owner OKs the post:
+        //   BRepOffsetAPI_ThruSections loft(true, false, 1e-6);
+        //   loft.SetSmoothing(true);
+        //   loft.SetMaxDegree(4);   // 4 or 5 throws; 6 and above build
+        //   loft.AddWire(section);
+        //   loft.AddVertex(apex);
+        //   loft.Build();            // AppDef_Variational::InitParameters throws "zero length", and Build swallows it
         // Degree 6 and above build, and on 8.0.2 they are one solid (3032.31 mm³
         // for 6, 7, 8 and 9). 7.9.2 keeps the degree the caller asked for.
         const bool apex = std::any_of(built_secs.begin(), built_secs.end(), [](const BuiltSec& section) {

@@ -1,3 +1,34 @@
 {
-  "accepted": []
+  "accepted": [
+    {
+      "hash": "de9534c407df565b567b3724e5b99d38808bf79f030149162aea3ce9d42d9be6",
+      "kind": "volume",
+      "reason": "Lettering apply e: 16150.347712486768 mm³ on 7.9.2 and 16150.294005020687 mm³ on 8.0.2, the same 7 faces and 15 edges, on all three OSes."
+    },
+    {
+      "hash": "14452696c8aaa1fb5d224a7eb8f61634f8f350225d13cc888eb8deac266bbffd",
+      "kind": "refusal",
+      "reason": "Probe wall: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "b1946cb90913d916068139ce3c58fc4df64e6be7a429de40382865aa7fa29521",
+      "kind": "refusal",
+      "reason": "Apply wall: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "4d042cbbee537f9d1472e5005bdc1884aabf7984217fddfc027d737381e0c563",
+      "kind": "refusal",
+      "reason": "Probe owner: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "94151cbf6547c3f89c7b982b32eea865d5b6b50bfc7a11f398f4c7fa4b60de40",
+      "kind": "refusal",
+      "reason": "Probe owner: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    },
+    {
+      "hash": "794e59ad63014cd92f714fbe58cad4de130b7d48ff239ebd985ec76ad9b64bf6",
+      "kind": "refusal",
+      "reason": "Probe owner: 7.9.2 reports an internal error and 8.0.2 reports that this face cannot move with its neighbours here."
+    }
+  ]
 }

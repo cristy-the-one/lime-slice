@@ -3,6 +3,9 @@
 
 Each line is one JSON request answered by lime_model_occt::tree when LIME_OCCT_AB
 names a file (docs/plan-occt-8.md, section 6). Lines pair by the request hash.
+A request with no embedded solid hashes its raw bytes. A LIMEBREP version line,
+a STEP header and mesh bytes are left out of the hash. A request that is still
+on only one side is named with that payload, or as a request that does not match.
 
 A difference, and a failing one unless named in the allowlist:
 
@@ -177,12 +180,17 @@ def compare_hash(left_rows: list[dict], right_rows: list[dict]) -> list[dict]:
 
 
 def only_item(side: str, row: dict) -> dict:
+    payload = row.get("payload")
+    if isinstance(payload, str) and payload:
+        detail = f"only on {side}: its {payload} bytes do not match"
+    else:
+        detail = f"only on {side}: the request does not match"
     return {
         "kind": "only",
         "hash": row.get("hash"),
         "call": row.get("call"),
         "key": row.get("key"),
-        "detail": f"only on {side}",
+        "detail": detail,
         "failing": True,
     }
 
@@ -201,12 +209,40 @@ def summarize(found: list[dict], allow: dict[tuple[str, str], str]) -> tuple[lis
     return unexplained, accepted
 
 
-def report(left_n: int, right_n: int, paired: int, found: list[dict], unexplained: list[dict], accepted: list[dict]) -> None:
+def only_breakdown(rows: dict[str, list[dict]], other: dict[str, list[dict]]) -> tuple[int, str]:
+    counts: dict[str, int] = defaultdict(int)
+    total = 0
+    for digest, group in rows.items():
+        if digest in other:
+            continue
+        for row in group:
+            total += 1
+            payload = row.get("payload")
+            name = payload if isinstance(payload, str) and payload else "request"
+            counts[name] += 1
+    if not counts:
+        return total, ""
+    parts = ", ".join(f"{name} {counts[name]}" for name in sorted(counts))
+    return total, parts
+
+
+def report(
+    left_n: int,
+    right_n: int,
+    paired: int,
+    found: list[dict],
+    unexplained: list[dict],
+    accepted: list[dict],
+    paired_lines: tuple[int, int],
+    only_lines: tuple[str, str],
+) -> None:
     by_kind: dict[str, int] = defaultdict(int)
     for diff in found:
         by_kind[diff["kind"]] += 1
     print(f"requests compared: {paired}")
     print(f"lines read: left {left_n}, right {right_n}")
+    print(f"lines paired: left {paired_lines[0]}, right {paired_lines[1]}")
+    print(f"lines only on one side: left {only_lines[0]}, right {only_lines[1]}")
     if by_kind:
         kinds = ", ".join(f"{kind} {by_kind[kind]}" for kind in sorted(by_kind))
         print(f"differences by kind: {kinds}")
@@ -257,7 +293,22 @@ def main(argv: list[str]) -> int:
     unexplained, accepted_rows = summarize(found, allow)
     left_n = sum(1 for path in args.left for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
     right_n = sum(1 for path in args.right for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
-    report(left_n, right_n, paired, found, unexplained, accepted_rows)
+    paired_left = sum(len(rows) for digest, rows in left.items() if digest in right)
+    paired_right = sum(len(rows) for digest, rows in right.items() if digest in left)
+    only_left_n, only_left_parts = only_breakdown(left, right)
+    only_right_n, only_right_parts = only_breakdown(right, left)
+    only_left = f"{only_left_n} ({only_left_parts})" if only_left_parts else str(only_left_n)
+    only_right = f"{only_right_n} ({only_right_parts})" if only_right_parts else str(only_right_n)
+    report(
+        left_n,
+        right_n,
+        paired,
+        found,
+        unexplained,
+        accepted_rows,
+        (paired_left, paired_right),
+        (only_left, only_right),
+    )
     return 1 if unexplained else 0
 
 
@@ -346,6 +397,14 @@ def self_test() -> int:
         if code != 1:
             print(f"self-test repeated volume: exit {code}", file=sys.stderr)
             failed += 1
+    brep_only = only_item("left", {"hash": "c" * 64, "kind": "solid", "call": "open", "payload": "brep"})
+    if "its brep bytes do not match" not in brep_only["detail"]:
+        print(f"self-test payload reason: {brep_only['detail']}", file=sys.stderr)
+        failed += 1
+    plain_only = only_item("right", {"hash": "d" * 64, "kind": "other", "call": "close"})
+    if plain_only["detail"] != "only on right: the request does not match":
+        print(f"self-test request reason: {plain_only['detail']}", file=sys.stderr)
+        failed += 1
     if failed:
         print(f"self-test: {failed} failed", file=sys.stderr)
         return 1
