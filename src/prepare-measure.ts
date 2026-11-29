@@ -5,9 +5,10 @@
  * snap off. The overlay is DOM over the canvas, and lengths are print millimetres, Z up.
  */
 import * as THREE from "three";
-import { featureAtHit, warmFeatures } from "./measure-feature.ts";
+import { featureAtHit, gapSentence, pairSentence, readMeshClick, readPartGap, warmFeatures } from "./measure-feature.ts";
 import { pointLabel, readoutLines, type PickedPoint } from "./measure-points.ts";
 import type { Vec3 } from "./measure-snap.ts";
+import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 import "./ui/measure.css";
 
 export interface MeasureTarget {
@@ -43,6 +44,12 @@ const CLICK_PX = 4;
 
 interface End extends PickedPoint {
   at: Vec3;
+  /** The face under the click. A move does not fill this in. */
+  read?: string;
+  normal?: Vec3;
+  id?: string;
+  positions?: Float32Array;
+  pose?: Affine;
 }
 
 export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
@@ -53,8 +60,11 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
   let b: End | null = null;
   let hover: End | null = null;
   let down: { x: number; y: number } | null = null;
+  let pairText = "";
+  let pairGen = 0;
   const hits: THREE.Intersection[] = [];
   const probe = new THREE.Vector3();
+  const baked = new THREE.Vector3();
 
   const layer = document.createElement("div");
   layer.className = "pm-layer";
@@ -73,8 +83,29 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
   const hoverText = hoverMark.querySelector("span")!;
   const readout = layer.querySelector<HTMLElement>(".pm-readout")!;
 
-  /** The point under the pointer, snapped unless `snap` is off. Null off every object. */
-  function pick(ev: { clientX: number; clientY: number }, snap: boolean): End | null {
+  /** The mesh in print millimetres, so a click's area, ray and gap are the lengths the readout already uses. */
+  function bakePrint(mesh: THREE.Mesh): Float32Array {
+    mesh.updateMatrixWorld(true);
+    const src = mesh.geometry.getAttribute("position")?.array;
+    if (!(src instanceof Float32Array)) return new Float32Array();
+    const out = new Float32Array(src.length);
+    for (let i = 0; i + 2 < src.length; i += 3) {
+      baked.set(src[i]!, src[i + 1]!, src[i + 2]!).applyMatrix4(mesh.matrixWorld);
+      const p = deps.toPrint(baked);
+      out[i] = p[0];
+      out[i + 1] = p[1];
+      out[i + 2] = p[2];
+    }
+    return out;
+  }
+
+  function forgetPair() {
+    pairGen += 1;
+    pairText = "";
+  }
+
+  /** The point under the pointer, snapped unless `snap` is off. `read` fills in the face, and only a click asks for it. */
+  function pick(ev: { clientX: number; clientY: number }, snap: boolean, read: boolean): End | null {
     deps.aim(ev);
     const targets = deps.targets();
     let best: { hit: THREE.Intersection; target: MeasureTarget } | null = null;
@@ -88,7 +119,47 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
     const object = targets.length > 1 ? best.target.name : undefined;
     const found = snap ? featureAtHit(best.hit, best.target.mesh, camera, canvas) : null;
     const world = found ? found.at : best.hit.point;
-    return { at: deps.toPrint(world), kind: found ? found.kind : "surface", ...(object ? { object } : {}) };
+    const end: End = { at: deps.toPrint(world), kind: found ? found.kind : "surface", ...(object ? { object } : {}) };
+    const tri = best.hit.faceIndex;
+    if (read && tri != null) {
+      const positions = bakePrint(best.target.mesh);
+      const click = readMeshClick(positions, tri);
+      end.read = click.text;
+      end.normal = click.normal;
+      end.id = best.target.id;
+      end.positions = positions;
+      end.pose = IDENTITY_POSE;
+    }
+    return end;
+  }
+
+  function unique(texts: (string | undefined)[]): string[] {
+    const out: string[] = [];
+    for (const text of texts) if (text && !out.includes(text)) out.push(text);
+    return out;
+  }
+
+  function fill(texts: string[], dist: boolean) {
+    readout.replaceChildren(...texts.map((text, i) => Object.assign(document.createElement("div"), { textContent: text, className: dist && i === 0 ? "pm-dist" : "" })));
+  }
+
+  /** Two faces of one mesh get the angle. Two parts get the gap. A newer click wins. */
+  async function settlePair() {
+    const gen = ++pairGen;
+    pairText = "";
+    if (!a || !b) {
+      sync();
+      return;
+    }
+    if (a.id && b.id && a.id !== b.id && a.positions && b.positions && a.pose && b.pose) {
+      sync();
+      const gap = await readPartGap({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose });
+      if (gen !== pairGen || !Number.isFinite(gap)) return;
+      pairText = gapSentence(gap);
+    } else if (a.normal && b.normal && a.id === b.id) {
+      pairText = pairSentence({ normal: a.normal }, { normal: b.normal }, {});
+    }
+    if (gen === pairGen) sync();
   }
 
   function project(end: End, into: HTMLElement) {
@@ -131,10 +202,11 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
     const ends = [a, b].filter((end): end is End => end !== null);
     if (a && b) {
       readout.hidden = false;
-      readout.replaceChildren(...readoutLines(a, b).map((text, i) => Object.assign(document.createElement("div"), { textContent: text, className: i === 0 ? "pm-dist" : "" })));
+      fill([...readoutLines(a, b), ...unique([a.read, b.read, pairText])], true);
     } else {
       readout.hidden = !on;
-      readout.textContent = a ? "Click a second point. Alt turns the snap off. Esc clears." : "Click a point on any object. It snaps to corners, edge middles and face middles; Alt turns that off.";
+      const prompt = a ? "Click a second point. Alt turns the snap off. Esc clears." : "Click a point on any object. It snaps to corners, edge middles and face middles; Alt turns that off.";
+      fill([prompt, ...unique([a?.read])], false);
     }
     if (on) canvas.dataset.pointMeasure = ends.map((end) => end.at.map((v) => v.toFixed(3)).join(",")).join("|");
     else delete canvas.dataset.pointMeasure;
@@ -160,7 +232,7 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
   });
   canvas.addEventListener("pointermove", (ev) => {
     if (!on || ev.buttons !== 0) return;
-    hover = pick(ev, !ev.altKey);
+    hover = pick(ev, !ev.altKey, false);
     sync();
   });
   canvas.addEventListener("pointerleave", () => {
@@ -173,21 +245,24 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
     down = null;
     if (!on || !press || ev.button !== 0) return;
     if (Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > CLICK_PX) return;
-    const end = pick(ev, !ev.altKey);
+    const end = pick(ev, !ev.altKey, true);
     if (!end) return;
     if (!a || b) {
       a = end;
       b = null;
+      forgetPair();
     } else {
       b = end;
     }
     hover = null;
     sync();
+    if (a && b) void settlePair();
   });
   window.addEventListener("keydown", (ev) => {
     if (!on || ev.key !== "Escape" || (!a && !b)) return;
     a = null;
     b = null;
+    forgetPair();
     sync();
     ev.stopPropagation();
   }, true);
@@ -201,6 +276,7 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
         a = null;
         b = null;
         hover = null;
+        forgetPair();
       } else {
         warm();
       }
@@ -211,6 +287,7 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
       a = null;
       b = null;
       hover = null;
+      forgetPair();
       sync();
     },
     paint,

@@ -3,7 +3,11 @@
  * neighbours, and every object in Prepare. The features of one mesh are built once and held with it.
  */
 import * as THREE from "three";
-import { faceCentre, featuresOf, nearestFeature, type FeatureSet, type MeasureKind, type Vec3 } from "./measure-snap.ts";
+import { faceCentre, featuresOf, nearestFeature, rememberedFaceArea, type FeatureSet, type MeasureKind, type Vec3 } from "./measure-snap.ts";
+import type { Affine } from "./model-space.ts";
+import type { ParsedSolid } from "./model-reply.ts";
+import { cylinderJoint } from "./pose-cylinder.ts";
+import { cylinderKind, oppositeGap } from "./pose-loop-pick.ts";
 
 /** A Measure point snaps to a feature this close to the pointer on screen. */
 export const MEASURE_SNAP_PX = 10;
@@ -62,4 +66,186 @@ export function featureAtHit(hit: THREE.Intersection, mesh: THREE.Mesh, camera: 
   const found = nearestFeature(entry.set, [local.x, local.y, local.z], MEASURE_SNAP_PX * perPx * 4, face, { px: MEASURE_SNAP_PX, from: fromPointer });
   if (!found) return null;
   return { at: mesh.localToWorld(new THREE.Vector3(found.at[0], found.at[1], found.at[2])), kind: found.kind };
+}
+
+/**
+ * What a click reads. The pointer-move snap above never calls these: a move stays `nearestFeature`, and a click may
+ * cast one ray or ask for one distance.
+ */
+export interface ClickRead {
+  text: string;
+  normal?: Vec3;
+  face?: number;
+  noDiameter?: boolean;
+}
+
+export interface PartMesh {
+  positions: Float32Array;
+  pose: Affine;
+}
+
+/** The far face of a wall must turn back within this angle. The same limit as `WALL_FACING_DEG` in thin.ts. */
+const WALL_FACING = -Math.cos((45 * Math.PI) / 180);
+
+function mm(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Object.is(rounded, -0) ? "0" : String(rounded);
+}
+
+function sentence(parts: string[]): string {
+  return parts.length === 0 ? "" : `${parts.join(". ")}.`;
+}
+
+function unit(v: Vec3): Vec3 | null {
+  const len = Math.hypot(v[0], v[1], v[2]);
+  return len > 1e-12 ? [v[0] / len, v[1] / len, v[2] / len] : null;
+}
+
+function triNormal(pos: ArrayLike<number>, tri: number): Vec3 | null {
+  const o = tri * 9;
+  const ax = pos[o]!, ay = pos[o + 1]!, az = pos[o + 2]!;
+  const bx = pos[o + 3]!, by = pos[o + 4]!, bz = pos[o + 5]!;
+  const cx = pos[o + 6]!, cy = pos[o + 7]!, cz = pos[o + 8]!;
+  return unit([(by - ay) * (cz - az) - (bz - az) * (cy - ay), (bz - az) * (cx - ax) - (bx - ax) * (cz - az), (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)]);
+}
+
+function pointOnFace(solid: ParsedSolid, face: number): Vec3 | null {
+  for (let i = 0; i < solid.triangles.length; i += 1) {
+    if (solid.triangles[i] !== face) continue;
+    const o = i * 9;
+    return [solid.positions[o]!, solid.positions[o + 1]!, solid.positions[o + 2]!];
+  }
+  return null;
+}
+
+function faceNormalOf(solid: ParsedSolid, face: number): Vec3 | null {
+  const given = solid.faces[face]?.normal;
+  if (given) {
+    const n = unit(given);
+    if (n) return n;
+  }
+  for (let i = 0; i < solid.triangles.length; i += 1) {
+    if (solid.triangles[i] !== face) continue;
+    const n = triNormal(solid.positions, i);
+    if (n) return n;
+  }
+  return null;
+}
+
+/** One inward ray from the triangle's centre. The distance is to the first face that turns back toward this one. */
+function rayThickness(pos: Float32Array, tri: number, inward: Vec3): number | null {
+  const o = tri * 9;
+  const origin = [
+    (pos[o]! + pos[o + 3]! + pos[o + 6]!) / 3 + inward[0] * 1e-4,
+    (pos[o + 1]! + pos[o + 4]! + pos[o + 7]!) / 3 + inward[1] * 1e-4,
+    (pos[o + 2]! + pos[o + 5]! + pos[o + 8]!) / 3 + inward[2] * 1e-4,
+  ];
+  const count = Math.floor(pos.length / 9);
+  let best: number | null = null;
+  for (let other = 0; other < count; other += 1) {
+    if (other === tri) continue;
+    const hit = rayTri(origin, inward, pos, other);
+    if (hit == null) continue;
+    const far = triNormal(pos, other);
+    if (!far) continue;
+    const back = far[0] * inward[0] + far[1] * inward[1] + far[2] * inward[2];
+    if (-back > WALL_FACING) continue;
+    if (best == null || hit < best) best = hit;
+  }
+  return best == null ? null : best + 1e-4;
+}
+
+/** Möller–Trumbore. `t` along `dir` from `orig`, or null when the ray misses the triangle. */
+function rayTri(orig: number[], dir: Vec3, pos: ArrayLike<number>, tri: number): number | null {
+  const o = tri * 9;
+  const ax = pos[o]!, ay = pos[o + 1]!, az = pos[o + 2]!;
+  const e1x = pos[o + 3]! - ax, e1y = pos[o + 4]! - ay, e1z = pos[o + 5]! - az;
+  const e2x = pos[o + 6]! - ax, e2y = pos[o + 7]! - ay, e2z = pos[o + 8]! - az;
+  const px = dir[1] * e2z - dir[2] * e2y;
+  const py = dir[2] * e2x - dir[0] * e2z;
+  const pz = dir[0] * e2y - dir[1] * e2x;
+  const det = e1x * px + e1y * py + e1z * pz;
+  if (Math.abs(det) < 1e-12) return null;
+  const inv = 1 / det;
+  const tx = orig[0]! - ax, ty = orig[1]! - ay, tz = orig[2]! - az;
+  const u = (tx * px + ty * py + tz * pz) * inv;
+  if (u < 0 || u > 1) return null;
+  const qx = ty * e1z - tz * e1y;
+  const qy = tz * e1x - tx * e1z;
+  const qz = tx * e1y - ty * e1x;
+  const v = (dir[0] * qx + dir[1] * qy + dir[2] * qz) * inv;
+  if (v < 0 || u + v > 1) return null;
+  const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+  return t > 1e-4 ? t : null;
+}
+
+/** A B-rep face: a cylinder's diameter and axial length, or a flat face's area and the wall behind it. */
+export function readSolidClick(solid: ParsedSolid, face: number): ClickRead {
+  const row = solid.faces[face];
+  const normal = faceNormalOf(solid, face) ?? undefined;
+  if (!row) return { text: "", face, normal };
+  if (row.surface === "cylinder" && row.radiusMm) {
+    const joint = cylinderJoint(solid, face);
+    if (joint) {
+      const kind = cylinderKind(solid, face, joint.pivot, joint.axis);
+      const along = kind === "hole" ? "depth" : "along the axis";
+      const word = kind === "hole" ? "Hole" : "Pin";
+      return { text: `${word} Ø${mm(row.radiusMm * 2)}, ${mm(joint.span)} mm ${along}.`, normal, face };
+    }
+  }
+  const parts: string[] = [];
+  if (!row.surface && row.areaMm2 > 0) parts.push(`Face ${mm(row.areaMm2)} mm²`);
+  if (!row.surface && normal) {
+    const at = pointOnFace(solid, face);
+    const gap = at ? oppositeGap(solid, { normal: [normal[0], normal[1], normal[2]], point: [at[0], at[1], at[2]] }) : null;
+    if (gap != null) parts.push(`${mm(gap)} mm to the opposite face`);
+  }
+  return { text: sentence(parts), normal, face };
+}
+
+/** A triangle of a mesh with no B-rep: the flat region's area, one inward ray, and no diameter. */
+export function readMeshClick(positions: Float32Array, tri: number): ClickRead {
+  let area = rememberedFaceArea(positions, tri);
+  if (area == null) {
+    faceCentre(positions, tri);
+    area = rememberedFaceArea(positions, tri) ?? 0;
+  }
+  const outward = triNormal(positions, tri);
+  const parts: string[] = [];
+  if (area > 0) parts.push(`Flat region ${mm(area)} mm²`);
+  if (outward) {
+    const thick = rayThickness(positions, tri, [-outward[0], -outward[1], -outward[2]]);
+    if (thick != null) parts.push(`${mm(thick)} mm to the opposite face`);
+  }
+  const body = sentence(parts);
+  return { text: body ? `${body} No diameter.` : "No diameter.", normal: outward ?? undefined, noDiameter: true };
+}
+
+export interface FaceAim {
+  normal: Vec3;
+}
+
+/** Two faces. Parallel faces lead with the distance. A mesh has the angle and no kernel distance. */
+export function pairSentence(a: FaceAim, b: FaceAim, opts: { distanceMm?: number }): string {
+  const an = unit(a.normal);
+  const bn = unit(b.normal);
+  if (!an || !bn) return opts.distanceMm != null ? `${mm(opts.distanceMm)} mm apart.` : "";
+  const dot = an[0] * bn[0] + an[1] * bn[1] + an[2] * bn[2];
+  const angle = (Math.acos(Math.min(1, Math.max(-1, dot))) * 180) / Math.PI;
+  const parallel = angle <= 1 || angle >= 179;
+  if (opts.distanceMm == null) return `Angle ${mm(angle)}°. No kernel distance.`;
+  const apart = `${mm(opts.distanceMm)} mm apart`;
+  return parallel ? `${apart}, angle ${mm(angle)}°.` : `Angle ${mm(angle)}°, ${apart}.`;
+}
+
+/** The nearest gap between two parts. `chordMm` is said when a solid's curved face was meshed. */
+export function gapSentence(mmGap: number, chordMm?: number): string {
+  const line = `Nearest gap ${mm(mmGap)} mm.`;
+  return chordMm == null ? line : `${line} Curved faces are meshed to within ${mm(chordMm)} mm.`;
+}
+
+/** The nearest gap, loaded only when a click asks. The pointer path does not import the contact solve. */
+export async function readPartGap(a: PartMesh, b: PartMesh): Promise<number> {
+  const { meshDistance } = await import("./contact.ts");
+  return meshDistance(a, b);
 }

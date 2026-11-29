@@ -139,7 +139,7 @@ export interface HandleDrag {
   values: number[];
   phase: "move" | "end";
   /** A Measure point: what it landed on. `object` is a grey object's id; a point on the open solid has none. Null off every object. */
-  snap?: { kind: MeasureKind | "surface"; object?: string } | null;
+  snap?: { kind: MeasureKind | "surface"; object?: string; face?: number; tri?: number } | null;
 }
 
 /**

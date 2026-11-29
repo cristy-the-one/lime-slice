@@ -14,6 +14,8 @@ import { setHtml } from "./html";
 import { paintGrabHint } from "../app/grab-hint";
 import { showLessonsFor } from "./lessons-note";
 import { endsText, type PickedPoint } from "../measure-points";
+import { gapSentence, pairSentence, readMeshClick, readPartGap, readSolidClick } from "../measure-feature.ts";
+import type { ParsedSolid } from "../model-reply.ts";
 import { isProbed, probeAllowsApply, probeNote, toolAvailable, toolBlockedTip, type ProbeView } from "../model-feasibility";
 import { pushToast } from "./toasts";
 import type { ChamferChoice, EditPanel, FilletChoice } from "../model-edit";
@@ -180,6 +182,12 @@ interface ModelChromeHooks {
   shellSeat(): { point: Vec3; inward: Vec3 } | null;
   /** --- F4. One cylinder per sketch point, in model space. Null when that layout is not open. --- */
   sketchHoleView(): { marks: { origin: Vec3; axis: Vec3; radius: number; depth: number; bore?: { radius: number; depth: number } }[] } | null;
+  /** The solid on screen, for a Measure click. Null when a mesh is open. */
+  openSolid(): ParsedSolid | null;
+  /** The mesh a Measure point landed on, in the view: the open solid when `id` is absent, else that grey object. */
+  measurePart(id?: string): { positions: Float32Array; pose: Affine } | null;
+  /** Kernel distance between two faces of the open solid, mm. Null when the kernel has no answer. */
+  faceDistance(a: number, b: number): Promise<number | null>;
 }
 
 interface JoinChoice {
@@ -704,8 +712,15 @@ export function mountModelChrome(next: ModelChromeHooks) {
     if (card) return;
     if (ev.target instanceof Element && ev.target.closest("#modelAlign")) return;
     const typed = ev.target instanceof HTMLElement ? ev.target.id : "";
-    if (typed === "modelAx" || typed === "modelAy" || typed === "modelAz") measureEnds.A = null;
-    if (typed === "modelBx" || typed === "modelBy" || typed === "modelBz") measureEnds.B = null;
+    if (typed === "modelAx" || typed === "modelAy" || typed === "modelAz") {
+      measureEnds.A = null;
+      clearMeasureHit("A");
+    }
+    if (typed === "modelBx" || typed === "modelBy" || typed === "modelBz") {
+      measureEnds.B = null;
+      clearMeasureHit("B");
+    }
+    if (tool === "measure" && (typed === "modelAx" || typed === "modelAy" || typed === "modelAz" || typed === "modelBx" || typed === "modelBy" || typed === "modelBz")) refreshNote();
     // A box or the screw list changes on `change`, all at once.
     if (ev.target instanceof HTMLElement && (HOLE_CHOICES.has(ev.target.id) || ev.target.id === "modelShellClosed" || ev.target.id === "modelChamferFlip" || ev.target.id === "modelFilletVariable" || ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind" || ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection")) return;
     if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartLength" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartBore")) ev.target.dataset.touched = "1";
@@ -2285,9 +2300,78 @@ function endOf(snap: NonNullable<HandleDrag["snap"]>): PickedPoint {
   return { at: [0, 0, 0], kind: snap.kind, ...(crowded ? { object: hooks?.objectName(snap.object) || undefined } : {}) };
 }
 
+/** The feature under each Measure point, filled in when the drag ends. The point distance stays the first sentence. */
+interface MeasureHit {
+  text: string;
+  normal?: Vec3;
+  face?: number;
+  /** Set when the point is on a grey object. Absent on the open solid. */
+  part?: string;
+  positions?: Float32Array;
+  pose?: Affine;
+}
+const measureHit: { A: MeasureHit | null; B: MeasureHit | null; pair: string } = { A: null, B: null, pair: "" };
+let measureGen = 0;
+
+function clearMeasureHit(which?: "A" | "B") {
+  measureGen += 1;
+  if (!which || which === "A") measureHit.A = null;
+  if (!which || which === "B") measureHit.B = null;
+  measureHit.pair = "";
+}
+
+function hitOf(snap: HandleDrag["snap"]): MeasureHit | null {
+  if (!snap) return null;
+  if (snap.face != null && !snap.object) {
+    const solid = hooks?.openSolid() ?? null;
+    if (!solid) return null;
+    const read = readSolidClick(solid, snap.face);
+    const placed = hooks?.measurePart();
+    return { text: read.text, normal: read.normal && [read.normal[0], read.normal[1], read.normal[2]], face: snap.face, positions: placed?.positions, pose: placed?.pose };
+  }
+  if (snap.tri == null) return null;
+  const placed = hooks?.measurePart(snap.object);
+  if (!placed) return null;
+  const read = readMeshClick(placed.positions, snap.tri);
+  return { text: read.text, normal: read.normal && [read.normal[0], read.normal[1], read.normal[2]], part: snap.object, positions: placed.positions, pose: placed.pose };
+}
+
+/** Distance and angle for two faces of one part, or the nearest gap between two parts. A newer click wins. */
+async function settleMeasurePair() {
+  const gen = ++measureGen;
+  const a = measureHit.A;
+  const b = measureHit.B;
+  measureHit.pair = "";
+  if (!a?.text || !b?.text) {
+    refreshNote();
+    return;
+  }
+  const same = (a.part ?? "") === (b.part ?? "");
+  if (same && a.face != null && b.face != null && !a.part && a.normal && b.normal) {
+    const distance = await hooks?.faceDistance(a.face, b.face);
+    if (gen !== measureGen) return;
+    measureHit.pair = pairSentence({ normal: a.normal }, { normal: b.normal }, distance != null ? { distanceMm: distance } : {});
+  } else if (same && a.normal && b.normal) {
+    measureHit.pair = pairSentence({ normal: a.normal }, { normal: b.normal }, {});
+  } else if (!same && a.positions && a.pose && b.positions && b.pose) {
+    const gap = await readPartGap({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose });
+    if (gen !== measureGen || !Number.isFinite(gap)) return;
+    const curved = (!a.part || !b.part) && !!hooks?.openSolid()?.faces.some((face) => face.surface);
+    let chord: number | undefined;
+    if (curved) {
+      const { MESH_TOLERANCE_MM } = await import("../interference.ts");
+      if (gen !== measureGen) return;
+      chord = MESH_TOLERANCE_MM;
+    }
+    measureHit.pair = gapSentence(gap, chord);
+  }
+  if (gen === measureGen) refreshNote();
+}
+
 function applyMeasureDefaults() {
   measureEnds.A = null;
   measureEnds.B = null;
+  clearMeasureHit();
   const box = hooks?.solidBox();
   if (!box) return;
   const same = ["x", "y", "z"].every((axis) => num(`#modelA${axis}`) === num(`#modelB${axis}`));
@@ -2487,7 +2571,7 @@ function refreshNote() {
   } else if (tool === "scale") {
     text = "About the centre. Placement scale becomes 100%.";
   } else if (tool === "measure") {
-    text = `${measureNote(point("A"), point("B"))} ${endsText(measureEnds.A, measureEnds.B)}`.trim();
+    text = [measureNote(point("A"), point("B")), endsText(measureEnds.A, measureEnds.B), measureHit.A?.text, measureHit.B?.text, measureHit.pair].filter(Boolean).join(" ");
   } else if (tool === "place") {
     text = "From where it started, turning about its centre. The plate does not move.";
   } else if (tool === "workplane") {
@@ -2695,7 +2779,12 @@ function onHandleDrag(drag: HandleDrag) {
     return;
   }
   if (tool === "measure" && (drag.handle.id === "measure-a" || drag.handle.id === "measure-b")) {
-    measureEnds[drag.handle.id === "measure-a" ? "A" : "B"] = drag.snap ? endOf(drag.snap) : null;
+    const which = drag.handle.id === "measure-a" ? "A" : "B";
+    measureEnds[which] = drag.snap ? endOf(drag.snap) : null;
+    if (drag.phase === "end") {
+      measureHit[which] = hitOf(drag.snap);
+      void settleMeasurePair();
+    } else clearMeasureHit(which);
   }
   // --- A4. Dragging the plane point leaves the picked face; dragging the path point edits the last one. ---
   if (tool === "mirror" && drag.handle.fields.includes("modelMirX")) unlockMirrorFace();
@@ -2704,6 +2793,7 @@ function onHandleDrag(drag: HandleDrag) {
     paintPathList();
   }
   document.querySelector("#modelPanel")?.dispatchEvent(new Event("input", { bubbles: true }));
+  if (tool === "measure") refreshNote();
   if (drag.phase === "end") {
     hooks?.probeNow();
     keepNewSolidInView();
