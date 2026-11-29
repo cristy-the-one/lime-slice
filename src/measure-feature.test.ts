@@ -5,14 +5,24 @@
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
 import { meshDistance } from "./contact.ts";
-import { featureAtHit, gapSentence, pairSentence, readMeshClick, readPartGap, readSolidClick } from "./measure-feature.ts";
+import { featureAtHit, gapSentence, holeDiameters, holeDiametersOf, notePartHoles, notePrintedScale, pairSentence, readMeshClick, readPartGap, readSolidClick, shownHoleDiameters } from "./measure-feature.ts";
 import { featuresOf, nearestFeature, type Vec3 } from "./measure-snap.ts";
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 import type { ParsedSolid } from "./model-reply.ts";
 import { midThickness, oppositeGap } from "./pose-loop-pick.ts";
 
-function solid(positions: number[], triangles: number[], faces: ParsedSolid["faces"]): ParsedSolid {
-  return { id: 0, volumeMm3: 1, positions: new Float32Array(positions), triangles: new Uint32Array(triangles), faces, edges: [], fingerprint: null, editable: true };
+function solid(positions: number[], triangles: number[], faces: ParsedSolid["faces"], edges: ParsedSolid["edges"] = []): ParsedSolid {
+  return { id: 0, volumeMm3: 1, positions: new Float32Array(positions), triangles: new Uint32Array(triangles), faces, edges, fingerprint: null, editable: true };
+}
+
+/** A closed ring in the XY plane, the shape `fitCircle` accepts. */
+function ring(c: Vec3, r: number, n = 24): Float32Array {
+  const out: number[] = [];
+  for (let i = 0; i <= n; i += 1) {
+    const a = (2 * Math.PI * i) / n;
+    out.push(c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), c[2]);
+  }
+  return new Float32Array(out);
 }
 
 function tri(a: Vec3, b: Vec3, c: Vec3): number[] {
@@ -93,6 +103,30 @@ assert.equal(gapSentence(5, 0.05), "Nearest gap 5 mm. Curved faces are meshed to
 assert.equal(pairSentence({ normal: [0, 0, 1] }, { normal: [0, 0, -1] }, { distanceMm: 8 }), "8 mm apart, angle 180°.");
 assert.equal(pairSentence({ normal: [0, 0, 1] }, { normal: [1, 0, 0] }, { distanceMm: 3 }), "Angle 90°, 3 mm apart.");
 assert.equal(pairSentence({ normal: [0, 0, 1] }, { normal: [1, 0, 0] }, {}), "Angle 90°. No kernel distance.");
+
+const rims = [0, 10].map((z, id) => ({ id, lengthMm: 12, points: ring([0, 0, z], 2) }));
+const holed = solid(tri([2, -0.2, 0], [2, 0, 10], [2, 0.2, 0]), [0], [{ id: 0, areaMm2: 4, surface: "cylinder", radiusMm: 2, axis: [0, 0, 1], axisPoint: [0, 0, 0] }], rims);
+assert.deepEqual(holeDiameters(holed), [4, 4], "two rims of one hole are that diameter twice, not two callouts");
+assert.deepEqual(holeDiameters(solid(tri([2, -0.2, 0], [2, 0, 10], [2, 0.2, 0]), [0], [{ id: 0, areaMm2: 4, surface: "cylinder", radiusMm: 2, axis: [0, 0, 1], axisPoint: [0, 0, 0] }])), [], "no fitted circle, no diameter");
+const pinned = solid(tri([2, -0.2, 0], [2, 0.2, 0], [2, 0, 10]), [0], [{ id: 0, areaMm2: 4, surface: "cylinder", radiusMm: 2, axis: [0, 0, 1], axisPoint: [0, 0, 0] }], [{ id: 0, lengthMm: 12, points: ring([0, 0, 0], 2) }]);
+assert.deepEqual(holeDiameters(pinned), [], "a pin is not a hole");
+const wide = solid(
+  [...tri([2, -0.2, 0], [2, 0, 10], [2, 0.2, 0]), ...tri([4, -0.2, 0], [4, 0, 5], [4, 0.2, 0])],
+  [0, 1],
+  [
+    { id: 0, areaMm2: 4, surface: "cylinder", radiusMm: 2, axis: [0, 0, 1], axisPoint: [0, 0, 0] },
+    { id: 1, areaMm2: 8, surface: "cylinder", radiusMm: 4, axis: [0, 0, 1], axisPoint: [0, 0, 0] },
+  ],
+  [...rims, { id: 2, lengthMm: 25, points: ring([0, 0, 0], 4) }],
+);
+assert.deepEqual(holeDiameters(wide), [4, 4, 8]);
+notePartHoles("part", holed);
+assert.deepEqual([...holeDiametersOf("part")], [4, 4]);
+assert.deepEqual([...shownHoleDiameters()], [4, 4]);
+notePrintedScale("part", 2);
+assert.deepEqual([...holeDiametersOf("part")], [8, 8]);
+assert.deepEqual([...shownHoleDiameters()], [4, 4]);
+notePrintedScale("part", 1);
 
 const lookup = featureAtHit.toString();
 assert.equal(lookup.includes("readSolidClick") || lookup.includes("readMeshClick") || lookup.includes("meshDistance") || lookup.includes("thinWalls"), false);

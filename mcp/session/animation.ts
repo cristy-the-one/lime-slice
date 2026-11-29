@@ -15,11 +15,17 @@ import { RecipeHost, recipeCrateDir, recipeSourceFile } from "../recipe.ts";
 import { resolveWrite } from "../workspace.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
 import { SESSION_URL } from "../session-url.ts";
-import { CHORD, joinedPositions, posedPositions, type CallMeta, type ToolHandler } from "./shared.ts";
+import { CHORD, joinedPositions, posedPositions, resolvePartRef, type CallMeta, type ToolHandler } from "./shared.ts";
 import type { Session } from "../session.ts";
 
 async function poseAnimate(this: Session, input: Record<string, unknown>, meta?: CallMeta): Promise<Record<string, unknown>> {
-  const obj = this.find(typeof input.object === "string" ? input.object : this.selected);
+  let requested = typeof input.object === "string" ? input.object : "";
+  if (requested !== "") {
+    const resolved = resolvePartRef(this.objects, requested);
+    if ("refusal" in resolved) return resolved.refusal;
+    requested = resolved.id;
+  }
+  const obj = this.find(requested !== "" ? requested : this.selected);
   if (!obj) return refuse("no-mesh", "Choose an assembly member first.", undefined, NEXT.mesh);
   const assembly = assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("bad-assembly", "That part does not belong to an assembly.");

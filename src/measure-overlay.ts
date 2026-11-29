@@ -1,6 +1,6 @@
 import {
-  type BedRect, type Box, type DimEdge, type Point, type Rect, type ScaleBar, type Vec3,
-  MIN_TICK_GAP_PX, chooseEdges, clearOfBox, cullByDistance, cullLabels, flatEdges, formatMm, keepLonger, labelBeside, majorTicks, nearBedEdges, overlaps, scaleBar, segmentHitsRect, tickPriority,
+  type BedRect, type Box, type DimEdge, type FeatureCallout, type Point, type Rect, type ScaleBar, type Vec3,
+  MIN_TICK_GAP_PX, chooseEdges, clearOfBox, cullByDistance, cullLabels, flatEdges, formatMm, keepLonger, labelBeside, majorTicks, nearBedEdges, overlaps, scaleBar, segmentHitsRect, tickPriority, within,
 } from "./measure";
 import { measureOn } from "./measure-pref";
 import "./ui/measure.css";
@@ -19,6 +19,11 @@ export interface MeasureFrame {
   mmPerPx: number;
   /** The bed the numbers sit along, or null when the view draws no bed. */
   bed: BedRect | null;
+  /**
+   * At most two feature callouts beside the box. Omitted when Measure is off, nothing is selected, the point-measure
+   * readout is open, or the part has neither a hole nor a thin wall. Their span is 0.
+   */
+  features?: readonly FeatureCallout[];
 }
 
 export interface MeasureOverlay {
@@ -57,13 +62,15 @@ const n = (value: number) => value.toFixed(1);
 
 /** One callout: the segments of its line and extensions on screen, and its label's rectangle. */
 interface Callout extends Rect {
-  edge: DimEdge;
-  /** Length of this axis, so a shorter label yields when two would meet. */
+  /** Set for a box edge. A feature callout has `role` instead. */
+  axis?: DimEdge["axis"];
+  /** Length of this axis. A feature callout is 0, so a box edge wins an overlap. */
   span: number;
   segments: [Point, Point][];
   label: string;
   /** Text turned to read along the line: the 2D view's Y, which has no room beside the layer for it to lie flat. */
   turned: boolean;
+  role?: FeatureCallout["role"];
 }
 
 /** The solid's box on screen: the axis-aligned rectangle of its eight corners. */
@@ -129,17 +136,39 @@ function callouts(frame: MeasureFrame, box: Box, edges: DimEdge[], solid: Rect |
     }
     const off = (p: [number, number], d: number): Point => [p[0] + perp[0] * d, p[1] + perp[1] * d];
     const segments: [Point, Point][] = [[a, off(a, stand + EXTEND_PX)], [b, off(b, stand + EXTEND_PX)], [off(a, stand), off(b, stand)]];
-    out.push({ edge, span, segments, label, turned, ...placed });
+    out.push({ axis: edge.axis, span, segments, label, turned, ...placed });
+  }
+  return out;
+}
+
+/** Feature labels in the top corner, stepped down until they clear the solid and the box callouts. Span stays 0. */
+function placeFeatures(frame: MeasureFrame, items: readonly FeatureCallout[], solid: Rect | null, edges: readonly Callout[]): Callout[] {
+  const out: Callout[] = [];
+  let y = 16;
+  for (const item of items.slice(0, 2)) {
+    const w = textWidth(item.label);
+    const h = LABEL_H;
+    const rectAt = (top: number): Rect => ({ x: 16, y: top, w, h });
+    let rect = rectAt(y);
+    for (let step = 0; step < 12; step += 1) {
+      const blocked = (solid != null && overlaps(rect, solid, 8)) || edges.some((edge) => overlaps(rect, edge, 4) || edge.segments.some(([p, q]) => segmentHitsRect(p, q, rect, 2))) || out.some((other) => overlaps(rect, other, 4));
+      if (!blocked && within(rect, frame.w, frame.h, 2)) break;
+      y += h + 6;
+      rect = rectAt(y);
+    }
+    out.push({ span: 0, segments: [], label: item.label, turned: false, role: item.role, ...rect });
+    y = rect.y + h + 6;
   }
   return out;
 }
 
 function calloutMarkup(c: Callout): string {
-  const path = c.segments.map(([p, q]) => `M${n(p[0])} ${n(p[1])}L${n(q[0])} ${n(q[1])}`).join("");
+  const path = c.segments.length === 0 ? "" : `<path class="m-line" d="${c.segments.map(([p, q]) => `M${n(p[0])} ${n(p[1])}L${n(q[0])} ${n(q[1])}`).join("")}"/>`;
   const cx = n(c.x + c.w / 2);
   const cy = n(c.y + c.h / 2);
   const turn = c.turned ? ` transform="rotate(-90 ${cx} ${cy})"` : "";
-  return `<path class="m-line" d="${path}"/><text class="m-dim" data-axis="${c.edge.axis}" x="${cx}" y="${cy}" dy="0.35em" text-anchor="middle"${turn}>${c.label}</text>`;
+  if (c.role) return `${path}<text class="m-feature" data-feature="${c.role}" x="${cx}" y="${cy}" dy="0.35em" text-anchor="middle"${turn}>${c.label}</text>`;
+  return `${path}<text class="m-dim" data-axis="${c.axis}" x="${cx}" y="${cy}" dy="0.35em" text-anchor="middle"${turn}>${c.label}</text>`;
 }
 
 /** A bed number: its value and where its text is centred. */
@@ -231,7 +260,9 @@ export function mountMeasureOverlay(host: HTMLElement, options: MeasureOptions =
       if (solid) root.dataset.solid = [solid.x, solid.y, solid.w, solid.h].map((n) => n.toFixed(1)).join(",");
       else delete root.dataset.solid;
       const edges = !frame.box ? [] : frame.cam ? chooseEdges(frame.cam, frame.box) : flatEdges(frame.box);
-      const shown = frame.box ? keepLonger(callouts(frame, frame.box, edges, solid), frame.w, frame.h) : [];
+      const boxCallouts = frame.box ? callouts(frame, frame.box, edges, solid) : [];
+      const features = frame.box && frame.features?.length ? placeFeatures(frame, frame.features, solid, boxCallouts) : [];
+      const shown = frame.box ? keepLonger([...boxCallouts, ...features], frame.w, frame.h) : [];
       const bottom = phone?.bottom ?? SCALE_BOTTOM_PX;
       const right = scaleLayout(frame, "right", phone?.right ?? options.scaleRight ?? 14, bottom);
       // The bar takes the right corner, or the left one when a callout reaches the right; nothing draws over it.
