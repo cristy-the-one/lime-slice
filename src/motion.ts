@@ -125,7 +125,6 @@ function systemAt(p: Prepared, friction: number): System | { reason: string } {
  */
 /** `note` hears each stage of the set-up as it starts, for a caller that shows it. */
 export function prepareMotion(assembly: Assembly, parts: readonly DynPart[], spec: MotionSpec, nameOf: (id: string) => string, note?: (stage: string) => void): Prepared | { reason: string } {
-  if (assembly.closures?.length) return { reason: "Loops are not simulated yet." };
   note?.("Weighing the parts…");
   const inputs = inputsOf(spec);
   const system = buildSystem(assembly, parts, inputs, nameOf);
@@ -251,6 +250,10 @@ export interface RunResult {
   /** Whole teeth the escape wheel passed over the run (escapement only). */
   teethEscaped: number | null;
   stall: StallReport | null;
+  /** A loop that could not hold its pin: the sentence, with the time. Null when the run is not a loop, or the pin held. */
+  loopStop: string | null;
+  /** The worst pin gap of a loop run, mm. Null when the run is not a loop. */
+  worstGapMm: number | null;
   /** The anchor swung past the end of its locking faces. */
   overswing: { atS: number; deg: number; limitDeg: number } | null;
   perBeat: Record<string, number> | null;
@@ -363,8 +366,19 @@ export function* runMotion(p: Prepared, o: RunOptions): Generator<number, RunRes
   const pitchQ = p.wheel && p.graham ? (360 / p.graham.wheel.teeth) / Math.abs(p.wheel.rateDeg) : NaN;
   const toDeg = (rows: { t: number; a: number; side: 1 | -1 }[]) => rows.map((row) => ({ t: row.t, deg: row.a * Math.abs(rateDeg), side: (rateDeg < 0 ? -row.side : row.side) as 1 | -1 }));
   let endedAtS = o.seconds;
+  let loopStop: string | null = null;
+  let worstGap = sys.loop ? sys.loop.gap : NaN;
   for (let s = 0; s < total; s += 1) {
     stepper.step();
+    if (sys.loop) {
+      if (sys.loop.gap > worstGap) worstGap = sys.loop.gap;
+      if (sys.loop.stopped) {
+        loopStop = sys.loop.stopped;
+        endedAtS = stepper.t;
+        yield stepper.t;
+        break;
+      }
+    }
     const t = stepper.t;
     if (fps > 0) {
       while (nextKey / fps <= t + 1e-12 && nextKey / fps <= o.seconds + 1e-12) {
@@ -443,7 +457,7 @@ export function* runMotion(p: Prepared, o: RunOptions): Generator<number, RunRes
         anchorReachDeg: round(reach.deg, 3), anchorReachAtS: round(reach.atS, 3), letoffDeg: round(letoff, 3), unlocks: reach.deg >= letoff,
       };
     }
-  } else if (!p.pendulum && driveBody && Math.abs(stepper.v[driveBody.coord]!) < 1e-9) {
+  } else if (!loopStop && !p.pendulum && driveBody && Math.abs(stepper.v[driveBody.coord]!) < 1e-9) {
     stall = { atS: round(end, 2), where: `${sys.coords[driveBody.coord]!.name} stands still: its pins' friction holds the drive`, teethEscaped: 0, largestSwingDeg: 0, largestSwingAtS: 0, stillSinceS: null, lastSwingDeg: 0, anchorReachDeg: 0, anchorReachAtS: 0, letoffDeg: 0, unlocks: false };
   }
   // The window's ledger rows: the escape wheel's teeth a period, the weight's speed, the energy per beat.
@@ -491,7 +505,7 @@ export function* runMotion(p: Prepared, o: RunOptions): Generator<number, RunRes
   return {
     dt: o.dt, seconds: o.seconds, endedAtS: round(endedAtS, 3), friction: o.friction, pushDeg: o.push, releaseDeg, releaseAnchorDeg,
     amplitudes, swing, steady, periodS, periodOver: Math.max(0, periodCrossings.length - 1), state, runs, largest, stillSinceS, anchorReach: p.link ? reach : null, teethEscaped,
-    overswing, stall, perBeat, beats, wheelTeethPerPeriod, dropMmPerS, fallSense,
+    overswing, stall, loopStop, worstGapMm: sys.loop ? worstGap : null, perBeat, beats, wheelTeethPerPeriod, dropMmPerS, fallSense,
     residualShare: stepper.ledger.driveIn > 0 ? stepper.residual() / stepper.ledger.driveIn : 0,
     ...(fps > 0 ? { keys } : {}),
     endQ: Array.from(stepper.q),
@@ -746,10 +760,14 @@ function report(p: Prepared, results: RunResult[], labels: string[], o: { second
     sentences.push(`This is the model's clock: solid parts at ${spec.densityGCm3} g/cm³, friction ${o.friction} on ${inputs.pinRadiusMm} mm pins, no train losses. A printed clock is set by its bob.`);
   } else {
     const r = main;
-    sentences.push(r.stall ? `It stops: ${r.stall.where}.` : `It moves for the ${o.seconds} s run.`);
+    sentences.push(r.loopStop ? r.loopStop : r.stall ? `It stops: ${r.stall.where}.` : `It moves for the ${o.seconds} s run.`);
   }
+  const loopGaps = results.map((r) => r.worstGapMm).filter((gap): gap is number => gap !== null && Number.isFinite(gap));
+  const leftOut = p.system.loop && loopGaps.length
+    ? [...LEFT_OUT, "closure pins are frictionless", "the links are rigid", `the worst pin gap was ${(Math.max(...loopGaps) < 1e-3 ? Math.max(...loopGaps).toExponential(2) : Math.max(...loopGaps).toFixed(4))} mm`]
+    : [...LEFT_OUT];
   const out: MotionReport = {
-    ok: true, verdict, sentences, inputs, leftOut: LEFT_OUT, notes: p.system.notes, converged,
+    ok: true, verdict, sentences, inputs, leftOut, notes: p.system.notes, converged,
     ...(fromRest ? { fromRest } : {}), ...(fromPush ? { fromPush } : {}), ...(agree ? { agree } : {}),
     ...(smallest ? { smallestPush: { found: smallest.found, ...(smallest.deg !== undefined ? { pushDeg: round(smallest.deg, 3) } : {}), ...(smallest.belowDeg !== undefined ? { notEnoughDeg: round(smallest.belowDeg, 3) } : {}), stillRunningAtS: round(smallest.probeS, 2), probes: smallest.probes, toDeg: START_DEG, ...(smallest.why ? { why: smallest.why } : {}) } } : {}),
     ...(p.pendulum ? { sweep: results.slice(4).map((r) => ({ friction: r.friction, state: r.state, runs: r.runs, ...(r.steady ? { amplitudeDeg: round(r.steady.deg, 3) } : {}), ...swingFields(r), ...(r.stall ? { stallsAtS: r.stall.atS } : {}), ...(r.endedAtS < r.seconds ? { endedAtS: r.endedAtS } : {}), ...(r.overswing ? { overswingDeg: r.overswing.deg } : {}) })) } : {}),
@@ -853,7 +871,8 @@ export function animationOf(p: Prepared, keys: { t: number; q: number[] }[], fps
   const driveCoord = sys.bodies.find((b) => b.drives)?.coord ?? (p.spec.drive ? sys.bodies.find((b) => b.parts.includes(p.spec.drive!.member))?.coord : undefined);
   const order = [...sys.coords.keys()].sort((a, b) => (a === driveCoord ? -1 : b === driveCoord ? 1 : a - b));
   for (const c of order) {
-    const body = sys.coords[c]!.bodies.map((k) => sys.bodies[k]!).find((b) => b.kind === "hinge");
+    const bodies = sys.coords[c]!.bodies.map((k) => sys.bodies[k]!);
+    const body = bodies.find((b) => b.kind === "hinge") ?? bodies.find((b) => b.kind === "slide");
     if (!body || covered.has(body.object)) continue;
     const train = trainOf(p.assembly, body.object);
     for (const id of train) covered.add(id);
@@ -862,7 +881,14 @@ export function animationOf(p: Prepared, keys: { t: number; q: number[] }[], fps
   }
   return {
     fps,
-    keys: keys.map((row) => ({ t: round(row.t, 9), set: Object.fromEntries(chosen.map(({ body }) => [rigName(body.object), body.start + jointRate(body) * row.q[body.coord]!])) })),
+    // A stop can leave the coordinate a fraction of a step past the joint's limit. A key outside the limits is refused
+    // when Pose samples it, so the key sits on the limit.
+    keys: keys.map((row) => ({ t: round(row.t, 9), set: Object.fromEntries(chosen.map(({ body }) => {
+      let value = body.start + jointRate(body) * row.q[body.coord]!;
+      if (body.min !== undefined && value < body.min) value = body.min;
+      if (body.max !== undefined && value > body.max) value = body.max;
+      return [rigName(body.object), value];
+    })) })),
   };
 }
 
