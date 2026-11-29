@@ -1,4 +1,6 @@
 /** api */
+import { forgetShownHoles } from "../measure-feature";
+import { scanThinWall, wallThresholdMm } from "../measure-walls";
 import { drawnSolid } from "./types";
 import * as THREE from "three";
 import { BLEND_GHOST_STEP_MM } from "./constants";
@@ -48,6 +50,7 @@ export function buildApi(ctx: ViewCtx): ModelView {
       ctx.ownBox = null;
       ctx.setPosedMatrix(at);
       if (!next || next.positions.length < 9) {
+        forgetShownHoles();
         // Nothing shown: the shared solid material leaves the sheet's front-only mode for whatever it draws next.
         if (solidMaterial.side !== THREE.DoubleSide) {
           solidMaterial.side = THREE.DoubleSide;
@@ -126,6 +129,8 @@ export function buildApi(ctx: ViewCtx): ModelView {
       ctx.paintFaces();
       ctx.syncSurfaceLook();
       ctx.measureSolid(next.positions);
+      // Thin walls when this mesh arrives, not when the camera moves. The callout reads the held number.
+      scanThinWall(next.positions, ctx.wallMinMm?.() ?? wallThresholdMm(0), () => ctx.kick?.());
       ctx.drawDatum();
       ctx.rebuildGhost();
       ctx.resize();

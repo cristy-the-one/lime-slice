@@ -29,9 +29,12 @@ import { arrowHeading, beltArrowGeometry, planeLean } from "./belt-scene";
 import { hexToThree, themeColors } from "./theme";
 import { hoverDrawer, mountHover } from "./hover";
 import { frameFactor, frameGizmoPx, frameLookShift, framePanPx } from "./frame-fit";
-import { unionBox } from "./measure";
+import { featureCalloutTexts, unionBox } from "./measure";
 import { perspectiveMeasure } from "./measure-camera";
+import { holeDiametersOf } from "./measure-feature";
 import { mountMeasureOverlay } from "./measure-overlay";
+import { state } from "./app/state";
+import { scanThinWall, thinMmOf, wallThresholdMm } from "./measure-walls";
 import { mountPointMeasure, type PointMeasure } from "./prepare-measure";
 import { onMeasureChange } from "./measure-pref";
 import { grabAxisForKey, grabDegrees, grabIntent, nearerHit, type GrabAxis, type GrabIntent } from "./viewport-grab";
@@ -620,6 +623,11 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     const boxes = plateEntries.length > 0 ? plateEntries.filter((entry) => entry.selected) : meshBounds ? [meshBounds] : [];
     return unionBox(boxes);
   }
+  /** Hole diameters of the selected part, and the thin wall scanned when its mesh last changed. Hidden while point Measure's readout is open. */
+  function featureLabels() {
+    if (pointMeasure?.isOn() || !measuredBox()) return [];
+    return featureCalloutTexts(holeDiametersOf(pivotSelected), meshSource ? thinMmOf(meshSource) : null);
+  }
   function drawMeasure() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -629,6 +637,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
       box: measuredBox(),
       cam: frame.fromScene(camera.position),
       bed: { x0: 0, y0: 0, x1: bedSpan.x, y1: bedSpan.y },
+      features: featureLabels(),
       ...perspectiveMeasure(camera, controls.target, w, h, (p, out) => out.set(p[0], p[2], -p[1])),
     });
   }
@@ -2316,6 +2325,8 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
           mesh.matrixAutoUpdate = false;
           scene.add(mesh);
           addOutline(mesh, canonical);
+          // The thin-wall callout is a mesh cost, not a camera cost. The same array does not scan again.
+          scanThinWall(canonical, wallThresholdMm(state.profile.nozzleDiameter), requestRender);
         }
         edgeCache = null;
         edgePick = { kind: "hover", at: null };

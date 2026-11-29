@@ -43,6 +43,56 @@ export function formatMm(mm: number): string {
   return `${rounded.toFixed(1)} mm`;
 }
 
+/** One feature callout beside the box dimensions: a hole's diameter, or the thinnest wall. */
+export interface FeatureCallout {
+  role: "hole" | "wall";
+  label: string;
+}
+
+/** Diameters within this of each other are one size: the slack a fitted circle allows. */
+const DIAMETER_SLACK_MM = 0.02;
+
+/**
+ * The diameter most of `diameters` share. Members within 0.02 mm are one size, and that size is its smallest member.
+ * Equal counts keep the smaller size. Null when no diameter is a positive finite number.
+ */
+export function commonDiameter(diameters: readonly number[]): number | null {
+  const sorted = diameters.filter((d) => Number.isFinite(d) && d > 0).slice().sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const groups: { value: number; n: number }[] = [];
+  for (const diameter of sorted) {
+    const last = groups[groups.length - 1];
+    if (last && diameter - last.value <= DIAMETER_SLACK_MM) last.n += 1;
+    else groups.push({ value: diameter, n: 1 });
+  }
+  groups.sort((a, b) => b.n - a.n || a.value - b.value);
+  return groups[0]!.value;
+}
+
+function holeText(diameterMm: number): string {
+  const rounded = Math.round(diameterMm * 100) / 100;
+  return `Ø${Object.is(rounded, -0) ? "0" : String(rounded)}`;
+}
+
+function wallText(thinMm: number): string {
+  const rounded = Math.round(thinMm * 100) / 100;
+  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+  return `thin wall ${text} mm`;
+}
+
+/**
+ * At most two callouts beside the box: the most common hole diameter, then the thinnest wall when one was found.
+ * Many diameters become the one size, not a stack. A feature callout's span is 0, so `keepLonger` lets a box edge win
+ * an overlap.
+ */
+export function featureCalloutTexts(diameters: readonly number[], thinMm: number | null): FeatureCallout[] {
+  const out: FeatureCallout[] = [];
+  const diameter = commonDiameter(diameters);
+  if (diameter != null) out.push({ role: "hole", label: holeText(diameter) });
+  if (thinMm != null && Number.isFinite(thinMm) && thinMm > 0) out.push({ role: "wall", label: wallText(thinMm) });
+  return out.slice(0, 2);
+}
+
 /** The largest 1, 2 or 5 times a power of ten that is at most `mm`. */
 export function niceLengthMm(mm: number): number {
   if (!Number.isFinite(mm) || mm <= 0) return 1;

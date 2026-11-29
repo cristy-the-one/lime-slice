@@ -1,3 +1,4 @@
+import { notePrintedScale } from "../measure-feature.ts";
 import { dropProjectFonts } from "./user-fonts-hook.ts";
 import { sheetPartNote } from "../model-sheet";
 import { fx } from "./fx";
@@ -206,6 +207,7 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
   }
   syncPlateFromState();
   if (selected) {
+    notePrintedScale(selected.id, state.partScale);
     let objects = state.plate.objects;
     if (ratio !== 1) objects = scaledDescendants(objects, selected.id, ratio);
     objects = refreshOwnLink(objects, selected.id, bed);
