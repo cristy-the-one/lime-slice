@@ -71,8 +71,9 @@ export function leaveModel() {
   // A face push or an edge size still being typed ends with Model, so its box does not stay behind.
   S.endPullDrag?.();
   S.edgeDrag?.end();
-  // --- D40. A Check asked for and not yet open is dropped with the visit, so it cannot open on a later one.
+  // A Check or a Split to print asked for and not yet open is dropped with the visit, so it cannot open on a later one.
   S.checkQueued = null;
+  S.splitQueued = null;
   forgetPlaceSteps();
   forgetWorkplaneSteps();
   commitModel();

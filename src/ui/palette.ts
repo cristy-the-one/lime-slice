@@ -361,6 +361,16 @@ function showObjectsGroup(): void {
 
 /** Runs the command's own case, else clicks its `target`. */
 export function runCommand(id: string) {
+  // Check's list is in Prepare and does not need Model loaded.
+  if (id === "model-check") {
+    const blocked = actionReason(id);
+    if (blocked) {
+      pushToast(blocked, "error");
+      return;
+    }
+    void import("./model-check-panel.ts").then(({ openPrepareCheck }) => openPrepareCheck());
+    return;
+  }
   if (needsModel(id) && !modelApi()) {
     withModel(() => runCommand(id));
     return;

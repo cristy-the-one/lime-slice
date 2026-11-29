@@ -269,8 +269,10 @@ export const S = {
   /** Replay the shown branch from the earliest step a parameter change reaches, as one edit. */
   /** --- D21. A rebuild still asking the engine for a solid: a second Rebuild waits for it. */
   rebuilding: false as boolean,
-  /** Prepare asked to check this object. The tool opens once that solid, or its mesh, is on screen, and not for another. */
+  /** Prepare asked to check this object. Kept so a visit still drops a request that was queued before this list moved. */
   checkQueued: null as string | null,
+  /** A Check row asked for Split to print. The card opens once that solid is on screen, and not on a later visit. */
+  splitQueued: null as string | null,
   /** --- Plugin steps (D9). The project's plugin copies, checked against their hashes once per opened project. */
   pluginEnvFor: null as [Record<string, string> | undefined, Record<string, unknown> | undefined] | null,
   /** The env the History card shows, kept for a rebuild to read the same copies. */
