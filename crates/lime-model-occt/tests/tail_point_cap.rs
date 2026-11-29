@@ -260,6 +260,8 @@ fn run_tail(name: &str, sections: &Value, cut: bool) -> Value {
 
 #[test]
 fn point_cap_cut_by_a_near_tangent_bore_stays_closed() {
+    // The plate-mesh retry prints its time on stderr. The engine reads this in-process.
+    unsafe { std::env::set_var("LIME_PLATE_RETRY_TRACE", "1") };
     let fixture: Value = serde_json::from_str(include_str!("tail-cut.json")).expect("tail cut");
     let tube = json!({
         "kind": "boolean", "op": "cut", "primitive": "tube", "merge": true,

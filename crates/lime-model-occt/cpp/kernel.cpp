@@ -27,6 +27,7 @@
 #include <Message_Messenger.hxx>
 #include <Message_ProgressIndicator.hxx>
 #include <Message_ProgressScope.hxx>
+#include <IMeshData_Status.hxx>
 #include <Message_Printer.hxx>
 #include <Message_PrinterOStream.hxx>
 #include <TCollection_AsciiString.hxx>
@@ -930,7 +931,10 @@ private:
 
 /// The plate's crack mend (`closeCracks` in src/mesh-check.ts): corners within 1 µm are one point, and an open edge
 /// that passes within 0.05 mm of another open corner is split there. What remains open is a gap the slicer would guess.
-bool plate_mesh_stays_open(const TopoDS_Shape& shape) {
+/// `open_edges`, when set, receives how many edges are still open after that mend. `first_mid`, when set and an edge
+/// is open, receives the midpoint of the first such edge in triangle order (x, y, z).
+bool plate_mesh_stays_open(const TopoDS_Shape& shape, int* open_edges = nullptr, double* first_mid = nullptr) {
+    if (open_edges != nullptr) *open_edges = 0;
     constexpr double kWeld = 1e-3;
     constexpr double kTol = 0.05;
     std::vector<double> soup;
@@ -1096,13 +1100,77 @@ bool plate_mesh_stays_open(const TopoDS_Shape& shape) {
         tris.swap(next);
         if (!split) break;
     }
-    for (const auto& row : edge_use(tris)) {
-        if (row.second == 1) return true;
+    const auto use = edge_use(tris);
+    int open = 0;
+    bool have_mid = false;
+    double mid[3] = {0.0, 0.0, 0.0};
+    for (size_t t = 0; t + 2 < tris.size(); t += 3) {
+        for (int k = 0; k < 3; ++k) {
+            const int a = tris[t + static_cast<size_t>(k)];
+            const int b = tris[t + static_cast<size_t>((k + 1) % 3)];
+            const auto count = use.find(edge_key(a, b));
+            if (count == use.end() || count->second != 1) continue;
+            open += 1;
+            if (have_mid) continue;
+            have_mid = true;
+            mid[0] = 0.5 * (points[static_cast<size_t>(a) * 3] + points[static_cast<size_t>(b) * 3]);
+            mid[1] = 0.5 * (points[static_cast<size_t>(a) * 3 + 1] + points[static_cast<size_t>(b) * 3 + 1]);
+            mid[2] = 0.5 * (points[static_cast<size_t>(a) * 3 + 2] + points[static_cast<size_t>(b) * 3 + 2]);
+        }
     }
-    return false;
+    if (open_edges != nullptr) *open_edges = open;
+    if (first_mid != nullptr && have_mid) {
+        first_mid[0] = mid[0];
+        first_mid[1] = mid[1];
+        first_mid[2] = mid[2];
+    }
+    return open > 0;
 }
 
-void mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5) {
+/// Set by the pipe-caps test and the tail-cut test. Unset, the plate retry prints nothing.
+bool plate_retry_traced() {
+    const char* flag = std::getenv("LIME_PLATE_RETRY_TRACE");
+    return flag != nullptr && flag[0] != '\0' && std::strcmp(flag, "0") != 0;
+}
+
+void plate_retry_log(const char* text) {
+    if (!plate_retry_traced()) return;
+    std::fprintf(stderr, "plate-retry %s\n", text);
+    std::fflush(stderr);
+}
+
+/// Stops a plate-mesh retry when its own clock runs out. It does not use the step deadline.
+class PlateRetryBudget : public Message_ProgressIndicator {
+public:
+    explicit PlateRetryBudget(long long until_ms) : until_ms_(until_ms) {}
+
+    bool UserBreak() override {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                   .count() >= until_ms_;
+    }
+
+protected:
+    void Show(const Message_ProgressScope&, const bool) override {}
+
+private:
+    long long until_ms_;
+};
+
+long mesh_triangle_count(const TopoDS_Shape& shape) {
+    long count = 0;
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(TopoDS::Face(faces.Current()), location);
+        if (!mesh.IsNull()) count += mesh->NbTriangles();
+    }
+    return count;
+}
+
+int mesh_faces(
+    const TopoDS_Shape& shape,
+    double chord,
+    double angle = 0.5,
+    const Message_ProgressRange& range = Message_ProgressRange()) {
     IMeshTools_Parameters parameters;
     parameters.Deflection = chord;
     parameters.Angle = angle;
@@ -1114,7 +1182,8 @@ void mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5) {
     BRepMesh_IncrementalMesh mesher;
     mesher.SetShape(shape);
     mesher.ChangeParameters() = parameters;
-    mesher.Perform(context);
+    mesher.Perform(context, range);
+    return mesher.GetStatusFlags();
 }
 
 /// Mesh only the faces a step made and the faces beside them, when every other face keeps the mesh it shares with the
@@ -1351,21 +1420,164 @@ Mesh tessellate(Held& held, double chord, bool display, bool plate_normals) {
     } else if (held.meshed != chord) {
         g_stats.meshes += 1;
         const Timed timed(g_stats.mesh_us);
+        const auto mesh_started = std::chrono::steady_clock::now();
         if (g_whole_meshes.load() || !mesh_around_made(held, chord)) {
             g_stats.full_meshes += 1;
             // In parallel: faces mesh apart, after their shared edges, so the mesh is the same as one thread's.
             mesh_faces(held.shape, chord);
         }
+        const double initial_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mesh_started).count();
         // A merged boolean of a point-capped taper can leave a closed solid whose plate mesh, at half a radian,
         // still has a crack the 0.05 mm mend cannot close: the bore meets the taper within a few hundredths of a
         // millimetre, and the two faces sample that edge apart. A finer angle stitches it. The chord stays.
         // A sheet's border is open on purpose, so only a solid is retried. Most solids never reach this.
-        if (has_solid(held.shape) && plate_mesh_stays_open(held.shape)) {
-            const double retry_angle[] = {0.2, 0.05};
-            for (const double angle : retry_angle) {
-                BRepTools::Clean(held.shape);
-                mesh_faces(held.shape, chord, angle);
-                if (!plate_mesh_stays_open(held.shape)) break;
+        // At most two finer angles, and two seconds for all of them. The same chord. A mesh the clock stops is
+        // thrown away and the half-radian mesh is put back, so a partial finer mesh is never the one a commit
+        // reads. Still open, the commit refuses with the open-edge sentence. LIME_PLATE_RETRY_TRACE prints each
+        // attempt; it is off otherwise.
+        if (has_solid(held.shape)) {
+            int open = 0;
+            double first[3] = {0.0, 0.0, 0.0};
+            const auto check_started = std::chrono::steady_clock::now();
+            const bool stays = plate_mesh_stays_open(held.shape, &open, first);
+            const double check_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - check_started).count();
+            if (plate_retry_traced() && !stays) {
+                const std::string version(OCCT_Version_String_Complete());
+                char line[640];
+                std::snprintf(
+                    line,
+                    sizeof(line),
+                    "version=\"%s\" phase=initial triangles=%ld mesh_ms=%.1f open=%d check_ms=%.1f first=%.4f,%.4f,%.4f retry_ms=0.0",
+                    version.c_str(),
+                    mesh_triangle_count(held.shape),
+                    initial_ms,
+                    open,
+                    check_ms,
+                    0.0,
+                    0.0,
+                    0.0);
+                plate_retry_log(line);
+            } else if (plate_retry_traced()) {
+                const std::string version(OCCT_Version_String_Complete());
+                char line[640];
+                std::snprintf(
+                    line,
+                    sizeof(line),
+                    "version=\"%s\" phase=initial triangles=%ld mesh_ms=%.1f open=%d check_ms=%.1f first=%.4f,%.4f,%.4f",
+                    version.c_str(),
+                    mesh_triangle_count(held.shape),
+                    initial_ms,
+                    open,
+                    check_ms,
+                    first[0],
+                    first[1],
+                    first[2]);
+                plate_retry_log(line);
+            }
+            if (stays) {
+                constexpr long long kBudgetMs = 2000;
+                const auto retry_started = std::chrono::steady_clock::now();
+                const long long until =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(retry_started.time_since_epoch()).count() +
+                    kBudgetMs;
+                const double retry_angle[] = {0.2, 0.05};
+                int tried = 0;
+                bool closed = false;
+                bool restored = false;
+                for (const double angle : retry_angle) {
+                    if (tried >= 2) break;
+                    const double elapsed =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - retry_started)
+                            .count();
+                    if (elapsed >= static_cast<double>(kBudgetMs)) break;
+                    tried += 1;
+                    if (plate_retry_traced()) {
+                        const std::string version(OCCT_Version_String_Complete());
+                        char line[320];
+                        std::snprintf(
+                            line,
+                            sizeof(line),
+                            "version=\"%s\" phase=attempt-start angle=%.3f n=%d elapsed_ms=%.1f",
+                            version.c_str(),
+                            angle,
+                            tried,
+                            elapsed);
+                        plate_retry_log(line);
+                    }
+                    const auto attempt = std::chrono::steady_clock::now();
+                    BRepTools::Clean(held.shape);
+                    Handle(Message_ProgressIndicator) watch = new PlateRetryBudget(until);
+                    const int status = mesh_faces(held.shape, chord, angle, watch->Start());
+                    const double attempt_ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - attempt).count();
+                    // An aborted mesh can be empty, and an empty soup reports no open edge. That is not closed.
+                    if ((status & IMeshData_UserBreak) != 0) {
+                        BRepTools::Clean(held.shape);
+                        mesh_faces(held.shape, chord);
+                        restored = true;
+                        if (plate_retry_traced()) {
+                            const std::string version(OCCT_Version_String_Complete());
+                            char line[320];
+                            std::snprintf(
+                                line,
+                                sizeof(line),
+                                "version=\"%s\" phase=restore angle=%.3f n=%d mesh_ms=%.1f",
+                                version.c_str(),
+                                angle,
+                                tried,
+                                attempt_ms);
+                            plate_retry_log(line);
+                        }
+                        break;
+                    }
+                    int after = 0;
+                    double after_pt[3] = {0.0, 0.0, 0.0};
+                    const auto after_started = std::chrono::steady_clock::now();
+                    const bool still = plate_mesh_stays_open(held.shape, &after, after_pt);
+                    const double after_ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - after_started).count();
+                    if (plate_retry_traced()) {
+                        const std::string version(OCCT_Version_String_Complete());
+                        char line[640];
+                        std::snprintf(
+                            line,
+                            sizeof(line),
+                            "version=\"%s\" phase=attempt angle=%.3f n=%d triangles=%ld mesh_ms=%.1f open=%d check_ms=%.1f first=%.4f,%.4f,%.4f",
+                            version.c_str(),
+                            angle,
+                            tried,
+                            mesh_triangle_count(held.shape),
+                            attempt_ms,
+                            after,
+                            after_ms,
+                            after > 0 ? after_pt[0] : 0.0,
+                            after > 0 ? after_pt[1] : 0.0,
+                            after > 0 ? after_pt[2] : 0.0);
+                        plate_retry_log(line);
+                    }
+                    if (!still) {
+                        closed = true;
+                        break;
+                    }
+                }
+                if (plate_retry_traced()) {
+                    const double total_ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - retry_started).count();
+                    const std::string version(OCCT_Version_String_Complete());
+                    char line[320];
+                    std::snprintf(
+                        line,
+                        sizeof(line),
+                        "version=\"%s\" phase=done attempts=%d closed=%d restored=%d total_ms=%.1f",
+                        version.c_str(),
+                        tried,
+                        closed ? 1 : 0,
+                        restored ? 1 : 0,
+                        total_ms);
+                    plate_retry_log(line);
+                }
             }
         }
         held.meshed = chord;

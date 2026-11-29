@@ -28,6 +28,8 @@ if (!bridge || !existsSync(bridge) || !addon) {
 const workspace = mkdtempSync(join(tmpdir(), "lime-pipe-caps-occt-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "180";
+// The plate-mesh retry prints its time on stderr. Off unless this test (or the caller) asks.
+process.env.LIME_PLATE_RETRY_TRACE = process.env.LIME_PLATE_RETRY_TRACE ?? "1";
 
 let failed = 0;
 const failures: string[] = [];
