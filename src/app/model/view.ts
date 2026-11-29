@@ -12,6 +12,7 @@ import {
   type Affine,
 } from "../../model-space";
 import { unionBox } from "../../measure";
+import { notePartHoles, showSolidHoles } from "../../measure-feature";
 import { decodeSurfaceInspect, exactFrom, shownVolumeMm3, type ParsedSolid } from "../../model-reply";
 import { cachedSurface, keepSurface, surfaceKey } from "./surface-cache";
 import { viewRequest } from "../../model-mesh-quality";
@@ -186,6 +187,8 @@ export function present(parsed: ParsedSolid, message: string, view: Lens | null 
   // surfaces-only STEP is no sheet unless its plate object is marked one.
   const marked = state.plate.objects.find((obj) => obj.id === S.open?.objectId)?.sheet === true;
   const isSheet = !view && isOpenSheet(parsed, treeOf(S.open)?.root, parsed.id, marked);
+  if (S.open && !view) notePartHoles(S.open.objectId, parsed);
+  else showSolidHoles(parsed);
   fx.model?.setSolid(parsed, openPose(), isSheet);
   setInspectVolume(parsed.editable ? `${mm(shownVolumeMm3(parsed))} mm³` : "—");
   // The first look at an object frames it, but for one a Ctrl-click selected (the camera stays) and one just added (the
