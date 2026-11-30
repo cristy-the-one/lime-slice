@@ -782,20 +782,26 @@ jobs:
       - name: Build the Tauri crate
         run: cargo build -p lime-slice-desktop --locked
 
-  # The check the ruleset requires, under its old name. It runs nothing: it passes when the six jobs above pass,
-  # and it is skipped, like they are, when only docs or a version bump changed. Do not rename it.
+  # The check the ruleset requires, under its old name. It runs nothing: it passes when the six jobs above and the
+  # two OCCT dynamic-link jobs (occt-windows, occt-macos, below) pass, and it is skipped, like they are, when only
+  # docs or a version bump changed. Do not rename it. occt-macos also skips itself when nothing macOS-relevant
+  # changed (needs.changes.outputs.macos); only then is its "skipped" a pass here. Neither OCCT job is a matrix, so
+  # a skip reports its real name, not an unexpanded matrix name (CLAUDE.md, 2026-11-05).
   rust:
     name: test, clippy, and Tauri
-    needs: [changes, rust-tests, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, rust-clippy, rust-tauri]
+    needs: [changes, rust-tests, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, rust-clippy, rust-tauri, occt-windows, occt-macos]
     if: always() && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - name: All six Rust jobs passed
+      - name: All Rust and OCCT link jobs passed
         env:
           RESULTS: ${{ toJSON(needs) }}
+          MACOS: ${{ needs.changes.outputs.macos }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e '[to_entries[] | select(.key != "changes") | .value.result] | all(. == "success")' > /dev/null
+          echo "$RESULTS" | jq -e --arg macos "$MACOS" '[to_entries[] | select(.key != "changes")
+            | .value.result == "success" or (.key == "occt-macos" and $macos != "true" and .value.result == "skipped")]
+            | all' > /dev/null
 
   ui:
     name: typecheck and frontend build
