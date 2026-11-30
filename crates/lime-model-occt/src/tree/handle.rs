@@ -509,10 +509,17 @@ impl Store {
                 Ok(Answer::Plain(body.to_string()))
             }
             #[cfg(lime_occt_test_hooks)]
-            Request::TestFault { key, node } => {
+            Request::TestFault { key, node, nested } => {
                 self.ensure(&key, node)?;
                 let shape = doc_in(&mut self.docs, &key)?.shape(node);
-                Err(Failure::Message(shape.test_fault()))
+                Err(Failure::Message(shape.test_fault(nested)))
+            }
+            #[cfg(lime_occt_test_hooks)]
+            Request::TestTiming => {
+                let (timer_open, call_open) = super::shape::test_timing();
+                Ok(Answer::Plain(
+                    json!({ "timerOpen": timer_open, "callOpen": call_open }).to_string(),
+                ))
             }
             Request::Export {
                 key,

@@ -551,7 +551,9 @@ extern "C" {
         error: *mut *mut c_char,
     ) -> *mut RawShape;
     #[cfg(lime_occt_test_hooks)]
-    pub(super) fn lime_tree_test_fault(shape: *const RawShape, error: *mut *mut c_char) -> c_int;
+    pub(super) fn lime_tree_test_fault(shape: *const RawShape, nested: c_int, error: *mut *mut c_char) -> c_int;
+    #[cfg(lime_occt_test_hooks)]
+    pub(super) fn lime_tree_test_timing() -> c_int;
     #[cfg(lime_occt_test_hooks)]
     pub(super) fn lime_tree_test_place(
         shape: *const RawShape,
