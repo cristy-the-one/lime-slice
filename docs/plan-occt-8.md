@@ -205,7 +205,7 @@ The six questions are for features. This is a dependency move at **app level** w
 | 3. Command | None. No `COMMANDS` entry and no MCP tool. The version the bridge reports (`occt_version()`, written into each `LIMEBREP` header) reads 8.0.2. |
 | 4. When it can't run | Unchanged. A solid that fails to read still says "saved by Open CASCADE X, this modeler has Y" and rebuilds from its history. |
 | 5. Word | "Open CASCADE", as now |
-| 6. Undo | Nothing to undo. A rollback is reverting O4, a one-line `OCCT_VERSION` change while `install.py` keeps 7.9.2 (D8). |
+| 6. Undo | Nothing to undo. Going back to 7.9.2 is a revert of O4's PR (#954), which brings back the 7.9.2 workflows, `install.py` row and bridge code together (D8). |
 
 ## 8. Risks
 
@@ -236,7 +236,7 @@ The six questions are for features. This is a dependency move at **app level** w
 | D5 | Where the 8.0 preview runs | **A separate non-required job,** run on OCCT-related paths and by hand. It does not join the required "test, clippy, and Tauri" gate until O4 makes 8.0.2 the default. |
 | D6 | `kernel_fault.rs`'s 3.1.1 case expects a refusal on Windows. On 8.0 it may build. | **Accept a valid solid or one of the refusals on every system,** since the crash was 7.9.2's. Keep the deliberate fault hook test unchanged: that is the guard. |
 | D7 | Carry the Unicode License V3 notice? | **Yes,** in `third_party/occt/NOTICE.md` with O4. It costs a paragraph and covers object code built from that header. |
-| D8 | When to drop 7.9.2 | **In O4's PR for the workflows, but keep the 7.9.2 row of `install.py` until the release after the switch has shipped,** so a rollback is one line. Remove it in the next cleanup. |
+| D8 | When to drop 7.9.2 | **In O4's PR, the 7.9.2 row of `install.py` included.** Going back is a revert of that PR (#954): the revert restores the row with the workflows and the bridge's 7.9.2 code, so nothing of 7.9.2 has to stay on main for it. (An earlier draft kept the row for a one-line `OCCT_VERSION` rollback; a one-line change cannot bring back the bridge's 7.9.2 code, so that was dropped.) |
 | D9 | Release vehicle | **A minor version (7.8.0),** with the kernel move and every accepted geometry change in the notes. The owner tags as usual. |
 
 ## 10. Constraints

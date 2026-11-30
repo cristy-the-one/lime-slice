@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build Open CASCADE Technology as shared libraries: 8.0.2 (the default) or 7.9.2.
+"""Build Open CASCADE Technology 8.0.2 as shared libraries.
 
 The build type is Shared. A static archive for TKernel is a failed install.
 TKDESTEP is in the toolkit list so Model mode can read a solid. CMake pulls
 TKV3d and TKService for it. FreeType and OpenGL stay off. See docs/step-modeler.md.
-The workflows pass 8.0.2. The 7.9.2 row stays until the release after this
-switch has shipped, so a rollback is that one version string (docs/plan-occt-8.md, D8).
+Going back to 7.9.2 is a revert of the switch's PR (#954), which brings back
+the 7.9.2 row with the rest of that version's bridge.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from pathlib import Path
 
 DEFAULT_VERSION = "8.0.2"
 
-# Options both versions read. USE_VTK is off by default in 8.0 and stays passed.
+# Options every row reads. USE_VTK is off by default in 8.0 and stays passed.
 COMMON_OPTIONS = [
     "-DBUILD_LIBRARY_TYPE=Shared",
     "-DBUILD_SHARED_LIBS=ON",
@@ -48,32 +48,8 @@ COMMON_OPTIONS = [
 # One row per version: the source archive's tag, SHA-256 and folder, and the
 # options that version's CMake reads. 8.0 no longer reads BUILD_Inspector,
 # BUILD_SAMPLES_QT, BUILD_SAMPLES_MFC or BUILD_MODULE_DETools (docs/plan-occt-8.md,
-# section 4), so its row leaves them out and CMake prints no "not used" warning.
+# section 4), so the row leaves them out and CMake prints no "not used" warning.
 VERSIONS = {
-    "7.9.2": {
-        "tag": "V7_9_2",
-        "sha256": "3cd080d3fc33ba0c6c157e110afe3e015859524c4694dbb09812ec9d61595639",
-        "folder": "OCCT-7_9_2",
-        "options": COMMON_OPTIONS
-        + [
-            "-DBUILD_Inspector=OFF",
-            "-DBUILD_SAMPLES_QT=OFF",
-            "-DBUILD_SAMPLES_MFC=OFF",
-            "-DBUILD_USE_PCH=OFF",
-            "-DBUILD_RELEASE_DISABLE_EXCEPTIONS=OFF",
-            "-DBUILD_MODULE_UwpSample=OFF",
-        ],
-        "modules_off": [
-            "ApplicationFramework",
-            "DataExchange",
-            "DETools",
-            "Draw",
-            "FoundationClasses",
-            "ModelingAlgorithms",
-            "ModelingData",
-            "Visualization",
-        ],
-    },
     "8.0.2": {
         "tag": "V8_0_2",
         "sha256": "4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c",
@@ -81,7 +57,7 @@ VERSIONS = {
         "options": COMMON_OPTIONS
         + [
             "-DBUILD_USE_PCH=OFF",
-            # Default ON in 8.0. Off keeps Standard_Failure checks in Release, as on 7.9.2.
+            # Default ON in 8.0. Off keeps Standard_Failure checks in Release.
             "-DBUILD_RELEASE_DISABLE_EXCEPTIONS=OFF",
             "-DBUILD_MODULE_UwpSample=OFF",
         ],
@@ -100,7 +76,7 @@ VERSIONS = {
         # since 922935041 (#1182), so the sweep approximation trusts that value
         # and an auxiliary-spine pipe misses a straight section (a 6 mm square
         # along 40 mm measured 1421.6 mm³ instead of 1440; a 90° twist 1072.6
-        # instead of 1080). One token, the fix the issue gives. 7.9.2 is unchanged.
+        # instead of 1080). One token, the fix the issue gives.
         "patches": [
             {
                 "file": "src/ModelingAlgorithms/TKGeomAlgo/GeomFill/GeomFill_GuideTrihedronAC.cxx",
@@ -114,7 +90,7 @@ VERSIONS = {
 
 # Modeling toolkits used by later edits, plus TKDESTEP for Model mode.
 # Dependencies are pulled by CMake. Draw stays off. FreeType, Tcl, and OpenGL
-# stay off; TKV3d and TKService still build. Both versions have every one.
+# stay off; TKV3d and TKService still build.
 TOOLKITS = [
     "TKernel",
     "TKMath",
@@ -143,14 +119,8 @@ TOOLKITS = [
 RECIPE = 1
 
 # The stamp lime-occt-version.txt reads "<version>" on its first line and
-# "build <fingerprint>" on its second. Installs made before the version table
-# have the first line only. They were built with exactly this 7.9.2 row, so
-# a bare "7.9.2" stamp stands for this fingerprint and is reused. A change to
-# the 7.9.2 row or to RECIPE changes the fingerprint and rebuilds them.
-PRE_TABLE_FINGERPRINT = {
-    "7.9.2": "edf28d73f8c5142c4c0618ebf835d1442e7fbd4d9821d63653546d926652dc9c",
-}
-
+# "build <fingerprint>" on its second. A change to the row or to RECIPE changes
+# the fingerprint and rebuilds the install.
 STAMP = "lime-occt-version.txt"
 
 
@@ -165,9 +135,8 @@ def fingerprint(version: str) -> str:
         "toolkits": TOOLKITS,
         "recipe": RECIPE,
     }
-    # Only a version that carries source patches hashes them. 7.9.2 has none, so
-    # its fingerprint stays the pre-table one and an existing 7.9.2 cache is kept.
-    # 8.0.2's patch changes the fingerprint, so a cache of the unpatched build is rebuilt.
+    # A row's source patches are part of its fingerprint, so a cache of the
+    # unpatched build is rebuilt.
     if "patches" in row:
         data["patches"] = row["patches"]
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
@@ -351,8 +320,7 @@ def installed(version: str, prefix: Path) -> bool:
     stamp = read_stamp(prefix)
     if stamp is None or stamp[0] != version:
         return False
-    built = stamp[1] or PRE_TABLE_FINGERPRINT.get(version)
-    return built == fingerprint(version)
+    return stamp[1] == fingerprint(version)
 
 
 def main() -> None:
