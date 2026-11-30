@@ -437,6 +437,10 @@ public:
     Timed(const Timed&) = delete;
     Timed& operator=(const Timed&) = delete;
 
+#ifdef LIME_OCCT_TEST_HOOKS
+    friend int timing_open();
+#endif
+
 private:
     static Timed*& current() {
         thread_local Timed* top = nullptr;
@@ -480,6 +484,18 @@ void note_mesh() {
         g_call->meshes += 1;
     }
 }
+
+#ifdef LIME_OCCT_TEST_HOOKS
+int timing_open() {
+    return (Timed::current() != nullptr ? 1 : 0) | (g_call != nullptr ? 2 : 0);
+}
+
+void fault_in_nested_timers(const TopoDS_Face& face) {
+    const Timed boolean(g_stats.boolean_us);
+    const Timed volume(g_stats.volume_us);
+    const BRepAdaptor_Curve curve(TopoDS_Edge(), face);
+}
+#endif
 
 char* alloc(const std::string& text) {
     char* out = static_cast<char*>(std::malloc(text.size() + 1));

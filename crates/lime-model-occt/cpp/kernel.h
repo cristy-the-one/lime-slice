@@ -1155,6 +1155,13 @@ TopoDS_Shape build_split_face(
     std::string& error);
 
 #ifdef LIME_OCCT_TEST_HOOKS
+/// Debug builds only, for tests: 1 when a phase timer is open on this thread, plus 2 when a timed call is open on it.
+/// Between two bridge calls neither is, so 0 there says a caught fault left the timing state sound.
+int timing_open();
+/// Debug builds only, for tests: the null-edge access violation of `lime_tree_test_fault`, inside a boolean timer and a
+/// volume timer nested in it, so the fault leaves with two timers open.
+void fault_in_nested_timers(const TopoDS_Face& face);
+
 /// Debug builds only, for tests: the cheap checks of a text build next to the exact calls they stand in for, on the face nearest
 /// `point`, as JSON.
 std::string text_checks_json(const TopoDS_Shape& shape, const double point[3]);

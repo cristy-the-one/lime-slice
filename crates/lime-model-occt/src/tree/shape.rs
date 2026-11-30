@@ -26,6 +26,7 @@ use super::ffi::{
 use super::ffi::{
     lime_tree_eval_nurbs_curve, lime_tree_eval_nurbs_surface, lime_tree_test_fault, lime_tree_test_mesh,
     lime_tree_test_nurbs, lime_tree_test_place, lime_tree_test_seams, lime_tree_test_text,
+    lime_tree_test_timing,
 };
 #[cfg(lime_occt_test_hooks)]
 use super::request::{EvalNurbsCurve, EvalNurbsSurface};
@@ -258,13 +259,22 @@ impl Shape {
         take_text(raw).ok_or_else(|| message.unwrap_or_else(|| "Open CASCADE failed".into()))
     }
 
-    /// Debug builds only: the refusal for a fault inside Open CASCADE caused on purpose.
+    /// Debug builds only: the refusal for a fault inside Open CASCADE caused on purpose, with two phase timers open
+    /// when `nested`.
     #[cfg(lime_occt_test_hooks)]
-    pub(super) fn test_fault(&self) -> String {
+    pub(super) fn test_fault(&self, nested: bool) -> String {
         let mut error: *mut c_char = std::ptr::null_mut();
-        unsafe { lime_tree_test_fault(self.raw(), &mut error) };
+        unsafe { lime_tree_test_fault(self.raw(), c_int::from(nested), &mut error) };
         take_text(error).unwrap_or_default()
     }
+}
+
+/// Debug builds only: whether a phase timer and a timed call are open on this thread, read at a bridge entry point.
+#[cfg(lime_occt_test_hooks)]
+pub(super) fn test_timing() -> (bool, bool) {
+    // SAFETY: reads two thread-local pointers and compares them with null; nothing is dereferenced.
+    let open = unsafe { lime_tree_test_timing() };
+    (open & 1 != 0, open & 2 != 0)
 }
 
 /// Points from `Geom_BSplineCurve::D0`, as `[[x, y, z], ...]`.
