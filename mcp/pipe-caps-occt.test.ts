@@ -160,6 +160,24 @@ const profile = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
 const path: V3[] = [[0, 0, 0], [15, 1, 0], [30, 4, 1], [45, 6, 1], [60, 4, 0]];
 
 interface HermiteFill { lookups: number; constructions: number; surfaces: number; ribbonCalls: number; ribbonMisses: number }
+interface PipeWall { uDegree: number; vDegree: number; uPoles: number; vPoles: number }
+
+/** Degree of the heaviest BSpline wall. SetMaxDegree(3) with 12 spans emits 5 here; the unbounded 8.0.2 wall is 14. */
+const wallDegreeBound = 5;
+
+function pipeWalls(text: string): PipeWall[] {
+  const rows: PipeWall[] = [];
+  const pattern = /phase=pipe-wall degree=(\d+)\/(\d+) poles=(\d+) x (\d+)/g;
+  for (const match of text.matchAll(pattern)) {
+    rows.push({
+      uDegree: Number(match[1]),
+      vDegree: Number(match[2]),
+      uPoles: Number(match[3]),
+      vPoles: Number(match[4]),
+    });
+  }
+  return rows;
+}
 function hermiteFills(text: string): HermiteFill[] {
   const rows: HermiteFill[] = [];
   const pattern = /phase=hermite-fill lookups=(\d+) constructions=(\d+) surfaces=(\d+) ribbon_calls=(\d+) ribbon_misses=(\d+)/g;
@@ -190,6 +208,15 @@ try {
     "the straight round-cap sweep builds at most one ShapeAnalysis_Surface per face surface per end",
     bounded,
     fillAdded.trim() || "(no hermite-fill line)",
+  );
+  // SetForceApproxC1 on 8.0.2 rebuilds a wall that is not already C1 as degree 14. The pipe
+  // bounds the first approximation, and this sweep's wall then stays at degree 5.
+  const wall = pipeWalls(fillAdded)[0];
+  console.log(`pipe-caps-occt wall ${wall ? `degree=${wall.uDegree}/${wall.vDegree} poles=${wall.uPoles} x ${wall.vPoles}` : "(none)"}`);
+  check(
+    "the swept wall stays at or under the approximation bound",
+    wall !== undefined && wall.uDegree <= wallDegreeBound && wall.vDegree <= wallDegreeBound && wall.uPoles > 0 && wall.vPoles > 0,
+    wall ? `degree=${wall.uDegree}/${wall.vDegree} poles=${wall.uPoles} x ${wall.vPoles}` : "(no pipe-wall line)",
   );
   // The build itself has to answer. A background job here is the round-cap stall: the reply waited out
   // the call, and a later check would only see "still running".
