@@ -156,44 +156,14 @@
       "reason": "macOS apply s5-blend-ellipse-g1: the sewn solid is 10389.899584977644 mm\u00b3 on both; only macOS 8.0.2's AddOptimal high X is 24.448979691836737, 0.051020408160788 mm short."
     },
     {
-      "hash": "43df709813fad93b48530567dc89de33a8f9431c829b7bb3a35cf74b1f294eea",
-      "kind": "volume",
-      "reason": "Folded mcp-obj_2 round caps: the flat pipe is identical; the domes differ by 3.0754597250104 mm\u00b3 (0.307885% of 998.8988733138046), no exact reference; the tip, the seam and G1 agree."
-    },
-    {
-      "hash": "43df709813fad93b48530567dc89de33a8f9431c829b7bb3a35cf74b1f294eea",
+      "hash": "d3488563baed03031110d242652af7360da0da897a790050025b53c40bec70d9",
       "kind": "bbox",
-      "reason": "Folded mcp-obj_2 round-cap box: the flat pipe is identical; the box moves with the dome (a few thousandths of a millimetre), no exact reference; the tip, the seam and G1 agree."
+      "reason": "open aux-uneven-curvilinear box (tests/aux_spine_sweep.rs): a user's auxiliary spine on a straight spine now keeps curvilinear equivalence on 8.0.2, so both kernels run GeomFill_GuideTrihedronAC here, each with its own approximation; before, 8.0.2 swapped in the planar law. The box differs by at most 0.0000047 mm; the volume by 2.8e-7, inside the tolerance. 7.9.2 vs 8.0.2: Linux [-4.20835031957461, -4.209511318447311, -1.0000000355271367e-07, 4.20835031957461, 4.209511318447311, 40.00000010000013] vs [-4.208354976801308, -4.209511709931795, -1e-07, 4.208354976801308, 4.209511709931795, 40.000000100000015]; Windows the same two boxes; macOS [-4.208350319574597, -4.209511318447315, -1.0000000355271367e-07, 4.208350319574597, 4.209511318447316, 40.00000010000003] vs [-4.208354976801309, -4.209511709931795, -1e-07, 4.208354976801309, 4.209511709931795, 40.000000100000015]; volume mm\u00b3 Linux and Windows 1397.4661831664596 vs 1397.4657857495813, macOS 1397.4661831664637 vs 1397.465785749581."
     },
     {
-      "hash": "11d7ca4d0a4b1f421f13d735860a5f93cdb6ec355a5d3ee7602608ebcc862bf9",
-      "kind": "volume",
-      "reason": "Folded mcp-obj_3 point caps: the flat pipe is identical; the domes differ by 0.0205015502181 mm\u00b3 (0.00206767% of 991.5300437492339), no exact reference; the tip, the seam and G1 agree."
-    },
-    {
-      "hash": "11d7ca4d0a4b1f421f13d735860a5f93cdb6ec355a5d3ee7602608ebcc862bf9",
+      "hash": "36b19b486db2038cca92ea493b106333b21c775ec7f3722e6cc42d9a92fd41f2",
       "kind": "bbox",
-      "reason": "Folded mcp-obj_3 point-cap box: the flat pipe is identical; high Z differs by 0.0016747704511804 mm with the dome, no exact reference; the tip, the seam and G1 agree."
-    },
-    {
-      "hash": "093c2af1d0442c3b57feefa7638f37dade146819270449c23bee8a755cc3f516",
-      "kind": "volume",
-      "reason": "Folded mcp-obj_4 round cap at the start: the flat pipe is identical; the dome differs by 1.7277793433246 mm\u00b3 (0.176152% of 980.8464475860014), no exact reference; the tip, the seam and G1 agree."
-    },
-    {
-      "hash": "093c2af1d0442c3b57feefa7638f37dade146819270449c23bee8a755cc3f516",
-      "kind": "bbox",
-      "reason": "Folded mcp-obj_4 round-cap box: the flat pipe is identical and the flat end's high X matches; the start end moves with the dome, no exact reference; the tip, the seam and G1 agree."
-    },
-    {
-      "hash": "c9c7940393240c21596dc0c97804b9012e2325762878932f81068012838de9fc",
-      "kind": "volume",
-      "reason": "open vol-curved-round: the round-cap dome differs between the kernels, no exact reference; the owner accepted round-cap changes. 7.9.2 vs 8.0.2 mm\u00b3: Linux 991.4166442478697 vs 991.39766660151, Windows 991.4166442478701 vs 991.39766660151, macOS 991.4166442478697 vs 991.3976666015093."
-    },
-    {
-      "hash": "c9c7940393240c21596dc0c97804b9012e2325762878932f81068012838de9fc",
-      "kind": "bbox",
-      "reason": "open vol-curved-round box: the round-cap dome differs between the kernels, no exact reference; the owner accepted round-cap changes. 7.9.2 vs 8.0.2: Linux [-2.734978011518724, -2.096091352769951, -2.2575770663513492, 62.6501986438342, 8.020742727761872, 3.199451793307422] vs [-2.734978011513292, -2.0960913483650634, -2.257577015517005, 62.650198879710956, 8.020561156261085, 3.199386236855579]; Windows [-2.734978011518724, -2.096091352769951, -2.2575770663513492, 62.6501986438342, 8.020742727761872, 3.199451793307424] vs [-2.734978011513292, -2.0960913483650634, -2.257577015517005, 62.650198879710956, 8.020561156261085, 3.199386236855581]; macOS [-2.7349780115187245, -2.0960913527699505, -2.2575770663513497, 62.65019864383421, 8.020742727761856, 3.1994517933074267] vs [-2.7349780115132916, -2.0960913483650643, -2.257577015517006, 62.65019887971095, 8.020561156261078, 3.199386236855585]."
+      "reason": "open wall-spline250-bare box (tests/pipe_wall_error.rs): both kernels build the same wall, 2 by 2357 poles at degree 1/11, the same pole values and a volume of 3601.66934043370 mm\u00b3. In its first span (v 0 to 0.01 of 283.27) the wall dips below the start face at z = 0; at the section corner (2, -2), at v = 0.0036162, it reaches z = -0.181495863 on both kernels (a dense sample of the surface; a 0.02 mm mesh's lowest node is -0.181342736 on both). 7.9.2's AddOptimal finds that dip; 8.0.2's AddOptimal misses it on the two faces that share that edge, and so does add_bspline_extrema's 5 by 5 seed grid, so 8.0.2's low Z is 0.178381344 mm short: the -0.0031145 the wall reaches at the corner (-2, -2). Only the low Z differs; the other five values agree within 1e-12. 7.9.2 vs 8.0.2 low Z: Linux and Windows -0.18149596342578683 vs -0.0031146195989248237; macOS -0.18149596342166407 vs -0.0031146195986672663. The 7.9.2 box is the true one."
     }
   ]
 }
