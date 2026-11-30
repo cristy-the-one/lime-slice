@@ -2043,17 +2043,39 @@ TopoDS_Shape fill_hermite_patch(
     double best_angle = 1e300;
     int best_round = -1;
     const auto hermite_start = std::chrono::steady_clock::now();
+    // The best G1 round so far is the answer whenever a later round ends the chase without one: a round that fails, or
+    // a piece that no longer builds, never throws away a round that already met the seam bound.
+    const auto keep_best = [&]() {
+        pieces = best_pieces;
+        reports = best_reports;
+        error.clear();
+        if (plate_retry_traced()) {
+            char kept[96];
+            std::snprintf(kept, sizeof(kept), "phase=hermite-keep n=%d angle=%.4f", best_round, best_angle);
+            plate_retry_log(kept);
+        }
+        note_last_fill(reports, best_round, false);
+    };
     for (int round = 0; round <= kHermiteRefineCap; ++round) {
         const auto round_start = std::chrono::steady_clock::now();
         pieces.clear();
         reports.clear();
         bool failed = false;
         bool refined = false;
+        bool built = true;
         error.clear();
         for (int i = 0; i < count; ++i) {
             BuiltPiece piece = build_one_piece(i, count, sides, splits, centre, centre_normal, min_degree, guides_of[static_cast<size_t>(i)], max_radius, error);
-            if (piece.face.IsNull()) return {};
+            if (piece.face.IsNull()) {
+                built = false;
+                break;
+            }
             pieces.push_back(piece);
+        }
+        if (!built) {
+            if (best_round < 0) return {};
+            keep_best();
+            break;
         }
         auto consider = [&](EdgeReport report, const Handle(Geom_BSplineCurve)& along, std::vector<double>& extra) {
             report.fail = edge_fails(report);
@@ -2153,6 +2175,10 @@ TopoDS_Shape fill_hermite_patch(
                 steady_us(hermite_start, std::chrono::steady_clock::now()));
             plate_retry_log(line);
         }
+#ifdef LIME_OCCT_TEST_HOOKS
+        // Debug tests only (tests/hermite_best_round.rs): this round counts as failed.
+        if (g_hermite_fail_from_round >= 0 && round >= g_hermite_fail_from_round) failed = true;
+#endif
         const bool g1 = !failed;
         if (g1 && max_angle < best_angle) {
             best_angle = max_angle;
@@ -2164,19 +2190,14 @@ TopoDS_Shape fill_hermite_patch(
         const bool quality = g1 && max_angle <= kHermiteQualityDeg;
         const bool stop_chase = g1 && (quality || round + 1 >= kHermiteQualityRounds || too_short || !refined || past_deadline());
         if (stop_chase) {
-            if (best_round != round) {
-                pieces = best_pieces;
-                reports = best_reports;
-            }
-            if (plate_retry_traced()) {
-                char kept[96];
-                std::snprintf(kept, sizeof(kept), "phase=hermite-keep n=%d angle=%.4f", best_round, best_angle);
-                plate_retry_log(kept);
-            }
-            note_last_fill(reports, best_round, false);
+            keep_best();
             break;
         }
         if (!g1 && (too_short || round == kHermiteRefineCap || past_deadline())) {
+            if (best_round >= 0) {
+                keep_best();
+                break;
+            }
             note_last_fill(reports, round, failed);
             error = past_deadline() ? deadline_message() : refusal_sentence(reports, sides);
             return {};
