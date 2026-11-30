@@ -1212,6 +1212,20 @@ void plate_retry_log(const char* text) {
     std::fflush(stderr);
 }
 
+/// One sweep phase, in steady_clock microseconds. Printed only while the plate-retry trace is on,
+/// so a slow round cap can be placed without a clock in the product path.
+struct PlatePhase {
+    const char* name;
+    std::chrono::steady_clock::time_point start;
+    explicit PlatePhase(const char* name) : name(name), start(std::chrono::steady_clock::now()) {}
+    ~PlatePhase() {
+        if (!plate_retry_traced()) return;
+        char line[160];
+        std::snprintf(line, sizeof(line), "phase=%s us=%lld", name, steady_us(start, std::chrono::steady_clock::now()));
+        plate_retry_log(line);
+    }
+};
+
 long mesh_triangle_count(const TopoDS_Shape& shape) {
     long count = 0;
     for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
@@ -11712,7 +11726,10 @@ TopoDS_Shape pipe_solid_from_wires(
             pipe.SetTolerance(1e-6, 1e-6, 1e-4);
             pipe.SetForceApproxC1(true);
         }
-        pipe.Build(deadline_range(watch));
+        {
+            PlatePhase phase(apply_caps ? "pipe-build-capped" : "pipe-build");
+            pipe.Build(deadline_range(watch));
+        }
         if (!pipe.IsDone() || pipe.Shape().IsNull()) {
             error = past_deadline() ? deadline_message()
                                     : "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
@@ -11757,12 +11774,25 @@ TopoDS_Shape pipe_solid_from_wires(
                 }
                 return kind == 2 ? point_cap(wire, at, outward, length, error) : round_cap(wire, pipe_shell, at, outward, length, error);
             };
-            const TopoDS_Shape start_cap = one_end(spec.cap_start, cap_first, start_at, start_out);
+            TopoDS_Shape start_cap;
+            {
+                PlatePhase phase("cap-start");
+                start_cap = one_end(spec.cap_start, cap_first, start_at, start_out);
+            }
             if (start_cap.IsNull()) return {};
-            const TopoDS_Shape end_cap = one_end(spec.cap_end, cap_last, end_at, end_out);
+            TopoDS_Shape end_cap;
+            {
+                PlatePhase phase("cap-end");
+                end_cap = one_end(spec.cap_end, cap_last, end_at, end_out);
+            }
             if (end_cap.IsNull()) return {};
-            tool = sew_capped_solid({pipe.Shape(), start_cap, end_cap}, error);
+            {
+                PlatePhase phase("sew");
+                tool = sew_capped_solid({pipe.Shape(), start_cap, end_cap}, error);
+            }
             if (tool.IsNull()) return {};
+            // UnifySameDomain is not applied to a capped sweep. The trace names that, so a 25 s run is not blamed on it.
+            plate_retry_log("phase=unify skipped=1 us=0");
         }
     } catch (const Standard_Failure&) {
         error = "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
@@ -11774,7 +11804,10 @@ TopoDS_Shape pipe_solid_from_wires(
     }
     tool = as_solid(tool);
     GProp_GProps props;
-    integrate(tool, props);
+    {
+        PlatePhase phase("volume");
+        integrate(tool, props);
+    }
     if (std::abs(props.Mass()) <= 1e-6) {
         error = "The sweep has no volume.";
         return {};
@@ -11783,10 +11816,21 @@ TopoDS_Shape pipe_solid_from_wires(
         tool.Reverse();
     }
     const bool round_caps = apply_caps && (spec.cap_start == 1 || spec.cap_end == 1);
-    const SeamMeasure seam_before_start = round_caps && spec.cap_start == 1 ? measure_seam(tool, cap_first) : SeamMeasure{};
-    const SeamMeasure seam_before_end = round_caps && spec.cap_end == 1 ? measure_seam(tool, cap_last) : SeamMeasure{};
+    SeamMeasure seam_before_start;
+    SeamMeasure seam_before_end;
+    {
+        PlatePhase phase("seam-before");
+        seam_before_start = round_caps && spec.cap_start == 1 ? measure_seam(tool, cap_first) : SeamMeasure{};
+        seam_before_end = round_caps && spec.cap_end == 1 ? measure_seam(tool, cap_last) : SeamMeasure{};
+    }
     const TopoDS_Shape before_fix = tool;
-    if (!BRepCheck_Analyzer(tool).IsValid()) {
+    bool invalid = false;
+    {
+        PlatePhase phase("brep-check");
+        invalid = !BRepCheck_Analyzer(tool).IsValid();
+    }
+    if (invalid) {
+        PlatePhase phase("shape-fix");
         ShapeFix_Solid fix;
         fix.Init(TopoDS::Solid(tool));
         fix.Perform();
@@ -11811,8 +11855,11 @@ TopoDS_Shape pipe_solid_from_wires(
         error = "A transformed corner left a damaged solid at a bend of this spine. Use a right or round corner there.";
         return {};
     }
-    if (apply_caps && spec.cap_start == 1 && !round_seam_ok(tool, cap_first, error)) return {};
-    if (apply_caps && spec.cap_end == 1 && !round_seam_ok(tool, cap_last, error)) return {};
+    {
+        PlatePhase phase("seam-after");
+        if (apply_caps && spec.cap_start == 1 && !round_seam_ok(tool, cap_first, error)) return {};
+        if (apply_caps && spec.cap_end == 1 && !round_seam_ok(tool, cap_last, error)) return {};
+    }
     return tool;
 }
 

@@ -1954,7 +1954,9 @@ TopoDS_Shape fill_hermite_patch(
     std::vector<EdgeReport> reports;
     bool too_short = false;
     std::vector<BuiltPiece> pieces;
+    const auto hermite_start = std::chrono::steady_clock::now();
     for (int round = 0; round <= kHermiteRefineCap; ++round) {
+        const auto round_start = std::chrono::steady_clock::now();
         pieces.clear();
         reports.clear();
         bool failed = false;
@@ -2049,6 +2051,15 @@ TopoDS_Shape fill_hermite_patch(
             max_gap = std::max(max_gap, report.gap);
             max_angle = std::max(max_angle, report.angle);
             max_jump = std::max(max_jump, report.jump);
+        }
+        if (plate_retry_traced()) {
+            char line[128];
+            std::snprintf(line, sizeof(line),
+                "phase=hermite-round n=%d failed=%d gap=%.4f angle=%.4f us=%lld total_us=%lld",
+                round, failed ? 1 : 0, max_gap, max_angle,
+                steady_us(round_start, std::chrono::steady_clock::now()),
+                steady_us(hermite_start, std::chrono::steady_clock::now()));
+            plate_retry_log(line);
         }
         if (!failed || too_short || round == kHermiteRefineCap || past_deadline()) {
             note_last_fill(reports, round, failed);

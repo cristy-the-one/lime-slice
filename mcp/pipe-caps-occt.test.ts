@@ -157,6 +157,13 @@ const path: V3[] = [[0, 0, 0], [15, 1, 0], [30, 4, 1], [45, 6, 1], [60, 4, 0]];
 try {
   const flat = await call("solid_new", { feature: { kind: "sweep", path, profile, steps: 1 } });
   const round = await call("solid_new", { feature: { kind: "sweep", path, profile, caps: "round", steps: 1 } });
+  // The build itself has to answer. A background job here is the round-cap stall: the reply waited out
+  // the call, and a later check would only see "still running".
+  check(
+    "the round-cap solid_new answers directly, because the build itself finished",
+    round.ok === true && round.job === undefined && round.status === undefined,
+    why(round),
+  );
   const flatSolid = flat.ok === true ? solidOf(String(flat.object)) : undefined;
   const roundSolid = round.ok === true ? solidOf(String(round.object)) : undefined;
   const chordFrames = [
