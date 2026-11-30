@@ -1,7 +1,8 @@
 import { assemblyView, nudgeAssembled } from "./assemblies.ts";
 import { fx } from "./fx";
 import { geomWorker, worker, state, session, type PreviewLayer, type SliceResponse } from "./state";
-import type { PrepareView } from "../prepare-view";
+import type { PrepareKeySlots, PrepareView } from "../prepare-view";
+import { attachPrepare } from "./prepare-load.ts";
 import { pushToast } from "../ui/toasts";
 import { modelApi, withModel } from "./workspaces";
 import { createSliceView, type SliceView3d } from "../view3d";
@@ -1398,39 +1399,58 @@ export let view3d: SliceView3d;
 export let prepare: PrepareView;
 
 /**
+ * `attachPrepare` answers every key with a function. That is sound only while every `PrepareView` member is a function
+ * returning void. `pointMeasureOn` and `cancelStrip` are the exceptions, and `prepareValueBeforeReady` says what each
+ * returns before the view exists. A new getter or data property fails this assignment.
+ */
+type PrepareQuery = "pointMeasureOn" | "cancelStrip";
+type IsVoidFunction<T> = T extends (...args: never[]) => infer R ? ([R] extends [void] ? true : false) : false;
+type PrepareMembersAreVoid = {
+  [K in Exclude<keyof PrepareView, PrepareQuery>]: IsVoidFunction<PrepareView[K]> extends true ? true : K;
+}[Exclude<keyof PrepareView, PrepareQuery>] extends true ? true : never;
+const prepareMembersAreVoid: PrepareMembersAreVoid = true;
+void prepareMembersAreVoid;
+
+function prepareError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * What a call returns before Prepare's view exists, and after it failed to load.
+ * `pointMeasureOn` is false: Measure is off until the view turns it on.
+ * `cancelStrip` is false: no strip has been started, so the reinforce tool's Esc (`!cancelStrip()`) turns the tool off.
+ */
+function prepareValueBeforeReady(prop: string): unknown {
+  if (prop === "pointMeasureOn" || prop === "cancelStrip") return false;
+  return undefined;
+}
+
+/**
  * Prepare's 3D view loads on its own chunk, started while the app mounts, so it is not part of the first chunk and a
  * click on Prepare does not wait. Calls made before the chunk arrives are kept, in order, and run once the view exists.
  */
 function mountPrepareView(canvas: HTMLCanvasElement): PrepareView {
-  let real: PrepareView | null = null;
-  const queue: (() => void)[] = [];
-  const proxy = new Proxy({} as PrepareView, {
-    get(_target, prop) {
-      if (typeof prop !== "string") return undefined;
-      return (...args: unknown[]) => {
-        const run = (view: PrepareView) => {
-          const fn = view[prop as keyof PrepareView];
-          return typeof fn === "function" ? (fn as (...a: unknown[]) => unknown).apply(view, args) : fn;
-        };
-        if (real) return run(real);
-        queue.push(() => {
-          run(real!);
-        });
-        return undefined;
-      };
+  // Measure's Escape, then the Ctrl-grab key. Registered here, while the views mount and before `wireApp` and the
+  // other window listeners, which is where they sat when the view was created synchronously. The handlers arrive
+  // with the chunk. Grab's Escape calls stopImmediatePropagation, so it still runs only after Measure's listener.
+  let measureKey: ((ev: KeyboardEvent) => void) | null = null;
+  let grabKey: ((ev: KeyboardEvent) => void) | null = null;
+  window.addEventListener("keydown", (ev) => measureKey?.(ev), true);
+  window.addEventListener("keydown", (ev) => grabKey?.(ev), true);
+  const keys: PrepareKeySlots = {
+    measureKey(handler) { measureKey = handler; },
+    grabKey(handler) { grabKey = handler; },
+  };
+  return attachPrepare<PrepareView>({
+    load: () => import("../prepare-view"),
+    create: (loaded) => (loaded as typeof import("../prepare-view")).createPrepareView(canvas, keys),
+    reportLoad: (err) => pushToast(`Prepare could not load: ${prepareError(err)}`, "error"),
+    reportCall: (err) => pushToast(`Prepare could not apply a change: ${prepareError(err)}`, "error"),
+    finish: (view) => {
+      if (state.stage === "prepare") view.resize();
     },
+    valueBeforeReady: prepareValueBeforeReady,
   });
-  void import("../prepare-view").then(
-    ({ createPrepareView }) => {
-      real = createPrepareView(canvas);
-      for (const job of queue.splice(0)) job();
-      if (state.stage === "prepare") real.resize();
-    },
-    (err: unknown) => {
-      pushToast(`Prepare could not load: ${err instanceof Error ? err.message : String(err)}`, "error");
-    },
-  );
-  return proxy;
 }
 
 export function mountViews() {

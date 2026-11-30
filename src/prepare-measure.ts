@@ -28,6 +28,11 @@ export interface PointMeasureDeps {
   toPrint(world: THREE.Vector3): Vec3;
   toScene(p: Vec3): THREE.Vector3;
   redraw(): void;
+  /**
+   * Capture-phase Escape, registered by the app before its other window listeners. Without it, this listener is
+   * added on `window` when the measure overlay is created.
+   */
+  listenKey?(handler: (ev: KeyboardEvent) => void): void;
 }
 
 export interface PointMeasure {
@@ -258,14 +263,16 @@ export function mountPointMeasure(deps: PointMeasureDeps): PointMeasure {
     sync();
     if (a && b) void settlePair();
   });
-  window.addEventListener("keydown", (ev) => {
+  const onMeasureKey = (ev: KeyboardEvent) => {
     if (!on || ev.key !== "Escape" || (!a && !b)) return;
     a = null;
     b = null;
     forgetPair();
     sync();
     ev.stopPropagation();
-  }, true);
+  };
+  if (deps.listenKey) deps.listenKey(onMeasureKey);
+  else window.addEventListener("keydown", onMeasureKey, true);
 
   return {
     isOn: () => on,
