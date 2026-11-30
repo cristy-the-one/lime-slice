@@ -11726,8 +11726,10 @@ TopoDS_Shape pipe_solid_from_wires(
         // install.py corrects GeomFill_GuideTrihedronAC::D2 (OCCT issue 1681). Even then,
         // 8.0.2's curvilinear sweep of a straight spine misses 7.9.2 by 0.0028 mm³ on the
         // 90° twist (1079.997616 vs 1080.000413). The planar guide law gives 1080.000413.
-        // On a straight spine the two laws are the same frame, so the planar one is used.
-        if (curvilinear && spine_is_one_line(spine)) curvilinear = false;
+        // On a straight spine with the kernel's own twist guide (an even helix) the two laws are the
+        // same frame, so the planar one is used there. A user's auxiliary spine keeps the law the user
+        // chose: with an uneven pitch the curvilinear frame differs (tests/aux_spine_sweep.rs).
+        if (curvilinear && !spec.has_aux_spine && spine_is_one_line(spine)) curvilinear = false;
 #endif
         pipe.SetMode(aux_wire, curvilinear ? true : false,
                      keep_contact ? BRepFill_ContactOnBorder : BRepFill_NoContact);
