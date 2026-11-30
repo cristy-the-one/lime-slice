@@ -148,6 +148,8 @@ const third = await connect({ LIME_MCP_REPLY_S: "0.5" });
 const part = String((await third.call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 })).object);
 const early = await third.call("model_apply_batch", { object: part, ops: bosses(8) });
 check("a batch past the reply time answers with a running job", early.ok === true && early.status === "running" && typeof early.job === "string" && early.tool === "model_apply_batch", JSON.stringify(early));
+// seconds is the rounded whole number the running reply shows. Detach is LIME_MCP_REPLY_S=0.5, so that number is at least 0.5 only when it counts from the call, not from the detach.
+check("a call detached after LIME_MCP_REPLY_S=0.5 reports seconds from the call's start", typeof early.seconds === "number" && early.seconds >= 0.5, JSON.stringify({ seconds: early.seconds, status: early.status, job: early.job }));
 let late = await third.call("slice_wait", { job: early.job, timeoutS: 20 });
 for (let round = 0; late.status === "running" && round < 5; round += 1) late = await third.call("slice_wait", { job: early.job, timeoutS: 20 });
 check("its wait returns the applied batch", late.status === "done" && late.applied === 8, JSON.stringify(late));

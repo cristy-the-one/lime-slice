@@ -85,6 +85,7 @@
 #include <GeomFill_SimpleBound.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <Geom_BSplineSurface.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
 #include <Geom_BezierSurface.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Curve.hxx>
@@ -1212,6 +1213,20 @@ void plate_retry_log(const char* text) {
     std::fflush(stderr);
 }
 
+/// One sweep phase, in steady_clock microseconds. Printed only while the plate-retry trace is on,
+/// so a slow round cap can be placed without a clock in the product path.
+struct PlatePhase {
+    const char* name;
+    std::chrono::steady_clock::time_point start;
+    explicit PlatePhase(const char* name) : name(name), start(std::chrono::steady_clock::now()) {}
+    ~PlatePhase() {
+        if (!plate_retry_traced()) return;
+        char line[160];
+        std::snprintf(line, sizeof(line), "phase=%s us=%lld", name, steady_us(start, std::chrono::steady_clock::now()));
+        plate_retry_log(line);
+    }
+};
+
 long mesh_triangle_count(const TopoDS_Shape& shape) {
     long count = 0;
     for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
@@ -1601,6 +1616,8 @@ Mesh tessellate(Held& held, double chord, bool display, bool plate_normals) {
         held.meshed = chord;
     }
     const Timed timed(g_stats.readout_us);
+    // The plate-retry line is printed before this copy. A stall after that line and before the reply lands here.
+    PlatePhase phase("readout");
 
     struct Piece {
         Handle(Poly_Triangulation) tri;
@@ -11632,13 +11649,51 @@ bool spine_is_one_line(const TopoDS_Wire& spine) {
 }
 #endif
 
+/// The heaviest BSpline wall of a capped pipe. The plate-retry trace and LIME_HERMITE_FILL_LOG
+/// read it. Unset, nothing is written.
+void log_pipe_wall(const TopoDS_Shape& shape) {
+    const bool traced = plate_retry_traced();
+    const char* path = std::getenv("LIME_HERMITE_FILL_LOG");
+    if (!traced && (path == nullptr || path[0] == '\0')) return;
+    int u_degree = 0;
+    int v_degree = 0;
+    int u_poles = 0;
+    int v_poles = 0;
+    for (TopExp_Explorer explorer(shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
+        TopLoc_Location loc;
+        Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(explorer.Current()), loc);
+        if (const Handle(Geom_RectangularTrimmedSurface) trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface); !trimmed.IsNull()) {
+            surface = trimmed->BasisSurface();
+        }
+        const Handle(Geom_BSplineSurface) spline = Handle(Geom_BSplineSurface)::DownCast(surface);
+        if (spline.IsNull()) continue;
+        const int nu = spline->NbUPoles();
+        const int nv = spline->NbVPoles();
+        if (nu * nv <= u_poles * v_poles) continue;
+        u_degree = spline->UDegree();
+        v_degree = spline->VDegree();
+        u_poles = nu;
+        v_poles = nv;
+    }
+    char line[128];
+    std::snprintf(line, sizeof(line), "phase=pipe-wall degree=%d/%d poles=%d x %d", u_degree, v_degree, u_poles, v_poles);
+    if (traced) plate_retry_log(line);
+    if (path != nullptr && path[0] != '\0') {
+        if (std::FILE* file = std::fopen(path, "a")) {
+            std::fprintf(file, "%s\n", line);
+            std::fclose(file);
+        }
+    }
+}
+
 TopoDS_Shape pipe_solid_from_wires(
     const TopoDS_Wire& spine,
     const std::vector<TopoDS_Wire>& section_wires,
     const SweepSpec& spec,
     const TopoDS_Wire& aux_wire,
     bool apply_caps,
-    std::string& error) {
+    std::string& error,
+    double* volume_out = nullptr) {
     BRepOffsetAPI_MakePipeShell pipe(spine);
     if (!aux_wire.IsNull()) {
         // Mode 3 (mode {kind: "auxSpine"}) carries its flags in the binormal's numbers: curvilinear, keep contact.
@@ -11711,13 +11766,27 @@ TopoDS_Shape pipe_solid_from_wires(
             // The default angular tolerance is 0.01 rad (0.57 degrees), wider than the 0.1 degree seam bound.
             pipe.SetTolerance(1e-6, 1e-6, 1e-4);
             pipe.SetForceApproxC1(true);
+            // 8.0.2's first approximation of this sweep is not C1 in V, so SetForceApproxC1 rebuilds
+            // the wall through GeomConvert_ApproxSurface at a hardcoded degree 14 (15 by 210 poles on
+            // the straight square). 7.9.2's first approximation is already C1, degree 3 in U and 11 in
+            // V (4 by 132). These two caps belong to that first approximation. Degree 3 and 12 spans
+            // keep it C1, so the degree-14 rebuild does not run, and the wall comes out degree 3 in U
+            // and 5 in V (4 by 50 poles). SetMaxDegree does not force V down to 3. Fewer than 12 spans,
+            // or 48 and above (including the 132 of the 7.9.2 wall), make the first approximation miss
+            // C1 and fall back to degree 14.
+            pipe.SetMaxDegree(3);
+            pipe.SetMaxSegments(12);
         }
-        pipe.Build(deadline_range(watch));
+        {
+            PlatePhase phase(apply_caps ? "pipe-build-capped" : "pipe-build");
+            pipe.Build(deadline_range(watch));
+        }
         if (!pipe.IsDone() || pipe.Shape().IsNull()) {
             error = past_deadline() ? deadline_message()
                                     : "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
             return {};
         }
+        if (apply_caps) log_pipe_wall(pipe.Shape());
         if (!apply_caps) {
             if (!pipe.MakeSolid()) {
                 error = past_deadline() ? deadline_message()
@@ -11757,12 +11826,25 @@ TopoDS_Shape pipe_solid_from_wires(
                 }
                 return kind == 2 ? point_cap(wire, at, outward, length, error) : round_cap(wire, pipe_shell, at, outward, length, error);
             };
-            const TopoDS_Shape start_cap = one_end(spec.cap_start, cap_first, start_at, start_out);
+            TopoDS_Shape start_cap;
+            {
+                PlatePhase phase("cap-start");
+                start_cap = one_end(spec.cap_start, cap_first, start_at, start_out);
+            }
             if (start_cap.IsNull()) return {};
-            const TopoDS_Shape end_cap = one_end(spec.cap_end, cap_last, end_at, end_out);
+            TopoDS_Shape end_cap;
+            {
+                PlatePhase phase("cap-end");
+                end_cap = one_end(spec.cap_end, cap_last, end_at, end_out);
+            }
             if (end_cap.IsNull()) return {};
-            tool = sew_capped_solid({pipe.Shape(), start_cap, end_cap}, error);
+            {
+                PlatePhase phase("sew");
+                tool = sew_capped_solid({pipe.Shape(), start_cap, end_cap}, error);
+            }
             if (tool.IsNull()) return {};
+            // UnifySameDomain is not applied to a capped sweep. The trace names that, so a 25 s run is not blamed on it.
+            plate_retry_log("phase=unify skipped=1 us=0");
         }
     } catch (const Standard_Failure&) {
         error = "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
@@ -11774,19 +11856,42 @@ TopoDS_Shape pipe_solid_from_wires(
     }
     tool = as_solid(tool);
     GProp_GProps props;
-    integrate(tool, props);
+    {
+        PlatePhase phase("volume");
+        integrate(tool, props);
+    }
     if (std::abs(props.Mass()) <= 1e-6) {
         error = "The sweep has no volume.";
         return {};
+    }
+    // The caller reports this mass. Integrating the same solid again is the same number. On the
+    // degree-14 wall that second pass was about half a second. A shape fix below measures again,
+    // because it may replace the solid.
+    double swept_volume = std::abs(props.Mass());
+    if (apply_caps && plate_retry_traced()) {
+        char line[96];
+        std::snprintf(line, sizeof(line), "phase=swept-volume mm3=%.10g", swept_volume);
+        plate_retry_log(line);
     }
     if (props.Mass() < 0.0) {
         tool.Reverse();
     }
     const bool round_caps = apply_caps && (spec.cap_start == 1 || spec.cap_end == 1);
-    const SeamMeasure seam_before_start = round_caps && spec.cap_start == 1 ? measure_seam(tool, cap_first) : SeamMeasure{};
-    const SeamMeasure seam_before_end = round_caps && spec.cap_end == 1 ? measure_seam(tool, cap_last) : SeamMeasure{};
+    SeamMeasure seam_before_start;
+    SeamMeasure seam_before_end;
+    {
+        PlatePhase phase("seam-before");
+        seam_before_start = round_caps && spec.cap_start == 1 ? measure_seam(tool, cap_first) : SeamMeasure{};
+        seam_before_end = round_caps && spec.cap_end == 1 ? measure_seam(tool, cap_last) : SeamMeasure{};
+    }
     const TopoDS_Shape before_fix = tool;
-    if (!BRepCheck_Analyzer(tool).IsValid()) {
+    bool invalid = false;
+    {
+        PlatePhase phase("brep-check");
+        invalid = !BRepCheck_Analyzer(tool).IsValid();
+    }
+    if (invalid) {
+        PlatePhase phase("shape-fix");
         ShapeFix_Solid fix;
         fix.Init(TopoDS::Solid(tool));
         fix.Perform();
@@ -11802,6 +11907,10 @@ TopoDS_Shape pipe_solid_from_wires(
         if (round_caps && (opened(seam_before_start, spec.cap_start == 1 ? measure_seam(tool, cap_first) : SeamMeasure{})
                            || opened(seam_before_end, spec.cap_end == 1 ? measure_seam(tool, cap_last) : SeamMeasure{}))) {
             tool = before_fix;
+        } else {
+            GProp_GProps fixed_props;
+            integrate(tool, fixed_props);
+            swept_volume = std::abs(fixed_props.Mass());
         }
     }
     // Open CASCADE's transformed corner can leave a solid that is valid face by face but touches itself at a sharp bend
@@ -11811,8 +11920,12 @@ TopoDS_Shape pipe_solid_from_wires(
         error = "A transformed corner left a damaged solid at a bend of this spine. Use a right or round corner there.";
         return {};
     }
-    if (apply_caps && spec.cap_start == 1 && !round_seam_ok(tool, cap_first, error)) return {};
-    if (apply_caps && spec.cap_end == 1 && !round_seam_ok(tool, cap_last, error)) return {};
+    {
+        PlatePhase phase("seam-after");
+        if (apply_caps && spec.cap_start == 1 && !round_seam_ok(tool, cap_first, error)) return {};
+        if (apply_caps && spec.cap_end == 1 && !round_seam_ok(tool, cap_last, error)) return {};
+    }
+    if (volume_out != nullptr) *volume_out = swept_volume;
     return tool;
 }
 
@@ -11885,7 +11998,8 @@ TopoDS_Shape build_sweep(
         error = "A round or point cap closes one outline. A section with a hole has no single end face to cap.";
         return {};
     }
-    TopoDS_Shape tool = pipe_solid_from_wires(spine, outer_wires, spec, aux_wire, want_caps, error);
+    double swept_volume = 0.0;
+    TopoDS_Shape tool = pipe_solid_from_wires(spine, outer_wires, spec, aux_wire, want_caps, error, &swept_volume);
     if (tool.IsNull()) {
         return {};
     }
@@ -11903,6 +12017,10 @@ TopoDS_Shape build_sweep(
     }
 
     if (current.IsNull()) {
+        if (hole_chains.empty()) {
+            volume = swept_volume;
+            return tool;
+        }
         GProp_GProps props;
         integrate(tool, props);
         volume = std::abs(props.Mass());

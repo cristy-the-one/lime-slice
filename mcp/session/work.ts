@@ -17,6 +17,8 @@ import { leanReply } from "../lean.ts";
 
 /** The call's answer, or a job handle when it is not done within replySeconds() or its request is cancelled. */
 function detachable(this: Session, name: string, input: Record<string, unknown>, work: Promise<Record<string, unknown>>, ctx: CallMeta, stop: AbortController, request?: AbortSignal): Promise<Record<string, unknown>> {
+  // Count the job's seconds from here, when the call starts waiting, not from the moment it detaches.
+  const started = Date.now();
   return new Promise((resolve, reject) => {
     let answered = false;
     const finish = () => {
@@ -27,7 +29,7 @@ function detachable(this: Session, name: string, input: Record<string, unknown>,
     const detach = () => {
       if (answered) return;
       finish();
-      resolve(this.workReply(this.startWorkJob(name, input, work, ctx, stop)));
+      resolve(this.workReply(this.startWorkJob(name, input, work, ctx, stop, started)));
     };
     const timer = setTimeout(detach, replySeconds() * 1000);
     timer.unref?.();
@@ -45,7 +47,7 @@ function detachable(this: Session, name: string, input: Record<string, unknown>,
   });
 }
 
-function startWorkJob(this: Session, name: string, input: Record<string, unknown>, work: Promise<Record<string, unknown>>, ctx: CallMeta, stop: AbortController): WorkJob {
+function startWorkJob(this: Session, name: string, input: Record<string, unknown>, work: Promise<Record<string, unknown>>, ctx: CallMeta, stop: AbortController, started = Date.now()): WorkJob {
   if (!ctx.planJob) this.jobSeq += 1;
   const object = typeof input.object === "string" ? input.object : name.startsWith("model_") || name === "solid_new" ? this.selected : undefined;
   // pose_animate stops between frames and removes the files it had begun; motion_run between slices of its run. Neither
@@ -53,7 +55,7 @@ function startWorkJob(this: Session, name: string, input: Record<string, unknown
   // poses before it moves anything.
   const stoppable = name === "plan_run" || name === "recipe_run" || name === "ribs_plan" || name === "model_apply_batch" || name === "model_build" || name === "pose_animate" || name === "motion_run" || (name === "model_apply" && isComposite((input.op as { kind?: unknown } | undefined)?.kind))
     || (name === "model_check" && input.sweep !== undefined) || (name === "model_place" && input.until !== undefined);
-  const job: WorkJob = { handle: ctx.planJob ?? `job_${this.jobSeq}`, tool: name, ...(object ? { object } : {}), started: Date.now(), ctx, stop, stoppable, done: false, settled: Promise.resolve() };
+  const job: WorkJob = { handle: ctx.planJob ?? `job_${this.jobSeq}`, tool: name, ...(object ? { object } : {}), started, ctx, stop, stoppable, done: false, settled: Promise.resolve() };
   job.settled = work.then((value) => {
     job.result = value;
   }, (err: unknown) => {
