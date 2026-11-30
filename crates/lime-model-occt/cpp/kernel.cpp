@@ -11939,7 +11939,7 @@ TopoDS_Shape pipe_solid_from_wires(
                     build(*attempt, spans);
                     built = attempt->IsDone() && !attempt->Shape().IsNull();
                 } catch (const Standard_Failure& failure) {
-                    const char* message = failure.GetMessageString();
+                    const char* message = failure_text(failure);
                     if (message != nullptr && std::strstr(message, kInternalError) != nullptr) throw;
                     built = false;
                 }
