@@ -11898,12 +11898,24 @@ TopoDS_Shape pipe_solid_from_wires(
         // measured 1324.8 mm³ against 1648.8. Without it ErrorOnSurface is Approx_SweepApproximation's own estimate of
         // its largest error on the trajectory of each section pole (a truncation estimate at Gauss points,
         // AdvApprox_SimpleApprox), and through the convex hull of the poles it estimates the wall's distance from the
-        // sweep. The kept wall is degree 5 or under along the spine (SetMaxDegree does not hold V to 3).
+        // sweep. A wall from a span-limited tier is degree 5 or under along the spine (SetMaxDegree does not hold V to
+        // 3); the last tier, Open CASCADE's own limits, is not bounded and has kept degree 7 (four turns of twist).
         //
         // The limit is kContinuityGapMm, the largest gap a round cap's seam may leave (round_seam_ok), and the 1e-4
         // Open CASCADE asks of its own C1 rebuild: a wall may stray from the sweep no further than either allows.
         constexpr double kPipeWallErrorMm = kContinuityGapMm;
-        constexpr int kWallSpans[] = {12, 24, 48, 96, 192, 0};
+        // BRepFill_Sweep raises a span limit below the spine's own count of smooth pieces to that count
+        // (CorrectApproxParameters), so on a spline through 250 points every tier up to 192 is the same build, one span
+        // a piece. The tiers go on at two, four and eight spans a piece there. The list is fixed by the input alone.
+        int spine_pieces = 0;
+        for (TopExp_Explorer explorer(spine, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+            spine_pieces += BRepAdaptor_Curve(TopoDS::Edge(explorer.Current())).NbIntervals(GeomAbs_CN);
+        }
+        std::vector<int> span_tiers = {12, 24, 48, 96, 192};
+        for (const int per_piece : {2, 4, 8}) {
+            if (per_piece * spine_pieces > span_tiers.back()) span_tiers.push_back(per_piece * spine_pieces);
+        }
+        span_tiers.push_back(0);
         double wall_error = -1.0;
         int wall_spans = -1;
         int wall_builds = 0;
@@ -11912,9 +11924,13 @@ TopoDS_Shape pipe_solid_from_wires(
         } else {
             // Every tier runs to the end or to the step's deadline, never to a clock of its own, so a slow machine keeps
             // the same wall as a fast one: a deadline during the tiers refuses the step instead of keeping a coarser wall.
-            // A tier that throws counts as a tier that did not build; a finished earlier wall is not lost to it.
+            // A tier that throws counts as a tier that did not build; a finished earlier wall is not lost to it. A fault
+            // inside Open CASCADE (FaultScope's kInternalError) is not an ordinary failure: it is thrown on, so no further
+            // tier is built on a heap the fault may have left damaged. The deadline is process-wide (set_deadline), so a
+            // parallel Apply's budget can stop this pipe too; that is by design for now: the step is refused, never
+            // built with a coarser wall.
             std::unique_ptr<BRepOffsetAPI_MakePipeShell> best;
-            for (const int spans : kWallSpans) {
+            for (const int spans : span_tiers) {
                 auto attempt = wall_builds == 0 ? std::move(made) : std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
                 if (wall_builds > 0 && !configure(*attempt)) return {};
                 wall_builds += 1;
@@ -11922,15 +11938,23 @@ TopoDS_Shape pipe_solid_from_wires(
                 try {
                     build(*attempt, spans);
                     built = attempt->IsDone() && !attempt->Shape().IsNull();
-                } catch (const Standard_Failure&) {
+                } catch (const Standard_Failure& failure) {
+                    const char* message = failure.GetMessageString();
+                    if (message != nullptr && std::strstr(message, kInternalError) != nullptr) throw;
                     built = false;
                 }
                 if (past_deadline()) {
                     error = deadline_message();
                     return {};
                 }
-                if (!built) continue;
-                const double measured = attempt->ErrorOnSurface();
+                const double measured = built ? attempt->ErrorOnSurface() : -1.0;
+                if (plate_retry_traced()) {
+                    char line[128];
+                    std::snprintf(line, sizeof(line), "phase=pipe-tier spans=%d built=%d error=%.6g", spans, built ? 1 : 0, measured);
+                    plate_retry_log(line);
+                }
+                // A NaN error neither fits nor beats a measured one.
+                if (!built || !std::isfinite(measured)) continue;
                 if (best == nullptr || measured < wall_error) {
                     best = std::move(attempt);
                     wall_error = measured;
@@ -11947,9 +11971,10 @@ TopoDS_Shape pipe_solid_from_wires(
             if (!(wall_error <= kPipeWallErrorMm)) {
                 std::ostringstream text;
                 text.imbue(std::locale::classic());
-                text.precision(2);
-                text << "Open CASCADE could not fit this capped pipe's wall within 0.0001 mm of the sweep (the closest was "
-                     << std::scientific << wall_error << " mm). Make tight bends gentler, use fewer turns, or leave the ends flat.";
+                text.setf(std::ios::fixed);
+                text.precision(4);
+                text << "Open CASCADE could not build this capped pipe's wall within 0.0001 mm of the sweep; the closest was "
+                     << wall_error << " mm off. Make tight bends gentler or leave the ends flat.";
                 error = text.str();
                 return {};
             }

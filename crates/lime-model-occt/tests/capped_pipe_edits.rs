@@ -201,7 +201,10 @@ fn edit(pipe: &Pipe, caps: &str, what: &str) -> String {
     call(json!({ "call": "close", "key": &key }));
     match reply.get("error") {
         Some(error) => format!("refused: {error}"),
-        None => format!("ok {}", reply["volumeMm3"]),
+        None => match reply["volumeMm3"].as_f64() {
+            Some(volume) if volume.is_finite() && volume > 0.0 => format!("ok {volume}"),
+            _ => format!("no volume: {}", reply["volumeMm3"]),
+        },
     }
 }
 

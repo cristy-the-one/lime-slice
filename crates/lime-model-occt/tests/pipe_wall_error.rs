@@ -350,3 +350,86 @@ fn the_curved_round_cap_pipe_keeps_its_wall() {
         "the pyramids stand on their end faces: cos theta {cos_theta}"
     );
 }
+
+/// A helix of twelve turns, 24 points a turn, with point caps. BRepFill_Sweep raises any span limit below the spine's
+/// 288 pieces to 288 (one span a piece), and that wall is 0.0325 mm off the sweep. Main e18d00c2 kept such a wall,
+/// rebuilt at degree 14, and measured 11620.32 mm³; the tiers at two spans a piece (576) fit within 9e-7 mm:
+/// 18270.27 mm³ against the bare helix plus two pyramids. Before the spine-relative tiers this pipe was refused.
+#[test]
+fn a_long_helix_takes_more_spans_than_its_spine_has_pieces() {
+    if !has_occt() {
+        return;
+    }
+    let (bare, _) = volume_of("wall-helix-12-bare", helix(12.0, 15.0, 12.0, 24, None));
+    let (point, wall) = volume_of(
+        "wall-helix-12-point",
+        helix(12.0, 15.0, 12.0, 24, Some("point")),
+    );
+    let want = bare + two_point_caps();
+    println!(
+        "WALL helix 12 turns bare {bare:.6} mm³; point caps {point:.6} mm³, want {want:.6}; error {} mm, spans {}, builds {}, degree {}/{}",
+        wall.error, wall.spans, wall.builds, wall.u_degree, wall.v_degree
+    );
+    assert_wall_kept("helix 12 turns", &wall);
+    assert!(
+        wall.spans > 288.0,
+        "the kept wall has more spans than the spine has pieces: {}",
+        wall.spans
+    );
+    assert!(
+        (point - want).abs() <= 2e-4 * want,
+        "a twelve-turn helix with point caps: {point} mm³, want {want:.6}"
+    );
+}
+
+/// A spline through 250 points (x = 8 sin(z / 15), y = 6 sin(z / 11), z = 0 to 249 mm), section in the plane z = 0, so it
+/// stands 37 degrees off the spine at the start; point caps. Every span limit up to 192 fails to build on these 249
+/// pieces; 498 fits within 1e-6 mm. The section is tilted, so the pyramids are not exact: as for the curved pipe, two cap
+/// lengths separate the wall (2 V(1) - V(2)), which must match the bare pipe within 2e-4 of its volume. Main e18d00c2
+/// built it at degree 14, unmeasured (3776.01 mm³ with the default caps, against 3623.30 here).
+#[test]
+fn a_spline_through_250_points_keeps_its_wall() {
+    if !has_occt() {
+        return;
+    }
+    let through: Vec<[f64; 3]> = (0..250)
+        .map(|i| {
+            let z = i as f64;
+            let micron = |v: f64| (v * 1e6).round() / 1e6;
+            [
+                micron(8.0 * (z / 15.0).sin()),
+                micron(6.0 * (z / 11.0).sin()),
+                z,
+            ]
+        })
+        .collect();
+    let pipe = |caps: Option<&str>, cap_length: Option<f64>| {
+        capped(
+            json!({
+                "kind": "sweep",
+                "op": "fuse",
+                "sections": [{
+                    "origin": [0.0, 0.0, 0.0],
+                    "turn": [0.0, 0.0, 0.0],
+                    "profile": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]]
+                }],
+                "spine": { "kind": "spline", "through": through }
+            }),
+            caps,
+            cap_length,
+        )
+    };
+    let (bare, _) = volume_of("wall-spline250-bare", pipe(None, None));
+    let (one, wall) = volume_of("wall-spline250-point-1", pipe(Some("point"), Some(1.0)));
+    let (two, _) = volume_of("wall-spline250-point-2", pipe(Some("point"), Some(2.0)));
+    let wall_alone = 2.0 * one - two;
+    println!(
+        "WALL spline 250 bare {bare:.6} mm³; point caps 1 mm {one:.6}, 2 mm {two:.6}: wall {wall_alone:.6}; error {} mm, spans {}, builds {}, degree {}/{}",
+        wall.error, wall.spans, wall.builds, wall.u_degree, wall.v_degree
+    );
+    assert_wall_kept("spline 250", &wall);
+    assert!(
+        (wall_alone - bare).abs() <= 2e-4 * bare,
+        "the 250-point spline's capped wall: {wall_alone} mm³, want the bare pipe's {bare} mm³"
+    );
+}
