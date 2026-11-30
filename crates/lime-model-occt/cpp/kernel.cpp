@@ -437,6 +437,7 @@ public:
     Timed(const Timed&) = delete;
     Timed& operator=(const Timed&) = delete;
 
+    friend class TimingMark;
 #ifdef LIME_OCCT_TEST_HOOKS
     friend int timing_open();
 #endif
@@ -470,6 +471,12 @@ private:
     long long nested_us_;
     Timed* outer_;
 };
+
+TimingMark::TimingMark() : top_(Timed::current()) {}
+
+/// A call that ended normally closed its own timers, and this changes nothing. After a fault that jumped past them it
+/// drops them: their time is lost with the step, and the timer that was open before the call is on top again.
+TimingMark::~TimingMark() { Timed::current() = top_; }
 
 void note_build() {
     g_stats.builds += 1;
