@@ -162,7 +162,8 @@ const path: V3[] = [[0, 0, 0], [15, 1, 0], [30, 4, 1], [45, 6, 1], [60, 4, 0]];
 interface HermiteFill { lookups: number; constructions: number; surfaces: number; ribbonCalls: number; ribbonMisses: number }
 interface PipeWall { uDegree: number; vDegree: number; uPoles: number; vPoles: number }
 
-/** Degree of the heaviest BSpline wall. SetMaxDegree(3) with 12 spans emits 5 here; the unbounded 8.0.2 wall is 14. */
+/** Degree of the heaviest BSpline wall. The capped wall is built at degree 3 with 12, 24, 48, 96 or 192 spans until it is
+ * within 1e-4 mm of the sweep; this one is kept at 48 spans, degree 1 by 5. A wall rebuilt by SetForceApproxC1 is 14. */
 const wallDegreeBound = 5;
 
 function pipeWalls(text: string): PipeWall[] {
@@ -209,8 +210,8 @@ try {
     bounded,
     fillAdded.trim() || "(no hermite-fill line)",
   );
-  // SetForceApproxC1 on 8.0.2 rebuilds a wall that is not already C1 as degree 14. The pipe
-  // bounds the first approximation, and this sweep's wall then stays at degree 5.
+  // The capped wall is built without SetForceApproxC1 (which rebuilds a wall that is not C1 at degree
+  // 14), with more spans until it is within 1e-4 mm of the sweep, and this sweep's wall stays at degree 5.
   const wall = pipeWalls(fillAdded)[0];
   console.log(`pipe-caps-occt wall ${wall ? `degree=${wall.uDegree}/${wall.vDegree} poles=${wall.uPoles} x ${wall.vPoles}` : "(none)"}`);
   check(

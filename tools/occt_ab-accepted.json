@@ -156,16 +156,6 @@
       "reason": "macOS apply s5-blend-ellipse-g1: the sewn solid is 10389.899584977644 mm\u00b3 on both; only macOS 8.0.2's AddOptimal high X is 24.448979691836737, 0.051020408160788 mm short."
     },
     {
-      "hash": "11d7ca4d0a4b1f421f13d735860a5f93cdb6ec355a5d3ee7602608ebcc862bf9",
-      "kind": "volume",
-      "reason": "Folded mcp-obj_3 point caps: the flat pipe is identical; the domes differ by 0.0205015502181 mm\u00b3 (0.00206767% of 991.5300437492339), no exact reference; the tip, the seam and G1 agree."
-    },
-    {
-      "hash": "11d7ca4d0a4b1f421f13d735860a5f93cdb6ec355a5d3ee7602608ebcc862bf9",
-      "kind": "bbox",
-      "reason": "Folded mcp-obj_3 point-cap box: the flat pipe is identical; high Z differs by 0.0016747704511804 mm with the dome, no exact reference; the tip, the seam and G1 agree."
-    },
-    {
       "hash": "d3488563baed03031110d242652af7360da0da897a790050025b53c40bec70d9",
       "kind": "bbox",
       "reason": "open aux-uneven-curvilinear box (tests/aux_spine_sweep.rs): a user's auxiliary spine on a straight spine now keeps curvilinear equivalence on 8.0.2, so both kernels run GeomFill_GuideTrihedronAC here, each with its own approximation; before, 8.0.2 swapped in the planar law. The box differs by at most 0.0000047 mm; the volume by 2.8e-7, inside the tolerance. 7.9.2 vs 8.0.2: Linux [-4.20835031957461, -4.209511318447311, -1.0000000355271367e-07, 4.20835031957461, 4.209511318447311, 40.00000010000013] vs [-4.208354976801308, -4.209511709931795, -1e-07, 4.208354976801308, 4.209511709931795, 40.000000100000015]; Windows the same two boxes; macOS [-4.208350319574597, -4.209511318447315, -1.0000000355271367e-07, 4.208350319574597, 4.209511318447316, 40.00000010000003] vs [-4.208354976801309, -4.209511709931795, -1e-07, 4.208354976801309, 4.209511709931795, 40.000000100000015]; volume mm\u00b3 Linux and Windows 1397.4661831664596 vs 1397.4657857495813, macOS 1397.4661831664637 vs 1397.465785749581."
