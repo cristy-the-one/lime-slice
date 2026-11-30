@@ -317,38 +317,67 @@ Handle(Geom_BSplineCurve) cubic_bezier(const gp_Pnt& q0, const gp_Pnt& q1, const
     return new Geom_BSplineCurve(poles, knots, mults, 3);
 }
 
-/// One ShapeAnalysis_Surface per face surface, on this thread. Its first ValueOfUV builds an
-/// Extrema_ExtPS grid (44 by 44 on a BSpline, 300 on a degenerate iso) by evaluating the surface
-/// at every node. OCCT 8.0.0 moved that evaluation onto EvalD0 (upgrade guide, "Evaluation hierarchy"),
-/// and a fresh analysis on every Hermite sample repeated the grid. Eight slots cover a pipe end.
-/// Cleared when a fill starts and when it returns, so a surface is not held afterwards. One cache
-/// per thread, because model tests run in parallel.
+/// One ShapeAnalysis_Surface per face surface, on this thread, for the whole fill. Its first
+/// ValueOfUV builds an Extrema_ExtPS grid (44 by 44 on a BSpline, 300 on a degenerate iso).
+/// A fresh analysis on every Hermite sample repeated that grid. Every surface the fill touches
+/// is kept until the fill returns, then dropped. One cache per thread, because model tests
+/// run in parallel.
 struct UvCache {
-    static constexpr int kSlots = 8;
     struct Slot {
         const Geom_Surface* key = nullptr;
         Handle(ShapeAnalysis_Surface) analysis;
     };
-    Slot slots[kSlots]{};
-    int used = 0;
+    std::vector<Slot> slots;
+    /// Every get(), and every analysis actually built. A cache hit returns before the build,
+    /// so constructions stays at the number of distinct surfaces. Building one per sample
+    /// makes constructions catch up with lookups.
+    int lookups = 0;
+    int constructions = 0;
+    int surfaces = 0;
+    /// Ribbon samples on a round cap, and how many of them could not read the wall pcurve.
+    /// A debug count for the trace. The product path does not read it.
+    int ribbon_calls = 0;
+    int ribbon_misses = 0;
     void clear() {
-        for (Slot& slot : slots) {
-            slot.key = nullptr;
-            slot.analysis.Nullify();
+        slots.clear();
+        lookups = 0;
+        constructions = 0;
+        surfaces = 0;
+        ribbon_calls = 0;
+        ribbon_misses = 0;
+    }
+    void note_ribbon(bool walked) {
+        ++ribbon_calls;
+        if (!walked) ++ribbon_misses;
+    }
+    /// Printed while the plate-retry trace is on, and appended to LIME_HERMITE_FILL_LOG when that
+    /// path is set. Unset, nothing is written. The pipe-caps test reads the file.
+    void log_and_clear() {
+        if (plate_retry_traced() || std::getenv("LIME_HERMITE_FILL_LOG") != nullptr) {
+            char line[192];
+            std::snprintf(line, sizeof(line),
+                "phase=hermite-fill lookups=%d constructions=%d surfaces=%d ribbon_calls=%d ribbon_misses=%d",
+                lookups, constructions, surfaces, ribbon_calls, ribbon_misses);
+            if (plate_retry_traced()) plate_retry_log(line);
+            if (const char* path = std::getenv("LIME_HERMITE_FILL_LOG"); path != nullptr && path[0] != '\0') {
+                if (std::FILE* file = std::fopen(path, "a")) {
+                    std::fprintf(file, "%s\n", line);
+                    std::fclose(file);
+                }
+            }
         }
-        used = 0;
+        clear();
     }
     Handle(ShapeAnalysis_Surface) get(const Handle(Geom_Surface)& surface) {
+        ++lookups;
         const Geom_Surface* key = surface.get();
-        for (int i = 0; i < used; ++i) {
-            if (slots[i].key == key) return slots[i].analysis;
+        for (const Slot& slot : slots) {
+            if (slot.key == key) return slot.analysis;
         }
         Handle(ShapeAnalysis_Surface) analysis = new ShapeAnalysis_Surface(surface);
-        if (used < kSlots) {
-            slots[used].key = key;
-            slots[used].analysis = analysis;
-            ++used;
-        }
+        ++constructions;
+        ++surfaces;
+        slots.push_back(Slot{key, analysis});
         return analysis;
     }
 };
@@ -1345,7 +1374,9 @@ BuiltPiece build_one_piece(
         // if that walk cannot see the edge.
         if (side.absolute_ribbon > 0.0) {
             gp_Vec direction;
-            if (!leaving_direction(side.face, point, direction) || !(direction.Magnitude() > 1e-12)) {
+            const bool walked = leaving_direction(side.face, point, direction) && direction.Magnitude() > 1e-12;
+            uv_cache().note_ribbon(walked);
+            if (!walked) {
                 if (side.Ds.Magnitude() > 1e-12) {
                     direction = side.Ds;
                 } else {
@@ -1809,7 +1840,7 @@ TopoDS_Shape fill_hermite_patch(
     std::string& error) {
     struct ClearUv {
         ClearUv() { uv_cache().clear(); }
-        ~ClearUv() { uv_cache().clear(); }
+        ~ClearUv() { uv_cache().log_and_clear(); }
     };
     [[maybe_unused]] ClearUv clear_uv;
     const int count = static_cast<int>(curves.size());
@@ -2140,7 +2171,7 @@ TopoDS_Shape fill_hermite_blend(
     std::string& error) {
     struct ClearUv {
         ClearUv() { uv_cache().clear(); }
-        ~ClearUv() { uv_cache().clear(); }
+        ~ClearUv() { uv_cache().log_and_clear(); }
     };
     [[maybe_unused]] ClearUv clear_uv;
     if (a.IsNull() || b.IsNull()) {

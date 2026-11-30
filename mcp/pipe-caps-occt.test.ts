@@ -3,7 +3,7 @@
  * A profile along a curved path, and sections along a spine with 90° elbows.
  * Skips without LIME_OCCT_BRIDGE; fails in CI when it is unset. Ends with process.exit(0).
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,11 @@ process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "180";
 // The plate-mesh retry prints its time on stderr. Off unless this test (or the caller) asks.
 process.env.LIME_PLATE_RETRY_TRACE = process.env.LIME_PLATE_RETRY_TRACE ?? "1";
+// One line per Hermite fill: how many ShapeAnalysis_Surface values it built, and how many face
+// surfaces those were. The worker inherits stderr, so the count is a file the test reads. Unset
+// outside this test, the fill writes nothing.
+const fillLog = join(workspace, "hermite-fill.log");
+process.env.LIME_HERMITE_FILL_LOG = fillLog;
 
 let failed = 0;
 const failures: string[] = [];
@@ -154,9 +159,38 @@ function reportSeams(label: string, edges: ContinuityEdge[], frames: { at: V3; o
 const profile = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
 const path: V3[] = [[0, 0, 0], [15, 1, 0], [30, 4, 1], [45, 6, 1], [60, 4, 0]];
 
+interface HermiteFill { lookups: number; constructions: number; surfaces: number; ribbonCalls: number; ribbonMisses: number }
+function hermiteFills(text: string): HermiteFill[] {
+  const rows: HermiteFill[] = [];
+  const pattern = /phase=hermite-fill lookups=(\d+) constructions=(\d+) surfaces=(\d+) ribbon_calls=(\d+) ribbon_misses=(\d+)/g;
+  for (const match of text.matchAll(pattern)) {
+    rows.push({
+      lookups: Number(match[1]),
+      constructions: Number(match[2]),
+      surfaces: Number(match[3]),
+      ribbonCalls: Number(match[4]),
+      ribbonMisses: Number(match[5]),
+    });
+  }
+  return rows;
+}
+
 try {
   const flat = await call("solid_new", { feature: { kind: "sweep", path, profile, steps: 1 } });
+  const fillBefore = existsSync(fillLog) ? readFileSync(fillLog, "utf8") : "";
   const round = await call("solid_new", { feature: { kind: "sweep", path, profile, caps: "round", steps: 1 } });
+  const fillAdded = (existsSync(fillLog) ? readFileSync(fillLog, "utf8") : "").slice(fillBefore.length);
+  const fills = hermiteFills(fillAdded);
+  // One analysis per face surface per end, and that analysis is reused. A fresh
+  // ShapeAnalysis_Surface on every sample is the 8.0 slowdown: constructions then rises to the
+  // lookup count, far above the number of surfaces.
+  const bounded = fills.length >= 2 && fills.every((row) => row.surfaces >= 1 && row.constructions >= 1 && row.constructions <= row.surfaces && row.lookups > row.constructions);
+  console.log(`pipe-caps-occt uv-build ${fills.map((row) => `lookups=${row.lookups} constructions=${row.constructions} surfaces=${row.surfaces} ribbon_misses=${row.ribbonMisses}`).join("; ")}`);
+  check(
+    "the straight round-cap sweep builds at most one ShapeAnalysis_Surface per face surface per end",
+    bounded,
+    fillAdded.trim() || "(no hermite-fill line)",
+  );
   // The build itself has to answer. A background job here is the round-cap stall: the reply waited out
   // the call, and a later check would only see "still running".
   check(
@@ -238,6 +272,12 @@ try {
   failed += 1;
   console.error(`FAIL pipe-caps-occt threw ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
 } finally {
+  if (existsSync(fillLog)) {
+    const fills = hermiteFills(readFileSync(fillLog, "utf8"));
+    const calls = fills.reduce((sum, row) => sum + row.ribbonCalls, 0);
+    const misses = fills.reduce((sum, row) => sum + row.ribbonMisses, 0);
+    console.log(`pipe-caps-occt ribbon-walk calls=${calls} misses=${misses}`);
+  }
   rmSync(workspace, { recursive: true, force: true });
 }
 
