@@ -1159,6 +1159,10 @@ TopoDS_Shape build_split_face(
 /// `point`, as JSON.
 std::string text_checks_json(const TopoDS_Shape& shape, const double point[3]);
 
+/// Debug builds only. `BRepGProp::VolumeProperties` and `integrated_volume` on `shape`, with the hex bits of each
+/// mass, so a test can see whether they are the same value. `stored` is the mass the step kept.
+std::string volume_paths_json(const TopoDS_Shape& shape, double stored);
+
 /// Debug builds only. Points of the same `Geom_BSplineCurve` a profile NURBS edge is built from, one xyz per parameter.
 /// Empty knots mean the clamped or periodic vector `nurbs-eval.ts` builds. Not an MCP tool.
 bool eval_nurbs_curve(

@@ -26,6 +26,7 @@ use super::ffi::{
 use super::ffi::{
     lime_tree_eval_nurbs_curve, lime_tree_eval_nurbs_surface, lime_tree_test_fault, lime_tree_test_mesh,
     lime_tree_test_nurbs, lime_tree_test_place, lime_tree_test_seams, lime_tree_test_text,
+    lime_tree_test_volume_paths,
 };
 #[cfg(lime_occt_test_hooks)]
 use super::request::{EvalNurbsCurve, EvalNurbsSurface};
@@ -192,6 +193,14 @@ impl Shape {
         }
         let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr().cast()) };
         Ok(text.to_string_lossy().into_owned())
+    }
+
+    /// Debug builds only. `VolumeProperties` and `integrated_volume` on this solid, with the hex bits of each mass.
+    #[cfg(lime_occt_test_hooks)]
+    pub(super) fn volume_paths_json(&self) -> String {
+        // SAFETY: `self` is held for this call. The kernel returns a JSON string.
+        let text = unsafe { lime_tree_test_volume_paths(self.raw()) };
+        take_text(text).unwrap_or_else(|| "{\"error\":\"volume paths failed\"}".into())
     }
 
     pub(super) fn fingerprint(&self) -> Fingerprint {
