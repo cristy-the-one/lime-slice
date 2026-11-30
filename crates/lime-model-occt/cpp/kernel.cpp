@@ -13834,6 +13834,9 @@ TopoDS_Shape build_split_face(
 // that blend side's cross derivative.
 #ifdef LIME_OCCT_TEST_HOOKS
 thread_local int g_blend_reverse_side = -1;
+// Test-only, debug builds: every Hermite patch round from this one on counts as failed, as if an edge had missed its
+// continuity, so a test can see which round the fill keeps. -1 leaves every round alone.
+thread_local int g_hermite_fail_from_round = -1;
 #endif
 
 namespace {
@@ -14757,5 +14760,10 @@ extern "C" void lime_model_occt_test_flat_mesh_fault(int mode) { lime_occt::g_fl
 
 extern "C" void lime_model_occt_test_reverse_blend_ribbon(int side) {
     lime_occt::g_blend_reverse_side = side;
+}
+
+/// Every Hermite patch round from `round` on counts as failed, on this thread. -1 clears it.
+extern "C" void lime_model_occt_test_fail_hermite_from_round(int round) {
+    lime_occt::g_hermite_fail_from_round = round;
 }
 #endif
