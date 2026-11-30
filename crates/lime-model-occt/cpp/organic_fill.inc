@@ -317,6 +317,47 @@ Handle(Geom_BSplineCurve) cubic_bezier(const gp_Pnt& q0, const gp_Pnt& q1, const
     return new Geom_BSplineCurve(poles, knots, mults, 3);
 }
 
+/// One ShapeAnalysis_Surface per face surface, on this thread. Its first ValueOfUV builds an
+/// Extrema_ExtPS grid (44 by 44 on a BSpline, 300 on a degenerate iso) by evaluating the surface
+/// at every node. OCCT 8.0.0 moved that evaluation onto EvalD0 (upgrade guide, "Evaluation hierarchy"),
+/// and a fresh analysis on every Hermite sample repeated the grid. Eight slots cover a pipe end.
+/// Cleared when a fill starts and when it returns, so a surface is not held afterwards. One cache
+/// per thread, because model tests run in parallel.
+struct UvCache {
+    static constexpr int kSlots = 8;
+    struct Slot {
+        const Geom_Surface* key = nullptr;
+        Handle(ShapeAnalysis_Surface) analysis;
+    };
+    Slot slots[kSlots]{};
+    int used = 0;
+    void clear() {
+        for (Slot& slot : slots) {
+            slot.key = nullptr;
+            slot.analysis.Nullify();
+        }
+        used = 0;
+    }
+    Handle(ShapeAnalysis_Surface) get(const Handle(Geom_Surface)& surface) {
+        const Geom_Surface* key = surface.get();
+        for (int i = 0; i < used; ++i) {
+            if (slots[i].key == key) return slots[i].analysis;
+        }
+        Handle(ShapeAnalysis_Surface) analysis = new ShapeAnalysis_Surface(surface);
+        if (used < kSlots) {
+            slots[used].key = key;
+            slots[used].analysis = analysis;
+            ++used;
+        }
+        return analysis;
+    }
+};
+
+UvCache& uv_cache() {
+    thread_local UvCache cache;
+    return cache;
+}
+
 bool face_parameters(const TopoDS_Face& face, const gp_Pnt& world, double& u, double& v) {
     if (face.IsNull()) return false;
     TopLoc_Location loc;
@@ -325,8 +366,7 @@ bool face_parameters(const TopoDS_Face& face, const gp_Pnt& world, double& u, do
     gp_Pnt local = world;
     if (!loc.IsIdentity()) local.Transform(loc.Transformation().Inverted());
     try {
-        ShapeAnalysis_Surface analysis(surface);
-        const gp_Pnt2d uv = analysis.ValueOfUV(local, 1e-7);
+        const gp_Pnt2d uv = uv_cache().get(surface)->ValueOfUV(local, 1e-7);
         u = uv.X();
         v = uv.Y();
         return true;
@@ -1299,30 +1339,33 @@ BuiltPiece build_one_piece(
             outv = gp_Vec(point, centre);
             return true;
         }
-        const Transverse got = transverse_at(side.face, point, tangent, 0);
-        if (!got.ok) {
-            // A corner of the end wire sits on two walls. The midpoint of this edge already has the leaving direction.
-            if (side.absolute_ribbon > 0.0 && side.Ds.Magnitude() > 1e-12) {
-                gp_Vec direction = side.Ds;
-                direction.Normalize();
-                outv = direction.Multiplied(side.absolute_ribbon);
-                return true;
-            }
-            error = got.error;
-            return false;
-        }
+        // A round cap's ribbon is the wall's own outward pcurve tangent (leaving_direction), of fixed
+        // length. Projecting every sample onto the BSpline through a new Extrema grid is the same
+        // direction and, on OCCT 8, the multi-second round. One pcurve walk per sample; the grid only
+        // if that walk cannot see the edge.
         if (side.absolute_ribbon > 0.0) {
             gp_Vec direction;
-            if (!leaving_direction(side.face, point, direction)) direction = got.Ds;
-            if (!(direction.Magnitude() > 1e-12)) {
-                error = "The round cap meets the pipe, but the end face has no direction to leave from.";
-                return false;
+            if (!leaving_direction(side.face, point, direction) || !(direction.Magnitude() > 1e-12)) {
+                if (side.Ds.Magnitude() > 1e-12) {
+                    direction = side.Ds;
+                } else {
+                    const Transverse got = transverse_at(side.face, point, tangent, 0);
+                    if (!got.ok) {
+                        error = got.error;
+                        return false;
+                    }
+                    direction = got.Ds;
+                }
             }
-            // A corner sample can take the other wall's edge and flip. The midpoint of this edge is the leaving direction.
             if (side.Ds.Magnitude() > 1e-12 && direction.Dot(side.Ds) < 0.0) direction = side.Ds;
             direction.Normalize();
             outv = direction.Multiplied(side.absolute_ribbon);
             return true;
+        }
+        const Transverse got = transverse_at(side.face, point, tangent, 0);
+        if (!got.ok) {
+            error = got.error;
+            return false;
         }
         const double g = std::max(point.Distance(centre), 1e-6);
         outv = got.Ds.Multiplied(side.tension * g);
@@ -1764,6 +1807,11 @@ TopoDS_Shape fill_hermite_patch(
     const gp_Pnt* apex,
     double ribbon,
     std::string& error) {
+    struct ClearUv {
+        ClearUv() { uv_cache().clear(); }
+        ~ClearUv() { uv_cache().clear(); }
+    };
+    [[maybe_unused]] ClearUv clear_uv;
     const int count = static_cast<int>(curves.size());
     if (count < 3 || count > 20 || static_cast<int>(faces.size()) != count || static_cast<int>(orders.size()) != count) {
         error = "A patch needs between 2 and 20 boundary curves or edges.";
@@ -2090,6 +2138,11 @@ TopoDS_Shape fill_hermite_blend(
     double tension_a,
     double tension_b,
     std::string& error) {
+    struct ClearUv {
+        ClearUv() { uv_cache().clear(); }
+        ~ClearUv() { uv_cache().clear(); }
+    };
+    [[maybe_unused]] ClearUv clear_uv;
     if (a.IsNull() || b.IsNull()) {
         error = "A blend needs two open edges or chains. Pick one chain on each sheet.";
         return {};

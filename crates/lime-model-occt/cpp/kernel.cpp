@@ -1615,6 +1615,8 @@ Mesh tessellate(Held& held, double chord, bool display, bool plate_normals) {
         held.meshed = chord;
     }
     const Timed timed(g_stats.readout_us);
+    // The plate-retry line is printed before this copy. A stall after that line and before the reply lands here.
+    PlatePhase phase("readout");
 
     struct Piece {
         Handle(Poly_Triangulation) tri;
@@ -11652,7 +11654,8 @@ TopoDS_Shape pipe_solid_from_wires(
     const SweepSpec& spec,
     const TopoDS_Wire& aux_wire,
     bool apply_caps,
-    std::string& error) {
+    std::string& error,
+    double* volume_out = nullptr) {
     BRepOffsetAPI_MakePipeShell pipe(spine);
     if (!aux_wire.IsNull()) {
         // Mode 3 (mode {kind: "auxSpine"}) carries its flags in the binormal's numbers: curvilinear, keep contact.
@@ -11812,6 +11815,10 @@ TopoDS_Shape pipe_solid_from_wires(
         error = "The sweep has no volume.";
         return {};
     }
+    // The caller reports this mass. Integrating the same solid again is the same number and,
+    // on this BSpline sweep, about half a second. A shape fix below measures again, because it
+    // may replace the solid.
+    double swept_volume = std::abs(props.Mass());
     if (props.Mass() < 0.0) {
         tool.Reverse();
     }
@@ -11846,6 +11853,10 @@ TopoDS_Shape pipe_solid_from_wires(
         if (round_caps && (opened(seam_before_start, spec.cap_start == 1 ? measure_seam(tool, cap_first) : SeamMeasure{})
                            || opened(seam_before_end, spec.cap_end == 1 ? measure_seam(tool, cap_last) : SeamMeasure{}))) {
             tool = before_fix;
+        } else {
+            GProp_GProps fixed_props;
+            integrate(tool, fixed_props);
+            swept_volume = std::abs(fixed_props.Mass());
         }
     }
     // Open CASCADE's transformed corner can leave a solid that is valid face by face but touches itself at a sharp bend
@@ -11860,6 +11871,7 @@ TopoDS_Shape pipe_solid_from_wires(
         if (apply_caps && spec.cap_start == 1 && !round_seam_ok(tool, cap_first, error)) return {};
         if (apply_caps && spec.cap_end == 1 && !round_seam_ok(tool, cap_last, error)) return {};
     }
+    if (volume_out != nullptr) *volume_out = swept_volume;
     return tool;
 }
 
@@ -11932,7 +11944,8 @@ TopoDS_Shape build_sweep(
         error = "A round or point cap closes one outline. A section with a hole has no single end face to cap.";
         return {};
     }
-    TopoDS_Shape tool = pipe_solid_from_wires(spine, outer_wires, spec, aux_wire, want_caps, error);
+    double swept_volume = 0.0;
+    TopoDS_Shape tool = pipe_solid_from_wires(spine, outer_wires, spec, aux_wire, want_caps, error, &swept_volume);
     if (tool.IsNull()) {
         return {};
     }
@@ -11950,6 +11963,10 @@ TopoDS_Shape build_sweep(
     }
 
     if (current.IsNull()) {
+        if (hole_chains.empty()) {
+            volume = swept_volume;
+            return tool;
+        }
         GProp_GProps props;
         integrate(tool, props);
         volume = std::abs(props.Mass());
