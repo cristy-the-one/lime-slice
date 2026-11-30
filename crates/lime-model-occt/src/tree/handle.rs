@@ -314,6 +314,12 @@ impl Store {
                     .map_err(Failure::Message)?;
                 Ok(Answer::Plain(format!(r#"{{"exactVolumeMm3":{text}}}"#)))
             }
+            #[cfg(lime_occt_test_hooks)]
+            Request::VolumePaths { key, node } => {
+                self.ensure(&key, node)?;
+                let text = doc_in(&mut self.docs, &key)?.shape(node).volume_paths_json();
+                Ok(Answer::Plain(text))
+            }
             Request::Drop { key, node } => self.drop_branch(key, node),
             Request::Close { key } => {
                 if self.names_tool(&key, None) {
@@ -509,10 +515,17 @@ impl Store {
                 Ok(Answer::Plain(body.to_string()))
             }
             #[cfg(lime_occt_test_hooks)]
-            Request::TestFault { key, node } => {
+            Request::TestFault { key, node, nested } => {
                 self.ensure(&key, node)?;
                 let shape = doc_in(&mut self.docs, &key)?.shape(node);
-                Err(Failure::Message(shape.test_fault()))
+                Err(Failure::Message(shape.test_fault(nested)))
+            }
+            #[cfg(lime_occt_test_hooks)]
+            Request::TestTiming => {
+                let (timer_open, call_open) = super::shape::test_timing();
+                Ok(Answer::Plain(
+                    json!({ "timerOpen": timer_open, "callOpen": call_open }).to_string(),
+                ))
             }
             Request::Export {
                 key,

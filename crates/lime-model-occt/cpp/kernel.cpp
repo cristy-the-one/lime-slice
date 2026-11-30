@@ -437,6 +437,11 @@ public:
     Timed(const Timed&) = delete;
     Timed& operator=(const Timed&) = delete;
 
+    friend class TimingMark;
+#ifdef LIME_OCCT_TEST_HOOKS
+    friend int timing_open();
+#endif
+
 private:
     static Timed*& current() {
         thread_local Timed* top = nullptr;
@@ -467,6 +472,12 @@ private:
     Timed* outer_;
 };
 
+TimingMark::TimingMark() : top_(Timed::current()) {}
+
+/// A call that ended normally closed its own timers, and this changes nothing. After a fault that jumped past them it
+/// drops them: their time is lost with the step, and the timer that was open before the call is on top again.
+TimingMark::~TimingMark() { Timed::current() = top_; }
+
 void note_build() {
     g_stats.builds += 1;
     if (g_call != nullptr) {
@@ -480,6 +491,18 @@ void note_mesh() {
         g_call->meshes += 1;
     }
 }
+
+#ifdef LIME_OCCT_TEST_HOOKS
+int timing_open() {
+    return (Timed::current() != nullptr ? 1 : 0) | (g_call != nullptr ? 2 : 0);
+}
+
+void fault_in_nested_timers(const TopoDS_Face& face) {
+    const Timed boolean(g_stats.boolean_us);
+    const Timed volume(g_stats.volume_us);
+    const BRepAdaptor_Curve curve(TopoDS_Edge(), face);
+}
+#endif
 
 char* alloc(const std::string& text) {
     char* out = static_cast<char*>(std::malloc(text.size() + 1));
@@ -11855,25 +11878,26 @@ TopoDS_Shape pipe_solid_from_wires(
         return {};
     }
     tool = as_solid(tool);
-    GProp_GProps props;
+    // The mass `volume_of` stores: fixed-order `BRepGProp_Vinert`, one pass. On the curved round-cap
+    // pipe and the crate's sweeps it matches `BRepGProp::VolumeProperties` to the last bit, and it is
+    // the quicker of the two. The caller reports this mass, so the same solid is not integrated again.
+    // A shape fix below measures again, because it may replace the solid.
+    double mass = 0.0;
     {
         PlatePhase phase("volume");
-        integrate(tool, props);
+        mass = integrated_volume(tool);
     }
-    if (std::abs(props.Mass()) <= 1e-6) {
+    if (std::abs(mass) <= 1e-6) {
         error = "The sweep has no volume.";
         return {};
     }
-    // The caller reports this mass. Integrating the same solid again is the same number. On the
-    // degree-14 wall that second pass was about half a second. A shape fix below measures again,
-    // because it may replace the solid.
-    double swept_volume = std::abs(props.Mass());
+    double swept_volume = std::abs(mass);
     if (apply_caps && plate_retry_traced()) {
         char line[96];
         std::snprintf(line, sizeof(line), "phase=swept-volume mm3=%.10g", swept_volume);
         plate_retry_log(line);
     }
-    if (props.Mass() < 0.0) {
+    if (mass < 0.0) {
         tool.Reverse();
     }
     const bool round_caps = apply_caps && (spec.cap_start == 1 || spec.cap_end == 1);
@@ -11908,9 +11932,7 @@ TopoDS_Shape pipe_solid_from_wires(
                            || opened(seam_before_end, spec.cap_end == 1 ? measure_seam(tool, cap_last) : SeamMeasure{}))) {
             tool = before_fix;
         } else {
-            GProp_GProps fixed_props;
-            integrate(tool, fixed_props);
-            swept_volume = std::abs(fixed_props.Mass());
+            swept_volume = std::abs(integrated_volume(tool));
         }
     }
     // Open CASCADE's transformed corner can leave a solid that is valid face by face but touches itself at a sharp bend
@@ -12003,13 +12025,15 @@ TopoDS_Shape build_sweep(
     if (tool.IsNull()) {
         return {};
     }
+    // Each hole is integrated once, inside its pipe. The cut integrates the result once (`volume_of`).
+    // That mass is the hollow sweep: the cut solid is not integrated again.
+    double cut_volume = 0.0;
     for (const std::vector<TopoDS_Wire>& hole_wires : hole_chains) {
         TopoDS_Shape hole_solid = pipe_solid_from_wires(spine, hole_wires, spec, aux_wire, false, error);
         if (hole_solid.IsNull()) {
             return {};
         }
-        double cut_vol = 0.0;
-        tool = combine(tool, "cut", hole_solid, cut_vol, error);
+        tool = combine(tool, "cut", hole_solid, cut_volume, error);
         if (tool.IsNull() || !error.empty()) {
             if (error.empty()) error = "Open CASCADE could not hollow the swept pipe.";
             return {};
@@ -12017,13 +12041,7 @@ TopoDS_Shape build_sweep(
     }
 
     if (current.IsNull()) {
-        if (hole_chains.empty()) {
-            volume = swept_volume;
-            return tool;
-        }
-        GProp_GProps props;
-        integrate(tool, props);
-        volume = std::abs(props.Mass());
+        volume = hole_chains.empty() ? swept_volume : cut_volume;
         return tool;
     }
     return combine_profile_tools(current, before, which, {tool}, "sweep", volume, error);
@@ -14587,6 +14605,46 @@ TopoDS_Shape build_nurbs_surface(const TopoDS_Shape& current, const double* blob
     }
     return compound_with(current, face);
 }
+
+#ifdef LIME_OCCT_TEST_HOOKS
+std::string volume_paths_json(const TopoDS_Shape& shape, double stored) {
+    const auto bits_of = [](double value) {
+        std::uint64_t raw = 0;
+        std::memcpy(&raw, &value, sizeof(raw));
+        char text[32];
+        std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(raw));
+        return std::string(text);
+    };
+    const auto text_of = [](double value) {
+        char text[64];
+        std::snprintf(text, sizeof(text), "%.17g", value);
+        return std::string(text);
+    };
+    GProp_GProps props;
+    integrate(shape, props);
+    const double properties = props.Mass();
+    const double integrated = integrated_volume(shape);
+    const std::string properties_bits = bits_of(properties);
+    const std::string integrated_bits = bits_of(integrated);
+    const bool equal = properties_bits == integrated_bits;
+    std::string out = "{\"volumeProperties\":";
+    out += text_of(properties);
+    out += ",\"volumePropertiesBits\":\"";
+    out += properties_bits;
+    out += "\",\"integratedVolume\":";
+    out += text_of(integrated);
+    out += ",\"integratedVolumeBits\":\"";
+    out += integrated_bits;
+    out += "\",\"stored\":";
+    out += text_of(stored);
+    out += ",\"storedBits\":\"";
+    out += bits_of(stored);
+    out += "\",\"equal\":";
+    out += equal ? "true" : "false";
+    out += "}";
+    return out;
+}
+#endif
 
 }  // namespace lime_occt
 

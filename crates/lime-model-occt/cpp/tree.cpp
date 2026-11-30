@@ -4263,6 +4263,21 @@ char* lime_tree_test_last_fill() {
     return alloc(last_fill_report());
 }
 
+/// Debug builds only. Both volume paths on the solid the step holds, as JSON.
+char* lime_tree_test_volume_paths(const LimeShape* shape) {
+    try {
+        LIME_CATCH_FAULTS;
+        if (shape == nullptr || shape->held.shape.IsNull()) {
+            return alloc("{\"error\":\"no shape\"}");
+        }
+        return alloc(volume_paths_json(shape->held.shape, shape->held.volume));
+    } catch (const Standard_Failure&) {
+        return alloc("{\"error\":\"volume paths failed\"}");
+    } catch (...) {
+        return alloc("{\"error\":\"volume paths failed\"}");
+    }
+}
+
 LimeShape* lime_tree_test_nurbs(const LimeShape* shape, char** error) {
     try {
         LIME_CATCH_FAULTS;
@@ -4583,10 +4598,15 @@ char* lime_tree_test_seams(const LimeShape* shape) {
 
 /// Debug builds only, for tests: a curve read off a null edge on the shape's first face. That is the access violation
 /// inside TKBRep (BRep_Tool::CurveOnSurface) a wall push beside raised lettering hit, so a test can prove the guard.
-int lime_tree_test_fault(const LimeShape* shape, char** error) {
+/// With `nested`, the same fault with two phase timers open (`fault_in_nested_timers`).
+int lime_tree_test_fault(const LimeShape* shape, int nested, char** error) {
     try {
         LIME_CATCH_FAULTS;
-        const BRepAdaptor_Curve curve(TopoDS_Edge(), TopoDS::Face(shape->held.faces(1)));
+        if (nested != 0) {
+            fault_in_nested_timers(TopoDS::Face(shape->held.faces(1)));
+        } else {
+            const BRepAdaptor_Curve curve(TopoDS_Edge(), TopoDS::Face(shape->held.faces(1)));
+        }
         set_error(error, "The null edge did not fault");
         return 0;
     } catch (const Standard_Failure& failure) {
@@ -4597,6 +4617,9 @@ int lime_tree_test_fault(const LimeShape* shape, char** error) {
         return 0;
     }
 }
+
+/// Debug builds only, for tests: `timing_open` at a bridge entry point, outside any timer.
+int lime_tree_test_timing() { return timing_open(); }
 #endif
 
 }  // extern "C"

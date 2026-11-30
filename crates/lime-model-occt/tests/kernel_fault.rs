@@ -313,3 +313,62 @@ fn a_deliberate_access_violation_is_answered_with_a_sentence() {
         json!({ "kind": "boolean", "op": "cut", "primitive": "box", "origin": [5.0, 5.0, 15.0], "size": [4.0, 4.0, 10.0] }),
     ));
 }
+
+/// Through the exported function, which reads the timing marker: the answer with its `kernelUs`.
+#[cfg(lime_occt_test_hooks)]
+fn timed(request: Value) -> Value {
+    let text = request.to_string();
+    let marked = std::ffi::CString::new(format!("{{\"timing\":true,{}", &text[1..])).unwrap();
+    // SAFETY: `marked` is a valid C string, and the answer is freed with the function that goes with it.
+    let answer = unsafe { lime_model_occt::lime_occt_tree(marked.as_ptr()) };
+    let reply = unsafe { std::ffi::CStr::from_ptr(answer) }
+        .to_string_lossy()
+        .into_owned();
+    unsafe { lime_model_occt::lime_occt_string_free(answer) };
+    serde_json::from_str(&reply).unwrap_or_else(|err| panic!("not JSON ({err}): {reply}"))
+}
+
+/// The same fault with a boolean's timer and a volume's timer open inside it. On Linux and macOS the fault jumps past
+/// both timers' ends, so the bridge must close them itself: after the refusal no timer and no timed call is open on
+/// this thread, and the timed steps after it count each phase once.
+#[cfg(lime_occt_test_hooks)]
+#[test]
+fn a_fault_inside_nested_timers_leaves_the_timing_sound() {
+    let Some(opened) = open("nested") else {
+        return;
+    };
+    let clear = json!({ "timerOpen": false, "callOpen": false });
+    assert_eq!(call(json!({ "call": "testTiming" })), clear);
+    for _ in 0..2 {
+        let reply = call(json!({ "call": "testFault", "key": "nested", "node": 0, "nested": true }));
+        assert_eq!(reply["error"], json!(INTERNAL), "{reply}");
+        let state = call(json!({ "call": "testTiming" }));
+        assert_eq!(state, clear, "the refusal left timing open: {state}");
+    }
+    // A refusal inside a timed call, then three timed steps, each a boolean.
+    let refused = timed(json!({ "call": "testFault", "key": "nested", "node": 0, "nested": true }));
+    assert_eq!(refused["error"], json!(INTERNAL), "{refused}");
+    assert_eq!(call(json!({ "call": "testTiming" })), clear);
+    for (step, x) in [5.0, 15.0, 25.0].into_iter().enumerate() {
+        let node = step as u32 + 1;
+        let reply = timed(json!({ "call": "apply", "key": "nested", "parent": node - 1, "node": node,
+            "op": { "kind": "boolean", "op": "cut", "primitive": "box", "origin": [x, 5.0, 15.0],
+                "size": [4.0, 4.0, 10.0] } }));
+        assert!(reply.get("error").is_none(), "{reply}");
+        let kernel = &reply["kernelUs"];
+        let phase = |name: &str| {
+            kernel[name]
+                .as_u64()
+                .unwrap_or_else(|| panic!("{name} is a count of microseconds: {kernel}"))
+        };
+        let phases = ["booleanUs", "volumeUs", "meshUs", "readoutUs", "describeUs"];
+        let counted: u64 = phases.iter().map(|name| phase(name)).sum();
+        // Each phase excludes the phases inside it, so together they fit in the call (with the 50 µs mesh_end.rs allows
+        // between the two clocks). A volume counted again in its boolean would not.
+        assert!(counted <= phase("us") + 50, "the phases overlap: {kernel}");
+        assert!(phase("builds") >= 1, "{kernel}");
+        assert_eq!(call(json!({ "call": "testTiming" })), clear);
+    }
+    let back = ok(call(json!({ "call": "goto", "key": "nested", "node": 0 })));
+    assert_eq!(back["fingerprint"], opened["fingerprint"], "{back}");
+}
