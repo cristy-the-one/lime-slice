@@ -238,6 +238,12 @@ try {
   const g1 = seams.length === 2 && seams.every((rows) => rows.length >= 3 && rows.every((row) => row.kind === "G1" || row.kind === "G2"));
   if (!roundSolid) console.log(`pipe-caps-occt round worst seam: (no solid) ${why(round)}`);
   else reportSeams("round", edges, frames);
+  const roundWorst = seams.map((rows) => rows.reduce((worst, row) => typeof row.angleDeg === "number" ? Math.max(worst, row.angleDeg) : worst, 0));
+  check(
+    "the straight round seams stay within 0.02 degrees",
+    g1 && roundWorst.length === 2 && roundWorst.every((angle) => angle <= 0.02),
+    roundWorst.map((angle) => `${angle} deg`).join(" / "),
+  );
   check(
     "a curved profile with round caps is one closed solid, larger than the flat pipe, G1 at both seams",
     flat.ok === true && round.ok === true && flatSolid !== undefined && roundSolid !== undefined

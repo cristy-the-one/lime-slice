@@ -11,6 +11,11 @@ constexpr double kHermiteAngleDeg = kContinuityAngleDeg;
 constexpr double kHermiteJump = kContinuityJump;
 constexpr int kHermiteStations = 5;
 constexpr int kHermiteRefineCap = 24;
+// A round already inside the 0.1° G1 bound keeps refining until its worst seam is within
+// 0.01°, for seven rounds and no longer. Past that, the best round under 0.1° is kept.
+// The 0.1° acceptance itself is unchanged.
+constexpr double kHermiteQualityDeg = 0.01;
+constexpr int kHermiteQualityRounds = 7;
 
 double clamp_unit(double v) {
     return std::clamp(v, -1.0, 1.0);
@@ -2033,12 +2038,17 @@ TopoDS_Shape fill_hermite_patch(
     std::vector<EdgeReport> reports;
     bool too_short = false;
     std::vector<BuiltPiece> pieces;
+    std::vector<BuiltPiece> best_pieces;
+    std::vector<EdgeReport> best_reports;
+    double best_angle = 1e300;
+    int best_round = -1;
     const auto hermite_start = std::chrono::steady_clock::now();
     for (int round = 0; round <= kHermiteRefineCap; ++round) {
         const auto round_start = std::chrono::steady_clock::now();
         pieces.clear();
         reports.clear();
         bool failed = false;
+        bool refined = false;
         error.clear();
         for (int i = 0; i < count; ++i) {
             BuiltPiece piece = build_one_piece(i, count, sides, splits, centre, centre_normal, min_degree, guides_of[static_cast<size_t>(i)], max_radius, error);
@@ -2047,9 +2057,12 @@ TopoDS_Shape fill_hermite_patch(
         }
         auto consider = [&](EdgeReport report, const Handle(Geom_BSplineCurve)& along, std::vector<double>& extra) {
             report.fail = edge_fails(report);
-            if (report.fail) {
-                failed = true;
-                if (!push_knot(extra, along, report.worst_frac, too_short) && too_short) report.short_span = true;
+            // A seam inside 0.1° still takes another knot while it is outside 0.01°.
+            const bool chase = report.asked >= 1 && report.angle > kHermiteQualityDeg;
+            if (report.fail) failed = true;
+            if (report.fail || chase) {
+                if (push_knot(extra, along, report.worst_frac, too_short)) refined = true;
+                else if (too_short) report.short_span = true;
             }
             reports.push_back(report);
         };
@@ -2140,13 +2153,33 @@ TopoDS_Shape fill_hermite_patch(
                 steady_us(hermite_start, std::chrono::steady_clock::now()));
             plate_retry_log(line);
         }
-        if (!failed || too_short || round == kHermiteRefineCap || past_deadline()) {
-            note_last_fill(reports, round, failed);
-            if (failed) {
-                error = past_deadline() ? deadline_message() : refusal_sentence(reports, sides);
-                return {};
+        const bool g1 = !failed;
+        if (g1 && max_angle < best_angle) {
+            best_angle = max_angle;
+            best_pieces = pieces;
+            best_reports = reports;
+            best_round = round;
+        }
+        // Seven rounds chase 0.01°. The round that is kept is the best one still under 0.1°.
+        const bool quality = g1 && max_angle <= kHermiteQualityDeg;
+        const bool stop_chase = g1 && (quality || round + 1 >= kHermiteQualityRounds || too_short || !refined || past_deadline());
+        if (stop_chase) {
+            if (best_round != round) {
+                pieces = best_pieces;
+                reports = best_reports;
             }
+            if (plate_retry_traced()) {
+                char kept[96];
+                std::snprintf(kept, sizeof(kept), "phase=hermite-keep n=%d angle=%.4f", best_round, best_angle);
+                plate_retry_log(kept);
+            }
+            note_last_fill(reports, best_round, false);
             break;
+        }
+        if (!g1 && (too_short || round == kHermiteRefineCap || past_deadline())) {
+            note_last_fill(reports, round, failed);
+            error = past_deadline() ? deadline_message() : refusal_sentence(reports, sides);
+            return {};
         }
     }
     TopoDS_Shape acc = current;
