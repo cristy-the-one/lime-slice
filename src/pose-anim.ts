@@ -7,6 +7,7 @@ import { alignedHinge, poseChain, solvePose, turnBall, turnHinge } from "./pose.
 import { interference, MESH_TOLERANCE_MM } from "./interference.ts";
 import { trainOf, trainTurn } from "./gear-train.ts";
 import { loopFollowerIds, loopKeyRefusals, loopSentence, solveLoops, walkLoops } from "./pose-loops.ts";
+import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
 import { memberNamesOf, nameMatcher } from "./anim-members.ts";
 
 export type Quaternion = [number, number, number, number];
@@ -31,7 +32,7 @@ export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<s
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
  * that says so. Present only when the check ran and a pair was named.
  */
-export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string } }
+export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string } }
 type Value = { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -199,7 +200,7 @@ export type SampleOutcome = AnimationResult | { issues: AnimationIssue[] };
  * fit whose parts move against each other (a collet slipping on its pin) overlaps on every frame by design. A name that
  * is not a member refuses the animation (`readIgnore`).
  */
-export interface SampleOptions { interference?: boolean; toleranceMm?: number; ignore?: [string, string][]; onProgress?: (frame: number, count: number) => void }
+export interface SampleOptions { interference?: boolean; toleranceMm?: number; ignore?: [string, string][]; onProgress?: (frame: number, count: number) => void; plants?: readonly Plant[] }
 
 /**
  * A caller's `ignore` read against the rig: each pair as two member handles, and as the two names the rig gives them; or
@@ -386,7 +387,17 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     }
   }
   if (original.closures?.length) for (const reason of loopKeyRefusals(original, named, rigName, poseOf)) issues.push({ reason });
+  const plants = options.plants ?? [];
+  if (plants.some((plant) => !members.has(plant.member) || ![...plant.at, ...plant.world].every((value) => typeof value === "number" && Number.isFinite(value)))) issues.push({ reason: "A plant is in the same assembly as the drag." });
   if (issues.length) return { issues };
+  // Rest is each joint as the assembly was built: the pose the animation starts from. A frame solve biases toward it.
+  const rest = new Map<string, number | readonly [number, number, number, number]>();
+  for (const member of original.members) {
+    const joint = member.joint;
+    if (joint?.kind === "hinge") rest.set(member.object, joint.angle ?? 0);
+    else if (joint?.kind === "slide") rest.set(member.object, joint.travel ?? 0);
+    else if (joint?.kind === "ball") rest.set(member.object, joint.rest ?? rotationQuaternion(memberPose(member).m));
+  }
   // Frame k at k / fps, through the first grid time at or after the end (`frameTimes`).
   const frameTimesNow = frameTimes(animation.fps, end), count = frameTimesNow.length;
   // Every keyed body is driven on its own: a clutch whose driven side holds one slips (docs/plan-coupling-kinds.md).
@@ -440,7 +451,33 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       if ("reason" in result) return { issues: [{ reason: `${rig.find((row) => row.object === id)!.name}: ${result.reason}` }] };
       assembly = { ...assembly, members: assembly.members.map((row) => row.object === id ? result : row) };
     }
-    for (const { id, value } of reaches) {
+    // More than one goal (several reaches, or a reach with plants or real loops) is one solve. One reach and
+    // nothing else stays on solvePose, which is the path a keyed joint and `from` already take.
+    const multi = reaches.length > 1 || (reaches.length >= 1 && (plants.length > 0 || (original.closures?.length ?? 0) > 0));
+    if (multi) {
+      const frameReaches: FrameReach[] = [];
+      for (const { id, value } of reaches) {
+        let target = value.to;
+        if (value.blend !== undefined) {
+          const segment = `${id}:${value.segment}`;
+          let start = reachStarts.get(segment);
+          if (!start) {
+            const pose = solveAssembly(assembly, poseOf).poses.get(id);
+            if (!pose) return { issues: [{ reason: `The pose of ${id} is unavailable.` }] };
+            start = applyPose(pose, value.at); reachStarts.set(segment, start);
+          }
+          target = pointLerp(start, value.to, value.blend);
+        }
+        const fromId = value.from ? rig.find((row) => row.name === value.from)?.object : undefined;
+        if (value.from && (!fromId || !poseChain([assembly], id).has(fromId))) return { issues: [{ reason: `${rig.find((row) => row.object === id)!.name}: Reach stops at a part of this chain.` }] };
+        frameReaches.push({ member: id, at: value.at, to: target, ...(fromId ? { from: fromId } : {}) });
+      }
+      const primary = frameReaches[0]!;
+      const solved = solvePlanted(assembly, poseOf, primary.member, primary.at, primary.to, plants, centre, rigName, { reaches: frameReaches, locked, rest });
+      if ("reason" in solved) return { issues: [{ reason: solved.reason }] };
+      assembly = solved.assembly;
+      if ("frame" in solved && solved.frame) for (const key of keys) if (key.t === time) key.frame = true;
+    } else for (const { id, value } of reaches) {
       let target = value.to;
       if (value.blend !== undefined) {
         const segment = `${id}:${value.segment}`;
@@ -462,7 +499,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       if ("reason" in solved) return { issues: [{ reason: solved.reason }] };
       assembly = solved.assembly;
     }
-    if (original.closures?.length) {
+    if (!multi && original.closures?.length) {
       const driven = new Set<string>();
       for (const id of tracks.keys()) {
         driven.add(id);
@@ -518,6 +555,20 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
           return ((joint.min !== undefined && Math.abs(at - joint.min) < 1e-7) || (joint.max !== undefined && Math.abs(at - joint.max) < 1e-7)) ? [rig.find((row) => row.object === jointId)!.name] : [];
         });
         if (clamped.length) key.clamped = [...new Set([...(key.clamped ?? []), ...clamped])];
+      }
+    }
+    if (reaches.length > 0 || plants.length > 0 || (original.closures?.length ?? 0) > 0) {
+      const goalReaches: { member: string; at: Vec3; to: Vec3 }[] = [];
+      const goalKeys = new Set<number>();
+      for (const [id, points] of tracks) for (const point of points) {
+        if (point.value.kind !== "reach" || point.time !== time || point.key < 0) continue;
+        goalReaches.push({ member: id, at: point.value.at, to: point.value.to });
+        goalKeys.add(point.key);
+      }
+      if (goalReaches.length || plants.length || original.closures?.length) {
+        const goals = frameGoals(assembly, poses, goalReaches, plants, rigName);
+        const listed = goalKeys.size ? [...goalKeys] : keys.flatMap((key, index) => key.t === time ? [index] : []);
+        for (const index of listed) keys[index]!.goals = goals;
       }
     }
     const frame = frameNumbers.get(time);

@@ -118,7 +118,7 @@ function coupled(assembly: Assembly, id: string): boolean {
  * the joints not yet kept can already make its motion, so a parallelogram's free joint is not an unknown. One
  * unknown per gear train, its lead.
  */
-function loopMovedIds(assembly: Assembly, driven: ReadonlySet<string>, poseOf: PoseOf): string[] {
+export function loopMovedIds(assembly: Assembly, driven: ReadonlySet<string>, poseOf: PoseOf): string[] {
   const insisted = blocked(assembly, driven);
   const movers: string[] = [];
   for (const group of closureGroups(assembly)) {
