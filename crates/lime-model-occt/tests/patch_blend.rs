@@ -22,19 +22,30 @@ const ON_CURVE_MM: f64 = 1e-3;
 /// Fine enough that a point on the curve is within `ON_CURVE_MM` of the sampled polyline.
 const CHORD_MM: f64 = 5e-4;
 
-/// The part box includes the mesh vertices already on the shape, so it cannot come out smaller than those vertices.
-fn assert_box_covers_mesh(what: &str, key: &str, node: i64) {
+/// The part box reaches every point of the surface, checked against points the box never saw: the display mesh,
+/// which is built on a copy of the shape (finer than the plate mesh on curved faces), so its vertices are not among
+/// the mesh vertices the box already takes in. Each vertex lies on the surface, so a box that stops more than a chord
+/// short of one misses part of the shape: macOS 8.0.2's AddOptimal alone stopped 0.051 mm short of this blend's high X.
+fn assert_box_covers_surface(what: &str, key: &str, node: i64) {
     let reply = ok(json!({ "call": "refs", "key": key, "node": node }));
     let bounds = reply["bounds"].as_array().expect("bounds");
-    let mesh = reply["meshBounds"].as_array().unwrap_or_else(|| panic!("{what}: no mesh box: {reply}"));
-    println!("{what} bounds={bounds:?} meshBounds={mesh:?}");
+    let shown = ok(json!({ "call": "goto", "key": key, "node": node, "chordMm": CHORD_MM, "meshQuality": "display" }));
+    let positions = decode_f32(shown["display"]["positions"].as_str().unwrap_or_else(|| panic!("{what}: no display mesh")));
+    assert!(positions.len() >= 9, "{what}: an empty display mesh");
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for point in positions.chunks_exact(3) {
+        for axis in 0..3 {
+            low[axis] = low[axis].min(f64::from(point[axis]));
+            high[axis] = high[axis].max(f64::from(point[axis]));
+        }
+    }
+    println!("{what} bounds={bounds:?} display mesh low={low:?} high={high:?}");
     for axis in 0..3 {
-        let low = bounds[axis].as_f64().unwrap();
-        let high = bounds[axis + 3].as_f64().unwrap();
-        let mesh_low = mesh[axis].as_f64().unwrap();
-        let mesh_high = mesh[axis + 3].as_f64().unwrap();
-        assert!(low <= mesh_low + 1e-9, "{what} axis {axis}: box {low} starts after the mesh {mesh_low}");
-        assert!(high + 1e-9 >= mesh_high, "{what} axis {axis}: box {high} stops short of the mesh {mesh_high}");
+        let box_low = bounds[axis].as_f64().unwrap();
+        let box_high = bounds[axis + 3].as_f64().unwrap();
+        assert!(box_low <= low[axis] + CHORD_MM, "{what} axis {axis}: box {box_low} starts after the surface {}", low[axis]);
+        assert!(box_high + CHORD_MM >= high[axis], "{what} axis {axis}: box {box_high} stops short of the surface {}", high[axis]);
     }
 }
 
@@ -1483,9 +1494,9 @@ fn blend_meets_g1_between_concentric_elliptical_faces() {
     assert!(reply.get("error").is_none(), "elliptical faces must meet g1: {reply}");
     assert_eq!(reply["solid"], json!(false), "a blend is a sheet until it is sewn");
     assert_op_time(case_name, "g1");
-    assert_box_covers_mesh("s5-blend-ellipse-g1 sheet", &key, 2);
+    assert_box_covers_surface("s5-blend-ellipse-g1 sheet", &key, 2);
     let sewn = finish_sheet(case_name, &key, 2, 3, true, 0.05);
-    assert_box_covers_mesh("s5-blend-ellipse-g1 solid", &key, 3);
+    assert_box_covers_surface("s5-blend-ellipse-g1 solid", &key, 3);
     check_opening(case_name, &key, 3, &sewn, &sides, false, None);
     ok(json!({ "call": "close", "key": key }));
 }
