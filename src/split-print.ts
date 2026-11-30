@@ -549,6 +549,10 @@ export function storedPartition(op: PartitionOp, ctx: FillContext, pose: Affine,
     bedMarginMm: filled.bedMarginMm,
     maxPieces: filled.maxPieces,
   };
+  // The caller declares the frame by `pose` (`typedPoseOf`: the member's model pose, or the identity when its
+  // frame is part). The cuts and their points are in that frame. `toSolidOp` converts them once into the solid,
+  // and the section is that plane on the solid's own mesh. A point that misses there is outside; it is not read
+  // again on the unconverted plane.
   const own = toSolidOp(typed, pose) as PartitionModelOp;
   const placement: Placement = { notes: [], fits: [], marks: [], dropped: [] };
   // --- Milestone 8. A lap or a tongue is sized on the section the solid has at its cut: the planner's numbers are
