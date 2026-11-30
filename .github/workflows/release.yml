@@ -8,6 +8,14 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      # A dry build: all four installers are built from the chosen branch and kept as artifacts of the run. No draft
+      # release is created or touched, so it can run on a branch whose version is already published. It is the proof
+      # docs/plan-occt-8.md's O4 asks for before the kernel a release links changes.
+      dry_run:
+        description: "Build the installers as run artifacts only: no draft release"
+        type: boolean
+        default: false
 
 env:
   # The Open CASCADE the installers ship: its install folder, its cache key and install.py --version.
@@ -20,6 +28,8 @@ jobs:
   # installers were split across two drafts. This job creates the draft once.
   draft:
     name: draft release
+    # A dry build has no release to create or find.
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -71,6 +81,8 @@ jobs:
   installers:
     name: unsigned desktop installers (${{ matrix.label }})
     needs: draft
+    # Runs after the draft exists, or, in a dry build, with the draft job skipped. Not after a failed or cancelled one.
+    if: ${{ !cancelled() && (needs.draft.result == 'success' || (needs.draft.result == 'skipped' && inputs.dry_run)) }}
     permissions:
       contents: write
     runs-on: ${{ matrix.platform }}
@@ -356,12 +368,28 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          # The draft job created the release, so this job only uploads to it.
+          # The draft job created the release, so this job only uploads to it. In a dry build the draft job did not
+          # run, the id is empty, and tauri-action builds without uploading anywhere.
           releaseId: ${{ needs.draft.outputs.id }}
           uploadUpdaterJson: false
           uploadUpdaterSignatures: false
           retryAttempts: 3
           args: ${{ steps.installer-identity.outputs.args }}
+
+      # A dry build keeps what it built, so the installers can be opened and checked. A cross-built target puts its
+      # bundle under target/<triple>/.
+      - name: Keep the dry build's installers
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-installers-${{ matrix.label }}
+          if-no-files-found: error
+          retention-days: 5
+          path: |
+            target/release/bundle/**/*.exe
+            target/release/bundle/**/*.deb
+            target/release/bundle/**/*.AppImage
+            target/*/release/bundle/**/*.dmg
 
       # Recipes need the bundled lust and its tcc to stay executable inside the .deb.
       - name: Check lust in the .deb

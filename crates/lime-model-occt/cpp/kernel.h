@@ -37,6 +37,25 @@ constexpr double kContinuityJump = 1e-3;
 /// BRepAdaptor_Curve when a wall beside raised lettering is pushed.
 extern const char* const kInternalError;
 
+class Timed;
+
+/// Every bridge entry point holds one, through LIME_CATCH_FAULTS: it notes the phase timer open on this thread when the
+/// call starts and puts it back when the call's `try` ends, however it ends. Off Windows a fault jumps from inside Open
+/// CASCADE straight to the entry point, past the ends of the timers opened between, which would leave this thread's
+/// timer stack pointing at a frame that is gone and every later timer adding into it. The mark is made before the jump's
+/// landing point (OCC_CATCH_SIGNALS) in the entry point's own frame, which the jump returns to, so it is still whole
+/// there, and the failure thrown from the landing point ends it like any other object of that `try`.
+class TimingMark {
+public:
+    TimingMark();
+    ~TimingMark();
+    TimingMark(const TimingMark&) = delete;
+    TimingMark& operator=(const TimingMark&) = delete;
+
+private:
+    Timed* const top_;
+};
+
 // On MSVC OCC_CATCH_SIGNALS is empty (Open CASCADE defines OCC_CONVERT_SIGNALS only elsewhere): FaultScope does its work.
 // The entry points that only copy numbers or free a shape (lime_tree_free, lime_tree_counts, lime_tree_fingerprint…)
 // call no Open CASCADE algorithm and go without.
@@ -56,13 +75,17 @@ private:
 };
 /// Every bridge entry point opens its `try` with this, so a crash inside Open CASCADE refuses the step instead of
 /// ending the app. The nearest `catch (const Standard_Failure&)` answers it: an op's own refusal, or the entry
-/// point's kInternalError.
-#define LIME_CATCH_FAULTS const lime_occt::FaultScope lime_fault_scope
+/// point's kInternalError. Here the timers' destructors run as the fault unwinds, so the mark only confirms them.
+#define LIME_CATCH_FAULTS \
+    const lime_occt::TimingMark lime_timing_mark; \
+    const lime_occt::FaultScope lime_fault_scope
 #else
 /// Sets the handlers once. A fault then jumps to the nearest OCC_CATCH_SIGNALS on its thread, which throws it as a
 /// Standard_Failure; a fault outside one goes to the handler that was there before, such as Rust's stack overflow check.
 void watch_faults();
+/// The mark comes first: it must exist before the setjmp in OCC_CATCH_SIGNALS so the jump finds it alive.
 #define LIME_CATCH_FAULTS \
+    const lime_occt::TimingMark lime_timing_mark; \
     lime_occt::watch_faults(); \
     OCC_CATCH_SIGNALS
 #endif
@@ -1155,6 +1178,13 @@ TopoDS_Shape build_split_face(
     std::string& error);
 
 #ifdef LIME_OCCT_TEST_HOOKS
+/// Debug builds only, for tests: 1 when a phase timer is open on this thread, plus 2 when a timed call is open on it.
+/// Between two bridge calls neither is, so 0 there says a caught fault left the timing state sound.
+int timing_open();
+/// Debug builds only, for tests: the null-edge access violation of `lime_tree_test_fault`, inside a boolean timer and a
+/// volume timer nested in it, so the fault leaves with two timers open.
+void fault_in_nested_timers(const TopoDS_Face& face);
+
 /// Debug builds only, for tests: the cheap checks of a text build next to the exact calls they stand in for, on the face nearest
 /// `point`, as JSON.
 std::string text_checks_json(const TopoDS_Shape& shape, const double point[3]);
