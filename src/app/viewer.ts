@@ -1,7 +1,8 @@
 import { assemblyView, nudgeAssembled } from "./assemblies.ts";
 import { fx } from "./fx";
 import { geomWorker, worker, state, session, type PreviewLayer, type SliceResponse } from "./state";
-import { createPrepareView } from "../prepare-view";
+import type { PrepareView } from "../prepare-view";
+import { pushToast } from "../ui/toasts";
 import { modelApi, withModel } from "./workspaces";
 import { createSliceView, type SliceView3d } from "../view3d";
 import { setPlateThumbnailCapture } from "./thumb-capture";
@@ -1394,14 +1395,50 @@ export function fitNarrow() {
 }
 
 export let view3d: SliceView3d;
-export let prepare: ReturnType<typeof createPrepareView>;
+export let prepare: PrepareView;
+
+/**
+ * Prepare's 3D view loads on its own chunk, started while the app mounts, so it is not part of the first chunk and a
+ * click on Prepare does not wait. Calls made before the chunk arrives are kept, in order, and run once the view exists.
+ */
+function mountPrepareView(canvas: HTMLCanvasElement): PrepareView {
+  let real: PrepareView | null = null;
+  const queue: (() => void)[] = [];
+  const proxy = new Proxy({} as PrepareView, {
+    get(_target, prop) {
+      if (typeof prop !== "string") return undefined;
+      return (...args: unknown[]) => {
+        const run = (view: PrepareView) => {
+          const fn = view[prop as keyof PrepareView];
+          return typeof fn === "function" ? (fn as (...a: unknown[]) => unknown).apply(view, args) : fn;
+        };
+        if (real) return run(real);
+        queue.push(() => {
+          run(real!);
+        });
+        return undefined;
+      };
+    },
+  });
+  void import("../prepare-view").then(
+    ({ createPrepareView }) => {
+      real = createPrepareView(canvas);
+      for (const job of queue.splice(0)) job();
+      if (state.stage === "prepare") real.resize();
+    },
+    (err: unknown) => {
+      pushToast(`Prepare could not load: ${err instanceof Error ? err.message : String(err)}`, "error");
+    },
+  );
+  return proxy;
+}
 
 export function mountViews() {
   const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
   const ctx = canvas.getContext("2d")!;
   view3d = createSliceView(document.querySelector<HTMLCanvasElement>("#view3d")!);
   setPlateThumbnailCapture(() => view3d.captureThumbnail());
-  prepare = createPrepareView(document.querySelector<HTMLCanvasElement>("#prepare")!);
+  prepare = mountPrepareView(document.querySelector<HTMLCanvasElement>("#prepare")!);
   flatPane = document.querySelector<HTMLElement>("#pane2d")!;
   flatMeasure = mountMeasureOverlay(flatPane);
   // The scale bar has a band under the layer, so a layer fitted to the canvas never reaches it.
