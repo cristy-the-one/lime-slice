@@ -52,7 +52,18 @@ try {
   process.exit(1);
 }
 
+function hopTrace(where: string): void {
+  const flag = process.env.LIME_PLATE_RETRY_TRACE;
+  if (!flag || flag === "0") return;
+  // wall is Date (CLOCK_REALTIME). mono is hrtime (CLOCK_MONOTONIC). A gap that shows up in wall and not in mono is a clock step.
+  const wall = Date.now();
+  const mono = Number(process.hrtime.bigint() / 1000n);
+  process.stderr.write(`plate-retry phase=hop where=${where} wall_ms=${wall} mono_us=${mono}\n`);
+}
+
 process.on("message", (msg: { id: number; method: string; arg: string; bytes?: Uint8Array }) => {
+  const traceHop = msg.method === "modelTree";
+  if (traceHop) hopTrace("worker-recv");
   try {
     let result: string | boolean;
     const mesh = msg.bytes ? withMesh(msg.arg, msg.bytes) : msg.arg;
@@ -70,7 +81,9 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
         result = engine.meshPreview(mesh) as string;
         break;
       case "modelTree":
+        hopTrace("native-start");
         result = engine.modelTree(msg.arg) as string;
+        hopTrace("native-end");
         break;
       case "sliceStart":
         result = engine.sliceStart(mesh) as string;
@@ -108,6 +121,7 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
       default:
         throw new Error("That engine call is not on this worker.");
     }
+    if (traceHop) hopTrace("worker-send");
     send({ id: msg.id, ok: true, result });
   } catch (err) {
     send({ id: msg.id, ok: false, error: err instanceof Error ? err.message : "The engine call failed." });

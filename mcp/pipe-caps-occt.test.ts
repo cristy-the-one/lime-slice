@@ -3,7 +3,7 @@
  * A profile along a curved path, and sections along a spine with 90° elbows.
  * Skips without LIME_OCCT_BRIDGE; fails in CI when it is unset. Ends with process.exit(0).
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,11 @@ process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "180";
 // The plate-mesh retry prints its time on stderr. Off unless this test (or the caller) asks.
 process.env.LIME_PLATE_RETRY_TRACE = process.env.LIME_PLATE_RETRY_TRACE ?? "1";
+// One line per Hermite fill: how many ShapeAnalysis_Surface values it built, and how many face
+// surfaces those were. The worker inherits stderr, so the count is a file the test reads. Unset
+// outside this test, the fill writes nothing.
+const fillLog = join(workspace, "hermite-fill.log");
+process.env.LIME_HERMITE_FILL_LOG = fillLog;
 
 let failed = 0;
 const failures: string[] = [];
@@ -154,9 +159,73 @@ function reportSeams(label: string, edges: ContinuityEdge[], frames: { at: V3; o
 const profile = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
 const path: V3[] = [[0, 0, 0], [15, 1, 0], [30, 4, 1], [45, 6, 1], [60, 4, 0]];
 
+interface HermiteFill { lookups: number; constructions: number; surfaces: number; ribbonCalls: number; ribbonMisses: number }
+interface PipeWall { uDegree: number; vDegree: number; uPoles: number; vPoles: number }
+
+/** Degree of the heaviest BSpline wall. The capped wall is built at degree 3 with 12, 24, 48, 96 or 192 spans until it is
+ * within 1e-4 mm of the sweep; this one is kept at 48 spans, degree 1 by 5. A wall rebuilt by SetForceApproxC1 is 14. */
+const wallDegreeBound = 5;
+
+function pipeWalls(text: string): PipeWall[] {
+  const rows: PipeWall[] = [];
+  const pattern = /phase=pipe-wall degree=(\d+)\/(\d+) poles=(\d+) x (\d+)/g;
+  for (const match of text.matchAll(pattern)) {
+    rows.push({
+      uDegree: Number(match[1]),
+      vDegree: Number(match[2]),
+      uPoles: Number(match[3]),
+      vPoles: Number(match[4]),
+    });
+  }
+  return rows;
+}
+function hermiteFills(text: string): HermiteFill[] {
+  const rows: HermiteFill[] = [];
+  const pattern = /phase=hermite-fill lookups=(\d+) constructions=(\d+) surfaces=(\d+) ribbon_calls=(\d+) ribbon_misses=(\d+)/g;
+  for (const match of text.matchAll(pattern)) {
+    rows.push({
+      lookups: Number(match[1]),
+      constructions: Number(match[2]),
+      surfaces: Number(match[3]),
+      ribbonCalls: Number(match[4]),
+      ribbonMisses: Number(match[5]),
+    });
+  }
+  return rows;
+}
+
 try {
   const flat = await call("solid_new", { feature: { kind: "sweep", path, profile, steps: 1 } });
+  const fillBefore = existsSync(fillLog) ? readFileSync(fillLog, "utf8") : "";
   const round = await call("solid_new", { feature: { kind: "sweep", path, profile, caps: "round", steps: 1 } });
+  const fillAdded = (existsSync(fillLog) ? readFileSync(fillLog, "utf8") : "").slice(fillBefore.length);
+  const fills = hermiteFills(fillAdded);
+  // One analysis per face surface per end, and that analysis is reused. A fresh
+  // ShapeAnalysis_Surface on every sample is the 8.0 slowdown: constructions then rises to the
+  // lookup count, far above the number of surfaces.
+  const bounded = fills.length >= 2 && fills.every((row) => row.surfaces >= 1 && row.constructions >= 1 && row.constructions <= row.surfaces && row.lookups > row.constructions);
+  console.log(`pipe-caps-occt uv-build ${fills.map((row) => `lookups=${row.lookups} constructions=${row.constructions} surfaces=${row.surfaces} ribbon_misses=${row.ribbonMisses}`).join("; ")}`);
+  check(
+    "the straight round-cap sweep builds at most one ShapeAnalysis_Surface per face surface per end",
+    bounded,
+    fillAdded.trim() || "(no hermite-fill line)",
+  );
+  // The capped wall is built without SetForceApproxC1 (which rebuilds a wall that is not C1 at degree
+  // 14), with more spans until it is within 1e-4 mm of the sweep, and this sweep's wall stays at degree 5.
+  const wall = pipeWalls(fillAdded)[0];
+  console.log(`pipe-caps-occt wall ${wall ? `degree=${wall.uDegree}/${wall.vDegree} poles=${wall.uPoles} x ${wall.vPoles}` : "(none)"}`);
+  check(
+    "the swept wall stays at or under the approximation bound",
+    wall !== undefined && wall.uDegree <= wallDegreeBound && wall.vDegree <= wallDegreeBound && wall.uPoles > 0 && wall.vPoles > 0,
+    wall ? `degree=${wall.uDegree}/${wall.vDegree} poles=${wall.uPoles} x ${wall.vPoles}` : "(no pipe-wall line)",
+  );
+  // The build itself has to answer. A background job here is the round-cap stall: the reply waited out
+  // the call, and a later check would only see "still running".
+  check(
+    "the round-cap solid_new answers directly, because the build itself finished",
+    round.ok === true && round.job === undefined && round.status === undefined,
+    why(round),
+  );
   const flatSolid = flat.ok === true ? solidOf(String(flat.object)) : undefined;
   const roundSolid = round.ok === true ? solidOf(String(round.object)) : undefined;
   const chordFrames = [
@@ -170,6 +239,12 @@ try {
   const g1 = seams.length === 2 && seams.every((rows) => rows.length >= 3 && rows.every((row) => row.kind === "G1" || row.kind === "G2"));
   if (!roundSolid) console.log(`pipe-caps-occt round worst seam: (no solid) ${why(round)}`);
   else reportSeams("round", edges, frames);
+  const roundWorst = seams.map((rows) => rows.reduce((worst, row) => typeof row.angleDeg === "number" ? Math.max(worst, row.angleDeg) : worst, 0));
+  check(
+    "the straight round seams stay within 0.02 degrees",
+    g1 && roundWorst.length === 2 && roundWorst.every((angle) => angle <= 0.02),
+    roundWorst.map((angle) => `${angle} deg`).join(" / "),
+  );
   check(
     "a curved profile with round caps is one closed solid, larger than the flat pipe, G1 at both seams",
     flat.ok === true && round.ok === true && flatSolid !== undefined && roundSolid !== undefined
@@ -231,6 +306,12 @@ try {
   failed += 1;
   console.error(`FAIL pipe-caps-occt threw ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
 } finally {
+  if (existsSync(fillLog)) {
+    const fills = hermiteFills(readFileSync(fillLog, "utf8"));
+    const calls = fills.reduce((sum, row) => sum + row.ribbonCalls, 0);
+    const misses = fills.reduce((sum, row) => sum + row.ribbonMisses, 0);
+    console.log(`pipe-caps-occt ribbon-walk calls=${calls} misses=${misses}`);
+  }
   rmSync(workspace, { recursive: true, force: true });
 }
 

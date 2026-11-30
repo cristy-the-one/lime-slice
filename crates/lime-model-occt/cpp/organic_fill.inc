@@ -11,6 +11,11 @@ constexpr double kHermiteAngleDeg = kContinuityAngleDeg;
 constexpr double kHermiteJump = kContinuityJump;
 constexpr int kHermiteStations = 5;
 constexpr int kHermiteRefineCap = 24;
+// A round already inside the 0.1° G1 bound keeps refining until its worst seam is within
+// 0.01°, for seven rounds and no longer. Past that, the best round under 0.1° is kept.
+// The 0.1° acceptance itself is unchanged.
+constexpr double kHermiteQualityDeg = 0.01;
+constexpr int kHermiteQualityRounds = 7;
 
 double clamp_unit(double v) {
     return std::clamp(v, -1.0, 1.0);
@@ -317,6 +322,76 @@ Handle(Geom_BSplineCurve) cubic_bezier(const gp_Pnt& q0, const gp_Pnt& q1, const
     return new Geom_BSplineCurve(poles, knots, mults, 3);
 }
 
+/// One ShapeAnalysis_Surface per face surface, on this thread, for the whole fill. Its first
+/// ValueOfUV builds an Extrema_ExtPS grid (44 by 44 on a BSpline, 300 on a degenerate iso).
+/// A fresh analysis on every Hermite sample repeated that grid. Every surface the fill touches
+/// is kept until the fill returns, then dropped. One cache per thread, because model tests
+/// run in parallel.
+struct UvCache {
+    struct Slot {
+        const Geom_Surface* key = nullptr;
+        Handle(ShapeAnalysis_Surface) analysis;
+    };
+    std::vector<Slot> slots;
+    /// Every get(), and every analysis actually built. A cache hit returns before the build,
+    /// so constructions stays at the number of distinct surfaces. Building one per sample
+    /// makes constructions catch up with lookups.
+    int lookups = 0;
+    int constructions = 0;
+    int surfaces = 0;
+    /// Ribbon samples on a round cap, and how many of them could not read the wall pcurve.
+    /// A debug count for the trace. The product path does not read it.
+    int ribbon_calls = 0;
+    int ribbon_misses = 0;
+    void clear() {
+        slots.clear();
+        lookups = 0;
+        constructions = 0;
+        surfaces = 0;
+        ribbon_calls = 0;
+        ribbon_misses = 0;
+    }
+    void note_ribbon(bool walked) {
+        ++ribbon_calls;
+        if (!walked) ++ribbon_misses;
+    }
+    /// Printed while the plate-retry trace is on, and appended to LIME_HERMITE_FILL_LOG when that
+    /// path is set. Unset, nothing is written. The pipe-caps test reads the file.
+    void log_and_clear() {
+        if (plate_retry_traced() || std::getenv("LIME_HERMITE_FILL_LOG") != nullptr) {
+            char line[192];
+            std::snprintf(line, sizeof(line),
+                "phase=hermite-fill lookups=%d constructions=%d surfaces=%d ribbon_calls=%d ribbon_misses=%d",
+                lookups, constructions, surfaces, ribbon_calls, ribbon_misses);
+            if (plate_retry_traced()) plate_retry_log(line);
+            if (const char* path = std::getenv("LIME_HERMITE_FILL_LOG"); path != nullptr && path[0] != '\0') {
+                if (std::FILE* file = std::fopen(path, "a")) {
+                    std::fprintf(file, "%s\n", line);
+                    std::fclose(file);
+                }
+            }
+        }
+        clear();
+    }
+    Handle(ShapeAnalysis_Surface) get(const Handle(Geom_Surface)& surface) {
+        ++lookups;
+        const Geom_Surface* key = surface.get();
+        for (const Slot& slot : slots) {
+            if (slot.key == key) return slot.analysis;
+        }
+        Handle(ShapeAnalysis_Surface) analysis = new ShapeAnalysis_Surface(surface);
+        ++constructions;
+        ++surfaces;
+        slots.push_back(Slot{key, analysis});
+        return analysis;
+    }
+};
+
+UvCache& uv_cache() {
+    thread_local UvCache cache;
+    return cache;
+}
+
 bool face_parameters(const TopoDS_Face& face, const gp_Pnt& world, double& u, double& v) {
     if (face.IsNull()) return false;
     TopLoc_Location loc;
@@ -325,8 +400,7 @@ bool face_parameters(const TopoDS_Face& face, const gp_Pnt& world, double& u, do
     gp_Pnt local = world;
     if (!loc.IsIdentity()) local.Transform(loc.Transformation().Inverted());
     try {
-        ShapeAnalysis_Surface analysis(surface);
-        const gp_Pnt2d uv = analysis.ValueOfUV(local, 1e-7);
+        const gp_Pnt2d uv = uv_cache().get(surface)->ValueOfUV(local, 1e-7);
         u = uv.X();
         v = uv.Y();
         return true;
@@ -1299,30 +1373,35 @@ BuiltPiece build_one_piece(
             outv = gp_Vec(point, centre);
             return true;
         }
-        const Transverse got = transverse_at(side.face, point, tangent, 0);
-        if (!got.ok) {
-            // A corner of the end wire sits on two walls. The midpoint of this edge already has the leaving direction.
-            if (side.absolute_ribbon > 0.0 && side.Ds.Magnitude() > 1e-12) {
-                gp_Vec direction = side.Ds;
-                direction.Normalize();
-                outv = direction.Multiplied(side.absolute_ribbon);
-                return true;
-            }
-            error = got.error;
-            return false;
-        }
+        // A round cap's ribbon is the wall's own outward pcurve tangent (leaving_direction), of fixed
+        // length. Projecting every sample onto the BSpline through a new Extrema grid is the same
+        // direction and, on OCCT 8, the multi-second round. One pcurve walk per sample; the grid only
+        // if that walk cannot see the edge.
         if (side.absolute_ribbon > 0.0) {
             gp_Vec direction;
-            if (!leaving_direction(side.face, point, direction)) direction = got.Ds;
-            if (!(direction.Magnitude() > 1e-12)) {
-                error = "The round cap meets the pipe, but the end face has no direction to leave from.";
-                return false;
+            const bool walked = leaving_direction(side.face, point, direction) && direction.Magnitude() > 1e-12;
+            uv_cache().note_ribbon(walked);
+            if (!walked) {
+                if (side.Ds.Magnitude() > 1e-12) {
+                    direction = side.Ds;
+                } else {
+                    const Transverse got = transverse_at(side.face, point, tangent, 0);
+                    if (!got.ok) {
+                        error = got.error;
+                        return false;
+                    }
+                    direction = got.Ds;
+                }
             }
-            // A corner sample can take the other wall's edge and flip. The midpoint of this edge is the leaving direction.
             if (side.Ds.Magnitude() > 1e-12 && direction.Dot(side.Ds) < 0.0) direction = side.Ds;
             direction.Normalize();
             outv = direction.Multiplied(side.absolute_ribbon);
             return true;
+        }
+        const Transverse got = transverse_at(side.face, point, tangent, 0);
+        if (!got.ok) {
+            error = got.error;
+            return false;
         }
         const double g = std::max(point.Distance(centre), 1e-6);
         outv = got.Ds.Multiplied(side.tension * g);
@@ -1764,6 +1843,11 @@ TopoDS_Shape fill_hermite_patch(
     const gp_Pnt* apex,
     double ribbon,
     std::string& error) {
+    struct ClearUv {
+        ClearUv() { uv_cache().clear(); }
+        ~ClearUv() { uv_cache().log_and_clear(); }
+    };
+    [[maybe_unused]] ClearUv clear_uv;
     const int count = static_cast<int>(curves.size());
     if (count < 3 || count > 20 || static_cast<int>(faces.size()) != count || static_cast<int>(orders.size()) != count) {
         error = "A patch needs between 2 and 20 boundary curves or edges.";
@@ -1954,21 +2038,53 @@ TopoDS_Shape fill_hermite_patch(
     std::vector<EdgeReport> reports;
     bool too_short = false;
     std::vector<BuiltPiece> pieces;
+    std::vector<BuiltPiece> best_pieces;
+    std::vector<EdgeReport> best_reports;
+    double best_angle = 1e300;
+    int best_round = -1;
+    const auto hermite_start = std::chrono::steady_clock::now();
+    // The best G1 round so far is the answer whenever a later round ends the chase without one: a round that fails, or
+    // a piece that no longer builds, never throws away a round that already met the seam bound.
+    const auto keep_best = [&]() {
+        pieces = best_pieces;
+        reports = best_reports;
+        error.clear();
+        if (plate_retry_traced()) {
+            char kept[96];
+            std::snprintf(kept, sizeof(kept), "phase=hermite-keep n=%d angle=%.4f", best_round, best_angle);
+            plate_retry_log(kept);
+        }
+        note_last_fill(reports, best_round, false);
+    };
     for (int round = 0; round <= kHermiteRefineCap; ++round) {
+        const auto round_start = std::chrono::steady_clock::now();
         pieces.clear();
         reports.clear();
         bool failed = false;
+        bool refined = false;
+        bool built = true;
         error.clear();
         for (int i = 0; i < count; ++i) {
             BuiltPiece piece = build_one_piece(i, count, sides, splits, centre, centre_normal, min_degree, guides_of[static_cast<size_t>(i)], max_radius, error);
-            if (piece.face.IsNull()) return {};
+            if (piece.face.IsNull()) {
+                built = false;
+                break;
+            }
             pieces.push_back(piece);
+        }
+        if (!built) {
+            if (best_round < 0) return {};
+            keep_best();
+            break;
         }
         auto consider = [&](EdgeReport report, const Handle(Geom_BSplineCurve)& along, std::vector<double>& extra) {
             report.fail = edge_fails(report);
-            if (report.fail) {
-                failed = true;
-                if (!push_knot(extra, along, report.worst_frac, too_short) && too_short) report.short_span = true;
+            // A seam inside 0.1° still takes another knot while it is outside 0.01°.
+            const bool chase = report.asked >= 1 && report.angle > kHermiteQualityDeg;
+            if (report.fail) failed = true;
+            if (report.fail || chase) {
+                if (push_knot(extra, along, report.worst_frac, too_short)) refined = true;
+                else if (too_short) report.short_span = true;
             }
             reports.push_back(report);
         };
@@ -2050,13 +2166,41 @@ TopoDS_Shape fill_hermite_patch(
             max_angle = std::max(max_angle, report.angle);
             max_jump = std::max(max_jump, report.jump);
         }
-        if (!failed || too_short || round == kHermiteRefineCap || past_deadline()) {
-            note_last_fill(reports, round, failed);
-            if (failed) {
-                error = past_deadline() ? deadline_message() : refusal_sentence(reports, sides);
-                return {};
-            }
+        if (plate_retry_traced()) {
+            char line[128];
+            std::snprintf(line, sizeof(line),
+                "phase=hermite-round n=%d failed=%d gap=%.4f angle=%.4f us=%lld total_us=%lld",
+                round, failed ? 1 : 0, max_gap, max_angle,
+                steady_us(round_start, std::chrono::steady_clock::now()),
+                steady_us(hermite_start, std::chrono::steady_clock::now()));
+            plate_retry_log(line);
+        }
+#ifdef LIME_OCCT_TEST_HOOKS
+        // Debug tests only (tests/hermite_best_round.rs): this round counts as failed.
+        if (g_hermite_fail_from_round >= 0 && round >= g_hermite_fail_from_round) failed = true;
+#endif
+        const bool g1 = !failed;
+        if (g1 && max_angle < best_angle) {
+            best_angle = max_angle;
+            best_pieces = pieces;
+            best_reports = reports;
+            best_round = round;
+        }
+        // Seven rounds chase 0.01°. The round that is kept is the best one still under 0.1°.
+        const bool quality = g1 && max_angle <= kHermiteQualityDeg;
+        const bool stop_chase = g1 && (quality || round + 1 >= kHermiteQualityRounds || too_short || !refined || past_deadline());
+        if (stop_chase) {
+            keep_best();
             break;
+        }
+        if (!g1 && (too_short || round == kHermiteRefineCap || past_deadline())) {
+            if (best_round >= 0) {
+                keep_best();
+                break;
+            }
+            note_last_fill(reports, round, failed);
+            error = past_deadline() ? deadline_message() : refusal_sentence(reports, sides);
+            return {};
         }
     }
     TopoDS_Shape acc = current;
@@ -2079,6 +2223,11 @@ TopoDS_Shape fill_hermite_blend(
     double tension_a,
     double tension_b,
     std::string& error) {
+    struct ClearUv {
+        ClearUv() { uv_cache().clear(); }
+        ~ClearUv() { uv_cache().log_and_clear(); }
+    };
+    [[maybe_unused]] ClearUv clear_uv;
     if (a.IsNull() || b.IsNull()) {
         error = "A blend needs two open edges or chains. Pick one chain on each sheet.";
         return {};

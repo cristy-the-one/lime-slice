@@ -186,7 +186,16 @@ const MOVE_SNAP_MM = 1;
 /** A snapped move is sent for any change this size or more, so it lands exactly instead of stopping 0.02 mm short. */
 const SNAP_SEND_MM = 1e-9;
 
-export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
+/**
+ * Capture-phase key listeners, registered by the app while the views mount, before its other window listeners.
+ * Measure's Escape is first, then the Ctrl-grab key, which is the order `createPrepareView` used to register them.
+ */
+export interface PrepareKeySlots {
+  measureKey(handler: (ev: KeyboardEvent) => void): void;
+  grabKey(handler: (ev: KeyboardEvent) => void): void;
+}
+
+export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySlots): PrepareView {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   const dpr = () => window.devicePixelRatio || 1;
   renderer.setPixelRatio(dpr());
@@ -647,6 +656,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
   }
 
   pointMeasure = mountPointMeasure({
+    listenKey: keys?.measureKey,
     canvas,
     camera,
     raycaster,
@@ -1748,7 +1758,7 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     lastPointer = null;
     setGrabHint(false);
   });
-  window.addEventListener("keydown", (ev) => {
+  const onGrabKey = (ev: KeyboardEvent) => {
     if (grabPointer !== null) {
       const axis = rotateGrab ? grabAxisForKey(ev.key) : null;
       if (ev.key !== "Escape" && !axis) return;
@@ -1762,7 +1772,9 @@ export function createPrepareView(canvas: HTMLCanvasElement): PrepareView {
     if (ev.key === "Control" || ev.key === "Meta") {
       if (lastPointer && !drag && !brush && stroke === null) setGrabHint(grabOver({ ...lastPointer, ctrlKey: true, metaKey: false, altKey: ev.altKey }));
     }
-  }, true);
+  };
+  if (keys) keys.grabKey(onGrabKey);
+  else window.addEventListener("keydown", onGrabKey, true);
   window.addEventListener("keyup", (ev) => {
     if (ev.key === "Control" || ev.key === "Meta") setGrabHint(false);
   });

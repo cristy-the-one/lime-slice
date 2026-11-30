@@ -187,6 +187,12 @@ pub(super) enum Request {
         #[serde(default)]
         edges: Vec<i32>,
     },
+    /// Debug builds only. Both volume paths on the solid `node` holds, with the hex bits of each mass.
+    #[cfg(lime_occt_test_hooks)]
+    VolumePaths {
+        key: String,
+        node: NodeId,
+    },
     Drop {
         key: String,
         node: NodeId,
@@ -255,8 +261,18 @@ pub(super) enum Request {
     },
     /// Debug builds only: an access violation inside Open CASCADE on purpose, on step `node`'s solid, answered as the
     /// refusal any such crash gets (`tests/kernel_fault.rs`).
+    /// With `nested`, the fault leaves with two phase timers open.
     #[cfg(lime_occt_test_hooks)]
-    TestFault { key: String, node: NodeId },
+    TestFault {
+        key: String,
+        node: NodeId,
+        #[serde(default)]
+        nested: bool,
+    },
+    /// Debug builds only: whether a phase timer (`timerOpen`) or a timed call (`callOpen`) is open on this thread at a
+    /// bridge entry point. Neither should be, after any call has returned (`tests/kernel_fault.rs`).
+    #[cfg(lime_occt_test_hooks)]
+    TestTiming,
     /// Debug builds only (text milestone 4): a font file built in code, base64, for a test that adds it. `variable` is the
     /// weight axis's minimum and maximum.
     #[cfg(lime_occt_test_hooks)]

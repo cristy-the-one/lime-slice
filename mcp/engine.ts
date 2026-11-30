@@ -357,6 +357,9 @@ class EngineWorker {
       process.stderr.write(chunk);
     });
     child.on("message", (msg: { id: number; ok: boolean; result?: unknown; error?: string }) => {
+      if (process.env.LIME_PLATE_RETRY_TRACE && process.env.LIME_PLATE_RETRY_TRACE !== "0") {
+        process.stderr.write(`plate-retry phase=hop where=parent-recv wall_ms=${Date.now()} mono_us=${Number(process.hrtime.bigint() / 1000n)}\n`);
+      }
       if (generation !== this.generation) return;
       if (msg.id === -1) {
         fail(new ProtocolError(msg.error || "The in-process engine did not load."));
@@ -425,6 +428,9 @@ class EngineWorker {
           reject(err);
         },
       });
+      if (method === "modelTree" && process.env.LIME_PLATE_RETRY_TRACE && process.env.LIME_PLATE_RETRY_TRACE !== "0") {
+        process.stderr.write(`plate-retry phase=hop where=parent-send wall_ms=${Date.now()} mono_us=${Number(process.hrtime.bigint() / 1000n)}\n`);
+      }
       child.send({ id, method, arg, bytes });
     });
   }
