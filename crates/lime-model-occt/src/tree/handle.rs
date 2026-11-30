@@ -314,6 +314,12 @@ impl Store {
                     .map_err(Failure::Message)?;
                 Ok(Answer::Plain(format!(r#"{{"exactVolumeMm3":{text}}}"#)))
             }
+            #[cfg(lime_occt_test_hooks)]
+            Request::VolumePaths { key, node } => {
+                self.ensure(&key, node)?;
+                let text = doc_in(&mut self.docs, &key)?.shape(node).volume_paths_json();
+                Ok(Answer::Plain(text))
+            }
             Request::Drop { key, node } => self.drop_branch(key, node),
             Request::Close { key } => {
                 if self.names_tool(&key, None) {

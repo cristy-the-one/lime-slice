@@ -177,6 +177,12 @@ pub(super) enum Request {
         key: String,
         node: NodeId,
     },
+    /// Debug builds only. Both volume paths on the solid `node` holds, with the hex bits of each mass.
+    #[cfg(lime_occt_test_hooks)]
+    VolumePaths {
+        key: String,
+        node: NodeId,
+    },
     Drop {
         key: String,
         node: NodeId,

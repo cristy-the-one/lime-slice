@@ -4263,6 +4263,21 @@ char* lime_tree_test_last_fill() {
     return alloc(last_fill_report());
 }
 
+/// Debug builds only. Both volume paths on the solid the step holds, as JSON.
+char* lime_tree_test_volume_paths(const LimeShape* shape) {
+    try {
+        LIME_CATCH_FAULTS;
+        if (shape == nullptr || shape->held.shape.IsNull()) {
+            return alloc("{\"error\":\"no shape\"}");
+        }
+        return alloc(volume_paths_json(shape->held.shape, shape->held.volume));
+    } catch (const Standard_Failure&) {
+        return alloc("{\"error\":\"volume paths failed\"}");
+    } catch (...) {
+        return alloc("{\"error\":\"volume paths failed\"}");
+    }
+}
+
 LimeShape* lime_tree_test_nurbs(const LimeShape* shape, char** error) {
     try {
         LIME_CATCH_FAULTS;
