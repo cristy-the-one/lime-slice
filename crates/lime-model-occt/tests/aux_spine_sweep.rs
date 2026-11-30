@@ -1,4 +1,5 @@
-//! Sweeps along an auxiliary spine, checked by value: the user's curvilinear choice on a straight spine.
+//! Sweeps along an auxiliary spine, checked by value: the user's curvilinear choice on a straight spine, and a curved
+//! spine whose frame comes from Open CASCADE's `GeomFill_GuideTrihedronAC::D2`.
 //! `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
 
 use serde_json::{json, Value};
@@ -188,5 +189,76 @@ fn a_user_guide_on_a_straight_spine_keeps_curvilinear_equivalence() {
     assert!(
         (curvilinear_volume - predicted_volume).abs() <= 1e-4 * predicted_volume,
         "curvilinear guide law: {curvilinear_volume} mm³, want {predicted_volume:.4} (planar gives {planar_volume})"
+    );
+}
+
+/// A curved spine with a curved auxiliary spine, curvilinear and without contact: the frame comes from
+/// `GeomFill_GuideTrihedronAC`, and the sweep's approximation asks it for second derivatives (D2).
+///
+/// Why this reaches D2: `BRepFill_PipeShell::Set(guide, curvilinear = true, BRepFill_NoContact)` builds a
+/// `GeomFill_LocationGuide` over `GeomFill_GuideTrihedronAC`, without rotation. `BRepFill_Sweep` asks for C2 unless a
+/// spine edge is less smooth (`CorrectApproxParameters`); an arc of a circle is CN, so C2 stays. `GeomFill_Sweep::BuildAll`
+/// then runs `Approx_SweepApproximation::Perform` at C2, which calls `GeomFill_SweepFunction::D2` and evaluates order 2,
+/// and that calls `GeomFill_LocationGuide::D2`, which calls `GeomFill_GuideTrihedronAC::D2`. 7.9.2's D2 answers false, so
+/// it approximates at C1; 8.0.2's answers true (OCCT #1182), so the approximation trusts it.
+///
+/// What the patch changes here: unpatched 8.0.2 uses TN.SquareMagnitude() (always 1, TN is a unit vector) where the
+/// binormal's second derivative needs DTN.SquareMagnitude(). Between two concentric arcs the binormal stays vertical, so
+/// DTN is 0 and the unpatched D2 adds a whole -TN to D2BiNormal. tools/occt/install.py records what that did to the same
+/// kind of sweep on a straight spine: 1421.6 mm³ instead of 1440. This test is argued, not run, against an unpatched
+/// kernel.
+///
+/// By value: the spine is a quarter circle of radius 30 mm and the guide the concentric quarter circle of radius 40 mm. At
+/// the same fraction of their lengths both are at the same angle, so the normal is radial and the 6 mm square stands
+/// square to the spine all the way round. Pappus: 36 x (pi / 2) x 30 = 1696.460033 mm³.
+#[test]
+fn a_curved_guide_sweep_through_guide_trihedron_ac_d2_keeps_its_volume() {
+    if !has_occt() {
+        return;
+    }
+    let arc = |r: f64| {
+        let h = r / 2f64.sqrt();
+        json!({
+            "kind": "segments",
+            "start": [r, 0.0, 0.0],
+            "segments": [{ "kind": "arc", "through": [h, h, 0.0], "to": [0.0, r, 0.0] }]
+        })
+    };
+    let reply = open(
+        "aux-arc-ac",
+        json!({
+            "kind": "sweep",
+            "op": "fuse",
+            "sections": [{
+                "origin": [30.0, 0.0, 0.0],
+                "turn": [90.0, 0.0, 0.0],
+                "profile": [[-3.0, -3.0], [3.0, -3.0], [3.0, 3.0], [-3.0, 3.0]]
+            }],
+            "spine": arc(30.0),
+            "mode": { "kind": "auxSpine", "spine": arc(40.0), "curvilinear": true, "keepContact": false }
+        }),
+    );
+    let volume = reply["volumeMm3"].as_f64().expect("volume");
+    let want = SIDE * SIDE * (PI / 2.0) * 30.0;
+    let area = |z: f64| {
+        let section = call(json!({
+            "call": "section", "key": "aux-arc-ac", "node": 0, "origin": [0.0, 0.0, z], "normal": [0.0, 0.0, 1.0],
+            "frame": [0.0, 0.0, z, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        }));
+        assert!(section.get("error").is_none(), "{section}");
+        section["areaMm2"].as_f64().expect("areaMm2")
+    };
+    // The cut at mid-height is the quarter annulus 27 to 33 mm: (pi / 4) (33² - 27²) = 282.743339 mm².
+    let mid = area(0.0);
+    close("aux-arc-ac");
+    println!("AUX-ARC {volume:.6} mm³ (Pappus {want:.6}), mid cut {mid:.6} mm²");
+    assert!(
+        (volume - want).abs() <= 1e-4 * want,
+        "a square swept a quarter turn between concentric arcs: {volume} mm³, want {want:.6} (Pappus)"
+    );
+    let annulus = PI / 4.0 * (33.0f64.powi(2) - 27.0f64.powi(2));
+    assert!(
+        (mid - annulus).abs() <= 1e-3 * annulus,
+        "mid cut {mid} mm², want {annulus:.6}"
     );
 }
