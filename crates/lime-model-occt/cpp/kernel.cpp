@@ -11675,17 +11675,67 @@ bool spine_is_one_line(const TopoDS_Wire& spine) {
 }  // namespace
 
 #ifdef LIME_OCCT_TEST_HOOKS
-/// Debug tests only: the last capped pipe wall built on this thread. The bounded build's ErrorOnSurface, whether the
-/// unbounded build replaced it (1) or not (0), and the kept wall's U and V degrees. Read by
-/// lime_model_occt_test_last_pipe_wall (tests/pipe_wall_error.rs).
-thread_local double g_last_pipe_wall[4] = {-1.0, -1.0, -1.0, -1.0};
+/// Debug tests only: the last capped pipe wall built on this thread. The kept build's ErrorOnSurface, its span limit
+/// (0 for Open CASCADE's own limits), the heaviest wall face's U and V degrees, the largest crease across a C0 knot of
+/// the wall in degrees (wall_kink_deg), and how many builds it took. Read by lime_model_occt_test_last_pipe_wall
+/// (tests/pipe_wall_error.rs).
+thread_local double g_last_pipe_wall[6] = {-1.0, -1.0, -1.0, -1.0, -1.0, -1.0};
 #endif
 
 namespace {
 
+#ifdef LIME_OCCT_TEST_HOOKS
+/// The largest turn of the surface normal, in degrees, across any interior knot of a BSpline face in `shape` where
+/// the face is only C0 (the knot's multiplicity reaches the degree). 0 when every face is C1 across its knots. Seven
+/// samples along each such knot line, each side read just off the knot.
+double wall_kink_deg(const TopoDS_Shape& shape) {
+    double worst = 0.0;
+    for (TopExp_Explorer explorer(shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
+        TopLoc_Location loc;
+        Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(explorer.Current()), loc);
+        if (const Handle(Geom_RectangularTrimmedSurface) trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface); !trimmed.IsNull()) {
+            surface = trimmed->BasisSurface();
+        }
+        const Handle(Geom_BSplineSurface) spline = Handle(Geom_BSplineSurface)::DownCast(surface);
+        if (spline.IsNull()) continue;
+        double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+        spline->Bounds(u0, u1, v0, v1);
+        const auto normal_at = [&](double u, double v, gp_Vec& n) {
+            gp_Pnt p;
+            gp_Vec du, dv;
+            spline->D1(u, v, p, du, dv);
+            n = du.Crossed(dv);
+            return n.Magnitude() > 1e-12;
+        };
+        for (int along_u = 0; along_u < 2; ++along_u) {
+            const int degree = along_u ? spline->UDegree() : spline->VDegree();
+            const int knots = along_u ? spline->NbUKnots() : spline->NbVKnots();
+            const double lo = along_u ? u0 : v0;
+            const double hi = along_u ? u1 : v1;
+            const double other_lo = along_u ? v0 : u0;
+            const double other_hi = along_u ? v1 : u1;
+            const double step = 1e-7 * (hi - lo);
+            for (int k = 2; k < knots; ++k) {
+                const int mult = along_u ? spline->UMultiplicity(k) : spline->VMultiplicity(k);
+                if (mult < degree) continue;
+                const double at = along_u ? spline->UKnot(k) : spline->VKnot(k);
+                for (int i = 0; i < 7; ++i) {
+                    const double w = other_lo + (other_hi - other_lo) * (static_cast<double>(i) + 0.5) / 7.0;
+                    gp_Vec before, after;
+                    const bool ok = along_u ? (normal_at(at - step, w, before) && normal_at(at + step, w, after))
+                                            : (normal_at(w, at - step, before) && normal_at(w, at + step, after));
+                    if (ok) worst = std::max(worst, before.Angle(after) * 180.0 / kPi);
+                }
+            }
+        }
+    }
+    return worst;
+}
+#endif
+
 /// The heaviest BSpline wall of a capped pipe. The plate-retry trace and LIME_HERMITE_FILL_LOG
 /// read it. Unset, nothing is written.
-void log_pipe_wall(const TopoDS_Shape& shape, double bounded_error, bool unbounded) {
+void log_pipe_wall(const TopoDS_Shape& shape, double wall_error, int spans, int builds) {
     const bool traced = plate_retry_traced();
     const char* path = std::getenv("LIME_HERMITE_FILL_LOG");
     const bool logged = traced || (path != nullptr && path[0] != '\0');
@@ -11716,15 +11766,17 @@ void log_pipe_wall(const TopoDS_Shape& shape, double bounded_error, bool unbound
         v_poles = nv;
     }
 #ifdef LIME_OCCT_TEST_HOOKS
-    g_last_pipe_wall[0] = bounded_error;
-    g_last_pipe_wall[1] = unbounded ? 1.0 : 0.0;
+    g_last_pipe_wall[0] = wall_error;
+    g_last_pipe_wall[1] = static_cast<double>(spans);
     g_last_pipe_wall[2] = static_cast<double>(u_degree);
     g_last_pipe_wall[3] = static_cast<double>(v_degree);
+    g_last_pipe_wall[4] = wall_kink_deg(shape);
+    g_last_pipe_wall[5] = static_cast<double>(builds);
 #endif
     if (!logged) return;
     char line[192];
-    std::snprintf(line, sizeof(line), "phase=pipe-wall degree=%d/%d poles=%d x %d bounded-error=%.6g wall=%s", u_degree, v_degree,
-                  u_poles, v_poles, bounded_error, unbounded ? "unbounded" : "bounded");
+    std::snprintf(line, sizeof(line), "phase=pipe-wall degree=%d/%d poles=%d x %d error=%.6g spans=%d builds=%d", u_degree,
+                  v_degree, u_poles, v_poles, wall_error, spans, builds);
     if (traced) plate_retry_log(line);
     if (path != nullptr && path[0] != '\0') {
         if (std::FILE* file = std::fopen(path, "a")) {
@@ -11817,60 +11869,71 @@ TopoDS_Shape pipe_solid_from_wires(
     TopoDS_Wire cap_last;
     try {
         Handle(Message_ProgressIndicator) watch;
-        const auto build = [&](BRepOffsetAPI_MakePipeShell& pipe, bool bounded) {
+        // `segments` 0 is Open CASCADE's own approximation limits; otherwise degree 3 and at most that many spans.
+        const auto build = [&](BRepOffsetAPI_MakePipeShell& pipe, int segments) {
             if (apply_caps) {
                 // The default angular tolerance is 0.01 rad (0.57 degrees), wider than the 0.1 degree seam bound.
                 pipe.SetTolerance(1e-6, 1e-6, 1e-4);
-                pipe.SetForceApproxC1(true);
             }
-            if (bounded) {
-                // 8.0.2's first approximation of this sweep is not C1 in V, so SetForceApproxC1 rebuilds
-                // the wall through GeomConvert_ApproxSurface at a hardcoded degree 14 (15 by 210 poles on
-                // the straight square). 7.9.2's first approximation is already C1, degree 3 in U and 11 in
-                // V (4 by 132). These two caps belong to that first approximation. Degree 3 and 12 spans
-                // keep it C1, so the degree-14 rebuild does not run, and the wall comes out degree 3 in U
-                // and 5 in V (4 by 50 poles). SetMaxDegree does not force V down to 3. Fewer than 12 spans,
-                // or 48 and above (including the 132 of the 7.9.2 wall), make the first approximation miss
-                // C1 and fall back to degree 14.
+            if (segments > 0) {
                 pipe.SetMaxDegree(3);
-                pipe.SetMaxSegments(12);
+                pipe.SetMaxSegments(segments);
             }
-            PlatePhase phase(!apply_caps ? "pipe-build" : bounded ? "pipe-build-capped" : "pipe-build-unbounded");
+            PlatePhase phase(!apply_caps ? "pipe-build" : segments > 0 ? "pipe-build-capped" : "pipe-build-unbounded");
             pipe.Build(deadline_range(watch));
         };
-        build(*made, apply_caps);
+        // A capped wall is approximated at degree 3 with 12 spans, then 24, 48, 96 and 192, and the first whose
+        // ErrorOnSurface is within kPipeWallErrorMm is kept; after those, Open CASCADE's own limits.
+        //
+        // No SetForceApproxC1. With it, a wall that is not C1 along the spine is rebuilt through
+        // GeomConvert_ApproxSurface at degree 14 (GeomFill_Sweep::Build), and ErrorOnSurface becomes that rebuild's
+        // tolerance, exactly 1e-4, in place of the first approximation's measured error. The walls here are not C1
+        // along the spine wherever the spine's own interpolation knots are: the corrected Frenet frame turns at a
+        // different rate on each side, and the uncapped sweep, built with Open CASCADE's defaults, has the same crease
+        // (6.45 degrees on the curved round-cap pipe's spline, 0.06 degrees on a helix). So with it every helix and
+        // that spline went through the rebuild whatever the span limit (96 spans still gave degree 14), and a 12-span
+        // first approximation that missed the sweep was rebuilt faithfully, unmeasured: a two-turn helix with point
+        // caps measured 1324.8 mm³ against 1648.8. Without it ErrorOnSurface is Approx_SweepApproximation's own
+        // largest error on the trajectory of each section pole, and by the convex hull of the poles it bounds the
+        // wall's distance from the sweep. The kept wall is degree 5 or under along the spine (SetMaxDegree does not
+        // hold V to 3) and its own creases are the uncapped sweep's.
+        //
+        // The limit is kContinuityGapMm, the largest gap a round cap's seam may leave (round_seam_ok), and the 1e-4
+        // Open CASCADE asks of its own C1 rebuild: a wall may stray from the sweep no further than either allows.
+        constexpr double kPipeWallErrorMm = kContinuityGapMm;
+        constexpr int kWallSpans[] = {12, 24, 48, 96, 192, 0};
+        double wall_error = -1.0;
+        int wall_spans = -1;
+        int wall_builds = 0;
+        if (!apply_caps) {
+            build(*made, 0);
+        } else {
+            std::unique_ptr<BRepOffsetAPI_MakePipeShell> best;
+            for (const int spans : kWallSpans) {
+                if (wall_builds > 0 && past_deadline()) break;
+                auto attempt = wall_builds == 0 ? std::move(made) : std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
+                if (wall_builds > 0 && !configure(*attempt)) break;
+                build(*attempt, spans);
+                wall_builds += 1;
+                if (!attempt->IsDone() || attempt->Shape().IsNull()) continue;
+                const double measured = attempt->ErrorOnSurface();
+                if (best == nullptr || measured < wall_error) {
+                    best = std::move(attempt);
+                    wall_error = measured;
+                    wall_spans = spans;
+                }
+                if (wall_error <= kPipeWallErrorMm) break;
+            }
+            // A build that fails leaves no error behind when another build is kept.
+            if (best != nullptr) error.clear();
+            made = best != nullptr ? std::move(best) : std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
+        }
         if (!made->IsDone() || made->Shape().IsNull()) {
             error = past_deadline() ? deadline_message()
                                     : "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
             return {};
         }
-        if (apply_caps) {
-            // The bounds above can leave a wall far from the sweep: a 360 degree twist of a 4 mm square along 40 mm
-            // came out 0.66 mm off, and its round-capped solid measured 607.6 mm³, less than the 640 mm³ bare pipe.
-            // ErrorOnSurface is the approximation's own largest error. Over kPipeWallErrorMm the wall is built again
-            // without the bounds. The limit is kContinuityGapMm, the largest gap a round cap's seam may leave
-            // (round_seam_ok), which is also the 1e-4 Open CASCADE asks of its own C1 rebuild of a wall
-            // (GeomFill_Sweep::Build, the degree-14 GeomConvert_ApproxSurface): a bounded wall may stray from the
-            // sweep no further than the unbounded path's rebuild may. When that rebuild runs inside the bounded
-            // build, Open CASCADE reports its tolerance, exactly 1e-4, in place of the first approximation's error, so
-            // such a wall passes here unmeasured.
-            constexpr double kPipeWallErrorMm = kContinuityGapMm;
-            const double bounded_error = made->ErrorOnSurface();
-            bool unbounded = false;
-            if (!(bounded_error <= kPipeWallErrorMm) && !past_deadline()) {
-                auto again = std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
-                if (configure(*again)) {
-                    build(*again, false);
-                    if (again->IsDone() && !again->Shape().IsNull()) {
-                        made = std::move(again);
-                        unbounded = true;
-                    }
-                }
-                // An unbounded build that fails keeps the bounded wall, whose seams are still measured below.
-                error.clear();
-            }
-            log_pipe_wall(made->Shape(), bounded_error, unbounded);
-        }
+        if (apply_caps) log_pipe_wall(made->Shape(), wall_error, wall_spans, wall_builds);
         BRepOffsetAPI_MakePipeShell& pipe = *made;
         if (!apply_caps) {
             if (!pipe.MakeSolid()) {
@@ -14822,10 +14885,10 @@ extern "C" void lime_model_occt_test_reverse_blend_ribbon(int side) {
     lime_occt::g_blend_reverse_side = side;
 }
 
-/// The last capped pipe wall built on this thread: the bounded build's ErrorOnSurface, 1 when the unbounded build
-/// replaced it, and the kept wall's U and V degrees. -1 in each before any capped pipe.
-extern "C" void lime_model_occt_test_last_pipe_wall(double out[4]) {
-    for (int i = 0; i < 4; ++i) out[i] = lime_occt::g_last_pipe_wall[i];
+/// The last capped pipe wall built on this thread: the kept build's ErrorOnSurface, its span limit (0 for Open CASCADE's
+/// own), the wall's U and V degrees, its largest crease in degrees, and the number of builds. -1 in each before any.
+extern "C" void lime_model_occt_test_last_pipe_wall(double out[6]) {
+    for (int i = 0; i < 6; ++i) out[i] = lime_occt::g_last_pipe_wall[i];
 }
 
 /// Every Hermite patch round from `round` on counts as failed, on this thread. -1 clears it.

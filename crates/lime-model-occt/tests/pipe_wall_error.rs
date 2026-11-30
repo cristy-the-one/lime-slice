@@ -1,35 +1,43 @@
-//! A capped pipe's wall is approximated with bounds (degree 3, 12 spans) so 8.0.2 does not rebuild it at degree 14.
-//! Its ErrorOnSurface says how far that wall strays from the sweep. Over 1e-4 mm the wall is built again without the
-//! bounds (cpp/kernel.cpp, `pipe_solid_from_wires`).
+//! A capped pipe's wall is approximated at degree 3 with 12 spans, then 24, 48, 96 and 192, and the first wall whose
+//! ErrorOnSurface is within 1e-4 mm of the sweep is kept; after those, Open CASCADE's own limits (cpp/kernel.cpp,
+//! `pipe_solid_from_wires`). Without SetForceApproxC1, ErrorOnSurface is the approximation's own measured error, not
+//! the 1e-4 a degree-14 rebuild used to write over it.
 //!
 //! Point caps make the volume exact: a point cap is a pyramid on the end face, 0.97 times the end's reach high, so two
-//! of them on a 4 mm square add 2 x 16 x 0.97 x 2 sqrt(2) / 3 = 29.264791 mm³ to the swept wall.
-//! `lime_model_occt_test_last_pipe_wall` is a debug-build hook: the bounded build's ErrorOnSurface, whether the unbounded
-//! build replaced it, and the kept wall's degrees. `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
+//! of them on a 4 mm square, square to the spine, add 2 x 16 x 0.97 x 2 sqrt(2) / 3 = 29.264793 mm³ to the swept wall.
+//! The bare pipe (no caps) is built with Open CASCADE's defaults, within its own 1e-4 mm of the sweep. A 4 mm square has
+//! as many millimetres of perimeter as square millimetres of area, so a wall within 1e-4 mm moves the volume by at most
+//! 1e-4 of it; two such walls (the bare one and the capped one) give the tolerance 2e-4 of the volume used below.
+//! `lime_model_occt_test_last_pipe_wall` is a debug-build hook: the kept wall's ErrorOnSurface, its span limit (0 for
+//! Open CASCADE's own), its degrees, its largest crease, and how many builds it took. `LIME_REQUIRE_OCCT=1` makes a
+//! missing kernel a failure.
 
 #![cfg(lime_occt_test_hooks)]
 
 use serde_json::{json, Value};
+use std::f64::consts::PI;
 
 extern "C" {
     fn lime_model_occt_test_last_pipe_wall(out: *mut f64);
 }
 
 struct Wall {
-    bounded_error: f64,
-    unbounded: bool,
+    error: f64,
+    spans: f64,
     u_degree: f64,
     v_degree: f64,
+    builds: f64,
 }
 
 fn last_wall() -> Wall {
-    let mut out = [0.0f64; 4];
+    let mut out = [0.0f64; 6];
     unsafe { lime_model_occt_test_last_pipe_wall(out.as_mut_ptr()) };
     Wall {
-        bounded_error: out[0],
-        unbounded: out[1] == 1.0,
+        error: out[0],
+        spans: out[1],
         u_degree: out[2],
         v_degree: out[3],
+        builds: out[5],
     }
 }
 
@@ -67,101 +75,246 @@ fn two_point_caps() -> f64 {
     2.0 * SQUARE_AREA * 0.97 * 2.0 * 2f64.sqrt() / 3.0
 }
 
-fn twist(degrees: f64, caps: Option<&str>) -> Value {
-    let mut feature = json!({
-        "kind": "sweep",
-        "op": "fuse",
-        "sections": [{
-            "origin": [0.0, 0.0, 0.0],
-            "turn": [0.0, 0.0, 0.0],
-            "profile": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]]
-        }],
-        "spine": { "kind": "segments", "start": [0.0, 0.0, 0.0], "segments": [{ "kind": "line", "to": [0.0, 0.0, 40.0] }] },
-        "twistDeg": degrees
-    });
+/// The kept wall was measured (the hook fired), is within 1e-4 mm of the sweep, and is degree 5 or under: the bound
+/// mcp/pipe-caps-occt.test.ts asks of the curved round-cap wall.
+fn assert_wall_kept(name: &str, wall: &Wall) {
+    assert!(
+        wall.error >= 0.0 && wall.u_degree >= 1.0 && wall.builds >= 1.0,
+        "{name}: the wall hook did not fire"
+    );
+    assert!(
+        wall.error <= 1e-4,
+        "{name}: the kept wall is {} mm off the sweep",
+        wall.error
+    );
+    assert!(
+        wall.u_degree <= 5.0 && wall.v_degree <= 5.0,
+        "{name}: wall degree {}/{}",
+        wall.u_degree,
+        wall.v_degree
+    );
+}
+
+fn capped(mut feature: Value, caps: Option<&str>, cap_length: Option<f64>) -> Value {
     if let Some(cap) = caps {
         feature["capStart"] = json!(cap);
         feature["capEnd"] = json!(cap);
     }
+    if let Some(length) = cap_length {
+        feature["capLength"] = json!(length);
+    }
     feature
 }
 
-/// A full turn of twist on a 4 mm square along 40 mm, point caps. The bounded wall strays 0.66 mm from the sweep (its
-/// ErrorOnSurface), and before this fix the solid measured 607.497 mm³: less than the 640 mm³ of the bare twisted pipe.
-/// Built again without the bounds it is 640 + 29.264791 = 669.264791 mm³ (Cavalieri: every cut across the spine is the
-/// square). The tolerance, 1e-5 of the volume, is 20 times the bare pipe's own miss on 8.0.2 (640.000307 mm³, 5e-7),
-/// and the old result, 9 % short, is far outside it.
+fn twist(degrees: f64, caps: Option<&str>) -> Value {
+    capped(
+        json!({
+            "kind": "sweep",
+            "op": "fuse",
+            "sections": [{
+                "origin": [0.0, 0.0, 0.0],
+                "turn": [0.0, 0.0, 0.0],
+                "profile": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]]
+            }],
+            "spine": { "kind": "segments", "start": [0.0, 0.0, 0.0], "segments": [{ "kind": "line", "to": [0.0, 0.0, 40.0] }] },
+            "twistDeg": degrees
+        }),
+        caps,
+        None,
+    )
+}
+
+/// A helix of `turns` turns, `radius` and `pitch`, through 24 or 16 points a turn, with the 4 mm square standing square
+/// to the helix at its start. The points are rounded to a micrometre so the request is the same bytes everywhere.
+fn helix(turns: f64, radius: f64, pitch: f64, per_turn: usize, caps: Option<&str>) -> Value {
+    let micron = |v: f64| (v * 1e6).round() / 1e6;
+    let n = (turns * per_turn as f64).round() as usize;
+    let through: Vec<[f64; 3]> = (0..=n)
+        .map(|i| {
+            let t = i as f64 / per_turn as f64;
+            let a = 2.0 * PI * t;
+            [
+                micron(radius * a.cos()),
+                micron(radius * a.sin()),
+                micron(pitch * t),
+            ]
+        })
+        .collect();
+    let tilt = -(2.0 * PI * radius).atan2(pitch).to_degrees();
+    capped(
+        json!({
+            "kind": "sweep",
+            "op": "fuse",
+            "sections": [{
+                "origin": [radius, 0.0, 0.0],
+                "turn": [micron(tilt), 0.0, 0.0],
+                "profile": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]]
+            }],
+            "spine": { "kind": "spline", "through": through }
+        }),
+        caps,
+        None,
+    )
+}
+
+/// A full turn of twist on a 4 mm square along 40 mm, point caps. The 12-span wall strays 0.66 mm from the sweep (its
+/// ErrorOnSurface), and before part C the solid measured 607.497 mm³: less than the 640 mm³ of the bare twisted pipe.
+/// A wall with more spans is kept: 640 + 29.264793 = 669.264793 mm³ (Cavalieri: every cut across the spine is the
+/// square). The tolerance, 1e-5 of the volume, is 20 times the bare pipe's own miss on 8.0.2 (640.000307 mm³, 5e-7), and
+/// the old result, 9 % short, is far outside it.
 #[test]
-fn a_bounded_wall_far_from_the_sweep_is_built_again_without_the_bounds() {
+fn a_wall_far_from_the_sweep_is_built_again_with_more_spans() {
     if !has_occt() {
         return;
     }
     let (bare, _) = volume_of("wall-twist-bare", twist(360.0, None));
-    let (capped, wall) = volume_of("wall-twist-point", twist(360.0, Some("point")));
+    let (point, wall) = volume_of("wall-twist-point", twist(360.0, Some("point")));
     let want = 640.0 + two_point_caps();
     println!(
-        "WALL twist 360 bare {bare:.6} mm³; point caps {capped:.6} mm³, want {want:.6}; bounded error {} mm, unbounded {}, \
+        "WALL twist 360 bare {bare:.6} mm³; point caps {point:.6} mm³, want {want:.6}; error {} mm, spans {}, builds {}, \
          degree {}/{}",
-        wall.bounded_error, wall.unbounded, wall.u_degree, wall.v_degree
+        wall.error, wall.spans, wall.builds, wall.u_degree, wall.v_degree
+    );
+    assert_wall_kept("twist 360", &wall);
+    assert!(
+        wall.spans != 12.0,
+        "the 12-span wall of a full twist strays 0.66 mm and is not kept"
     );
     assert!(
-        wall.bounded_error > 1e-4,
-        "the bounded wall of a full twist strays from the sweep: {} mm",
-        wall.bounded_error
+        (point - want).abs() <= 1e-5 * want,
+        "a full twist with point caps: {point} mm³, want {want:.6} (the bare pipe is {bare} mm³)"
     );
-    assert!(
-        wall.unbounded,
-        "a bounded wall {} mm off the sweep is built again without the bounds",
-        wall.bounded_error
-    );
-    assert!(
-        (capped - want).abs() <= 1e-5 * want,
-        "a full twist with point caps: {capped} mm³, want {want:.6} (the bare pipe is {bare} mm³)"
-    );
-    // The round caps on the same wall build too, and add to the pipe (before this fix: 607.570 mm³, less than bare).
+    // The round caps on the same wall build too, and add to the pipe (before part C: 607.570 mm³, less than bare).
     let (round, round_wall) = volume_of("wall-twist-round", twist(360.0, Some("round")));
     println!(
-        "WALL twist 360 round caps {round:.6} mm³, unbounded {}",
-        round_wall.unbounded
+        "WALL twist 360 round caps {round:.6} mm³, spans {}",
+        round_wall.spans
     );
-    assert!(
-        round_wall.unbounded,
-        "the round-capped twist takes the unbounded wall as well"
-    );
+    assert_wall_kept("twist 360 round", &round_wall);
     assert!(
         round > bare,
         "round caps add to the bare pipe: {round} mm³ against {bare} mm³"
     );
 }
 
-/// A 45 degree twist of the same square, point caps. Its bounded wall is within 1e-4 mm of the sweep (6.9e-7 mm on
-/// 8.0.2) and is kept, degree 1 by 3. Expected volume as above: 640 + 29.264791 = 669.264791 mm³ (measured 669.264627).
+/// A 45 degree twist of the same square, point caps. Its 12-span wall is within 1e-4 mm of the sweep (6.9e-7 mm on
+/// 8.0.2) and is kept from the first build, degree 1 by 3. Expected volume as above: 669.264793 mm³ (measured
+/// 669.264627).
 #[test]
-fn a_bounded_wall_inside_the_limit_is_kept() {
+fn a_wall_inside_the_limit_is_kept_from_the_first_build() {
     if !has_occt() {
         return;
     }
     let (bare, _) = volume_of("wall-gentle-bare", twist(45.0, None));
-    let (capped, wall) = volume_of("wall-gentle-point", twist(45.0, Some("point")));
+    let (point, wall) = volume_of("wall-gentle-point", twist(45.0, Some("point")));
     let want = 640.0 + two_point_caps();
     println!(
-        "WALL twist 45 bare {bare:.6} mm³; point caps {capped:.6} mm³, want {want:.6}; bounded error {} mm, unbounded {}, degree {}/{}",
-        wall.bounded_error, wall.unbounded, wall.u_degree, wall.v_degree
+        "WALL twist 45 bare {bare:.6} mm³; point caps {point:.6} mm³, want {want:.6}; error {} mm, spans {}, builds {}, \
+         degree {}/{}",
+        wall.error, wall.spans, wall.builds, wall.u_degree, wall.v_degree
+    );
+    assert_wall_kept("twist 45", &wall);
+    assert!(
+        wall.spans == 12.0 && wall.builds == 1.0,
+        "the first wall is kept"
     );
     assert!(
-        wall.bounded_error <= 1e-4,
-        "a gentle twist's bounded wall: {} mm",
-        wall.bounded_error
+        (point - want).abs() <= 1e-5 * want,
+        "a 45 degree twist with point caps: {point} mm³, want {want:.6} (the bare pipe is {bare} mm³)"
     );
-    assert!(!wall.unbounded, "a bounded wall within 1e-4 mm is kept");
+}
+
+/// Helices with point caps: the bare helix plus the two pyramids, within 2e-4 of the volume (the module comment says
+/// why). Before this, every capped helix went through Open CASCADE's degree-14 rebuild of a 12-span first wall, which
+/// ErrorOnSurface reported as exactly 1e-4:
+/// - one turn, radius 15, pitch 40, 24 points a turn: 1639.840586 mm³ against 1667.419754 (1.7 % short; 7.9.2 the same);
+/// - two turns, radius 8, pitch 6, 16 points a turn: 1324.832930 mm³ against 1648.837557 (20 % short).
+///
+/// Now 1667.400516 and 1648.832783 mm³ on 8.0.2, with walls of 48 and 96 spans, 3.4e-7 and 3.8e-7 mm off.
+#[test]
+fn a_capped_helix_keeps_its_volume() {
+    if !has_occt() {
+        return;
+    }
+    for (name, turns, radius, pitch, per_turn) in [
+        ("helix one turn", 1.0, 15.0, 40.0, 24),
+        ("helix two tight turns", 2.0, 8.0, 6.0, 16),
+    ] {
+        let key = name.replace(' ', "-");
+        let (bare, _) = volume_of(
+            &format!("{key}-bare"),
+            helix(turns, radius, pitch, per_turn, None),
+        );
+        let (point, wall) = volume_of(
+            &format!("{key}-point"),
+            helix(turns, radius, pitch, per_turn, Some("point")),
+        );
+        let want = bare + two_point_caps();
+        println!(
+            "WALL {name} bare {bare:.6} mm³; point caps {point:.6} mm³, want {want:.6}; error {} mm, spans {}, builds {}, \
+             degree {}/{}",
+            wall.error, wall.spans, wall.builds, wall.u_degree, wall.v_degree
+        );
+        assert_wall_kept(name, &wall);
+        assert!(
+            (point - want).abs() <= 2e-4 * want,
+            "{name} with point caps: {point} mm³, want {want:.6} (the bare helix {bare} mm³ and two pyramids)"
+        );
+    }
+}
+
+/// The curved round-cap pipe of mcp/pipe-caps-occt.test.ts and tests/sweep_volume.rs, with point caps. Its section is
+/// the one `bendingPathSweep` writes, square to the chord to the second point, not to the spline's own start
+/// tangent, so each pyramid stands at an angle theta to its end face and adds 16 x length x cos(theta) / 3. Two cap
+/// lengths separate the two parts of the volume: V(l) = wall + 2 x 16 x cos(theta) x l / 3. The wall is the same in
+/// both builds, so 2 V(1) - V(2) is the capped build's wall alone, and it must match the bare pipe within 2e-4 of the
+/// volume. Before this the capped wall was the 12-span one, rebuilt at degree 14 unmeasured: 2 V(1) - V(2) came out
+/// about 5 mm³ under the bare pipe (with the default cap, 986.878427 mm³ where an accurate wall gives 991.569642).
+#[test]
+fn the_curved_round_cap_pipe_keeps_its_wall() {
+    if !has_occt() {
+        return;
+    }
+    let curved = |caps: Option<&str>, cap_length: Option<f64>| {
+        capped(
+            json!({
+                "kind": "sweep",
+                "op": "fuse",
+                "sections": [{
+                    "origin": [0.0, 0.0, 0.0],
+                    "turn": [90.0, 0.0, 93.814075],
+                    "profile": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]]
+                }],
+                "spine": {
+                    "kind": "spline",
+                    "through": [[0.0, 0.0, 0.0], [15.0, 1.0, 0.0], [30.0, 4.0, 1.0], [45.0, 6.0, 1.0], [60.0, 4.0, 0.0]]
+                },
+                "mode": { "kind": "correctedFrenet" }
+            }),
+            caps,
+            cap_length,
+        )
+    };
+    let (bare, _) = volume_of("wall-curved-bare", curved(None, None));
+    let (one, wall_one) = volume_of("wall-curved-point-1", curved(Some("point"), Some(1.0)));
+    let (two, wall_two) = volume_of("wall-curved-point-2", curved(Some("point"), Some(2.0)));
+    let (round, wall_round) = volume_of("wall-curved-round", curved(Some("round"), None));
+    let wall_alone = 2.0 * one - two;
+    let cos_theta = (two - one) * 3.0 / (2.0 * SQUARE_AREA);
+    println!(
+        "WALL curved bare {bare:.6} mm³; point caps 1 mm {one:.6}, 2 mm {two:.6}: wall {wall_alone:.6}, cos theta \
+         {cos_theta:.6}; round caps {round:.6} mm³; error {} mm, spans {}, builds {}, degree {}/{}",
+        wall_one.error, wall_one.spans, wall_one.builds, wall_one.u_degree, wall_one.v_degree
+    );
+    assert_wall_kept("curved, point caps 1 mm", &wall_one);
+    assert_wall_kept("curved, point caps 2 mm", &wall_two);
+    assert_wall_kept("curved, round caps", &wall_round);
     assert!(
-        wall.u_degree <= 5.0 && wall.v_degree <= 5.0,
-        "degree {}/{}",
-        wall.u_degree,
-        wall.v_degree
+        (wall_alone - bare).abs() <= 2e-4 * bare,
+        "the curved pipe's capped wall: {wall_alone} mm³, want the bare pipe's {bare} mm³"
     );
     assert!(
-        (capped - want).abs() <= 1e-5 * want,
-        "a 45 degree twist with point caps: {capped} mm³, want {want:.6} (the bare pipe is {bare} mm³)"
+        cos_theta > 0.95 && cos_theta <= 1.0,
+        "the pyramids stand on their end faces: cos theta {cos_theta}"
     );
 }
