@@ -145,8 +145,8 @@ fn a_failed_later_round_keeps_the_best_round_before_it() {
         "the chase only improves on the kept round: {angle}° against {}°",
         worst_angle(&free_fill)
     );
-    // The two rounds are the same cap with fewer knots: on 8.0.2 975.676 mm³ against 974.643 (0.11 %). Half a percent
-    // holds that and still tells a cap from none (the pipe alone is about 962 mm³).
+    // The two rounds are the same cap with fewer knots: on 8.0.2 and 7.9.2, 1374.122969 mm³ against 1371.526462
+    // (0.19 %). Half a percent holds that and still tells a cap from none (the pipe alone is 33 x 40 = 1320 mm³).
     let forced_volume = forced["volumeMm3"].as_f64().expect("volume");
     assert!(
         (forced_volume - free_volume).abs() <= 5e-3 * free_volume,

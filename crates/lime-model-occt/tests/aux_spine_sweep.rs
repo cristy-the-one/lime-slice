@@ -58,9 +58,15 @@ fn guide_angle(z: f64) -> f64 {
     PI * (z / LENGTH).powi(2)
 }
 
+/// Rounded to a micrometre, so the request is the same bytes whatever the platform's cos and sin round to (the kernel A/B
+/// pairs requests by a hash of them).
+fn micron(value: f64) -> f64 {
+    (value * 1e6).round() / 1e6
+}
+
 fn guide_point(z: f64) -> [f64; 3] {
     let a = guide_angle(z);
-    [R * a.cos(), R * a.sin(), z]
+    [micron(R * a.cos()), micron(R * a.sin()), z]
 }
 
 /// The guide's arc length from z = 0 to z = `to`, by Simpson's rule.
@@ -205,8 +211,11 @@ fn a_user_guide_on_a_straight_spine_keeps_curvilinear_equivalence() {
 /// What the patch changes here: unpatched 8.0.2 uses TN.SquareMagnitude() (always 1, TN is a unit vector) where the
 /// binormal's second derivative needs DTN.SquareMagnitude(). Between two concentric arcs the binormal stays vertical, so
 /// DTN is 0 and the unpatched D2 adds a whole -TN to D2BiNormal. tools/occt/install.py records what that did to the same
-/// kind of sweep on a straight spine: 1421.6 mm³ instead of 1440. This test is argued, not run, against an unpatched
-/// kernel.
+/// kind of sweep on a straight spine: 1421.6 mm³ instead of 1440. Run against an unpatched 8.0.2 (TKGeomAlgo relinked
+/// with that one line reverted, in a scratch copy), this quarter turn measured 1696.452390 mm³ (-4.5e-6), inside the
+/// tolerance below: the path is reached, but a quarter turn barely shows the wrong derivative. The three-quarter turn
+/// below does, and the uneven guide of the straight-spine test above fails outright on that kernel (31.47 mm² against
+/// 34.00).
 ///
 /// By value: the spine is a quarter circle of radius 30 mm and the guide the concentric quarter circle of radius 40 mm. At
 /// the same fraction of their lengths both are at the same angle, so the normal is radial and the 6 mm square stands
@@ -260,5 +269,55 @@ fn a_curved_guide_sweep_through_guide_trihedron_ac_d2_keeps_its_volume() {
     assert!(
         (mid - annulus).abs() <= 1e-3 * annulus,
         "mid cut {mid} mm², want {annulus:.6}"
+    );
+}
+
+/// The same sweep three quarters of the way round, which shows the wrong second derivative of an unpatched 8.0.2
+/// (see the quarter-turn test above for the path to `GeomFill_GuideTrihedronAC::D2`). Pappus: 36 x (3 pi / 2) x 30 =
+/// 5089.380099 mm³. Measured on Windows: patched 8.0.2 5089.378182 (-3.8e-7); unpatched 8.0.2, TKGeomAlgo relinked with
+/// the one line of tools/occt/install.py's patch reverted, 5089.275347 (-2.06e-5). The tolerance, 2e-6 of the volume,
+/// passes the first by five times its miss and fails the second by ten.
+#[test]
+fn a_three_quarter_guide_sweep_tells_the_patched_d2_from_the_unpatched() {
+    if !has_occt() {
+        return;
+    }
+    // Start, middle (135 degrees) and end (270 degrees) of an arc of radius r about the z axis.
+    let arc = |r: f64| {
+        let middle = 135f64.to_radians();
+        json!({
+            "kind": "segments",
+            "start": [r, 0.0, 0.0],
+            "segments": [{
+                "kind": "arc",
+                "through": [micron(r * middle.cos()), micron(r * middle.sin()), 0.0],
+                "to": [0.0, -r, 0.0]
+            }]
+        })
+    };
+    let reply = open(
+        "aux-arc-ac-270",
+        json!({
+            "kind": "sweep",
+            "op": "fuse",
+            "sections": [{
+                "origin": [30.0, 0.0, 0.0],
+                "turn": [90.0, 0.0, 0.0],
+                "profile": [[-3.0, -3.0], [3.0, -3.0], [3.0, 3.0], [-3.0, 3.0]]
+            }],
+            "spine": arc(30.0),
+            "mode": { "kind": "auxSpine", "spine": arc(40.0), "curvilinear": true, "keepContact": false }
+        }),
+    );
+    let volume = reply["volumeMm3"].as_f64().expect("volume");
+    close("aux-arc-ac-270");
+    let want = SIDE * SIDE * (1.5 * PI) * 30.0;
+    println!(
+        "AUX-ARC-270 {volume:.6} mm³ (Pappus {want:.6}, {:+.3e})",
+        (volume - want) / want
+    );
+    assert!(
+        (volume - want).abs() <= 2e-6 * want,
+        "a square swept three quarters round between concentric arcs: {volume} mm³, want {want:.6} (Pappus)"
     );
 }
