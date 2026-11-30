@@ -11672,12 +11672,29 @@ bool spine_is_one_line(const TopoDS_Wire& spine) {
 }
 #endif
 
+}  // namespace
+
+#ifdef LIME_OCCT_TEST_HOOKS
+/// Debug tests only: the last capped pipe wall built on this thread. The bounded build's ErrorOnSurface, whether the
+/// unbounded build replaced it (1) or not (0), and the kept wall's U and V degrees. Read by
+/// lime_model_occt_test_last_pipe_wall (tests/pipe_wall_error.rs).
+thread_local double g_last_pipe_wall[4] = {-1.0, -1.0, -1.0, -1.0};
+#endif
+
+namespace {
+
 /// The heaviest BSpline wall of a capped pipe. The plate-retry trace and LIME_HERMITE_FILL_LOG
 /// read it. Unset, nothing is written.
-void log_pipe_wall(const TopoDS_Shape& shape) {
+void log_pipe_wall(const TopoDS_Shape& shape, double bounded_error, bool unbounded) {
     const bool traced = plate_retry_traced();
     const char* path = std::getenv("LIME_HERMITE_FILL_LOG");
-    if (!traced && (path == nullptr || path[0] == '\0')) return;
+    const bool logged = traced || (path != nullptr && path[0] != '\0');
+#ifdef LIME_OCCT_TEST_HOOKS
+    const bool recorded = true;
+#else
+    const bool recorded = false;
+#endif
+    if (!logged && !recorded) return;
     int u_degree = 0;
     int v_degree = 0;
     int u_poles = 0;
@@ -11698,8 +11715,16 @@ void log_pipe_wall(const TopoDS_Shape& shape) {
         u_poles = nu;
         v_poles = nv;
     }
-    char line[128];
-    std::snprintf(line, sizeof(line), "phase=pipe-wall degree=%d/%d poles=%d x %d", u_degree, v_degree, u_poles, v_poles);
+#ifdef LIME_OCCT_TEST_HOOKS
+    g_last_pipe_wall[0] = bounded_error;
+    g_last_pipe_wall[1] = unbounded ? 1.0 : 0.0;
+    g_last_pipe_wall[2] = static_cast<double>(u_degree);
+    g_last_pipe_wall[3] = static_cast<double>(v_degree);
+#endif
+    if (!logged) return;
+    char line[192];
+    std::snprintf(line, sizeof(line), "phase=pipe-wall degree=%d/%d poles=%d x %d bounded-error=%.6g wall=%s", u_degree, v_degree,
+                  u_poles, v_poles, bounded_error, unbounded ? "unbounded" : "bounded");
     if (traced) plate_retry_log(line);
     if (path != nullptr && path[0] != '\0') {
         if (std::FILE* file = std::fopen(path, "a")) {
@@ -11717,101 +11742,136 @@ TopoDS_Shape pipe_solid_from_wires(
     bool apply_caps,
     std::string& error,
     double* volume_out = nullptr) {
-    BRepOffsetAPI_MakePipeShell pipe(spine);
-    if (!aux_wire.IsNull()) {
-        // Mode 3 (mode {kind: "auxSpine"}) carries its flags in the binormal's numbers: curvilinear, keep contact.
-        bool curvilinear = spec.mode != 3 || spec.binormal[0] != 0.0;
-        const bool keep_contact = spec.mode == 3 && spec.binormal[1] != 0.0;
-#if OCC_VERSION_HEX >= 0x080000
-        // install.py corrects GeomFill_GuideTrihedronAC::D2 (OCCT issue 1681). Even then,
-        // 8.0.2's curvilinear sweep of a straight spine misses 7.9.2 by 0.0028 mm³ on the
-        // 90° twist (1079.997616 vs 1080.000413). The planar guide law gives 1080.000413.
-        // On a straight spine with the kernel's own twist guide (an even helix) the two laws are the
-        // same frame, so the planar one is used there. A user's auxiliary spine keeps the law the user
-        // chose: with an uneven pitch the curvilinear frame differs (tests/aux_spine_sweep.rs).
-        if (curvilinear && !spec.has_aux_spine && spine_is_one_line(spine)) curvilinear = false;
-#endif
-        pipe.SetMode(aux_wire, curvilinear ? true : false,
-                     keep_contact ? BRepFill_ContactOnBorder : BRepFill_NoContact);
-    } else if (spec.mode == 2) {
-        const gp_Vec bv(spec.binormal[0], spec.binormal[1], spec.binormal[2]);
-        if (bv.Magnitude() <= 1e-9) {
-            error = "Fixed binormal direction cannot be zero.";
-            return {};
-        }
-        pipe.SetMode(gp_Dir(bv));
-    } else if (spec.mode == 1) {
-        pipe.SetMode(true);
-    } else {
-        pipe.SetMode(false);
-    }
-
-    if (spec.transition == 1) {
-        pipe.SetTransitionMode(BRepBuilderAPI_RightCorner);
-    } else if (spec.transition == 2) {
-        pipe.SetTransitionMode(BRepBuilderAPI_Transformed);
-    } else {
-        pipe.SetTransitionMode(BRepBuilderAPI_RoundCorner);
-    }
-
-    if (section_wires.size() > 1 && spec.scale_stations.size() >= 4) {
-        error = "Scale stations take a sweep of one section. With several sections, each section sets the size where it stands.";
-        return {};
-    }
-    if (section_wires.size() == 1 && spec.scale_stations.size() >= 4) {
-        const int nst = static_cast<int>(spec.scale_stations.size() / 2);
-        BRepAdaptor_CompCurve cc(spine);
-        const double u0 = cc.FirstParameter();
-        const double u1 = cc.LastParameter();
-        NCollection_Array1<gp_Pnt2d> pts(1, nst);
-        for (int i = 0; i < nst; ++i) {
-            const double t = std::clamp(spec.scale_stations[static_cast<size_t>(i * 2)], 0.0, 1.0);
-            const double s = spec.scale_stations[static_cast<size_t>(i * 2 + 1)];
-            if (!std::isfinite(s) || !(s > 1e-4)) {
-                error = "Every sweep scale factor must be positive.";
-                return {};
+    // Everything but the approximation bounds, so the unbounded build below gets the same pipe.
+    const auto configure = [&](BRepOffsetAPI_MakePipeShell& pipe) -> bool {
+        if (!aux_wire.IsNull()) {
+            // Mode 3 (mode {kind: "auxSpine"}) carries its flags in the binormal's numbers: curvilinear, keep contact.
+            bool curvilinear = spec.mode != 3 || spec.binormal[0] != 0.0;
+            const bool keep_contact = spec.mode == 3 && spec.binormal[1] != 0.0;
+    #if OCC_VERSION_HEX >= 0x080000
+            // install.py corrects GeomFill_GuideTrihedronAC::D2 (OCCT issue 1681). Even then,
+            // 8.0.2's curvilinear sweep of a straight spine misses 7.9.2 by 0.0028 mm³ on the
+            // 90° twist (1079.997616 vs 1080.000413). The planar guide law gives 1080.000413.
+            // On a straight spine with the kernel's own twist guide (an even helix) the two laws are the
+            // same frame, so the planar one is used there. A user's auxiliary spine keeps the law the user
+            // chose: with an uneven pitch the curvilinear frame differs (tests/aux_spine_sweep.rs).
+            if (curvilinear && !spec.has_aux_spine && spine_is_one_line(spine)) curvilinear = false;
+    #endif
+            pipe.SetMode(aux_wire, curvilinear ? true : false,
+                         keep_contact ? BRepFill_ContactOnBorder : BRepFill_NoContact);
+        } else if (spec.mode == 2) {
+            const gp_Vec bv(spec.binormal[0], spec.binormal[1], spec.binormal[2]);
+            if (bv.Magnitude() <= 1e-9) {
+                error = "Fixed binormal direction cannot be zero.";
+                return false;
             }
-            pts.SetValue(i + 1, gp_Pnt2d(u0 + (u1 - u0) * t, s));
+            pipe.SetMode(gp_Dir(bv));
+        } else if (spec.mode == 1) {
+            pipe.SetMode(true);
+        } else {
+            pipe.SetMode(false);
         }
-        Handle(Law_Interpol) law = new Law_Interpol();
-        law->Set(pts, false);
-        pipe.SetLaw(section_wires[0], law, false, false);
-    } else {
-        for (const TopoDS_Wire& w : section_wires) {
-            pipe.Add(w, false, false);
+
+        if (spec.transition == 1) {
+            pipe.SetTransitionMode(BRepBuilderAPI_RightCorner);
+        } else if (spec.transition == 2) {
+            pipe.SetTransitionMode(BRepBuilderAPI_Transformed);
+        } else {
+            pipe.SetTransitionMode(BRepBuilderAPI_RoundCorner);
         }
-    }
+
+        if (section_wires.size() > 1 && spec.scale_stations.size() >= 4) {
+            error = "Scale stations take a sweep of one section. With several sections, each section sets the size where it stands.";
+            return false;
+        }
+        if (section_wires.size() == 1 && spec.scale_stations.size() >= 4) {
+            const int nst = static_cast<int>(spec.scale_stations.size() / 2);
+            BRepAdaptor_CompCurve cc(spine);
+            const double u0 = cc.FirstParameter();
+            const double u1 = cc.LastParameter();
+            NCollection_Array1<gp_Pnt2d> pts(1, nst);
+            for (int i = 0; i < nst; ++i) {
+                const double t = std::clamp(spec.scale_stations[static_cast<size_t>(i * 2)], 0.0, 1.0);
+                const double s = spec.scale_stations[static_cast<size_t>(i * 2 + 1)];
+                if (!std::isfinite(s) || !(s > 1e-4)) {
+                    error = "Every sweep scale factor must be positive.";
+                    return false;
+                }
+                pts.SetValue(i + 1, gp_Pnt2d(u0 + (u1 - u0) * t, s));
+            }
+            Handle(Law_Interpol) law = new Law_Interpol();
+            law->Set(pts, false);
+            pipe.SetLaw(section_wires[0], law, false, false);
+        } else {
+            for (const TopoDS_Wire& w : section_wires) {
+                pipe.Add(w, false, false);
+            }
+        }
+        return true;
+    };
+    auto made = std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
+    if (!configure(*made)) return {};
 
     TopoDS_Shape tool;
     TopoDS_Wire cap_first;
     TopoDS_Wire cap_last;
     try {
         Handle(Message_ProgressIndicator) watch;
-        if (apply_caps) {
-            // The default angular tolerance is 0.01 rad (0.57 degrees), wider than the 0.1 degree seam bound.
-            pipe.SetTolerance(1e-6, 1e-6, 1e-4);
-            pipe.SetForceApproxC1(true);
-            // 8.0.2's first approximation of this sweep is not C1 in V, so SetForceApproxC1 rebuilds
-            // the wall through GeomConvert_ApproxSurface at a hardcoded degree 14 (15 by 210 poles on
-            // the straight square). 7.9.2's first approximation is already C1, degree 3 in U and 11 in
-            // V (4 by 132). These two caps belong to that first approximation. Degree 3 and 12 spans
-            // keep it C1, so the degree-14 rebuild does not run, and the wall comes out degree 3 in U
-            // and 5 in V (4 by 50 poles). SetMaxDegree does not force V down to 3. Fewer than 12 spans,
-            // or 48 and above (including the 132 of the 7.9.2 wall), make the first approximation miss
-            // C1 and fall back to degree 14.
-            pipe.SetMaxDegree(3);
-            pipe.SetMaxSegments(12);
-        }
-        {
-            PlatePhase phase(apply_caps ? "pipe-build-capped" : "pipe-build");
+        const auto build = [&](BRepOffsetAPI_MakePipeShell& pipe, bool bounded) {
+            if (apply_caps) {
+                // The default angular tolerance is 0.01 rad (0.57 degrees), wider than the 0.1 degree seam bound.
+                pipe.SetTolerance(1e-6, 1e-6, 1e-4);
+                pipe.SetForceApproxC1(true);
+            }
+            if (bounded) {
+                // 8.0.2's first approximation of this sweep is not C1 in V, so SetForceApproxC1 rebuilds
+                // the wall through GeomConvert_ApproxSurface at a hardcoded degree 14 (15 by 210 poles on
+                // the straight square). 7.9.2's first approximation is already C1, degree 3 in U and 11 in
+                // V (4 by 132). These two caps belong to that first approximation. Degree 3 and 12 spans
+                // keep it C1, so the degree-14 rebuild does not run, and the wall comes out degree 3 in U
+                // and 5 in V (4 by 50 poles). SetMaxDegree does not force V down to 3. Fewer than 12 spans,
+                // or 48 and above (including the 132 of the 7.9.2 wall), make the first approximation miss
+                // C1 and fall back to degree 14.
+                pipe.SetMaxDegree(3);
+                pipe.SetMaxSegments(12);
+            }
+            PlatePhase phase(!apply_caps ? "pipe-build" : bounded ? "pipe-build-capped" : "pipe-build-unbounded");
             pipe.Build(deadline_range(watch));
-        }
-        if (!pipe.IsDone() || pipe.Shape().IsNull()) {
+        };
+        build(*made, apply_caps);
+        if (!made->IsDone() || made->Shape().IsNull()) {
             error = past_deadline() ? deadline_message()
                                     : "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
             return {};
         }
-        if (apply_caps) log_pipe_wall(pipe.Shape());
+        if (apply_caps) {
+            // The bounds above can leave a wall far from the sweep: a 360 degree twist of a 4 mm square along 40 mm
+            // came out 0.66 mm off, and its round-capped solid measured 607.6 mm³, less than the 640 mm³ bare pipe.
+            // ErrorOnSurface is the approximation's own largest error. Over kPipeWallErrorMm the wall is built again
+            // without the bounds. The limit is kContinuityGapMm, the largest gap a round cap's seam may leave
+            // (round_seam_ok), which is also the 1e-4 Open CASCADE asks of its own C1 rebuild of a wall
+            // (GeomFill_Sweep::Build, the degree-14 GeomConvert_ApproxSurface): a bounded wall may stray from the
+            // sweep no further than the unbounded path's rebuild may. When that rebuild runs inside the bounded
+            // build, Open CASCADE reports its tolerance, exactly 1e-4, in place of the first approximation's error, so
+            // such a wall passes here unmeasured.
+            constexpr double kPipeWallErrorMm = kContinuityGapMm;
+            const double bounded_error = made->ErrorOnSurface();
+            bool unbounded = false;
+            if (!(bounded_error <= kPipeWallErrorMm) && !past_deadline()) {
+                auto again = std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
+                if (configure(*again)) {
+                    build(*again, false);
+                    if (again->IsDone() && !again->Shape().IsNull()) {
+                        made = std::move(again);
+                        unbounded = true;
+                    }
+                }
+                // An unbounded build that fails keeps the bounded wall, whose seams are still measured below.
+                error.clear();
+            }
+            log_pipe_wall(made->Shape(), bounded_error, unbounded);
+        }
+        BRepOffsetAPI_MakePipeShell& pipe = *made;
         if (!apply_caps) {
             if (!pipe.MakeSolid()) {
                 error = past_deadline() ? deadline_message()
@@ -14760,6 +14820,12 @@ extern "C" void lime_model_occt_test_flat_mesh_fault(int mode) { lime_occt::g_fl
 
 extern "C" void lime_model_occt_test_reverse_blend_ribbon(int side) {
     lime_occt::g_blend_reverse_side = side;
+}
+
+/// The last capped pipe wall built on this thread: the bounded build's ErrorOnSurface, 1 when the unbounded build
+/// replaced it, and the kept wall's U and V degrees. -1 in each before any capped pipe.
+extern "C" void lime_model_occt_test_last_pipe_wall(double out[4]) {
+    for (int i = 0; i < 4; ++i) out[i] = lime_occt::g_last_pipe_wall[i];
 }
 
 /// Every Hermite patch round from `round` on counts as failed, on this thread. -1 clears it.
