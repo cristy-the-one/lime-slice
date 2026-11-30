@@ -11887,16 +11887,18 @@ TopoDS_Shape pipe_solid_from_wires(
         //
         // No SetForceApproxC1. With it, a wall that is not C1 along the spine is rebuilt through
         // GeomConvert_ApproxSurface at degree 14 (GeomFill_Sweep::Build), and ErrorOnSurface becomes that rebuild's
-        // tolerance, exactly 1e-4, in place of the first approximation's measured error. The walls here are not C1
-        // along the spine wherever the spine's own interpolation knots are: the corrected Frenet frame turns at a
-        // different rate on each side, and the uncapped sweep, built with Open CASCADE's defaults, has the same crease
-        // (6.45 degrees on the curved round-cap pipe's spline, 0.06 degrees on a helix). So with it every helix and
-        // that spline went through the rebuild whatever the span limit (96 spans still gave degree 14), and a 12-span
-        // first approximation that missed the sweep was rebuilt faithfully, unmeasured: a two-turn helix with point
-        // caps measured 1324.8 mm³ against 1648.8. Without it ErrorOnSurface is Approx_SweepApproximation's own
-        // largest error on the trajectory of each section pole, and by the convex hull of the poles it bounds the
-        // wall's distance from the sweep. The kept wall is degree 5 or under along the spine (SetMaxDegree does not
-        // hold V to 3) and its own creases are the uncapped sweep's.
+        // tolerance, exactly 1e-4, in place of the first approximation's measured error. A Frenet or corrected Frenet
+        // wall is not C1 along the spine at the spine's own interpolation knots: a cubic spline is C2 there but not C3,
+        // so the frame's turning rate jumps (a fixed binormal, which needs only the tangent, leaves no crease). The
+        // uncapped sweep built with Open CASCADE's defaults has the same crease, 6.45 degrees on the curved round-cap
+        // pipe's spline and 0.06 on a helix, and taking a crease knot down to C1 moves that wall 0.01 to 0.1 mm
+        // (Geom_BSplineSurface::RemoveVKnot), so a C0 wall is the sweep's own shape. With the rebuild every helix and
+        // that spline went to degree 14 whatever the span limit (96 spans still gave 14), and a 12-span first
+        // approximation that missed the sweep was rebuilt faithfully, unmeasured: a two-turn helix with point caps
+        // measured 1324.8 mm³ against 1648.8. Without it ErrorOnSurface is Approx_SweepApproximation's own estimate of
+        // its largest error on the trajectory of each section pole (a truncation estimate at Gauss points,
+        // AdvApprox_SimpleApprox), and through the convex hull of the poles it estimates the wall's distance from the
+        // sweep. The kept wall is degree 5 or under along the spine (SetMaxDegree does not hold V to 3).
         //
         // The limit is kContinuityGapMm, the largest gap a round cap's seam may leave (round_seam_ok), and the 1e-4
         // Open CASCADE asks of its own C1 rebuild: a wall may stray from the sweep no further than either allows.
@@ -11908,14 +11910,26 @@ TopoDS_Shape pipe_solid_from_wires(
         if (!apply_caps) {
             build(*made, 0);
         } else {
+            // Every tier runs to the end or to the step's deadline, never to a clock of its own, so a slow machine keeps
+            // the same wall as a fast one: a deadline during the tiers refuses the step instead of keeping a coarser wall.
+            // A tier that throws counts as a tier that did not build; a finished earlier wall is not lost to it.
             std::unique_ptr<BRepOffsetAPI_MakePipeShell> best;
             for (const int spans : kWallSpans) {
-                if (wall_builds > 0 && past_deadline()) break;
                 auto attempt = wall_builds == 0 ? std::move(made) : std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
-                if (wall_builds > 0 && !configure(*attempt)) break;
-                build(*attempt, spans);
+                if (wall_builds > 0 && !configure(*attempt)) return {};
                 wall_builds += 1;
-                if (!attempt->IsDone() || attempt->Shape().IsNull()) continue;
+                bool built = false;
+                try {
+                    build(*attempt, spans);
+                    built = attempt->IsDone() && !attempt->Shape().IsNull();
+                } catch (const Standard_Failure&) {
+                    built = false;
+                }
+                if (past_deadline()) {
+                    error = deadline_message();
+                    return {};
+                }
+                if (!built) continue;
                 const double measured = attempt->ErrorOnSurface();
                 if (best == nullptr || measured < wall_error) {
                     best = std::move(attempt);
@@ -11924,9 +11938,23 @@ TopoDS_Shape pipe_solid_from_wires(
                 }
                 if (wall_error <= kPipeWallErrorMm) break;
             }
-            // A build that fails leaves no error behind when another build is kept.
-            if (best != nullptr) error.clear();
-            made = best != nullptr ? std::move(best) : std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
+            if (best == nullptr) {
+                error = "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
+                return {};
+            }
+            // No tier came within the limit: the wall is refused with what it measured, not kept quietly. A capped
+            // pipe's reply has no channel for a warning, and a wall off the sweep makes a solid of the wrong size.
+            if (!(wall_error <= kPipeWallErrorMm)) {
+                std::ostringstream text;
+                text.imbue(std::locale::classic());
+                text.precision(2);
+                text << "Open CASCADE could not fit this capped pipe's wall within 0.0001 mm of the sweep (the closest was "
+                     << std::scientific << wall_error << " mm). Make tight bends gentler, use fewer turns, or leave the ends flat.";
+                error = text.str();
+                return {};
+            }
+            error.clear();
+            made = std::move(best);
         }
         if (!made->IsDone() || made->Shape().IsNull()) {
             error = past_deadline() ? deadline_message()

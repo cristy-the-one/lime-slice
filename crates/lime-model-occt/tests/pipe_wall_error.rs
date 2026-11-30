@@ -1,7 +1,8 @@
 //! A capped pipe's wall is approximated at degree 3 with 12 spans, then 24, 48, 96 and 192, and the first wall whose
 //! ErrorOnSurface is within 1e-4 mm of the sweep is kept; after those, Open CASCADE's own limits (cpp/kernel.cpp,
-//! `pipe_solid_from_wires`). Without SetForceApproxC1, ErrorOnSurface is the approximation's own measured error, not
-//! the 1e-4 a degree-14 rebuild used to write over it.
+//! `pipe_solid_from_wires`). If none is, the step is refused with the closest error, and a deadline during the tiers
+//! refuses it too. Without SetForceApproxC1, ErrorOnSurface is the approximation's own estimate of its error, not the
+//! 1e-4 a degree-14 rebuild used to write over it.
 //!
 //! Point caps make the volume exact: a point cap is a pyramid on the end face, 0.97 times the end's reach high, so two
 //! of them on a 4 mm square, square to the spine, add 2 x 16 x 0.97 x 2 sqrt(2) / 3 = 29.264793 mm³ to the swept wall.
@@ -194,6 +195,37 @@ fn a_wall_far_from_the_sweep_is_built_again_with_more_spans() {
     assert!(
         round > bare,
         "round caps add to the bare pipe: {round} mm³ against {bare} mm³"
+    );
+}
+
+/// Four full turns of twist, point caps. Before the span tiers the 12-span build of this wall did not build at all and
+/// the step was refused ("Open CASCADE could not sweep this profile along the path"); it is now kept within 1e-4 mm and
+/// measures 669.265242 mm³ on 8.0.2 and 669.264609 on 7.9.2 against 669.264793. Tolerance as for the full twist.
+#[test]
+fn four_turns_of_twist_build_with_point_caps() {
+    if !has_occt() {
+        return;
+    }
+    let (point, wall) = volume_of("wall-twist-1440-point", twist(1440.0, Some("point")));
+    let want = 640.0 + two_point_caps();
+    println!(
+        "WALL twist 1440 point caps {point:.6} mm³, want {want:.6}; error {} mm, spans {}, builds {}, degree {}/{}",
+        wall.error, wall.spans, wall.builds, wall.u_degree, wall.v_degree
+    );
+    // None of the five span limits fits four turns; Open CASCADE's own limits do, at degree 1 by 7 (above the bound the
+    // curved round-cap pipe is held to, which this pipe is not).
+    assert!(
+        wall.error >= 0.0 && wall.u_degree >= 1.0 && wall.builds >= 1.0,
+        "twist 1440: the wall hook did not fire"
+    );
+    assert!(
+        wall.error <= 1e-4,
+        "twist 1440: the kept wall is {} mm off the sweep",
+        wall.error
+    );
+    assert!(
+        (point - want).abs() <= 1e-5 * want,
+        "four turns of twist with point caps: {point} mm³, want {want:.6}"
     );
 }
 
