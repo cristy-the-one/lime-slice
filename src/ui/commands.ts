@@ -231,6 +231,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "pose-reach", label: "Reach", group: "Tools", keys: ["G"], when: ["pose"], target: '#toolRail [data-pose-tool="reach"]', layouts: ["desktop"], keywords: "pose ik inverse kinematics drag grab chain" },
   { id: "pose-plant", label: "Plant", group: "Tools", when: ["pose"], target: '[data-pose-action="plant"]', layouts: ["desktop"], keywords: "pose plant reach hold" },
   { id: "pose-joint", label: "Joint", group: "Tools", keys: ["J"], when: ["pose"], target: '#toolRail [data-pose-tool="joint"]', layouts: ["desktop"], keywords: "pose hinge ball pivot axis" },
+  { id: "pose-from-contact", label: "From contact", group: "Tools", when: ["pose"], target: '[data-pose-action="from-contact"]', layouts: ["desktop"], keywords: "pose joint limit minimum maximum hinge slide" },
   { id: "pose-close-loop", label: "Close loop", group: "Tools", when: ["pose"], target: '[data-pose-action="close-loop"]', layouts: ["desktop"], keywords: "pose loop pin line closure joint" },
   { id: "pose-link", label: "Link", group: "Tools", keys: ["L"], when: ["pose"], target: '#toolRail [data-pose-tool="link"]', layouts: ["desktop"], keywords: "pose parent child chain assembly" },
   { id: "pose-glass", label: "Glass", group: "Pose", target: "[data-pose-glass]", keywords: "glass transparent see-through clear window pose look" },
