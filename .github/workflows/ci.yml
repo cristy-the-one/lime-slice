@@ -320,6 +320,8 @@ jobs:
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
           export LD_LIBRARY_PATH="${OCCT_ROOT}/lib:${LD_LIBRARY_PATH:-}"
           node --experimental-strip-types mcp/occt.test.ts
+          # A 1 mm disc fused through an r 0.8 sphere: the session commit mesh must close.
+          node --experimental-strip-types mcp/lens-occt.test.ts
           node --experimental-strip-types mcp/vars-drive.test.ts
           node --experimental-strip-types mcp/step-solids.test.ts
           node --experimental-strip-types mcp/split-shells-brep.test.ts
@@ -1052,6 +1054,7 @@ jobs:
           node --experimental-strip-types mcp/batch4.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-floatmath.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe.test.ts
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/walker-fixes.test.ts
           # recipe_run {query}: lust's type and definition at a position of a recipe (lust 0.3.0's `lust query`).
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-query.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/animation-run.test.ts
@@ -1187,6 +1190,8 @@ jobs:
           LIME_RECIPE_REQUIRED: "1"
         run: |
           node --experimental-strip-types mcp/recipe.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --experimental-strip-types mcp/walker-fixes.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --experimental-strip-types mcp/recipe-query.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -1338,14 +1343,14 @@ jobs:
         run: echo "LIME_LUST=$(tools/lust/install.sh "$RUNNER_TEMP/lust")" >> "$GITHUB_ENV"
 
       # The Intel dmg stages this package on the arm64 release runner (release.yml, LUST_TARGET). No installer is built.
-      # lipo and file must say x86_64, and the staged binary must print the pinned version (0.4.0).
+      # lipo and file must say x86_64, and the staged binary must print the version tools/lust/LUST_VERSION pins.
       - name: Stage the Intel macOS lust package
         timeout-minutes: 15
         run: |
           set -euo pipefail
           pinned=$(tr -d '[:space:]' < tools/lust/LUST_VERSION)
           echo "pinned version: $pinned"
-          test "$pinned" = "0.4.0"
+          test -n "$pinned"
           dest="$RUNNER_TEMP/lust-intel-stage"
           rm -rf "$dest"
           lust=$(LUST_TARGET=x86_64-apple-darwin tools/lust/install.sh "$RUNNER_TEMP/lust-intel" | tail -n 1)
@@ -1379,6 +1384,7 @@ jobs:
           LIME_RECIPE_REQUIRED: "1"
         run: |
           node --experimental-strip-types mcp/recipe.test.ts
+          node --experimental-strip-types mcp/walker-fixes.test.ts
           node --experimental-strip-types mcp/recipe-query.test.ts
 
       # lust's optimised builds on macOS, the proof Windows has (above): a recipe's own libm calls give rustc's bits,

@@ -708,6 +708,9 @@ export function runCommand(id: string) {
     case "pose-plant":
       void import("../app/pose.ts").then(({ runPosePlant }) => runPosePlant());
       return;
+    case "pose-from-contact":
+      void import("../app/pose.ts").then(({ runPoseFromContact }) => runPoseFromContact());
+      return;
     case "orient":
       void import("../app/orient-ui.ts").then(({ openOrient }) => openOrient());
       return;

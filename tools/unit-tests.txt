@@ -51,6 +51,7 @@ src/pose-loops.test.ts
 src/pose-loop-paths.test.ts
 src/pose-loop-rank.test.ts
 src/pose-plant.test.ts
+src/pose-frame.test.ts
 src/pose-loop-pick.test.ts
 src/anim-members.test.ts
 src/animation-gif.test.ts
@@ -61,6 +62,7 @@ src/recipe/animation-run.test.ts
 mcp/assembly-bulk.test.ts
 mcp/assembly-link.test.ts
 mcp/pose.test.ts
+mcp/assembly-dowels.test.ts
 mcp/pose-loops.test.ts
 mcp/render-unnamed.test.ts
 mcp/slice-collisions.test.ts
@@ -80,6 +82,7 @@ mcp/assembly-friction.test.ts
 mcp/assembly-reroot.test.ts
 src/interference.test.ts
 src/contact.test.ts
+src/pose-from-contact.test.ts
 src/contact-curved.test.ts
 src/project-blank.test.ts
 src/project-codec.test.ts
@@ -168,6 +171,7 @@ src/model-edit.test.ts
 src/model-partition.test.ts
 src/model-explode.test.ts
 src/split-print.test.ts
+src/modeling/tail-cap.test.ts
 src/cut-trace.test.ts
 src/fan.test.ts
 src/bridge.test.ts
@@ -236,6 +240,7 @@ mcp/session-review.test.ts
 mcp/thumb.test.ts
 mcp/batch4.test.ts
 mcp/compose.test.ts
+mcp/walker-fixes.test.ts
 mcp/build-resume.test.ts
 mcp/anchors.test.ts
 mcp/looks.test.ts

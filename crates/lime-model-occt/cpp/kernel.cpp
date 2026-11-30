@@ -1002,6 +1002,226 @@ private:
     Handle(IMeshTools_MeshAlgoFactory) watson_ = new BRepMesh_MeshAlgoFactory;
 };
 
+/// The plate's crack mend (`closeCracks` in src/mesh-check.ts): corners within 1 µm are one point, and an open edge
+/// that passes within 0.05 mm of another open corner is split there. What remains open is a gap the slicer would guess.
+/// `open_edges`, when set, receives how many edges are still open after that mend. `first_mid`, when set and an edge
+/// is open, receives the midpoint of the first such edge in triangle order (x, y, z).
+bool plate_mesh_stays_open(const TopoDS_Shape& shape, int* open_edges = nullptr, double* first_mid = nullptr) {
+    if (open_edges != nullptr) *open_edges = 0;
+    constexpr double kWeld = 1e-3;
+    constexpr double kTol = 0.05;
+    std::vector<double> soup;
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(TopoDS::Face(faces.Current()), location);
+        if (mesh.IsNull()) continue;
+        const gp_Trsf place = location.Transformation();
+        for (int t = 1; t <= mesh->NbTriangles(); ++t) {
+            int n[3] = {0, 0, 0};
+            mesh->Triangle(t).Get(n[0], n[1], n[2]);
+            for (const int index : n) {
+                const gp_Pnt point = mesh->Node(index).Transformed(place);
+                soup.push_back(point.X());
+                soup.push_back(point.Y());
+                soup.push_back(point.Z());
+            }
+        }
+    }
+    if (soup.size() < 9) return false;
+    std::unordered_map<int, std::vector<int>> cells;
+    std::vector<double> points;
+    std::vector<int> tris;
+    const auto cell_key = [](int i, int j, int k) {
+        return static_cast<int>(static_cast<unsigned>(i) * 73856093u ^ static_cast<unsigned>(j) * 19349663u ^ static_cast<unsigned>(k) * 83492791u);
+    };
+    const auto id_of = [&](double x, double y, double z) {
+        const int i = static_cast<int>(std::floor(x / kWeld));
+        const int j = static_cast<int>(std::floor(y / kWeld));
+        const int k = static_cast<int>(std::floor(z / kWeld));
+        const auto within_weld = [&](int id) {
+            return std::abs(points[static_cast<size_t>(id) * 3] - x) <= kWeld
+                && std::abs(points[static_cast<size_t>(id) * 3 + 1] - y) <= kWeld
+                && std::abs(points[static_cast<size_t>(id) * 3 + 2] - z) <= kWeld;
+        };
+        for (int di = -1; di <= 1; ++di) {
+            for (int dj = -1; dj <= 1; ++dj) {
+                for (int dk = -1; dk <= 1; ++dk) {
+                    const auto found = cells.find(cell_key(i + di, j + dj, k + dk));
+                    if (found == cells.end()) continue;
+                    for (const int id : found->second) if (within_weld(id)) return id;
+                }
+            }
+        }
+        const int id = static_cast<int>(points.size() / 3);
+        points.push_back(x);
+        points.push_back(y);
+        points.push_back(z);
+        cells[cell_key(i, j, k)].push_back(id);
+        return id;
+    };
+    for (size_t i = 0; i + 8 < soup.size(); i += 9) {
+        const int a = id_of(soup[i], soup[i + 1], soup[i + 2]);
+        const int b = id_of(soup[i + 3], soup[i + 4], soup[i + 5]);
+        const int c = id_of(soup[i + 6], soup[i + 7], soup[i + 8]);
+        if (a == b || b == c || a == c) continue;
+        tris.push_back(a);
+        tris.push_back(b);
+        tris.push_back(c);
+    }
+    const auto edge_key = [](int a, int b) {
+        if (b < a) std::swap(a, b);
+        return (static_cast<unsigned long long>(a) << 32) | static_cast<unsigned>(b);
+    };
+    const auto edge_use = [&](const std::vector<int>& corners) {
+        std::unordered_map<unsigned long long, int> use;
+        for (size_t t = 0; t + 2 < corners.size(); t += 3) {
+            for (int k = 0; k < 3; ++k) {
+                use[edge_key(corners[t + static_cast<size_t>(k)], corners[t + static_cast<size_t>((k + 1) % 3)])] += 1;
+            }
+        }
+        return use;
+    };
+    const double cell = std::max(kTol * 4.0, 0.5);
+    for (int round = 0; round < 4; ++round) {
+        const auto use = edge_use(tris);
+        std::vector<int> open_verts;
+        std::unordered_map<int, int> seen;
+        for (const auto& row : use) {
+            if (row.second != 1) continue;
+            const int a = static_cast<int>(row.first >> 32);
+            const int b = static_cast<int>(row.first & 0xffffffffu);
+            if (seen.insert({a, 1}).second) open_verts.push_back(a);
+            if (seen.insert({b, 1}).second) open_verts.push_back(b);
+        }
+        if (open_verts.empty()) return false;
+        std::map<std::tuple<int, int, int>, std::vector<int>> grid;
+        for (const int v : open_verts) {
+            const auto key = std::make_tuple(
+                static_cast<int>(std::floor(points[static_cast<size_t>(v) * 3] / cell)),
+                static_cast<int>(std::floor(points[static_cast<size_t>(v) * 3 + 1] / cell)),
+                static_cast<int>(std::floor(points[static_cast<size_t>(v) * 3 + 2] / cell)));
+            grid[key].push_back(v);
+        }
+        const auto on_edge = [&](int a, int b) {
+            const double ax = points[static_cast<size_t>(a) * 3];
+            const double ay = points[static_cast<size_t>(a) * 3 + 1];
+            const double az = points[static_cast<size_t>(a) * 3 + 2];
+            const double dx = points[static_cast<size_t>(b) * 3] - ax;
+            const double dy = points[static_cast<size_t>(b) * 3 + 1] - ay;
+            const double dz = points[static_cast<size_t>(b) * 3 + 2] - az;
+            const double len2 = dx * dx + dy * dy + dz * dz;
+            std::vector<std::pair<double, int>> found;
+            if (len2 < 1e-12) return found;
+            const double lo[3] = {std::min(ax, ax + dx) - kTol, std::min(ay, ay + dy) - kTol, std::min(az, az + dz) - kTol};
+            const double hi[3] = {std::max(ax, ax + dx) + kTol, std::max(ay, ay + dy) + kTol, std::max(az, az + dz) + kTol};
+            for (int i = static_cast<int>(std::floor(lo[0] / cell)); i <= static_cast<int>(std::floor(hi[0] / cell)); ++i) {
+                for (int j = static_cast<int>(std::floor(lo[1] / cell)); j <= static_cast<int>(std::floor(hi[1] / cell)); ++j) {
+                    for (int k = static_cast<int>(std::floor(lo[2] / cell)); k <= static_cast<int>(std::floor(hi[2] / cell)); ++k) {
+                        const auto row = grid.find(std::make_tuple(i, j, k));
+                        if (row == grid.end()) continue;
+                        for (const int v : row->second) {
+                            if (v == a || v == b) continue;
+                            const double px = points[static_cast<size_t>(v) * 3] - ax;
+                            const double py = points[static_cast<size_t>(v) * 3 + 1] - ay;
+                            const double pz = points[static_cast<size_t>(v) * 3 + 2] - az;
+                            const double t = (px * dx + py * dy + pz * dz) / len2;
+                            if (t <= 1e-6 || t >= 1.0 - 1e-6) continue;
+                            const double ex = px - t * dx;
+                            const double ey = py - t * dy;
+                            const double ez = pz - t * dz;
+                            if (ex * ex + ey * ey + ez * ez <= kTol * kTol) found.emplace_back(t, v);
+                        }
+                    }
+                }
+            }
+            std::sort(found.begin(), found.end());
+            return found;
+        };
+        std::vector<int> next;
+        bool split = false;
+        for (size_t t = 0; t + 2 < tris.size(); t += 3) {
+            const int corner[3] = {tris[t], tris[t + 1], tris[t + 2]};
+            bool done = false;
+            for (int k = 0; k < 3 && !done; ++k) {
+                const int a = corner[k];
+                const int b = corner[(k + 1) % 3];
+                const int c = corner[(k + 2) % 3];
+                const auto count = use.find(edge_key(a, b));
+                if (count == use.end() || count->second != 1) continue;
+                const auto between = on_edge(a, b);
+                if (between.empty()) continue;
+                next.push_back(a);
+                next.push_back(between[0].second);
+                next.push_back(c);
+                for (size_t i = 0; i + 1 < between.size(); ++i) {
+                    next.push_back(between[i].second);
+                    next.push_back(between[i + 1].second);
+                    next.push_back(c);
+                }
+                next.push_back(between.back().second);
+                next.push_back(b);
+                next.push_back(c);
+                done = true;
+                split = true;
+            }
+            if (!done) {
+                next.push_back(corner[0]);
+                next.push_back(corner[1]);
+                next.push_back(corner[2]);
+            }
+        }
+        tris.swap(next);
+        if (!split) break;
+    }
+    const auto use = edge_use(tris);
+    int open = 0;
+    bool have_mid = false;
+    double mid[3] = {0.0, 0.0, 0.0};
+    for (size_t t = 0; t + 2 < tris.size(); t += 3) {
+        for (int k = 0; k < 3; ++k) {
+            const int a = tris[t + static_cast<size_t>(k)];
+            const int b = tris[t + static_cast<size_t>((k + 1) % 3)];
+            const auto count = use.find(edge_key(a, b));
+            if (count == use.end() || count->second != 1) continue;
+            open += 1;
+            if (have_mid) continue;
+            have_mid = true;
+            mid[0] = 0.5 * (points[static_cast<size_t>(a) * 3] + points[static_cast<size_t>(b) * 3]);
+            mid[1] = 0.5 * (points[static_cast<size_t>(a) * 3 + 1] + points[static_cast<size_t>(b) * 3 + 1]);
+            mid[2] = 0.5 * (points[static_cast<size_t>(a) * 3 + 2] + points[static_cast<size_t>(b) * 3 + 2]);
+        }
+    }
+    if (open_edges != nullptr) *open_edges = open;
+    if (first_mid != nullptr && have_mid) {
+        first_mid[0] = mid[0];
+        first_mid[1] = mid[1];
+        first_mid[2] = mid[2];
+    }
+    return open > 0;
+}
+
+/// Set by the pipe-caps test and the tail-cut test. Unset, the plate retry prints nothing.
+bool plate_retry_traced() {
+    const char* flag = std::getenv("LIME_PLATE_RETRY_TRACE");
+    return flag != nullptr && flag[0] != '\0' && std::strcmp(flag, "0") != 0;
+}
+
+void plate_retry_log(const char* text) {
+    if (!plate_retry_traced()) return;
+    std::fprintf(stderr, "plate-retry %s\n", text);
+    std::fflush(stderr);
+}
+
+long mesh_triangle_count(const TopoDS_Shape& shape) {
+    long count = 0;
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(TopoDS::Face(faces.Current()), location);
+        if (!mesh.IsNull()) count += mesh->NbTriangles();
+    }
+    return count;
+}
+
 void mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5) {
     IMeshTools_Parameters parameters;
     parameters.Deflection = chord;
@@ -1251,10 +1471,132 @@ Mesh tessellate(Held& held, double chord, bool display, bool plate_normals) {
     } else if (held.meshed != chord) {
         note_mesh();
         const Timed timed(g_stats.mesh_us);
+        const auto mesh_started = std::chrono::steady_clock::now();
         if (g_whole_meshes.load() || !mesh_around_made(held, chord)) {
             g_stats.full_meshes += 1;
             // In parallel: faces mesh apart, after their shared edges, so the mesh is the same as one thread's.
             mesh_faces(held.shape, chord);
+        }
+        const double initial_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mesh_started).count();
+        // A merged boolean of a point-capped taper can leave a closed solid whose plate mesh, at half a radian,
+        // still has a crack the 0.05 mm mend cannot close: the bore meets the taper within a few hundredths of a
+        // millimetre, and the two faces sample that edge apart. A finer angle stitches it. The chord stays.
+        // A sheet's border is open on purpose, so only a solid is retried. Most solids never reach this.
+        // At most two finer angles. The same chord. There is no clock: a slow machine must commit the same
+        // solid a fast one does. Still open after both angles, the commit refuses with the open-edge sentence.
+        // LIME_PLATE_RETRY_TRACE prints each attempt; it is off otherwise.
+        if (has_solid(held.shape)) {
+            int open = 0;
+            double first[3] = {0.0, 0.0, 0.0};
+            const auto check_started = std::chrono::steady_clock::now();
+            const bool stays = plate_mesh_stays_open(held.shape, &open, first);
+            const double check_ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - check_started).count();
+            if (plate_retry_traced() && !stays) {
+                const std::string version(OCCT_Version_String_Complete());
+                char line[640];
+                std::snprintf(
+                    line,
+                    sizeof(line),
+                    "version=\"%s\" phase=initial triangles=%ld mesh_ms=%.1f open=%d check_ms=%.1f first=%.4f,%.4f,%.4f retry_ms=0.0",
+                    version.c_str(),
+                    mesh_triangle_count(held.shape),
+                    initial_ms,
+                    open,
+                    check_ms,
+                    0.0,
+                    0.0,
+                    0.0);
+                plate_retry_log(line);
+            } else if (plate_retry_traced()) {
+                const std::string version(OCCT_Version_String_Complete());
+                char line[640];
+                std::snprintf(
+                    line,
+                    sizeof(line),
+                    "version=\"%s\" phase=initial triangles=%ld mesh_ms=%.1f open=%d check_ms=%.1f first=%.4f,%.4f,%.4f",
+                    version.c_str(),
+                    mesh_triangle_count(held.shape),
+                    initial_ms,
+                    open,
+                    check_ms,
+                    first[0],
+                    first[1],
+                    first[2]);
+                plate_retry_log(line);
+            }
+            if (stays) {
+                const auto retry_started = std::chrono::steady_clock::now();
+                const double retry_angle[] = {0.2, 0.05};
+                int tried = 0;
+                bool closed = false;
+                for (const double angle : retry_angle) {
+                    if (tried >= 2) break;
+                    tried += 1;
+                    if (plate_retry_traced()) {
+                        const std::string version(OCCT_Version_String_Complete());
+                        char line[256];
+                        std::snprintf(
+                            line,
+                            sizeof(line),
+                            "version=\"%s\" phase=attempt-start angle=%.3f n=%d",
+                            version.c_str(),
+                            angle,
+                            tried);
+                        plate_retry_log(line);
+                    }
+                    const auto attempt = std::chrono::steady_clock::now();
+                    BRepTools::Clean(held.shape);
+                    mesh_faces(held.shape, chord, angle);
+                    const double attempt_ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - attempt).count();
+                    int after = 0;
+                    double after_pt[3] = {0.0, 0.0, 0.0};
+                    const auto after_started = std::chrono::steady_clock::now();
+                    const bool still = plate_mesh_stays_open(held.shape, &after, after_pt);
+                    const double after_ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - after_started).count();
+                    if (plate_retry_traced()) {
+                        const std::string version(OCCT_Version_String_Complete());
+                        char line[640];
+                        std::snprintf(
+                            line,
+                            sizeof(line),
+                            "version=\"%s\" phase=attempt angle=%.3f n=%d triangles=%ld mesh_ms=%.1f open=%d check_ms=%.1f first=%.4f,%.4f,%.4f",
+                            version.c_str(),
+                            angle,
+                            tried,
+                            mesh_triangle_count(held.shape),
+                            attempt_ms,
+                            after,
+                            after_ms,
+                            after > 0 ? after_pt[0] : 0.0,
+                            after > 0 ? after_pt[1] : 0.0,
+                            after > 0 ? after_pt[2] : 0.0);
+                        plate_retry_log(line);
+                    }
+                    if (!still) {
+                        closed = true;
+                        break;
+                    }
+                }
+                if (plate_retry_traced()) {
+                    const double total_ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - retry_started).count();
+                    const std::string version(OCCT_Version_String_Complete());
+                    char line[320];
+                    std::snprintf(
+                        line,
+                        sizeof(line),
+                        "version=\"%s\" phase=done attempts=%d closed=%d total_ms=%.1f",
+                        version.c_str(),
+                        tried,
+                        closed ? 1 : 0,
+                        total_ms);
+                    plate_retry_log(line);
+                }
+            }
         }
         held.meshed = chord;
     }
@@ -2693,6 +3035,24 @@ bool chamfer_angles_build(
     }
 }
 
+bool every_edge_shared_by_two(const TopoDS_Shape& shape);
+
+/// One solid, valid, every edge on two faces. A merge that loses this is dropped. The edge walk catches a
+/// collapsed seam the shape check can pass.
+bool closed_solid(const TopoDS_Shape& shape) {
+    if (shape.IsNull()) {
+        return false;
+    }
+    int solids = 0;
+    for (TopExp_Explorer explorer(shape, TopAbs_SOLID); explorer.More(); explorer.Next()) {
+        solids += 1;
+        if (solids > 1) {
+            return false;
+        }
+    }
+    return solids == 1 && BRepCheck_Analyzer(shape).IsValid() && every_edge_shared_by_two(shape);
+}
+
 TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_History)* history) {
     if (shape.IsNull()) {
         return shape;
@@ -2702,6 +3062,14 @@ TopoDS_Shape merge_same_domain(const TopoDS_Shape& shape, Handle(BRepTools_Histo
         unify.Build();
         const TopoDS_Shape merged = unify.Shape();
         if (merged.IsNull()) {
+            return shape;
+        }
+        // The seam splits one cap of a sphere into two faces of the same surface. Unifying those
+        // faces collapses the seam where it meets the cutting face, down to the lower point, and
+        // sets the edge tolerance to the chord between the seam's two ends. The shape is no
+        // longer a closed solid, and the plate mesh leaves that cap's circle open. Keep the
+        // boolean's own solid.
+        if (closed_solid(shape) && !closed_solid(merged)) {
             return shape;
         }
         if (history != nullptr && !history->IsNull() && !unify.History().IsNull()) {
@@ -2743,6 +3111,27 @@ TopoDS_Shape combine(
             error = "The solids do not overlap";
         }
         return {};
+    }
+    // A cut's quick volume (`volume_of`) is the same fixed-order Gauss rule a fuse remeasures above. On a trimmed
+    // loft face it can move by more than the tool, so a graze that takes a few mm³ reads as one that took the tool's
+    // box and then some. The body is still the one solid. Measure again, and report the exact change: a real graze
+    // then fits in the tool, and a cut that truly takes more than its tool still does, so the guard keeps refusing it.
+    if (which == "cut" && before > 0.0) {
+        const double slack = std::max(before * 1.0e-4, 0.01);
+        Bnd_Box box;
+        BRepBndLib::Add(tool, box);
+        double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+        if (!box.IsVoid()) {
+            box.Get(x0, y0, z0, x1, y1, z1);
+        }
+        const double most = std::max(0.0, x1 - x0) * std::max(0.0, y1 - y0) * std::max(0.0, z1 - z0);
+        if (before - volume > most * 1.02 + slack) {
+            const double part_exact = exact_volume(current);
+            const double result_exact = exact_volume(result);
+            if (std::isfinite(part_exact) && std::isfinite(result_exact)) {
+                volume = before + (result_exact - part_exact);
+            }
+        }
     }
     return result;
 }

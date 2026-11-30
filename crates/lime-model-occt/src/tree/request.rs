@@ -408,6 +408,9 @@ pub(super) enum Request {
         #[serde(rename = "chordMm")]
         chord_mm: f64,
     },
+    /// Debug builds only: `BRepCheck_Analyzer`, whether every edge lies on two faces, and the solid and shell counts.
+    #[cfg(lime_occt_test_hooks)]
+    TestCheck { key: String, node: NodeId },
     #[cfg(lime_occt_test_hooks)]
     TestText {
         key: String,

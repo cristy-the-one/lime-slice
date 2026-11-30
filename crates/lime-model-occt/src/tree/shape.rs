@@ -26,7 +26,7 @@ use super::ffi::{
 #[cfg(lime_occt_test_hooks)]
 use super::ffi::{
     lime_tree_eval_nurbs_curve, lime_tree_eval_nurbs_surface, lime_tree_test_fault, lime_tree_test_mesh,
-    lime_tree_test_nurbs, lime_tree_test_place, lime_tree_test_text,
+    lime_tree_test_nurbs, lime_tree_test_place, lime_tree_test_seams, lime_tree_test_text,
 };
 #[cfg(lime_occt_test_hooks)]
 use super::request::{EvalNurbsCurve, EvalNurbsSurface};
@@ -248,6 +248,12 @@ impl Shape {
         let raw = unsafe { lime_tree_test_mesh(self.0.as_ptr(), chord, &mut error) };
         let message = take_text(error);
         take_text(raw).ok_or_else(|| message.unwrap_or_else(|| "Open CASCADE failed".into()))
+    }
+
+    /// Debug builds only: same-parameter edges, and how far each pcurve sits from its 3D curve.
+    #[cfg(lime_occt_test_hooks)]
+    pub(super) fn test_seams(&self) -> String {
+        take_text(unsafe { lime_tree_test_seams(self.raw()) }).unwrap_or_else(|| "{}".into())
     }
 
     /// Debug builds only: the cheap checks of a text build against the exact ones, on the face nearest `point`.

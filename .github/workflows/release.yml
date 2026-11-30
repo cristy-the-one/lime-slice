@@ -85,7 +85,7 @@ jobs:
             engine: liblime_mcp_engine.so
             # deb is the local Linux default; the release also builds an AppImage.
             args: --bundles deb,appimage --config src-tauri/tauri.occt.json
-          # macOS is back (6.1.0): lust builds on Apple silicon. Both dmgs ship lust 0.4.0. The Intel one is
+          # macOS is back (6.1.0): lust builds on Apple silicon. Both dmgs ship the pinned lust. The Intel one is
           # cross-built on this arm64 runner and stages the x86_64-macos package (see the lust steps).
           - label: macos-arm
             platform: macos-latest

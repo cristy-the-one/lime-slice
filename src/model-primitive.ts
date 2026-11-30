@@ -210,6 +210,34 @@ export function placedRoot(spec: PrimitiveSpec, centre?: readonly number[]): Pri
   return { ...stood, origin };
 }
 
+/** A turn the caller sent, or null when it is missing, not three numbers, or all zero. */
+export function askedTurn(value: unknown): Vec3 | null {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const turn: Vec3 = [Number(value[0]), Number(value[1]), Number(value[2])];
+  if (turn.some((n) => !Number.isFinite(n)) || (turn[0] === 0 && turn[1] === 0 && turn[2] === 0)) return null;
+  return turn;
+}
+
+/**
+ * A sphere has no axis, and the kernel drops a turn on one. Any other primitive turns about its centre,
+ * the same way a boolean tool does.
+ */
+export function sphereTurnRefusal(primitive: unknown, turn: unknown): string | null {
+  if (primitive !== "sphere" || !askedTurn(turn)) return null;
+  return "A sphere cannot take a turn.";
+}
+
+/**
+ * The root `solid_new` sends. It stands where `placedRoot` puts it, and keeps a turn the caller asked for.
+ * The panel's own root stays untilted (`placedRoot`): Model space places that one with a pose.
+ */
+export function solidNewRoot(spec: PrimitiveSpec, centre?: readonly number[]): PrimitiveSpec {
+  const stood = placedRoot(spec, centre);
+  const [x, y, z] = spec.turn;
+  if (x === 0 && y === 0 && z === 0) return stood;
+  return { ...stood, turn: [x, y, z] };
+}
+
 /** The untilted primitive's box, where `origin` puts it: exact, from the sizes alone. */
 export function primitiveBounds(spec: PrimitiveSpec): { min: Vec3; max: Vec3 } {
   const [x, y, z] = spec.origin;
