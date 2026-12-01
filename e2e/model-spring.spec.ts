@@ -75,6 +75,29 @@ test("the Part card makes a compression spring, previews live sizing and print l
   await expect(page.locator("#modelPartFreeLength")).toHaveValue("48.67");
   await expect(apply(page)).toBeEnabled();
 
+  // Dragging the +Z free-length knob on an untouched spring marks it touched and grows the ghost
+  await page.locator("#modelPartCoils").fill("6");
+  await expect(page.locator("#modelPartFreeLength")).toHaveValue("15.33");
+  await expect(page.locator("#model")).toHaveAttribute("data-handle-seat", /part-free-length:/);
+  const knobPos = await page.evaluate(() => {
+    const model = document.querySelector("#model")!;
+    const box = model.getBoundingClientRect();
+    const raw = model.getAttribute("data-handle-seat") ?? "";
+    const entry = raw.split(" ").find((item) => item.startsWith("part-free-length:"));
+    if (!entry) return null;
+    const [x, y] = entry.split(":")[1]!.split(",").map(Number);
+    return { x: box.x + x!, y: box.y + y! };
+  });
+  expect(knobPos).not.toBeNull();
+  await page.mouse.move(knobPos!.x, knobPos!.y);
+  await page.mouse.down();
+  await page.mouse.move(knobPos!.x, knobPos!.y - 50, { steps: 6 });
+  await page.mouse.up();
+  const draggedLen = Number(await page.locator("#modelPartFreeLength").inputValue());
+  expect(draggedLen).toBeGreaterThan(16);
+  const ghostHeight = Number(((await page.locator("#model").getAttribute("data-ghost")) ?? "").split(" ")[5]);
+  expect(Math.abs(ghostHeight - draggedLen)).toBeLessThan(0.2);
+
   // Enter the worked valve spring (docs/plan-spring.md §8)
   await page.locator("#modelPartWire").fill("1.8");
   await page.locator("#modelPartDiameter").fill("15");

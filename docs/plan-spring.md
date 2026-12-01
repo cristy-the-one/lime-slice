@@ -104,9 +104,9 @@ Options:
   height) laid on a cylindrical surface of radius `D/2` (exact line segments and exact C² degree-4 Bézier quarter-turn
   blends). It lies exactly on the cylinder, and its pitch law (dead coils, blend, active coils) is exact. The circle of
   the wire is swept along it with `CorrectedFrenet` (`pipe.SetMode(false)`) so the circular section stays strictly
-  orthogonal to the tangent across the variable-pitch blend without shearing the active coils (`FixedBinormal` kept the
-  section tilted at the dead pitch and sheared the active coils by ~0.2%). Ground ends are cut flat at `z = 0` and
-  `z = L` via `boolean_op("common", ...)`.
+  orthogonal to the tangent across the variable-pitch blend (a circle is invariant to twist about the tangent; a future
+  non-round wire would need another frame law since `CorrectedFrenet` turns about `2π sin α` per turn against the radial
+  direction). Ground ends are cut flat at `z = 0` and `z = L` via `boolean_op("common", ...)`.
 - **C. OCCT 8's `TKHelix` toolkit.** It needs one more toolkit in `build.rs` and `install.py`. Whether it can build a
   variable-pitch centreline is not verified.
 

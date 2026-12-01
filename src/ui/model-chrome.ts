@@ -2893,6 +2893,13 @@ function onHandleDrag(drag: HandleDrag) {
     setLastPathPoint([drag.values[0] ?? 0, drag.values[1] ?? 0, drag.values[2] ?? 0]);
     paintPathList();
   }
+  for (const field of drag.handle.fields) {
+    if (field === "modelPartLength" || field === "modelPartDiameter" || field === "modelPartBore" || field === "modelPartFreeLength" || field === "modelPartPrintLength") {
+      const el = document.querySelector<HTMLInputElement>(`#${field}`);
+      if (el) el.dataset.touched = "1";
+    }
+    if (field === "modelPartWire" || field === "modelPartDiameter" || field === "modelPartCoils") syncSpringDefaultFree();
+  }
   document.querySelector("#modelPanel")?.dispatchEvent(new Event("input", { bubbles: true }));
   if (tool === "measure") refreshNote();
   if (drag.phase === "end") {

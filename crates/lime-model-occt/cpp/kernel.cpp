@@ -14983,19 +14983,30 @@ TopoDS_Shape make_spring(
         return {};
     }
     double wall_error = pipe->ErrorOnSurface();
+    if (!std::isfinite(wall_error)) wall_error = std::numeric_limits<double>::infinity();
     if (!(wall_error <= kContinuityGapMm)) {
         for (const int mult : {2, 4, 8}) {
             auto retry = make_pipe();
-            retry->SetMaxSegments(std::max(24, spine_edges * mult));
-            retry->Build(deadline_range(watch));
+            retry->SetMaxSegments(std::max(48, spine_edges * mult));
+            try {
+                retry->Build(deadline_range(watch));
+            } catch (const Standard_Failure& failure) {
+                if (failure.GetMessageString() && std::string(failure.GetMessageString()) == kInternalError) {
+                    throw;
+                }
+                continue;
+            }
             if (past_deadline()) {
                 error = deadline_message();
                 return {};
             }
-            if (retry->IsDone() && retry->ErrorOnSurface() < wall_error) {
-                wall_error = retry->ErrorOnSurface();
-                pipe = std::move(retry);
-                if (wall_error <= kContinuityGapMm) break;
+            if (retry->IsDone()) {
+                const double err = retry->ErrorOnSurface();
+                if (std::isfinite(err) && err < wall_error) {
+                    wall_error = err;
+                    pipe = std::move(retry);
+                    if (wall_error <= kContinuityGapMm) break;
+                }
             }
         }
     }

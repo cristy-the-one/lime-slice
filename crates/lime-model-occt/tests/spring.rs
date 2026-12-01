@@ -489,6 +489,7 @@ fn thirty_and_hundred_coil_springs_build_accurately() {
         ("closed", 30.0_f64),
         ("closed-ground", 30.0_f64),
         ("open", 100.0_f64),
+        ("closed", 100.0_f64),
         ("closed-ground", 100.0_f64),
     ] {
         let active = if ends == "open" { coils } else { coils - 2.0 };
