@@ -58,6 +58,9 @@ export const MAX_PIECES = 400;
 
 const TOO_MANY_COPIES = `A pattern makes at most ${MAX_PIECES} copies.`;
 
+/** The kinds whose size is a radius: a cone's may be 0 at one end. */
+const ROUND_KINDS: ReadonlySet<PrimitiveKind> = new Set(["cylinder", "cone", "tube", "sphere", "torus"]);
+
 /** Gap left past a face so a cut leaves it cleanly, and depth a boss sinks in so it fuses, mm. */
 const CUT_PAST = 1;
 const BOSS_SINK = 0.2;
@@ -107,6 +110,9 @@ export function primitiveFrom(input: Record<string, unknown>, fallback: Primitiv
   }
   if (kind === "polygon" && (fields.sides < 3 || fields.sides > 64)) return { reason: "A polygon has from 3 to 64 sides." };
   if (kind === "tube" && fields.innerRadius >= fields.radius) return { reason: "The tube's hole must be smaller than its outside." };
+  // A radius of 0 is a cone's point (docs/step-modeler.md), at either end but not both; every other round kind needs one.
+  if (kind === "cone" && !(fields.radius > 0) && !(fields.topRadius > 0)) return { reason: "A cone needs a radius above 0 at one end at least: radius (its base) or topRadius." };
+  if (kind !== "cone" && ROUND_KINDS.has(kind) && !(fields.radius > 0)) return { reason: `A ${kind}'s radius must be more than 0.` };
   // A cone may widen upward: `radius` is its base and `topRadius` its top, either the wider, as the window's card and
   // the kernel take them (docs/step-modeler.md). Only both 0 is no cone, and the kernel says so.
   if (input.origin !== undefined && input.centre !== undefined) return { reason: "Give origin or centre, not both." };
