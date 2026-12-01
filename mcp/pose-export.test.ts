@@ -30,6 +30,7 @@ if (!bridge || !existsSync(bridge) || !addon) {
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-pose-export-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
+process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-mcp-pose-export-plugins-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
 let failed = 0;
@@ -216,34 +217,95 @@ check("Print layout did not move", show((await plate()).map((r) => r.bboxMm)) ==
   check("mirrored member pose is refused for 3mf", mirrored3mf.ok === false && String(mirrored3mf.reason ?? "").includes("no shear or mirror"), show(mirrored3mf));
 }
 
-// 10. Seated springs (docs/plan-spring.md M5): assembly STEP exports each distinct spring length, while single-part STEP keeps printLength.
+// 10. Seated springs (docs/plan-spring.md S5, milestone 5). An assembly export writes each spring at the length its
+// seats give it, built per length in the kernel: STEP at "now" and at two animation frames, the mesh formats from the
+// kernel mesh of that build. A part export and the print layout keep the print length while the pose is compressed.
 {
   const sSession = new Session(loadEngineWorker(root));
   const sCall = async (name: string, args: unknown = {}) => (await sSession.call(name, args)) as Record<string, unknown>;
+  const tall = (box: Box | undefined) => (box ? box.max[2]! - box.min[2]! : NaN);
+  const reimport = async (path: string) => {
+    const fresh = new Session(loadEngineWorker(root));
+    const added = (await fresh.call("mesh_import", { path, ...(/.step$/i.test(path) ? { pieces: true } : {}) })) as Record<string, unknown>;
+    const rows = ((await fresh.call("plate_list", { limit: 20 })) as { objects: Row[] }).objects;
+    return { added, rows };
+  };
+  const springRow = (rows: Row[], name: string) => rows.find((r) => r.name.includes(name));
+  await sCall("project_create", {});
   const sBlock = String((await sCall("solid_new", { primitive: "box", name: "Block", dx: 50, dy: 30, dz: 10 })).object);
-  const sRet = String((await sCall("solid_new", { primitive: "box", name: "Retainer", dx: 50, dy: 30, dz: 4, at: [0, 0, 29] })).object);
-  await sCall("model_place", { object: sRet, to: sBlock, assembly: "SpringRig", joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, -1], min: -10, max: 30 } });
+  const sRet = String((await sCall("solid_new", { primitive: "box", name: "Retainer", dx: 50, dy: 30, dz: 4 })).object);
+  await sCall("model_place", { object: sRet, to: sBlock, x: 0, y: 0, z: 29, assembly: "SpringRig" });
+  await sCall("model_place", { object: sRet, joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, -1], min: -10, max: 30 } });
   const sp1 = String((await sCall("solid_new", { primitive: "part", partKind: "spring", name: "Spring A", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 })).object);
   const sp2 = String((await sCall("solid_new", { primitive: "part", partKind: "spring", name: "Spring B", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 })).object);
-  await sCall("model_place", { object: sp1, spring: { from: "Block", fromAt: [0, 0, 10], to: "Retainer", toAt: [0, 0, 2] } });
-  await sCall("model_place", { object: sp2, spring: { from: "Block", fromAt: [20, 0, 15], to: "Retainer", toAt: [20, 0, 2] } });
+  const seatA = await sCall("model_place", { object: sp1, spring: { from: "Block", fromAt: [0, 0, 10], to: "Retainer", toAt: [0, 0, 2] } });
+  const seatB = await sCall("model_place", { object: sp2, spring: { from: "Block", fromAt: [20, 0, 15], to: "Retainer", toAt: [20, 0, 2] } });
+  check("springs seat at 21 and 16 mm", (seatA.spring as { length?: number })?.length === 21 && (seatB.spring as { length?: number })?.length === 16, show([seatA, seatB]));
 
   const partStep = await sCall("export", { scope: "part", format: "step", object: sp1, name: "spring-a-print.step" });
-  check("single-part STEP of seated spring succeeds", partStep.ok === true, show(partStep));
-  const rPrint = new Session(loadEngineWorker(root));
-  const addPrint = (await rPrint.call("plate_add", { path: String(partStep.path) })) as Record<string, unknown>;
-  const printBox = ((await rPrint.call("plate_list", { limit: 10 })) as { objects: Row[] }).objects[0]?.bboxMm;
-  check("single-part STEP stays at printLength 24 mm", addPrint.ok === true && !!printBox && Math.abs((printBox.max[2]! - printBox.min[2]!) - 24) < 0.05, show(printBox));
+  check("single-part STEP of a seated spring succeeds", partStep.ok === true, show(partStep));
+  const partBack = await reimport(String(partStep.path));
+  check("single-part STEP stays at its 24 mm print length", partBack.added.ok === true && Math.abs(tall(partBack.rows[0]?.bboxMm) - 24) < 0.05, show(partBack.rows[0]?.bboxMm));
 
   const asmStep = await sCall("pose_export", { assembly: "SpringRig", format: "step", path: "spring-rig.step" });
-  check("assembly STEP with two spring lengths produces 4 distinct parts (Block, Retainer, 21 mm, 16 mm)", asmStep.ok === true && asmStep.parts === 4, show(asmStep));
-  const rAsm = new Session(loadEngineWorker(root));
-  const addAsm = (await rAsm.call("plate_add", { path: String(asmStep.path) })) as Record<string, unknown>;
-  const asmRows = ((await rAsm.call("plate_list", { limit: 20 })) as { objects: Row[] }).objects;
-  const rowA = asmRows.find((r) => r.name.includes("Spring A"));
-  const rowB = asmRows.find((r) => r.name.includes("Spring B"));
-  check("re-imported assembly STEP Spring A is 21 mm tall", addAsm.ok === true && !!rowA && Math.abs((rowA.bboxMm.max[2]! - rowA.bboxMm.min[2]!) - 21) < 0.05, show(rowA));
-  check("re-imported assembly STEP Spring B is 16 mm tall", addAsm.ok === true && !!rowB && Math.abs((rowB.bboxMm.max[2]! - rowB.bboxMm.min[2]!) - 16) < 0.05, show(rowB));
+  check("assembly STEP with two spring lengths has 4 distinct parts (Block, Retainer, 21 mm, 16 mm)", asmStep.ok === true && asmStep.parts === 4, show(asmStep));
+  const asmBack = await reimport(String(asmStep.path));
+  check("re-imported assembly STEP: Spring A is 21 mm tall", asmBack.added.ok === true && Math.abs(tall(springRow(asmBack.rows, "Spring A")?.bboxMm) - 21) < 0.05, show(asmBack.rows));
+  check("re-imported assembly STEP: Spring B is 16 mm tall", Math.abs(tall(springRow(asmBack.rows, "Spring B")?.bboxMm) - 16) < 0.05, show(asmBack.rows));
+
+  // The mesh formats use the kernel mesh of that build (plan section 5): one STL per member, each spring at its length.
+  const asmStl = await sCall("pose_export", { assembly: "SpringRig", format: "stl", stl: "each", path: "spring-rig.zip" });
+  const stlFiles = asmStl.ok === true ? unzipSync(readFileSync(String(asmStl.path))) : {};
+  const stlTall = (name: string) => { const file = Object.keys(stlFiles).find((k) => k.includes(name)); return file ? tall(parseBinaryStlBounds(stlFiles[file]!).box) : NaN; };
+  check("assembly STL: Spring A 21 mm and Spring B 16 mm tall, from the kernel mesh", Math.abs(stlTall("Spring A") - 21) < 0.05 && Math.abs(stlTall("Spring B") - 16) < 0.05, show({ files: Object.keys(stlFiles), a: stlTall("Spring A"), b: stlTall("Spring B"), reply: asmStl }));
+
+  // The print layout keeps the free length while the pose compresses the springs (decision S5, owner's answer 3(a)).
+  const print3mf = await sCall("export", { scope: "plate-print", format: "3mf", name: "spring-print-layout.3mf" });
+  check("print-layout 3MF of a compressed assembly succeeds", print3mf.ok === true, show(print3mf));
+  // Read back: one 3MF object per plate part, in plate order (Block, Retainer, Spring A, Spring B), each mesh's height.
+  const printModel = print3mf.ok === true ? new TextDecoder().decode(unzipSync(readFileSync(String(print3mf.path)))["3D/3dmodel.model"]!) : "";
+  const objectHeights = [...printModel.matchAll(/<object\b[^>]*>([\s\S]*?)<\/object>/g)].map((match) => {
+    const zs = [...match[1]!.matchAll(/<vertex\b[^>]*\bz="([^"]+)"/g)].map((v) => Number(v[1]));
+    return zs.length ? Math.max(...zs) - Math.min(...zs) : NaN;
+  });
+  check(
+    "re-read print-layout 3MF: both springs at their 24 mm free length while the pose holds them at 21 and 16 mm",
+    objectHeights.length === 4 && Math.abs(objectHeights[0]! - 10) < 0.05 && Math.abs(objectHeights[1]! - 4) < 0.05 && Math.abs(objectHeights[2]! - 24) < 0.05 && Math.abs(objectHeights[3]! - 24) < 0.05,
+    show(objectHeights),
+  );
+  const printBack = await reimport(String(print3mf.path));
+  check("print-layout 3MF imports again, 24 mm tall at most", printBack.added.ok === true && printBack.rows.every((r) => tall(r.bboxMm) < 24 + 0.05), show(printBack.rows.map((r) => ({ name: r.name, tall: tall(r.bboxMm) }))));
+
+  // STEP at two animation frames: the Retainer slides 5 mm down, so each spring is 5 mm shorter in the second.
+  if (findLust()) {
+    const press = `use lime_recipe::{anim::*, Session};
+fn main() {
+  let mut s = Session::start();
+  let mut a = Animation::new(4);
+  a.key(0.0, Pose::new().set("Retainer", Aim::Travel(0.0)));
+  a.key(1.0, Pose::new().set("Retainer", Aim::Travel(5.0)));
+  s.animate(&a).unwrap();
+}`;
+    const pressed = await sCall("pose_animate", { object: sBlock, name: "press", source: press, longEdge: 64, out: { gif: "press.gif" }, reply: "summary" });
+    check("pose_animate keeps the press animation", pressed.ok === true, show(pressed));
+    const first = await sCall("pose_export", { assembly: "SpringRig", format: "step", frame: { animation: "press", t: 0 }, path: "press-frame-1.step" });
+    const last = await sCall("pose_export", { assembly: "SpringRig", format: "step", frame: { animation: "press", t: 1 }, path: "press-frame-5.step" });
+    check("STEP at frames 1 and 5 succeed", first.ok === true && first.frame === 1 && last.ok === true && last.frame === 5, show([first, last]));
+    const firstBack = await reimport(String(first.path));
+    const lastBack = await reimport(String(last.path));
+    const a1 = tall(springRow(firstBack.rows, "Spring A")?.bboxMm);
+    const a5 = tall(springRow(lastBack.rows, "Spring A")?.bboxMm);
+    const b5 = tall(springRow(lastBack.rows, "Spring B")?.bboxMm);
+    check("STEP at two frames has two spring heights: Spring A 21 mm, then 16 mm", Math.abs(a1 - 21) < 0.05 && Math.abs(a5 - 16) < 0.05, show({ a1, a5, first: firstBack.rows, last: lastBack.rows }));
+    check("Spring B at frame 5 is 11 mm", Math.abs(b5 - 11) < 0.05, show({ b5 }));
+    const frameSheet = await sCall("pose_export", { assembly: "SpringRig", format: "pose", frame: { animation: "press", t: 1 }, path: "press-frame-5.json" });
+    const frameRows = JSON.parse(readFileSync(String(frameSheet.path), "utf8")).springs as { name: string; lengthMm: number; forceN: number }[];
+    check("frame pose sheet records each spring's length and force there", frameRows.some((r) => r.name === "Spring A" && r.lengthMm === 16 && r.forceN === 82.2) && frameRows.some((r) => r.name === "Spring B" && r.lengthMm === 11), show(frameRows));
+    const heldGlb = await sCall("pose_export", { assembly: "SpringRig", format: "glb", animation: "press", path: "press.glb" });
+    check("animated glTF says each spring holds its now length", heldGlb.ok === true && String(heldGlb.note).includes('Seated springs hold their "now" length in every frame (Spring A 21.00 mm, Spring B 16.00 mm)'), show(heldGlb));
+  } else {
+    console.log("pose-export spring frames: skipped (LIME_LUST unset)");
+  }
 }
 
 if (failed) {

@@ -9,7 +9,7 @@ import { writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { IDENTITY_POSE, seatLift, type Affine } from "../../src/model-space.ts";
-import { gotoRequest, openRequest } from "../../src/model-request.ts";
+import { gotoRequest } from "../../src/model-request.ts";
 import { solidView } from "../../src/modeling/model-calls.ts";
 import { animationRig, type AnimationPart, type AnimationResult } from "../../src/pose-anim.ts";
 import {
@@ -24,12 +24,16 @@ import {
   orderedPoseProblem,
   poseExportFileName,
   poseSheetSprings,
-  springExportKey,
-  springPrimitiveAtLength,
+  SPRING_FORCE_NOTE,
+  springExportLines,
+  springGlbLine,
   type PoseExportConfig,
   type PoseExportFormat,
+  type SpringExportRow,
 } from "../../src/pose-export.ts";
-import { solveSprings, springMeshForLength, springParamsOfTree } from "../../src/pose-springs.ts";
+import { springParamsOfTree } from "../../src/pose-springs.ts";
+import { springExportReply, springExportNote } from "./history.ts";
+import { springExportRowsOf, SpringSolids } from "./model.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
 import { runAnimation } from "../animation-run.ts";
@@ -290,53 +294,77 @@ export async function writePoseAssembly(
       ...frameReply,
       members: membersCount,
       parts: distinctParts,
-      note: `Wrote ${assembly.name} (${label}) as STEP (${stepMode === "flat" ? "flat" : "AP242 assembly tree"}): ${membersCount} members, ${distinctParts} ${distinctParts === 1 ? "part" : "parts"} (${bytes} bytes).`,
+      ...(Array.isArray(res.springs) ? { springs: res.springs } : {}),
+      note: `Wrote ${assembly.name} (${label}) as STEP (${stepMode === "flat" ? "flat" : "AP242 assembly tree"}): ${membersCount} members, ${distinctParts} ${distinctParts === 1 ? "part" : "parts"} (${bytes} bytes).${Array.isArray(res.springs) ? springExportNote(this, springExportRowsOf(this, exportAssembly, (id) => poses.get(id))) : ""}`,
     };
   }
 
   const outPath = resolveWrite(targetName, ext);
 
-  const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
-  const solvedSprings = exportAssembly.springs?.length
-    ? solveSprings(exportAssembly, (id) => poses.get(id), springOf).springs
-    : [];
-  const solvedBySpring = new Map(solvedSprings.map((s) => [s.spring, s] as const));
-  for (const s of solvedSprings) poses.set(s.spring, s.worldPose);
+  // Seated springs at the length their seats give them in this configuration (docs/plan-spring.md S5). An animated glTF
+  // holds each at its "now" length in every frame: glTF moves parts rigidly.
+  const animatedGlb = format === "glb" && typeof input.animation === "string" && input.animation.trim() !== "";
+  const springRows = animatedGlb
+    ? springExportRowsOf(this, assembly, (id) => this.find(id)?.modelPose ?? IDENTITY_POSE)
+    : springExportRowsOf(this, exportAssembly, (id) => poses.get(id));
+  if (!animatedGlb) {
+    for (const row of springRows.values()) poses.set(row.solved.spring, row.solved.worldPose);
+  }
+  const springs = new SpringSolids(this, new Map());
+  try {
+    return await writePoseFile.call(this, {
+      assembly, exportAssembly, input, meta, format, stlMode, chordMm, config, label, frameReply, outPath, poses, colors, sampledCache, springRows, springs,
+    });
+  } finally {
+    await springs.close();
+  }
+}
+
+interface PoseFileJob {
+  assembly: Assembly;
+  exportAssembly: Assembly;
+  input: Record<string, unknown>;
+  meta: CallMeta | undefined;
+  format: PoseExportFormat;
+  stlMode: "one" | "each";
+  chordMm: number;
+  config: PoseExportConfig;
+  label: string;
+  frameReply: Record<string, unknown>;
+  outPath: string;
+  poses: Map<string, Affine>;
+  colors: Map<string, string>;
+  sampledCache: { name: string; sampled: AnimationResult; title: string } | null;
+  springRows: ReadonlyMap<string, SpringExportRow>;
+  springs: SpringSolids;
+}
+
+/** The mesh writers and the pose sheet, with the call's spring solids open (closed by the caller). */
+async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<string, unknown>> {
+  const { assembly, exportAssembly, input, meta, format, stlMode, chordMm, config, label, frameReply, outPath, poses, colors, sampledCache, springRows, springs } = job;
+  const names = (id: string) => shownName(this.find(id)?.name ?? id);
+  const springReply = springExportReply(this, springRows);
+  const springNote = springExportNote(this, springRows);
 
   const keyFor = (id: string): string => {
-    const solvedSpring = solvedBySpring.get(id);
-    const springParams = solvedSpring ? springOf(id) : null;
-    if (solvedSpring && springParams) return springExportKey(springParams, solvedSpring.length);
+    const spring = springRows.get(id);
+    if (spring) return spring.key;
     const part = this.find(id);
     return part ? partKeyOf(this, part, part.id) : id;
   };
 
   const meshByKey = new Map<string, Float32Array>();
   if (format !== "pose") {
-    let tempIndex = 0;
     for (const member of exportAssembly.members) {
       const part = this.find(member.object)!;
       const key = keyFor(part.id);
       if (meshByKey.has(key)) continue;
-      const solvedSpring = solvedBySpring.get(part.id);
-      const springParams = solvedSpring ? springOf(part.id) : null;
-      if (solvedSpring && springParams) {
-        let positions: Float32Array | null = null;
-        if (Math.abs(solvedSpring.length - springParams.printLength) > 1e-4) {
-          const tempKey = `spring-mesh-export-${tempIndex++}`;
-          const reply = await this.treeCall(
-            openRequest(tempKey, { kind: "primitive", solid: springPrimitiveAtLength(springParams, solvedSpring.length) }, chordMm),
-            "export",
-          ).catch(() => null);
-          const view = reply ? solidView(reply) : null;
-          if (view && view.positions.length >= 9) positions = view.positions;
-        }
-        if (!positions || positions.length < 9) {
-          positions = Math.abs(solvedSpring.length - springParams.printLength) <= 1e-4
-            ? await positionsForPart(this, part, chordMm)
-            : springMeshForLength(springParams, solvedSpring.length);
-        }
-        meshByKey.set(key, positions);
+      // "The mesh formats use the kernel mesh of that build" (plan section 5): a refusal stops the export with its reason.
+      const spring = springRows.get(part.id);
+      if (spring) {
+        const built = await springs.exported(spring, chordMm, shownName(part.name));
+        if ("reason" in built) return refuse("kernel-refused", built.reason);
+        meshByKey.set(key, built.positions);
         continue;
       }
       const positions = await positionsForPart(this, part, chordMm);
@@ -362,8 +390,8 @@ export async function writePoseAssembly(
   if (poseProblem) return refuse("bad-placement", poseProblem);
 
   if (format === "pose") {
-    const sheetSprings = solvedSprings.length ? poseSheetSprings(solvedSprings, (id) => this.find(id)?.name ?? id) : undefined;
-    const bytes = encodePoseSheet(ordered, config, sheetSprings);
+    const sheetSprings = springRows.size ? poseSheetSprings(springRows.values(), names) : undefined;
+    const bytes = encodePoseSheet(ordered, config, sheetSprings, springExportLines(springRows.values(), names));
     writeFileSync(outPath, bytes);
     return {
       ok: true,
@@ -375,8 +403,8 @@ export async function writePoseAssembly(
       ...frameReply,
       members: ordered.members.length,
       parts: ordered.parts.length,
-      ...(sheetSprings?.length ? { springs: sheetSprings.length } : {}),
-      note: `Wrote ${assembly.name} (${label}) pose sheet: ${ordered.members.length} members (${bytes.byteLength} bytes).`,
+      ...springReply,
+      note: `Wrote ${assembly.name} (${label}) pose sheet: ${ordered.members.length} members (${bytes.byteLength} bytes).${springNote}${springRows.size ? ` ${SPRING_FORCE_NOTE}` : ""}`,
     };
   }
 
@@ -401,9 +429,9 @@ export async function writePoseAssembly(
     writeFileSync(outPath, bytes);
     const animInfo = glbAnimSpec ? { name: glbAnimSpec.name, frames: glbAnimSpec.sampled.frames.length, durationS: glbAnimSpec.sampled.durationS, fps: glbAnimSpec.sampled.fps } : undefined;
     const animNote = animInfo ? `, animated (${animInfo.frames} frames)` : "";
-    const springGlbNote = animInfo && solvedSprings.length > 0
-      ? " Seated springs hold their exported length across glTF animation frames (glTF moves nodes rigidly)."
-      : "";
+    const springGlbNote = animInfo && springRows.size > 0
+      ? [springGlbLine(springRows.values(), names), ...springExportLines(springRows.values(), names)].map((line) => ` ${line}`).join("")
+      : springNote;
     return {
       ok: true,
       path: outPath,
@@ -415,6 +443,7 @@ export async function writePoseAssembly(
       members: ordered.members.length,
       parts: ordered.parts.length,
       ...(animInfo ? { animation: animInfo } : {}),
+      ...springReply,
       note: `Wrote ${assembly.name} (${label}) as glTF binary: ${ordered.members.length} members, ${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"}${animNote} (${bytes.byteLength} bytes).${springGlbNote}`,
     };
   }
@@ -432,7 +461,8 @@ export async function writePoseAssembly(
       ...frameReply,
       members: ordered.members.length,
       parts: ordered.parts.length,
-      note: `Wrote ${assembly.name} (${label}) as 3MF assembly: ${ordered.members.length} members, ${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"} (${bytes.byteLength} bytes).`,
+      ...springReply,
+      note: `Wrote ${assembly.name} (${label}) as 3MF assembly: ${ordered.members.length} members, ${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"} (${bytes.byteLength} bytes).${springNote}`,
     };
   }
 
@@ -452,7 +482,8 @@ export async function writePoseAssembly(
       members: ordered.members.length,
       parts: ordered.parts.length,
       triangles,
-      note: `Wrote ${assembly.name} (${label}) as ${stlMode === "each" ? "STL ZIP (one per member)" : "STL"}: ${ordered.members.length} members, ${triangles} triangles (${bytes.byteLength} bytes).`,
+      ...springReply,
+      note: `Wrote ${assembly.name} (${label}) as ${stlMode === "each" ? "STL ZIP (one per member)" : "STL"}: ${ordered.members.length} members, ${triangles} triangles (${bytes.byteLength} bytes).${springNote}`,
     };
   }
 
@@ -475,7 +506,8 @@ export async function writePoseAssembly(
     members: ordered.members.length,
     parts: ordered.parts.length,
     triangles: out.triangles,
-    note: `Wrote ${assembly.name} (${label}) as OBJ + MTL: ${ordered.members.length} members, ${out.triangles} triangles (${totalBytes} bytes).`,
+    ...springReply,
+    note: `Wrote ${assembly.name} (${label}) as OBJ + MTL: ${ordered.members.length} members, ${out.triangles} triangles (${totalBytes} bytes).${springNote}`,
   };
 }
 

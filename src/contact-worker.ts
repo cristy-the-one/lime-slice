@@ -6,6 +6,8 @@
 import type { Assembly } from "./assembly.ts";
 import { firstContact, type ContactAnswer, type ContactPart } from "./contact.ts";
 import type { Affine } from "./model-space.ts";
+import type { SpringParams } from "./model-spring.ts";
+import { springContactShape, SpringMeshCache } from "./pose-springs.ts";
 
 export interface ContactJob {
   id: number;
@@ -15,14 +17,21 @@ export interface ContactJob {
   object: string;
   dir: number;
   names: [string, string][];
+  /** Each seated spring's numbers, so the search draws it at each pose's length (docs/plan-spring.md §4). */
+  springs?: [string, SpringParams][];
 }
+
+/** Spring meshes a search keeps while it runs, capped by bytes. */
+const springMeshes = new SpringMeshCache(16 * 1024 * 1024);
 export type ContactJobReply = { id: number; answer: ContactAnswer | { reason: string }; ms: number };
 
 /** The job, answered on whatever thread runs it. */
 export function solveContactJob(job: ContactJob): ContactJobReply {
   const start = performance.now();
   const poses = new Map(job.poses), names = new Map(job.names);
-  const answer = firstContact(job.assembly, (id) => poses.get(id), job.parts, { object: job.object, dir: job.dir, against: "any", nameOf: (id) => names.get(id) ?? id });
+  const springs = new Map(job.springs ?? []);
+  const shaped = springs.size ? springContactShape(job.assembly, (id) => poses.get(id), (id) => springs.get(id) ?? null, springMeshes) : undefined;
+  const answer = firstContact(job.assembly, (id) => poses.get(id), job.parts, { object: job.object, dir: job.dir, against: "any", nameOf: (id) => names.get(id) ?? id, ...(shaped ? { shaped } : {}) });
   return { id: job.id, answer, ms: performance.now() - start };
 }
 

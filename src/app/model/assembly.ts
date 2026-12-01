@@ -2,16 +2,19 @@
 import { type Affine } from "../../model-space";
 import { decodeSolid } from "../../model-reply";
 import { type NodeId } from "../../model-tree";
-import { gotoRequest, joinOp, openRequest, probeRequest, type StepAssemblyExport } from "../../model-request";
+import { gotoRequest, joinOp, newSolidRequest, probeRequest, type StepAssemblyExport } from "../../model-request";
+import { springRootAt, type SpringParams } from "../../model-spring";
+import type { PrimitiveSpec } from "../../model-primitive";
 import { meshTokenOf, modelPoseOf, type PlateObject } from "../../plate";
 import { livePlate } from "../files";
 import { modelTrees } from "../model-trees";
 import { state } from "../state";
 import { exportParts, type Assembly } from "../../assembly";
 import { exportStem, partStem } from "../../modeling/partition-export.ts";
-import { defaultMemberColor, springExportKey, springPrimitiveAtLength } from "../../pose-export.ts";
-import { solveSprings, springParamsOfTree } from "../../pose-springs.ts";
-import { restoreShared, treeCall } from "./engine";
+import { defaultMemberColor, springExportLines, springExportRows, type SpringExportRow } from "../../pose-export.ts";
+import { solveSprings, springLaterSteps, springParamsOfTree } from "../../pose-springs.ts";
+import { plainModelError } from "../model-error";
+import { post, restoreShared, treeCall } from "./engine";
 import { exportSolid, saveStepFile } from "./export";
 import { toolTreeOf } from "./join";
 import { unopened, type Body } from "./shared";
@@ -21,24 +24,89 @@ import { unopened, type Body } from "./shared";
  * `common` on `a`'s step with `b` as its tool. Nothing is applied. A mesh part, or a refusal, is a sentence. `poses`:
  * the two parts' model poses to measure at instead of where they stand (Pose's exact contact, src/app/pose.ts).
  */
-export async function commonVolume(aId: string, bId: string, poses?: [Affine, Affine]): Promise<number | string> {
+export async function commonVolume(aId: string, bId: string, poses?: [Affine, Affine], springs?: ReadonlyMap<string, SpringAt>): Promise<number | string> {
   const a = livePlate().find((obj) => obj.id === aId);
   const b = livePlate().find((obj) => obj.id === bId);
   if (!a || !b) return "That part is no longer on the plate.";
-  const at = await toolTreeOf(a);
-  if (typeof at === "string") return at;
-  const tool = await toolTreeOf(b);
-  if (typeof tool === "string") return tool;
-  const op = joinOp("common", { object: b.id, key: tool.key, node: tool.node, name: b.name }, poses?.[0] ?? modelPoseOf(a), poses?.[1] ?? modelPoseOf(b), true);
-  const body = await treeCall(at.key, at.node, probeRequest(at.key, at.node, op, state.stepTolerance));
-  if (body.ok !== true) {
-    const said = typeof body.error === "string" ? body.error : "";
-    // An empty common is the kernel saying the two share nothing.
-    return !said || /overlap|empty|no (solid|shape)/i.test(said) ? 0 : said;
+  // A seated spring is measured as the solid at its length there (docs/plan-spring.md §4): built for this call in a
+  // history of its own, at the pose its seats give it, and closed after.
+  const opened: string[] = [];
+  try {
+    const sideOf = async (obj: PlateObject, pose: Affine | undefined): Promise<{ key: string; node: NodeId; pose: Affine } | string> => {
+      const spring = springs?.get(obj.id)?.spring;
+      if (spring) {
+        const built = await springSolidAt(spring.params, spring.length, state.stepTolerance);
+        if (typeof built === "string") return built;
+        opened.push(built.key);
+        return { key: built.key, node: 0, pose: springs!.get(obj.id)!.pose };
+      }
+      const tree = await toolTreeOf(obj);
+      return typeof tree === "string" ? tree : { key: tree.key, node: tree.node, pose: pose ?? modelPoseOf(obj) };
+    };
+    const at = await sideOf(a, poses?.[0]);
+    if (typeof at === "string") return at;
+    const tool = await sideOf(b, poses?.[1]);
+    if (typeof tool === "string") return tool;
+    const op = joinOp("common", { object: b.id, key: tool.key, node: tool.node, name: b.name }, at.pose, tool.pose, true);
+    const request = probeRequest(at.key, at.node, op, state.stepTolerance);
+    const body = opened.includes(at.key) ? await post(request) : await treeCall(at.key, at.node, request);
+    if (body.ok !== true) {
+      const said = typeof body.error === "string" ? body.error : "";
+      // An empty common is the kernel saying the two share nothing.
+      return !said || /overlap|empty|no (solid|shape)/i.test(said) ? 0 : said;
+    }
+    const shape = body.preview && typeof body.preview === "object" ? decodeSolid(body.preview as Body) : null;
+    return shape && typeof shape !== "string" ? Math.abs(shape.volumeMm3) : 0;
+  } finally {
+    for (const key of opened) void post({ call: "close", key });
   }
-  const shape = body.preview && typeof body.preview === "object" ? decodeSolid(body.preview as Body) : null;
-  return shape && typeof shape !== "string" ? Math.abs(shape.volumeMm3) : 0;
 }
+
+/** A seated spring's numbers and length where it stands, and its model pose there (src/app/assemblies.ts `MeshOverride`). */
+export interface SpringAt {
+  pose: Affine;
+  spring?: { params: SpringParams; length: number };
+}
+let springSerial = 0;
+
+/**
+ * A seated spring's solid at `length` (kept just above its stop, `springRootAt`), built from its numbers in a history
+ * of its own: the one build every length uses, for Measure and for assembly exports (docs/plan-spring.md S4, S5). The
+ * caller closes the key (`closeSpringSolids`). A refusal is a sentence.
+ */
+export async function springSolidAt(params: SpringParams, length: number, chordMm: number): Promise<{ key: string; positions: Float32Array } | string> {
+  const key = `pose-spring-at-${++springSerial}`;
+  const reply = await post(newSolidRequest(key, springRootAt(params, length) as unknown as PrimitiveSpec, chordMm));
+  if (typeof reply.error === "string" && reply.error) return plainModelError(reply.error);
+  const solid = decodeSolid(reply);
+  if (typeof solid === "string" || solid.positions.length < 9) {
+    closeSpringSolids([key]);
+    return typeof solid === "string" ? solid : "Open CASCADE built no solid.";
+  }
+  return { key, positions: solid.positions };
+}
+
+export function closeSpringSolids(keys: Iterable<string>): void {
+  for (const key of keys) void post({ call: "close", key });
+}
+
+/**
+ * The kernel mesh of each seated spring an assembly export writes, by export key, at `chordMm` (plan section 5: "the
+ * mesh formats use the kernel mesh of that build"). Each history is closed once its mesh is read. A spring that does
+ * not build stops the export with a sentence that names it.
+ */
+export async function springExportMeshes(rows: Iterable<SpringExportRow>, chordMm: number, names: (id: string) => string): Promise<Map<string, Float32Array> | string> {
+  const meshes = new Map<string, Float32Array>();
+  for (const row of rows) {
+    if (meshes.has(row.key)) continue;
+    const built = await springSolidAt(row.params, row.length, chordMm);
+    if (typeof built === "string") return `${names(row.solved.spring)} at ${row.length.toFixed(2)} mm did not build (${built}), so nothing was saved.`;
+    closeSpringSolids([built.key]);
+    meshes.set(row.key, built.positions);
+  }
+  return meshes;
+}
+
 
 export interface AssemblyStepOptions {
   /** True writes the 7.0 flat STEP (one named solid per member); default false writes an AP242 assembly tree. */
@@ -68,68 +136,58 @@ export interface AssemblyStepResult {
  * the 7.0 flat file of named solids. A tree Model never opened is opened first. Says what was saved, or why not.
  */
 export async function exportAssemblyStep(assembly: Assembly, options: AssemblyStepOptions = {}): Promise<AssemblyStepResult> {
+  const byId = new Map(livePlate().map((obj) => [obj.id, obj]));
+  const springRows = springExportRowsAt(assembly, (id) => {
+    const obj = byId.get(id);
+    return options.poses?.get(id) ?? (obj ? modelPoseOf(obj) : undefined);
+  });
+  const springKeys = new Map<string, string>();
+  try {
+    return await writeAssemblyStep(assembly, options, springRows, springKeys);
+  } finally {
+    closeSpringSolids(springKeys.values());
+  }
+}
+
+/**
+ * Each seated spring of `assembly` as an assembly export writes it where `poseOf` puts the parts (docs/plan-spring.md
+ * S5): its length there, its export key, and whether it is blocked or has later Model steps the export leaves out.
+ */
+export function springExportRowsAt(assembly: Assembly, poseOf: (id: string) => Affine | undefined): Map<string, SpringExportRow> {
+  if (!assembly.springs?.length) return new Map();
+  const treeOf = (id: string) => {
+    const obj = livePlate().find((row) => row.id === id);
+    return obj?.modelTree ? modelTrees.get(obj.modelTree) : undefined;
+  };
+  const springOf = (id: string) => springParamsOfTree(treeOf(id));
+  return springExportRows(solveSprings(assembly, poseOf, springOf).springs, springOf, (id) => springLaterSteps(treeOf(id)));
+}
+
+async function writeAssemblyStep(
+  assembly: Assembly,
+  options: AssemblyStepOptions,
+  springRows: ReadonlyMap<string, SpringExportRow>,
+  springKeys: Map<string, string>,
+): Promise<AssemblyStepResult> {
   const objects = livePlate();
   const byId = new Map(objects.map((obj) => [obj.id, obj]));
   const memberById = new Map(assembly.members.map((m) => [m.object, m]));
-  const poseOf = (id: string) => {
-    const p = options.poses?.get(id);
-    if (p) return p;
-    const obj = byId.get(id);
-    return obj ? modelPoseOf(obj) : undefined;
-  };
-  const springOf = (id: string) => {
-    const obj = byId.get(id);
-    const tree = obj?.modelTree ? modelTrees.get(obj.modelTree) : undefined;
-    return springParamsOfTree(tree);
-  };
-  const solvedSprings = assembly.springs?.length ? solveSprings(assembly, poseOf, springOf).springs : [];
-  const solvedBySpring = new Map(solvedSprings.map((s) => [s.spring, s] as const));
-  const tempSpringKeys = new Map<string, string>();
   const parts = exportParts(assembly, (id) => partStem(byId.get(id)?.name ?? ""));
   const held: { object: string; key: string; node: NodeId; name: string; pose: Affine; partKey: string; color: string }[] = [];
   for (const [index, row] of parts.entries()) {
     const obj = byId.get(row.object);
     if (!obj) continue;
-    const solvedSpring = solvedBySpring.get(row.object);
-    const springParams = solvedSpring ? springOf(row.object) : null;
-    if (solvedSpring && springParams) {
-      const partKey = springExportKey(springParams, solvedSpring.length);
-      if (Math.abs(solvedSpring.length - springParams.printLength) > 1e-4) {
-        let key = tempSpringKeys.get(partKey);
-        if (!key) {
-          key = `spring-export-${tempSpringKeys.size}`;
-          const built = await treeCall(
-            key,
-            0,
-            openRequest(key, { kind: "primitive", solid: springPrimitiveAtLength(springParams, solvedSpring.length) }, obj.stepTolerance || state.stepTolerance),
-          );
-          if (typeof built.error === "string" || typeof decodeSolid(built) === "string") {
-            return { ok: false, message: typeof built.error === "string" ? built.error : `${obj.name}: could not build spring at ${solvedSpring.length.toFixed(2)} mm.` };
-          }
-          tempSpringKeys.set(partKey, key);
-        }
-        held.push({
-          object: row.object,
-          key,
-          node: 0,
-          name: row.name,
-          pose: solvedSpring.worldPose,
-          partKey,
-          color: options.colors?.get(row.object) ?? defaultMemberColor(index),
-        });
-        continue;
+    // A seated spring is the solid at its length here, built from its numbers the same way at every length.
+    const spring = springRows.get(row.object);
+    if (spring) {
+      let key = springKeys.get(spring.key);
+      if (!key) {
+        const built = await springSolidAt(spring.params, spring.length, obj.stepTolerance || state.stepTolerance);
+        if (typeof built === "string") return { ok: false, message: `${obj.name} at ${spring.length.toFixed(2)} mm did not build (${built}), so nothing was saved.` };
+        key = built.key;
+        springKeys.set(spring.key, key);
       }
-      const at = await toolTreeOf(obj);
-      if (typeof at === "string") return { ok: false, message: `${obj.name} has no closed solid, and a STEP assembly holds solids only.` };
-      held.push({
-        object: row.object,
-        key: at.key,
-        node: at.node,
-        name: row.name,
-        pose: solvedSpring.worldPose,
-        partKey,
-        color: options.colors?.get(row.object) ?? defaultMemberColor(index),
-      });
+      held.push({ object: row.object, key, node: 0, name: row.name, pose: spring.solved.worldPose, partKey: spring.key, color: options.colors?.get(row.object) ?? defaultMemberColor(index) });
       continue;
     }
     const at = await toolTreeOf(obj);
@@ -199,7 +257,11 @@ export async function exportAssemblyStep(assembly: Assembly, options: AssemblySt
   const kindText = options.flat
     ? `${held.length} parts at their assembled poses, each a solid named after its part.`
     : `${held.length} members (${distinctParts} ${distinctParts === 1 ? "part" : "parts"}) as a STEP AP242 assembly.`;
-  return { ok: true, message: `Saved ${file}: ${kindText}`, bytes, fileName: file, members: held.length, parts: distinctParts };
+  const names = (id: string) => byId.get(id)?.name ?? id;
+  const springText = springRows.size
+    ? [" Seated springs are at the length their seats give them here.", ...springExportLines(springRows.values(), names).map((line) => ` ${line}`)].join("")
+    : "";
+  return { ok: true, message: `Saved ${file}: ${kindText}${springText}`, bytes, fileName: file, members: held.length, parts: distinctParts };
 }
 
 /**

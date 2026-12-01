@@ -1,6 +1,6 @@
 # Making the README's pictures and clips
 
-The pictures and clips in `README.md` are made by `tools/readme-media`, so they can be made again when the window changes. Every picture shows only parts that ship in the repository (`samples/`) or that the scripts model themselves.
+The pictures and clips in `README.md` are made by `tools/readme-media`, so they can be made again when the window changes. The same scripts make a few clips for other documents; the table says which. Every picture shows only parts that ship in the repository (`samples/`) or that the scripts model themselves.
 
 | File | Made by | What it shows |
 | --- | --- | --- |
@@ -11,6 +11,7 @@ The pictures and clips in `README.md` are made by `tools/readme-media`, so they 
 | `model-split.png` | `model.media.ts` | Split to print on a 320 mm bar |
 | `clip-gear-train.gif` | `pose.media.ts` | three gears built by `mcp-media.ts`, coupled in Pose and turned |
 | `clip-escapement.gif` | `mcp-media.ts` | a Graham escapement run by `motion_run` and drawn by the MCP server |
+| `clip-valve-spring.gif` | `mcp-media.ts` (`LIME_MEDIA_ONLY=valve-spring`, needs `LIME_LUST`) | a valve spring seated between a block and a retainer on a sliding valve, keyed 8 mm open and shut by `pose_animate`, the spring drawn at each frame's length; shown in `docs/plan-spring.md`, not in the README |
 | `stress-cantilever.png` | `stress.media.ts` | the Stress worked example, with the engine's recorded reply (`e2e/fixtures/sim-cantilever.json`) |
 | `ribs-buckling.png` | `ribs.media.ts` | a 160 × 100 × 20 mm box, shelled to a 1 mm wall with the top open, then Auto ribs on the inner floor at Resist buckling (the default 3×). The force, 750 N along the 160 mm side, goes through the 100 mm × 1 mm section (7.5 MPa). The card shows "Buckles at 3.1× the load (was 1.3×).", the ideal-load warning, "Loose ends are not extended or closed, and ribs stay at full height.", "2 rib ends stop short of a wall or another rib", and "A thicker wall and an even grid are compared only on a Stiffer plan." |
 | `model-parts.png` | `parts.media.ts` | the Part card with its kind select open on Fasteners, Fittings, Brackets and Pulleys, and three parts the script built: a Nut M6, a GT2 pulley of 20 teeth and an L-bracket 40 × 30 × 3, M4 |

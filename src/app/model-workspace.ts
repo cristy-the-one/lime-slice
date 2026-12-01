@@ -26,6 +26,8 @@ export {
   commitModel,
   commonVolume,
   exportAssemblyStep,
+  springExportMeshes,
+  springExportRowsAt,
   tessellateSolidAtChord,
   followSelection,
   forgetModelTrees,

@@ -1927,7 +1927,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "export",
-    description: "Write a part, an assembly, or the plate to a file in the workspace. scope is part (the object's own frame), assembly (the current pose, or frame), plate-assembled (every object at its model pose; free parts are top-level members) or plate-print (as the parts lie on the bed). format is step, stl, 3mf, obj, glb or pose, and the scope decides which of those it accepts. Overwrites the same name.",
+    description: "Write a part, an assembly, or the plate to a file in the workspace. scope is part (the object's own frame), assembly (the current pose, or frame), plate-assembled (every object at its model pose; free parts are top-level members) or plate-print (as the parts lie on the bed). format is step, stl, 3mf, obj, glb or pose, and the scope decides which of those it accepts. A seated spring takes the length its seats give it in scope assembly and plate-assembled (STEP builds the spring at each length; stl, 3mf, obj and glb use the kernel mesh of that build; a glb with an animation holds each spring at its now length in every frame; one closed past its stop is written at its stop and the reply says so), and its print length (free unless typed) in scope part and plate-print. Overwrites the same name.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2564,7 +2564,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "pose_export",
-    description: "Export a posed assembly (or a sampled animation frame) for external programs without changing the assembly or print layout. Formats: step (AP242 assembly tree by default, or flat), glb (glTF 2.0 binary in metres Y-up, with joint tree, shared part meshes, colours, and optional kept animation), 3mf (assembly at the pose, shared parts and colours), stl (one file or ZIP of one STL per member), obj (OBJ + MTL with one group per member), pose (JSON pose sheet with joint values and 4x4 placements in mm). Overwrites the target path in the workspace. The same as export {scope:\"assembly\"}.",
+    description: "Export a posed assembly (or a sampled animation frame) for external programs without changing the assembly or print layout. Formats: step (AP242 assembly tree by default, or flat), glb (glTF 2.0 binary in metres Y-up, with joint tree, shared part meshes, colours, and optional kept animation), 3mf (assembly at the pose, shared parts and colours), stl (one file or ZIP of one STL per member), obj (OBJ + MTL with one group per member), pose (JSON pose sheet with joint values and 4x4 placements in mm). Overwrites the target path in the workspace. A seated spring is written at the length its seats give it at that pose or frame: step builds the spring at each length, the mesh formats use the kernel mesh of that build, a glb with animation holds each spring at its now length in every frame (glTF moves parts rigidly), and one closed past its stop is written at its stop with a line. The reply lists springs {name, lengthMm, stopMm, forceN}; the pose sheet adds each spring row (length, stop, rate, force, solid, blocked) and says forces are reported, not simulated. A part export (export {scope:\"part\"}) and the print layout keep the print length. The same as export {scope:\"assembly\"}.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

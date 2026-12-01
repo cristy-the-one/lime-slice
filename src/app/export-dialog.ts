@@ -30,14 +30,15 @@ import {
   orderedPoseProblem,
   poseExportFileName,
   poseSheetSprings,
-  springExportKey,
+  SPRING_FORCE_NOTE,
+  springExportLines,
+  springGlbLine,
   type PoseExportConfig,
   type PoseExportFormat,
+  type SpringExportRow,
 } from "../pose-export.ts";
-import { solveSprings, springMeshForLength, springParamsOfTree } from "../pose-springs.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { liveAssemblies } from "./assemblies.ts";
-import { modelTrees } from "./model-trees.ts";
 import { plateExportFacts } from "./export-availability.ts";
 import { export3mf, exportPrintLayoutStl, livePlate, printFileStem } from "./files.ts";
 import { saveBytes, saveBytesToFolder } from "./save-bytes.ts";
@@ -506,40 +507,48 @@ export function showExport(preset: ExportPreset = {}): void {
           return;
         }
 
-        const springOf = (id: string) => {
-          const obj = byId.get(id);
-          const tree = obj?.modelTree ? modelTrees.get(obj.modelTree) : undefined;
-          return springParamsOfTree(tree);
-        };
-        const solvedSprings = exportAssembly.springs?.length
-          ? solveSprings(exportAssembly, (id) => poses.get(id), springOf).springs
-          : [];
-        const solvedBySpring = new Map(solvedSprings.map((s) => [s.spring, s] as const));
-        for (const s of solvedSprings) poses.set(s.spring, s.worldPose);
+        // Seated springs at the length their seats give them in this configuration (docs/plan-spring.md S5), built in
+        // the kernel like the STEP; an animated glTF holds each at its "now" length in every frame.
+        const animatedGlb = fmt === "glb" && scope === "assembly" && includeAnimInput.checked && config.kind === "frame" && !!matchingAnimation();
+        const springAssembly = animatedGlb ? activeAssembly() ?? exportAssembly : exportAssembly;
+        const hasSprings = !!springAssembly.springs?.length;
+        let modelLoader: Awaited<ReturnType<typeof loadModel>> | null = hasSprings ? await loadModel() : null;
+        const springRows = modelLoader
+          ? modelLoader.springExportRowsAt(springAssembly, (id) => (animatedGlb ? undefined : poses.get(id)) ?? (byId.get(id) ? modelPoseOf(byId.get(id)!) : undefined))
+          : new Map<string, SpringExportRow>();
+        if (!animatedGlb) {
+          for (const row of springRows.values()) poses.set(row.solved.spring, row.solved.worldPose);
+        }
+        const springName = (id: string) => byId.get(id)?.name ?? id;
+        const springLines = springExportLines(springRows.values(), springName);
+        const springText = springRows.size
+          ? [animatedGlb ? springGlbLine(springRows.values(), springName) : "Seated springs are at the length their seats give them here.", ...springLines].map((line) => ` ${line}`).join("")
+          : "";
 
         const meshByPartKey = new Map<string, Float32Array>();
-        let modelLoader: Awaited<ReturnType<typeof loadModel>> | null = null;
         const partKeyOf = (id: string): string => {
-          const solvedSpring = solvedBySpring.get(id);
-          const springParams = solvedSpring ? springOf(id) : null;
-          if (solvedSpring && springParams) return springExportKey(springParams, solvedSpring.length);
+          const spring = springRows.get(id);
+          if (spring) return spring.key;
           const obj = byId.get(id);
           if (!obj) return id;
           return obj.bytes.byteLength > 0 ? meshTokenOf(obj.bytes) : obj.id;
         };
 
         if (MESH_FORMATS.has(fmt)) {
+          if (modelLoader && springRows.size) {
+            const springMeshes = await modelLoader.springExportMeshes(springRows.values(), chordMm, springName);
+            if (typeof springMeshes === "string") {
+              status.textContent = springMeshes;
+              pushToast(springMeshes, "error");
+              return;
+            }
+            for (const [key, mesh] of springMeshes) meshByPartKey.set(key, mesh);
+          }
           for (const member of exportAssembly.members) {
             const obj = byId.get(member.object);
             if (!obj) continue;
             const key = partKeyOf(member.object);
             if (meshByPartKey.has(key)) continue;
-            const solvedSpring = solvedBySpring.get(member.object);
-            const springParams = solvedSpring ? springOf(member.object) : null;
-            if (solvedSpring && springParams && Math.abs(solvedSpring.length - springParams.printLength) > 1e-4) {
-              meshByPartKey.set(key, springMeshForLength(springParams, solvedSpring.length));
-              continue;
-            }
             let positions: Float32Array | null = null;
             if (Math.abs(chordMm - (obj.stepTolerance || 0.05)) > 1e-6) {
               modelLoader ??= await loadModel();
@@ -575,10 +584,10 @@ export function showExport(preset: ExportPreset = {}): void {
         }
 
         if (fmt === "pose") {
-          const sheetSprings = solvedSprings.length ? poseSheetSprings(solvedSprings, (id) => byId.get(id)?.name ?? id) : undefined;
-          const bytes = encodePoseSheet(ordered, config, sheetSprings);
+          const sheetSprings = springRows.size ? poseSheetSprings(springRows.values(), springName) : undefined;
+          const bytes = encodePoseSheet(ordered, config, sheetSprings, springLines);
           await saveBytes(bytes, fileName, "json", "application/json");
-          pushToast(`Saved ${fileName}: ${ordered.members.length} members (${configLabel(config)}).`, "info");
+          pushToast(`Saved ${fileName}: ${ordered.members.length} members (${configLabel(config)}).${springText}${springRows.size ? ` ${SPRING_FORCE_NOTE}` : ""}`, "info");
           dialog.close();
           return;
         }
@@ -588,10 +597,7 @@ export function showExport(preset: ExportPreset = {}): void {
           const bytes = encodePoseGlb(ordered, includeAnim && matched ? { name: matched.title, sampled: matched.anim.result } : undefined);
           await saveBytes(bytes, fileName, "glb", "model/gltf-binary");
           const animNote = includeAnim && matched ? `, with animation (${matched.anim.result.frames.length} frames)` : "";
-          const springNote = includeAnim && matched && solvedSprings.length > 0
-            ? " Seated springs hold their exported length across glTF animation frames."
-            : "";
-          pushToast(`Saved ${fileName}: ${ordered.members.length} members (${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"})${animNote}.${springNote}`, "info");
+          pushToast(`Saved ${fileName}: ${ordered.members.length} members (${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"})${animNote}.${springText}`, "info");
           dialog.close();
           return;
         }
@@ -599,7 +605,7 @@ export function showExport(preset: ExportPreset = {}): void {
         if (fmt === "3mf") {
           const bytes = encodePose3mf(ordered);
           await saveBytes(bytes, fileName, "3mf", "model/3mf");
-          pushToast(`Saved ${fileName}: ${ordered.members.length} members (${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"}) as a 3MF assembly.`, "info");
+          pushToast(`Saved ${fileName}: ${ordered.members.length} members (${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"}) as a 3MF assembly.${springText}`, "info");
           dialog.close();
           return;
         }
@@ -609,7 +615,7 @@ export function showExport(preset: ExportPreset = {}): void {
           const ext = stlMode === "each" ? "zip" : "stl";
           const mime = stlMode === "each" ? "application/zip" : "model/stl";
           await saveBytes(bytes, fileName, ext, mime);
-          pushToast(`Saved ${fileName}: ${ordered.members.length} members.`, "info");
+          pushToast(`Saved ${fileName}: ${ordered.members.length} members.${springText}`, "info");
           dialog.close();
           return;
         }
@@ -628,7 +634,7 @@ export function showExport(preset: ExportPreset = {}): void {
           status.textContent = "No folder was picked, so nothing was saved.";
           return;
         }
-        pushToast(`Saved ${objName} and ${mtlName}${folder ? ` in ${folder}` : ""}: ${ordered.members.length} members.`, "info");
+        pushToast(`Saved ${objName} and ${mtlName}${folder ? ` in ${folder}` : ""}: ${ordered.members.length} members.${springText}`, "info");
         dialog.close();
       } catch (err) {
         status.textContent = err instanceof Error ? err.message : String(err);

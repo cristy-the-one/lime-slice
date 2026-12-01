@@ -1090,6 +1090,8 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-query.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/animation-run.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/pose-animate.test.ts
+          # Seated springs in pose_animate (docs/plan-spring.md, milestone 4): the unit run skips that part without lust.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/springs.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/animation-plugin.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/animation-keep.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-cancel.test.ts

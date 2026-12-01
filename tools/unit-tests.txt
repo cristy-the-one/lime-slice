@@ -50,6 +50,7 @@ src/pose.test.ts
 src/pose-anim.test.ts
 src/pose-loops.test.ts
 src/pose-springs.test.ts
+src/pose-spring-moves.test.ts
 src/pose-loop-paths.test.ts
 src/pose-loop-rank.test.ts
 src/pose-plant.test.ts
@@ -354,6 +355,7 @@ src/recipe/nested.test.ts
 src/recipe/rerun-assembly.test.ts
 src/recipe/queue.test.ts
 src/recipe/apply.test.ts
+src/recipe/place-scope.test.ts
 tools/ci/bump-only.test.mjs
 tools/ci/bundle-budget.test.mjs
 tools/ci/smoke-shards.test.mjs
