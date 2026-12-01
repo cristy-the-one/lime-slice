@@ -99,7 +99,7 @@ check("and is measured, sharing no volume", fits.reply.ok === true && fits.pair?
 
 const wide = await pinIn(3.5);
 const ring = Math.PI * (3.5 ** 2 - 3 ** 2) * 10;
-check("measure {to} says a crossing pin has no gap", wide.gap.ok === true && wide.gap.crossing === true && wide.gap.gapMm === 0, JSON.stringify(wide.gap));
+check("measure {to} says a crossing pin is 0 apart, as the app does", wide.gap.ok === true && wide.gap.gapMm === 0 && wide.gap.text === "Nearest gap 0 mm. Curved faces are meshed to within 0.05 mm." && typeof wide.gap.note === "string", JSON.stringify(wide.gap));
 check("a 7 mm pin crosses the body by the mesh", wide.cheap?.verdict === "crossing", JSON.stringify(wide.cheap));
 check(`and shares the ring it overlaps, about ${ring.toFixed(1)} mm³`, wide.pair?.verdict === "crossing" && Math.abs((wide.pair.volumeMm3 ?? 0) - ring) < ring * 0.02, JSON.stringify(wide.pair));
 check("the overlap's box is the ring's", !!wide.pair?.overlapMm && Math.abs(wide.pair.overlapMm.max[0]! - 3.5) < 0.05 && Math.abs(wide.pair.overlapMm.max[2]! - 10) < 0.05, JSON.stringify(wide.pair?.overlapMm));
@@ -108,6 +108,16 @@ check("the note says a pair shares volume and nothing is blocked", String(wide.r
 // D11: wider by 0.00004 mm, the ring is about 0.0075 mm³, under 0.01 mm³: a touch, however the meshes cross.
 const sliver = await pinIn(3.00004);
 check("a sliver of common volume reads as a touch", sliver.pair?.exact === true && sliver.pair.verdict === "touch" && (sliver.pair.volumeMm3 ?? 1) < 0.01, JSON.stringify({ cheap: sliver.cheap, exact: sliver.pair }));
+
+// A 2 mm block wholly inside the body, touching none of its faces: the app's Measure gives its gap to the nearest
+// face (3 mm, to the body's sides at x = y = 20), and measure {to} says the same.
+{
+  const inner = String((await call("solid_new", { primitive: "box", dx: 2, dy: 2, dz: 2 })).object);
+  await call("model_place", { object: inner, to: body, x: 16, y: 16, z: 4 });
+  const inside = await call("measure", { object: inner, to: body });
+  check("measure {to} of a part nested without touching gives its gap, as the app does", inside.ok === true && Math.abs(Number(inside.gapMm) - 3) < 1e-3 && String(inside.text).startsWith("Nearest gap 3 mm."), JSON.stringify(inside));
+  await call("object_remove", { object: inner });
+}
 
 // A mesh part is not measured, and says so.
 const mesh = String((await call("solid_new", { primitive: "box", dx: 4, dy: 4, dz: 4 })).object);

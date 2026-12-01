@@ -583,8 +583,9 @@ function modelPlaced(part: PlateObject): { positions: Float32Array; pose: Affine
 
 /**
  * `measure {object, to}`: the nearest gap between two parts at their model poses, in mm, by the same computation as the
- * app's Measure between two parts ("Nearest gap", `meshDistance` over the two meshes). Parts whose meshes cross, or one
- * inside the other, have no gap: `crossing` says so.
+ * app's Measure between two parts in Model ("Nearest gap", `meshDistance` over the two meshes), and saying what it says:
+ * meshes that meet or cross are 0 apart, and a part wholly inside another without touching it has its gap to that
+ * part's inner faces.
  */
 function partGap(s: Session, obj: PlateObject, input: Record<string, unknown>): Record<string, unknown> {
   const extra = ["a", "b", "faceA", "faceB", "frame"].filter((key) => input[key] !== undefined);
@@ -598,14 +599,10 @@ function partGap(s: Session, obj: PlateObject, input: Record<string, unknown>): 
   const a = modelPlaced(obj), b = modelPlaced(other);
   if (!a || !b) return refuse("bad-argument", `${shownName((a ? other : obj).name)} has no mesh to measure.`);
   const names = [shownName(obj.name), shownName(other.name)];
-  const crossed = interference(a, b, { toleranceMm: MESH_TOLERANCE_MM });
-  if (crossed.verdict === "crossing" || crossed.nested) {
-    return { ok: true, object: obj.id, to: other.id, names, gapMm: 0, crossing: true, frame: "model", text: `${names[0]} and ${names[1]} overlap: no gap. model_check {interference, exact} measures the shared volume.` };
-  }
   const gap = meshDistance(a, b);
   // As the app says it: a solid with a curved face is meshed to within the chord.
   const curved = [obj, other].some((part) => !!part.solid?.faces.some((face) => face.kind !== "plane"));
-  return { ok: true, object: obj.id, to: other.id, names, gapMm: Math.round(gap * 1e4) / 1e4, frame: "model", text: gapSentence(gap, curved ? MESH_TOLERANCE_MM : undefined) };
+  return { ok: true, object: obj.id, to: other.id, names, gapMm: Math.round(gap * 1e4) / 1e4, frame: "model", text: gapSentence(gap, curved ? MESH_TOLERANCE_MM : undefined), ...(gap === 0 ? { note: "The meshes meet or cross. model_check {interference, exact} says whether they share volume." } : {}) };
 }
 
 function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT_MM): Record<string, unknown> {

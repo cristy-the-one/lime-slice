@@ -2473,7 +2473,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "measure",
-    description: "Distance in millimetres between two points or two faces of one part, or with to, the nearest gap between two parts. to (another part's handle or unique name) answers gapMm and the sentence the app's Measure gives between two parts (\"Nearest gap 0.35 mm.\"): the least distance between the two meshes at their model poses, as Pose and model_check {interference} place them, with the mesh chord said when a curved face was meshed. Parts that overlap have no gap: crossing:true, gapMm 0. to takes no points, faces or frame.",
+    description: "Distance in millimetres between two points or two faces of one part, or with to, the nearest gap between two parts. to (another part's handle or unique name) answers gapMm and the sentence the app's Measure gives between two parts (\"Nearest gap 0.35 mm.\"): the least distance between the two meshes at their assembled (model) poses, as Model's Measure, Pose and model_check {interference} place them, not their places on the print plate (Prepare's Measure), with the mesh chord said when a curved face was meshed. Meshes that meet or cross are 0 apart (a note says so); a part wholly inside another without touching it has its gap to the inner faces, as in the app. to takes no points, faces or frame.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
