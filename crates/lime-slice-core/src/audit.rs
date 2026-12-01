@@ -278,8 +278,10 @@ pub(crate) struct HoldLayer<'a> {
     pub index: usize,
     pub z: f64,
     /// The first layer of an object stack: the plate's first layer, and on a
-    /// plate printed one object at a time, each object's first. It stands on
-    /// the bed, and nothing under it holds a bead of the layers above it.
+    /// plate printed one object at a time, each object's first. On a flat
+    /// bed it stands on the bed; on a belt it is the first nozzle plane to
+    /// cut the part, whose beads lie on the belt. Nothing under it holds a
+    /// bead of the layers above it.
     pub starts_stack: bool,
     pub beads: Vec<HoldBead<'a>>,
 }
