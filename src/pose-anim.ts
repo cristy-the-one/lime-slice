@@ -80,7 +80,18 @@ export function slideDriven(assembly: Assembly, object: string, nameOf: (id: str
   for (const row of assembly.couplings ?? []) {
     if (row.kind === "clutch") continue;
     if (row.rack && row[row.rack] === object) return "A slide moves with its pinion: key the pinion's angle.";
-    if (row.driven === object) return `A slide driven by a coupling moves with ${nameOf(row.driver)}: key ${nameOf(row.driver)}.`;
+    if (row.driven === object) {
+      // The part to key is the head of the chain: a driver that is driven in turn (a hinge drives a slide that drives
+      // this one) would be refused too.
+      let head = row.driver;
+      for (const seen = new Set([object, head]); ;) {
+        const up = (assembly.couplings ?? []).find((one) => one.kind !== "clutch" && one.driven === head);
+        if (!up || seen.has(up.driver)) break;
+        head = up.driver;
+        seen.add(head);
+      }
+      return `A slide driven by a coupling moves with ${nameOf(row.driver)}${head === row.driver ? "" : `, which ${nameOf(head)} drives`}: key ${nameOf(head)}.`;
+    }
   }
   return null;
 }
@@ -105,7 +116,8 @@ function resolveAim(member: Member, aim: Aim, driven: string | null = null): Val
   }
   let value: number | null = null;
   if (typeof aim === "number") value = aim;
-  else if (aim === "rest") value = 0;
+  // A slide rests at travel 0, or at the limit nearest it when its limits leave 0 out; a hinge rests at 0.
+  else if (aim === "rest") value = joint.kind === "slide" ? Math.min(joint.max ?? Infinity, Math.max(joint.min ?? -Infinity, 0)) : 0;
   else if (aim === "aligned") value = alignedHinge(member);
   else if (aim === "min") value = joint.min ?? null;
   else if (aim === "max") value = joint.max ?? null;
@@ -338,7 +350,9 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     const assigned = new Set(explicit.flatMap(([pattern]) => rigGroup(rig, pattern).map((row) => row.object)));
     const items: [string, Aim][] = [];
     // A gear train rests through its lead alone: the others follow it (docs/plan-gear-coupling.md). A slide at rest is travel 0, unless a coupling drives it.
-    if (key.rest) for (const row of rig) if (row.joint && !assigned.has(row.object) && !followers.has(row.object) && slideDriven(original, row.object, rigName) === null) items.push([row.name, "rest"]);
+    // A slide in a coupling rests only when the script keys it: one the script never names holds its train where it
+    // stands at a rest key, as it did before such a slide could be keyed (7.9.0).
+    if (key.rest) for (const row of rig) if (row.joint && !assigned.has(row.object) && !followers.has(row.object) && !(row.joint.kind === "slide" && trainOf(original, row.object).has(row.object) && (slideDriven(original, row.object, rigName) !== null || !named.has(row.object)))) items.push([row.name, "rest"]);
     items.push(...explicit);
     for (const [pattern, aim] of items) {
       const matched = rigGroup(rig, pattern);
