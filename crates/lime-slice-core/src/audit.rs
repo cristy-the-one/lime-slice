@@ -192,8 +192,11 @@ const HOLD_SPAN_TURN_DEG: f64 = 30.0;
 
 /// A tall bead may stand on the layer whose top is nearest its bottom,
 /// within this share of the layer height. The planner sizes a combined bead
-/// as its own layer's height times the layers it spans, so where layer
-/// heights differ its bottom misses the true one by up to their difference.
+/// as the sum of the real heights of the layers it stands in for, so its
+/// bottom is a layer's top. Before #971 it took its own layer's height times
+/// the layers it spans, and where heights differed its bottom missed the
+/// true one by up to their difference; the slack is kept for plans sized
+/// that way, which the tests below still describe.
 const HOLD_Z_SHARE: f64 = 0.5;
 /// Z slack when finding the highest layer at or under a tall bead's bottom.
 const HOLD_Z_EPS_MM: f64 = 0.01;
@@ -589,9 +592,10 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
     // The layers a bead on layer `li` (not the first) may stand on: the one
     // under it, and for a bead taller than its layer, the one whose top is
     // nearest its bottom and the highest one at or under its bottom. The
-    // planner sizes a combined bead from its own layer's height, so where
-    // heights differ either can be the true one. `None` when that bottom is
-    // the bed.
+    // planner sizes a combined bead as the sum of its layers' heights, so
+    // the two agree; a plan sized the old way (its own height times the
+    // layers) can put them apart, and either can be the true one. `None`
+    // when that bottom is the bed.
     let tolerance = HOLD_Z_SHARE * rule.layer_height;
     let rests_on = |li: usize, bead_height: f64| -> Option<[usize; 2]> {
         let bottom = layers[li].z - bead_height;
@@ -1490,8 +1494,8 @@ mod tests {
         assert_eq!(hold.largest[0].layers, [4, 4], "{hold:?}");
     }
 
-    /// The planner sizes a combined bead as its own layer's height times the
-    /// layers it spans. Over a thinner layer, a 0.2 mm layer's bead of two is
+    /// Before #971 the planner sized a combined bead as its own layer's
+    /// height times the layers it spans. Over a thinner layer, a 0.2 mm layer's bead of two is
     /// 0.4 mm, so its bottom (0.35) lies under the true one (0.40). The
     /// highest layer at or under 0.35 is the walls-only one at 0.2; the
     /// nearest top is the infill at 0.4.
@@ -1521,8 +1525,8 @@ mod tests {
         assert_eq!(hold.unheld_mm, 0.0, "{hold:?}");
     }
 
-    /// Adaptive slope_ramp, layer 39: a 0.08 mm layer's bead of two is
-    /// 0.16 mm, over a 0.2 mm layer with no infill. The nearest top to its
+    /// Adaptive slope_ramp, layer 39, as sliced before #971: a 0.08 mm
+    /// layer's bead of two was 0.16 mm, over a 0.2 mm layer with no infill. The nearest top to its
     /// bottom (7.72) is that layer's (7.80); the infill it stands on is the
     /// next one down (7.60), the highest at or under its bottom.
     #[test]
