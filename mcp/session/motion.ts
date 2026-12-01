@@ -121,7 +121,8 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
   }
   if ("reason" in report) return refuse("motion-refused", report.reason);
   const { animation, ...answer } = report;
-  const reply: Record<string, unknown> = { ...answer, ...(input.keys === true && animation ? { animation } : {}) };
+  const springNotes = assembly.springs?.length ? [...(Array.isArray(answer.notes) ? answer.notes : []), "Springs carry no force in a run."] : undefined;
+  const reply: Record<string, unknown> = { ...answer, ...(springNotes ? { notes: springNotes } : {}), ...(input.keys === true && animation ? { animation } : {}) };
   if (!out) return reply;
   if (!animation) return refuse("motion-refused", "The run has no hinge to key, so it has no frames to draw.");
   if (!out.gif && !out.frames) return refuse("missing-argument", "out needs gif or frames.");

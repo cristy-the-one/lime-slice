@@ -21,6 +21,7 @@ import {
   type SpringSeats,
 } from "./assembly.ts";
 import { trainTurn, type TrainOptions, type Turned } from "./gear-train.ts";
+import { loopFollowerIds } from "./pose-loops.ts";
 import {
   applyPose,
   IDENTITY_POSE,
@@ -79,6 +80,8 @@ export interface SpringSolveResult {
   springs: SolvedSpring[];
   /** First spring whose seats came closer than solid height (`seatDistance < solidHeight - 1e-4`). */
   blocked?: SolvedSpring;
+  /** Spring ids whose seats were dropped because the part is no longer a spring. */
+  dropped?: string[];
 }
 
 const SOLID_EPS = 1e-4;
@@ -147,8 +150,8 @@ export function springParamsOfTree(tree: ModelTree | null | undefined): SpringPa
   }
   for (const id of chain) {
     const op = tree.nodes.get(id)?.op;
-    if (op?.kind === "root" && op.primitive === "part" && op.partKind === "spring") {
-      spec = op as unknown as Record<string, unknown>;
+    if (op?.kind === "root") {
+      spec = op.primitive === "part" && op.partKind === "spring" ? (op as unknown as Record<string, unknown>) : null;
     }
   }
   if (!spec) return null;
@@ -239,13 +242,19 @@ export function solveSprings(
   if (rows.length === 0) return { assembly, springs: [] };
   const poses = solveAssembly(assembly, poseOf).poses;
   const springs: SolvedSpring[] = [];
+  const keptRows: SpringSeats[] = [];
+  const dropped: string[] = [];
   let blocked: SolvedSpring | undefined;
   let members = assembly.members;
   let changed = false;
 
   for (const row of rows) {
     const params = springOf(row.spring);
-    if (!params) continue;
+    if (!params) {
+      dropped.push(row.spring);
+      continue;
+    }
+    keptRows.push(row);
     const fromWorld = poses.get(row.from.member) ?? poseOf(row.from.member) ?? IDENTITY_POSE;
     const toWorld = poses.get(row.to.member) ?? poseOf(row.to.member) ?? IDENTITY_POSE;
     const solved = computeOneSpring(row, params, fromWorld, toWorld);
@@ -257,6 +266,7 @@ export function solveSprings(
     const idx = members.findIndex((m) => m.object === row.spring);
     if (idx >= 0) {
       const prev = members[idx]!;
+      if (prev.parent === null) continue;
       const nextMember: Member = {
         ...prev,
         parent: row.from.member,
@@ -271,10 +281,14 @@ export function solveSprings(
     }
   }
 
+  let nextAsm = changed ? { ...assembly, members } : assembly;
+  if (dropped.length > 0) nextAsm = withSprings(nextAsm, keptRows);
+
   return {
-    assembly: changed ? { ...assembly, members } : assembly,
+    assembly: nextAsm,
     springs,
     ...(blocked ? { blocked } : {}),
+    ...(dropped.length > 0 ? { dropped } : {}),
   };
 }
 
@@ -324,6 +338,10 @@ export function seatSpring(
   if (springAsm && springAsm.id !== fromAsm.id) {
     return { reason: `${names(spring)} is in ${springAsm.name}, not ${fromAsm.name}. A part sits in one assembly.` };
   }
+  const seatedSeat = (fromAsm.springs ?? []).find((s) => s.spring === from || s.spring === to);
+  if (seatedSeat) {
+    return { reason: `${names(seatedSeat.spring)} is a seated spring: a spring cannot seat on another spring.` };
+  }
   const existingMember = fromAsm.members.find((m) => m.object === spring);
   if (existingMember) {
     if (existingMember.joint) {
@@ -354,9 +372,10 @@ export function seatSpring(
 
   const invFrom = inversePose(fromWorld);
   const axis = turnDir(invFrom, vWorld);
-  const basis = { axis, x: orthoX(axis) };
-
   const prevSeat = (fromAsm.springs ?? []).find((row) => row.spring === spring);
+  const basis = prevSeat?.basis && prevSeat.from.member === from
+    ? { axis, x: rotateShortestArc(prevSeat.basis.x, prevSeat.basis.axis, axis) }
+    : { axis, x: orthoX(axis) };
   const seat: SpringSeats = {
     id: prevSeat?.id ?? freshSpringId(fromAsm),
     spring,
@@ -399,13 +418,15 @@ export function removeSpringSeats(
   return { assembly: withSprings(assembly, rest), removed: existing };
 }
 
-/** Find a sensible driven part name that moves this spring's seats, for the keying refusal. */
+/** Find a keyable driven part name that moves this spring's seats, or null if both seats are rigid. */
 export function springDriverName(
   assembly: Assembly,
   row: SpringSeats,
   names: (id: string) => string,
-): string {
+  poseOf: PoseOf = () => undefined,
+): string | null {
   const memberOf = (id: string) => assembly.members.find((m) => m.object === id);
+  const followers = assembly.closures?.length ? loopFollowerIds(assembly, poseOf) : new Set<string>();
   const findDriven = (startId: string): string | null => {
     let at = memberOf(startId);
     const seen = new Set<string>();
@@ -414,15 +435,28 @@ export function springDriverName(
       if (drives(at.joint)) {
         // Prefer a coupled driver (e.g., Tappet driving Valve) if one exists.
         const coupling = (assembly.couplings ?? []).find((c) => c.driven === at!.object && c.driver !== at!.object);
-        if (coupling) return coupling.driver;
-        return at.object;
+        const candidate = coupling ? coupling.driver : at.object;
+        if (!followers.has(candidate)) return candidate;
       }
       at = at.parent === null ? undefined : memberOf(at.parent);
     }
     return null;
   };
-  const driverId = findDriven(row.to.member) ?? findDriven(row.from.member) ?? row.to.member;
-  return names(driverId);
+  const driverId = findDriven(row.to.member) ?? findDriven(row.from.member);
+  return driverId ? names(driverId) : null;
+}
+
+/** Plain-language refusal when someone tries to key, turn, or type the pose of a seated spring. */
+export function springKeySentence(
+  assembly: Assembly,
+  row: SpringSeats,
+  names: (id: string) => string,
+  poseOf: PoseOf = () => undefined,
+): string {
+  const driver = springDriverName(assembly, row, names, poseOf);
+  return driver
+    ? `${names(row.spring)} follows its seats: key ${driver}.`
+    : `${names(row.spring)} follows its rigid seats and cannot move.`;
 }
 
 /** Keying refusals for any seated spring in `keyed` (docs/plan-spring.md §3 & §9). */
@@ -430,11 +464,26 @@ export function springKeyRefusals(
   assembly: Assembly,
   keyed: ReadonlySet<string>,
   names: (id: string) => string,
+  poseOf: PoseOf = () => undefined,
 ): string[] {
   const out: string[] = [];
   for (const row of assembly.springs ?? []) {
     if (!keyed.has(row.spring)) continue;
-    out.push(`${names(row.spring)} follows its seats: key ${springDriverName(assembly, row, names)}.`);
+    out.push(springKeySentence(assembly, row, names, poseOf));
+  }
+  return out;
+}
+
+/** Warning and free-gap sentences for springs after a move (docs/plan-spring.md §3 & §8). */
+export function springMoveNotes(springs: readonly SolvedSpring[], names: (id: string) => string): string[] {
+  const out: string[] = [];
+  for (const s of springs) {
+    const sName = names(s.spring);
+    if (s.freeGap > 1e-4) {
+      out.push(`${sName} is free: ${s.freeGap.toFixed(2)} mm off ${names(s.to)}.`);
+    } else if (s.belowMin) {
+      out.push(`${sName} is at ${s.length.toFixed(2)} mm, under its minimum working length ${s.minLength.toFixed(2)} mm.`);
+    }
   }
   return out;
 }

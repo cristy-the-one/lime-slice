@@ -407,7 +407,9 @@ export class AppRecipeCalls {
       if (site.tool === "model_place" || site.tool === "object_place") {
         const align = args.align as { to?: unknown } | undefined;
         const couple = args.couple && typeof args.couple === "object" ? (args.couple as { driven?: unknown; click?: unknown }) : undefined;
-        const others = [args.to, align?.to, couple?.driven, couple?.click].filter((v): v is string => typeof v === "string" && v !== "bed");
+        const loop = args.loop && typeof args.loop === "object" ? (args.loop as { to?: unknown }) : undefined;
+        const spring = args.spring && typeof args.spring === "object" ? (args.spring as { from?: unknown; to?: unknown }) : undefined;
+        const others = [args.to, align?.to, couple?.driven, couple?.click, loop?.to, spring?.from, spring?.to].filter((v): v is string => typeof v === "string" && v !== "bed");
         const targets: unknown[] = many ? (args.objects as unknown[]) : [target];
         if (targets.some((id) => typeof id !== "string" || this.parts.get(id)?.origin !== "made") || others.some((id) => this.parts.get(id)?.origin !== "made")) {
           return { ok: false, error: `${site.tool} in a recipe places only the objects this run made (solid_new), relative to each other or the bed.` };

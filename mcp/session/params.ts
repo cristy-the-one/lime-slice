@@ -16,7 +16,8 @@ import { keptIngredient } from "../ingredients.ts";
 import { readPins } from "../../src/model-tree-file.ts";
 import { OP_WORDS } from "../schema.ts";
 import { evaluateTable } from "../../src/modeling/params.ts";
-import { resolveForParameters, readAssemblies } from "../../src/assembly.ts";
+import { resolveForParameters, readAssemblies, solveAssembly } from "../../src/assembly.ts";
+import { solveSprings, springParamsOfTree } from "../../src/pose-springs.ts";
 import { followRepeatSources } from "../../src/model-repeat.ts";
 import { planRebuild } from "../../src/param-rebuild.ts";
 import { ExprError, PARAM_NAME, evaluate, resolveNumbers } from "../../src/modeling/expr.ts";
@@ -191,7 +192,23 @@ function followAssemblies(this: Session, before: Record<string, number>): { move
   if (this.assemblies.length === 0) return {};
   const live = readAssemblies(this.assemblies, this.objects);
   const followed = resolveForParameters(live, (id) => this.find(id)?.modelPose, before, this.params);
-  this.assemblies = followed.assemblies;
+  const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+  const movedIds = new Set(followed.moved.map((row) => row.object));
+  const nextAssemblies = followed.assemblies.map((asm) => {
+    if (!asm.springs?.length) return asm;
+    const poseOf = (id: string) => followed.moved.find((row) => row.object === id)?.pose ?? this.find(id)?.modelPose;
+    const solved = solveSprings(asm, poseOf, springOf);
+    const poses = solveAssembly(solved.assembly, poseOf, this.params).poses;
+    for (const row of solved.springs) {
+      const p = poses.get(row.spring);
+      if (p && !movedIds.has(row.spring)) {
+        followed.moved.push({ object: row.spring, pose: p });
+        movedIds.add(row.spring);
+      }
+    }
+    return solved.assembly;
+  });
+  this.assemblies = nextAssemblies;
   const moved = followed.moved.flatMap(({ object, pose }) => {
     const obj = this.find(object);
     if (!obj) return [];

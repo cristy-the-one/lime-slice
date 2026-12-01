@@ -1,7 +1,7 @@
 # Plan: a spring that compresses
 
-Status: plan, decisions locked (see §11); milestone 1 in progress. Originally written 2026-12-01 against `main` at
-`9ec072c5` (the merge of #963, the 7.9.0 bump), updated with milestone 1 measurements.
+Status: plan, decisions locked (see §11); milestone 1 merged, milestones 2–3 in review. Originally written 2026-12-01 against `main` at
+`9ec072c5` (the merge of #963, the 7.9.0 bump), updated with milestone 1 measurements and milestone 3 notes.
 
 ## Why
 
@@ -139,6 +139,8 @@ interface SpringSeats {
   from: { member: string; at: Vec3 };
   /** Its top (z = L) sits on this member's point. */
   to: { member: string; at: Vec3 };
+  /** Optional seated axis and X vector in `from`'s part frame so the coils tilt without spinning. */
+  basis?: { axis: Vec3; x: Vec3 };
 }
 interface Assembly { /* as now */ springs?: SpringSeats[] }
 ```
@@ -422,8 +424,8 @@ Each is its own PR into `main`, with this plan as its spec.
 |---|---|---|---|
 | 1 | **The spring solid.** `partKind: "spring"` in the kernel (section 2, option B), `solid_new` and its refusals, the sizing numbers in the reply, the guide's part table. The TypeScript spring mesher. Measure and record the kernel's build time for 3, 10 and 30 coils. | Kernel tests: the volume of an open spring against the wire's cross-section times its centreline length; a ground spring's box is exactly `L` tall with flat faces at both ends; the sweep-along-points solid within 0.01 mm. Mesher test: its mesh within the chord tolerance of the kernel solid at five lengths. MCP test with the refusals. | large |
 | 2 | **Spring in the Model window.** Add dialog entry with fields, the ghost from the mesher, Edit step, the sizing lines, print length with "Use current length". | e2e in `test:smoke`: make a spring, edit its coils, undo. Screenshot in the owner's dark 1440×1000 view. | medium |
-| 3 | **Seats and the solve.** `Assembly.springs`, read and save, the solve after loops, the clamp at solid height, the free gap, `model_place {spring}` and `springs` and `stopped` in replies, keying refused, drop rules, `plate_undo`. | Unit tests in `src/` for the solve and clamp. `mcp/springs.test.ts` with the fake engine: seat, drive the tappet, clamp, remove, undo, save and reopen. | medium |
-| 4 | **Seats in Pose, drawn per frame.** The Joint tool's "Seat a spring" section and its command, per-length geometry in the Pose view, the sampler's per-frame meshes, `pose_animate` and `model_check` crossings with spring meshes, the Pose panel line. | e2e: seat a spring between two parts, drag the slide (length changes, stop at solid height), play an animation. A GIF of the valve cycle. | medium to large |
+| 3 | **Seats and the solve.** `Assembly.springs`, read and save, the solve after loops (MCP moves, Reach, contact, parameters), the clamp at solid height, the free gap, `model_place {spring}` and `springs` and `stopped` in replies, keying refused, drop rules, `plate_undo`. | Unit tests in `src/` for the solve and clamp. `mcp/springs.test.ts` with the fake engine: seat, drive the tappet, clamp, remove, undo, save and reopen. | medium |
+| 4 | **Seats in Pose, drawn per frame.** The Joint tool's "Seat a spring" section and its command, per-length geometry in the Pose view, the sampler's per-frame spring solve and meshes, seat-face tilt warning (> 3°), `pose_animate` shortest-length warning and `model_check` crossings with spring meshes, the Pose panel line. | e2e: seat a spring between two parts, drag the slide (length changes, stop at solid height), play an animation. A GIF of the valve cycle. | medium to large |
 | 5 | **Exports.** Assembly exports at the pose's length (STEP built per length), print length for part scope and the print layout, the glTF note, the pose sheet's lengths and forces. | `mcp/pose-export.test.ts` cases: STEP at two frames has two different spring heights; the print-layout 3MF has the free length. | medium |
 | 6 | **Recipes and a sample.** API 1.21 (`ops::spring`, `spring_seat`, the `mech` functions), a generic valve-train fixture (block, valve, retainer, tappet, spring) built by a script in `e2e/fixtures/valve-spring/`, and `samples/recipes/valve_spring.rs`. | The recipe runs under lust and rustc with the same calls; the fixture's animation has no crossing and the spring never goes under its minimum length. | small to medium |
 

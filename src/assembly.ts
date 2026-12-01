@@ -830,14 +830,17 @@ function readClosureEnd(value: unknown, wantAlong: boolean): { member: string; a
   return { member: row.member, at, ...(along ? { along } : {}) };
 }
 
-/** Seated springs a file keeps. Damaged rows are left out; rows with missing members are dropped later. */
+/** Seated springs a file keeps. Damaged or duplicate rows are left out; rows with missing members are dropped later. */
 function readSprings(value: unknown): SpringSeats[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: SpringSeats[] = [];
+  const seenIds = new Set<string>();
+  const seenSprings = new Set<string>();
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const row = item as Record<string, unknown>;
     if (typeof row.id !== "string" || !row.id || typeof row.spring !== "string" || !row.spring) continue;
+    if (seenIds.has(row.id) || seenSprings.has(row.spring)) continue;
     const from = readClosureEnd(row.from, false);
     const to = readClosureEnd(row.to, false);
     if (!from || !to || from.member === to.member || from.member === row.spring || to.member === row.spring) continue;
@@ -847,6 +850,8 @@ function readSprings(value: unknown): SpringSeats[] | undefined {
       const axis = readVec(b.axis), x = readVec(b.x);
       if (axis && x && Math.hypot(...axis) > 1e-9 && Math.hypot(...x) > 1e-9) basis = { axis, x };
     }
+    seenIds.add(row.id);
+    seenSprings.add(row.spring);
     out.push({
       id: row.id,
       spring: row.spring,
@@ -997,7 +1002,7 @@ export function readAssemblies(value: unknown, objects: readonly { id: string; m
       assembly = withSprings(assembly, assembly.springs.filter((row) => {
         if (!have.has(row.spring) || !have.has(row.from.member) || !have.has(row.to.member)) return false;
         const member = assembly!.members.find((m) => m.object === row.spring);
-        return !!member && !member.joint && !parents.has(row.spring);
+        return !!member && member.parent !== null && !member.joint && !parents.has(row.spring);
       }));
     }
     for (const member of assembly.members) claimed.add(member.object);

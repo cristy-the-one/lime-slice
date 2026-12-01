@@ -7,6 +7,7 @@ import { readAssemblies, solveAssembly, type Assembly } from "./assembly.ts";
 import { trainTurn } from "./gear-train.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { resolveSpring, type SpringParams } from "./model-spring.ts";
+import { newTree } from "./model-tree.ts";
 import { sampleAnimation } from "./pose-anim.ts";
 import {
   followSpringsTurn,
@@ -15,6 +16,7 @@ import {
   solveSprings,
   springKeyRefusals,
   springNote,
+  springParamsOfTree,
   springReply,
 } from "./pose-springs.ts";
 
@@ -232,5 +234,122 @@ assert.equal(droppedRetainer[0]!.springs, undefined);
 const removed = removeSpringSeats(seated.assembly, "spring", names);
 assert.ok(!("reason" in removed));
 assert.equal(removed.assembly.springs, undefined);
+
+// 10. Non-identity root pose (translated + 90° Z turn): part-frame handling
+{
+  const rootPose: Affine = { m: [0, -1, 0, 1, 0, 0, 0, 0, 1], t: [10, 20, 30] };
+  const turnedPoseOf = (id: string): Affine => (id === "block" ? rootPose : IDENTITY_POSE);
+  const sTurn = seatSpring(
+    [baseAsm],
+    { spring: "spring", from: "block", fromAt: [5, 0, 10], to: "retainer", toAt: [5, 0, 2] },
+    springOf,
+    names,
+    turnedPoseOf,
+  );
+  assert.ok(!("reason" in sTurn));
+  assert.equal(Math.round(sTurn.solved.length * 100) / 100, 21);
+  // In world space, block's [5, 0, 10] rotated 90° Z + [10, 20, 30] = [10, 25, 40]
+  const baseWorld = applyPose(sTurn.solved.worldPose, [0, 0, 0]);
+  assert.deepEqual(baseWorld.map((v) => Math.round(v * 1000) / 1000), [10, 25, 40]);
+}
+
+// 11. Rigid seats: keying refusal says it cannot move, not a non-keyable part
+{
+  const rigidAsm: Assembly = {
+    id: "asm_rigid",
+    name: "Rigid",
+    members: [
+      { object: "block", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+      { object: "retainer", parent: "block", offset: [0, 0, 29], turn: [0, 0, 0] },
+    ],
+  };
+  const rigidSeated = seatSpring(
+    [rigidAsm],
+    { spring: "spring", from: "block", fromAt: [0, 0, 10], to: "retainer", toAt: [0, 0, 2] },
+    springOf,
+    names,
+    poseOf,
+  );
+  assert.ok(!("reason" in rigidSeated));
+  assert.deepEqual(
+    springKeyRefusals(rigidSeated.assembly, new Set(["spring"]), names, poseOf),
+    ["Valve spring follows its rigid seats and cannot move."],
+  );
+}
+
+// 12. Seating a second spring on a seated spring is refused; two independent springs work
+{
+  const spring2Of = (id: string) => (id === "spring" || id === "spring2" ? valveSpring : null);
+  const onSpring = seatSpring(
+    [seated.assembly],
+    { spring: "spring2", from: "spring", fromAt: [0, 0, 0], to: "retainer", toAt: [0, 0, 2] },
+    spring2Of,
+    names,
+    poseOf,
+  );
+  assert.ok("reason" in onSpring && onSpring.reason.includes("cannot seat on another spring"));
+
+  const two = seatSpring(
+    [seated.assembly],
+    { spring: "spring2", from: "block", fromAt: [25, 0, 10], to: "retainer", toAt: [25, 0, 2] },
+    spring2Of,
+    names,
+    poseOf,
+  );
+  assert.ok(!("reason" in two));
+  assert.equal(two.assembly.springs?.length, 2);
+}
+
+// 13. Editing a spring's root into a non-spring clears springParamsOfTree and drops its seat row
+{
+  const tree = newTree(
+    "spr",
+    {
+      kind: "primitive",
+      solid: {
+        primitive: "part",
+        partKind: "spring",
+        wire: 1.8,
+        diameter: 15,
+        coils: 5,
+        ends: "closed-ground",
+        freeLength: 24,
+        origin: [0, 0, 0],
+        size: [0, 0, 0],
+        radius: 0,
+        height: 0,
+        turn: [0, 0, 0],
+      },
+    },
+    "Valve spring",
+    null,
+  );
+  assert.ok(springParamsOfTree(tree) !== null);
+  const editedNodes = new Map(tree.nodes);
+  editedNodes.set(1, {
+    id: 1,
+    parent: 0,
+    label: "Box",
+    op: { kind: "root", primitive: "box", origin: [0, 0, 0], size: [10, 10, 10], radius: 0, height: 0, turn: [0, 0, 0] },
+    fingerprint: null,
+  });
+  assert.equal(springParamsOfTree({ ...tree, nodes: editedNodes, current: 1 }), null);
+  const dropped = solveSprings(seated.assembly, poseOf, () => null);
+  assert.deepEqual(dropped.dropped, ["spring"]);
+  assert.equal(dropped.assembly.springs, undefined);
+}
+
+// 14. readAssemblies deduplicates spring rows and drops rows where spring is root
+{
+  const dup = {
+    ...seated.assembly,
+    springs: [seated.seat, { ...seated.seat, id: "spr_2" }],
+  };
+  const readDup = readAssemblies(
+    JSON.parse(JSON.stringify([dup])),
+    ["block", "valve", "retainer", "tappet", "spring"].map((id) => ({ id, modelPose: IDENTITY_POSE })),
+  );
+  assert.equal(readDup[0]!.springs?.length, 1);
+}
 
 console.log("all pose-springs unit tests passed");

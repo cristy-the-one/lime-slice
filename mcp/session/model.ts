@@ -9,6 +9,7 @@ import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
+import { followSpringsTurn, springParamsOfTree, springReply } from "../../src/pose-springs.ts";
 import { isBrep, newSolidRequest, openRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
 import { listedContinuity, organicFirstProblem, organicProblem } from "../organic-checks.ts";
@@ -416,7 +417,7 @@ const UNTIL_KEYS = ["contact", "dir", "max", "tolerance", "exact"];
  * of the touching pair is taken at the answer and just past it, and a disagreement with the mesh pass is reported.
  */
 async function placeUntil(this: Session, obj: PlateObject, input: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const others = ["to", "assembly", "frame", "joint", "angle", "travel", "reach", "gears", "root", "reply", ...PLACE_KEYS];
+  const others = ["to", "assembly", "frame", "joint", "angle", "travel", "reach", "gears", "root", "reply", "spring", "loop", "unloop", "couple", ...PLACE_KEYS];
   if (others.some((key) => input[key] !== undefined)) return refuse("conflicting-arguments", "Give until on its own: it drives the part's joint and sets nothing else.");
   const until = input.until as Record<string, unknown>;
   if (!until || typeof until !== "object" || Array.isArray(until)) return refuse("bad-argument", "until is {contact, dir, max, tolerance, exact}.");
@@ -523,6 +524,16 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
     }
   }
   if (signal?.aborted) return cancelled("after the kernel's check");
+  let untilSprings: Record<string, unknown>[] = [];
+  let untilSpringStopped: string | undefined;
+  if (placed.assembly.springs?.length) {
+    const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+    const turned: Parameters<typeof followSpringsTurn>[1] = { assembly: placed.assembly, angles: placed.angles, clamped: false };
+    const afterSprings = followSpringsTurn(solved, turned, found.body, placed.value - found.from, { poseOf, names: name }, springOf);
+    placed = { ...placed, assembly: afterSprings.assembly, angles: afterSprings.angles };
+    untilSprings = afterSprings.springs.map((row) => springReply(row, name));
+    untilSpringStopped = afterSprings.stopped;
+  }
   this.remember("Pose");
   this.assemblies = assemblies.map((row) => (row.id === base.id ? placed.assembly : row));
   const moved = this.writeSolved(placed.assembly, "", true);
@@ -565,6 +576,8 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
     ...ignored,
     ...(rows.length ? { angles: rows } : {}),
     ...moved,
+    ...(untilSprings.length ? { springs: untilSprings } : {}),
+    ...(untilSpringStopped ? { stopped: untilSpringStopped } : {}),
     ...(exact ? { exact } : {}),
     note: `${name(found.body)} turned to ${value} ${unit}, where ${name(placedPair.moving)} touches ${name(placedPair.other)} with ${clearance} mm left between the meshes (${placed.check === "kernel" ? "placed by the kernel" : `the mesh pass, to ${found.toleranceMm} mm`}).${marginNote}${exactNote} One Undo puts it back.`,
   };

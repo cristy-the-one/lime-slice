@@ -12,6 +12,7 @@ import { Session } from "./session.ts";
 import { validateTool } from "./schema.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-springs-"));
+process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-springs-plugins-"));
 const s = new Session(fakeEngine());
 const call = (name: string, input: Record<string, unknown> = {}) => s.call(name, input);
 
@@ -131,6 +132,11 @@ assert.equal(liftSprings.length, 1);
 assert.equal(liftSprings[0]!.length, 14);
 assert.equal(liftSprings[0]!.force, 102.8);
 
+// 5b. Drive Tappet below minimum working length (travel 11.8 -> L = 9.20 mm < 9.54 mm) warns in note
+const belowMin = await call("model_place", { object: "Tappet", travel: 11.8 });
+assert.equal(belowMin.ok, true, JSON.stringify(belowMin));
+assert.match(String(belowMin.note), /under its minimum working length 9\.54 mm/);
+
 // 6. Drive Tappet past solid height (ask for 15 mm -> clamped to 12.00 mm, L = 9.00 mm)
 const clamped = await call("model_place", { object: "Tappet", travel: 15 });
 assert.equal(clamped.ok, true, JSON.stringify(clamped));
@@ -138,18 +144,19 @@ assert.equal(clamped.stopped, "Valve spring is solid at 9.00 mm: Tappet stops at
 const clampedSprings = clamped.springs as Record<string, unknown>[];
 assert.equal(clampedSprings[0]!.length, 9);
 
-// 7. Drive Tappet back to -5 mm (past free length -> stays at 24.00 mm with 2.00 mm free gap)
+// 7. Drive Tappet back to -5 mm (past free length -> stays at 24.00 mm with 2.00 mm free gap and note)
 const atFree = await call("model_place", { object: "Tappet", travel: -5 });
 assert.equal(atFree.ok, true, JSON.stringify(atFree));
 const freeSprings = atFree.springs as Record<string, unknown>[];
 assert.equal(freeSprings[0]!.length, 24);
 assert.equal(freeSprings[0]!.freeGap, 2);
 assert.equal(freeSprings[0]!.force, 0);
+assert.match(String(atFree.note), /Valve spring is free: 2\.00 mm off Retainer\./);
 
 // Return Tappet to 0
 assert.equal((await call("model_place", { object: "Tappet", travel: 0 })).ok, true);
 
-// 8. Turning / sliding a seated spring is refused in model_place
+// 8. Turning, sliding, or typing the pose of a seated spring is refused; placing Retainer below solid height is refused
 const turnSpring = await call("model_place", { object: "Valve spring", angle: 10 });
 assert.equal(turnSpring.ok, false);
 assert.equal(turnSpring.reason, "Valve spring follows its seats: key Tappet.");
@@ -158,30 +165,54 @@ const slideSpring = await call("model_place", { object: "Valve spring", travel: 
 assert.equal(slideSpring.ok, false);
 assert.equal(slideSpring.reason, "Valve spring follows its seats: key Tappet.");
 
-// 9. Save project, reopen in a fresh Session, verify seats survive and clamp still works
+const typeSpringPose = await call("model_place", { object: "Valve spring", z: 5 });
+assert.equal(typeSpringPose.ok, false);
+assert.equal(typeSpringPose.reason, "Valve spring follows its seats: key Tappet.");
+
+const badNumPlace = await call("model_place", { object: "Retainer", z: -20 });
+assert.equal(badNumPlace.ok, false);
+assert.match(String(badNumPlace.reason), /Valve spring is solid at 9\.00 mm/);
+
+// 9. Save project, reopen in a fresh Session, verify seats survive (without internal basis) and clamp still works
 const saved = await call("project_save", { name: "valve-spring-test" });
 assert.equal(saved.ok, true, JSON.stringify(saved));
 const reopened = new Session(fakeEngine());
 const opened = await reopened.call("project_open", { path: String(saved.path) });
 assert.equal(opened.ok, true, JSON.stringify(opened));
 const info = await reopened.call("session_info", {});
-const asmList = info.assemblies as { assembly: string; springs?: unknown[] }[];
+const asmList = info.assemblies as { assembly: string; springs?: Record<string, unknown>[] }[];
 assert.equal(asmList.length, 1);
 assert.equal(asmList[0]!.springs?.length, 1);
+assert.equal(asmList[0]!.springs![0]!.basis, undefined);
+
+const listed = await reopened.call("plate_list", {});
+const springObj = (listed.objects as Record<string, unknown>[]).find((o) => o.name === "Valve spring");
+assert.ok(Array.isArray(springObj?.springs) && (springObj!.springs as Record<string, unknown>[]).length === 1);
+assert.equal((springObj!.springs as Record<string, unknown>[])[0]!.basis, undefined);
 
 const reopenedClamp = await reopened.call("model_place", { object: "Tappet", travel: 15 });
 assert.equal(reopenedClamp.ok, true, JSON.stringify(reopenedClamp));
 assert.equal(reopenedClamp.stopped, "Valve spring is solid at 9.00 mm: Tappet stops at 12.00 mm.");
 
-// 10. Remove seats and undo via plate_undo
+// 10. Remove seats (rejecting extra fields) and undo via plate_undo
+const badRemove = await call("model_place", { object: "Valve spring", spring: { remove: true, from: "Block" } });
+assert.equal(badRemove.ok, false);
+assert.equal(badRemove.code, "conflicting-arguments");
+
 const removed = await call("model_place", { object: "Valve spring", spring: { remove: true } });
 assert.equal(removed.ok, true, JSON.stringify(removed));
-assert.deepEqual(removed.springs, []);
+assert.equal(removed.springs, undefined);
 
 const undone = await call("plate_undo", {});
 assert.equal(undone.ok, true, JSON.stringify(undone));
 const afterUndo = await call("model_place", { object: "Tappet", travel: 15 });
 assert.equal(afterUndo.stopped, "Valve spring is solid at 9.00 mm: Tappet stops at 12.00 mm.");
+
+// 10b. Making a seated spring the root drops its seats cleanly (no cycle) and undo restores them
+const asRoot = await call("model_place", { object: "Valve spring", root: true });
+assert.equal(asRoot.ok, true, JSON.stringify(asRoot));
+assert.match(String(asRoot.note), /Dropped spring seats on Valve spring/);
+assert.equal((await call("plate_undo", {})).ok, true);
 
 // 11. Giving a seated spring a joint drops its seats with a note
 const withJoint = await call("model_place", {
