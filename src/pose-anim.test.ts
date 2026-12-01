@@ -295,6 +295,77 @@ const pinion = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Pinion: 0 } }, { 
 if ("issues" in pinion) throw new Error(JSON.stringify(pinion.issues));
 const rackTravel = pinion.frames.at(-1)!.assembly.members.find((row) => row.object === "rack")!.joint;
 assert.ok(rackTravel?.kind === "slide" && Math.abs((rackTravel.travel ?? 0) - 1) < 1e-6, JSON.stringify(rackTravel));
+// A slide that drives a coupling and is driven by none (a tappet that lifts its valve one to one) takes keys in mm and
+// carries its train; the slide it drives keeps the refusal, and the sentence names what drives it, not a pinion.
+{
+  const valveRig: Assembly = { id: "valves", name: "Valves", members: [
+    { object: "block", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: "tappet", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0, min: 0, max: 8 } },
+    { object: "valve", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0, min: 0, max: 8 } },
+  ], couplings: [{ driver: "tappet", driven: "valve", ratio: 1, kind: "ratio", names: ["Tappet", "Valve"], on: ["slide", "slide"] }] };
+  const valveParts: AnimationPart[] = [{ object: "block", name: "Block" }, { object: "tappet", name: "Tappet" }, { object: "valve", name: "Valve" }];
+  const travelIn = (sampled: ReturnType<typeof sampleAnimation>, frame: number, id: string) => {
+    if ("issues" in sampled) throw new Error(JSON.stringify(sampled.issues));
+    const joint = sampled.frames[frame]!.assembly.members.find((row) => row.object === id)!.joint;
+    return joint?.kind === "slide" ? joint.travel ?? 0 : NaN;
+  };
+  const lifted = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 1, set: { Tappet: 6 } }] }, valveRig, poseOf, valveParts, { interference: false });
+  assert.ok(!("issues" in lifted), `a driving slide is keyed in mm: ${JSON.stringify("issues" in lifted ? lifted.issues : "")}`);
+  assert.ok(Math.abs(travelIn(lifted, 2, "tappet") - 3) < 1e-6 && Math.abs(travelIn(lifted, 4, "tappet") - 6) < 1e-6, "the tappet's travel follows its keys");
+  assert.ok(Math.abs(travelIn(lifted, 4, "valve") - 6) < 1e-6, "the valve it drives follows it one to one");
+  const rested = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 5 } }, { t: 1, rest: true }] }, valveRig, poseOf, valveParts, { interference: false });
+  assert.ok(Math.abs(travelIn(rested, 4, "tappet")) < 1e-6, "rest takes a driving slide back to 0");
+  // A rest key in a script that never names the tappet or its valve holds them where they stand, as 7.9.0 did; a
+  // tappet whose limits leave 0 out rests at its nearest limit instead of refusing the animation.
+  const heldRig: Assembly = { ...structuredClone(valveRig), members: [
+    ...structuredClone(valveRig.members).map((row) => row.joint?.kind === "slide" ? { ...row, joint: { ...row.joint, travel: 4, min: 2, max: 8 } } : row),
+    { object: "arm", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1], angle: 0 } },
+  ] };
+  const heldParts: AnimationPart[] = [...valveParts, { object: "arm", name: "Arm" }];
+  const others = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Arm: 30 } }, { t: 1, rest: true }] }, heldRig, poseOf, heldParts, { interference: false });
+  assert.ok(!("issues" in others), `a rest key with the tappet unnamed is not refused: ${JSON.stringify("issues" in others ? others.issues : "")}`);
+  assert.ok(Math.abs(travelIn(others, 4, "tappet") - 4) < 1e-6 && Math.abs(travelIn(others, 4, "valve") - 4) < 1e-6, "an unnamed tappet and its valve hold still at a rest key");
+  const clamped = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 6 } }, { t: 1, rest: true }] }, heldRig, poseOf, heldParts, { interference: false });
+  assert.ok(!("issues" in clamped), `rest clamps into the slide's limits: ${JSON.stringify("issues" in clamped ? clamped.issues : "")}`);
+  assert.ok(Math.abs(travelIn(clamped, 4, "tappet") - 2) < 1e-6 && Math.abs(travelIn(clamped, 4, "valve") - 2) < 1e-6, "a keyed tappet rests at its lower limit, 2 mm, and its valve follows");
+  // A slide that drives a hinge (degrees per mm), and a slide that drives another the other way (a negative ratio).
+  const rockerRig: Assembly = { id: "rocker", name: "Rocker", members: [
+    { object: "block", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: "tappet", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0 } },
+    { object: "rocker", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 1, 0], angle: 0 } },
+    { object: "push", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [1, 0, 0], travel: 0 } },
+  ], couplings: [
+    { driver: "tappet", driven: "rocker", ratio: 5, kind: "ratio", names: ["Tappet", "Rocker"], on: ["slide", "hinge"] },
+    { driver: "tappet", driven: "push", ratio: -0.5, kind: "ratio", names: ["Tappet", "Push"], on: ["slide", "slide"] },
+  ] };
+  const rockerParts: AnimationPart[] = [{ object: "block", name: "Block" }, { object: "tappet", name: "Tappet" }, { object: "rocker", name: "Rocker" }, { object: "push", name: "Push" }];
+  const rocked = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 1, set: { Tappet: 4 } }] }, rockerRig, poseOf, rockerParts, { interference: false });
+  if ("issues" in rocked) throw new Error(JSON.stringify(rocked.issues));
+  const rockerJoint = rocked.frames[4]!.assembly.members.find((row) => row.object === "rocker")!.joint;
+  assert.ok(rockerJoint?.kind === "hinge" && Math.abs((rockerJoint.angle ?? 0) - 20) < 1e-6, `a 4 mm key turns the rocker 20°: ${JSON.stringify(rockerJoint)}`);
+  assert.ok(Math.abs(travelIn(rocked, 4, "push") + 2) < 1e-6 && Math.abs(travelIn(rocked, 2, "push") + 1) < 1e-6, "a ratio of -0.5 slides the push rod back half as far");
+  // A chain: a cam hinge drives a slide that drives another. Keying the last names the head, the hinge.
+  const chainRig: Assembly = { id: "chain", name: "Chain", members: [
+    { object: "block", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: "cam", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 1, 0], angle: 0 } },
+    { object: "tappet", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0 } },
+    { object: "valve", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0 } },
+  ], couplings: [
+    { driver: "cam", driven: "tappet", ratio: 0.1, kind: "ratio", names: ["Cam", "Tappet"], on: ["hinge", "slide"] },
+    { driver: "tappet", driven: "valve", ratio: 1, kind: "ratio", names: ["Tappet", "Valve"], on: ["slide", "slide"] },
+  ] };
+  const chainKey = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Valve: 2 } }] }, chainRig, poseOf, [{ object: "block", name: "Block" }, { object: "cam", name: "Cam" }, { object: "tappet", name: "Tappet" }, { object: "valve", name: "Valve" }], { interference: false });
+  assert.ok("issues" in chainKey && chainKey.issues.some((issue) => issue.reason === "Valve: A slide driven by a coupling moves with Tappet, which Cam drives: key Cam."), JSON.stringify(chainKey));
+  const valveKey = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Valve: 2 } }] }, valveRig, poseOf, valveParts, { interference: false });
+  assert.ok("issues" in valveKey && valveKey.issues.some((issue) => issue.reason === "Valve: A slide driven by a coupling moves with Tappet: key Tappet."), JSON.stringify(valveKey));
+  const winchRig: Assembly = { id: "hoist", name: "Hoist", members: [
+    { object: "frame", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: "drum", parent: "frame", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [1, 0, 0], angle: 0 } },
+    { object: "load", parent: "frame", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0 } },
+  ], couplings: [{ driver: "drum", driven: "load", ratio: 2 * Math.PI * 5 / 360, kind: "winch", names: ["Drum", "Load"], on: ["hinge", "slide"], radius: 5, wind: "in" }] };
+  const winchKey = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Load: 2 } }] }, winchRig, poseOf, [{ object: "frame", name: "Frame" }, { object: "drum", name: "Drum" }, { object: "load", name: "Load" }], { interference: false });
+  assert.ok("issues" in winchKey && winchKey.issues.some((issue) => issue.reason === "Load: A slide driven by a coupling moves with Drum: key Drum."), JSON.stringify(winchKey));
+}
 console.log("pose animation: interpolation, holds, names, validation, slerp and reach ok");
 
 // --- Where frames fall (6.8.0): frame k at exactly k / fps, from 0 to the first grid time at or after the end. The

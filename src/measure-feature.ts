@@ -238,11 +238,8 @@ export function pairSentence(a: FaceAim, b: FaceAim, opts: { distanceMm?: number
   return parallel ? `${apart}, angle ${mm(angle)}°.` : `Angle ${mm(angle)}°, ${apart}.`;
 }
 
-/** The nearest gap between two parts. `chordMm` is said when a solid's curved face was meshed. */
-export function gapSentence(mmGap: number, chordMm?: number): string {
-  const line = `Nearest gap ${mm(mmGap)} mm.`;
-  return chordMm == null ? line : `${line} Curved faces are meshed to within ${mm(chordMm)} mm.`;
-}
+/** The nearest gap between two parts: src/measure-gap.ts, which the MCP's measure {to} says in the same words. */
+export { gapSentence } from "./measure-gap.ts";
 
 /** The nearest gap, loaded only when a click asks. The pointer path does not import the contact solve. */
 export async function readPartGap(a: PartMesh, b: PartMesh): Promise<number> {

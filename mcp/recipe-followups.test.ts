@@ -106,6 +106,60 @@ if (!findLust()) {
   check("full:true returns the text, the same the diff makes", full.fixedSource === applied && full.fixedDiff === undefined, full);
   const small = await session.call("recipe_run", { source: example.replace('let width = s.param_f64("width", 60.0);', "let width: f64 = 60;"), name: "shortbar", mode: "check" });
   check("a short fix is still fixedSource", typeof small.fixedSource === "string" && small.fixedDiff === undefined, small);
+
+  // --- 7.9.1. s.bounds of a mesh part given as object: the mesh's box in model space, not "This part is a mesh".
+  const mesher = new Session(fakeEngine());
+  const cube = await mesher.call("mesh_import", { path: join(root, "samples", "calibration_cube_20mm.stl") });
+  const bounds = `use lime_recipe::{Json, Session};
+fn main() {
+    let mut s = Session::start();
+    let p = s.object().expect("a part");
+    let (lo, hi) = s.bounds(&p).unwrap();
+    s.done_with(&p, Json::obj().set("x", hi[0] - lo[0]).set("y", hi[1] - lo[1]).set("z", hi[2] - lo[2]));
+}
+`;
+  const boxed = await mesher.call("recipe_run", { source: bounds, name: "mesh-bounds", object: cube.object, mode: "dry", timeoutS: 120 });
+  check("s.bounds answers a mesh part's box: the 20 mm cube", boxed.ok === true && JSON.stringify(boxed.metrics) === JSON.stringify({ x: 20, y: 20, z: 20 }), boxed);
+  // Its volume where it stands, and none for a mesh that does not close: a 20 mm box with its top left open.
+  const describe = `use lime_recipe::{Json, Session};
+fn main() {
+    let mut s = Session::start();
+    let p = s.object().expect("a part");
+    let r = s.call("model_describe", Json::obj().set("object", p.object.as_str()).set("limit", 1u32)).unwrap();
+    let v = r.get("volumeMm3").and_then(|j| j.as_f64()).unwrap_or(-1.0);
+    let open = r.get("open").and_then(|j| j.as_f64()).unwrap_or(0.0);
+    s.done_with(&p, Json::obj().set("volume", v).set("open", open));
+}
+`;
+  const closedVolume = await mesher.call("recipe_run", { source: describe, name: "mesh-volume", object: cube.object, mode: "dry", timeoutS: 120 });
+  check("a closed mesh's describe in a recipe gives its volume", closedVolume.ok === true && Math.abs(Number((closedVolume.metrics as { volume?: number }).volume) - 8000) < 1, closedVolume);
+  const quads = [[[0, 0, 0], [0, 20, 0], [20, 20, 0], [20, 0, 0]], [[0, 0, 0], [20, 0, 0], [20, 0, 20], [0, 0, 20]], [[20, 0, 0], [20, 20, 0], [20, 20, 20], [20, 0, 20]], [[20, 20, 0], [0, 20, 0], [0, 20, 20], [20, 20, 20]], [[0, 20, 0], [0, 0, 0], [0, 0, 20], [0, 20, 20]]];
+  // The stand-in engine reads every file as the same box, so the open mesh is given to the part directly.
+  const openBox = await mesher.call("mesh_import", { path: join(root, "samples", "calibration_cube_20mm.stl") });
+  const openPart = (mesher as unknown as { find(id: string): { source: Float32Array; triangles: number } }).find(String(openBox.object));
+  openPart.source = new Float32Array(quads.flatMap((q) => [q[0]!, q[1]!, q[2]!, q[0]!, q[2]!, q[3]!]).flat());
+  openPart.triangles = openPart.source.length / 9;
+  const openVolume = await mesher.call("recipe_run", { source: describe, name: "open-volume", object: openBox.object, mode: "dry", timeoutS: 120 });
+  check("an open mesh's describe in a recipe gives no volume, and its open edges", openVolume.ok === true && (openVolume.metrics as { volume?: number }).volume === -1 && Number((openVolume.metrics as { open?: number }).open) > 0, openVolume);
+  // --- O8 holds for a read of a second part: measure {to} reaches only the run's object and the parts it made.
+  const reach = (to: string) => `use lime_recipe::{ops, Json, Session};
+fn main() {
+    let mut s = Session::start();
+    let p = s.solid_new(ops::cuboid(10.0, 10.0, 10.0)).unwrap();
+    let q = s.solid_new(ops::cuboid(4.0, 4.0, 4.0)).unwrap();
+    let target = if "${to}" == "own" { q.object.clone() } else { "${to}".to_string() };
+    match s.call("measure", Json::obj().set("object", p.object.as_str()).set("to", target.as_str())) {
+        Ok(_) => s.done_with(&p, Json::obj().set("read", 1.0)),
+        Err(e) => { s.log(&e.reason); s.done_with(&p, Json::obj().set("read", 0.0)) }
+    }
+}
+`;
+  const elsewhere = await mesher.call("recipe_run", { source: reach(String(cube.object)), name: "reach-other", mode: "dry", timeoutS: 120 });
+  check("a recipe's measure {to} of a part it neither got nor made is refused (O8)", elsewhere.ok === true && JSON.stringify(elsewhere.metrics) === JSON.stringify({ read: 0 }) && (elsewhere.notes as string[] | undefined)?.some((n) => n.includes(`A recipe can read only the part it was given and the parts it made; ${String(cube.object)} is neither.`)) === true, elsewhere);
+  const own = await mesher.call("recipe_run", { source: reach("own"), name: "reach-own", mode: "dry", timeoutS: 120 });
+  check("and measure {to} between two parts the run made answers", own.ok === true && JSON.stringify(own.metrics) === JSON.stringify({ read: 1 }), own);
+  const described = await mesher.call("model_describe", { object: cube.object, limit: 1 });
+  check("model_describe on a mesh is still refused outside a recipe", described.ok === false && described.code === "model-unavailable", described);
 }
 
 if (failed > 0) {
