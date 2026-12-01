@@ -236,6 +236,29 @@ fn a_box_on_the_belt_stands_on_itself() {
     assert!(part.unheld_mm < 0.01 * part.part_mm, "{part:?}");
 }
 
+/// A plain box on a flat bed has nothing in the air. Its combined sparse
+/// infill (every other layer, twice as tall) was read against the layer just
+/// under it, which has walls only, and counted as standing on nothing: about
+/// 16 % of all its part beads. What is left is top skin crossing the gaps of
+/// the infill under it, which the check names as bridged.
+#[test]
+fn a_box_on_a_bed_stands_on_itself() {
+    let part = hold(
+        &profile_stl(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 20.0),
+        json!({}),
+    );
+    assert!(part.part_mm > 10000.0, "{part:?}");
+    assert!(part.unheld_mm < 0.05 * part.part_mm, "{part:?}");
+    assert!(
+        part.unheld_mm - part.bridged_mm < 0.01 * part.part_mm,
+        "{part:?}"
+    );
+    assert!(
+        part.worst_layers.iter().all(|l| l.kind != "sparse" || l.mm < 60.0),
+        "{part:?}"
+    );
+}
+
 /// Every extruding move under `; TYPE:BRIDGE`, as its layer and length.
 fn bridge_moves(gcode: &str) -> Vec<(usize, f64)> {
     let (mut layer, mut bridge) = (0, false);

@@ -1913,10 +1913,11 @@ fn print_audit(a: &lime_slice_core::SliceAudit) {
 
 fn part_hold_line(h: &lime_slice_core::PartHold) -> String {
     format!(
-        "audit  part beads {:.0} mm  no bead under {:.0} mm  stand on nothing {:.1} mm  dangling {:.1} mm  longest span {:.1} mm  patches {}{}",
+        "audit  part beads {:.0} mm  no bead under {:.0} mm  stand on nothing {:.1} mm  bridged {:.1} mm  dangling {:.1} mm  longest span {:.1} mm  patches {}{}{}",
         h.part_mm,
         h.no_bead_under_mm,
         h.unheld_mm,
+        h.bridged_mm,
         h.dangling_mm,
         h.longest_span_mm,
         h.patches,
@@ -1925,6 +1926,13 @@ fn part_hold_line(h: &lime_slice_core::PartHold) -> String {
             .map(|p| format!(
                 "  largest {:.1} mm on layers {}-{} at {:.1}, {:.1}, {:.1}",
                 p.mm, p.layers[0], p.layers[1], p.at[0], p.at[1], p.at[2]
+            ))
+            .unwrap_or_default(),
+        h.worst_layers
+            .first()
+            .map(|l| format!(
+                "  worst layer {} ({}) {:.1} mm, {:.1} bridged, at {:.1}, {:.1}, {:.1}",
+                l.layer, l.kind, l.mm, l.bridged_mm, l.at[0], l.at[1], l.at[2]
             ))
             .unwrap_or_default()
     )

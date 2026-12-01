@@ -118,6 +118,14 @@ check(
     && hold.largest[0]?.mm === 50 && hold.largest[0]?.layers.join() === "12,13" && hold.largest[0]?.at.join() === "10.1,20.5,2.6",
   JSON.stringify(hold),
 );
+const holdMore = summary.standsOnNothing as { bridgedMm?: number; largest?: { bridgedMm?: number }[]; worstLayers?: { layer: number; mm: number; bridgedMm: number; kind: string; at: number[] }[] } | undefined;
+check(
+  "standsOnNothing says how much is bridged and which layers it comes from",
+  holdMore?.bridgedMm === 9.9 && holdMore.largest?.[1]?.bridgedMm === 9.9 && holdMore.worstLayers?.length === 2
+    && holdMore.worstLayers[0]?.layer === 12 && holdMore.worstLayers[0]?.mm === 41 && holdMore.worstLayers[0]?.kind === "solid"
+    && holdMore.worstLayers[1]?.bridgedMm === 9.9 && holdMore.worstLayers[0]?.at.join() === "10.1,20.5,2.6",
+  JSON.stringify(holdMore),
+);
 check(
   "standsOnNothing entries name the sliced object",
   !!hold && hold.largest[0]?.object === first.object && hold.largest[0]?.name === speedStart.name && hold.largest.every((row) => row.object === first.object && row.name === speedStart.name && Array.isArray(row.at)),

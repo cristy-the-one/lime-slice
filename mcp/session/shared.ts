@@ -706,27 +706,39 @@ export function sliceEstimateOf(value: unknown): { slicerSeconds?: number; slice
 }
 
 /**
- * The engine's check for part beads that stand on nothing: no bead, support or belt under them. Lengths to 0.1 mm,
- * the longest span of one path over nothing, and the five largest patches with their layers and where each starts on
- * the plate. Absent when the engine did not run it.
+ * The engine's check for part beads that stand on nothing: no bead, support or belt under them. Lengths to 0.1 mm;
+ * bridgedMm, the part of unheldMm in short runs held at both ends (skin crossing the gaps of the infill under it);
+ * the longest span of one path over nothing; the five largest patches with their layers and where each starts on the
+ * plate; and the layers with the most unheld bead, with the kind of bead that is most of it, so a reader sees where
+ * the total comes from. Absent when the engine did not run it.
  */
 export function standsOnNothing(value: unknown): { standsOnNothing?: Record<string, unknown> } {
   if (!value || typeof value !== "object") return {};
   const hold = value as Record<string, unknown>;
   const mm = (n: unknown) => Math.round((typeof n === "number" ? n : 0) * 10) / 10;
   const rows = Array.isArray(hold.largest) ? hold.largest as Record<string, unknown>[] : [];
+  const layers = Array.isArray(hold.worstLayers) ? hold.worstLayers as Record<string, unknown>[] : [];
   return {
     standsOnNothing: {
       unheldMm: mm(hold.unheldMm),
+      bridgedMm: mm(hold.bridgedMm),
       danglingMm: mm(hold.danglingMm),
       longestSpanMm: mm(hold.longestSpanMm),
       partMm: mm(hold.partMm),
       patches: typeof hold.patches === "number" ? hold.patches : 0,
       largest: rows.slice(0, 5).map((row) => ({
         mm: mm(row.mm),
+        bridgedMm: mm(row.bridgedMm),
         danglingMm: mm(row.danglingMm),
         longestSpanMm: mm(row.longestSpanMm),
         layers: row.layers,
+        at: Array.isArray(row.at) ? row.at.map(mm) : [],
+      })),
+      worstLayers: layers.slice(0, 5).map((row) => ({
+        layer: row.layer,
+        mm: mm(row.mm),
+        bridgedMm: mm(row.bridgedMm),
+        kind: typeof row.kind === "string" ? row.kind : "",
         at: Array.isArray(row.at) ? row.at.map(mm) : [],
       })),
     },

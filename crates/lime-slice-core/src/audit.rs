@@ -107,6 +107,12 @@ pub struct PartHold {
     /// Of those, the beads with no held bead beside them on their own layer
     /// either: they hang in the air rather than from a neighbour.
     pub dangling_mm: f64,
+    /// Of those, the beads in a run that its own path holds at both ends no
+    /// more than [`HOLD_BRIDGE_MM`] apart: top skin crossing the gaps of the
+    /// sparse infill under it, sparse infill crossing the lines under it, a
+    /// short bridge between walls. They print as short bridges; the rest of
+    /// `unheld_mm` is what hangs.
+    pub bridged_mm: f64,
     /// The longest stretch of one path that stands on nothing, nearly
     /// straight: how far a bead spans the air. A bridge between two walls
     /// spans the gap between them; a row laid along a hollow spans all of it.
@@ -115,6 +121,26 @@ pub struct PartHold {
     pub patches: usize,
     /// The largest groups first, at most [`HOLD_PATCHES_KEPT`].
     pub largest: Vec<HoldPatch>,
+    /// The layers with the most unheld bead, most first, at most
+    /// [`HOLD_LAYERS_KEPT`]: where the total comes from.
+    pub worst_layers: Vec<HoldLayerSum>,
+}
+
+/// One layer's unheld part beads.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HoldLayerSum {
+    /// The printed layer, counted from 0.
+    pub layer: usize,
+    /// Its first unheld bead in print order, in the plate frame as
+    /// [`HoldPatch::at`]. On a flat bed Z is the layer's height.
+    pub at: [f64; 3],
+    pub mm: f64,
+    /// As [`PartHold::bridged_mm`].
+    pub bridged_mm: f64,
+    /// The bead kind with the most unheld length on the layer: `sparse`,
+    /// `top`, `solid`, `bridge`, `outer` and so on, as the G-code's types.
+    pub kind: &'static str,
 }
 
 /// One group of unheld part beads on touching layers.
@@ -123,6 +149,8 @@ pub struct PartHold {
 pub struct HoldPatch {
     pub mm: f64,
     pub dangling_mm: f64,
+    /// As [`PartHold::bridged_mm`].
+    pub bridged_mm: f64,
     /// Its longest span, as [`PartHold::longest_span_mm`].
     pub longest_span_mm: f64,
     /// First and last printed layer, counted from 0.
@@ -137,6 +165,13 @@ pub struct HoldPatch {
 }
 
 pub const HOLD_PATCHES_KEPT: usize = 20;
+/// Layers kept in [`PartHold::worst_layers`].
+pub const HOLD_LAYERS_KEPT: usize = 5;
+/// A run of unheld bead its own path holds at both ends bridges when it is
+/// no longer than this, mm: the planner's own limit for a row over a hollow
+/// (`VOID_SPAN_MM`), and longer than the gaps of sparse infill at its usual
+/// densities.
+pub const HOLD_BRIDGE_MM: f64 = 5.0;
 /// Points kept of a patch's first layer.
 pub const HOLD_FIRST_POINTS: usize = 12;
 /// Part beads are sampled this often along their path.
@@ -155,6 +190,9 @@ const HOLD_NEIGHBOUR_MM: f64 = 0.5;
 /// A span runs on along its path through a turn up to this sharp. A zigzag's
 /// rows are spans of their own; a curve sampled in short steps is one.
 const HOLD_SPAN_TURN_DEG: f64 = 30.0;
+
+/// Z slack when matching a tall bead's bottom to a layer's top.
+const HOLD_Z_EPS_MM: f64 = 0.01;
 
 /// How the check reads one slice: bead width, Z gap and the frame.
 #[derive(Clone, Copy, Debug)]
@@ -235,12 +273,27 @@ pub(crate) struct HoldLayer<'a> {
     pub beads: Vec<HoldBead<'a>>,
 }
 
-/// A path's kind, its points, and the offset that puts them on the bed.
-pub(crate) type HoldBead<'a> = (PathKind, &'a [[f64; 2]], [f64; 2]);
+/// A path's kind, its points, the offset that puts them on the bed, and its
+/// bead height: `0` for the layer height, more for combined sparse infill,
+/// which stands on the layer that many layers down.
+pub(crate) type HoldBead<'a> = (PathKind, &'a [[f64; 2]], [f64; 2], f64);
 
-/// An unheld sample: layer, X, Y, length, whether it dangles, and the length
-/// of the span it is in.
-type Unheld = (usize, f64, f64, f64, bool, f64);
+/// An unheld sample.
+struct Unheld {
+    /// Index into the checked layers.
+    li: usize,
+    x: f64,
+    y: f64,
+    mm: f64,
+    /// No held bead beside it on its own layer either.
+    dangling: bool,
+    /// The length of the span it is in.
+    span: f64,
+    /// In a run its own path holds at both ends, no longer than
+    /// [`HOLD_BRIDGE_MM`].
+    bridged: bool,
+    kind: PathKind,
+}
 
 fn holds_up_part(kind: PathKind) -> bool {
     matches!(
@@ -300,6 +353,11 @@ struct Sample {
     x: f64,
     y: f64,
     mm: f64,
+    kind: PathKind,
+    /// The first sample of its path.
+    first: bool,
+    /// The path's bead height, `0` for the layer's.
+    bead_height: f64,
     /// A span through the sample before ends here: a new path, or a turn
     /// sharper than [`HOLD_SPAN_TURN_DEG`].
     turn: bool,
@@ -318,12 +376,13 @@ fn samples(layer: &HoldLayer, part: bool) -> Vec<Sample> {
 /// Samples of the beads whose kind `pick` keeps.
 fn picked_samples(layer: &HoldLayer, pick: impl Fn(PathKind) -> bool) -> Vec<Sample> {
     let mut out = Vec::new();
-    for &(kind, points, [dx, dy]) in &layer.beads {
+    for &(kind, points, [dx, dy], bead_height) in &layer.beads {
         if !pick(kind) {
             continue;
         }
         let straight = HOLD_SPAN_TURN_DEG.to_radians().cos();
         let mut heading: Option<[f64; 2]> = None;
+        let mut first = true;
         for w in points.windows(2) {
             let ([x0, y0], [x1, y1]) = (w[0], w[1]);
             let len = (x1 - x0).hypot(y1 - y0);
@@ -340,12 +399,50 @@ fn picked_samples(layer: &HoldLayer, pick: impl Fn(PathKind) -> bool) -> Vec<Sam
                     x: x0 + (x1 - x0) * f + dx,
                     y: y0 + (y1 - y0) * f + dy,
                     mm: len / n as f64,
+                    kind,
+                    first,
+                    bead_height,
                     turn: turn && i == 0,
                 });
+                first = false;
             }
         }
     }
     out
+}
+
+/// The layers with the most unheld bead, most first.
+fn worst_layers(bad: &[Unheld], layers: &[HoldLayer], rule: &HoldRule) -> Vec<HoldLayerSum> {
+    let mut sums: Vec<HoldLayerSum> = Vec::new();
+    let mut kinds: Vec<Vec<(PathKind, f64)>> = Vec::new();
+    for b in bad {
+        if sums.last().is_none_or(|s| s.layer != layers[b.li].index) {
+            sums.push(HoldLayerSum {
+                layer: layers[b.li].index,
+                at: rule.plate(b.x, b.y, layers[b.li].z),
+                ..HoldLayerSum::default()
+            });
+            kinds.push(Vec::new());
+        }
+        let (sum, kind) = (sums.last_mut().unwrap(), kinds.last_mut().unwrap());
+        sum.mm += b.mm;
+        if b.bridged {
+            sum.bridged_mm += b.mm;
+        }
+        match kind.iter_mut().find(|k| k.0 == b.kind) {
+            Some(k) => k.1 += b.mm,
+            None => kind.push((b.kind, b.mm)),
+        }
+    }
+    for (sum, kind) in sums.iter_mut().zip(&kinds) {
+        sum.kind = kind
+            .iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or("", |k| k.0.as_str());
+    }
+    sums.sort_by(|a, b| b.mm.total_cmp(&a.mm).then(a.layer.cmp(&b.layer)));
+    sums.truncate(HOLD_LAYERS_KEPT);
+    sums
 }
 
 /// The check on a plate's emitted layers. Later belt copies repeat the
@@ -385,7 +482,7 @@ fn plate_hold_layers<'a>(
                 .paths()
                 .map(|(object, p)| {
                     let offset = offsets.get(object as usize).copied().unwrap_or([0.0, 0.0]);
-                    (p.kind, p.points.as_slice(), offset)
+                    (p.kind, p.points.as_slice(), offset, p.bead_height)
                 })
                 .collect(),
         })
@@ -415,62 +512,112 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
         .collect();
     let (across, uphill, downhill, neighbour) = rule.reach();
     let half = rule.half_bead;
-    // (layer, x, y, mm, dangling) per unheld bead, and the strict sum per layer.
+    // The layer a bead on layer `li` stands on: the one under it, or for a
+    // bead taller than its layer, the highest one at or under its bottom.
+    // `None` when that bottom is the bed.
+    let rests_on = |li: usize, bead_height: f64| -> Option<usize> {
+        if li == 0 {
+            return Some(0);
+        }
+        let bottom = layers[li].z - bead_height;
+        if bead_height <= 0.0 || layers[li - 1].z <= bottom + HOLD_Z_EPS_MM {
+            return Some(li - 1);
+        }
+        (0..li - 1)
+            .rev()
+            .find(|&j| layers[j].z <= bottom + HOLD_Z_EPS_MM)
+    };
+    // Whether anything holds sample `s` on layer `li`; adds it to `strict`
+    // when no part bead is right under it.
+    let holds = |li: usize, z: f64, s: &Sample, strict: &mut f64| -> bool {
+        let on_belt = rule
+            .belt
+            .is_some_and(|f| f.lab(s.x, s.y, z)[2] <= HOLD_BELT_MM);
+        if li == 0 || on_belt {
+            return true;
+        }
+        // A bead taller than its layer stands on the layer under its
+        // bottom: combined sparse infill skips the layers between.
+        let Some(below) = rests_on(li, s.bead_height) else {
+            return true;
+        };
+        let under = |rows: &[Rows], lo: f64, hi: f64, across: f64| {
+            rows[li - 1].hit(s.x, lo, hi, across)
+                || (below != li - 1 && rows[below].hit(s.x, lo, hi, across))
+        };
+        if under(&part_rows, s.y - half, s.y + half, half) {
+            return true;
+        }
+        *strict += s.mm;
+        let (lo, hi) = (s.y - uphill, s.y + downhill);
+        if under(&part_rows, lo, hi, across) || under(&support_rows, lo, hi, across) {
+            return true;
+        }
+        (1..=(rule.gap_layers + 1).min(below + 1)).any(|k| {
+            let drift = rule.drift(z - layers[below + 1 - k].z);
+            support_rows[below + 1 - k].hit(s.x, s.y - uphill, s.y + drift + uphill, across)
+        })
+    };
+    // The unheld beads of each layer, and the strict sum per layer.
     let checked: Vec<(Vec<Unheld>, f64)> = (0..layers.len())
         .into_par_iter()
         .map(|li| {
             let z = layers[li].z;
             let mut held = Vec::new();
-            let mut unheld = Vec::new();
+            let mut unheld: Vec<Unheld> = Vec::new();
             let mut strict = 0.0;
             // Each run of unheld samples along a path, and the run the last
             // sample was in, if it was unheld.
             let mut spans: Vec<f64> = Vec::new();
             let mut open = false;
+            // The unheld samples since the path's last held one, their length,
+            // and whether the path was held just before them.
+            let (mut run_from, mut run_mm, mut anchored) = (0, 0.0, false);
             for s in &parts[li] {
                 if s.turn {
                     open = false;
                 }
-                let on_belt = rule
-                    .belt
-                    .is_some_and(|f| f.lab(s.x, s.y, z)[2] <= HOLD_BELT_MM);
-                if li == 0 || on_belt || part_rows[li - 1].hit(s.x, s.y - half, s.y + half, half) {
+                if s.first {
+                    (run_from, run_mm, anchored) = (unheld.len(), 0.0, false);
+                }
+                if holds(li, z, s, &mut strict) {
                     held.push([s.x, s.y]);
                     open = false;
-                    continue;
-                }
-                strict += s.mm;
-                let (lo, hi) = (s.y - uphill, s.y + downhill);
-                let mut ok = part_rows[li - 1].hit(s.x, lo, hi, across)
-                    || support_rows[li - 1].hit(s.x, lo, hi, across);
-                for k in 1..=rule.gap_layers + 1 {
-                    if ok || k > li {
-                        break;
+                    if anchored && run_mm > 0.0 && run_mm <= HOLD_BRIDGE_MM {
+                        for u in &mut unheld[run_from..] {
+                            u.bridged = true;
+                        }
                     }
-                    let drift = rule.drift(z - layers[li - k].z);
-                    ok = support_rows[li - k].hit(s.x, s.y - uphill, s.y + drift + uphill, across);
-                }
-                if ok {
-                    held.push([s.x, s.y]);
-                    open = false;
+                    (run_from, run_mm, anchored) = (unheld.len(), 0.0, true);
                 } else {
                     if !open {
                         spans.push(0.0);
                         open = true;
                     }
                     *spans.last_mut().unwrap() += s.mm;
-                    unheld.push((s.x, s.y, s.mm, spans.len() - 1));
+                    run_mm += s.mm;
+                    unheld.push(Unheld {
+                        li,
+                        x: s.x,
+                        y: s.y,
+                        mm: s.mm,
+                        dangling: false,
+                        span: (spans.len() - 1) as f64,
+                        bridged: false,
+                        kind: s.kind,
+                    });
                 }
             }
             let beside = Rows::new(held.into_iter(), origin);
-            let unheld = unheld
-                .into_iter()
-                .map(|(x, y, mm, span)| {
-                    let hangs =
-                        beside.hit(x, y - HOLD_NEIGHBOUR_MM, y + HOLD_NEIGHBOUR_MM, neighbour);
-                    (li, x, y, mm, !hangs, spans[span])
-                })
-                .collect();
+            for u in &mut unheld {
+                u.dangling = !beside.hit(
+                    u.x,
+                    u.y - HOLD_NEIGHBOUR_MM,
+                    u.y + HOLD_NEIGHBOUR_MM,
+                    neighbour,
+                );
+                u.span = spans[u.span as usize];
+            }
             (unheld, strict)
         })
         .collect();
@@ -486,18 +633,22 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
         })
         .collect();
     for b in &bad {
-        out.unheld_mm += b.3;
-        if b.4 {
-            out.dangling_mm += b.3;
+        out.unheld_mm += b.mm;
+        if b.dangling {
+            out.dangling_mm += b.mm;
         }
-        out.longest_span_mm = out.longest_span_mm.max(b.5);
+        if b.bridged {
+            out.bridged_mm += b.mm;
+        }
+        out.longest_span_mm = out.longest_span_mm.max(b.span);
     }
+    out.worst_layers = worst_layers(&bad, layers, rule);
     // Patches: 1 mm cells in X and Y, joined to their neighbours on the same
     // layer and the next.
     let mut cells: std::collections::HashMap<(usize, i64, i64), Vec<usize>> = Default::default();
-    for (k, &(li, x, y, ..)) in bad.iter().enumerate() {
+    for (k, b) in bad.iter().enumerate() {
         cells
-            .entry((li, x.floor() as i64, y.floor() as i64))
+            .entry((b.li, b.x.floor() as i64, b.y.floor() as i64))
             .or_default()
             .push(k);
     }
@@ -538,17 +689,17 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
                 .iter()
                 .copied()
                 .min_by(|&a, &b| {
-                    (bad[a].0, bad[a].1, bad[a].2)
-                        .partial_cmp(&(bad[b].0, bad[b].1, bad[b].2))
+                    (bad[a].li, bad[a].x, bad[a].y)
+                        .partial_cmp(&(bad[b].li, bad[b].x, bad[b].y))
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .expect("a patch has a bead");
-            let (li, x, y, ..) = bad[first];
+            let (li, x, y) = (bad[first].li, bad[first].x, bad[first].y);
             // The first layer's samples in the order `at` was picked by, and an even spread of them.
             let mut born: Vec<(f64, f64)> = members
                 .iter()
-                .filter(|&&k| bad[k].0 == li)
-                .map(|&k| (bad[k].1, bad[k].2))
+                .filter(|&&k| bad[k].li == li)
+                .map(|&k| (bad[k].x, bad[k].y))
                 .collect();
             born.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let keep = born.len().min(HOLD_FIRST_POINTS);
@@ -564,16 +715,21 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
                 })
                 .collect();
             HoldPatch {
-                mm: members.iter().map(|&k| bad[k].3).sum(),
+                mm: members.iter().map(|&k| bad[k].mm).sum(),
                 dangling_mm: members
                     .iter()
-                    .filter(|&&k| bad[k].4)
-                    .map(|&k| bad[k].3)
+                    .filter(|&&k| bad[k].dangling)
+                    .map(|&k| bad[k].mm)
                     .sum(),
-                longest_span_mm: members.iter().map(|&k| bad[k].5).fold(0.0, f64::max),
+                bridged_mm: members
+                    .iter()
+                    .filter(|&&k| bad[k].bridged)
+                    .map(|&k| bad[k].mm)
+                    .sum(),
+                longest_span_mm: members.iter().map(|&k| bad[k].span).fold(0.0, f64::max),
                 layers: [
                     layers[li].index,
-                    layers[members.iter().map(|&k| bad[k].0).max().unwrap_or(li)].index,
+                    layers[members.iter().map(|&k| bad[k].li).max().unwrap_or(li)].index,
                 ],
                 at: rule.plate(x, y, layers[li].z),
                 first,
@@ -762,7 +918,7 @@ pub fn audit_slice(
             beads: l
                 .paths
                 .iter()
-                .map(|p| (p.kind, p.points.as_slice(), [0.0, 0.0]))
+                .map(|p| (p.kind, p.points.as_slice(), [0.0, 0.0], p.bead_height))
                 .collect(),
         })
         .collect();
@@ -1043,7 +1199,7 @@ mod tests {
                 z: 0.2 * (i + 1) as f64,
                 beads: beads
                     .iter()
-                    .map(|(k, p)| (*k, p.as_slice(), [0.0, 0.0]))
+                    .map(|(k, p)| (*k, p.as_slice(), [0.0, 0.0], 0.0))
                     .collect(),
             })
             .collect()
@@ -1189,6 +1345,116 @@ mod tests {
         let across = check(&[floor, vec![(PathKind::Bridge, zigzag)]], false);
         assert!((across.unheld_mm - 6.8).abs() < 0.11, "{across:?}");
         assert!((across.longest_span_mm - 2.0).abs() < 0.11, "{across:?}");
+    }
+
+    /// Combined sparse infill prints every other layer twice as tall: the
+    /// layer under it has walls only, and it stands on the sparse infill two
+    /// layers down. The check read it against the layer under it, and counted
+    /// every combined layer's infill as standing on nothing.
+    #[test]
+    fn combined_sparse_infill_stands_on_the_infill_under_its_bottom() {
+        let walls = vec![[0.0, -5.0], [10.0, -5.0]];
+        let sparse = line(0.0);
+        let stack = [
+            vec![
+                (PathKind::Outer, walls.clone(), 0.0),
+                (PathKind::Sparse, sparse.clone(), 0.0),
+            ],
+            vec![(PathKind::Outer, walls.clone(), 0.0)],
+            vec![
+                (PathKind::Outer, walls.clone(), 0.0),
+                (PathKind::Sparse, sparse.clone(), 0.4),
+            ],
+            vec![(PathKind::Outer, walls.clone(), 0.0)],
+            // A bead of the layer height over the walls-only layer still
+            // stands on nothing.
+            vec![
+                (PathKind::Outer, walls, 0.0),
+                (PathKind::Sparse, sparse, 0.0),
+            ],
+        ];
+        let layers: Vec<HoldLayer> = stack
+            .iter()
+            .enumerate()
+            .map(|(i, beads)| HoldLayer {
+                index: i,
+                z: 0.2 * (i + 1) as f64,
+                beads: beads
+                    .iter()
+                    .map(|(k, p, h)| (*k, p.as_slice(), [0.0, 0.0], *h))
+                    .collect(),
+            })
+            .collect();
+        let hold = part_hold(&layers, &HoldRule::new(0.45, 0.2, 0.2, None));
+        assert!((hold.unheld_mm - 10.0).abs() < 1e-9, "{hold:?}");
+        assert_eq!(hold.largest[0].layers, [4, 4], "{hold:?}");
+    }
+
+    /// Lines `pitch` apart along X across a row at Y 0, as top skin crosses
+    /// the sparse infill under it. The row ends on the fourth line.
+    fn skin_over(pitch: f64) -> PartHold {
+        let floor: Vec<_> = (0..4)
+            .map(|k| {
+                let x = k as f64 * pitch;
+                (PathKind::Sparse, vec![[x, -3.0], [x, 3.0]])
+            })
+            .collect();
+        let row = vec![[0.0, 0.0], [3.0 * pitch, 0.0]];
+        check(&[floor, vec![(PathKind::Top, row)]], false)
+    }
+
+    #[test]
+    fn skin_crossing_sparse_gaps_is_bridged_and_a_wider_gap_is_not() {
+        let narrow = skin_over(3.0);
+        assert!(narrow.unheld_mm > 6.0, "{narrow:?}");
+        assert!(
+            (narrow.bridged_mm - narrow.unheld_mm).abs() < 1e-9,
+            "{narrow:?}"
+        );
+        assert!(
+            (narrow.largest[0].bridged_mm - narrow.largest[0].mm).abs() < 1e-9,
+            "{narrow:?}"
+        );
+        let wide = skin_over(6.5);
+        assert!(wide.unheld_mm > 15.0, "{wide:?}");
+        assert_eq!(wide.bridged_mm, 0.0, "{wide:?}");
+    }
+
+    #[test]
+    fn a_row_held_at_one_end_only_is_not_bridged() {
+        // Off a 1 mm floor into the air, 3 mm: short, but it lands on nothing.
+        let floor = vec![(PathKind::Solid, vec![[0.0, 0.0], [1.0, 0.0]])];
+        let hold = check(
+            &[floor, vec![(PathKind::Outer, vec![[0.0, 0.0], [4.0, 0.0]])]],
+            false,
+        );
+        assert!(hold.unheld_mm > 2.0, "{hold:?}");
+        assert_eq!(hold.bridged_mm, 0.0, "{hold:?}");
+    }
+
+    #[test]
+    fn worst_layers_name_the_layer_and_its_kind() {
+        let hold = check(
+            &[
+                vec![(PathKind::Outer, line(0.0))],
+                vec![(PathKind::Outer, line(0.0)), (PathKind::Solid, line(5.0))],
+                vec![(PathKind::Outer, line(0.0))],
+                vec![
+                    (PathKind::Outer, line(0.0)),
+                    (PathKind::Top, line(-5.0)),
+                    (PathKind::Top, line(-8.0)),
+                    (PathKind::Bridge, vec![[0.0, 9.0], [2.0, 9.0]]),
+                ],
+            ],
+            false,
+        );
+        let worst: Vec<_> = hold
+            .worst_layers
+            .iter()
+            .map(|l| (l.layer, l.kind, l.mm.round()))
+            .collect();
+        assert_eq!(worst, [(3, "top", 22.0), (1, "solid", 10.0)], "{hold:?}");
+        assert_eq!(hold.worst_layers[0].at, [0.1, -5.0, 0.8], "{hold:?}");
     }
 
     #[test]
