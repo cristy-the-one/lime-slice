@@ -360,6 +360,8 @@ jobs:
           node --experimental-strip-types mcp/gear.test.ts
           # Fasteners (docs/plan-mech-parts.md milestone 1): solid_new of each kind, the mesh box, a closed washer cut by a nut.
           node --experimental-strip-types mcp/part.test.ts
+          # Compression springs (docs/plan-spring.md milestone 1): solid_new, sizing, refusals, mesher vs kernel at five lengths.
+          node --experimental-strip-types mcp/spring.test.ts
           # A train of real gears with no frame or hand-made hinge: Couple gears, the root turning on the plate, exact volume at each turn (docs/plan-gear-kinds.md).
           node --experimental-strip-types mcp/gear-train-occt.test.ts
           # Contact in poses with exact: the kernel's word at the answer and past it, on a flat pallet and a round pin.

@@ -1181,6 +1181,19 @@ TopoDS_Shape build_split_face(
     double& volume,
     std::string& error);
 
+/// Compression spring (docs/plan-spring.md §2, option B): 2D centreline on a cylinder swept with FixedBinormal along Z.
+/// `ends`: 0 = open, 1 = closed, 2 = closed-ground (cut flat at z = 0 and z = length).
+TopoDS_Shape make_spring(
+    double wire,
+    double diameter,
+    double coils,
+    int ends,
+    bool left_hand,
+    double length,
+    const double origin[3],
+    const double turn[3],
+    std::string& error);
+
 #ifdef LIME_OCCT_TEST_HOOKS
 /// Debug builds only, for tests: 1 when a phase timer is open on this thread, plus 2 when a timed call is open on it.
 /// Between two bridge calls neither is, so 0 there says a caught fault left the timing state sound.

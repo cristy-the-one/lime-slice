@@ -5,8 +5,9 @@
  * Nothing here asks the engine, and nothing derives a wrench size from the nominal.
  */
 import { formatMm } from "./model-plane.ts";
+import { resolveSpring, type SpringEnds, type SpringHand } from "./model-spring.ts";
 
-export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v";
+export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring";
 
 export type ShaftFit = "running" | "sliding" | "press";
 
@@ -40,6 +41,20 @@ export interface PartFields {
   section?: string;
   /** V-belt pulley groove count, 1 to 6. 1 when absent. */
   grooves?: number;
+  /** Spring wire diameter, mm. 1 when absent. */
+  wire?: number;
+  /** Spring total coil count. 6 when absent. */
+  coils?: number;
+  /** Spring ends: open, closed, or closed-ground. */
+  ends?: SpringEnds;
+  /** Spring winding hand: right or left. */
+  hand?: SpringHand;
+  /** Spring free length, mm. */
+  freeLength?: number;
+  /** Spring print length, mm (absent means free length). */
+  printLength?: number;
+  /** Optional spring rate, N/mm. */
+  rate?: number;
 }
 
 /** What the kernel stores on a part, plus `height` (0 is a fastener's table row, or a fitting's default length). */
@@ -67,6 +82,13 @@ export interface PartSpec {
   size?: [number, number, number];
   section?: string;
   grooves?: number;
+  wire?: number;
+  coils?: number;
+  ends?: string;
+  hand?: string;
+  freeLength?: number;
+  printLength?: number | "free";
+  rate?: number;
   height: number;
 }
 
@@ -254,7 +276,7 @@ const TABLES: Record<"nut" | "socket" | "hex" | "washer", string> = {
   washer: "ISO 7089 washer table",
 };
 
-const PART_KIND_IDS: readonly string[] = [...PART_KINDS, ...FITTING_KINDS, ...BRACKET_KINDS, ...PULLEY_KINDS].map((entry) => entry.id);
+const PART_KIND_IDS: readonly string[] = [...PART_KINDS, ...FITTING_KINDS, ...BRACKET_KINDS, ...PULLEY_KINDS].map((entry) => entry.id).concat("spring");
 
 export function isPartKind(value: unknown): value is PartKind {
   return typeof value === "string" && PART_KIND_IDS.includes(value);
@@ -609,10 +631,39 @@ function vProblem(spec: PartSpec): string | null {
   return null;
 }
 
+/** Stray fields and spring validation (docs/plan-spring.md). */
+function springProblem(spec: PartSpec): string | null {
+  if (spec.length !== undefined) return "A spring's length is its freeLength or printLength.";
+  if (spec.height !== 0) return "A spring's length is its freeLength or printLength.";
+  if (textSet(spec.nominal)) return "A spring has no nominal size.";
+  if (spec.allowance !== undefined) return "A spring has no allowance.";
+  const headSet = (value: number | undefined) => value !== undefined && value !== 0;
+  if (headSet(spec.headDiameter)) return "Only a socket screw takes a head diameter.";
+  if (headSet(spec.headHeight)) return "Only a socket screw takes a head height.";
+  if (headSet(spec.socketDepth)) return "Only a socket screw takes a socket depth.";
+  if (spec.bore !== undefined) return "A spring has no bore.";
+  if (spec.hollow !== undefined) return "Only a spacer is hollow or solid.";
+  if (textSet(spec.fit)) return "Only a shaft takes a fit.";
+  if (textSet(spec.article)) return "Only a heat-set boss takes an article.";
+  if (headSet(spec.taper)) return "Only a heat-set boss takes a taper.";
+  if (spec.setScrew !== undefined) return "Only a collar takes a set screw.";
+  const res = resolveSpring(spec);
+  return "reason" in res ? res.reason : null;
+}
+
 /** The sentence a part is refused with, or null when the kernel can build it. */
 export function partProblem(spec: PartSpec): string | null {
-  if (!isPartKind(spec.partKind)) return "A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, or v.";
+  if (!isPartKind(spec.partKind)) return "A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, v, or spring.";
   const kind = spec.partKind;
+  if (kind !== "spring") {
+    if (spec.wire !== undefined) return "Only a spring takes a wire diameter.";
+    if (spec.coils !== undefined) return "Only a spring takes coils.";
+    if (textSet(spec.ends)) return "Only a spring takes ends.";
+    if (textSet(spec.hand)) return "Only a spring takes a hand.";
+    if (spec.freeLength !== undefined) return "Only a spring takes a free length.";
+    if (spec.printLength !== undefined) return "Only a spring takes a print length.";
+    if (spec.rate !== undefined) return "Only a spring takes a rate.";
+  }
   if (kind !== "v" && textSet(spec.section)) return "Only a V pulley takes a section.";
   if (kind !== "v" && spec.grooves !== undefined) return "Only a V pulley takes grooves.";
   if (kind !== "gt2" && spec.teeth !== undefined) return "Only a GT2 pulley takes teeth.";
@@ -625,6 +676,7 @@ export function partProblem(spec: PartSpec): string | null {
   if (spec.holes !== undefined) return "Only a plate or an L-bracket takes a hole count.";
   if (spec.pitchCircle !== undefined) return "Only a plate takes a pitch circle.";
   if (kind === "v") return vProblem(spec);
+  if (kind === "spring") return springProblem(spec);
   if ((kind === "nut" || kind === "washer") && spec.length !== undefined) {
     return kind === "nut" ? "A nut has no length under a head." : "A washer has no length under a head.";
   }
@@ -779,6 +831,13 @@ export function resolvedPart(spec: PartSpec): ResolvedPart | null {
     const hole = (spec.bore ?? 8) / 2;
     return { kind, nominal: "", min: [-radius, -radius, 0], max: [radius, radius, width], centreZ: width / 2, rounds: [{ radius, z0: 0, z1: width, hole }] };
   }
+  if (kind === "spring") {
+    const res = resolveSpring(spec);
+    if ("reason" in res) return null;
+    const rOut = (res.params.diameter + res.params.wire) / 2;
+    const len = res.params.printLength;
+    return { kind, nominal: "", min: [-rOut, -rOut, 0], max: [rOut, rOut, len], centreZ: len / 2, rounds: [] };
+  }
   if (kind === "heat-set") {
     const row = heatRow(spec.article)!;
     const boss = spec.diameter ?? row.d1 + 2 * row.w;
@@ -847,6 +906,11 @@ export function partLabel(spec: PartSpec): string {
     const dd = spec.diameter ?? row.ddDefault;
     const grooves = Math.round(spec.grooves ?? 1);
     return grooves === 1 ? `V pulley ${row.section} ⌀${formatMm(dd)}` : `V pulley ${row.section} ⌀${formatMm(dd)}, ${grooves} grooves`;
+  }
+  if (part.kind === "spring") {
+    const res = resolveSpring(spec);
+    if ("reason" in res) return "Spring";
+    return `Spring ⌀${formatMm(res.params.diameter)} × ${formatMm(res.params.printLength)}`;
   }
   if (part.kind === "plate" || part.kind === "bracket") {
     const [a, b, c] = spec.size ?? [0, 0, 0];
@@ -940,6 +1004,13 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
     pitchCircle: num(input.pitchCircle),
     section: typeof input.section === "string" ? input.section : undefined,
     grooves: num(input.grooves),
+    wire: num(input.wire),
+    coils: num(input.coils),
+    ends: typeof input.ends === "string" ? input.ends : undefined,
+    hand: typeof input.hand === "string" ? input.hand : undefined,
+    freeLength: num(input.freeLength),
+    printLength: input.printLength === "free" ? "free" : num(input.printLength),
+    rate: num(input.rate),
     size: input.partKind === "plate" || input.partKind === "bracket"
       ? [num(input.dx) ?? 0, num(input.dy) ?? 0, num(input.dz) ?? 0]
       : undefined,
@@ -966,6 +1037,15 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
   if (kind === "gt2" && spec.teeth !== undefined) fields.teeth = spec.teeth;
   if (kind === "v" && spec.section && spec.section.trim().length > 0) fields.section = spec.section.trim();
   if (kind === "v" && spec.grooves !== undefined) fields.grooves = spec.grooves;
+  if (kind === "spring") {
+    if (spec.wire !== undefined) fields.wire = spec.wire;
+    if (spec.coils !== undefined) fields.coils = spec.coils;
+    if (spec.ends && spec.ends.trim().length > 0) fields.ends = spec.ends.trim() as SpringEnds;
+    if (spec.hand && spec.hand.trim().length > 0) fields.hand = spec.hand.trim() as SpringHand;
+    if (spec.freeLength !== undefined) fields.freeLength = spec.freeLength;
+    if (typeof spec.printLength === "number") fields.printLength = spec.printLength;
+    if (spec.rate !== undefined) fields.rate = spec.rate;
+  }
   if (spec.holeFor && spec.holeFor.trim().length > 0) fields.holeFor = spec.holeFor.trim();
   if (spec.holes !== undefined) fields.holes = spec.holes;
   if (spec.pitchCircle !== undefined) fields.pitchCircle = spec.pitchCircle;

@@ -10,7 +10,7 @@
 //!
 //! Pulleys: a GT2 pulley (section 5.1) and a V-belt pulley (section 5.2, ISO 4183 narrow sections SPZ, SPA, SPB, SPC).
 
-use super::ffi::lime_tree_boolean;
+use super::ffi::{lime_tree_boolean, lime_tree_spring};
 use super::ops::{BooleanOp, Op, Primitive, Solid};
 use super::shape::Shape;
 
@@ -393,6 +393,7 @@ enum Kind {
     V,
     Plate,
     Bracket,
+    Spring,
 }
 
 impl Kind {
@@ -402,7 +403,7 @@ impl Kind {
             Kind::Socket => "ISO 4762 socket head cap screw table",
             Kind::Hex => "ISO 4017 hex head screw table",
             Kind::Washer => "ISO 7089 washer table",
-            Kind::Spacer | Kind::Shaft | Kind::Collar | Kind::Heat | Kind::Plate | Kind::Bracket | Kind::Gt2 | Kind::V => "part",
+            Kind::Spacer | Kind::Shaft | Kind::Collar | Kind::Heat | Kind::Plate | Kind::Bracket | Kind::Gt2 | Kind::V | Kind::Spring => "part",
         }
     }
 }
@@ -444,7 +445,8 @@ fn kind_of(solid: &Solid) -> Result<Kind, String> {
         Some("bracket") => Ok(Kind::Bracket),
         Some("gt2") => Ok(Kind::Gt2),
         Some("v") => Ok(Kind::V),
-        _ => Err("A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, or v.".into()),
+        Some("spring") => Ok(Kind::Spring),
+        _ => Err("A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, v, or spring.".into()),
     }
 }
 
@@ -600,7 +602,73 @@ fn refuse_v(solid: &Solid) -> Result<(), String> {
     Ok(())
 }
 
+fn refuse_spring(solid: &Solid) -> Result<(), String> {
+    if solid.length.is_some() {
+        return Err("A spring's length is its freeLength or printLength.".into());
+    }
+    if solid.height != 0.0 {
+        return Err("A spring's length is its freeLength or printLength.".into());
+    }
+    if text_set(&solid.nominal) {
+        return Err("A spring has no nominal size.".into());
+    }
+    if solid.allowance.is_some() {
+        return Err("A spring has no allowance.".into());
+    }
+    if set_positive(solid.head_diameter) {
+        return Err("Only a socket screw takes a head diameter.".into());
+    }
+    if set_positive(solid.head_height) {
+        return Err("Only a socket screw takes a head height.".into());
+    }
+    if set_positive(solid.socket_depth) {
+        return Err("Only a socket screw takes a socket depth.".into());
+    }
+    if solid.bore.is_some() {
+        return Err("A spring has no bore.".into());
+    }
+    if solid.hollow.is_some() {
+        return Err("Only a spacer is hollow or solid.".into());
+    }
+    if text_set(&solid.fit) {
+        return Err("Only a shaft takes a fit.".into());
+    }
+    if text_set(&solid.article) {
+        return Err("Only a heat-set boss takes an article.".into());
+    }
+    if set_positive(solid.taper) {
+        return Err("Only a heat-set boss takes a taper.".into());
+    }
+    if solid.set_screw.is_some() {
+        return Err("Only a collar takes a set screw.".into());
+    }
+    Ok(())
+}
+
 fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
+    if !matches!(kind, Kind::Spring) {
+        if solid.wire.is_some() {
+            return Err("Only a spring takes a wire diameter.".into());
+        }
+        if solid.coils.is_some() {
+            return Err("Only a spring takes coils.".into());
+        }
+        if text_set(&solid.ends) {
+            return Err("Only a spring takes ends.".into());
+        }
+        if text_set(&solid.hand) {
+            return Err("Only a spring takes a hand.".into());
+        }
+        if solid.free_length.is_some() {
+            return Err("Only a spring takes a free length.".into());
+        }
+        if solid.print_length.is_some() {
+            return Err("Only a spring takes a print length.".into());
+        }
+        if solid.rate.is_some() {
+            return Err("Only a spring takes a rate.".into());
+        }
+    }
     if !matches!(kind, Kind::V) && text_set(&solid.section) {
         return Err("Only a V pulley takes a section.".into());
     }
@@ -627,6 +695,9 @@ fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
     }
     if matches!(kind, Kind::V) {
         return refuse_v(solid);
+    }
+    if matches!(kind, Kind::Spring) {
+        return refuse_spring(solid);
     }
     let fastener = matches!(kind, Kind::Nut | Kind::Socket | Kind::Hex | Kind::Washer);
     if matches!(kind, Kind::Nut | Kind::Washer) && solid.length.is_some() {
@@ -1724,6 +1795,156 @@ fn build_v(solid: &Solid) -> Result<Shape, String> {
     })
 }
 
+fn trim_num(v: f64) -> String {
+    let clean = (v * 1e6).round() / 1e6;
+    format!("{clean}")
+}
+
+/// Compression spring (docs/plan-spring.md §2, option B): centreline on a cylinder swept with FixedBinormal along Z.
+fn build_spring(solid: &Solid) -> Result<Shape, String> {
+    let wire = solid.wire.unwrap_or(1.0);
+    if !wire.is_finite() || wire <= 0.0 {
+        return Err("The wire diameter must be above 0 mm.".into());
+    }
+    let diameter = solid.diameter.unwrap_or(10.0);
+    if !diameter.is_finite() || diameter <= 0.0 {
+        return Err("The mean coil diameter must be above 0 mm.".into());
+    }
+    if diameter + 1e-9 < 1.5 * wire {
+        return Err(
+            "The mean coil diameter must be at least 1.5 times the wire diameter, or the coil closes on its own axis."
+                .into(),
+        );
+    }
+    let ends_str = solid
+        .ends
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("closed-ground");
+    let (ends_code, ends_label) = match ends_str {
+        "open" => (0, "open ends"),
+        "closed" => (1, "closed ends"),
+        "closed-ground" => (2, "closed, ground ends"),
+        _ => return Err("Spring ends are open, closed, or closed-ground.".into()),
+    };
+    let hand_str = solid
+        .hand
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("right");
+    let left_hand = match hand_str {
+        "right" => 0,
+        "left" => 1,
+        _ => return Err("Spring hand is right or left.".into()),
+    };
+    let coils = solid.coils.unwrap_or(6.0);
+    if !coils.is_finite() || coils <= 0.0 {
+        return Err("The coil count must be above 0.".into());
+    }
+    if coils > 100.0 + 1e-9 {
+        return Err("A spring takes at most 100 coils.".into());
+    }
+    let active = if ends_code == 0 { coils } else { coils - 2.0 };
+    if active + 1e-9 < 1.0 {
+        return Err("A spring needs at least 1 active coil.".into());
+    }
+    let solid_height = if ends_code == 2 {
+        coils * wire
+    } else {
+        (coils + 1.0) * wire
+    };
+    let default_pitch = (diameter / 3.0).max(wire * 1.25);
+    let default_free = match ends_code {
+        0 => active * default_pitch + wire,
+        1 => active * default_pitch + 3.0 * wire,
+        _ => active * default_pitch + 2.0 * wire,
+    };
+    let free_length = solid.free_length.unwrap_or(default_free);
+    if !free_length.is_finite() || free_length <= solid_height + 1e-9 {
+        return Err(format!(
+            "{} coils of {} mm wire with {} are solid at {:.2} mm: give a free length above that.",
+            trim_num(coils),
+            trim_num(wire),
+            ends_label,
+            solid_height
+        ));
+    }
+    let free_pitch = match ends_code {
+        0 => (free_length - wire) / active,
+        1 => (free_length - 3.0 * wire) / active,
+        _ => (free_length - 2.0 * wire) / active,
+    };
+    let alpha = (free_pitch / (std::f64::consts::PI * diameter)).atan();
+    let free_gap = free_pitch - wire / alpha.cos();
+    let ratio = wire / (std::f64::consts::PI * diameter);
+    let min_clear_pitch = wire / (1.0 - ratio * ratio).sqrt();
+    let min_clear_length = match ends_code {
+        0 => active * min_clear_pitch + wire,
+        1 => active * min_clear_pitch + 3.0 * wire,
+        _ => active * min_clear_pitch + 2.0 * wire,
+    };
+    if free_gap <= 1e-9 {
+        return Err(format!(
+            "At {free_length:.2} mm the tilted coils overlap: give a free length above {:.2} mm.",
+            (min_clear_length * 100.0).ceil() / 100.0
+        ));
+    }
+    let helix_deg = alpha.to_degrees();
+    if helix_deg > 30.0 + 1e-9 {
+        return Err(format!(
+            "The helix angle at the free length is {helix_deg:.1}°, above 30°: give a shorter free length, more coils, or a larger diameter."
+        ));
+    }
+    if let Some(rate) = solid.rate {
+        if !rate.is_finite() || rate <= 0.0 {
+            return Err("The spring rate must be above 0 N/mm.".into());
+        }
+    }
+    let length = match solid.print_length {
+        None => free_length,
+        Some(len) => {
+            if !len.is_finite() || len <= solid_height + 1e-9 {
+                return Err(format!(
+                    "The print length must be above the solid height ({solid_height:.2} mm)."
+                ));
+            }
+            if len > free_length + 1e-9 {
+                return Err(format!(
+                    "The print length cannot be longer than the free length ({free_length:.2} mm)."
+                ));
+            }
+            let print_pitch = match ends_code {
+                0 => (len - wire) / active,
+                1 => (len - 3.0 * wire) / active,
+                _ => (len - 2.0 * wire) / active,
+            };
+            let print_alpha = (print_pitch / (std::f64::consts::PI * diameter)).atan();
+            if print_pitch - wire / print_alpha.cos() <= 1e-9 {
+                return Err(format!(
+                    "At {len:.2} mm the tilted coils overlap: give a print length above {:.2} mm.",
+                    (min_clear_length * 100.0).ceil() / 100.0
+                ));
+            }
+            len
+        }
+    };
+    Shape::made(|error| unsafe {
+        lime_tree_spring(
+            wire,
+            diameter,
+            coils,
+            ends_code,
+            left_hand,
+            length,
+            solid.origin.as_ptr(),
+            solid.turn.as_ptr(),
+            error,
+        )
+    })
+}
+
 /// The part `solid` describes, or the one sentence why it is not one.
 pub(super) fn build_part(solid: &Solid) -> Result<Shape, String> {
     let kind = kind_of(solid)?;
@@ -1742,5 +1963,6 @@ pub(super) fn build_part(solid: &Solid) -> Result<Shape, String> {
         Kind::Bracket => build_bracket(solid),
         Kind::Gt2 => build_gt2(solid),
         Kind::V => build_v(solid),
+        Kind::Spring => build_spring(solid),
     }
 }

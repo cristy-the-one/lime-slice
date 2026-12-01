@@ -123,7 +123,7 @@ export interface DragContext {
   /** A gear card set to Rack (stage 3): a back knob under its bar. */
   rack?: boolean;
   /** A part card's kind. Absent leaves the length and allowance knobs, which do not meet. */
-  partKind?: "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v";
+  partKind?: "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring";
   /** A plate or L-bracket on Free: the free-diameter knob stands in for the allowance. */
   holeFree?: boolean;
   /** Centre and largest side of the open solid. */
@@ -416,6 +416,7 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
           knob("part-bore", "modelPartBore", axes[1], "accent", "Bore ⌀", { rate: 2, min: 3 }),
         ];
       }
+      if (kind === "spring") return [];
       if (kind === "heat-set") {
         return [
           knob("part-diameter", "modelPartDiameter", axes[0], "accent", "Boss ⌀", { rate: 2, min: 0 }),

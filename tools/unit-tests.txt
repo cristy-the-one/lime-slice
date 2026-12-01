@@ -159,6 +159,7 @@ src/plugins/library.test.ts
 src/plugins/share.test.ts
 src/model-hole.test.ts
 src/model-primitive.test.ts
+src/model-spring.test.ts
 src/gear-pair.test.ts
 src/gear-train.test.ts
 src/assembly-edit.test.ts
