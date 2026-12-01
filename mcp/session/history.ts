@@ -12,6 +12,9 @@ import { exportedCommit, exportsPieces } from "../partition.ts";
 import { partStem } from "../../src/modeling/partition-export.ts";
 import { dropRefusal } from "../../src/model-history.ts";
 import { crossEditRequest, exportRequest, gotoRequest, isBrep, keepSketch, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
+import { springExportLines, type SpringExportRow } from "../../src/pose-export.ts";
+import { springForce } from "../../src/model-spring.ts";
+import { springExportRowsOf, SpringSolids } from "./model.ts";
 import { readBroken, readBuilt, nodeHandle, parseNode } from "../../src/modeling/model-calls.ts";
 import { markSheet, showsSheet, solidView } from "./sheet.ts";
 import { historyReply, measureReply } from "../../src/modeling/part-reads.ts";
@@ -615,12 +618,39 @@ async function exportAssemblyStep(
 ): Promise<Record<string, unknown>> {
   const assembly = overrides?.assembly ?? assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
+  // A seated spring is the solid at its length where the parts stand (docs/plan-spring.md S5): built from its numbers in
+  // a history of its own for this call, the same way at every length, and closed after.
+  const springRows = springExportRowsOf(this, assembly, (id) => overrides?.poses?.get(id) ?? this.find(id)?.modelPose ?? IDENTITY_POSE);
+  const springs = new SpringSolids(this, new Map());
+  try {
+    return await writeAssemblyStep.call(this, assembly, name, flat, overrides, springRows, springs);
+  } finally {
+    await springs.close();
+  }
+}
+
+async function writeAssemblyStep(
+  this: Session,
+  assembly: import("../../src/assembly.ts").Assembly,
+  name: string,
+  flat: boolean,
+  overrides: { poses?: ReadonlyMap<string, import("../../src/model-space.ts").Affine>; colors?: ReadonlyMap<string, string> } | undefined,
+  springRows: ReadonlyMap<string, SpringExportRow>,
+  springs: SpringSolids,
+): Promise<Record<string, unknown>> {
   const parts = exportParts(assembly, (id) => partStem(this.find(id)?.name ?? ""));
   const memberById = new Map(assembly.members.map((m) => [m.object, m]));
-  const held: { part: PlateObject; name: string; key: string; node: NodeId; partKey: string }[] = [];
+  const held: { part: PlateObject; name: string; key: string; node: NodeId; partKey: string; spring?: SpringExportRow }[] = [];
   for (const row of parts) {
     const part = this.find(row.object);
     if (!part) continue;
+    const spring = springRows.get(part.id);
+    if (spring) {
+      const built = await springs.exported(spring, part.stepTolerance || CHORD, shownName(part.name));
+      if ("reason" in built) return refuse("kernel-refused", built.reason);
+      held.push({ part, name: row.name, key: built.key, node: 0, partKey: spring.key, spring });
+      continue;
+    }
     const tree = await this.opened(part);
     if ("reason" in tree) return refuse("model-unavailable", `${shownName(part.name)}: ${tree.reason} A STEP assembly holds solids only.`);
     const partKey = part.bytes.byteLength > 0
@@ -632,7 +662,7 @@ async function exportAssemblyStep(
   }
   const [first, ...rest] = held;
   if (!first) return refuse("no-assembly", "This assembly has no part on the plate.", undefined, NEXT.assembly);
-  const poses = held.map((row) => overrides?.poses?.get(row.part.id) ?? row.part.modelPose ?? IDENTITY_POSE);
+  const poses = held.map((row) => row.spring?.solved.worldPose ?? overrides?.poses?.get(row.part.id) ?? row.part.modelPose ?? IDENTITY_POSE);
   let assemblySpec: import("../../src/model-request.ts").StepAssemblyExport | undefined;
   let distinctParts = held.length;
   if (!flat) {
@@ -687,13 +717,38 @@ async function exportAssemblyStep(
     distinctParts,
     step: flat ? "flat" : "tree",
     parts: held.map((row) => {
+      // A seated spring is written at its length here, not as its print-length solid: its length, not that solid's numbers.
+      if (row.spring) return { object: row.part.id, name: row.name, lengthMm: Math.round(row.spring.length * 100) / 100 };
       const box = this.assembledBox(row.part);
       return { object: row.part.id, name: row.name, ...(row.part.solid ? { volumeMm3: row.part.solid.volumeMm3 } : {}), ...(box ? { assembledMm: box } : {}) };
     }),
-    note: flat
+    ...springExportReply(this, springRows),
+    note: (flat
       ? "Each part is a named solid at its assembled pose, the root first. The print layout is unchanged."
-      : `STEP AP242 assembly tree (${held.length} members, ${distinctParts} distinct ${distinctParts === 1 ? "part" : "parts"}), root first. The print layout is unchanged.`,
+      : `STEP AP242 assembly tree (${held.length} members, ${distinctParts} distinct ${distinctParts === 1 ? "part" : "parts"}), root first. The print layout is unchanged.`) + springExportNote(this, springRows),
   };
+}
+
+/** `springs` for an assembly export's reply: each seated spring and the length it was written at. */
+export function springExportReply(s: Session, rows: ReadonlyMap<string, SpringExportRow>): { springs?: Record<string, unknown>[] } {
+  if (!rows.size) return {};
+  return {
+    springs: [...rows.values()].map((row) => ({
+      object: row.solved.spring,
+      name: shownName(s.find(row.solved.spring)?.name ?? row.solved.spring),
+      lengthMm: Math.round(row.length * 100) / 100,
+      stopMm: Math.round(row.solved.stopLength * 100) / 100,
+      forceN: Math.round(springForce(row.solved.rate, row.solved.freeLength, row.length) * 10) / 10,
+      ...(row.blocked ? { blocked: true } : {}),
+    })),
+  };
+}
+
+/** The sentences an assembly export adds for its seated springs: where they are written, and any written differently. */
+export function springExportNote(s: Session, rows: ReadonlyMap<string, SpringExportRow>): string {
+  if (!rows.size) return "";
+  const names = (id: string) => shownName(s.find(id)?.name ?? id);
+  return [" Seated springs are written at the length their seats give them here; a part export and the print layout keep the print length.", ...springExportLines(rows.values(), names).map((line) => ` ${line}`)].join("");
 }
 
 async function exportStep(this: Session, obj: PlateObject, name: string): Promise<Record<string, unknown>> {

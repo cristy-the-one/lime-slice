@@ -4,7 +4,7 @@
  * remove, plate_undo, and project save/reopen — using the fake engine.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
@@ -387,4 +387,102 @@ assert.equal((swept.springStop as { name?: string } | undefined)?.name, "Rocker 
 assert.match(String(swept.stopped), /^Rocker spring is solid at 6\.00 mm: Rocker stops at -?\d+(\.\d+)?°\.$/);
 assert.match(String(swept.note), /Seated springs were checked at the length their seats give them at each angle\./);
 
-console.log("all MCP springs (M3 and M4) tests passed");
+// 18. Milestone 5: the pose sheet records each seated spring at its length here, with its stop, rate and force, and
+// says the forces are reported, not simulated. Every pose_export names its assembly: the Rocker made last is selected.
+const work = process.env.LIME_MCP_WORKSPACE!;
+const springExportOpens = (from: number) => engineSeen.opens.slice(from).filter((body) => typeof body.key === "string" && (body.key as string).startsWith("mcp-spring-export-"));
+{
+  const poseOut = await call("pose_export", { assembly: "Valve train", format: "pose", path: join(work, "valve-pose.json") });
+  assert.equal(poseOut.ok, true, JSON.stringify(poseOut));
+  assert.deepEqual(poseOut.springs, [{ object: spring, name: "Valve spring", lengthMm: 21, stopMm: 9, forceN: 30.8 }]);
+  assert.match(String(poseOut.note), /Spring forces are reported, not simulated/);
+  const sheet = JSON.parse(readFileSync(String(poseOut.path), "utf8")) as { springs?: Record<string, unknown>[]; springNotes?: string[] };
+  assert.equal(sheet.springs?.length, 1);
+  const row = sheet.springs![0]!;
+  assert.equal(row.name, "Valve spring");
+  assert.equal(row.lengthMm, 21);
+  assert.equal(row.stopMm, 9);
+  assert.equal(row.forceN, 30.8);
+  assert.equal(row.rateNPerMm, 10.277);
+  assert.equal(row.rateFrom, "steel");
+  assert.equal(row.solidHeightMm, 9);
+  assert.equal(row.minLengthMm, 9.54);
+  assert.equal(row.solid, undefined);
+  assert.match(String(sheet.springNotes?.[0]), /^Spring forces are reported, not simulated/);
+}
+
+// 19. Two springs with the same numbers at the same length share one AP242 product; at another length they are two.
+// Each export builds a spring from its numbers in a history of its own, one per length, and closes it after.
+{
+  const spring2 = String((await call("solid_new", { primitive: "part", partKind: "spring", name: "Valve spring 2", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 })).object);
+  assert.equal((await call("model_place", { object: spring2, spring: { from: "Block", fromAt: [25, 0, 10], to: "Retainer", toAt: [25, 0, 2] } })).ok, true);
+  const opensSame = engineSeen.opens.length;
+  const callsSame = engineSeen.calls.length;
+  const stepSame = await call("pose_export", { assembly: "Valve train", format: "step", path: join(work, "two-same.step") });
+  assert.equal(stepSame.ok, true, JSON.stringify(stepSame));
+  const builtSame = springExportOpens(opensSame);
+  assert.equal(builtSame.length, 1, JSON.stringify(builtSame.map((body) => body.key)));
+  assert.equal((builtSame[0]!.primitive as { printLength?: number }).printLength, 21);
+  assert.equal(engineSeen.calls.slice(callsSame).filter((one) => one === "close").length, 1, JSON.stringify(engineSeen.calls.slice(callsSame)));
+  assert.match(String(stepSame.note), /Seated springs are written at the length their seats give them here/);
+
+  assert.equal((await call("model_place", { object: spring2, spring: { from: "Block", fromAt: [25, 0, 15], to: "Retainer", toAt: [25, 0, 2] } })).ok, true);
+  const opensDiff = engineSeen.opens.length;
+  const stepDiff = await call("pose_export", { assembly: "Valve train", format: "step", path: join(work, "two-diff.step") });
+  assert.equal(stepDiff.ok, true, JSON.stringify(stepDiff));
+  assert.equal(Number(stepDiff.parts), Number(stepSame.parts) + 1, `two spring lengths are two AP242 products (same ${stepSame.parts}, different ${stepDiff.parts})`);
+  assert.deepEqual(springExportOpens(opensDiff).map((body) => (body.primitive as { printLength?: number }).printLength).sort((a, b) => a! - b!), [16, 21]);
+
+  const poseTwo = await call("pose_export", { assembly: "Valve train", format: "pose", path: join(work, "two-pose.json") });
+  assert.equal(poseTwo.ok, true, JSON.stringify(poseTwo));
+  const sheetTwo = JSON.parse(readFileSync(String(poseTwo.path), "utf8")) as { springs?: { lengthMm: number }[] };
+  assert.deepEqual(sheetTwo.springs!.map((r) => r.lengthMm).sort((a, b) => a - b), [16, 21]);
+  assert.equal((await call("model_place", { object: spring2, spring: { remove: true } })).ok, true);
+}
+
+// 20. A spring whose seats a parameter closed past its stop is exported at its stop, as model_check draws it, and the
+// reply and the pose sheet say so in one sentence.
+{
+  assert.equal((await call("model_params", { set: { seat: -15 } })).ok, true);
+  const sheetOut = await call("pose_export", { assembly: "Valve train", format: "pose", path: join(work, "blocked-pose.json") });
+  assert.equal(sheetOut.ok, true, JSON.stringify(sheetOut));
+  const blockedLine = "Valve spring is solid at 9.00 mm: its seats stand 6.00 mm apart here, so it is exported at 9.00 mm and runs 3.00 mm into its seats.";
+  assert.ok(String(sheetOut.note).includes(blockedLine), String(sheetOut.note));
+  const sheet = JSON.parse(readFileSync(String(sheetOut.path), "utf8")) as { springs: Record<string, unknown>[]; springNotes: string[] };
+  assert.equal(sheet.springs[0]!.lengthMm, 9);
+  assert.equal(sheet.springs[0]!.blocked, true);
+  assert.equal(sheet.springs[0]!.solid, true);
+  assert.equal(sheet.springs[0]!.seatDistanceMm, 6);
+  assert.deepEqual(sheet.springNotes.slice(1), [blockedLine]);
+  const opensBlocked = engineSeen.opens.length;
+  const meshOut = await call("pose_export", { assembly: "Valve train", format: "3mf", path: join(work, "blocked.3mf") });
+  assert.equal(meshOut.ok, true, JSON.stringify(meshOut));
+  assert.ok(String(meshOut.note).includes(blockedLine), String(meshOut.note));
+  assert.deepEqual((meshOut.springs as Record<string, unknown>[])[0], { object: spring, name: "Valve spring", lengthMm: 9, stopMm: 9, forceN: 154.1, blocked: true });
+  const builtAtStop = springExportOpens(opensBlocked);
+  assert.equal(builtAtStop.length, 1);
+  assert.ok(Math.abs(Number((builtAtStop[0]!.primitive as { printLength?: number }).printLength) - (valveStop + 1e-4)) < 1e-9, JSON.stringify(builtAtStop[0]!.primitive));
+  assert.equal((await call("model_params", { set: { seat: 0 } })).ok, true);
+}
+
+// 21. A part export and the print layout keep the print length: no spring is built at a pose's length for them. The
+// export tool's assembly scope is pose_export's, at the pose's length.
+{
+  const opensBefore = engineSeen.opens.length;
+  const partStep = await call("export", { scope: "part", format: "step", object: "Valve spring", name: join(work, "spring-print.step") });
+  assert.equal(partStep.ok, true, JSON.stringify(partStep));
+  const part3mf = await call("export", { scope: "part", format: "3mf", object: "Valve spring", name: join(work, "spring-print.3mf") });
+  assert.equal(part3mf.ok, true, JSON.stringify(part3mf));
+  assert.equal(part3mf.springs, undefined);
+  const print3mf = await call("export", { scope: "plate-print", format: "3mf", name: join(work, "print-layout.3mf") });
+  assert.equal(print3mf.ok, true, JSON.stringify(print3mf));
+  assert.equal(springExportOpens(opensBefore).length, 0, JSON.stringify(springExportOpens(opensBefore).map((body) => body.key)));
+  const asmStl = await call("export", { scope: "assembly", assembly: "Valve train", format: "stl", stl: "each", name: join(work, "pose-asm.zip") });
+  assert.equal(asmStl.ok, true, JSON.stringify(asmStl));
+  assert.deepEqual((asmStl.springs as { lengthMm: number }[]).map((row) => row.lengthMm), [21]);
+  const plateObj = await call("export", { scope: "plate-assembled", format: "obj", name: join(work, "plate-assembled.obj") });
+  assert.equal(plateObj.ok, true, JSON.stringify(plateObj));
+  assert.ok((plateObj.springs as { name: string; lengthMm: number }[]).some((row) => row.name === "Valve spring" && row.lengthMm === 21), JSON.stringify(plateObj.springs));
+}
+
+console.log("all MCP springs (M3, M4 and M5) tests passed");

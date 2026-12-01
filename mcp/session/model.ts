@@ -9,8 +9,9 @@ import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
-import { droppedSpringLines, followSpringsTurn, solveSprings, springContactShape, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
+import { droppedSpringLines, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
 import { springRootAt, type SpringParams } from "../../src/model-spring.ts";
+import { springExportRoot, springExportRows, type SpringExportRow } from "../../src/pose-export.ts";
 import { isBrep, joinOp, newSolidRequest, openRequest, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
 import { listedContinuity, organicFirstProblem, organicProblem } from "../organic-checks.ts";
@@ -182,6 +183,16 @@ export function springsAtLength(s: Session, assembly: Assembly | undefined, pose
   return out;
 }
 
+/**
+ * Each seated spring of `assembly` as an assembly export writes it where `poseOf` puts the parts (docs/plan-spring.md
+ * S5): its length there, its export key, and whether it is blocked or has later Model steps the export leaves out.
+ */
+export function springExportRowsOf(s: Session, assembly: Assembly | undefined, poseOf: (id: string) => Affine | undefined): Map<string, SpringExportRow> {
+  if (!assembly?.springs?.length) return new Map();
+  const springOf = (id: string) => springParamsOfTree(s.find(id)?.tree);
+  return springExportRows(solveSprings(assembly, poseOf, springOf).springs, springOf, (id) => springLaterSteps(s.find(id)?.tree));
+}
+
 /** A seated spring's mesh at `length` from the server's cache. Null when the mesher cannot build it. */
 export function springMeshAt(params: SpringParams, length: number): Float32Array | null {
   return springMeshForLength(params, length, SPRING_MESHES);
@@ -238,9 +249,35 @@ export class SpringSolids {
       // A modeler that stopped closed every history in it.
     }
   }
+  /** Export builds (plan section 5), one temporary history per export key and chord. */
+  private readonly built = new Map<string, { key: string; positions: Float32Array } | { reason: string; key?: string }>();
+  /**
+   * The solid an assembly export writes for a seated spring: built from its numbers at its export length, the same way
+   * at every length, print length included, and kept for the call. A refusal is a sentence that names the spring.
+   */
+  async exported(row: SpringExportRow, chordMm: number, name: string): Promise<{ key: string; positions: Float32Array } | { reason: string }> {
+    const tag = `${row.key}@${chordMm}`;
+    let kept = this.built.get(tag);
+    if (!kept) {
+      this.serial += 1;
+      const key = `mcp-spring-export-${this.serial}`;
+      const reply = await this.s.treeCall(newSolidRequest(key, springExportRoot(row.params, row.length), chordMm));
+      const error = typeof reply.error === "string" ? reply.error : "";
+      const solid = error ? null : solidView(reply);
+      kept = solid && solid.positions.length >= 9
+        ? { key, positions: solid.positions }
+        : { reason: `${name} at ${row.length.toFixed(2)} mm did not build${error ? ` (${plainModelError(error)})` : ""}, so nothing was written.`, ...(error ? {} : { key }) };
+      this.built.set(tag, kept);
+    }
+    return "reason" in kept ? { reason: kept.reason } : kept;
+  }
   async close(): Promise<void> {
     for (const row of this.opened.values()) await this.closeOne(row.kept);
     this.opened.clear();
+    for (const kept of this.built.values()) {
+      if (kept.key) await this.closeOne({ key: kept.key, volume: 0 });
+    }
+    this.built.clear();
   }
 }
 

@@ -277,6 +277,13 @@ length, and the length Pose solves is design-space state, like a joint angle.
 | glTF animation (kept frames) | the "now" length, held for every frame | glTF moves nodes rigidly. Morph targets could show it compressing; that is later. The export reply says so. |
 | Pose sheet | each frame's length and force | It already records each frame's joint values. |
 
+Recorded 2026-12-02 (milestone 5, follows from S5 and the stop of section 3): every length, the print length included,
+is built the same way, from the spring's numbers through `springRootAt` (its length to 0.01 mm, kept just above its
+stop), so one frame serves every length. A spring whose seats stand closer than its stop (a parameter moved a seat) is
+written at its stop, as `model_check` draws it, with one line in the reply and the pose sheet; a spring part with Model
+steps after its spring root is written from its numbers, with a line saying those steps are left out; a mesh that does
+not build stops the export with a sentence.
+
 The Model panel's spring fields include "Print length: Free | Typed" and a button, "Use current length", that copies
 the seated length into the typed number once. The print layout never changes by itself when someone drags the tappet.
 
@@ -533,4 +540,6 @@ section 5).
 - The per-length cost of the Pose view's edge lines (`sharpEdges` per new geometry).
 - Whether Prepare's lay flat picks a ground end, and how the slicer's supports behave between coils.
 - How the `export` tool's assembly STEP shares one part shape across members; a spring at two lengths in one STEP needs
-  two shapes.
+  two shapes. Verified in milestone 5 (2026-12-02, `mcp/pose-export.test.ts` on OCCT 8.0.2): two springs at 21 and
+  16 mm are two AP242 products and re-import at those heights, STEP at two animation frames re-imports at two heights,
+  and the print-layout 3MF keeps the 24 mm free length while the pose compresses them.
