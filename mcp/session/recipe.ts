@@ -140,17 +140,22 @@ function refusedAt(guess: number, reason: string, refused: { line: number; reaso
   return guess;
 }
 
+/** A refusal that left a piece out of the part: a fuse standing apart from it, or only touching it. */
+const PIECE_LEFT_OUT = /would add a (separate (body|piece)|body that only touches)/;
+
 /**
- * The steps a run went past on part `id`, refused and left out of it, as the sentence that leads a failed commit. A
- * fuse refused for standing apart from the part (`let _ = s.apply(..)`) leaves its piece out; the commit that follows
- * may then fail on faces that piece was meant to cover, and its own sentence names only those. Empty when none.
+ * The fuses refused earlier on part `id` for leaving a piece out (`PIECE_LEFT_OUT`), as the sentence that leads a failed
+ * commit, or empty. Such a fuse is refused in its place; a run that does not read its reply goes on without the piece,
+ * and the commit may then fail on faces that piece was to cover, its own sentence naming only those. The host cannot
+ * tell a recipe that ignored the refusal from one that fell back on another step (lust marks `let _ =`, `.is_err()`
+ * and a `match` alike as unread), so the lead names them as a possibility, never as the cause.
  */
 export function skippedOn(refused: readonly { id: number; tool: string; line: number; reason: string }[], on: ReadonlyMap<number, string | null>, id: string): string {
-  const rows = refused.filter((row) => (row.tool === "model_apply" || row.tool === "model_apply_batch") && on.get(row.id) === id);
+  const rows = refused.filter((row) => (row.tool === "model_apply" || row.tool === "model_apply_batch") && on.get(row.id) === id && PIECE_LEFT_OUT.test(row.reason));
   if (!rows.length) return "";
   const listed = rows.slice(0, 3).map((row) => `line ${row.line} ${row.tool} (${row.reason.replace(/\.$/, "")})`).join("; ");
   const more = rows.length > 3 ? `, and ${rows.length - 3} more in refused` : "";
-  return `The run went past ${rows.length === 1 ? "a step" : `${rows.length} steps`} on ${id} that ${rows.length === 1 ? "was" : "were"} refused and left out of it: ${listed}${more}. Fix ${rows.length === 1 ? "that step" : "those steps"} first: a piece left out can leave the faces it was to cover open. `;
+  return `${rows.length === 1 ? "This step was" : "These steps were"} refused earlier on ${id}, so ${rows.length === 1 ? "its piece is" : "their pieces are"} not in it: ${listed}${more}. Unless the recipe built ${rows.length === 1 ? "that piece" : "those pieces"} another way, a piece left out can leave the faces it was to cover open. `;
 }
 
 /** A mesh part's box in model space, as it stands on its seat at its model pose, and its volume; null for no mesh. */
