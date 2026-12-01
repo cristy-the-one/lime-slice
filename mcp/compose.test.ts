@@ -64,6 +64,18 @@ check("a mirrored groove sits on the other slope", nearAll(mirroredCentre, [0, -
 const turned = eulerOrient(mirrored.turn[0], mirrored.turn[1], mirrored.turn[2]);
 const grooveNormal = [turned[1], turned[4], turned[7]];
 check("a mirrored groove faces out of the other slope", nearAll(grooveNormal.map(Math.abs), [0, Math.SQRT1_2, Math.SQRT1_2]) && grooveNormal[1]! * grooveNormal[2]! < 0, JSON.stringify(mirrored.turn));
+// A cone that widens upward is the cone asked for: base radius 2, top radius 5, standing on its origin, no turn.
+const widening = primitiveFrom({ primitive: "cone", radius: 2, topRadius: 5, height: 10, centre: [0, 0, 5] });
+check("a cone whose top is wider than its base is built as given", !("reason" in widening) && widening.radius === 2 && widening.topRadius === 5 && nearAll(widening.origin, [0, 0, 0]) && nearAll(widening.turn, [0, 0, 0]), JSON.stringify(widening));
+// A radius of 0 is a cone's point, at either end; both 0 is no cone, and no other round kind takes 0.
+const pointDown = primitiveFrom({ primitive: "cone", radius: 0, topRadius: 3, height: 6 });
+check("a cone with radius 0 stands on its point", !("reason" in pointDown) && pointDown.radius === 0 && pointDown.topRadius === 3, JSON.stringify(pointDown));
+const noCone = primitiveFrom({ primitive: "cone", radius: 0, topRadius: 0, height: 6 });
+check("a cone with both radii 0 is refused", "reason" in noCone && noCone.reason.startsWith("A cone needs a radius above 0 at one end"), JSON.stringify(noCone));
+const flat = primitiveFrom({ primitive: "cylinder", radius: 0, height: 6 });
+check("a cylinder with radius 0 is refused", "reason" in flat && flat.reason === "A cylinder's radius must be more than 0.", JSON.stringify(flat));
+const schemaPoint = validateTool("solid_new", { primitive: "cone", radius: 0, topRadius: 3, height: 6 });
+check("solid_new's schema takes a cone's radius of 0", schemaPoint === null, String(schemaPoint));
 const wedge = primitiveFrom({ primitive: "wedge", dx: 4, dy: 4, dz: 4 }) as PrimitiveSpec;
 check("a wedge mirror is refused", "reason" in movedSpec(wedge, { m: [-1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], reflect: true }));
 

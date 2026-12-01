@@ -22,7 +22,9 @@ Ram pin height: zr(θ) = zp + r·sinθ − sqrt(L² − (r·cosθ)²), θ = 100�
 ## What lime-slice should have been able to do
 
 1. **A slide (prismatic) joint that can be keyed or dragged.** The ram slides on two guide rods, but
-   pose_animate refuses keys on a slide ("a slide moves with its pinion"); a slide moves only through a coupling.
+   pose_animate refused keys on a slide then ("a slide moves with its pinion"), and a slide moved only through a
+   coupling. Since L1 (7.7.0) a slide is keyed in mm, and since 7.9.1 a slide that drives a coupling is too; only a
+   slide a coupling drives is refused, with the part to key instead.
 2. **A closed-loop, non-linear constraint**: "the link pin stays on the ram pin" (a pin-on-pin or point-on-line
    constraint), solved for the whole loop. You would key or drag only the lever, and the links and ram would
    follow exactly, in Pose and in animations. lime-slice has no loop solver:

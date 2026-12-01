@@ -218,6 +218,83 @@ export function meshDistance(a: Placed, b: Placed): number {
 }
 
 /**
+ * `meshDistance` when it is at most `limitMm`, else null. The search starts with `limitMm` as its bound, so pairs farther
+ * apart than that are pruned at the top of the trees, and only the triangles of `b` it reaches are moved into `a`'s
+ * frame. Within the limit the answer is `meshDistance`'s, number for number: the least of the same triangle distances.
+ */
+export function meshDistanceWithin(a: Placed, b: Placed, limitMm: number): number | null {
+  const ta = treeOf(a.positions), tb = treeOf(b.positions);
+  if (ta.nodes === 0 || tb.nodes === 0 || !(limitMm >= 0)) return null;
+  const rel = thenPose(b.pose, inversePose(a.pose));
+  const scale = poseScale(a.pose);
+  // Distances are taken in a's own frame; the limit is in model mm.
+  const limit = limitMm / scale;
+  const boxes = new Map<number, number[]>();
+  const moved = new Map<number, [V, V, V]>();
+  const boxOf = (n: number): number[] => {
+    let box = boxes.get(n);
+    if (box) return box;
+    const o = n * 6;
+    box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < 8; k += 1) {
+      const p = applyPose(rel, [tb.boxes[o + (k & 1 ? 3 : 0)]!, tb.boxes[o + 1 + (k & 2 ? 3 : 0)]!, tb.boxes[o + 2 + (k & 4 ? 3 : 0)]!]);
+      for (let i = 0; i < 3; i += 1) { box[i] = Math.min(box[i]!, p[i]!); box[3 + i] = Math.max(box[3 + i]!, p[i]!); }
+    }
+    boxes.set(n, box);
+    return box;
+  };
+  const triA = (t: number): [V, V, V] => {
+    const o = t * 9, p = ta.positions;
+    return [[p[o]!, p[o + 1]!, p[o + 2]!], [p[o + 3]!, p[o + 4]!, p[o + 5]!], [p[o + 6]!, p[o + 7]!, p[o + 8]!]];
+  };
+  const triB = (t: number): [V, V, V] => {
+    let tri = moved.get(t);
+    if (tri) return tri;
+    const o = t * 9, p = tb.positions;
+    tri = [applyPose(rel, [p[o]!, p[o + 1]!, p[o + 2]!]), applyPose(rel, [p[o + 3]!, p[o + 4]!, p[o + 5]!]), applyPose(rel, [p[o + 6]!, p[o + 7]!, p[o + 8]!])];
+    moved.set(t, tri);
+    return tri;
+  };
+  const gap = (na: number, nb: number): number => {
+    const oa = na * 6, bb = boxOf(nb);
+    let sum = 0;
+    for (let k = 0; k < 3; k += 1) {
+      const d = Math.max(0, ta.boxes[oa + k]! - bb[3 + k]!, bb[k]! - ta.boxes[oa + 3 + k]!);
+      sum += d * d;
+    }
+    return Math.sqrt(sum);
+  };
+  const extentA = (n: number) => { const o = n * 6; return Math.max(ta.boxes[o + 3]! - ta.boxes[o]!, ta.boxes[o + 4]! - ta.boxes[o + 1]!, ta.boxes[o + 5]! - ta.boxes[o + 2]!); };
+  const extentB = (n: number) => { const b = boxOf(n); return Math.max(b[3]! - b[0]!, b[4]! - b[1]!, b[5]! - b[2]!); };
+  // Strictly above the limit, so a distance exactly at it is still found.
+  let best = limit + Math.max(1e-12, limit * 1e-12);
+  const visit = (na: number, nb: number, bound: number): void => {
+    if (best <= 0 || bound >= best) return;
+    const leafA = ta.left[na]! < 0, leafB = tb.left[nb]! < 0;
+    if (leafA && leafB) {
+      for (let i = ta.start[na]!; i < ta.end[na]!; i += 1) {
+        const t = triA(ta.order[i]!);
+        for (let j = tb.start[nb]!; j < tb.end[nb]!; j += 1) {
+          const d = triangleDistance(t, triB(tb.order[j]!));
+          if (d < best) best = d;
+          if (best <= 0) return;
+        }
+      }
+      return;
+    }
+    if (!leafA && (leafB || extentA(na) >= extentB(nb))) {
+      const l = ta.left[na]!, r = ta.right[na]!, dl = gap(l, nb), dr = gap(r, nb);
+      if (dl <= dr) { visit(l, nb, dl); visit(r, nb, dr); } else { visit(r, nb, dr); visit(l, nb, dl); }
+    } else {
+      const l = tb.left[nb]!, r = tb.right[nb]!, dl = gap(na, l), dr = gap(na, r);
+      if (dl <= dr) { visit(na, l, dl); visit(na, r, dr); } else { visit(na, r, dr); visit(na, l, dl); }
+    }
+  };
+  visit(0, 0, gap(0, 0));
+  return best <= limit ? best * scale : null;
+}
+
+/**
  * Two meshes at their poses, with how far each triangle's true face may lie from it (`chordOffsets`, part mm, or null):
  * `mm` the least distance between the meshes, `boundMm` the two offsets at the closest triangles, and `marginMm` the
  * least of distance less both offsets over every triangle pair. The true faces are at least `marginMm` apart (they

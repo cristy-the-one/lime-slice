@@ -260,7 +260,7 @@ Write a .step file in the workspace. Overwrites the same name.
 
 ### measure
 
-Distance in millimetres between two points or two faces.
+Distance in millimetres between two points or two faces of one part, or with `to`, the nearest gap between two parts (`gapMm`, "Nearest gap 0.35 mm." as the app's Measure says it).
 
 ## Group paint
 

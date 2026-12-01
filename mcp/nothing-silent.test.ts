@@ -344,6 +344,53 @@ const BODY = (span: number) => `${USE}fn main() {
   check("item 8: a queued refusal is reported at the refused tool's line", reply.ok === true && replayed === at, { at, replayed, ok: reply.ok, reason: reply.reason, notes: reply.notes, refused: reply.refused });
 }
 
+// --- Item 9 (7.9.1). A fuse that stands apart from the part is refused, and a run that does not read its reply goes on
+// without it. When the commit at the end then fails (here a mesh that does not close), its reason leads with that
+// refused fuse, its line and how far it stood off, not only with open edges somewhere else on the part.
+{
+  const source = `${USE}fn main() {
+    let mut s = Session::start();
+    let p = s.solid_new(ops::cuboid(20.0, 20.0, 10.0)).unwrap();
+    let _ = s.apply(&p, ops::boolean("fuse", ops::cylinder(3.0, 10.0), [0.0, 0.0, 60.0]));
+    let _ = s.apply(&p, ops::boolean("fuse", ops::cuboid(4.0, 4.0, 4.0), [8.0, 8.0, 8.0]));
+    s.done_with(&p, Json::obj());
+}
+`;
+  const session = new Session(fakeEngine());
+  process.env.LIME_MCP_FAKE_OPEN = "1";
+  const reply = await callOf(session)("recipe_run", { source, name: "apart-fuse", timeoutS: 120 }).finally(() => { delete process.env.LIME_MCP_FAKE_OPEN; });
+  const at = lineOf(source, "[0.0, 0.0, 60.0]");
+  const reason = String(reply.reason ?? "");
+  const named = reply.ok === false && reply.code === "recipe-commit"
+    && reason.startsWith(`This step was refused earlier on ${String(reply.object)}, so its piece is not in it: line ${at} model_apply (This would add a separate body`)
+    && !reason.includes("Fix that step first")
+    && /\d+(\.\d+)? mm/.test(reason.slice(0, reason.indexOf(") ")))
+    && reason.includes("could not be committed to the plate: The solid's mesh does not close")
+    && objectsOf(session).length === 0;
+  check("item 9: a commit that fails after a refused fuse lists that fuse, its line and its gap first, as a possible cause", named, { ok: reply.ok, code: reply.code, reason: reply.reason, refused: reply.refused, left: objectsOf(session) });
+}
+
+// --- Item 9, a refusal the recipe handled: a cut that misses is refused, the recipe falls back on another step, and the
+// commit then fails. Only fuses refused for standing apart are listed, so this commit's reason leads with no step.
+{
+  const source = `${USE}fn main() {
+    let mut s = Session::start();
+    let p = s.solid_new(ops::cuboid(20.0, 20.0, 10.0)).unwrap();
+    match s.apply(&p, ops::boolean("cut", ops::cuboid(3.0, 3.0, 3.0), [0.0, 0.0, 60.0])) {
+        Ok(_) => {}
+        Err(_) => { s.apply(&p, ops::boolean("cut", ops::cuboid(3.0, 3.0, 3.0), [0.0, 0.0, 9.0])).unwrap(); }
+    }
+    s.done_with(&p, Json::obj());
+}
+`;
+  const session = new Session(fakeEngine());
+  process.env.LIME_MCP_FAKE_OPEN = "1";
+  const reply = await callOf(session)("recipe_run", { source, name: "handled-cut", timeoutS: 120 }).finally(() => { delete process.env.LIME_MCP_FAKE_OPEN; });
+  const reason = String(reply.reason ?? "");
+  const refusedRows = (reply.refused ?? []) as unknown[];
+  check("item 9: a handled refusal is not blamed when the commit fails", reply.ok === false && reply.code === "recipe-commit" && refusedRows.length === 1 && reason.startsWith(`The recipe ran, but ${String(reply.object)} could not be committed`), { ok: reply.ok, code: reply.code, reason: reply.reason, refused: reply.refused });
+}
+
 if (failed) {
   console.error(`nothing-silent: ${failed} failed`);
   process.exit(1);
