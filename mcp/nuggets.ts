@@ -160,6 +160,24 @@ const TECHNIQUE_LESSONS: readonly (Lesson & { words: string })[] = [
 ];
 
 /**
+ * Modeling lessons from an engine-building session (2026-12-01). Same shape as the technique lessons, numbered on
+ * down from them. `words` are search words that are not already in the sentence.
+ */
+const ENGINE_LESSONS: readonly (Lesson & { words: string })[] = [
+  { n: -26, about: "attach", created: "2026-12-01", words: "model_place seated root", text: "Build every part of an assembly in one world frame and attach the child to its parent with zero offsets [0,0,0],[0,0,0]; joint pivots are then plain world numbers." },
+  { n: -27, about: "extrude", created: "2026-12-01", words: "profile tangent stadium", text: "The convex hull of two circles, as an exact loop of two lines and two arcs, makes crankcases, crank webs and counterweights, timing cases and cam lobes; keep it as an ingredient." },
+  { n: -28, about: "extrude", created: "2026-12-01", words: "eccentric formula dwell", text: "A cam lobe that is the hull of base circle rb and nose circle rn at centre distance c lifts a flat tappet by exactly max(rb, c*cos(t) + rn) - rb." },
+  { n: -29, about: "animation", created: "2026-12-01", words: "keyframe contact follow", text: "Key that lift and the flat tappet rides the cam lobe with no gap and no crossing." },
+  { n: -30, about: "boolean", created: "2026-12-01", words: "mushroom scuff", text: "A flat tappet's foot radius must exceed the contact offset c*sin(t) at the flank." },
+  { n: -31, about: "boolean", created: "2026-12-01", words: "big-end journal", text: "The connecting rod's cap bolts set the crank chamber radius, and the bore skirt needs a rod-clearance notch." },
+  { n: -32, about: "boolean", created: "2026-12-01", words: "disjoint shell kissing", text: "A fused piece must overlap the body: one that only comes near is a separate body and is refused; overlap every accessory piece." },
+  { n: -33, about: "model_check", created: "2026-12-01", words: "interference degree parked", text: "Check cam timing without an animation: park the tappets, turn the crank to each lift peak and run model_check; the lobe should overlap its tappet by the full lift." },
+  { n: -34, about: "sweep", created: "2026-12-01", words: "compressible pitch wire", text: "A rigid helix cannot shorten. Until the app has a spring part, make each coil a closed torus tilted at the helix angle." },
+  { n: -35, about: "coupling", created: "2026-12-01", words: "ratio fraction winch", text: "Fix the top coil, put coil 0 on the moving part, and couple the middle coils' slides at (N-1-k)/(N-1) of the travel; one driver can drive many couplings." },
+  { n: -36, about: "boolean", created: "2026-12-01", words: "pitch stack clearance", text: "A tilted coil of wire diameter d and mean radius R at helix angle t spans d/cos(t) + 2R*sin(t) along the axis; choose the installed length so coils do not cross at full lift." },
+];
+
+/**
  * Lessons that ship with the app, in every library: `nugget find` lists them beside a person's own (`shipped: true`),
  * and `get` reads them; they are not removed. Numbered 0 and down, so they never take a library lesson's number.
  * `words` are what a search for them would say, besides the sentence.
@@ -168,6 +186,7 @@ export const SHIPPED_LESSONS: readonly (Lesson & { words: string })[] = [
   // --- docs/plan-native-recipes.md 7.1, the queued booleans.
   { n: 0, about: "apply", created: "2026-11-09", words: "slow speed fast many batch queue queued loop booleans", text: "Many applies on one part build fast when nothing reads the part between them. Move faces_find, measure and section out of the loop." },
   ...TECHNIQUE_LESSONS,
+  ...ENGINE_LESSONS,
 ];
 
 function lessonsPath(): string {
