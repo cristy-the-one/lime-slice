@@ -30,7 +30,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   const build = advertisedTools().find((tool) => tool.name === "model_build")!;
   const base = (build.inputSchema.properties as Record<string, { properties: Record<string, unknown> }>).base.properties;
   check("model_build.base.dx takes text as well as a number", same(base.dx, { exclusiveMinimum: 0, maximum: 1000, description: "Box X." }), JSON.stringify(base.dx));
-  check("model_build.base takes a cone's top radius", same(base.topRadius, { minimum: 0, maximum: 500, description: "Cone top." }), JSON.stringify(base.topRadius));
+  check("model_build.base takes a cone's top radius", same(base.topRadius, { minimum: 0, maximum: 500, description: "Cone top. It may be wider than radius (the base): the cone widens upward." }), JSON.stringify(base.topRadius));
   // tools/list names the op kinds; guide {kind} serves each kind's schema as a client may send it.
   const kindSchema = (kind: string) => opSchemaFor(kind) as { properties: Record<string, Record<string, unknown>> };
   const ribs = kindSchema("ribs");

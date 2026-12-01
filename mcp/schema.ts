@@ -117,7 +117,7 @@ const primitiveFields = {
   dz: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Box Z." },
   radius: { type: "number", exclusiveMinimum: 0, maximum: 500, description: "Round kinds." },
   height: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Along local Z." },
-  topRadius: { type: "number", minimum: 0, maximum: 500, description: "Cone top." },
+  topRadius: { type: "number", minimum: 0, maximum: 500, description: "Cone top. It may be wider than radius (the base): the cone widens upward." },
   tubeRadius: { type: "number", exclusiveMinimum: 0, maximum: 500, description: "Torus tube." },
   innerRadius: { type: "number", minimum: 0, maximum: 500, description: "Tube hole." },
   topX: { type: "number", minimum: 0, maximum: 1000, description: "Wedge top X." },

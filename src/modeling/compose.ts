@@ -107,7 +107,8 @@ export function primitiveFrom(input: Record<string, unknown>, fallback: Primitiv
   }
   if (kind === "polygon" && (fields.sides < 3 || fields.sides > 64)) return { reason: "A polygon has from 3 to 64 sides." };
   if (kind === "tube" && fields.innerRadius >= fields.radius) return { reason: "The tube's hole must be smaller than its outside." };
-  if (kind === "cone" && fields.topRadius > fields.radius) return { reason: "The cone's top must be no wider than its base." };
+  // A cone may widen upward: `radius` is its base and `topRadius` its top, either the wider, as the window's card and
+  // the kernel take them (docs/step-modeler.md). Only both 0 is no cone, and the kernel says so.
   if (input.origin !== undefined && input.centre !== undefined) return { reason: "Give origin or centre, not both." };
   const spec = primitiveSpec(kind, fields, readVec3(input.origin, [0, 0, 0]), readVec3(input.turn, [0, 0, 0]));
   if (input.centre === undefined) return spec;
