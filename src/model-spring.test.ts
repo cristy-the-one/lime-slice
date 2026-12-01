@@ -244,6 +244,7 @@ for (const [label, input, needle] of refuseCases) {
         panel.ends === "closed-ground" &&
         panel.hand === "left" &&
         panel.printTyped === true &&
+        panel.freeDefault === false &&
         panel.fields.modelPartWire === 1.8 &&
         panel.fields.modelPartDiameter === 15 &&
         panel.fields.modelPartCoils === 5 &&
@@ -253,6 +254,61 @@ for (const [label, input, needle] of refuseCases) {
       JSON.stringify(panel),
     );
   }
+
+  // Exact freeLength (20.004) must not be rounded when opening Edit, and absent freeLength stays freeDefault: true.
+  const exactTree = newTree(
+    "spring-exact-test",
+    {
+      kind: "primitive",
+      solid: {
+        primitive: "part",
+        partKind: "spring",
+        wire: 1,
+        diameter: 10,
+        coils: 6,
+        ends: "closed-ground",
+        freeLength: 20.004,
+        printLength: 20.004,
+        origin: [0, 0, 0],
+        size: [0, 0, 0],
+        radius: 0,
+        height: 0,
+        turn: [0, 0, 0],
+      },
+    },
+    "Exact spring",
+    null,
+  );
+  const exactOp = editedOp(exactTree, 0);
+  check("exact freeLength 20.004 is preserved unrounded in editPanel", exactOp !== null && (() => {
+    const p = editPanel(exactOp, IDENTITY_POSE, [0, 0, 0]);
+    return p.fields.modelPartFreeLength === 20.004 && p.fields.modelPartPrintLength === 20.004 && p.freeDefault === false && p.printTyped === true;
+  })());
+
+  const defaultFreeTree = newTree(
+    "spring-default-free-test",
+    {
+      kind: "primitive",
+      solid: {
+        primitive: "part",
+        partKind: "spring",
+        wire: 1,
+        diameter: 10,
+        coils: 6,
+        ends: "closed-ground",
+        origin: [0, 0, 0],
+        size: [0, 0, 0],
+        radius: 0,
+        height: 0,
+        turn: [0, 0, 0],
+      },
+    },
+    "Default free spring",
+    null,
+  );
+  const defaultFreeOp = editedOp(defaultFreeTree, 0);
+  check("absent freeLength sets freeDefault: true in editPanel", defaultFreeOp !== null && editPanel(defaultFreeOp, IDENTITY_POSE, [0, 0, 0]).freeDefault === true);
+
   const rowText = springRowText({ partKind: "spring", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24, height: 0 });
   check(
     "springRowText includes sizing and disclaimer",
@@ -260,9 +316,12 @@ for (const [label, input, needle] of refuseCases) {
       rowText.includes("solid 9.00 mm") &&
       rowText.includes("min 9.54 mm") &&
       rowText.includes("10.28 N/mm (steel)") &&
-      rowText.includes("not a working one"),
+      rowText.includes("not a working one") &&
+      !rowText.includes("print "),
     rowText,
   );
+  const typedRowText = springRowText({ partKind: "spring", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24, printLength: 21, height: 0 });
+  check("springRowText includes typed print length", typedRowText.includes("print 21.00 mm"), typedRowText);
 }
 
 // 6. Mesher watertightness, volume, bounds, flat ground caps, guard, and speed

@@ -984,10 +984,11 @@ export function partRowText(kind: string, nominal: string, article?: string, hol
 export function springRowText(spec: PartSpec): string {
   const res = resolveSpring(spec);
   if ("reason" in res) return "";
-  const { sizing } = res;
+  const { params, sizing } = res;
   const rateLabel = sizing.rateFrom === "typed" ? `${sizing.rate.toFixed(2)} N/mm` : `${sizing.rate.toFixed(2)} N/mm (steel)`;
   const indexNote = sizing.index < 4 || sizing.index > 12 ? " (outside 4–12, hard to wind)" : "";
-  return `${sizing.active} active coils · solid ${sizing.solidHeight.toFixed(2)} mm · min ${sizing.minLength.toFixed(2)} mm · pitch ${sizing.pitch.toFixed(2)} mm (${sizing.helixDeg.toFixed(1)}°) · OD ${formatMm(sizing.outside)} / ID ${formatMm(sizing.inside)} mm · index ${sizing.index.toFixed(2)}${indexNote} · ${rateLabel}. A printed spring is a model of the spring, not a working one.`;
+  const printNote = params.printLengthTyped ? ` · print ${params.printLength.toFixed(2)} mm` : "";
+  return `${sizing.active} active coils · solid ${sizing.solidHeight.toFixed(2)} mm · min ${sizing.minLength.toFixed(2)} mm · pitch ${sizing.pitch.toFixed(2)} mm (${sizing.helixDeg.toFixed(1)}°) · OD ${formatMm(sizing.outside)} / ID ${formatMm(sizing.inside)} mm · index ${sizing.index.toFixed(2)}${indexNote} · ${rateLabel}${printNote}. A printed spring is a model of the spring, not a working one.`;
 }
 
 function num(value: unknown): number | undefined {

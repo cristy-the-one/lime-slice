@@ -13,6 +13,8 @@ export { turnCentre } from "./model-solid-op.ts";
 
 type Vec3 = [number, number, number];
 
+let cachedSpringGhost: { key: string; mesh: Float32Array } | null = null;
+
 export type PrimitiveKind = "box" | "cylinder" | "sphere" | "ellipsoid" | "cone" | "torus" | "wedge" | "polygon" | "tube" | "gear" | "part";
 
 /** Every primitive, in the order the picker lists them, with its name for a new object. */
@@ -440,7 +442,20 @@ export function primitiveMesh(spec: PrimitiveSpec): Float32Array {
       if (spec.partKind === "spring") {
         const res = resolveSpring(partSpec(spec));
         if ("reason" in res) break;
-        const mesh = springMesh(res.params, res.params.printLength);
+        const p = res.params;
+        const perTurn = p.coils > 30 ? Math.max(12, Math.round(1440 / p.coils)) : 48;
+        const key = `${p.wire}|${p.diameter}|${p.coils}|${p.ends}|${p.hand}|${p.printLength.toFixed(4)}|${perTurn}`;
+        let mesh: Float32Array;
+        if (cachedSpringGhost && cachedSpringGhost.key === key) {
+          mesh = cachedSpringGhost.mesh;
+        } else {
+          try {
+            mesh = springMesh(p, p.printLength, { perTurn });
+          } catch {
+            break;
+          }
+          cachedSpringGhost = { key, mesh };
+        }
         for (let i = 0; i < mesh.length; i += 9) {
           tri(
             [mesh[i]!, mesh[i + 1]!, mesh[i + 2]!],

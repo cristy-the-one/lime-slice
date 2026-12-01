@@ -327,10 +327,11 @@ export interface EditPanel {
   holeFor?: string;
   /** A V-belt pulley's section select. */
   section?: string;
-  /** Spring selects: ends, hand, and whether printLength is typed (vs free). */
+  /** Spring selects: ends, hand, whether printLength is typed (vs free), and whether freeLength was defaulted. */
   ends?: string;
   hand?: string;
   printTyped?: boolean;
+  freeDefault?: boolean;
   /**
    * A split's base axis, and whether its normal is that axis turned around: a face split on a face that points down an
    * axis keeps the other side, which the panel's X, Y and Z cannot say on their own.
@@ -398,7 +399,7 @@ export function draftPanelOp(
 }
 
 /** The panel's choices that are not numbers: a polygon's Flats or Corners, a gear's bore shape. */
-function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape" | "ring" | "rack" | "partKind" | "nominal" | "fit" | "article" | "hollow" | "holeFor" | "section" | "ends" | "hand" | "printTyped"> {
+function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape" | "ring" | "rack" | "partKind" | "nominal" | "fit" | "article" | "hollow" | "holeFor" | "section" | "ends" | "hand" | "printTyped" | "freeDefault"> {
   if (spec.primitive === "polygon") return { flats: spec.flats ?? false };
   if (spec.primitive === "gear") return { boreShape: spec.boreShape ?? "round", ...(spec.internal ? { ring: true } : {}), ...(spec.rack ? { rack: true } : {}) };
   if (spec.primitive === "part") {
@@ -411,7 +412,7 @@ function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape
       ...(partKind === "spacer" ? { hollow: spec.hollow !== false } : {}),
       ...(partKind === "plate" || partKind === "bracket" ? { holeFor: spec.holeFor || "M4" } : {}),
       ...(partKind === "v" ? { section: vRow(spec.section)?.section ?? "SPZ" } : {}),
-      ...(partKind === "spring" ? { ends: spec.ends || "closed-ground", hand: spec.hand || "right", printTyped: typeof spec.printLength === "number" } : {}),
+      ...(partKind === "spring" ? { ends: spec.ends || "closed-ground", hand: spec.hand || "right", printTyped: typeof spec.printLength === "number", freeDefault: spec.freeLength === undefined } : {}),
     };
   }
   return {};
@@ -607,7 +608,9 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
       }
       if (kind === "spring") {
         const res = resolveSpring(spec);
-        const freeLength = !("reason" in res) ? Math.round(res.params.freeLength * 100) / 100 : (spec.freeLength ?? 15.33);
+        const freeLength = spec.freeLength !== undefined
+          ? spec.freeLength
+          : !("reason" in res) ? Math.round(res.params.freeLength * 100) / 100 : 15.33;
         const printLength = typeof spec.printLength === "number" ? spec.printLength : freeLength;
         return {
           modelPartWire: spec.wire ?? 1,

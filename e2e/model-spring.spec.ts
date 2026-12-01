@@ -57,14 +57,23 @@ test("the Part card makes a compression spring, previews live sizing and print l
   await expect(page.locator("#modelPartKind")).toHaveValue("spring");
   await expect(page.locator("#modelPartDiameterLabel")).toHaveText("Mean ⌀");
 
-  // Default sizing line and disabled "Use current length" button with reason in tip
+  // Default sizing line, wording, and keyboard-focusable disabled "Use current length" button with reason in tip
+  await expect(page.locator('#modelPartEnds option[value="closed-ground"]')).toHaveText("Closed, ground");
   await expect(page.locator("#modelPartRow")).toContainText("4 active coils");
   await expect(page.locator("#modelPartRow")).toContainText("solid 6.00 mm");
   await expect(page.locator("#modelPartRow")).toContainText("A printed spring is a model of the spring, not a working one.");
   const useCurrent = page.locator("#modelPartUseCurrentLength");
   await expect(useCurrent).toBeVisible();
-  await expect(useCurrent).toBeDisabled();
+  await expect(useCurrent).toHaveAttribute("aria-disabled", "true");
+  expect(await useCurrent.evaluate((el) => (el as HTMLButtonElement).disabled)).toBe(false);
+  await useCurrent.focus();
+  await expect(useCurrent).toBeFocused();
   await expect(useCurrent).toHaveAttribute("data-tip", /Seat this spring in Pose/);
+
+  // Dynamic default freeLength: changing coils to 16 while untouched recomputes freeLength above solid height
+  await page.locator("#modelPartCoils").fill("16");
+  await expect(page.locator("#modelPartFreeLength")).toHaveValue("48.67");
+  await expect(apply(page)).toBeEnabled();
 
   // Enter the worked valve spring (docs/plan-spring.md §8)
   await page.locator("#modelPartWire").fill("1.8");
@@ -86,16 +95,26 @@ test("the Part card makes a compression spring, previews live sizing and print l
   await page.locator("#modelPartFreeLength").fill("24");
   await expect(apply(page)).toBeEnabled();
 
-  // Print length: Typed vs Free updates the live ghost height
+  // Negative rate under More is refused rather than silently falling back to steel
+  await page.locator("#modelPartMore summary").click();
+  await page.locator("#modelPartRate").fill("-1");
+  await expect(page.locator("#modelNote")).toContainText("The spring rate must be above 0 N/mm.");
+  await expect(apply(page)).toBeDisabled();
+  await page.locator("#modelPartRate").fill("0");
+  await expect(apply(page)).toBeEnabled();
+  await page.locator("#modelPartMore summary").click();
+
+  // Print length: Typed vs Free updates the live ghost height and sizing line
   await page.locator("#modelPartPrintMode").selectOption("typed");
   await expect(page.locator("#modelPartPrintLength")).toBeVisible();
   await page.locator("#modelPartPrintLength").fill("21");
+  await expect(page.locator("#modelPartRow")).toContainText("print 21.00 mm");
   await expect(page.locator("#model")).toHaveAttribute("data-ghost", "0.00 0.00 10.50 16.80 16.80 21.00");
   await page.locator("#modelPartPrintMode").selectOption("free");
   await expect(page.locator("#modelPartPrintLength")).toBeHidden();
   await expect(page.locator("#model")).toHaveAttribute("data-ghost", "0.00 0.00 12.00 16.80 16.80 24.00");
 
-  // Create the spring
+  // Create the spring: defaulted rate and printLength are absent from the sent op
   await apply(page).click();
   await expect(readout(page)).toContainText("Part 1.");
   await expect(rows(page).first()).toContainText("Spring ⌀15 × 24");
@@ -110,23 +129,48 @@ test("the Part card makes a compression spring, previews live sizing and print l
     hand: "right",
     freeLength: 24,
   });
+  expect(sent.printLength).toBeUndefined();
+  expect(sent.rate).toBeUndefined();
 
-  // Edit step: change coils from 5 to 8 and freeLength to 32
+  // Edit step: change coils, ends, hand, exact fractional freeLength/printLength (20.004), and typed rate
   const currentRow = page.locator('#modelHistoryTree [role=treeitem][data-state="current"]');
   await rows(page).first().locator(".mh-edit").click();
   await expect(page.locator("#modelPartKind")).toHaveValue("spring");
   await expect(page.locator("#modelPartCoils")).toHaveValue("5");
   await page.locator("#modelPartCoils").fill("8");
-  await page.locator("#modelPartFreeLength").fill("32");
-  await expect(page.locator("#modelPartRow")).toContainText("6 active coils");
+  await page.locator("#modelPartEnds").selectOption("open");
+  await page.locator("#modelPartHand").selectOption("left");
+  await page.locator("#modelPartFreeLength").fill("20.004");
+  await page.locator("#modelPartPrintMode").selectOption("typed");
+  await page.locator("#modelPartPrintLength").fill("20.004");
+  await page.locator("#modelPartMore summary").click();
+  await page.locator("#modelPartRate").fill("12.5");
+  await expect(page.locator("#modelPartRow")).toContainText("8 active coils");
+  await expect(page.locator("#modelPartRow")).toContainText("12.50 N/mm");
+  await expect(page.locator("#modelPartRow")).toContainText("print 20.00 mm");
   await expect(apply(page)).toBeEnabled();
   await apply(page).click();
-  await expect(currentRow).toContainText("Spring ⌀15 × 32");
+  await expect(currentRow).toContainText("Spring ⌀15 × 20");
   const editedOp = tree.of("edit").at(-1)?.op as Record<string, unknown> | undefined;
-  expect(editedOp).toMatchObject({ kind: "root", primitive: "part", partKind: "spring", coils: 8, freeLength: 32 });
+  expect(editedOp).toMatchObject({
+    kind: "root",
+    primitive: "part",
+    partKind: "spring",
+    coils: 8,
+    ends: "open",
+    hand: "left",
+    freeLength: 20.004,
+    printLength: 20.004,
+    rate: 12.5,
+  });
   await page.screenshot({ path: path.join(shots, "after-edit.png") });
 
-  // Undo (Ctrl+Z) takes the edit back
+  // Undo (Ctrl+Z) takes the edit back and restores coils to 5
   await page.keyboard.press("Control+z");
   await expect(currentRow).toContainText("Spring ⌀15 × 24");
+  await currentRow.locator(".mh-edit").click();
+  await expect(page.locator("#modelPartCoils")).toHaveValue("5");
+  await expect(page.locator("#modelPartEnds")).toHaveValue("closed-ground");
+  await expect(page.locator("#modelPartHand")).toHaveValue("right");
+  await expect(page.locator("#modelPartFreeLength")).toHaveValue("24");
 });
