@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-nuggets-lib-"));
-const { addLesson, harvestFunctions, liftItems, listLessons, listPresets, presetId, presetProblem, publicItems, readPreset, removeLesson, removePreset, seenInPractice, SHIPPED_LESSONS, topItems, writePreset } = await import("./nuggets.ts");
+const { addLesson, harvestFunctions, isAbout, LESSON_MAX, liftItems, listLessons, listPresets, presetId, presetProblem, publicItems, readPreset, removeLesson, removePreset, seenInPractice, SHIPPED_LESSONS, topItems, writePreset } = await import("./nuggets.ts");
+const { queryScore } = await import("./plugins.ts");
 
 let failed = 0;
 function check(name: string, ok: boolean, detail: unknown = "") {
@@ -98,6 +99,33 @@ check("seen in practice is newest first, for that kind only, then the shipped le
 for (let k = 0; k < 6; k += 1) addLesson("fillet", `lesson ${k}`, "2026-11-02");
 check("at most five are shown", seenInPractice("fillet").length === 5 && seenInPractice("fillet")[0] === "lesson 5", seenInPractice("fillet"));
 check("remove takes a lesson by number", removeLesson(two.n) && !listLessons().some((l) => l.n === two.n), "");
+
+// Shipped lessons (docs/plan-recipe-ingredients.md I15): each one is short, numbered 0 and down, about a real name, and nugget find hits it from its own search words. Find ranks with queryScore, the same scorer nugget {action:"find", kind:"lesson"} uses, and keeps 20.
+const lessonHits = (query: string) => {
+  const rows = SHIPPED_LESSONS.map((lesson) => ({ lesson, score: queryScore({ plugin: `${lesson.about} ${lesson.text} ${lesson.words}`, title: "", description: "" }, query) })).filter((row) => row.score > 0);
+  rows.sort((a, b) => b.score - a.score || a.lesson.n - b.lesson.n);
+  return rows.slice(0, 20).map((row) => row.lesson);
+};
+const numbers = SHIPPED_LESSONS.map((lesson) => lesson.n);
+const overLong = SHIPPED_LESSONS.filter((lesson) => lesson.text.length > LESSON_MAX);
+check("every shipped lesson is at most 200 characters", overLong.length === 0, overLong.map((lesson) => `${lesson.about}/${lesson.n} ${lesson.text.length}`).join("; "));
+check("shipped lesson numbers are unique and run from 0 down", new Set(numbers).size === numbers.length && numbers.every((n) => Number.isInteger(n) && n <= 0), numbers.join(","));
+const badAbout = SHIPPED_LESSONS.filter((lesson) => !isAbout(lesson.about));
+check("every shipped lesson's about passes isAbout", badAbout.length === 0, badAbout.map((lesson) => lesson.about).join(","));
+const missed = SHIPPED_LESSONS.filter((lesson) => !lessonHits(lesson.words).some((hit) => hit.n === lesson.n && hit.about === lesson.about));
+check("every shipped lesson is found by a find of its own words", missed.length === 0, missed.map((lesson) => `${lesson.about}/${lesson.n} [${lesson.words}]`).join("; "));
+const spring = lessonHits("spring").map((lesson) => lesson.n);
+check("a find for spring hits the coil lessons", [-34, -35, -36].every((n) => spring.includes(n)), spring.join(","));
+const kept = ["[0,0,0],[0,0,0]", "max(rb, c*cos(t) + rn) - rb", "c*sin(t)", "(N-1-k)/(N-1)", "d/cos(t) + 2R*sin(t)", "[0,y,0]", "[90,0,0]", "0.02 mm", "4.2 mm", "4.5", "0.15 mm", "0.4 mm", "0.05 mm", "0.42 mm", "3 mm", "{loop:{to, at, toAt}}"];
+for (const formula of kept) {
+  const lesson = SHIPPED_LESSONS.find((row) => row.created === "2026-12-01" && row.text.includes(formula));
+  check(`a shipped lesson keeps ${formula}`, !!lesson, "");
+}
+for (const lesson of SHIPPED_LESSONS.filter((row) => row.created === "2026-12-01")) {
+  const text = lesson.text.toLowerCase();
+  const repeated = lesson.words.toLowerCase().split(/[\s,]+/).filter((word) => word.length > 1 && text.includes(word));
+  check(`search words sit outside the sentence (${lesson.about}/${lesson.n})`, repeated.length === 0, repeated.join(" "));
+}
 
 if (failed) {
   console.error(`\n${failed} check(s) failed`);
