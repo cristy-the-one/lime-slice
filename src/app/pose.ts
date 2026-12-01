@@ -13,19 +13,24 @@ import { poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
 import { solvePlanted, type Plant } from "../pose-plant.ts";
 import { createPoseView, type MoveEvent, type PoseCamera, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
 import { cylinderJoint } from "../pose-cylinder.ts";
-import { coaxialPinAt, loopPickStatus, pickLoopFace } from "../pose-loop-pick.ts";
+import { coaxialPinAt, loopPickStatus, pickLoopFace, pickSeatFace } from "../pose-loop-pick.ts";
 import { closeLoop, closureGapMm, removeLoop } from "../pose-loops.ts";
+import { removeSpringSeats, seatSpring, solveSprings, springKeySentence, springStopWords, springLeanLines, springNote, type SolvedSpring } from "../pose-springs.ts";
+import { springEdit, springLink, springMove, springTurn } from "../pose-spring-moves.ts";
+import type { SpringParams } from "../model-spring.ts";
 import { loadModel } from "./workspaces.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import type { Vec3 } from "../model-tree.ts";
-import { assembledParts, assemblyClashes, liveAssemblies, measureClashes, syncAssemblyView } from "./assemblies.ts";
+import { assembledParts, assemblyClashes, liveAssemblies, measureClashes, setSpringSolver, syncAssemblyView, takeSpringLine } from "./assemblies.ts";
+import * as springSolver from "./spring-solver.ts";
+import { springCtx, springOf } from "./spring-solver.ts";
 import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, onPoseMove, poseSettleChanged, setMoveFrame } from "./pose-move.ts";
 import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
 import { exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
-import { setAnimationFacts, setFromContactFacts, setLoopFacts, setPlantFacts } from "./command-reasons.ts";
+import { setAnimationFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpringSeatFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
 import { PosePlayback } from "../pose-playback.ts";
@@ -150,6 +155,87 @@ function loopReason(memberId: string | null): string | null {
 function publishLoopFacts(): void {
   const row = state.stage === "pose" && tool === "joint" ? selected() : null;
   setLoopFacts({ jointTool: state.stage === "pose" && tool === "joint", reason: loopReason(row?.member.object ?? null) });
+  setSpringSeatFacts({ reason: springSeatCommandReason(state.plate.selectedId) });
+}
+function springSeatOf(assembly: Assembly, springId: string) {
+  return (assembly.springs ?? []).find((row) => row.spring === springId);
+}
+// The seated springs' solver is Pose's as much as the clash list's: hand it over, so it is never loaded twice.
+setSpringSolver(springSolver);
+/** Each seated spring where it stands (the cheaper drag mesh while a drag is on). */
+function currentSpringOverrides(assemblies: readonly Assembly[] = liveAssemblies()) {
+  return springSolver.springOverrides(assemblies, dragging);
+}
+/** Turn a joint (and its coupled train), then stop it at any seated spring, through the solver MCP uses. */
+function turnWithSprings(base: Assembly, object: string, delta: number): { assembly: Assembly; note: string } | { reason: string } {
+  const gated = springTurn(base, object, delta, turnOptions(), springCtx());
+  if ("reason" in gated) return gated;
+  return { assembly: gated.assembly, note: [turnWords(gated.turned), ...gated.lines].filter(Boolean).join(" ") };
+}
+/** Draft state for the Joint tool's "Seat a spring" section. */
+interface SpringSeatDraft {
+  forId: string;
+  end: "from" | "to" | null;
+  from: string | null;
+  fromAt: Vec3 | null;
+  fromNormal: Vec3 | null;
+  to: string | null;
+  toAt: Vec3 | null;
+  toNormal: Vec3 | null;
+}
+let springDraft: SpringSeatDraft | null = null;
+function springDraftFor(id: string): SpringSeatDraft {
+  if (!springDraft || springDraft.forId !== id) {
+    const existing = liveAssemblies().map((a) => springSeatOf(a, id)).find(Boolean);
+    springDraft = {
+      forId: id,
+      end: null,
+      from: existing?.from.member ?? null,
+      fromAt: existing ? [...existing.from.at] as Vec3 : null,
+      // Edit seats keeps each seat's picked face, so re-picking one keeps the other's lean line.
+      fromNormal: existing?.from.normal ? [...existing.from.normal] as Vec3 : null,
+      to: existing?.to.member ?? null,
+      toAt: existing ? [...existing.to.at] as Vec3 : null,
+      toNormal: existing?.to.normal ? [...existing.to.normal] as Vec3 : null,
+    };
+  }
+  return springDraft;
+}
+/** Why Seat spring command cannot run (docs/plan-spring.md §7 Q4). Null when it can. */
+function springSeatCommandReason(id: string | null): string | null {
+  if (!id) return "Select a spring part.";
+  const name = loopNames(id);
+  if (!springOf(id)) return `${name} is not a spring: make one with New solid → Part → Spring.`;
+  const assemblies = liveAssemblies();
+  const assembly = assemblyOf(assemblies, id);
+  const member = assembly?.members.find((m) => m.object === id);
+  if (member?.joint) return `${name} turns on a ${member.joint.kind}: a seated spring has no joint.`;
+  if (assembly?.members.some((m) => m.parent === id)) return `${name} has children: a seated spring has no children.`;
+  if (!assembly && assemblies.length === 0) return "Link the parts first: the seats must be in one assembly.";
+  return null;
+}
+/** Why the "Seat spring" commit button in the Joint tool cannot run. */
+function springSeatCommitReason(id: string | null): string | null {
+  const base = springSeatCommandReason(id);
+  if (base) return base;
+  const draft = id && springDraft?.forId === id ? springDraft : null;
+  if (!draft?.from || !draft.fromAt || !draft.to || !draft.toAt) return "Pick both seat points.";
+  if (draft.from === draft.to) return `Both seats are on ${loopNames(draft.from)}: a spring stands between two parts.`;
+  return null;
+}
+/** Palette command `pose-seat-spring`: opens the Joint tool on the Seat a spring section. */
+export function runPoseSeatSpring(): void {
+  if (state.stage !== "pose") return;
+  if (!view) showPose();
+  const reason = springSeatCommandReason(state.plate.selectedId);
+  if (reason) { message = reason; renderPanel(); return; }
+  if (tool !== "joint") setTool("joint");
+  const id = state.plate.selectedId!;
+  const draft = springDraftFor(id);
+  if (!draft.from) springDraft = { ...draft, end: "from" };
+  else if (!draft.to) springDraft = { ...draft, end: "to" };
+  message = springDraft?.end === "from" ? "Click the first seat on a part." : springDraft?.end === "to" ? "Click the second seat on another part." : "";
+  renderPanel();
 }
 /** What the last Couple gears said: pairs not coupled and why, for the assembly it ran on. */
 let gearNotes: { assembly: string; lines: string[]; made?: string[] } | null = null;
@@ -340,7 +426,8 @@ async function prepareAnimation(ticket: number, signal: AbortSignal, live: Assem
     const seat = meshSeat(part.bytes) ?? 0, positions = part.sourcePos.slice();
     if (seat) for (let i = 2; i < positions.length; i += 3) positions[i] += seat;
     const chordMm = contactChord(part);
-    return [{ object: part.id, name: part.name, positions, ...(chordMm ? { chordMm } : {}) }];
+    const spring = springOf(part.id);
+    return [{ object: part.id, name: part.name, positions, ...(chordMm ? { chordMm } : {}), ...(spring ? { spring } : {}) }];
   });
   const params = animationValues(file, live);
   try {
@@ -422,10 +509,27 @@ function centre(id: string): Vec3 {
   return [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2 + (meshSeat(object.bytes) ?? 0)];
 }
 
-/** Persist an assembly and its solved model poses; never touch the bed layout or slice state. */
-function writeAssembly(assembly: Assembly, poses?: Map<string, Affine>): void {
-  session.assemblies = session.assemblies.some((row) => row.id === assembly.id) ? session.assemblies.map((row) => row.id === assembly.id ? assembly : row) : [...session.assemblies, assembly];
-  const solved = poses ?? solveAssembly(assembly, poseOf).poses;
+/**
+ * Persist an assembly and its solved model poses; never touch the bed layout or slice state. Every Pose write goes
+ * through the seated springs' gate (`springEdit`): a write that would close a spring below its stop is refused with
+ * the spring's sentence (the move paths that can, clamp before they get here), and a spring that is no longer a spring
+ * has its seats dropped with a line. False when refused.
+ */
+function writeAssembly(assembly: Assembly, poses?: Map<string, Affine>, springsChecked = false): boolean {
+  let nextAssembly = assembly;
+  // A move that came through the springs' stop already (a drag, Reach) is not solved and checked a second time.
+  if (assembly.springs?.length && !springsChecked) {
+    const gated = springEdit(liveAssemblies().find((row) => row.id === assembly.id), assembly, springCtx());
+    if ("reason" in gated) { message = gated.reason; renderPanel(); return false; }
+    nextAssembly = gated.assembly;
+    const dropped = gated.lines.filter((line) => line.startsWith("Dropped spring seats") && !message.includes(line));
+    if (dropped.length) message = [message, ...dropped].filter(Boolean).join(" ");
+  }
+  // The springs' members moved with their solve: their poses come from it, not from the caller's map.
+  const given = poses;
+  if (given && nextAssembly.springs?.length) poses = new Map([...given, ...solveAssembly(nextAssembly, (id) => given.get(id) ?? poseOf(id)).poses]);
+  session.assemblies = session.assemblies.some((row) => row.id === nextAssembly.id) ? session.assemblies.map((row) => row.id === nextAssembly.id ? nextAssembly : row) : [...session.assemblies, nextAssembly];
+  const solved = poses ?? solveAssembly(nextAssembly, poseOf).poses;
   state.plate = { ...state.plate, objects: state.plate.objects.map((part) => {
     const pose = solved.get(part.id);
     if (!pose || samePose(modelPoseOf(part), pose)) return part;
@@ -437,16 +541,18 @@ function writeAssembly(assembly: Assembly, poses?: Map<string, Affine>): void {
   markProjectDirty();
   if (dragging) syncPose();
   else refreshPoseConsumers();
+  return true;
 }
 function refreshPoseConsumers(): void {
   syncAssemblyView();
   refreshObjectList();
   fx.refreshModelContext?.();
 }
-function editAssembly(assembly: Assembly): void {
+function editAssembly(assembly: Assembly): boolean {
   noteEdit();
-  writeAssembly(assembly);
+  if (!writeAssembly(assembly)) { cancelEdit(); return false; }
   flushEdit();
+  return true;
 }
 function replaceMember(assembly: Assembly, member: Member): void {
   const next = withMember(assembly, member);
@@ -457,10 +563,18 @@ function poseMove(event: MoveEvent): void {
   if (tool !== "move") return;
   if (event.phase === "start" || event.phase === "change") dragging = true;
   onPoseMove(event);
+  // A seated spring that stopped or refused this move says so on the status line.
+  const line = takeSpringLine();
+  if (line !== null) { message = line; if (!dragging) renderPanel(); }
   if (event.phase === "end" || event.phase === "cancel") {
     dragging = false;
     syncPose();
   }
+}
+/** The line a typed or aligned Move left (a spring that stopped or refused it), on the status line. */
+function noteMoveSpringLine(): void {
+  const line = takeSpringLine();
+  if (line !== null) { message = line; renderPanel(); }
 }
 function setTool(next: Tool): void {
   stopAnimation();
@@ -474,6 +588,8 @@ function setTool(next: Tool): void {
   chainSelected = false;
   linkParent = null;
   if (loopDraft?.arm) loopDraft = { ...loopDraft, arm: null };
+  // Esc (Select) and any other tool leave a half-picked seat as it was, but stop waiting for its next click.
+  if (springDraft?.end) springDraft = { ...springDraft, end: null };
   message = next === "link" ? "Choose the parent, then its child." : next === "reach" ? (plantArmed ? "Click a point to plant." : "Drag a point on a jointed part.") : next === "joint" ? "Select a linked part, then click its cylindrical face. Shift-click a mesh to snap its pivot." : next === "move" ? "Drag a part in design space. Right-drag turns it. Alt turns snap off. Shift snaps to 1 mm and 15°." : "";
   const nudge = document.querySelector<HTMLElement>("#gizmoNudge");
   if (nudge && state.stage === "pose") nudge.hidden = next !== "move" || !state.plate.selectedId;
@@ -601,17 +717,97 @@ async function pickLoopPoint(id: string, hit: PoseHit): Promise<void> {
     if (serial === pickSerial) { message = `Could not read the point: ${error instanceof Error ? error.message : String(error)}`; renderPanel(); }
   }
 }
+async function pickSpringSeatPoint(id: string, hit: PoseHit): Promise<void> {
+  const selectedId = state.plate.selectedId;
+  if (!sceneShift || !selectedId || !springDraft || springDraft.forId !== selectedId || !springDraft.end) return;
+  const end = springDraft.end;
+  if (id === selectedId) { message = `A seat is on another part, not on ${loopNames(selectedId)}.`; renderPanel(); return; }
+  const other = end === "from" ? springDraft.to : springDraft.from;
+  if (other && other === id) { message = `Both seats are on ${loopNames(id)}: a spring stands between two parts.`; renderPanel(); return; }
+  const object = state.plate.objects.find((part) => part.id === id);
+  if (!object) return;
+  const serial = ++pickSerial;
+  const inverse = inversePose(modelPoseOf(object));
+  const sceneInverse = inversePose(sceneShift);
+  const localPoint = (point: readonly number[]): Vec3 => applyPose(inverse, applyPose(sceneInverse, point));
+  const triLocal = hit.triangle.map(localPoint);
+  let triNormal: Vec3 | null = null;
+  if (triLocal.length === 3) {
+    const u: Vec3 = [triLocal[1]![0] - triLocal[0]![0], triLocal[1]![1] - triLocal[0]![1], triLocal[1]![2] - triLocal[0]![2]];
+    const v: Vec3 = [triLocal[2]![0] - triLocal[0]![0], triLocal[2]![1] - triLocal[0]![1], triLocal[2]![2] - triLocal[0]![2]];
+    const n: Vec3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const len = Math.hypot(...n);
+    if (len > 1e-12) triNormal = [n[0] / len, n[1] / len, n[2] / len];
+  }
+  message = "Reading the seat point…";
+  renderPanel();
+  try {
+    const solid = object.modelTree || object.brep || /\.(step|stp)$/i.test(object.fileName) ? await (await loadModel()).poseSolid(object) : null;
+    if (serial !== pickSerial || state.stage !== "pose" || tool !== "joint" || springDraft?.forId !== selectedId || springDraft.end !== end) return;
+    let at: Vec3 | undefined;
+    let normal: Vec3 | null = triNormal;
+    if (typeof solid === "string") { message = solid; renderPanel(); return; }
+    if (solid) {
+      const origin = localPoint(hit.ray.origin);
+      const direction = turnDir(inverse, turnDir(sceneInverse, hit.ray.direction));
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(solid.positions, 3));
+      const material = new THREE.MeshBasicMaterial();
+      const mesh = new THREE.Mesh(geometry, material);
+      const ray = new THREE.Raycaster(new THREE.Vector3(...origin), new THREE.Vector3(...direction));
+      const hitOnSolid = ray.intersectObject(mesh, false)[0];
+      const faceIndex = hitOnSolid?.faceIndex;
+      geometry.dispose(); material.dispose();
+      const pickedFace = faceIndex == null ? undefined : solid.triangles[faceIndex];
+      const hitAt: Vec3 | null = hitOnSolid ? [hitOnSolid.point.x, hitOnSolid.point.y, hitOnSolid.point.z] : null;
+      // The seat snaps as Close a loop snaps (a hole, a circular edge, a cylinder's axis) and lies on the face clicked.
+      const picked = pickedFace === undefined || !hitAt ? null : pickSeatFace(solid, pickedFace, hitAt);
+      if (picked) {
+        at = picked.at;
+        normal = picked.normal;
+      } else {
+        at = hitAt ?? localPoint(hit.point);
+      }
+    } else if (hit.shift) {
+      const vertices = triLocal;
+      const candidates = [...vertices, ...vertices.map((v, i) => v.map((n, k) => (n + vertices[(i + 1) % vertices.length]![k]!) / 2) as Vec3), centre(id)];
+      const here = localPoint(hit.point);
+      candidates.sort((a, b) => Math.hypot(...a.map((v, i) => v - here[i]!)) - Math.hypot(...b.map((v, i) => v - here[i]!)));
+      at = candidates[0];
+    } else {
+      at = localPoint(hit.point);
+    }
+    if (!at || !springDraft || springDraft.forId !== selectedId) return;
+    if (end === "from") springDraft = { ...springDraft, from: id, fromAt: at, fromNormal: normal, end: springDraft.to ? null : "to" };
+    else springDraft = { ...springDraft, to: id, toAt: at, toNormal: normal, end: null };
+    const marked = document.querySelector<HTMLCanvasElement>("#pose");
+    if (marked) marked.dataset.springSeatPoint = `${end}:${id}`;
+    message = end === "from"
+      ? (springDraft.end === "to" ? `From seat on ${loopNames(id)}. Now click the second seat on another part.` : `From seat on ${loopNames(id)}.`)
+      : `To seat on ${loopNames(id)}.`;
+    // Redraw, not only the panel: the picked point is marked in the view.
+    syncPose();
+  } catch (error) {
+    if (serial === pickSerial) { message = `Could not read the seat point: ${error instanceof Error ? error.message : String(error)}`; renderPanel(); }
+  }
+}
 function pick(id: string | null, hit?: PoseHit): void {
   if (!id) return;
   stopAnimation();
+  if (tool === "joint" && hit && springDraft?.end && springDraft.forId === state.plate.selectedId) { void pickSpringSeatPoint(id, hit); return; }
   if (tool === "joint" && hit && loopDraft?.arm && loopDraft.forId === state.plate.selectedId) { void pickLoopPoint(id, hit); return; }
   if (tool === "link") {
     if (!linkParent) { linkParent = id; message = "Now choose the child."; fx.selectPlateObject(id); syncPose(); return; }
     const parent = linkParent;
     linkParent = null;
+    // A seated spring is not linked as a child; one given a child drops its seats with a line (docs/plan-spring.md §3).
+    const springRule = springLink(liveAssemblies(), id, parent, springCtx());
+    if ("refuse" in springRule) { message = springRule.refuse; renderPanel(); return; }
     message = "Linked. Both parts kept their positions.";
     const refused = linkAssemblyParts(id, parent);
     if (refused) { message = refused; renderPanel(); return; }
+    const dropped = takeSpringLine();
+    if (dropped) { message = `${message} ${dropped}`; springDraft = null; }
     syncPose();
     return;
   }
@@ -629,15 +825,34 @@ function turn(event: TurnEvent): void {
   // A slide's delta is millimetres along its axis. trainTurn clamps it and turns a pinion a rack drives.
   if ((joint.kind === "hinge" || joint.kind === "slide") && dragAssembly) {
     // A coupled hinge turns its gear train with it (docs/plan-gear-coupling.md); a locked one says why and stays.
-    const train = trainTurn(dragAssembly, dragStart.object, event.delta, turnOptions());
+    // With a seated spring, each event turns on from where the last one was let go (the stop scan then looks only at
+    // this event's step); without one, from the drag's start, as before.
+    const live = dragAssembly.springs?.length ? row.assembly : dragAssembly;
+    const done = live === dragAssembly ? 0 : jointAt(row.member.joint) - jointAt(dragStart.joint);
+    const train = turnWithSprings(live, dragStart.object, event.delta - done);
     if ("reason" in train) { message = train.reason; renderPanel(); return; }
-    message = turnWords(train);
-    writeAssembly(train.assembly); return;
+    message = train.note;
+    writeAssembly(train.assembly, undefined, true); return;
   }
   const turned = joint.kind === "hinge" ? turnHinge(dragStart, event.delta) : turnBall(dragStart, axis, event.delta, centre(row.member.object));
   if ("reason" in turned) { message = turned.reason; renderPanel(); return; }
   const next = withMember(row.assembly, turned);
   if ("reason" in next) { message = next.reason; return; }
+  if (dragAssembly?.springs?.length) {
+    // A ball drag is stopped by a seated spring as a turn is: the drag's angle is bisected back to the last one every
+    // spring allows (docs/plan-spring.md §3).
+    const start = dragAssembly, from = dragStart, at = centre(row.member.object);
+    const gated = springMove(start, (t) => {
+      const part = joint.kind === "hinge" ? turnHinge(from, event.delta * t) : turnBall(from, axis, event.delta * t, at);
+      if ("reason" in part) return null;
+      const there = withMember(start, part);
+      return "reason" in there ? null : there;
+    }, row.member.object, springCtx());
+    if ("reason" in gated) { message = gated.reason; renderPanel(); return; }
+    message = [gated.stopped, ...gated.lines].filter(Boolean).join(" ");
+    writeAssembly(gated.assembly, undefined, true);
+    return;
+  }
   writeAssembly(next);
 }
 
@@ -710,6 +925,10 @@ function noteReach(target: Vec3, result: { anchor: string; point: Vec3; distance
 function reach(event: ReachEvent): boolean | void {
   if (event.phase === "start") {
     if (plantArmed) { placePlant(event); return false; }
+    // A seated spring follows its seats: it is never grabbed and dragged itself (docs/plan-spring.md §3).
+    const seatHome = assemblyOf(liveAssemblies(), event.object);
+    const seat = seatHome?.springs?.find((row) => row.spring === event.object);
+    if (seatHome && seat) { message = springKeySentence(seatHome, seat, loopNames, poseOf); renderPanel(); return false; }
     if (plants.length === 0) {
       if (!sceneShift) return false;
       if (event.object !== state.plate.selectedId) fx.selectPlateObject(event.object);
@@ -770,25 +989,56 @@ function reach(event: ReachEvent): boolean | void {
   }
   if (!reachStart) return;
   const target = applyPose(inversePose(reachStart.shift), event.target);
+  const begun = reachStart;
+  // A seated spring stops a Reach as it stops a turn (docs/plan-spring.md §3), through the shared bisection: the target
+  // is moved back along the line from where the grabbed point stood to the last one every spring allows, as
+  // model_place {reach} does.
+  const sprung = <R extends { assembly: Assembly; poses: Map<string, Affine> }>(startAssembly: Assembly, startPoses: ReadonlyMap<string, Affine>, solve: (to: Vec3) => R | { reason: string }): { result: R; stopped?: string; lines: string[] } | { reason: string } => {
+    const whole = solve(target);
+    if ("reason" in whole) return whole;
+    if (!startAssembly.springs?.length) return { result: whole, lines: [] };
+    const grabbed = startPoses.get(begun.object);
+    const from = grabbed ? applyPose(grabbed, begun.at) : target;
+    const toward = (t: number): Vec3 => [0, 1, 2].map((k) => from[k]! + (target[k]! - from[k]!) * t) as Vec3;
+    const tried = new Map<number, R>();
+    const ctx = { ...springCtx(), poseOf: (id: string) => startPoses.get(id) ?? poseOf(id) };
+    const gated = springMove(startAssembly, (t) => {
+      const one = t >= 1 ? whole : solve(toward(t));
+      if ("reason" in one) return null;
+      tried.set(t, one);
+      return one.assembly;
+    }, begun.object, ctx, true);
+    if ("reason" in gated) return gated;
+    const kept = gated.fraction === undefined || gated.fraction >= 1 ? whole : tried.get(gated.fraction) ?? solve(toward(gated.fraction));
+    if ("reason" in kept) return kept;
+    return { result: { ...kept, assembly: gated.assembly }, ...(gated.stopped ? { stopped: gated.stopped } : {}), lines: gated.lines };
+  };
   if (plants.length === 0) {
-    const result = solvePose(reachStart.assembly, (id) => reachStart?.poses.get(id), reachStart.object, reachStart.at, target, (id) => reachStart?.centres.get(id));
-    if ("reason" in result) { message = result.reason; return; }
+    const answer = sprung(begun.assembly, begun.poses, (to) => solvePose(begun.assembly, (id) => begun.poses.get(id), begun.object, begun.at, to, (id) => begun.centres.get(id)));
+    if ("reason" in answer) { message = answer.reason; return; }
+    const result = answer.result;
     reachDistance = result.distance;
-    reachStopped = null;
+    reachStopped = [answer.stopped, ...answer.lines].filter(Boolean).join(" ") || null;
     noteReach(target, result);
-    writeAssembly(result.assembly, result.poses);
+    writeAssembly(result.assembly, result.poses, true);
     return;
   }
-  const start = reachStart.held ?? reachStart;
-  const result = solvePlanted(start.assembly, (id) => start.poses.get(id), reachStart.object, reachStart.at, target, plants, (id) => reachStart?.centres.get(id), loopNames);
-  if ("reason" in result) { message = result.reason; return; }
+  const start = begun.held ?? begun;
+  const answer = sprung(start.assembly, start.poses, (to) => {
+    const one = solvePlanted(start.assembly, (id) => start.poses.get(id), begun.object, begun.at, to, plants, (id) => begun.centres.get(id), loopNames);
+    if ("reason" in one) return one;
+    const poses = new Map(start.poses);
+    for (const [id, pose] of one.poses) poses.set(id, structuredClone(pose));
+    return { ...one, poses };
+  });
+  if ("reason" in answer) { message = answer.reason; return; }
+  const result = answer.result;
+  const poses = result.poses;
   reachDistance = result.distance;
-  reachStopped = "stopped" in result && result.stopped ? result.stopped : null;
-  const poses = new Map(start.poses);
-  for (const [id, pose] of result.poses) poses.set(id, structuredClone(pose));
-  reachStart.held = { assembly: structuredClone(result.assembly), poses };
+  reachStopped = [("stopped" in result && result.stopped) || null, answer.stopped, ...answer.lines].filter(Boolean).join(" ") || null;
+  begun.held = { assembly: structuredClone(result.assembly), poses };
   noteReach(target, result);
-  writeAssembly(result.assembly, poses);
+  writeAssembly(result.assembly, poses, true);
 }
 
 function mount(): PoseView | null {
@@ -856,10 +1106,16 @@ export function showPose(): void {
 export function syncPose(): void {
   if (!view || state.stage !== "pose") return;
   const { bedX, bedY, bedZ } = state.profile;
-  const placed = assembledParts(bedX, bedY, sceneShift);
-  sceneShift ??= placed.shift;
   const assemblies = liveAssemblies();
-  if (!dragging) lastClashes = assemblies.length ? new Set(assemblyClashes().flatMap((row) => [row.a, row.b])) : new Set<string>();
+  const springState = currentSpringOverrides(assemblies);
+  // A hand move that a seated spring stopped or refused (the rail's nudge, the Move tool, Link) says so here, and so
+  // does a spring whose mesh at its length did not build.
+  const springLine = takeSpringLine();
+  if (springLine !== null) message = springLine;
+  for (const line of springState.failed) if (!message.includes(line)) message = [message, line].filter(Boolean).join(" ");
+  const placed = assembledParts(bedX, bedY, sceneShift, springState.overrides);
+  sceneShift ??= placed.shift;
+  if (!dragging) lastClashes = assemblies.length ? new Set(assemblyClashes(springState.overrides).flatMap((row) => [row.a, row.b])) : new Set<string>();
   const clashing = lastClashes;
   const row = selected();
   const object = row && state.plate.objects.find((part) => part.id === row.member.object);
@@ -883,6 +1139,21 @@ export function syncPose(): void {
     marks.push({ pivot: applyPose(sceneShift, applyPose(pose, joint.pivot)), ...(joint.kind === "hinge" ? { axis: turnDir(pose, joint.axis) } : {}) });
   }
   if (tool === "reach" && sceneShift) plants.forEach((plant, index) => marks.push({ pivot: applyPose(sceneShift!, plant.world), plant: index }));
+  // The selected spring's seat points: the ones picked for the draft, else where it is seated (docs/plan-spring.md §7).
+  let seatMarks = 0;
+  const springId = state.plate.selectedId;
+  if (sceneShift && springId && springOf(springId)) {
+    const draft = springDraft?.forId === springId ? springDraft : null;
+    const seated = assemblies.map((row) => springSeatOf(row, springId)).find(Boolean);
+    const ends: [string | null | undefined, Vec3 | null | undefined][] = draft ? [[draft.from, draft.fromAt], [draft.to, draft.toAt]] : seated ? [[seated.from.member, seated.from.at], [seated.to.member, seated.to.at]] : [];
+    for (const [member, at] of ends) {
+      const pose = member && at ? poseOf(member) : undefined;
+      if (!pose || !at) continue;
+      marks.push({ pivot: applyPose(sceneShift, applyPose(pose, at)) });
+      seatMarks += 1;
+    }
+  }
+  const frame = animation?.result.frames[animation.clock.frame(performance.now())];
   const poseCanvas = document.querySelector<HTMLCanvasElement>("#pose");
   if (poseCanvas) {
     let gap = 0;
@@ -896,19 +1167,39 @@ export function syncPose(): void {
     else delete poseCanvas.dataset.loopGap;
     if (tool === "reach" && plants.length) poseCanvas.dataset.plants = JSON.stringify(plants);
     else delete poseCanvas.dataset.plants;
+    if (seatMarks) poseCanvas.dataset.springSeatMarks = String(seatMarks);
+    else delete poseCanvas.dataset.springSeatMarks;
+    if (frame) {
+      if (frame.springs?.size) {
+        poseCanvas.dataset.springLengths = JSON.stringify(Object.fromEntries([...frame.springs].map(([id, s]) => [id, Math.round(s.length * 100) / 100])));
+      } else delete poseCanvas.dataset.springLengths;
+    } else if (springState.solvedById.size) {
+      poseCanvas.dataset.springLengths = JSON.stringify(Object.fromEntries([...springState.solvedById].map(([id, s]) => [id, Math.round(s.length * 100) / 100])));
+    } else {
+      delete poseCanvas.dataset.springLengths;
+    }
   }
   view.setBed(bedX, bedY, bedZ);
   // Drawing only: a part with a solid and no normals yet asks for them once, when the app is idle.
   warmShadingLater();
-  const frame = animation?.result.frames[animation.clock.frame(performance.now())];
+  const keep = new Set<Float32Array>(springState.keep);
   const shown = frame && sceneShift ? placed.parts.map((part) => {
     const pose = frame.poses.get(part.id), object = state.plate.objects.find((item) => item.id === part.id);
     if (!pose || !object) return part;
+    // A frame keeps only each spring's length; its mesh is made here, as it is drawn, through the byte-capped cache.
+    const frameSpring = frame.springs?.get(part.id);
+    const params = frameSpring ? springOf(part.id) : null;
+    // Played with the cheaper mesh: a 100-coil spring's full mesh is 4 MB a length.
+    const mesh = frameSpring && params ? springSolver.springMeshAt(part.id, frameSpring.length, true) : null;
+    if (mesh) {
+      keep.add(mesh);
+      return { ...part, positions: mesh, matrix: thenPose(pose, sceneShift!) };
+    }
     const seated = thenPose(seatLift(meshSeat(object.bytes) ?? 0), pose);
     return { ...part, matrix: thenPose(seated, sceneShift!) };
   }) : placed.parts;
   const glass = new Set(state.plate.objects.filter((item) => item.glass).map((item) => item.id));
-  view.setScene({ parts: shown, ...(glass.size ? { glass } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, clashing: frame ? new Set() : clashing, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(glass.size ? { glass } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, clashing: frame ? new Set() : clashing, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();
@@ -1141,12 +1432,19 @@ function fillPanel(panel: HTMLElement): void {
   if (!row) {
     // A gear in no assembly: Couple gears makes its train (docs/plan-gear-kinds.md, stage 1).
     freeGearSection(panel);
-    if (tool === "joint") loopSection(panel, null);
+    if (state.plate.selectedId && springOf(state.plate.selectedId)) {
+      springStatusSection(panel, null, state.plate.selectedId);
+    }
+    if (tool === "joint") {
+      springSeatSection(panel, state.plate.selectedId);
+      loopSection(panel, null);
+    }
     return;
   }
   addText(panel, "h3", state.plate.objects.find((item) => item.id === row.member.object)?.name ?? row.member.object);
   const parentName = state.plate.objects.find((item) => item.id === row.member.parent)?.name;
   addText(panel, "p", parentName ? `Parent: ${parentName}` : turnsOnPlate(row.member) ? "Assembly root (turns on the plate)" : "Assembly root (fixed)");
+  if (springOf(row.member.object)) springStatusSection(panel, row.assembly, row.member.object);
   gearSection(panel, row.assembly);
   if (coupleDraftFor !== row.member.object) { coupleDraft = { ...EMPTY_DRAFT }; coupleNote = null; coupleDraftFor = row.member.object; }
   couplingSection(panel, row.assembly, row.member);
@@ -1173,7 +1471,10 @@ function fillPanel(panel: HTMLElement): void {
     } else field(panel, "Cone °", "cone", joint.cone, "Free");
   }
   fromContactSection(panel, row.assembly, row.member);
-  if (tool === "joint") loopSection(panel, row);
+  if (tool === "joint") {
+    springSeatSection(panel, row.member.object);
+    loopSection(panel, row);
+  }
   contactSection(panel, row.assembly, row.member);
   const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
   button(actions, "Rest", "rest"); button(actions, "Make rest", "make-rest"); button(actions, "Undo", "undo"); button(actions, "Redo", "redo");
@@ -1274,6 +1575,122 @@ function dropLoop(id: string): void {
   if ("reason" in result) { message = result.reason; renderPanel(); return; }
   message = "Loop removed.";
   editAssembly(result.assembly);
+}
+/** "solid at 9.00 mm", or "coils touch at 24.01 mm, before solid height 24.00 mm" (src/pose-springs.ts springStopWords). */
+function stopShort(solved: SolvedSpring): string {
+  const words = springStopWords(solved);
+  return words.startsWith(" is ") ? words.slice(4) : words.slice(3).replace("its solid height", "solid height");
+}
+/** Selected spring's live sizing & seat status in Pose (docs/plan-spring.md §7, §8). */
+function springStatusSection(panel: HTMLElement, assembly: Assembly | null, springId: string): void {
+  const box = document.createElement("div"); box.dataset.poseSpring = "status"; panel.append(box);
+  addText(box, "h3", "Spring");
+  const seat = assembly ? springSeatOf(assembly, springId) : undefined;
+  if (!assembly || !seat) {
+    addText(box, "p", "Not seated. Open Joint (J) to seat it between two parts.");
+    if (tool !== "joint") {
+      const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+      const seatBtn = button(actions, "Seat spring", "seat-spring");
+      const reason = springSeatCommandReason(springId);
+      if (reason) { seatBtn.setAttribute("aria-disabled", "true"); seatBtn.classList.add("is-disabled"); seatBtn.dataset.tip = `Seat spring.\n${reason}`; seatBtn.title = reason; }
+      else seatBtn.dataset.tip = "Seat this spring between two parts in the Joint tool.";
+    }
+    return;
+  }
+  const solved = solveSprings(assembly, poseOf, springOf).springs.find((s) => s.spring === springId);
+  if (!solved) return;
+  const fromName = loopNames(seat.from.member);
+  const toName = loopNames(seat.to.member);
+  addText(box, "p", `Seats: ${fromName} → ${toName}`);
+  const rateTag = solved.rateFrom === "typed" ? "" : " in steel";
+  let line: string;
+  if (solved.freeGap > 0) {
+    line = `${loopNames(springId)} is free: ${solved.freeGap.toFixed(2)} mm off ${toName}. ${solved.length.toFixed(2)} mm, coil gap ${solved.coilGap.toFixed(2)} mm, 0.0 N${rateTag}.`;
+  } else {
+    const compressed = Math.max(0, solved.freeLength - solved.length);
+    const travel = solved.belowMin
+      ? `below minimum working length ${solved.minLength.toFixed(2)} mm (${stopShort(solved)})`
+      : `${solved.travelLeft.toFixed(2)} mm travel left (${stopShort(solved)})`;
+    line = `${solved.length.toFixed(2)} mm (${compressed.toFixed(2)} mm compressed), coil gap ${solved.coilGap.toFixed(2)} mm, ${travel}, ${solved.force.toFixed(1)} N${rateTag}.`;
+  }
+  const statusP = addText(box, "p", line, solved.belowMin ? "warn-text" : undefined);
+  statusP.dataset.poseSpringLine = "";
+  // The seats picked on faces that lean more than 3 degrees off the axis (docs/plan-spring.md §3: "the line says so").
+  const solvedPoses = solveAssembly(assembly, poseOf).poses;
+  for (const lean of springLeanLines(seat, solved, (id) => solvedPoses.get(id) ?? poseOf(id), loopNames)) addText(box, "p", lean, "warn-text").dataset.poseSpringLean = "";
+  const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+  const edit = button(actions, "Edit seats", "seat-spring");
+  edit.dataset.tip = "Edit this spring's seats in the Joint tool.";
+  const remove = button(actions, "Remove seats", "remove-spring-seats");
+  remove.dataset.tip = "Remove this spring's seats (Ctrl+Z undoes).";
+}
+/** Seat a spring, in the Joint tool beside Close a loop (docs/plan-spring.md §7). */
+function springSeatSection(panel: HTMLElement, springId: string | null): void {
+  const box = document.createElement("div"); box.dataset.poseSpring = "seat-section"; panel.append(box);
+  addText(box, "h3", "Seat a spring");
+  // Shown in the Joint tool whatever is selected, disabled with its reason when the selection cannot be seated
+  // (docs/plan-spring.md §7, question 4).
+  const cannot = springSeatCommandReason(springId);
+  if (cannot || !springId) {
+    const disabled = (parent: HTMLElement, label: string, action: string) => {
+      const one = button(parent, label, action);
+      one.setAttribute("aria-disabled", "true");
+      one.classList.add("is-disabled");
+      one.dataset.tip = `${label}.\n${cannot ?? ""}`;
+      one.title = cannot ?? "";
+      return one;
+    };
+    disabled(box, "Pick from seat", "spring-end").dataset.springEnd = "from";
+    disabled(box, "Pick to seat", "spring-end").dataset.springEnd = "to";
+    const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+    disabled(actions, "Seat spring", "commit-spring-seat");
+    return;
+  }
+  const draft = springDraftFor(springId);
+  const fromBtn = button(box, "Pick from seat", "spring-end");
+  fromBtn.dataset.springEnd = "from";
+  fromBtn.setAttribute("aria-pressed", String(draft.end === "from"));
+  addText(box, "p", draft.from && draft.fromAt ? `From ${loopNames(draft.from)}: ${fmt3(draft.fromAt)}` : "Click the first seat on a part.");
+  const toBtn = button(box, "Pick to seat", "spring-end");
+  toBtn.dataset.springEnd = "to";
+  toBtn.setAttribute("aria-pressed", String(draft.end === "to"));
+  addText(box, "p", draft.to && draft.toAt ? `To ${loopNames(draft.to)}: ${fmt3(draft.toAt)}` : "Click the second seat on another part.");
+  const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+  const commit = button(actions, "Seat spring", "commit-spring-seat");
+  const reason = springSeatCommitReason(springId);
+  if (reason) {
+    commit.setAttribute("aria-disabled", "true");
+    commit.classList.add("is-disabled");
+    commit.dataset.tip = `Seat spring.\n${reason}`;
+    commit.title = reason;
+  } else {
+    commit.dataset.tip = "Seat this spring between the two picked points.";
+  }
+}
+function commitSpringSeat(): void {
+  const springId = state.plate.selectedId;
+  if (!springId) return;
+  const reason = springSeatCommitReason(springId);
+  if (reason) { message = reason; renderPanel(); return; }
+  const draft = springDraft;
+  if (!draft || draft.forId !== springId || !draft.from || !draft.fromAt || !draft.to || !draft.toAt) return;
+  const assemblies = liveAssemblies();
+  const res = seatSpring(assemblies, { spring: springId, from: draft.from, fromAt: draft.fromAt, to: draft.to, toAt: draft.toAt, fromNormal: draft.fromNormal, toNormal: draft.toNormal }, springOf, loopNames, poseOf);
+  if ("reason" in res) { message = res.reason; renderPanel(); return; }
+  // A seat picked on a face more than 3 degrees off the axis says so here, and on the panel line while it stays so.
+  const warnings = springLeanLines(res.seat, res.solved, poseOf, loopNames);
+  message = [springNote(res.solved, loopNames), ...warnings].filter(Boolean).join(" ");
+  springDraft = { ...draft, end: null };
+  if (editAssembly(res.assembly)) delete document.querySelector<HTMLCanvasElement>("#pose")?.dataset.springSeatPoint;
+}
+function dropSpringSeat(): void {
+  const row = selected();
+  if (!row) return;
+  const res = removeSpringSeats(row.assembly, row.member.object, loopNames);
+  if ("reason" in res) { message = res.reason; renderPanel(); return; }
+  message = `${loopNames(row.member.object)}'s seats removed.`;
+  springDraft = null;
+  if (editAssembly(res.assembly)) delete document.querySelector<HTMLCanvasElement>("#pose")?.dataset.springSeatPoint;
 }
 function massSection(panel: HTMLElement, assembly: Assembly, object: string): void {
   const moving = movingBody(assembly, object);
@@ -1605,6 +2022,11 @@ async function solveContact(job: ContactJob): Promise<ContactJobReply> {
     worker.postMessage(job, job.parts.map((part) => part.positions.buffer as ArrayBuffer));
   });
 }
+/** The seated springs' numbers a contact search draws them at each pose's length with (docs/plan-spring.md §4). */
+function contactSprings(assembly: Assembly): { springs?: [string, SpringParams][] } {
+  const rows = (assembly.springs ?? []).flatMap((row) => { const params = springOf(row.spring); return params ? [[row.spring, params] as [string, SpringParams]] : []; });
+  return rows.length ? { springs: rows } : {};
+}
 /** Plate meshes in their CAD frames, up by their seat, as Until contact and From contact hand them to the worker. */
 function contactParts(assembly: Assembly): ContactJob["parts"] {
   return assembly.members.flatMap((member) => {
@@ -1628,7 +2050,7 @@ async function untilContact(dir: 1 | -1): Promise<void> {
   const nameOf = (id: string) => state.plate.objects.find((part) => part.id === id)?.name ?? id;
   const parts = contactParts(assembly);
   const poses = assembly.members.flatMap((member) => { const pose = poseOf(member.object); return pose ? [[member.object, pose] as [string, Affine]] : []; });
-  const job: ContactJob = { id: ++contactJob, assembly: structuredClone(assembly), poses, parts, object, dir, names: assembly.members.map((member) => [member.object, nameOf(member.object)]) };
+  const job: ContactJob = { id: ++contactJob, assembly: structuredClone(assembly), poses, parts, object, dir, names: assembly.members.map((member) => [member.object, nameOf(member.object)]), ...contactSprings(assembly) };
   contactBusy = true; contactNote = null; contactExact = null; renderPanel();
   let reply: ContactJobReply;
   try {
@@ -1656,8 +2078,14 @@ async function untilContact(dir: 1 | -1): Promise<void> {
   const solidOf = (id: string) => { const part = state.plate.objects.find((item) => item.id === id); return !!part && contactChord(part) !== undefined; };
   const offer = (answer.boundMm ?? 0) > 0 && fx.isTauri() && solidOf(pair.moving) && solidOf(pair.other);
   const before = structuredClone(assembly);
-  editAssembly(answer.assembly);
-  if (offer) { contactExact = { object, before, after: JSON.stringify(liveAssemblies().find((item) => item.id === assembly.id)), answer }; renderPanel(); }
+  // A seated spring that goes solid before the contact stops the joint there, through the shared solver, as
+  // model_place {until} does: the line says where it stopped and that the contact was not reached.
+  const gated = springTurn(assembly, answer.body, answer.value - answer.from, turnOptions(), springCtx(), { assembly: answer.assembly, angles: answer.angles, clamped: false });
+  if ("reason" in gated) { contactNote = { object, text: gated.reason }; renderPanel(); return; }
+  if (gated.stopped) contactNote = { object, text: [gated.stopped, `${nameOf(pair.moving)} would touch ${nameOf(pair.other)} at ${at(answer.value)}, past that stop.`, ...gated.lines].join(" ") };
+  else if (gated.lines.length) contactNote = { object, text: [contactNote.text, ...gated.lines].join(" ") };
+  if (!editAssembly(gated.assembly)) return;
+  if (offer && !gated.stopped) { contactExact = { object, before, after: JSON.stringify(liveAssemblies().find((item) => item.id === assembly.id)), answer }; renderPanel(); }
 }
 /** The palette's From contact, and the Joint panel's button. Opens the Joint tool, then runs the search. */
 export function runPoseFromContact(): void {
@@ -1692,7 +2120,7 @@ async function fromContact(): Promise<void> {
   try {
     for (const dir of dirs) {
       const poses = assembly.members.flatMap((member) => { const pose = poseOf(member.object); return pose ? [[member.object, pose] as [string, Affine]] : []; });
-      const job: ContactJob = { id: ++contactJob, assembly: structuredClone(assembly), poses, parts: contactParts(assembly), object, dir, names: assembly.members.map((member) => [member.object, nameOf(member.object)]) };
+      const job: ContactJob = { id: ++contactJob, assembly: structuredClone(assembly), poses, parts: contactParts(assembly), object, dir, names: assembly.members.map((member) => [member.object, nameOf(member.object)]), ...contactSprings(assembly) };
       const reply = await solveContact(job);
       answers.set(dir, reply.answer);
       times.push(`${dir}:${Math.round(reply.ms)}`);
@@ -1744,10 +2172,13 @@ async function exactContact(): Promise<void> {
   const measure = async (value: number): Promise<KernelVerdict | { reason: string }> => {
     const turned = trainTurn(held.before, answer.body, value - answer.from, turnOptions());
     if ("reason" in turned) return { reason: turned.reason };
-    const poses = solveAssembly(turned.assembly, poseOf).poses;
+    // A seated spring is measured as its solid at the length its seats give it there (docs/plan-spring.md §4).
+    const sprung = turned.assembly.springs?.length ? solveSprings(turned.assembly, poseOf, springOf) : null;
+    const poses = solveAssembly(sprung?.assembly ?? turned.assembly, poseOf).poses;
     const pa = poses.get(a.id), pb = poses.get(b.id);
     if (!pa || !pb) return { reason: "Both parts need a pose in the assembly." };
-    const volume = await model.commonVolume(a.id, b.id, [pa, pb]);
+    const springsAt = new Map((sprung?.springs ?? []).flatMap((row) => { const params = springOf(row.spring); return params ? [[row.spring, { pose: row.worldPose, spring: { params, length: row.length } }] as const] : []; }));
+    const volume = await model.commonVolume(a.id, b.id, [pa, pb], springsAt);
     if (typeof volume === "string") return { reason: volume };
     return { verdict: volume === 0 ? "clear" : exactVerdict(volume, volumes), volumeMm3: Math.round(volume * 1000) / 1000 };
   };
@@ -1772,11 +2203,11 @@ async function exactContact(): Promise<void> {
     contactNote = { object, text: `The kernel finds ${kernel.meshAnswer.volumeMm3} mm³ shared at the facets' contact (${at(kernel.meshValue)}) and found no pose it calls clear within ${checks}. Nothing moved: the pose stays at ${at(answer.value)}.` };
     renderPanel(); return;
   }
-  const turned = trainTurn(held.before, answer.body, kernel.value - answer.from, turnOptions());
+  const turned = turnWithSprings(held.before, answer.body, kernel.value - answer.from);
   if ("reason" in turned) { contactNote = { object, text: turned.reason }; renderPanel(); return; }
   const there = kernel.at.verdict === "clear" ? "no shared volume" : `${kernel.at.volumeMm3} mm³ shared, a touch`;
   const short = kernel.backedOff > 0 ? `, ${at(kernel.backedOff)} short of the facets' contact` : ", at the facets' own contact";
-  contactNote = { object, text: `${nameOf(pair.moving)} meets ${nameOf(pair.other)} at ${at(kernel.value)} by the kernel: ${there} there${short} (${checks}).` };
+  contactNote = { object, text: [`${nameOf(pair.moving)} meets ${nameOf(pair.other)} at ${at(kernel.value)} by the kernel: ${there} there${short} (${checks}).`, turned.note].filter(Boolean).join(" ") };
   editAssembly(turned.assembly);
 }
 /** The assembly's gears where they stand, from each member's Model history. Model fills the trees it holds. */
@@ -2042,7 +2473,7 @@ function panelClick(event: Event): void {
   if (measure) {
     measure.disabled = true;
     measure.textContent = "Measuring…";
-    void measureClashes(async (a, b) => (await loadModel()).commonVolume(a, b));
+    void measureClashes(async (a, b, springs) => (await loadModel()).commonVolume(a, b, undefined, springs));
     return;
   }
   const target = (event.target as Element).closest<HTMLButtonElement>("[data-pose-action]");
@@ -2056,6 +2487,7 @@ function panelClick(event: Event): void {
     const to = document.querySelector<HTMLSelectElement>("#poseAlignTo");
     const how = document.querySelector<HTMLSelectElement>("#poseAlignHow");
     if (to?.value && how && isAlignRelation(how.value)) alignMove(to.value, how.value);
+    noteMoveSpringLine();
     return;
   }
   const action = target.dataset.poseAction;
@@ -2183,6 +2615,8 @@ function panelClick(event: Event): void {
     if (!armed) { message = LOOP_EMPTY; renderPanel(); return; }
     const draft = loopDraftFor(armed.member.object);
     loopDraft = { ...draft, arm: draft.arm === arm ? null : arm };
+    // One pick waits at a time: arming a loop point stops waiting for a spring seat.
+    if (loopDraft.arm && springDraft?.end) springDraft = { ...springDraft, end: null };
     message = loopDraft.arm === "a" ? "Click a point on this part." : loopDraft.arm === "b" ? "Click a point on the other part." : "";
     renderPanel();
     return;
@@ -2199,6 +2633,20 @@ function panelClick(event: Event): void {
     if (id) dropLoop(id);
     return;
   }
+  if (action === "seat-spring") { runPoseSeatSpring(); return; }
+  if (action === "spring-end") {
+    const end = target.dataset.springEnd === "to" ? "to" : "from";
+    const id = state.plate.selectedId;
+    if (!id || !springOf(id)) { message = "Select a spring part."; renderPanel(); return; }
+    const draft = springDraftFor(id);
+    springDraft = { ...draft, end: draft.end === end ? null : end };
+    if (springDraft.end && loopDraft?.arm) loopDraft = { ...loopDraft, arm: null };
+    message = springDraft.end === "from" ? "Click the first seat on a part." : springDraft.end === "to" ? "Click the second seat on another part." : "";
+    renderPanel();
+    return;
+  }
+  if (action === "commit-spring-seat") { commitSpringSeat(); return; }
+  if (action === "remove-spring-seats") { dropSpringSeat(); return; }
   const row = selected(); if (!row || (action !== "rest" && action !== "make-rest")) return;
   const ids = poseChain([row.assembly], row.member.object);
   // A root that turns on the plate goes back to rest with its train. Its zero stays: the parts hinged on it keep their
@@ -2211,9 +2659,10 @@ function panelClick(event: Event): void {
     if (action === "rest" && drives(member.joint)) {
       // Through its gear train, if it has one: the train follows the gear (or the rack) back to rest.
       const live = assembly.members.find((row) => row.object === member.object)!;
-      const result = trainTurn(assembly, member.object, -jointAt(live.joint), turnOptions());
+      const result = turnWithSprings(assembly, member.object, -jointAt(live.joint));
       if ("reason" in result) { message = result.reason; renderPanel(); return; }
       assembly = result.assembly;
+      if (result.note) message = result.note;
       continue;
     } else if (action === "make-rest") {
       // A slide keeps its zero: its couplings are seated by it (couplingSeat), as a root's hinge's are.
@@ -2264,6 +2713,7 @@ function panelChange(event: Event): void {
   }
   if (input.id.startsWith("poseMove") && input instanceof HTMLInputElement && input.type === "number") {
     moveFieldChanged(input);
+    noteMoveSpringLine();
     return;
   }
   if (input.id === "poseSettleOn" && input instanceof HTMLInputElement) {
@@ -2333,7 +2783,16 @@ function panelChange(event: Event): void {
       if (joint && pose && Math.abs(poseScale(pose) - 1) > 1e-9) { message = "This part is scaled in model space, so it cannot turn on the plate."; renderPanel(); return; }
       next = joint && pose ? { ...next, ...(turnsOnPlate(row.member) ? {} : memberFields(pose)) } : { ...next, offset: [0, 0, 0], turn: [0, 0, 0] };
     }
-    replaceMember(row.assembly, next);
+    let baseAssembly = row.assembly;
+    if (joint && springSeatOf(baseAssembly, row.member.object)) {
+      const dropped = removeSpringSeats(baseAssembly, row.member.object, loopNames);
+      if (!("reason" in dropped)) {
+        baseAssembly = dropped.assembly;
+        springDraft = null;
+        message = `${loopNames(row.member.object)}'s seats were removed: a spring with a joint has no seats.`;
+      }
+    }
+    replaceMember(baseAssembly, next);
     return;
   }
   const old = row.member.joint; if (!old) return;
@@ -2341,15 +2800,15 @@ function panelChange(event: Event): void {
   const value = input.value.trim() === "" && optional ? undefined : Number(input.value);
   if ((value === undefined && !optional) || (value !== undefined && (!Number.isFinite(value) || input.value.trim() === ""))) { message = "Enter a finite number."; renderPanel(); return; }
   if (name === "travel" && old.kind === "slide") {
-    const next = trainTurn(row.assembly, row.member.object, value! - (old.travel ?? 0), turnOptions());
+    const next = turnWithSprings(row.assembly, row.member.object, value! - (old.travel ?? 0));
     if ("reason" in next) { message = next.reason; renderPanel(); return; }
-    message = turnWords(next);
+    message = next.note;
     editAssembly(next.assembly); return;
   }
   if (name === "angle" && old.kind === "hinge") {
-    const next = trainTurn(row.assembly, row.member.object, value! - (old.angle ?? 0), turnOptions());
+    const next = turnWithSprings(row.assembly, row.member.object, value! - (old.angle ?? 0));
     if ("reason" in next) { message = next.reason; renderPanel(); return; }
-    message = turnWords(next);
+    message = next.note;
     editAssembly(next.assembly); return;
   }
   const raw = structuredClone(old) as Joint;

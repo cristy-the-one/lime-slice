@@ -2144,6 +2144,18 @@ export const TOOLS: ToolSpec[] = [
           },
         },
         unloop: onePart({ type: "string", minLength: 1, maxLength: 64, description: "Drop this loop id, or the loop with this member (id or unique name)." }),
+        spring: {
+          type: "object",
+          additionalProperties: false,
+          description: "Seat a compression spring between two points on two members ({from, fromAt, to, toAt}), or {remove: true} to drop its seats. guide {kind:\"pose\"}.",
+          properties: {
+            from: onePart({ type: "string", minLength: 1, maxLength: 64, description: "Seat member for the spring base (z = 0), by id or unique name." }),
+            fromAt: { ...vec3, description: "Seat point in from's part frame, mm." },
+            to: onePart({ type: "string", minLength: 1, maxLength: 64, description: "Seat member for the spring top (z = L), by id or unique name." }),
+            toAt: { ...vec3, description: "Seat point in to's part frame, mm." },
+            remove: { type: "boolean", description: "true drops this spring's seats." },
+          },
+        },
         couple: {
           type: "object",
           additionalProperties: false,

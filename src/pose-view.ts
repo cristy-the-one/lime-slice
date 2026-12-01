@@ -37,6 +37,8 @@ export interface PoseScene extends PoseLooks {
   gizmo?: { pivot: [number, number, number]; axes: [number, number, number][]; radius: number; slide?: boolean };
   /** `plant` is a Reach plant mark. A click on it removes that plant; it is not a joint mark. */
   marks?: { pivot: [number, number, number]; axis?: [number, number, number]; plant?: number }[];
+  /** Per-length spring meshes kept in a small LRU cache across drags and animation frames instead of disposed each tick. */
+  keep?: ReadonlySet<Float32Array>;
 }
 
 export type ReachEvent =
@@ -160,6 +162,22 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   scene.add(group);
   /** One geometry and one outline per source array: a pose change rewrites matrices and uploads no vertex. */
   const held = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
+  /**
+   * Per-length spring geometries (docs/plan-spring.md §4), least recently drawn first, capped by bytes: a drag or a
+   * looping animation reuses the lengths it passes without building them again, and never holds more than this much of
+   * the GPU. They are disposed when evicted, and all at once when a scene draws no spring.
+   */
+  const springHeld = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry; bytes: number }>();
+  const SPRING_GPU_BYTES = 48 * 1024 * 1024;
+  let springBytes = 0;
+  function dropSpring(positions: Float32Array) {
+    const entry = springHeld.get(positions);
+    if (!entry) return;
+    entry.geometry.dispose();
+    entry.edges.dispose();
+    springBytes -= entry.bytes;
+    springHeld.delete(positions);
+  }
   let box: Bounds | null = null;
   let framed = false;
   /** The meshes of the scene last shown: a scene that shares none of them is another plate, and is framed anew. */
@@ -197,7 +215,33 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   let ringGeometry: THREE.TorusGeometry | null = null;
   let arrowGeometries: THREE.BufferGeometry[] = [];
 
-  function geometryOf(positions: Float32Array) {
+  function geometryOf(positions: Float32Array, keep = false) {
+    if (keep) {
+      let entry = springHeld.get(positions);
+      if (entry) {
+        springHeld.delete(positions);
+        springHeld.set(positions, entry);
+        return entry;
+      }
+      const geometry = plateGeometry(positions);
+      geometry.computeBoundingSphere();
+      const edges = new THREE.BufferGeometry();
+      edges.setAttribute("position", new THREE.BufferAttribute(sharpEdges(positions, EDGE_ANGLE_DEG), 3));
+      // Positions, normals and the outline: what this length holds on the GPU.
+      let bytes = (edges.attributes.position!.array as Float32Array).byteLength;
+      for (const attribute of Object.values(geometry.attributes)) bytes += (attribute.array as Float32Array).byteLength;
+      entry = { geometry, edges, bytes };
+      springHeld.set(positions, entry);
+      springBytes += bytes;
+      // Least recently drawn first, never one the scene being drawn still holds (several large springs at once may then
+      // stand over the cap until the next scene).
+      for (const oldest of [...springHeld.keys()]) {
+        if (springBytes <= SPRING_GPU_BYTES) break;
+        if (oldest === positions || shown.has(oldest)) continue;
+        dropSpring(oldest);
+      }
+      return entry;
+    }
     let entry = held.get(positions);
     if (!entry) {
       // The exact corner normals when the part has them (src/plate-shading.ts), else creased ones from its own triangles.
@@ -246,6 +290,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       held.delete(positions);
     }
     group.clear();
+    // A scene with no seated spring in it lets every per-length spring geometry go.
+    if (!next.keep?.size) for (const positions of [...springHeld.keys()]) dropSpring(positions);
+    canvas.dataset.springGeometries = `${springHeld.size}:${springBytes}`;
     background = next.background ?? null;
     renderer.setClearColor(clearColor(), 1);
     bedRef.setVisible(!background);
@@ -260,7 +307,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     let union: Bounds | null = null;
     let selectedBox: Bounds | null = null;
     for (const part of next.parts) {
-      const entry = geometryOf(part.positions);
+      const entry = geometryOf(part.positions, next.keep?.has(part.positions) === true);
       const look = lookOf(part.id, next);
       const matrix = new THREE.Matrix4().set(...(affineRows(part.matrix) as [number, number, number, number, number, number, number, number, number, number, number, number]), 0, 0, 0, 1);
       const color = next.colors?.get(part.id);

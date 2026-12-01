@@ -3,6 +3,7 @@
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
 import { randomUUID } from "node:crypto";
+import { placementOthers } from "../../src/recipe/place-scope.ts";
 import { plainModelError } from "../../src/app/model-error.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 import { evaluateMember, memberFields, memberPose, samePose } from "../../src/assembly.ts";
@@ -521,8 +522,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     // Placing changes no history step, so a run could not take it back on a part it did not make.
     if (site.tool === "model_place" || site.tool === "object_place") {
       const target = typeof site.args.object === "string" ? site.args.object : this.selected;
-      const align = site.args.align as { to?: unknown } | undefined;
-      const others = [site.args.to, align?.to].filter((v): v is string => typeof v === "string" && v !== "bed");
+      const others = placementOthers(site.args);
       const targets = site.tool === "model_place" && Array.isArray(site.args.objects) ? site.args.objects : [target];
       if (targets.some((id) => typeof id !== "string" || !created.includes(id)) || others.some((id) => !created.includes(id))) {
         return { ok: false, error: `${site.tool} in a recipe places only the objects this run made (solid_new), relative to each other or the bed.` };

@@ -27,6 +27,8 @@ import { applyOp, applyTool } from "./apply";
 import { installNurbsStub } from "./nurbs-tool";
 import { sewOp, thickenOp } from "../../model-request";
 import { gearsInTree, type WorldGear } from "../../gear-pair";
+import { solveSprings, springParamsOfTree } from "../../pose-springs";
+import { liveAssemblies } from "../assemblies";
 import { modelTrees } from "../model-trees";
 import { newSolidInView, plateBoxes } from "./create";
 import { blendTarget, edgeStepChoices, editUntouched, paintBlendHighlight, refreshStepEdges, treeOf } from "./edges";
@@ -313,6 +315,28 @@ export function bindChrome() {
         gears.push(...gearsInTree(tree, inView(modelPoseOf(obj)), obj.id, obj.name));
       }
       return gears;
+    },
+    seatedSpringLength(): number | null {
+      const id = S.open?.objectId;
+      if (!id) return null;
+      const poseOf = (memberId: string) => {
+        const obj = state.plate.objects.find((item) => item.id === memberId);
+        return obj ? modelPoseOf(obj) : undefined;
+      };
+      const springOf = (memberId: string) => {
+        const obj = state.plate.objects.find((item) => item.id === memberId);
+        const tree = obj?.modelTree ? modelTrees.get(obj.modelTree) : undefined;
+        return springParamsOfTree(tree);
+      };
+      for (const assembly of liveAssemblies()) {
+        if (!assembly.springs?.some((s) => s.spring === id)) continue;
+        const solved = solveSprings(assembly, poseOf, springOf);
+        const row = solved.springs.find((s) => s.spring === id);
+        // Typed to 0.01 mm, a length at the stop would round under it and be refused: it is rounded up to the first
+        // hundredth that prints.
+        if (row) return Math.max(Math.round(row.length * 100) / 100, Math.ceil((row.stopLength + 1e-4) * 100) / 100);
+      }
+      return null;
     },
     frameNewSolid(spec) {
       const others = plateBoxes();

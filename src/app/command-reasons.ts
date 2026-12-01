@@ -41,6 +41,19 @@ export function setLoopFacts(next: LoopFacts): void {
   loopFacts = next;
 }
 
+/** Why Seat spring cannot run, published by Pose. */
+export interface SpringSeatFacts {
+  reason: string | null;
+}
+
+const EMPTY_SPRING_SEAT: SpringSeatFacts = { reason: "Select a spring part." };
+let springSeatFacts: SpringSeatFacts = { ...EMPTY_SPRING_SEAT };
+
+/** Pose publishes this whenever selection or assemblies change in Pose. */
+export function setSpringSeatFacts(next: SpringSeatFacts): void {
+  springSeatFacts = next;
+}
+
 /** Why Plant cannot run while Reach is the tool. Choosing the command while Reach is not the tool opens Reach. */
 export interface PlantFacts {
   reachTool: boolean;
@@ -165,6 +178,9 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "pose") return "Close loop is in Pose.";
       if (!loopFacts.jointTool) return "Close loop is in the Joint tool.";
       return loopFacts.reason;
+    case "pose-seat-spring":
+      if (state.stage !== "pose") return "Seat spring is in Pose.";
+      return springSeatFacts.reason;
     case "pose-animation-play":
       if (state.stage !== "pose") return "Play is in Pose.";
       if (animationFacts.preparing) return "An animation is already being prepared.";

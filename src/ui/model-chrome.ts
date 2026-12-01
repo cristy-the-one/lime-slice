@@ -136,6 +136,8 @@ interface ModelChromeHooks {
    * onto the open solid: that solid's own gears are then left out, as they are when one of its steps is edited.
    */
   gearMates(onOpenSolid: boolean): WorldGear[];
+  /** Current seated length in Pose of the open spring part, or null when not seated. */
+  seatedSpringLength?(): number | null;
   /** New solid opened with no solid open, or its ghost outgrew the view: the view looks at where the new one lands. */
   frameNewSolid(spec: PrimitiveSpec): void;
   /** The plate objects a Boolean with an object can take as its tool: the other solids, never a mesh or surfaces. */
@@ -795,6 +797,25 @@ export function mountModelChrome(next: ModelChromeHooks) {
     closeFeatureMenu();
   });
   // --- end A3 ---
+  document.querySelector("#modelPartUseCurrentLength")?.addEventListener("click", () => {
+    const btn = document.querySelector<HTMLButtonElement>("#modelPartUseCurrentLength");
+    if (!btn || btn.getAttribute("aria-disabled") === "true") return;
+    const len = hooks?.seatedSpringLength?.();
+    if (!(len && Number.isFinite(len) && len > 0)) return;
+    const mode = document.querySelector<HTMLSelectElement>("#modelPartPrintMode");
+    const printLen = document.querySelector<HTMLInputElement>("#modelPartPrintLength");
+    if (mode) mode.value = "typed";
+    if (printLen) {
+      printLen.value = String(Math.round(len * 100) / 100);
+      printLen.dataset.touched = "1";
+    }
+    syncFields();
+    refreshGhost();
+    paintPartNote();
+    refreshApply();
+    refreshNote();
+    hooks?.paramsChanged(true);
+  });
   syncFields();
   refreshTools();
 }
@@ -2119,6 +2140,21 @@ function partFields(): PartSpec {
   return spec;
 }
 
+function syncSpringCurrentLengthButton() {
+  const btn = document.querySelector<HTMLButtonElement>("#modelPartUseCurrentLength");
+  if (!btn) return;
+  const len = hooks?.editing?.() && partKindNow() === "spring" ? hooks?.seatedSpringLength?.() : null;
+  if (len && Number.isFinite(len) && len > 0) {
+    btn.removeAttribute("aria-disabled");
+    btn.classList.remove("is-disabled");
+    btn.dataset.tip = `Copy seated length (${len.toFixed(2)} mm) into Print length.`;
+  } else {
+    btn.setAttribute("aria-disabled", "true");
+    btn.classList.add("is-disabled");
+    btn.dataset.tip = "Seat this spring in Pose to copy its current length.";
+  }
+}
+
 function paintPartNote() {
   const row = document.querySelector("#modelPartRow");
   if (!row || primitiveKind() !== "part") return;
@@ -2126,6 +2162,7 @@ function paintPartNote() {
   row.textContent = fields.partKind === "spring"
     ? springRowText(fields)
     : partRowText(fields.partKind ?? "", fields.nominal ?? "M6", fields.article, fields.holeFor, fields.section, fields.diameter, fields.grooves);
+  if (fields.partKind === "spring") syncSpringCurrentLengthButton();
 }
 
 /** The sentence a fastener is refused with before anything is sent; null for any other primitive, or a fine part. */

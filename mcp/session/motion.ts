@@ -8,6 +8,7 @@ import { assemblyOf } from "../../src/assembly.ts";
 import { seatLift, thenPose } from "../../src/model-space.ts";
 import { animationRig, sampleAnimationSteps, type AnimationPart, type AnimationResult } from "../../src/pose-anim.ts";
 import { DEFAULTS, LIMITS, motionJob, prepareMotion, type MotionSpec } from "../../src/motion.ts";
+import { springParamsOfTree } from "../../src/pose-springs.ts";
 import type { DynPart } from "../../src/dynamics.ts";
 import { eventLoopTurn } from "../animation-run.ts";
 import { join } from "node:path";
@@ -94,7 +95,9 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
     if (!part) return refuse("bad-assembly", `Assembly member ${row.object} is missing.`);
     const solid = !!part.solid && part.solid.positions.length >= 9;
     parts.push(solid ? { object: part.id, name: shownName(part.name), positions: part.solid!.positions, pose: part.modelPose } : { object: part.id, name: shownName(part.name), positions: part.source, pose: thenPose(seatLift(part.seatMm), part.modelPose), frame: part.modelPose });
-    drawn.push({ object: part.id, name: part.name, positions: solid ? part.solid!.positions : posedPositions(part.source, seatLift(part.seatMm)) });
+    // A seated spring is drawn at each frame's length (docs/plan-spring.md §4): the sampler solves it from its numbers.
+    const spring = springParamsOfTree(part.tree);
+    drawn.push({ object: part.id, name: part.name, positions: solid ? part.solid!.positions : posedPositions(part.source, seatLift(part.seatMm)), ...(spring ? { spring } : {}) });
   }
   const nameOf = (id: string) => shownName(this.find(id)?.name ?? id);
   const prepared = prepareMotion(assembly, parts, spec, nameOf);
@@ -121,7 +124,8 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
   }
   if ("reason" in report) return refuse("motion-refused", report.reason);
   const { animation, ...answer } = report;
-  const reply: Record<string, unknown> = { ...answer, ...(input.keys === true && animation ? { animation } : {}) };
+  const springNotes = assembly.springs?.length ? [...(Array.isArray(answer.notes) ? answer.notes : []), "Springs carry no force in a run."] : undefined;
+  const reply: Record<string, unknown> = { ...answer, ...(springNotes ? { notes: springNotes } : {}), ...(input.keys === true && animation ? { animation } : {}) };
   if (!out) return reply;
   if (!animation) return refuse("motion-refused", "The run has no hinge to key, so it has no frames to draw.");
   if (!out.gif && !out.frames) return refuse("missing-argument", "out needs gif or frames.");

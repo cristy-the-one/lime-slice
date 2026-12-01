@@ -955,11 +955,23 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
     if (typeof value.section !== "string") return undefined;
     spec.section = value.section;
   }
-  for (const key of ["allowance", "length", "headDiameter", "headHeight", "socketDepth", "diameter", "taper", "setScrew", "holes", "pitchCircle", "grooves"] as const) {
+  for (const key of ["allowance", "length", "headDiameter", "headHeight", "socketDepth", "diameter", "taper", "setScrew", "holes", "pitchCircle", "grooves", "wire", "coils", "freeLength", "rate"] as const) {
     const raw = value[key];
     if (raw === undefined) continue;
     if (!finite(raw)) return undefined;
     spec[key] = raw;
+  }
+  if (value.ends !== undefined) {
+    if (value.ends !== "open" && value.ends !== "closed" && value.ends !== "closed-ground") return undefined;
+    spec.ends = value.ends;
+  }
+  if (value.hand !== undefined) {
+    if (value.hand !== "right" && value.hand !== "left") return undefined;
+    spec.hand = value.hand;
+  }
+  if (value.printLength !== undefined && value.printLength !== "free") {
+    if (!finite(value.printLength)) return undefined;
+    spec.printLength = value.printLength;
   }
   if (value.boreKind !== undefined) {
     if (value.boreKind !== "tap" && value.boreKind !== "thread") return undefined;

@@ -16,7 +16,8 @@ import { keptIngredient } from "../ingredients.ts";
 import { readPins } from "../../src/model-tree-file.ts";
 import { OP_WORDS } from "../schema.ts";
 import { evaluateTable } from "../../src/modeling/params.ts";
-import { resolveForParameters, readAssemblies } from "../../src/assembly.ts";
+import { resolveForParameters, readAssemblies, solveAssembly } from "../../src/assembly.ts";
+import { solveSprings, springParamsOfTree, springSolidWords } from "../../src/pose-springs.ts";
 import { followRepeatSources } from "../../src/model-repeat.ts";
 import { planRebuild } from "../../src/param-rebuild.ts";
 import { ExprError, PARAM_NAME, evaluate, resolveNumbers } from "../../src/modeling/expr.ts";
@@ -191,7 +192,29 @@ function followAssemblies(this: Session, before: Record<string, number>): { move
   if (this.assemblies.length === 0) return {};
   const live = readAssemblies(this.assemblies, this.objects);
   const followed = resolveForParameters(live, (id) => this.find(id)?.modelPose, before, this.params);
-  this.assemblies = followed.assemblies;
+  const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+  // A parameter that moves a spring's seats sets its length as any move does. It cannot be clamped back (the number is
+  // the person's), so a spring it closes below its solid height is reported, and stays drawn where its seats put it.
+  const springErrors: { object: string; error: string }[] = [];
+  const nextAssemblies = followed.assemblies.map((asm) => {
+    if (!asm.springs?.length) return asm;
+    const poseOf = (id: string) => followed.moved.find((row) => row.object === id)?.pose ?? this.find(id)?.modelPose;
+    const solved = solveSprings(asm, poseOf, springOf);
+    const name = (id: string) => shownName(this.find(id)?.name ?? id);
+    if (solved.blocked) springErrors.push({ object: solved.blocked.spring, error: `${springSolidWords(solved.blocked, name)}: its seats now stand ${solved.blocked.seatDistance.toFixed(2)} mm apart.` });
+    for (const id of solved.dropped ?? []) springErrors.push({ object: id, error: `Dropped spring seats on ${name(id)} because it is no longer a spring.` });
+    const poses = solveAssembly(solved.assembly, poseOf, this.params).poses;
+    for (const row of solved.springs) {
+      const p = poses.get(row.spring);
+      if (!p) continue;
+      // The spring's pose from the tree solve above is its old seat pose: the spring solve's replaces it.
+      const at = followed.moved.findIndex((one) => one.object === row.spring);
+      if (at >= 0) followed.moved[at] = { object: row.spring, pose: p };
+      else followed.moved.push({ object: row.spring, pose: p });
+    }
+    return solved.assembly;
+  });
+  this.assemblies = nextAssemblies;
   const moved = followed.moved.flatMap(({ object, pose }) => {
     const obj = this.find(object);
     if (!obj) return [];
@@ -199,7 +222,7 @@ function followAssemblies(this: Session, before: Record<string, number>): { move
     const box = this.assembledBox(obj);
     return [{ object, name: shownName(obj.name), ...(box ? { assembledMm: box } : {}) }];
   });
-  const errors = followed.errors.map((row) => ({ object: row.object, reason: row.error }));
+  const errors = [...followed.errors, ...springErrors].map((row) => ({ object: row.object, reason: row.error }));
   return { ...(moved.length ? { moved } : {}), ...(errors.length ? { assemblyErrors: errors } : {}) };
 }
 

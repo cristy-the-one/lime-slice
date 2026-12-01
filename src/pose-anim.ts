@@ -7,6 +7,8 @@ import { alignedHinge, poseChain, solvePose, turnBall, turnHinge } from "./pose.
 import { interference, MESH_TOLERANCE_MM } from "./interference.ts";
 import { trainOf, trainTurn } from "./gear-train.ts";
 import { loopFollowerIds, loopKeyRefusals, loopSentence, solveLoops, walkLoops } from "./pose-loops.ts";
+import { clampSpringMove, passThroughSteps, solveSprings, springKeySentence, springMeshForLength, springSolidWords, SpringMeshCache, type SolvedSpring } from "./pose-springs.ts";
+import type { SpringParams } from "./model-spring.ts";
 import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
 import { memberNamesOf, nameMatcher } from "./anim-members.ts";
 
@@ -19,7 +21,7 @@ export const BACKGROUND_REFUSAL = "A background is a colour written #rrggbb, suc
 export const isBackground = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 /** `positions` and `centre` are in the part frame, before its model pose. */
 /** `chordMm`: a solid's kernel mesh carries the chord it was made at, for contact reads (src/contact.ts `ContactPart`). */
-export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number }
+export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null }
 export interface RigMember { object: string; name: string; parent: string | null; joint: Member["joint"]; aligned?: number }
 export interface AnimationIssue { line?: number; reason: string }
 /**
@@ -27,12 +29,20 @@ export interface AnimationIssue { line?: number; reason: string }
  * (1-based) and its time, or that they already overlap at rest and the animation keeps them so (`atRest`).
  */
 export interface AnimationWarning extends AnimationIssue { pair?: [string, string]; frames?: number; firstFrame?: number; timeS?: number; atRest?: boolean }
-export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string> }
+/**
+ * A seated spring on one frame: its solved length and what the panel line says of it. No mesh is held per frame: a
+ * viewer meshes the length when it draws it (`springMeshForLength`, through its own byte-capped cache).
+ */
+export interface FrameSpring { length: number; force: number; solidHeight: number; minLength: number; freeGap: number; belowMin: boolean }
+/** Bytes of spring triangles the sampler's crossing check keeps while it runs (docs/plan-spring.md §4). */
+export const SAMPLER_SPRING_BYTES = 16 * 1024 * 1024;
+export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; springs?: Map<string, FrameSpring> }
+export interface AnimationSpringSummary { object: string; name: string; shortestMm: number; shortestFrame: number; minLength: number; solidHeight: number; stopMm: number; freeLength: number }
 /**
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
  * that says so. Present only when the check ran and a pair was named.
  */
-export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string } }
+export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string }; springs?: AnimationSpringSummary[] }
 type Value = { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -362,6 +372,9 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         // A ratchet's click is set by its wheel (docs/plan-coupling-kinds.md, stage 3): key the wheel.
         const clicked = (original.couplings ?? []).find((one) => one.click?.object === row.object);
         if (clicked) { issue(`${row.name}: a click moves with its ratchet: key the ratchet.`); continue; }
+        // A seated spring follows its seats (docs/plan-spring.md §3): key what moves its seats.
+        const seatedSpring = (original.springs ?? []).find((one) => one.spring === row.object);
+        if (seatedSpring) { issue(springKeySentence(original, seatedSpring, rigName, poseOf)); continue; }
         const value = resolveAim(member, aim, slideDriven(original, row.object, rigName));
         if (typeof value === "string") { issue(`${row.name}: ${value}`); continue; }
         if (value.kind === "reach" && !poseChain([original], row.object).size) { issue(`${row.name}: no jointed chain can reach.`); continue; }
@@ -443,6 +456,15 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const centre = partCentre;
   const checkPairs = options.interference !== false;
   const skipped = "pairs" in ignore ? ignore : { pairs: [], names: [] };
+  const springOf = (id: string): SpringParams | null => partById.get(id)?.spring ?? null;
+  const springShortest = new Map<string, { solved: SolvedSpring; frame: number; time: number }>();
+  // The springs stopping the mechanism on the last frame: a stop is said once, when it starts, not on every held frame.
+  const springStops = new Set<string>();
+  // The seated springs where the last sample left them: a step that moves a seat farther than it stood from its stop is
+  // scanned for a stop it would pass through, even when the step ends clear of it.
+  let lastSprings: SolvedSpring[] = original.springs?.length ? solveSprings(original, poseOf, (id) => partById.get(id)?.spring ?? null).springs : [];
+  // The 1-based frame a time falls on, or the first frame after it when it is a key's time between frames.
+  const frameAt = (time: number) => { const at = frameTimesNow.findIndex((t) => t >= time - 1e-9); return (at < 0 ? frameTimesNow.length - 1 : at) + 1; };
   const crossings = checkPairs ? crossingCheck(original, poseOf, parts, options.toleranceMm ?? MESH_TOLERANCE_MM, skipped.pairs) : null;
   // Solve at key times too: a key between exported frames must report its own target, not a later sample.
   const frameNumbers = new Map(frameTimesNow.map((time, frame) => [time, frame]));
@@ -564,6 +586,99 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       }
       assembly = solved.assembly;
     }
+    let frameSprings: Map<string, FrameSpring> | undefined;
+    let frameLengths: Map<string, number> | undefined;
+    if (original.springs?.length) {
+      let sRes: { assembly: Assembly; springs: SolvedSpring[] } = solveSprings(assembly, poseOf, springOf);
+      const blocked = (sRes as { blocked?: SolvedSpring }).blocked;
+      // A step that ends clear of every stop can still have passed one (a fast key, a low frame rate): it is scanned when
+      // a seat moved farther than it stood from its stop.
+      if (blocked || passThroughSteps(lastSprings, sRes.springs) > 1) {
+        // A stop, like a joint limit (docs/plan-spring.md §3): the frame is clamped back toward the last one the springs
+        // allowed, by bisection on the share of the step of each keyed hinge or slide that moves the stopping spring's
+        // seats. A keyed joint that does not (a fan keyed beside the valve) takes its whole step. A step another key
+        // drives (a reach, a ball) holds at the last frame.
+        const drivers: { id: string; delta: number }[] = [];
+        let walkable = reaches.length === 0;
+        for (const id of tracks.keys()) {
+          const was = settled.members.find((row) => row.object === id)?.joint, now = assembly.members.find((row) => row.object === id)?.joint;
+          if ((now?.kind !== "hinge" && now?.kind !== "slide") || was?.kind !== now.kind) { walkable = false; break; }
+          const delta = jointAt(now) - jointAt(was);
+          if (Math.abs(delta) > 1e-9) drivers.push({ id, delta });
+        }
+        const whole = assembly;
+        const step = (from: Assembly, rows: readonly { id: string; delta: number }[], t: number): Assembly | null => {
+          let at = from;
+          for (const { id, delta } of rows) {
+            const moved = trainTurn(at, id, delta * t, { separate, poseOf, names: rigName });
+            if ("reason" in moved) return null;
+            at = moved.assembly;
+          }
+          return at;
+        };
+        const moveWith = (free: readonly { id: string; delta: number }[], held: readonly { id: string; delta: number }[]) => (t: number): Assembly | null => {
+          if (t >= 1) return whole;
+          if (!walkable || drivers.length === 0) return t <= 0 ? settled : null;
+          const freed = step(settled, free, 1);
+          return freed ? (t <= 0 ? freed : step(freed, held, t)) : null;
+        };
+        let clamped = clampSpringMove(settled, moveWith([], drivers), poseOf, springOf);
+        if ("reason" in clamped) return { issues: [{ reason: `frame ${frameAt(time)}: ${blocked ? springSolidWords(blocked, rigName) : "a seated spring passes its stop"}.` }] };
+        if ("blockedAtStart" in clamped) return { issues: [{ reason: `${springSolidWords(clamped.blockedAtStart, rigName)}, and its seats stand ${clamped.blockedAtStart.seatDistance.toFixed(2)} mm apart where the animation starts.` }] };
+        let stopper = clamped.stoppedBy;
+        let held = drivers;
+        if (stopper && walkable && drivers.length > 1) {
+          // Only the drivers whose own step moves the stopping spring's seats are held back.
+          const before = lastSprings.find((row) => row.spring === stopper!.spring);
+          const moves = (row: { id: string; delta: number }) => {
+            const alone = step(settled, [row], 1);
+            const now = alone ? solveSprings(alone, poseOf, springOf).springs.find((one) => one.spring === stopper!.spring) : undefined;
+            return !before || !now || Math.hypot(now.seatVector[0] - before.seatVector[0], now.seatVector[1] - before.seatVector[1], now.seatVector[2] - before.seatVector[2]) > 1e-9;
+          };
+          const closing = drivers.filter(moves);
+          if (closing.length > 0 && closing.length < drivers.length) {
+            const again = clampSpringMove(settled, moveWith(drivers.filter((row) => !closing.includes(row)), closing), poseOf, springOf);
+            if (!("reason" in again) && !("blockedAtStart" in again)) { clamped = again; held = closing; stopper = again.stoppedBy ?? stopper; }
+          }
+        }
+        sRes = clamped;
+        if (stopper) {
+          // Recorded on the key each held driver was moving toward, as a joint held at its limit is, and said once a stop.
+          const keyed = held.length ? held.map((row) => row.id) : [...tracks.keys()];
+          let line: number | undefined;
+          for (const id of keyed) {
+            const next = tracks.get(id)?.find((point) => point.time >= time - 1e-9 && point.key >= 0);
+            const key = next ? keys[next.key] : undefined;
+            if (!key) continue;
+            key.clamped = [...new Set([...(key.clamped ?? []), rigName(stopper.spring)])];
+            line ??= key.line;
+          }
+          if (!springStops.has(stopper.spring)) {
+            springStops.add(stopper.spring);
+            const where = keyed.map((id) => {
+              const joint = sRes.assembly.members.find((row) => row.object === id)?.joint;
+              return joint?.kind === "slide" ? `${rigName(id)} stops at ${jointAt(joint).toFixed(2)} mm` : joint?.kind === "hinge" ? `${rigName(id)} stops at ${jointAt(joint).toFixed(1)}°` : `${rigName(id)} stops`;
+            }).join(", ");
+            warnings.push({ ...(line !== undefined ? { line } : {}), reason: `${springSolidWords(stopper, rigName)} from frame ${frameAt(time)}: ${where || "the frame holds"}.`, firstFrame: frameAt(time), timeS: Math.round(time * 1000) / 1000 });
+          }
+        } else springStops.clear();
+      } else springStops.clear();
+      lastSprings = sRes.springs;
+      assembly = sRes.assembly;
+      if (sRes.springs.length) {
+        frameSprings = new Map();
+        frameLengths = new Map();
+        for (const s of sRes.springs) {
+          frameSprings.set(s.spring, { length: s.length, force: s.force, solidHeight: s.solidHeight, minLength: s.minLength, freeGap: s.freeGap, belowMin: s.belowMin });
+          frameLengths.set(s.spring, s.length);
+          const fNum = frameNumbers.get(time);
+          if (fNum !== undefined) {
+            const prev = springShortest.get(s.spring);
+            if (!prev || s.length < prev.solved.length) springShortest.set(s.spring, { solved: s, frame: fNum + 1, time });
+          }
+        }
+      }
+    }
     const poses = solveAssembly(assembly, poseOf).poses;
     for (const [id, points] of tracks) for (const point of points) {
       if (point.key < 0 || point.value.kind !== "reach" || point.time !== time) continue;
@@ -609,14 +724,36 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       const one = boxUnder(part.box, pose);
       bounds = bounds ? { min: bounds.min.map((v, i) => Math.min(v, one.min[i]!)) as Vec3, max: bounds.max.map((v, i) => Math.max(v, one.max[i]!)) as Vec3 } : one;
     }
-    crossings?.frame(frame, time, poses);
+    crossings?.frame(frame, time, poses, frameLengths);
     // The assembly is replaced, never written to, from one time to the next, so a frame can hold it as it is.
-    frames.push({ time, assembly, poses: new Map(poses), colors: new Map(colors) });
+    frames.push({ time, assembly, poses: new Map(poses), colors: new Map(colors), ...(frameSprings ? { springs: frameSprings } : {}) });
     yield { frame: frames.length, count };
+  }
+  const springSummaries: AnimationSpringSummary[] = [];
+  for (const [id, best] of springShortest) {
+    const s = best.solved;
+    const sName = rigName(id);
+    springSummaries.push({
+      object: id,
+      name: sName,
+      shortestMm: Math.round(s.length * 100) / 100,
+      shortestFrame: best.frame,
+      minLength: Math.round(s.minLength * 100) / 100,
+      solidHeight: Math.round(s.solidHeight * 100) / 100,
+      stopMm: Math.round(s.stopLength * 100) / 100,
+      freeLength: Math.round(s.freeLength * 100) / 100,
+    });
+    if (s.length < s.minLength - 1e-4) {
+      warnings.push({
+        reason: `${sName} closes to ${s.length.toFixed(2)} mm at frame ${best.frame}, under its minimum working length ${s.minLength.toFixed(2)} mm.`,
+        firstFrame: best.frame,
+        timeS: Math.round(best.time * 1000) / 1000,
+      });
+    }
   }
   if (crossings) warnings.push(...crossings.warnings(frames.length));
   // The time of the last frame: what a player that shows a frame every 1/fps reaches, the end rounded up to the grid.
-  return { frames, fps: animation.fps, durationS: frameTimesNow[count - 1]!, bounds, keys, warnings, interferenceChecked: checkPairs && usable.length === original.members.length, ...(checkPairs && skipped.names.length ? { ignored: { pairs: skipped.names, reason: ignoredSentence(skipped.names) } } : {}) };
+  return { frames, fps: animation.fps, durationS: frameTimesNow[count - 1]!, bounds, keys, warnings, interferenceChecked: checkPairs && usable.length === original.members.length, ...(checkPairs && skipped.names.length ? { ignored: { pairs: skipped.names, reason: ignoredSentence(skipped.names) } } : {}), ...(springSummaries.length ? { springs: springSummaries } : {}) };
 }
 
 /**
@@ -635,14 +772,50 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
 function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly AnimationPart[], tolerance: number, ignore: readonly [string, string][] = []) {
   const skip = new Set(ignore.map((pair) => [...pair].sort().join("\u0000")));
   const rig = animationRig(original, parts), partById = new Map(parts.map((part) => [part.object, part]));
-  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: boundsOf(part.positions) }] : []; });
+  // A seated spring and the parts its seats are on touch by construction: its ground end rests on the seat face, and a
+  // seat that tilts a little digs that end in, which the lean line says. Such a pair counts as a crossing only deeper
+  // than half the wire plus the mesh tolerance: a seat part pushed through the coils, or a bore wall the spring is driven
+  // into, still shows (docs/plan-spring.md §4).
+  const seatDepth = new Map<string, number>();
+  for (const row of original.springs ?? []) {
+    const wire = partById.get(row.spring)?.spring?.wire;
+    if (wire === undefined) continue;
+    for (const seat of [row.from.member, row.to.member]) seatDepth.set([row.spring, seat].sort().join("\u0000"), Math.max(tolerance, wire / 2 + MESH_TOLERANCE_MM));
+  }
+  const depthOf = (a: string, b: string) => seatDepth.get([a, b].sort().join("\u0000")) ?? tolerance;
+  // Which end of which spring a seat part holds: the from seat at z = 0 of the spring's frame, the to seat at its length.
+  const seatEnd = new Map<string, "from" | "to">();
+  for (const row of original.springs ?? []) {
+    seatEnd.set(`${row.spring}\u0000${row.from.member}`, "from");
+    seatEnd.set(`${row.spring}\u0000${row.to.member}`, "to");
+  }
+  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: boundsOf(part.positions), spring: part.spring ?? null }] : []; });
   const nameOf = (id: string) => rig.find((row) => row.object === id)!.name;
-  const pairSeen = new Map<number, { pa: Affine; pb: Affine; hit: boolean }>();
+  // A seated spring is checked at each frame's length (docs/plan-spring.md §4). Its box is worked out from its numbers
+  // (a cylinder of its outside diameter and that length), and its mesh, the cheaper drag mesh, is made only when that box
+  // meets another part's, kept in a byte-capped cache while the check runs and dropped with it.
+  const springMeshes = new SpringMeshCache(SAMPLER_SPRING_BYTES);
+  const springRest = new Map(solveSprings(original, poseOf, (id) => partById.get(id)?.spring ?? null).springs.map((row) => [row.spring, row.length] as const));
+  // A spring whose mesh at a length does not build is left out of that frame's pairs and said once, never read at its
+  // print length.
+  const unbuilt = new Map<string, number>();
+  const meshAt = (part: (typeof usable)[number], length: number | undefined): Float32Array | null => {
+    if (!part.spring || length === undefined) return part.positions;
+    const mesh = springMeshForLength(part.spring, length, springMeshes, true);
+    if (!mesh && !unbuilt.has(part.id)) unbuilt.set(part.id, length);
+    return mesh;
+  };
+  const boxAt = (part: (typeof usable)[number], length: number | undefined): Bounds => {
+    if (!part.spring || length === undefined) return part.box;
+    const r = (part.spring.diameter + part.spring.wire) / 2;
+    return { min: [-r, -r, 0], max: [r, r, length] };
+  };
+  const pairSeen = new Map<number, { pa: Affine; pb: Affine; ma: Float32Array; mb: Float32Array; hit: boolean }>();
   const samePose = (p: Affine, q: Affine) => p === q || (p.m.every((v, k) => v === q.m[k]) && p.t.every((v, k) => v === q.t[k]));
   // Two relative poses within these are the same: a pair that turns together keeps its rest pose to rounding.
   const sameRelative = (p: Affine, q: Affine) => p.m.every((v, k) => Math.abs(v - q.m[k]!) <= 1e-9) && p.t.every((v, k) => Math.abs(v - q.t[k]!) <= 1e-6);
-  const crosses = (a: (typeof usable)[number], b: (typeof usable)[number], pa: Affine, pb: Affine) => {
-    const result = interference({ positions: a.positions, pose: pa }, { positions: b.positions, pose: pb }, { toleranceMm: tolerance });
+  const crosses = (ma: Float32Array, mb: Float32Array, pa: Affine, pb: Affine, depth = tolerance) => {
+    const result = interference({ positions: ma, pose: pa }, { positions: mb, pose: pb }, { toleranceMm: depth });
     return result.verdict === "crossing" || !!result.nested;
   };
   let rest: Map<string, Affine> | undefined;
@@ -650,32 +823,57 @@ function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly Anima
   const atRest = new Map<number, { hit: boolean; relative?: Affine }>();
   const counts = new Map<number, { a: string; b: string; rest: number; moving: number; first?: number; time?: number }>();
   return {
-    /** Frame `frame` (0-based) at `time`, its parts at `poses`. */
-    frame(frame: number, time: number, poses: ReadonlyMap<string, Affine>): void {
-      const frameBoxes = usable.map((part) => { const pose = poses.get(part.id); return pose ? boxUnder(part.box, pose) : null; });
+    /** Frame `frame` (0-based) at `time`, its parts at `poses`, each seated spring at its length in `springLengths`. */
+    frame(frame: number, time: number, poses: ReadonlyMap<string, Affine>, springLengths?: ReadonlyMap<string, number>): void {
+      const frameMeshes: (Float32Array | null | undefined)[] = usable.map((part) => (part.spring ? undefined : part.positions));
+      const meshOf = (idx: number) => (frameMeshes[idx] === undefined ? (frameMeshes[idx] = meshAt(usable[idx]!, springLengths?.get(usable[idx]!.id))) : frameMeshes[idx]);
+      const frameBoxes = usable.map((part) => {
+        const pose = poses.get(part.id);
+        return pose ? boxUnder(boxAt(part, springLengths?.get(part.id)), pose) : null;
+      });
       for (let i = 0; i < usable.length; i++) for (let j = i + 1; j < usable.length; j++) {
         const a = usable[i]!, b = usable[j]!, pa = poses.get(a.id), pb = poses.get(b.id), ba = frameBoxes[i], bb = frameBoxes[j];
         if (!pa || !pb || !ba || !bb || ba.min.some((v, axis) => v > bb.max[axis]! || bb.min[axis]! > ba.max[axis]!)) continue;
         if (skip.size && skip.has([a.id, b.id].sort().join("\u0000"))) continue;
-        // Two parts that stand as they stood the last time they were tested cross as they did: most pairs of a
-        // mechanism do not move in most frames. The poses must be the same numbers, so the answer is the test's own.
+        // A seat part that stays within its end slab of the spring (its box, in the spring's frame, at or beyond that end
+        // less the seat depth) can only touch the ground end: the pair is clear without meshing the spring.
+        const springSide = a.spring ? a : b.spring ? b : null, seatSide = springSide === a ? b : a;
+        const end = springSide ? seatEnd.get(`${springSide.id}\u0000${seatSide.id}`) : undefined;
+        const length = springSide ? springLengths?.get(springSide.id) : undefined;
+        if (springSide?.spring && length !== undefined) {
+          const local = boxUnder(seatSide.box, thenPose(springSide === a ? pb : pa, inversePose(springSide === a ? pa : pb)));
+          const depth = depthOf(a.id, b.id);
+          if (end && (end === "from" ? local.max[2] <= depth : local.min[2] >= length - depth)) continue;
+          // A part whose box, in the spring's frame, stays inside the coils' bore (a valve stem) or wholly outside their
+          // outside diameter cannot meet the wire: clear without meshing the spring.
+          const { diameter, wire } = springSide.spring;
+          const corners = [local.min[0], local.max[0]].flatMap((x) => [local.min[1], local.max[1]].map((y) => Math.hypot(x, y)));
+          const nearX = Math.max(local.min[0], 0, -local.max[0]), nearY = Math.max(local.min[1], 0, -local.max[1]);
+          if (Math.max(...corners) < (diameter - wire) / 2 - depth || Math.hypot(nearX, nearY) > (diameter + wire) / 2 + depth) continue;
+        }
+        const ma = meshOf(i), mb = meshOf(j);
+        if (!ma || !mb) continue;
         const slot = i * usable.length + j, last = pairSeen.get(slot);
         let hit: boolean;
-        if (last && samePose(last.pa, pa) && samePose(last.pb, pb)) hit = last.hit;
+        if (last && last.ma === ma && last.mb === mb && samePose(last.pa, pa) && samePose(last.pb, pb)) hit = last.hit;
         else {
-          hit = crosses(a, b, pa, pb);
-          pairSeen.set(slot, { pa, pb, hit });
+          hit = crosses(ma, mb, pa, pb, depthOf(a.id, b.id));
+          pairSeen.set(slot, { pa, pb, ma, mb, hit });
         }
         if (!hit) continue;
+        const row = counts.get(slot) ?? { a: nameOf(a.id), b: nameOf(b.id), rest: 0, moving: 0 };
         let start = atRest.get(slot);
         if (!start) {
+          // At rest a spring stands at its rest length: an overlap there is the plate's own, said once like any other.
           rest ??= solveAssembly(original, poseOf).poses;
           const ra = rest.get(a.id), rb = rest.get(b.id);
-          start = ra && rb && crosses(a, b, ra, rb) ? { hit: true, relative: thenPose(rb, inversePose(ra)) } : { hit: false };
+          const restA = meshAt(a, springRest.get(a.id)), restB = meshAt(b, springRest.get(b.id));
+          start = ra && rb && restA && restB && crosses(restA, restB, ra, rb, depthOf(a.id, b.id)) ? { hit: true, relative: thenPose(rb, inversePose(ra)) } : { hit: false };
           atRest.set(slot, start);
         }
-        const row = counts.get(slot) ?? { a: nameOf(a.id), b: nameOf(b.id), rest: 0, moving: 0 };
-        if (start.hit && sameRelative(thenPose(pb, inversePose(pa)), start.relative!)) row.rest += 1;
+        // A pair with a spring keeps its rest overlap only while the spring keeps its rest length too.
+        const sameLength = (part: (typeof usable)[number]) => !part.spring || Math.abs((springLengths?.get(part.id) ?? 0) - (springRest.get(part.id) ?? 0)) < 0.005;
+        if (start.hit && sameLength(a) && sameLength(b) && sameRelative(thenPose(pb, inversePose(pa)), start.relative!)) row.rest += 1;
         else {
           row.moving += 1;
           if (row.first === undefined) { row.first = frame; row.time = time; }
@@ -686,7 +884,9 @@ function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly Anima
     /** One warning a pair, over `total` frames: overlaps at rest first, then crossings by their first frame. */
     warnings(total: number): AnimationWarning[] {
       const check = `mesh pass: the meshes overlap deeper than ${tolerance} mm`;
-      const out: AnimationWarning[] = [];
+      springMeshes.clear();
+      pairSeen.clear();
+      const out: AnimationWarning[] = [...unbuilt].map(([id, length]) => ({ reason: `${nameOf(id)} is drawn at its print length: its mesh at ${length.toFixed(2)} mm did not build, so its crossings were not checked there.` }));
       for (const row of counts.values()) if (row.rest > 0) {
         const kept = row.rest === total ? "every frame keeps them so" : `${row.rest} of ${total} frames keep them so`;
         out.push({ reason: `${row.a} overlaps ${row.b} at rest, and ${kept} (${check}). Said once: the overlap is the plate's own, not the animation's.`, pair: [row.a, row.b], frames: row.rest, atRest: true });

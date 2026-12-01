@@ -3,13 +3,14 @@
  * carries a root's members or re-seats a member, Link and Ungroup from Pose, Lay out from the object list, and the
  * assembly view, which draws every object at its pose in model space on Prepare's viewport.
  */
-import { assemblyOf, attached, freshAssemblyId, movedTo, readAssemblies, samePose, solveAssembly, type Assembly } from "../assembly.ts";
+import { assemblyOf, attached, freshAssemblyId, movedTo, readAssemblies, samePose, solveAssembly, withSprings, type Assembly } from "../assembly.ts";
 import type { Bounds } from "../mesh-place.ts";
 import type { PairResult } from "../interference.ts";
 import type { ContextPart } from "../model-context.ts";
 import { movedPose, posedBounds, thenPose, type Affine } from "../model-space.ts";
 import { meshToModel, modelPoseOf, withModelPose } from "../plate.ts";
 import { markProjectDirty } from "../project-dirty.ts";
+import type { SpringParams } from "../model-spring.ts";
 import { fx } from "./fx.ts";
 import { refreshObjectList } from "./settings.ts";
 import { session, state } from "./state.ts";
@@ -34,13 +35,43 @@ function poseOf(id: string): Affine | undefined {
 
 /**
  * `id` was put at `pose` by hand. Its root carries the assembly (D9); a member's offset becomes the one that keeps it
- * there. Writes the other members' poses and says whether any moved.
+ * there. Writes the other members' poses and says whether any moved. With seated springs in the assembly (the Move tool,
+ * the rail's nudge, Model's Place), the move goes through their stop first (docs/plan-spring.md §3): a seated spring is
+ * not moved by hand, and a move that would close one past its stop is held there. The part is then put where the move
+ * was allowed to take it, and `takeSpringLine` gives the sentence.
  */
 export function followAssemblyMove(id: string, pose: Affine): boolean {
   const live = liveAssemblies();
   const assembly = assemblyOf(live, id);
   if (!assembly) return false;
-  const moved = movedTo(assembly, id, pose, poseOf);
+  let moved: { assembly: Assembly; poses: Map<string, Affine> };
+  const member = assembly.members.find((row) => row.object === id);
+  if (assembly.springs?.length && member && member.parent !== null) {
+    const solver = springSolver();
+    // Where the part stood: its parent's pose and its own offset, which the caller has not changed yet.
+    const from = solveAssembly(assembly, poseOf).poses.get(id) ?? pose;
+    if (!solver) {
+      springLine = "Seated springs are still loading: move it again in a moment.";
+      state.plate = withModelPose(state.plate, id, from);
+      return false;
+    }
+    const gated = solver.gateHandMove(assembly, id, from, pose);
+    if ("reason" in gated) {
+      springLine = gated.reason;
+      state.plate = withModelPose(state.plate, id, from);
+      return false;
+    }
+    springLine = gated.line ?? null;
+    state.plate = withModelPose(state.plate, id, gated.pose);
+    moved = { assembly: gated.assembly, poses: solver.posesWith(gated.assembly, id, gated.pose) };
+  } else {
+    moved = movedTo(assembly, id, pose, poseOf);
+    if (assembly.springs?.length) {
+      // A root carries the whole assembly: its seats move together, and its springs with them.
+      const solver = springSolver();
+      if (solver) moved = { assembly: solver.solveSeated(moved.assembly), poses: moved.poses };
+    }
+  }
   session.assemblies = live.map((row) => (row === assembly ? moved.assembly : row));
   let changed = false;
   for (const [object, next] of moved.poses) {
@@ -55,10 +86,31 @@ export function followAssemblyMove(id: string, pose: Affine): boolean {
 /** Seat `child` on `parent` where it stands. Null when done, else the reason it was refused. */
 export function attachTo(child: string, parent: string): string | null {
   const name = state.plate.objects.find((obj) => obj.id === parent)?.name ?? "Assembly";
-  const next = attached(liveAssemblies(), child, parent, poseOf, name.replace(/\.[a-z0-9]+$/i, ""));
+  const live = liveAssemblies();
+  // A seated spring follows its seats: it is not linked onto another part (docs/plan-spring.md §3).
+  const childHome = assemblyOf(live, child);
+  const childSeat = childHome?.springs?.find((row) => row.spring === child);
+  if (childHome && childSeat) {
+    const solver = springSolver();
+    return solver ? solver.keySentence(childHome, childSeat) : `${state.plate.objects.find((obj) => obj.id === child)?.name ?? child} follows its seats: key what moves them.`;
+  }
+  const next = attached(live, child, parent, poseOf, name.replace(/\.[a-z0-9]+$/i, ""));
   if ("reason" in next) return next.reason;
-  session.assemblies = next;
+  // A seated spring given a child drops its seats, and the line says so.
+  session.assemblies = next.map((row) => {
+    if (!(row.springs ?? []).some((s) => s.spring === parent)) return row;
+    springLine = `Dropped spring seats on ${name} because a seated spring has no children.`;
+    return withSprings(row, row.springs!.filter((s) => s.spring !== parent));
+  });
   return null;
+}
+
+/** The line the last hand move or Link left about a seated spring (stopped, refused, seats dropped). Read once. */
+let springLine: string | null = null;
+export function takeSpringLine(): string | null {
+  const line = springLine;
+  springLine = null;
+  return line;
 }
 
 /**
@@ -165,17 +217,69 @@ const arrayId = (positions: Float32Array) => {
 };
 
 /**
- * --- Assemblies M6 (D5). The mesh pass for every pair of parts in one assembly, at their poses in model space. Pairs in
- * different assemblies, or in none, are not checked. Each answer is kept until a mesh or a pose of the pair changes.
+ * A part drawn and checked with another mesh at another pose: a seated spring at the length its seats give it
+ * (docs/plan-spring.md §4). `spring` is its numbers and that length, for the kernel's exact check.
  */
-export function assemblyClashes(): Clash[] {
+export interface MeshOverride {
+  positions: Float32Array;
+  pose: Affine;
+  spring?: { params: SpringParams; length: number };
+  /** The spring's mesh at its length did not build (or its solver is still loading): drawn as it is, never judged. */
+  failed?: true;
+}
+
+/**
+ * The seated springs' solver (src/app/spring-solver.ts), in a chunk of its own. Pose hands it over when it loads; before
+ * that, a project with a seated spring loads it here on first need, and the clash list and the object list are read
+ * again once it is in. Until then a seated spring is left out of the clash list rather than read at its print length.
+ */
+let solverModule: typeof import("./spring-solver.ts") | null = null;
+let solverLoading = false;
+export function setSpringSolver(module: typeof import("./spring-solver.ts")): void {
+  solverModule = module;
+}
+function springSolver(): typeof import("./spring-solver.ts") | null {
+  if (solverModule || solverLoading) return solverModule;
+  if (!session.assemblies.some((row) => row.springs?.length)) return null;
+  solverLoading = true;
+  void import("./spring-solver.ts").then((module) => {
+    solverModule = module;
+    syncAssemblyView();
+    refreshObjectList();
+  }).catch(() => { solverLoading = false; });
+  return null;
+}
+/** The seated springs at their lengths where they stand, or null while the solver loads (springs are then left out). */
+function currentOverrides(): ReadonlyMap<string, MeshOverride> | undefined {
+  const assemblies = liveAssemblies();
+  if (!assemblies.some((row) => row.springs?.length)) return undefined;
+  const solver = springSolver();
+  if (solver) return solver.springOverrides(assemblies).overrides;
+  // Not loaded yet: each seated spring is left out (marked failed) rather than read at its print length.
+  const out = new Map<string, MeshOverride>();
+  for (const row of assemblies) for (const seat of row.springs ?? []) out.set(seat.spring, { positions: new Float32Array(0), pose: { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] }, failed: true });
+  return out;
+}
+
+/**
+ * --- Assemblies M6 (D5). The mesh pass for every pair of parts in one assembly, at their poses in model space. Pairs in
+ * different assemblies, or in none, are not checked. Each answer is kept until a mesh or a pose of the pair changes. A
+ * seated spring is its mesh at its solved length, wherever the list is read (Pose, the object list, Measure).
+ */
+export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | undefined = currentOverrides()): Clash[] {
   const out: Clash[] = [];
   const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
   if (clashCache.size > 512) clashCache.clear();
   for (const assembly of liveAssemblies()) {
     const members = assembly.members.flatMap((row) => {
       const obj = objects.get(row.object);
-      return obj && obj.sourcePos.length >= 9 ? [{ obj, pose: meshToModel(obj) }] : [];
+      if (!obj) return [];
+      const over = overrides?.get(row.object);
+      // A spring whose mesh at its length is not to hand is left out of the verdicts rather than read at print length.
+      if (over?.failed) return [];
+      const positions = over?.positions ?? obj.sourcePos;
+      if (positions.length < 9) return [];
+      return [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }];
     });
     if (members.length > 1 && !engine) {
       loadEngine();
@@ -185,18 +289,18 @@ export function assemblyClashes(): Clash[] {
       for (let j = i + 1; j < members.length; j += 1) {
         const a = members[i]!;
         const b = members[j]!;
-        const key = `${arrayId(a.obj.sourcePos)}|${arrayId(b.obj.sourcePos)}|${JSON.stringify(a.pose)}|${JSON.stringify(b.pose)}`;
+        const key = `${arrayId(a.positions)}|${arrayId(b.positions)}|${JSON.stringify(a.pose)}|${JSON.stringify(b.pose)}`;
         let result = clashCache.get(key);
         if (!result) {
           // At the kernel's mesh chord, as model_check {interference} and pose_animate read the same pair: faces that
           // touch in the solids (an axle in a hole of its size) overlap up to that much in their meshes.
-          result = engine!.interference({ positions: a.obj.sourcePos, pose: a.pose }, { positions: b.obj.sourcePos, pose: b.pose }, { toleranceMm: engine!.MESH_TOLERANCE_MM });
+          result = engine!.interference({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose }, { toleranceMm: engine!.MESH_TOLERANCE_MM });
           clashCache.set(key, result);
         }
         if (result.verdict !== "crossing" && !result.nested) continue;
         const exact = measured.get(key);
         // The kernel's answer wins over the mesh's: a sliver under D11's threshold is a touch, so no clash.
-        if (typeof exact === "number" && engine!.exactVerdict(exact, [engine!.meshVolume(a.obj.sourcePos), engine!.meshVolume(b.obj.sourcePos)]) === "touch") continue;
+        if (typeof exact === "number" && engine!.exactVerdict(exact, [engine!.meshVolume(a.positions), engine!.meshVolume(b.positions)]) === "touch") continue;
         const volume = typeof exact === "number" ? `: ${exact.toFixed(1)} mm³` : "";
         const kind = result.verdict === "crossing" ? "crossing" : "nested";
         const line = kind === "crossing" ? `${a.obj.name} crosses ${b.obj.name}${volume}` : `${a.obj.name} and ${b.obj.name}: one sits inside the other${volume}`;
@@ -211,11 +315,12 @@ export function assemblyClashes(): Clash[] {
  * --- Assemblies M7 (D5, on request). The kernel's common volume for every clash not yet measured, one at a time, then
  * the list and the tint again. A pair whose meshes or poses changed since is measured afresh next time.
  */
-export async function measureClashes(volume: (a: string, b: string) => Promise<number | string>) {
+export async function measureClashes(volume: (a: string, b: string, springs: ReadonlyMap<string, MeshOverride>) => Promise<number | string>) {
   if (measured.size > 512) measured.clear();
-  for (const clash of assemblyClashes()) {
+  const overrides = currentOverrides() ?? new Map<string, MeshOverride>();
+  for (const clash of assemblyClashes(overrides)) {
     if (measured.has(clash.key)) continue;
-    measured.set(clash.key, await volume(clash.a, clash.b));
+    measured.set(clash.key, await volume(clash.a, clash.b, overrides));
   }
   syncAssemblyView();
   refreshObjectList();
@@ -260,11 +365,15 @@ export function nudgeAssembled(axis: "x" | "y" | "z", mm: number): boolean {
  * Every plate object at its pose in model space, moved as one onto the bed: centred on it in X and Y, standing on it.
  * `bounds` is the whole set's box in that frame, for framing the camera.
  */
-export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine): { parts: ContextPart[]; bounds: Bounds | null; shift?: Affine } {
-  const placed = state.plate.objects.filter((obj) => obj.sourcePos.length >= 9).map((obj) => ({ obj, pose: meshToModel(obj) }));
+export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine, overrides?: ReadonlyMap<string, MeshOverride>): { parts: ContextPart[]; bounds: Bounds | null; shift?: Affine } {
+  const placed = state.plate.objects.flatMap((obj) => {
+    const over = overrides?.get(obj.id);
+    const positions = over?.positions && over.positions.length >= 9 ? over.positions : obj.sourcePos;
+    return positions.length >= 9 ? [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }] : [];
+  });
   let box: Bounds | null = null;
-  for (const { obj, pose } of placed) {
-    const one = posedBounds(obj.sourcePos, pose);
+  for (const { positions, pose } of placed) {
+    const one = posedBounds(positions, pose);
     if (!one) continue;
     box = box
       ? { min: [Math.min(box.min[0], one.min[0]), Math.min(box.min[1], one.min[1]), Math.min(box.min[2], one.min[2])], max: [Math.max(box.max[0], one.max[0]), Math.max(box.max[1], one.max[1]), Math.max(box.max[2], one.max[2])] }
@@ -272,7 +381,7 @@ export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine):
   }
   if (!box) return { parts: [], bounds: null };
   const shift: Affine = fixedShift ?? { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [bedX / 2 - (box.min[0] + box.max[0]) / 2, bedY / 2 - (box.min[1] + box.max[1]) / 2, -box.min[2]] };
-  const parts = placed.map(({ obj, pose }) => ({ id: obj.id, name: obj.name, positions: obj.sourcePos, matrix: thenPose(pose, shift) }));
+  const parts = placed.map(({ obj, positions, pose }) => ({ id: obj.id, name: obj.name, positions, matrix: thenPose(pose, shift) }));
   const bounds: Bounds = { min: [box.min[0] + shift.t[0], box.min[1] + shift.t[1], box.min[2] + shift.t[2]], max: [box.max[0] + shift.t[0], box.max[1] + shift.t[1], box.max[2] + shift.t[2]] };
   return { parts, bounds, shift };
 }

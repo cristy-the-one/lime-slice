@@ -110,10 +110,16 @@ function clearSnap() {
 
 let drag: { id: string; start: Affine; pivot: Vec3; turn: Turn } | null = null;
 
+/**
+ * A Move tool pose for `id`, through the seated springs' stop (`followAssemblyMove`, src/app/assemblies.ts): it may put
+ * the part short of where it was asked, or leave it, and Pose's status line reads the sentence.
+ */
 function writePose(id: string, pose: Affine, turn: Turn | undefined) {
-  remember(id, pose, turn);
   state.plate = withModelPose(state.plate, id, pose);
   followAssemblyMove(id, pose);
+  const obj = objectOf(id);
+  const allowed = obj ? modelPoseOf(obj) : pose;
+  remember(id, allowed, samePose(allowed, pose) ? turn : undefined);
   markProjectDirty();
   paintFields(id);
   fx.syncPose?.();

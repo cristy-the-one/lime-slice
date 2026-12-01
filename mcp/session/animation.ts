@@ -16,6 +16,8 @@ import { resolveWrite } from "../workspace.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
 import { SESSION_URL } from "../session-url.ts";
 import { CHORD, joinedPositions, posedPositions, resolvePartRef, type CallMeta, type ToolHandler } from "./shared.ts";
+import { springParamsOfTree } from "../../src/pose-springs.ts";
+import { springMeshAt } from "./model.ts";
 import type { Session } from "../session.ts";
 
 async function poseAnimate(this: Session, input: Record<string, unknown>, meta?: CallMeta): Promise<Record<string, unknown>> {
@@ -71,7 +73,8 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     const row = this.find(member.object);
     if (!row) return refuse("bad-assembly", `Assembly member ${member.object} is missing.`);
     const solid = row.solid && row.solid.positions.length >= 9;
-    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}) });
+    const spring = springParamsOfTree(row.tree);
+    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}) });
   }
   // Member names kept with the project's animation are for the assembly it played on; another assembly starts from the defaults.
   const keptOn = typeof input.plugin === "string" ? this.animations.get(input.plugin)?.assembly : undefined;
@@ -106,7 +109,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   // Checked already: the tool's by readBackground above, the script's by sampleAnimation.
   const scripted = result.background ? readBackground(result.background) : undefined;
   const background = asked && "rgb" in asked ? asked.rgb : scripted && "rgb" in scripted ? scripted.rgb : BACKGROUND;
-  const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
+  const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(sampled.springs?.length ? { springs: sampled.springs } : {}), ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
   // reply:"summary" is taken from this same reply. slip is read off the sample so it is not added to the default reply until a run reports it.
   const slip = (sampled as { slip?: unknown }).slip;
   const finish = (full: Record<string, unknown>) => input.reply === "summary" && full.ok !== false ? animationSummary(full, slip) : full;
@@ -133,14 +136,21 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   return finish({ ...summary, ...kept, files: written.files });
 }
 
-/** reply:"summary": the warnings, the goals a reach did not meet, and slip once a run reports it. No keys or rig. */
+/**
+ * reply:"summary": the warnings, the goals a reach did not meet, the keys a seated spring held back (`clamped`), each
+ * spring's shortest length (`springs`), and slip once a run reports it. No other keys, no rig.
+ */
 export function animationSummary(full: Record<string, unknown>, slip?: unknown): Record<string, unknown> {
   const keys = Array.isArray(full.keys) ? full.keys as Record<string, unknown>[] : [];
   const unreached = keys.filter((key) => key !== null && typeof key === "object" && key.reached === false);
+  const springNames = new Set((Array.isArray(full.springs) ? full.springs as { name?: unknown }[] : []).map((row) => String(row.name)));
+  const springHeld = keys.filter((key) => key !== null && typeof key === "object" && Array.isArray(key.clamped) && (key.clamped as unknown[]).some((name) => springNames.has(String(name))));
   const reported = slip !== undefined ? slip : full.slip;
   const out: Record<string, unknown> = { ok: true };
   if (full.warnings !== undefined) out.warnings = full.warnings;
   if (unreached.length > 0) out.unreached = unreached;
+  if (full.springs !== undefined) out.springs = full.springs;
+  if (springHeld.length > 0) out.clamped = springHeld;
   if (reported !== undefined) out.slip = reported;
   return out;
 }
@@ -189,7 +199,9 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
       let start = 0;
       const tints: { start: number; end: number; rgb: [number, number, number] }[] = [];
       const meshes = parts.map((part, at) => {
-        const positions = part.positions!, pose = frame.poses.get(part.object);
+        // A seated spring holds only its length on the frame: its mesh is made here, as the frame is drawn.
+        const length = frame.springs?.get(part.object)?.length;
+        const positions = (part.spring && length !== undefined ? springMeshAt(part.spring, length) : null) ?? part.positions!, pose = frame.poses.get(part.object);
         const mesh = pose ? posedPositions(positions, pose) : positions;
         const end = start + mesh.length / 9;
         // The caller's partColours, else the script's colour for this frame, else the part's palette colour.

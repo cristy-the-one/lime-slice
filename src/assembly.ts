@@ -174,6 +174,24 @@ export interface Assembly {
    * An older app ignores the field. The project version stays 4.
    */
   closures?: Closure[];
+  /**
+   * Seated compression springs (docs/plan-spring.md): each stands between two points on two other members,
+   * solved after couplings and loops. An older app ignores the field. The project version stays 4.
+   */
+  springs?: SpringSeats[];
+}
+
+/**
+ * A seated compression spring. `from.at` and `to.at` are in those members' part frames.
+ * `basis` records the seated axis and X vector in `from`'s part frame so the coils tilt without spinning.
+ */
+export interface SpringSeats {
+  id: string;
+  spring: string;
+  /** `normal`, when the seat was picked on a face: that face's normal in the member's part frame, for the lean line. */
+  from: { member: string; at: Vec3; normal?: Vec3 };
+  to: { member: string; at: Vec3; normal?: Vec3 };
+  basis?: { axis: Vec3; x: Vec3 };
 }
 
 /**
@@ -484,12 +502,17 @@ export function withoutMember(assembly: Assembly, object: string, poseOf: PoseOf
     const joint = reparentJoint(member.joint, oldParent, parentPose);
     return { object: member.object, parent, ...memberFields(relativePose(parentPose, poseOf(member.object) ?? IDENTITY_POSE)), ...(joint ? { joint } : {}), ...(member.held ? { held: true as const } : {}) };
   });
-  return members.length >= 2 ? dropClosure(withCouplings({ ...assembly, members }, assembly.couplings?.filter((row) => !touches(row, [object]))), object) : null;
+  return members.length >= 2 ? dropSpring(dropClosure(withCouplings({ ...assembly, members }, assembly.couplings?.filter((row) => !touches(row, [object]))), object), object) : null;
 }
 
 /** A loop naming `gone` is dropped with that member, as a coupling that no longer fits is. */
 function dropClosure(assembly: Assembly, gone: string): Assembly {
   return withClosures(assembly, assembly.closures?.filter((row) => row.a.member !== gone && row.b.member !== gone));
+}
+
+/** A seated spring whose spring or seat member is gone is dropped with that member. */
+function dropSpring(assembly: Assembly, gone: string): Assembly {
+  return withSprings(assembly, assembly.springs?.filter((row) => row.spring !== gone && row.from.member !== gone && row.to.member !== gone));
 }
 
 export type Body = { body: string; fixed: boolean } | { reason: string };
@@ -605,6 +628,12 @@ export function withCouplings(assembly: Assembly, couplings: Coupling[] | undefi
 export function withClosures(assembly: Assembly, closures: Closure[] | undefined): Assembly {
   const { closures: _old, ...rest } = assembly;
   return closures && closures.length > 0 ? { ...rest, closures } : rest;
+}
+
+/** `assembly` with `springs`, the field left out when there are none. */
+export function withSprings(assembly: Assembly, springs: SpringSeats[] | undefined): Assembly {
+  const { springs: _old, ...rest } = assembly;
+  return springs && springs.length > 0 ? { ...rest, springs } : rest;
 }
 
 /**
@@ -802,6 +831,43 @@ function readClosureEnd(value: unknown, wantAlong: boolean): { member: string; a
   return { member: row.member, at, ...(along ? { along } : {}) };
 }
 
+/** Seated springs a file keeps. Damaged or duplicate rows are left out; rows with missing members are dropped later. */
+function readSprings(value: unknown): SpringSeats[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: SpringSeats[] = [];
+  const seenIds = new Set<string>();
+  const seenSprings = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== "string" || !row.id || typeof row.spring !== "string" || !row.spring) continue;
+    if (seenIds.has(row.id) || seenSprings.has(row.spring)) continue;
+    const from = readClosureEnd(row.from, false);
+    const to = readClosureEnd(row.to, false);
+    if (!from || !to || from.member === to.member || from.member === row.spring || to.member === row.spring) continue;
+    let basis: SpringSeats["basis"];
+    if (row.basis && typeof row.basis === "object" && !Array.isArray(row.basis)) {
+      const b = row.basis as Record<string, unknown>;
+      const axis = readVec(b.axis), x = readVec(b.x);
+      if (axis && x && Math.hypot(...axis) > 1e-9 && Math.hypot(...x) > 1e-9) basis = { axis, x };
+    }
+    seenIds.add(row.id);
+    seenSprings.add(row.spring);
+    const normalOf = (end: unknown): { normal?: Vec3 } => {
+      const normal = end && typeof end === "object" ? readVec((end as Record<string, unknown>).normal) : null;
+      return normal && Math.hypot(...normal) > 1e-9 ? { normal } : {};
+    };
+    out.push({
+      id: row.id,
+      spring: row.spring,
+      from: { member: from.member, at: from.at, ...normalOf(row.from) },
+      to: { member: to.member, at: to.at, ...normalOf(row.to) },
+      ...(basis ? { basis } : {}),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
 const USES: readonly JointUse[] = ["hinge", "slide", "fixed"];
 
 /** A declared coupling row as a file keeps it, or null when damaged. */
@@ -914,7 +980,7 @@ export function readAssemblies(value: unknown, objects: readonly { id: string; m
     if (out.some((assembly) => assembly.id === row.id)) continue;
     const members = row.members.map(readMember);
     if (members.some((member) => member === null) || !wellFormed(members as Member[])) continue;
-    let assembly: Assembly | null = withClosures(withCouplings({ id: row.id, name: row.name, members: members as Member[] }, readCouplings(row.couplings)), readClosures(row.closures));
+    let assembly: Assembly | null = withSprings(withClosures(withCouplings({ id: row.id, name: row.name, members: members as Member[] }, readCouplings(row.couplings)), readClosures(row.closures)), readSprings(row.springs));
     for (const member of members as Member[]) {
       if (!assembly) break;
       if (claimed.has(member.object) || !objects.some((obj) => obj.id === member.object)) assembly = withoutMember(assembly, member.object, poseOf);
@@ -934,6 +1000,15 @@ export function readAssemblies(value: unknown, objects: readonly { id: string; m
       const have = new Set(assembly.members.map((member) => member.object));
       assembly = withClosures(assembly, assembly.closures.filter((row) => have.has(row.a.member) && have.has(row.b.member)));
       if (closureSettle && assembly.closures?.length) assembly = closureSettle(assembly, poseOf);
+    }
+    if (assembly.springs) {
+      const have = new Set(assembly.members.map((member) => member.object));
+      const parents = new Set(assembly.members.map((member) => member.parent).filter((p): p is string => p !== null));
+      assembly = withSprings(assembly, assembly.springs.filter((row) => {
+        if (!have.has(row.spring) || !have.has(row.from.member) || !have.has(row.to.member)) return false;
+        const member = assembly!.members.find((m) => m.object === row.spring);
+        return !!member && member.parent !== null && !member.joint && !parents.has(row.spring);
+      }));
     }
     for (const member of assembly.members) claimed.add(member.object);
     out.push(assembly);

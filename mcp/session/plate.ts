@@ -382,6 +382,7 @@ function plateList(this: Session, input: Record<string, unknown>): Record<string
       ...(member?.held ? { held: true } : {}),
       ...(aligned !== null ? { aligned } : {}),
       ...((group?.closures ?? []).some((closure) => closure.a.member === obj.id || closure.b.member === obj.id) ? { loops: (group?.closures ?? []).filter((closure) => closure.a.member === obj.id || closure.b.member === obj.id).map((closure) => structuredClone(closure)) } : {}),
+      ...((group?.springs ?? []).some((s) => s.spring === obj.id) ? { springs: (group?.springs ?? []).filter((s) => s.spring === obj.id).map(({ basis: _basis, ...seat }) => structuredClone(seat)) } : {}),
       scalePercent: obj.scale * 100,
       ...(obj.glass ? { glass: true } : {}),
       ...(obj.sheet ? { sheet: true, sheetNote: "Open sheet: not printed. Thicken it or sew it shut to make a solid." } : {}),

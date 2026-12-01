@@ -35,7 +35,8 @@ import { fx } from "../fx";
 import { session, state } from "../state";
 import type { Params } from "../../modeling/expr.ts";
 import { readAssemblies, resolveForParameters } from "../../assembly";
-import { assemblyOfObject, followAssemblyMove, syncAssemblyView } from "../assemblies.ts";
+import { assemblyOfObject, followAssemblyMove, syncAssemblyView, takeSpringLine } from "../assemblies.ts";
+import { readout } from "./pick";
 import { S } from "./shared";
 import { currentParams } from "./parameters";
 import { PLACE_SETTLE_MS } from "./shared";
@@ -141,6 +142,9 @@ function putPose(objectId: string, pose: Affine) {
   // --- Assemblies M5. The root carries its assembly (D9); a member keeps where it was put, as its new offset.
   // --- M10. A part open in its own frame stays put, and the others move the opposite way.
   if (followAssemblyMove(objectId, pose) || framed || !isIdentity(viewFrame())) refreshModelContext();
+  // A seated spring that stopped or refused the move (docs/plan-spring.md §3) says so; the part stands where it was let.
+  const springLine = takeSpringLine();
+  if (springLine) readout(springLine);
   fx.model?.setPose(openPose());
   lookPoseChanged();
   refreshModelGhost();
