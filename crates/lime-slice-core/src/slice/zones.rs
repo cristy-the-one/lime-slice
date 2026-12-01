@@ -252,6 +252,18 @@ pub(super) fn grow_lightning(
     ))
 }
 
+/// `strategy` prints the lightning `plan` grew for: the same pattern, walls
+/// and pitch. A layer of a strategy that does not prunes by its range instead.
+pub(super) fn lightning_fits(
+    strategy: &ResolvedStrategy,
+    plan: &Lightning,
+    line_width: f64,
+) -> bool {
+    strategy.pattern == crate::strategy::InfillPattern::Lightning
+        && strategy.walls == plan.walls
+        && (lightning_pitch(strategy, line_width) - plan.pitch).abs() < 1e-9
+}
+
 pub(super) fn layer_strategy(
     blend: &BlendMode,
     z: f64,

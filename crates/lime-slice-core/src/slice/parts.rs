@@ -1,7 +1,7 @@
 use super::elapsed_ms;
 use super::layer::speed_label;
 use super::regions::XyRect;
-use super::resolve::shaft_scales;
+use super::resolve::shaft_heights;
 use super::skin::{mark_bridges, roof_distances, skin_regions};
 use super::supports::paint;
 use crate::adaptive::LayerBand;
@@ -286,7 +286,7 @@ pub(crate) struct SupportPlan {
     pub(super) coverage: Vec<CoverageGap>,
     /// With supports off, what prints over air. `None` with supports on.
     pub(super) in_air: Option<InAir>,
-    /// Layers each layer's support stands for, from `shaft_scales`.
+    /// Each layer's support shaft height, from `shaft_heights`: `0` prints none.
     pub(super) shaft: Vec<f64>,
     /// Each layer's support paths. An edit repaints some layers and shares
     /// the rest with the plan it started from.
@@ -305,9 +305,9 @@ impl SupportPlan {
         self.solid.as_deref().map_or(&cut.contours, Vec::as_slice)
     }
 
-    /// Bring paths, shaft scales, and coverage up to date after edits
+    /// Bring paths, shaft heights, and coverage up to date after edits
     /// changed the support on `changed` layers. A changed layer can move the
-    /// shaft scale of its run beyond itself, so layers whose scale moved are
+    /// shaft height of its stack beyond itself, so layers whose height moved are
     /// repainted too. Returns the layers repainted, ascending.
     pub(super) fn refresh(
         &mut self,
@@ -320,7 +320,7 @@ impl SupportPlan {
             return Vec::new();
         }
         let layers = &self.supports.layers;
-        let shaft = shaft_scales(layers, settings.support_height_mult);
+        let shaft = shaft_heights(layers, &cut.bands, settings.support_height_mult);
         // A belt brim and the belt anchors reach across layers, so an edit can
         // move the brim or an anchor of layers it did not touch.
         let across = self.supports.floor().is_some()
@@ -352,7 +352,7 @@ impl SupportPlan {
 
     /// The same supports painted again under `settings`, for a plan whose
     /// supports grew alike but whose toolpath settings differ. Each layer's
-    /// paint reads only its own support and shaft scale, so this is the
+    /// paint reads only its own support and shaft height, so this is the
     /// plan the supports would have had painted under `settings` all along.
     pub(super) fn repaint(
         &self,
@@ -362,7 +362,11 @@ impl SupportPlan {
         watch: &Watch,
     ) -> SupportPlan {
         let started = Instant::now();
-        let shaft = shaft_scales(&self.supports.layers, settings.support_height_mult);
+        let shaft = shaft_heights(
+            &self.supports.layers,
+            &cut.bands,
+            settings.support_height_mult,
+        );
         let all: Vec<usize> = (0..cut.bands.len()).collect();
         let paths = paint(
             cut,

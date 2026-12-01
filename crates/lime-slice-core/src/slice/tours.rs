@@ -5,7 +5,7 @@ use super::parts::{
     CombLayer, Contours, ObjectLayer, PartPaths, PartTour, PartTravels, TourLayer, Travel,
 };
 use super::regions::keep_side;
-use super::resolve::{interior_remainings, resolve, InteriorSpan};
+use super::resolve::{resolve, sparse_beads};
 use super::settings::bridge_tune;
 use super::zones::{grow_lightning, layer_footprints, layer_strategy};
 use crate::lightning::{Branches, Hollow};
@@ -14,7 +14,7 @@ use crate::poly::{boolean_diff, boolean_intersect, loop_bounds, offset_loops, Lo
 use crate::strategy::{pure, ResolvedStrategy};
 use crate::toolpath::{
     apply_overhang, apply_scarf, apply_z_hop, comb_layer, order_supports, plan_ironing, Extrusion,
-    PartLayout, ScarfParams,
+    PartLayout, ScarfParams, SparseBead,
 };
 use crate::{
     BlendMode, Ironing, PathKind, ScarfSeam, SliceSettings, Stage, StrategyId, Watch, ZHopMode,
@@ -46,8 +46,9 @@ pub(super) fn part_paths(
         return Err("cancelled".into());
     }
     let prep_started = Instant::now();
-    let (remain_low, remain_high) = interior_remainings(blend, settings, bands, &cut.skins);
     let lightning = grow_lightning(cut, blend, settings);
+    let (sparse_low, sparse_high) =
+        sparse_beads(blend, settings, cut, lightning.as_ref(), nozzle_diameter);
     let prep_ms = elapsed_ms(prep_started);
     let toolpath_started = Instant::now();
     let kept = kept.filter(|k| k.base == base);
@@ -61,7 +62,7 @@ pub(super) fn part_paths(
                 i,
                 settings,
                 ironing.is_some(),
-                (remain_low[i], remain_high[i]),
+                (sparse_low[i], sparse_high[i]),
                 lightning
                     .as_ref()
                     .map(|l| (&l.layers[i], &l.hollow_below[i])),
@@ -98,9 +99,8 @@ pub(super) fn part_paths(
                 cut.roofs[i],
                 min,
                 max,
-                nozzle_diameter,
-                remain_low[i],
-                remain_high[i],
+                sparse_low[i],
+                sparse_high[i],
                 lightning.as_ref().map(|l| (l, i)),
             );
             if settings.overhang_control && i > 0 {
@@ -191,7 +191,7 @@ pub(super) fn cut_inputs(
     i: usize,
     settings: &SliceSettings,
     ironed: bool,
-    remain: (InteriorSpan, InteriorSpan),
+    sparse: (SparseBead, SparseBead),
     lightning: Option<(&Branches, &Hollow)>,
     inputs: [u8; 32],
 ) -> [u8; 32] {
@@ -226,7 +226,7 @@ pub(super) fn cut_inputs(
         points(&mut hash, &skins[i].top);
     }
     hash.update(cut.roofs[i].to_bits().to_le_bytes());
-    hash.update(format!("{remain:?}"));
+    hash.update(format!("{sparse:?}"));
     if let Some((branches, hollow)) = lightning {
         hash.update(b"|lightning|");
         for [a, b] in branches.iter() {

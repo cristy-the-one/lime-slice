@@ -150,6 +150,21 @@ impl Skin {
     }
 }
 
+/// What a layer's sparse infill prints when sparse layers combine. The
+/// part's plan sets it from the real heights of the layers; skin and solid
+/// infill always print at their own layer's height.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SparseBead {
+    /// One bead at the layer's own height.
+    #[default]
+    Own,
+    /// Nothing: the bead of a layer above stands in for this one.
+    Covered,
+    /// One bead this tall, mm: the sum of the heights of the layers it
+    /// stands in for, this one on top.
+    Stack(f64),
+}
+
 #[derive(Clone, Debug)]
 pub struct PathFeatures {
     pub variable_width: bool,
@@ -175,13 +190,8 @@ pub struct PathFeatures {
     pub fuzzy_skin: Option<FuzzySkin>,
     /// Seam disks in the part frame. Empty leaves the picker's start.
     pub seam_paint: Vec<SeamDisk>,
-    /// Nozzle diameter used to cap combined sparse beads.
-    pub nozzle_diameter: f64,
-    /// Interior layers from this one through the last before a shell, including this one.
-    /// `0` when this layer is not an interior sparse layer.
-    pub interior_remaining: u32,
-    /// Length of the interior run this layer belongs to.
-    pub interior_run: u32,
+    /// This layer's place in the part's plan of combined sparse infill.
+    pub sparse_bead: SparseBead,
     /// Top-skin fill. Rectilinear is the existing diagonal scan.
     pub top_pattern: SurfacePattern,
     /// Widen holes by this many millimetres. `0` leaves them.
@@ -210,9 +220,7 @@ impl Default for PathFeatures {
             z: 0.0,
             fuzzy_skin: None,
             seam_paint: Vec::new(),
-            nozzle_diameter: 0.4,
-            interior_remaining: 1,
-            interior_run: 1,
+            sparse_bead: SparseBead::Own,
             top_pattern: SurfacePattern::Rectilinear,
             xy_hole_mm: 0.0,
             xy_contour_mm: 0.0,

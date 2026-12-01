@@ -3,14 +3,15 @@ use super::regions::{cut_margin, keep_side, split_rects, widen_rect};
 use super::resolve::{pattern_label, resolve};
 use super::skin::skin_of;
 use super::zones::{
-    keep_zone, layer_footprints, layer_strategy, pair_sides, reinforcement_prints, zone_walls,
+    keep_zone, layer_footprints, layer_strategy, lightning_fits, pair_sides, reinforcement_prints,
+    zone_walls,
 };
 use crate::lightning::{Branches, Hollow, Lightning};
 use crate::modifiers::Tweak;
 use crate::poly::{boolean_intersect, clip_to_rect, offset_loops, Loop};
 use crate::strategy::{pure, ResolvedStrategy};
 use crate::toolpath::{
-    lightning_pitch, plan_region_split, CapFeed, PathFeatures, ShellBand, Skin, Slowdown,
+    plan_region_split, CapFeed, PathFeatures, ShellBand, Skin, Slowdown, SparseBead,
 };
 use crate::{BlendMode, PathKind, SliceSettings, StrategyId};
 use std::sync::Arc;
@@ -27,9 +28,8 @@ pub(super) fn object_layer(
     roof_distance: f64,
     min: [f64; 3],
     max: [f64; 3],
-    nozzle_diameter: f64,
-    remain_low: (u32, u32),
-    remain_high: (u32, u32),
+    sparse_low: SparseBead,
+    sparse_high: SparseBead,
     lightning: Option<(&Lightning, usize)>,
 ) -> ObjectLayer {
     let line_width = settings.line_width;
@@ -39,10 +39,7 @@ pub(super) fn object_layer(
         let Some((plan, i)) = lightning else {
             return (None, None);
         };
-        let fits = s.pattern == crate::strategy::InfillPattern::Lightning
-            && s.walls == plan.walls
-            && (lightning_pitch(s, line_width) - plan.pitch).abs() < 1e-9;
-        if !fits {
+        if !lightning_fits(s, plan, line_width) {
             return (None, None);
         }
         (
@@ -62,9 +59,7 @@ pub(super) fn object_layer(
         z,
         fuzzy_skin: settings.fuzzy_skin,
         seam_paint: settings.seam_paint.clone(),
-        nozzle_diameter,
-        interior_remaining: remain_low.0,
-        interior_run: remain_low.1,
+        sparse_bead: sparse_low,
         top_pattern: settings.top_surface_pattern,
         xy_hole_mm: settings.xy_hole_compensation_mm,
         xy_contour_mm: settings.xy_contour_compensation_mm,
@@ -100,14 +95,12 @@ pub(super) fn object_layer(
                 low_feat.skin = skin_of(skins, &tough);
                 (low_feat.lightning, low_feat.hollow_below) = grown(&tough);
                 low_feat.shell = low_feat.skin.shell();
-                low_feat.interior_remaining = remain_low.0;
-                low_feat.interior_run = remain_low.1;
+                low_feat.sparse_bead = sparse_low;
                 let mut high_feat = features.clone();
                 high_feat.skin = skin_of(skins, &speed);
                 (high_feat.lightning, high_feat.hollow_below) = grown(&speed);
                 high_feat.shell = high_feat.skin.shell();
-                high_feat.interior_remaining = remain_high.0;
-                high_feat.interior_run = remain_high.1;
+                high_feat.sparse_bead = sparse_high;
                 let (low_paths, low_wall, low_infill) =
                     plan_region_split(&low, &tough, line_width, &mut hint, &low_feat);
                 let (high_paths, high_wall, high_infill) =
@@ -127,8 +120,7 @@ pub(super) fn object_layer(
                 feat.skin = skin_of(skins, &resolved);
                 (feat.lightning, feat.hollow_below) = grown(&resolved);
                 feat.shell = feat.skin.shell();
-                feat.interior_remaining = remain_low.0;
-                feat.interior_run = remain_low.1;
+                feat.sparse_bead = sparse_low;
                 let (region, region_wall, region_infill) =
                     plan_region_split(contours, &resolved, line_width, &mut hint, &feat);
                 wall_ms += region_wall;
