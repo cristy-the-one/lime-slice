@@ -32,7 +32,7 @@ import { builtText, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
 import { DEFAULT_LIMITS, lfOnly, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
-import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
+import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode } from "../../src/recipe/nested.ts";
 import type { PluginPins } from "../../src/model-tree.ts";
@@ -520,6 +520,14 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       const target = typeof site.args.object === "string" ? site.args.object : this.selected;
       if (target && target !== objectArg && !created.includes(target)) {
         return { ok: false, error: `A recipe can change only the part it was given and the parts it made; ${target} is neither. Pass it as object to run on it.` };
+      }
+      // A read of a second part (measure {to}) reaches no further than a change does.
+      if (site.tool === "measure" && typeof site.args.to === "string") {
+        const named = resolvePartRef(this.objects, site.args.to);
+        const other = "id" in named ? named.id : site.args.to;
+        if (other !== objectArg && !created.includes(other)) {
+          return { ok: false, error: `A recipe can read only the part it was given and the parts it made; ${site.args.to} is neither. Pass it as object to run on it.` };
+        }
       }
     }
     if (site.tool !== "solid_new") touch(typeof site.args.object === "string" ? site.args.object : this.selected);
