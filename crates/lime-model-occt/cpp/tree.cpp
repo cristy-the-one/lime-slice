@@ -2049,15 +2049,24 @@ char* lime_tree_surfaces(const LimeShape* shape) {
 }
 
 /// `out` is the solid count, the face count, 1 when `BRepCheck_Analyzer` accepts the shape, and 1 when every edge lies
-/// on exactly two faces.
+/// on exactly two faces. A failure or a fault inside the analyzer reports the shape as neither valid nor closed.
 void lime_tree_check(const LimeShape* shape, int* out) {
-    const TopoDS_Shape& solid = shape->held.shape;
-    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
-    TopExp::MapShapes(solid, TopAbs_SOLID, solids);
-    out[0] = solids.Extent();
+    out[0] = 0;
     out[1] = shape->held.faces.Extent();
-    out[2] = BRepCheck_Analyzer(solid).IsValid() ? 1 : 0;
-    out[3] = every_edge_shared_by_two(solid) ? 1 : 0;
+    out[2] = 0;
+    out[3] = 0;
+    try {
+        LIME_CATCH_FAULTS;
+        const TopoDS_Shape& solid = shape->held.shape;
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
+        TopExp::MapShapes(solid, TopAbs_SOLID, solids);
+        out[0] = solids.Extent();
+        out[2] = BRepCheck_Analyzer(solid).IsValid() ? 1 : 0;
+        out[3] = every_edge_shared_by_two(solid) ? 1 : 0;
+    } catch (...) {
+        out[2] = 0;
+        out[3] = 0;
+    }
 }
 
 /// The solid's box, x, y, z least then greatest. Geometry first, then any mesh vertices the shape already carries,

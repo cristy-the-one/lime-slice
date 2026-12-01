@@ -416,6 +416,9 @@ long long steady_us(std::chrono::steady_clock::time_point start, std::chrono::st
 
 /// Adds the time from its making to its end to `total`, excluding any phase that ran inside it.
 /// A boolean that itself measures a volume counts the volume only as volume.
+/// Made on the calling thread only, never on a pool thread: the open timer (`current`) and the call's phases
+/// (`g_call`) are per thread, so a Timed on an Open CASCADE worker nests under no timer of the call and its time
+/// reaches no call's phases.
 class Timed {
 public:
     explicit Timed(std::atomic<long long>& total)
