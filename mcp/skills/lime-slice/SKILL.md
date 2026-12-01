@@ -77,6 +77,9 @@ API facts that bite:
   can't apply comes back as a **warning**. Read `warnings`. From 7.4.0 runs are **strict**: a refused `apply_later` step
   the recipe never reads fails and rolls back the run (handle `s.flush` / each result). `//! strict: false` was removed
   after 7.5.1 (a run that carries it is strict and gets one note); before 7.4.0, `//! strict: true` opts in.
+  Strict covers queued steps only: `let _ = s.apply(..)` of a fuse that stands apart is refused in its place, the run
+  goes on without the piece, and the reply lists it in `refused` (with its gap). From 7.9.1 a commit that then fails
+  (open edges) names that refused step first: move the piece in by its gap plus a little overlap.
 - A bending path with a `profile` is always a **pipe-shell** sweep, and takes `caps`/`capStart`/`capEnd` `round` or
   `point` (+ `capLength` mm); round caps meet the pipe G1. Arcs: `sections` + `spine:{kind:"segments"}` with tangent
   arcs (reverse-curve radius > profile reach). `radius` = one number, a one-element list, or one per path point.

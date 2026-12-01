@@ -344,6 +344,31 @@ const BODY = (span: number) => `${USE}fn main() {
   check("item 8: a queued refusal is reported at the refused tool's line", reply.ok === true && replayed === at, { at, replayed, ok: reply.ok, reason: reply.reason, notes: reply.notes, refused: reply.refused });
 }
 
+// --- Item 9 (7.9.1). A fuse that stands apart from the part is refused, and a run that does not read its reply goes on
+// without it. When the commit at the end then fails (here a mesh that does not close), its reason leads with that
+// refused fuse, its line and how far it stood off, not only with open edges somewhere else on the part.
+{
+  const source = `${USE}fn main() {
+    let mut s = Session::start();
+    let p = s.solid_new(ops::cuboid(20.0, 20.0, 10.0)).unwrap();
+    let _ = s.apply(&p, ops::boolean("fuse", ops::cylinder(3.0, 10.0), [0.0, 0.0, 60.0]));
+    let _ = s.apply(&p, ops::boolean("fuse", ops::cuboid(4.0, 4.0, 4.0), [8.0, 8.0, 8.0]));
+    s.done_with(&p, Json::obj());
+}
+`;
+  const session = new Session(fakeEngine());
+  process.env.LIME_MCP_FAKE_OPEN = "1";
+  const reply = await callOf(session)("recipe_run", { source, name: "apart-fuse", timeoutS: 120 }).finally(() => { delete process.env.LIME_MCP_FAKE_OPEN; });
+  const at = lineOf(source, "[0.0, 0.0, 60.0]");
+  const reason = String(reply.reason ?? "");
+  const named = reply.ok === false && reply.code === "recipe-commit"
+    && reason.startsWith(`The run went past a step on ${String(reply.object)} that was refused and left out of it: line ${at} model_apply (This would add a separate body`)
+    && /\d+(\.\d+)? mm/.test(reason.slice(0, reason.indexOf(") ")))
+    && reason.includes("could not be committed to the plate: The solid's mesh does not close")
+    && objectsOf(session).length === 0;
+  check("item 9: a commit that fails after a refused fuse names that fuse, its line and its gap first", named, { ok: reply.ok, code: reply.code, reason: reply.reason, refused: reply.refused, left: objectsOf(session) });
+}
+
 if (failed) {
   console.error(`nothing-silent: ${failed} failed`);
   process.exit(1);

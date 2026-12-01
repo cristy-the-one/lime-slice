@@ -139,6 +139,19 @@ function refusedAt(guess: number, reason: string, refused: { line: number; reaso
   return guess;
 }
 
+/**
+ * The steps a run went past on part `id`, refused and left out of it, as the sentence that leads a failed commit. A
+ * fuse refused for standing apart from the part (`let _ = s.apply(..)`) leaves its piece out; the commit that follows
+ * may then fail on faces that piece was meant to cover, and its own sentence names only those. Empty when none.
+ */
+export function skippedOn(refused: readonly { id: number; tool: string; line: number; reason: string }[], on: ReadonlyMap<number, string | null>, id: string): string {
+  const rows = refused.filter((row) => (row.tool === "model_apply" || row.tool === "model_apply_batch") && on.get(row.id) === id);
+  if (!rows.length) return "";
+  const listed = rows.slice(0, 3).map((row) => `line ${row.line} ${row.tool} (${row.reason.replace(/\.$/, "")})`).join("; ");
+  const more = rows.length > 3 ? `, and ${rows.length - 3} more in refused` : "";
+  return `The run went past ${rows.length === 1 ? "a step" : `${rows.length} steps`} on ${id} that ${rows.length === 1 ? "was" : "were"} refused and left out of it: ${listed}${more}. Fix ${rows.length === 1 ? "that step" : "those steps"} first: a piece left out can leave the faces it was to cover open. `;
+}
+
 export { budgetOf } from "./plugin.ts";
 
 /** The run's seconds: an explicit timeoutS, else a valid `//! budget:` line, else 30. */
@@ -394,6 +407,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   };
   /** The arguments of each refused call, by call id: what a harvested lesson is about (I13). */
   const refusedArgs = new Map<number, Record<string, unknown>>();
+  /** The part each refused call named, by call id: a commit that fails names the steps the run went past on it. */
+  const refusedOn = new Map<number, string | null>();
   let applied = 0;
   /** The first step id each touched part's tree would give the run: what a rollback drops. */
   const firstNew = new Map<string, number>();
@@ -513,6 +528,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     if (value.ok === false) {
       const { ok: _ok, reason, ...extra } = value;
       if (refusedArgs.size < 50) refusedArgs.set(site.id, site.args);
+      if (site.tool !== "solid_new") refusedOn.set(site.id, typeof site.args.object === "string" ? site.args.object : this.selected);
       // A composite op (a text, a pocket) that fails answers with the failed step's sentence, not a reason of its own.
       const failedStep = (extra as { failed?: { reason?: unknown } }).failed?.reason;
       return { ok: false, error: typeof reason === "string" ? reason : typeof failedStep === "string" ? failedStep : `${site.tool} was refused.`, extra };
@@ -886,7 +902,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       const undone = await rollback();
       for (const back of committedTouched) await commitOne(back);
       const why = String(committed.reason ?? "The commit was refused.");
-      return { ok: false, code: "recipe-commit", reason: `The recipe ran, but ${id} could not be committed to the plate: ${why} The run was taken back.`, object: id, metrics: out.done!.metrics, ...report, rolledBack: undone };
+      return { ok: false, code: "recipe-commit", reason: `${skippedOn(refused, refusedOn, id)}The recipe ran, but ${id} could not be committed to the plate: ${why} The run was taken back.`, object: id, metrics: out.done!.metrics, ...report, rolledBack: undone };
     }
     if (before !== undefined) committedTouched.push(id);
   }
