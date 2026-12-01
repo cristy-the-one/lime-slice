@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { plainModelError } from "../../src/app/model-error.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 import { evaluateMember, memberFields, memberPose, samePose } from "../../src/assembly.ts";
-import { relativePose } from "../../src/model-space.ts";
+import { posedBounds, relativePose, seatLift, thenPose } from "../../src/model-space.ts";
+import { meshVolume } from "../../src/interference.ts";
 import { formatMm } from "../../src/model-plane.ts";
 import { editRequest } from "../../src/model-request.ts";
 import { solidView } from "./sheet.ts";
@@ -150,6 +151,16 @@ export function skippedOn(refused: readonly { id: number; tool: string; line: nu
   const listed = rows.slice(0, 3).map((row) => `line ${row.line} ${row.tool} (${row.reason.replace(/\.$/, "")})`).join("; ");
   const more = rows.length > 3 ? `, and ${rows.length - 3} more in refused` : "";
   return `The run went past ${rows.length === 1 ? "a step" : `${rows.length} steps`} on ${id} that ${rows.length === 1 ? "was" : "were"} refused and left out of it: ${listed}${more}. Fix ${rows.length === 1 ? "that step" : "those steps"} first: a piece left out can leave the faces it was to cover open. `;
+}
+
+/** A mesh part's box in model space, as it stands on its seat at its model pose, and its volume; null for no mesh. */
+function meshBox(part: PlateObject): { bounds: { min: number[]; max: number[] }; volumeMm3: number } | null {
+  if (part.source.length < 9) return null;
+  const positions = part.source instanceof Float32Array ? part.source : new Float32Array(part.source);
+  const box = posedBounds(positions, thenPose(seatLift(part.seatMm), part.modelPose));
+  if (!box) return null;
+  const r = (v: number) => Math.round(v * 1e4) / 1e4;
+  return { bounds: { min: box.min.map(r), max: box.max.map(r) }, volumeMm3: r(meshVolume(positions)) };
 }
 
 export { budgetOf } from "./plugin.ts";
@@ -512,6 +523,13 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       }
     }
     if (site.tool !== "solid_new") touch(typeof site.args.object === "string" ? site.args.object : this.selected);
+    // --- 7.9.1. `s.bounds` of a mesh part (an STL given as object): a mesh has no Model history to describe, but it
+    // has a box. The reply is that box in model space, as the part stands, and its volume; faces and edges need a solid.
+    if (site.tool === "model_describe") {
+      const target = this.find(typeof site.args.object === "string" ? site.args.object : this.selected ?? "");
+      const box = target && this.meshBlock(target) ? meshBox(target) : null;
+      if (box) return { ok: true, result: { ok: true, mesh: true, ...box, frame: "model", note: "A mesh: its box and volume. Faces, edges and Model edits need a solid (a STEP file or solid_new)." } };
+    }
     // --- I21. How far along: the call count of the last run of this name stands in for the total.
     const about = this.recipeCallCounts.get(name);
     this.noteStage(`recipe ${name}: call ${site.id}${about !== undefined ? ` of about ${Math.max(about, site.id)}` : ""}, ${lineText(map, site.line)} (${site.tool})`);

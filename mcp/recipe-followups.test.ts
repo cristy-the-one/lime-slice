@@ -106,6 +106,22 @@ if (!findLust()) {
   check("full:true returns the text, the same the diff makes", full.fixedSource === applied && full.fixedDiff === undefined, full);
   const small = await session.call("recipe_run", { source: example.replace('let width = s.param_f64("width", 60.0);', "let width: f64 = 60;"), name: "shortbar", mode: "check" });
   check("a short fix is still fixedSource", typeof small.fixedSource === "string" && small.fixedDiff === undefined, small);
+
+  // --- 7.9.1. s.bounds of a mesh part given as object: the mesh's box in model space, not "This part is a mesh".
+  const mesher = new Session(fakeEngine());
+  const cube = await mesher.call("mesh_import", { path: join(root, "samples", "calibration_cube_20mm.stl") });
+  const bounds = `use lime_recipe::{Json, Session};
+fn main() {
+    let mut s = Session::start();
+    let p = s.object().expect("a part");
+    let (lo, hi) = s.bounds(&p).unwrap();
+    s.done_with(&p, Json::obj().set("x", hi[0] - lo[0]).set("y", hi[1] - lo[1]).set("z", hi[2] - lo[2]));
+}
+`;
+  const boxed = await mesher.call("recipe_run", { source: bounds, name: "mesh-bounds", object: cube.object, mode: "dry", timeoutS: 120 });
+  check("s.bounds answers a mesh part's box: the 20 mm cube", boxed.ok === true && JSON.stringify(boxed.metrics) === JSON.stringify({ x: 20, y: 20, z: 20 }), boxed);
+  const described = await mesher.call("model_describe", { object: cube.object, limit: 1 });
+  check("model_describe on a mesh is still refused outside a recipe", described.ok === false && described.code === "model-unavailable", described);
 }
 
 if (failed > 0) {

@@ -83,6 +83,8 @@ API facts that bite:
 - A bending path with a `profile` is always a **pipe-shell** sweep, and takes `caps`/`capStart`/`capEnd` `round` or
   `point` (+ `capLength` mm); round caps meet the pipe G1. Arcs: `sections` + `spine:{kind:"segments"}` with tangent
   arcs (reverse-curve radius > profile reach). `radius` = one number, a one-element list, or one per path point.
+- From 7.9.1 `s.bounds(&p)` answers a mesh part (an STL given as `object`) with its box in model space; faces,
+  edges and edits still need a solid. A recipe reads and changes only its `object` and the parts it made (O8).
 - `Part` is `{ object: String }` → `part.object.as_str()` for a tool's `object` arg.
 - `Json::at("a.0.b")` → `Option<&Json>`; chain `.and_then(|j| j.as_f64())`, `.as_f64s()`, `.as_str()`. `s.log(&format!("{:?}", j))` to see a reply's shape.
 - Booleans are `fuse | cut | common` everywhere. `mirror` and `pattern` repeat a sweep whole.
