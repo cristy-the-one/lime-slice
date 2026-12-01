@@ -2069,8 +2069,14 @@ void lime_tree_check(const LimeShape* shape, int* out) {
     }
 }
 
-/// The solid's box, x, y, z least then greatest. Geometry first, then any mesh vertices the shape already carries,
-/// so the box cannot come out smaller than the shape. 0 when it has no extent.
+/// The solid's box, x, y, z least then greatest. 0 when it has no extent.
+///
+/// Without a mesh on the shape the box is the geometry's: AddOptimal, then the B-spline grid, knot-cell and edge-span
+/// passes (add_bspline_extrema). With a mesh it is that box grown by the mesh's vertices, which lie on the surface. So
+/// the two can differ only where the geometry passes stop short of the surface, and then by at most that shortfall:
+/// the mesh box never reaches past the shape, and it recovers a miss only to within its chord. On the ellipse blend of
+/// tests/patch_blend.rs (Windows) the two are the same to the last bit. The union stays as a floor for surfaces the
+/// passes do not search (offset surfaces, extrusions and revolutions of a B-spline curve).
 int lime_tree_bounds(const LimeShape* shape, double* out) {
     try {
         LIME_CATCH_FAULTS;
