@@ -463,6 +463,9 @@ Out of scope:
 
 ## 12. Questions for the owner
 
+**Decided 2026-12-01:** the owner agreed with the recommended answer to all six: (a) for each of 1 to 6, with "Bake
+needles" (1b) as the last milestone and the automatic setting (4b) asked again once the coupon is printed.
+
 1. **Where needles live.**
    - (a) A Prepare item: marks on the part, built by the slicer.
    - (b) A Model operation that fuses cones into the part.
