@@ -35,7 +35,7 @@ import { gearPairRows, gearsInTree } from "../../src/gear-pair.ts";
 import { CONTACT_MM, exactVerdict, interference, MESH_TOLERANCE_MM, SLIVER_MM3 } from "../../src/interference.ts";
 import { assemblyOf, drives, solveAssembly, type Assembly } from "../../src/assembly.ts";
 import { gapSentence } from "../../src/measure-gap.ts";
-import { firstContactSteps, KERNEL_CALLS, kernelContact, meshDistance, pairClearance, type ContactPart, type KernelVerdict } from "../../src/contact.ts";
+import { firstContactSteps, KERNEL_CALLS, kernelContact, meshDistance, meshDistanceWithin, pairClearance, type ContactPart, type KernelVerdict } from "../../src/contact.ts";
 import { trainTurn } from "../../src/gear-train.ts";
 import { featureSolidInModel } from "../../src/model-features.ts";
 import { ensureMeshes, noteTreeCall } from "./mesh-end.ts";
@@ -626,8 +626,9 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
       // The mesh pass answers touch for any pair whose boxes meet and whose triangles do not cross. A touch here is
       // contact: the meshes come within toleranceMm of each other. Two parts whose boxes meet but whose meshes stay
       // farther apart (a pin in a corner of an L, a part across a gap) are clear.
-      const gapMm = result.verdict === "touch" && !result.nested ? meshDistance(a, b) : 0;
-      if (result.verdict === "clear" || gapMm > toleranceMm) {
+      // A search bounded by the tolerance: a pair farther apart is clear whatever its distance, so none is paid for.
+      const gapMm = result.verdict === "touch" && !result.nested ? meshDistanceWithin(a, b, toleranceMm) : 0;
+      if (result.verdict === "clear" || gapMm === null) {
         clear += 1;
         continue;
       }
