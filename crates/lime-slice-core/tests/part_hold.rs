@@ -591,9 +591,10 @@ fn plate_slice(stls: &[String], order: &str, check: bool) -> (Option<PartHold>, 
 /// second object's first is the first object's top. The check read it as the
 /// layer under that first layer, and counted it all as standing on nothing:
 /// two 20 mm boxes gave 1.7 times the unheld bead of the same plate printed
-/// all at once. Each object's layers stand on their own stack now. The two
-/// orders print the same beads; the totals may differ by the 1 to 3 % that
-/// moving a part on the plate gives, since infill is laid in bed coordinates.
+/// all at once. Each object's layers stand on their own stack now. Both
+/// orders put the boxes at the same bed positions and print the same beads,
+/// so the totals agree: 1339.56 mm each, 4e-13 mm apart from summing in
+/// another order.
 #[test]
 fn objects_printed_one_at_a_time_stand_on_their_own_stacks() {
     let boxes = vec![profile_stl(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 20.0); 2];
@@ -604,7 +605,7 @@ fn objects_printed_one_at_a_time_stand_on_their_own_stacks() {
     assert_eq!(gcode, plate_slice(&boxes, "sequential", false).1);
     assert!(together.unheld_mm > 0.0, "{together:?}");
     assert!(
-        (apart.unheld_mm - together.unheld_mm).abs() <= 0.03 * together.unheld_mm,
+        (apart.unheld_mm - together.unheld_mm).abs() <= 1e-9 * together.unheld_mm,
         "all at once {:.1} mm, one at a time {:.1} mm\n{apart:?}",
         together.unheld_mm,
         apart.unheld_mm
