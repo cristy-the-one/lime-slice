@@ -10,6 +10,17 @@ A cause is named only where the allowlist already names it. Where the records ar
 
 The solids are the synthetic ones in the crate and MCP tests that ship in the repo: boxes, ellipsoids, blends, pipes, and rib networks.
 
+## What changed after this comparison
+
+Pull request #954 (merge `4294e6fd`) made 8.0.2 the only kernel and removed the "Open CASCADE kernel A/B" job, so the run above is the last comparison of the two. The allowlist stays in the repo as the record; no job reads it.
+
+#954 also changed how the part box is found on 8.0.2: it now searches each B-spline knot cell of a face and each knot span of an edge. Three rows below describe a short 8.0.2 box as the comparison saw it, and 7.9.0 no longer gives that box:
+
+- Row 5: the 7.9.0 box reaches low Z −0.181495863 on Windows and macOS (CI run 46550730348, test `the_box_finds_the_dip_inside_the_first_knot_span`). Linux is expected, not measured.
+- Rows 26 and 27: on macOS the box of the elliptical blend, read without a mesh, reaches high X 24.500000000000004 in that run. Linux and Windows are expected, not measured.
+
+The other rows are as the comparison left them.
+
 ## Lettering
 
 Raised letters on a flat face.
