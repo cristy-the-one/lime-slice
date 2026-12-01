@@ -792,15 +792,38 @@ jobs:
     needs: [changes, rust-tests, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, rust-clippy, rust-tauri, occt-windows, occt-macos]
     if: always() && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
     steps:
+      # A macOS job that GitHub never gave a runner tested nothing and failed nothing: it ends "cancelled" after
+      # fifteen minutes in the queue, with no runner name and no steps, and `needs` calls it "abandoned". Only that
+      # case passes here, for occt-macos alone, and the run says so. A job that got a runner and failed, timed out or
+      # was cancelled still fails the gate.
+      - name: Did the macOS job ever get a runner
+        id: macos-runner
+        if: needs.occt-macos.result != 'success' && needs.occt-macos.result != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          job="$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name == "OCCT dynamic link (macOS)")] | last')"
+          echo "$job" | jq '{conclusion, runner_name, steps: (.steps | length)}'
+          if echo "$job" | jq -e '.conclusion == "cancelled" and ((.runner_name // "") == "") and ((.steps | length) == 0)' > /dev/null; then
+            echo "never-ran=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=macOS was not tested::GitHub gave \"OCCT dynamic link (macOS)\" no runner, so this run did not build or test the kernel on macOS. The gate lets that pass; re-run the job to test it."
+          fi
+
       - name: All Rust and OCCT link jobs passed
         env:
           RESULTS: ${{ toJSON(needs) }}
           MACOS: ${{ needs.changes.outputs.macos }}
+          MACOS_NEVER_RAN: ${{ steps.macos-runner.outputs.never-ran }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e --arg macos "$MACOS" '[to_entries[] | select(.key != "changes")
-            | .value.result == "success" or (.key == "occt-macos" and $macos != "true" and .value.result == "skipped")]
+          echo "$RESULTS" | jq -e --arg macos "$MACOS" --arg neverRan "$MACOS_NEVER_RAN" '[to_entries[] | select(.key != "changes")
+            | .value.result == "success"
+              or (.key == "occt-macos" and $macos != "true" and .value.result == "skipped")
+              or (.key == "occt-macos" and $neverRan == "true")]
             | all' > /dev/null
 
   ui:
