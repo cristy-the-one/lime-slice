@@ -187,6 +187,20 @@ export function resolveSpring(input: SpringInput): { params: SpringParams; sizin
     };
   }
   const pitch = springPitch(wire, coils, ends, freeLength);
+  const ratio = wire / (Math.PI * diameter);
+  const minClearPitch = wire / Math.sqrt(1 - ratio * ratio);
+  const minClearLength =
+    ends === "open"
+      ? active * minClearPitch + wire
+      : ends === "closed"
+        ? active * minClearPitch + 3 * wire
+        : active * minClearPitch + 2 * wire;
+  if (springCoilGap(wire, diameter, pitch) <= 1e-9) {
+    const ceilLen = Math.ceil(minClearLength * 100) / 100;
+    return {
+      reason: `At ${freeLength.toFixed(2)} mm the tilted coils overlap: give a free length above ${ceilLen.toFixed(2)} mm.`,
+    };
+  }
   const helixDeg = springHelixDeg(diameter, pitch);
   if (helixDeg > 30 + 1e-9) {
     return {
@@ -206,6 +220,13 @@ export function resolveSpring(input: SpringInput): { params: SpringParams; sizin
     }
     if (input.printLength > freeLength + 1e-9) {
       return { reason: `The print length cannot be longer than the free length (${freeLength.toFixed(2)} mm).` };
+    }
+    const printPitch = springPitch(wire, coils, ends, input.printLength);
+    if (springCoilGap(wire, diameter, printPitch) <= 1e-9) {
+      const ceilLen = Math.ceil(minClearLength * 100) / 100;
+      return {
+        reason: `At ${input.printLength.toFixed(2)} mm the tilted coils overlap: give a print length above ${ceilLen.toFixed(2)} mm.`,
+      };
     }
     printLength = input.printLength;
     printLengthTyped = true;
@@ -346,8 +367,17 @@ export interface SpringMeshOptions {
 /**
  * Build a closed, outward-oriented triangle mesh (flat Float32Array of xyz triplets) of a compression spring
  * at `length` mm, standing on z = 0..length centred on the Z axis.
+ * Throws if `length` is at or below solid height or if coils would overlap.
  */
 export function springMesh(params: SpringParams, length: number, options: SpringMeshOptions = {}): Float32Array {
+  const solidHeight = springSolidHeight(params.wire, params.coils, params.ends);
+  if (!Number.isFinite(length) || length <= solidHeight + 1e-9) {
+    throw new Error(`Spring length ${length} mm is at or below solid height (${solidHeight.toFixed(2)} mm).`);
+  }
+  const pitch = springPitch(params.wire, params.coils, params.ends, length);
+  if (springCoilGap(params.wire, params.diameter, pitch) <= 1e-9) {
+    throw new Error(`Spring length ${length} mm overlaps adjacent coils (pitch ${pitch.toFixed(3)} mm).`);
+  }
   const perTurn = Math.max(12, Math.round(options.perTurn ?? 48));
   const around = Math.max(6, Math.round(options.aroundWire ?? 12));
   const steps = Math.max(perTurn, Math.ceil(params.coils * perTurn));
@@ -448,6 +478,17 @@ function clipMeshZ(tris: number[], zCut: number, keepAbove: boolean): number[] {
     return [ax + t * (bx - ax), ay + t * (by - ay), zCut];
   };
 
+  const pushNonDegenerate = (a: Vec3, b: Vec3, c: Vec3) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const cx = uy * vz - uz * vy;
+    const cy = uz * vx - ux * vz;
+    const cz = ux * vy - uy * vx;
+    if (cx * cx + cy * cy + cz * cz > 1e-20) {
+      out.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    }
+  };
+
   for (let i = 0; i < tris.length; i += 9) {
     const v: Vec3[] = [
       [tris[i]!, tris[i + 1]!, tris[i + 2]!],
@@ -459,7 +500,7 @@ function clipMeshZ(tris: number[], zCut: number, keepAbove: boolean): number[] {
     const count = (inside[0] ? 1 : 0) + (inside[1] ? 1 : 0) + (inside[2] ? 1 : 0);
     if (count === 0) continue;
     if (count === 3) {
-      out.push(v[0]![0], v[0]![1], v[0]![2], v[1]![0], v[1]![1], v[1]![2], v[2]![0], v[2]![1], v[2]![2]);
+      pushNonDegenerate(v[0]!, v[1]!, v[2]!);
       continue;
     }
     if (count === 1) {
@@ -469,7 +510,7 @@ function clipMeshZ(tris: number[], zCut: number, keepAbove: boolean): number[] {
       const c = v[(k + 2) % 3]!;
       const ab = interp(a[0], a[1], a[2], b[0], b[1], b[2]);
       const ca = interp(c[0], c[1], c[2], a[0], a[1], a[2]);
-      out.push(a[0], a[1], a[2], ab[0], ab[1], ab[2], ca[0], ca[1], ca[2]);
+      pushNonDegenerate(a, ab, ca);
       if (Math.hypot(ca[0] - ab[0], ca[1] - ab[1]) > 1e-9) {
         segments.push([ab[0], ab[1], ca[0], ca[1]]);
       }
@@ -481,8 +522,8 @@ function clipMeshZ(tris: number[], zCut: number, keepAbove: boolean): number[] {
       const c = v[(k + 2) % 3]!;
       const ob = interp(outV[0], outV[1], outV[2], b[0], b[1], b[2]);
       const co = interp(c[0], c[1], c[2], outV[0], outV[1], outV[2]);
-      out.push(b[0], b[1], b[2], c[0], c[1], c[2], co[0], co[1], co[2]);
-      out.push(b[0], b[1], b[2], co[0], co[1], co[2], ob[0], ob[1], ob[2]);
+      pushNonDegenerate(b, c, co);
+      pushNonDegenerate(b, co, ob);
       if (Math.hypot(ob[0] - co[0], ob[1] - co[1]) > 1e-9) {
         segments.push([co[0], co[1], ob[0], ob[1]]);
       }
@@ -596,7 +637,9 @@ function earClip2D(polygon: [number, number][]): [[number, number], [number, num
         break;
       }
     }
-    if (!clipped) break;
+    if (!clipped) {
+      throw new Error(`Spring ground-end cap ear-clipping stalled with ${idx.length} vertices remaining.`);
+    }
   }
   if (idx.length === 3) {
     result.push([pts[idx[0]!]!, pts[idx[1]!]!, pts[idx[2]!]!]);

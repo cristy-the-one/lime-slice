@@ -416,6 +416,7 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
           knob("part-bore", "modelPartBore", axes[1], "accent", "Bore ⌀", { rate: 2, min: 3 }),
         ];
       }
+      if (kind === "spring") return [];
       if (kind === "heat-set") {
         return [
           knob("part-diameter", "modelPartDiameter", axes[0], "accent", "Boss ⌀", { rate: 2, min: 0 }),

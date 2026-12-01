@@ -1876,7 +1876,22 @@ fn build_spring(solid: &Solid) -> Result<Shape, String> {
         1 => (free_length - 3.0 * wire) / active,
         _ => (free_length - 2.0 * wire) / active,
     };
-    let helix_deg = (free_pitch / (std::f64::consts::PI * diameter)).atan().to_degrees();
+    let alpha = (free_pitch / (std::f64::consts::PI * diameter)).atan();
+    let free_gap = free_pitch - wire / alpha.cos();
+    let ratio = wire / (std::f64::consts::PI * diameter);
+    let min_clear_pitch = wire / (1.0 - ratio * ratio).sqrt();
+    let min_clear_length = match ends_code {
+        0 => active * min_clear_pitch + wire,
+        1 => active * min_clear_pitch + 3.0 * wire,
+        _ => active * min_clear_pitch + 2.0 * wire,
+    };
+    if free_gap <= 1e-9 {
+        return Err(format!(
+            "At {free_length:.2} mm the tilted coils overlap: give a free length above {:.2} mm.",
+            (min_clear_length * 100.0).ceil() / 100.0
+        ));
+    }
+    let helix_deg = alpha.to_degrees();
     if helix_deg > 30.0 + 1e-9 {
         return Err(format!(
             "The helix angle at the free length is {helix_deg:.1}°, above 30°: give a shorter free length, more coils, or a larger diameter."
@@ -1898,6 +1913,18 @@ fn build_spring(solid: &Solid) -> Result<Shape, String> {
             if len > free_length + 1e-9 {
                 return Err(format!(
                     "The print length cannot be longer than the free length ({free_length:.2} mm)."
+                ));
+            }
+            let print_pitch = match ends_code {
+                0 => (len - wire) / active,
+                1 => (len - 3.0 * wire) / active,
+                _ => (len - 2.0 * wire) / active,
+            };
+            let print_alpha = (print_pitch / (std::f64::consts::PI * diameter)).atan();
+            if print_pitch - wire / print_alpha.cos() <= 1e-9 {
+                return Err(format!(
+                    "At {len:.2} mm the tilted coils overlap: give a print length above {:.2} mm.",
+                    (min_clear_length * 100.0).ceil() / 100.0
                 ));
             }
             len

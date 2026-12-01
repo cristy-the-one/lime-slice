@@ -87,7 +87,7 @@
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom2d_BezierCurve.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
-#include <GCE2d_MakeSegment.hxx>
+#include <GC_MakeSegment2d.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
 #include <Geom_BezierSurface.hxx>
@@ -14876,7 +14876,7 @@ TopoDS_Shape make_spring(
             const double zb = z_start + slope * (ub - u_start);
             const gp_Pnt2d p0(sign * two_pi * ua, za);
             const gp_Pnt2d p1(sign * two_pi * ub, zb);
-            GCE2d_MakeSegment seg(p0, p1);
+            GC_MakeSegment2d seg(p0, p1);
             if (!seg.IsDone()) {
                 error = "Open CASCADE could not build a spring centreline segment.";
                 return false;
@@ -14960,7 +14960,9 @@ TopoDS_Shape make_spring(
 
     Handle(Message_ProgressIndicator) watch;
     BRepOffsetAPI_MakePipeShell pipe(spine);
-    pipe.SetMode(gp_Dir(0.0, 0.0, 1.0));
+    // CorrectedFrenet keeps the circular wire cross-section strictly orthogonal to the tangent at every u,
+    // including across the dead-to-active pitch blend (a circle is invariant to twist about the tangent).
+    pipe.SetMode(false);
     pipe.SetTransitionMode(BRepBuilderAPI_Transformed);
     pipe.Add(profile, false, false);
     pipe.Build(deadline_range(watch));
@@ -14970,6 +14972,17 @@ TopoDS_Shape make_spring(
     }
     if (!pipe.IsDone()) {
         error = "Open CASCADE could not sweep the spring wire.";
+        return {};
+    }
+    const double wall_error = pipe.ErrorOnSurface();
+    if (!(wall_error <= kContinuityGapMm)) {
+        std::ostringstream msg;
+        msg.imbue(std::locale::classic());
+        msg.setf(std::ios::fixed);
+        msg.precision(5);
+        msg << "The swept spring wall strays " << wall_error << " mm from the helix, over the "
+            << kContinuityGapMm << " mm limit.";
+        error = msg.str();
         return {};
     }
     if (!pipe.MakeSolid()) {
@@ -14982,20 +14995,14 @@ TopoDS_Shape make_spring(
         const double r_cut = radius + wire + 2.0;
         const TopoDS_Shape box =
             BRepPrimAPI_MakeBox(gp_Pnt(-r_cut, -r_cut, 0.0), gp_Pnt(r_cut, r_cut, length)).Shape();
-        BRepAlgoAPI_Common common(solid, box);
-        common.SetRunParallel(true);
-        common.Build(deadline_range(watch));
-        if (past_deadline()) {
-            error = deadline_message();
-            return {};
-        }
-        if (!common.IsDone() || common.Shape().IsNull()) {
-            error = "Open CASCADE could not grind the spring ends flat.";
+        const TopoDS_Shape ground = boolean_op("common", solid, box, error);
+        if (ground.IsNull()) {
+            if (error.empty()) error = "Open CASCADE could not grind the spring ends flat.";
             return {};
         }
         TopoDS_Shape cut_solid;
         int count = 0;
-        for (TopExp_Explorer ex(common.Shape(), TopAbs_SOLID); ex.More(); ex.Next()) {
+        for (TopExp_Explorer ex(ground, TopAbs_SOLID); ex.More(); ex.Next()) {
             cut_solid = ex.Current();
             ++count;
         }

@@ -60,10 +60,10 @@ Options:
 |---|---|---|
 | `wire` | wire diameter `d`, mm | 1 |
 | `diameter` | mean coil diameter `D` (centre of the wire), mm. The reply also gives outside `D + d` and inside `D − d` | 10 |
-| `coils` | total coils `n_t`, the coils a person counts. Active coils `n` follow from the ends | 6 |
+| `coils` | total coils `n_t`, the coils a person counts (fractional allowed). Active coils `n` follow from the ends | 6 |
 | `ends` | `open`, `closed`, or `closed-ground` | `closed-ground` |
 | `hand` | `right` or `left` | `right` |
-| `freeLength` | length with no load, mm | from a pitch of `D/3` |
+| `freeLength` | length with no load, mm | from a pitch of `max(D/3, 1.25 d)` |
 | `printLength` | the length of the solid itself: `free` or a number in mm (section 5) | `free` |
 | `rate` | N/mm, optional. When absent the reply gives the rate for spring steel (section 6) | none |
 
@@ -74,9 +74,11 @@ What each end type means for the geometry (the wire's centreline, `z` along the 
 - **open**: every coil is active (`n = n_t`). The centreline rises from `d/2` to `L − d/2` at one pitch. The wire ends
   are cut square to the wire.
 - **closed**: one dead coil at each end at pitch `d` (touching the next), so `n = n_t − 2`. The centreline runs from
-  `d/2` to `L − d/2`. The change from the dead pitch to the active pitch is a smooth blend over a quarter turn.
+  `d/2` to `L − d/2`. The change from the dead pitch to the active pitch is a C² smooth blend over a quarter turn
+  centred at `u = 1` and `u = n_t − 1` (keeping the section 8 height table exact; the wire tip sits `0.023 (p − d)` above
+  the next coil).
 - **closed-ground**: as closed, but the centreline runs from 0 to `L`, and the solid is cut flat by the planes `z = 0`
-  and `z = L`. Each end is then a flat seat of about three quarters of a turn.
+  and `z = L`. Each end is then a flat seat of about half a turn.
 
 Compression changes only the active pitch. The dead coils and their blend keep their shape, so the closed ends never
 shear. That is the rule for every length the spring is drawn at.
@@ -87,8 +89,10 @@ stiffness), conical and barrel springs, and variable pitch along the active coil
 
 Refused, each with one sentence: `wire` or `diameter` not positive; an inside diameter below half the wire (`D < 1.5 d`:
 the coil closes on its own axis); fewer than one active coil; more than 100 coils; a `freeLength` at or below the solid
-height (section 8); a helix angle above 30 degrees at the free length (the "coil" is a stretched-out wire). A spring
-index `D/d` outside 4 to 12 is allowed and noted: outside it, real springs are hard to wind.
+height (section 8) or where the tilted coils overlap (`g = p − d/cos α ≤ 0`); a `printLength` at or below solid height,
+in the tilted-coil overlap band, or longer than `freeLength`; a helix angle above 30 degrees at the free length (the
+"coil" is a stretched-out wire). A spring index `D/d` outside 4 to 12 is allowed and noted: outside it, real springs are
+hard to wind.
 
 ### Decision S2: how the kernel builds it
 
@@ -96,10 +100,13 @@ Options:
 
 - **A. The existing `sweep` along a spline through points.** No new C++. But the spline only passes through the points,
   the wall fit takes several builds on long spines, and no build time for a helix is measured.
-- **B. A new kernel path: the centreline as a curve on a cylinder.** The centreline is a 2D B-spline in (turn angle,
-  height) laid on a cylindrical surface of radius `D/2`. It lies exactly on the cylinder, and its pitch law (dead coils,
-  blend, active coils) is exact. The circle of the wire is swept along it with the binormal held to the spring's axis
-  (the mode `SweepMode::FixedBinormal` already exists for sweeps). Ground ends are two planar cuts.
+- **B. A new kernel path: the centreline as a curve on a cylinder.** The centreline is a 2D curve in (turn angle,
+  height) laid on a cylindrical surface of radius `D/2` (exact line segments and exact C² degree-4 Bézier quarter-turn
+  blends). It lies exactly on the cylinder, and its pitch law (dead coils, blend, active coils) is exact. The circle of
+  the wire is swept along it with `CorrectedFrenet` (`pipe.SetMode(false)`) so the circular section stays strictly
+  orthogonal to the tangent across the variable-pitch blend without shearing the active coils (`FixedBinormal` kept the
+  section tilted at the dead pitch and sheared the active coils by ~0.2%). Ground ends are cut flat at `z = 0` and
+  `z = L` via `boolean_op("common", ...)`.
 - **C. OCCT 8's `TKHelix` toolkit.** It needs one more toolkit in `build.rs` and `install.py`. Whether it can build a
   variable-pitch centreline is not verified.
 
@@ -450,11 +457,24 @@ section 5).
 6. **The margin above solid height.** (a) 0.1 `d` per active coil. (b) 15 % of the spring's working travel. (c) None.
    **Recommended: (a)**: it is easy to state, and it gives 0.54 mm on the valve spring above.
 
-## 12. Not verified
+## 12. Verified in Milestone 1 & still not verified
 
-- The kernel's build time for a helix sweep (no figure is recorded in the repo); the estimate in section 4 is a guess.
-- Whether OCCT 8's `TKHelix` can build a variable-pitch centreline, and its API.
-- The spring mesher's speed; the per-length cost of the Pose view's edge lines (`sharpEdges` per new geometry).
+**Verified in Milestone 1 (Windows, OCCT 8.0.2, release build, single-threaded, avg of 3 runs after warmup, including
+`0.05 mm` tessellation and `describe`):**
+
+- **Kernel build times** (`d = 1.5 mm`, `D = 12 mm`):
+  - `open`: 3 coils **25.6 ms**, 10 coils **55.8 ms**, 30 coils **162.8 ms**.
+  - `closed-ground`: 3 coils **60.2 ms**, 10 coils **92.1 ms**, 30 coils **230.9 ms**.
+  - Because a 10-coil `closed-ground` spring takes ~92 ms (not well under 50 ms), Decision S4 Option C stands.
+- **OCCT 8.0.2 `TKHelix`**: not built/installed in the OCCT 8.0.2 tree; `GeomEval_CircularHelixCurve` is constant-pitch
+  only and `Transform` throws `Standard_NotImplemented`. Decision S2 Option B stands.
+- **Spring mesher speed**: 10-coil `closed-ground` spring (`48` seg/turn × `12` around wire, 11,572 triangles) measures
+  **~4.1 ms/frame** in Node (building into `number[]` then `Float32Array.from`), slower than the initial "< 1 ms" guess
+  but well within interactive dragging budgets when cached by length rounded to 0.01 mm.
+
+**Still not verified:**
+
+- The per-length cost of the Pose view's edge lines (`sharpEdges` per new geometry).
 - Whether Prepare's lay flat picks a ground end, and how the slicer's supports behave between coils.
 - How the `export` tool's assembly STEP shares one part shape across members; a spring at two lengths in one STEP needs
   two shapes.

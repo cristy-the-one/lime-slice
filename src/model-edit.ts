@@ -108,6 +108,9 @@ export function editRefusal(tree: ModelTree, id: NodeId): string | null {
   if (node.parent === null) {
     if (tree.root.kind === "step") return "The opened file starts the history. Its steps can be edited, not the file.";
     if (tree.root.kind === "piece") return "This piece is as its split cut it. Edit that split in the part it came from.";
+    if (tree.root.kind === "primitive" && tree.root.solid.primitive === "part" && tree.root.solid.partKind === "spring") {
+      return "A spring has no edit panel yet.";
+    }
     return null;
   }
   if (pathTo(tree, node.parent).some((at) => tree.nodes.get(at)?.broken)) return "A step above this one cannot be rebuilt. Edit or delete that step first.";
@@ -132,6 +135,7 @@ function hasPanel(op: ModelOp): boolean {
   if (op.kind === "sheet" || op.kind === "sew" || op.kind === "thicken" || op.kind === "trimSplit" || op.kind === "replaceFace" || op.kind === "splitFace" || op.kind === "patch" || op.kind === "blendSurface") return false;
   // --- S6. A NURBS surface reopens the NURBS tool on its own grid.
   if (op.kind === "nurbsSurface") return true;
+  if ((op.kind === "boolean" || op.kind === "root") && op.primitive === "part" && op.partKind === "spring") return false;
   return true;
 }
 
@@ -599,6 +603,7 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
         const row = vRow(spec.section);
         return { modelPartDiameter: spec.diameter ?? row?.ddDefault ?? 63, modelPartGrooves: spec.grooves ?? 1, modelPartBore: spec.bore ?? 8 };
       }
+      if (kind === "spring") return {};
       if (kind === "heat-set") {
         const row = heatRow(spec.article);
         const boss = row ? row.d1 + 2 * row.w : 7.8;

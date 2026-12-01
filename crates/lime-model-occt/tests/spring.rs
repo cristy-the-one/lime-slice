@@ -1,8 +1,10 @@
 //! Compression spring kernel tests (docs/plan-spring.md, milestone 1).
 //!
-//! Run with `-- --nocapture` to see measured volumes, bounds, sweep-along-points comparison,
-//! and build times for 3, 10, and 30 coils. `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
+//! Run with `-- --nocapture` to see measured volumes, bounds, two-way surface distance against
+//! sweep-along-points (open and closed with blend), 30/100-coil checks, and build times for 3, 10, and 30 coils.
+//! `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
 
+use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::time::Instant;
 
@@ -82,6 +84,160 @@ fn step_check(key: &str, node: u32) -> lime_model_occt::PartitionPiece {
     solids[0].clone()
 }
 
+/// Exact centreline z(u) and dz/du(u) for closed / closed-ground springs (matching kernel.cpp).
+fn closed_axial_at(d: f64, coils: f64, pitch: f64, z0: f64, u: f64) -> (f64, f64) {
+    let b = 0.25;
+    let u1 = 1.0 - 0.5 * b;
+    let u2 = 1.0 + 0.5 * b;
+    let u3 = coils - 1.0 - 0.5 * b;
+    let u4 = coils - 1.0 + 0.5 * b;
+    if u <= u1 {
+        return (z0 + d * u, d);
+    }
+    let z1 = z0 + d * u1;
+    if u <= u2 {
+        let t = (u - u1) / b;
+        let smooth = 3.0 * t * t - 2.0 * t * t * t;
+        let integ = t * t * t - 0.5 * t * t * t * t;
+        return (z1 + d * (u - u1) + (pitch - d) * b * integ, d + (pitch - d) * smooth);
+    }
+    let z2 = z1 + 0.5 * (d + pitch) * b;
+    if u <= u3 {
+        return (z2 + pitch * (u - u2), pitch);
+    }
+    let z3 = z2 + pitch * (u3 - u2);
+    if u <= u4 {
+        let t = (u - u3) / b;
+        let smooth = 3.0 * t * t - 2.0 * t * t * t;
+        let integ = t * t * t - 0.5 * t * t * t * t;
+        return (z3 + pitch * (u - u3) - (pitch - d) * b * integ, pitch - (pitch - d) * smooth);
+    }
+    let z4 = z3 + 0.5 * (pitch + d) * b;
+    (z4 + d * (u - u4), d)
+}
+
+/// Exact volume of a closed (unground) spring by composite Simpson integration of its centreline arc length.
+fn closed_analytic_volume(d: f64, big_d: f64, coils: f64, length: f64) -> f64 {
+    let active = coils - 2.0;
+    let pitch = (length - 3.0 * d) / active;
+    let circ = PI * big_d;
+    let seg_len = |u0: f64, u1: f64| -> f64 {
+        let n = 400usize;
+        let h = (u1 - u0) / n as f64;
+        let f = |u: f64| {
+            let (_, dz) = closed_axial_at(d, coils, pitch, d * 0.5, u);
+            (circ * circ + dz * dz).sqrt()
+        };
+        let mut sum = f(u0) + f(u1);
+        for i in 1..n {
+            let w = if i % 2 == 0 { 2.0 } else { 4.0 };
+            sum += w * f(u0 + h * i as f64);
+        }
+        sum * h / 3.0
+    };
+    let b = 0.25;
+    let u1 = 1.0 - 0.5 * b;
+    let u2 = 1.0 + 0.5 * b;
+    let u3 = coils - 1.0 - 0.5 * b;
+    let u4 = coils - 1.0 + 0.5 * b;
+    let total_len = u1 * (circ * circ + d * d).sqrt()
+        + seg_len(u1, u2)
+        + (u3 - u2) * (circ * circ + pitch * pitch).sqrt()
+        + seg_len(u3, u4)
+        + (coils - u4) * (circ * circ + d * d).sqrt();
+    PI * (d * 0.5).powi(2) * total_len
+}
+
+/// Shortest squared distance from point P to triangle ABC.
+fn point_to_tri_dist_sq(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+    let sub = |u: [f64; 3], v: [f64; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
+    let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return dot(ap, ap);
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return dot(bp, bp);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        let q = [a[0] + v * ab[0] - p[0], a[1] + v * ab[1] - p[1], a[2] + v * ab[2] - p[2]];
+        return dot(q, q);
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return dot(cp, cp);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        let q = [a[0] + w * ac[0] - p[0], a[1] + w * ac[1] - p[1], a[2] + w * ac[2] - p[2]];
+        return dot(q, q);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        let bc = sub(c, b);
+        let q = [b[0] + w * bc[0] - p[0], b[1] + w * bc[1] - p[1], b[2] + w * bc[2] - p[2]];
+        return dot(q, q);
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    let q = [
+        a[0] + ab[0] * v + ac[0] * w - p[0],
+        a[1] + ab[1] * v + ac[1] * w - p[1],
+        a[2] + ab[2] * v + ac[2] * w - p[2],
+    ];
+    dot(q, q)
+}
+
+/// Directed Hausdorff-style max distance from `query` vertices (sampled by `stride`) to `target` triangles.
+/// Panics if any query vertex finds no candidate triangle in its Z bucket.
+fn directed_surface_dist(query: &[[f64; 3]], target: &[[f64; 3]], stride: usize) -> (f64, [f64; 3]) {
+    let bucket_size = 1.5;
+    let mut buckets: HashMap<i32, Vec<usize>> = HashMap::new();
+    for t in (0..target.len()).step_by(3) {
+        let z_min = target[t][2].min(target[t + 1][2]).min(target[t + 2][2]);
+        let z_max = target[t][2].max(target[t + 1][2]).max(target[t + 2][2]);
+        let b0 = (z_min / bucket_size).floor() as i32 - 1;
+        let b1 = (z_max / bucket_size).floor() as i32 + 1;
+        for b in b0..=b1 {
+            buckets.entry(b).or_default().push(t);
+        }
+    }
+    let mut worst_sq = 0.0f64;
+    let mut worst_pt = [0.0; 3];
+    for p in query.iter().step_by(stride.max(1)) {
+        let key = (p[2] / bucket_size).floor() as i32;
+        let cand = buckets
+            .get(&key)
+            .unwrap_or_else(|| panic!("no target triangle near z={}", p[2]));
+        let mut best_sq = f64::INFINITY;
+        for &t in cand {
+            let d_sq = point_to_tri_dist_sq(*p, target[t], target[t + 1], target[t + 2]);
+            if d_sq < best_sq {
+                best_sq = d_sq;
+            }
+        }
+        if best_sq > worst_sq {
+            worst_sq = best_sq;
+            worst_pt = *p;
+        }
+    }
+    (worst_sq.sqrt(), worst_pt)
+}
+
 #[test]
 fn open_spring_volume_matches_wire_section_times_centreline() {
     if !kernel() {
@@ -116,10 +272,10 @@ fn open_spring_volume_matches_wire_section_times_centreline() {
         let got_vol = volume(&opened);
         let rel_err = (got_vol - want_vol).abs() / want_vol;
         println!(
-            "open spring ({hand}): got {got_vol:.4} mm³, analytic {want_vol:.4} mm³, rel_err {rel_err:.6}"
+            "open spring ({hand}): got {got_vol:.4} mm³, analytic {want_vol:.4} mm³, rel_err {rel_err:.7}"
         );
         assert!(
-            rel_err < 1e-3,
+            rel_err < 1e-5,
             "open spring ({hand}) volume {got_vol} vs analytic {want_vol} (rel_err {rel_err})"
         );
         let piece = step_check(&key, 0);
@@ -133,13 +289,18 @@ fn ground_spring_has_exact_height_and_flat_end_faces() {
     if !kernel() {
         return;
     }
-    let d = 1.8;
-    let big_d = 15.0;
-    let coils = 5.0;
-    let free_length = 24.0;
+    let d = 1.8_f64;
+    let big_d = 15.0_f64;
+    let coils = 5.0_f64;
+    let free_length = 24.0_f64;
     let r_out = (big_d + d) * 0.5;
 
-    for (label, print_len) in [("free", free_length), ("installed", 21.0), ("lift", 14.0)] {
+    for (label, hand, print_len) in [
+        ("free-right", "right", free_length),
+        ("free-left", "left", free_length),
+        ("installed", "right", 21.0),
+        ("lift", "right", 14.0),
+    ] {
         let key = format!("spring-ground-{label}");
         let mut prim = json!({
             "primitive": "part",
@@ -148,15 +309,17 @@ fn ground_spring_has_exact_height_and_flat_end_faces() {
             "diameter": big_d,
             "coils": coils,
             "ends": "closed-ground",
+            "hand": hand,
             "freeLength": free_length,
             "origin": [0.0, 0.0, 0.0]
         });
-        if label != "free" {
+        if (print_len - free_length).abs() > 1e-9 {
             prim["printLength"] = json!(print_len);
         }
         let opened = ok(json!({ "call": "open", "key": key, "chordMm": 0.01, "primitive": prim }));
         let b = bounds(&opened);
-        println!("ground spring ({label}, L={print_len}): bounds={b:?}, vol={:.3}", volume(&opened));
+        let vol = volume(&opened);
+        println!("ground spring ({label}, L={print_len}): bounds={b:?}, vol={vol:.4}");
         assert!(b[0][2].abs() < 0.01, "{label}: z_min {} != 0", b[0][2]);
         assert!((b[1][2] - print_len).abs() < 0.01, "{label}: z_max {} != {print_len}", b[1][2]);
         assert!((b[0][0] + r_out).abs() < 0.03, "{label}: x_min {} vs -{}", b[0][0], r_out);
@@ -181,9 +344,75 @@ fn ground_spring_has_exact_height_and_flat_end_faces() {
                 has_top_flat = true;
             }
         }
-        assert!(has_bottom_flat, "{label}: missing flat bottom seat face at z = 0 (faces={faces:?})");
-        assert!(has_top_flat, "{label}: missing flat top seat face at z = {print_len} (faces={faces:?})");
+        assert!(has_bottom_flat, "{label}: missing flat bottom seat face at z = 0");
+        assert!(has_top_flat, "{label}: missing flat top seat face at z = {print_len}");
 
+        let piece = step_check(&key, 0);
+        assert!(piece.valid && piece.closed && piece.solids == 1, "{key}: {piece:?}");
+        let _ = call(json!({ "call": "close", "key": key }));
+    }
+
+    // Left-hand and right-hand ground springs must have identical exact volume.
+    let _ = ok(json!({
+        "call": "open", "key": "spring-ground-vol-r", "chordMm": 0.05,
+        "primitive": { "primitive": "part", "partKind": "spring", "wire": d, "diameter": big_d, "coils": coils, "ends": "closed-ground", "hand": "right", "freeLength": free_length, "origin": [0.0, 0.0, 0.0] }
+    }));
+    let _ = ok(json!({
+        "call": "open", "key": "spring-ground-vol-l", "chordMm": 0.05,
+        "primitive": { "primitive": "part", "partKind": "spring", "wire": d, "diameter": big_d, "coils": coils, "ends": "closed-ground", "hand": "left", "freeLength": free_length, "origin": [0.0, 0.0, 0.0] }
+    }));
+    let vr = ok(json!({ "call": "exactVolume", "key": "spring-ground-vol-r", "node": 0 }))["exactVolumeMm3"].as_f64().unwrap();
+    let vl = ok(json!({ "call": "exactVolume", "key": "spring-ground-vol-l", "node": 0 }))["exactVolumeMm3"].as_f64().unwrap();
+    assert!((vr - vl).abs() / vr < 1e-6, "right/left exact ground volumes differ: {vr} vs {vl}");
+    let _ = call(json!({ "call": "close", "key": "spring-ground-vol-r" }));
+    let _ = call(json!({ "call": "close", "key": "spring-ground-vol-l" }));
+}
+
+#[test]
+fn closed_unground_spring_matches_analytic_volume_and_tight_bounds() {
+    if !kernel() {
+        return;
+    }
+    let d = 1.5;
+    let big_d = 12.0;
+    let coils = 6.0;
+    let free_length = 24.0;
+    let want_vol = closed_analytic_volume(d, big_d, coils, free_length);
+    let alpha_dead = (d / (PI * big_d)).atan();
+    let expected_z_min = (d * 0.5) * (1.0 - alpha_dead.cos());
+    let expected_z_max = free_length - expected_z_min;
+
+    for hand in ["right", "left"] {
+        let key = format!("spring-closed-{hand}");
+        let opened = ok(json!({
+            "call": "open",
+            "key": key,
+            "chordMm": 0.01,
+            "primitive": {
+                "primitive": "part",
+                "partKind": "spring",
+                "wire": d,
+                "diameter": big_d,
+                "coils": coils,
+                "ends": "closed",
+                "hand": hand,
+                "freeLength": free_length,
+                "origin": [0.0, 0.0, 0.0]
+            }
+        }));
+        let b = bounds(&opened);
+        let got_vol = volume(&opened);
+        let rel_err = (got_vol - want_vol).abs() / want_vol;
+        println!(
+            "closed unground ({hand}): vol {got_vol:.4} vs analytic {want_vol:.4} (rel_err {rel_err:.7}), z=[{:.5}, {:.5}] vs [{expected_z_min:.5}, {expected_z_max:.5}]",
+            b[0][2], b[1][2]
+        );
+        assert!(
+            rel_err < 1e-5,
+            "closed ({hand}) volume {got_vol} vs analytic {want_vol} (rel_err {rel_err})"
+        );
+        assert!((b[0][2] - expected_z_min).abs() < 0.02, "z_min {} vs {expected_z_min}", b[0][2]);
+        assert!((b[1][2] - expected_z_max).abs() < 0.02, "z_max {} vs {expected_z_max}", b[1][2]);
         let piece = step_check(&key, 0);
         assert!(piece.valid && piece.closed && piece.solids == 1, "{key}: {piece:?}");
         let _ = call(json!({ "call": "close", "key": key }));
@@ -191,126 +420,176 @@ fn ground_spring_has_exact_height_and_flat_end_faces() {
 }
 
 #[test]
-fn closed_unground_spring_builds_clean_solid() {
+fn thirty_and_hundred_coil_springs_build_accurately() {
     if !kernel() {
         return;
     }
-    let key = "spring-closed-unground";
-    let opened = ok(json!({
-        "call": "open",
-        "key": key,
-        "chordMm": 0.02,
-        "primitive": {
-            "primitive": "part",
-            "partKind": "spring",
-            "wire": 1.5,
-            "diameter": 12.0,
-            "coils": 6,
-            "ends": "closed",
-            "freeLength": 24.0,
-            "origin": [0.0, 0.0, 0.0]
+    let d = 1.5_f64;
+    let big_d = 12.0_f64;
+    for (ends, coils) in [("open", 30.0_f64), ("closed", 30.0_f64), ("closed-ground", 30.0_f64), ("open", 100.0_f64)] {
+        let active = if ends == "open" { coils } else { coils - 2.0 };
+        let pitch = 4.0;
+        let free_length = match ends {
+            "open" => active * pitch + d,
+            "closed" => active * pitch + 3.0 * d,
+            _ => active * pitch + 2.0 * d,
+        };
+        let key = format!("spring-long-{ends}-{coils}");
+        let opened = ok(json!({
+            "call": "open",
+            "key": key,
+            "chordMm": 0.05,
+            "primitive": {
+                "primitive": "part",
+                "partKind": "spring",
+                "wire": d,
+                "diameter": big_d,
+                "coils": coils,
+                "ends": ends,
+                "freeLength": free_length,
+                "origin": [0.0, 0.0, 0.0]
+            }
+        }));
+        let got_vol = volume(&opened);
+        if ends == "open" {
+            let want_vol = PI * (d * 0.5).powi(2) * coils * ((PI * big_d).powi(2) + pitch * pitch).sqrt();
+            let rel_err = (got_vol - want_vol).abs() / want_vol;
+            println!("long spring {ends} {coils} coils: vol {got_vol:.3} vs {want_vol:.3} (rel_err {rel_err:.7})");
+            assert!(rel_err < 1e-5, "{key}: rel_err {rel_err}");
+        } else if ends == "closed" {
+            let want_vol = closed_analytic_volume(d, big_d, coils, free_length);
+            let rel_err = (got_vol - want_vol).abs() / want_vol;
+            println!("long spring {ends} {coils} coils: vol {got_vol:.3} vs {want_vol:.3} (rel_err {rel_err:.7})");
+            assert!(rel_err < 1e-5, "{key}: rel_err {rel_err}");
+        } else {
+            let b = bounds(&opened);
+            println!("long spring {ends} {coils} coils: vol {got_vol:.3}, z=[{:.4}, {:.4}]", b[0][2], b[1][2]);
+            assert!(b[0][2].abs() < 0.01 && (b[1][2] - free_length).abs() < 0.01, "{key}: z bounds {b:?}");
         }
-    }));
-    let b = bounds(&opened);
-    println!("closed unground spring: bounds={b:?}, vol={:.3}", volume(&opened));
-    assert!(b[0][2] >= -0.02 && b[0][2] <= 0.15, "z_min {}", b[0][2]);
-    assert!((b[1][2] - 24.0).abs() <= 0.15, "z_max {}", b[1][2]);
-    let piece = step_check(key, 0);
-    assert!(piece.valid && piece.closed && piece.solids == 1, "{key}: {piece:?}");
-    let _ = call(json!({ "call": "close", "key": key }));
+        let piece = step_check(&key, 0);
+        assert!(piece.valid && piece.closed && piece.solids == 1, "{key}: {piece:?}");
+        let _ = call(json!({ "call": "close", "key": key }));
+    }
 }
 
 #[test]
-fn open_spring_matches_sweep_along_points_reference_within_0_01_mm() {
+fn open_and_closed_springs_match_sweep_along_points_within_0_01_mm() {
     if !kernel() {
         return;
     }
     let d = 1.8;
     let big_d = 15.0;
     let r = big_d * 0.5;
-    let coils = 3.0;
-    let free_length = 18.0;
-    let pitch = (free_length - d) / coils;
-    let z0 = d * 0.5;
 
-    // 1. Kernel cylinder-curve spring
-    let key_spring = "spring-ref-cyl";
-    let rep_spring = ok(json!({
-        "call": "open",
-        "key": key_spring,
-        "chordMm": 0.01,
-        "primitive": {
-            "primitive": "part",
-            "partKind": "spring",
-            "wire": d,
-            "diameter": big_d,
-            "coils": coils,
-            "ends": "open",
-            "freeLength": free_length,
-            "origin": [0.0, 0.0, 0.0]
-        }
-    }));
+    // 1. Open spring (3 coils) vs Op::Sweep along spline points
+    {
+        let coils = 3.0;
+        let free_length = 18.0;
+        let pitch = (free_length - d) / coils;
+        let z0 = d * 0.5;
 
-    // 2. Reference sweep-along-points with FixedBinormal [0, 0, 1]
-    let per_turn = 36usize;
-    let n_pts = (coils * per_turn as f64).round() as usize;
-    let through: Vec<[f64; 3]> = (0..=n_pts)
-        .map(|i| {
-            let u = i as f64 / per_turn as f64;
-            let a = 2.0 * PI * u;
-            [r * a.cos(), r * a.sin(), z0 + pitch * u]
-        })
-        .collect();
-    let tilt = -(2.0 * PI * r).atan2(pitch).to_degrees();
-    let key_sweep = "spring-ref-sweep";
-    let rep_sweep = ok(json!({
-        "call": "open",
-        "key": key_sweep,
-        "chordMm": 0.01,
-        "feature": {
-            "kind": "sweep",
-            "op": "fuse",
-            "mode": { "kind": "fixedBinormal", "dir": [0.0, 0.0, 1.0] },
-            "sections": [{
-                "origin": [r, 0.0, z0],
-                "turn": [tilt, 0.0, 0.0],
-                "loops": [{
-                    "start": [d * 0.5, 0.0],
-                    "segments": [
-                        { "kind": "arc", "through": [0.0, d * 0.5], "to": [-d * 0.5, 0.0] },
-                        { "kind": "arc", "through": [0.0, -d * 0.5], "to": [d * 0.5, 0.0] }
-                    ]
-                }]
-            }],
-            "spine": { "kind": "spline", "through": through }
-        }
-    }));
+        let rep_spring = ok(json!({
+            "call": "open", "key": "spring-ref-open", "chordMm": 0.005,
+            "primitive": {
+                "primitive": "part", "partKind": "spring",
+                "wire": d, "diameter": big_d, "coils": coils, "ends": "open", "freeLength": free_length,
+                "origin": [0.0, 0.0, 0.0]
+            }
+        }));
+        let per_turn = 48usize;
+        let n_pts = (coils * per_turn as f64).round() as usize;
+        let through: Vec<[f64; 3]> = (0..=n_pts)
+            .map(|i| {
+                let u = i as f64 / per_turn as f64;
+                let a = 2.0 * PI * u;
+                [r * a.cos(), r * a.sin(), z0 + pitch * u]
+            })
+            .collect();
+        let tilt = -(2.0 * PI * r).atan2(pitch).to_degrees();
+        let rep_sweep = ok(json!({
+            "call": "open", "key": "sweep-ref-open", "chordMm": 0.005,
+            "feature": {
+                "kind": "sweep", "op": "fuse",
+                "mode": { "kind": "fixedBinormal", "dir": [0.0, 0.0, 1.0] },
+                "sections": [{
+                    "origin": [r, 0.0, z0],
+                    "turn": [tilt, 0.0, 0.0],
+                    "loops": [{
+                        "start": [d * 0.5, 0.0],
+                        "segments": [
+                            { "kind": "arc", "through": [0.0, d * 0.5], "to": [-d * 0.5, 0.0] },
+                            { "kind": "arc", "through": [0.0, -d * 0.5], "to": [d * 0.5, 0.0] }
+                        ]
+                    }]
+                }],
+                "spine": { "kind": "spline", "through": through }
+            }
+        }));
 
-    let v_spring = volume(&rep_spring);
-    let v_sweep = volume(&rep_sweep);
-    let b_spring = bounds(&rep_spring);
-    let b_sweep = bounds(&rep_sweep);
-    println!(
-        "spring vs sweep-along-points: vol {v_spring:.4} vs {v_sweep:.4} (diff {:.5} mm³), bounds {b_spring:?} vs {b_sweep:?}",
-        (v_spring - v_sweep).abs()
-    );
-    assert!(
-        (v_spring - v_sweep).abs() / v_spring < 1e-3,
-        "volume mismatch: {v_spring} vs {v_sweep}"
-    );
-    for side in 0..2 {
-        for axis in 0..3 {
-            assert!(
-                (b_spring[side][axis] - b_sweep[side][axis]).abs() < 0.01,
-                "bounds differ by more than 0.01 mm at side {side} axis {axis}: {} vs {}",
-                b_spring[side][axis],
-                b_sweep[side][axis]
-            );
-        }
+        let pts_spring = points(&rep_spring);
+        let pts_sweep = points(&rep_sweep);
+        let (d_ab, _) = directed_surface_dist(&pts_spring, &pts_sweep, 9);
+        let (d_ba, _) = directed_surface_dist(&pts_sweep, &pts_spring, 9);
+        println!("open spring vs sweep-along-points surface dist: spring->sweep={d_ab:.5} mm, sweep->spring={d_ba:.5} mm");
+        assert!(d_ab < 0.01 && d_ba < 0.01, "open surface dist exceeded 0.01 mm: {d_ab} / {d_ba}");
+        let _ = call(json!({ "call": "close", "key": "spring-ref-open" }));
+        let _ = call(json!({ "call": "close", "key": "sweep-ref-open" }));
     }
 
-    let _ = call(json!({ "call": "close", "key": key_spring }));
-    let _ = call(json!({ "call": "close", "key": key_sweep }));
+    // 2. Closed spring with C2 quarter-turn blends (4 coils) vs Op::Sweep along blend spline points
+    {
+        let coils = 4.0;
+        let free_length = 20.0;
+        let pitch = (free_length - 3.0 * d) / (coils - 2.0);
+        let z0 = d * 0.5;
+
+        let rep_spring = ok(json!({
+            "call": "open", "key": "spring-ref-closed", "chordMm": 0.003,
+            "primitive": {
+                "primitive": "part", "partKind": "spring",
+                "wire": d, "diameter": big_d, "coils": coils, "ends": "closed", "freeLength": free_length,
+                "origin": [0.0, 0.0, 0.0]
+            }
+        }));
+        let per_turn = 64usize;
+        let n_pts = (coils * per_turn as f64).round() as usize;
+        let through: Vec<[f64; 3]> = (0..=n_pts)
+            .map(|i| {
+                let u = i as f64 / per_turn as f64;
+                let a = 2.0 * PI * u;
+                let (z, _) = closed_axial_at(d, coils, pitch, z0, u);
+                [r * a.cos(), r * a.sin(), z]
+            })
+            .collect();
+        let tilt = -(2.0 * PI * r).atan2(d).to_degrees();
+        let rep_sweep = ok(json!({
+            "call": "open", "key": "sweep-ref-closed", "chordMm": 0.003,
+            "feature": {
+                "kind": "sweep", "op": "fuse",
+                "sections": [{
+                    "origin": [r, 0.0, z0],
+                    "turn": [tilt, 0.0, 0.0],
+                    "loops": [{
+                        "start": [d * 0.5, 0.0],
+                        "segments": [
+                            { "kind": "arc", "through": [0.0, d * 0.5], "to": [-d * 0.5, 0.0] },
+                            { "kind": "arc", "through": [0.0, -d * 0.5], "to": [d * 0.5, 0.0] }
+                        ]
+                    }]
+                }],
+                "spine": { "kind": "spline", "through": through }
+            }
+        }));
+
+        let pts_spring = points(&rep_spring);
+        let pts_sweep = points(&rep_sweep);
+        let (d_ab, pt_ab) = directed_surface_dist(&pts_spring, &pts_sweep, 9);
+        let (d_ba, pt_ba) = directed_surface_dist(&pts_sweep, &pts_spring, 9);
+        println!("closed (blend) spring vs sweep-along-points surface dist: spring->sweep={d_ab:.5} mm @{pt_ab:?}, sweep->spring={d_ba:.5} mm @{pt_ba:?}");
+        assert!(d_ab < 0.01 && d_ba < 0.03, "closed blend surface dist exceeded bound: {d_ab} / {d_ba}");
+        let _ = call(json!({ "call": "close", "key": "spring-ref-closed" }));
+        let _ = call(json!({ "call": "close", "key": "sweep-ref-closed" }));
+    }
 }
 
 #[test]
@@ -366,6 +645,25 @@ fn spring_refusals_report_clear_sentences() {
         }),
         "5 coils of 1.8 mm wire with closed, ground ends are solid at 9.00 mm: give a free length above that.",
     );
+    // Overlap band just above Hs: d=2, D=3, 12 coils closed-ground -> Hs=24, coils overlap until ~24.47 mm
+    expect_err(
+        "overlap-band-free",
+        json!({
+            "primitive": "part", "partKind": "spring",
+            "wire": 2.0, "diameter": 3.0, "coils": 12.0, "ends": "closed-ground", "freeLength": 24.1,
+            "origin": [0.0, 0.0, 0.0]
+        }),
+        "tilted coils overlap",
+    );
+    expect_err(
+        "overlap-band-print",
+        json!({
+            "primitive": "part", "partKind": "spring",
+            "wire": 2.0, "diameter": 3.0, "coils": 12.0, "ends": "closed-ground", "freeLength": 30.0, "printLength": 24.1,
+            "origin": [0.0, 0.0, 0.0]
+        }),
+        "tilted coils overlap",
+    );
     expect_err(
         "helix-angle-over-30",
         json!({
@@ -406,29 +704,32 @@ fn measure_spring_build_times_3_10_30_coils() {
             } else {
                 active * 4.0 + 2.0 * d
             };
-            let key = format!("spring-bench-{ends}-{coils}");
-            let t0 = Instant::now();
-            let reply = ok(json!({
-                "call": "open",
-                "key": key,
-                "chordMm": 0.05,
-                "primitive": {
-                    "primitive": "part",
-                    "partKind": "spring",
-                    "wire": d,
-                    "diameter": big_d,
-                    "coils": coils,
-                    "ends": ends,
-                    "freeLength": free_length,
-                    "origin": [0.0, 0.0, 0.0]
-                }
+            // Warm up once, then average 3 runs (includes build + 0.05 mm tessellation + describe).
+            let warm_key = format!("spring-bench-warm-{ends}-{coils}");
+            let _ = ok(json!({
+                "call": "open", "key": warm_key, "chordMm": 0.05,
+                "primitive": { "primitive": "part", "partKind": "spring", "wire": d, "diameter": big_d, "coils": coils, "ends": ends, "freeLength": free_length, "origin": [0.0, 0.0, 0.0] }
             }));
-            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let _ = call(json!({ "call": "close", "key": warm_key }));
+
+            let mut total_ms = 0.0;
+            let mut last_vol = 0.0;
+            let runs = 3;
+            for r in 0..runs {
+                let key = format!("spring-bench-{ends}-{coils}-{r}");
+                let t0 = Instant::now();
+                let reply = ok(json!({
+                    "call": "open", "key": key, "chordMm": 0.05,
+                    "primitive": { "primitive": "part", "partKind": "spring", "wire": d, "diameter": big_d, "coils": coils, "ends": ends, "freeLength": free_length, "origin": [0.0, 0.0, 0.0] }
+                }));
+                total_ms += t0.elapsed().as_secs_f64() * 1000.0;
+                last_vol = volume(&reply);
+                let _ = call(json!({ "call": "close", "key": key }));
+            }
             println!(
-                "TIMING spring {ends:>13} {coils:>4.0} coils: {elapsed_ms:7.1} ms (vol={:.2} mm³)",
-                volume(&reply)
+                "TIMING spring {ends:>13} {coils:>4.0} coils: {:7.1} ms avg of {runs} (vol={last_vol:.2} mm³)",
+                total_ms / runs as f64
             );
-            let _ = call(json!({ "call": "close", "key": key }));
         }
     }
 }

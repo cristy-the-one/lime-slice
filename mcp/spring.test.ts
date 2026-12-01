@@ -4,9 +4,10 @@
  * Verifies:
  *  - guide {topic:"ops", section:"part"} spring documentation and sizing table
  *  - solid_new {primitive:"part", partKind:"spring", ...} sizing reply, note, and bounds
- *  - refusals (freeLength <= solidHeight, zero coils, wire thicker than coil, active < 1, helix > 30°, printLength > freeLength)
- *    with plate object count unchanged
- *  - TypeScript spring mesher stays within chord tolerance of the kernel solid at five lengths (24, 21, 18, 14, 10.5 mm)
+ *  - refusals (freeLength <= solidHeight, overlap band, zero coils, wire thicker than coil, active < 1, helix > 30°,
+ *    printLength > freeLength) leave plate objects, selection, and undo stack unchanged
+ *  - TypeScript spring mesher stays within chord tolerance of the kernel solid in BOTH directions
+ *    (mesher -> kernel AND kernel -> mesher) at five lengths (24, 21, 18, 14, 10.5 mm)
  *
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
@@ -33,6 +34,7 @@ if (!bridge || !existsSync(bridge) || !addon) {
 }
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-spring-"));
+process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-mcp-spring-plugins-"));
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "25";
 
 let failed = 0;
@@ -104,8 +106,11 @@ function pointToTriDistSq(
   return dx * dx + dy * dy + dz * dz;
 }
 
-/** Max distance from a subsample of `query` vertices to the triangle soup `target` (using a Z-bucketed grid). */
-function maxMeshDeviation(query: Float32Array, target: Float32Array, sampleStride = 15): number {
+/**
+ * Max distance from `query` vertices (subsampled by `sampleStride`) to triangle soup `target`.
+ * Returns Infinity if any query vertex finds no candidate triangle in its Z bucket (never skips silently).
+ */
+function directedMaxDeviation(query: Float32Array, target: Float32Array, sampleStride = 9): number {
   const nTris = target.length / 9;
   const bucketSize = 1.5;
   const buckets = new Map<number, number[]>();
@@ -128,7 +133,7 @@ function maxMeshDeviation(query: Float32Array, target: Float32Array, sampleStrid
   for (let v = 0; v < query.length; v += 3 * sampleStride) {
     const px = query[v]!, py = query[v + 1]!, pz = query[v + 2]!;
     const cand = buckets.get(Math.floor(pz / bucketSize));
-    if (!cand || cand.length === 0) continue;
+    if (!cand || cand.length === 0) return Infinity;
     let bestSq = Infinity;
     for (let k = 0; k < cand.length; k += 1) {
       const i = cand[k]!;
@@ -196,7 +201,7 @@ check(
   note,
 );
 
-// 3. Variants: kind alias, typed rate, left hand, open & closed ends
+// 3. Variants: kind alias, typed rate, left hand, open ends
 const typedRate = await call("solid_new", {
   primitive: "part",
   kind: "spring",
@@ -219,13 +224,20 @@ check(
   show(typedRate),
 );
 
-// 4. Refusals change nothing
+// 4. Refusals change nothing (objects, selection, undo stack)
 const beforeCount = session.objects.length;
+const beforeSelected = session.selected;
+const beforeUndo = session.undoStack.length;
 const refusals: [string, Record<string, unknown>, string][] = [
   [
     "freeLength below solid height",
     { primitive: "part", partKind: "spring", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 9 },
     "5 coils of 1.8 mm wire with closed, ground ends are solid at 9.00 mm: give a free length above that.",
+  ],
+  [
+    "overlap band just above solid height",
+    { primitive: "part", partKind: "spring", wire: 2, diameter: 3, coils: 12, ends: "closed-ground", freeLength: 24.1 },
+    "tilted coils overlap",
   ],
   [
     "zero coils",
@@ -261,9 +273,13 @@ for (const [label, args, needle] of refusals) {
     show(rep),
   );
 }
-check("refusals added no objects to plate", session.objects.length === beforeCount, `${session.objects.length} vs ${beforeCount}`);
+check(
+  "refusals left objects, selection, and undo stack unchanged",
+  session.objects.length === beforeCount && session.selected === beforeSelected && session.undoStack.length === beforeUndo,
+  `objects=${session.objects.length}/${beforeCount}, selected=${session.selected}/${beforeSelected}, undo=${session.undoStack.length}/${beforeUndo}`,
+);
 
-// 5. Mesher vs kernel solid within chord tolerance at five lengths
+// 5. Two-way mesher vs kernel surface distance within chord tolerance at five lengths
 const resolved = resolveSpring({
   wire: 1.8,
   diameter: 15,
@@ -274,9 +290,11 @@ const resolved = resolveSpring({
 if ("reason" in resolved) {
   check("valve spring params resolve", false, resolved.reason);
 } else {
-  // Chord tolerance of a 12-gon of radius 0.9 mm is 0.9 * (1 - cos(pi/12)) = 0.031 mm,
-  // plus kernel mesh chord 0.01 mm -> 0.05 mm bound.
-  const CHORD_BOUND_MM = 0.05;
+  // Exact chord sag of the 48×12 mesher tube:
+  //   wire 12-gon sag = r_w * (1 - cos(pi/12)) = 0.0307 mm
+  //   helix 48-seg outer sag = (D/2 + r_w) * (1 - cos(pi/48)) = 0.0180 mm
+  // plus kernel mesh chord 0.01 mm -> ~0.0587 mm bound in BOTH directions.
+  const CHORD_BOUND_MM = 0.9 * (1 - Math.cos(Math.PI / 12)) + 8.4 * (1 - Math.cos(Math.PI / 48)) + 0.01;
   for (const length of [24, 21, 18, 14, 10.5]) {
     const made = await call("solid_new", {
       primitive: "part",
@@ -295,12 +313,15 @@ if ("reason" in resolved) {
     await call("model_describe", { object: obj.id, limit: 0 });
     const kernelPos = obj.solid?.positions ?? new Float32Array();
     const mesherPos = springMesh(resolved.params, length);
-    const maxDev = maxMeshDeviation(mesherPos, kernelPos, 9);
-    console.log(`mesher vs kernel at L=${length} mm: max deviation = ${maxDev.toFixed(4)} mm (bound ${CHORD_BOUND_MM} mm)`);
+    const devMtoK = directedMaxDeviation(mesherPos, kernelPos, 9);
+    const devKtoM = directedMaxDeviation(kernelPos, mesherPos, 9);
+    console.log(
+      `mesher vs kernel at L=${length} mm: mesher->kernel=${devMtoK.toFixed(4)} mm, kernel->mesher=${devKtoM.toFixed(4)} mm (bound ${CHORD_BOUND_MM} mm)`,
+    );
     check(
-      `mesher within ${CHORD_BOUND_MM} mm of kernel solid at L=${length} mm`,
-      kernelPos.length > 0 && maxDev <= CHORD_BOUND_MM,
-      `maxDev=${maxDev.toFixed(4)} mm`,
+      `two-way mesher/kernel within ${CHORD_BOUND_MM} mm at L=${length} mm`,
+      kernelPos.length > 0 && devMtoK <= CHORD_BOUND_MM && devKtoM <= CHORD_BOUND_MM,
+      `mesher->kernel=${devMtoK.toFixed(4)} mm, kernel->mesher=${devKtoM.toFixed(4)} mm`,
     );
   }
 }
