@@ -126,6 +126,13 @@ check(
     && holdMore.worstLayers[1]?.bridgedMm === 9.9 && holdMore.worstLayers[0]?.at.join() === "10.1,20.5,2.6",
   JSON.stringify(holdMore),
 );
+const { bridgedMm: _bridged, worstLayers: _worst, ...olderHold } = FAKE_PART_HOLD;
+const older = standsOnNothing({ ...olderHold, largest: olderHold.largest.map(({ bridgedMm: _b, ...row }) => row) }).standsOnNothing as Record<string, unknown> & { largest: Record<string, unknown>[] };
+check(
+  "an older engine's reply has no bridgedMm or worstLayers, rather than 0 and none",
+  !("bridgedMm" in older) && !("worstLayers" in older) && older.largest.every((row) => !("bridgedMm" in row)) && older.unheldMm === 61.3,
+  JSON.stringify(older),
+);
 check(
   "standsOnNothing entries name the sliced object",
   !!hold && hold.largest[0]?.object === first.object && hold.largest[0]?.name === speedStart.name && hold.largest.every((row) => row.object === first.object && row.name === speedStart.name && Array.isArray(row.at)),

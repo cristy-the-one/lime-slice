@@ -717,30 +717,35 @@ export function standsOnNothing(value: unknown): { standsOnNothing?: Record<stri
   const hold = value as Record<string, unknown>;
   const mm = (n: unknown) => Math.round((typeof n === "number" ? n : 0) * 10) / 10;
   const rows = Array.isArray(hold.largest) ? hold.largest as Record<string, unknown>[] : [];
-  const layers = Array.isArray(hold.worstLayers) ? hold.worstLayers as Record<string, unknown>[] : [];
+  // An engine older than bridgedMm and worstLayers sends neither: leave them out rather than say 0 and none.
+  const bridged = (row: Record<string, unknown>) => typeof row.bridgedMm === "number" ? { bridgedMm: mm(row.bridgedMm) } : {};
   return {
     standsOnNothing: {
       unheldMm: mm(hold.unheldMm),
-      bridgedMm: mm(hold.bridgedMm),
+      ...bridged(hold),
       danglingMm: mm(hold.danglingMm),
       longestSpanMm: mm(hold.longestSpanMm),
       partMm: mm(hold.partMm),
       patches: typeof hold.patches === "number" ? hold.patches : 0,
       largest: rows.slice(0, 5).map((row) => ({
         mm: mm(row.mm),
-        bridgedMm: mm(row.bridgedMm),
+        ...bridged(row),
         danglingMm: mm(row.danglingMm),
         longestSpanMm: mm(row.longestSpanMm),
         layers: row.layers,
         at: Array.isArray(row.at) ? row.at.map(mm) : [],
       })),
-      worstLayers: layers.slice(0, 5).map((row) => ({
-        layer: row.layer,
-        mm: mm(row.mm),
-        bridgedMm: mm(row.bridgedMm),
-        kind: typeof row.kind === "string" ? row.kind : "",
-        at: Array.isArray(row.at) ? row.at.map(mm) : [],
-      })),
+      ...(Array.isArray(hold.worstLayers)
+        ? {
+          worstLayers: (hold.worstLayers as Record<string, unknown>[]).slice(0, 5).map((row) => ({
+            layer: row.layer,
+            mm: mm(row.mm),
+            ...bridged(row),
+            kind: typeof row.kind === "string" ? row.kind : "",
+            at: Array.isArray(row.at) ? row.at.map(mm) : [],
+          })),
+        }
+        : {}),
     },
   };
 }

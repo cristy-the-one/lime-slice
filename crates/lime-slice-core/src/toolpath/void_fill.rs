@@ -223,7 +223,7 @@ pub(super) fn fill_void_piece(
 
 /// A void piece over nothing whose rows along it would span longer than this
 /// bridges across it instead. A shorter row holds over the hollow.
-pub(super) const VOID_SPAN_MM: f64 = 5.0;
+pub(crate) const VOID_SPAN_MM: f64 = 5.0;
 /// Bridge rows across a void piece no longer than this, a little over the six
 /// beads a cell takes, so they stay short.
 pub(super) const VOID_BRIDGE_MM: f64 = 3.5;
