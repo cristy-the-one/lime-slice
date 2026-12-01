@@ -7,6 +7,7 @@ import { alignedHinge, poseChain, solvePose, turnBall, turnHinge } from "./pose.
 import { interference, MESH_TOLERANCE_MM } from "./interference.ts";
 import { trainOf, trainTurn } from "./gear-train.ts";
 import { loopFollowerIds, loopKeyRefusals, loopSentence, solveLoops, walkLoops } from "./pose-loops.ts";
+import { springDriverName } from "./pose-springs.ts";
 import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
 import { memberNamesOf, nameMatcher } from "./anim-members.ts";
 
@@ -362,6 +363,9 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         // A ratchet's click is set by its wheel (docs/plan-coupling-kinds.md, stage 3): key the wheel.
         const clicked = (original.couplings ?? []).find((one) => one.click?.object === row.object);
         if (clicked) { issue(`${row.name}: a click moves with its ratchet: key the ratchet.`); continue; }
+        // A seated spring follows its seats (docs/plan-spring.md §3): key what moves its seats.
+        const seatedSpring = (original.springs ?? []).find((one) => one.spring === row.object);
+        if (seatedSpring) { issue(`${row.name} follows its seats: key ${springDriverName(original, seatedSpring, rigName)}.`); continue; }
         const value = resolveAim(member, aim, slideDriven(original, row.object, rigName));
         if (typeof value === "string") { issue(`${row.name}: ${value}`); continue; }
         if (value.kind === "reach" && !poseChain([original], row.object).size) { issue(`${row.name}: no jointed chain can reach.`); continue; }

@@ -49,6 +49,7 @@ src/assembly.test.ts
 src/pose.test.ts
 src/pose-anim.test.ts
 src/pose-loops.test.ts
+src/pose-springs.test.ts
 src/pose-loop-paths.test.ts
 src/pose-loop-rank.test.ts
 src/pose-plant.test.ts
@@ -65,6 +66,7 @@ mcp/assembly-link.test.ts
 mcp/pose.test.ts
 mcp/assembly-dowels.test.ts
 mcp/pose-loops.test.ts
+mcp/springs.test.ts
 mcp/render-unnamed.test.ts
 mcp/slice-collisions.test.ts
 mcp/autosave-projects.test.ts
