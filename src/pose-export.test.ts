@@ -42,8 +42,19 @@ import {
   orderedPoseProblem,
   orderedPosedBounds,
   poseExportFileName,
+  poseSheetSprings,
+  SPRING_FORCE_NOTE,
+  springExportKey,
+  springExportLength,
+  springExportLines,
+  springExportRoot,
+  springExportRows,
+  springGlbLine,
   type OrderedPoseExport,
 } from "./pose-export.ts";
+import { resolveSpring, springStopLength, type SpringParams } from "./model-spring.ts";
+import { solveSprings, springLaterSteps } from "./pose-springs.ts";
+import { newTree, type ModelOp } from "./model-tree.ts";
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = "") {
@@ -501,6 +512,94 @@ function parseGlb(bytes: Uint8Array) {
       sha(notGlassObj.mtl) === sha(obj.mtl) &&
       sha(unzipSync(encodePose3mf(notGlass))["3D/3dmodel.model"]!) === sha(model),
   );
+}
+
+// Seated springs in an assembly export (docs/plan-spring.md S5, S7): the export length and key, the one build root,
+// the pose sheet's rows, and the lines for a blocked spring, a spring with later Model steps, and an animated glTF.
+{
+  const resolved = resolveSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 });
+  if ("reason" in resolved) throw new Error(resolved.reason);
+  const p: SpringParams = resolved.params;
+  const stop = springStopLength(p);
+  check("spring export length: the solved length to 0.01 mm", springExportLength(p, 21) === 21 && springExportLength(p, 21.004) === 21 && springExportLength(p, 16.006) === 16.01);
+  check("spring export length: no longer than the free length", springExportLength(p, 30) === 24);
+  check("spring export length: just above the stop when the seats are closer", Math.abs(springExportLength(p, 6) - (stop + 1e-4)) < 1e-9 && Math.abs(springExportLength(p, stop + 0.001) - (stop + 1e-4)) < 1e-9, String(springExportLength(p, 6)));
+  check("spring export key: one per length to 0.01 mm", springExportKey(p, 21) === springExportKey(p, 21.003) && springExportKey(p, 21) !== springExportKey(p, 16));
+  check("spring export key: the hand is in it", springExportKey(p, 21) !== springExportKey({ ...p, hand: "left" }, 21));
+  check("spring export key: every closed length is one key", springExportKey(p, 6) === springExportKey(p, 8.5));
+  const root21 = springExportRoot(p, 21) as unknown as Record<string, unknown>;
+  const root24 = springExportRoot(p, 24) as unknown as Record<string, unknown>;
+  check(
+    "spring export root: one build for every length, print length included, standing on z = 0",
+    root21.partKind === "spring" && root21.printLength === 21 && root24.printLength === 24 && JSON.stringify(root21.origin) === "[0,0,0]" && JSON.stringify(root21.turn) === "[0,0,0]" && root21.freeLength === 24,
+    JSON.stringify([root21, root24]),
+  );
+
+  const springNames: Record<string, string> = { block: "Block", retainer: "Retainer", spring: "Valve spring" };
+  const springName = (id: string) => springNames[id] ?? id;
+  const rig = (retainerZ: number): Assembly => ({
+    id: "asm",
+    name: "Valve train",
+    members: [
+      { object: "block", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+      { object: "retainer", parent: "block", offset: [0, 0, retainerZ], turn: [0, 0, 0] },
+      { object: "spring", parent: "block", offset: [0, 0, 10], turn: [0, 0, 0] },
+    ],
+    springs: [{ id: "spr_1", spring: "spring", from: { member: "block", at: [0, 0, 10] }, to: { member: "retainer", at: [0, 0, 2] } }],
+  });
+  const rowsAt = (retainerZ: number, laterSteps = 0) => springExportRows(
+    solveSprings(rig(retainerZ), () => undefined, (id) => (id === "spring" ? p : null)).springs,
+    (id) => (id === "spring" ? p : null),
+    () => laterSteps,
+  );
+  const rate = Math.round(((79_300 * 1.8 ** 4) / (8 * 15 ** 3 * 3)) * 1000) / 1000;
+
+  const seated = rowsAt(29);
+  const seatedRow = seated.get("spring")!;
+  const [sheetRow] = poseSheetSprings(seated.values(), springName);
+  check("seated spring row: 21 mm, not blocked", seatedRow.length === 21 && !seatedRow.blocked && seatedRow.key === springExportKey(p, 21));
+  check(
+    "pose sheet row: length, stop, rate, force, and no flags at 21 mm",
+    sheetRow!.name === "Valve spring" && sheetRow!.from === "Block" && sheetRow!.to === "Retainer" && sheetRow!.lengthMm === 21 && sheetRow!.stopMm === 9 && sheetRow!.rateNPerMm === rate &&
+      sheetRow!.rateFrom === "steel" && sheetRow!.forceN === 30.8 && sheetRow!.travelLeftMm === 11.46 && sheetRow!.solid === undefined && sheetRow!.blocked === undefined && sheetRow!.seatDistanceMm === undefined,
+    JSON.stringify(sheetRow),
+  );
+  check("no line for a spring exported where its seats put it", springExportLines(seated.values(), springName).length === 0);
+
+  const closed = rowsAt(14);
+  const closedRow = closed.get("spring")!;
+  const [closedSheet] = poseSheetSprings(closed.values(), springName);
+  check("blocked spring row: seats 6 mm apart, built at its stop", closedRow.blocked && Math.abs(closedRow.length - (stop + 1e-4)) < 1e-9, JSON.stringify({ blocked: closedRow.blocked, length: closedRow.length }));
+  check(
+    "pose sheet row of a blocked spring: at its stop, solid and blocked, with the seats' distance and the force there",
+    closedSheet!.lengthMm === 9 && closedSheet!.solid === true && closedSheet!.blocked === true && closedSheet!.seatDistanceMm === 6 &&
+      closedSheet!.forceN === Math.round(closedRow.solved.rate * (24 - closedRow.length) * 10) / 10 && closedSheet!.belowMin === true,
+    JSON.stringify(closedSheet),
+  );
+  const closedLines = springExportLines(closed.values(), springName);
+  check(
+    "blocked spring line says where it is exported",
+    closedLines.length === 1 && closedLines[0] === "Valve spring is solid at 9.00 mm: its seats stand 6.00 mm apart here, so it is exported at 9.00 mm and runs 3.00 mm into its seats.",
+    JSON.stringify(closedLines),
+  );
+
+  const [freeSheet] = poseSheetSprings(rowsAt(35).values(), springName);
+  check("pose sheet row of a free spring: free length, no force, the gap", freeSheet!.lengthMm === 24 && freeSheet!.forceN === 0 && freeSheet!.freeGapMm === 3 && freeSheet!.seatDistanceMm === 27 && freeSheet!.solid === undefined, JSON.stringify(freeSheet));
+
+  const editedLines = springExportLines(rowsAt(29, 2).values(), springName);
+  check("later Model steps are named as left out", editedLines[0] === "Valve spring is exported from its spring numbers at 21.00 mm: its 2 later Model steps are not in this export.", JSON.stringify(editedLines));
+  check("animated glTF line holds the now length", springGlbLine(seated.values(), springName) === 'Seated springs hold their "now" length in every frame (Valve spring 21.00 mm): glTF moves parts rigidly, so a spring does not compress in the animation.');
+
+  const tree = newTree("spr", { kind: "primitive", solid: { primitive: "part", partKind: "spring", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24, origin: [0, 0, 0], size: [0, 0, 0], radius: 0, height: 0, turn: [0, 0, 0] } }, "Valve spring", null);
+  const edited = new Map(tree.nodes);
+  edited.set(1, { id: 1, parent: 0, label: "Edit spring", op: { kind: "root", primitive: "part", partKind: "spring", wire: 1.8, diameter: 15, coils: 6, ends: "closed-ground", freeLength: 24, origin: [0, 0, 0], size: [0, 0, 0], radius: 0, height: 0, turn: [0, 0, 0] } as ModelOp, fingerprint: null });
+  edited.set(2, { id: 2, parent: 1, label: "Fillet", op: { kind: "fillet", edges: [0], radius: 0.2 } as unknown as ModelOp, fingerprint: null });
+  check("a spring's own root edits are not later steps", springLaterSteps(tree) === 0 && springLaterSteps({ ...tree, nodes: edited, current: 1 }) === 0);
+  check("a fillet after the spring root is one later step", springLaterSteps({ ...tree, nodes: edited, current: 2 }) === 1);
+
+  const sheetWith = buildPoseSheet(ordered, { kind: "now" }, [sheetRow!], closedLines);
+  check("pose sheet says forces are reported, not simulated, then the export lines", sheetWith.springNotes?.[0] === SPRING_FORCE_NOTE && sheetWith.springNotes?.[1] === closedLines[0] && sheetWith.springs?.length === 1);
+  check("a pose sheet with no spring has no spring keys", buildPoseSheet(ordered, { kind: "now" }).springNotes === undefined && buildPoseSheet(ordered, { kind: "now" }).springs === undefined);
 }
 
 if (failed > 0) {

@@ -12,8 +12,8 @@ import { encodeStl, type Mat3 } from "./mesh-place.ts";
 import { IDENTITY_POSE, applyPose, poseScale, relativePose, type Affine } from "./model-space.ts";
 import { exportStem, partStem } from "./modeling/partition-export.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
-import { springMinClearLength, type SpringParams } from "./model-spring.ts";
-import type { SolvedSpring } from "./pose-springs.ts";
+import { springCoilGap, springForce, springPitch, springRootAt, type SpringParams } from "./model-spring.ts";
+import { springSolidWords, type SolvedSpring } from "./pose-springs.ts";
 import type { AnimationResult } from "./pose-anim.ts";
 
 export type PoseExportFormat = "step" | "glb" | "3mf" | "stl" | "obj" | "pose";
@@ -264,15 +264,27 @@ export interface PoseSheetSpring {
   name: string;
   from: string;
   to: string;
+  /** The length the spring is exported at: its seats' distance, no longer than its free length and never under its stop. */
   lengthMm: number;
   freeLengthMm: number;
   solidHeightMm: number;
+  /** Where it stops a move: its solid height, or where its tilted coils touch when that is longer (plan section 3). */
+  stopMm: number;
   minLengthMm: number;
   pitchMm: number;
   coilGapMm: number;
   travelLeftMm: number;
-  forceN: number;
+  /** N/mm: steel's rate from the wire and coils, or the typed rate (`rateFrom`). */
+  rateNPerMm: number;
   rateFrom: "steel" | "typed";
+  /** rate × (free length − length): reported, not simulated (plan decision S7). */
+  forceN: number;
+  /** At its stop: the coils are as close as they go. */
+  solid?: true;
+  /** The seats stand closer than the stop (a parameter or a typed pose closed it): exported at its stop, into its seats. */
+  blocked?: true;
+  /** The seats' distance, given when it is not the exported length (a free gap, or a blocked spring). */
+  seatDistanceMm?: number;
   freeGapMm?: number;
   belowMin?: true;
 }
@@ -285,60 +297,141 @@ export interface PoseSheet {
   configuration: { kind: "now" } | { kind: "frame"; animation: string; frame: number; timeS: number };
   members: PoseSheetMember[];
   springs?: PoseSheetSpring[];
+  /** With `springs`: that forces are reported, not simulated, then one line for each spring exported differently. */
+  springNotes?: string[];
 }
 
-/** Deterministic export part-key for a spring at a solved length (rounded to 0.01 mm). */
+/** The pose sheet's and the export replies' line for decision S7. */
+export const SPRING_FORCE_NOTE =
+  "Spring forces are reported, not simulated: rate × (free length − length), with steel's rate unless one is typed. No force acts in a run, and a printed spring carries no such force.";
+
+/**
+ * The length an assembly export builds a seated spring at (docs/plan-spring.md S5): its solved length to 0.01 mm, kept
+ * just above its stop and no longer than its free length, as `springRootAt` keeps it. One build, one shape, per value.
+ */
+export function springExportLength(params: SpringParams, length: number): number {
+  const kept = (value: number) => Number(springRootAt(params, value).printLength);
+  return kept(Math.round(kept(length) * 100) / 100);
+}
+
+/** One AP242 product and one mesh per spring and export length: the same numbers at the same length share it. */
 export function springExportKey(params: SpringParams, length: number): string {
-  const safe = Math.min(params.freeLength, Math.max(length, springMinClearLength(params.wire, params.diameter, params.coils, params.ends) + 1e-3));
-  return `spring:${params.wire}|${params.diameter}|${params.coils}|${params.ends}|${params.hand}|${safe.toFixed(2)}`;
+  return `spring:${params.wire}|${params.diameter}|${params.coils}|${params.ends}|${params.hand}|${springExportLength(params, length).toFixed(4)}`;
 }
 
-/** Primitive spec for building a spring solid at `length` in the kernel for assembly export. */
-export function springPrimitiveAtLength(params: SpringParams, length: number): PrimitiveSpec {
-  const safe = Math.min(params.freeLength, Math.max(length, springMinClearLength(params.wire, params.diameter, params.coils, params.ends) + 1e-3));
-  return {
-    primitive: "part",
-    partKind: "spring",
-    wire: params.wire,
-    diameter: params.diameter,
-    coils: params.coils,
-    ends: params.ends,
-    hand: params.hand,
-    freeLength: params.freeLength,
-    printLength: Math.round(safe * 1000) / 1000,
-    ...(params.rate !== undefined ? { rate: params.rate } : {}),
-    origin: [0, 0, 0],
-    size: [0, 0, 0],
-    radius: 0,
-    height: 0,
-    turn: [0, 0, 0],
-  };
+/** The root an export builds a spring from: its numbers at its export length, standing on z = 0 like every other length. */
+export function springExportRoot(params: SpringParams, length: number): PrimitiveSpec {
+  return springRootAt(params, springExportLength(params, length)) as unknown as PrimitiveSpec;
 }
 
-/** Format solved springs for a Pose sheet (docs/plan-spring.md §5). */
-export function poseSheetSprings(springs: readonly SolvedSpring[], nameOf: (id: string) => string): PoseSheetSpring[] {
+/** A seated spring as an assembly export writes it. */
+export interface SpringExportRow {
+  solved: SolvedSpring;
+  params: SpringParams;
+  /** The length its solid is built at (`springExportLength`). */
+  length: number;
+  key: string;
+  /** Its seats stand closer than its stop: it is built at its stop, and the reply and the pose sheet say so. */
+  blocked: boolean;
+  /** Model steps after its spring root (a cut, a fillet), which the export leaves out: it is built from its numbers. */
+  laterSteps: number;
+}
+
+/** The export rows of the solved springs whose part is still a spring, by spring part id. */
+export function springExportRows(
+  solved: readonly SolvedSpring[],
+  springOf: (id: string) => SpringParams | null,
+  laterStepsOf: (id: string) => number = () => 0,
+): Map<string, SpringExportRow> {
+  const rows = new Map<string, SpringExportRow>();
+  for (const s of solved) {
+    const params = springOf(s.spring);
+    if (!params) continue;
+    const length = springExportLength(params, s.length);
+    rows.set(s.spring, {
+      solved: s,
+      params,
+      length,
+      key: springExportKey(params, s.length),
+      blocked: s.seatDistance < s.stopLength - 1e-4,
+      laterSteps: laterStepsOf(s.spring),
+    });
+  }
+  return rows;
+}
+
+/**
+ * One sentence for each spring an export writes other than its seats say: a blocked spring at its stop (as `model_check`
+ * draws it and `model_params` reports it), and a spring whose later Model steps are left out.
+ */
+export function springExportLines(rows: Iterable<SpringExportRow>, names: (id: string) => string): string[] {
+  const out: string[] = [];
+  for (const row of rows) {
+    const s = row.solved;
+    if (row.blocked) {
+      out.push(`${springSolidWords(s, names)}: its seats stand ${s.seatDistance.toFixed(2)} mm apart here, so it is exported at ${row.length.toFixed(2)} mm and runs ${(row.length - s.seatDistance).toFixed(2)} mm into its seats.`);
+    }
+    if (row.laterSteps > 0) {
+      out.push(`${names(s.spring)} is exported from its spring numbers at ${row.length.toFixed(2)} mm: its ${row.laterSteps} later Model ${row.laterSteps === 1 ? "step is" : "steps are"} not in this export.`);
+    }
+  }
+  return out;
+}
+
+/** The glTF animation line (plan section 5): every kept frame holds each spring at its "now" length. */
+export function springGlbLine(rows: Iterable<SpringExportRow>, names: (id: string) => string): string {
+  const list = [...rows].map((row) => `${names(row.solved.spring)} ${row.length.toFixed(2)} mm`);
+  return list.length
+    ? `Seated springs hold their "now" length in every frame (${list.join(", ")}): glTF moves parts rigidly, so a spring does not compress in the animation.`
+    : "";
+}
+
+/** The pose sheet's spring rows (docs/plan-spring.md S5, S7): each at the length it is exported at. */
+export function poseSheetSprings(rows: Iterable<SpringExportRow>, nameOf: (id: string) => string): PoseSheetSpring[] {
+  const round3 = (v: number) => Math.round(v * 1000) / 1000;
   const round2 = (v: number) => Math.round(v * 100) / 100;
   const round1 = (v: number) => Math.round(v * 10) / 10;
-  return springs.map((s) => ({
-    id: s.id,
-    name: nameOf(s.spring),
-    from: nameOf(s.from),
-    to: nameOf(s.to),
-    lengthMm: round2(s.length),
-    freeLengthMm: round2(s.freeLength),
-    solidHeightMm: round2(s.solidHeight),
-    minLengthMm: round2(s.minLength),
-    pitchMm: round2(s.pitch),
-    coilGapMm: round2(s.coilGap),
-    travelLeftMm: round2(s.travelLeft),
-    forceN: round1(s.force),
-    rateFrom: s.rateFrom,
-    ...(s.freeGap > 1e-4 ? { freeGapMm: round2(s.freeGap) } : {}),
-    ...(s.belowMin ? { belowMin: true as const } : {}),
-  }));
+  return [...rows].map((row) => {
+    const s = row.solved;
+    const p = row.params;
+    // A blocked spring is written at its stop, with the numbers of that length; any other at its solved length.
+    const length = row.blocked ? row.length : s.length;
+    const pitch = row.blocked ? springPitch(p.wire, p.coils, p.ends, Math.max(length, s.solidHeight)) : s.pitch;
+    const coilGap = row.blocked ? springCoilGap(p.wire, p.diameter, pitch) : s.coilGap;
+    const force = row.blocked ? springForce(s.rate, s.freeLength, length) : s.force;
+    const travelLeft = length - s.minLength;
+    const seatsApart = s.freeGap > 1e-4 || row.blocked;
+    return {
+      id: s.id,
+      name: nameOf(s.spring),
+      from: nameOf(s.from),
+      to: nameOf(s.to),
+      lengthMm: round2(length),
+      freeLengthMm: round2(s.freeLength),
+      solidHeightMm: round2(s.solidHeight),
+      stopMm: round2(s.stopLength),
+      minLengthMm: round2(s.minLength),
+      pitchMm: round2(pitch),
+      coilGapMm: round2(coilGap),
+      travelLeftMm: round2(travelLeft),
+      rateNPerMm: round3(s.rate),
+      rateFrom: s.rateFrom,
+      forceN: round1(force),
+      ...(s.solid ? { solid: true as const } : {}),
+      ...(row.blocked ? { blocked: true as const } : {}),
+      ...(seatsApart ? { seatDistanceMm: round2(s.seatDistance) } : {}),
+      ...(s.freeGap > 1e-4 ? { freeGapMm: round2(s.freeGap) } : {}),
+      ...(length < s.minLength - 1e-6 ? { belowMin: true as const } : {}),
+    };
+  });
 }
 
-export function buildPoseSheet(ordered: OrderedPoseExport, config: PoseExportConfig, springs?: readonly PoseSheetSpring[]): PoseSheet {
+export function buildPoseSheet(
+  ordered: OrderedPoseExport,
+  config: PoseExportConfig,
+  springs?: readonly PoseSheetSpring[],
+  springLines: readonly string[] = [],
+): PoseSheet {
   const nameById = new Map(ordered.members.map((m) => [m.object, m.name] as const));
   return {
     format: "lime-pose",
@@ -371,12 +464,17 @@ export function buildPoseSheet(ordered: OrderedPoseExport, config: PoseExportCon
         ],
       };
     }),
-    ...(springs?.length ? { springs: [...springs] } : {}),
+    ...(springs?.length ? { springs: [...springs], springNotes: [SPRING_FORCE_NOTE, ...springLines] } : {}),
   };
 }
 
-export function encodePoseSheet(ordered: OrderedPoseExport, config: PoseExportConfig, springs?: readonly PoseSheetSpring[]): Uint8Array {
-  return new TextEncoder().encode(`${JSON.stringify(buildPoseSheet(ordered, config, springs), null, 2)}\n`);
+export function encodePoseSheet(
+  ordered: OrderedPoseExport,
+  config: PoseExportConfig,
+  springs?: readonly PoseSheetSpring[],
+  springLines: readonly string[] = [],
+): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(buildPoseSheet(ordered, config, springs, springLines), null, 2)}\n`);
 }
 
 // ============================================================================

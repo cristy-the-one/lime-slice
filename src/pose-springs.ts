@@ -201,6 +201,18 @@ export function springParamsOfTree(tree: ModelTree | null | undefined): SpringPa
   return "reason" in resolved ? null : resolved.params;
 }
 
+/**
+ * How many Model steps a spring part has after its spring root on its current branch (a cut, a fillet). Pose draws and
+ * exports a seated spring from its numbers alone, so these are what an assembly export leaves out (plan section 5).
+ */
+export function springLaterSteps(tree: ModelTree | null | undefined): number {
+  if (!tree) return 0;
+  return pathTo(tree, tree.current).filter((id) => {
+    const op = tree.nodes.get(id)?.op;
+    return !!op && op.kind !== "root";
+  }).length;
+}
+
 function computeOneSpring(
   row: SpringSeats,
   params: SpringParams,
