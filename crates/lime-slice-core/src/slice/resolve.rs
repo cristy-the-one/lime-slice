@@ -1,6 +1,6 @@
 use super::parts::Contours;
 use super::skin::skin_of;
-use super::zones::{layer_strategy, lightning_fits};
+use super::zones::{base_tweak, layer_prints, layer_strategy, lightning_fits, zone_tweak};
 use crate::lightning::Lightning;
 use crate::modifiers::Tweak;
 use crate::strategy::{classicize, pure, ResolvedStrategy};
@@ -65,93 +65,143 @@ pub(super) fn resolve(
     strategy
 }
 
-/// Each layer's support shaft height when shafts print every `mult` layers:
-/// the sum of the real heights of the layers the shaft bead stands in for,
-/// this one on top, or `0` where the layer prints no shaft, because it has
-/// none or a layer above stands in for it. `stack_beads` stacks them.
-pub(super) fn shaft_heights(
-    supports: &[crate::support::SupportLayer],
-    bands: &[crate::adaptive::LayerBand],
-    mult: f64,
-) -> Vec<f64> {
-    let most = if mult < 1.0 {
+pub(super) fn shaft_scales(supports: &[crate::support::SupportLayer], mult: f64) -> Vec<f64> {
+    let m = if mult < 1.0 {
         1
     } else {
         mult.round().clamp(1.0, 4.0) as u32
     };
-    let layers: Vec<StackLayer> = supports
-        .iter()
-        .zip(bands)
-        .map(|(s, band)| StackLayer {
-            height: band.height,
-            stacks: !s.sparse.is_empty() || !s.disks.is_empty(),
-            most,
-            // The multiplier is the user's: shafts take no nozzle cap.
-            cap: f64::INFINITY,
-        })
-        .collect();
-    stack_beads(&layers)
-        .into_iter()
-        .zip(&layers)
-        .map(|(bead, layer)| match bead {
-            Some(height) if layer.stacks => height,
-            _ => 0.0,
-        })
-        .collect()
+    let has = |i: usize| {
+        supports
+            .get(i)
+            .map(|s| !s.sparse.is_empty() || !s.disks.is_empty())
+            .unwrap_or(false)
+    };
+    let mut scale = vec![0.0; supports.len()];
+    let mut since = 0u32;
+    for (i, slot) in scale.iter_mut().enumerate() {
+        if !has(i) {
+            since = 0;
+            continue;
+        }
+        since += 1;
+        if since >= m || !has(i + 1) {
+            *slot = since as f64;
+            since = 0;
+        }
+    }
+    scale
 }
 
-/// Each layer's sparse bead, for the strategy of the low side and, on a
-/// region split, the high side (every layer `Own` otherwise): the one plan
+/// One layer's sparse beads: its base zone's, and each footprint's (the
+/// modifier volumes and reinforcement sections `layer_prints` gives it, in
+/// that order).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct LayerSparse {
+    pub base: SparseBead,
+    pub zones: Vec<SparseBead>,
+}
+
+impl LayerSparse {
+    /// The bead of footprint `zone`, or of the base zone for `None`.
+    pub fn of(&self, zone: Option<usize>) -> SparseBead {
+        match zone {
+            None => self.base,
+            Some(k) => self.zones.get(k).copied().unwrap_or_default(),
+        }
+    }
+}
+
+/// Each layer's sparse beads, for the strategy of the low side and, on a
+/// region split, the high side (every bead `Own` otherwise): the one plan
 /// the layers' sparse infill follows when layers combine.
 ///
-/// A layer stacks when it prints sparse infill as its own layer would: no
-/// skin, not solid, not pruned, under the same height range the layer is
-/// planned with. Each stack's height is the sum of its layers' real heights,
-/// kept within the cap of every strategy in it.
+/// Each zone of a layer stacks on its own: the base zone under the height
+/// range the layer is planned with, each modifier volume and reinforcement
+/// section under its own tweak. A zone's layer stacks when that zone prints
+/// sparse infill a bead of a layer above may stand in for (no skin, not
+/// solid, not empty, not pruned). The area of every zone stays the same
+/// only while the layer's footprints do, so stacks never reach across a
+/// layer where any footprint starts, ends, moves or changes its tweak:
+/// there every zone's stacks end. With no footprints the part is one span
+/// and the base zone is the whole layer. Each stack's height is the sum of
+/// its layers' real heights, within the cap of every strategy in it.
 pub(super) fn sparse_beads(
     blend: &BlendMode,
     settings: &SliceSettings,
     cut: &Contours,
     lightning: Option<&Lightning>,
     nozzle_diameter: f64,
-) -> (Vec<SparseBead>, Vec<SparseBead>) {
+) -> (Vec<LayerSparse>, Vec<LayerSparse>) {
     let bands = &cut.bands;
-    // The tweak `object_layer` plans the layer's base zone with: the object's
-    // fields under the height range at the layer's Z.
-    let object = Tweak {
-        speed: None,
-        ..settings.object_tweak
-    };
-    let plan = |pick: &dyn Fn(f64) -> ResolvedStrategy| -> Vec<SparseBead> {
-        let layers: Vec<StackLayer> = bands
+    let n = bands.len();
+    // Each layer's zones as `object_layer` plans them: the base zone's tweak
+    // and every footprint's, and the footprints as they are.
+    let (zones, footprints): (Vec<Vec<Option<Tweak>>>, Vec<String>) = bands
+        .iter()
+        .enumerate()
+        .map(|(i, band)| {
+            let range = base_tweak(settings, band.z);
+            let prints = layer_prints(settings, blend, band.z, &cut.contours[i], range);
+            let tweaks = std::iter::once(range)
+                .chain(prints.iter().map(|p| Some(zone_tweak(range, p))))
+                .collect();
+            (tweaks, format!("{prints:?}"))
+        })
+        .unzip();
+    // Spans of layers whose footprints are all the same: no stack crosses
+    // from one span to the next.
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+    for i in 0..n {
+        match spans.last_mut() {
+            Some(span) if footprints[i] == footprints[i - 1] => span.end = i + 1,
+            _ => spans.push(i..i + 1),
+        }
+    }
+    let plan = |pick: &dyn Fn(f64) -> ResolvedStrategy| -> Vec<LayerSparse> {
+        // What zone `k` (0 the base) of layer `i` lets a stack do.
+        let stack_layer = |i: usize, k: usize| -> StackLayer {
+            let base = pick(bands[i].z);
+            let s = match zones[i][k] {
+                Some(tweak) => tweak.apply(base),
+                None => base,
+            };
+            let shell = skin_of([&cut.skins[0][i], &cut.skins[1][i]], &s).shell();
+            // Grown lightning prints this layer's branches, and none when it
+            // has none.
+            let grown = lightning.filter(|l| lightning_fits(&s, l, settings.line_width));
+            let prints = match grown {
+                Some(l) => !l.layers[i].is_empty() && sparse_stacks(&s, true, cut.roofs[i]),
+                None => sparse_stacks(&s, false, cut.roofs[i]),
+            };
+            StackLayer {
+                height: bands[i].height,
+                stacks: shell == ShellBand::Interior && prints,
+                most: s.infill_combine.max(1),
+                cap: combine_cap(&s, nozzle_diameter),
+            }
+        };
+        let mut out: Vec<LayerSparse> = zones
             .iter()
-            .enumerate()
-            .map(|(i, band)| {
-                let base = pick(band.z);
-                let s = match object.under(settings.overrides.range_at(band.z)) {
-                    Some(tweak) => tweak.apply(base),
-                    None => base,
-                };
-                let shell = skin_of([&cut.skins[0][i], &cut.skins[1][i]], &s).shell();
-                // Grown lightning prints this layer's branches, and none
-                // when it has none.
-                let grown = lightning.filter(|l| lightning_fits(&s, l, settings.line_width));
-                let prints = match grown {
-                    Some(l) => !l.layers[i].is_empty() && sparse_stacks(&s, true, cut.roofs[i]),
-                    None => sparse_stacks(&s, false, cut.roofs[i]),
-                };
-                StackLayer {
-                    height: band.height,
-                    stacks: shell == ShellBand::Interior && prints,
-                    most: s.infill_combine.max(1),
-                    cap: combine_cap(&s, nozzle_diameter),
-                }
+            .map(|z| LayerSparse {
+                base: SparseBead::Own,
+                zones: vec![SparseBead::Own; z.len() - 1],
             })
             .collect();
-        stack_beads(&layers)
-            .into_iter()
-            .map(|bead| bead.map_or(SparseBead::Covered, SparseBead::Stack))
-            .collect()
+        for span in &spans {
+            // Every layer of a span has the same footprints.
+            for k in 0..zones[span.start].len() {
+                let layers: Vec<StackLayer> = span.clone().map(|i| stack_layer(i, k)).collect();
+                for (i, bead) in span.clone().zip(stack_beads(&layers)) {
+                    let bead = bead.map_or(SparseBead::Covered, SparseBead::Stack);
+                    match k {
+                        0 => out[i].base = bead,
+                        _ => out[i].zones[k - 1] = bead,
+                    }
+                }
+            }
+        }
+        out
     };
     match blend {
         BlendMode::ByRegion { .. } => (
@@ -160,7 +210,13 @@ pub(super) fn sparse_beads(
         ),
         other => (
             plan(&|z| layer_strategy(other, z, settings)),
-            vec![SparseBead::Own; bands.len()],
+            zones
+                .iter()
+                .map(|z| LayerSparse {
+                    base: SparseBead::Own,
+                    zones: vec![SparseBead::Own; z.len() - 1],
+                })
+                .collect(),
         ),
     }
 }
@@ -201,9 +257,7 @@ pub(super) fn stack_beads(layers: &[StackLayer]) -> Vec<Option<f64>> {
         let mut top = i;
         while let Some(next) = layers.get(top + 1).filter(|l| l.stacks) {
             let count = (top + 2 - i) as u32;
-            // 1e-9 mm only absorbs the rounding of the sum: three 0.1 mm
-            // layers make a 0.3 mm bead under a 0.3 mm cap.
-            if count > most.min(next.most) || sum + next.height > cap.min(next.cap) + 1e-9 {
+            if count > most.min(next.most) || sum + next.height > cap.min(next.cap) {
                 break;
             }
             sum += next.height;
@@ -222,9 +276,7 @@ pub(super) fn stack_beads(layers: &[StackLayer]) -> Vec<Option<f64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{shaft_heights, stack_beads, StackLayer};
-    use crate::adaptive::LayerBand;
-    use crate::support::SupportLayer;
+    use super::{stack_beads, StackLayer};
 
     fn layer(height: f64, most: u32, cap: f64) -> StackLayer {
         StackLayer {
@@ -235,42 +287,70 @@ mod tests {
         }
     }
 
-    /// What the run counter gave on equal layers: stacks of
-    /// `min(most, floor(cap / h))` from the bottom, the remainder on top,
-    /// each `span × h` tall.
-    fn by_count(run: usize, h: f64, most: u32, cap: f64) -> Vec<Option<f64>> {
-        let every = most.min(((cap / h).floor() as u32).max(1)) as usize;
-        let mut out = vec![None; run];
-        let mut i = 0;
-        while i < run {
-            let top = (i + every).min(run) - 1;
-            out[top] = Some(h * (top + 1 - i) as f64);
-            i = top + 1;
+    /// The rule main used, as it was in `combine_bead`: the layer `rem`
+    /// interior layers from the top of a run of `run` prints a bead of
+    /// `span × h`, with groups of `min(most, floor(cap / h))` counted down
+    /// from the top and the remainder at the top; `None` skips the layer.
+    fn old_rule(h: f64, most: u32, cap: f64, rem: u32, run: u32) -> Option<f64> {
+        let h = h.max(0.05);
+        let max_n = ((cap / h).floor() as u32).max(1);
+        let every = most.max(1).min(max_n);
+        if every <= 1 {
+            return Some(h);
         }
-        out
+        let from_end = rem - 1;
+        let last = match run % every {
+            0 => every,
+            m => m,
+        };
+        let span = if from_end < last {
+            if from_end != 0 {
+                return None;
+            }
+            last
+        } else {
+            if (from_end - last) % every != 0 {
+                return None;
+            }
+            every
+        };
+        Some(h * span as f64)
     }
 
+    /// Equal layers: the walk skips the same layers and lays the same bead
+    /// heights, to the bit, as main's rule, for nozzles 0.2 to 1.2 mm, layers
+    /// 0.05 to 0.6 mm, both caps (`0.75 ×` and `1 ×` the nozzle) and the
+    /// counts the strategies use. This includes 0.6 mm at 0.2 mm with 3D
+    /// gyroid, 0.3 mm at 0.1 mm and 1.2 mm at 0.4 and 0.45 mm, where the
+    /// float sum of the heights lands a hair above the cap. Layers under
+    /// 0.05 mm are left out: main planned them as 0.05 mm.
     #[test]
-    fn equal_layers_stack_as_the_count_did() {
-        for (h, most, cap) in [
-            (0.2, 2, 0.4),
-            (0.1, 3, 0.75 * 0.4),
-            (0.12, 3, 0.75 * 0.4),
-            (0.15, 3, 0.75 * 0.4),
-            (0.08, 2, 0.4),
-            (0.28, 2, 0.4),
-        ] {
-            for run in 1..9 {
-                let layers = vec![layer(h, most, cap); run];
-                let got = stack_beads(&layers);
-                let want = by_count(run, h, most, cap);
-                assert_eq!(
-                    got.iter().map(|b| b.map(f64::to_bits)).collect::<Vec<_>>(),
-                    want.iter().map(|b| b.map(f64::to_bits)).collect::<Vec<_>>(),
-                    "h {h} most {most} cap {cap} run {run}"
-                );
+    fn equal_layers_stack_as_main_did() {
+        let mut checked = 0;
+        for n in 4..=24 {
+            let nozzle = n as f64 / 20.0;
+            for cap in [0.75 * nozzle, nozzle] {
+                for k in 5..=60 {
+                    let h = k as f64 / 100.0;
+                    for most in [1, 2, 3] {
+                        for run in 1..=9u32 {
+                            let layers = vec![layer(h, most, cap); run as usize];
+                            let got = stack_beads(&layers);
+                            for (i, bead) in got.iter().enumerate() {
+                                let want = old_rule(h, most, cap, run - i as u32, run);
+                                assert_eq!(
+                                    bead.map(f64::to_bits),
+                                    want.map(f64::to_bits),
+                                    "nozzle {nozzle} cap {cap} h {h} most {most} run {run} layer {i}"
+                                );
+                                checked += 1;
+                            }
+                        }
+                    }
+                }
             }
         }
+        assert!(checked > 100_000);
     }
 
     /// Adaptive slope_ramp, layer 39: a 0.08 mm layer over a 0.2 mm one.
@@ -319,46 +399,5 @@ mod tests {
     fn a_stack_keeps_every_members_limits() {
         let layers = [layer(0.1, 3, 0.3), layer(0.1, 3, 0.3), layer(0.1, 1, 0.3)];
         assert_eq!(stack_beads(&layers), vec![None, Some(0.2), Some(0.1)]);
-    }
-
-    fn support(on: bool) -> SupportLayer {
-        SupportLayer {
-            sparse: if on {
-                vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]]
-            } else {
-                Vec::new()
-            },
-            interface: Vec::new(),
-            disks: Vec::new(),
-            walls: Vec::new(),
-        }
-    }
-
-    fn bands(heights: &[f64]) -> Vec<LayerBand> {
-        let mut z = 0.0;
-        heights
-            .iter()
-            .enumerate()
-            .map(|(index, &height)| {
-                z += height;
-                LayerBand { index, z, height }
-            })
-            .collect()
-    }
-
-    /// Shafts every other layer on equal layers: twice the layer height on
-    /// each second layer, as the scale gave. On adaptive layers, the sum.
-    #[test]
-    fn support_shafts_stand_for_the_real_heights_of_their_layers() {
-        let on = [true, true, true, true, true, false, true];
-        let supports: Vec<SupportLayer> = on.iter().map(|&s| support(s)).collect();
-        let equal = shaft_heights(&supports, &bands(&[0.2; 7]), 2.0);
-        assert_eq!(equal, vec![0.0, 0.4, 0.0, 0.4, 0.2, 0.0, 0.2]);
-        let mixed = shaft_heights(
-            &supports,
-            &bands(&[0.2, 0.08, 0.12, 0.2, 0.1, 0.2, 0.2]),
-            2.0,
-        );
-        assert_eq!(mixed, vec![0.0, 0.28, 0.0, 0.32, 0.1, 0.0, 0.2]);
     }
 }

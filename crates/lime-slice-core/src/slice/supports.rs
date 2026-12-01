@@ -3,7 +3,7 @@ use super::brims::{belt_lines, belt_trunks, merge_spans, subtract_spans, BeltBri
 use super::elapsed_ms;
 use super::parts::{Contours, SupportPlan};
 use super::regions::{split_edge, split_extrusions, split_rects, support_half_rects, RegionSplit};
-use super::resolve::{resolve, shaft_heights};
+use super::resolve::{resolve, shaft_scales};
 use super::zones::layer_strategy;
 use crate::poly::{boolean_union, clip_to_rect, loop_bounds, Loop};
 use crate::strategy::{
@@ -100,7 +100,7 @@ pub(super) fn plan_supports(
     };
     let coverage = supports.coverage(&cut.bands, among);
     let support_ms = elapsed_ms(support_started);
-    let shaft = shaft_heights(&supports.layers, &cut.bands, settings.support_height_mult);
+    let shaft = shaft_scales(&supports.layers, settings.support_height_mult);
     let toolpath_started = Instant::now();
     let all: Vec<usize> = (0..cut.bands.len()).collect();
     let paths = paint(
@@ -195,7 +195,7 @@ pub(super) fn support_paths(
     height: f64,
     contours: &[Loop],
     layer: &SupportLayer,
-    shaft: f64,
+    shaft_scale: f64,
     blend: &BlendMode,
     settings: &SliceSettings,
     min: [f64; 3],
@@ -264,7 +264,7 @@ pub(super) fn support_paths(
                 &trunks,
                 &foot,
                 foot_fill,
-                shaft,
+                shaft_scale,
                 height,
                 &tough,
                 &speed,
@@ -283,7 +283,7 @@ pub(super) fn support_paths(
                 &trunks,
                 &foot,
                 foot_fill,
-                shaft,
+                shaft_scale,
                 height,
                 &resolved,
                 &resolved,
@@ -294,7 +294,7 @@ pub(super) fn support_paths(
             );
         }
     }
-    if let Some(strategy) = walls_strategy.as_ref().filter(|_| shaft > 0.0) {
+    if let Some(strategy) = walls_strategy.as_ref().filter(|_| shaft_scale > 0.0) {
         let density = support_density(strategy);
         let mut walls = match floor {
             Some(_) => plan_support_ribs(
@@ -306,9 +306,9 @@ pub(super) fn support_paths(
             ),
             None => plan_support_walls(&layer.walls, strategy, line_width, density),
         };
-        if shaft > height + 1e-9 {
+        if shaft_scale > 1.01 {
             for path in &mut walls {
-                path.bead_height = shaft;
+                path.bead_height = height * shaft_scale;
             }
         }
         paths.extend(walls);
@@ -439,7 +439,7 @@ pub(super) fn emit_supports(
     disks: &[Disk],
     feet: &[Loop],
     foot_fill: Option<&[Loop]>,
-    shaft: f64,
+    shaft_scale: f64,
     layer_height: f64,
     low: &ResolvedStrategy,
     high: &ResolvedStrategy,
@@ -464,7 +464,7 @@ pub(super) fn emit_supports(
                  disks: &[Disk],
                  feet: &[Loop],
                  strategy: &ResolvedStrategy| {
-        if shaft > 0.0 {
+        if shaft_scale > 0.0 {
             let mut sparse = if disks.is_empty() && feet.is_empty() {
                 fill(
                     region_s,
@@ -477,9 +477,9 @@ pub(super) fn emit_supports(
             } else {
                 plan_tree_support(disks, feet, foot_fill, strategy, line_width)
             };
-            if shaft > layer_height + 1e-9 {
+            if shaft_scale > 1.01 {
                 for path in &mut sparse {
-                    path.bead_height = shaft;
+                    path.bead_height = layer_height * shaft_scale;
                 }
             }
             paths.extend(sparse);
@@ -498,11 +498,11 @@ pub(super) fn emit_supports(
         // the air beside that outline. Plan every branch once, then cut the
         // beads on the plane, so a trunk that leans across the cut is not
         // drawn twice and a trunk outside the outline is not dropped.
-        if (!disks.is_empty() || !feet.is_empty()) && shaft > 0.0 {
+        if (!disks.is_empty() || !feet.is_empty()) && shaft_scale > 0.0 {
             let mut trunks = plan_tree_support(disks, feet, foot_fill, low, line_width);
-            if shaft > layer_height + 1e-9 {
+            if shaft_scale > 1.01 {
                 for path in &mut trunks {
-                    path.bead_height = shaft;
+                    path.bead_height = layer_height * shaft_scale;
                 }
             }
             if let Some((axis, at)) = split_edge(low_rect, high_rect) {
