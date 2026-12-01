@@ -470,7 +470,7 @@ pub struct Part {
 /// reads the JSON number as millimetres when the joint is a slide (degrees when it is a hinge).
 /// 1.20: a closed loop. `Session::close_loop` and `Session::close_loop_on_line` send `model_place {loop}`: two
 /// part-frame points meet, or, with a direction, the first stays on the line through the second.
-pub const API: (u32, u32) = (1, 20);
+pub const API: (u32, u32) = (1, 21);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1604,6 +1604,25 @@ impl Session {
         self.call("model_place", close_loop_place(a.object.as_str(), at, b.object.as_str(), at_b, Some(along))).map(|_| ())
     }
 
+    /// Seats a compression spring part between `from_at` on `from` and `to_at` on `to` (API 1.21):
+    /// `model_place {object: spring, spring: {from, fromAt, to, toAt}}`. Both seat parts must be in one assembly.
+    #[track_caller]
+    pub fn spring_seat(
+        &mut self,
+        spring: &Part,
+        from: &Part,
+        from_at: [f64; 3],
+        to: &Part,
+        to_at: [f64; 3],
+    ) -> Result<Json, Refusal> {
+        let seats = Json::obj()
+            .set("from", from.object.as_str())
+            .set("fromAt", from_at)
+            .set("to", to.object.as_str())
+            .set("toAt", to_at);
+        self.call("model_place", Json::obj().set("object", spring.object.as_str()).set("spring", seats))
+    }
+
     /// Couples the gears of `part`'s assembly that mesh (API 1.16): `model_place {object, gears: "couple"}`, with the
     /// same checks and refusals as the tool. Gears in no assembly get a hinge and an assembly of their own. The reply
     /// lists the `couplings`, and any pair `notCoupled` or `locked` with the reason.
@@ -1772,6 +1791,19 @@ pub mod ops {
     /// A cylinder standing on Z = 0.
     pub fn cylinder(radius: f64, height: f64) -> Json {
         Json::obj().set("primitive", "cylinder").set("radius", radius).set("height", height)
+    }
+
+    /// A compression spring part (API 1.21) standing on Z = 0, axis +Z.
+    /// `ends` is `"open"`, `"closed"`, or `"closed-ground"`. Chain `.set("printLength", ...)` or `.set("rate", ...)` as needed.
+    pub fn spring(wire: f64, diameter: f64, coils: u32, ends: &str, free_length: f64) -> Json {
+        Json::obj()
+            .set("primitive", "part")
+            .set("partKind", "spring")
+            .set("wire", wire)
+            .set("diameter", diameter)
+            .set("coils", coils as f64)
+            .set("ends", ends)
+            .set("freeLength", free_length)
     }
 
     /// A through hole of `diameter` mm from `origin` along `axis` (part frame).
@@ -5091,6 +5123,60 @@ pub mod mech {
         inertia_g_mm2 / (mass_g * d_mm)
     }
 
+    /// Shear modulus of spring steel, MPa (N/mm²), used when no spring rate is typed (API 1.21).
+    pub const SPRING_STEEL_G_MPA: f64 = 79_300.0;
+
+    /// Active coil count `n` for total coils `coils` and ends `"open"`, `"closed"`, or `"closed-ground"` (API 1.21).
+    pub fn spring_active_coils(coils: f64, ends: &str) -> f64 {
+        match ends {
+            "open" => coils,
+            _ => coils - 2.0,
+        }
+    }
+
+    /// Solid height `H_s` (mm) when all coils touch (API 1.21).
+    pub fn spring_solid_height(wire: f64, coils: f64, ends: &str) -> f64 {
+        match ends {
+            "open" | "closed" => (coils + 1.0) * wire,
+            _ => coils * wire,
+        }
+    }
+
+    /// Active pitch `p` (mm) at length `length_mm` (API 1.21).
+    pub fn spring_pitch(wire: f64, coils: f64, ends: &str, length_mm: f64) -> f64 {
+        let n = spring_active_coils(coils, ends);
+        if n <= 0.0 {
+            return 0.0;
+        }
+        match ends {
+            "open" => (length_mm - wire) / n,
+            "closed" => (length_mm - 3.0 * wire) / n,
+            _ => (length_mm - 2.0 * wire) / n,
+        }
+    }
+
+    /// Minimum working length `H_s + 0.1 * d * n` (mm) above solid height (API 1.21).
+    pub fn spring_min_length(wire: f64, coils: f64, ends: &str) -> f64 {
+        spring_solid_height(wire, coils, ends) + 0.1 * wire * spring_active_coils(coils, ends)
+    }
+
+    /// Minimum installed length `spring_min_length + lift_mm` (mm) for a given lift (API 1.21).
+    pub fn spring_min_installed(wire: f64, coils: f64, ends: &str, lift_mm: f64) -> f64 {
+        spring_min_length(wire, coils, ends) + lift_mm
+    }
+
+    /// Spring rate `k` (N/mm): `typed_rate` when given, else steel `G d⁴ / (8 D³ n)` (API 1.21).
+    pub fn spring_rate(wire: f64, diameter: f64, coils: f64, ends: &str, typed_rate: Option<f64>) -> f64 {
+        if let Some(r) = typed_rate {
+            return r;
+        }
+        let n = spring_active_coils(coils, ends);
+        if n <= 0.0 || diameter <= 0.0 || wire <= 0.0 {
+            return 0.0;
+        }
+        (SPRING_STEEL_G_MPA * wire.powi(4)) / (8.0 * diameter.powi(3) * n)
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -5111,6 +5197,17 @@ pub mod mech {
             assert!((t - 2.0 * std::f64::consts::PI * (2.0 * l / (3.0 * G_MM_S2)).sqrt()).abs() < 1e-12);
             assert!((equivalent_length(m * l * l / 3.0, m, l / 2.0) - 2.0 * l / 3.0).abs() < 1e-9);
             assert!((pendulum_period(equivalent_length(m * l * l / 3.0, m, l / 2.0)) - t).abs() < 1e-12);
+        }
+
+        #[test]
+        fn compression_spring_sizing_reference() {
+            // docs/plan-spring.md §8 worked example: d=1.8, D=15, n_t=5, closed-ground, lift=7
+            assert!((spring_solid_height(1.8, 5.0, "closed-ground") - 9.0).abs() < 1e-12);
+            assert!((spring_min_length(1.8, 5.0, "closed-ground") - 9.54).abs() < 1e-12);
+            assert!((spring_min_installed(1.8, 5.0, "closed-ground", 7.0) - 16.54).abs() < 1e-12);
+            assert!((spring_pitch(1.8, 5.0, "closed-ground", 21.0) - 5.8).abs() < 1e-12);
+            assert!((spring_rate(1.8, 15.0, 5.0, "closed-ground", None) - 10.27728).abs() < 1e-5);
+            assert!((spring_rate(1.8, 15.0, 5.0, "closed-ground", Some(12.5)) - 12.5).abs() < 1e-12);
         }
     }
 }
