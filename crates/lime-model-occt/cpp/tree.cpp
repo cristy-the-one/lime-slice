@@ -803,6 +803,36 @@ LimeShape* lime_tree_primitive(const char* kind, const double* p, char** error) 
     }
 }
 
+/// A compression spring solid (docs/plan-spring.md §2, option B): centreline on a cylinder swept with FixedBinormal.
+LimeShape* lime_tree_spring(
+    double wire,
+    double diameter,
+    double coils,
+    int ends,
+    int left_hand,
+    double length,
+    const double* origin,
+    const double* turn,
+    char** error) {
+    try {
+        LIME_CATCH_FAULTS;
+        std::string message;
+        const TopoDS_Shape made =
+            make_spring(wire, diameter, coils, ends, left_hand != 0, length, origin, turn, message);
+        if (made.IsNull()) {
+            set_error(error, message);
+            return nullptr;
+        }
+        return adopt(made, volume_of(made), "Open CASCADE did not build the spring", error, nullptr).release();
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
 LimeShape* lime_tree_read_step(const char* path, char** error) {
     try {
         LIME_CATCH_FAULTS;

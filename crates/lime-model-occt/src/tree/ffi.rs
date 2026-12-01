@@ -55,6 +55,18 @@ extern "C" {
         p: *const f64,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lime_tree_spring(
+        wire: f64,
+        diameter: f64,
+        coils: f64,
+        ends: c_int,
+        left_hand: c_int,
+        length: f64,
+        origin: *const f64,
+        turn: *const f64,
+        error: *mut *mut c_char,
+    ) -> *mut RawShape;
     pub(super) fn lime_tree_read_step(path: *const c_char, error: *mut *mut c_char) -> *mut RawShape;
     pub(super) fn lime_tree_read_brep(
         data: *const u8,

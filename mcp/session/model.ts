@@ -8,6 +8,7 @@ import { ID_MATRIX } from "../../src/mesh-place.ts";
 import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
+import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
 import { isBrep, newSolidRequest, openRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
 import { listedContinuity, organicFirstProblem, organicProblem } from "../organic-checks.ts";
@@ -1264,6 +1265,34 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
   };
   this.objects.push(obj);
   this.selected = obj.id;
+  if (kind === "part" && typed.partKind === "spring") {
+    const resolved = resolveSpring(typed);
+    if (!("reason" in resolved)) {
+      const { params, sizing } = resolved;
+      return {
+        ok: true,
+        object: obj.id,
+        name: obj.name,
+        fingerprint: obj.solid?.fingerprint ?? null,
+        bounds: obj.solid?.bounds ?? null,
+        frame: "part",
+        spring: {
+          active: sizing.active,
+          solidHeight: sizing.solidHeight,
+          minLength: sizing.minLength,
+          pitch: sizing.pitch,
+          helixDeg: sizing.helixDeg,
+          outside: sizing.outside,
+          inside: sizing.inside,
+          index: sizing.index,
+          rate: sizing.rate,
+          rateFrom: sizing.rateFrom,
+          printLength: sizing.printLength,
+        },
+        note: springReplyNote(obj.name, params, sizing),
+      };
+    }
+  }
   return { ok: true, object: obj.id, fingerprint: obj.solid?.fingerprint ?? null, bounds: obj.solid?.bounds ?? null, frame: "part" };
 }
 

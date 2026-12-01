@@ -215,6 +215,45 @@ pub struct Solid {
     /// V-belt pulley groove count, 1 to 6. 1 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grooves: Option<f64>,
+    // --- A compression spring (docs/plan-spring.md). `diameter` is the mean coil diameter.
+    /// Wire diameter, mm. 1 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire: Option<f64>,
+    /// Total coil count. 6 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coils: Option<f64>,
+    /// End type: open, closed, or closed-ground. closed-ground when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
+    /// Winding hand: right or left. right when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand: Option<String>,
+    /// Unloaded length, mm. Derived from pitch D/3 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_length: Option<f64>,
+    /// Solid's length, mm. Absent or "free" uses freeLength.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "de_print_length")]
+    pub print_length: Option<f64>,
+    /// Optional typed spring rate, N/mm. Absent reports the spring-steel rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f64>,
+}
+
+/// Accepts null, "free" (meaning use freeLength -> None), or a number in mm.
+fn de_print_length<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val: Option<Value> = Option::deserialize(deserializer)?;
+    match val {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.trim() == "free" || s.trim().is_empty() => Ok(None),
+        Some(Value::Number(n)) => n
+            .as_f64()
+            .map(Some)
+            .ok_or_else(|| serde::de::Error::custom("printLength must be 'free' or a number in mm")),
+        Some(_) => Err(serde::de::Error::custom("printLength must be 'free' or a number in mm")),
+    }
 }
 
 impl Solid {

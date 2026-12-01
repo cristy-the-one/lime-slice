@@ -305,7 +305,7 @@ fn unknown_sizes_and_a_washer_with_no_wall_are_refused() {
     refused(
         "part-no-kind",
         json!({ "primitive": "part", "origin": [0.0, 0.0, 0.0] }),
-        "A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, or v.",
+        "A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, v, or spring.",
     );
     refused(
         "part-m7-nut",

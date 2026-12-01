@@ -84,6 +84,10 @@
 #include <GeomFill_ConstrainedFilling.hxx>
 #include <GeomFill_SimpleBound.hxx>
 #include <Geom_BezierCurve.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <Geom2d_BezierCurve.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <GCE2d_MakeSegment.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
 #include <Geom_BezierSurface.hxx>
@@ -14823,6 +14827,211 @@ std::string volume_paths_json(const TopoDS_Shape& shape, double stored) {
     return out;
 }
 #endif
+
+TopoDS_Shape make_spring(
+    double wire,
+    double diameter,
+    double coils,
+    int ends,
+    bool left_hand,
+    double length,
+    const double origin[3],
+    const double turn[3],
+    std::string& error) {
+    if (!(wire > 0.0) || !(diameter > 0.0) || !(coils > 0.0) || !(length > 0.0)) {
+        error = "Spring dimensions must be positive.";
+        return {};
+    }
+    const double radius = diameter * 0.5;
+    const double sign = left_hand ? -1.0 : 1.0;
+    const double two_pi = 2.0 * kPi;
+    const double active = (ends == 0) ? coils : (coils - 2.0);
+    if (!(active >= 1.0 - 1e-9)) {
+        error = "A spring needs at least 1 active coil.";
+        return {};
+    }
+    const double pitch = (ends == 0) ? (length - wire) / active
+                       : (ends == 1) ? (length - 3.0 * wire) / active
+                                     : (length - 2.0 * wire) / active;
+    if (!(pitch > 1e-9)) {
+        error = "Spring length is at or below its solid height.";
+        return {};
+    }
+    const double z0 = (ends == 2) ? 0.0 : (wire * 0.5);
+
+    Handle(Geom_CylindricalSurface) cyl =
+        new Geom_CylindricalSurface(gp_Ax3(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0), gp_Dir(1.0, 0.0, 0.0)),
+                                    radius);
+
+    BRepBuilderAPI_MakeWire wire_builder;
+    auto add_linear = [&](double u_start, double u_end, double z_start, double slope) -> bool {
+        const double span = u_end - u_start;
+        if (span <= 1e-12) return true;
+        // Split at most 0.5 turns per edge so BuildCurve3d and MakePipeShell stay fast and accurate for many coils.
+        const int segs = std::max(1, static_cast<int>(std::ceil(span / 0.5)));
+        for (int i = 0; i < segs; ++i) {
+            const double ua = u_start + span * (static_cast<double>(i) / segs);
+            const double ub = u_start + span * (static_cast<double>(i + 1) / segs);
+            const double za = z_start + slope * (ua - u_start);
+            const double zb = z_start + slope * (ub - u_start);
+            const gp_Pnt2d p0(sign * two_pi * ua, za);
+            const gp_Pnt2d p1(sign * two_pi * ub, zb);
+            GCE2d_MakeSegment seg(p0, p1);
+            if (!seg.IsDone()) {
+                error = "Open CASCADE could not build a spring centreline segment.";
+                return false;
+            }
+            BRepBuilderAPI_MakeEdge me(seg.Value(), cyl);
+            if (!me.IsDone()) {
+                error = "Open CASCADE could not build a spring centreline edge.";
+                return false;
+            }
+            TopoDS_Edge edge = me.Edge();
+            if (!BRepLib::BuildCurve3d(edge)) {
+                error = "Open CASCADE could not lift the spring centreline to 3D.";
+                return false;
+            }
+            wire_builder.Add(edge);
+        }
+        return true;
+    };
+
+    // Exact degree-4 Bezier for the C2 smoothstep pitch transition over [u_start, u_start + blend]
+    // from slope `s0` to slope `s1`, starting at height `z_start`.
+    auto add_blend = [&](double u_start, double blend, double z_start, double s0, double s1) -> bool {
+        const double ds = s1 - s0;
+        const double zs[5] = {
+            z_start,
+            z_start + 0.25 * s0 * blend,
+            z_start + 0.50 * s0 * blend,
+            z_start + (0.75 * s0 + 0.25 * ds) * blend,
+            z_start + (s0 + 0.50 * ds) * blend,
+        };
+        NCollection_Array1<gp_Pnt2d> poles(1, 5);
+        for (int k = 0; k < 5; ++k) {
+            const double u = u_start + blend * (static_cast<double>(k) / 4.0);
+            poles.SetValue(k + 1, gp_Pnt2d(sign * two_pi * u, zs[k]));
+        }
+        Handle(Geom2d_BezierCurve) bez = new Geom2d_BezierCurve(poles);
+        BRepBuilderAPI_MakeEdge me(bez, cyl);
+        if (!me.IsDone()) {
+            error = "Open CASCADE could not build a spring blend edge.";
+            return false;
+        }
+        TopoDS_Edge edge = me.Edge();
+        if (!BRepLib::BuildCurve3d(edge)) {
+            error = "Open CASCADE could not lift the spring blend to 3D.";
+            return false;
+        }
+        wire_builder.Add(edge);
+        return true;
+    };
+
+    if (ends == 0) {
+        if (!add_linear(0.0, coils, z0, pitch)) return {};
+    } else {
+        constexpr double kBlend = 0.25;
+        const double u1 = 1.0 - 0.5 * kBlend;
+        const double u2 = 1.0 + 0.5 * kBlend;
+        const double u3 = coils - 1.0 - 0.5 * kBlend;
+        const double u4 = coils - 1.0 + 0.5 * kBlend;
+        const double z1 = z0 + wire * u1;
+        const double z2 = z1 + 0.5 * (wire + pitch) * kBlend;
+        const double z3 = z2 + pitch * (u3 - u2);
+        const double z4 = z3 + 0.5 * (pitch + wire) * kBlend;
+        if (!add_linear(0.0, u1, z0, wire)) return {};
+        if (!add_blend(u1, kBlend, z1, wire, pitch)) return {};
+        if (!add_linear(u2, u3, z2, pitch)) return {};
+        if (!add_blend(u3, kBlend, z3, pitch, wire)) return {};
+        if (!add_linear(u4, coils, z4, wire)) return {};
+    }
+
+    if (!wire_builder.IsDone()) {
+        error = "Open CASCADE could not join the spring centreline.";
+        return {};
+    }
+    const TopoDS_Wire spine = wire_builder.Wire();
+
+    const double start_pitch = (ends == 0) ? pitch : wire;
+    const gp_Vec t0(0.0, sign * two_pi * radius, start_pitch);
+    const gp_Ax2 sec_ax(gp_Pnt(radius, 0.0, z0), gp_Dir(t0), gp_Dir(1.0, 0.0, 0.0));
+    const TopoDS_Edge circ = BRepBuilderAPI_MakeEdge(gp_Circ(sec_ax, wire * 0.5)).Edge();
+    const TopoDS_Wire profile = BRepBuilderAPI_MakeWire(circ).Wire();
+
+    Handle(Message_ProgressIndicator) watch;
+    BRepOffsetAPI_MakePipeShell pipe(spine);
+    pipe.SetMode(gp_Dir(0.0, 0.0, 1.0));
+    pipe.SetTransitionMode(BRepBuilderAPI_Transformed);
+    pipe.Add(profile, false, false);
+    pipe.Build(deadline_range(watch));
+    if (past_deadline()) {
+        error = deadline_message();
+        return {};
+    }
+    if (!pipe.IsDone()) {
+        error = "Open CASCADE could not sweep the spring wire.";
+        return {};
+    }
+    if (!pipe.MakeSolid()) {
+        error = "Open CASCADE could not close the spring solid.";
+        return {};
+    }
+    TopoDS_Shape solid = pipe.Shape();
+
+    if (ends == 2) {
+        const double r_cut = radius + wire + 2.0;
+        const TopoDS_Shape box =
+            BRepPrimAPI_MakeBox(gp_Pnt(-r_cut, -r_cut, 0.0), gp_Pnt(r_cut, r_cut, length)).Shape();
+        BRepAlgoAPI_Common common(solid, box);
+        common.SetRunParallel(true);
+        common.Build(deadline_range(watch));
+        if (past_deadline()) {
+            error = deadline_message();
+            return {};
+        }
+        if (!common.IsDone() || common.Shape().IsNull()) {
+            error = "Open CASCADE could not grind the spring ends flat.";
+            return {};
+        }
+        TopoDS_Shape cut_solid;
+        int count = 0;
+        for (TopExp_Explorer ex(common.Shape(), TopAbs_SOLID); ex.More(); ex.Next()) {
+            cut_solid = ex.Current();
+            ++count;
+        }
+        if (count != 1 || cut_solid.IsNull()) {
+            error = "Grinding the spring ends did not leave one solid.";
+            return {};
+        }
+        solid = cut_solid;
+    }
+
+    const bool has_origin = origin[0] != 0.0 || origin[1] != 0.0 || origin[2] != 0.0;
+    const bool has_turn = turn[0] != 0.0 || turn[1] != 0.0 || turn[2] != 0.0;
+    if (has_origin || has_turn) {
+        gp_Trsf total;
+        if (has_origin) {
+            gp_Trsf move;
+            move.SetTranslation(gp_Vec(origin[0], origin[1], origin[2]));
+            total = move;
+        }
+        if (has_turn) {
+            const gp_Pnt centre(0.0, 0.0, length * 0.5);
+            const double rad = kPi / 180.0;
+            gp_Trsf tx, ty, tz;
+            tx.SetRotation(gp_Ax1(centre, gp_Dir(1, 0, 0)), turn[0] * rad);
+            ty.SetRotation(gp_Ax1(centre, gp_Dir(0, 1, 0)), turn[1] * rad);
+            tz.SetRotation(gp_Ax1(centre, gp_Dir(0, 0, 1)), turn[2] * rad);
+            gp_Trsf rot = tz;
+            rot.Multiply(ty);
+            rot.Multiply(tx);
+            total.Multiply(rot);
+        }
+        BRepBuilderAPI_Transform xform(solid, total, true);
+        solid = xform.Shape();
+    }
+    return solid;
+}
 
 }  // namespace lime_occt
 

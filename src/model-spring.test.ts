@@ -1,0 +1,201 @@
+import {
+  resolveSpring,
+  springCoilGap,
+  springForce,
+  springMesh,
+  springMinInstalled,
+  springMinLength,
+  springPitch,
+  springRate,
+  springReplyNote,
+  springSizingAt,
+  springSolidHeight,
+} from "./model-spring.ts";
+
+let failed = 0;
+function check(name: string, ok: boolean, detail = "") {
+  if (ok) {
+    console.log(name);
+    return;
+  }
+  failed += 1;
+  console.error(`FAIL ${name}${detail ? ` (${detail})` : ""}`);
+}
+
+function near(a: number, b: number, tol: number): boolean {
+  return Math.abs(a - b) <= tol;
+}
+
+/** Signed volume of a closed triangle soup (positive for outward-oriented triangles). */
+function signedVolume(pos: Float32Array): number {
+  let vol6 = 0;
+  for (let i = 0; i < pos.length; i += 9) {
+    const ax = pos[i]!;
+    const ay = pos[i + 1]!;
+    const az = pos[i + 2]!;
+    const bx = pos[i + 3]!;
+    const by = pos[i + 4]!;
+    const bz = pos[i + 5]!;
+    const cx = pos[i + 6]!;
+    const cy = pos[i + 7]!;
+    const cz = pos[i + 8]!;
+    vol6 += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+  }
+  return vol6 / 6;
+}
+
+function meshBounds(pos: Float32Array): [[number, number, number], [number, number, number]] {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < pos.length; i += 3) {
+    for (let a = 0; a < 3; a += 1) {
+      const v = pos[i + a]!;
+      if (v < min[a]!) min[a] = v;
+      if (v > max[a]!) max[a] = v;
+    }
+  }
+  return [min, max];
+}
+
+// 1. Worked valve spring from docs/plan-spring.md §8 & §9
+{
+  const res = resolveSpring({
+    wire: 1.8,
+    diameter: 15,
+    coils: 5,
+    ends: "closed-ground",
+    freeLength: 24,
+  });
+  check("worked valve spring resolves", !("reason" in res), JSON.stringify(res));
+  if (!("reason" in res)) {
+    const { params, sizing } = res;
+    check("valve spring active coils = 3", sizing.active === 3, String(sizing.active));
+    check("valve spring solid height = 9.00", sizing.solidHeight === 9, String(sizing.solidHeight));
+    check("valve spring min working length = 9.54", sizing.minLength === 9.54, String(sizing.minLength));
+    check("valve spring free pitch = 6.80", sizing.pitch === 6.8, String(sizing.pitch));
+    check("valve spring helix deg = 8.2", sizing.helixDeg === 8.2, String(sizing.helixDeg));
+    check("valve spring outside = 16.8", sizing.outside === 16.8, String(sizing.outside));
+    check("valve spring inside = 13.2", sizing.inside === 13.2, String(sizing.inside));
+    check("valve spring index = 8.33", sizing.index === 8.33, String(sizing.index));
+    check("valve spring steel rate = 10.28", sizing.rate === 10.28, String(sizing.rate));
+    check("valve spring rateFrom = steel", sizing.rateFrom === "steel", sizing.rateFrom);
+    check("valve spring printLength = 24", sizing.printLength === 24, String(sizing.printLength));
+
+    const minInst = springMinInstalled(1.8, 5, "closed-ground", 7);
+    check("valve spring min installed for 7 mm lift = 16.54", near(minInst, 16.54, 1e-9), String(minInst));
+
+    const atInstalled = springSizingAt(params, 21);
+    check("installed pitch = 5.80", atInstalled.pitch === 5.8, String(atInstalled.pitch));
+    check("installed coilGap = 3.99", atInstalled.coilGap === 3.99, String(atInstalled.coilGap));
+    const exactRate = springRate(1.8, 15, 5, "closed-ground");
+    check("installed force ≈ 30.8 N", near(springForce(exactRate, 24, 21), 30.83, 0.05), String(springForce(exactRate, 24, 21)));
+
+    const atLift = springSizingAt(params, 14);
+    check("full lift pitch = 3.47", atLift.pitch === 3.47, String(atLift.pitch));
+    check("full lift coilGap = 1.66", atLift.coilGap === 1.66, String(atLift.coilGap));
+    check("full lift force ≈ 102.8 N", near(springForce(exactRate, 24, 14), 102.77, 0.05), String(springForce(exactRate, 24, 14)));
+
+    const note = springReplyNote("Valve spring", params, sizing);
+    check(
+      "note has plain-language disclaimer and numbers",
+      note.includes("5 coils of 1.8 mm wire, 3 active, solid at 9.00 mm") &&
+        note.includes("Printed at its free length, 24.00 mm") &&
+        note.includes("not a working one"),
+      note,
+    );
+  }
+}
+
+// 2. Open and closed solid height & pitch formulas
+check("open solid height = (n_t + 1) d", near(springSolidHeight(1.5, 6, "open"), 10.5, 1e-9));
+check("closed solid height = (n_t + 1) d", near(springSolidHeight(1.5, 6, "closed"), 10.5, 1e-9));
+check("closed-ground solid height = n_t d", near(springSolidHeight(1.5, 6, "closed-ground"), 9.0, 1e-9));
+check("open pitch = (L - d) / n", near(springPitch(1.5, 6, "open", 25.5), 4.0, 1e-9));
+check("closed pitch = (L - 3d) / n", near(springPitch(1.5, 6, "closed", 20.5), 4.0, 1e-9));
+check("closed-ground pitch = (L - 2d) / n", near(springPitch(1.5, 6, "closed-ground", 19.0), 4.0, 1e-9));
+check("min length open", near(springMinLength(2.0, 5, "open"), 13.0, 1e-9));
+check("coil gap positive", springCoilGap(1.8, 15, 5.8) > 3.9);
+
+// 3. Refusals
+const refuseCases: [string, Parameters<typeof resolveSpring>[0], string][] = [
+  ["wire <= 0", { wire: 0 }, "wire diameter must be above 0"],
+  ["diameter <= 0", { diameter: 0 }, "mean coil diameter must be above 0"],
+  ["D < 1.5 d", { wire: 8, diameter: 10 }, "at least 1.5 times the wire diameter"],
+  ["coils <= 0", { coils: 0 }, "coil count must be above 0"],
+  ["coils > 100", { coils: 101 }, "at most 100 coils"],
+  ["active < 1", { coils: 2, ends: "closed-ground" }, "at least 1 active coil"],
+  [
+    "freeLength <= solidHeight exact sentence",
+    { wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 9 },
+    "5 coils of 1.8 mm wire with closed, ground ends are solid at 9.00 mm: give a free length above that.",
+  ],
+  ["helix angle > 30°", { wire: 1, diameter: 10, coils: 3, ends: "open", freeLength: 80 }, "above 30°"],
+  ["printLength > freeLength", { wire: 1.8, diameter: 15, coils: 5, freeLength: 24, printLength: 25 }, "cannot be longer than the free length"],
+  ["printLength <= solidHeight", { wire: 1.8, diameter: 15, coils: 5, freeLength: 24, printLength: 9 }, "above the solid height"],
+  ["bad ends", { ends: "squared" }, "open, closed, or closed-ground"],
+  ["bad hand", { hand: "up" }, "right or left"],
+  ["rate <= 0", { rate: 0 }, "rate must be above 0"],
+];
+for (const [label, input, needle] of refuseCases) {
+  const res = resolveSpring(input);
+  check(`refusal: ${label}`, "reason" in res && res.reason.includes(needle), JSON.stringify(res));
+}
+
+// 4. Spring index outside 4..12 allowed and noted
+{
+  const res = resolveSpring({ wire: 1, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 20 });
+  check("index 15 allowed", !("reason" in res), JSON.stringify(res));
+  if (!("reason" in res)) {
+    const note = springReplyNote("Wide spring", res.params, res.sizing);
+    check("index 15 noted", note.includes("outside 4 to 12"), note);
+  }
+}
+
+// 5. Mesher volume, bounds, flat ground caps, and speed
+{
+  const openRes = resolveSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "open", freeLength: 24 });
+  if (!("reason" in openRes)) {
+    const mesh = springMesh(openRes.params, 24);
+    const vol = signedVolume(mesh);
+    const pitch = (24 - 1.8) / 5;
+    const len = 5 * Math.hypot(Math.PI * 15, pitch);
+    const analytic = Math.PI * 0.9 * 0.9 * len;
+    // A 12-gon inscribed in a circle has area (12/(2*pi)) * sin(2*pi/12) = 0.9549 of the circle.
+    const ratio = vol / analytic;
+    check(`open mesher closed volume ratio (${ratio.toFixed(4)}) matches 12-gon tube`, ratio > 0.94 && ratio < 1.0, `vol=${vol}, analytic=${analytic}`);
+  }
+
+  const groundRes = resolveSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 });
+  if (!("reason" in groundRes)) {
+    for (const L of [24, 21, 18, 14, 10.5]) {
+      const mesh = springMesh(groundRes.params, L);
+      const [min, max] = meshBounds(mesh);
+      const vol = signedVolume(mesh);
+      check(`ground mesher L=${L} z in [0, ${L}]`, Math.abs(min[2]) < 1e-4 && Math.abs(max[2] - L) < 1e-4, JSON.stringify([min, max]));
+      check(`ground mesher L=${L} positive closed volume (${vol.toFixed(1)})`, vol > 500 && vol < 600, String(vol));
+    }
+  }
+
+  // Speed benchmark for 10-coil closed-ground spring
+  const benchRes = resolveSpring({ wire: 1.5, diameter: 12, coils: 10, ends: "closed-ground", freeLength: 35 });
+  if (!("reason" in benchRes)) {
+    // Warm up JIT
+    springMesh(benchRes.params, 35);
+    const runs = 20;
+    const t0 = performance.now();
+    let tris = 0;
+    for (let i = 0; i < runs; i += 1) {
+      const m = springMesh(benchRes.params, 35 - i * 0.5);
+      tris = m.length / 9;
+    }
+    const avgMs = (performance.now() - t0) / runs;
+    console.log(`TIMING ts mesher 10-coil closed-ground: ${avgMs.toFixed(2)} ms/frame (${tris} triangles)`);
+    check(`mesher builds 10-coil spring quickly (${avgMs.toFixed(2)} ms)`, avgMs < 25, `${avgMs} ms`);
+  }
+}
+
+if (failed > 0) {
+  console.error(`${failed} spring unit test(s) failed`);
+  process.exit(1);
+}
+console.log("all spring unit tests passed");

@@ -6,6 +6,7 @@
 import { formatMm } from "./model-plane.ts";
 import { boreGhostOutline, gearGhostOutline, gearLabel, rackBack, rackGhostOutline, ringGhostOutline, ringRim, tipRadius, type GearFields } from "./model-gear.ts";
 import { partLabel, resolvedPart, type PartFields, type PartSpec } from "./model-part.ts";
+import { resolveSpring, springMesh } from "./model-spring.ts";
 
 // Lives in ./model-space.ts, which loads with the app (the plate places solids with it), so it need not load this module.
 export { turnCentre } from "./model-solid-op.ts";
@@ -98,6 +99,13 @@ export interface PrimitiveSpec {
   pitchCircle?: number;
   section?: string;
   grooves?: number;
+  wire?: number;
+  coils?: number;
+  ends?: PartFields["ends"];
+  hand?: PartFields["hand"];
+  freeLength?: number;
+  printLength?: number;
+  rate?: number;
 }
 
 /** A gear spec's gear numbers, or null for any other kind. */
@@ -352,6 +360,13 @@ function partSpec(spec: PrimitiveSpec): PartSpec {
     pitchCircle: spec.pitchCircle,
     section: spec.section,
     grooves: spec.grooves,
+    wire: spec.wire,
+    coils: spec.coils,
+    ends: spec.ends,
+    hand: spec.hand,
+    freeLength: spec.freeLength,
+    printLength: spec.printLength,
+    rate: spec.rate,
     size: spec.partKind === "plate" || spec.partKind === "bracket" ? spec.size : undefined,
     height: spec.height,
   };
@@ -422,6 +437,19 @@ export function primitiveMesh(spec: PrimitiveSpec): Float32Array {
       break;
     }
     case "part": {
+      if (spec.partKind === "spring") {
+        const res = resolveSpring(partSpec(spec));
+        if ("reason" in res) break;
+        const mesh = springMesh(res.params, res.params.printLength);
+        for (let i = 0; i < mesh.length; i += 9) {
+          tri(
+            [mesh[i]!, mesh[i + 1]!, mesh[i + 2]!],
+            [mesh[i + 3]!, mesh[i + 4]!, mesh[i + 5]!],
+            [mesh[i + 6]!, mesh[i + 7]!, mesh[i + 8]!],
+          );
+        }
+        break;
+      }
       const part = resolvedPart(partSpec(spec));
       if (!part) break;
       if (part.boxes) {
