@@ -1576,6 +1576,25 @@ mod tests {
         assert_eq!(hold.largest[0].layers, [4, 4], "{hold:?}");
     }
 
+    /// A tall bead low in the second stack looks back no further than its
+    /// own first layer. The first stack has infill at Z 0.15, exactly at the
+    /// bead's bottom; its own first layer (0.2, walls only) is 0.05 off. A
+    /// look-back over the whole plate takes the nearer top, the first
+    /// object's, and calls the bead held.
+    #[test]
+    fn a_tall_bead_looks_back_no_further_than_its_stack() {
+        let hold = tall_check(&[
+            (0.15, vec![walls(), sparse(0.0)]),
+            (0.35, vec![walls(), sparse(0.0)]),
+            (0.55, vec![walls(), sparse(0.0)]),
+            (0.2, vec![walls()]),
+            (0.4, vec![walls()]),
+            (0.6, vec![walls(), sparse(0.45)]),
+        ]);
+        assert!((hold.unheld_mm - 10.0).abs() < 1e-9, "{hold:?}");
+        assert_eq!(hold.largest[0].layers, [5, 5], "{hold:?}");
+    }
+
     #[test]
     fn a_bead_three_layers_tall_stands_three_layers_down() {
         let hold = tall_check(&[
