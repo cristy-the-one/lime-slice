@@ -442,7 +442,8 @@ assert.equal(removed.assembly.springs, undefined);
   assert.ok(closureGapMm(stopped.assembly, poseOf) < 1e-3, `the loop stays closed at the stop: ${closureGapMm(stopped.assembly, poseOf)}`);
   const crankAt = jointAt(stopped.assembly.members.find((m) => m.object === "crank")!.joint);
   assert.ok(crankAt > theta0 + 30 && crankAt < theta0 + 90, String(crankAt));
-  assert.match(String(stopped.stopped), /^Valve spring is solid at 24\.01 mm: crank stops at /);
+  assert.match(String(stopped.stopped), /^Valve spring's coils touch at 24\.01 mm, before its solid height 24\.00 mm: crank stops at /);
+  assert.equal(springReply(stopped.springs[0]!, names).stopMm, 24.01);
 }
 
 // 18. Crossings at the spring's length (milestone 4 replaces the "left out" stopgap of milestone 3): a spring seated
@@ -570,6 +571,50 @@ const meshParts: AnimationPart[] = [
   // Only the springs a move touched are reported: a spring whose seats stood still is left out.
   assert.deepEqual(touchedSprings(seated.assembly, solveSprings(seated.assembly, poseOf, springOf).springs, poseOf, springOf), []);
   assert.equal(touchedSprings(seated.assembly, clampedMove.springs, poseOf, springOf).length, 1);
+}
+
+// 23. A slide typed past the stop and out the other side (limits wide enough, Travel 45: the retainer's seat would end
+// 24 mm on the far side of the block's) is stopped at the stop, though the end of the move is clear of it; and so is an
+// animation key that does it in one frame step.
+{
+  const wide: Assembly = { ...seated.assembly, members: seated.assembly.members.map((row) => (row.joint?.kind === "slide" ? { ...row, joint: { ...row.joint, min: -10, max: 60 } } : row)) };
+  const typed = trainTurn(wide, "tappet", 45, { poseOf, names });
+  assert.ok(!("reason" in typed));
+  assert.ok(!solveSprings(typed.assembly, poseOf, springOf).blocked, "the end of the move is clear of the stop");
+  const stopped = followSpringsTurn(wide, typed, "tappet", 45, { poseOf, names }, springOf);
+  assert.equal(stopped.stopped, "Valve spring is solid at 9.00 mm: Tappet stops at 12.00 mm.");
+  assert.ok(Math.abs(stopped.springs[0]!.seatDistance - springStopLength(valveSpring)) < 1e-3);
+  const fast = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 0.25, line: 4, set: { Tappet: 45 } }] }, wide, poseOf, meshParts);
+  assert.ok(!("issues" in fast), JSON.stringify("issues" in fast ? fast.issues : ""));
+  const lengths = fast.frames.map((frame) => frame.springs!.get("spring")!.length);
+  assert.ok(Math.abs(lengths.at(-1)! - springStopLength(valveSpring)) < 1e-3, JSON.stringify(lengths));
+  assert.deepEqual(fast.keys[1]!.clamped, ["Valve spring"]);
+  assert.ok(fast.warnings.some((row) => row.reason === "Valve spring is solid at 9.00 mm from frame 2: Tappet stops at 12.00 mm." && row.line === 4), JSON.stringify(fast.warnings));
+}
+
+// 24. Two keyed joints, only one of which moves the spring's seats: the valve's tappet is held at the stop, the fan
+// beside it takes its whole step, its key is not marked, and the warning names only the tappet.
+{
+  const withFan: Assembly = { ...seated.assembly, members: [...seated.assembly.members, { object: "fan", parent: "block", offset: [40, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1], angle: 0, min: -360, max: 360 } }] };
+  const fanParts = [...meshParts, { object: "fan", name: "Fan", positions: box(10, 2, 2, [5, 0, 1]) }];
+  const played = sampleAnimation({ fps: 10, keys: [{ t: 0, set: { Tappet: 0, Fan: 0 } }, { t: 1, line: 6, set: { Tappet: 15, Fan: 90 } }] }, withFan, poseOf, fanParts);
+  assert.ok(!("issues" in played), JSON.stringify("issues" in played ? played.issues : ""));
+  const fanAt = played.frames.map((frame) => jointAt(frame.assembly.members.find((row) => row.object === "fan")!.joint));
+  assert.ok(fanAt.every((angle, i) => Math.abs(angle - 9 * i) < 1e-6), JSON.stringify(fanAt));
+  const tappetAt = played.frames.map((frame) => jointAt(frame.assembly.members.find((row) => row.object === "tappet")!.joint));
+  assert.ok(Math.abs(tappetAt.at(-1)! - (21 - springStopLength(valveSpring))) < 1e-3, JSON.stringify(tappetAt));
+  assert.deepEqual(played.keys[1]!.clamped, ["Valve spring"]);
+  const stop = played.warnings.find((row) => row.reason.startsWith("Valve spring is solid at 9.00 mm from frame"));
+  assert.ok(stop && /: Tappet stops at 12\.00 mm\.$/.test(stop.reason) && !stop.reason.includes("Fan"), JSON.stringify(played.warnings));
+}
+
+// 25. A seat part is not exempt as a whole: a retainer whose body reaches down through the spring's top coils (deeper
+// than half the wire) is a crossing, while its seat face resting on the ground end is not.
+{
+  const deep = meshParts.map((part) => (part.object === "retainer" ? { ...part, positions: box(18, 18, 14, [0, 0, -3]) } : part));
+  const played = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 1, set: { Tappet: 5 } }] }, seated.assembly, poseOf, deep);
+  assert.ok(!("issues" in played));
+  assert.ok(played.warnings.some((row) => row.pair?.includes("Valve spring") && row.pair.includes("Retainer")), JSON.stringify(played.warnings));
 }
 
 console.log("all pose-springs unit tests passed");

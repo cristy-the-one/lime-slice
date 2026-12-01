@@ -35,16 +35,43 @@ function poseOf(id: string): Affine | undefined {
 
 /**
  * `id` was put at `pose` by hand. Its root carries the assembly (D9); a member's offset becomes the one that keeps it
- * there. Writes the other members' poses and says whether any moved.
+ * there. Writes the other members' poses and says whether any moved. With seated springs in the assembly (the Move tool,
+ * the rail's nudge, Model's Place), the move goes through their stop first (docs/plan-spring.md §3): a seated spring is
+ * not moved by hand, and a move that would close one past its stop is held there. The part is then put where the move
+ * was allowed to take it, and `takeSpringLine` gives the sentence.
  */
-export function followAssemblyMove(id: string, pose: Affine, solve?: (moved: Assembly) => Assembly): boolean {
+export function followAssemblyMove(id: string, pose: Affine): boolean {
   const live = liveAssemblies();
   const assembly = assemblyOf(live, id);
   if (!assembly) return false;
-  const first = movedTo(assembly, id, pose, poseOf);
-  // Pose passes its seated springs' solve, so a spring follows the seat this move carries (docs/plan-spring.md §3).
-  const solved = solve ? solve(first.assembly) : first.assembly;
-  const moved = solved === first.assembly ? first : { assembly: solved, poses: solveAssembly(solved, poseOf).poses };
+  let moved: { assembly: Assembly; poses: Map<string, Affine> };
+  const member = assembly.members.find((row) => row.object === id);
+  if (assembly.springs?.length && member && member.parent !== null) {
+    const solver = springSolver();
+    // Where the part stood: its parent's pose and its own offset, which the caller has not changed yet.
+    const from = solveAssembly(assembly, poseOf).poses.get(id) ?? pose;
+    if (!solver) {
+      springLine = "Seated springs are still loading: move it again in a moment.";
+      state.plate = withModelPose(state.plate, id, from);
+      return false;
+    }
+    const gated = solver.gateHandMove(assembly, id, from, pose);
+    if ("reason" in gated) {
+      springLine = gated.reason;
+      state.plate = withModelPose(state.plate, id, from);
+      return false;
+    }
+    springLine = gated.line ?? null;
+    state.plate = withModelPose(state.plate, id, gated.pose);
+    moved = { assembly: gated.assembly, poses: solver.posesWith(gated.assembly, id, gated.pose) };
+  } else {
+    moved = movedTo(assembly, id, pose, poseOf);
+    if (assembly.springs?.length) {
+      // A root carries the whole assembly: its seats move together, and its springs with them.
+      const solver = springSolver();
+      if (solver) moved = { assembly: solver.solveSeated(moved.assembly), poses: moved.poses };
+    }
+  }
   session.assemblies = live.map((row) => (row === assembly ? moved.assembly : row));
   let changed = false;
   for (const [object, next] of moved.poses) {
@@ -62,24 +89,27 @@ export function attachTo(child: string, parent: string): string | null {
   const live = liveAssemblies();
   // A seated spring follows its seats: it is not linked onto another part (docs/plan-spring.md §3).
   const childHome = assemblyOf(live, child);
-  if (childHome?.springs?.some((row) => row.spring === child)) return `${state.plate.objects.find((obj) => obj.id === child)?.name ?? child} follows its seats: remove its seats before you link it.`;
+  const childSeat = childHome?.springs?.find((row) => row.spring === child);
+  if (childHome && childSeat) {
+    const solver = springSolver();
+    return solver ? solver.keySentence(childHome, childSeat) : `${state.plate.objects.find((obj) => obj.id === child)?.name ?? child} follows its seats: key what moves them.`;
+  }
   const next = attached(live, child, parent, poseOf, name.replace(/\.[a-z0-9]+$/i, ""));
   if ("reason" in next) return next.reason;
   // A seated spring given a child drops its seats, and the line says so.
-  lastAttachLine = null;
   session.assemblies = next.map((row) => {
     if (!(row.springs ?? []).some((s) => s.spring === parent)) return row;
-    lastAttachLine = `Dropped spring seats on ${name} because a seated spring has no children.`;
+    springLine = `Dropped spring seats on ${name} because a seated spring has no children.`;
     return withSprings(row, row.springs!.filter((s) => s.spring !== parent));
   });
   return null;
 }
 
-/** The line the last Link left: a seated spring's seats dropped because it was given a child. Read once. */
-let lastAttachLine: string | null = null;
-export function takeAttachLine(): string | null {
-  const line = lastAttachLine;
-  lastAttachLine = null;
+/** The line the last hand move or Link left about a seated spring (stopped, refused, seats dropped). Read once. */
+let springLine: string | null = null;
+export function takeSpringLine(): string | null {
+  const line = springLine;
+  springLine = null;
   return line;
 }
 
@@ -194,15 +224,41 @@ export interface MeshOverride {
   positions: Float32Array;
   pose: Affine;
   spring?: { params: SpringParams; length: number };
+  /** The spring's mesh at its length did not build (or its solver is still loading): drawn as it is, never judged. */
+  failed?: true;
 }
 
 /**
- * The seated springs at their lengths where they stand, as Pose draws them. The Pose chunk sets it when it loads (no
- * spring is seated before Pose has been open), so this module does not carry the spring solver into the first chunk.
+ * The seated springs' solver (src/app/spring-solver.ts), in a chunk of its own. Pose hands it over when it loads; before
+ * that, a project with a seated spring loads it here on first need, and the clash list and the object list are read
+ * again once it is in. Until then a seated spring is left out of the clash list rather than read at its print length.
  */
-let springOverrides: (() => ReadonlyMap<string, MeshOverride>) | null = null;
-export function setSpringOverrides(read: () => ReadonlyMap<string, MeshOverride>): void {
-  springOverrides = read;
+let solverModule: typeof import("./spring-solver.ts") | null = null;
+let solverLoading = false;
+export function setSpringSolver(module: typeof import("./spring-solver.ts")): void {
+  solverModule = module;
+}
+function springSolver(): typeof import("./spring-solver.ts") | null {
+  if (solverModule || solverLoading) return solverModule;
+  if (!session.assemblies.some((row) => row.springs?.length)) return null;
+  solverLoading = true;
+  void import("./spring-solver.ts").then((module) => {
+    solverModule = module;
+    syncAssemblyView();
+    refreshObjectList();
+  }).catch(() => { solverLoading = false; });
+  return null;
+}
+/** The seated springs at their lengths where they stand, or null while the solver loads (springs are then left out). */
+function currentOverrides(): ReadonlyMap<string, MeshOverride> | undefined {
+  const assemblies = liveAssemblies();
+  if (!assemblies.some((row) => row.springs?.length)) return undefined;
+  const solver = springSolver();
+  if (solver) return solver.springOverrides(assemblies).overrides;
+  // Not loaded yet: each seated spring is left out (marked failed) rather than read at its print length.
+  const out = new Map<string, MeshOverride>();
+  for (const row of assemblies) for (const seat of row.springs ?? []) out.set(seat.spring, { positions: new Float32Array(0), pose: { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] }, failed: true });
+  return out;
 }
 
 /**
@@ -210,7 +266,7 @@ export function setSpringOverrides(read: () => ReadonlyMap<string, MeshOverride>
  * different assemblies, or in none, are not checked. Each answer is kept until a mesh or a pose of the pair changes. A
  * seated spring is its mesh at its solved length, wherever the list is read (Pose, the object list, Measure).
  */
-export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | undefined = springOverrides?.()): Clash[] {
+export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | undefined = currentOverrides()): Clash[] {
   const out: Clash[] = [];
   const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
   if (clashCache.size > 512) clashCache.clear();
@@ -219,6 +275,8 @@ export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | u
       const obj = objects.get(row.object);
       if (!obj) return [];
       const over = overrides?.get(row.object);
+      // A spring whose mesh at its length is not to hand is left out of the verdicts rather than read at print length.
+      if (over?.failed) return [];
       const positions = over?.positions ?? obj.sourcePos;
       if (positions.length < 9) return [];
       return [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }];
@@ -259,7 +317,7 @@ export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | u
  */
 export async function measureClashes(volume: (a: string, b: string, springs: ReadonlyMap<string, MeshOverride>) => Promise<number | string>) {
   if (measured.size > 512) measured.clear();
-  const overrides = springOverrides?.() ?? new Map<string, MeshOverride>();
+  const overrides = currentOverrides() ?? new Map<string, MeshOverride>();
   for (const clash of assemblyClashes(overrides)) {
     if (measured.has(clash.key)) continue;
     measured.set(clash.key, await volume(clash.a, clash.b, overrides));
@@ -310,7 +368,7 @@ export function nudgeAssembled(axis: "x" | "y" | "z", mm: number): boolean {
 export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine, overrides?: ReadonlyMap<string, MeshOverride>): { parts: ContextPart[]; bounds: Bounds | null; shift?: Affine } {
   const placed = state.plate.objects.flatMap((obj) => {
     const over = overrides?.get(obj.id);
-    const positions = over?.positions ?? obj.sourcePos;
+    const positions = over?.positions && over.positions.length >= 9 ? over.positions : obj.sourcePos;
     return positions.length >= 9 ? [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }] : [];
   });
   let box: Bounds | null = null;

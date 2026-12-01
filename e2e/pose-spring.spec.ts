@@ -165,12 +165,17 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
 
   // 3. Seat it in the Joint tool: the from seat on the Block's top face, the to seat on the Retainer's underside, each
   // clicked on the part where the view shows it.
-  await panel.locator(`[data-object='${springObj.id}']`).click();
+  // With the Block selected, the section is there, disabled, with its reason (plan section 7, question 4).
+  await panel.locator(`[data-object='${blockObj.id}']`).click();
   await page.locator("[data-pose-tool='joint']").click();
   const section = panel.locator("[data-pose-spring='seat-section']");
-  await expect(section).toContainText("Seat a spring");
   const commit = section.locator("[data-pose-action='commit-spring-seat']");
+  await expect(section).toContainText("Seat a spring");
   await expect(commit).toHaveAttribute("aria-disabled", "true");
+  await expect(commit).toHaveAttribute("title", "Block is not a spring: make one with New solid → Part → Spring.");
+  await panel.locator(`[data-object='${springObj.id}']`).click();
+  await expect(commit).toHaveAttribute("aria-disabled", "true");
+  await expect(commit).toHaveAttribute("title", "Pick both seat points.");
   const clickLocal = async (id: string, at: readonly number[], from: readonly number[]) => {
     await canvas.evaluate((el, spec) => {
       delete el.dataset.cameraFrom;
@@ -242,16 +247,34 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   fs.mkdirSync("test-results/spring-m4", { recursive: true });
   await page.screenshot({ path: "test-results/spring-m4/animation-at-stop.png" });
 
-  // 6. Model's "Use current length" copies the seated length (21 mm where the parts stand) into the typed print length.
+  // 6. The rail's nudge goes through the same stop: the Retainer nudged down 13 mm stops where the spring is solid, with
+  // the sentence; the spring itself is not nudged off its seats.
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-pose-animation-frame]")).toHaveCount(0);
+  await panel.locator(`[data-object='${retainerObj.id}']`).click();
+  await page.locator("[data-pose-tool='move']").click();
+  await expect(page.locator("#gizmoNudge")).toBeVisible();
+  await page.evaluate(() => {
+    const down = document.querySelector<HTMLButtonElement>('#gizmoNudge button[data-axis="z"][data-sign="-1"]');
+    for (let i = 0; i < 130; i += 1) down?.click();
+  });
+  await expect(canvas).toHaveAttribute("data-spring-lengths", `{"${springObj.id}":9}`);
+  await expect(panel.locator("[data-pose-status]")).toContainText("Valve spring is solid at 9.00 mm: Retainer stops short.");
   await panel.locator(`[data-object='${springObj.id}']`).click();
+  const springBox = (await canvas.getAttribute("data-posed"))?.split(" ").find((row) => row.startsWith(`${springObj.id}:`));
+  await page.locator('#gizmoNudge button[data-axis="x"][data-sign="1"]').click();
+  await expect(panel.locator("[data-pose-status]")).toContainText("Valve spring follows its seats");
+  expect((await canvas.getAttribute("data-posed"))?.split(" ").find((row) => row.startsWith(`${springObj.id}:`))).toBe(springBox);
+
+  // 7. Model's "Use current length" copies the seated length into the typed print length: at the stop (9.004 mm) it is
+  // rounded up to 9.01 mm, the first hundredth that prints, not down to 9.00, which Apply would refuse.
   await page.locator("#tabModel").click();
   await page.locator("#modelHistoryTree [role=treeitem]").first().locator(".mh-edit").click();
   const useCurrent = page.locator("#modelPartUseCurrentLength");
   await expect(useCurrent).not.toHaveAttribute("aria-disabled", "true");
-  await expect(useCurrent).toHaveAttribute("data-tip", /21\.00 mm/);
+  await expect(useCurrent).toHaveAttribute("data-tip", /9\.01 mm/);
   await useCurrent.click();
   await expect(page.locator("#modelPartPrintMode")).toHaveValue("typed");
-  await expect(page.locator("#modelPartPrintLength")).toHaveValue("21");
+  await expect(page.locator("#modelPartPrintLength")).toHaveValue("9.01");
+  await expect(page.locator("#modelApply")).toBeEnabled();
 });

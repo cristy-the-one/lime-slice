@@ -3,7 +3,7 @@ import { type Affine } from "../../model-space";
 import { decodeSolid } from "../../model-reply";
 import { type NodeId } from "../../model-tree";
 import { gotoRequest, joinOp, newSolidRequest, probeRequest, type StepAssemblyExport } from "../../model-request";
-import { springMinClearLength, springSolidHeight, type SpringParams } from "../../model-spring";
+import { springRootAt, type SpringParams } from "../../model-spring";
 import type { PrimitiveSpec } from "../../model-primitive";
 import { meshTokenOf, modelPoseOf, type PlateObject } from "../../plate";
 import { livePlate } from "../files";
@@ -33,7 +33,7 @@ export async function commonVolume(aId: string, bId: string, poses?: [Affine, Af
       const spring = springs?.get(obj.id)?.spring;
       if (spring) {
         const key = `pose-spring-at-${obj.id}-${++springSerial}`;
-        const reply = await post(newSolidRequest(key, springAtLength(spring.params, spring.length), state.stepTolerance));
+        const reply = await post(newSolidRequest(key, springRootAt(spring.params, spring.length) as unknown as PrimitiveSpec, state.stepTolerance));
         if (typeof reply.error === "string" && reply.error) return reply.error;
         opened.push(key);
         return { key, node: 0, pose: springs!.get(obj.id)!.pose };
@@ -67,11 +67,6 @@ export interface SpringAt {
 }
 let springSerial = 0;
 
-/** The root of a spring's solid at `length`: its own numbers, standing on z = 0 as the mesher draws it. */
-function springAtLength(params: SpringParams, length: number): PrimitiveSpec {
-  const stop = Math.max(springSolidHeight(params.wire, params.coils, params.ends), springMinClearLength(params.wire, params.diameter, params.coils, params.ends));
-  return { primitive: "part", partKind: "spring", origin: [0, 0, 0], size: [0, 0, 0], radius: 0, height: 0, turn: [0, 0, 0], wire: params.wire, diameter: params.diameter, coils: params.coils, ends: params.ends, hand: params.hand, freeLength: params.freeLength, printLength: Math.min(params.freeLength, Math.max(length, stop + 1e-4)), ...(params.rate !== undefined ? { rate: params.rate } : {}) } as unknown as PrimitiveSpec;
-}
 
 export interface AssemblyStepOptions {
   /** True writes the 7.0 flat STEP (one named solid per member); default false writes an AP242 assembly tree. */

@@ -118,6 +118,8 @@ assert.equal(sprRow.to, "Retainer");
 assert.equal(sprRow.length, 21);
 assert.equal(sprRow.freeLength, 24);
 assert.equal(sprRow.solidHeight, 9);
+// The stop: the tilted coils touch at 9.0039 mm, which reads 9.00 mm too.
+assert.equal(sprRow.stopMm, 9);
 assert.equal(sprRow.minLength, 9.54);
 assert.equal(sprRow.pitch, 5.8);
 assert.equal(sprRow.coilGap, 3.99);
@@ -331,6 +333,7 @@ else {
   const springRows = played.springs as { name: string; shortestMm: number; shortestFrame: number; minLength: number; solidHeight: number }[];
   assert.equal(springRows.length, 1, JSON.stringify(played.springs));
   assert.equal(springRows[0]!.name, "Valve spring");
+  assert.equal((springRows[0] as { stopMm?: number }).stopMm, 9);
   assert.ok(Math.abs(springRows[0]!.shortestMm - valveStop) < 0.01, JSON.stringify(springRows));
   const playedKeys = played.keys as { t: number; line?: number; clamped?: string[] }[];
   assert.deepEqual(playedKeys[1]!.clamped, ["Valve spring"]);

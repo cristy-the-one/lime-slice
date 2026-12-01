@@ -20,7 +20,7 @@ import { gearsInTree, type WorldGear } from "./gear-pair.ts";
 import { assemblyOf, attached, DECLARED_KINDS, freshAssemblyId, jointAt, memberFields, memberPose, readJoint, reparentJoint, rerooted, rootOf, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withFound, withMember, withRootAt, withSprings, type Assembly, type Coupling, type Member, type MemberExprs } from "./assembly.ts";
 import { closeLoop, closureGapMm, removeLoop } from "./pose-loops.ts";
 import { solvePlanted, type Plant } from "./pose-plant.ts";
-import { followSpringsTurn, removeSpringSeats, seatSpring, solveSprings, springKeySentence, springMoveNotes, springNote, springParamsOfTree, springReply, type SolvedSpring } from "./pose-springs.ts";
+import { followSpringsTurn, removeSpringSeats, seatSpring, solveSprings, springKeySentence, springMoveNotes, springNote, springParamsOfTree, springReply, springSolidWords, type SolvedSpring } from "./pose-springs.ts";
 
 /** What a reply says of a part the plate does not hold. */
 export const UNKNOWN_PART = "That object is not on the plate. Call plate_list for the current handles.";
@@ -346,7 +346,7 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   }
   const springSolved = result.springs?.length ? solveSprings(result, w.poseOf, w.springOf) : null;
   if (springSolved?.blocked) {
-    return refuse("bad-placement", `${w.name(springSolved.blocked.spring)} is solid at ${springSolved.blocked.stopLength.toFixed(2)} mm: move ${obj.name} back.`);
+    return refuse("bad-placement", `${springSolidWords(springSolved.blocked, (id) => w.name(id))}: move ${obj.name} back.`);
   }
   if (springSolved) result = springSolved.assembly;
   // One line per spring this placement touched: a spring whose seats did not move is left out of the reply.
@@ -818,7 +818,7 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     const turned = trainTurn(beforeTurn, obj.id, delta, turnOpts);
     if ("reason" in turned) return refuse("bad-placement", turned.reason);
     const afterSprings = followSpringsTurn(beforeTurn, turned, obj.id, delta, turnOpts, w.springOf);
-    if (afterSprings.blockedAtStart) return refuse("bad-placement", `${w.name(afterSprings.blockedAtStart.spring)} is solid at ${afterSprings.blockedAtStart.stopLength.toFixed(2)} mm: this joint would close it to ${afterSprings.blockedAtStart.seatDistance.toFixed(2)} mm.`);
+    if (afterSprings.blockedAtStart) return refuse("bad-placement", `${springSolidWords(afterSprings.blockedAtStart, (id) => w.name(id))}: this joint would close it to ${afterSprings.blockedAtStart.seatDistance.toFixed(2)} mm.`);
     for (const id of afterSprings.dropped ?? []) droppedSpringNote += ` Dropped spring seats on ${w.name(id)} because it is no longer a spring.`;
     stoppedBy = afterSprings.stoppedBy;
     assembly = afterSprings.assembly; member = assembly.members.find((row) => row.object === obj.id)!;
@@ -912,17 +912,17 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
         lo = mid;
         best = { assembly: checked.assembly, reach: trial.reach, solved: checked };
       }
-      if (!best) return refuse("bad-placement", `${w.name(sRes.blocked.spring)} is solid at ${sRes.blocked.stopLength.toFixed(2)} mm: ${obj.name} cannot move toward the target.`);
+      if (!best) return refuse("bad-placement", `${springSolidWords(sRes.blocked, (id) => w.name(id))}: ${obj.name} cannot move toward the target.`);
       assembly = best.assembly;
       solvedSprings = best.solved.springs;
       reach = best.reach;
       stoppedBy = sRes.blocked.spring;
-      trainNotes = { ...trainNotes, stopped: `${w.name(sRes.blocked.spring)} is solid at ${sRes.blocked.stopLength.toFixed(2)} mm: ${obj.name} stops short of the target.` };
+      trainNotes = { ...trainNotes, stopped: `${springSolidWords(sRes.blocked, (id) => w.name(id))}: ${obj.name} stops short of the target.` };
       for (const id of best.solved.dropped ?? []) droppedSpringNote += ` Dropped spring seats on ${w.name(id)} because it is no longer a spring.`;
     } else {
       // A joint given with its own angle or travel moves parts too; it is refused, not clamped, when it would close a
       // spring below its solid height.
-      if (sRes.blocked) return refuse("bad-placement", `${w.name(sRes.blocked.spring)} is solid at ${sRes.blocked.stopLength.toFixed(2)} mm: this pose would close it to ${sRes.blocked.seatDistance.toFixed(2)} mm.`);
+      if (sRes.blocked) return refuse("bad-placement", `${springSolidWords(sRes.blocked, (id) => w.name(id))}: this pose would close it to ${sRes.blocked.seatDistance.toFixed(2)} mm.`);
       assembly = sRes.assembly;
       solvedSprings = sRes.springs;
       for (const id of sRes.dropped ?? []) droppedSpringNote += ` Dropped spring seats on ${w.name(id)} because it is no longer a spring.`;

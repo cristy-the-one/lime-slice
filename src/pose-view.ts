@@ -233,8 +233,11 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       entry = { geometry, edges, bytes };
       springHeld.set(positions, entry);
       springBytes += bytes;
+      // Least recently drawn first, never one the scene being drawn still holds (several large springs at once may then
+      // stand over the cap until the next scene).
       for (const oldest of [...springHeld.keys()]) {
-        if (springBytes <= SPRING_GPU_BYTES || oldest === positions) break;
+        if (springBytes <= SPRING_GPU_BYTES) break;
+        if (oldest === positions || shown.has(oldest)) continue;
         dropSpring(oldest);
       }
       return entry;

@@ -4,7 +4,7 @@
  * drag, Move tool, Reach, joint fields, Rest, Until and From contact, Close loop and Link each call one of these, so a
  * spring stops the window's mechanism where it stops a `model_place`.
  */
-import { assemblyOf, jointAt, withSprings, type Assembly, type PoseOf } from "./assembly.ts";
+import { assemblyOf, type Assembly, type PoseOf } from "./assembly.ts";
 import { trainTurn, type TrainOptions, type Turned } from "./gear-train.ts";
 import {
   clampSpringMove,
@@ -103,23 +103,11 @@ export function springEdit(before: Assembly | undefined, after: Assembly, ctx: S
  * Link: `child` sits on `parent`. A seated spring is never linked as a child ("Valve spring follows its seats: key
  * Tappet."), and a seated spring given a child drops its seats, with the line that says so (plan §3).
  */
-export function springLink(assemblies: readonly Assembly[], child: string, parent: string, ctx: SpringMoveContext): { refuse: string } | { dropParentSeats: boolean; line?: string } {
+export function springLink(assemblies: readonly Assembly[], child: string, parent: string, ctx: SpringMoveContext): { refuse: string } | { line?: string } {
   const childAsm = assemblyOf(assemblies, child);
   const childSeat = childAsm?.springs?.find((row) => row.spring === child);
   if (childAsm && childSeat) return { refuse: springKeySentence(childAsm, childSeat, ctx.names, ctx.poseOf) };
   const parentAsm = assemblyOf(assemblies, parent);
   const parentSeat = parentAsm?.springs?.some((row) => row.spring === parent);
-  return parentSeat ? { dropParentSeats: true, line: `Dropped spring seats on ${ctx.names(parent)} because a seated spring has no children.` } : { dropParentSeats: false };
-}
-
-/** `assemblies` with the seats of the spring `id` dropped, wherever they are. */
-export function withoutSeatsOf(assemblies: readonly Assembly[], id: string): Assembly[] {
-  return assemblies.map((row) => ((row.springs ?? []).some((s) => s.spring === id) ? withSprings(row, row.springs!.filter((s) => s.spring !== id)) : row));
-}
-
-/** The value a joint stands at, as a stop sentence says it: "12.00 mm" for a slide, "41.3°" for a hinge. */
-export function jointWords(assembly: Assembly, object: string): string {
-  const joint = assembly.members.find((row) => row.object === object)?.joint;
-  if (!joint) return "";
-  return joint.kind === "slide" ? `${jointAt(joint).toFixed(2)} mm` : `${jointAt(joint).toFixed(1)}°`;
+  return parentSeat ? { line: `Dropped spring seats on ${ctx.names(parent)} because a seated spring has no children.` } : {};
 }

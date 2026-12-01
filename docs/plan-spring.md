@@ -162,12 +162,18 @@ after the project is opened again. A seat given by numbers (`model_place {spring
 After the tree, the couplings and the loops, each spring row is read: `L = |to − from|` in model space. Springs never
 move other parts in this version: they carry no force (section 6).
 
-- **Between the solid height and the free length:** the spring is drawn at `L`.
-- **At or below the solid height** (coils touching): this is a stop, like a joint limit. The move that asked for it is
-  clamped back by bisection to the last value where `L` is at least the solid height, the way a loop that cannot close
+The **stop length** is the larger of the solid height (section 8) and the length where the tilted active coils first
+touch (`springMinClearLength`, the overlap limit of section 2). For most springs the two read the same to 0.01 mm (the
+valve spring stops at 9.004 mm and is solid at 9.00); on a squat spring of many coils the stop can be up to about 2 mm
+above the solid height (over 2 mm for 100 coils at index 1.5).
+
+- **Between the stop length and the free length:** the spring is drawn at `L`.
+- **At or below the stop length** (coils touching): this is a stop, like a joint limit. The move that asked for it is
+  clamped back by bisection to the last value where `L` is at least the stop length, the way a loop that cannot close
   is clamped (`solveClamped` in `src/pose-loops.ts`). The sentence: "Valve spring is solid at 9.00 mm: Tappet stops at
-  12.00 mm." Coils are never drawn crossing.
-- **Below the minimum working length** (solid height plus a margin, section 8) but above solid: drawn, with a warning.
+  12.00 mm.", or, when the stop reads above the solid height, "Spring's coils touch at 100.30 mm, before its solid
+  height 98.00 mm: ...". Coils are never drawn crossing.
+- **Below the minimum working length** (solid height plus a margin, section 8) but above the stop: drawn, with a warning.
 - **Longer than the free length:** a compression spring is not fixed to its seats. It stays at its free length on its
   `from` seat, and the gap to the `to` seat is reported: "Valve spring is free: 1.20 mm off Retainer." It is never
   stretched.
@@ -175,14 +181,13 @@ move other parts in this version: they carry no force (section 6).
   faces whose normals are more than 3 degrees off the spring's axis, the line says so ("Valve spring leans 4.2° on
   Retainer: a real spring bows"). Bowing and buckling are not drawn.
 
-Recorded consequence (milestone 4, not a changed decision): the stop is the larger of the solid height and the length
-where the tilted active coils first touch (`springMinClearLength`, the overlap limit of section 2). The per-length mesh
-cannot be drawn between the two without coils crossing or the spring standing taller than its seats, and the gap is not
-always under the mesh tolerance: 0.004 mm on the valve spring, 0.01 mm on a 12-coil spring of index 10, but over 2 mm on
-a squat spring of 100 coils at index 1.5. The stop is therefore that larger length, which the sentence gives ("solid at
-9.00 mm" for the valve spring, which stops at 9.004 mm), and `solidHeight` in replies stays the section 8 number. A move
-that would carry a seat past the stop and out the other side (a hinge turned far, a ball tipped past it) is stopped at
-the stop too: the move is scanned in steps before the bisection.
+Recorded 2026-12-01: the stop length follows from decision S3 (question 11.2, answer a) and the rule that coils are never
+drawn crossing; it is how that answer is applied, not another answer, and the owner was told. Between the solid height
+and the coil-touch length the spring could only be drawn with its coils crossing or standing taller than its seats, by
+more than the mesh tolerance on a squat spring. Replies give both: `solidHeight` (section 8) and `stopMm`. A move that
+would carry a seat past the stop and out the other side (a hinge turned far, a slide typed past it, a fast animation
+key) is stopped at the stop too: when a seat moves, relative to the other, farther than it stood from the stop, the move
+is scanned in steps of about half the stop before the bisection.
 
 Where it runs: everywhere a loop is solved (the Turn drag, the Angle and Travel fields, Reach, `model_place {angle |
 travel}`, `sampleAnimationSteps` per frame, and loading), and, in the window, on every other move of a seat: a ball
@@ -236,15 +241,26 @@ Recorded in milestone 4 (how, not what):
 - A frame keeps only each spring's length; the mesh is made when the frame is drawn or checked, through a cache capped by
   bytes (the window 24 MB, the view's GPU geometry 48 MB and disposed when evicted, the sampler's check 16 MB, the MCP
   server 32 MB), so a long animation or a 100-coil spring holds no mesh per frame.
-- While a drag is on, the view draws a cheaper mesh (24 segments a turn, 8 round the wire); the full mesh comes back when
-  the drag ends.
+- While a drag or a playback is on, the view draws a cheaper mesh (24 segments a turn, 8 round the wire); the full mesh
+  comes back when the drag ends. The animation's crossing check works out a spring's box from its numbers (a cylinder of
+  its outside diameter and its length) and meshes it, with the cheaper mesh, only when that box meets another part's.
 - The mesher's ground-end cap can stall on a degenerate cut: a length that does not mesh is tried 0.01 and 0.02 mm either
-  side, and the part's own print-length mesh is drawn if none does.
-- A spring and the parts its seats are on touch by construction. A sweep, `until` and `pose_animate` do not count that
-  pair as a crossing: a seat that tilts digs the ground end in a little, which the lean line says. The static check
-  (`model_check {interference}`) still lists the pair, as a touch.
+  side. If none does, the part's own print-length mesh is drawn, one line says so ("Valve spring is drawn at its print
+  length: its mesh at 13.27 mm did not build."), and that spring is left out of every crossing verdict there.
+- A spring and a part its seats are on touch by construction: its ground end rests on the seat face, and a seat that tilts
+  a little digs it in, which the lean line says. Such a pair is still checked, as the table above says, and counts as a
+  crossing only deeper than half the wire plus the mesh tolerance: a seat part pushed through the coils, or a bore wall
+  the spring is driven into, is found.
 - The exact check's solid at a length stands on z = 0 like the mesher's mesh, built from the spring's numbers with that
-  length as its print length, in a history of its own that is closed after the call.
+  length as its print length (kept just above the stop), in a history of its own; a sweep closes a spring's history when
+  its length changes, and every one is closed after the call. Assembly exports at a pose's length (milestone 5) build the
+  same way.
+- The window checks a project opened from disk at its springs' lengths before Pose is ever opened: the spring solver is a
+  chunk of its own that the clash list loads on first need (`src/app/spring-solver.ts`).
+
+![A valve spring seated between a block and a retainer, the valve keyed 8 mm open and shut](screenshots/clip-valve-spring.gif)
+
+Milestone 4's valve cycle, made by `tools/readme-media/mcp-media.ts` (`LIME_MEDIA_ONLY=valve-spring`).
 
 ## 5. What prints and exports
 
@@ -328,9 +344,11 @@ length.
 
 - **Gap between coils** at a length: `g = p − d / cos α`, where `tan α = p / (π D)` is the helix angle. At the
   solid height the standard formula takes the gap to zero with `cos α = 1`. Under 10 degrees the two differ by under
-  1.6 %; the solve uses the solid height above, and the gap line uses the exact form.
+  1.6 %; the gap line uses the exact form, and the solve stops at the stop length (section 3), the larger of the solid
+  height and the length where the exact gap reaches zero.
 - **Minimum working length:** `Lmin = Hs + n c`, with a margin `c` per active coil, 0.1 `d` by default. Below it the
-  spring is drawn with a warning; at `Hs` it stops the mechanism (section 3).
+  spring is drawn with a warning; at the stop length (`Hs`, or the coil-touch length when that is longer, section 3) it
+  stops the mechanism.
 - **Minimum installed length for a lift `h`:** `Linstalled ≥ Lmin + h`.
 - **Rate and force:** section 6.
 
@@ -479,6 +497,9 @@ section 5).
 2. **What happens at the coils' solid height.** (a) The spring stops the mechanism there, like a joint limit, with a
    sentence; warn below the minimum working length. (b) Never stop anything: draw the spring solid and report a
    crossing. **Recommended: (a)**: a real spring does stop the valve, and nothing is ever drawn through itself.
+   Recorded 2026-12-01 (follows from this answer and the no-crossing rule; the owner was told): "there" is the stop
+   length of section 3, the solid height or, when longer, the length where the tilted coils touch, up to about 2 mm
+   above the solid height on a squat spring of many coils.
 3. **What length prints.** (a) The free length by default, with a typed length and "Use current length". (b) The
    length at the assembly's current pose. **Recommended: (a)**: the print layout does not change when someone drags a
    part, and Pose never changes a solid.
