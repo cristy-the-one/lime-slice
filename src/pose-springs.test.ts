@@ -8,17 +8,42 @@ import { trainTurn } from "./gear-train.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { resolveSpring, type SpringParams } from "./model-spring.ts";
 import { newTree } from "./model-tree.ts";
-import { sampleAnimation } from "./pose-anim.ts";
+import { sampleAnimation, type AnimationPart, type PoseAnimation } from "./pose-anim.ts";
 import {
   followSpringsTurn,
   removeSpringSeats,
   seatSpring,
+  seatTiltDeg,
+  seatTiltWarning,
   solveSprings,
   springKeyRefusals,
+  springMeshForLength,
   springNote,
   springParamsOfTree,
   springReply,
 } from "./pose-springs.ts";
+import { boundsOf } from "./mesh-place.ts";
+
+function boxMesh(dx: number, dy: number, dz: number, z0 = 0): Float32Array {
+  const hx = dx / 2, hy = dy / 2;
+  const v = [
+    [-hx, -hy, z0], [hx, -hy, z0], [hx, hy, z0], [-hx, hy, z0],
+    [-hx, -hy, z0 + dz], [hx, -hy, z0 + dz], [hx, hy, z0 + dz], [-hx, hy, z0 + dz],
+  ] as const;
+  const tris = [
+    [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+    [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
+    [1, 2, 6], [1, 6, 5], [3, 0, 4], [3, 4, 7],
+  ] as const;
+  const out = new Float32Array(tris.length * 9);
+  let o = 0;
+  for (const [a, b, c] of tris) {
+    out.set(v[a], o); o += 3;
+    out.set(v[b], o); o += 3;
+    out.set(v[c], o); o += 3;
+  }
+  return out;
+}
 
 function mustSpring(input: Parameters<typeof resolveSpring>[0]): SpringParams {
   const res = resolveSpring(input);
@@ -350,6 +375,84 @@ assert.equal(removed.assembly.springs, undefined);
     ["block", "valve", "retainer", "tappet", "spring"].map((id) => ({ id, modelPose: IDENTITY_POSE })),
   );
   assert.equal(readDup[0]!.springs?.length, 1);
+}
+
+// 15. M4: seatTiltDeg & seatTiltWarning (> 3° warns, <= 3° is quiet)
+{
+  assert.ok(seatTiltDeg([0, 0, 1], [0, 0, 1]) < 1e-6);
+  assert.ok(seatTiltDeg([0, 0, 1], [0, 0, -1]) < 1e-6);
+  assert.equal(seatTiltWarning("Valve spring", "Block", [0, 0, 1], [0, Math.sin((2 * Math.PI) / 180), Math.cos((2 * Math.PI) / 180)]), null);
+  const tilted = seatTiltWarning("Valve spring", "Block", [0, 0, 1], [0, Math.sin((5 * Math.PI) / 180), Math.cos((5 * Math.PI) / 180)]);
+  assert.ok(tilted && tilted.includes("Valve spring leans 5.0° on Block: a real spring bows."), `got ${tilted}`);
+}
+
+// 16. M4: springMeshForLength caches by 0.01 mm length and builds exact height
+{
+  const cache = new Map<string, Float32Array>();
+  const m1 = springMeshForLength(valveSpring, 21.0, cache);
+  const m2 = springMeshForLength(valveSpring, 21.003, cache);
+  assert.equal(m1, m2, "0.01 mm rounded lengths reuse the same Float32Array");
+  const b = boundsOf(m1);
+  assert.ok(Math.abs((b.max[2] - b.min[2]) - 21.0) < 0.05, `expected height ~21, got ${b.max[2] - b.min[2]}`);
+}
+
+// 17. M4: sampleAnimation with seated spring solves per frame, updates mesh & crossing checks, warns below min, refuses solid
+{
+  const blockMesh = boxMesh(40, 40, 10, 0); // z = 0..10 (seat at z=10)
+  const retainerMesh = boxMesh(30, 30, 4, 2); // z = 2..6 (bottom seat face at z=2 -> world z=31 at travel=0)
+  const springFreeMesh = springMeshForLength(valveSpring, 24);
+  const animParts: AnimationPart[] = [
+    { object: "block", name: "Block", positions: blockMesh },
+    { object: "valve", name: "Valve", positions: boxMesh(6, 6, 4) },
+    { object: "retainer", name: "Retainer", positions: retainerMesh },
+    { object: "tappet", name: "Tappet", positions: boxMesh(6, 6, 4) },
+    { object: "spring", name: "Valve spring", positions: springFreeMesh, spring: valveSpring },
+  ];
+  // Key tappet from 0 -> 11.7 mm (spring goes from 21.00 mm down to 9.30 mm, below minLength 9.54 mm, above solidHeight 9.00 mm)
+  const anim: PoseAnimation = {
+    fps: 10,
+    keys: [
+      { t: 0, set: { Tappet: 0 } },
+      { t: 0.5, set: { Tappet: 11.7 } },
+    ],
+  };
+  const sampled = sampleAnimation(anim, seated.assembly, poseOf, animParts);
+  assert.ok(!("issues" in sampled), JSON.stringify(sampled));
+  if (!("issues" in sampled)) {
+    assert.equal(sampled.frames.length, 6);
+    const first = sampled.frames[0]!.springs?.get("spring");
+    const last = sampled.frames[5]!.springs?.get("spring");
+    assert.ok(first && Math.abs(first.length - 21.0) < 0.02);
+    assert.ok(last && Math.abs(last.length - 9.3) < 0.02);
+    const lastBox = boundsOf(last!.mesh);
+    assert.ok(Math.abs((lastBox.max[2] - lastBox.min[2]) - 9.3) < 0.1, `expected compressed mesh height ~9.3, got ${lastBox.max[2] - lastBox.min[2]}`);
+    assert.ok(sampled.springs?.length === 1);
+    assert.equal(sampled.springs![0]!.shortestFrame, 6);
+    assert.ok(
+      sampled.warnings.some((w) => w.reason === "Valve spring closes to 9.30 mm at frame 6, under its minimum working length 9.54 mm."),
+      `missing below-min warning: ${JSON.stringify(sampled.warnings)}`,
+    );
+    // Compressed spring stays clear of Retainer (no false crossing from 24 mm free mesh)
+    assert.equal(
+      sampled.warnings.some((w) => w.pair?.includes("Valve spring") && w.pair?.includes("Retainer")),
+      false,
+      `unexpected crossing: ${JSON.stringify(sampled.warnings)}`,
+    );
+  }
+
+  // Compressing past solid height (travel=13 -> seatDist=8 < 9.00 mm) is refused cleanly
+  const tooFar: PoseAnimation = {
+    fps: 10,
+    keys: [
+      { t: 0, set: { Tappet: 0 } },
+      { t: 0.2, set: { Tappet: 13 } },
+    ],
+  };
+  const refused = sampleAnimation(tooFar, seated.assembly, poseOf, animParts);
+  assert.ok("issues" in refused, JSON.stringify(refused));
+  if ("issues" in refused) {
+    assert.ok(refused.issues.some((i) => i.reason.includes("Valve spring is solid at 9.00 mm")));
+  }
 }
 
 console.log("all pose-springs unit tests passed");

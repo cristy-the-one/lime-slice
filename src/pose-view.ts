@@ -37,6 +37,8 @@ export interface PoseScene extends PoseLooks {
   gizmo?: { pivot: [number, number, number]; axes: [number, number, number][]; radius: number; slide?: boolean };
   /** `plant` is a Reach plant mark. A click on it removes that plant; it is not a joint mark. */
   marks?: { pivot: [number, number, number]; axis?: [number, number, number]; plant?: number }[];
+  /** Per-length spring meshes kept in a small LRU cache across drags and animation frames instead of disposed each tick. */
+  keep?: ReadonlySet<Float32Array>;
 }
 
 export type ReachEvent =
@@ -160,6 +162,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   scene.add(group);
   /** One geometry and one outline per source array: a pose change rewrites matrices and uploads no vertex. */
   const held = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
+  /** Small LRU cache for per-length spring meshes so drags and looping animations do not rebuild buffers every frame. */
+  const springHeld = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
+  const MAX_SPRING_HELD = 128;
   let box: Bounds | null = null;
   let framed = false;
   /** The meshes of the scene last shown: a scene that shares none of them is another plate, and is framed anew. */
@@ -197,7 +202,31 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   let ringGeometry: THREE.TorusGeometry | null = null;
   let arrowGeometries: THREE.BufferGeometry[] = [];
 
-  function geometryOf(positions: Float32Array) {
+  function geometryOf(positions: Float32Array, keep = false) {
+    if (keep) {
+      let entry = springHeld.get(positions);
+      if (entry) {
+        springHeld.delete(positions);
+        springHeld.set(positions, entry);
+        return entry;
+      }
+      const geometry = plateGeometry(positions);
+      geometry.computeBoundingSphere();
+      const edges = new THREE.BufferGeometry();
+      edges.setAttribute("position", new THREE.BufferAttribute(sharpEdges(positions, EDGE_ANGLE_DEG), 3));
+      entry = { geometry, edges };
+      springHeld.set(positions, entry);
+      if (springHeld.size > MAX_SPRING_HELD) {
+        const oldest = springHeld.keys().next().value;
+        if (oldest) {
+          const drop = springHeld.get(oldest)!;
+          drop.geometry.dispose();
+          drop.edges.dispose();
+          springHeld.delete(oldest);
+        }
+      }
+      return entry;
+    }
     let entry = held.get(positions);
     if (!entry) {
       // The exact corner normals when the part has them (src/plate-shading.ts), else creased ones from its own triangles.
@@ -260,7 +289,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     let union: Bounds | null = null;
     let selectedBox: Bounds | null = null;
     for (const part of next.parts) {
-      const entry = geometryOf(part.positions);
+      const entry = geometryOf(part.positions, next.keep?.has(part.positions) === true);
       const look = lookOf(part.id, next);
       const matrix = new THREE.Matrix4().set(...(affineRows(part.matrix) as [number, number, number, number, number, number, number, number, number, number, number, number]), 0, 0, 0, 1);
       const color = next.colors?.get(part.id);

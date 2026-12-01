@@ -228,5 +228,17 @@ const nut = String((await call("solid_new", { primitive: "box", name: "Cap", dx:
 const withChild = await call("model_place", { object: nut, to: "Valve spring" });
 assert.equal(withChild.ok, true, JSON.stringify(withChild));
 assert.match(String(withChild.note), /Dropped spring seats on Valve spring/);
+assert.equal((await call("plate_undo", {})).ok, true);
 
-console.log("all MCP springs (M3) tests passed");
+// 13. M4: model_check {interference} uses the seated spring's compressed mesh (21 mm, not 24 mm print length)
+{
+  const check = await call("model_check", { interference: true });
+  assert.equal(check.ok, true, JSON.stringify(check));
+  const pairs = (check.interference ?? []) as { names?: string[]; verdict?: string }[];
+  const springCrossRetainer = pairs.find(
+    (p) => p.verdict === "crossing" && p.names?.includes("Valve spring") && p.names?.includes("Retainer"),
+  );
+  assert.equal(springCrossRetainer, undefined, `compressed spring should not cross Retainer: ${JSON.stringify(pairs)}`);
+}
+
+console.log("all MCP springs (M3+M4) tests passed");

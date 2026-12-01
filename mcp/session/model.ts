@@ -9,7 +9,7 @@ import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
-import { followSpringsTurn, springParamsOfTree, springReply } from "../../src/pose-springs.ts";
+import { followSpringsTurn, solveSprings, springMeshForLength, springParamsOfTree, springReply } from "../../src/pose-springs.ts";
 import { isBrep, newSolidRequest, openRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
 import { listedContinuity, organicFirstProblem, organicProblem } from "../organic-checks.ts";
@@ -622,10 +622,20 @@ function partGap(s: Session, obj: PlateObject, input: Record<string, unknown>): 
 function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT_MM): Record<string, unknown> {
   const assembly = assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
+  const springOverrides = new Map<string, { positions: Float32Array; pose: Affine }>();
+  if (assembly.springs?.length) {
+    const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+    const solved = solveSprings(assembly, (id) => this.find(id)?.modelPose, springOf);
+    for (const s of solved.springs) {
+      const params = springOf(s.spring);
+      if (params) springOverrides.set(s.spring, { positions: springMeshForLength(params, s.length), pose: s.worldPose });
+    }
+  }
   const members = assembly.members.flatMap((row) => {
     const part = this.find(row.object);
-    const placed = part ? modelPlaced(part) : null;
-    return part && placed ? [{ part, ...placed }] : [];
+    if (!part) return [];
+    const placed = springOverrides.get(row.object) ?? modelPlaced(part);
+    return placed ? [{ part, ...placed }] : [];
   });
   const pairs: Record<string, unknown>[] = [];
   let clear = 0;

@@ -34,6 +34,8 @@ import {
   resolveSpring,
   springCoilGap,
   springForce,
+  springMesh,
+  springMinClearLength,
   springMinLength,
   springPitch,
   springRate,
@@ -549,6 +551,44 @@ function anglesBetween(base: Assembly, next: Assembly, object: string): Turned["
 
 export interface SpringTurnResult extends Turned {
   springs: SolvedSpring[];
+}
+
+/** Build (or return cached) closed spring mesh at `length` rounded to 0.01 mm, clamped above coil overlap. */
+export function springMeshForLength(
+  params: SpringParams,
+  length: number,
+  cache?: Map<string, Float32Array>,
+): Float32Array {
+  const minClear = springMinClearLength(params.wire, params.diameter, params.coils, params.ends) + 1e-3;
+  const safeLen = Math.min(params.freeLength, Math.max(length, minClear));
+  const rounded = Math.round(safeLen * 100) / 100;
+  const drawLen = Math.max(rounded, minClear);
+  const key = `${params.wire}|${params.diameter}|${params.coils}|${params.ends}|${params.hand}|${drawLen.toFixed(2)}`;
+  const hit = cache?.get(key);
+  if (hit) return hit;
+  const mesh = springMesh(params, drawLen);
+  cache?.set(key, mesh);
+  return mesh;
+}
+
+/** Acute angle in degrees between the spring's axis and a picked seat face normal (0° = square). */
+export function seatTiltDeg(springAxis: Vec3, faceNormal: Vec3): number {
+  const a = norm3(springAxis);
+  const n = norm3(faceNormal);
+  const cos = Math.min(1, Math.abs(dot3(a, n)));
+  return (Math.acos(cos) * 180) / Math.PI;
+}
+
+/** Warning sentence when a picked seat face normal tilts more than 3° off the spring axis, else null. */
+export function seatTiltWarning(
+  springName: string,
+  seatPartName: string,
+  springAxis: Vec3,
+  faceNormal: Vec3,
+): string | null {
+  const deg = seatTiltDeg(springAxis, faceNormal);
+  if (deg <= 3 + 1e-6) return null;
+  return `${springName} leans ${deg.toFixed(1)}° on ${seatPartName}: a real spring bows.`;
 }
 
 /**

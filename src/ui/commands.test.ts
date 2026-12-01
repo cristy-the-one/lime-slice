@@ -370,6 +370,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   '[data-pose-action="plant"]': ["pose"],
   '[data-pose-action="from-contact"]': ["pose"],
   '[data-pose-action="close-loop"]': ["pose"],
+  '[data-pose-action="seat-spring"]': ["pose"],
   '[data-pose-action="animation-play"]': ["pose"],
   '[data-pose-action="animation-stop"]': ["pose"],
   '[data-pose-action="animation-keep"]': ["pose"],
@@ -829,6 +830,11 @@ check(
 const closeLoop = COMMANDS.find((command) => command.id === "pose-close-loop");
 check("pose-close-loop is Close loop, in Tools, in Pose, with no key", !!closeLoop && closeLoop.label === "Close loop" && closeLoop.group === "Tools" && JSON.stringify(closeLoop.when) === JSON.stringify(["pose"]) && !closeLoop.keys?.length);
 check("pose-close-loop targets the Joint tool's Close loop button", closeLoop?.target === '[data-pose-action="close-loop"]');
+
+const seatSpringCmd = COMMANDS.find((command) => command.id === "pose-seat-spring");
+check("pose-seat-spring is Seat spring, in Tools, in Pose, with no key", !!seatSpringCmd && seatSpringCmd.label === "Seat spring" && seatSpringCmd.group === "Tools" && JSON.stringify(seatSpringCmd.when) === JSON.stringify(["pose"]) && !seatSpringCmd.keys?.length);
+check("pose-seat-spring targets the Seat spring button", seatSpringCmd?.target === '[data-pose-action="seat-spring"]');
+check("pose still builds seat-spring", poseSource.includes(`"seat-spring"`));
 
 const plantCommand = COMMANDS.find((command) => command.id === "pose-plant");
 check("pose-plant is Plant, in Tools, in Pose, with no key", !!plantCommand && plantCommand.label === "Plant" && plantCommand.group === "Tools" && JSON.stringify(plantCommand.when) === JSON.stringify(["pose"]) && !plantCommand.keys?.length);

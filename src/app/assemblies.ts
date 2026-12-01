@@ -164,18 +164,28 @@ const arrayId = (positions: Float32Array) => {
   return id;
 };
 
+/** Per-part mesh and pose substitution (seated springs drawn and checked at their solved length). */
+export interface MeshOverride {
+  positions: Float32Array;
+  pose: Affine;
+}
+
 /**
  * --- Assemblies M6 (D5). The mesh pass for every pair of parts in one assembly, at their poses in model space. Pairs in
  * different assemblies, or in none, are not checked. Each answer is kept until a mesh or a pose of the pair changes.
  */
-export function assemblyClashes(): Clash[] {
+export function assemblyClashes(overrides?: ReadonlyMap<string, MeshOverride>): Clash[] {
   const out: Clash[] = [];
   const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
   if (clashCache.size > 512) clashCache.clear();
   for (const assembly of liveAssemblies()) {
     const members = assembly.members.flatMap((row) => {
       const obj = objects.get(row.object);
-      return obj && obj.sourcePos.length >= 9 ? [{ obj, pose: meshToModel(obj) }] : [];
+      if (!obj) return [];
+      const over = overrides?.get(row.object);
+      const positions = over?.positions ?? obj.sourcePos;
+      if (positions.length < 9) return [];
+      return [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }];
     });
     if (members.length > 1 && !engine) {
       loadEngine();
@@ -185,18 +195,18 @@ export function assemblyClashes(): Clash[] {
       for (let j = i + 1; j < members.length; j += 1) {
         const a = members[i]!;
         const b = members[j]!;
-        const key = `${arrayId(a.obj.sourcePos)}|${arrayId(b.obj.sourcePos)}|${JSON.stringify(a.pose)}|${JSON.stringify(b.pose)}`;
+        const key = `${arrayId(a.positions)}|${arrayId(b.positions)}|${JSON.stringify(a.pose)}|${JSON.stringify(b.pose)}`;
         let result = clashCache.get(key);
         if (!result) {
           // At the kernel's mesh chord, as model_check {interference} and pose_animate read the same pair: faces that
           // touch in the solids (an axle in a hole of its size) overlap up to that much in their meshes.
-          result = engine!.interference({ positions: a.obj.sourcePos, pose: a.pose }, { positions: b.obj.sourcePos, pose: b.pose }, { toleranceMm: engine!.MESH_TOLERANCE_MM });
+          result = engine!.interference({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose }, { toleranceMm: engine!.MESH_TOLERANCE_MM });
           clashCache.set(key, result);
         }
         if (result.verdict !== "crossing" && !result.nested) continue;
         const exact = measured.get(key);
         // The kernel's answer wins over the mesh's: a sliver under D11's threshold is a touch, so no clash.
-        if (typeof exact === "number" && engine!.exactVerdict(exact, [engine!.meshVolume(a.obj.sourcePos), engine!.meshVolume(b.obj.sourcePos)]) === "touch") continue;
+        if (typeof exact === "number" && engine!.exactVerdict(exact, [engine!.meshVolume(a.positions), engine!.meshVolume(b.positions)]) === "touch") continue;
         const volume = typeof exact === "number" ? `: ${exact.toFixed(1)} mm³` : "";
         const kind = result.verdict === "crossing" ? "crossing" : "nested";
         const line = kind === "crossing" ? `${a.obj.name} crosses ${b.obj.name}${volume}` : `${a.obj.name} and ${b.obj.name}: one sits inside the other${volume}`;
@@ -260,11 +270,15 @@ export function nudgeAssembled(axis: "x" | "y" | "z", mm: number): boolean {
  * Every plate object at its pose in model space, moved as one onto the bed: centred on it in X and Y, standing on it.
  * `bounds` is the whole set's box in that frame, for framing the camera.
  */
-export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine): { parts: ContextPart[]; bounds: Bounds | null; shift?: Affine } {
-  const placed = state.plate.objects.filter((obj) => obj.sourcePos.length >= 9).map((obj) => ({ obj, pose: meshToModel(obj) }));
+export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine, overrides?: ReadonlyMap<string, MeshOverride>): { parts: ContextPart[]; bounds: Bounds | null; shift?: Affine } {
+  const placed = state.plate.objects.flatMap((obj) => {
+    const over = overrides?.get(obj.id);
+    const positions = over?.positions ?? obj.sourcePos;
+    return positions.length >= 9 ? [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }] : [];
+  });
   let box: Bounds | null = null;
-  for (const { obj, pose } of placed) {
-    const one = posedBounds(obj.sourcePos, pose);
+  for (const { positions, pose } of placed) {
+    const one = posedBounds(positions, pose);
     if (!one) continue;
     box = box
       ? { min: [Math.min(box.min[0], one.min[0]), Math.min(box.min[1], one.min[1]), Math.min(box.min[2], one.min[2])], max: [Math.max(box.max[0], one.max[0]), Math.max(box.max[1], one.max[1]), Math.max(box.max[2], one.max[2])] }
@@ -272,7 +286,7 @@ export function assembledParts(bedX: number, bedY: number, fixedShift?: Affine):
   }
   if (!box) return { parts: [], bounds: null };
   const shift: Affine = fixedShift ?? { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [bedX / 2 - (box.min[0] + box.max[0]) / 2, bedY / 2 - (box.min[1] + box.max[1]) / 2, -box.min[2]] };
-  const parts = placed.map(({ obj, pose }) => ({ id: obj.id, name: obj.name, positions: obj.sourcePos, matrix: thenPose(pose, shift) }));
+  const parts = placed.map(({ obj, positions, pose }) => ({ id: obj.id, name: obj.name, positions, matrix: thenPose(pose, shift) }));
   const bounds: Bounds = { min: [box.min[0] + shift.t[0], box.min[1] + shift.t[1], box.min[2] + shift.t[2]], max: [box.max[0] + shift.t[0], box.max[1] + shift.t[1], box.max[2] + shift.t[2]] };
   return { parts, bounds, shift };
 }
