@@ -2,7 +2,9 @@
 import { type Affine } from "../../model-space";
 import { decodeSolid } from "../../model-reply";
 import { type NodeId } from "../../model-tree";
-import { gotoRequest, joinOp, openRequest, probeRequest, type StepAssemblyExport } from "../../model-request";
+import { gotoRequest, joinOp, newSolidRequest, openRequest, probeRequest, type StepAssemblyExport } from "../../model-request";
+import { springRootAt, type SpringParams } from "../../model-spring";
+import type { PrimitiveSpec } from "../../model-primitive";
 import { meshTokenOf, modelPoseOf, type PlateObject } from "../../plate";
 import { livePlate } from "../files";
 import { modelTrees } from "../model-trees";
@@ -11,7 +13,7 @@ import { exportParts, type Assembly } from "../../assembly";
 import { exportStem, partStem } from "../../modeling/partition-export.ts";
 import { defaultMemberColor, springExportKey, springPrimitiveAtLength } from "../../pose-export.ts";
 import { solveSprings, springParamsOfTree } from "../../pose-springs.ts";
-import { restoreShared, treeCall } from "./engine";
+import { post, restoreShared, treeCall } from "./engine";
 import { exportSolid, saveStepFile } from "./export";
 import { toolTreeOf } from "./join";
 import { unopened, type Body } from "./shared";
@@ -21,24 +23,52 @@ import { unopened, type Body } from "./shared";
  * `common` on `a`'s step with `b` as its tool. Nothing is applied. A mesh part, or a refusal, is a sentence. `poses`:
  * the two parts' model poses to measure at instead of where they stand (Pose's exact contact, src/app/pose.ts).
  */
-export async function commonVolume(aId: string, bId: string, poses?: [Affine, Affine]): Promise<number | string> {
+export async function commonVolume(aId: string, bId: string, poses?: [Affine, Affine], springs?: ReadonlyMap<string, SpringAt>): Promise<number | string> {
   const a = livePlate().find((obj) => obj.id === aId);
   const b = livePlate().find((obj) => obj.id === bId);
   if (!a || !b) return "That part is no longer on the plate.";
-  const at = await toolTreeOf(a);
-  if (typeof at === "string") return at;
-  const tool = await toolTreeOf(b);
-  if (typeof tool === "string") return tool;
-  const op = joinOp("common", { object: b.id, key: tool.key, node: tool.node, name: b.name }, poses?.[0] ?? modelPoseOf(a), poses?.[1] ?? modelPoseOf(b), true);
-  const body = await treeCall(at.key, at.node, probeRequest(at.key, at.node, op, state.stepTolerance));
-  if (body.ok !== true) {
-    const said = typeof body.error === "string" ? body.error : "";
-    // An empty common is the kernel saying the two share nothing.
-    return !said || /overlap|empty|no (solid|shape)/i.test(said) ? 0 : said;
+  // A seated spring is measured as the solid at its length there (docs/plan-spring.md §4): built for this call in a
+  // history of its own, at the pose its seats give it, and closed after.
+  const opened: string[] = [];
+  try {
+    const sideOf = async (obj: PlateObject, pose: Affine | undefined): Promise<{ key: string; node: NodeId; pose: Affine } | string> => {
+      const spring = springs?.get(obj.id)?.spring;
+      if (spring) {
+        const key = `pose-spring-at-${obj.id}-${++springSerial}`;
+        const reply = await post(newSolidRequest(key, springRootAt(spring.params, spring.length) as unknown as PrimitiveSpec, state.stepTolerance));
+        if (typeof reply.error === "string" && reply.error) return reply.error;
+        opened.push(key);
+        return { key, node: 0, pose: springs!.get(obj.id)!.pose };
+      }
+      const tree = await toolTreeOf(obj);
+      return typeof tree === "string" ? tree : { key: tree.key, node: tree.node, pose: pose ?? modelPoseOf(obj) };
+    };
+    const at = await sideOf(a, poses?.[0]);
+    if (typeof at === "string") return at;
+    const tool = await sideOf(b, poses?.[1]);
+    if (typeof tool === "string") return tool;
+    const op = joinOp("common", { object: b.id, key: tool.key, node: tool.node, name: b.name }, at.pose, tool.pose, true);
+    const request = probeRequest(at.key, at.node, op, state.stepTolerance);
+    const body = opened.includes(at.key) ? await post(request) : await treeCall(at.key, at.node, request);
+    if (body.ok !== true) {
+      const said = typeof body.error === "string" ? body.error : "";
+      // An empty common is the kernel saying the two share nothing.
+      return !said || /overlap|empty|no (solid|shape)/i.test(said) ? 0 : said;
+    }
+    const shape = body.preview && typeof body.preview === "object" ? decodeSolid(body.preview as Body) : null;
+    return shape && typeof shape !== "string" ? Math.abs(shape.volumeMm3) : 0;
+  } finally {
+    for (const key of opened) void post({ call: "close", key });
   }
-  const shape = body.preview && typeof body.preview === "object" ? decodeSolid(body.preview as Body) : null;
-  return shape && typeof shape !== "string" ? Math.abs(shape.volumeMm3) : 0;
 }
+
+/** A seated spring's numbers and length where it stands, and its model pose there (src/app/assemblies.ts `MeshOverride`). */
+export interface SpringAt {
+  pose: Affine;
+  spring?: { params: SpringParams; length: number };
+}
+let springSerial = 0;
+
 
 export interface AssemblyStepOptions {
   /** True writes the 7.0 flat STEP (one named solid per member); default false writes an AP242 assembly tree. */

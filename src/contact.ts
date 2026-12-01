@@ -409,6 +409,12 @@ export interface ContactAsk {
   toleranceMm?: number;
   /** Names for the sentences; the id when absent. */
   nameOf?: (object: string) => string;
+  /**
+   * Seated springs (docs/plan-spring.md §4): each pose solves them after the train, and a spring is its mesh at that
+   * pose's length, not its print-length mesh. A spring and a part its seats are on touch by construction: `seatDepth`
+   * gives the depth that pair may overlap and still touch (half the wire and the mesh tolerance).
+   */
+  shaped?: { solve: (assembly: Assembly) => { assembly: Assembly; meshes: ReadonlyMap<string, Float32Array> }; seatDepth: (a: string, b: string) => number | undefined };
 }
 
 export interface ContactPair { moving: string; other: string }
@@ -499,10 +505,16 @@ export function* firstContactSteps(assembly: Assembly, poseOf: PoseOf, parts: re
   }
   if (typeof max !== "number" || !Number.isFinite(max) || max < 0 || max > (kind === "hinge" ? MAX_RANGE_DEG : MAX_RANGE_MM)) return { reason: kind === "hinge" ? `max is degrees, from 0 to ${MAX_RANGE_DEG}.` : `max is mm, from 0 to ${MAX_RANGE_MM}.` };
 
+  // A pose's own meshes for the parts whose shape follows it (seated springs), found by that pose's map.
+  const shapedMeshes = new WeakMap<Map<string, Affine>, ReadonlyMap<string, Float32Array>>();
   const at = (value: number): { turned: Turned; poses: Map<string, Affine> } | { reason: string } => {
-    const turned = trainTurn(assembly, body.body, value - from, { poseOf, names: name });
+    let turned = trainTurn(assembly, body.body, value - from, { poseOf, names: name });
     if ("reason" in turned) return { reason: turned.reason };
-    return { turned, poses: solveAssembly(turned.assembly, poseOf).poses };
+    const shaped = ask.shaped?.solve(turned.assembly);
+    if (shaped) turned = { ...turned, assembly: shaped.assembly };
+    const poses = solveAssembly(turned.assembly, poseOf).poses;
+    if (shaped) shapedMeshes.set(poses, shaped.meshes);
+    return { turned, poses };
   };
   const valueOf = (turned: Turned) => jointAt(turned.assembly.members.find((row) => row.object === body.body)!.joint);
   const ending = at(from + ask.dir * max);
@@ -538,23 +550,32 @@ export function* firstContactSteps(assembly: Assembly, poseOf: PoseOf, parts: re
     if (!meshOf.has(ask.against)) return { reason: `${name(ask.against)} has no mesh to touch.` };
     watched = [ask.against];
   }
-  const placed = (id: string, poses: Map<string, Affine>): Placed => ({ positions: meshOf.get(id)!, pose: poses.get(id)! });
+  const placed = (id: string, poses: Map<string, Affine>): Placed => ({ positions: shapedMeshes.get(poses)?.get(id) ?? meshOf.get(id)!, pose: poses.get(id)! });
   const ignored: ContactPair[] = [];
   const pairs: ContactPair[] = [];
+  // A seated spring and a part its seats are on: a contact only deeper than its depth, and never what sets the step.
+  const seatPairs: (ContactPair & { depth: number })[] = [];
   for (const m of movers) {
     for (const o of watched) {
       if (!start.poses.get(m) || !start.poses.get(o)) continue;
+      const depth = ask.shaped?.seatDepth(m, o);
+      if (depth !== undefined) {
+        const deep = interference(placed(m, start.poses), placed(o, start.poses), { toleranceMm: depth });
+        if (deep.verdict === "crossing" || deep.nested) ignored.push({ moving: m, other: o });
+        else seatPairs.push({ moving: m, other: o, depth });
+        continue;
+      }
       const result = interference(placed(m, start.poses), placed(o, start.poses));
       if (result.verdict === "crossing" || result.nested) ignored.push({ moving: m, other: o });
       else pairs.push({ moving: m, other: o });
     }
   }
   if (ask.against !== "any" && ignored.length > 0) return { reason: `${name(ignored[0]!.moving)} already crosses ${name(ask.against)} where it stands: start from a clear pose.` };
-  if (pairs.length === 0) return { reason: "Every part this joint could touch already crosses a moving part where it stands: start from a clear pose." };
+  if (pairs.length === 0 && seatPairs.length === 0) return { reason: "Every part this joint could touch already crosses a moving part where it stands: start from a clear pose." };
 
   // Each moving part's box corners bound how far any of its points travels.
   const corners = new Map<string, V[]>();
-  for (const m of new Set(pairs.map((pair) => pair.moving))) {
+  for (const m of new Set([...pairs, ...seatPairs].map((pair) => pair.moving))) {
     const box = boundsOf(meshOf.get(m)!);
     corners.set(m, Array.from({ length: 8 }, (_, k) => [box.min[0] + (k & 1 ? box.max[0] - box.min[0] : 0), box.min[1] + (k & 2 ? box.max[1] - box.min[1] : 0), box.min[2] + (k & 4 ? box.max[2] - box.min[2] : 0)] as V));
   }
@@ -570,7 +591,12 @@ export function* firstContactSteps(assembly: Assembly, poseOf: PoseOf, parts: re
       const result = interference(placed(pair.moving, posed.poses), placed(pair.other, posed.poses));
       if (result.verdict === "crossing" || result.nested) return { crossing: pair, d: 0, poses: posed.poses, posed };
     }
-    let d = Infinity;
+    for (const pair of seatPairs) {
+      const result = interference(placed(pair.moving, posed.poses), placed(pair.other, posed.poses), { toleranceMm: pair.depth });
+      if (result.verdict === "crossing" || result.nested) return { crossing: { moving: pair.moving, other: pair.other }, d: 0, poses: posed.poses, posed };
+    }
+    // A seat pair always touches: it bounds the step by its depth, not by its distance.
+    let d = seatPairs.length ? Math.min(...seatPairs.map((pair) => pair.depth)) : Infinity;
     for (const pair of pairs) d = Math.min(d, meshDistance(placed(pair.moving, posed.poses), placed(pair.other, posed.poses)));
     return { crossing: null, d, poses: posed.poses, posed };
   };

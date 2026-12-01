@@ -332,7 +332,9 @@ export function bindChrome() {
         if (!assembly.springs?.some((s) => s.spring === id)) continue;
         const solved = solveSprings(assembly, poseOf, springOf);
         const row = solved.springs.find((s) => s.spring === id);
-        if (row) return row.length;
+        // Typed to 0.01 mm, a length at the stop would round under it and be refused: it is rounded up to the first
+        // hundredth that prints.
+        if (row) return Math.max(Math.round(row.length * 100) / 100, Math.ceil((row.stopLength + 1e-4) * 100) / 100);
       }
       return null;
     },

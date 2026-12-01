@@ -111,6 +111,25 @@ export function springMinClearLength(wire: number, diameter: number, coils: numb
       : active * minClearPitch + 2 * wire;
 }
 
+/**
+ * The length where a seated spring stops a move (docs/plan-spring.md §3): its solid height, or the length where its tilted
+ * active coils touch (`springMinClearLength`) when that is longer, which it is for every helix by a little (0.004 mm on
+ * the plan's valve spring, over 2 mm on a squat spring of 100 coils). Coils are never drawn crossing.
+ */
+export function springStopLength(params: Pick<SpringParams, "wire" | "diameter" | "coils" | "ends">): number {
+  return Math.max(springSolidHeight(params.wire, params.coils, params.ends), springMinClearLength(params.wire, params.diameter, params.coils, params.ends));
+}
+
+/**
+ * The root of a spring's solid at `length` for an exact check (docs/plan-spring.md §4): its own numbers, with that
+ * length (kept just above its stop and no longer than its free length) as its print length, standing on z = 0 as the
+ * mesher draws it. Assembly exports at a pose's length build the same way.
+ */
+export function springRootAt(params: SpringParams, length: number): Record<string, unknown> {
+  const printLength = Math.min(params.freeLength, Math.max(length, springStopLength(params) + 1e-4));
+  return { primitive: "part", partKind: "spring", origin: [0, 0, 0], size: [0, 0, 0], radius: 0, height: 0, turn: [0, 0, 0], wire: params.wire, diameter: params.diameter, coils: params.coils, ends: params.ends, hand: params.hand, freeLength: params.freeLength, printLength, ...(params.rate !== undefined ? { rate: params.rate } : {}) };
+}
+
 export function springPitch(wire: number, coils: number, ends: SpringEnds, length: number): number {
   const n = springActiveCoils(coils, ends);
   if (ends === "open") return (length - wire) / n;

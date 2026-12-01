@@ -273,6 +273,28 @@ export function midThickness(solid: ParsedSolid, plane: { normal: Vec3; point: V
 }
 
 /**
+ * A spring's seat from a click (docs/plan-spring.md §7), with the same snapping Close a loop uses: a planar face snaps
+ * to the circular edge or hole the click is in (a spring over a stem, in a counterbore), else keeps the point clicked,
+ * and either way the seat lies on the face, with the face's normal for the lean line. A cylinder's wall seats on its
+ * axis, level with the click. Null when the face is neither.
+ */
+export function pickSeatFace(solid: ParsedSolid, face: number, hit: Vec3): { at: Vec3; normal: Vec3; snapped: boolean } | null {
+  const row = solid.faces[face];
+  if (!row) return null;
+  const loop = pickLoopFace(solid, face, hit);
+  if (row.surface === "cylinder") {
+    if (!loop) return null;
+    const axis = unit(loop.axis);
+    if (!axis) return null;
+    return { at: add(loop.at, scale(axis, dot(sub(hit, loop.at), axis))), normal: axis, snapped: true };
+  }
+  const plane = facePlane(solid, face);
+  if (!plane) return null;
+  const onFace = (point: Vec3) => add(point, scale(plane.normal, -dot(sub(point, plane.point), plane.normal)));
+  return loop ? { at: onFace(loop.at), normal: plane.normal, snapped: true } : { at: onFace(hit), normal: plane.normal, snapped: false };
+}
+
+/**
  * What a click picked. A cylinder is itself. A planar face snaps to the nearest circular edge that
  * bounds it, when the hit is inside that circle or within 1 mm of it. Anything else is null, and
  * the click keeps today's refusal.
