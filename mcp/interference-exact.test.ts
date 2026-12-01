@@ -38,7 +38,7 @@ function check(name: string, ok: boolean, detail = "") {
   console.error(`FAIL ${name}${detail ? ` ${detail}` : ""}`);
 }
 
-type Pair = { a: string; b: string; verdict: string; exact?: boolean; volumeMm3?: number; overlapMm?: { min: number[]; max: number[] }; nested?: boolean; note?: string };
+type Pair = { a: string; b: string; verdict: string; gapMm?: number; exact?: boolean; volumeMm3?: number; overlapMm?: { min: number[]; max: number[] }; nested?: boolean; note?: string };
 type Reply = { [key: string]: unknown; pairs?: Pair[] };
 const session = new Session(loadEngineWorker(root));
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Reply;
@@ -62,9 +62,33 @@ async function pinIn(radius: number): Promise<{ pin: string; pair: Pair | undefi
   return { pin, pair: find(reply.pairs ?? []), cheap: find(mesh.pairs ?? []), reply };
 }
 
-const fits = await pinIn(2.9);
-check("a 5.8 mm pin in the 6 mm hole is measured", fits.reply.ok === true && fits.reply.pass === "exact", JSON.stringify(fits.reply));
-check("and shares no volume", fits.pair?.exact === true && fits.pair.volumeMm3 === 0 && fits.pair.verdict === "touch", JSON.stringify(fits.pair));
+// A touch is contact (7.9.1): a 5.8 mm pin in the 6 mm hole stands 0.1 mm off its wall, so it is clear by both passes,
+// counted in clearPairs and not listed. A 5.94 mm pin, 0.03 mm off the wall, is within the 0.05 mm tolerance: a touch,
+// with its gap, and the exact pass measures it at no common volume.
+const loose = await pinIn(2.9);
+check("a 5.8 mm pin in the 6 mm hole is clear: 0.1 mm off its wall", loose.reply.ok === true && loose.reply.pass === "exact" && loose.pair === undefined && loose.cheap === undefined && Number(loose.reply.clearPairs) >= 1, JSON.stringify(loose.reply));
+const fits = await pinIn(2.97);
+check("a 5.94 mm pin in the 6 mm hole touches by the mesh, its gap within the tolerance", fits.cheap?.verdict === "touch" && typeof fits.cheap.gapMm === "number" && fits.cheap.gapMm <= 0.05, JSON.stringify(fits.cheap));
+check("and is measured, sharing no volume", fits.reply.ok === true && fits.pair?.exact === true && fits.pair.volumeMm3 === 0 && fits.pair.verdict === "touch", JSON.stringify(fits.pair));
+
+// Two parts whose boxes overlap but which are nowhere near each other: a block in the open corner of an L, 10 mm from
+// either arm. The mesh pass alone used to list them as a touch.
+{
+  const ell = String((await call("solid_new", { primitive: "box", dx: 60, dy: 60, dz: 10 })).object);
+  const notch = { kind: "boolean", op: "cut", primitive: "box", dx: 45, dy: 45, dz: 20, centre: [7.5, 7.5, 5] };
+  await call("model_probe", { object: ell, op: notch });
+  check("an L of two 15 mm arms is cut", (await call("model_apply", { object: ell, op: notch })).ok === true);
+  const block = String((await call("solid_new", { primitive: "box", dx: 10, dy: 10, dz: 10 })).object);
+  const placed = await call("model_place", { object: block, to: ell, x: 0, y: 0, z: 0 });
+  check("a 10 mm block stands in the L's open corner", placed.ok === true, JSON.stringify(placed));
+  const apart = await call("model_check", { object: block, interference: true });
+  const listed = (apart.pairs ?? []).find((row) => [row.a, row.b].includes(block) && [row.a, row.b].includes(ell));
+  check("a block 10 mm from both arms is clear, not a touch", apart.ok === true && listed === undefined && Number(apart.clearPairs) >= 1, JSON.stringify(apart));
+  const exactApart = await call("model_check", { object: block, interference: true, exact: true });
+  check("and the exact pass does not list it either", exactApart.ok === true && !(exactApart.pairs ?? []).some((row) => [row.a, row.b].includes(block) && [row.a, row.b].includes(ell)), JSON.stringify(exactApart.pairs));
+  await call("object_remove", { object: block });
+  await call("object_remove", { object: ell });
+}
 
 const wide = await pinIn(3.5);
 const ring = Math.PI * (3.5 ** 2 - 3 ** 2) * 10;

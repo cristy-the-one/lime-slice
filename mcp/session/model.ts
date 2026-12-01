@@ -34,7 +34,7 @@ import { typedDir, typedPoint, typedView } from "../../src/modeling/typed-view.t
 import { gearPairRows, gearsInTree } from "../../src/gear-pair.ts";
 import { CONTACT_MM, exactVerdict, interference, MESH_TOLERANCE_MM, SLIVER_MM3 } from "../../src/interference.ts";
 import { assemblyOf, drives, solveAssembly, type Assembly } from "../../src/assembly.ts";
-import { firstContactSteps, KERNEL_CALLS, kernelContact, pairClearance, type ContactPart, type KernelVerdict } from "../../src/contact.ts";
+import { firstContactSteps, KERNEL_CALLS, kernelContact, meshDistance, pairClearance, type ContactPart, type KernelVerdict } from "../../src/contact.ts";
 import { trainTurn } from "../../src/gear-train.ts";
 import { featureSolidInModel } from "../../src/model-features.ts";
 import { ensureMeshes, noteTreeCall } from "./mesh-end.ts";
@@ -589,7 +589,11 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
       const a = members[i]!;
       const b = members[j]!;
       const result = interference(a, b, { toleranceMm });
-      if (result.verdict === "clear") {
+      // The mesh pass answers touch for any pair whose boxes meet and whose triangles do not cross. A touch here is
+      // contact: the meshes come within toleranceMm of each other. Two parts whose boxes meet but whose meshes stay
+      // farther apart (a pin in a corner of an L, a part across a gap) are clear.
+      const gapMm = result.verdict === "touch" && !result.nested ? meshDistance(a, b) : 0;
+      if (result.verdict === "clear" || gapMm > toleranceMm) {
         clear += 1;
         continue;
       }
@@ -599,6 +603,7 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
         names: [shownName(a.part.name), shownName(b.part.name)],
         verdict: result.verdict,
         ...(result.nested ? { nested: true } : {}),
+        ...(result.verdict === "touch" && !result.nested ? { gapMm: Math.round(gapMm * 1e4) / 1e4 } : {}),
         ...(result.at ? { atMm: result.at.map((v) => Math.round(v * 100) / 100) } : {}),
       });
     }
@@ -613,7 +618,7 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
     clearPairs: clear,
     note: crossing > 0
       ? `${crossing} pair${crossing === 1 ? "" : "s"} share volume by the mesh: the meshes overlap deeper than ${toleranceMm} mm. Nothing is blocked: a press fit is meant to cross.`
-      : `No pair shares volume by the mesh. A touch is faces or edges resting on each other, or meshes that overlap no deeper than ${toleranceMm} mm.`,
+      : `No pair shares volume by the mesh. A touch is two parts whose meshes come within ${toleranceMm} mm of each other (gapMm) or overlap no deeper than that: faces or edges resting on each other. Parts farther apart are clear.`,
   };
 }
 
