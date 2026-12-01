@@ -45,7 +45,7 @@ sources:
 
 Playwright's `testDir` is `e2e`, timeout 90 seconds, base URL `http://127.0.0.1:43117`. The default storage state sets auto-slice off.[^pw] `CLAUDE.md` says UI tests are Playwright, headless Chromium, never Edge or Chrome.[^claude]
 
-The Rust toolchain file pins channel 1.88.0 and includes clippy.[^rust] `CLAUDE.md` says local Rust builds use `CARGO_BUILD_JOBS=4`, and that the owner's OCCT tree for `lime-model-occt` is `C:\Users\marius\.lime-slice\occt-8.0.2`.[^claude] CI's "MCP server against real Open CASCADE" step sets `CARGO_BUILD_JOBS` to `"2"`.[^ci]
+The Rust toolchain file pins channel 1.88.0 and includes clippy.[^rust] `CLAUDE.md` says local Rust builds use `CARGO_BUILD_JOBS=4`, and that the OCCT tree for `lime-model-occt` is `D:\occt-8.0.2`, outside the user profile.[^claude] CI's "MCP server against real Open CASCADE" step sets `CARGO_BUILD_JOBS` to `"2"`.[^ci]
 
 # CI jobs
 
