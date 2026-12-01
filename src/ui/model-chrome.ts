@@ -2893,8 +2893,10 @@ function onHandleDrag(drag: HandleDrag) {
     setLastPathPoint([drag.values[0] ?? 0, drag.values[1] ?? 0, drag.values[2] ?? 0]);
     paintPathList();
   }
+  // A spring's length knob writes its field as a person typing it would: the length is then theirs, not the default.
+  // A drag of wire, mean diameter or coils re-derives an untouched free length, as typing those does.
   for (const field of drag.handle.fields) {
-    if (field === "modelPartLength" || field === "modelPartDiameter" || field === "modelPartBore" || field === "modelPartFreeLength" || field === "modelPartPrintLength") {
+    if (field === "modelPartFreeLength" || field === "modelPartPrintLength") {
       const el = document.querySelector<HTMLInputElement>(`#${field}`);
       if (el) el.dataset.touched = "1";
     }
@@ -3189,7 +3191,7 @@ let ghostMesh: { key: string; mesh: Float32Array } | null = null;
 
 function meshFor(spec: PrimitiveSpec): Float32Array {
   const key = JSON.stringify({ ...spec, origin: null, turn: null });
-  if (ghostMesh?.key !== key) ghostMesh = { key, mesh: primitiveMesh(spec) };
+  if (ghostMesh?.key !== key) ghostMesh = { key, mesh: primitiveMesh(spec, { preview: true }) };
   return ghostMesh.mesh;
 }
 

@@ -14991,9 +14991,10 @@ TopoDS_Shape make_spring(
             try {
                 retry->Build(deadline_range(watch));
             } catch (const Standard_Failure& failure) {
-                if (failure.GetMessageString() && std::string(failure.GetMessageString()) == kInternalError) {
-                    throw;
-                }
+                // A fault inside Open CASCADE (FaultScope's kInternalError) is thrown on; any other failure of a
+                // retry keeps the best build so far and tries the next tier.
+                const char* message = failure.what();
+                if (message != nullptr && std::strstr(message, kInternalError) != nullptr) throw;
                 continue;
             }
             if (past_deadline()) {

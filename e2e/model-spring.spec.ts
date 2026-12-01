@@ -78,6 +78,33 @@ test("the Part card makes a compression spring, previews live sizing and print l
   // Dragging the +Z free-length knob on an untouched spring marks it touched and grows the ghost
   await page.locator("#modelPartCoils").fill("6");
   await expect(page.locator("#modelPartFreeLength")).toHaveValue("15.33");
+
+  // Dragging the Coils knob outward re-derives the untouched free length from the new coil count, as typing does
+  await expect(page.locator("#model")).toHaveAttribute("data-handle-seat", /part-coils:/);
+  const coilsDrag = await page.evaluate(() => {
+    const model = document.querySelector("#model")!;
+    const box = model.getBoundingClientRect();
+    const entry = (model.getAttribute("data-handle-seat") ?? "").split(" ").find((item) => item.startsWith("part-coils:"));
+    const [gx, gy, gw, gh] = (model.getAttribute("data-ghost-screen") ?? "").split(",").map(Number);
+    if (!entry || !Number.isFinite(gx)) return null;
+    const [x, y] = entry.split(":")[1]!.split(",").map(Number);
+    const out = [x! - (gx! + gw! / 2), y! - (gy! + gh! / 2)];
+    const len = Math.hypot(out[0]!, out[1]!) || 1;
+    return { x: box.x + x!, y: box.y + y!, ux: out[0]! / len, uy: out[1]! / len };
+  });
+  expect(coilsDrag).not.toBeNull();
+  await page.mouse.move(coilsDrag!.x, coilsDrag!.y);
+  await page.mouse.down();
+  await page.mouse.move(coilsDrag!.x + coilsDrag!.ux * 80, coilsDrag!.y + coilsDrag!.uy * 80, { steps: 8 });
+  await page.mouse.up();
+  const draggedCoils = Number(await page.locator("#modelPartCoils").inputValue());
+  expect(draggedCoils).toBeGreaterThan(6);
+  const derivedFree = Math.round(((draggedCoils - 2) * (10 / 3) + 2) * 100) / 100;
+  await expect(page.locator("#modelPartFreeLength")).toHaveValue(String(derivedFree));
+  const coilsGhostHeight = Number(((await page.locator("#model").getAttribute("data-ghost")) ?? "").split(" ")[5]);
+  expect(Math.abs(coilsGhostHeight - derivedFree)).toBeLessThan(0.02);
+  await page.locator("#modelPartCoils").fill("6");
+  await expect(page.locator("#modelPartFreeLength")).toHaveValue("15.33");
   await expect(page.locator("#model")).toHaveAttribute("data-handle-seat", /part-free-length:/);
   const knobPos = await page.evaluate(() => {
     const model = document.querySelector("#model")!;

@@ -1,5 +1,6 @@
 import { editPanel, editRefusal, editedOp } from "./model-edit.ts";
 import { springRowText } from "./model-part.ts";
+import { primitiveMesh, type PrimitiveSpec } from "./model-primitive.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
 import { newTree } from "./model-tree.ts";
 import {
@@ -386,6 +387,35 @@ for (const [label, input, needle] of refuseCases) {
     }
     const avgMs = (performance.now() - t0) / runs;
     console.log(`TIMING ts mesher 10-coil closed-ground: ${avgMs.toFixed(2)} ms/frame (${tris} triangles)`);
+  }
+}
+
+// The coarse mesh of a long spring is for the live ghost only: every other caller of primitiveMesh (toolMesh, the
+// tree-file check, the e2e engine mocks) gets the full 48 steps a turn.
+{
+  const spec: PrimitiveSpec = {
+    primitive: "part",
+    partKind: "spring",
+    origin: [0, 0, 0],
+    size: [0, 0, 0],
+    radius: 0,
+    height: 0,
+    turn: [0, 0, 0],
+    wire: 1,
+    diameter: 12,
+    coils: 100,
+    ends: "closed",
+  };
+  const res = resolveSpring({ wire: 1, diameter: 12, coils: 100, ends: "closed" });
+  check("100-coil closed spring resolves", !("reason" in res), JSON.stringify(res));
+  if (!("reason" in res)) {
+    const full = springMesh(res.params, res.params.printLength).length;
+    const plain = primitiveMesh(spec).length;
+    const preview = primitiveMesh(spec, { preview: true }).length;
+    check("primitiveMesh of a 100-coil spring has the full 48 steps a turn", plain === full, `${plain} vs ${full}`);
+    check("the ghost preview of a 100-coil spring is coarser", preview > 0 && preview < full, `${preview} vs ${full}`);
+    const short = { ...spec, coils: 10 };
+    check("a 10-coil spring's preview is not coarsened", primitiveMesh(short, { preview: true }).length === primitiveMesh(short).length);
   }
 }
 
