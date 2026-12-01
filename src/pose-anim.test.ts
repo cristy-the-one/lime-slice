@@ -295,6 +295,36 @@ const pinion = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Pinion: 0 } }, { 
 if ("issues" in pinion) throw new Error(JSON.stringify(pinion.issues));
 const rackTravel = pinion.frames.at(-1)!.assembly.members.find((row) => row.object === "rack")!.joint;
 assert.ok(rackTravel?.kind === "slide" && Math.abs((rackTravel.travel ?? 0) - 1) < 1e-6, JSON.stringify(rackTravel));
+// A slide that drives a coupling and is driven by none (a tappet that lifts its valve one to one) takes keys in mm and
+// carries its train; the slide it drives keeps the refusal, and the sentence names what drives it, not a pinion.
+{
+  const valveRig: Assembly = { id: "valves", name: "Valves", members: [
+    { object: "block", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: "tappet", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0, min: 0, max: 8 } },
+    { object: "valve", parent: "block", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0, min: 0, max: 8 } },
+  ], couplings: [{ driver: "tappet", driven: "valve", ratio: 1, kind: "ratio", names: ["Tappet", "Valve"], on: ["slide", "slide"] }] };
+  const valveParts: AnimationPart[] = [{ object: "block", name: "Block" }, { object: "tappet", name: "Tappet" }, { object: "valve", name: "Valve" }];
+  const travelIn = (sampled: ReturnType<typeof sampleAnimation>, frame: number, id: string) => {
+    if ("issues" in sampled) throw new Error(JSON.stringify(sampled.issues));
+    const joint = sampled.frames[frame]!.assembly.members.find((row) => row.object === id)!.joint;
+    return joint?.kind === "slide" ? joint.travel ?? 0 : NaN;
+  };
+  const lifted = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 1, set: { Tappet: 6 } }] }, valveRig, poseOf, valveParts, { interference: false });
+  assert.ok(!("issues" in lifted), `a driving slide is keyed in mm: ${JSON.stringify("issues" in lifted ? lifted.issues : "")}`);
+  assert.ok(Math.abs(travelIn(lifted, 2, "tappet") - 3) < 1e-6 && Math.abs(travelIn(lifted, 4, "tappet") - 6) < 1e-6, "the tappet's travel follows its keys");
+  assert.ok(Math.abs(travelIn(lifted, 4, "valve") - 6) < 1e-6, "the valve it drives follows it one to one");
+  const rested = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 5 } }, { t: 1, rest: true }] }, valveRig, poseOf, valveParts, { interference: false });
+  assert.ok(Math.abs(travelIn(rested, 4, "tappet")) < 1e-6, "rest takes a driving slide back to 0");
+  const valveKey = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Valve: 2 } }] }, valveRig, poseOf, valveParts, { interference: false });
+  assert.ok("issues" in valveKey && valveKey.issues.some((issue) => issue.reason === "Valve: A slide driven by a coupling moves with Tappet: key Tappet."), JSON.stringify(valveKey));
+  const winchRig: Assembly = { id: "hoist", name: "Hoist", members: [
+    { object: "frame", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: "drum", parent: "frame", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [1, 0, 0], angle: 0 } },
+    { object: "load", parent: "frame", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0 } },
+  ], couplings: [{ driver: "drum", driven: "load", ratio: 2 * Math.PI * 5 / 360, kind: "winch", names: ["Drum", "Load"], on: ["hinge", "slide"], radius: 5, wind: "in" }] };
+  const winchKey = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Load: 2 } }] }, winchRig, poseOf, [{ object: "frame", name: "Frame" }, { object: "drum", name: "Drum" }, { object: "load", name: "Load" }], { interference: false });
+  assert.ok("issues" in winchKey && winchKey.issues.some((issue) => issue.reason === "Load: A slide driven by a coupling moves with Drum: key Drum."), JSON.stringify(winchKey));
+}
 console.log("pose animation: interpolation, holds, names, validation, slerp and reach ok");
 
 // --- Where frames fall (6.8.0): frame k at exactly k / fps, from 0 to the first grid time at or after the end. The
