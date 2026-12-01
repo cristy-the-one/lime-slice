@@ -514,6 +514,127 @@ fn a_flat_overhang_on_a_bed_stands_on_nothing() {
     assert!(shelf.iter().all(|p| p.mm > 300.0), "{part:?}");
 }
 
+/// A T in the side view: a 4 mm stem and a 20 mm wide shelf at Z 10 to 12,
+/// 20 mm across.
+fn shelf_t() -> String {
+    profile_stl(
+        &[
+            [8.0, 0.0],
+            [12.0, 0.0],
+            [12.0, 10.0],
+            [20.0, 10.0],
+            [20.0, 12.0],
+            [0.0, 12.0],
+            [0.0, 10.0],
+            [8.0, 10.0],
+        ],
+        20.0,
+    )
+}
+
+/// The check on a plate of `stls`, 90 mm apart along X, printed in `order`,
+/// and the G-code.
+fn plate_hold(stls: &[String], order: &str) -> (PartHold, String) {
+    let (hold, gcode) = plate_slice(stls, order, true);
+    (hold.expect("asked for partHold"), gcode)
+}
+
+/// The plate sliced with the check when `check`, and its G-code.
+fn plate_slice(stls: &[String], order: &str, check: bool) -> (Option<PartHold>, String) {
+    let objects: Vec<Value> = stls
+        .iter()
+        .enumerate()
+        .map(|(i, stl)| {
+            let mesh = lime_slice_core::load_slice_mesh_tol("part.stl", stl.as_bytes(), true, 0.0)
+                .unwrap();
+            let (min, max) = mesh.bounds().unwrap();
+            let pivot = [
+                (min[0] + max[0]) * 0.5,
+                (min[1] + max[1]) * 0.5,
+                (min[2] + max[2]) * 0.5,
+            ];
+            json!({
+                "id": format!("o{i}"),
+                "filename": "part.stl",
+                "dataB64": base64::engine::general_purpose::STANDARD.encode(stl.as_bytes()),
+                "pose": {
+                    "rotation": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+                    "pivot": pivot,
+                    "translation": [40.0 + 90.0 * i as f64, 110.0, pivot[2] - min[2]],
+                },
+            })
+        })
+        .collect();
+    let mut body = json!({
+        "blend": { "mode": "single", "strategy": "speed" },
+        "layerHeight": 0.2,
+        "lineWidth": 0.45,
+        "baseline": false,
+        "compare": false,
+        "includePreview": false,
+        "includeGcode": true,
+        "partHold": check,
+        "objects": objects,
+        "printOrder": order,
+    });
+    if order == "sequential" {
+        body["sequentialGantryMm"] = json!(30.0);
+        body["sequentialClearanceMm"] = json!(30.0);
+    }
+    let request: SliceRequest = serde_json::from_value(body).unwrap();
+    let response = slice_request(&request, Job::default()).unwrap();
+    assert!(response.sanity.ok, "{:?}", response.sanity.notes);
+    (response.part_hold, response.gcode)
+}
+
+/// On a plate printed one object at a time, the layer printed before the
+/// second object's first is the first object's top. The check read it as the
+/// layer under that first layer, and counted it all as standing on nothing:
+/// two 20 mm boxes gave 1.7 times the unheld bead of the same plate printed
+/// all at once. Each object's layers stand on their own stack now. The two
+/// orders print the same beads; the totals may differ by the 1 to 3 % that
+/// moving a part on the plate gives, since infill is laid in bed coordinates.
+#[test]
+fn objects_printed_one_at_a_time_stand_on_their_own_stacks() {
+    let boxes = vec![profile_stl(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 20.0); 2];
+    let (together, _) = plate_hold(&boxes, "all-at-once");
+    let (apart, gcode) = plate_hold(&boxes, "sequential");
+    assert!(gcode.contains(";OBJECT:"), "a plate of two objects");
+    // A measure: the plate prints the same without it.
+    assert_eq!(gcode, plate_slice(&boxes, "sequential", false).1);
+    assert!(together.unheld_mm > 0.0, "{together:?}");
+    assert!(
+        (apart.unheld_mm - together.unheld_mm).abs() <= 0.03 * together.unheld_mm,
+        "all at once {:.1} mm, one at a time {:.1} mm\n{apart:?}",
+        together.unheld_mm,
+        apart.unheld_mm
+    );
+    assert!(
+        apart.worst_layers.iter().all(|l| l.at[2] > 1.0),
+        "a first layer stands on the bed: {apart:?}"
+    );
+}
+
+/// The second object's real overhang still counts, one object at a time:
+/// the T's shelf at Z 10, both sides of the stem, and nothing on its first
+/// layer.
+#[test]
+fn an_overhang_on_the_second_object_still_stands_on_nothing() {
+    let box_20 = profile_stl(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 20.0);
+    let (part, _) = plate_hold(&[box_20, shelf_t()], "sequential");
+    let shelf: Vec<_> = part
+        .largest
+        .iter()
+        .filter(|p| (p.at[2] - 10.2).abs() < 0.05 && p.at[0] > 100.0)
+        .collect();
+    assert_eq!(shelf.len(), 2, "{part:?}");
+    assert!(shelf.iter().all(|p| p.mm > 300.0), "{part:?}");
+    assert!(
+        part.largest.iter().all(|p| p.at[2] > 1.0),
+        "a first layer stands on the bed: {part:?}"
+    );
+}
+
 #[test]
 fn the_check_leaves_the_gcode_alone() {
     let stl = wall_and_arm(45.0);

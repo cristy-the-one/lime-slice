@@ -654,6 +654,7 @@ mod tests {
             .map(|(i, beads)| HoldLayer {
                 index: i,
                 z: 0.2 * (i + 1) as f64,
+                starts_stack: i == 0,
                 beads: beads
                     .iter()
                     .map(|(k, p)| (*k, p.as_slice(), [0.0, 0.0], 0.0))

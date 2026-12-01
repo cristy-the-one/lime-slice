@@ -274,6 +274,10 @@ impl HoldRule {
 pub(crate) struct HoldLayer<'a> {
     pub index: usize,
     pub z: f64,
+    /// The first layer of an object stack: the plate's first layer, and on a
+    /// plate printed one object at a time, each object's first. It stands on
+    /// the bed, and nothing under it holds a bead of the layers above it.
+    pub starts_stack: bool,
     pub beads: Vec<HoldBead<'a>>,
 }
 
@@ -531,6 +535,7 @@ fn plate_hold_layers<'a>(
         .map(|l| HoldLayer {
             index: l.index,
             z: l.z,
+            starts_stack: l.own == 0,
             beads: l
                 .paths()
                 .map(|(object, p)| {
@@ -565,6 +570,19 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
         .collect();
     let (across, uphill, downhill, neighbour) = rule.reach();
     let half = rule.half_bead;
+    // The first layer of each layer's object stack. Everything that can hold
+    // a bead lies in its own stack: on a plate printed one object at a time,
+    // the layer printed before an object's first is another object's top.
+    let base: Vec<usize> = layers
+        .iter()
+        .enumerate()
+        .scan(0, |start, (i, l)| {
+            if i == 0 || l.starts_stack {
+                *start = i;
+            }
+            Some(*start)
+        })
+        .collect();
     // A bridged run's ends hold on a bead width of path, less one sample
     // step, since samples fall where they fall.
     let anchor = 2.0 * half - HOLD_STEP_MM;
@@ -580,20 +598,21 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
         if bead_height <= 0.0 {
             return Some([li - 1, li - 1]);
         }
-        if bottom < layers[0].z - tolerance {
+        let first = base[li];
+        if bottom < layers[first].z - tolerance {
             return None;
         }
         let gap = |j: usize| (layers[j].z - bottom).abs();
-        let near = (0..li)
+        let near = (first..li)
             .rev()
             .take_while(|&j| layers[j].z >= bottom - tolerance)
             .filter(|&j| gap(j) <= tolerance)
             .min_by(|&a, &b| gap(a).total_cmp(&gap(b)))
             .unwrap_or(li - 1);
-        let deep = (0..li)
+        let deep = (first..li)
             .rev()
             .find(|&j| layers[j].z <= bottom + HOLD_Z_EPS_MM)
-            .unwrap_or(0);
+            .unwrap_or(first);
         Some([near, deep])
     };
     // Whether anything holds sample `s` on layer `li`; adds it to `strict`
@@ -602,7 +621,7 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
         let on_belt = rule
             .belt
             .is_some_and(|f| f.lab(s.x, s.y, z)[2] <= HOLD_BELT_MM);
-        if li == 0 || on_belt {
+        if li == base[li] || on_belt {
             return true;
         }
         // A bead taller than its layer stands on the layer under its
@@ -623,7 +642,7 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
         if under(&part_rows, lo, hi, across) || under(&support_rows, lo, hi, across) {
             return true;
         }
-        (1..=(rule.gap_layers + 1).min(below + 1)).any(|k| {
+        (1..=(rule.gap_layers + 1).min(below + 1 - base[li])).any(|k| {
             let drift = rule.drift(z - layers[below + 1 - k].z);
             support_rows[below + 1 - k].hit(s.x, s.y - uphill, s.y + drift + uphill, across)
         })
@@ -737,6 +756,11 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
         for dl in 0..=1 {
             for dx in -1..=1 {
                 for dy in -1..=1 {
+                    // A patch does not climb from one object's top into
+                    // the next object's first layer.
+                    if dl == 1 && base.get(li + 1) != Some(&base[li]) {
+                        continue;
+                    }
                     if let Some(&j) = slot.get(&(li + dl, cx + dx, cy + dy)) {
                         let (a, b) = (find(&mut parent, i), find(&mut parent, j));
                         if a != b {
@@ -985,6 +1009,7 @@ pub fn audit_slice(
         .map(|(i, l)| HoldLayer {
             index: i,
             z: l.z,
+            starts_stack: i == 0,
             beads: l
                 .paths
                 .iter()
@@ -1267,6 +1292,7 @@ mod tests {
             .map(|(i, beads)| HoldLayer {
                 index: i,
                 z: 0.2 * (i + 1) as f64,
+                starts_stack: i == 0,
                 beads: beads
                     .iter()
                     .map(|(k, p)| (*k, p.as_slice(), [0.0, 0.0], 0.0))
@@ -1427,6 +1453,7 @@ mod tests {
             .map(|(i, (z, beads))| HoldLayer {
                 index: i,
                 z: *z,
+                starts_stack: i == 0 || *z < stack[i - 1].0,
                 beads: beads
                     .iter()
                     .map(|(k, p, h)| (*k, p.as_slice(), [0.0, 0.0], *h))
@@ -1506,6 +1533,41 @@ mod tests {
             (0.48, vec![walls(), sparse(0.16)]),
         ]);
         assert_eq!(hold.unheld_mm, 0.0, "{hold:?}");
+    }
+
+    /// Two object stacks, one printed after the other: the second starts
+    /// back at the bed, under the first one's top. Its first layer stands on
+    /// the bed, its second on its first, and its tall bead on its own infill
+    /// three layers down, never on the first object's.
+    #[test]
+    fn a_second_object_stack_stands_on_the_bed_and_on_itself() {
+        let far = |kind: PathKind, h: f64| (kind, vec![[50.0, 0.0], [60.0, 0.0]], h);
+        let hold = tall_check(&[
+            (0.2, vec![walls(), sparse(0.0)]),
+            (0.4, vec![walls(), sparse(0.0)]),
+            (0.6, vec![walls(), sparse(0.0)]),
+            (
+                0.2,
+                vec![far(PathKind::Outer, 0.0), far(PathKind::Sparse, 0.0)],
+            ),
+            (0.4, vec![far(PathKind::Outer, 0.0)]),
+            (
+                0.6,
+                vec![far(PathKind::Outer, 0.0), far(PathKind::Sparse, 0.4)],
+            ),
+        ]);
+        assert_eq!(hold.unheld_mm, 0.0, "{hold:?}");
+        // The same second stack with no infill under its tall bead: that bead
+        // stands on nothing, though the first stack has infill at that height.
+        let hold = tall_check(&[
+            (0.2, vec![(PathKind::Outer, line(0.0), 0.0), sparse(0.0)]),
+            (0.4, vec![(PathKind::Outer, line(0.0), 0.0), sparse(0.0)]),
+            (0.2, vec![walls()]),
+            (0.4, vec![walls()]),
+            (0.6, vec![walls(), sparse(0.4)]),
+        ]);
+        assert!((hold.unheld_mm - 10.0).abs() < 1e-9, "{hold:?}");
+        assert_eq!(hold.largest[0].layers, [4, 4], "{hold:?}");
     }
 
     #[test]
