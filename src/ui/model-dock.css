@@ -376,6 +376,7 @@ html:not(.layout-compact) .model-dock .model-stress .model-params-main { padding
 .model-fields > .model-gear-more,
 .model-fields > .model-part-row,
 .model-fields > .model-part-more { grid-column: 1 / -1; margin: 0; }
+.model-fields > .model-part-current-btn { grid-column: span 2; align-self: end; }
 .model-part-row { color: var(--text-dim); }
 .model-gear-more[hidden] { display: none; }
 .stress-label { margin: 0; font-weight: 600; }

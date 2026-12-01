@@ -1,4 +1,6 @@
-import { editRefusal } from "./model-edit.ts";
+import { editPanel, editRefusal, editedOp } from "./model-edit.ts";
+import { springRowText } from "./model-part.ts";
+import { IDENTITY_POSE } from "./model-space.ts";
 import { newTree } from "./model-tree.ts";
 import {
   resolveSpring,
@@ -203,7 +205,7 @@ for (const [label, input, needle] of refuseCases) {
   }
 }
 
-// 5. Model Edit disabled with reason until Milestone 2
+// 5. Model Edit enabled in Milestone 2: editRefusal is null, editPanel populates all spring fields, springRowText formats sizing
 {
   const tree = newTree(
     "spring-edit-test",
@@ -221,14 +223,46 @@ for (const [label, input, needle] of refuseCases) {
         diameter: 15,
         coils: 5,
         ends: "closed-ground",
+        hand: "left",
         freeLength: 24,
+        printLength: 21,
+        rate: 9.5,
       },
     },
     "Valve spring",
     null,
   );
   const why = editRefusal(tree, 0);
-  check("editRefusal disables editing a spring root with a reason", why !== null && why.includes("no edit panel"), String(why));
+  check("editRefusal allows editing a spring root", why === null, String(why));
+  const op = editedOp(tree, 0);
+  check("editedOp returns spring root op", op !== null);
+  if (op) {
+    const panel = editPanel(op, IDENTITY_POSE, [0, 0, 0]);
+    check(
+      "editPanel populates spring choices and fields",
+      panel.partKind === "spring" &&
+        panel.ends === "closed-ground" &&
+        panel.hand === "left" &&
+        panel.printTyped === true &&
+        panel.fields.modelPartWire === 1.8 &&
+        panel.fields.modelPartDiameter === 15 &&
+        panel.fields.modelPartCoils === 5 &&
+        panel.fields.modelPartFreeLength === 24 &&
+        panel.fields.modelPartPrintLength === 21 &&
+        panel.fields.modelPartRate === 9.5,
+      JSON.stringify(panel),
+    );
+  }
+  const rowText = springRowText({ partKind: "spring", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24, height: 0 });
+  check(
+    "springRowText includes sizing and disclaimer",
+    rowText.includes("3 active coils") &&
+      rowText.includes("solid 9.00 mm") &&
+      rowText.includes("min 9.54 mm") &&
+      rowText.includes("10.28 N/mm (steel)") &&
+      rowText.includes("not a working one"),
+    rowText,
+  );
 }
 
 // 6. Mesher watertightness, volume, bounds, flat ground caps, guard, and speed

@@ -25,7 +25,7 @@ function isFeatureDrag(tool: ModelTool | null): tool is "pocket" | "boss" | "tex
 // --- end A3 ---
 
 /** A primitive's size fields, whichever kind shows them. New solid and Boolean share them. */
-const SIZE_FIELDS = ["modelDx", "modelDy", "modelDz", "modelTopX", "modelRadius", "modelTopR", "modelTube", "modelInnerR", "modelSides", "modelAcross", "modelHeight", "modelGearTeeth", "modelGearModule", "modelGearBore", "modelGearBoreFlat", "modelGearHub", "modelGearHubH", "modelGearRim", "modelGearBack", "modelPartLength", "modelPartAllowance", "modelPartDiameter", "modelPartBore", "modelPartTaper", "modelPartScrew", "modelPartWidth", "modelPartDepth", "modelPartGauge", "modelPartHoles", "modelPartPitch", "modelPartTeeth", "modelPartGrooves"];
+const SIZE_FIELDS = ["modelDx", "modelDy", "modelDz", "modelTopX", "modelRadius", "modelTopR", "modelTube", "modelInnerR", "modelSides", "modelAcross", "modelHeight", "modelGearTeeth", "modelGearModule", "modelGearBore", "modelGearBoreFlat", "modelGearHub", "modelGearHubH", "modelGearRim", "modelGearBack", "modelPartLength", "modelPartAllowance", "modelPartDiameter", "modelPartBore", "modelPartTaper", "modelPartScrew", "modelPartWidth", "modelPartDepth", "modelPartGauge", "modelPartHoles", "modelPartPitch", "modelPartTeeth", "modelPartGrooves", "modelPartWire", "modelPartCoils", "modelPartFreeLength", "modelPartPrintLength", "modelPartRate"];
 
 /** The fields a mouse can drag, per tool. The panel shows each of them as a number too. */
 export const DRAG_FIELDS: Record<ModelTool, readonly string[]> = {
@@ -416,7 +416,17 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
           knob("part-bore", "modelPartBore", axes[1], "accent", "Bore ⌀", { rate: 2, min: 3 }),
         ];
       }
-      if (kind === "spring") return [];
+      if (kind === "spring") {
+        const back = (v: Vec3): Vec3 => [-v[0], -v[1], -v[2]];
+        return [
+          knob("part-diameter", "modelPartDiameter", axes[0], "accent", "Mean ⌀", { rate: 2, min: 1 }),
+          knob("part-rate", "modelPartRate", back(axes[0]), "accent", "Rate N/mm", { min: 0 }),
+          knob("part-wire", "modelPartWire", axes[1], "accent", "Wire ⌀", { rate: 2, min: 0.1 }),
+          knob("part-coils", "modelPartCoils", back(axes[1]), "accent", "Coils", { min: 1, max: 100 }),
+          knob("part-free-length", "modelPartFreeLength", axes[2], "z", "Free length", { min: 1 }),
+          knob("part-print-length", "modelPartPrintLength", down, "z", "Print mm", { min: 1 }),
+        ];
+      }
       if (kind === "heat-set") {
         return [
           knob("part-diameter", "modelPartDiameter", axes[0], "accent", "Boss ⌀", { rate: 2, min: 0 }),

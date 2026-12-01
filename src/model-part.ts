@@ -219,11 +219,16 @@ export const BRACKET_KINDS: readonly { id: PartKind; label: string }[] = [
   { id: "bracket", label: "L-bracket" },
 ];
 
+export const SPRING_KINDS: readonly { id: PartKind; label: string }[] = [
+  { id: "spring", label: "Spring" },
+];
+
 export const PART_GROUPS: readonly { label: string; kinds: readonly { id: PartKind; label: string }[] }[] = [
   { label: "Fasteners", kinds: PART_KINDS },
   { label: "Fittings", kinds: FITTING_KINDS },
   { label: "Brackets", kinds: BRACKET_KINDS },
   { label: "Pulleys", kinds: PULLEY_KINDS },
+  { label: "Springs", kinds: SPRING_KINDS },
 ];
 
 /** ISO 273 medium clearance, section 4.8. The drilled hole is this plus the allowance. */
@@ -276,7 +281,7 @@ const TABLES: Record<"nut" | "socket" | "hex" | "washer", string> = {
   washer: "ISO 7089 washer table",
 };
 
-const PART_KIND_IDS: readonly string[] = [...PART_KINDS, ...FITTING_KINDS, ...BRACKET_KINDS, ...PULLEY_KINDS].map((entry) => entry.id).concat("spring");
+const PART_KIND_IDS: readonly string[] = [...PART_KINDS, ...FITTING_KINDS, ...BRACKET_KINDS, ...PULLEY_KINDS, ...SPRING_KINDS].map((entry) => entry.id);
 
 export function isPartKind(value: unknown): value is PartKind {
   return typeof value === "string" && PART_KIND_IDS.includes(value);
@@ -973,6 +978,16 @@ export function partRowText(kind: string, nominal: string, article?: string, hol
     return row ? `ISO 273 medium: ${choice} drills ${row.hole} mm, plus allowance.` : "";
   }
   return "";
+}
+
+/** Live sizing summary for a spring on the Model Part card (docs/plan-spring.md §5 & §8). */
+export function springRowText(spec: PartSpec): string {
+  const res = resolveSpring(spec);
+  if ("reason" in res) return "";
+  const { sizing } = res;
+  const rateLabel = sizing.rateFrom === "typed" ? `${sizing.rate.toFixed(2)} N/mm` : `${sizing.rate.toFixed(2)} N/mm (steel)`;
+  const indexNote = sizing.index < 4 || sizing.index > 12 ? " (outside 4–12, hard to wind)" : "";
+  return `${sizing.active} active coils · solid ${sizing.solidHeight.toFixed(2)} mm · min ${sizing.minLength.toFixed(2)} mm · pitch ${sizing.pitch.toFixed(2)} mm (${sizing.helixDeg.toFixed(1)}°) · OD ${formatMm(sizing.outside)} / ID ${formatMm(sizing.inside)} mm · index ${sizing.index.toFixed(2)}${indexNote} · ${rateLabel}. A printed spring is a model of the spring, not a working one.`;
 }
 
 function num(value: unknown): number | undefined {
