@@ -22,14 +22,30 @@ const ON_CURVE_MM: f64 = 1e-3;
 /// Fine enough that a point on the curve is within `ON_CURVE_MM` of the sampled polyline.
 const CHORD_MM: f64 = 5e-4;
 
-/// The part box reaches every point of the surface, checked against points the box never saw: the display mesh,
-/// which is built on a copy of the shape (finer than the plate mesh on curved faces), so its vertices are not among
-/// the mesh vertices the box already takes in. Each vertex lies on the surface, so a box that stops more than a chord
-/// short of one misses part of the shape: macOS 8.0.2's AddOptimal alone stopped 0.051 mm short of this blend's high X.
+/// The finer chord the box is checked against: a fifth of the chord the test meshes at.
+const SAMPLE_CHORD_MM: f64 = CHORD_MM / 5.0;
+
+/// How far a box may stop short of a sampled surface point: the f32 rounding of a coordinate near 25 mm (2e-6 mm) with
+/// room to spare, and fifty times under the chord.
+const BOX_SHORT_MM: f64 = 1e-5;
+
+/// The part box of the geometry alone reaches every sampled point of the surface. The node is written as a LIMEBREP,
+/// which carries no triangulation, and opened quiet under its own key, so the box sees no mesh vertex. The sample is
+/// the display mesh of the original node at a fifth of the test's chord (finer again on curved faces): points on the
+/// surface that no box pass evaluated. A box more than 1e-5 mm short of one misses part of the shape. macOS 8.0.2's
+/// AddOptimal and the 5 x 5 grid stopped 0.051 mm short of this blend's high X (24.448979691836737); the knot-cell
+/// face pass is what reaches 24.5 there. On Windows, with AddOptimal and the grid switched off by hand, the face pass
+/// alone gave 24.500000000000004 and this check passed; with the face pass off too it gave 24.40437658167853 and failed.
 fn assert_box_covers_surface(what: &str, key: &str, node: i64) {
-    let reply = ok(json!({ "call": "refs", "key": key, "node": node }));
+    let saved = ok(json!({ "call": "export", "key": key, "node": node, "format": "brep" }));
+    let bare = format!("{key}-box");
+    ok(json!({ "call": "open", "key": bare, "dataB64": saved["bytesBase64"], "quiet": true }));
+    let reply = ok(json!({ "call": "refs", "key": bare, "node": 0 }));
+    assert!(reply["meshBounds"].is_null(), "{what}: the reopened shape carries a mesh: {reply}");
+    ok(json!({ "call": "close", "key": bare }));
     let bounds = reply["bounds"].as_array().expect("bounds");
-    let shown = ok(json!({ "call": "goto", "key": key, "node": node, "chordMm": CHORD_MM, "meshQuality": "display" }));
+    let shown =
+        ok(json!({ "call": "goto", "key": key, "node": node, "chordMm": SAMPLE_CHORD_MM, "meshQuality": "display" }));
     let positions = decode_f32(shown["display"]["positions"].as_str().unwrap_or_else(|| panic!("{what}: no display mesh")));
     assert!(positions.len() >= 9, "{what}: an empty display mesh");
     let mut low = [f64::INFINITY; 3];
@@ -44,8 +60,8 @@ fn assert_box_covers_surface(what: &str, key: &str, node: i64) {
     for axis in 0..3 {
         let box_low = bounds[axis].as_f64().unwrap();
         let box_high = bounds[axis + 3].as_f64().unwrap();
-        assert!(box_low <= low[axis] + CHORD_MM, "{what} axis {axis}: box {box_low} starts after the surface {}", low[axis]);
-        assert!(box_high + CHORD_MM >= high[axis], "{what} axis {axis}: box {box_high} stops short of the surface {}", high[axis]);
+        assert!(box_low <= low[axis] + BOX_SHORT_MM, "{what} axis {axis}: box {box_low} starts after the surface {}", low[axis]);
+        assert!(box_high + BOX_SHORT_MM >= high[axis], "{what} axis {axis}: box {box_high} stops short of the surface {}", high[axis]);
     }
 }
 

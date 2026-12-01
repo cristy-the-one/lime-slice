@@ -436,8 +436,10 @@ fn spline_250_pipe(caps: Option<&str>, cap_length: Option<f64>) -> Value {
 /// The part box finds an extreme inside one knot span of a long face. The bare pipe's wall dips to z = -0.181495863 at
 /// the section corner (2, -2), v = 0.0036 of 283.27, inside the first of the wall's knot spans along the spine (0 to
 /// 0.01): the sweep leaves the flat start face there (on 7.9.2 and 8.0.2 alike). 7.9.2's AddOptimal found it
-/// (-0.18149596); on 8.0.2 AddOptimal and a 5 x 5 grid of Newton starts over the whole face found -0.0031146. Opened
-/// quiet, so the shape carries no mesh and the box is the geometry's alone.
+/// (-0.18149596); on 8.0.2 AddOptimal and a 5 x 5 grid of Newton starts over the whole face found -0.0031146. The dip is
+/// on the corner edge the two wall faces share, and the edge-span pass finds it: with that pass off the face pass alone
+/// reaches -0.16388 (Newton on each face stops at the face's border), and this test fails. Opened quiet, so the shape
+/// carries no mesh and the box is the geometry's alone.
 #[test]
 fn the_box_finds_the_dip_inside_the_first_knot_span() {
     if !has_occt() {
