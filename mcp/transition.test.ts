@@ -179,9 +179,9 @@ const [lo, hi] = [placedObj.solid!.bounds.min, placedObj.solid!.bounds.max];
 const along3 = [2, 8, 14, 18].map((y) => onPlate([lo[0] + 0.2, lo[1] + y, lo[2] + 0.2]));
 const along5 = [3, 9, 15].map((y) => onPlate([hi[0] - 0.2, lo[1] + y, hi[2] - 0.2]));
 FAKE_PART_HOLD.largest = [
-  { mm: 50.04, danglingMm: 38.2, longestSpanMm: 8.24, layers: [0, 1], at: along3[0]!, first: along3 },
-  { mm: 11.21, danglingMm: 2.3, longestSpanMm: 2.36, layers: [99, 99], at: along5[0]!, first: along5 },
-  { mm: 3, danglingMm: 0, longestSpanMm: 1, layers: [5, 5], at: [900, 900, 1], first: [] },
+  { mm: 50.04, danglingMm: 38.2, bridgedMm: 0, longestSpanMm: 8.24, layers: [0, 1], at: along3[0]!, first: along3 },
+  { mm: 11.21, danglingMm: 2.3, bridgedMm: 0, longestSpanMm: 2.36, layers: [99, 99], at: along5[0]!, first: along5 },
+  { mm: 3, danglingMm: 0, bridgedMm: 0, longestSpanMm: 1, layers: [5, 5], at: [900, 900, 1], first: [] },
 ] as typeof FAKE_PART_HOLD.largest;
 const second = await call("slice_start", {});
 await call("slice_wait", { job: second.job });

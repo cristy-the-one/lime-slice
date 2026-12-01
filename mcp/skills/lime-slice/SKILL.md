@@ -164,7 +164,8 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
   `plate-assembled` or `plate-print`; `format` is `step`, `stl`, `3mf`, `obj`, `glb` or `pose` (the scope limits
   which). In the app: **File → Export…** (Ctrl+Shift+E). `model_export_step` / `pose_export` still work, same bytes.
 - Slice: `machine_list` → `machine_select {printerId:"ideaformer-ir3-v2", filamentId:"lime-pla", nozzleMm:0.4}` →
-  `object_select` → `slice_start {wait:true}` → `gcode_summary` (read `standsOnNothing`) → `settings_apply {supports:true}`
+  `object_select` → `slice_start {wait:true}` → `gcode_summary` (read `standsOnNothing`: `unheldMm` minus `bridgedMm`
+  is what hangs; `worstLayers` names the layers and bead kinds it comes from) → `settings_apply {supports:true}`
   if needed → `gcode_export {name}`. Nothing is ever sent to a printer.
 - In the app (7.4.0): **Calibrate** is a Prepare rail button (towers for pressure advance, flow, temperature,
   retraction); **Printers** is a top-bar menu beside File (printer, filament, library, machine settings), also opened
