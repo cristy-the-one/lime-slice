@@ -216,6 +216,36 @@ check("Print layout did not move", show((await plate()).map((r) => r.bboxMm)) ==
   check("mirrored member pose is refused for 3mf", mirrored3mf.ok === false && String(mirrored3mf.reason ?? "").includes("no shear or mirror"), show(mirrored3mf));
 }
 
+// 10. Seated springs (docs/plan-spring.md M5): assembly STEP exports each distinct spring length, while single-part STEP keeps printLength.
+{
+  const sSession = new Session(loadEngineWorker(root));
+  const sCall = async (name: string, args: unknown = {}) => (await sSession.call(name, args)) as Record<string, unknown>;
+  const sBlock = String((await sCall("solid_new", { primitive: "box", name: "Block", dx: 50, dy: 30, dz: 10 })).object);
+  const sRet = String((await sCall("solid_new", { primitive: "box", name: "Retainer", dx: 50, dy: 30, dz: 4, at: [0, 0, 29] })).object);
+  await sCall("model_place", { object: sRet, to: sBlock, assembly: "SpringRig", joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, -1], min: -10, max: 30 } });
+  const sp1 = String((await sCall("solid_new", { primitive: "part", partKind: "spring", name: "Spring A", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 })).object);
+  const sp2 = String((await sCall("solid_new", { primitive: "part", partKind: "spring", name: "Spring B", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 })).object);
+  await sCall("model_place", { object: sp1, spring: { from: "Block", fromAt: [0, 0, 10], to: "Retainer", toAt: [0, 0, 2] } });
+  await sCall("model_place", { object: sp2, spring: { from: "Block", fromAt: [20, 0, 15], to: "Retainer", toAt: [20, 0, 2] } });
+
+  const partStep = await sCall("export", { scope: "part", format: "step", object: sp1, name: "spring-a-print.step" });
+  check("single-part STEP of seated spring succeeds", partStep.ok === true, show(partStep));
+  const rPrint = new Session(loadEngineWorker(root));
+  const addPrint = (await rPrint.call("plate_add", { path: String(partStep.path) })) as Record<string, unknown>;
+  const printBox = ((await rPrint.call("plate_list", { limit: 10 })) as { objects: Row[] }).objects[0]?.bboxMm;
+  check("single-part STEP stays at printLength 24 mm", addPrint.ok === true && !!printBox && Math.abs((printBox.max[2]! - printBox.min[2]!) - 24) < 0.05, show(printBox));
+
+  const asmStep = await sCall("pose_export", { assembly: "SpringRig", format: "step", path: "spring-rig.step" });
+  check("assembly STEP with two spring lengths produces 4 distinct parts (Block, Retainer, 21 mm, 16 mm)", asmStep.ok === true && asmStep.parts === 4, show(asmStep));
+  const rAsm = new Session(loadEngineWorker(root));
+  const addAsm = (await rAsm.call("plate_add", { path: String(asmStep.path) })) as Record<string, unknown>;
+  const asmRows = ((await rAsm.call("plate_list", { limit: 20 })) as { objects: Row[] }).objects;
+  const rowA = asmRows.find((r) => r.name.includes("Spring A"));
+  const rowB = asmRows.find((r) => r.name.includes("Spring B"));
+  check("re-imported assembly STEP Spring A is 21 mm tall", addAsm.ok === true && !!rowA && Math.abs((rowA.bboxMm.max[2]! - rowA.bboxMm.min[2]!) - 21) < 0.05, show(rowA));
+  check("re-imported assembly STEP Spring B is 16 mm tall", addAsm.ok === true && !!rowB && Math.abs((rowB.bboxMm.max[2]! - rowB.bboxMm.min[2]!) - 16) < 0.05, show(rowB));
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);

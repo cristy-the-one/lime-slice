@@ -3,7 +3,7 @@
  * The dialog, the commands and the MCP tool all read this: the scope follows the selection,
  * each scope has its formats, and a free part is a top-level member of the plate at its modelPose.
  */
-import { type Assembly, type Member } from "./assembly.ts";
+import { type Assembly, type Member, type SpringSeats } from "./assembly.ts";
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 
 export { exportCommandReason, type ExportAvailability, type ExportCommandId } from "./export-reason.ts";
@@ -76,9 +76,11 @@ export interface LoosePart {
 export function plateAssembled(parts: readonly LoosePart[], assemblies: readonly Assembly[]): { assembly: Assembly; poses: Map<string, Affine> } {
   const claimed = new Set(assemblies.flatMap((assembly) => assembly.members.map((member) => member.object)));
   const members: Member[] = [];
+  const springs: SpringSeats[] = [];
   const poses = new Map<string, Affine>();
   for (const assembly of assemblies) {
     for (const member of assembly.members) members.push({ ...member });
+    for (const row of assembly.springs ?? []) springs.push({ ...row, from: { ...row.from, at: [...row.from.at] }, to: { ...row.to, at: [...row.to.at] } });
   }
   for (const part of parts) {
     const pose = part.modelPose ?? IDENTITY_POSE;
@@ -86,5 +88,5 @@ export function plateAssembled(parts: readonly LoosePart[], assemblies: readonly
     if (claimed.has(part.id)) continue;
     members.push({ object: part.id, parent: null, offset: [0, 0, 0], turn: [0, 0, 0] });
   }
-  return { assembly: { id: "plate", name: "Plate", members }, poses };
+  return { assembly: { id: "plate", name: "Plate", members, ...(springs.length ? { springs } : {}) }, poses };
 }

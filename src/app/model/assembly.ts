@@ -2,13 +2,15 @@
 import { type Affine } from "../../model-space";
 import { decodeSolid } from "../../model-reply";
 import { type NodeId } from "../../model-tree";
-import { gotoRequest, joinOp, probeRequest, type StepAssemblyExport } from "../../model-request";
+import { gotoRequest, joinOp, openRequest, probeRequest, type StepAssemblyExport } from "../../model-request";
 import { meshTokenOf, modelPoseOf, type PlateObject } from "../../plate";
 import { livePlate } from "../files";
+import { modelTrees } from "../model-trees";
 import { state } from "../state";
 import { exportParts, type Assembly } from "../../assembly";
 import { exportStem, partStem } from "../../modeling/partition-export.ts";
-import { defaultMemberColor } from "../../pose-export.ts";
+import { defaultMemberColor, springExportKey, springPrimitiveAtLength } from "../../pose-export.ts";
+import { solveSprings, springParamsOfTree } from "../../pose-springs.ts";
 import { restoreShared, treeCall } from "./engine";
 import { exportSolid, saveStepFile } from "./export";
 import { toolTreeOf } from "./join";
@@ -69,11 +71,67 @@ export async function exportAssemblyStep(assembly: Assembly, options: AssemblySt
   const objects = livePlate();
   const byId = new Map(objects.map((obj) => [obj.id, obj]));
   const memberById = new Map(assembly.members.map((m) => [m.object, m]));
+  const poseOf = (id: string) => {
+    const p = options.poses?.get(id);
+    if (p) return p;
+    const obj = byId.get(id);
+    return obj ? modelPoseOf(obj) : undefined;
+  };
+  const springOf = (id: string) => {
+    const obj = byId.get(id);
+    const tree = obj?.modelTree ? modelTrees.get(obj.modelTree) : undefined;
+    return springParamsOfTree(tree);
+  };
+  const solvedSprings = assembly.springs?.length ? solveSprings(assembly, poseOf, springOf).springs : [];
+  const solvedBySpring = new Map(solvedSprings.map((s) => [s.spring, s] as const));
+  const tempSpringKeys = new Map<string, string>();
   const parts = exportParts(assembly, (id) => partStem(byId.get(id)?.name ?? ""));
   const held: { object: string; key: string; node: NodeId; name: string; pose: Affine; partKey: string; color: string }[] = [];
   for (const [index, row] of parts.entries()) {
     const obj = byId.get(row.object);
     if (!obj) continue;
+    const solvedSpring = solvedBySpring.get(row.object);
+    const springParams = solvedSpring ? springOf(row.object) : null;
+    if (solvedSpring && springParams) {
+      const partKey = springExportKey(springParams, solvedSpring.length);
+      if (Math.abs(solvedSpring.length - springParams.printLength) > 1e-4) {
+        let key = tempSpringKeys.get(partKey);
+        if (!key) {
+          key = `spring-export-${tempSpringKeys.size}`;
+          const built = await treeCall(
+            key,
+            0,
+            openRequest(key, { kind: "primitive", solid: springPrimitiveAtLength(springParams, solvedSpring.length) }, obj.stepTolerance || state.stepTolerance),
+          );
+          if (typeof built.error === "string" || typeof decodeSolid(built) === "string") {
+            return { ok: false, message: typeof built.error === "string" ? built.error : `${obj.name}: could not build spring at ${solvedSpring.length.toFixed(2)} mm.` };
+          }
+          tempSpringKeys.set(partKey, key);
+        }
+        held.push({
+          object: row.object,
+          key,
+          node: 0,
+          name: row.name,
+          pose: solvedSpring.worldPose,
+          partKey,
+          color: options.colors?.get(row.object) ?? defaultMemberColor(index),
+        });
+        continue;
+      }
+      const at = await toolTreeOf(obj);
+      if (typeof at === "string") return { ok: false, message: `${obj.name} has no closed solid, and a STEP assembly holds solids only.` };
+      held.push({
+        object: row.object,
+        key: at.key,
+        node: at.node,
+        name: row.name,
+        pose: solvedSpring.worldPose,
+        partKey,
+        color: options.colors?.get(row.object) ?? defaultMemberColor(index),
+      });
+      continue;
+    }
     const at = await toolTreeOf(obj);
     if (typeof at === "string") return { ok: false, message: `${obj.name} has no closed solid, and a STEP assembly holds solids only.` };
     const token = obj.bytes.byteLength > 0 ? meshTokenOf(obj.bytes) : "";

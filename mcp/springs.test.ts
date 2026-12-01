@@ -4,7 +4,7 @@
  * remove, plate_undo, and project save/reopen — using the fake engine.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
@@ -241,4 +241,75 @@ assert.equal((await call("plate_undo", {})).ok, true);
   assert.equal(springCrossRetainer, undefined, `compressed spring should not cross Retainer: ${JSON.stringify(pairs)}`);
 }
 
-console.log("all MCP springs (M3+M4) tests passed");
+// 14. M5: Pose sheet includes spring length, force, pitch, gap, travelLeft
+const work = process.env.LIME_MCP_WORKSPACE!;
+{
+  const poseOut = await call("pose_export", { format: "pose", path: join(work, "valve-pose.json") });
+  assert.equal(poseOut.ok, true, JSON.stringify(poseOut));
+  assert.equal(poseOut.springs, 1);
+  const sheet = JSON.parse(readFileSync(String(poseOut.path), "utf8")) as {
+    springs?: { name: string; lengthMm: number; forceN: number; rateFrom: string; solidHeightMm: number; minLengthMm: number }[];
+  };
+  assert.equal(sheet.springs?.length, 1);
+  assert.equal(sheet.springs![0]!.name, "Valve spring");
+  assert.equal(sheet.springs![0]!.lengthMm, 21);
+  assert.equal(sheet.springs![0]!.forceN, 30.8);
+  assert.equal(sheet.springs![0]!.rateFrom, "steel");
+  assert.equal(sheet.springs![0]!.solidHeightMm, 9);
+  assert.equal(sheet.springs![0]!.minLengthMm, 9.54);
+}
+
+// 15. M5: Two identical springs in one AP242 STEP at the same length share 1 product; at different lengths become 2 distinct products
+{
+  const spring2 = String((await call("solid_new", {
+    primitive: "part",
+    partKind: "spring",
+    name: "Valve spring 2",
+    wire: 1.8,
+    diameter: 15,
+    coils: 5,
+    ends: "closed-ground",
+    freeLength: 24,
+  })).object);
+  // Same length (21 mm) as Valve spring -> shares 1 AP242 product
+  const seatSame = await call("model_place", {
+    object: spring2,
+    spring: { from: "Block", fromAt: [25, 0, 10], to: "Retainer", toAt: [25, 0, 2] },
+  });
+  assert.equal(seatSame.ok, true, JSON.stringify(seatSame));
+  const stepSame = await call("pose_export", { format: "step", path: join(work, "two-same.step") });
+  assert.equal(stepSame.ok, true, JSON.stringify(stepSame));
+  const partsSame = Number(stepSame.parts);
+
+  // Move spring2's from seat up by 5 mm -> length becomes 16 mm -> must become a second distinct AP242 product
+  const seatDiff = await call("model_place", {
+    object: spring2,
+    spring: { from: "Block", fromAt: [25, 0, 15], to: "Retainer", toAt: [25, 0, 2] },
+  });
+  assert.equal(seatDiff.ok, true, JSON.stringify(seatDiff));
+  const stepDiff = await call("pose_export", { format: "step", path: join(work, "two-diff.step") });
+  assert.equal(stepDiff.ok, true, JSON.stringify(stepDiff));
+  assert.equal(Number(stepDiff.parts), partsSame + 1, `two different spring lengths should add 1 distinct AP242 product (same=${partsSame}, diff=${stepDiff.parts})`);
+
+  // Pose sheet records both springs with their distinct lengths & forces
+  const poseTwo = await call("pose_export", { format: "pose", path: join(work, "two-pose.json") });
+  assert.equal(poseTwo.ok, true, JSON.stringify(poseTwo));
+  const sheetTwo = JSON.parse(readFileSync(String(poseTwo.path), "utf8")) as { springs?: { name: string; lengthMm: number; forceN: number }[] };
+  assert.equal(sheetTwo.springs?.length, 2);
+  const lengths = sheetTwo.springs!.map((r) => r.lengthMm).sort((a, b) => a - b);
+  assert.deepEqual(lengths, [16, 21]);
+}
+
+// 16. M5: Single-part STEP, print-layout 3MF, and assembly 3MF/STL all succeed
+{
+  const partStep = await call("export", { scope: "part", format: "step", object: "Valve spring", name: join(work, "spring-print.step") });
+  assert.equal(partStep.ok, true, JSON.stringify(partStep));
+  const print3mf = await call("export", { scope: "plate-print", format: "3mf", name: join(work, "print-layout.3mf") });
+  assert.equal(print3mf.ok, true, JSON.stringify(print3mf));
+  const asm3mf = await call("pose_export", { format: "3mf", path: join(work, "pose-asm.3mf") });
+  assert.equal(asm3mf.ok, true, JSON.stringify(asm3mf));
+  const asmStl = await call("pose_export", { format: "stl", stl: "each", path: join(work, "pose-asm.zip") });
+  assert.equal(asmStl.ok, true, JSON.stringify(asmStl));
+}
+
+console.log("all MCP springs (M3+M4+M5) tests passed");

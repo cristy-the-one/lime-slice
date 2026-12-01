@@ -9,7 +9,7 @@ import { writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { IDENTITY_POSE, seatLift, type Affine } from "../../src/model-space.ts";
-import { gotoRequest } from "../../src/model-request.ts";
+import { gotoRequest, openRequest } from "../../src/model-request.ts";
 import { solidView } from "../../src/modeling/model-calls.ts";
 import { animationRig, type AnimationPart, type AnimationResult } from "../../src/pose-anim.ts";
 import {
@@ -23,9 +23,13 @@ import {
   orderExportMembers,
   orderedPoseProblem,
   poseExportFileName,
+  poseSheetSprings,
+  springExportKey,
+  springPrimitiveAtLength,
   type PoseExportConfig,
   type PoseExportFormat,
 } from "../../src/pose-export.ts";
+import { solveSprings, springMeshForLength, springParamsOfTree } from "../../src/pose-springs.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
 import { runAnimation } from "../animation-run.ts";
@@ -121,11 +125,13 @@ async function sampleNamedAnimation(
     const row = session.find(member.object);
     if (!row) return refuse("bad-assembly", `Assembly member ${member.object} is missing.`);
     const solid = row.solid && row.solid.positions.length >= 9;
+    const spring = springParamsOfTree(row.tree);
     parts.push({
       object: row.id,
       name: row.name,
       positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)),
       ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}),
+      ...(spring ? { spring } : {}),
     });
   }
   const rig = animationRig(assembly, parts);
@@ -290,17 +296,49 @@ export async function writePoseAssembly(
 
   const outPath = resolveWrite(targetName, ext);
 
+  const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+  const solvedSprings = exportAssembly.springs?.length
+    ? solveSprings(exportAssembly, (id) => poses.get(id), springOf).springs
+    : [];
+  const solvedBySpring = new Map(solvedSprings.map((s) => [s.spring, s] as const));
+  for (const s of solvedSprings) poses.set(s.spring, s.worldPose);
+
   const keyFor = (id: string): string => {
+    const solvedSpring = solvedBySpring.get(id);
+    const springParams = solvedSpring ? springOf(id) : null;
+    if (solvedSpring && springParams) return springExportKey(springParams, solvedSpring.length);
     const part = this.find(id);
     return part ? partKeyOf(this, part, part.id) : id;
   };
 
   const meshByKey = new Map<string, Float32Array>();
   if (format !== "pose") {
+    let tempIndex = 0;
     for (const member of exportAssembly.members) {
       const part = this.find(member.object)!;
       const key = keyFor(part.id);
       if (meshByKey.has(key)) continue;
+      const solvedSpring = solvedBySpring.get(part.id);
+      const springParams = solvedSpring ? springOf(part.id) : null;
+      if (solvedSpring && springParams) {
+        let positions: Float32Array | null = null;
+        if (Math.abs(solvedSpring.length - springParams.printLength) > 1e-4) {
+          const tempKey = `spring-mesh-export-${tempIndex++}`;
+          const reply = await this.treeCall(
+            openRequest(tempKey, { kind: "primitive", solid: springPrimitiveAtLength(springParams, solvedSpring.length) }, chordMm),
+            "export",
+          ).catch(() => null);
+          const view = reply ? solidView(reply) : null;
+          if (view && view.positions.length >= 9) positions = view.positions;
+        }
+        if (!positions || positions.length < 9) {
+          positions = Math.abs(solvedSpring.length - springParams.printLength) <= 1e-4
+            ? await positionsForPart(this, part, chordMm)
+            : springMeshForLength(springParams, solvedSpring.length);
+        }
+        meshByKey.set(key, positions);
+        continue;
+      }
       const positions = await positionsForPart(this, part, chordMm);
       if (positions.length < 9) {
         return refuse("bad-assembly", `${shownName(part.name)} has no triangles to export.`);
@@ -324,7 +362,8 @@ export async function writePoseAssembly(
   if (poseProblem) return refuse("bad-placement", poseProblem);
 
   if (format === "pose") {
-    const bytes = encodePoseSheet(ordered, config);
+    const sheetSprings = solvedSprings.length ? poseSheetSprings(solvedSprings, (id) => this.find(id)?.name ?? id) : undefined;
+    const bytes = encodePoseSheet(ordered, config, sheetSprings);
     writeFileSync(outPath, bytes);
     return {
       ok: true,
@@ -336,6 +375,7 @@ export async function writePoseAssembly(
       ...frameReply,
       members: ordered.members.length,
       parts: ordered.parts.length,
+      ...(sheetSprings?.length ? { springs: sheetSprings.length } : {}),
       note: `Wrote ${assembly.name} (${label}) pose sheet: ${ordered.members.length} members (${bytes.byteLength} bytes).`,
     };
   }
@@ -361,6 +401,9 @@ export async function writePoseAssembly(
     writeFileSync(outPath, bytes);
     const animInfo = glbAnimSpec ? { name: glbAnimSpec.name, frames: glbAnimSpec.sampled.frames.length, durationS: glbAnimSpec.sampled.durationS, fps: glbAnimSpec.sampled.fps } : undefined;
     const animNote = animInfo ? `, animated (${animInfo.frames} frames)` : "";
+    const springGlbNote = animInfo && solvedSprings.length > 0
+      ? " Seated springs hold their exported length across glTF animation frames (glTF moves nodes rigidly)."
+      : "";
     return {
       ok: true,
       path: outPath,
@@ -372,7 +415,7 @@ export async function writePoseAssembly(
       members: ordered.members.length,
       parts: ordered.parts.length,
       ...(animInfo ? { animation: animInfo } : {}),
-      note: `Wrote ${assembly.name} (${label}) as glTF binary: ${ordered.members.length} members, ${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"}${animNote} (${bytes.byteLength} bytes).`,
+      note: `Wrote ${assembly.name} (${label}) as glTF binary: ${ordered.members.length} members, ${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"}${animNote} (${bytes.byteLength} bytes).${springGlbNote}`,
     };
   }
 

@@ -11,6 +11,9 @@ import { exportParts, memberPose, rotationQuaternion, type Assembly, type Member
 import { encodeStl, type Mat3 } from "./mesh-place.ts";
 import { IDENTITY_POSE, applyPose, poseScale, relativePose, type Affine } from "./model-space.ts";
 import { exportStem, partStem } from "./modeling/partition-export.ts";
+import type { PrimitiveSpec } from "./model-primitive.ts";
+import { springMinClearLength, type SpringParams } from "./model-spring.ts";
+import type { SolvedSpring } from "./pose-springs.ts";
 import type { AnimationResult } from "./pose-anim.ts";
 
 export type PoseExportFormat = "step" | "glb" | "3mf" | "stl" | "obj" | "pose";
@@ -256,6 +259,24 @@ export interface PoseSheetMember {
   placementMm: [[number, number, number, number], [number, number, number, number], [number, number, number, number], [number, number, number, number]];
 }
 
+export interface PoseSheetSpring {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+  lengthMm: number;
+  freeLengthMm: number;
+  solidHeightMm: number;
+  minLengthMm: number;
+  pitchMm: number;
+  coilGapMm: number;
+  travelLeftMm: number;
+  forceN: number;
+  rateFrom: "steel" | "typed";
+  freeGapMm?: number;
+  belowMin?: true;
+}
+
 export interface PoseSheet {
   format: "lime-pose";
   version: 1;
@@ -263,9 +284,61 @@ export interface PoseSheet {
   assembly: string;
   configuration: { kind: "now" } | { kind: "frame"; animation: string; frame: number; timeS: number };
   members: PoseSheetMember[];
+  springs?: PoseSheetSpring[];
 }
 
-export function buildPoseSheet(ordered: OrderedPoseExport, config: PoseExportConfig): PoseSheet {
+/** Deterministic export part-key for a spring at a solved length (rounded to 0.01 mm). */
+export function springExportKey(params: SpringParams, length: number): string {
+  const safe = Math.min(params.freeLength, Math.max(length, springMinClearLength(params.wire, params.diameter, params.coils, params.ends) + 1e-3));
+  return `spring:${params.wire}|${params.diameter}|${params.coils}|${params.ends}|${params.hand}|${safe.toFixed(2)}`;
+}
+
+/** Primitive spec for building a spring solid at `length` in the kernel for assembly export. */
+export function springPrimitiveAtLength(params: SpringParams, length: number): PrimitiveSpec {
+  const safe = Math.min(params.freeLength, Math.max(length, springMinClearLength(params.wire, params.diameter, params.coils, params.ends) + 1e-3));
+  return {
+    primitive: "part",
+    partKind: "spring",
+    wire: params.wire,
+    diameter: params.diameter,
+    coils: params.coils,
+    ends: params.ends,
+    hand: params.hand,
+    freeLength: params.freeLength,
+    printLength: Math.round(safe * 1000) / 1000,
+    ...(params.rate !== undefined ? { rate: params.rate } : {}),
+    origin: [0, 0, 0],
+    size: [0, 0, 0],
+    radius: 0,
+    height: 0,
+    turn: [0, 0, 0],
+  };
+}
+
+/** Format solved springs for a Pose sheet (docs/plan-spring.md §5). */
+export function poseSheetSprings(springs: readonly SolvedSpring[], nameOf: (id: string) => string): PoseSheetSpring[] {
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const round1 = (v: number) => Math.round(v * 10) / 10;
+  return springs.map((s) => ({
+    id: s.id,
+    name: nameOf(s.spring),
+    from: nameOf(s.from),
+    to: nameOf(s.to),
+    lengthMm: round2(s.length),
+    freeLengthMm: round2(s.freeLength),
+    solidHeightMm: round2(s.solidHeight),
+    minLengthMm: round2(s.minLength),
+    pitchMm: round2(s.pitch),
+    coilGapMm: round2(s.coilGap),
+    travelLeftMm: round2(s.travelLeft),
+    forceN: round1(s.force),
+    rateFrom: s.rateFrom,
+    ...(s.freeGap > 1e-4 ? { freeGapMm: round2(s.freeGap) } : {}),
+    ...(s.belowMin ? { belowMin: true as const } : {}),
+  }));
+}
+
+export function buildPoseSheet(ordered: OrderedPoseExport, config: PoseExportConfig, springs?: readonly PoseSheetSpring[]): PoseSheet {
   const nameById = new Map(ordered.members.map((m) => [m.object, m.name] as const));
   return {
     format: "lime-pose",
@@ -298,11 +371,12 @@ export function buildPoseSheet(ordered: OrderedPoseExport, config: PoseExportCon
         ],
       };
     }),
+    ...(springs?.length ? { springs: [...springs] } : {}),
   };
 }
 
-export function encodePoseSheet(ordered: OrderedPoseExport, config: PoseExportConfig): Uint8Array {
-  return new TextEncoder().encode(`${JSON.stringify(buildPoseSheet(ordered, config), null, 2)}\n`);
+export function encodePoseSheet(ordered: OrderedPoseExport, config: PoseExportConfig, springs?: readonly PoseSheetSpring[]): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(buildPoseSheet(ordered, config, springs), null, 2)}\n`);
 }
 
 // ============================================================================

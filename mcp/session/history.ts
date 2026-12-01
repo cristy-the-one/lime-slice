@@ -11,7 +11,9 @@ import { builtBranch, crossEdit, editRefusal, forked, replayChain, type ForkStep
 import { exportedCommit, exportsPieces } from "../partition.ts";
 import { partStem } from "../../src/modeling/partition-export.ts";
 import { dropRefusal } from "../../src/model-history.ts";
-import { crossEditRequest, exportRequest, gotoRequest, isBrep, keepSketch, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
+import { crossEditRequest, exportRequest, gotoRequest, isBrep, keepSketch, openRequest, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
+import { springExportKey, springPrimitiveAtLength } from "../../src/pose-export.ts";
+import { solveSprings, springParamsOfTree } from "../../src/pose-springs.ts";
 import { readBroken, readBuilt, nodeHandle, parseNode } from "../../src/modeling/model-calls.ts";
 import { markSheet, showsSheet, solidView } from "./sheet.ts";
 import { historyReply, measureReply } from "../../src/modeling/part-reads.ts";
@@ -615,12 +617,42 @@ async function exportAssemblyStep(
 ): Promise<Record<string, unknown>> {
   const assembly = overrides?.assembly ?? assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
+  const poseOf = (id: string) => overrides?.poses?.get(id) ?? this.find(id)?.modelPose ?? IDENTITY_POSE;
+  const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+  const solvedSprings = assembly.springs?.length ? solveSprings(assembly, poseOf, springOf).springs : [];
+  const solvedBySpring = new Map(solvedSprings.map((s) => [s.spring, s] as const));
+  const tempSpringKeys = new Map<string, string>();
   const parts = exportParts(assembly, (id) => partStem(this.find(id)?.name ?? ""));
   const memberById = new Map(assembly.members.map((m) => [m.object, m]));
   const held: { part: PlateObject; name: string; key: string; node: NodeId; partKey: string }[] = [];
   for (const row of parts) {
     const part = this.find(row.object);
     if (!part) continue;
+    const solvedSpring = solvedBySpring.get(part.id);
+    const springParams = solvedSpring ? springOf(part.id) : null;
+    if (solvedSpring && springParams) {
+      const partKey = springExportKey(springParams, solvedSpring.length);
+      if (Math.abs(solvedSpring.length - springParams.printLength) > 1e-4) {
+        let key = tempSpringKeys.get(partKey);
+        if (!key) {
+          key = `spring-export-${tempSpringKeys.size}`;
+          const built = await this.treeCall(
+            openRequest(key, { kind: "primitive", solid: springPrimitiveAtLength(springParams, solvedSpring.length) }, part.stepTolerance || CHORD),
+            "export",
+          );
+          if (typeof built.error === "string" || !solidView(built)) {
+            return refuse("kernel-refused", typeof built.error === "string" ? plainModelError(built.error) : `${shownName(part.name)}: could not build spring at ${solvedSpring.length.toFixed(2)} mm.`);
+          }
+          tempSpringKeys.set(partKey, key);
+        }
+        held.push({ part, name: row.name, key, node: 0, partKey });
+        continue;
+      }
+      const tree = await this.opened(part);
+      if ("reason" in tree) return refuse("model-unavailable", `${shownName(part.name)}: ${tree.reason} A STEP assembly holds solids only.`);
+      held.push({ part, name: row.name, key: tree.key, node: tree.current, partKey });
+      continue;
+    }
     const tree = await this.opened(part);
     if ("reason" in tree) return refuse("model-unavailable", `${shownName(part.name)}: ${tree.reason} A STEP assembly holds solids only.`);
     const partKey = part.bytes.byteLength > 0
@@ -632,7 +664,7 @@ async function exportAssemblyStep(
   }
   const [first, ...rest] = held;
   if (!first) return refuse("no-assembly", "This assembly has no part on the plate.", undefined, NEXT.assembly);
-  const poses = held.map((row) => overrides?.poses?.get(row.part.id) ?? row.part.modelPose ?? IDENTITY_POSE);
+  const poses = held.map((row) => solvedBySpring.get(row.part.id)?.worldPose ?? overrides?.poses?.get(row.part.id) ?? row.part.modelPose ?? IDENTITY_POSE);
   let assemblySpec: import("../../src/model-request.ts").StepAssemblyExport | undefined;
   let distinctParts = held.length;
   if (!flat) {
