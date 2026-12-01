@@ -14959,37 +14959,55 @@ TopoDS_Shape make_spring(
     const TopoDS_Wire profile = BRepBuilderAPI_MakeWire(circ).Wire();
 
     Handle(Message_ProgressIndicator) watch;
-    BRepOffsetAPI_MakePipeShell pipe(spine);
-    // CorrectedFrenet keeps the circular wire cross-section strictly orthogonal to the tangent at every u,
-    // including across the dead-to-active pitch blend (a circle is invariant to twist about the tangent).
-    pipe.SetMode(false);
-    pipe.SetTransitionMode(BRepBuilderAPI_Transformed);
-    pipe.Add(profile, false, false);
-    pipe.Build(deadline_range(watch));
+    auto make_pipe = [&]() {
+        auto p = std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
+        // CorrectedFrenet keeps the circular wire cross-section strictly orthogonal to the tangent at every u,
+        // including across the dead-to-active pitch blend (a circle is invariant to twist about the tangent).
+        p->SetMode(false);
+        p->SetTransitionMode(BRepBuilderAPI_Transformed);
+        p->Add(profile, false, false);
+        return p;
+    };
+    int spine_edges = 0;
+    for (TopExp_Explorer ex(spine, TopAbs_EDGE); ex.More(); ex.Next()) {
+        ++spine_edges;
+    }
+    auto pipe = make_pipe();
+    pipe->Build(deadline_range(watch));
     if (past_deadline()) {
         error = deadline_message();
         return {};
     }
-    if (!pipe.IsDone()) {
+    if (!pipe->IsDone()) {
         error = "Open CASCADE could not sweep the spring wire.";
         return {};
     }
-    const double wall_error = pipe.ErrorOnSurface();
+    double wall_error = pipe->ErrorOnSurface();
     if (!(wall_error <= kContinuityGapMm)) {
-        std::ostringstream msg;
-        msg.imbue(std::locale::classic());
-        msg.setf(std::ios::fixed);
-        msg.precision(5);
-        msg << "The swept spring wall strays " << wall_error << " mm from the helix, over the "
-            << kContinuityGapMm << " mm limit.";
-        error = msg.str();
+        for (const int mult : {2, 4, 8}) {
+            auto retry = make_pipe();
+            retry->SetMaxSegments(std::max(24, spine_edges * mult));
+            retry->Build(deadline_range(watch));
+            if (past_deadline()) {
+                error = deadline_message();
+                return {};
+            }
+            if (retry->IsDone() && retry->ErrorOnSurface() < wall_error) {
+                wall_error = retry->ErrorOnSurface();
+                pipe = std::move(retry);
+                if (wall_error <= kContinuityGapMm) break;
+            }
+        }
+    }
+    if (!(wall_error <= kContinuityGapMm)) {
+        error = "Could not build this spring accurately enough; try fewer coils or a gentler pitch.";
         return {};
     }
-    if (!pipe.MakeSolid()) {
+    if (!pipe->MakeSolid()) {
         error = "Open CASCADE could not close the spring solid.";
         return {};
     }
-    TopoDS_Shape solid = pipe.Shape();
+    TopoDS_Shape solid = pipe->Shape();
 
     if (ends == 2) {
         const double r_cut = radius + wire + 2.0;

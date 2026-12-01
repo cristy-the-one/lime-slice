@@ -1,7 +1,7 @@
 # Plan: a spring that compresses
 
-Status: plan, for review. Written 2026-12-01 against `main` at `9ec072c5` (the merge of #963, the 7.9.0 bump). Docs
-only: no code, no tests and no version bump with this plan.
+Status: plan, decisions locked (see §11); milestone 1 in progress. Originally written 2026-12-01 against `main` at
+`9ec072c5` (the merge of #963, the 7.9.0 bump), updated with milestone 1 measurements.
 
 ## Why
 
@@ -188,7 +188,7 @@ Options:
 |---|---|---|
 | **A. Rebuild the exact solid every frame** | One kernel sweep per frame. No helix build time is recorded. The wall fit runs up to five or more builds on long spines (`pipe_wall_error.rs`). An estimate of 0.3 to 3 s a spring, not verified, gives minutes for a 90-frame animation. | Nothing, but it is far too slow for dragging. |
 | **B. Deform one stored mesh along the axis** (scale the pitch, keep the ends) | Cheap. | A plain scale along the axis squashes the wire's round section and shears the closed ends. Keeping the ends means remapping every vertex by its turn angle, which is option C with extra steps. |
-| **C. Mesh the spring again from its numbers at the new length** | A tube along the same centreline formula the kernel uses: about 48 segments a turn and 12 around the wire, so about 11,500 triangles for a ten-coil spring. Estimated well under a millisecond a length, not measured. Cached by length rounded to 0.01 mm. | It is a mesh, within the chord tolerance of the exact solid. |
+| **C. Mesh the spring again from its numbers at the new length** | A tube along the same centreline formula the kernel uses: about 48 segments a turn and 12 around the wire, so about 11,500 triangles for a ten-coil spring. Measured ~4.1 ms per rebuild for 10 closed-ground coils (52 ms for 100 coils) in Node/V8. Cached by length rounded to 0.01 mm. | It is a mesh, within the chord tolerance of the exact solid. |
 | **D. Instanced coils** (the session's tilted rings) | Cheap. | Steps or gaps at each seam. It is not a helix. |
 
 **Recommended: C.** One TypeScript module, the spring mesher, builds the closed triangle mesh of a spring at any length

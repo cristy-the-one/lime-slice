@@ -4,7 +4,6 @@
 //! sweep-along-points (open and closed with blend), 30/100-coil checks, and build times for 3, 10, and 30 coils.
 //! `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
 
-use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::time::Instant;
 
@@ -148,94 +147,150 @@ fn closed_analytic_volume(d: f64, big_d: f64, coils: f64, length: f64) -> f64 {
     PI * (d * 0.5).powi(2) * total_len
 }
 
-/// Shortest squared distance from point P to triangle ABC.
-fn point_to_tri_dist_sq(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
-    let sub = |u: [f64; 3], v: [f64; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
-    let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    let ab = sub(b, a);
-    let ac = sub(c, a);
-    let ap = sub(p, a);
-    let d1 = dot(ab, ap);
-    let d2 = dot(ac, ap);
-    if d1 <= 0.0 && d2 <= 0.0 {
-        return dot(ap, ap);
+/// Exact volume of a closed-ground spring: unground volume minus the two symmetric flat end cuts at z = 0 and z = L.
+fn closed_ground_analytic_volume(d: f64, big_d: f64, coils: f64, length: f64) -> f64 {
+    let active = coils - 2.0;
+    let pitch = (length - 2.0 * d) / active;
+    let circ = PI * big_d;
+    let r_w = d * 0.5;
+    let ds_dead = (circ * circ + d * d).sqrt();
+    let cos_alpha = circ / ds_dead;
+
+    let seg_len = |u0: f64, u1: f64| -> f64 {
+        let n = 400usize;
+        let h = (u1 - u0) / n as f64;
+        let f = |u: f64| {
+            let (_, dz) = closed_axial_at(d, coils, pitch, 0.0, u);
+            (circ * circ + dz * dz).sqrt()
+        };
+        let mut sum = f(u0) + f(u1);
+        for i in 1..n {
+            let w = if i % 2 == 0 { 2.0 } else { 4.0 };
+            sum += w * f(u0 + h * i as f64);
+        }
+        sum * h / 3.0
+    };
+    let b = 0.25;
+    let u1 = 1.0 - 0.5 * b;
+    let u2 = 1.0 + 0.5 * b;
+    let u3 = coils - 1.0 - 0.5 * b;
+    let u4 = coils - 1.0 + 0.5 * b;
+    let total_len = u1 * ds_dead
+        + seg_len(u1, u2)
+        + (u3 - u2) * (circ * circ + pitch * pitch).sqrt()
+        + seg_len(u3, u4)
+        + (coils - u4) * ds_dead;
+    let unground_vol = PI * r_w * r_w * total_len;
+
+    // Bottom dead coil starts at z(0) = 0 with linear rise z(u) = d * u; the plane z = 0 cuts off the lower
+    // circular segment of height h = z(u) / cos(alpha) for u in [0, r_w * cos(alpha) / d]. Top cut is symmetric.
+    let u_clear = (r_w * cos_alpha) / d;
+    let n = 400usize;
+    let du = u_clear / n as f64;
+    let cut_area = |u: f64| -> f64 {
+        let h = (d * u) / cos_alpha;
+        if h >= r_w {
+            return 0.0;
+        }
+        let ratio = (h / r_w).clamp(-1.0, 1.0);
+        r_w * r_w * ratio.acos() - h * (r_w * r_w - h * h).max(0.0).sqrt()
+    };
+    let mut sum = cut_area(0.0) + cut_area(u_clear);
+    for i in 1..n {
+        let w = if i % 2 == 0 { 2.0 } else { 4.0 };
+        sum += w * cut_area(du * i as f64);
     }
-    let bp = sub(p, b);
-    let d3 = dot(ab, bp);
-    let d4 = dot(ac, bp);
-    if d3 >= 0.0 && d4 <= d3 {
-        return dot(bp, bp);
-    }
-    let vc = d1 * d4 - d3 * d2;
-    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        let v = d1 / (d1 - d3);
-        let q = [a[0] + v * ab[0] - p[0], a[1] + v * ab[1] - p[1], a[2] + v * ab[2] - p[2]];
-        return dot(q, q);
-    }
-    let cp = sub(p, c);
-    let d5 = dot(ab, cp);
-    let d6 = dot(ac, cp);
-    if d6 >= 0.0 && d5 <= d6 {
-        return dot(cp, cp);
-    }
-    let vb = d5 * d2 - d1 * d6;
-    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        let w = d2 / (d2 - d6);
-        let q = [a[0] + w * ac[0] - p[0], a[1] + w * ac[1] - p[1], a[2] + w * ac[2] - p[2]];
-        return dot(q, q);
-    }
-    let va = d3 * d6 - d5 * d4;
-    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
-        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        let bc = sub(c, b);
-        let q = [b[0] + w * bc[0] - p[0], b[1] + w * bc[1] - p[1], b[2] + w * bc[2] - p[2]];
-        return dot(q, q);
-    }
-    let denom = 1.0 / (va + vb + vc);
-    let v = vb * denom;
-    let w = vc * denom;
-    let q = [
-        a[0] + ab[0] * v + ac[0] * w - p[0],
-        a[1] + ab[1] * v + ac[1] * w - p[1],
-        a[2] + ab[2] * v + ac[2] * w - p[2],
-    ];
-    dot(q, q)
+    let one_cut_vol = (sum * du / 3.0) * ds_dead;
+    unground_vol - 2.0 * one_cut_vol
 }
 
-/// Directed Hausdorff-style max distance from `query` vertices (sampled by `stride`) to `target` triangles.
-/// Panics if any query vertex finds no candidate triangle in its Z bucket.
-fn directed_surface_dist(query: &[[f64; 3]], target: &[[f64; 3]], stride: usize) -> (f64, [f64; 3]) {
-    let bucket_size = 1.5;
-    let mut buckets: HashMap<i32, Vec<usize>> = HashMap::new();
-    for t in (0..target.len()).step_by(3) {
-        let z_min = target[t][2].min(target[t + 1][2]).min(target[t + 2][2]);
-        let z_max = target[t][2].max(target[t + 1][2]).max(target[t + 2][2]);
-        let b0 = (z_min / bucket_size).floor() as i32 - 1;
-        let b1 = (z_max / bucket_size).floor() as i32 + 1;
-        for b in b0..=b1 {
-            buckets.entry(b).or_default().push(t);
+/// Exact B-rep surface comparison via kernel `surfaceAt`: shoot 4 orthogonal rays (`+r, -r, +b, -b`) from each
+/// centreline sample `c(u)` against both solids and return `(max_surface_diff_mm, max_radius_err_mm, worst_u)`.
+/// Measuring directly against the kernel's exact B-rep avoids the 0.01 mm chord-deflection floor of tessellation.
+fn exact_surface_diff(
+    key_spring: &str,
+    key_sweep: &str,
+    r: f64,
+    wire_radius: f64,
+    coils: f64,
+    n_samples: usize,
+    axial: impl Fn(f64) -> (f64, f64),
+) -> (f64, f64, f64) {
+    let mut rays: Vec<[f64; 6]> = Vec::with_capacity((n_samples + 1) * 4);
+    let mut ray_u: Vec<f64> = Vec::with_capacity((n_samples + 1) * 4);
+    let u_min = 0.02;
+    let u_max = coils - 0.02;
+    for i in 0..=n_samples {
+        let u = u_min + (u_max - u_min) * (i as f64 / n_samples as f64);
+        let a = 2.0 * PI * u;
+        let (ca, sa) = (a.cos(), a.sin());
+        let (z, dz) = axial(u);
+        let origin = [r * ca, r * sa, z];
+        let tx = -2.0 * PI * r * sa;
+        let ty = 2.0 * PI * r * ca;
+        let tz = dz;
+        let t_len = (tx * tx + ty * ty + tz * tz).sqrt();
+        let t = [tx / t_len, ty / t_len, tz / t_len];
+        // Radial outward unit vector (orthogonal to tangent T) and binormal B = T x R.
+        let er = [ca, sa, 0.0];
+        let eb = [
+            t[1] * er[2] - t[2] * er[1],
+            t[2] * er[0] - t[0] * er[2],
+            t[0] * er[1] - t[1] * er[0],
+        ];
+        for dir in [er, [-er[0], -er[1], -er[2]], eb, [-eb[0], -eb[1], -eb[2]]] {
+            rays.push([origin[0], origin[1], origin[2], dir[0], dir[1], dir[2]]);
+            ray_u.push(u);
         }
     }
-    let mut worst_sq = 0.0f64;
-    let mut worst_pt = [0.0; 3];
-    for p in query.iter().step_by(stride.max(1)) {
-        let key = (p[2] / bucket_size).floor() as i32;
-        let cand = buckets
-            .get(&key)
-            .unwrap_or_else(|| panic!("no target triangle near z={}", p[2]));
-        let mut best_sq = f64::INFINITY;
-        for &t in cand {
-            let d_sq = point_to_tri_dist_sq(*p, target[t], target[t + 1], target[t + 2]);
-            if d_sq < best_sq {
-                best_sq = d_sq;
+
+    let query_hits = |key: &str| -> Vec<[f64; 3]> {
+        let mut out = Vec::with_capacity(rays.len());
+        for chunk in rays.chunks(400) {
+            let reply = ok(json!({ "call": "surfaceAt", "key": key, "node": 0, "rays": chunk }));
+            let hits = reply["hits"].as_array().expect("hits array");
+            assert_eq!(hits.len(), chunk.len(), "{key}: hit count mismatch");
+            for (idx, h) in hits.iter().enumerate() {
+                assert!(
+                    h["hit"].as_bool() == Some(true),
+                    "{key}: ray {idx} missed exact B-rep surface: {h}"
+                );
+                let p = h["point"].as_array().expect("hit point");
+                out.push([
+                    p[0].as_f64().unwrap(),
+                    p[1].as_f64().unwrap(),
+                    p[2].as_f64().unwrap(),
+                ]);
             }
         }
-        if best_sq > worst_sq {
-            worst_sq = best_sq;
-            worst_pt = *p;
+        out
+    };
+
+    let hits_spring = query_hits(key_spring);
+    let hits_sweep = query_hits(key_sweep);
+    let mut max_diff = 0.0_f64;
+    let mut max_rad_err = 0.0_f64;
+    let mut worst_u = 0.0_f64;
+    for i in 0..rays.len() {
+        let ps = hits_spring[i];
+        let pw = hits_sweep[i];
+        let dx = ps[0] - pw[0];
+        let dy = ps[1] - pw[1];
+        let dz = ps[2] - pw[2];
+        let diff = (dx * dx + dy * dy + dz * dz).sqrt();
+        if diff > max_diff {
+            max_diff = diff;
+            worst_u = ray_u[i];
+        }
+        let rx = ps[0] - rays[i][0];
+        let ry = ps[1] - rays[i][1];
+        let rz = ps[2] - rays[i][2];
+        let rad_err = ((rx * rx + ry * ry + rz * rz).sqrt() - wire_radius).abs();
+        if rad_err > max_rad_err {
+            max_rad_err = rad_err;
         }
     }
-    (worst_sq.sqrt(), worst_pt)
+    (max_diff, max_rad_err, worst_u)
 }
 
 #[test]
@@ -319,7 +374,10 @@ fn ground_spring_has_exact_height_and_flat_end_faces() {
         let opened = ok(json!({ "call": "open", "key": key, "chordMm": 0.01, "primitive": prim }));
         let b = bounds(&opened);
         let vol = volume(&opened);
-        println!("ground spring ({label}, L={print_len}): bounds={b:?}, vol={vol:.4}");
+        let want_vol = closed_ground_analytic_volume(d, big_d, coils, print_len);
+        let rel_err = (vol - want_vol).abs() / want_vol;
+        println!("ground spring ({label}, L={print_len}): bounds={b:?}, vol={vol:.4} vs analytic={want_vol:.4} (rel_err {rel_err:.7})");
+        assert!(rel_err < 1e-4, "{label}: ground volume {vol} vs analytic {want_vol} (rel_err {rel_err})");
         assert!(b[0][2].abs() < 0.01, "{label}: z_min {} != 0", b[0][2]);
         assert!((b[1][2] - print_len).abs() < 0.01, "{label}: z_max {} != {print_len}", b[1][2]);
         assert!((b[0][0] + r_out).abs() < 0.03, "{label}: x_min {} vs -{}", b[0][0], r_out);
@@ -426,7 +484,13 @@ fn thirty_and_hundred_coil_springs_build_accurately() {
     }
     let d = 1.5_f64;
     let big_d = 12.0_f64;
-    for (ends, coils) in [("open", 30.0_f64), ("closed", 30.0_f64), ("closed-ground", 30.0_f64), ("open", 100.0_f64)] {
+    for (ends, coils) in [
+        ("open", 30.0_f64),
+        ("closed", 30.0_f64),
+        ("closed-ground", 30.0_f64),
+        ("open", 100.0_f64),
+        ("closed-ground", 100.0_f64),
+    ] {
         let active = if ends == "open" { coils } else { coils - 2.0 };
         let pitch = 4.0;
         let free_length = match ends {
@@ -462,8 +526,14 @@ fn thirty_and_hundred_coil_springs_build_accurately() {
             println!("long spring {ends} {coils} coils: vol {got_vol:.3} vs {want_vol:.3} (rel_err {rel_err:.7})");
             assert!(rel_err < 1e-5, "{key}: rel_err {rel_err}");
         } else {
+            let want_vol = closed_ground_analytic_volume(d, big_d, coils, free_length);
+            let rel_err = (got_vol - want_vol).abs() / want_vol;
             let b = bounds(&opened);
-            println!("long spring {ends} {coils} coils: vol {got_vol:.3}, z=[{:.4}, {:.4}]", b[0][2], b[1][2]);
+            println!(
+                "long spring {ends} {coils} coils: vol {got_vol:.3} vs {want_vol:.3} (rel_err {rel_err:.7}), z=[{:.4}, {:.4}]",
+                b[0][2], b[1][2]
+            );
+            assert!(rel_err < 1e-4, "{key}: rel_err {rel_err}");
             assert!(b[0][2].abs() < 0.01 && (b[1][2] - free_length).abs() < 0.01, "{key}: z bounds {b:?}");
         }
         let piece = step_check(&key, 0);
@@ -481,22 +551,22 @@ fn open_and_closed_springs_match_sweep_along_points_within_0_01_mm() {
     let big_d = 15.0;
     let r = big_d * 0.5;
 
-    // 1. Open spring (3 coils) vs Op::Sweep along spline points
+    // 1. Open spring (3 coils) vs Op::Sweep along spline points, compared on the exact B-rep surfaces via `surfaceAt`.
     {
         let coils = 3.0;
         let free_length = 18.0;
         let pitch = (free_length - d) / coils;
         let z0 = d * 0.5;
 
-        let rep_spring = ok(json!({
-            "call": "open", "key": "spring-ref-open", "chordMm": 0.005,
+        let _ = ok(json!({
+            "call": "open", "key": "spring-ref-open", "chordMm": 0.05,
             "primitive": {
                 "primitive": "part", "partKind": "spring",
                 "wire": d, "diameter": big_d, "coils": coils, "ends": "open", "freeLength": free_length,
                 "origin": [0.0, 0.0, 0.0]
             }
         }));
-        let per_turn = 48usize;
+        let per_turn = 72usize;
         let n_pts = (coils * per_turn as f64).round() as usize;
         let through: Vec<[f64; 3]> = (0..=n_pts)
             .map(|i| {
@@ -506,8 +576,8 @@ fn open_and_closed_springs_match_sweep_along_points_within_0_01_mm() {
             })
             .collect();
         let tilt = -(2.0 * PI * r).atan2(pitch).to_degrees();
-        let rep_sweep = ok(json!({
-            "call": "open", "key": "sweep-ref-open", "chordMm": 0.005,
+        let _ = ok(json!({
+            "call": "open", "key": "sweep-ref-open", "chordMm": 0.05,
             "feature": {
                 "kind": "sweep", "op": "fuse",
                 "mode": { "kind": "fixedBinormal", "dir": [0.0, 0.0, 1.0] },
@@ -526,32 +596,38 @@ fn open_and_closed_springs_match_sweep_along_points_within_0_01_mm() {
             }
         }));
 
-        let pts_spring = points(&rep_spring);
-        let pts_sweep = points(&rep_sweep);
-        let (d_ab, _) = directed_surface_dist(&pts_spring, &pts_sweep, 9);
-        let (d_ba, _) = directed_surface_dist(&pts_sweep, &pts_spring, 9);
-        println!("open spring vs sweep-along-points surface dist: spring->sweep={d_ab:.5} mm, sweep->spring={d_ba:.5} mm");
-        assert!(d_ab < 0.01 && d_ba < 0.01, "open surface dist exceeded 0.01 mm: {d_ab} / {d_ba}");
+        let (max_diff, max_rad_err, worst_u) = exact_surface_diff(
+            "spring-ref-open",
+            "sweep-ref-open",
+            r,
+            d * 0.5,
+            coils,
+            150,
+            |u| (z0 + pitch * u, pitch),
+        );
+        println!("open spring vs sweep-along-points exact B-rep diff: max={max_diff:.6} mm @u={worst_u:.3}, spring radius err={max_rad_err:.6} mm");
+        assert!(max_diff < 0.01, "open exact B-rep diff exceeded 0.01 mm: {max_diff} @u={worst_u}");
+        assert!(max_rad_err < 1e-3, "open spring wall radius err: {max_rad_err}");
         let _ = call(json!({ "call": "close", "key": "spring-ref-open" }));
         let _ = call(json!({ "call": "close", "key": "sweep-ref-open" }));
     }
 
-    // 2. Closed spring with C2 quarter-turn blends (4 coils) vs Op::Sweep along blend spline points
+    // 2. Closed spring with C2 quarter-turn blends (4 coils) vs Op::Sweep along blend spline points (96 pts/turn).
     {
         let coils = 4.0;
         let free_length = 20.0;
         let pitch = (free_length - 3.0 * d) / (coils - 2.0);
         let z0 = d * 0.5;
 
-        let rep_spring = ok(json!({
-            "call": "open", "key": "spring-ref-closed", "chordMm": 0.003,
+        let _ = ok(json!({
+            "call": "open", "key": "spring-ref-closed", "chordMm": 0.05,
             "primitive": {
                 "primitive": "part", "partKind": "spring",
                 "wire": d, "diameter": big_d, "coils": coils, "ends": "closed", "freeLength": free_length,
                 "origin": [0.0, 0.0, 0.0]
             }
         }));
-        let per_turn = 64usize;
+        let per_turn = 96usize;
         let n_pts = (coils * per_turn as f64).round() as usize;
         let through: Vec<[f64; 3]> = (0..=n_pts)
             .map(|i| {
@@ -562,8 +638,8 @@ fn open_and_closed_springs_match_sweep_along_points_within_0_01_mm() {
             })
             .collect();
         let tilt = -(2.0 * PI * r).atan2(d).to_degrees();
-        let rep_sweep = ok(json!({
-            "call": "open", "key": "sweep-ref-closed", "chordMm": 0.003,
+        let _ = ok(json!({
+            "call": "open", "key": "sweep-ref-closed", "chordMm": 0.05,
             "feature": {
                 "kind": "sweep", "op": "fuse",
                 "sections": [{
@@ -581,12 +657,18 @@ fn open_and_closed_springs_match_sweep_along_points_within_0_01_mm() {
             }
         }));
 
-        let pts_spring = points(&rep_spring);
-        let pts_sweep = points(&rep_sweep);
-        let (d_ab, pt_ab) = directed_surface_dist(&pts_spring, &pts_sweep, 9);
-        let (d_ba, pt_ba) = directed_surface_dist(&pts_sweep, &pts_spring, 9);
-        println!("closed (blend) spring vs sweep-along-points surface dist: spring->sweep={d_ab:.5} mm @{pt_ab:?}, sweep->spring={d_ba:.5} mm @{pt_ba:?}");
-        assert!(d_ab < 0.01 && d_ba < 0.03, "closed blend surface dist exceeded bound: {d_ab} / {d_ba}");
+        let (max_diff, max_rad_err, worst_u) = exact_surface_diff(
+            "spring-ref-closed",
+            "sweep-ref-closed",
+            r,
+            d * 0.5,
+            coils,
+            200,
+            |u| closed_axial_at(d, coils, pitch, z0, u),
+        );
+        println!("closed (blend) spring vs sweep-along-points exact B-rep diff: max={max_diff:.6} mm @u={worst_u:.3}, spring radius err={max_rad_err:.6} mm");
+        assert!(max_diff < 0.01, "closed exact B-rep diff exceeded 0.01 mm: {max_diff} @u={worst_u}");
+        assert!(max_rad_err < 1e-3, "closed spring wall radius err: {max_rad_err}");
         let _ = call(json!({ "call": "close", "key": "spring-ref-closed" }));
         let _ = call(json!({ "call": "close", "key": "sweep-ref-closed" }));
     }
