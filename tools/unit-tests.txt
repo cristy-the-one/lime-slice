@@ -354,6 +354,7 @@ src/recipe/nested.test.ts
 src/recipe/rerun-assembly.test.ts
 src/recipe/queue.test.ts
 src/recipe/apply.test.ts
+src/recipe/place-scope.test.ts
 tools/ci/bump-only.test.mjs
 tools/ci/bundle-budget.test.mjs
 tools/ci/smoke-shards.test.mjs

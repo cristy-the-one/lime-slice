@@ -173,6 +173,41 @@ const badNumPlace = await call("model_place", { object: "Retainer", z: -20 });
 assert.equal(badNumPlace.ok, false);
 assert.match(String(badNumPlace.reason), /Valve spring is solid at 9\.00 mm/);
 
+// 8b. A contact move (until) stops where the spring goes solid, before the Valve would reach the Block, and says so
+const untilStop = await call("model_place", { object: "Tappet", until: { contact: "Block", dir: 1, exact: false } });
+assert.equal(untilStop.ok, true, JSON.stringify(untilStop));
+assert.ok(Math.abs(Number(untilStop.travel) - 12) < 0.001, String(untilStop.travel));
+assert.equal(untilStop.reachedContact, false);
+assert.equal(untilStop.stopped, "Valve spring is solid at 9.00 mm: Tappet stops at 12.00 mm.");
+assert.match(String(untilStop.note), /^Valve spring is solid at 9\.00 mm: Tappet stops at 12\.00 mm\. Valve would touch Block at 1[89][.0-9]* mm, past that stop\./);
+assert.equal((untilStop.springs as Record<string, unknown>[])[0]!.length, 9);
+assert.equal((await call("model_place", { object: "Tappet", travel: 0 })).ok, true);
+
+// 8d. A placement that does not move a spring's seats carries no springs line
+const pin = String((await call("solid_new", { primitive: "box", name: "Pin", dx: 4, dy: 4, dz: 4 })).object);
+const pinPlaced = await call("model_place", { object: pin, to: "Block", x: 40, y: 0, z: 0 });
+assert.equal(pinPlaced.ok, true, JSON.stringify(pinPlaced));
+assert.equal(pinPlaced.springs, undefined, JSON.stringify(pinPlaced.springs));
+
+// 8e. The crossing check leaves the seated spring out, said once: it is drawn at its print length (24 mm between
+// seats 21 mm apart), so it would cross the Retainer by 3 mm at rest
+const crossings = await call("model_check", { object: "Block", interference: true });
+assert.equal(crossings.ok, true, JSON.stringify(crossings));
+assert.deepEqual(crossings.springsLeftOut, [spring]);
+assert.ok(!(crossings.pairs as { names: string[] }[]).some((row) => row.names.includes("Valve spring")), JSON.stringify(crossings.pairs));
+assert.match(String(crossings.note), /Valve spring is a seated spring, left out/);
+
+// 8f. A parameter that moves a seat moves the spring; one that closes it below its solid height is reported
+assert.equal((await call("model_params", { set: { seat: 0 } })).ok, true);
+assert.equal((await call("model_place", { object: "Retainer", to: "Valve", x: 0, y: 0, z: "seat" })).ok, true);
+const seatDown = await call("model_params", { set: { seat: -8 } });
+assert.equal(seatDown.ok, true, JSON.stringify(seatDown));
+assert.equal(seatDown.assemblyErrors, undefined, JSON.stringify(seatDown.assemblyErrors));
+const seatTooFar = await call("model_params", { set: { seat: -15 } });
+assert.equal(seatTooFar.ok, true, JSON.stringify(seatTooFar));
+assert.ok((seatTooFar.assemblyErrors as { reason: string }[] | undefined)?.some((row) => row.reason === "Valve spring is solid at 9.00 mm: its seats now stand 6.00 mm apart."), JSON.stringify(seatTooFar.assemblyErrors));
+assert.equal((await call("model_params", { set: { seat: 0 } })).ok, true);
+
 // 9. Save project, reopen in a fresh Session, verify seats survive (without internal basis) and clamp still works
 const saved = await call("project_save", { name: "valve-spring-test" });
 assert.equal(saved.ok, true, JSON.stringify(saved));
@@ -212,7 +247,16 @@ assert.equal(afterUndo.stopped, "Valve spring is solid at 9.00 mm: Tappet stops 
 const asRoot = await call("model_place", { object: "Valve spring", root: true });
 assert.equal(asRoot.ok, true, JSON.stringify(asRoot));
 assert.match(String(asRoot.note), /Dropped spring seats on Valve spring/);
+// The next move does not hang the spring back under Block: one root, no cycle, no seats left.
+const afterRoot = await call("model_place", { object: "Tappet", travel: 5 });
+assert.equal(afterRoot.ok, true, JSON.stringify(afterRoot));
+assert.equal(afterRoot.springs, undefined);
+const rootedAsm = s.assemblies.find((row) => row.members.some((member) => member.object === spring))!;
+assert.deepEqual(rootedAsm.members.filter((member) => member.parent === null).map((member) => member.object), [spring]);
+assert.equal(rootedAsm.springs, undefined);
 assert.equal((await call("plate_undo", {})).ok, true);
+assert.equal((await call("plate_undo", {})).ok, true);
+assert.equal(s.assemblies.find((row) => row.members.some((member) => member.object === spring))!.springs?.length, 1);
 
 // 11. Giving a seated spring a joint drops its seats with a note
 const withJoint = await call("model_place", {
@@ -228,5 +272,28 @@ const nut = String((await call("solid_new", { primitive: "box", name: "Cap", dx:
 const withChild = await call("model_place", { object: nut, to: "Valve spring" });
 assert.equal(withChild.ok, true, JSON.stringify(withChild));
 assert.match(String(withChild.note), /Dropped spring seats on Valve spring/);
+
+// 13. Reach is clamped like a turn. A Lever hinged on a Base at z = 20, a spring from the Base at (20, 0, 6) to the
+// Lever's tip (20, 0, 20): 14 mm, solid at 6 mm. Reaching the tip toward the point of its circle nearest the base seat
+// (4.4 mm from it) stops where the spring is solid.
+const base = String((await call("solid_new", { primitive: "box", name: "Base", dx: 40, dy: 10, dz: 4 })).object);
+const lever = String((await call("solid_new", { primitive: "box", name: "Lever", dx: 22, dy: 4, dz: 2 })).object);
+const leverSpring = String((await call("solid_new", { primitive: "part", partKind: "spring", name: "Lever spring", wire: 1, diameter: 8, coils: 6, ends: "closed-ground", freeLength: 18 })).object);
+assert.equal((await call("model_place", { object: lever, to: base, x: 0, y: 0, z: 20, assembly: "Lever" })).ok, true);
+assert.equal((await call("model_place", { object: lever, joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 1, 0] } })).ok, true);
+const leverSeated = await call("model_place", { object: leverSpring, spring: { from: base, fromAt: [20, 0, 6], to: lever, toAt: [20, 0, 0] } });
+assert.equal(leverSeated.ok, true, JSON.stringify(leverSeated));
+assert.equal((leverSeated.spring as Record<string, unknown>).length, 14);
+const reachStop = await call("model_place", { object: lever, reach: { at: [20, 0, 0], to: [16.39, 0, 8.52] } });
+assert.equal(reachStop.ok, true, JSON.stringify(reachStop));
+assert.equal(reachStop.stopped, "Lever spring is solid at 6.00 mm: Lever stops short of the target.");
+const reachSprings = reachStop.springs as Record<string, unknown>[];
+assert.equal(reachSprings.length, 1);
+assert.ok(Math.abs(Number(reachSprings[0]!.length) - 6) <= 0.01, JSON.stringify(reachSprings));
+// Part of the way there is not clamped.
+assert.equal((await call("plate_undo", {})).ok, true);
+const reachSome = await call("model_place", { object: lever, reach: { at: [20, 0, 0], to: [19.7, 0, 16.5] } });
+assert.equal(reachSome.ok, true, JSON.stringify(reachSome));
+assert.equal(reachSome.stopped, undefined, JSON.stringify(reachSome));
 
 console.log("all MCP springs (M3) tests passed");

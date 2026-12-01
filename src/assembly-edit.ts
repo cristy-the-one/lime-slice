@@ -349,7 +349,14 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     return refuse("bad-placement", `${w.name(springSolved.blocked.spring)} is solid at ${springSolved.blocked.solidHeight.toFixed(2)} mm: move ${obj.name} back.`);
   }
   if (springSolved) result = springSolved.assembly;
-  const springNotes = springSolved ? springMoveNotes(springSolved.springs, (id) => w.name(id)) : [];
+  // One line per spring this placement touched: a spring whose seats did not move is left out of the reply.
+  const prior = mine ?? (parentId ? assemblyOf(assemblies, parentId) : undefined);
+  const springsBefore = new Map((prior?.springs?.length ? solveSprings(prior, w.poseOf, w.springOf).springs : []).map((row) => [row.spring, row.seatDistance] as const));
+  const touched = (springSolved?.springs ?? []).filter((row) => {
+    const was = springsBefore.get(row.spring);
+    return was === undefined || Math.abs(row.seatDistance - was) > 1e-4;
+  });
+  const springNotes = springMoveNotes(touched, (id) => w.name(id));
   if (springSolved?.dropped?.length) {
     for (const id of springSolved.dropped) springNotes.push(`Dropped spring seats on ${w.name(id)} because it is no longer a spring.`);
   }
@@ -377,7 +384,7 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     frame,
     ...(box ? { assembledMm: box } : {}),
     ...moved,
-    ...(springSolved && springSolved.springs.length ? { springs: springSolved.springs.map((s) => springReply(s, (id) => w.name(id))) } : {}),
+    ...(touched.length ? { springs: touched.map((s) => springReply(s, (id) => w.name(id))) } : {}),
     note: `Assembled pose set: ${obj.name} sits on ${parent.name} in ${result.name}.${droppedSpring}${springNotes.length ? ` ${springNotes.join(" ")}` : ""} The print layout is unchanged. ${frameNote(frame)}`,
   };
 }
@@ -795,6 +802,8 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   let train: ({ object: string; angle: number } | { object: string; travel: number })[] = [];
   let trainNotes: { slipped?: string[]; stopped?: string } = {};
   let solvedSprings: SolvedSpring[] = [];
+  // The seated spring that stopped this move, if one did: its line is in the reply even when its length is unchanged.
+  let stoppedBy: string | undefined;
   if (input.angle !== undefined || input.travel !== undefined) {
     // A slide (docs/plan-gear-kinds.md, stage 3) takes travel in mm; a hinge takes angle in degrees.
     const slide = member.joint?.kind === "slide";
@@ -809,6 +818,9 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     const turned = trainTurn(beforeTurn, obj.id, delta, turnOpts);
     if ("reason" in turned) return refuse("bad-placement", turned.reason);
     const afterSprings = followSpringsTurn(beforeTurn, turned, obj.id, delta, turnOpts, w.springOf);
+    if (afterSprings.blockedAtStart) return refuse("bad-placement", `${w.name(afterSprings.blockedAtStart.spring)} is solid at ${afterSprings.blockedAtStart.solidHeight.toFixed(2)} mm: this joint would close it to ${afterSprings.blockedAtStart.seatDistance.toFixed(2)} mm.`);
+    for (const id of afterSprings.dropped ?? []) droppedSpringNote += ` Dropped spring seats on ${w.name(id)} because it is no longer a spring.`;
+    stoppedBy = afterSprings.stoppedBy;
     assembly = afterSprings.assembly; member = assembly.members.find((row) => row.object === obj.id)!;
     train = afterSprings.angles.filter((row) => row.object !== obj.id);
     solvedSprings = afterSprings.springs;
@@ -818,7 +830,10 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   let reach: (ReachResult & { stopped?: string }) | { reason: string } | undefined;
   // Set only when plant lists at least one point. Omitted or empty stays solvePose, and the reply fields below stay today's.
   let plantReply: { plants: { object: string; distanceMm: number }[]; held: boolean; stopped?: string } | undefined;
+  // The same Reach again toward another target, from the same start: a seated spring's clamp bisects with it.
+  let reachAgain: ((to: Vec3) => { assembly: Assembly; reach: ReachResult & { stopped?: string } } | null) | undefined;
   if (input.reach !== undefined) {
+    const preReach = assembly;
     const points = input.reach as { at: Vec3; to: Vec3; from?: unknown; plant?: unknown };
     if (![points.at, points.to].every((v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n)))) return refuse("bad-placement", "Reach needs two finite three-number points.");
     const centre = (id: string): Vec3 | undefined => (w.find(id) ? w.world.centre(id) : undefined);
@@ -827,11 +842,13 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
       // from omitted is the same call as before. A named part is the anchor and does not turn.
       if (points.from === undefined) {
         reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre);
+        reachAgain = (to) => { const again = solvePose(preReach, w.poseOf, obj.id, points.at, to, centre); return "reason" in again ? null : { assembly: again.assembly, reach: again }; };
       } else {
         if (typeof points.from !== "string" || !points.from) return refuse("bad-placement", "Reach stops at a part of this chain.");
         const named = assembly.members.some((member) => member.object === points.from) ? points.from : undefined;
         if (!named || !poseChain([assembly], obj.id).has(named)) return refuse("bad-placement", "Reach stops at a part of this chain.");
         reach = solvePose(assembly, w.poseOf, obj.id, points.at, points.to, centre, { from: named });
+        reachAgain = (to) => { const again = solvePose(preReach, w.poseOf, obj.id, points.at, to, centre, { from: named }); return "reason" in again ? null : { assembly: again.assembly, reach: again }; };
       }
       if ("reason" in reach) return refuse("bad-placement", reach.reason);
       assembly = reach.assembly;
@@ -854,6 +871,7 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
       }
       const solved = solvePlanted(assembly, w.poseOf, obj.id, points.at, points.to, plants, centre, (id) => w.name(id));
       if ("reason" in solved) return refuse("bad-placement", solved.reason);
+      reachAgain = (to) => { const again = solvePlanted(preReach, w.poseOf, obj.id, points.at, to, plants, centre, (id) => w.name(id)); return "reason" in again ? null : { assembly: again.assembly, reach: again }; };
       assembly = solved.assembly;
       reach = solved;
       const placed = solveAssembly(assembly, w.poseOf, w.world.params).poses;
@@ -873,45 +891,48 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   }
   if (assembly.springs?.length && solvedSprings.length === 0) {
     const sRes = solveSprings(assembly, w.poseOf, w.springOf);
-    if (sRes.blocked && input.reach !== undefined) {
-      // Clamp Reach back along the segment from start point to requested target by bisection.
-      const points = input.reach as { at: Vec3; to: Vec3; from?: string };
+    if (sRes.blocked && reachAgain && reach && !("reason" in reach)) {
+      // Reach is clamped like a turn (docs/plan-spring.md section 3): its target is bisected back along the segment
+      // from where the point stood to the target asked for, with the same solver, to the last one the spring allows.
+      const points = input.reach as { at: Vec3; to: Vec3 };
       const startPose = solveAssembly(original, w.poseOf, w.world.params).poses.get(obj.id);
       const startPt = startPose ? applyPose(startPose, points.at) : points.to;
-      const centre = (id: string): Vec3 | undefined => (w.find(id) ? w.world.centre(id) : undefined);
       let lo = 0, hi = 1;
-      let bestAsm = original;
-      let bestSolved = solveSprings(original, w.poseOf, w.springOf);
-      let bestReach = reach;
-      for (let i = 0; i < 16; i += 1) {
+      let best: { assembly: Assembly; reach: ReachResult & { stopped?: string }; solved: ReturnType<typeof solveSprings> } | null = null;
+      for (let i = 0; i < 20; i += 1) {
         const mid = (lo + hi) / 2;
         const targetPt: Vec3 = [
           startPt[0] + (points.to[0] - startPt[0]) * mid,
           startPt[1] + (points.to[1] - startPt[1]) * mid,
           startPt[2] + (points.to[2] - startPt[2]) * mid,
         ];
-        const trial = solvePose(original, w.poseOf, obj.id, points.at, targetPt, centre, points.from ? { from: points.from } : undefined);
-        if ("reason" in trial) { hi = mid; continue; }
-        const checked = solveSprings(trial.assembly, w.poseOf, w.springOf);
-        if (checked.blocked) { hi = mid; }
-        else { lo = mid; bestAsm = checked.assembly; bestSolved = checked; bestReach = trial; }
+        const trial = reachAgain(targetPt);
+        const checked = trial ? solveSprings(trial.assembly, w.poseOf, w.springOf) : null;
+        if (!trial || !checked || checked.blocked) { hi = mid; continue; }
+        lo = mid;
+        best = { assembly: checked.assembly, reach: trial.reach, solved: checked };
       }
-      assembly = bestAsm;
-      solvedSprings = bestSolved.springs;
-      reach = bestReach;
+      if (!best) return refuse("bad-placement", `${w.name(sRes.blocked.spring)} is solid at ${sRes.blocked.solidHeight.toFixed(2)} mm: ${obj.name} cannot move toward the target.`);
+      assembly = best.assembly;
+      solvedSprings = best.solved.springs;
+      reach = best.reach;
+      stoppedBy = sRes.blocked.spring;
       trainNotes = { ...trainNotes, stopped: `${w.name(sRes.blocked.spring)} is solid at ${sRes.blocked.solidHeight.toFixed(2)} mm: ${obj.name} stops short of the target.` };
+      for (const id of best.solved.dropped ?? []) droppedSpringNote += ` Dropped spring seats on ${w.name(id)} because it is no longer a spring.`;
     } else {
+      // A joint given with its own angle or travel moves parts too; it is refused, not clamped, when it would close a
+      // spring below its solid height.
+      if (sRes.blocked) return refuse("bad-placement", `${w.name(sRes.blocked.spring)} is solid at ${sRes.blocked.solidHeight.toFixed(2)} mm: this pose would close it to ${sRes.blocked.seatDistance.toFixed(2)} mm.`);
       assembly = sRes.assembly;
       solvedSprings = sRes.springs;
-      if (sRes.dropped?.length) {
-        for (const id of sRes.dropped) droppedSpringNote += ` Dropped spring seats on ${w.name(id)} because it is no longer a spring.`;
-      }
+      for (const id of sRes.dropped ?? []) droppedSpringNote += ` Dropped spring seats on ${w.name(id)} because it is no longer a spring.`;
     }
   }
   const namesFn = (id: string) => w.name(id);
+  // One line per spring the move touched (docs/plan-spring.md section 9): its seats moved, or it stopped the move.
   const touchedSprings = solvedSprings.filter((s) => {
     const prev = beforeSpringLen.get(s.spring);
-    return prev === undefined || Math.abs(s.seatDistance - prev) > 1e-4 || s.belowMin || s.freeGap > 1e-4;
+    return prev === undefined || Math.abs(s.seatDistance - prev) > 1e-4 || s.spring === stoppedBy;
   });
   const springMoveMsgs = springMoveNotes(touchedSprings, namesFn);
   w.remember("Pose");

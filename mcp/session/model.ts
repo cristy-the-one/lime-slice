@@ -9,7 +9,7 @@ import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
-import { followSpringsTurn, springParamsOfTree, springReply } from "../../src/pose-springs.ts";
+import { followSpringsTurn, seatedSpringIds, solveSprings, springParamsOfTree, springReply, springsLeftOutLine } from "../../src/pose-springs.ts";
 import { isBrep, newSolidRequest, openRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
 import { listedContinuity, organicFirstProblem, organicProblem } from "../organic-checks.ts";
@@ -35,7 +35,7 @@ import { gearRefusal } from "../../src/model-gear.ts";
 import { typedDir, typedPoint, typedView } from "../../src/modeling/typed-view.ts";
 import { gearPairRows, gearsInTree } from "../../src/gear-pair.ts";
 import { CONTACT_MM, exactVerdict, interference, MESH_TOLERANCE_MM, SLIVER_MM3 } from "../../src/interference.ts";
-import { assemblyOf, drives, solveAssembly, type Assembly } from "../../src/assembly.ts";
+import { assemblyOf, drives, jointAt, solveAssembly, type Assembly } from "../../src/assembly.ts";
 import { gapSentence } from "../../src/measure-gap.ts";
 import { firstContactSteps, KERNEL_CALLS, kernelContact, meshDistance, meshDistanceWithin, pairClearance, type ContactPart, type KernelVerdict } from "../../src/contact.ts";
 import { trainTurn } from "../../src/gear-train.ts";
@@ -147,9 +147,9 @@ async function interferenceCheck(this: Session, obj: PlateObject, exact: boolean
     ...cheap,
     pass: "exact",
     ...(crossingsOnly ? { pairs: rows.filter((row) => row.verdict !== "touch" || row.nested || row.exact === false) } : {}),
-    note: crossing > 0
+    note: (crossing > 0
       ? `${crossing} pair${crossing === 1 ? "" : "s"} share volume. Nothing is blocked: a press fit is meant to cross.`
-      : `No pair shares volume. A common volume under ${SLIVER_MM3} mm³, or a millionth of the smaller part, is a touch.`,
+      : `No pair shares volume. A common volume under ${SLIVER_MM3} mm³, or a millionth of the smaller part, is a touch.`) + (Array.isArray(cheap.springsLeftOut) ? ` ${springsLeftOutLine(new Set(cheap.springsLeftOut as string[]), (id) => shownName(this.find(id)?.name ?? id))}` : ""),
   };
 }
 
@@ -264,9 +264,11 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
   }
   // The pairs compared, in the assembly's order as model_check {interference} lists them: one part that moves, one that
   // does not. A pair of two still parts cannot change along the sweep, and two that move together keep their fit.
-  const meshes = (assemblyOf(this.liveAssemblies(), part.id) ?? base).members.flatMap((row) => {
+  const sweepAssembly = assemblyOf(this.liveAssemblies(), part.id) ?? base;
+  const sweepSprings = seatedSpringIds(sweepAssembly);
+  const meshes = sweepAssembly.members.flatMap((row) => {
     const obj = this.find(row.object);
-    if (!obj) return [];
+    if (!obj || sweepSprings.has(row.object)) return [];
     const solid = !!obj.solid && obj.solid.positions.length >= 9;
     const positions = solid ? obj.solid!.positions : obj.source;
     return positions.length >= 9 ? [{ obj, solid, positions: positions instanceof Float32Array ? positions : new Float32Array(positions) }] : [];
@@ -369,9 +371,9 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
       ...fits.map((row) => ({ a: row.a, b: row.b, names: row.names, why: "crosses where the hinge stands" })),
       ...[...named.values()].map(([a, b]) => ({ a, b, names: [nameOf(a), nameOf(b)], why: "named in sweep.ignore" })),
     ];
-    const ignoredNote = ignored.length
+    const ignoredNote = (ignored.length
       ? ` Left out: ${ignored.map((row) => `${(row.names as string[]).join(" with ")} (${row.why})`).join("; ")}.${fits.length ? " A pair that already crosses where the hinge stands is taken as a fit meant to cross." : ""}`
-      : "";
+      : "") + (sweepSprings.size ? ` ${springsLeftOutLine(sweepSprings, nameOf)}` : "");
     return {
       ok: true,
       object: part.id,
@@ -440,7 +442,9 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   const poseOf = (id: string) => this.find(id)?.modelPose;
   const solved = solveAssembly(base, poseOf, this.params).assembly;
   const name = (id: string) => shownName(this.find(id)?.name ?? id);
-  const parts = contactParts.call(this, solved);
+  // A seated spring is drawn at its print length, not at its seats' length: it is never a contact (milestone 4 draws it).
+  const springIds = seatedSpringIds(solved);
+  const parts = contactParts.call(this, solved).filter((part) => !springIds.has(part.object));
   // The shared solve a pose at a time, with a turn of the event loop every SWEEP_SLICE_MS: progress goes out, the reply
   // timer can hand the call to a job, and slice_cancel is heard. Nothing has moved yet, so a cancel changes nothing.
   const steps = firstContactSteps(solved, poseOf, parts, {
@@ -526,13 +530,27 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   if (signal?.aborted) return cancelled("after the kernel's check");
   let untilSprings: Record<string, unknown>[] = [];
   let untilSpringStopped: string | undefined;
+  let untilDropped = "";
+  // A seated spring that goes solid before the contact stops the joint there, as it stops a turn: the reply then says
+  // where the joint stopped and that the contact was not reached.
+  let springStopValue: number | undefined;
   if (placed.assembly.springs?.length) {
     const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+    const before = new Map(solveSprings(solved, poseOf, springOf).springs.map((row) => [row.spring, row.seatDistance] as const));
     const turned: Parameters<typeof followSpringsTurn>[1] = { assembly: placed.assembly, angles: placed.angles, clamped: false };
     const afterSprings = followSpringsTurn(solved, turned, found.body, placed.value - found.from, { poseOf, names: name }, springOf);
+    if (afterSprings.blockedAtStart) return refuse("bad-placement", `${name(afterSprings.blockedAtStart.spring)} is solid at ${afterSprings.blockedAtStart.solidHeight.toFixed(2)} mm where ${name(found.body)} stands now. Nothing moved.`);
     placed = { ...placed, assembly: afterSprings.assembly, angles: afterSprings.angles };
-    untilSprings = afterSprings.springs.map((row) => springReply(row, name));
+    untilSprings = afterSprings.springs.filter((row) => {
+      const was = before.get(row.spring);
+      return was === undefined || Math.abs(row.seatDistance - was) > 1e-4 || row.spring === afterSprings.stoppedBy;
+    }).map((row) => springReply(row, name));
     untilSpringStopped = afterSprings.stopped;
+    for (const id of afterSprings.dropped ?? []) untilDropped += ` Dropped spring seats on ${name(id)} because it is no longer a spring.`;
+    if (afterSprings.stoppedBy) {
+      const joint = afterSprings.assembly.members.find((row) => row.object === found.body)?.joint;
+      springStopValue = joint ? jointAt(joint) : found.from;
+    }
   }
   this.remember("Pose");
   this.assemblies = assemblies.map((row) => (row.id === base.id ? placed.assembly : row));
@@ -540,7 +558,7 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   this.autosaveDirty = true;
   const mm5 = (value: number) => Math.round(value * 1e5) / 1e5 + 0;
   const clearance = mm5(placed.clearanceMm);
-  const value = r6(placed.value);
+  const value = r6(springStopValue ?? placed.value);
   const bound = mm5(placed.boundMm);
   const meshPlaced = r6(meshAnswer.value);
   const shortOf = found.mesh ? r6(Math.abs(meshAnswer.value - found.value)) : 0;
@@ -579,7 +597,10 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
     ...(untilSprings.length ? { springs: untilSprings } : {}),
     ...(untilSpringStopped ? { stopped: untilSpringStopped } : {}),
     ...(exact ? { exact } : {}),
-    note: `${name(found.body)} turned to ${value} ${unit}, where ${name(placedPair.moving)} touches ${name(placedPair.other)} with ${clearance} mm left between the meshes (${placed.check === "kernel" ? "placed by the kernel" : `the mesh pass, to ${found.toleranceMm} mm`}).${marginNote}${exactNote} One Undo puts it back.`,
+    ...(springStopValue !== undefined ? { reachedContact: false } : {}),
+    note: springStopValue !== undefined
+      ? `${untilSpringStopped} ${name(placedPair.moving)} would touch ${name(placedPair.other)} at ${r6(placed.value)} ${unit}, past that stop.${untilDropped} One Undo puts it back.`
+      : `${name(found.body)} turned to ${value} ${unit}, where ${name(placedPair.moving)} touches ${name(placedPair.other)} with ${clearance} mm left between the meshes (${placed.check === "kernel" ? "placed by the kernel" : `the mesh pass, to ${found.toleranceMm} mm`}).${marginNote}${exactNote}${untilDropped}${springIds.size ? ` ${springsLeftOutLine(springIds, name)}` : ""} One Undo puts it back.`,
   };
 }
 
@@ -622,11 +643,15 @@ function partGap(s: Session, obj: PlateObject, input: Record<string, unknown>): 
 function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT_MM): Record<string, unknown> {
   const assembly = assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
+  // A seated spring is drawn at its print length, not at its seats' length, until milestone 4: it is left out, said once.
+  const springIds = seatedSpringIds(assembly);
   const members = assembly.members.flatMap((row) => {
+    if (springIds.has(row.object)) return [];
     const part = this.find(row.object);
     const placed = part ? modelPlaced(part) : null;
     return part && placed ? [{ part, ...placed }] : [];
   });
+  const springLine = springIds.size ? ` ${springsLeftOutLine(springIds, (id) => shownName(this.find(id)?.name ?? id))}` : "";
   const pairs: Record<string, unknown>[] = [];
   let clear = 0;
   for (let i = 0; i < members.length; i += 1) {
@@ -662,9 +687,10 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
     toleranceMm,
     pairs,
     clearPairs: clear,
-    note: crossing > 0
+    ...(springIds.size ? { springsLeftOut: [...springIds] } : {}),
+    note: (crossing > 0
       ? `${crossing} pair${crossing === 1 ? "" : "s"} share volume by the mesh: the meshes overlap deeper than ${toleranceMm} mm. Nothing is blocked: a press fit is meant to cross.`
-      : `No pair shares volume by the mesh. A touch is two parts whose meshes come within ${toleranceMm} mm of each other (gapMm) or overlap no deeper than that: faces or edges resting on each other. Parts farther apart are clear.`,
+      : `No pair shares volume by the mesh. A touch is two parts whose meshes come within ${toleranceMm} mm of each other (gapMm) or overlap no deeper than that: faces or edges resting on each other. Parts farther apart are clear.`) + springLine,
   };
 }
 

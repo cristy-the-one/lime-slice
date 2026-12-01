@@ -404,6 +404,20 @@ export function seatSpring(
   return { assembly: finalSolve.assembly, seat, solved };
 }
 
+/**
+ * The seated springs of `assembly`. Until milestone 4 draws a spring at its length, its mesh is the solid at its print
+ * length, so contact searches and crossing checks leave these parts out rather than report a crossing that is not there.
+ */
+export function seatedSpringIds(assembly: Assembly | undefined): Set<string> {
+  return new Set((assembly?.springs ?? []).map((row) => row.spring));
+}
+
+/** The line a crossing check or contact search adds when it left seated springs out. */
+export function springsLeftOutLine(ids: ReadonlySet<string>, names: (id: string) => string): string {
+  const list = [...ids].map(names);
+  return `${list.join(", ")} ${list.length === 1 ? "is a seated spring" : "are seated springs"}, left out: a spring is drawn at its print length, not at the length its seats give it.`;
+}
+
 /** Drop the seats of `springId` from `assembly`, keeping the spring as a fixed member where it last stood. */
 export function removeSpringSeats(
   assembly: Assembly,
@@ -549,6 +563,12 @@ function anglesBetween(base: Assembly, next: Assembly, object: string): Turned["
 
 export interface SpringTurnResult extends Turned {
   springs: SolvedSpring[];
+  /** Spring ids whose seats were dropped because the part is no longer a spring. */
+  dropped?: string[];
+  /** The spring that stopped the turn, when one did. */
+  stoppedBy?: string;
+  /** A spring already closed below its solid height before the turn (a joint set in the same call): nothing to clamp. */
+  blockedAtStart?: SolvedSpring;
 }
 
 /**
@@ -571,7 +591,7 @@ export function followSpringsTurn(
 
   const after = solveSprings(turned.assembly, poseOf, springOf);
   if (!after.blocked) {
-    return { ...turned, assembly: after.assembly, springs: after.springs };
+    return { ...turned, assembly: after.assembly, springs: after.springs, ...(after.dropped ? { dropped: after.dropped } : {}) };
   }
 
   // Bisect between 0 (base) and the achieved delta (after any earlier clamp) to find the solid-height stop.
@@ -580,10 +600,11 @@ export function followSpringsTurn(
   const searchDelta = Math.abs(achievedDelta) > 1e-9 ? achievedDelta : delta;
 
   const baseSolved = solveSprings(base, poseOf, springOf);
+  if (baseSolved.blocked) return { ...turned, assembly: after.assembly, springs: after.springs, blockedAtStart: baseSolved.blocked };
   let bestSolved = baseSolved;
   let blocked = after.blocked;
 
-  if (Math.abs(searchDelta) > 1e-9 && !baseSolved.blocked) {
+  if (Math.abs(searchDelta) > 1e-9) {
     let lo = 0;
     let hi = searchDelta;
     for (let i = 0; i < 28 && Math.abs(hi - lo) > 1e-4; i += 1) {
@@ -612,6 +633,8 @@ export function followSpringsTurn(
     clamped: true,
     ...(turned.slipped ? { slipped: turned.slipped } : {}),
     stopped: sentence,
+    stoppedBy: blocked.spring,
     springs: bestSolved.springs,
+    ...(bestSolved.dropped ? { dropped: bestSolved.dropped } : {}),
   };
 }

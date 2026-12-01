@@ -7,7 +7,7 @@ import { alignedHinge, poseChain, solvePose, turnBall, turnHinge } from "./pose.
 import { interference, MESH_TOLERANCE_MM } from "./interference.ts";
 import { trainOf, trainTurn } from "./gear-train.ts";
 import { loopFollowerIds, loopKeyRefusals, loopSentence, solveLoops, walkLoops } from "./pose-loops.ts";
-import { springKeySentence } from "./pose-springs.ts";
+import { seatedSpringIds, springKeySentence, springsLeftOutLine } from "./pose-springs.ts";
 import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
 import { memberNamesOf, nameMatcher } from "./anim-members.ts";
 
@@ -639,7 +639,9 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
 function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly AnimationPart[], tolerance: number, ignore: readonly [string, string][] = []) {
   const skip = new Set(ignore.map((pair) => [...pair].sort().join("\u0000")));
   const rig = animationRig(original, parts), partById = new Map(parts.map((part) => [part.object, part]));
-  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: boundsOf(part.positions) }] : []; });
+  // A seated spring is drawn at its print length until milestone 4 draws it at its length: it is left out, said once.
+  const springIds = seatedSpringIds(original);
+  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return !springIds.has(member.object) && part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: boundsOf(part.positions) }] : []; });
   const nameOf = (id: string) => rig.find((row) => row.object === id)!.name;
   const pairSeen = new Map<number, { pa: Affine; pb: Affine; hit: boolean }>();
   const samePose = (p: Affine, q: Affine) => p === q || (p.m.every((v, k) => v === q.m[k]) && p.t.every((v, k) => v === q.t[k]));
@@ -690,7 +692,7 @@ function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly Anima
     /** One warning a pair, over `total` frames: overlaps at rest first, then crossings by their first frame. */
     warnings(total: number): AnimationWarning[] {
       const check = `mesh pass: the meshes overlap deeper than ${tolerance} mm`;
-      const out: AnimationWarning[] = [];
+      const out: AnimationWarning[] = springIds.size ? [{ reason: springsLeftOutLine(springIds, nameOf) }] : [];
       for (const row of counts.values()) if (row.rest > 0) {
         const kept = row.rest === total ? "every frame keeps them so" : `${row.rest} of ${total} frames keep them so`;
         out.push({ reason: `${row.a} overlaps ${row.b} at rest, and ${kept} (${check}). Said once: the overlap is the plate's own, not the animation's.`, pair: [row.a, row.b], frames: row.rest, atRest: true });
