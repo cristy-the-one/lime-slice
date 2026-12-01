@@ -429,6 +429,9 @@ section 5).
 
 ## 11. Questions for the owner
 
+**Decided 2026-12-01:** the owner agreed with the recommended answer to all six. They are (a) for each of 1 to 6, with
+4(c) until the general "Don't print" option lands.
+
 1. **How the spring's length is set.** (a) Seats on two parts, (b) a coupling to one slide. **Recommended: (a)**: it
    follows any mechanism, and it also places the spring.
 2. **What happens at the coils' solid height.** (a) The spring stops the mechanism there, like a joint limit, with a
