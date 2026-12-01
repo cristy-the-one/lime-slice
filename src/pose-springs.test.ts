@@ -3,13 +3,18 @@
  * twist-free tilt, keying refusal, and save/reopen via readAssemblies (docs/plan-spring.md M3).
  */
 import assert from "node:assert/strict";
-import { readAssemblies, solveAssembly, type Assembly } from "./assembly.ts";
+import { jointAt, readAssemblies, solveAssembly, type Assembly, type Member } from "./assembly.ts";
 import { trainTurn } from "./gear-train.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { resolveSpring, type SpringParams } from "./model-spring.ts";
-import { newTree } from "./model-tree.ts";
+import { newTree, type Vec3 } from "./model-tree.ts";
+import { box } from "./box-mesh.ts";
+import { moveSlide, turnHinge } from "./pose.ts";
+import { closureGapMm } from "./pose-loops.ts";
 import { sampleAnimation, type AnimationPart, type PoseAnimation } from "./pose-anim.ts";
+import { interference, MESH_TOLERANCE_MM } from "./interference.ts";
 import {
+  clampSpringMove,
   followSpringsTurn,
   removeSpringSeats,
   seatSpring,
@@ -17,33 +22,16 @@ import {
   seatTiltWarning,
   solveSprings,
   springKeyRefusals,
+  springLeanLines,
   springMeshForLength,
+  SpringMeshCache,
   springNote,
   springParamsOfTree,
   springReply,
+  springStopLength,
+  touchedSprings,
 } from "./pose-springs.ts";
 import { boundsOf } from "./mesh-place.ts";
-
-function boxMesh(dx: number, dy: number, dz: number, z0 = 0): Float32Array {
-  const hx = dx / 2, hy = dy / 2;
-  const v = [
-    [-hx, -hy, z0], [hx, -hy, z0], [hx, hy, z0], [-hx, hy, z0],
-    [-hx, -hy, z0 + dz], [hx, -hy, z0 + dz], [hx, hy, z0 + dz], [-hx, hy, z0 + dz],
-  ] as const;
-  const tris = [
-    [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
-    [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
-    [1, 2, 6], [1, 6, 5], [3, 0, 4], [3, 4, 7],
-  ] as const;
-  const out = new Float32Array(tris.length * 9);
-  let o = 0;
-  for (const [a, b, c] of tris) {
-    out.set(v[a], o); o += 3;
-    out.set(v[b], o); o += 3;
-    out.set(v[c], o); o += 3;
-  }
-  return out;
-}
 
 function mustSpring(input: Parameters<typeof resolveSpring>[0]): SpringParams {
   const res = resolveSpring(input);
@@ -377,82 +365,211 @@ assert.equal(removed.assembly.springs, undefined);
   assert.equal(readDup[0]!.springs?.length, 1);
 }
 
-// 15. M4: seatTiltDeg & seatTiltWarning (> 3° warns, <= 3° is quiet)
+// 15. A spring part edited into another part is dropped on the next turn, and the turn says so (no silent skip)
+{
+  const lift = trainTurn(seated.assembly, "tappet", 3, { poseOf, names });
+  assert.ok(!("reason" in lift));
+  const moved = followSpringsTurn(seated.assembly, lift, "tappet", 3, { poseOf, names }, () => null);
+  assert.deepEqual(moved.dropped, ["spring"]);
+  assert.equal(moved.assembly.springs, undefined);
+  assert.equal(moved.springs.length, 0);
+}
+
+// 16. A spring already closed below its solid height before a turn (a joint set in the same call) is reported, not
+// clamped to a pose that is still below it
+{
+  const squeezed = trainTurn(seated.assembly, "tappet", 13, { poseOf, names, separate: new Set(["tappet"]) });
+  assert.ok(!("reason" in squeezed));
+  const below = { ...squeezed.assembly, springs: seated.assembly.springs };
+  const again = trainTurn(below, "tappet", 1, { poseOf, names });
+  assert.ok(!("reason" in again));
+  const fromBelow = followSpringsTurn(below, again, "tappet", 1, { poseOf, names }, springOf);
+  assert.ok(fromBelow.blockedAtStart, JSON.stringify(fromBelow.stopped));
+  assert.ok(fromBelow.blockedAtStart!.seatDistance < 9);
+}
+
+// 17. A spring on a loop: a crank-slider (crank r 35, link 110, ram on x = 0) with a spring from the frame to the ram.
+// Turning the crank moves the ram through the loop; the spring follows, and stops the crank at its solid height with
+// the loop still closed.
+{
+  const RAD = Math.PI / 180;
+  const r = 35, L = 110;
+  const zr = (theta: number) => r * Math.sin(theta * RAD) - Math.sqrt(L * L - (r * Math.cos(theta * RAD)) ** 2);
+  const hinge = (object: string, parent: string, offset: Vec3, angle: number): Member => {
+    const rest: Member = { object, parent, offset, turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, -1, 0], angle: 0, min: -360, max: 360 } };
+    const moved = turnHinge(rest, angle);
+    if ("reason" in moved) throw new Error(moved.reason);
+    return moved;
+  };
+  const theta0 = 180;
+  const crank = hinge("crank", "frame", [0, 0, 0], theta0);
+  // The link's own angle that puts its far end on the ram's line at x = 0.
+  const tip: Vec3 = [r * Math.cos(theta0 * RAD), 0, r * Math.sin(theta0 * RAD)];
+  const linkWorld = Math.atan2(zr(theta0) - tip[2], 0 - tip[0]) / RAD;
+  const link = hinge("link", "crank", [r, 0, 0], linkWorld - theta0);
+  const ramRest: Member = { object: "ram", parent: "frame", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, 1], travel: 0, min: -200, max: 40 } };
+  const ram = moveSlide(ramRest, zr(theta0));
+  if ("reason" in ram) throw new Error(ram.reason);
+  const press: Assembly = {
+    id: "press",
+    name: "Press",
+    members: [{ object: "frame", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }, crank, link, ram],
+    closures: [{ id: "loop_1", kind: "pin", a: { member: "link", at: [L, 0, 0] }, b: { member: "ram", at: [0, 0, 0] } }],
+  };
+  assert.ok(closureGapMm(press, poseOf) < 1e-4, `the press builds closed: ${closureGapMm(press, poseOf)}`);
+  const pressSpring = mustSpring({ wire: 2, diameter: 20, coils: 12, ends: "closed-ground", freeLength: 60 });
+  const pressSpringOf = (id: string) => (id === "spring" ? pressSpring : null);
+  const onRam = seatSpring([press], { spring: "spring", from: "frame", fromAt: [0, 0, -160], to: "ram", toAt: [0, 0, 0] }, pressSpringOf, names, poseOf);
+  assert.ok(!("reason" in onRam), "reason" in onRam ? onRam.reason : "");
+  assert.ok(Math.abs(onRam.solved.seatDistance - (zr(theta0) + 160)) < 1e-3, String(onRam.solved.seatDistance));
+  // 30 degrees: the ram comes down through the loop and the spring follows it.
+  const part = trainTurn(onRam.assembly, "crank", 30, { poseOf, names });
+  assert.ok(!("reason" in part));
+  const followed = followSpringsTurn(onRam.assembly, part, "crank", 30, { poseOf, names }, pressSpringOf);
+  assert.equal(followed.clamped, false);
+  assert.ok(Math.abs(followed.springs[0]!.seatDistance - (zr(theta0 + 30) + 160)) < 0.01, `${followed.springs[0]!.seatDistance} vs ${zr(theta0 + 30) + 160}`);
+  // 90 degrees would put the ram 15 mm over the seat, under the 24 mm solid height: the crank stops where it is solid.
+  const far = trainTurn(onRam.assembly, "crank", 90, { poseOf, names });
+  assert.ok(!("reason" in far));
+  const stopped = followSpringsTurn(onRam.assembly, far, "crank", 90, { poseOf, names }, pressSpringOf);
+  assert.equal(stopped.clamped, true);
+  assert.equal(stopped.stoppedBy, "spring");
+  // The stop is where the tilted coils touch, 24.01 mm for this 12-coil spring, a hundredth above its 24 mm solid
+  // height (docs/plan-spring.md section 3).
+  const pressStop = springStopLength(pressSpring);
+  assert.ok(Math.abs(pressStop - 24.0101) < 1e-3, String(pressStop));
+  assert.ok(Math.abs(stopped.springs[0]!.seatDistance - pressStop) < 0.01, String(stopped.springs[0]!.seatDistance));
+  assert.ok(closureGapMm(stopped.assembly, poseOf) < 1e-3, `the loop stays closed at the stop: ${closureGapMm(stopped.assembly, poseOf)}`);
+  const crankAt = jointAt(stopped.assembly.members.find((m) => m.object === "crank")!.joint);
+  assert.ok(crankAt > theta0 + 30 && crankAt < theta0 + 90, String(crankAt));
+  assert.match(String(stopped.stopped), /^Valve spring is solid at 24\.01 mm: crank stops at /);
+}
+
+// 18. Crossings at the spring's length (milestone 4 replaces the "left out" stopgap of milestone 3): a spring seated
+// between a block's top face and a retainer's underside reports no clash at rest or while the tappet moves, and a pin
+// through its coils is still found.
+const meshParts: AnimationPart[] = [
+  { object: "block", name: "Block", positions: box(30, 30, 10, [0, 0, 5]) },
+  { object: "valve", name: "Valve", positions: box(6, 6, 30, [0, 0, 15]) },
+  // The retainer's underside is its seat, at z = 2 in its own frame.
+  { object: "retainer", name: "Retainer", positions: box(18, 18, 4, [0, 0, 4]) },
+  { object: "tappet", name: "Tappet", positions: box(12, 12, 10, [0, 0, 5]) },
+  { object: "spring", name: "Valve spring", positions: springMeshForLength(valveSpring, 24)!, spring: valveSpring },
+];
+{
+  const played = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 1, set: { Tappet: 5 } }] }, seated.assembly, poseOf, meshParts);
+  assert.ok(!("issues" in played), JSON.stringify("issues" in played ? played.issues : ""));
+  assert.ok(!played.warnings.some((row) => row.pair?.includes("Valve spring")), JSON.stringify(played.warnings));
+  assert.ok(!played.warnings.some((row) => /left out/.test(row.reason)), JSON.stringify(played.warnings));
+  // The mesh pass itself, at rest: the spring's ground ends rest on its seats, a touch, not a crossing.
+  const rest = solveAssembly(seated.assembly, poseOf).poses;
+  const springAt21 = springMeshForLength(valveSpring, 21)!;
+  for (const seat of ["block", "retainer"]) {
+    const part = meshParts.find((row) => row.object === seat)!;
+    const read = interference({ positions: springAt21, pose: rest.get("spring")! }, { positions: part.positions!, pose: rest.get(seat)! }, { toleranceMm: MESH_TOLERANCE_MM });
+    assert.notEqual(read.verdict, "crossing", `${seat}: ${JSON.stringify(read)}`);
+  }
+  // A pin on the block through the coils at mid height is a real clash, and still found.
+  const pinned: Assembly = { ...seated.assembly, members: [...seated.assembly.members, { object: "pin", parent: "block", offset: [7.5, 0, 18], turn: [0, 0, 0] }] };
+  const withPin = [...meshParts, { object: "pin", name: "Pin", positions: box(4, 4, 4, [0, 0, 0]) }];
+  const clashed = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 1, set: { Tappet: 5 } }] }, pinned, poseOf, withPin);
+  assert.ok(!("issues" in clashed), JSON.stringify("issues" in clashed ? clashed.issues : ""));
+  assert.ok(clashed.warnings.some((row) => row.pair?.includes("Valve spring") && row.pair.includes("Pin")), JSON.stringify(clashed.warnings));
+}
+
+// 19. Seat tilt: more than 3 degrees off the axis warns; 3 or less is quiet. The picked face's normal is kept with the
+// seat (saved and read back), so the panel line keeps saying it.
 {
   assert.ok(seatTiltDeg([0, 0, 1], [0, 0, 1]) < 1e-6);
   assert.ok(seatTiltDeg([0, 0, 1], [0, 0, -1]) < 1e-6);
   assert.equal(seatTiltWarning("Valve spring", "Block", [0, 0, 1], [0, Math.sin((2 * Math.PI) / 180), Math.cos((2 * Math.PI) / 180)]), null);
   const tilted = seatTiltWarning("Valve spring", "Block", [0, 0, 1], [0, Math.sin((5 * Math.PI) / 180), Math.cos((5 * Math.PI) / 180)]);
-  assert.ok(tilted && tilted.includes("Valve spring leans 5.0° on Block: a real spring bows."), `got ${tilted}`);
+  assert.equal(tilted, "Valve spring leans 5.0° on Block: a real spring bows.");
+  const leaning = seatSpring([baseAsm], { spring: "spring", from: "block", fromAt: [0, 0, 10], fromNormal: [0, Math.sin((5 * Math.PI) / 180), Math.cos((5 * Math.PI) / 180)], to: "retainer", toAt: [0, 0, 2], toNormal: [0, 0, -1] }, springOf, names, poseOf);
+  assert.ok(!("reason" in leaning));
+  assert.deepEqual(springLeanLines(leaning.seat, leaning.solved, poseOf, names), ["Valve spring leans 5.0° on Block: a real spring bows."]);
+  const reread = readAssemblies(JSON.parse(JSON.stringify([leaning.assembly])), ["block", "valve", "retainer", "tappet", "spring"].map((id) => ({ id, modelPose: IDENTITY_POSE })));
+  const kept = reread[0]!.springs![0]!;
+  assert.ok(kept.from.normal && Math.abs(kept.from.normal[1] - Math.sin((5 * Math.PI) / 180)) < 1e-9, JSON.stringify(kept));
+  assert.deepEqual(springLeanLines(kept, leaning.solved, poseOf, names), ["Valve spring leans 5.0° on Block: a real spring bows."]);
 }
 
-// 16. M4: springMeshForLength caches by 0.01 mm length and builds exact height
+// 20. The per-length mesh: one array per 0.01 mm, the exact height, kept above the coil-overlap length, and a cache
+// that never holds more bytes than its cap however many lengths pass through it.
 {
-  const cache = new Map<string, Float32Array>();
-  const m1 = springMeshForLength(valveSpring, 21.0, cache);
-  const m2 = springMeshForLength(valveSpring, 21.003, cache);
-  assert.equal(m1, m2, "0.01 mm rounded lengths reuse the same Float32Array");
-  const b = boundsOf(m1);
-  assert.ok(Math.abs((b.max[2] - b.min[2]) - 21.0) < 0.05, `expected height ~21, got ${b.max[2] - b.min[2]}`);
+  const cache = new SpringMeshCache(2 * 1024 * 1024);
+  const m1 = springMeshForLength(valveSpring, 21.0, cache)!;
+  const m2 = springMeshForLength(valveSpring, 21.003, cache)!;
+  assert.equal(m1, m2, "lengths that round to the same 0.01 mm share one array");
+  const tall = boundsOf(m1);
+  assert.ok(Math.abs(tall.max[2] - tall.min[2] - 21) < 0.01, String(tall.max[2] - tall.min[2]));
+  const stop = springStopLength(valveSpring);
+  assert.ok(stop > valveSpring.wire * valveSpring.coils && stop - 9 < 0.005, String(stop));
+  const atStop = boundsOf(springMeshForLength(valveSpring, 9, cache)!);
+  assert.ok(atStop.max[2] - atStop.min[2] <= stop + 1e-3, "a spring shorter than its stop is never drawn taller than its stop");
+  for (let length = 9.1; length < 24; length += 0.05) springMeshForLength(valveSpring, length, cache);
+  assert.ok(cache.bytes <= 2 * 1024 * 1024, String(cache.bytes));
+  assert.ok(cache.size >= 2, String(cache.size));
+  const coarse = springMeshForLength(valveSpring, 21, cache, true)!;
+  assert.ok(coarse.length < m1.length / 2, `the drag mesh is cheaper: ${coarse.length} vs ${m1.length}`);
 }
 
-// 17. M4: sampleAnimation with seated spring solves per frame, updates mesh & crossing checks, warns below min, refuses solid
+// 21. An animation past the stop is clamped, like a joint limit, and recorded (docs/plan-spring.md §3, §8): each frame
+// holds only the length, the frames stop at the stop, the key it held back says so, one warning names the frame, the
+// line and where the tappet stops, and the shortest-length warning is given.
 {
-  const blockMesh = boxMesh(40, 40, 10, 0); // z = 0..10 (seat at z=10)
-  const retainerMesh = boxMesh(30, 30, 4, 2); // z = 2..6 (bottom seat face at z=2 -> world z=31 at travel=0)
-  const springFreeMesh = springMeshForLength(valveSpring, 24);
-  const animParts: AnimationPart[] = [
-    { object: "block", name: "Block", positions: blockMesh },
-    { object: "valve", name: "Valve", positions: boxMesh(6, 6, 4) },
-    { object: "retainer", name: "Retainer", positions: retainerMesh },
-    { object: "tappet", name: "Tappet", positions: boxMesh(6, 6, 4) },
-    { object: "spring", name: "Valve spring", positions: springFreeMesh, spring: valveSpring },
-  ];
-  // Key tappet from 0 -> 11.7 mm (spring goes from 21.00 mm down to 9.30 mm, below minLength 9.54 mm, above solidHeight 9.00 mm)
-  const anim: PoseAnimation = {
-    fps: 10,
-    keys: [
-      { t: 0, set: { Tappet: 0 } },
-      { t: 0.5, set: { Tappet: 11.7 } },
-    ],
-  };
-  const sampled = sampleAnimation(anim, seated.assembly, poseOf, animParts);
-  assert.ok(!("issues" in sampled), JSON.stringify(sampled));
-  if (!("issues" in sampled)) {
-    assert.equal(sampled.frames.length, 6);
-    const first = sampled.frames[0]!.springs?.get("spring");
-    const last = sampled.frames[5]!.springs?.get("spring");
-    assert.ok(first && Math.abs(first.length - 21.0) < 0.02);
-    assert.ok(last && Math.abs(last.length - 9.3) < 0.02);
-    const lastBox = boundsOf(last!.mesh);
-    assert.ok(Math.abs((lastBox.max[2] - lastBox.min[2]) - 9.3) < 0.1, `expected compressed mesh height ~9.3, got ${lastBox.max[2] - lastBox.min[2]}`);
-    assert.ok(sampled.springs?.length === 1);
-    assert.equal(sampled.springs![0]!.shortestFrame, 6);
-    assert.ok(
-      sampled.warnings.some((w) => w.reason === "Valve spring closes to 9.30 mm at frame 6, under its minimum working length 9.54 mm."),
-      `missing below-min warning: ${JSON.stringify(sampled.warnings)}`,
-    );
-    // Compressed spring stays clear of Retainer (no false crossing from 24 mm free mesh)
-    assert.equal(
-      sampled.warnings.some((w) => w.pair?.includes("Valve spring") && w.pair?.includes("Retainer")),
-      false,
-      `unexpected crossing: ${JSON.stringify(sampled.warnings)}`,
-    );
-  }
+  const tooFar: PoseAnimation = { fps: 10, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 0.5, line: 7, set: { Tappet: 15 } }, { t: 1, line: 8, set: { Tappet: 0 } }] };
+  const played = sampleAnimation(tooFar, seated.assembly, poseOf, meshParts);
+  assert.ok(!("issues" in played), JSON.stringify("issues" in played ? played.issues : ""));
+  const stop = springStopLength(valveSpring);
+  const lengths = played.frames.map((frame) => frame.springs!.get("spring")!.length);
+  assert.ok(lengths.every((length) => length >= stop - 1e-3), JSON.stringify(lengths));
+  assert.ok(Math.abs(Math.min(...lengths) - stop) < 0.01, JSON.stringify(lengths));
+  // Each frame keeps numbers only: no mesh is held per frame.
+  assert.deepEqual(Object.keys(played.frames[3]!.springs!.get("spring")!).sort(), ["belowMin", "force", "freeGap", "length", "minLength", "solidHeight"]);
+  assert.deepEqual(played.keys[1]!.clamped, ["Valve spring"]);
+  assert.equal(played.keys[0]!.clamped, undefined);
+  const stops = played.warnings.filter((row) => row.reason.startsWith("Valve spring is solid at 9.00 mm from frame"));
+  assert.equal(stops.length, 1, JSON.stringify(played.warnings));
+  // The tappet would reach 12 mm a little before t = 0.4 s (15 mm at 0.5 s): frame 5 is the first held back.
+  assert.equal(stops[0]!.reason, "Valve spring is solid at 9.00 mm from frame 5: Tappet stops at 12.00 mm.");
+  assert.equal(stops[0]!.line, 7);
+  assert.equal(stops[0]!.firstFrame, 5);
+  assert.ok(played.warnings.some((row) => row.reason === `Valve spring closes to ${Math.min(...lengths).toFixed(2)} mm at frame ${lengths.indexOf(Math.min(...lengths)) + 1}, under its minimum working length 9.54 mm.`), JSON.stringify(played.warnings));
+  assert.equal(played.springs?.[0]?.shortestMm, Math.round(Math.min(...lengths) * 100) / 100);
+  // On the way back the tappet follows its keys again: the last frame is at rest, 21 mm.
+  assert.ok(Math.abs(lengths.at(-1)! - 21) < 1e-6, JSON.stringify(lengths));
+  // A key between frames is reported on the frame after it, not on frame 1.
+  const between = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 0 } }, { t: 0.3, line: 3, set: { Tappet: 14 } }] }, seated.assembly, poseOf, meshParts);
+  assert.ok(!("issues" in between));
+  const held = between.warnings.find((row) => row.reason.startsWith("Valve spring is solid at"));
+  assert.ok(held && held.firstFrame === 3 && held.timeS === 0.3 && held.line === 3, JSON.stringify(between.warnings));
+  // Seats already closer than the stop where the animation starts: there is nothing to clamp back to, so it is refused.
+  const squeezed: Assembly = { ...seated.assembly, members: seated.assembly.members.map((row) => (row.object === "valve" && row.joint?.kind === "slide" ? { ...row, joint: { ...row.joint, travel: 13 }, offset: [0, 0, 16] } : row)) };
+  const refused = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Tappet: 13 } }, { t: 1, set: { Tappet: 0 } }] }, squeezed, poseOf, meshParts);
+  assert.ok("issues" in refused && refused.issues.some((row) => /^Valve spring is solid at 9\.00 mm, and its seats stand .* mm apart where the animation starts\.$/.test(row.reason)), JSON.stringify(refused));
+}
 
-  // Compressing past solid height (travel=13 -> seatDist=8 < 9.00 mm) is refused cleanly
-  const tooFar: PoseAnimation = {
-    fps: 10,
-    keys: [
-      { t: 0, set: { Tappet: 0 } },
-      { t: 0.2, set: { Tappet: 13 } },
-    ],
-  };
-  const refused = sampleAnimation(tooFar, seated.assembly, poseOf, animParts);
-  assert.ok("issues" in refused, JSON.stringify(refused));
-  if ("issues" in refused) {
-    assert.ok(refused.issues.some((i) => i.reason.includes("Valve spring is solid at 9.00 mm")));
-  }
+// 22. The shared bisection for a move that is not one joint's turn (a ball drag, the Move tool, Reach, an animation
+// frame): the share of the move kept is the last one every spring allows.
+{
+  const moveAt = (t: number) => { const moved = trainTurn(seated.assembly, "tappet", 15 * t, { poseOf, names }); return "reason" in moved ? null : moved.assembly; };
+  const clampedMove = clampSpringMove(seated.assembly, moveAt, poseOf, springOf);
+  assert.ok("fraction" in clampedMove, JSON.stringify(clampedMove));
+  const stop = springStopLength(valveSpring);
+  assert.ok(Math.abs(clampedMove.fraction - (21 - stop) / 15) < 1e-4, String(clampedMove.fraction));
+  assert.equal(clampedMove.stoppedBy?.spring, "spring");
+  assert.ok(Math.abs(clampedMove.springs[0]!.seatDistance - stop) < 1e-3);
+  // A move the spring allows is kept whole; a move from a pose already past the stop is refused, not clamped.
+  const whole = clampSpringMove(seated.assembly, (t) => moveAt(t * 0.4), poseOf, springOf);
+  assert.ok("fraction" in whole && whole.fraction === 1 && !whole.stoppedBy);
+  const fromBelow = trainTurn(seated.assembly, "tappet", 13, { poseOf, names, separate: new Set(["tappet"]) });
+  assert.ok(!("reason" in fromBelow));
+  const below = { ...fromBelow.assembly, springs: seated.assembly.springs };
+  assert.ok("blockedAtStart" in clampSpringMove(below, (t) => (t === 0 ? below : moveAt(1)), poseOf, springOf));
+  // Only the springs a move touched are reported: a spring whose seats stood still is left out.
+  assert.deepEqual(touchedSprings(seated.assembly, solveSprings(seated.assembly, poseOf, springOf).springs, poseOf, springOf), []);
+  assert.equal(touchedSprings(seated.assembly, clampedMove.springs, poseOf, springOf).length, 1);
 }
 
 console.log("all pose-springs unit tests passed");

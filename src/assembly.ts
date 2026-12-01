@@ -188,8 +188,9 @@ export interface Assembly {
 export interface SpringSeats {
   id: string;
   spring: string;
-  from: { member: string; at: Vec3 };
-  to: { member: string; at: Vec3 };
+  /** `normal`, when the seat was picked on a face: that face's normal in the member's part frame, for the lean line. */
+  from: { member: string; at: Vec3; normal?: Vec3 };
+  to: { member: string; at: Vec3; normal?: Vec3 };
   basis?: { axis: Vec3; x: Vec3 };
 }
 
@@ -852,11 +853,15 @@ function readSprings(value: unknown): SpringSeats[] | undefined {
     }
     seenIds.add(row.id);
     seenSprings.add(row.spring);
+    const normalOf = (end: unknown): { normal?: Vec3 } => {
+      const normal = end && typeof end === "object" ? readVec((end as Record<string, unknown>).normal) : null;
+      return normal && Math.hypot(...normal) > 1e-9 ? { normal } : {};
+    };
     out.push({
       id: row.id,
       spring: row.spring,
-      from: { member: from.member, at: from.at },
-      to: { member: to.member, at: to.at },
+      from: { member: from.member, at: from.at, ...normalOf(row.from) },
+      to: { member: to.member, at: to.at, ...normalOf(row.to) },
       ...(basis ? { basis } : {}),
     });
   }

@@ -193,18 +193,24 @@ function followAssemblies(this: Session, before: Record<string, number>): { move
   const live = readAssemblies(this.assemblies, this.objects);
   const followed = resolveForParameters(live, (id) => this.find(id)?.modelPose, before, this.params);
   const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
-  const movedIds = new Set(followed.moved.map((row) => row.object));
+  // A parameter that moves a spring's seats sets its length as any move does. It cannot be clamped back (the number is
+  // the person's), so a spring it closes below its solid height is reported, and stays drawn where its seats put it.
+  const springErrors: { object: string; error: string }[] = [];
   const nextAssemblies = followed.assemblies.map((asm) => {
     if (!asm.springs?.length) return asm;
     const poseOf = (id: string) => followed.moved.find((row) => row.object === id)?.pose ?? this.find(id)?.modelPose;
     const solved = solveSprings(asm, poseOf, springOf);
+    const name = (id: string) => shownName(this.find(id)?.name ?? id);
+    if (solved.blocked) springErrors.push({ object: solved.blocked.spring, error: `${name(solved.blocked.spring)} is solid at ${solved.blocked.stopLength.toFixed(2)} mm: its seats now stand ${solved.blocked.seatDistance.toFixed(2)} mm apart.` });
+    for (const id of solved.dropped ?? []) springErrors.push({ object: id, error: `Dropped spring seats on ${name(id)} because it is no longer a spring.` });
     const poses = solveAssembly(solved.assembly, poseOf, this.params).poses;
     for (const row of solved.springs) {
       const p = poses.get(row.spring);
-      if (p && !movedIds.has(row.spring)) {
-        followed.moved.push({ object: row.spring, pose: p });
-        movedIds.add(row.spring);
-      }
+      if (!p) continue;
+      // The spring's pose from the tree solve above is its old seat pose: the spring solve's replaces it.
+      const at = followed.moved.findIndex((one) => one.object === row.spring);
+      if (at >= 0) followed.moved[at] = { object: row.spring, pose: p };
+      else followed.moved.push({ object: row.spring, pose: p });
     }
     return solved.assembly;
   });
@@ -216,7 +222,7 @@ function followAssemblies(this: Session, before: Record<string, number>): { move
     const box = this.assembledBox(obj);
     return [{ object, name: shownName(obj.name), ...(box ? { assembledMm: box } : {}) }];
   });
-  const errors = followed.errors.map((row) => ({ object: row.object, reason: row.error }));
+  const errors = [...followed.errors, ...springErrors].map((row) => ({ object: row.object, reason: row.error }));
   return { ...(moved.length ? { moved } : {}), ...(errors.length ? { assemblyErrors: errors } : {}) };
 }
 

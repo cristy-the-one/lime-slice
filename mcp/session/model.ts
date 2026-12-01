@@ -9,11 +9,12 @@ import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
-import { followSpringsTurn, solveSprings, springMeshForLength, springParamsOfTree, springReply } from "../../src/pose-springs.ts";
-import { isBrep, newSolidRequest, openRequest, wholeTreeRequest } from "../../src/model-request.ts";
+import { droppedSpringLines, followSpringsTurn, solveSprings, springContactShape, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
+import type { SpringParams } from "../../src/model-spring.ts";
+import { isBrep, joinOp, newSolidRequest, openRequest, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
 import { listedContinuity, organicFirstProblem, organicProblem } from "../organic-checks.ts";
-import { boundsOf, planeAxes, planeAxesEcho, solidSections, describeReply, edgesReply, facesReply, nodeHandle, stepGuard } from "../../src/modeling/model-calls.ts";
+import { boundsOf, planeAxes, planeAxesEcho, probeVerdict, solidSections, describeReply, edgesReply, facesReply, nodeHandle, stepGuard } from "../../src/modeling/model-calls.ts";
 import { solidView } from "./sheet.ts";
 import { bakeOp, onFaceIndex } from "../../src/modeling/bake.ts";
 import { checkReply } from "../../src/modeling/part-reads.ts";
@@ -35,7 +36,7 @@ import { gearRefusal } from "../../src/model-gear.ts";
 import { typedDir, typedPoint, typedView } from "../../src/modeling/typed-view.ts";
 import { gearPairRows, gearsInTree } from "../../src/gear-pair.ts";
 import { CONTACT_MM, exactVerdict, interference, MESH_TOLERANCE_MM, SLIVER_MM3 } from "../../src/interference.ts";
-import { assemblyOf, drives, solveAssembly, type Assembly } from "../../src/assembly.ts";
+import { assemblyOf, drives, jointAt, solveAssembly, type Assembly } from "../../src/assembly.ts";
 import { gapSentence } from "../../src/measure-gap.ts";
 import { firstContactSteps, KERNEL_CALLS, kernelContact, meshDistance, meshDistanceWithin, pairClearance, type ContactPart, type KernelVerdict } from "../../src/contact.ts";
 import { trainTurn } from "../../src/gear-train.ts";
@@ -127,20 +128,27 @@ async function interferenceCheck(this: Session, obj: PlateObject, exact: boolean
   const cheap = this.meshInterference(obj, MESH_TOLERANCE_MM);
   if (cheap.ok !== true) return cheap;
   if (!exact) return crossingsOnly ? { ...cheap, pairs: (cheap.pairs as Record<string, unknown>[]).filter((row) => row.verdict !== "touch" || row.nested) } : cheap;
-  // --- Assemblies M7. Each pair the mesh pass did not clear is measured: the common volume of the two solids.
+  // --- Assemblies M7. Each pair the mesh pass did not clear is measured: the common volume of the two solids. A seated
+  // spring is measured as the solid at its length where its seats stand, built once for the call and closed after.
   const rows = cheap.pairs as Record<string, unknown>[];
-  for (const row of rows) {
-    const a = this.find(String(row.a));
-    const b = this.find(String(row.b));
-    if (!a || !b) continue;
-    const measured = await this.commonVolume(a, b);
-    if ("reason" in measured) {
-      Object.assign(row, { exact: false, note: measured.reason });
-      continue;
+  const assembly = assemblyOf(this.liveAssemblies(), obj.id);
+  const springs = new SpringSolids(this, springsAtLength(this, assembly));
+  try {
+    for (const row of rows) {
+      const a = this.find(String(row.a));
+      const b = this.find(String(row.b));
+      if (!a || !b) continue;
+      const measured = await this.commonVolume(a, b, springs);
+      if ("reason" in measured) {
+        Object.assign(row, { exact: false, note: measured.reason });
+        continue;
+      }
+      const verdict = exactVerdict(measured.volumeMm3, [measured.volumes[0], measured.volumes[1]]);
+      Object.assign(row, { exact: true, volumeMm3: Math.round(measured.volumeMm3 * 1000) / 1000, verdict, ...(measured.boxMm ? { overlapMm: measured.boxMm } : {}) });
+      if (verdict === "touch") delete row.nested;
     }
-    const verdict = exactVerdict(measured.volumeMm3, [measured.volumes[0], measured.volumes[1]]);
-    Object.assign(row, { exact: true, volumeMm3: Math.round(measured.volumeMm3 * 1000) / 1000, verdict, ...(measured.boxMm ? { overlapMm: measured.boxMm } : {}) });
-    if (verdict === "touch") delete row.nested;
+  } finally {
+    await springs.close();
   }
   const crossing = rows.filter((row) => row.verdict === "crossing" || row.nested).length;
   return {
@@ -153,11 +161,89 @@ async function interferenceCheck(this: Session, obj: PlateObject, exact: boolean
   };
 }
 
+/** Per-length spring meshes the MCP server keeps, across calls, capped by bytes. */
+const SPRING_MESHES = new SpringMeshCache(32 * 1024 * 1024);
+
+/** A seated spring where its seats stand: its numbers, its solved length and model pose, and its mesh at that length. */
+export interface SpringAtLength { params: SpringParams; solved: SolvedSpring; mesh: Float32Array | null }
+
+/**
+ * Each seated spring of `assembly` at the length its seats give it where the parts stand now (docs/plan-spring.md §4):
+ * crossing checks, sweeps, contact searches and renders draw and test it at that length, not at its print length.
+ */
+export function springsAtLength(s: Session, assembly: Assembly | undefined, poseOf: (id: string) => Affine | undefined = (id) => s.find(id)?.modelPose): Map<string, SpringAtLength> {
+  const out = new Map<string, SpringAtLength>();
+  if (!assembly?.springs?.length) return out;
+  const springOf = (id: string) => springParamsOfTree(s.find(id)?.tree);
+  for (const solved of solveSprings(assembly, poseOf, springOf).springs) {
+    const params = springOf(solved.spring);
+    if (params) out.set(solved.spring, { params, solved, mesh: springMeshForLength(params, solved.length, SPRING_MESHES) });
+  }
+  return out;
+}
+
+/** A seated spring's mesh at `length` from the server's cache. Null when the mesher cannot build it. */
+export function springMeshAt(params: SpringParams, length: number): Float32Array | null {
+  return springMeshForLength(params, length, SPRING_MESHES);
+}
+
+/**
+ * The kernel solids of seated springs at their lengths for one call (plan section 4: "the spring is built once at that
+ * length and cached for the call"). Each is a temporary history opened on first use and closed by `close`, which the
+ * caller runs in a `finally`.
+ */
+export class SpringSolids {
+  private readonly opened = new Map<string, { key: string; volume: number } | { reason: string }>();
+  private serial = 0;
+  private readonly s: Session;
+  lengths: Map<string, SpringAtLength>;
+  constructor(s: Session, lengths: Map<string, SpringAtLength>) {
+    this.s = s;
+    this.lengths = lengths;
+  }
+  has(id: string): boolean {
+    return this.lengths.has(id);
+  }
+  /** The temporary history of spring `id` at its length now, opened once per length. */
+  async solid(id: string): Promise<{ key: string; volume: number; pose: Affine } | { reason: string } | null> {
+    const at = this.lengths.get(id);
+    if (!at) return null;
+    const length = Math.round(at.solved.length * 1e4) / 1e4;
+    const tag = `${id}@${length}`;
+    let kept = this.opened.get(tag);
+    if (!kept) {
+      this.serial += 1;
+      const key = `mcp-spring-at-${id}-${this.serial}`;
+      const p = at.params;
+      const spec = { primitive: "part", partKind: "spring", origin: [0, 0, 0], size: [0, 0, 0], radius: 0, height: 0, turn: [0, 0, 0], wire: p.wire, diameter: p.diameter, coils: p.coils, ends: p.ends, hand: p.hand, freeLength: p.freeLength, printLength: Math.min(p.freeLength, Math.max(length, at.solved.stopLength + 1e-4)), ...(p.rate !== undefined ? { rate: p.rate } : {}) } as unknown as PrimitiveSpec;
+      const reply = await this.s.treeCall(newSolidRequest(key, spec, CHORD));
+      const error = typeof reply.error === "string" ? reply.error : "";
+      const solid = error ? null : solidView(reply);
+      kept = solid ? { key, volume: solid.volumeMm3 } : { reason: `Not measured: the spring at ${length.toFixed(2)} mm did not build${error ? ` (${plainModelError(error)})` : ""}.` };
+      this.opened.set(tag, kept);
+    }
+    return "reason" in kept ? kept : { ...kept, pose: at.solved.worldPose };
+  }
+  async close(): Promise<void> {
+    for (const kept of this.opened.values()) {
+      if ("reason" in kept) continue;
+      try {
+        await this.s.treeCall({ call: "close", key: kept.key });
+      } catch {
+        // A modeler that stopped closed every history in it.
+      }
+    }
+    this.opened.clear();
+  }
+}
+
 /**
  * The common volume of two parts at their assembled poses, by Open CASCADE: a join `common` with `b` as its tool,
- * probed on `a`'s current step with a preview, so `a`'s history does not change. An empty common is 0.
+ * probed on `a`'s current step with a preview, so `a`'s history does not change. An empty common is 0. A seated spring
+ * in `springs` is the solid at its length there, not its print-length solid.
  */
-async function commonVolume(this: Session, a: PlateObject, b: PlateObject): Promise<{ volumeMm3: number; volumes: [number, number]; boxMm?: { min: number[]; max: number[] } } | { reason: string }> {
+async function commonVolume(this: Session, a: PlateObject, b: PlateObject, springs?: SpringSolids): Promise<{ volumeMm3: number; volumes: [number, number]; boxMm?: { min: number[]; max: number[] } } | { reason: string }> {
+  if (springs && (springs.has(a.id) || springs.has(b.id))) return springCommonVolume(this, a, b, springs);
   for (const part of [a, b]) {
     if (this.meshBlock(part)) return { reason: "Mesh crossing, not measured: a mesh has no solid to intersect." };
     const opened = await this.opened(part);
@@ -173,6 +259,43 @@ async function commonVolume(this: Session, a: PlateObject, b: PlateObject): Prom
   if (probed.ok !== true) return /do not overlap/i.test(String(probed.reason)) ? { volumeMm3: 0, volumes } : { reason: `Not measured: ${String(probed.reason)}` };
   if (!preview || preview.positions.length < 9) return { volumeMm3: 0, volumes };
   const box = posedBounds(preview.positions, a.modelPose);
+  const mm = (value: number) => Math.round(value * 100) / 100 + 0;
+  return { volumeMm3: Math.abs(preview.volumeMm3), volumes, ...(box ? { boxMm: { min: box.min.map(mm), max: box.max.map(mm) } } : {}) };
+}
+
+/** `commonVolume` for a pair with a seated spring: the join is probed on the histories themselves, at their poses. */
+async function springCommonVolume(s: Session, a: PlateObject, b: PlateObject, springs: SpringSolids): Promise<{ volumeMm3: number; volumes: [number, number]; boxMm?: { min: number[]; max: number[] } } | { reason: string }> {
+  const side = async (part: PlateObject): Promise<{ key: string; node: NodeId; pose: Affine; volume: number } | { reason: string }> => {
+    const spring = await springs.solid(part.id);
+    if (spring) return "reason" in spring ? spring : { key: spring.key, node: 0, pose: spring.pose, volume: spring.volume };
+    if (s.meshBlock(part)) return { reason: "Mesh crossing, not measured: a mesh has no solid to intersect." };
+    const opened = await s.opened(part);
+    if ("reason" in opened) return { reason: opened.reason };
+    if (!part.solid || !part.solid.editable) return { reason: "Mesh crossing, not measured: this part has no solid." };
+    return { key: opened.key, node: opened.current, pose: part.modelPose, volume: part.solid.volumeMm3 };
+  };
+  const target = await side(a);
+  if ("reason" in target) return target;
+  const tool = await side(b);
+  if ("reason" in tool) return tool;
+  const volumes: [number, number] = [target.volume, tool.volume];
+  const op = joinOp("common", { object: b.id, key: tool.key, node: tool.node, name: b.name }, target.pose, tool.pose, true);
+  let reply: Record<string, unknown>;
+  try {
+    reply = await s.treeCall(probeRequest(target.key, target.node, op, CHORD), "join");
+  } catch (err) {
+    const lost = s.lostReply(err);
+    if (lost) return { reason: String(lost.reason) };
+    throw err;
+  }
+  const verdict = probeVerdict(op, reply, target.pose);
+  if (verdict.ok === false) {
+    const said = String(verdict.body.reason ?? "");
+    return /do not overlap/i.test(said) ? { volumeMm3: 0, volumes } : { reason: `Not measured: ${said}` };
+  }
+  const preview = reply.preview && typeof reply.preview === "object" ? solidView(reply.preview as Record<string, unknown>) : null;
+  if (!preview || preview.positions.length < 9) return { volumeMm3: 0, volumes };
+  const box = posedBounds(preview.positions, target.pose);
   const mm = (value: number) => Math.round(value * 100) / 100 + 0;
   return { volumeMm3: Math.abs(preview.volumeMm3), volumes, ...(box ? { boxMm: { min: box.min.map(mm), max: box.max.map(mm) } } : {}) };
 }
@@ -250,7 +373,15 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
   const was = hinge.angle ?? 0;
   // The hinge turns its train (trainTurn), limits left out. A locked train is refused with its own sentence.
   const open = unlimited(solved);
-  const turnTo = (angle: number) => trainTurn(open, part.id, angle - was);
+  // Seated springs follow their seats at each angle (docs/plan-spring.md §3 and §4): solved after the train, and a spring
+  // that would close below its stop ends the sweep there, as a crossing would.
+  const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+  const turnTo = (angle: number): ({ assembly: Assembly; angles: { object: string }[]; blocked?: SolvedSpring }) | { reason: string } => {
+    const turned = trainTurn(open, part.id, angle - was);
+    if ("reason" in turned || !open.springs?.length) return turned;
+    const sprung = solveSprings(turned.assembly, poseOf, springOf);
+    return { ...turned, assembly: sprung.assembly, ...(sprung.blocked ? { blocked: sprung.blocked } : {}) };
+  };
   const ids = solved.members.map((row) => row.object);
   const start = solveAssembly(solved, poseOf).poses;
   // The parts that move are those whose pose changes, as trainTurn makes it: what rides on the part, and its train.
@@ -263,8 +394,12 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
     followers = turned.angles.filter((row) => row.object !== part.id).map((row) => row.object);
   }
   // The pairs compared, in the assembly's order as model_check {interference} lists them: one part that moves, one that
-  // does not. A pair of two still parts cannot change along the sweep, and two that move together keep their fit.
-  const meshes = (assemblyOf(this.liveAssemblies(), part.id) ?? base).members.flatMap((row) => {
+  // does not. A pair of two still parts cannot change along the sweep, and two that move together keep their fit. A
+  // spring changes shape as it moves, so that rule does not hold for it: every pair with a seated spring is compared.
+  const sweepAssembly = assemblyOf(this.liveAssemblies(), part.id) ?? base;
+  const springIds = new Set((sweepAssembly.springs ?? []).map((row) => row.spring));
+  const seatPairs = new Set((sweepAssembly.springs ?? []).flatMap((row) => [pairKey(row.spring, row.from.member), pairKey(row.spring, row.to.member)]));
+  const meshes = sweepAssembly.members.flatMap((row) => {
     const obj = this.find(row.object);
     if (!obj) return [];
     const solid = !!obj.solid && obj.solid.positions.length >= 9;
@@ -274,9 +409,21 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
   type Mesh = (typeof meshes)[number];
   const checked: [Mesh, Mesh][] = [];
   for (let i = 0; i < meshes.length; i += 1) {
-    for (let j = i + 1; j < meshes.length; j += 1) if (moving.has(meshes[i]!.obj.id) !== moving.has(meshes[j]!.obj.id)) checked.push([meshes[i]!, meshes[j]!]);
+    for (let j = i + 1; j < meshes.length; j += 1) {
+      const a = meshes[i]!.obj.id, b = meshes[j]!.obj.id;
+      // A spring and the parts its seats are on touch by construction (a seat that tilts says so on the spring's line).
+      if (seatPairs.has(pairKey(a, b))) continue;
+      if (moving.has(a) !== moving.has(b) || springIds.has(a) || springIds.has(b)) checked.push([meshes[i]!, meshes[j]!]);
+    }
   }
-  const placedMesh = (row: Mesh) => ({ positions: row.positions, pose: row.solid ? row.obj.modelPose : thenPose(seatLift(row.obj.seatMm), row.obj.modelPose) });
+  // Each angle's seated springs at their lengths, read after the angle's poses are written.
+  let springsHere = new Map<string, SpringAtLength>();
+  const springSolids = new SpringSolids(this, springsHere);
+  const placedMesh = (row: Mesh) => {
+    const spring = springsHere.get(row.obj.id);
+    if (spring?.mesh) return { positions: spring.mesh, pose: spring.solved.worldPose };
+    return { positions: row.positions, pose: row.solid ? row.obj.modelPose : thenPose(seatLift(row.obj.seatMm), row.obj.modelPose) };
+  };
   const saved = new Map(solved.members.flatMap((row) => { const obj = this.find(row.object); return obj ? [[obj.id, { m: [...obj.modelPose.m], t: [...obj.modelPose.t] }] as const] : []; }));
   // A turn of the event loop every SWEEP_SLICE_MS: progress goes out, the reply timer can hand the call to a job, and
   // slice_cancel (or the plan's cancel) is heard.
@@ -294,12 +441,15 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
   };
   const skipped = new Set<string>(named.keys());
   let evaluations = 0;
-  const crossing = async (angle: number): Promise<{ pairs: Record<string, unknown>[] } | { reason: string } | typeof cancelled> => {
+  const crossing = async (angle: number): Promise<{ pairs: Record<string, unknown>[]; solid?: SolvedSpring } | { reason: string } | typeof cancelled> => {
     if (await breathe()) return cancelled;
     evaluations += 1;
     const turned = turnTo(angle);
     if ("reason" in turned) return { reason: turned.reason };
+    if (turned.blocked) return { pairs: [], solid: turned.blocked };
     this.writeSolved(turned.assembly, "", false);
+    springsHere = springsAtLength(this, turned.assembly);
+    springSolids.lengths = springsHere;
     const hits: Record<string, unknown>[] = [];
     for (const [ma, mb] of checked) {
       if (await breathe()) return cancelled;
@@ -307,7 +457,7 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
       const cheap = interference(placedMesh(ma), placedMesh(mb), { toleranceMm: CONTACT_MM });
       if (cheap.verdict !== "crossing" && !cheap.nested) continue;
       const row = { a: ma.obj.id, b: mb.obj.id, names: [shownName(ma.obj.name), shownName(mb.obj.name)] };
-      const measured = await this.commonVolume(ma.obj, mb.obj);
+      const measured = await this.commonVolume(ma.obj, mb.obj, springSolids);
       if ("reason" in measured) {
         hits.push({ ...row, exact: false, note: measured.reason });
         continue;
@@ -329,11 +479,12 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
     const atStart = await crossing(was);
     if ("cancelled" in atStart) return stopped("at the pose where the hinge stands");
     if ("reason" in atStart) return refuse("bad-placement", atStart.reason);
+    if (atStart.solid) return refuse("bad-placement", `${springSolidWords(atStart.solid, (id) => shownName(this.find(id)?.name ?? id))}, and its seats stand ${atStart.solid.seatDistance.toFixed(2)} mm apart where the hinge stands. Nothing moved.`);
     const fits = atStart.pairs.filter((row) => !skipped.has(pairKey(String(row.a), String(row.b))));
     for (const row of fits) skipped.add(pairKey(String(row.a), String(row.b)));
     const startsHere = Math.abs(angles[0]! - was) <= 1e-9;
     let clear: number | null = startsHere ? angles[0]! : null;
-    let hit: { angle: number; pairs: Record<string, unknown>[] } | null = null;
+    let hit: { angle: number; pairs: Record<string, unknown>[]; solid?: SolvedSpring } | null = null;
     for (let k = startsHere ? 1 : 0; k < total; k += 1) {
       const angle = angles[k]!;
       stage = `sweep: angle ${k + 1} of ${total} (${round(angle)} degrees)`;
@@ -341,12 +492,13 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
       const here = await crossing(angle);
       if ("cancelled" in here) return stopped(`at angle ${k + 1} of ${total} (${round(angle)} degrees)`);
       if ("reason" in here) return refuse("bad-placement", here.reason);
-      if (here.pairs.length > 0) { hit = { angle, pairs: here.pairs }; break; }
+      if (here.pairs.length > 0 || here.solid) { hit = { angle, ...here }; break; }
       clear = angle;
     }
     if (hit && clear !== null) {
       let lo: number = clear;
-      // Pin the first crossing between the last clear angle and the first crossing one.
+      // Pin the first crossing, or the angle where a seated spring goes solid, between the last clear angle and the
+      // first one that is not.
       while (Math.abs(hit.angle - lo) > refine) {
         const mid: number = (hit.angle + lo) / 2;
         stage = `sweep: pinning the crossing between ${round(lo)} and ${round(hit.angle)} degrees`;
@@ -354,7 +506,7 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
         const here = await crossing(mid);
         if ("cancelled" in here) return stopped(`while it pinned the crossing between ${round(lo)} and ${round(hit.angle)} degrees`);
         if ("reason" in here) return refuse("bad-placement", here.reason);
-        if (here.pairs.length > 0) hit = { angle: mid, pairs: here.pairs };
+        if (here.pairs.length > 0 || here.solid) hit = { angle: mid, ...here };
         else lo = mid;
       }
       clear = lo;
@@ -372,25 +524,33 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
     const ignoredNote = ignored.length
       ? ` Left out: ${ignored.map((row) => `${(row.names as string[]).join(" with ")} (${row.why})`).join("; ")}.${fits.length ? " A pair that already crosses where the hinge stands is taken as a fit meant to cross." : ""}`
       : "";
+    const springNote = springIds.size ? " Seated springs were checked at the length their seats give them at each angle." : "";
+    // A seated spring that goes solid is a stop, like a joint limit: the sweep ends there and says where.
+    const solidStop = hit?.solid && hit.pairs.length === 0 ? hit.solid : undefined;
+    const stopSentence = solidStop && clear !== null ? `${springSolidWords(solidStop, nameOf)}: ${nameOf(part.id)} stops at ${round(clear)}°.` : undefined;
     return {
       ok: true,
       object: part.id,
       assembly: base.name,
       sweep: { from, to, step, tolerance: pinned ?? refine },
       ...(followers.length ? { train: followers } : {}),
-      ...(hit ? { firstCollisionDeg: round(hit.angle), collidesWith: hit.pairs.map((row) => ({ ...row, other: moving.has(String(row.a)) ? row.b : row.a })) } : { collision: null }),
+      ...(hit && !solidStop ? { firstCollisionDeg: round(hit.angle), collidesWith: hit.pairs.map((row) => ({ ...row, other: moving.has(String(row.a)) ? row.b : row.a })) } : { collision: null }),
+      ...(solidStop && clear !== null ? { springStop: { object: solidStop.spring, name: nameOf(solidStop.spring), deg: round(clear), stopLengthMm: Math.round(solidStop.stopLength * 100) / 100 }, stopped: stopSentence } : {}),
       clearRange: clear === null ? null : { fromDeg: from, toDeg: round(clear) },
       ...(ignored.length ? { ignored } : {}),
       ...(Object.keys(limits).length ? { limits } : {}),
       evaluations,
       note: hit
         ? clear === null
-          ? `The part already crosses at the first angle, ${from}: start the sweep from a clear pose, or name the pair in sweep.ignore.${ignoredNote}`
-          : `Clear from ${from} to ${round(clear)}; it first crosses a fixed part by ${round(hit.angle)} (pinned to ${pinned} degrees). Parts that ride on this one are swept with it.${trainNote}${ignoredNote} Poses are as they were.`
-        : `Clear over the whole sweep, ${from} to ${to}.${trainNote}${ignoredNote} Joint limits were not applied. Poses are as they were.`,
+          ? `The part already crosses at the first angle, ${from}: start the sweep from a clear pose, or name the pair in sweep.ignore.${ignoredNote}${springNote}`
+          : solidStop
+            ? `Clear from ${from} to ${round(clear)}; there ${stopSentence} (pinned to ${pinned} degrees). Parts that ride on this one are swept with it.${trainNote}${ignoredNote}${springNote} Poses are as they were.`
+            : `Clear from ${from} to ${round(clear)}; it first crosses a fixed part by ${round(hit.angle)} (pinned to ${pinned} degrees). Parts that ride on this one are swept with it.${trainNote}${ignoredNote}${springNote} Poses are as they were.`
+        : `Clear over the whole sweep, ${from} to ${to}.${trainNote}${ignoredNote}${springNote} Joint limits were not applied. Poses are as they were.`,
     };
   } finally {
     for (const [id, pose] of saved) { const obj = this.find(id); if (obj) obj.modelPose = pose as typeof obj.modelPose; }
+    await springSolids.close();
   }
 }
 
@@ -441,12 +601,17 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   const solved = solveAssembly(base, poseOf, this.params).assembly;
   const name = (id: string) => shownName(this.find(id)?.name ?? id);
   const parts = contactParts.call(this, solved);
+  // A seated spring is its mesh at each pose's length (docs/plan-spring.md §4). It and the parts its seats are on touch
+  // by construction, so that pair is never a contact.
+  const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+  const shaped = springContactShape(solved, poseOf, springOf, SPRING_MESHES);
   // The shared solve a pose at a time, with a turn of the event loop every SWEEP_SLICE_MS: progress goes out, the reply
   // timer can hand the call to a job, and slice_cancel is heard. Nothing has moved yet, so a cancel changes nothing.
   const steps = firstContactSteps(solved, poseOf, parts, {
     object: obj.id, dir: until.dir, against, nameOf: name,
     ...(typeof until.max === "number" ? { max: until.max } : {}),
     ...(typeof until.tolerance === "number" ? { toleranceMm: until.tolerance } : {}),
+    ...(shaped ? { shaped } : {}),
   });
   const signal = this.callContext.getStore()?.signal;
   const cancelled = (where: string) => refuse("cancelled", `model_place {until} was cancelled ${where}; nothing moved.`);
@@ -482,12 +647,18 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   if (until.exact !== false) {
     const a = this.find(pair.moving), b = this.find(pair.other);
     const saved = new Map(solved.members.flatMap((row) => { const one = this.find(row.object); return one ? [[one.id, { m: [...one.modelPose.m], t: [...one.modelPose.t] }] as const] : []; }));
-    const turnedTo = (value: number) => (value === found.value ? { assembly: found.assembly, angles: found.angles } : trainTurn(solved, found.body, value - found.from));
+    const turnedTo = (value: number) => {
+      if (value === found.value) return { assembly: found.assembly, angles: found.angles };
+      const turned = trainTurn(solved, found.body, value - found.from);
+      return "reason" in turned || !shaped ? turned : { ...turned, assembly: shaped.solve(turned.assembly).assembly };
+    };
+    const springSolids = new SpringSolids(this, new Map());
     const measure = async (value: number): Promise<KernelVerdict | { reason: string }> => {
       const turned = turnedTo(value);
       if ("reason" in turned) return { reason: turned.reason };
       this.writeSolved(turned.assembly, "", false);
-      const measured = a && b ? await this.commonVolume(a, b) : { reason: "Part gone." };
+      springSolids.lengths = springsAtLength(this, turned.assembly);
+      const measured = a && b ? await this.commonVolume(a, b, springSolids) : { reason: "Part gone." };
       if ("reason" in measured) return { reason: measured.reason };
       const volumeMm3 = Math.round(measured.volumeMm3 * 1000) / 1000;
       return { verdict: measured.volumeMm3 === 0 ? "clear" : exactVerdict(measured.volumeMm3, [measured.volumes[0], measured.volumes[1]]), volumeMm3 };
@@ -514,25 +685,37 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
         if (exact.placed === "kernel" && kernel.value !== found.value) {
           const turned = turnedTo(kernel.value);
           if (!("reason" in turned)) {
-            const gap = pairClearance(turned.assembly, poseOf, parts, pair.moving, pair.other);
+            const meshes = shaped?.solve(turned.assembly).meshes;
+            const partsThere = meshes ? parts.map((one) => { const mesh = meshes.get(one.object); return mesh ? { ...one, positions: mesh } : one; }) : parts;
+            const gap = pairClearance(turned.assembly, poseOf, partsThere, pair.moving, pair.other);
             placed = { value: kernel.value, assembly: turned.assembly, angles: turned.angles, past: kernel.crossingAt ?? meshAnswer.past, pair, clearanceMm: "reason" in gap ? 0 : gap.mm, boundMm: "reason" in gap ? 0 : gap.boundMm ?? 0, check: "kernel" };
           }
         } else if (exact.placed === "kernel") placed = { ...placed, check: "kernel" };
       }
     } finally {
       for (const [id, pose] of saved) { const one = this.find(id); if (one) one.modelPose = pose as typeof one.modelPose; }
+      await springSolids.close();
     }
   }
   if (signal?.aborted) return cancelled("after the kernel's check");
   let untilSprings: Record<string, unknown>[] = [];
   let untilSpringStopped: string | undefined;
+  let untilDropped = "";
+  // A seated spring that goes solid before the contact stops the joint there, as it stops a turn: the reply then says
+  // where the joint stopped and that the contact was not reached.
+  let springStopValue: number | undefined;
   if (placed.assembly.springs?.length) {
-    const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
     const turned: Parameters<typeof followSpringsTurn>[1] = { assembly: placed.assembly, angles: placed.angles, clamped: false };
     const afterSprings = followSpringsTurn(solved, turned, found.body, placed.value - found.from, { poseOf, names: name }, springOf);
+    if (afterSprings.blockedAtStart) return refuse("bad-placement", `${springSolidWords(afterSprings.blockedAtStart, name)} where ${name(found.body)} stands now. Nothing moved.`);
     placed = { ...placed, assembly: afterSprings.assembly, angles: afterSprings.angles };
-    untilSprings = afterSprings.springs.map((row) => springReply(row, name));
+    untilSprings = touchedSprings(solved, afterSprings.springs, poseOf, springOf, afterSprings.stoppedBy).map((row) => springReply(row, name));
     untilSpringStopped = afterSprings.stopped;
+    for (const line of droppedSpringLines(afterSprings.dropped, name)) untilDropped += ` ${line}`;
+    if (afterSprings.stoppedBy) {
+      const joint = afterSprings.assembly.members.find((row) => row.object === found.body)?.joint;
+      springStopValue = joint ? jointAt(joint) : found.from;
+    }
   }
   this.remember("Pose");
   this.assemblies = assemblies.map((row) => (row.id === base.id ? placed.assembly : row));
@@ -540,7 +723,7 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
   this.autosaveDirty = true;
   const mm5 = (value: number) => Math.round(value * 1e5) / 1e5 + 0;
   const clearance = mm5(placed.clearanceMm);
-  const value = r6(placed.value);
+  const value = r6(springStopValue ?? placed.value);
   const bound = mm5(placed.boundMm);
   const meshPlaced = r6(meshAnswer.value);
   const shortOf = found.mesh ? r6(Math.abs(meshAnswer.value - found.value)) : 0;
@@ -579,7 +762,10 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
     ...(untilSprings.length ? { springs: untilSprings } : {}),
     ...(untilSpringStopped ? { stopped: untilSpringStopped } : {}),
     ...(exact ? { exact } : {}),
-    note: `${name(found.body)} turned to ${value} ${unit}, where ${name(placedPair.moving)} touches ${name(placedPair.other)} with ${clearance} mm left between the meshes (${placed.check === "kernel" ? "placed by the kernel" : `the mesh pass, to ${found.toleranceMm} mm`}).${marginNote}${exactNote} One Undo puts it back.`,
+    ...(springStopValue !== undefined ? { reachedContact: false } : {}),
+    note: springStopValue !== undefined
+      ? `${untilSpringStopped} ${name(placedPair.moving)} would touch ${name(placedPair.other)} at ${r6(placed.value)} ${unit}, past that stop.${untilDropped} One Undo puts it back.`
+      : `${name(found.body)} turned to ${value} ${unit}, where ${name(placedPair.moving)} touches ${name(placedPair.other)} with ${clearance} mm left between the meshes (${placed.check === "kernel" ? "placed by the kernel" : `the mesh pass, to ${found.toleranceMm} mm`}).${marginNote}${exactNote}${untilDropped} One Undo puts it back.`,
   };
 }
 
@@ -622,19 +808,13 @@ function partGap(s: Session, obj: PlateObject, input: Record<string, unknown>): 
 function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT_MM): Record<string, unknown> {
   const assembly = assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
-  const springOverrides = new Map<string, { positions: Float32Array; pose: Affine }>();
-  if (assembly.springs?.length) {
-    const springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
-    const solved = solveSprings(assembly, (id) => this.find(id)?.modelPose, springOf);
-    for (const s of solved.springs) {
-      const params = springOf(s.spring);
-      if (params) springOverrides.set(s.spring, { positions: springMeshForLength(params, s.length), pose: s.worldPose });
-    }
-  }
+  // A seated spring is its mesh at the length its seats give it (docs/plan-spring.md §4).
+  const springs = springsAtLength(this, assembly);
   const members = assembly.members.flatMap((row) => {
     const part = this.find(row.object);
     if (!part) return [];
-    const placed = springOverrides.get(row.object) ?? modelPlaced(part);
+    const spring = springs.get(row.object);
+    const placed = spring?.mesh ? { positions: spring.mesh, pose: spring.solved.worldPose } : modelPlaced(part);
     return placed ? [{ part, ...placed }] : [];
   });
   const pairs: Record<string, unknown>[] = [];
@@ -672,9 +852,10 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
     toleranceMm,
     pairs,
     clearPairs: clear,
-    note: crossing > 0
+    ...(springs.size ? { springs: [...springs.values()].map((row) => ({ object: row.solved.spring, name: shownName(this.find(row.solved.spring)?.name ?? row.solved.spring), lengthMm: Math.round(row.solved.length * 100) / 100 })) } : {}),
+    note: (crossing > 0
       ? `${crossing} pair${crossing === 1 ? "" : "s"} share volume by the mesh: the meshes overlap deeper than ${toleranceMm} mm. Nothing is blocked: a press fit is meant to cross.`
-      : `No pair shares volume by the mesh. A touch is two parts whose meshes come within ${toleranceMm} mm of each other (gapMm) or overlap no deeper than that: faces or edges resting on each other. Parts farther apart are clear.`,
+      : `No pair shares volume by the mesh. A touch is two parts whose meshes come within ${toleranceMm} mm of each other (gapMm) or overlap no deeper than that: faces or edges resting on each other. Parts farther apart are clear.`) + (springs.size ? " Seated springs are checked at the length their seats give them here." : ""),
   };
 }
 

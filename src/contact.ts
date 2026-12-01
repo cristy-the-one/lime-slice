@@ -409,6 +409,12 @@ export interface ContactAsk {
   toleranceMm?: number;
   /** Names for the sentences; the id when absent. */
   nameOf?: (object: string) => string;
+  /**
+   * Seated springs (docs/plan-spring.md §4): each pose solves them after the train, and a spring is its mesh at that
+   * pose's length, not its print-length mesh. Pairs `skip` names (a spring and the parts its seats are on, which touch
+   * by construction) are never compared.
+   */
+  shaped?: { solve: (assembly: Assembly) => { assembly: Assembly; meshes: ReadonlyMap<string, Float32Array> }; skip: (a: string, b: string) => boolean };
 }
 
 export interface ContactPair { moving: string; other: string }
@@ -499,10 +505,16 @@ export function* firstContactSteps(assembly: Assembly, poseOf: PoseOf, parts: re
   }
   if (typeof max !== "number" || !Number.isFinite(max) || max < 0 || max > (kind === "hinge" ? MAX_RANGE_DEG : MAX_RANGE_MM)) return { reason: kind === "hinge" ? `max is degrees, from 0 to ${MAX_RANGE_DEG}.` : `max is mm, from 0 to ${MAX_RANGE_MM}.` };
 
+  // A pose's own meshes for the parts whose shape follows it (seated springs), found by that pose's map.
+  const shapedMeshes = new WeakMap<Map<string, Affine>, ReadonlyMap<string, Float32Array>>();
   const at = (value: number): { turned: Turned; poses: Map<string, Affine> } | { reason: string } => {
-    const turned = trainTurn(assembly, body.body, value - from, { poseOf, names: name });
+    let turned = trainTurn(assembly, body.body, value - from, { poseOf, names: name });
     if ("reason" in turned) return { reason: turned.reason };
-    return { turned, poses: solveAssembly(turned.assembly, poseOf).poses };
+    const shaped = ask.shaped?.solve(turned.assembly);
+    if (shaped) turned = { ...turned, assembly: shaped.assembly };
+    const poses = solveAssembly(turned.assembly, poseOf).poses;
+    if (shaped) shapedMeshes.set(poses, shaped.meshes);
+    return { turned, poses };
   };
   const valueOf = (turned: Turned) => jointAt(turned.assembly.members.find((row) => row.object === body.body)!.joint);
   const ending = at(from + ask.dir * max);
@@ -538,12 +550,13 @@ export function* firstContactSteps(assembly: Assembly, poseOf: PoseOf, parts: re
     if (!meshOf.has(ask.against)) return { reason: `${name(ask.against)} has no mesh to touch.` };
     watched = [ask.against];
   }
-  const placed = (id: string, poses: Map<string, Affine>): Placed => ({ positions: meshOf.get(id)!, pose: poses.get(id)! });
+  const placed = (id: string, poses: Map<string, Affine>): Placed => ({ positions: shapedMeshes.get(poses)?.get(id) ?? meshOf.get(id)!, pose: poses.get(id)! });
   const ignored: ContactPair[] = [];
   const pairs: ContactPair[] = [];
   for (const m of movers) {
     for (const o of watched) {
       if (!start.poses.get(m) || !start.poses.get(o)) continue;
+      if (ask.shaped?.skip(m, o)) continue;
       const result = interference(placed(m, start.poses), placed(o, start.poses));
       if (result.verdict === "crossing" || result.nested) ignored.push({ moving: m, other: o });
       else pairs.push({ moving: m, other: o });

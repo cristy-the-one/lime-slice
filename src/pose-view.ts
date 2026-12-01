@@ -162,9 +162,22 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   scene.add(group);
   /** One geometry and one outline per source array: a pose change rewrites matrices and uploads no vertex. */
   const held = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
-  /** Small LRU cache for per-length spring meshes so drags and looping animations do not rebuild buffers every frame. */
-  const springHeld = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
-  const MAX_SPRING_HELD = 128;
+  /**
+   * Per-length spring geometries (docs/plan-spring.md §4), least recently drawn first, capped by bytes: a drag or a
+   * looping animation reuses the lengths it passes without building them again, and never holds more than this much of
+   * the GPU. They are disposed when evicted, and all at once when a scene draws no spring.
+   */
+  const springHeld = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry; bytes: number }>();
+  const SPRING_GPU_BYTES = 48 * 1024 * 1024;
+  let springBytes = 0;
+  function dropSpring(positions: Float32Array) {
+    const entry = springHeld.get(positions);
+    if (!entry) return;
+    entry.geometry.dispose();
+    entry.edges.dispose();
+    springBytes -= entry.bytes;
+    springHeld.delete(positions);
+  }
   let box: Bounds | null = null;
   let framed = false;
   /** The meshes of the scene last shown: a scene that shares none of them is another plate, and is framed anew. */
@@ -214,16 +227,15 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       geometry.computeBoundingSphere();
       const edges = new THREE.BufferGeometry();
       edges.setAttribute("position", new THREE.BufferAttribute(sharpEdges(positions, EDGE_ANGLE_DEG), 3));
-      entry = { geometry, edges };
+      // Positions, normals and the outline: what this length holds on the GPU.
+      let bytes = (edges.attributes.position!.array as Float32Array).byteLength;
+      for (const attribute of Object.values(geometry.attributes)) bytes += (attribute.array as Float32Array).byteLength;
+      entry = { geometry, edges, bytes };
       springHeld.set(positions, entry);
-      if (springHeld.size > MAX_SPRING_HELD) {
-        const oldest = springHeld.keys().next().value;
-        if (oldest) {
-          const drop = springHeld.get(oldest)!;
-          drop.geometry.dispose();
-          drop.edges.dispose();
-          springHeld.delete(oldest);
-        }
+      springBytes += bytes;
+      for (const oldest of [...springHeld.keys()]) {
+        if (springBytes <= SPRING_GPU_BYTES || oldest === positions) break;
+        dropSpring(oldest);
       }
       return entry;
     }
@@ -275,6 +287,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       held.delete(positions);
     }
     group.clear();
+    // A scene with no seated spring in it lets every per-length spring geometry go.
+    if (!next.keep?.size) for (const positions of [...springHeld.keys()]) dropSpring(positions);
+    canvas.dataset.springGeometries = `${springHeld.size}:${springBytes}`;
     background = next.background ?? null;
     renderer.setClearColor(clearColor(), 1);
     bedRef.setVisible(!background);

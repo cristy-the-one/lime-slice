@@ -153,6 +153,10 @@ each solve turns the axis by the smallest rotation from the seated axis, so the 
 the field and keeps the spring as a fixed member where it last stood. `readAssemblies` (`src/assembly.ts`) drops a row
 whose spring or seat member is gone, as it drops a loop.
 
+Recorded in milestone 4: a seat picked on a face in Pose also keeps that face's normal, `from.normal` and `to.normal`
+(optional, in the member's part frame), so the lean line below is said on the panel for as long as the seat leans, and
+after the project is opened again. A seat given by numbers (`model_place {spring}`) has none.
+
 ### Solve
 
 After the tree, the couplings and the loops, each spring row is read: `L = |to − from|` in model space. Springs never
@@ -171,8 +175,22 @@ move other parts in this version: they carry no force (section 6).
   faces whose normals are more than 3 degrees off the spring's axis, the line says so ("Valve spring leans 4.2° on
   Retainer: a real spring bows"). Bowing and buckling are not drawn.
 
+Recorded consequence (milestone 4, not a changed decision): the stop is the larger of the solid height and the length
+where the tilted active coils first touch (`springMinClearLength`, the overlap limit of section 2). The per-length mesh
+cannot be drawn between the two without coils crossing or the spring standing taller than its seats, and the gap is not
+always under the mesh tolerance: 0.004 mm on the valve spring, 0.01 mm on a 12-coil spring of index 10, but over 2 mm on
+a squat spring of 100 coils at index 1.5. The stop is therefore that larger length, which the sentence gives ("solid at
+9.00 mm" for the valve spring, which stops at 9.004 mm), and `solidHeight` in replies stays the section 8 number. A move
+that would carry a seat past the stop and out the other side (a hinge turned far, a ball tipped past it) is stopped at
+the stop too: the move is scanned in steps before the bisection.
+
 Where it runs: everywhere a loop is solved (the Turn drag, the Angle and Travel fields, Reach, `model_place {angle |
-travel}`, `sampleAnimationSteps` per frame, and loading).
+travel}`, `sampleAnimationSteps` per frame, and loading), and, in the window, on every other move of a seat: a ball
+drag, the Move tool, Until and From contact, Rest, a joint's fields, Close loop and Link (`src/pose-spring-moves.ts`,
+the same solver as the MCP server). An edit with no value to bisect (a joint's pivot or axis, Close loop) is refused
+with the sentence when it would close a spring past its stop. In an animation a frame past the stop is held there, like
+a joint at its limit: the key that asked for it lists the spring in `clamped`, and one warning says from which frame
+and line, and where the driver stops ("Valve spring is solid at 9.00 mm from frame 5: Tappet stops at 12.00 mm.").
 
 Rules:
 
@@ -212,6 +230,21 @@ What each place sees:
 
 `animationStale` (`src/pose-anim.ts`) compares part points to know when an animation is out of date. It keeps comparing
 the spring's print-length mesh and its fields, not the per-frame meshes.
+
+Recorded in milestone 4 (how, not what):
+
+- A frame keeps only each spring's length; the mesh is made when the frame is drawn or checked, through a cache capped by
+  bytes (the window 24 MB, the view's GPU geometry 48 MB and disposed when evicted, the sampler's check 16 MB, the MCP
+  server 32 MB), so a long animation or a 100-coil spring holds no mesh per frame.
+- While a drag is on, the view draws a cheaper mesh (24 segments a turn, 8 round the wire); the full mesh comes back when
+  the drag ends.
+- The mesher's ground-end cap can stall on a degenerate cut: a length that does not mesh is tried 0.01 and 0.02 mm either
+  side, and the part's own print-length mesh is drawn if none does.
+- A spring and the parts its seats are on touch by construction. A sweep, `until` and `pose_animate` do not count that
+  pair as a crossing: a seat that tilts digs the ground end in a little, which the lean line says. The static check
+  (`model_check {interference}`) still lists the pair, as a touch.
+- The exact check's solid at a length stands on z = 0 like the mesher's mesh, built from the spring's numbers with that
+  length as its print length, in a history of its own that is closed after the call.
 
 ## 5. What prints and exports
 

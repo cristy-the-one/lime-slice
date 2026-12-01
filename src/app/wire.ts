@@ -361,7 +361,7 @@ export function wireApp() {
     if (measureButton) {
       measureButton.disabled = true;
       measureButton.textContent = "Measuring…";
-      void measureClashes(async (a, b) => (await loadModel()).commonVolume(a, b));
+      void measureClashes(async (a, b, springs) => (await loadModel()).commonVolume(a, b, undefined, springs));
       return;
     }
     const assemblyLayout = t.closest<HTMLElement>("[data-assembly-layout]")?.dataset.assemblyLayout;

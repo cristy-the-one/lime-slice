@@ -47,9 +47,12 @@ const VIEW: string[] = [
   "split-apply.ts:applyRequest", "split-apply.ts:crossEditRequest", "split-print.ts:probeRequest", "transition.ts:probeRequest",
   "tree.ts:openRequest", "tree.ts:gotoRequest", "nurbs-sculpt.ts:editRequest",
 ];
-/** No flag: a new object's mesh, a restore or replay, the pose and piece exports, an interference probe, a plugin's moves. */
+/**
+ * No flag: a new object's mesh, a restore or replay, the pose and piece exports, an interference probe (and the seated
+ * spring's solid at its length it measures, assembly.ts:newSolidRequest), a plugin's moves.
+ */
 const NO_FLAG: string[] = [
-  "create.ts:newSolidRequest", "create.ts:openRequest", "assembly.ts:probeRequest", "assembly.ts:gotoRequest", "engine.ts:probeRequest",
+  "create.ts:newSolidRequest", "create.ts:openRequest", "assembly.ts:probeRequest", "assembly.ts:newSolidRequest", "assembly.ts:gotoRequest", "engine.ts:probeRequest",
   "engine.ts:openRequest", "engine.ts:applyRequest", "plugin-panel.ts:gotoRequest", "pose-solid.ts:gotoRequest", "pose-solid.ts:openRequest",
   "split-apply.ts:editRequest",
 ];

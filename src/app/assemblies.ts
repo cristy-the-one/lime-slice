@@ -3,13 +3,14 @@
  * carries a root's members or re-seats a member, Link and Ungroup from Pose, Lay out from the object list, and the
  * assembly view, which draws every object at its pose in model space on Prepare's viewport.
  */
-import { assemblyOf, attached, freshAssemblyId, movedTo, readAssemblies, samePose, solveAssembly, type Assembly } from "../assembly.ts";
+import { assemblyOf, attached, freshAssemblyId, movedTo, readAssemblies, samePose, solveAssembly, withSprings, type Assembly } from "../assembly.ts";
 import type { Bounds } from "../mesh-place.ts";
 import type { PairResult } from "../interference.ts";
 import type { ContextPart } from "../model-context.ts";
 import { movedPose, posedBounds, thenPose, type Affine } from "../model-space.ts";
 import { meshToModel, modelPoseOf, withModelPose } from "../plate.ts";
 import { markProjectDirty } from "../project-dirty.ts";
+import type { SpringParams } from "../model-spring.ts";
 import { fx } from "./fx.ts";
 import { refreshObjectList } from "./settings.ts";
 import { session, state } from "./state.ts";
@@ -36,11 +37,14 @@ function poseOf(id: string): Affine | undefined {
  * `id` was put at `pose` by hand. Its root carries the assembly (D9); a member's offset becomes the one that keeps it
  * there. Writes the other members' poses and says whether any moved.
  */
-export function followAssemblyMove(id: string, pose: Affine): boolean {
+export function followAssemblyMove(id: string, pose: Affine, solve?: (moved: Assembly) => Assembly): boolean {
   const live = liveAssemblies();
   const assembly = assemblyOf(live, id);
   if (!assembly) return false;
-  const moved = movedTo(assembly, id, pose, poseOf);
+  const first = movedTo(assembly, id, pose, poseOf);
+  // Pose passes its seated springs' solve, so a spring follows the seat this move carries (docs/plan-spring.md §3).
+  const solved = solve ? solve(first.assembly) : first.assembly;
+  const moved = solved === first.assembly ? first : { assembly: solved, poses: solveAssembly(solved, poseOf).poses };
   session.assemblies = live.map((row) => (row === assembly ? moved.assembly : row));
   let changed = false;
   for (const [object, next] of moved.poses) {
@@ -55,10 +59,28 @@ export function followAssemblyMove(id: string, pose: Affine): boolean {
 /** Seat `child` on `parent` where it stands. Null when done, else the reason it was refused. */
 export function attachTo(child: string, parent: string): string | null {
   const name = state.plate.objects.find((obj) => obj.id === parent)?.name ?? "Assembly";
-  const next = attached(liveAssemblies(), child, parent, poseOf, name.replace(/\.[a-z0-9]+$/i, ""));
+  const live = liveAssemblies();
+  // A seated spring follows its seats: it is not linked onto another part (docs/plan-spring.md §3).
+  const childHome = assemblyOf(live, child);
+  if (childHome?.springs?.some((row) => row.spring === child)) return `${state.plate.objects.find((obj) => obj.id === child)?.name ?? child} follows its seats: remove its seats before you link it.`;
+  const next = attached(live, child, parent, poseOf, name.replace(/\.[a-z0-9]+$/i, ""));
   if ("reason" in next) return next.reason;
-  session.assemblies = next;
+  // A seated spring given a child drops its seats, and the line says so.
+  lastAttachLine = null;
+  session.assemblies = next.map((row) => {
+    if (!(row.springs ?? []).some((s) => s.spring === parent)) return row;
+    lastAttachLine = `Dropped spring seats on ${name} because a seated spring has no children.`;
+    return withSprings(row, row.springs!.filter((s) => s.spring !== parent));
+  });
   return null;
+}
+
+/** The line the last Link left: a seated spring's seats dropped because it was given a child. Read once. */
+let lastAttachLine: string | null = null;
+export function takeAttachLine(): string | null {
+  const line = lastAttachLine;
+  lastAttachLine = null;
+  return line;
 }
 
 /**
@@ -164,17 +186,31 @@ const arrayId = (positions: Float32Array) => {
   return id;
 };
 
-/** Per-part mesh and pose substitution (seated springs drawn and checked at their solved length). */
+/**
+ * A part drawn and checked with another mesh at another pose: a seated spring at the length its seats give it
+ * (docs/plan-spring.md §4). `spring` is its numbers and that length, for the kernel's exact check.
+ */
 export interface MeshOverride {
   positions: Float32Array;
   pose: Affine;
+  spring?: { params: SpringParams; length: number };
+}
+
+/**
+ * The seated springs at their lengths where they stand, as Pose draws them. The Pose chunk sets it when it loads (no
+ * spring is seated before Pose has been open), so this module does not carry the spring solver into the first chunk.
+ */
+let springOverrides: (() => ReadonlyMap<string, MeshOverride>) | null = null;
+export function setSpringOverrides(read: () => ReadonlyMap<string, MeshOverride>): void {
+  springOverrides = read;
 }
 
 /**
  * --- Assemblies M6 (D5). The mesh pass for every pair of parts in one assembly, at their poses in model space. Pairs in
- * different assemblies, or in none, are not checked. Each answer is kept until a mesh or a pose of the pair changes.
+ * different assemblies, or in none, are not checked. Each answer is kept until a mesh or a pose of the pair changes. A
+ * seated spring is its mesh at its solved length, wherever the list is read (Pose, the object list, Measure).
  */
-export function assemblyClashes(overrides?: ReadonlyMap<string, MeshOverride>): Clash[] {
+export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | undefined = springOverrides?.()): Clash[] {
   const out: Clash[] = [];
   const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
   if (clashCache.size > 512) clashCache.clear();
@@ -221,11 +257,12 @@ export function assemblyClashes(overrides?: ReadonlyMap<string, MeshOverride>): 
  * --- Assemblies M7 (D5, on request). The kernel's common volume for every clash not yet measured, one at a time, then
  * the list and the tint again. A pair whose meshes or poses changed since is measured afresh next time.
  */
-export async function measureClashes(volume: (a: string, b: string) => Promise<number | string>) {
+export async function measureClashes(volume: (a: string, b: string, springs: ReadonlyMap<string, MeshOverride>) => Promise<number | string>) {
   if (measured.size > 512) measured.clear();
-  for (const clash of assemblyClashes()) {
+  const overrides = springOverrides?.() ?? new Map<string, MeshOverride>();
+  for (const clash of assemblyClashes(overrides)) {
     if (measured.has(clash.key)) continue;
-    measured.set(clash.key, await volume(clash.a, clash.b));
+    measured.set(clash.key, await volume(clash.a, clash.b, overrides));
   }
   syncAssemblyView();
   refreshObjectList();

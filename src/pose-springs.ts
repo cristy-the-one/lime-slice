@@ -43,6 +43,7 @@ import {
   type SpringParams,
 } from "./model-spring.ts";
 import { pathTo, type ModelTree, type Vec3 } from "./model-tree.ts";
+import type { ContactAsk } from "./contact.ts";
 
 export type SpringSpecOf = (objectId: string) => SpringParams | null;
 
@@ -57,6 +58,11 @@ export interface SolvedSpring {
   length: number;
   freeLength: number;
   solidHeight: number;
+  /**
+   * Where the spring stops a move: its solid height, or the length where its tilted active coils first touch when that
+   * is longer (`springStopLength`), so the per-length mesh never pokes through its seats (docs/plan-spring.md §3).
+   */
+  stopLength: number;
   minLength: number;
   pitch: number;
   coilGap: number;
@@ -80,13 +86,30 @@ export interface SolvedSpring {
 export interface SpringSolveResult {
   assembly: Assembly;
   springs: SolvedSpring[];
-  /** First spring whose seats came closer than solid height (`seatDistance < solidHeight - 1e-4`). */
+  /** First spring whose seats came closer than its stop (`seatDistance < stopLength - 1e-4`). */
   blocked?: SolvedSpring;
   /** Spring ids whose seats were dropped because the part is no longer a spring. */
   dropped?: string[];
 }
 
 const SOLID_EPS = 1e-4;
+
+/**
+ * The length where a seated spring stops a move: its solid height, or the length where its tilted active coils touch
+ * (`springMinClearLength`) when that is longer, which it is for every helix by a little (0.004 mm on the plan's valve
+ * spring, more for a squat spring of many coils). Below it the per-length mesh could only be drawn taller than its seats.
+ */
+export function springStopLength(params: SpringParams): number {
+  return Math.max(
+    springSolidHeight(params.wire, params.coils, params.ends),
+    springMinClearLength(params.wire, params.diameter, params.coils, params.ends),
+  );
+}
+
+/** "Valve spring is solid at 9.00 mm", the first half of every stop sentence. */
+export function springSolidWords(solved: Pick<SolvedSpring, "spring" | "stopLength">, names: (id: string) => string): string {
+  return `${names(solved.spring)} is solid at ${solved.stopLength.toFixed(2)} mm`;
+}
 
 function round2(v: number): number {
   return Math.round(v * 100) / 100;
@@ -195,6 +218,7 @@ function computeOneSpring(
   const worldPose = thenPose(localPose, fromWorld);
 
   const solidHeight = springSolidHeight(params.wire, params.coils, params.ends);
+  const stopLength = springStopLength(params);
   const minLength = springMinLength(params.wire, params.coils, params.ends);
   const freeGap = Math.max(0, seatDistance - params.freeLength);
   const length = Math.min(seatDistance, params.freeLength);
@@ -204,7 +228,7 @@ function computeOneSpring(
   const rateFrom: "steel" | "typed" = params.rate !== undefined ? "typed" : "steel";
   const force = springForce(rate, params.freeLength, length);
   const travelLeft = length - minLength;
-  const solid = seatDistance <= solidHeight + SOLID_EPS;
+  const solid = seatDistance <= stopLength + SOLID_EPS;
   const belowMin = length < minLength - 1e-6;
 
   return {
@@ -216,6 +240,7 @@ function computeOneSpring(
     length,
     freeLength: params.freeLength,
     solidHeight,
+    stopLength,
     minLength,
     pitch,
     coilGap,
@@ -261,7 +286,7 @@ export function solveSprings(
     const toWorld = poses.get(row.to.member) ?? poseOf(row.to.member) ?? IDENTITY_POSE;
     const solved = computeOneSpring(row, params, fromWorld, toWorld);
     springs.push(solved);
-    if (!blocked && solved.seatDistance < solved.solidHeight - SOLID_EPS) {
+    if (!blocked && solved.seatDistance < solved.stopLength - SOLID_EPS) {
       blocked = solved;
     }
     const fields = memberFields(solved.localPose);
@@ -307,6 +332,9 @@ export interface SeatSpringInput {
   fromAt: Vec3;
   to: string;
   toAt: Vec3;
+  /** The picked faces' normals, in those members' part frames, when the seats were picked on faces (the lean line). */
+  fromNormal?: Vec3 | null;
+  toNormal?: Vec3 | null;
 }
 
 /**
@@ -365,10 +393,10 @@ export function seatSpring(
   const pTo = applyPose(toWorld, toAt);
   const vWorld: Vec3 = [pTo[0] - pFrom[0], pTo[1] - pFrom[1], pTo[2] - pFrom[2]];
   const seatDist = Math.hypot(vWorld[0], vWorld[1], vWorld[2]);
-  const solidHeight = springSolidHeight(params.wire, params.coils, params.ends);
-  if (seatDist <= solidHeight + 1e-6) {
+  const stopLength = springStopLength(params);
+  if (seatDist <= stopLength + 1e-6) {
     return {
-      reason: `${names(from)} and ${names(to)} stand ${seatDist.toFixed(2)} mm apart here; ${names(spring)} is solid at ${solidHeight.toFixed(2)} mm.`,
+      reason: `${names(from)} and ${names(to)} stand ${seatDist.toFixed(2)} mm apart here; ${names(spring)} is solid at ${stopLength.toFixed(2)} mm.`,
     };
   }
 
@@ -381,8 +409,8 @@ export function seatSpring(
   const seat: SpringSeats = {
     id: prevSeat?.id ?? freshSpringId(fromAsm),
     spring,
-    from: { member: from, at: fromAt },
-    to: { member: to, at: toAt },
+    from: { member: from, at: fromAt, ...(input.fromNormal ? { normal: input.fromNormal } : {}) },
+    to: { member: to, at: toAt, ...(input.toNormal ? { normal: input.toNormal } : {}) },
     basis,
   };
 
@@ -405,6 +433,166 @@ export function seatSpring(
   const solved = finalSolve.springs.find((s) => s.spring === spring) ?? solvedPreview;
   return { assembly: finalSolve.assembly, seat, solved };
 }
+
+/** The seated springs of `assembly`. */
+export function seatedSpringIds(assembly: Assembly | undefined): Set<string> {
+  return new Set((assembly?.springs ?? []).map((row) => row.spring));
+}
+
+/** The line a move adds for each spring whose seats it dropped because the part is no longer a spring. */
+export function droppedSpringLines(dropped: readonly string[] | undefined, names: (id: string) => string): string[] {
+  return (dropped ?? []).map((id) => `Dropped spring seats on ${names(id)} because it is no longer a spring.`);
+}
+
+/**
+ * The springs a move touched (docs/plan-spring.md §9): those whose seats moved, and the one that stopped it. A spring
+ * whose seats stood still is left out of the reply and the status line.
+ */
+export function touchedSprings(
+  before: Assembly | undefined,
+  after: readonly SolvedSpring[],
+  poseOf: PoseOf,
+  springOf: SpringSpecOf,
+  stoppedBy?: string,
+): SolvedSpring[] {
+  const was = new Map((before?.springs?.length ? solveSprings(before, poseOf, springOf).springs : []).map((row) => [row.spring, row.seatDistance] as const));
+  return after.filter((row) => {
+    const prior = was.get(row.spring);
+    return prior === undefined || Math.abs(row.seatDistance - prior) > 1e-4 || row.spring === stoppedBy;
+  });
+}
+
+/** What `clampSpringMove` hands back: the move as far as the springs allow it. */
+export interface SpringMoveResult {
+  assembly: Assembly;
+  springs: SolvedSpring[];
+  /** How much of the move was kept, 0 to 1. Below 1 when a spring stopped it. */
+  fraction: number;
+  stoppedBy?: SolvedSpring;
+  dropped?: string[];
+}
+
+/**
+ * A move that is not one joint's turn (a ball drag, a Move tool drag, a Reach, a frame of an animation), stopped by any
+ * seated spring the way `followSpringsTurn` stops a turn: `moveAt(t)` is the move a share `t` of the way (0 is where it
+ * starts, 1 the whole move), and the share is bisected back to the last one where every spring is at or above its stop.
+ * A spring already below its stop where the move starts is `blockedAtStart`: there is nothing to clamp back to.
+ */
+export function clampSpringMove(
+  start: Assembly,
+  moveAt: (t: number) => Assembly | null,
+  poseOf: PoseOf,
+  springOf: SpringSpecOf,
+): SpringMoveResult | { blockedAtStart: SolvedSpring } | { reason: "no-move" } {
+  const whole = moveAt(1);
+  if (!whole) return { reason: "no-move" };
+  const after = solveSprings(whole, poseOf, springOf);
+  const atStart = solveSprings(start, poseOf, springOf);
+  const kept = { assembly: after.assembly, springs: after.springs, fraction: 1, ...(after.dropped ? { dropped: after.dropped } : {}) };
+  // A move away from a spring already past its stop is let through; one that stays past it has nothing to clamp to.
+  if (atStart.blocked) return after.blocked ? { blockedAtStart: atStart.blocked } : kept;
+  let lo = 0, hi = 1;
+  let best = atStart;
+  let blocked = after.blocked;
+  // A move can pass a spring's stop and come out the other side (a ball tipped past it, a part slid across it): the
+  // way is scanned in steps first, and the first step past a stop is where the bisection starts.
+  for (let k = 1; k < SCAN_STEPS && !blocked; k += 1) {
+    const trial = moveAt(k / SCAN_STEPS);
+    if (!trial) continue;
+    const checked = solveSprings(trial, poseOf, springOf);
+    if (checked.blocked) { hi = k / SCAN_STEPS; blocked = checked.blocked; break; }
+    lo = k / SCAN_STEPS;
+    best = checked;
+  }
+  if (!blocked) return kept;
+  for (let i = 0; i < 30 && hi - lo > 1e-6; i += 1) {
+    const mid = (lo + hi) / 2;
+    const trial = moveAt(mid);
+    const checked = trial ? solveSprings(trial, poseOf, springOf) : null;
+    if (!checked || checked.blocked) { hi = mid; continue; }
+    lo = mid;
+    best = checked;
+  }
+  return { assembly: best.assembly, springs: best.springs, fraction: lo, stoppedBy: blocked, ...(best.dropped ? { dropped: best.dropped } : {}) };
+}
+
+/** Steps a move is scanned in for a stop it would pass through (`clampSpringMove`). */
+const SCAN_STEPS = 12;
+/** Degrees a hinge turn is scanned in for a stop it would pass through (`followSpringsTurn`). */
+const SCAN_DEG = 5;
+
+/**
+ * A byte-capped, least-recently-used store of per-length spring meshes. The Pose view, the animation sampler and the
+ * MCP server each keep one, so a long animation or a 100-coil spring never holds more than `maxBytes` of triangles.
+ */
+export class SpringMeshCache {
+  private readonly rows = new Map<string, Float32Array>();
+  private held = 0;
+  readonly maxBytes: number;
+  constructor(maxBytes: number) {
+    this.maxBytes = maxBytes;
+  }
+  get bytes(): number {
+    return this.held;
+  }
+  get size(): number {
+    return this.rows.size;
+  }
+  get(key: string): Float32Array | undefined {
+    const hit = this.rows.get(key);
+    if (hit) {
+      this.rows.delete(key);
+      this.rows.set(key, hit);
+    }
+    return hit;
+  }
+  set(key: string, mesh: Float32Array): void {
+    const old = this.rows.get(key);
+    if (old) {
+      this.held -= old.byteLength;
+      this.rows.delete(key);
+    }
+    this.rows.set(key, mesh);
+    this.held += mesh.byteLength;
+    // The newest row stays even when it alone is over the cap: it is the one about to be drawn.
+    while (this.held > this.maxBytes && this.rows.size > 1) {
+      const oldest = this.rows.keys().next().value as string;
+      this.held -= this.rows.get(oldest)!.byteLength;
+      this.rows.delete(oldest);
+    }
+  }
+  clear(): void {
+    this.rows.clear();
+    this.held = 0;
+  }
+}
+
+/**
+ * A contact search's view of the seated springs (`ContactAsk.shaped`, src/contact.ts): each pose solves them after the
+ * train and draws each at that pose's length; a spring and the parts its seats are on touch by construction, so that
+ * pair is never a contact. Undefined when the assembly has no seated spring. The app's worker and model_place {until}
+ * both build it here.
+ */
+export function springContactShape(assembly: Assembly, poseOf: PoseOf, springOf: SpringSpecOf, cache?: SpringMeshCache): ContactAsk["shaped"] {
+  const rows = assembly.springs ?? [];
+  if (rows.length === 0) return undefined;
+  return {
+    solve: (asm) => {
+      const sprung = solveSprings(asm, poseOf, springOf);
+      const meshes = new Map<string, Float32Array>();
+      for (const row of sprung.springs) {
+        const params = springOf(row.spring);
+        const mesh = params ? springMeshForLength(params, row.length, cache) : null;
+        if (mesh) meshes.set(row.spring, mesh);
+      }
+      return { assembly: sprung.assembly, meshes };
+    },
+    skip: (a, b) => rows.some((row) => (row.spring === a && (row.from.member === b || row.to.member === b)) || (row.spring === b && (row.from.member === a || row.to.member === a))),
+  };
+}
+
+/** Triangles of a cheaper spring mesh, drawn while a drag is in progress: half the segments a turn and around the wire. */
+export const SPRING_DRAG_MESH = { perTurn: 24, aroundWire: 8 } as const;
 
 /** Drop the seats of `springId` from `assembly`, keeping the spring as a fixed member where it last stood. */
 export function removeSpringSeats(
@@ -524,9 +712,9 @@ export function springNote(solved: SolvedSpring, names: (id: string) => string):
     ? `${solved.force.toFixed(1)} N in steel`
     : `${solved.force.toFixed(1)} N`;
   if (solved.belowMin) {
-    return `${sName} sits between ${fromName} and ${toName} at ${solved.length.toFixed(2)} mm, ${compressed.toFixed(2)} mm compressed (${forceText}), below its minimum working length ${solved.minLength.toFixed(2)} mm; it is solid at ${solved.solidHeight.toFixed(2)} mm.`;
+    return `${sName} sits between ${fromName} and ${toName} at ${solved.length.toFixed(2)} mm, ${compressed.toFixed(2)} mm compressed (${forceText}), below its minimum working length ${solved.minLength.toFixed(2)} mm; it is solid at ${solved.stopLength.toFixed(2)} mm.`;
   }
-  return `${sName} sits between ${fromName} and ${toName} at ${solved.length.toFixed(2)} mm, ${compressed.toFixed(2)} mm compressed (${forceText}). It can close ${solved.travelLeft.toFixed(2)} mm more before its minimum working length; it is solid at ${solved.solidHeight.toFixed(2)} mm.`;
+  return `${sName} sits between ${fromName} and ${toName} at ${solved.length.toFixed(2)} mm, ${compressed.toFixed(2)} mm compressed (${forceText}). It can close ${solved.travelLeft.toFixed(2)} mm more before its minimum working length; it is solid at ${solved.stopLength.toFixed(2)} mm.`;
 }
 
 function jointStopValue(assembly: Assembly, objectId: string): string {
@@ -551,24 +739,43 @@ function anglesBetween(base: Assembly, next: Assembly, object: string): Turned["
 
 export interface SpringTurnResult extends Turned {
   springs: SolvedSpring[];
+  /** Spring ids whose seats were dropped because the part is no longer a spring. */
+  dropped?: string[];
+  /** The spring that stopped the turn, when one did. */
+  stoppedBy?: string;
+  /** A spring already closed below its solid height before the turn (a joint set in the same call): nothing to clamp. */
+  blockedAtStart?: SolvedSpring;
 }
 
-/** Build (or return cached) closed spring mesh at `length` rounded to 0.01 mm, clamped above coil overlap. */
+/**
+ * The closed spring mesh at `length`, rounded to 0.01 mm and kept above the coil-overlap length, from `cache` when it
+ * holds it. `coarse` is the cheaper mesh a drag draws (`SPRING_DRAG_MESH`). Null when the mesher cannot build it: its
+ * ground-end cap can stall on a degenerate cut, so the lengths 0.01 and 0.02 mm either side are tried first, and the
+ * caller then draws the part's own print-length mesh.
+ */
 export function springMeshForLength(
   params: SpringParams,
   length: number,
-  cache?: Map<string, Float32Array>,
-): Float32Array {
-  const minClear = springMinClearLength(params.wire, params.diameter, params.coils, params.ends) + 1e-3;
-  const safeLen = Math.min(params.freeLength, Math.max(length, minClear));
-  const rounded = Math.round(safeLen * 100) / 100;
-  const drawLen = Math.max(rounded, minClear);
-  const key = `${params.wire}|${params.diameter}|${params.coils}|${params.ends}|${params.hand}|${drawLen.toFixed(2)}`;
+  cache?: SpringMeshCache,
+  coarse = false,
+): Float32Array | null {
+  const floor = springMinClearLength(params.wire, params.diameter, params.coils, params.ends) + 1e-4;
+  const clampLen = (value: number) => Math.max(floor, Math.min(params.freeLength, value));
+  const drawLen = clampLen(Math.round(clampLen(length) * 100) / 100);
+  const key = `${params.wire}|${params.diameter}|${params.coils}|${params.ends}|${params.hand}|${drawLen.toFixed(4)}|${coarse ? "c" : "f"}`;
   const hit = cache?.get(key);
   if (hit) return hit;
-  const mesh = springMesh(params, drawLen);
-  cache?.set(key, mesh);
-  return mesh;
+  for (const nudge of [0, 0.01, -0.01, 0.02, -0.02]) {
+    try {
+      const mesh = springMesh(params, clampLen(drawLen + nudge), coarse ? SPRING_DRAG_MESH : {});
+      if (mesh.length < 9) continue;
+      cache?.set(key, mesh);
+      return mesh;
+    } catch {
+      // The ear clipper stalled on this cut: try the next length.
+    }
+  }
+  return null;
 }
 
 /** Acute angle in degrees between the spring's axis and a picked seat face normal (0° = square). */
@@ -592,6 +799,22 @@ export function seatTiltWarning(
 }
 
 /**
+ * The lean lines of a seated spring where it stands now (docs/plan-spring.md §3): one for each seat picked on a face
+ * whose normal is more than 3 degrees off the spring's axis. `poseOf` gives each seat member's model pose.
+ */
+export function springLeanLines(row: SpringSeats, solved: SolvedSpring, poseOf: PoseOf, names: (id: string) => string): string[] {
+  const axis = turnDir(solved.worldPose, [0, 0, 1]);
+  const out: string[] = [];
+  for (const end of [row.from, row.to]) {
+    const pose = end.normal ? poseOf(end.member) : undefined;
+    if (!end.normal || !pose) continue;
+    const line = seatTiltWarning(names(row.spring), names(end.member), axis, turnDir(pose, end.normal));
+    if (line) out.push(line);
+  }
+  return out;
+}
+
+/**
  * Solve seated springs after `trainTurn` (which already applied couplings and loops).
  * If any seated spring would close below its solid height, bisect the driver back to the last valid value
  * and return `clamped: true` with `stopped: "<Spring> is solid at <Hs> mm: <Driver> stops at <val>."`.
@@ -610,22 +833,42 @@ export function followSpringsTurn(
   if (rows.length === 0) return { ...turned, springs: [] };
 
   const after = solveSprings(turned.assembly, poseOf, springOf);
-  if (!after.blocked) {
-    return { ...turned, assembly: after.assembly, springs: after.springs };
-  }
-
-  // Bisect between 0 (base) and the achieved delta (after any earlier clamp) to find the solid-height stop.
   const baseJoint = jointAt(base.members.find((m) => m.object === object)?.joint);
   const achievedDelta = jointAt(turned.assembly.members.find((m) => m.object === object)?.joint) - baseJoint;
   const searchDelta = Math.abs(achievedDelta) > 1e-9 ? achievedDelta : delta;
+  // A hinge turned far can carry a seat past a spring's stop and out the other side: a turn of more than SCAN_DEG is
+  // scanned in steps of it first, and the first step past a stop is where the bisection starts.
+  let scanLo = 0;
+  let scanHi = searchDelta;
+  let scanned: SpringSolveResult | null = null;
+  let blockedOnWay = after.blocked;
+  const hinge = base.members.find((m) => m.object === object)?.joint?.kind === "hinge";
+  if (!blockedOnWay && hinge && Math.abs(searchDelta) > SCAN_DEG && !solveSprings(base, poseOf, springOf).blocked) {
+    const steps = Math.min(180, Math.ceil(Math.abs(searchDelta) / SCAN_DEG));
+    for (let k = 1; k < steps; k += 1) {
+      const at = (searchDelta * k) / steps;
+      const trial = trainTurn(base, object, at, options);
+      if ("reason" in trial) continue;
+      const checked = solveSprings(trial.assembly, poseOf, springOf);
+      if (checked.blocked) { scanHi = at; blockedOnWay = checked.blocked; break; }
+      scanLo = at;
+      scanned = checked;
+    }
+  }
+  if (!blockedOnWay) {
+    return { ...turned, assembly: after.assembly, springs: after.springs, ...(after.dropped ? { dropped: after.dropped } : {}) };
+  }
 
+  // Bisect between the last value known clear and the first one past the stop (the achieved delta, after any earlier
+  // clamp, when no scan ran).
   const baseSolved = solveSprings(base, poseOf, springOf);
-  let bestSolved = baseSolved;
-  let blocked = after.blocked;
+  if (baseSolved.blocked) return { ...turned, assembly: after.assembly, springs: after.springs, blockedAtStart: baseSolved.blocked };
+  let bestSolved = scanned ?? baseSolved;
+  let blocked = blockedOnWay;
 
-  if (Math.abs(searchDelta) > 1e-9 && !baseSolved.blocked) {
-    let lo = 0;
-    let hi = searchDelta;
+  if (Math.abs(searchDelta) > 1e-9) {
+    let lo = scanLo;
+    let hi = scanHi;
     for (let i = 0; i < 28 && Math.abs(hi - lo) > 1e-4; i += 1) {
       const mid = lo + (hi - lo) / 2;
       const trial = trainTurn(base, object, mid, options);
@@ -645,13 +888,15 @@ export function followSpringsTurn(
   }
 
   const stopVal = jointStopValue(bestSolved.assembly, object);
-  const sentence = `${names(blocked.spring)} is solid at ${blocked.solidHeight.toFixed(2)} mm: ${names(object)} stops at ${stopVal}.`;
+  const sentence = `${springSolidWords(blocked, names)}: ${names(object)} stops at ${stopVal}.`;
   return {
     assembly: bestSolved.assembly,
     angles: anglesBetween(base, bestSolved.assembly, object),
     clamped: true,
     ...(turned.slipped ? { slipped: turned.slipped } : {}),
     stopped: sentence,
+    stoppedBy: blocked.spring,
     springs: bestSolved.springs,
+    ...(bestSolved.dropped ? { dropped: bestSolved.dropped } : {}),
   };
 }

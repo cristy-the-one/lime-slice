@@ -15,6 +15,7 @@
  * {coupon}), model_place {until}, model_check {interference}, and the planners (model_probe {plan}).
  */
 import { AnchorError, hasAnchor, resolveAnchors, type Box } from "../modeling/anchors.ts";
+import { placementOthers } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
 import { bakeCells, isCellArray, runCombined, runComposite, runsAsComposite, storeGroup, wantsCombine, type CompositePort, type GroupPort } from "../modeling/composite-apply.ts";
 import { cleanOp, expand, featureCopies, isComposite, MAX_PIECES, primitiveFrom, TOUCH_TRIM, type Piece } from "../modeling/compose.ts";
@@ -405,11 +406,7 @@ export class AppRecipeCalls {
       // assembles, joints and couples only those (docs/plan-plugin-recipes.md, section 6), as over MCP.
       const many = site.tool === "model_place" && Array.isArray(args.objects);
       if (site.tool === "model_place" || site.tool === "object_place") {
-        const align = args.align as { to?: unknown } | undefined;
-        const couple = args.couple && typeof args.couple === "object" ? (args.couple as { driven?: unknown; click?: unknown }) : undefined;
-        const loop = args.loop && typeof args.loop === "object" ? (args.loop as { to?: unknown }) : undefined;
-        const spring = args.spring && typeof args.spring === "object" ? (args.spring as { from?: unknown; to?: unknown }) : undefined;
-        const others = [args.to, align?.to, couple?.driven, couple?.click, loop?.to, spring?.from, spring?.to].filter((v): v is string => typeof v === "string" && v !== "bed");
+        const others = placementOthers(args);
         const targets: unknown[] = many ? (args.objects as unknown[]) : [target];
         if (targets.some((id) => typeof id !== "string" || this.parts.get(id)?.origin !== "made") || others.some((id) => this.parts.get(id)?.origin !== "made")) {
           return { ok: false, error: `${site.tool} in a recipe places only the objects this run made (solid_new), relative to each other or the bed.` };

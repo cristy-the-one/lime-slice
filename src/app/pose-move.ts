@@ -2,7 +2,9 @@
  * Pose's Move: one part, free or in an assembly, in design space (model pose). The print layout stays.
  * A drag or a typed field is one undo step. Snap follows the other parts; Alt turns it off; Shift is 1 mm and 15°.
  */
-import { assemblyOf, samePose } from "../assembly.ts";
+import { assemblyOf, movedTo, samePose } from "../assembly.ts";
+import { springMove, type SpringMoveContext } from "../pose-spring-moves.ts";
+import { solveSprings, springKeySentence } from "../pose-springs.ts";
 import { setSettleOn, settleOn } from "../bed-rest-pref.ts";
 import { snapStep } from "../gizmo-math.ts";
 import { boundsOf } from "../mesh-place.ts";
@@ -110,10 +112,48 @@ function clearSnap() {
 
 let drag: { id: string; start: Affine; pivot: Vec3; turn: Turn } | null = null;
 
+/** The seated springs' solver context, set by Pose (src/app/pose.ts), and the line the last move left for its status. */
+let springContext: (() => SpringMoveContext) | null = null;
+let springLine: string | null = null;
+export function setMoveSpringContext(read: () => SpringMoveContext): void {
+  springContext = read;
+}
+/** The stop or refusal sentence the last Move write left, once. */
+export function takeMoveSpringLine(): string | null {
+  const line = springLine;
+  springLine = null;
+  return line;
+}
+
+/**
+ * A Move tool pose for `id` the seated springs allow (docs/plan-spring.md §3): a seated spring itself follows its seats
+ * and is not moved by hand, and a move that would close a spring below its stop is bisected back along the move, as a
+ * turn is. A move that also turns the part cannot be shared out along the way, so it stays where it was.
+ */
+function springAllowed(id: string, pose: Affine): Affine | null {
+  const ctx = springContext?.();
+  const live = liveAssemblies();
+  const assembly = assemblyOf(live, id);
+  if (!ctx || !assembly?.springs?.length) return pose;
+  const seat = assembly.springs.find((row) => row.spring === id);
+  if (seat) { springLine = springKeySentence(assembly, seat, ctx.names, ctx.poseOf); return null; }
+  const from = ctx.poseOf(id);
+  if (!from) return pose;
+  const turns = pose.m.some((v, k) => Math.abs(v - from.m[k]!) > 1e-12);
+  const at = (t: number): Affine | null => (t >= 1 ? pose : t <= 0 ? from : turns ? null : { m: [...from.m] as Affine["m"], t: [0, 1, 2].map((k) => from.t[k]! + (pose.t[k]! - from.t[k]!) * t) as Vec3 });
+  const gated = springMove(assembly, (t) => { const there = at(t); return there ? movedTo(assembly, id, there, ctx.poseOf).assembly : null; }, id, ctx);
+  if ("reason" in gated) { springLine = gated.reason; return null; }
+  springLine = [gated.stopped, ...gated.lines].filter(Boolean).join(" ") || null;
+  return gated.fraction !== undefined && gated.fraction < 1 ? at(gated.fraction) : pose;
+}
+
 function writePose(id: string, pose: Affine, turn: Turn | undefined) {
-  remember(id, pose, turn);
-  state.plate = withModelPose(state.plate, id, pose);
-  followAssemblyMove(id, pose);
+  const allowed = springAllowed(id, pose);
+  if (!allowed) { fx.syncPose?.(); return; }
+  remember(id, allowed, turn);
+  state.plate = withModelPose(state.plate, id, allowed);
+  const ctx = springContext?.();
+  followAssemblyMove(id, allowed, ctx ? (moved) => solveSprings(moved, ctx.poseOf, ctx.springOf).assembly : undefined);
   markProjectDirty();
   paintFields(id);
   fx.syncPose?.();

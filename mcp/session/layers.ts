@@ -19,6 +19,7 @@ import { assemblyOf } from "../../src/assembly.ts";
 import { resolveWrite } from "../workspace.ts";
 import { type Ghost, LAYER_ROWS, type PlateObject, STRESS_LAYER_NEEDS, type ToolHandler, joinedPositions, posedPositions } from "./shared.ts";
 import type { Session } from "../session.ts";
+import { springsAtLength } from "./model.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
 
 /** renders/<file>, or renders/<stem>-2.png and so on when that name is taken. */
@@ -221,7 +222,11 @@ function renderLooks(this: Session, obj: PlateObject, input: Record<string, unkn
 function viewMesh(this: Session, obj: PlateObject, view: "assembly" | "print"): Float32Array {
   const shown = viewRows(this, obj, view);
   if (view === "print") return joinedPositions(shown.map((row) => this.placed(row).positions));
+  // A seated spring is drawn at the length its seats give it there, not at its print length (docs/plan-spring.md §4).
+  const springs = springsAtLength(this, assemblyOf(this.liveAssemblies(), obj.id));
   return joinedPositions(shown.map((row) => {
+    const spring = springs.get(row.id);
+    if (spring?.mesh) return posedPositions(spring.mesh, spring.solved.worldPose);
     const solid = row.solid && row.solid.positions.length >= 9;
     return posedPositions(solid ? row.solid!.positions : row.source, solid ? row.modelPose : thenPose(seatLift(row.seatMm), row.modelPose));
   }));
