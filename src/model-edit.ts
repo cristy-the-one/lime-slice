@@ -13,6 +13,7 @@ import { tiltOf } from "./model-plane.ts";
 import type { BoreShape } from "./model-gear.ts";
 import type { PrimitiveKind, PrimitiveSpec } from "./model-primitive.ts";
 import { heatRow, isPartKind, isShaftFit, vRow, type PartKind } from "./model-part.ts";
+import { resolveSpring } from "./model-spring.ts";
 import { thenPose, type Affine } from "./model-space.ts";
 import { fromSolidOp } from "./model-solid-op.ts";
 import { storedEdgeStep } from "./model-edge-step.ts";
@@ -108,9 +109,6 @@ export function editRefusal(tree: ModelTree, id: NodeId): string | null {
   if (node.parent === null) {
     if (tree.root.kind === "step") return "The opened file starts the history. Its steps can be edited, not the file.";
     if (tree.root.kind === "piece") return "This piece is as its split cut it. Edit that split in the part it came from.";
-    if (tree.root.kind === "primitive" && tree.root.solid.primitive === "part" && tree.root.solid.partKind === "spring") {
-      return "A spring has no edit panel yet.";
-    }
     return null;
   }
   if (pathTo(tree, node.parent).some((at) => tree.nodes.get(at)?.broken)) return "A step above this one cannot be rebuilt. Edit or delete that step first.";
@@ -135,7 +133,6 @@ function hasPanel(op: ModelOp): boolean {
   if (op.kind === "sheet" || op.kind === "sew" || op.kind === "thicken" || op.kind === "trimSplit" || op.kind === "replaceFace" || op.kind === "splitFace" || op.kind === "patch" || op.kind === "blendSurface") return false;
   // --- S6. A NURBS surface reopens the NURBS tool on its own grid.
   if (op.kind === "nurbsSurface") return true;
-  if ((op.kind === "boolean" || op.kind === "root") && op.primitive === "part" && op.partKind === "spring") return false;
   return true;
 }
 
@@ -330,6 +327,11 @@ export interface EditPanel {
   holeFor?: string;
   /** A V-belt pulley's section select. */
   section?: string;
+  /** Spring selects: ends, hand, whether printLength is typed (vs free), and whether freeLength was defaulted. */
+  ends?: string;
+  hand?: string;
+  printTyped?: boolean;
+  freeDefault?: boolean;
   /**
    * A split's base axis, and whether its normal is that axis turned around: a face split on a face that points down an
    * axis keeps the other side, which the panel's X, Y and Z cannot say on their own.
@@ -397,7 +399,7 @@ export function draftPanelOp(
 }
 
 /** The panel's choices that are not numbers: a polygon's Flats or Corners, a gear's bore shape. */
-function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape" | "ring" | "rack" | "partKind" | "nominal" | "fit" | "article" | "hollow" | "holeFor" | "section"> {
+function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape" | "ring" | "rack" | "partKind" | "nominal" | "fit" | "article" | "hollow" | "holeFor" | "section" | "ends" | "hand" | "printTyped" | "freeDefault"> {
   if (spec.primitive === "polygon") return { flats: spec.flats ?? false };
   if (spec.primitive === "gear") return { boreShape: spec.boreShape ?? "round", ...(spec.internal ? { ring: true } : {}), ...(spec.rack ? { rack: true } : {}) };
   if (spec.primitive === "part") {
@@ -410,6 +412,7 @@ function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape
       ...(partKind === "spacer" ? { hollow: spec.hollow !== false } : {}),
       ...(partKind === "plate" || partKind === "bracket" ? { holeFor: spec.holeFor || "M4" } : {}),
       ...(partKind === "v" ? { section: vRow(spec.section)?.section ?? "SPZ" } : {}),
+      ...(partKind === "spring" ? { ends: spec.ends || "closed-ground", hand: spec.hand || "right", printTyped: typeof spec.printLength === "number", freeDefault: spec.freeLength === undefined } : {}),
     };
   }
   return {};
@@ -603,7 +606,21 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
         const row = vRow(spec.section);
         return { modelPartDiameter: spec.diameter ?? row?.ddDefault ?? 63, modelPartGrooves: spec.grooves ?? 1, modelPartBore: spec.bore ?? 8 };
       }
-      if (kind === "spring") return {};
+      if (kind === "spring") {
+        const res = resolveSpring(spec);
+        const freeLength = spec.freeLength !== undefined
+          ? spec.freeLength
+          : !("reason" in res) ? Math.round(res.params.freeLength * 100) / 100 : 15.33;
+        const printLength = typeof spec.printLength === "number" ? spec.printLength : freeLength;
+        return {
+          modelPartWire: spec.wire ?? 1,
+          modelPartDiameter: spec.diameter ?? 10,
+          modelPartCoils: spec.coils ?? 6,
+          modelPartFreeLength: freeLength,
+          modelPartPrintLength: printLength,
+          modelPartRate: spec.rate ?? 0,
+        };
+      }
       if (kind === "heat-set") {
         const row = heatRow(spec.article);
         const boss = row ? row.d1 + 2 * row.w : 7.8;

@@ -240,11 +240,6 @@ const refusals: [string, Record<string, unknown>, string][] = [
     "tilted coils overlap",
   ],
   [
-    "zero coils",
-    { primitive: "part", partKind: "spring", coils: 0 },
-    "coil count must be above 0",
-  ],
-  [
     "wire thicker than coil",
     { primitive: "part", partKind: "spring", wire: 8, diameter: 10 },
     "at least 1.5 times the wire diameter",
@@ -272,6 +267,19 @@ for (const [label, args, needle] of refusals) {
     rep.ok === false && String(rep.reason ?? "").includes(needle),
     show(rep),
   );
+}
+// Schema-level exclusiveMinimum: 0 rejects zero coils and zero rate before building
+for (const [label, args, needle] of [
+  ["zero coils", { primitive: "part", partKind: "spring", coils: 0 }, "coils"],
+  ["zero rate", { primitive: "part", partKind: "spring", rate: 0 }, "rate"],
+] as [string, Record<string, unknown>, string][]) {
+  let msg = "";
+  try {
+    await call("solid_new", args);
+  } catch (err) {
+    msg = err instanceof Error ? err.message : String(err);
+  }
+  check(`schema refusal: ${label}`, msg.includes(needle) && msg.includes("greater than 0"), msg);
 }
 check(
   "refusals left objects, selection, and undo stack unchanged",

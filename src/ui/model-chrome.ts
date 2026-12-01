@@ -28,7 +28,8 @@ import type { EdgeFilter } from "../model-tree";
 import { SCREWS, screwOf } from "../model-hole";
 import { holePointsSentence, refusedHole } from "../sketch/holes.ts";
 import { GEAR_DEFAULTS, gearRefusal, isBoreShape, type BoreShape, type GearFields } from "../model-gear";
-import { heatRow, ISO_273, isPartKind, partProblem, partRowText, vRow, type PartKind, type PartSpec } from "../model-part";
+import { heatRow, ISO_273, isPartKind, partProblem, partRowText, springRowText, vRow, type PartKind, type PartSpec } from "../model-part";
+import { isSpringEnds, springDefaultFreeLength } from "../model-spring";
 import { gearAt, nearestVerdict, verdictSentence, type WorldGear } from "../gear-pair";
 import { gearOf, isPrimitiveKind, primitiveBounds, primitiveMesh, primitiveSpec, type PrimitiveKind, type PrimitiveSpec } from "../model-primitive";
 import { FEATURE_CHOICE_DEFAULTS, featureName, isFeatureTool, panelChoices, type FeatureChoices, type FeatureTool } from "../model-features";
@@ -666,12 +667,14 @@ export function mountModelChrome(next: ModelChromeHooks) {
       hooks?.paramsChanged();
       return;
     }
-    // A part's kind, nominal, fit, article, section or hollow changes the row, the fields and the ghost at once.
-    if (ev.target instanceof HTMLElement && (ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection")) {
+    // A part's kind, nominal, fit, article, section, hollow, or spring selects change the row, the fields and the ghost at once.
+    if (ev.target instanceof HTMLElement && (ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection" || ev.target.id === "modelPartEnds" || ev.target.id === "modelPartHand" || ev.target.id === "modelPartPrintMode")) {
       if (ev.target.id === "modelPartKind") onPartKind();
       if (ev.target.id === "modelPartArticle") onHeatArticle();
       if (ev.target.id === "modelPartHoleFor") onHoleFor();
       if (ev.target.id === "modelPartSection") onVSection();
+      if (ev.target.id === "modelPartEnds") syncSpringDefaultFree();
+      if (ev.target.id === "modelPartPrintMode") onSpringPrintMode();
       syncFields();
       refreshGhost();
       refreshApply();
@@ -724,8 +727,9 @@ export function mountModelChrome(next: ModelChromeHooks) {
     }
     if (tool === "measure" && (typed === "modelAx" || typed === "modelAy" || typed === "modelAz" || typed === "modelBx" || typed === "modelBy" || typed === "modelBz")) refreshNote();
     // A box or the screw list changes on `change`, all at once.
-    if (ev.target instanceof HTMLElement && (HOLE_CHOICES.has(ev.target.id) || ev.target.id === "modelShellClosed" || ev.target.id === "modelChamferFlip" || ev.target.id === "modelFilletVariable" || ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind" || ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection")) return;
-    if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartLength" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartBore")) ev.target.dataset.touched = "1";
+    if (ev.target instanceof HTMLElement && (HOLE_CHOICES.has(ev.target.id) || ev.target.id === "modelShellClosed" || ev.target.id === "modelChamferFlip" || ev.target.id === "modelFilletVariable" || ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind" || ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection" || ev.target.id === "modelPartEnds" || ev.target.id === "modelPartHand" || ev.target.id === "modelPartPrintMode")) return;
+    if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartLength" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartBore" || ev.target.id === "modelPartFreeLength" || ev.target.id === "modelPartPrintLength")) ev.target.dataset.touched = "1";
+    if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartWire" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartCoils")) syncSpringDefaultFree();
     if (tool === "place") {
       placeChanged(ev.target instanceof HTMLElement ? ev.target.id : "", "typed");
       return;
@@ -1166,6 +1170,12 @@ function fillEdit() {
     if (fit && panel.fit) fit.value = panel.fit;
     const section = document.querySelector<HTMLSelectElement>("#modelPartSection");
     if (section && panel.section) section.value = panel.section;
+    const ends = document.querySelector<HTMLSelectElement>("#modelPartEnds");
+    if (ends && panel.ends) ends.value = panel.ends;
+    const hand = document.querySelector<HTMLSelectElement>("#modelPartHand");
+    if (hand && panel.hand) hand.value = panel.hand;
+    const printMode = document.querySelector<HTMLSelectElement>("#modelPartPrintMode");
+    if (printMode && panel.partKind === "spring") printMode.value = panel.printTyped ? "typed" : "free";
     const holeFor = document.querySelector<HTMLSelectElement>("#modelPartHoleFor");
     if (holeFor && panel.holeFor) {
       holeFor.value = panel.holeFor;
@@ -1185,6 +1195,17 @@ function fillEdit() {
       const row = vRow(panel.section);
       const storedD = panel.fields.modelPartDiameter;
       if (diameter && row && storedD !== undefined && Math.abs(storedD - row.ddDefault) > 1e-6) diameter.dataset.touched = "1";
+    } else if (panel.partKind === "spring") {
+      const freeLen = document.querySelector<HTMLInputElement>("#modelPartFreeLength");
+      const printLen = document.querySelector<HTMLInputElement>("#modelPartPrintLength");
+      if (freeLen) {
+        if (panel.freeDefault) delete freeLen.dataset.touched;
+        else freeLen.dataset.touched = "1";
+      }
+      if (printLen) {
+        if (panel.printTyped) printLen.dataset.touched = "1";
+        else delete printLen.dataset.touched;
+      }
     } else if (length) length.dataset.touched = "1";
   }
   if (panel.plane) paintPlaneMode(panel.plane.mode);
@@ -1485,7 +1506,8 @@ function syncFields() {
     // --- A gear's Flat is for a D bore.
     const gearBoreOk = (!node.dataset.gearBore || (node.dataset.gearBore === gearBoreShape() && gearKind() === "external")) && (!node.dataset.gearKind || node.dataset.gearKind.split(" ").includes(gearKind()));
     const partOk = !node.dataset.partKind || node.dataset.partKind.split(" ").includes(partKindNow());
-    node.toggleAttribute("hidden", !(forOk && primOk && withOk && editOk && boreOk && shapeOk && cellOk && chamferOk && filletProfileOk && filletVarOk && whenOk && modeOk && holeOk && memberOk && fontOk && roundOk && flatOk && gearBoreOk && partOk));
+    const springPrintOk = !node.dataset.springPrint || node.dataset.springPrint === springPrintModeNow();
+    node.toggleAttribute("hidden", !(forOk && primOk && withOk && editOk && boreOk && shapeOk && cellOk && chamferOk && filletProfileOk && filletVarOk && whenOk && modeOk && holeOk && memberOk && fontOk && roundOk && flatOk && gearBoreOk && partOk && springPrintOk));
   });
   // --- A3 composite features ---
   // --- Text with real fonts: what the font picked allows, and the sample line, whenever the card shows.
@@ -1522,7 +1544,7 @@ function syncFields() {
   if (thick) thick.textContent = partKindNow() === "hex" ? "Head height" : "Thickness";
   const partKind = partKindNow();
   setLabel("#modelPartLengthLabel", "#modelPartLength", partKind === "collar" ? "Width" : partKind === "heat-set" ? "Height" : partKind === "gt2" ? "Belt width" : "Length", partKind === "collar" ? "Collar width, mm" : partKind === "heat-set" ? "Boss height, mm" : partKind === "gt2" ? "Belt width, mm" : "Length, mm");
-  setLabel("#modelPartDiameterLabel", "#modelPartDiameter", partKind === "shaft" ? "Nominal ⌀" : partKind === "heat-set" ? "Boss ⌀" : partKind === "v" ? "Datum ⌀" : "Outside ⌀", partKind === "v" ? "Datum diameter, mm" : undefined);
+  setLabel("#modelPartDiameterLabel", "#modelPartDiameter", partKind === "shaft" ? "Nominal ⌀" : partKind === "heat-set" ? "Boss ⌀" : partKind === "v" ? "Datum ⌀" : partKind === "spring" ? "Mean ⌀" : "Outside ⌀", partKind === "v" ? "Datum diameter, mm" : partKind === "spring" ? "Mean coil diameter, mm" : undefined);
   setLabel("#modelPartBoreLabel", "#modelPartBore", partKind === "collar" || partKind === "gt2" || partKind === "v" ? "Bore ⌀" : "Hole ⌀");
   const partDiameter = document.querySelector<HTMLInputElement>("#modelPartDiameter");
   if (partDiameter) {
@@ -1871,8 +1893,40 @@ function onHoleFor() {
   }
 }
 
+function springEndsNow(): "open" | "closed" | "closed-ground" {
+  const raw = document.querySelector<HTMLSelectElement>("#modelPartEnds")?.value;
+  return isSpringEnds(raw) ? raw : "closed-ground";
+}
+
+function springPrintModeNow(): "free" | "typed" {
+  return document.querySelector<HTMLSelectElement>("#modelPartPrintMode")?.value === "typed" ? "typed" : "free";
+}
+
+function syncSpringDefaultFree() {
+  if (partKindNow() !== "spring") return;
+  const freeLen = document.querySelector<HTMLInputElement>("#modelPartFreeLength");
+  if (!freeLen || freeLen.dataset.touched) return;
+  const wire = num("#modelPartWire");
+  const diameter = num("#modelPartDiameter");
+  const coils = num("#modelPartCoils");
+  const ends = springEndsNow();
+  if (!(wire > 0 && diameter > 0 && coils > 0)) return;
+  const def = springDefaultFreeLength(wire, diameter, coils, ends);
+  if (!Number.isFinite(def) || def <= 0) return;
+  freeLen.value = String(Math.round(def * 100) / 100);
+  const printLen = document.querySelector<HTMLInputElement>("#modelPartPrintLength");
+  if (printLen && !printLen.dataset.touched) printLen.value = freeLen.value;
+}
+
+function onSpringPrintMode() {
+  if (springPrintModeNow() !== "typed") return;
+  const printLen = document.querySelector<HTMLInputElement>("#modelPartPrintLength");
+  const freeLen = document.querySelector<HTMLInputElement>("#modelPartFreeLength");
+  if (printLen && freeLen && !printLen.dataset.touched) printLen.value = freeLen.value;
+}
+
 function onPartKind() {
-  for (const id of ["#modelPartLength", "#modelPartDiameter", "#modelPartBore", "#modelPartAllowance", "#modelPartTaper", "#modelPartScrew", "#modelPartTeeth", "#modelPartGrooves", "#modelPartWidth", "#modelPartDepth", "#modelPartGauge", "#modelPartHoles", "#modelPartPitch"]) {
+  for (const id of ["#modelPartLength", "#modelPartDiameter", "#modelPartBore", "#modelPartAllowance", "#modelPartTaper", "#modelPartScrew", "#modelPartTeeth", "#modelPartGrooves", "#modelPartWidth", "#modelPartDepth", "#modelPartGauge", "#modelPartHoles", "#modelPartPitch", "#modelPartWire", "#modelPartCoils", "#modelPartFreeLength", "#modelPartPrintLength", "#modelPartRate"]) {
     const field = document.querySelector<HTMLInputElement>(id);
     if (field) delete field.dataset.touched;
   }
@@ -1914,6 +1968,21 @@ function onPartKind() {
     if (grooves) grooves.value = "1";
     if (bore) bore.value = "8";
     onVSection();
+  } else if (kind === "spring") {
+    const wire = document.querySelector<HTMLInputElement>("#modelPartWire");
+    const coils = document.querySelector<HTMLInputElement>("#modelPartCoils");
+    const ends = document.querySelector<HTMLSelectElement>("#modelPartEnds");
+    const hand = document.querySelector<HTMLSelectElement>("#modelPartHand");
+    const printMode = document.querySelector<HTMLSelectElement>("#modelPartPrintMode");
+    const rate = document.querySelector<HTMLInputElement>("#modelPartRate");
+    if (wire) wire.value = "1";
+    if (diameter) diameter.value = "10";
+    if (coils) coils.value = "6";
+    if (ends) ends.value = "closed-ground";
+    if (hand) hand.value = "right";
+    if (printMode) printMode.value = "free";
+    if (rate) rate.value = "0";
+    syncSpringDefaultFree();
   } else if (kind === "heat-set") {
     if (taper) taper.value = "0";
     if (allowance) allowance.value = "0";
@@ -2011,6 +2080,22 @@ function partFields(): PartSpec {
     spec.grooves = num("#modelPartGrooves");
     spec.bore = num("#modelPartBore");
   }
+  if (kind === "spring") {
+    spec.wire = num("#modelPartWire");
+    spec.diameter = num("#modelPartDiameter");
+    spec.coils = num("#modelPartCoils");
+    spec.ends = springEndsNow();
+    spec.hand = document.querySelector<HTMLSelectElement>("#modelPartHand")?.value || "right";
+    const freeLenEl = document.querySelector<HTMLInputElement>("#modelPartFreeLength");
+    if (freeLenEl?.dataset.touched) {
+      spec.freeLength = num("#modelPartFreeLength");
+    }
+    if (springPrintModeNow() === "typed") {
+      spec.printLength = num("#modelPartPrintLength");
+    }
+    const rate = num("#modelPartRate");
+    if (rate !== 0) spec.rate = rate;
+  }
   if (kind === "heat-set") {
     spec.article = document.querySelector<HTMLSelectElement>("#modelPartArticle")?.value || "RX-M3x5,7";
     spec.diameter = num("#modelPartDiameter");
@@ -2038,7 +2123,9 @@ function paintPartNote() {
   const row = document.querySelector("#modelPartRow");
   if (!row || primitiveKind() !== "part") return;
   const fields = partFields();
-  row.textContent = partRowText(fields.partKind ?? "", fields.nominal ?? "M6", fields.article, fields.holeFor, fields.section, fields.diameter, fields.grooves);
+  row.textContent = fields.partKind === "spring"
+    ? springRowText(fields)
+    : partRowText(fields.partKind ?? "", fields.nominal ?? "M6", fields.article, fields.holeFor, fields.section, fields.diameter, fields.grooves);
 }
 
 /** The sentence a fastener is refused with before anything is sent; null for any other primitive, or a fine part. */
@@ -2747,6 +2834,8 @@ function dragContext(): DragContext {
     rack: gearKind() === "rack",
     partKind: primitiveKind() === "part" ? partKindNow() : undefined,
     holeFree: primitiveKind() === "part" && (partKindNow() === "plate" || partKindNow() === "bracket") && holeForNow() === "free",
+    springPrintTyped: primitiveKind() === "part" && partKindNow() === "spring" && springPrintModeNow() === "typed",
+    springEnds: primitiveKind() === "part" && partKindNow() === "spring" ? springEndsNow() : undefined,
     center,
     extent,
     split: tool === "split" ? splitPlan() : null,
@@ -2803,6 +2892,15 @@ function onHandleDrag(drag: HandleDrag) {
   if (tool === "pattern" && drag.handle.fields.includes("modelPatPx") && pathPointCount() > 0) {
     setLastPathPoint([drag.values[0] ?? 0, drag.values[1] ?? 0, drag.values[2] ?? 0]);
     paintPathList();
+  }
+  // A spring's length knob writes its field as a person typing it would: the length is then theirs, not the default.
+  // A drag of wire, mean diameter or coils re-derives an untouched free length, as typing those does.
+  for (const field of drag.handle.fields) {
+    if (field === "modelPartFreeLength" || field === "modelPartPrintLength") {
+      const el = document.querySelector<HTMLInputElement>(`#${field}`);
+      if (el) el.dataset.touched = "1";
+    }
+    if (field === "modelPartWire" || field === "modelPartDiameter" || field === "modelPartCoils") syncSpringDefaultFree();
   }
   document.querySelector("#modelPanel")?.dispatchEvent(new Event("input", { bubbles: true }));
   if (tool === "measure") refreshNote();
@@ -3093,7 +3191,7 @@ let ghostMesh: { key: string; mesh: Float32Array } | null = null;
 
 function meshFor(spec: PrimitiveSpec): Float32Array {
   const key = JSON.stringify({ ...spec, origin: null, turn: null });
-  if (ghostMesh?.key !== key) ghostMesh = { key, mesh: primitiveMesh(spec) };
+  if (ghostMesh?.key !== key) ghostMesh = { key, mesh: primitiveMesh(spec, { preview: true }) };
   return ghostMesh.mesh;
 }
 

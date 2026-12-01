@@ -6,6 +6,7 @@
 import { DOCK_KNOB_REACH } from "./gizmo-math.ts";
 import { SPLIT_TILT_MAX_DEG, type SplitPlan } from "./model-plane.ts";
 import type { PrimitiveKind } from "./model-primitive.ts";
+import { springMinClearLength, type SpringEnds } from "./model-spring.ts";
 import { turnDir, type Affine } from "./model-space.ts";
 import { axesOf, framePose, isIdentityFrame, planePoint, workplaneOnFace, type Workplane } from "./workplane.ts";
 
@@ -25,7 +26,7 @@ function isFeatureDrag(tool: ModelTool | null): tool is "pocket" | "boss" | "tex
 // --- end A3 ---
 
 /** A primitive's size fields, whichever kind shows them. New solid and Boolean share them. */
-const SIZE_FIELDS = ["modelDx", "modelDy", "modelDz", "modelTopX", "modelRadius", "modelTopR", "modelTube", "modelInnerR", "modelSides", "modelAcross", "modelHeight", "modelGearTeeth", "modelGearModule", "modelGearBore", "modelGearBoreFlat", "modelGearHub", "modelGearHubH", "modelGearRim", "modelGearBack", "modelPartLength", "modelPartAllowance", "modelPartDiameter", "modelPartBore", "modelPartTaper", "modelPartScrew", "modelPartWidth", "modelPartDepth", "modelPartGauge", "modelPartHoles", "modelPartPitch", "modelPartTeeth", "modelPartGrooves"];
+const SIZE_FIELDS = ["modelDx", "modelDy", "modelDz", "modelTopX", "modelRadius", "modelTopR", "modelTube", "modelInnerR", "modelSides", "modelAcross", "modelHeight", "modelGearTeeth", "modelGearModule", "modelGearBore", "modelGearBoreFlat", "modelGearHub", "modelGearHubH", "modelGearRim", "modelGearBack", "modelPartLength", "modelPartAllowance", "modelPartDiameter", "modelPartBore", "modelPartTaper", "modelPartScrew", "modelPartWidth", "modelPartDepth", "modelPartGauge", "modelPartHoles", "modelPartPitch", "modelPartTeeth", "modelPartGrooves", "modelPartWire", "modelPartCoils", "modelPartFreeLength", "modelPartPrintLength"];
 
 /** The fields a mouse can drag, per tool. The panel shows each of them as a number too. */
 export const DRAG_FIELDS: Record<ModelTool, readonly string[]> = {
@@ -126,6 +127,10 @@ export interface DragContext {
   partKind?: "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring";
   /** A plate or L-bracket on Free: the free-diameter knob stands in for the allowance. */
   holeFree?: boolean;
+  /** A spring set to Typed print length: the top +Z knob drives print length instead of free length. */
+  springPrintTyped?: boolean;
+  /** A spring's ends choice, for dynamic coil and length lower bounds. */
+  springEnds?: SpringEnds;
   /** Centre and largest side of the open solid. */
   center: Vec3;
   extent: number;
@@ -416,7 +421,29 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
           knob("part-bore", "modelPartBore", axes[1], "accent", "Bore ⌀", { rate: 2, min: 3 }),
         ];
       }
-      if (kind === "spring") return [];
+      if (kind === "spring") {
+        const back = (v: Vec3): Vec3 => [-v[0], -v[1], -v[2]];
+        const wire = Math.max(0.1, ctx.read("modelPartWire") || 1);
+        const ends: SpringEnds = ctx.springEnds ?? "closed-ground";
+        const minCoils = ends === "open" ? 1 : 3;
+        const coils = Math.max(minCoils, ctx.read("modelPartCoils") || 6);
+        const minDia = Math.ceil(1.5 * wire * 100) / 100;
+        const diameter = Math.max(minDia, ctx.read("modelPartDiameter") || 10);
+        const minLen = Math.ceil((springMinClearLength(wire, diameter, coils, ends) + 0.01) * 100) / 100;
+        const freeNow = ctx.read("modelPartFreeLength");
+        const lengthKnob = ctx.springPrintTyped
+          ? knob("part-print-length", "modelPartPrintLength", axes[2], "z", "Print length", {
+              min: minLen,
+              ...(freeNow > minLen ? { max: freeNow } : {}),
+            })
+          : knob("part-free-length", "modelPartFreeLength", axes[2], "z", "Free length", { min: minLen });
+        return [
+          knob("part-diameter", "modelPartDiameter", axes[0], "accent", "Mean ⌀", { rate: 2, min: minDia }),
+          knob("part-wire", "modelPartWire", axes[1], "accent", "Wire ⌀", { rate: 2, min: 0.1 }),
+          knob("part-coils", "modelPartCoils", back(axes[1]), "accent", "Coils", { min: minCoils, max: 100 }),
+          lengthKnob,
+        ];
+      }
       if (kind === "heat-set") {
         return [
           knob("part-diameter", "modelPartDiameter", axes[0], "accent", "Boss ⌀", { rate: 2, min: 0 }),

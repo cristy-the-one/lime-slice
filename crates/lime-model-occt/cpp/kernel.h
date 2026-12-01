@@ -1181,7 +1181,7 @@ TopoDS_Shape build_split_face(
     double& volume,
     std::string& error);
 
-/// Compression spring (docs/plan-spring.md §2, option B): 2D centreline on a cylinder swept with FixedBinormal along Z.
+/// Compression spring (docs/plan-spring.md §2, option B): 2D centreline on a cylinder swept with CorrectedFrenet.
 /// `ends`: 0 = open, 1 = closed, 2 = closed-ground (cut flat at z = 0 and z = length).
 TopoDS_Shape make_spring(
     double wire,

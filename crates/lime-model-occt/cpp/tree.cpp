@@ -803,7 +803,7 @@ LimeShape* lime_tree_primitive(const char* kind, const double* p, char** error) 
     }
 }
 
-/// A compression spring solid (docs/plan-spring.md §2, option B): centreline on a cylinder swept with FixedBinormal.
+/// A compression spring solid (docs/plan-spring.md §2, option B): centreline on a cylinder swept with CorrectedFrenet.
 LimeShape* lime_tree_spring(
     double wire,
     double diameter,

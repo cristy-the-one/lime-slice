@@ -94,12 +94,12 @@ for (const tool of dragTools) {
   // A feature's circle and polygon sizes show only for that shape, and have handles then.
   const features: Partial<DragContext>[] = [{}, { feature: { shape: "circle" } }, { feature: { shape: "arch" } }, { feature: { cell: "circle" } }, { feature: { cell: "polygon" } }, { feature: { along: "v" } }, { chamfer: "two" }, { chamfer: "angle" }, { fillet: { continuity: "conic", variable: true } }];
   // --- A4. Polar and path fields are on screen only in that mode, and have handles then; a ring gear's rim with Ring. ---
-  const repeats: Partial<DragContext>[] = [{}, { repeat: { mode: "polar" } }, { repeat: { mode: "path" } }, { ring: true }, { rack: true }];
+  const repeats: Partial<DragContext>[] = [{}, { repeat: { mode: "polar" } }, { repeat: { mode: "path" } }, { ring: true }, { rack: true }, { springPrintTyped: true }];
   for (const hole of [undefined, { through: false, counterbore: true }]) {
     for (const { kind: primitive } of PRIMITIVES) {
       for (const feature of features) {
         for (const repeat of repeats) {
-          const partKinds = primitive === "part" ? [undefined, "nut", "socket", "hex", "washer", "spacer", "shaft", "collar", "heat-set", "plate", "bracket", "gt2", "v"] as const : [undefined];
+          const partKinds = primitive === "part" ? [undefined, "nut", "socket", "hex", "washer", "spacer", "shaft", "collar", "heat-set", "plate", "bracket", "gt2", "v", "spring"] as const : [undefined];
           for (const partKind of partKinds) {
             for (const handle of handlesFor(tool, context(primitive, { hole, ...feature, ...repeat, partKind }))) handle.fields.forEach((field) => dragged.add(field));
           }
@@ -156,7 +156,7 @@ for (const { kind } of PRIMITIVES) {
   eq(`a ${kind}'s size knobs each have a spot of their own`, spots.size, knobs.length);
   check(`a ${kind}'s size knobs sit on the ghost`, knobs.every(ghosted));
 }
-for (const partKind of ["nut", "socket", "hex", "washer", "spacer", "shaft", "collar", "heat-set", "plate", "bracket", "gt2", "v"] as const) {
+for (const partKind of ["nut", "socket", "hex", "washer", "spacer", "shaft", "collar", "heat-set", "plate", "bracket", "gt2", "v", "spring"] as const) {
   const knobs = handlesFor("boolean", context("part", { partKind })).filter((handle) => handle.look === "knob");
   const spots = new Set(knobs.map((handle) => handle.dir.map((value) => value.toFixed(3)).join(",")));
   eq(`a ${partKind}'s size knobs each have a spot of their own`, spots.size, knobs.length);

@@ -1,4 +1,7 @@
-import { editRefusal } from "./model-edit.ts";
+import { editPanel, editRefusal, editedOp } from "./model-edit.ts";
+import { springRowText } from "./model-part.ts";
+import { primitiveMesh, type PrimitiveSpec } from "./model-primitive.ts";
+import { IDENTITY_POSE } from "./model-space.ts";
 import { newTree } from "./model-tree.ts";
 import {
   resolveSpring,
@@ -203,7 +206,7 @@ for (const [label, input, needle] of refuseCases) {
   }
 }
 
-// 5. Model Edit disabled with reason until Milestone 2
+// 5. Model Edit enabled in Milestone 2: editRefusal is null, editPanel populates all spring fields, springRowText formats sizing
 {
   const tree = newTree(
     "spring-edit-test",
@@ -221,14 +224,105 @@ for (const [label, input, needle] of refuseCases) {
         diameter: 15,
         coils: 5,
         ends: "closed-ground",
+        hand: "left",
         freeLength: 24,
+        printLength: 21,
+        rate: 9.5,
       },
     },
     "Valve spring",
     null,
   );
   const why = editRefusal(tree, 0);
-  check("editRefusal disables editing a spring root with a reason", why !== null && why.includes("no edit panel"), String(why));
+  check("editRefusal allows editing a spring root", why === null, String(why));
+  const op = editedOp(tree, 0);
+  check("editedOp returns spring root op", op !== null);
+  if (op) {
+    const panel = editPanel(op, IDENTITY_POSE, [0, 0, 0]);
+    check(
+      "editPanel populates spring choices and fields",
+      panel.partKind === "spring" &&
+        panel.ends === "closed-ground" &&
+        panel.hand === "left" &&
+        panel.printTyped === true &&
+        panel.freeDefault === false &&
+        panel.fields.modelPartWire === 1.8 &&
+        panel.fields.modelPartDiameter === 15 &&
+        panel.fields.modelPartCoils === 5 &&
+        panel.fields.modelPartFreeLength === 24 &&
+        panel.fields.modelPartPrintLength === 21 &&
+        panel.fields.modelPartRate === 9.5,
+      JSON.stringify(panel),
+    );
+  }
+
+  // Exact freeLength (20.004) must not be rounded when opening Edit, and absent freeLength stays freeDefault: true.
+  const exactTree = newTree(
+    "spring-exact-test",
+    {
+      kind: "primitive",
+      solid: {
+        primitive: "part",
+        partKind: "spring",
+        wire: 1,
+        diameter: 10,
+        coils: 6,
+        ends: "closed-ground",
+        freeLength: 20.004,
+        printLength: 20.004,
+        origin: [0, 0, 0],
+        size: [0, 0, 0],
+        radius: 0,
+        height: 0,
+        turn: [0, 0, 0],
+      },
+    },
+    "Exact spring",
+    null,
+  );
+  const exactOp = editedOp(exactTree, 0);
+  check("exact freeLength 20.004 is preserved unrounded in editPanel", exactOp !== null && (() => {
+    const p = editPanel(exactOp, IDENTITY_POSE, [0, 0, 0]);
+    return p.fields.modelPartFreeLength === 20.004 && p.fields.modelPartPrintLength === 20.004 && p.freeDefault === false && p.printTyped === true;
+  })());
+
+  const defaultFreeTree = newTree(
+    "spring-default-free-test",
+    {
+      kind: "primitive",
+      solid: {
+        primitive: "part",
+        partKind: "spring",
+        wire: 1,
+        diameter: 10,
+        coils: 6,
+        ends: "closed-ground",
+        origin: [0, 0, 0],
+        size: [0, 0, 0],
+        radius: 0,
+        height: 0,
+        turn: [0, 0, 0],
+      },
+    },
+    "Default free spring",
+    null,
+  );
+  const defaultFreeOp = editedOp(defaultFreeTree, 0);
+  check("absent freeLength sets freeDefault: true in editPanel", defaultFreeOp !== null && editPanel(defaultFreeOp, IDENTITY_POSE, [0, 0, 0]).freeDefault === true);
+
+  const rowText = springRowText({ partKind: "spring", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24, height: 0 });
+  check(
+    "springRowText includes sizing and disclaimer",
+    rowText.includes("3 active coils") &&
+      rowText.includes("solid 9.00 mm") &&
+      rowText.includes("min 9.54 mm") &&
+      rowText.includes("10.28 N/mm (steel)") &&
+      rowText.includes("not a working one") &&
+      !rowText.includes("print "),
+    rowText,
+  );
+  const typedRowText = springRowText({ partKind: "spring", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24, printLength: 21, height: 0 });
+  check("springRowText includes typed print length", typedRowText.includes("print 21.00 mm"), typedRowText);
 }
 
 // 6. Mesher watertightness, volume, bounds, flat ground caps, guard, and speed
@@ -293,6 +387,35 @@ for (const [label, input, needle] of refuseCases) {
     }
     const avgMs = (performance.now() - t0) / runs;
     console.log(`TIMING ts mesher 10-coil closed-ground: ${avgMs.toFixed(2)} ms/frame (${tris} triangles)`);
+  }
+}
+
+// The coarse mesh of a long spring is for the live ghost only: every other caller of primitiveMesh (toolMesh, the
+// tree-file check, the e2e engine mocks) gets the full 48 steps a turn.
+{
+  const spec: PrimitiveSpec = {
+    primitive: "part",
+    partKind: "spring",
+    origin: [0, 0, 0],
+    size: [0, 0, 0],
+    radius: 0,
+    height: 0,
+    turn: [0, 0, 0],
+    wire: 1,
+    diameter: 12,
+    coils: 100,
+    ends: "closed",
+  };
+  const res = resolveSpring({ wire: 1, diameter: 12, coils: 100, ends: "closed" });
+  check("100-coil closed spring resolves", !("reason" in res), JSON.stringify(res));
+  if (!("reason" in res)) {
+    const full = springMesh(res.params, res.params.printLength).length;
+    const plain = primitiveMesh(spec).length;
+    const preview = primitiveMesh(spec, { preview: true }).length;
+    check("primitiveMesh of a 100-coil spring has the full 48 steps a turn", plain === full, `${plain} vs ${full}`);
+    check("the ghost preview of a 100-coil spring is coarser", preview > 0 && preview < full, `${preview} vs ${full}`);
+    const short = { ...spec, coils: 10 };
+    check("a 10-coil spring's preview is not coarsened", primitiveMesh(short, { preview: true }).length === primitiveMesh(short).length);
   }
 }
 

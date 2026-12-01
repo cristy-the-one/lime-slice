@@ -88,6 +88,29 @@ export function springMinInstalled(wire: number, coils: number, ends: SpringEnds
   return springMinLength(wire, coils, ends) + lift;
 }
 
+/** Default unloaded length from pitch max(D/3, 1.25 d) (docs/plan-spring.md §1). */
+export function springDefaultFreeLength(wire: number, diameter: number, coils: number, ends: SpringEnds): number {
+  const active = springActiveCoils(coils, ends);
+  const defaultPitch = Math.max(diameter / 3, wire * 1.25);
+  return ends === "open"
+    ? active * defaultPitch + wire
+    : ends === "closed"
+      ? active * defaultPitch + 3 * wire
+      : active * defaultPitch + 2 * wire;
+}
+
+/** Shortest length where tilted active coils do not overlap (p > d / cos(alpha)). */
+export function springMinClearLength(wire: number, diameter: number, coils: number, ends: SpringEnds): number {
+  const active = springActiveCoils(coils, ends);
+  const ratio = wire / (Math.PI * diameter);
+  const minClearPitch = ratio < 1 ? wire / Math.sqrt(1 - ratio * ratio) : wire;
+  return ends === "open"
+    ? active * minClearPitch + wire
+    : ends === "closed"
+      ? active * minClearPitch + 3 * wire
+      : active * minClearPitch + 2 * wire;
+}
+
 export function springPitch(wire: number, coils: number, ends: SpringEnds, length: number): number {
   const n = springActiveCoils(coils, ends);
   if (ends === "open") return (length - wire) / n;
@@ -172,13 +195,7 @@ export function resolveSpring(input: SpringInput): { params: SpringParams; sizin
     return { reason: "A spring needs at least 1 active coil." };
   }
   const solidHeight = springSolidHeight(wire, coils, ends);
-  const defaultPitch = Math.max(diameter / 3, wire * 1.25);
-  const defaultFree =
-    ends === "open"
-      ? active * defaultPitch + wire
-      : ends === "closed"
-        ? active * defaultPitch + 3 * wire
-        : active * defaultPitch + 2 * wire;
+  const defaultFree = springDefaultFreeLength(wire, diameter, coils, ends);
 
   const freeLength = input.freeLength ?? defaultFree;
   if (typeof freeLength !== "number" || !Number.isFinite(freeLength) || freeLength <= solidHeight + 1e-9) {
@@ -187,14 +204,7 @@ export function resolveSpring(input: SpringInput): { params: SpringParams; sizin
     };
   }
   const pitch = springPitch(wire, coils, ends, freeLength);
-  const ratio = wire / (Math.PI * diameter);
-  const minClearPitch = wire / Math.sqrt(1 - ratio * ratio);
-  const minClearLength =
-    ends === "open"
-      ? active * minClearPitch + wire
-      : ends === "closed"
-        ? active * minClearPitch + 3 * wire
-        : active * minClearPitch + 2 * wire;
+  const minClearLength = springMinClearLength(wire, diameter, coils, ends);
   if (springCoilGap(wire, diameter, pitch) <= 1e-9) {
     const ceilLen = Math.ceil(minClearLength * 100) / 100;
     return {

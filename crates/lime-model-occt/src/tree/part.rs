@@ -1800,7 +1800,7 @@ fn trim_num(v: f64) -> String {
     format!("{clean}")
 }
 
-/// Compression spring (docs/plan-spring.md §2, option B): centreline on a cylinder swept with FixedBinormal along Z.
+/// Compression spring (docs/plan-spring.md §2, option B): centreline on a cylinder swept with CorrectedFrenet.
 fn build_spring(solid: &Solid) -> Result<Shape, String> {
     let wire = solid.wire.unwrap_or(1.0);
     if !wire.is_finite() || wire <= 0.0 {

@@ -389,8 +389,9 @@ const CORNER_STEPS = 8;
 /**
  * The primitive's ghost as a triangle soup, wound outward, in its own frame: from `origin` = 0, untilted. The
  * view moves and turns it, so only a size change builds it again. Empty when a size could not build.
+ * `preview` is for the live ghost only: a spring of more than 30 coils is drawn with fewer steps a turn there.
  */
-export function primitiveMesh(spec: PrimitiveSpec): Float32Array {
+export function primitiveMesh(spec: PrimitiveSpec, options: { preview?: boolean } = {}): Float32Array {
   const out: number[] = [];
   const tri = (a: Vec3, b: Vec3, c: Vec3) => {
     const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -440,7 +441,14 @@ export function primitiveMesh(spec: PrimitiveSpec): Float32Array {
       if (spec.partKind === "spring") {
         const res = resolveSpring(partSpec(spec));
         if ("reason" in res) break;
-        const mesh = springMesh(res.params, res.params.printLength);
+        const p = res.params;
+        const perTurn = options.preview && p.coils > 30 ? Math.max(12, Math.round(1440 / p.coils)) : 48;
+        let mesh: Float32Array;
+        try {
+          mesh = springMesh(p, p.printLength, { perTurn });
+        } catch {
+          break;
+        }
         for (let i = 0; i < mesh.length; i += 9) {
           tri(
             [mesh[i]!, mesh[i + 1]!, mesh[i + 2]!],
