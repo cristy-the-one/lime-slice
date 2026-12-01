@@ -433,7 +433,6 @@ fn pinch_is_thin_wall(neck: f64) {
             variable_width: true,
             layer_height: 0.2,
             z: 1.0,
-            nozzle_diameter: 0.4,
             layer_index: 5,
             ..PathFeatures::default()
         };

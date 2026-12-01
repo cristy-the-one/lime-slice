@@ -1,17 +1,16 @@
 use super::parts::ObjectLayer;
 use super::regions::{cut_margin, keep_side, split_rects, widen_rect};
-use super::resolve::{pattern_label, resolve};
+use super::resolve::{pattern_label, resolve, LayerSparse};
 use super::skin::skin_of;
 use super::zones::{
-    keep_zone, layer_footprints, layer_strategy, pair_sides, reinforcement_prints, zone_walls,
+    base_tweak, keep_zone, layer_prints, layer_strategy, lightning_fits, pair_sides, zone_tweak,
+    zone_walls,
 };
 use crate::lightning::{Branches, Hollow, Lightning};
 use crate::modifiers::Tweak;
 use crate::poly::{boolean_intersect, clip_to_rect, offset_loops, Loop};
 use crate::strategy::{pure, ResolvedStrategy};
-use crate::toolpath::{
-    lightning_pitch, plan_region_split, CapFeed, PathFeatures, ShellBand, Skin, Slowdown,
-};
+use crate::toolpath::{plan_region_split, CapFeed, PathFeatures, ShellBand, Skin, Slowdown};
 use crate::{BlendMode, PathKind, SliceSettings, StrategyId};
 use std::sync::Arc;
 
@@ -27,9 +26,8 @@ pub(super) fn object_layer(
     roof_distance: f64,
     min: [f64; 3],
     max: [f64; 3],
-    nozzle_diameter: f64,
-    remain_low: (u32, u32),
-    remain_high: (u32, u32),
+    sparse_low: &LayerSparse,
+    sparse_high: &LayerSparse,
     lightning: Option<(&Lightning, usize)>,
 ) -> ObjectLayer {
     let line_width = settings.line_width;
@@ -39,10 +37,7 @@ pub(super) fn object_layer(
         let Some((plan, i)) = lightning else {
             return (None, None);
         };
-        let fits = s.pattern == crate::strategy::InfillPattern::Lightning
-            && s.walls == plan.walls
-            && (lightning_pitch(s, line_width) - plan.pitch).abs() < 1e-9;
-        if !fits {
+        if !lightning_fits(s, plan, line_width) {
             return (None, None);
         }
         (
@@ -62,9 +57,7 @@ pub(super) fn object_layer(
         z,
         fuzzy_skin: settings.fuzzy_skin,
         seam_paint: settings.seam_paint.clone(),
-        nozzle_diameter,
-        interior_remaining: remain_low.0,
-        interior_run: remain_low.1,
+        sparse_bead: sparse_low.base,
         top_pattern: settings.top_surface_pattern,
         xy_hole_mm: settings.xy_hole_compensation_mm,
         xy_contour_mm: settings.xy_contour_compensation_mm,
@@ -74,7 +67,10 @@ pub(super) fn object_layer(
     // The blend's plan of `region`, with `tweak` over every strategy it
     // prints, and the print speed the note names when the object's cap
     // lowers it.
-    let plan = |region: &[Loop], tweak: Option<&Tweak>| {
+    // `zone` is the footprint the region belongs to, `None` for the base.
+    let plan = |region: &[Loop], tweak: Option<&Tweak>, zone: Option<usize>| {
+        let low_bead = sparse_low.of(zone);
+        let high_bead = sparse_high.of(zone);
         let tweaked = |s: ResolvedStrategy| match tweak {
             Some(t) => t.apply(s),
             None => s,
@@ -100,14 +96,12 @@ pub(super) fn object_layer(
                 low_feat.skin = skin_of(skins, &tough);
                 (low_feat.lightning, low_feat.hollow_below) = grown(&tough);
                 low_feat.shell = low_feat.skin.shell();
-                low_feat.interior_remaining = remain_low.0;
-                low_feat.interior_run = remain_low.1;
+                low_feat.sparse_bead = low_bead;
                 let mut high_feat = features.clone();
                 high_feat.skin = skin_of(skins, &speed);
                 (high_feat.lightning, high_feat.hollow_below) = grown(&speed);
                 high_feat.shell = high_feat.skin.shell();
-                high_feat.interior_remaining = remain_high.0;
-                high_feat.interior_run = remain_high.1;
+                high_feat.sparse_bead = high_bead;
                 let (low_paths, low_wall, low_infill) =
                     plan_region_split(&low, &tough, line_width, &mut hint, &low_feat);
                 let (high_paths, high_wall, high_infill) =
@@ -127,8 +121,7 @@ pub(super) fn object_layer(
                 feat.skin = skin_of(skins, &resolved);
                 (feat.lightning, feat.hollow_below) = grown(&resolved);
                 feat.shell = feat.skin.shell();
-                feat.interior_remaining = remain_low.0;
-                feat.interior_run = remain_low.1;
+                feat.sparse_bead = low_bead;
                 let (region, region_wall, region_infill) =
                     plan_region_split(contours, &resolved, line_width, &mut hint, &feat);
                 wall_ms += region_wall;
@@ -156,30 +149,10 @@ pub(super) fn object_layer(
         }
         (paths, wall_ms, infill_ms, note, shown)
     };
-    // The object's speed cap is applied once the layers are joined, so a
-    // cap change reuses every part stage.
-    let object = Tweak {
-        speed: None,
-        ..settings.object_tweak
-    };
-    let range = object.under(settings.overrides.range_at(z));
-    let mut prints = layer_footprints(&settings.overrides, z, contours);
-    // An empty list does not build a footprint and does not enter any zone
-    // the modifiers would not have entered on their own.
-    if !settings.reinforcement.is_empty() {
-        let modifiers = prints.clone();
-        prints.extend(reinforcement_prints(
-            &settings.reinforcement,
-            &modifiers,
-            contours,
-            blend,
-            z,
-            settings,
-            range,
-        ));
-    }
+    let range = base_tweak(settings, z);
+    let prints = layer_prints(settings, blend, z, contours, range);
     let (paths, wall_ms, infill_ms, mut note, shown) = if prints.is_empty() {
-        plan(contours, range.as_ref())
+        plan(contours, range.as_ref(), None)
     } else {
         // Each zone plans the part's own outline, so its walls follow the
         // real perimeter. The base zone plans the whole layer; a volume plans
@@ -187,22 +160,17 @@ pub(super) fn object_layer(
         // edge lie outside the footprint. Each keeps only the beads in its
         // zone, and beads cut at a footprint edge meet the other zone's.
         let (mut paths, mut wall_ms, mut infill_ms, mut note, shown) =
-            plan(contours, range.as_ref());
+            plan(contours, range.as_ref(), None);
         paths = keep_zone(paths, &prints, None);
         for (k, print) in prints.iter().enumerate() {
-            // The volume wins on each field it sets; the range, then the
-            // object, fill the rest.
-            let stacked = range
-                .unwrap_or_default()
-                .under(Some(print.tweak))
-                .unwrap_or(print.tweak);
+            let stacked = zone_tweak(range, print);
             let walls = zone_walls(blend, z, settings, &stacked);
             let reach = offset_loops(&print.outline.polygons(), (walls + 2) as f64 * line_width);
             let region = boolean_intersect(contours, &reach);
             if region.is_empty() {
                 continue;
             }
-            let (own, own_wall, own_infill, _, _) = plan(&region, Some(&stacked));
+            let (own, own_wall, own_infill, _, _) = plan(&region, Some(&stacked), Some(k));
             wall_ms += own_wall;
             infill_ms += own_infill;
             let own = keep_zone(own, &prints, Some(k));

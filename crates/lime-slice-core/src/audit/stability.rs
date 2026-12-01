@@ -214,6 +214,19 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
         .par_iter()
         .map(|l| Rows::new(samples(l, true).iter().map(|s| [s.x, s.y]), rule.origin))
         .collect();
+    // Each layer's first layer of its object stack: on a plate printed one
+    // object at a time, the layer printed before an object's first is the
+    // previous object's top, which holds nothing of it.
+    let first: Vec<usize> = layers
+        .iter()
+        .enumerate()
+        .scan(0, |start, (i, l)| {
+            if i == 0 || l.starts_stack {
+                *start = i;
+            }
+            Some(*start)
+        })
+        .collect();
     // What each support sample rests on: a bead under at least half its
     // width, where gravity carries it on that layer.
     let rests: Vec<Vec<Rest>> = (0..layers.len())
@@ -223,7 +236,7 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
             ours[li]
                 .iter()
                 .map(|s| {
-                    if li == 0 {
+                    if li == first[li] {
                         return if rule.belt.is_some() {
                             Rest::Belt
                         } else {
@@ -243,7 +256,7 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
                     if on(1, &under[li - 1]) {
                         Rest::Support
                     } else if (1..=rule.gap_layers + 1)
-                        .take_while(|&k| k <= li)
+                        .take_while(|&k| k <= li - first[li])
                         .any(|k| on(k, &parts[li - k]))
                     {
                         Rest::Part
@@ -265,6 +278,10 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
     let links: Vec<Vec<(usize, usize)>> = (1..layers.len())
         .into_par_iter()
         .map(|li| {
+            // A stack's first layer joins nothing printed before it.
+            if li == first[li] {
+                return Vec::new();
+            }
             let below: Vec<[f64; 2]> = ours[li - 1].iter().map(|s| [s.x, s.y]).collect();
             let grid = Grid::new(&below, STACK_MM);
             let drift = rule.drift(layers[li].z - layers[li - 1].z);
@@ -372,9 +389,12 @@ fn column(
     // A layer's thickness in lab height: the layers lean on a belt.
     let upright = rule.belt.map_or(1.0, |f| f.cos_a);
     let thick = |li: usize| {
-        let h = match li {
-            0 => rule.layer_height,
-            _ => layers[li].z - layers[li - 1].z,
+        // An object stack's first layer stands on the bed, not on the layer
+        // printed before it.
+        let h = if li == 0 || layers[li].starts_stack {
+            rule.layer_height
+        } else {
+            layers[li].z - layers[li - 1].z
         };
         h.max(0.0) * upright
     };

@@ -541,6 +541,13 @@ fn plate_hold(stls: &[String], order: &str) -> (PartHold, String) {
 
 /// The plate sliced with the check when `check`, and its G-code.
 fn plate_slice(stls: &[String], order: &str, check: bool) -> (Option<PartHold>, String) {
+    let response = plate_response(stls, order, json!({ "partHold": check }));
+    (response.part_hold, response.gcode)
+}
+
+/// A plate of `stls`, 90 mm apart along X, printed in `order`, with the
+/// request fields of `extra`.
+fn plate_response(stls: &[String], order: &str, extra: Value) -> lime_slice_core::SliceResponse {
     let objects: Vec<Value> = stls
         .iter()
         .enumerate()
@@ -573,7 +580,6 @@ fn plate_slice(stls: &[String], order: &str, check: bool) -> (Option<PartHold>, 
         "compare": false,
         "includePreview": false,
         "includeGcode": true,
-        "partHold": check,
         "objects": objects,
         "printOrder": order,
     });
@@ -581,19 +587,23 @@ fn plate_slice(stls: &[String], order: &str, check: bool) -> (Option<PartHold>, 
         body["sequentialGantryMm"] = json!(30.0);
         body["sequentialClearanceMm"] = json!(30.0);
     }
+    for (key, value) in extra.as_object().unwrap() {
+        body[key] = value.clone();
+    }
     let request: SliceRequest = serde_json::from_value(body).unwrap();
     let response = slice_request(&request, Job::default()).unwrap();
     assert!(response.sanity.ok, "{:?}", response.sanity.notes);
-    (response.part_hold, response.gcode)
+    response
 }
 
 /// On a plate printed one object at a time, the layer printed before the
 /// second object's first is the first object's top. The check read it as the
 /// layer under that first layer, and counted it all as standing on nothing:
 /// two 20 mm boxes gave 1.7 times the unheld bead of the same plate printed
-/// all at once. Each object's layers stand on their own stack now. The two
-/// orders print the same beads; the totals may differ by the 1 to 3 % that
-/// moving a part on the plate gives, since infill is laid in bed coordinates.
+/// all at once. Each object's layers stand on their own stack now. Both
+/// orders put the boxes at the same bed positions and print the same beads,
+/// so the totals agree: 1339.56 mm each, 4e-13 mm apart from summing in
+/// another order.
 #[test]
 fn objects_printed_one_at_a_time_stand_on_their_own_stacks() {
     let boxes = vec![profile_stl(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 20.0); 2];
@@ -604,7 +614,7 @@ fn objects_printed_one_at_a_time_stand_on_their_own_stacks() {
     assert_eq!(gcode, plate_slice(&boxes, "sequential", false).1);
     assert!(together.unheld_mm > 0.0, "{together:?}");
     assert!(
-        (apart.unheld_mm - together.unheld_mm).abs() <= 0.03 * together.unheld_mm,
+        (apart.unheld_mm - together.unheld_mm).abs() <= 1e-9 * together.unheld_mm,
         "all at once {:.1} mm, one at a time {:.1} mm\n{apart:?}",
         together.unheld_mm,
         apart.unheld_mm
@@ -649,4 +659,33 @@ fn the_check_leaves_the_gcode_alone() {
     assert_eq!(plain.gcode, checked.gcode);
     let wire = serde_json::to_value(&plain).unwrap();
     assert!(wire.get("partHold").is_none());
+}
+
+/// The support stability report on a plate printed one object at a time:
+/// the T's supports stand on the bed at its first layer, not on the box
+/// printed before it. The report read the box's top as the layer under
+/// them and called them unrested; both orders now report the same.
+#[test]
+fn supports_of_the_second_object_stand_on_the_bed() {
+    let box_20 = profile_stl(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 20.0);
+    let plate = [box_20, shelf_t()];
+    let report = |order: &str| {
+        plate_response(
+            &plate,
+            order,
+            json!({ "supports": true, "supportStability": true }),
+        )
+        .support_stability
+        .expect("asked for supportStability")
+    };
+    let together = report("all-at-once");
+    let apart = report("sequential");
+    assert!(together.support_mm > 0.0, "{together:?}");
+    assert_eq!(apart.unrested_layers, together.unrested_layers, "{apart:?}");
+    assert!(
+        (apart.unrested_mm - together.unrested_mm).abs() < 1e-6,
+        "all at once {:.2} mm, one at a time {:.2} mm",
+        together.unrested_mm,
+        apart.unrested_mm
+    );
 }

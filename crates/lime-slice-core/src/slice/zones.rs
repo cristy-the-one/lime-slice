@@ -27,6 +27,53 @@ pub(super) fn layer_footprints(overrides: &Overrides, z: f64, contours: &[Loop])
         .collect()
 }
 
+/// The tweak a layer at `z` plans its base zone with: the object's fields
+/// under the height range there. The object's speed cap is applied once the
+/// layers are joined, so a cap change reuses every part stage.
+pub(super) fn base_tweak(settings: &SliceSettings, z: f64) -> Option<Tweak> {
+    let object = Tweak {
+        speed: None,
+        ..settings.object_tweak
+    };
+    object.under(settings.overrides.range_at(z))
+}
+
+/// The zones a layer at `z` plans besides its base: the modifier volumes'
+/// footprints, then the reinforcement sections. An empty reinforcement list
+/// does not build a footprint and does not enter any zone the modifiers
+/// would not have entered on their own.
+pub(super) fn layer_prints(
+    settings: &SliceSettings,
+    blend: &BlendMode,
+    z: f64,
+    contours: &[Loop],
+    range: Option<Tweak>,
+) -> Vec<Print> {
+    let mut prints = layer_footprints(&settings.overrides, z, contours);
+    if !settings.reinforcement.is_empty() {
+        let modifiers = prints.clone();
+        prints.extend(reinforcement_prints(
+            &settings.reinforcement,
+            &modifiers,
+            contours,
+            blend,
+            z,
+            settings,
+            range,
+        ));
+    }
+    prints
+}
+
+/// The tweak zone `print` plans with: the volume wins on each field it sets;
+/// the range, then the object, fill the rest.
+pub(super) fn zone_tweak(range: Option<Tweak>, print: &Print) -> Tweak {
+    range
+        .unwrap_or_default()
+        .under(Some(print.tweak))
+        .unwrap_or(print.tweak)
+}
+
 /// Reinforcement sections at `z`, split by the modifier footprints so a
 /// modifier keeps its walls and speed and the region only raises infill.
 /// A piece whose floor does not exceed the density that piece would print
@@ -250,6 +297,18 @@ pub(super) fn grow_lightning(
         settings.line_width,
         lightning_pitch(&strategy, settings.line_width),
     ))
+}
+
+/// `strategy` prints the lightning `plan` grew for: the same pattern, walls
+/// and pitch. A layer of a strategy that does not prunes by its range instead.
+pub(super) fn lightning_fits(
+    strategy: &ResolvedStrategy,
+    plan: &Lightning,
+    line_width: f64,
+) -> bool {
+    strategy.pattern == crate::strategy::InfillPattern::Lightning
+        && strategy.walls == plan.walls
+        && (lightning_pitch(strategy, line_width) - plan.pitch).abs() < 1e-9
 }
 
 pub(super) fn layer_strategy(

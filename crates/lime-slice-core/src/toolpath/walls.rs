@@ -7,7 +7,7 @@ use super::solid_fill::{fill_strips, fit_bounds, monotonic_fill, solid_fill, sol
 use super::void_fill::{carve, emit_void_fill, emit_void_fill_over, ms_since, void_cells};
 use super::{
     emit_loops, extrusion, Extrusion, FuzzyMark, PathFeatures, PathKind, Seam, ShellBand,
-    SurfacePattern,
+    SparseBead, SurfacePattern,
 };
 use crate::poly::{
     boolean_diff, boolean_intersect, loop_bounds, loops_from_paths, offset_loops, offset_paths,
@@ -375,52 +375,46 @@ pub(super) fn mark_outer_walls(paths: &mut [Extrusion], features: &PathFeatures)
     }
 }
 
-/// Combined sparse height, or `None` when this interior layer is covered by a later bead.
-///
-/// Groups are aligned to the next solid shell so the layer under that shell always prints.
-/// Bead height is `span × layer height`, capped near `0.75 ×` the nozzle diameter.
+/// This layer's sparse bead height, or `None` when the bead of a layer above
+/// stands in for it. The part's stacking plan (`SparseBead`) decides both;
+/// skin layers and solid infill, which the plan does not stack, print at the
+/// layer's own height.
 pub(super) fn combine_bead(strategy: &ResolvedStrategy, features: &PathFeatures) -> Option<f64> {
-    let h = features.layer_height.max(0.05);
+    let h = features.layer_height;
     if features.shell != ShellBand::Interior || solid_infill(strategy) {
         return Some(h);
     }
-    let nozzle = features.nozzle_diameter.max(0.2);
-    // 3D gyroid may stack two nominal layers when that bead stays within the nozzle.
-    // Other patterns keep the 0.75 × nozzle cap.
-    let cap = if strategy.gyroid_3d && strategy.pattern == InfillPattern::Gyroid {
+    match features.sparse_bead {
+        SparseBead::Own => Some(h),
+        SparseBead::Covered => None,
+        SparseBead::Stack(height) => Some(height),
+    }
+}
+
+/// The tallest bead sparse infill of `strategy` may be laid as when layers
+/// combine, mm. 3D gyroid may stack up to the nozzle; other patterns keep
+/// to `0.75 ×` the nozzle.
+pub(crate) fn combine_cap(strategy: &ResolvedStrategy, nozzle_diameter: f64) -> f64 {
+    let nozzle = nozzle_diameter.max(0.2);
+    if strategy.gyroid_3d && strategy.pattern == InfillPattern::Gyroid {
         nozzle
     } else {
         0.75 * nozzle
-    };
-    let max_n = ((cap / h).floor() as u32).max(1);
-    let every = strategy.infill_combine.max(1).min(max_n);
-    if every <= 1 {
-        return Some(h);
     }
-    let rem = features.interior_remaining.max(1);
-    let run = features.interior_run.max(rem);
-    let from_end = rem - 1;
-    let last = {
-        let m = run % every;
-        if m == 0 {
-            every
-        } else {
-            m
-        }
-    };
-    let span = if from_end < last {
-        if from_end != 0 {
-            return None;
-        }
-        last
-    } else {
-        let pos = from_end - last;
-        if pos % every != 0 {
-            return None;
-        }
-        every
-    };
-    Some(h * span as f64)
+}
+
+/// A layer of `strategy` prints sparse infill that a combined bead of a
+/// layer above may stand in for: not solid, not empty, and not pruned by
+/// the lightning range at `roof_distance_mm` under the nearest roof. `grown`
+/// says the layer prints lightning branches grown for this strategy.
+pub(crate) fn sparse_stacks(
+    strategy: &ResolvedStrategy,
+    grown: bool,
+    roof_distance_mm: f64,
+) -> bool {
+    !solid_infill(strategy)
+        && strategy.infill_density > 0.01
+        && infill_kept_at(strategy, grown, roof_distance_mm)
 }
 
 /// Density from which the infill is solid. Lines are already at their
@@ -472,10 +466,18 @@ pub(super) fn wall_kind(outer: bool, strategy: &ResolvedStrategy) -> PathKind {
 }
 
 pub(super) fn infill_kept(strategy: &ResolvedStrategy, features: &PathFeatures) -> bool {
+    infill_kept_at(
+        strategy,
+        features.lightning.is_some(),
+        features.roof_distance_mm,
+    )
+}
+
+fn infill_kept_at(strategy: &ResolvedStrategy, grown: bool, roof_distance_mm: f64) -> bool {
     // Grown lightning prints only the branches some skin needs.
-    (strategy.pattern == InfillPattern::Lightning && features.lightning.is_some())
+    (strategy.pattern == InfillPattern::Lightning && grown)
         || strategy.lightning_range_mm <= 1e-6
-        || features.roof_distance_mm <= strategy.lightning_range_mm + 1e-6
+        || roof_distance_mm <= strategy.lightning_range_mm + 1e-6
 }
 
 /// Narrowest bead the planner will lay down.
