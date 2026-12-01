@@ -160,8 +160,8 @@ const TECHNIQUE_LESSONS: readonly (Lesson & { words: string })[] = [
 ];
 
 /**
- * Modeling lessons from an engine-building session (2026-12-01). Same shape as the technique lessons, numbered on
- * down from them. `words` are search words that are not already in the sentence.
+ * Modeling lessons from three sessions on 2026-12-01: an engine, a lever press, and a fidget toy. Same shape as the
+ * technique lessons, numbered on down from them. `words` are search words that are not already in the sentence.
  */
 const ENGINE_LESSONS: readonly (Lesson & { words: string })[] = [
   { n: -26, about: "attach", created: "2026-12-01", words: "model_place seated root", text: "Build every part of an assembly in one world frame and attach the child to its parent with zero offsets [0,0,0],[0,0,0]; joint pivots are then plain world numbers." },
@@ -175,6 +175,16 @@ const ENGINE_LESSONS: readonly (Lesson & { words: string })[] = [
   { n: -34, about: "sweep", created: "2026-12-01", words: "compressible pitch wire", text: "A rigid helix cannot shorten. Until the app has a spring part, make each coil a closed torus tilted at the helix angle." },
   { n: -35, about: "coupling", created: "2026-12-01", words: "ratio fraction winch", text: "Fix the top coil, put coil 0 on the moving part, and couple the middle coils' slides at (N-1-k)/(N-1) of the travel; one driver can drive many couplings." },
   { n: -36, about: "boolean", created: "2026-12-01", words: "pitch stack clearance", text: "A tilted coil of wire diameter d and mean radius R at helix angle t spans d/cos(t) + 2R*sin(t) along the axis; choose the installed length so coils do not cross at full lift." },
+  { n: -37, about: "boolean", created: "2026-12-01", words: "order disjoint", text: "A part built from pieces must grow outward from its seed: every fuse has to touch what is already there, so fuse the bridging piece before a detached cheek." },
+  { n: -38, about: "extrude", created: "2026-12-01", words: "gable profilePlace", text: "Extrude on a turned plane works on an existing part: origin [0,y,0] with turn [90,0,0] gives U=X, V=Z and depth along -Y; use it for smooth tapered plates instead of stepped boxes." },
+  { n: -39, about: "recipe_run", created: "2026-12-01", words: "takeover handle", text: "Name parts before a recipe's first run: a rerun with object keeps the old names, and animations need unique member names." },
+  { n: -40, about: "recipe_run", created: "2026-12-01", words: "siblings leftover", text: "Rerun a multi-part recipe with object set to any part it made to replace all of them." },
+  { n: -41, about: "model_place", created: "2026-12-01", words: "follower driver", text: "A slider-crank: give the crosshead a slide joint and close the link to the lever with model_place {loop:{to, at, toAt}} at the pin points; key only the lever and the loop sets the link and the slide." },
+  { n: -42, about: "split", created: "2026-12-01", words: "anchor floor", text: "On a belt printer, design overhangs out or split the part; turning supports on did not hold long spans in one test." },
+  { n: -43, about: "extrude", created: "2026-12-01", words: "sink seam", text: "Stacked drafted extrudes that only meet at their faces leave edges where pieces meet along a line: overlap each band 0.02 mm into the one below, and merge consecutive bands with similar draft." },
+  { n: -44, about: "object_place", created: "2026-12-01", words: "lift centreX", text: "Print-in-place: place each part at the bed centre plus its assembled offset, with z at its assembled lowest point; notes about parts overlapping are then expected." },
+  { n: -45, about: "boolean", created: "2026-12-01", words: "clearance polygon", text: "Glued hex joint that printed well: peg 4.2 mm across flats, socket 4.5 (0.15 mm a side), 0.4 mm lead-in chamfer, with a shoulder as the glue stop." },
+  { n: -46, about: "boolean", created: "2026-12-01", words: "spacing topRadius", text: "Support needles as part of the model: tapered cones r 0.35 mm at the bed to 0.18 at the tip, the tip 0.05 mm into the part, about every 1.2 mm; snap off after printing." },
 ];
 
 /**
