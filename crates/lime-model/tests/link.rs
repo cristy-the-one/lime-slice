@@ -1,4 +1,4 @@
-//! The scaffold either reports OCCT 7.9 or 8.0 through a shared library, or it says
+//! The scaffold either reports OCCT 8.0 through a shared library, or it says
 //! the library was not linked. `LIME_REQUIRE_OCCT=1` makes the second case a failure.
 
 use lime_model::Kernel;
@@ -10,10 +10,7 @@ fn occt_is_dynamic_when_required() {
         Ok(session) => {
             assert_eq!(session.name(), "occt");
             let version = session.version();
-            assert!(
-                version.starts_with("7.9") || version.starts_with("8.0"),
-                "version {version}"
-            );
+            assert!(version.starts_with("8.0"), "version {version}");
             println!("linked {} {}", session.name(), session.version());
             assert_tkernel_is_shared();
         }

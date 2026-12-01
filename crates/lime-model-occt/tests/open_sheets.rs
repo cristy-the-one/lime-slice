@@ -1,4 +1,4 @@
-//! Organic surfaces Milestone S4 real Open CASCADE 7.9.2 tests:
+//! Organic surfaces Milestone S4 real Open CASCADE tests:
 //! - Open Sheets (`Op::Sheet`: extrude, revolve, loft, planar) with `solid: false` and `nakedEdges`
 //! - `Op::Sew` (multi-sheet box & `capPlanar` auto-promotion to watertight solid with 0 naked edges)
 //! - `Op::Thicken` (sculpted double-curved NURBS roof thickened into a watertight solid, normal & both)

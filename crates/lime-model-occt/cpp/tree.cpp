@@ -15,9 +15,16 @@
 #include <string>
 #include <vector>
 
+#include <limits>
 #include <BRepAdaptor_Curve.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
+#include <Poly_Triangulation.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <GeomLib_IsPlanarSurface.hxx>
 #include <BRepBuilderAPI_NurbsConvert.hxx>
@@ -119,7 +126,7 @@ void set_error(char** out, const std::string& message) {
 }
 
 void set_failure(char** out, const Standard_Failure& failure) {
-    const char* message = failure_text(failure);
+    const char* message = failure.what();
     if (message == nullptr || message[0] == '\0') {
         set_error(out, "Open CASCADE failed");
         return;
@@ -362,8 +369,6 @@ bool planar_within(const TopoDS_Face& face, double tol) {
     return planar.IsPlanar() == true;
 }
 
-#if OCC_VERSION_HEX >= 0x080000
-
 double point_axis(const gp_Pnt& point, int axis) {
     if (axis == 0) {
         return point.X();
@@ -386,11 +391,8 @@ double vector_axis(const gp_Vec& vector, int axis) {
 
 /// Walk `sign` times one coordinate to a stationary point. `sign` is 1 for the
 /// least and -1 for the greatest. The result stays inside the face's parameter range.
-void newton_axis(const BRepAdaptor_Surface& surface, int axis, double sign, double& u, double& v) {
-    const double u0 = surface.FirstUParameter();
-    const double u1 = surface.LastUParameter();
-    const double v0 = surface.FirstVParameter();
-    const double v1 = surface.LastVParameter();
+void newton_axis(const BRepAdaptor_Surface& surface, int axis, double sign, double& u, double& v, double u0, double u1,
+                 double v0, double v1) {
     for (int step = 0; step < 10; ++step) {
         gp_Pnt point;
         gp_Vec du, dv, duu, dvv, duv;
@@ -427,6 +429,248 @@ bool on_face(const TopoDS_Face& face, const gp_Pnt& point) {
     return state == TopAbs_IN || state == TopAbs_ON;
 }
 
+/// A point moves the box on `axis` only when it lies more than this beyond the side it would move, so a box that was
+/// already right keeps its last bits.
+constexpr double kBeyondBoxMm = 1e-7;
+
+/// The least (`greatest` false) or greatest side of `box` on `axis`; an empty box has no side to beat.
+double box_side(const Bnd_Box& box, int axis, bool greatest) {
+    if (box.IsVoid()) {
+        return greatest ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+    }
+    double side[6];
+    box.Get(side[0], side[1], side[2], side[3], side[4], side[5]);
+    return greatest ? side[axis + 3] : side[axis];
+}
+
+bool beyond(double value, double side, bool greatest) {
+    return greatest ? value > side + kBeyondBoxMm : value < side - kBeyondBoxMm;
+}
+
+/// Index of pole (i, j), both 1-based, in a row-major copy of `nv` poles a row.
+size_t pole_at(int i, int j, int nv) {
+    return static_cast<size_t>(i - 1) * static_cast<size_t>(nv) + static_cast<size_t>(j - 1);
+}
+
+/// One knot span of a B-spline, cut to [from, to] where it meets the parameter range in use, and the 1-based run of
+/// poles that shapes it: degree + 1 of them, or every pole of a periodic spline, which is taken as one span.
+struct Span {
+    double from;
+    double to;
+    int first_pole;
+    int poles;
+};
+
+std::vector<Span> spans_of(const NCollection_Array1<double>& flat_knots, int degree, int pole_count, bool periodic,
+                           double first, double last) {
+    if (periodic) {
+        return {Span{first, last, 1, pole_count}};
+    }
+    std::vector<Span> spans;
+    for (int s = flat_knots.Lower(); s < flat_knots.Upper(); ++s) {
+        const double from = std::max(flat_knots(s), first);
+        const double to = std::min(flat_knots(s + 1), last);
+        // Span k (1-based in the flat sequence) is shaped by poles k - degree to k.
+        const int k = s - flat_knots.Lower() + 1;
+        if (!(flat_knots(s + 1) > flat_knots(s)) || !(to > from) || k - degree < 1 || k > pole_count) {
+            continue;
+        }
+        spans.push_back(Span{from, to, k - degree, degree + 1});
+    }
+    return spans;
+}
+
+/// Each knot cell of a B-spline face whose poles reach past the box on an axis is searched for its own extreme: a
+/// B-spline cell lies inside the convex hull of the poles that shape it, so a cell whose poles stay inside the box has
+/// nothing outside it and costs no evaluation. The 5 by 5 grid of Newton starts over the whole face misses an extreme
+/// that lives inside one of many spans (a 0.18 mm dip in the first of 500 spans along a swept wall). A point counts
+/// only when the face contains it.
+void add_span_extrema(const TopoDS_Face& face, const BRepAdaptor_Surface& surface, Bnd_Box& box) {
+    TopLoc_Location location;
+    Handle(Geom_Surface) geometry = BRep_Tool::Surface(face, location);
+    if (const Handle(Geom_RectangularTrimmedSurface) trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(geometry);
+        !trimmed.IsNull()) {
+        geometry = trimmed->BasisSurface();
+    }
+    // A Bezier patch is one span, which the grid already searched.
+    const Handle(Geom_BSplineSurface) spline = Handle(Geom_BSplineSurface)::DownCast(geometry);
+    if (spline.IsNull()) {
+        return;
+    }
+    const int nu = spline->NbUPoles();
+    const int nv = spline->NbVPoles();
+    const gp_Trsf& trsf = location.Transformation();
+    std::vector<gp_Pnt> poles(static_cast<size_t>(nu) * static_cast<size_t>(nv));
+    for (int i = 1; i <= nu; ++i) {
+        for (int j = 1; j <= nv; ++j) {
+            poles[pole_at(i, j, nv)] = spline->Pole(i, j).Transformed(trsf);
+        }
+    }
+    const std::vector<Span> u_spans = spans_of(spline->UKnotSequence(), spline->UDegree(), nu, spline->IsUPeriodic(),
+                                               surface.FirstUParameter(), surface.LastUParameter());
+    const std::vector<Span> v_spans = spans_of(spline->VKnotSequence(), spline->VDegree(), nv, spline->IsVPeriodic(),
+                                               surface.FirstVParameter(), surface.LastVParameter());
+    for (const Span& us : u_spans) {
+        for (const Span& vs : v_spans) {
+            double low[3] = {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::infinity()};
+            double high[3] = {-low[0], -low[1], -low[2]};
+            for (int i = us.first_pole; i < us.first_pole + us.poles; ++i) {
+                for (int j = vs.first_pole; j < vs.first_pole + vs.poles; ++j) {
+                    const gp_Pnt& pole = poles[pole_at(i, j, nv)];
+                    for (int axis = 0; axis < 3; ++axis) {
+                        low[axis] = std::min(low[axis], point_axis(pole, axis));
+                        high[axis] = std::max(high[axis], point_axis(pole, axis));
+                    }
+                }
+            }
+            for (int axis = 0; axis < 3; ++axis) {
+                for (const bool greatest : {false, true}) {
+                    const double side = box_side(box, axis, greatest);
+                    if (!beyond(greatest ? high[axis] : low[axis], side, greatest)) {
+                        continue;
+                    }
+                    // The best of a 3 by 3 sample of the cell, then Newton from it inside the cell. Newton can walk
+                    // the wrong way where the cell is not convex, so the sample stands when Newton ends worse.
+                    double best_u = us.from;
+                    double best_v = vs.from;
+                    double best = 0;
+                    bool have = false;
+                    for (int i = 0; i <= 2; ++i) {
+                        for (int j = 0; j <= 2; ++j) {
+                            const double u = us.from + (us.to - us.from) * 0.5 * i;
+                            const double v = vs.from + (vs.to - vs.from) * 0.5 * j;
+                            const double value = point_axis(surface.Value(u, v), axis);
+                            if (std::isfinite(value) && (!have || (greatest ? value > best : value < best))) {
+                                have = true;
+                                best = value;
+                                best_u = u;
+                                best_v = v;
+                            }
+                        }
+                    }
+                    if (!have) {
+                        continue;
+                    }
+                    double u = best_u;
+                    double v = best_v;
+                    newton_axis(surface, axis, greatest ? -1.0 : 1.0, u, v, us.from, us.to, vs.from, vs.to);
+                    gp_Pnt point = surface.Value(u, v);
+                    const double reached = point_axis(point, axis);
+                    if (!std::isfinite(reached) || (greatest ? reached < best : reached > best)) {
+                        point = surface.Value(best_u, best_v);
+                    }
+                    if (beyond(point_axis(point, axis), side, greatest) && on_face(face, point)) {
+                        box.Add(point);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same search on each knot span of an edge's B-spline or Bezier curve. Every point of the edge's parameter range is
+/// on the shape, so nothing is classified. An extreme on the line where two faces meet (a swept wall's corner) is found
+/// here even when Newton on either face, which stops at the face's border, does not reach it.
+void add_span_extrema(const TopoDS_Edge& edge, Bnd_Box& box) {
+    if (BRep_Tool::Degenerated(edge)) {
+        return;
+    }
+    TopLoc_Location location;
+    double first = 0;
+    double last = 0;
+    Handle(Geom_Curve) geometry = BRep_Tool::Curve(edge, location, first, last);
+    if (geometry.IsNull() || !(last > first)) {
+        return;
+    }
+    if (const Handle(Geom_TrimmedCurve) trimmed = Handle(Geom_TrimmedCurve)::DownCast(geometry); !trimmed.IsNull()) {
+        geometry = trimmed->BasisCurve();
+    }
+    const gp_Trsf& trsf = location.Transformation();
+    std::vector<gp_Pnt> poles;
+    std::vector<Span> spans;
+    if (const Handle(Geom_BSplineCurve) spline = Handle(Geom_BSplineCurve)::DownCast(geometry); !spline.IsNull()) {
+        for (int i = 1; i <= spline->NbPoles(); ++i) {
+            poles.push_back(spline->Pole(i).Transformed(trsf));
+        }
+        spans = spans_of(spline->KnotSequence(), spline->Degree(), spline->NbPoles(), spline->IsPeriodic(), first, last);
+    } else if (const Handle(Geom_BezierCurve) bezier = Handle(Geom_BezierCurve)::DownCast(geometry); !bezier.IsNull()) {
+        for (int i = 1; i <= bezier->NbPoles(); ++i) {
+            poles.push_back(bezier->Pole(i).Transformed(trsf));
+        }
+        spans.push_back(Span{first, last, 1, bezier->NbPoles()});
+    } else {
+        return;
+    }
+    const auto at = [&](double t) { return geometry->Value(t).Transformed(trsf); };
+    for (const Span& span : spans) {
+        double low[3] = {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::infinity()};
+        double high[3] = {-low[0], -low[1], -low[2]};
+        for (int i = span.first_pole; i < span.first_pole + span.poles; ++i) {
+            const gp_Pnt& pole = poles[static_cast<size_t>(i - 1)];
+            for (int axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], point_axis(pole, axis));
+                high[axis] = std::max(high[axis], point_axis(pole, axis));
+            }
+        }
+        for (int axis = 0; axis < 3; ++axis) {
+            for (const bool greatest : {false, true}) {
+                const double side = box_side(box, axis, greatest);
+                if (!beyond(greatest ? high[axis] : low[axis], side, greatest)) {
+                    continue;
+                }
+                // Minimise sign * coordinate: the least for 1, the greatest for -1.
+                const double sign = greatest ? -1.0 : 1.0;
+                double best_t = span.from;
+                double best = 0;
+                bool have = false;
+                for (int i = 0; i <= 4; ++i) {
+                    const double t = span.from + (span.to - span.from) * 0.25 * i;
+                    const double value = point_axis(at(t), axis);
+                    if (std::isfinite(value) && (!have || sign * value < sign * best)) {
+                        have = true;
+                        best = value;
+                        best_t = t;
+                    }
+                }
+                if (!have) {
+                    continue;
+                }
+                double t = best_t;
+                for (int step = 0; step < 10; ++step) {
+                    gp_Pnt point;
+                    gp_Vec d1;
+                    gp_Vec d2;
+                    geometry->D2(t, point, d1, d2);
+                    const double g = sign * vector_axis(d1.Transformed(trsf), axis);
+                    const double h = sign * vector_axis(d2.Transformed(trsf), axis);
+                    if (!(h > 1e-18)) {
+                        break;
+                    }
+                    const double next = std::min(std::max(t - g / h, span.from), span.to);
+                    if (!std::isfinite(next)) {
+                        break;
+                    }
+                    const double moved = std::abs(next - t);
+                    t = next;
+                    if (moved < 1e-12) {
+                        break;
+                    }
+                }
+                gp_Pnt point = at(t);
+                const double reached = point_axis(point, axis);
+                if (!std::isfinite(reached) || sign * reached > sign * best) {
+                    point = at(best_t);
+                }
+                if (beyond(point_axis(point, axis), side, greatest)) {
+                    box.Add(point);
+                }
+            }
+        }
+    }
+}
+
 /// OCCT 8's `BRepBndLib::AddOptimal` samples a B-spline and can stop short of the
 /// surface. On an 80 by 60 by 50 ellipsoid the surface reaches x = -40 and 7.9.2
 /// reports that; 8.0.2 reports -39.6526. These steps find the coordinate extremes
@@ -449,30 +693,13 @@ void add_bspline_extrema(const TopoDS_Shape& shape, Bnd_Box& box) {
                 continue;
             }
             for (int axis = 0; axis < 3; ++axis) {
-                bool have_least = false;
-                bool have_greatest = false;
-                double least = 0;
-                double greatest = 0;
-                gp_Pnt least_at;
-                gp_Pnt greatest_at;
-                auto take = [&](double u, double v) {
-                    const gp_Pnt point = surface.Value(u, v);
-                    const double value = point_axis(point, axis);
-                    if (!std::isfinite(value) || !on_face(face, point)) {
-                        return;
-                    }
-                    if (!have_least || value < least) {
-                        have_least = true;
-                        least = value;
-                        least_at = point;
-                    }
-                    if (!have_greatest || value > greatest) {
-                        have_greatest = true;
-                        greatest = value;
-                        greatest_at = point;
-                    }
-                };
+                // Every Newton end, in the order the grid walks. The least and the greatest that the face contains
+                // are added: candidates are classified from the extreme inward and only until one is on the face, so
+                // a face costs a few classifications, not one a candidate. The points are those an eager pass picks:
+                // among equal values the first found wins.
+                std::vector<std::pair<double, gp_Pnt>> found;
                 constexpr int grid = 4;
+                found.reserve((grid + 1) * (grid + 1) * 2);
                 for (int i = 0; i <= grid; ++i) {
                     for (int j = 0; j <= grid; ++j) {
                         const double u = u0 + (u1 - u0) * (static_cast<double>(i) / grid);
@@ -480,25 +707,73 @@ void add_bspline_extrema(const TopoDS_Shape& shape, Bnd_Box& box) {
                         for (double sign : {1.0, -1.0}) {
                             double su = u;
                             double sv = v;
-                            newton_axis(surface, axis, sign, su, sv);
-                            take(su, sv);
+                            newton_axis(surface, axis, sign, su, sv, u0, u1, v0, v1);
+                            const gp_Pnt point = surface.Value(su, sv);
+                            const double value = point_axis(point, axis);
+                            if (std::isfinite(value)) {
+                                found.emplace_back(value, point);
+                            }
                         }
                     }
                 }
-                if (have_least) {
-                    box.Add(least_at);
+                std::vector<size_t> order(found.size());
+                for (size_t k = 0; k < order.size(); ++k) {
+                    order[k] = k;
                 }
-                if (have_greatest) {
-                    box.Add(greatest_at);
+                std::stable_sort(order.begin(), order.end(),
+                                 [&](size_t a, size_t b) { return found[a].first < found[b].first; });
+                for (const size_t k : order) {
+                    if (on_face(face, found[k].second)) {
+                        box.Add(found[k].second);
+                        break;
+                    }
+                }
+                std::stable_sort(order.begin(), order.end(),
+                                 [&](size_t a, size_t b) { return found[a].first > found[b].first; });
+                for (const size_t k : order) {
+                    if (on_face(face, found[k].second)) {
+                        box.Add(found[k].second);
+                        break;
+                    }
                 }
             }
+            add_span_extrema(face, surface, box);
         } catch (...) {
             // One face that will not evaluate keeps the box AddOptimal already gave it.
         }
     }
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        try {
+            add_span_extrema(TopoDS::Edge(edges(i)), box);
+        } catch (...) {
+            // One edge that will not evaluate keeps the box the faces gave it.
+        }
+    }
 }
 
-#endif
+/// Mesh vertices lie on the real surface, so a box that also holds them cannot come out smaller than the shape.
+/// Only a triangulation the shape already carries is read. A face with none keeps the box it already has.
+void add_mesh_vertices(const TopoDS_Shape& shape, Bnd_Box& box) {
+    for (TopExp_Explorer explorer(shape, TopAbs_FACE); explorer.More(); explorer.Next()) {
+        TopLoc_Location location;
+        const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(TopoDS::Face(explorer.Current()), location);
+        if (mesh.IsNull() || mesh->NbNodes() < 1) {
+            continue;
+        }
+        const bool move = !location.IsIdentity();
+        const gp_Trsf& trsf = location.Transformation();
+        const int count = mesh->NbNodes();
+        for (int i = 1; i <= count; ++i) {
+            gp_Pnt point = mesh->Node(i);
+            if (move) {
+                point.Transform(trsf);
+            }
+            box.Add(point);
+        }
+    }
+}
 
 }  // namespace
 
@@ -1774,26 +2049,57 @@ char* lime_tree_surfaces(const LimeShape* shape) {
 }
 
 /// `out` is the solid count, the face count, 1 when `BRepCheck_Analyzer` accepts the shape, and 1 when every edge lies
-/// on exactly two faces.
+/// on exactly two faces. A failure or a fault inside the analyzer reports the shape as neither valid nor closed.
 void lime_tree_check(const LimeShape* shape, int* out) {
-    const TopoDS_Shape& solid = shape->held.shape;
-    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
-    TopExp::MapShapes(solid, TopAbs_SOLID, solids);
-    out[0] = solids.Extent();
+    out[0] = 0;
     out[1] = shape->held.faces.Extent();
-    out[2] = BRepCheck_Analyzer(solid).IsValid() ? 1 : 0;
-    out[3] = every_edge_shared_by_two(solid) ? 1 : 0;
+    out[2] = 0;
+    out[3] = 0;
+    try {
+        LIME_CATCH_FAULTS;
+        const TopoDS_Shape& solid = shape->held.shape;
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solids;
+        TopExp::MapShapes(solid, TopAbs_SOLID, solids);
+        out[0] = solids.Extent();
+        out[2] = BRepCheck_Analyzer(solid).IsValid() ? 1 : 0;
+        out[3] = every_edge_shared_by_two(solid) ? 1 : 0;
+    } catch (...) {
+        out[2] = 0;
+        out[3] = 0;
+    }
 }
 
-/// The solid's box, x, y, z least then greatest, from its geometry rather than its mesh. 0 when it has no extent.
+/// The solid's box, x, y, z least then greatest. 0 when it has no extent.
+///
+/// Without a mesh on the shape the box is the geometry's: AddOptimal, then the B-spline grid, knot-cell and edge-span
+/// passes (add_bspline_extrema). With a mesh it is that box grown by the mesh's vertices, which lie on the surface. So
+/// the two can differ only where the geometry passes stop short of the surface, and then by at most that shortfall:
+/// the mesh box never reaches past the shape, and it recovers a miss only to within its chord. On the ellipse blend of
+/// tests/patch_blend.rs (Windows) the two are the same to the last bit. The union stays as a floor for surfaces the
+/// passes do not search (offset surfaces, extrusions and revolutions of a B-spline curve).
 int lime_tree_bounds(const LimeShape* shape, double* out) {
     try {
         LIME_CATCH_FAULTS;
         Bnd_Box box;
         BRepBndLib::AddOptimal(shape->held.shape, box, false, false);
-#if OCC_VERSION_HEX >= 0x080000
         add_bspline_extrema(shape->held.shape, box);
-#endif
+        add_mesh_vertices(shape->held.shape, box);
+        if (box.IsVoid()) {
+            return 0;
+        }
+        box.Get(out[0], out[1], out[2], out[3], out[4], out[5]);
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
+/// The box of the mesh vertices alone, least corner then greatest. 0 when the shape carries no triangulation.
+int lime_tree_mesh_extent(const LimeShape* shape, double* out) {
+    try {
+        LIME_CATCH_FAULTS;
+        Bnd_Box box;
+        add_mesh_vertices(shape->held.shape, box);
         if (box.IsVoid()) {
             return 0;
         }
@@ -2852,6 +3158,43 @@ int lime_tree_face(LimeShape* shape, int index, double* mid, double* area) {
     std::memcpy(mid, info.mid, sizeof(info.mid));
     *area = info.area;
     return 1;
+}
+
+/// Outward unit normal at the face's parameter midpoint. 0 when the face has no finite normal.
+int lime_tree_face_normal(LimeShape* shape, int index, double* out) {
+    if (index < 0 || index >= shape->held.faces.Extent()) {
+        return 0;
+    }
+    try {
+        LIME_CATCH_FAULTS;
+        const TopoDS_Face face = TopoDS::Face(shape->held.faces(index + 1));
+        BRepAdaptor_Surface surface(face);
+        const double u0 = surface.FirstUParameter();
+        const double u1 = surface.LastUParameter();
+        const double v0 = surface.FirstVParameter();
+        const double v1 = surface.LastVParameter();
+        if (!std::isfinite(u0) || !std::isfinite(u1) || !std::isfinite(v0) || !std::isfinite(v1)) {
+            return 0;
+        }
+        gp_Pnt point;
+        gp_Vec du;
+        gp_Vec dv;
+        surface.D1((u0 + u1) * 0.5, (v0 + v1) * 0.5, point, du, dv);
+        gp_Vec normal = du.Crossed(dv);
+        if (!(normal.SquareMagnitude() > 1e-18)) {
+            return 0;
+        }
+        if (face.Orientation() == TopAbs_REVERSED) {
+            normal.Reverse();
+        }
+        normal.Normalize();
+        out[0] = normal.X();
+        out[1] = normal.Y();
+        out[2] = normal.Z();
+        return 1;
+    } catch (...) {
+        return 0;
+    }
 }
 
 /// 1 when the shape can be edited, else 0 and the refusal every edit answers.

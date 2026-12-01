@@ -1165,7 +1165,7 @@ When the server exists, add one job to `.github/workflows/ci.yml`. It should not
 
 The job installs nothing from a GPL repository. It builds `lime-slice` (release) the way the `bench` job does, runs the schema tests, the scripted scenarios, and the golden hash against `samples/` excluding the dragon. It does not upload artifacts that contain customer meshes. It does not push a tag. `.github/workflows/release.yml` stays triggered only by a `v*` tag or a manual run.
 
-OCCT is required for the phase-2 scenarios and not for the MVP hash. The existing `rust` job already builds OCCT when `LIME_REQUIRE_OCCT=1`. The phase-2 scenarios belong on that job or a sibling that restores the same cache key (`occt-7.9.2-model-...`), not on a new download.
+OCCT is required for the phase-2 scenarios and not for the MVP hash. The existing `rust` job already builds OCCT when `LIME_REQUIRE_OCCT=1`. The phase-2 scenarios belong on that job or a sibling that restores the same cache key (`occt-8.0.2-model-...`), not on a new download.
 
 Until that job exists, this document is reviewed by reading it. CI on the documentation change is the ordinary pipeline, which does not special-case docs.
 
@@ -1216,7 +1216,7 @@ The path `mcp/server.ts` is a proposal. This note does not add it.
 
 ### Licences
 
-The app is MIT (`Cargo.toml`, `license = "MIT"`). OCCT 7.9.2 is LGPL-2.1 with the Open CASCADE exception, loaded dynamically, and is not linked into `lime-slice-core` (`third_party/occt/NOTICE.md`). The MCP process recommended here does not link OCCT either. The child `serve` loads it the way the desktop already does.
+The app is MIT (`Cargo.toml`, `license = "MIT"`). OCCT 8.0.2 is LGPL-2.1 with the Open CASCADE exception, loaded dynamically, and is not linked into `lime-slice-core` (`third_party/occt/NOTICE.md`). The MCP process recommended here does not link OCCT either. The child `serve` loads it the way the desktop already does.
 
 Proposed new dependencies, and nothing else:
 

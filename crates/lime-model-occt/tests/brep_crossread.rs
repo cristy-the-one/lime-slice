@@ -1,8 +1,12 @@
-//! A `LIMEBREP` written by one Open CASCADE and read by the other.
+//! A `LIMEBREP` written by one build and read by another.
 //!
-//! The preview job runs this twice each way: `LIME_OCCT_BREP_WRITE` saves a solid this
-//! build made, and `LIME_OCCT_BREP_READ` opens a solid the other build wrote. With neither
-//! variable set the test does nothing, so the ordinary suite is unchanged.
+//! `LIME_OCCT_BREP_WRITE` saves a solid this build made, and `LIME_OCCT_BREP_READ` opens a
+//! solid another build wrote. With neither variable set the test does nothing, and no CI job
+//! sets them: it ran both ways between 7.9.2 and 8.0.2 only in the preview job, which O4
+//! removed. What it checks is narrow: the solid is a box with one cylindrical hole (planes
+//! and a cylinder, no B-spline), the reader must open it, and the face and edge counts must
+//! match. The volume it compares is the one written in the `LIMEBREP` header, which a read
+//! takes without integrating, so it is not evidence of geometry.
 //! `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
 
 use base64::Engine;

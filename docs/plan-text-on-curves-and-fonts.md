@@ -75,7 +75,7 @@ Checked on `main` at `3568d130`:
 ## 3. What the spike proved
 
 A scratch spike (not in the repo) read real font files with `ttf-parser` 0.25 in Rust, built glyph loops on Open
-CASCADE 7.9.2 (the same build as `~/.lime-slice/occt-7.9.2`), and measured every case on synthetic parts: a
+CASCADE 7.9.2 (the local install, in a folder outside the user profile), and measured every case on synthetic parts: a
 200 × 40 × 20 block, a cylinder R 20, a cone R 25 to R 15, a sphere R 30, a torus 30 / 10, and a wavy B-spline
 face 120 × 60 on a block. Text "Lime Slice gAO8 2026" (20 characters, with holes in g, A, O, 8, e and lowercase g's
 two counters), Arial, capitals 6 mm, 0.8 mm deep, raised and engraved. Windows 11, one machine.

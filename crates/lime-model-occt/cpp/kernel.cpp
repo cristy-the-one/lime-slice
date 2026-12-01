@@ -416,6 +416,9 @@ long long steady_us(std::chrono::steady_clock::time_point start, std::chrono::st
 
 /// Adds the time from its making to its end to `total`, excluding any phase that ran inside it.
 /// A boolean that itself measures a volume counts the volume only as volume.
+/// Made on the calling thread only, never on a pool thread: the open timer (`current`) and the call's phases
+/// (`g_call`) are per thread, so a Timed on an Open CASCADE worker nests under no timer of the call and its time
+/// reaches no call's phases.
 class Timed {
 public:
     explicit Timed(std::atomic<long long>& total)
@@ -7442,7 +7445,7 @@ Handle(Geom_BSplineCurve) bspline_curve(
             ? new Geom_BSplineCurve(p_arr, w_arr, k_arr, m_arr, deg, periodic ? true : false)
             : new Geom_BSplineCurve(p_arr, k_arr, m_arr, deg, periodic ? true : false);
     } catch (const Standard_Failure& failure) {
-        const char* msg = failure_text(failure);
+        const char* msg = failure.what();
         error = (msg != nullptr && msg[0] != '\0') ? std::string("NURBS curve failed: ") + msg : "Open CASCADE did not build the NURBS curve.";
         return {};
     }
@@ -7470,7 +7473,7 @@ TopoDS_Edge nurbs_edge(
         }
         return edge.Edge();
     } catch (const Standard_Failure& failure) {
-        const char* msg = failure_text(failure);
+        const char* msg = failure.what();
         error = (msg != nullptr && msg[0] != '\0') ? std::string("NURBS curve failed: ") + msg : "Open CASCADE did not build the NURBS curve.";
         return {};
     }
@@ -8270,7 +8273,7 @@ bool eval_nurbs_surface(
             ? new Geom_BSplineSurface(poles, w_arr, uk, vk, um, vm, deg_u, deg_v, false, false)
             : new Geom_BSplineSurface(poles, uk, vk, um, vm, deg_u, deg_v, false, false);
     } catch (const Standard_Failure& failure) {
-        const char* msg = failure_text(failure);
+        const char* msg = failure.what();
         error = (msg != nullptr && msg[0] != '\0') ? std::string("NURBS surface failed: ") + msg : "Open CASCADE did not build the NURBS surface.";
         return false;
     }
@@ -11660,7 +11663,6 @@ bool round_seam_ok(const TopoDS_Shape& solid, const TopoDS_Wire& end, std::strin
     return true;
 }
 
-#if OCC_VERSION_HEX >= 0x080000
 /// One straight edge. A polyline of a single segment and a two-point polygon are this.
 bool spine_is_one_line(const TopoDS_Wire& spine) {
     TopExp_Explorer explorer(spine, TopAbs_EDGE);
@@ -11670,7 +11672,6 @@ bool spine_is_one_line(const TopoDS_Wire& spine) {
     if (explorer.More()) return false;
     return BRepAdaptor_Curve(edge).GetType() == GeomAbs_Line;
 }
-#endif
 
 }  // namespace
 
@@ -11800,15 +11801,13 @@ TopoDS_Shape pipe_solid_from_wires(
             // Mode 3 (mode {kind: "auxSpine"}) carries its flags in the binormal's numbers: curvilinear, keep contact.
             bool curvilinear = spec.mode != 3 || spec.binormal[0] != 0.0;
             const bool keep_contact = spec.mode == 3 && spec.binormal[1] != 0.0;
-    #if OCC_VERSION_HEX >= 0x080000
             // install.py corrects GeomFill_GuideTrihedronAC::D2 (OCCT issue 1681). Even then,
-            // 8.0.2's curvilinear sweep of a straight spine misses 7.9.2 by 0.0028 mm³ on the
+            // 8.0.2's curvilinear sweep of a straight spine misses the planar law by 0.0028 mm³ on the
             // 90° twist (1079.997616 vs 1080.000413). The planar guide law gives 1080.000413.
             // On a straight spine with the kernel's own twist guide (an even helix) the two laws are the
             // same frame, so the planar one is used there. A user's auxiliary spine keeps the law the user
             // chose: with an uneven pitch the curvilinear frame differs (tests/aux_spine_sweep.rs).
             if (curvilinear && !spec.has_aux_spine && spine_is_one_line(spine)) curvilinear = false;
-    #endif
             pipe.SetMode(aux_wire, curvilinear ? true : false,
                          keep_contact ? BRepFill_ContactOnBorder : BRepFill_NoContact);
         } else if (spec.mode == 2) {
@@ -11939,7 +11938,7 @@ TopoDS_Shape pipe_solid_from_wires(
                     build(*attempt, spans);
                     built = attempt->IsDone() && !attempt->Shape().IsNull();
                 } catch (const Standard_Failure& failure) {
-                    const char* message = failure_text(failure);
+                    const char* message = failure.what();
                     if (message != nullptr && std::strstr(message, kInternalError) != nullptr) throw;
                     built = false;
                 }
@@ -12935,7 +12934,6 @@ TopoDS_Shape build_loft_v2(
             loft.SetParType(Approx_Centripetal);
         }
         int degree = spec.max_degree;
-#if OCC_VERSION_HEX >= 0x080000
         // OCCT 8, a smoothed loft into a point. Filed upstream as
         // https://github.com/Open-Cascade-SAS/OCCT/issues/1820 .
         // Minimal reproduction:
@@ -12946,12 +12944,11 @@ TopoDS_Shape build_loft_v2(
         //   loft.AddVertex(apex);
         //   loft.Build();            // AppDef_Variational::InitParameters throws "zero length", and Build swallows it
         // Degree 6 and above build, and on 8.0.2 they are one solid (3032.31 mm³
-        // for 6, 7, 8 and 9). 7.9.2 keeps the degree the caller asked for.
+        // for 6, 7, 8 and 9).
         const bool apex = std::any_of(built_secs.begin(), built_secs.end(), [](const BuiltSec& section) {
             return section.is_apex;
         });
         if (apex && need_smooth && !spec.ruled && degree >= 2 && degree < 6) degree = 6;
-#endif
         if (degree >= 2 && degree <= 10) {
             loft.SetMaxDegree(degree);
         }
@@ -13372,7 +13369,7 @@ TopoDS_Shape build_sheet_only(const SheetSpec& spec, const Held* held_for_edges,
         error = "Unknown sheet mode.";
         return {};
     } catch (const Standard_Failure& f) {
-        error = failure_text(f) ? failure_text(f) : "Open CASCADE could not build this sheet.";
+        error = f.what() ? f.what() : "Open CASCADE could not build this sheet.";
         return {};
     }
 }
@@ -13496,7 +13493,7 @@ TopoDS_Shape build_sew(
                     free_edges->Append(e);
                 }
             }
-            Handle(ShapeSequence) wires = connect_edges_to_wires(free_edges, tol * 10.0, false);
+            Handle(ShapeSequence) wires = ShapeAnalysis_FreeBounds::ConnectEdgesToWires(free_edges, tol * 10.0, false);
             if (!wires.IsNull() && wires->Length() > 0) {
                 BRepBuilderAPI_Sewing sew2(tol);
                 sew2.Add(sewn);
@@ -13537,7 +13534,7 @@ TopoDS_Shape build_sew(
         }
         return sewn;
     } catch (const Standard_Failure& f) {
-        error = failure_text(f) ? failure_text(f) : "Open CASCADE could not sew these surfaces.";
+        error = f.what() ? f.what() : "Open CASCADE could not sew these surfaces.";
         return {};
     }
 }
@@ -13679,7 +13676,7 @@ TopoDS_Shape build_thicken(
         volume = sv;
         return solid;
     } catch (const Standard_Failure& f) {
-        error = failure_text(f) ? failure_text(f) : "Open CASCADE could not thicken this surface.";
+        error = f.what() ? f.what() : "Open CASCADE could not thicken this surface.";
         return {};
     }
 }
@@ -13785,7 +13782,7 @@ TopoDS_Shape build_trim_split(
         }
         return kept;
     } catch (const Standard_Failure& f) {
-        error = failure_text(f) ? failure_text(f) : "Open CASCADE could not trim/split with this surface.";
+        error = f.what() ? f.what() : "Open CASCADE could not trim/split with this surface.";
         return {};
     }
 }
@@ -13891,7 +13888,7 @@ TopoDS_Shape build_replace_face(
         volume = std::abs(gp.Mass());
         return kept;
     } catch (const Standard_Failure& f) {
-        error = failure_text(f) ? failure_text(f) : "Open CASCADE could not replace this face.";
+        error = f.what() ? f.what() : "Open CASCADE could not replace this face.";
         return {};
     }
 }
@@ -14000,7 +13997,7 @@ TopoDS_Shape build_split_face(
         }
         return out;
     } catch (const Standard_Failure& f) {
-        error = failure_text(f) ? failure_text(f) : "Open CASCADE could not split this face.";
+        error = f.what() ? f.what() : "Open CASCADE could not split this face.";
         return {};
     }
 }

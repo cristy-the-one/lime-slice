@@ -105,46 +105,29 @@ fn ready() -> bool {
     true
 }
 
-/// Triangle count, and the Windows soup hash when one is pinned for this Open CASCADE.
-/// `None` prints the Windows hash and does not assert it: 8.0.2's mesher moved nodes
-/// (docs/plan-occt-8.md, tangential deflection) and the hash is recorded from the Windows preview.
-type MeshPin = (&'static str, f64, usize, Option<u64>);
+/// Triangle count, and the Windows soup hash.
+type MeshPin = (&'static str, f64, usize, u64);
 
-/// The default mesh on 7.9.2. Counts are the ones main produced with Delabella. The hashes are Watson's,
-/// printed by the Windows OCCT job of run 45946735307 (MSVC, OCCT 7.9.2). They are asserted on Windows,
-/// where they were made: the mesh is the same algorithm on every platform, but float rounding in another
-/// compiler's build of Open CASCADE can move a node in its last bit. Elsewhere the counts are asserted
-/// and the hashes printed.
-const REFERENCE_7: &[MeshPin] = &[
-    ("filleted box", 0.05, 788, Some(0x8d3d_9d82_2cc5_980a)),
-    ("filleted box", 0.1, 628, Some(0x25f3_26dd_0c41_6991)),
-    ("cylinder", 0.05, 176, Some(0xe108_dc15_a459_e926)),
-    ("cylinder", 0.1, 124, Some(0x3546_0939_4ac6_2789)),
+/// The default mesh on Open CASCADE 8.0.2. Counts are asserted on every platform. The hashes are Watson's on
+/// 8.0.2, printed by the Windows OCCT job (MSVC) of run 46360778516 and the same on a local MSVC build of 8.0.2,
+/// and asserted on Windows only, where they were made: the mesh is the same algorithm everywhere, but another compiler's build of Open CASCADE rounds
+/// differently and moves a node in its last bit. The macOS job of that run printed the same counts and other
+/// hashes (0xac04_f7e4_b5e2_2095, 0x24b2_91dd_fd1b_ffed, 0x4127_1fe0_289e_5d4e, 0x3a7f_7447_d7a8_ffc1), so
+/// elsewhere the hashes are printed, not asserted.
+const REFERENCE: &[MeshPin] = &[
+    ("filleted box", 0.05, 788, 0x06b1_5ce6_5ffc_0985),
+    ("filleted box", 0.1, 628, 0x0a94_1384_464f_0fe5),
+    ("cylinder", 0.05, 176, 0x1849_0b84_0a64_2266),
+    ("cylinder", 0.1, 124, 0x98a8_4606_2129_c4fd),
 ];
 
-/// 8.0.2 counts. The Windows hashes stay unpinned until the preview job prints them; the counts are
-/// checked on every platform, and refreshed from the 8.0.2 run when the mesher's triangle count moves.
-const REFERENCE_8: &[MeshPin] = &[
-    ("filleted box", 0.05, 788, None),
-    ("filleted box", 0.1, 628, None),
-    ("cylinder", 0.05, 176, None),
-    ("cylinder", 0.1, 124, None),
-];
-
-/// The STEP paths on 7.9.2 (`step_meshes`): meshStep and opening a STEP file. Hashes are Watson's from the same Windows run.
-const STEP_REFERENCE_7: &[MeshPin] = &[
-    ("meshStep", 0.05, 788, Some(0x59b7_61a6_6e9f_9d17)),
-    ("open STEP", 0.05, 788, Some(0x59b7_61a6_6e9f_9d17)),
-    ("meshStep", 0.1, 628, Some(0xbade_cc72_093f_f841)),
-    ("open STEP", 0.1, 628, Some(0xbade_cc72_093f_f841)),
-];
-
-/// The STEP paths on 8.0.2. Same rule as `REFERENCE_8`.
-const STEP_REFERENCE_8: &[MeshPin] = &[
-    ("meshStep", 0.05, 788, None),
-    ("open STEP", 0.05, 788, None),
-    ("meshStep", 0.1, 628, None),
-    ("open STEP", 0.1, 628, None),
+/// The STEP paths (`step_meshes`): meshStep and opening a STEP file, from the same Windows run. macOS printed
+/// 0x1b82_ef9e_0f58_1d9d and 0xd821_1d37_a022_a972.
+const STEP_REFERENCE: &[MeshPin] = &[
+    ("meshStep", 0.05, 788, 0x07d3_8140_5c46_c835),
+    ("open STEP", 0.05, 788, 0x07d3_8140_5c46_c835),
+    ("meshStep", 0.1, 628, 0xd990_2604_9140_2756),
+    ("open STEP", 0.1, 628, 0xd990_2604_9140_2756),
 ];
 
 fn occt_version() -> String {
@@ -152,21 +135,12 @@ fn occt_version() -> String {
     stats["version"].as_str().unwrap_or("").to_string()
 }
 
-fn on_occt_8() -> bool {
-    occt_version().starts_with("8.")
-}
-
-fn same_as_main(what: &str, count: usize, hash: u64, expected: usize, expected_hash: Option<u64>) {
+fn same_as_main(what: &str, count: usize, hash: u64, expected: usize, expected_hash: u64) {
     let version = occt_version();
-    println!("{what}: {count} triangles, soup hash {hash:#x} (pinned {expected}, {expected_hash:?}, OCCT {version})");
-    assert_eq!(count, expected, "{what}: the default mesh must keep this Open CASCADE version's triangle count");
+    println!("{what}: {count} triangles, soup hash {hash:#x} (pinned {expected}, {expected_hash:#x} on Windows, OCCT {version})");
+    assert_eq!(count, expected, "{what}: the default mesh must keep Open CASCADE 8.0.2's triangle count");
     if cfg!(windows) {
-        match expected_hash {
-            Some(expected_hash) => {
-                assert_eq!(hash, expected_hash, "{what}: the default mesh must be this version's, byte for byte");
-            }
-            None => println!("{what}: Windows soup hash {hash:#x} is not pinned for this Open CASCADE version"),
-        }
+        assert_eq!(hash, expected_hash, "{what}: the default mesh must be 8.0.2's, byte for byte");
     }
 }
 
@@ -175,8 +149,7 @@ fn the_default_mesh_is_mains_and_only_the_display_mesh_is_finer() {
     if !ready() {
         return;
     }
-    let reference = if on_occt_8() { REFERENCE_8 } else { REFERENCE_7 };
-    for &(name, chord, expected, expected_hash) in reference {
+    for &(name, chord, expected, expected_hash) in REFERENCE {
         let key = format!("angle-{name}-{chord}");
         let standard = meshed(name, &key, chord, None);
         let count = triangles(&standard);
@@ -334,8 +307,9 @@ fn the_step_paths_mesh_as_main_did() {
     if !ready() {
         return;
     }
-    let reference = if on_occt_8() { STEP_REFERENCE_8 } else { STEP_REFERENCE_7 };
-    for ((path, chord, count, hash), &(want_path, want_chord, want_count, want_hash)) in step_meshes().into_iter().zip(reference) {
+    let meshes = step_meshes();
+    assert_eq!(meshes.len(), STEP_REFERENCE.len());
+    for ((path, chord, count, hash), &(want_path, want_chord, want_count, want_hash)) in meshes.into_iter().zip(STEP_REFERENCE) {
         assert_eq!((path, chord), (want_path, want_chord));
         same_as_main(&format!("{path} at {chord}"), count, hash, want_count, want_hash);
     }

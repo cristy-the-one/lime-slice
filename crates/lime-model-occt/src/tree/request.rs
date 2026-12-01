@@ -177,6 +177,16 @@ pub(super) enum Request {
         key: String,
         node: NodeId,
     },
+    /// The geometry a saved index names: each face's centre of area and outward normal, and each edge's
+    /// parameter midpoint. Used to prove a history's references still pick the same geometry.
+    Refs {
+        key: String,
+        node: NodeId,
+        #[serde(default)]
+        faces: Vec<i32>,
+        #[serde(default)]
+        edges: Vec<i32>,
+    },
     /// Debug builds only. Both volume paths on the solid `node` holds, with the hex bits of each mass.
     #[cfg(lime_occt_test_hooks)]
     VolumePaths {

@@ -87,6 +87,8 @@
 
 #include "kernel.h"
 
+#include <GC_MakeSegment2d.hxx>
+
 namespace lime_occt {
 
 
@@ -1152,7 +1154,7 @@ TopoDS_Shape build_on_ground(
             };
             result = build_direct(current, before, volume, ground.face, faces, surface, top, looks_wrong, history, why);
         } catch (const Standard_Failure& failure) {
-            why = failure_text(failure) == nullptr ? "Open CASCADE failed" : failure_text(failure);
+            why = failure.what() == nullptr ? "Open CASCADE failed" : failure.what();
         }
         if (!result.IsNull()) {
             if (volume > 1e-6 && std::abs(volume - before) > 1e-9) {
@@ -1174,7 +1176,7 @@ TopoDS_Shape build_on_ground(
             tools.push_back(glyph_tool(glyph, low, high));
         }
     } catch (const Standard_Failure& failure) {
-        error = failure_text(failure) == nullptr ? "Open CASCADE did not build a letter." : failure_text(failure);
+        error = failure.what() == nullptr ? "Open CASCADE did not build a letter." : failure.what();
         return TopoDS_Shape();
     }
     return combine_profile_tools(current, before, cut ? "cut" : "fuse", tools, "text", volume, error);
@@ -1391,7 +1393,7 @@ TopoDS_Shape build_lettering(
             };
             result = build_direct(current, before, volume, target, faces, plane, top, looks_wrong, history, why);
         } catch (const Standard_Failure& failure) {
-            why = failure_text(failure) == nullptr ? "Open CASCADE failed" : failure_text(failure);
+            why = failure.what() == nullptr ? "Open CASCADE failed" : failure.what();
         }
         if (!result.IsNull()) {
             if (volume > 1e-6 && std::abs(volume - before) > 1e-9) {

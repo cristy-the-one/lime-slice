@@ -52,7 +52,7 @@ From `main` at `604803a`:
 
   `release.yml` has 8 more (`:166-227`), for Linux, Windows, macOS arm64 and macOS Intel.
 - **Cold build time and cache.** With 7.9.2, a cache miss took 25 min on macOS, 35 min on Windows and 27 min on Linux. That is run 38390949449 (2026-10-13), the last change to `install.py`. Each cached install is 22 to 27 MB. The repo's Actions caches total 11.4 GB over 42 entries.
-- **Local.** On the owner's Windows machines OCCT lives outside the profile (`D:\occt-7.9.2` on this one). The bridge DLL needs the OCCT DLLs beside it, because `LoadLibraryExW` ignores PATH (memory: local-occt-bridge).
+- **Local.** On the owner's Windows machines OCCT lives under the profile, in `C:\Users\marius\.lime-slice\occt-<version>` on this one (an earlier draft said `D:\occt-7.9.2`; this machine has no D: drive). The bridge DLL needs the OCCT DLLs beside it, because `LoadLibraryExW` ignores PATH (memory: local-occt-bridge).
 - **Saved solids.**
   - A project keeps each step's solid as `LIMEBREP 1 <occt version> <volume> <edges>` plus BinTools bytes, written with `BinTools_FormatVersion_CURRENT` (`kernel.cpp:4016`; header `src/tree.rs:82`, reader `src/tree/shape_io.rs:206-255`).
   - A solid that fails to read says "saved by Open CASCADE X, this modeler has Y", and its history is rebuilt (`e2e/model-tree-save.spec.ts:303`).
@@ -157,7 +157,7 @@ Four PRs, each small enough to review on its own. The release stays on 7.9.2 unt
 | **O1** | **CI builds OCCT 8.0.2 beside 7.9.2, behind a switch.**<br>• `install.py --version {7.9.2,8.0.2}`, with a table of tag, SHA-256, folder name and the options each version reads.<br>• One workflow-level `OCCT_VERSION: "7.9.2"` in `ci.yml` and `release.yml` replaces the 60 literals in paths and cache keys.<br>• A non-required "Open CASCADE 8 preview" job (Linux, Windows, macOS arm64) builds and caches 8.0.2 and uploads its install size and build time. | small |
 | **O2** | **The bridge compiles on both, warning-free on 8.0.2, and the crate tests pass there.**<br>• The renames in section 4: collection templates, `true`/`false`/`double`, the const-reference accessors.<br>• A tiny `cpp/occt_compat.h` with the four things 7.9.2 lacks: `failure_text`, the handle-returning `ConnectEdgesToWires`, `GC_MakeSegment2d`, and the `fault.cpp` jump, behind `OCC_VERSION_HEX >= 0x080000`.<br>• The preview job builds `lime-model` and `lime-model-occt` against 8.0.2 and runs `cargo test -p lime-model -p lime-model-occt`. On Windows it also runs the bundled-layout load and `step_import`.<br>• Expectations tied to 7.9.2 become per-version: `mesh_angle.rs`'s Windows numbers and `kernel_fault.rs`'s Windows refusal (D6). | medium |
 | **O3** | **Parity proof.**<br>• The kernel A/B (section 6) on the whole crate suite and the MCP OCCT tests.<br>• The preview job also runs the MCP server, folded shell, auto ribs and can press steps, and the release bench smoke bridge build, all against 8.0.2.<br>• A BRep cross-read both ways.<br>• Each accepted difference is listed in the PR with its reason. | medium |
-| **O4** | **Switch and clean up.**<br>• `OCCT_VERSION: "8.0.2"` in both workflows, and the preview job removed.<br>• `NOTICE.md` updated (version, tag, SHA-256, Unicode notice).<br>• `occt_compat.h` and the 7.9.2 row of `install.py` removed (D8).<br>• `GetMessageString` becomes `what()`.<br>• The local setup note updated, as a folder outside the profile such as `D:\occt-8.0.2`, with the DLLs beside the bridge as now. The OCCT row in `CLAUDE.md` and the `verify-ui` skill also move off a profile path.<br>• The release notes name the kernel move and the accepted geometry changes. | small |
+| **O4** | **Switch and clean up.**<br>• `OCCT_VERSION: "8.0.2"` in both workflows, and the preview job removed.<br>• `NOTICE.md` updated (version, tag, SHA-256, Unicode notice).<br>• `occt_compat.h` and the 7.9.2 row of `install.py` removed (D8).<br>• `GetMessageString` becomes `what()`.<br>• The local setup note, the OCCT row in `CLAUDE.md` and the `verify-ui` skill name `C:\Users\marius\.lime-slice\occt-8.0.2`, with the DLLs beside the bridge as now.<br>• The release notes name the kernel move and the accepted geometry changes. | small |
 
 Each is its own PR with this plan as its spec. O1 and O2 change nothing a user sees. O4 is the only one that changes what ships.
 
@@ -205,7 +205,7 @@ The six questions are for features. This is a dependency move at **app level** w
 | 3. Command | None. No `COMMANDS` entry and no MCP tool. The version the bridge reports (`occt_version()`, written into each `LIMEBREP` header) reads 8.0.2. |
 | 4. When it can't run | Unchanged. A solid that fails to read still says "saved by Open CASCADE X, this modeler has Y" and rebuilds from its history. |
 | 5. Word | "Open CASCADE", as now |
-| 6. Undo | Nothing to undo. A rollback is reverting O4, a one-line `OCCT_VERSION` change while `install.py` keeps 7.9.2 (D8). |
+| 6. Undo | Nothing to undo. Going back to 7.9.2 is a revert of O4's PR (#954), which brings back the 7.9.2 workflows, `install.py` row and bridge code together (D8). |
 
 ## 8. Risks
 
@@ -236,8 +236,8 @@ The six questions are for features. This is a dependency move at **app level** w
 | D5 | Where the 8.0 preview runs | **A separate non-required job,** run on OCCT-related paths and by hand. It does not join the required "test, clippy, and Tauri" gate until O4 makes 8.0.2 the default. |
 | D6 | `kernel_fault.rs`'s 3.1.1 case expects a refusal on Windows. On 8.0 it may build. | **Accept a valid solid or one of the refusals on every system,** since the crash was 7.9.2's. Keep the deliberate fault hook test unchanged: that is the guard. |
 | D7 | Carry the Unicode License V3 notice? | **Yes,** in `third_party/occt/NOTICE.md` with O4. It costs a paragraph and covers object code built from that header. |
-| D8 | When to drop 7.9.2 | **In O4's PR for the workflows, but keep the 7.9.2 row of `install.py` until the release after the switch has shipped,** so a rollback is one line. Remove it in the next cleanup. |
-| D9 | Release vehicle | **A minor version (7.8.0),** with the kernel move and every accepted geometry change in the notes. The owner tags as usual. |
+| D8 | When to drop 7.9.2 | **In O4's PR, the 7.9.2 row of `install.py` included.** Going back is a revert of that PR (#954): the revert restores the row with the workflows and the bridge's 7.9.2 code, so nothing of 7.9.2 has to stay on main for it. (An earlier draft kept the row for a one-line `OCCT_VERSION` rollback; a one-line change cannot bring back the bridge's 7.9.2 code, so that was dropped.) |
+| D9 | Release vehicle | **A minor version (7.9.0),** with the kernel move and every accepted geometry change in the notes. The owner tags as usual. |
 
 ## 10. Constraints
 

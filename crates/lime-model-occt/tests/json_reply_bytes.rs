@@ -1,12 +1,9 @@
 //! Pins the `lime_occt_tree` JSON text of open, apply, probe, and goto.
 //!
-//! The expected files are the raw replies on that OS and that Open CASCADE.
+//! The expected files are the raw replies on that OS for Open CASCADE 8.0.2.
 //! The mesh differs per platform, the same way `mesh_angle` keeps separate
-//! Windows soup hashes, and 8.0.2 numbers triangles in a different order from
-//! 7.9.2 (docs/plan-occt-8.md). Each `target_os` and each kernel has its own
-//! directory. A map compare would hide a key move, so the test matches the
-//! bytes. The 7.9.2 pins are the Watson recapture. The 8.0.2 pins are the
-//! preview job's replies, byte for byte.
+//! Windows soup hashes. A map compare would hide a key move, so the test matches
+//! the bytes. The pins are the 8.0.2 replies, byte for byte.
 
 use base64::Engine;
 use serde_json::Value;
@@ -47,8 +44,7 @@ fn call_tree(request: &str) -> String {
     reply
 }
 
-/// The linked kernel, as `lime_occt_stats` reports it (`7.9.2` or `8.0.2`). The workflow's
-/// `OCCT_VERSION` stays `7.9.2` on the preview job; the pin follows the library that answered.
+/// The linked kernel, as `lime_occt_stats` reports it. The pin is the 8.0.2 reply.
 fn bridge_version() -> String {
     let stats: Value = serde_json::from_str(&lime_model_occt::stats()).unwrap_or(Value::Null);
     stats
@@ -61,8 +57,6 @@ fn bridge_version() -> String {
 fn pin_dir(version: &str) -> &'static str {
     if version.starts_with("8.0") {
         "8.0.2"
-    } else if version.starts_with("7.9") {
-        "7.9.2"
     } else {
         panic!("Open CASCADE version {version:?} has no JSON pin");
     }

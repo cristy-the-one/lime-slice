@@ -22,6 +22,49 @@ const ON_CURVE_MM: f64 = 1e-3;
 /// Fine enough that a point on the curve is within `ON_CURVE_MM` of the sampled polyline.
 const CHORD_MM: f64 = 5e-4;
 
+/// The finer chord the box is checked against: a fifth of the chord the test meshes at.
+const SAMPLE_CHORD_MM: f64 = CHORD_MM / 5.0;
+
+/// How far a box may stop short of a sampled surface point: the f32 rounding of a coordinate near 25 mm (2e-6 mm) with
+/// room to spare, and fifty times under the chord.
+const BOX_SHORT_MM: f64 = 1e-5;
+
+/// The part box of the geometry alone reaches every sampled point of the surface. The node is written as a LIMEBREP,
+/// which carries no triangulation, and opened quiet under its own key, so the box sees no mesh vertex. The sample is
+/// the display mesh of the original node at a fifth of the test's chord (finer again on curved faces): points on the
+/// surface that no box pass evaluated. A box more than 1e-5 mm short of one misses part of the shape. macOS 8.0.2's
+/// AddOptimal and the 5 x 5 grid stopped 0.051 mm short of this blend's high X (24.448979691836737); the knot-cell
+/// face pass is what reaches 24.5 there. On Windows, with AddOptimal and the grid switched off by hand, the face pass
+/// alone gave 24.500000000000004 and this check passed; with the face pass off too it gave 24.40437658167853 and failed.
+fn assert_box_covers_surface(what: &str, key: &str, node: i64) {
+    let saved = ok(json!({ "call": "export", "key": key, "node": node, "format": "brep" }));
+    let bare = format!("{key}-box");
+    ok(json!({ "call": "open", "key": bare, "dataB64": saved["bytesBase64"], "quiet": true }));
+    let reply = ok(json!({ "call": "refs", "key": bare, "node": 0 }));
+    assert!(reply["meshBounds"].is_null(), "{what}: the reopened shape carries a mesh: {reply}");
+    ok(json!({ "call": "close", "key": bare }));
+    let bounds = reply["bounds"].as_array().expect("bounds");
+    let shown =
+        ok(json!({ "call": "goto", "key": key, "node": node, "chordMm": SAMPLE_CHORD_MM, "meshQuality": "display" }));
+    let positions = decode_f32(shown["display"]["positions"].as_str().unwrap_or_else(|| panic!("{what}: no display mesh")));
+    assert!(positions.len() >= 9, "{what}: an empty display mesh");
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for point in positions.chunks_exact(3) {
+        for axis in 0..3 {
+            low[axis] = low[axis].min(f64::from(point[axis]));
+            high[axis] = high[axis].max(f64::from(point[axis]));
+        }
+    }
+    println!("{what} bounds={bounds:?} display mesh low={low:?} high={high:?}");
+    for axis in 0..3 {
+        let box_low = bounds[axis].as_f64().unwrap();
+        let box_high = bounds[axis + 3].as_f64().unwrap();
+        assert!(box_low <= low[axis] + BOX_SHORT_MM, "{what} axis {axis}: box {box_low} starts after the surface {}", low[axis]);
+        assert!(box_high + BOX_SHORT_MM >= high[axis], "{what} axis {axis}: box {box_high} stops short of the surface {}", high[axis]);
+    }
+}
+
 /// The blend's or patch's own measure at its stations, as the op took it (debug builds: the `testLastFill` hook). Every
 /// edge must be inside the bounds at the op itself, not only after a Sew.
 fn assert_op_time(case_name: &str, continuity: &str) {
@@ -1467,7 +1510,9 @@ fn blend_meets_g1_between_concentric_elliptical_faces() {
     assert!(reply.get("error").is_none(), "elliptical faces must meet g1: {reply}");
     assert_eq!(reply["solid"], json!(false), "a blend is a sheet until it is sewn");
     assert_op_time(case_name, "g1");
+    assert_box_covers_surface("s5-blend-ellipse-g1 sheet", &key, 2);
     let sewn = finish_sheet(case_name, &key, 2, 3, true, 0.05);
+    assert_box_covers_surface("s5-blend-ellipse-g1 solid", &key, 3);
     check_opening(case_name, &key, 3, &sewn, &sides, false, None);
     ok(json!({ "call": "close", "key": key }));
 }
