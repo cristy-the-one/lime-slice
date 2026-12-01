@@ -68,12 +68,40 @@ export function rigGroup(rig: readonly RigMember[], pattern: string): RigMember[
   return rig.filter((row) => match(row.name));
 }
 
-function resolveAim(member: Member, aim: Aim, driven = false): Value | string {
+/**
+ * Why `object`'s slide cannot be keyed, or null when it can: a coupling drives it. A rack moves with its pinion
+ * (docs/plan-gear-kinds.md, stage 3), whichever end of the mesh it is; any other coupling's driven slide (a winch's
+ * load, a ratio's or a ratchet's driven end) moves with that coupling's driver. A clutch's driven side slips, so it
+ * may be keyed. A slide that only drives (a tappet that lifts its valve) is keyed in mm and carries its train.
+ */
+export function slideDriven(assembly: Assembly, object: string, nameOf: (id: string) => string): string | null {
+  const member = assembly.members.find((row) => row.object === object);
+  if (member?.joint?.kind !== "slide") return null;
+  for (const row of assembly.couplings ?? []) {
+    if (row.kind === "clutch") continue;
+    if (row.rack && row[row.rack] === object) return "A slide moves with its pinion: key the pinion's angle.";
+    if (row.driven === object) {
+      // The part to key is the head of the chain: a driver that is driven in turn (a hinge drives a slide that drives
+      // this one) would be refused too.
+      let head = row.driver;
+      for (const seen = new Set([object, head]); ;) {
+        const up = (assembly.couplings ?? []).find((one) => one.kind !== "clutch" && one.driven === head);
+        if (!up || seen.has(up.driver)) break;
+        head = up.driver;
+        seen.add(head);
+      }
+      return `A slide driven by a coupling moves with ${nameOf(row.driver)}${head === row.driver ? "" : `, which ${nameOf(head)} drives`}: key ${nameOf(head)}.`;
+    }
+  }
+  return null;
+}
+
+function resolveAim(member: Member, aim: Aim, driven: string | null = null): Value | string {
   const joint = readJoint(member.joint);
   // A root moves only on a hinge of its own, on the plate (docs/plan-gear-kinds.md).
   if (!joint || (member.parent === null && joint.kind !== "hinge")) return "This part has no movable joint.";
-  // A rack's slide moves with its pinion (docs/plan-gear-kinds.md, stage 3): key the pinion. An uncoupled slide is keyed in mm.
-  if (joint.kind === "slide" && driven) return "A slide moves with its pinion: key the pinion's angle.";
+  // A slide a coupling drives moves with that coupling's driver (`slideDriven`). Any other slide is keyed in mm.
+  if (joint.kind === "slide" && driven) return driven;
   if (typeof aim === "object" && aim !== null && "reach" in aim) {
     if (member.parent === null) return "A root turns on the plate; it has no chain to reach with.";
     const from = aim.reach && "from" in aim.reach ? aim.reach.from : undefined;
@@ -88,7 +116,8 @@ function resolveAim(member: Member, aim: Aim, driven = false): Value | string {
   }
   let value: number | null = null;
   if (typeof aim === "number") value = aim;
-  else if (aim === "rest") value = 0;
+  // A slide rests at travel 0, or at the limit nearest it when its limits leave 0 out; a hinge rests at 0.
+  else if (aim === "rest") value = joint.kind === "slide" ? Math.min(joint.max ?? Infinity, Math.max(joint.min ?? -Infinity, 0)) : 0;
   else if (aim === "aligned") value = alignedHinge(member);
   else if (aim === "min") value = joint.min ?? null;
   else if (aim === "max") value = joint.max ?? null;
@@ -321,7 +350,9 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     const assigned = new Set(explicit.flatMap(([pattern]) => rigGroup(rig, pattern).map((row) => row.object)));
     const items: [string, Aim][] = [];
     // A gear train rests through its lead alone: the others follow it (docs/plan-gear-coupling.md). A slide at rest is travel 0, unless a coupling drives it.
-    if (key.rest) for (const row of rig) if (row.joint && !assigned.has(row.object) && !followers.has(row.object) && !(row.joint.kind === "slide" && trainOf(original, row.object).has(row.object))) items.push([row.name, "rest"]);
+    // A slide in a coupling rests only when the script keys it: one the script never names holds its train where it
+    // stands at a rest key, as it did before such a slide could be keyed (7.9.0).
+    if (key.rest) for (const row of rig) if (row.joint && !assigned.has(row.object) && !followers.has(row.object) && !(row.joint.kind === "slide" && trainOf(original, row.object).has(row.object) && (slideDriven(original, row.object, rigName) !== null || !named.has(row.object)))) items.push([row.name, "rest"]);
     items.push(...explicit);
     for (const [pattern, aim] of items) {
       const matched = rigGroup(rig, pattern);
@@ -331,7 +362,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         // A ratchet's click is set by its wheel (docs/plan-coupling-kinds.md, stage 3): key the wheel.
         const clicked = (original.couplings ?? []).find((one) => one.click?.object === row.object);
         if (clicked) { issue(`${row.name}: a click moves with its ratchet: key the ratchet.`); continue; }
-        const value = resolveAim(member, aim, member.joint?.kind === "slide" && trainOf(original, row.object).has(row.object));
+        const value = resolveAim(member, aim, slideDriven(original, row.object, rigName));
         if (typeof value === "string") { issue(`${row.name}: ${value}`); continue; }
         if (value.kind === "reach" && !poseChain([original], row.object).size) { issue(`${row.name}: no jointed chain can reach.`); continue; }
         if (value.kind === "reach" && value.from && !poseChain([original], row.object).has(rig.find((other) => other.name === value.from)?.object ?? "")) { issue(`${row.name}: Reach stops at a part of this chain.`); continue; }

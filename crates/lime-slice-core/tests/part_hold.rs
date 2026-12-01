@@ -236,6 +236,48 @@ fn a_box_on_the_belt_stands_on_itself() {
     assert!(part.unheld_mm < 0.01 * part.part_mm, "{part:?}");
 }
 
+/// A plain box on a flat bed has nothing in the air. The Toughness blend
+/// prints 3D gyroid, combined: every other layer twice as tall. The check read
+/// those beads against the layer just under them, which has walls only, and
+/// counted the combined infill as standing on nothing: 21 % of the part beads
+/// of this box on main. What is left is top skin crossing the gaps of the
+/// infill under it, which the check names as bridged. (Speed at these layers
+/// combines nothing: its cap is three quarters of the nozzle.)
+#[test]
+fn a_box_on_a_bed_stands_on_itself() {
+    let stl = profile_stl(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 20.0);
+    let extra = json!({
+        "blend": { "mode": "single", "strategy": "toughness" },
+        "includePreview": true,
+        "partHold": true,
+    });
+    let response = slice_request(&request(&stl, extra), Job::default()).unwrap();
+    assert!(response.sanity.ok, "{:?}", response.sanity.notes);
+    // The case this test is for: beads taller than their layer.
+    let tall = response
+        .layers
+        .iter()
+        .flat_map(|l| &l.paths)
+        .filter(|p| p.kind == "sparse" && p.bead_height > 0.3)
+        .count();
+    assert!(tall > 20, "{tall} combined sparse paths");
+    let part = response.part_hold.expect("asked for partHold");
+    assert!(part.part_mm > 10000.0, "{part:?}");
+    assert!(part.unheld_mm < 0.05 * part.part_mm, "{part:?}");
+    assert!(
+        part.unheld_mm - part.bridged_mm < 0.01 * part.part_mm,
+        "{part:?}"
+    );
+    // Combined gyroid touches the gyroid two layers down only in places: what
+    // is left of it between those places is short bridged runs.
+    assert!(
+        part.worst_layers
+            .iter()
+            .all(|l| l.kind != "sparse" || l.bridged_mm > 0.85 * l.mm),
+        "{part:?}"
+    );
+}
+
 /// Every extruding move under `; TYPE:BRIDGE`, as its layer and length.
 fn bridge_moves(gcode: &str) -> Vec<(usize, f64)> {
     let (mut layer, mut bridge) = (0, false);

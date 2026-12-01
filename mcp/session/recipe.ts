@@ -6,7 +6,9 @@ import { randomUUID } from "node:crypto";
 import { plainModelError } from "../../src/app/model-error.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 import { evaluateMember, memberFields, memberPose, samePose } from "../../src/assembly.ts";
-import { relativePose } from "../../src/model-space.ts";
+import { applyPose, IDENTITY_POSE, posedBounds, relativePose, seatLift, thenPose } from "../../src/model-space.ts";
+import { closeCracks, edgeReport } from "../../src/mesh-check.ts";
+import { meshVolume } from "../../src/interference.ts";
 import { formatMm } from "../../src/model-plane.ts";
 import { editRequest } from "../../src/model-request.ts";
 import { solidView } from "./sheet.ts";
@@ -31,7 +33,7 @@ import { builtText, unreadKeys } from "../../src/recipe/host.ts";
 import { budgetOf } from "./plugin.ts";
 import { DEFAULT_LIMITS, lfOnly, RecipeHost, recipeCrateDir, recipeDataFile, recipeDataMissing, recipeSourceFile, type RecipeCallSite, type RecipeData, type RecipeReply } from "../recipe.ts";
 import type { RecipeLimits } from "../../src/recipe/host.ts";
-import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
+import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePartRef, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode } from "../../src/recipe/nested.ts";
 import type { PluginPins } from "../../src/model-tree.ts";
@@ -137,6 +139,42 @@ function refusedAt(guess: number, reason: string, refused: { line: number; reaso
   if (same.some((row) => row.line === guess)) return guess;
   if (refused.length === 1) return refused[0]!.line;
   return guess;
+}
+
+/** A refusal that left a piece out of the part: a fuse standing apart from it, or only touching it. */
+const PIECE_LEFT_OUT = /would add a (separate (body|piece)|body that only touches)/;
+
+/**
+ * The fuses refused earlier on part `id` for leaving a piece out (`PIECE_LEFT_OUT`), as the sentence that leads a failed
+ * commit, or empty. Such a fuse is refused in its place; a run that does not read its reply goes on without the piece,
+ * and the commit may then fail on faces that piece was to cover, its own sentence naming only those. The host cannot
+ * tell a recipe that ignored the refusal from one that fell back on another step (lust marks `let _ =`, `.is_err()`
+ * and a `match` alike as unread), so the lead names them as a possibility, never as the cause.
+ */
+export function skippedOn(refused: readonly { id: number; tool: string; line: number; reason: string }[], on: ReadonlyMap<number, string | null>, id: string): string {
+  const rows = refused.filter((row) => (row.tool === "model_apply" || row.tool === "model_apply_batch") && on.get(row.id) === id && PIECE_LEFT_OUT.test(row.reason));
+  if (!rows.length) return "";
+  const listed = rows.slice(0, 3).map((row) => `line ${row.line} ${row.tool} (${row.reason.replace(/\.$/, "")})`).join("; ");
+  const more = rows.length > 3 ? `, and ${rows.length - 3} more in refused` : "";
+  return `${rows.length === 1 ? "This step was" : "These steps were"} refused earlier on ${id}, so ${rows.length === 1 ? "its piece is" : "their pieces are"} not in it: ${listed}${more}. Unless the recipe built ${rows.length === 1 ? "that piece" : "those pieces"} another way, a piece left out can leave the faces it was to cover open. `;
+}
+
+/**
+ * A mesh part's box in model space, as it stands on its seat at its model pose, and the volume it encloses there (a
+ * scaled pose scales it); null for no mesh. A mesh that does not close encloses no volume: `open` gives its open edges
+ * instead, as model_check counts them.
+ */
+function meshBox(part: PlateObject): { bounds: { min: number[]; max: number[] }; volumeMm3?: number; open?: number } | null {
+  if (part.source.length < 9) return null;
+  const pose = thenPose(seatLift(part.seatMm), part.modelPose);
+  const placed = new Float32Array(part.source.length);
+  for (let i = 0; i + 2 < part.source.length; i += 3) placed.set(applyPose(pose, [part.source[i]!, part.source[i + 1]!, part.source[i + 2]!]), i);
+  const box = posedBounds(placed, IDENTITY_POSE);
+  if (!box) return null;
+  const r = (v: number) => Math.round(v * 1e4) / 1e4;
+  const edges = edgeReport(closeCracks(placed), 0);
+  const open = edges.open + edges.nonManifold;
+  return { bounds: { min: box.min.map(r), max: box.max.map(r) }, ...(open > 0 ? { open } : { volumeMm3: r(meshVolume(placed)) }) };
 }
 
 export { budgetOf } from "./plugin.ts";
@@ -394,6 +432,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   };
   /** The arguments of each refused call, by call id: what a harvested lesson is about (I13). */
   const refusedArgs = new Map<number, Record<string, unknown>>();
+  /** The part each refused call named, by call id: a commit that fails names the steps the run went past on it. */
+  const refusedOn = new Map<number, string | null>();
   let applied = 0;
   /** The first step id each touched part's tree would give the run: what a rollback drops. */
   const firstNew = new Map<string, number>();
@@ -495,8 +535,23 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       if (target && target !== objectArg && !created.includes(target)) {
         return { ok: false, error: `A recipe can change only the part it was given and the parts it made; ${target} is neither. Pass it as object to run on it.` };
       }
+      // A read of a second part (measure {to}) reaches no further than a change does.
+      if (site.tool === "measure" && typeof site.args.to === "string") {
+        const named = resolvePartRef(this.objects, site.args.to);
+        const other = "id" in named ? named.id : site.args.to;
+        if (other !== objectArg && !created.includes(other)) {
+          return { ok: false, error: `A recipe can read only the part it was given and the parts it made; ${site.args.to} is neither. Pass it as object to run on it.` };
+        }
+      }
     }
     if (site.tool !== "solid_new") touch(typeof site.args.object === "string" ? site.args.object : this.selected);
+    // --- 7.9.1. `s.bounds` of a mesh part (an STL given as object): a mesh has no Model history to describe, but it
+    // has a box. The reply is that box in model space, as the part stands, and its volume; faces and edges need a solid.
+    if (site.tool === "model_describe") {
+      const target = this.find(typeof site.args.object === "string" ? site.args.object : this.selected ?? "");
+      const box = target && this.meshBlock(target) ? meshBox(target) : null;
+      if (box) return { ok: true, result: { ok: true, mesh: true, ...box, frame: "model", note: `A mesh: its box${box.open ? `, and no volume: it does not close (${box.open} open edges)` : " and volume"}. Faces, edges and Model edits need a solid (a STEP file or solid_new).` } };
+    }
     // --- I21. How far along: the call count of the last run of this name stands in for the total.
     const about = this.recipeCallCounts.get(name);
     this.noteStage(`recipe ${name}: call ${site.id}${about !== undefined ? ` of about ${Math.max(about, site.id)}` : ""}, ${lineText(map, site.line)} (${site.tool})`);
@@ -513,6 +568,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     if (value.ok === false) {
       const { ok: _ok, reason, ...extra } = value;
       if (refusedArgs.size < 50) refusedArgs.set(site.id, site.args);
+      if (site.tool !== "solid_new") refusedOn.set(site.id, typeof site.args.object === "string" ? site.args.object : this.selected);
       // A composite op (a text, a pocket) that fails answers with the failed step's sentence, not a reason of its own.
       const failedStep = (extra as { failed?: { reason?: unknown } }).failed?.reason;
       return { ok: false, error: typeof reason === "string" ? reason : typeof failedStep === "string" ? failedStep : `${site.tool} was refused.`, extra };
@@ -886,7 +942,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       const undone = await rollback();
       for (const back of committedTouched) await commitOne(back);
       const why = String(committed.reason ?? "The commit was refused.");
-      return { ok: false, code: "recipe-commit", reason: `The recipe ran, but ${id} could not be committed to the plate: ${why} The run was taken back.`, object: id, metrics: out.done!.metrics, ...report, rolledBack: undone };
+      return { ok: false, code: "recipe-commit", reason: `${skippedOn(refused, refusedOn, id)}The recipe ran, but ${id} could not be committed to the plate: ${why} The run was taken back.`, object: id, metrics: out.done!.metrics, ...report, rolledBack: undone };
     }
     if (before !== undefined) committedTouched.push(id);
   }

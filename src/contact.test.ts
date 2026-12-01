@@ -3,7 +3,7 @@
  * every triangle pair, an arm turned until its face meets a stop's corner (the angle worked out by hand), the clearance
  * it leaves, the same answer twice, a train that follows, limits, and the refusals.
  */
-import { firstContact, meshDistance, pairClearance, triangleDistance, type ContactAnswer } from "./contact.ts";
+import { firstContact, meshDistance, meshDistanceWithin, pairClearance, triangleDistance, type ContactAnswer } from "./contact.ts";
 import { interference } from "./interference.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { solveAssembly, type Assembly, type Member } from "./assembly.ts";
@@ -83,6 +83,22 @@ check("triangles that pierce each other are 0 apart", triangleDistance([[0, 0, -
     worst = Math.max(worst, Math.abs(fast - slow));
   }
   check("the tree's distance is every pair's least", worst < 1e-9, worst);
+}
+// meshDistanceWithin answers meshDistance's number exactly when it is within the limit, and null past it: a turned
+// sphere swept past a cube at gaps on both sides of 0.05 mm, a touch, and a crossing.
+{
+  const ball6 = sphere(6, 16, 32);
+  let mismatches = 0, within = 0, beyond = 0;
+  for (let k = 0; k <= 40; k += 1) {
+    const pose = at(16.6 - 0.0004 * k * k, 5, 5, [k * 7, k * 3, k * 11]);
+    const full = meshDistance({ positions: ball6, pose }, { positions: cube, pose: IDENTITY_POSE });
+    for (const limit of [0.05, 0.5]) {
+      const bounded = meshDistanceWithin({ positions: ball6, pose }, { positions: cube, pose: IDENTITY_POSE }, limit);
+      if (full <= limit ? bounded !== full : bounded !== null) mismatches += 1;
+      if (full <= limit) within += 1; else beyond += 1;
+    }
+  }
+  check("meshDistanceWithin is meshDistance within the limit and null past it", mismatches === 0 && within > 0 && beyond > 0, { mismatches, within, beyond });
 }
 
 // --- An arm on a hinge turns until its top face meets a stop's corner.

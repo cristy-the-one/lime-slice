@@ -9,6 +9,11 @@
  *
  * With no crossing triangle, one part may still sit wholly inside the other; a ray from one of its corners says so,
  * and the answer is a `touch` with `nested`. The exact pass (a common volume through Open CASCADE) settles both.
+ *
+ * This pass's `touch` means only that the boxes meet and nothing crosses: two parts whose boxes overlap may still be
+ * far apart. Callers here act on crossings alone. `model_check {interference}` reports a touch to a person, so it also
+ * measures the meshes' least distance (`meshDistance` in src/contact.ts) and calls a pair farther apart than its
+ * tolerance clear (mcp/session/model.ts `meshInterference`).
  */
 import { applyPose, inversePose, posedBounds, thenPose, type Affine } from "./model-space.ts";
 

@@ -94,7 +94,7 @@ export const EXAMPLES: Record<string, Record<string, unknown>[]> = {
     { assembly: "Arm", format: "obj", chordMm: 0.05 },
     { assembly: "Arm", format: "pose" },
   ],
-  measure: [{ object: "obj_1", a: [0, 0, 0], b: [10, 0, 0], frame: "model" }, { object: "obj_1", faceA: 2, faceB: 3 }],
+  measure: [{ object: "obj_1", a: [0, 0, 0], b: [10, 0, 0], frame: "model" }, { object: "obj_1", faceA: 2, faceB: 3 }, { object: "obj_1", to: "obj_2" }],
   model_mass: [{ object: "obj_1" }, { object: "obj_3", part: true }, { object: "obj_2", about: "hinge" }, { object: "obj_2", about: { point: [0, 0, 120], axis: [1, 0, 0] }, density: 1.04 }],
   layer_summary: [{ job: "job_1" }],
   pose_animate: [{ object: "obj_2", plugin: "wave", fps: 10, longEdge: 320, out: { gif: "wave.gif" } }, { object: "obj_2", path: "escapement.rs", keep: { title: "Escapement motion", description: "Anchor rocks, escape wheel steps a tooth each beat." } }, { object: "obj_7", plugin: "escapement-motion", params: { wheel: "Escapement", anchor: "Pallets" } }, { object: "obj_4", plugin: "collet-slip", ignore: [["Collet", "Pin"]], partColours: { Collet: "#e07040" }, fit: ["Collet", "Pin"], out: { gif: "collet.gif" } }],

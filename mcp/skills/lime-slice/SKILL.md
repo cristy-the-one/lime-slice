@@ -77,9 +77,14 @@ API facts that bite:
   can't apply comes back as a **warning**. Read `warnings`. From 7.4.0 runs are **strict**: a refused `apply_later` step
   the recipe never reads fails and rolls back the run (handle `s.flush` / each result). `//! strict: false` was removed
   after 7.5.1 (a run that carries it is strict and gets one note); before 7.4.0, `//! strict: true` opts in.
+  Strict covers queued steps only: `let _ = s.apply(..)` of a fuse that stands apart is refused in its place, the run
+  goes on without the piece, and the reply lists it in `refused` (with its gap). From 7.9.1 a commit that then fails
+  (open edges) lists such refused fuses first, as a possible cause: move the piece in by its gap plus a little overlap.
 - A bending path with a `profile` is always a **pipe-shell** sweep, and takes `caps`/`capStart`/`capEnd` `round` or
   `point` (+ `capLength` mm); round caps meet the pipe G1. Arcs: `sections` + `spine:{kind:"segments"}` with tangent
   arcs (reverse-curve radius > profile reach). `radius` = one number, a one-element list, or one per path point.
+- From 7.9.1 `s.bounds(&p)` answers a mesh part (an STL given as `object`) with its box in model space; faces,
+  edges and edits still need a solid. A recipe reads and changes only its `object` and the parts it made (O8).
 - `Part` is `{ object: String }` → `part.object.as_str()` for a tool's `object` arg.
 - `Json::at("a.0.b")` → `Option<&Json>`; chain `.and_then(|j| j.as_f64())`, `.as_f64s()`, `.as_str()`. `s.log(&format!("{:?}", j))` to see a reply's shape.
 - Booleans are `fuse | cut | common` everywhere. `mirror` and `pattern` repeat a sweep whole.
@@ -142,7 +147,7 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
 - `pose_animate {object, path}` **without `out`** = free collision check of every frame (warnings: pair, frames).
   Iterate params until warnings are empty, then export `out:{gif, frames}`, `fit:{min,max}`, `longEdge`.
 - Keep with `keep:{title, description}`. Member names written literally become required members — take them as text params.
-- From 7.7.0 a slide can be keyed (mm), dragged and reached.
+- From 7.7.0 a slide can be keyed (mm), dragged and reached. From 7.9.1 a slide that drives a coupling (a tappet coupled to its valve) is keyed too and carries its train; only a slide a coupling drives (a rack, a winch's load, a ratio's driven end) is refused, with the part to key instead.
 - From 7.7.0 a loop is `model_place {loop}` (or `close_loop`): a pin, or a line with `along`. Turning one joint moves the others.
 - `motion_run` drives a loop: one joint is integrated and the others follow. The pins are frictionless and the links are rigid.
 - A reach stops at `from`, or at a joint keyed in that frame; with neither, it climbs to the first fixed part.
@@ -159,7 +164,8 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
   `plate-assembled` or `plate-print`; `format` is `step`, `stl`, `3mf`, `obj`, `glb` or `pose` (the scope limits
   which). In the app: **File → Export…** (Ctrl+Shift+E). `model_export_step` / `pose_export` still work, same bytes.
 - Slice: `machine_list` → `machine_select {printerId:"ideaformer-ir3-v2", filamentId:"lime-pla", nozzleMm:0.4}` →
-  `object_select` → `slice_start {wait:true}` → `gcode_summary` (read `standsOnNothing`) → `settings_apply {supports:true}`
+  `object_select` → `slice_start {wait:true}` → `gcode_summary` (read `standsOnNothing`: `unheldMm` minus `bridgedMm`
+  is what hangs; `worstLayers` names the layers and bead kinds it comes from) → `settings_apply {supports:true}`
   if needed → `gcode_export {name}`. Nothing is ever sent to a printer.
 - In the app (7.4.0): **Calibrate** is a Prepare rail button (towers for pressure advance, flow, temperature,
   retraction); **Printers** is a top-bar menu beside File (printer, filament, library, machine settings), also opened
