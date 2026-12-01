@@ -1670,7 +1670,7 @@ BuiltPiece build_one_piece(
             surface = new Geom_BSplineSurface(grid, uk, vk, um, vm, deg_u, deg_v);
         }
     } catch (const Standard_Failure& failure) {
-        error = failure_text(failure) ? failure_text(failure) : "Open CASCADE could not fill this opening.";
+        error = failure.what() ? failure.what() : "Open CASCADE could not fill this opening.";
         return {};
     }
 
@@ -2420,7 +2420,7 @@ TopoDS_Shape fill_hermite_blend(
                 surface = new Geom_BSplineSurface(grid, uk, vk, um, vm, deg_u, deg_v);
             }
         } catch (const Standard_Failure& failure) {
-            error = failure_text(failure) ? failure_text(failure) : "Open CASCADE could not bridge these edges.";
+            error = failure.what() ? failure.what() : "Open CASCADE could not bridge these edges.";
             return {};
         }
         BRepBuilderAPI_MakeFace maker(surface, 1e-7);

@@ -1,4 +1,4 @@
-//! Organic surfaces Milestone S6: `Op::NurbsSurface` on Open CASCADE 7.9.2.
+//! Organic surfaces Milestone S6: `Op::NurbsSurface` on Open CASCADE.
 //! An 8×8 bicubic sheet, its health, the commit time, refusals, and Sew / Thicken / TrimSplit.
 
 #![cfg(lime_occt)]

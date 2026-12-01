@@ -78,7 +78,7 @@ The workspace `license` field is MIT.[^cargo]
 
 The CI step "New engine dependencies stay MIT or Apache-2.0" fails if `cargo tree -p lime-mcp-engine` matches `GPL`, `AGPL`, or `SSPL`, with the message "a GPL-family licence is not allowed". The same step fails if `cargo tree -p lime-sim` matches `GPL`, `AGPL`, `SSPL`, or `LGPL`, with "a GPL-family licence is not allowed on the stress solver".[^ci]
 
-Open CASCADE is the exception that is shipped, not linked into the slicer. `third_party/occt/NOTICE.md` says OCCT 7.9.2 is LGPL-2.1 with the Open CASCADE exception 1.0, the slicer does not link those libraries, the modeling crate loads them when `OCCT_ROOT` is set, and the rest of Lime Slice remains MIT.[^notice] The sketch solver's header says it is not PlaneGCS or FreeCAD, so the app stays MIT plus the dynamically linked OCCT.[^solve]
+Open CASCADE is the exception that is shipped, not linked into the slicer. `third_party/occt/NOTICE.md` says OCCT 8.0.2 is LGPL-2.1 with the Open CASCADE exception 1.0, the slicer does not link those libraries, the modeling crate loads them when `OCCT_ROOT` is set, and the rest of Lime Slice remains MIT.[^notice] The sketch solver's header says it is not PlaneGCS or FreeCAD, so the app stays MIT plus the dynamically linked OCCT.[^solve]
 
 # Network
 

@@ -392,33 +392,7 @@ fn a_spline_through_250_points_keeps_its_wall() {
     if !has_occt() {
         return;
     }
-    let through: Vec<[f64; 3]> = (0..250)
-        .map(|i| {
-            let z = i as f64;
-            let micron = |v: f64| (v * 1e6).round() / 1e6;
-            [
-                micron(8.0 * (z / 15.0).sin()),
-                micron(6.0 * (z / 11.0).sin()),
-                z,
-            ]
-        })
-        .collect();
-    let pipe = |caps: Option<&str>, cap_length: Option<f64>| {
-        capped(
-            json!({
-                "kind": "sweep",
-                "op": "fuse",
-                "sections": [{
-                    "origin": [0.0, 0.0, 0.0],
-                    "turn": [0.0, 0.0, 0.0],
-                    "profile": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]]
-                }],
-                "spine": { "kind": "spline", "through": through }
-            }),
-            caps,
-            cap_length,
-        )
-    };
+    let pipe = spline_250_pipe;
     let (bare, _) = volume_of("wall-spline250-bare", pipe(None, None));
     let (one, wall) = volume_of("wall-spline250-point-1", pipe(Some("point"), Some(1.0)));
     let (two, _) = volume_of("wall-spline250-point-2", pipe(Some("point"), Some(2.0)));
@@ -432,4 +406,53 @@ fn a_spline_through_250_points_keeps_its_wall() {
         (wall_alone - bare).abs() <= 2e-4 * bare,
         "the 250-point spline's capped wall: {wall_alone} mm³, want the bare pipe's {bare} mm³"
     );
+}
+
+/// The 4 mm square swept along the spline through 250 points of `a_spline_through_250_points_keeps_its_wall`.
+fn spline_250_pipe(caps: Option<&str>, cap_length: Option<f64>) -> Value {
+    let through: Vec<[f64; 3]> = (0..250)
+        .map(|i| {
+            let z = i as f64;
+            let micron = |v: f64| (v * 1e6).round() / 1e6;
+            [micron(8.0 * (z / 15.0).sin()), micron(6.0 * (z / 11.0).sin()), z]
+        })
+        .collect();
+    capped(
+        json!({
+            "kind": "sweep",
+            "op": "fuse",
+            "sections": [{
+                "origin": [0.0, 0.0, 0.0],
+                "turn": [0.0, 0.0, 0.0],
+                "profile": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]]
+            }],
+            "spine": { "kind": "spline", "through": through }
+        }),
+        caps,
+        cap_length,
+    )
+}
+
+/// The part box finds an extreme inside one knot span of a long face. The bare pipe's wall dips to z = -0.181495863 at
+/// the section corner (2, -2), v = 0.0036 of 283.27, inside the first of the wall's knot spans along the spine (0 to
+/// 0.01): the sweep leaves the flat start face there (on 7.9.2 and 8.0.2 alike). 7.9.2's AddOptimal found it
+/// (-0.18149596); on 8.0.2 AddOptimal and a 5 x 5 grid of Newton starts over the whole face found -0.0031146. The dip is
+/// on the corner edge the two wall faces share, and the edge-span pass finds it: with that pass off the face pass alone
+/// reaches -0.16388 (Newton on each face stops at the face's border), and this test fails. Opened quiet, so the shape
+/// carries no mesh and the box is the geometry's alone.
+#[test]
+fn the_box_finds_the_dip_inside_the_first_knot_span() {
+    if !has_occt() {
+        return;
+    }
+    let key = "box-spline250-bare";
+    let opened = call(json!({ "call": "open", "key": key, "feature": spline_250_pipe(None, None), "quiet": true }));
+    assert!(opened.get("error").is_none(), "{opened}");
+    let refs = call(json!({ "call": "refs", "key": key, "node": 0 }));
+    assert!(refs.get("error").is_none(), "{refs}");
+    let low_z = refs["bounds"][2].as_f64().expect("bounds");
+    println!("BOX spline 250 bare: low z {low_z:.9} (the wall's dip is -0.181495863)");
+    assert!(low_z <= -0.181495863 + 1e-6, "the box stops at z = {low_z}, short of the wall's dip at -0.181495863");
+    assert!(low_z >= -0.181495863 - 1e-4, "the box reaches z = {low_z}, below anything on the pipe");
+    call(json!({ "call": "close", "key": key }));
 }

@@ -20,10 +20,14 @@
 
 #include <BRepTools_History.hxx>
 #include <Standard_ErrorHandler.hxx>
-
-#include "occt_compat.h"
+#include <NCollection_HArray1.hxx>
+#include <NCollection_HSequence.hxx>
 
 namespace lime_occt {
+
+// Open CASCADE 8.0's handle templates. The names are ours.
+using ShapeSequence = NCollection_HSequence<TopoDS_Shape>;
+using PntHArray1 = NCollection_HArray1<gp_Pnt>;
 
 /// The continuity bounds, in one place: what a patch, a blend and a G2 fillet are built to, and what model_check
 /// {surfaces:true} classes an edge by. G0: the gap is under kContinuityGapMm. G1: G0 and the oriented normals meet within

@@ -34,6 +34,11 @@
 #include <cstddef>
 #include <cstring>
 #include <mutex>
+
+#include <OSD_SIGBUS.hxx>
+#include <OSD_SIGILL.hxx>
+#include <OSD_SIGSEGV.hxx>
+#include <Standard_NumericError.hxx>
 #endif
 
 namespace lime_occt {
@@ -142,7 +147,35 @@ void on_fault(int signal, siginfo_t* info, void* context) {
         sigaddset(&unblock, signal);
         pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
         // Jumps to the nearest OCC_CATCH_SIGNALS, which throws the failure as a C++ exception from there.
-        lime_occt::abort_occt_signal(signal, lime_occt::kInternalError, t_jumping);
+        // Open CASCADE 8.0: Abort stores the failure and longjmps, so it does not return. The flag is
+        // cleared first, while it stayed set through the failure object's construction.
+        const char* text = lime_occt::kInternalError;
+        switch (signal) {
+        case SIGSEGV: {
+            OSD_SIGSEGV failure(text);
+            t_jumping = false;
+            Standard_ErrorHandler::Abort(failure);
+            break;
+        }
+        case SIGBUS: {
+            OSD_SIGBUS failure(text);
+            t_jumping = false;
+            Standard_ErrorHandler::Abort(failure);
+            break;
+        }
+        case SIGILL: {
+            OSD_SIGILL failure(text);
+            t_jumping = false;
+            Standard_ErrorHandler::Abort(failure);
+            break;
+        }
+        default: {
+            Standard_NumericError failure(text);
+            t_jumping = false;
+            Standard_ErrorHandler::Abort(failure);
+            break;
+        }
+        }
     }
     for (size_t i = 0; i < sizeof kSignals / sizeof kSignals[0]; ++i) {
         if (kSignals[i] != signal) {

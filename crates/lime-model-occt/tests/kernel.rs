@@ -257,7 +257,7 @@ fn box_faces_edges_and_distance(json: &Value) {
     let stats = parse(&lime_model_occt::stats());
     let version = stats["version"].as_str().unwrap_or("");
     assert!(
-        version.starts_with("7.9") || version.starts_with("8.0"),
+        version.starts_with("8.0"),
         "{stats}"
     );
 

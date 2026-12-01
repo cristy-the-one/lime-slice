@@ -299,6 +299,7 @@ extern "C" {
     pub(super) fn lime_tree_check(shape: *const RawShape, out: *mut c_int);
     pub(super) fn lime_tree_surfaces(shape: *const RawShape) -> *mut c_char;
     pub(super) fn lime_tree_bounds(shape: *const RawShape, out: *mut f64) -> c_int;
+    pub(super) fn lime_tree_mesh_extent(shape: *const RawShape, out: *mut f64) -> c_int;
     pub(super) fn lime_tree_scale(
         from: *const RawShape,
         factor: f64,
@@ -632,6 +633,7 @@ extern "C" {
     pub(super) fn lime_tree_counts(shape: *const RawShape, solids: *mut c_int, shells: *mut c_int);
     pub(super) fn lime_tree_face(shape: *mut RawShape, index: c_int, mid: *mut f64, area: *mut f64)
         -> c_int;
+    pub(super) fn lime_tree_face_normal(shape: *mut RawShape, index: c_int, out: *mut f64) -> c_int;
     pub(super) fn lime_tree_editable(shape: *const RawShape, error: *mut *mut c_char) -> c_int;
     pub(super) fn lime_tree_fingerprint(
         shape: *const RawShape,
