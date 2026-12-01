@@ -541,6 +541,13 @@ fn plate_hold(stls: &[String], order: &str) -> (PartHold, String) {
 
 /// The plate sliced with the check when `check`, and its G-code.
 fn plate_slice(stls: &[String], order: &str, check: bool) -> (Option<PartHold>, String) {
+    let response = plate_response(stls, order, json!({ "partHold": check }));
+    (response.part_hold, response.gcode)
+}
+
+/// A plate of `stls`, 90 mm apart along X, printed in `order`, with the
+/// request fields of `extra`.
+fn plate_response(stls: &[String], order: &str, extra: Value) -> lime_slice_core::SliceResponse {
     let objects: Vec<Value> = stls
         .iter()
         .enumerate()
@@ -573,7 +580,6 @@ fn plate_slice(stls: &[String], order: &str, check: bool) -> (Option<PartHold>, 
         "compare": false,
         "includePreview": false,
         "includeGcode": true,
-        "partHold": check,
         "objects": objects,
         "printOrder": order,
     });
@@ -581,10 +587,13 @@ fn plate_slice(stls: &[String], order: &str, check: bool) -> (Option<PartHold>, 
         body["sequentialGantryMm"] = json!(30.0);
         body["sequentialClearanceMm"] = json!(30.0);
     }
+    for (key, value) in extra.as_object().unwrap() {
+        body[key] = value.clone();
+    }
     let request: SliceRequest = serde_json::from_value(body).unwrap();
     let response = slice_request(&request, Job::default()).unwrap();
     assert!(response.sanity.ok, "{:?}", response.sanity.notes);
-    (response.part_hold, response.gcode)
+    response
 }
 
 /// On a plate printed one object at a time, the layer printed before the
@@ -650,4 +659,33 @@ fn the_check_leaves_the_gcode_alone() {
     assert_eq!(plain.gcode, checked.gcode);
     let wire = serde_json::to_value(&plain).unwrap();
     assert!(wire.get("partHold").is_none());
+}
+
+/// The support stability report on a plate printed one object at a time:
+/// the T's supports stand on the bed at its first layer, not on the box
+/// printed before it. The report read the box's top as the layer under
+/// them and called them unrested; both orders now report the same.
+#[test]
+fn supports_of_the_second_object_stand_on_the_bed() {
+    let box_20 = profile_stl(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 20.0);
+    let plate = [box_20, shelf_t()];
+    let report = |order: &str| {
+        plate_response(
+            &plate,
+            order,
+            json!({ "supports": true, "supportStability": true }),
+        )
+        .support_stability
+        .expect("asked for supportStability")
+    };
+    let together = report("all-at-once");
+    let apart = report("sequential");
+    assert!(together.support_mm > 0.0, "{together:?}");
+    assert_eq!(apart.unrested_layers, together.unrested_layers, "{apart:?}");
+    assert!(
+        (apart.unrested_mm - together.unrested_mm).abs() < 1e-6,
+        "all at once {:.2} mm, one at a time {:.2} mm",
+        together.unrested_mm,
+        apart.unrested_mm
+    );
 }
