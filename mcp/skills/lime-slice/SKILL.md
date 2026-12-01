@@ -147,7 +147,7 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
 - `pose_animate {object, path}` **without `out`** = free collision check of every frame (warnings: pair, frames).
   Iterate params until warnings are empty, then export `out:{gif, frames}`, `fit:{min,max}`, `longEdge`.
 - Keep with `keep:{title, description}`. Member names written literally become required members — take them as text params.
-- From 7.7.0 a slide can be keyed (mm), dragged and reached. From 7.9.1 a slide that drives a coupling (a tappet coupled to its valve) is keyed too and carries its train; only a slide a coupling drives (a rack, a winch's load, a ratio's driven end) is refused, with the part to key instead. No hinge 10 m away is needed.
+- From 7.7.0 a slide can be keyed (mm), dragged and reached. From 7.9.1 a slide that drives a coupling (a tappet coupled to its valve) is keyed too and carries its train; only a slide a coupling drives (a rack, a winch's load, a ratio's driven end) is refused, with the part to key instead.
 - From 7.7.0 a loop is `model_place {loop}` (or `close_loop`): a pin, or a line with `along`. Turning one joint moves the others.
 - `motion_run` drives a loop: one joint is integrated and the others follow. The pins are frictionless and the links are rigid.
 - A reach stops at `from`, or at a joint keyed in that frame; with neither, it climbs to the first fixed part.
