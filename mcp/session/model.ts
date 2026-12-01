@@ -34,6 +34,7 @@ import { typedDir, typedPoint, typedView } from "../../src/modeling/typed-view.t
 import { gearPairRows, gearsInTree } from "../../src/gear-pair.ts";
 import { CONTACT_MM, exactVerdict, interference, MESH_TOLERANCE_MM, SLIVER_MM3 } from "../../src/interference.ts";
 import { assemblyOf, drives, solveAssembly, type Assembly } from "../../src/assembly.ts";
+import { gapSentence } from "../../src/measure-gap.ts";
 import { firstContactSteps, KERNEL_CALLS, kernelContact, meshDistance, pairClearance, type ContactPart, type KernelVerdict } from "../../src/contact.ts";
 import { trainTurn } from "../../src/gear-train.ts";
 import { featureSolidInModel } from "../../src/model-features.ts";
@@ -90,7 +91,7 @@ const MODEL_TOOLS: Record<string, ObjectToolHandler> = {
     if (input.assembly === true) return s.exportAssemblyStep(obj, String(input.name), input.flat === true);
     return input.pieces === true ? s.exportPieceStep(obj, String(input.name)) : s.exportStep(obj, String(input.name));
   },
-  measure: (s, obj, input) => s.measure(obj, input),
+  measure: (s, obj, input) => (input.to !== undefined ? partGap(s, obj, input) : s.measure(obj, input)),
   model_mass: (s, obj, input) => modelMass(s, obj, input),
 };
 
@@ -572,15 +573,48 @@ async function placeUntil(this: Session, obj: PlateObject, input: Record<string,
  * The mesh pass over `obj`'s assembly. `toleranceMm` is how deep two meshes may overlap and still touch: model_check
  * {interference} gives the kernel's chord; the joint sweep keeps CONTACT_MM, since the exact pass measures what it finds.
  */
+/** A part's mesh at its model pose, as Pose and the interference check see it: a solid's kernel mesh, else the plate mesh on its seat. */
+function modelPlaced(part: PlateObject): { positions: Float32Array; pose: Affine } | null {
+  const solid = !!part.solid && part.solid.positions.length >= 9;
+  const positions = solid ? part.solid!.positions : part.source;
+  if (positions.length < 9) return null;
+  return { positions: positions instanceof Float32Array ? positions : new Float32Array(positions), pose: solid ? part.modelPose : thenPose(seatLift(part.seatMm), part.modelPose) };
+}
+
+/**
+ * `measure {object, to}`: the nearest gap between two parts at their model poses, in mm, by the same computation as the
+ * app's Measure between two parts ("Nearest gap", `meshDistance` over the two meshes). Parts whose meshes cross, or one
+ * inside the other, have no gap: `crossing` says so.
+ */
+function partGap(s: Session, obj: PlateObject, input: Record<string, unknown>): Record<string, unknown> {
+  const extra = ["a", "b", "faceA", "faceB", "frame"].filter((key) => input[key] !== undefined);
+  if (extra.length) return refuse("conflicting-arguments", `to measures the nearest gap to another part; give ${extra.join(", ")} without to, for points or faces of one part.`);
+  if (typeof input.to !== "string" || input.to === "") return refuse("bad-argument", "to is another part: its handle (obj_N) or its unique name.");
+  const resolved = resolvePartRef(s.objects, input.to);
+  if ("refusal" in resolved) return resolved.refusal;
+  const other = s.find(resolved.id);
+  if (!other) return refuse("no-object", `No part ${input.to} on the plate.`, undefined, NEXT.plate);
+  if (other.id === obj.id) return refuse("bad-argument", "to names the same part; measure {object, a, b} or {faceA, faceB} measures within one part.");
+  const a = modelPlaced(obj), b = modelPlaced(other);
+  if (!a || !b) return refuse("bad-argument", `${shownName((a ? other : obj).name)} has no mesh to measure.`);
+  const names = [shownName(obj.name), shownName(other.name)];
+  const crossed = interference(a, b, { toleranceMm: MESH_TOLERANCE_MM });
+  if (crossed.verdict === "crossing" || crossed.nested) {
+    return { ok: true, object: obj.id, to: other.id, names, gapMm: 0, crossing: true, frame: "model", text: `${names[0]} and ${names[1]} overlap: no gap. model_check {interference, exact} measures the shared volume.` };
+  }
+  const gap = meshDistance(a, b);
+  // As the app says it: a solid with a curved face is meshed to within the chord.
+  const curved = [obj, other].some((part) => !!part.solid?.faces.some((face) => face.kind !== "plane"));
+  return { ok: true, object: obj.id, to: other.id, names, gapMm: Math.round(gap * 1e4) / 1e4, frame: "model", text: gapSentence(gap, curved ? MESH_TOLERANCE_MM : undefined) };
+}
+
 function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT_MM): Record<string, unknown> {
   const assembly = assemblyOf(this.liveAssemblies(), obj.id);
   if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
   const members = assembly.members.flatMap((row) => {
     const part = this.find(row.object);
-    if (!part) return [];
-    const solid = !!part.solid && part.solid.positions.length >= 9;
-    const positions = solid ? part.solid!.positions : part.source;
-    return positions.length >= 9 ? [{ part, positions: positions instanceof Float32Array ? positions : new Float32Array(positions), pose: solid ? part.modelPose : thenPose(seatLift(part.seatMm), part.modelPose) }] : [];
+    const placed = part ? modelPlaced(part) : null;
+    return part && placed ? [{ part, ...placed }] : [];
   });
   const pairs: Record<string, unknown>[] = [];
   let clear = 0;

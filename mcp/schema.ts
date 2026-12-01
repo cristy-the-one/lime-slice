@@ -2225,7 +2225,7 @@ export const TOOLS: ToolSpec[] = [
         minWallMm: { type: "number", minimum: 0.1, maximum: 20, description: "Thinnest wall to accept. Default twice the nozzle." },
         surfaces: { type: "boolean", description: "Also continuity counts (g0, g1, g2, gaps), surface health, and sharp vertices. detail: true lists every sampled edge, the worst first, up to 256. When surfaces cannot be read, surfaces says why." },
         detail: { type: "boolean", description: "With surfaces: list every sampled edge. Without it, only the counts." },
-        interference: { type: "boolean", description: "Instead: every pair of the assembly's parts at their assembled poses, clear, touch or crossing, by the mesh pass. A touch is two parts in contact: their meshes come within toleranceMm (0.05 mm, the kernel's mesh chord) of each other, the gap given as gapMm, or overlap no deeper than that (faces that touch in the solids, an axle in a hole of its size, overlap that much in their meshes). Parts farther apart than toleranceMm are clear, counted in clearPairs and not listed, however close their boxes. Example: model_check {object:\"Pin\", interference:true}." },
+        interference: { type: "boolean", description: "Instead: every pair of the assembly's parts at their assembled poses, clear, touch or crossing, by the mesh pass. A touch is two parts in contact: their meshes come within toleranceMm (0.05 mm, the kernel's mesh chord) of each other, the nearest gap given as gapMm (as measure {object, to} gives it), or overlap no deeper than that (faces that touch in the solids, an axle in a hole of its size, overlap that much in their meshes). Parts farther apart than toleranceMm are clear, counted in clearPairs and not listed, however close their boxes. Example: model_check {object:\"Pin\", interference:true}." },
         exact: { type: "boolean", description: "With interference: each pair the mesh pass did not clear, touches included, measured by the kernel's common volume; under 0.01 mm³ is a touch." },
         crossingsOnly: { type: "boolean", description: "With interference: omit touches; unmeasured pairs stay." },
         sweep: { type: "object", additionalProperties: false, description: "Instead: first hinge angle that crosses a fixed part. A coupled hinge turns its gear train with it (train in the reply); limits are left out. At most 1000 angles, then bisection to tolerance. Pairs that already cross where the hinge stands (a press or friction fit) are left out and listed in ignored. A long sweep answers with a job: slice_wait returns its result, slice_cancel stops it with the poses as they were.", properties: { from: { type: "number", description: "Degrees." }, to: { type: "number", description: "Degrees." }, step: { type: "number", minimum: 0.01, description: "Degrees, default 5, from 0.01." }, tolerance: { type: "number", minimum: 0.001, maximum: 45, description: "Degrees the crossing is pinned to. Default 0.5. The reply's sweep.tolerance is the precision reached: the step when it is already finer." }, ignore: { type: "array", items: { type: "array", minItems: 2, maxItems: 2, items: { type: "string" } }, description: "Pairs of parts to leave out, [[a, b], ...], in either order: fits meant to cross that the start pose does not show." } } },
@@ -2473,7 +2473,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "measure",
-    description: "Distance in millimetres between two points or two faces.",
+    description: "Distance in millimetres between two points or two faces of one part, or with to, the nearest gap between two parts. to (another part's handle or unique name) answers gapMm and the sentence the app's Measure gives between two parts (\"Nearest gap 0.35 mm.\"): the least distance between the two meshes at their model poses, as Pose and model_check {interference} place them, with the mesh chord said when a curved face was meshed. Parts that overlap have no gap: crossing:true, gapMm 0. to takes no points, faces or frame.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2484,6 +2484,7 @@ export const TOOLS: ToolSpec[] = [
         faceA: { type: "integer", minimum: 0 },
         faceB: { type: "integer", minimum: 0 },
         frame: { enum: ["model", "workplane"] },
+        to: { type: "string", minLength: 1, description: "Another part, by handle or unique name: the nearest gap between the two, in mm (gapMm), at their model poses." },
       },
     },
   },
