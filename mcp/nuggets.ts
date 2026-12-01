@@ -160,6 +160,38 @@ const TECHNIQUE_LESSONS: readonly (Lesson & { words: string })[] = [
 ];
 
 /**
+ * Modeling lessons from three sessions on 2026-12-01: an engine, a lever press, and a fidget toy. Same shape as the
+ * technique lessons, numbered on down from them. `words` are search words that are not already in the sentence.
+ */
+const ENGINE_LESSONS: readonly (Lesson & { words: string })[] = [
+  { n: -26, about: "attach", created: "2026-12-01", words: "model_place seated root", text: "Build every part of an assembly in one world frame and attach the child to its parent with zero offsets [0,0,0],[0,0,0]; joint pivots are then plain world numbers." },
+  { n: -27, about: "extrude", created: "2026-12-01", words: "profile tangent stadium", text: "The convex hull of two circles, as an exact loop of two lines and two arcs, makes crankcases, crank webs and counterweights, timing cases and cam lobes; keep it as an ingredient." },
+  { n: -28, about: "extrude", created: "2026-12-01", words: "eccentric formula dwell", text: "A cam lobe that is the hull of base circle rb and nose circle rn at centre distance c lifts a flat tappet by exactly max(rb, c*cos(t) + rn) - rb." },
+  { n: -29, about: "animation", created: "2026-12-01", words: "keyframe contact follow", text: "Key the tappet's lift, max(rb, c*cos(t) + rn) - rb per frame, and the flat tappet rides the cam lobe with no gap and no crossing." },
+  { n: -30, about: "boolean", created: "2026-12-01", words: "mushroom scuff", text: "A flat tappet's foot radius must exceed the contact offset c*sin(t) at the flank." },
+  { n: -31, about: "boolean", created: "2026-12-01", words: "big-end journal", text: "The connecting rod's cap bolts set the crank chamber radius, and the bore skirt needs a rod-clearance notch." },
+  { n: -32, about: "boolean", created: "2026-12-01", words: "disjoint shell kissing", text: "A fused piece must overlap the body: one that only comes near is a separate body and is refused; overlap every accessory piece." },
+  { n: -33, about: "model_check", created: "2026-12-01", words: "interference degree parked", text: "Check cam timing without an animation: park the tappets, turn the crank to each lift peak and run model_check; the lobe should overlap its tappet by the full lift." },
+  { n: -34, about: "sweep", created: "2026-12-01", words: "compressible pitch wire", text: "A rigid helix cannot shorten. Until the app has a spring part, make each coil a closed torus tilted at the helix angle." },
+  { n: -35, about: "coupling", created: "2026-12-01", words: "ratio fraction winch", text: "A spring of separate coils: fix the top coil, put coil 0 on the moving part, and couple the middle coils' slides at (N-1-k)/(N-1) of the travel; one driver can drive many couplings." },
+  { n: -36, about: "sweep", created: "2026-12-01", words: "pitch stack clearance", text: "A spring's tilted coil of wire diameter d and mean radius R at helix angle t spans d/cos(t) + 2R*sin(t) along the axis; choose the installed length so coils do not cross at full lift." },
+  { n: -37, about: "boolean", created: "2026-12-01", words: "order disjoint", text: "A part built from pieces must grow outward from its seed: every fuse has to touch what is already there, so fuse the bridging piece before a detached cheek." },
+  { n: -38, about: "extrude", created: "2026-12-01", words: "gable profilePlace", text: "Extrude on a turned plane works on an existing part: origin [0,y,0] with turn [90,0,0] gives U=X, V=Z and depth along -Y; use it for smooth tapered plates instead of stepped boxes." },
+  { n: -39, about: "recipe_run", created: "2026-12-01", words: "takeover handle", text: "Name parts before a recipe's first run: a rerun with object keeps the old names, and animations need unique member names." },
+  { n: -40, about: "recipe_run", created: "2026-12-01", words: "siblings leftover", text: "Rerun a multi-part recipe with object set to any part it made to replace all of them." },
+  { n: -41, about: "model_place", created: "2026-12-01", words: "follower driver", text: "A slider-crank: give the crosshead a slide joint and close the link to the lever with model_place {loop:{to, at, toAt}} at the pin points; key only the lever and the loop sets the link and the slide." },
+  { n: -42, about: "split", created: "2026-12-01", words: "anchor floor", text: "On a belt printer, design overhangs out or split the part; turning supports on did not hold long spans in one test." },
+  { n: -43, about: "extrude", created: "2026-12-01", words: "sink seam", text: "Stacked drafted extrudes that only meet at their faces leave edges where pieces meet along a line: overlap each band 0.02 mm into the one below, and merge consecutive bands with similar draft." },
+  { n: -44, about: "object_place", created: "2026-12-01", words: "lift centreX", text: "Print-in-place: place each part at the bed centre plus its assembled offset, with z at its assembled lowest point; notes about parts overlapping are then expected." },
+  { n: -45, about: "boolean", created: "2026-12-01", words: "clearance polygon", text: "Glued hex joint that printed well: peg 4.2 mm across flats, socket 4.5 (0.15 mm a side), 0.4 mm lead-in chamfer, with a shoulder as the glue stop." },
+  { n: -46, about: "boolean", created: "2026-12-01", words: "prepare snap", text: "Until the app has needles, hold a floating feature with thin cones fused to the part, from the bed up to it: tip 0.05 mm into the feature and under its beads, not beside them." },
+  { n: -47, about: "boolean", created: "2026-12-01", words: "pitch coupon", text: "Until the app has needles: a cone tip thinner than one bead (0.42 mm on a 0.4 nozzle) does not print thinner; about 3 mm apart is the plan's figure for a flat bed, not yet proven by a print." },
+  { n: -48, about: "model_place", created: "2026-12-01", words: "poseMember separately", text: "Joint pivots are part-frame numbers; in one world frame with attach offsets [0,0,0],[0,0,0] they equal world numbers. Do not pass frame together with joint." },
+  { n: -49, about: "model_check", created: "2026-12-01", words: "beltBuildSentence inspect", text: "Layers stack at 45° to the belt: the belt carries the part toward the plate's +Y, so the +Y end prints first and each new layer is laid toward −Y and up." },
+  { n: -50, about: "model_check", created: "2026-12-01", words: "overhangDeg warning", text: "Overhangs on a belt are faces more than 45° from the build direction, the way each new layer is laid toward −Y and up, not straight up." },
+];
+
+/**
  * Lessons that ship with the app, in every library: `nugget find` lists them beside a person's own (`shipped: true`),
  * and `get` reads them; they are not removed. Numbered 0 and down, so they never take a library lesson's number.
  * `words` are what a search for them would say, besides the sentence.
@@ -168,6 +200,7 @@ export const SHIPPED_LESSONS: readonly (Lesson & { words: string })[] = [
   // --- docs/plan-native-recipes.md 7.1, the queued booleans.
   { n: 0, about: "apply", created: "2026-11-09", words: "slow speed fast many batch queue queued loop booleans", text: "Many applies on one part build fast when nothing reads the part between them. Move faces_find, measure and section out of the loop." },
   ...TECHNIQUE_LESSONS,
+  ...ENGINE_LESSONS,
 ];
 
 function lessonsPath(): string {

@@ -741,11 +741,16 @@ export const FAKE_PART_HOLD = {
   noBeadUnderMm: 80.04,
   unheldMm: 61.25,
   danglingMm: 40.5,
+  bridgedMm: 9.87,
   longestSpanMm: 8.24,
   patches: 2,
   largest: [
-    { mm: 50.04, danglingMm: 38.2, longestSpanMm: 8.24, layers: [12, 13], at: [10.123, 20.456, 2.6], first: [[10.123, 20.456, 2.6], [14.5, 20.456, 2.6]] },
-    { mm: 11.21, danglingMm: 2.3, longestSpanMm: 2.36, layers: [30, 30], at: [1, 2, 6.2], first: [[1, 2, 6.2]] },
+    { mm: 50.04, danglingMm: 38.2, bridgedMm: 0, longestSpanMm: 8.24, layers: [12, 13], at: [10.123, 20.456, 2.6], first: [[10.123, 20.456, 2.6], [14.5, 20.456, 2.6]] },
+    { mm: 11.21, danglingMm: 2.3, bridgedMm: 9.87, longestSpanMm: 2.36, layers: [30, 30], at: [1, 2, 6.2], first: [[1, 2, 6.2]] },
+  ],
+  worstLayers: [
+    { layer: 12, at: [10.123, 20.456, 2.6], mm: 41.04, bridgedMm: 0, kind: "solid" },
+    { layer: 30, at: [1, 2, 6.2], mm: 11.21, bridgedMm: 9.87, kind: "top" },
   ],
 };
 

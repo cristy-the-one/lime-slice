@@ -25,6 +25,7 @@ mod tour;
 #[cfg(test)]
 mod travel_tests;
 mod void_fill;
+pub(crate) use void_fill::VOID_SPAN_MM;
 mod walls;
 
 pub use self::adhesion::*;
