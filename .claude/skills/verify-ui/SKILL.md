@@ -41,7 +41,7 @@ New spec files go into `test:smoke` in `package.json`, or CI never runs them.
 The MCP tests load `target/release/lime_mcp_engine.dll` and the `lime-sim` binary. Rebuild both after a Rust change or a version bump. A stale engine fails the version check in the unit chain ("the loaded addon reports engine X.Y.Z").
 
 ```bash
-CARGO_BUILD_JOBS=4 OCCT_ROOT=/d/occt-8.0.2 cargo build --release -p lime-mcp-engine -p lime-sim
+CARGO_BUILD_JOBS=4 OCCT_ROOT=/c/Users/marius/.lime-slice/occt-8.0.2 cargo build --release -p lime-mcp-engine -p lime-sim
 ```
 
 Then run each test as `node --experimental-strip-types --no-warnings mcp/<name>.test.ts`. The sim tests are `sim`, `sim-sliced`, `sim-reslice`, `sim-loop` and `layer-stress`. Use one heavy cargo build at a time on this machine.

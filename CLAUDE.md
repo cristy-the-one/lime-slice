@@ -20,7 +20,7 @@ Project memory (`~/.claude/projects/C--Users-marius-lime-slice/memory/`) holds t
 |---|---|---|
 | GitHub (PRs, CI, releases) | `gh` CLI (logged in) | PR state through the desktop app's `ccd_pr` tools: bind, monitor, auto-merge |
 | UI tests | Playwright, headless Chromium | never Edge or Chrome; see `verify-ui` |
-| Rust build | `cargo`, `CARGO_BUILD_JOBS=4` | OCCT 8.0.2 at `D:\occt-8.0.2` for `lime-model-occt`, with the DLLs beside the bridge |
+| Rust build | `cargo`, `CARGO_BUILD_JOBS=4` | OCCT at `C:\Users\marius\.lime-slice\occt-8.0.2` for `lime-model-occt` |
 | Slicer A/B | `tools/golden.sh`, stored runs in `~/.lime-slice/golden` | never re-slice old code for a baseline |
 | Driving the app | the lime-slice MCP server | the installed `server.mjs`; never edit the owner's MCP config |
 | Plans | `docs/plan-*.md`, reviewed as docs-only PRs | the plan is the spec an implementation follows |
@@ -45,3 +45,4 @@ Project memory (`~/.claude/projects/C--Users-marius-lime-slice/memory/`) holds t
 | 2026-10-29 | Added the "Target crashed is a kill" and missing-locator traps to `verify-ui` | `.claude/skills/verify-ui/SKILL.md` | Two sessions reported page crashes (Split to print, large exports) that were shell `timeout` SIGTERMs and a machine-wide `Stop-Process chrome-headless-shell`. |
 | 2026-11-05 | "Playwright smoke" gate job; `land-pr` auto-merge note | `.github/workflows/ci.yml`, `.claude/skills/land-pr/SKILL.md`, this file | Requiring the four shard names blocked bump-only PR #586: a skipped matrix job reports its name unexpanded. |
 | 2026-11-24 | "Where a feature goes" checklist | this file, `docs/plan-interaction-model.md` | The owner found the app grown by "blind evolution": export only in Pose, and only after Attach in Prepare. |
+| 2026-12-01 | OCCT row names the 8.0.2 install, `C:\Users\marius\.lime-slice\occt-8.0.2` | this file, `.claude/skills/verify-ui/SKILL.md` | #954 moves Model mode to Open CASCADE 8.0.2 (7.9.0). An earlier draft named `D:\occt-8.0.2`, from the plan; this machine has no D: drive. |
