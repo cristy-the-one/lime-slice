@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { plainModelError } from "../../src/app/model-error.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 import { evaluateMember, memberFields, memberPose, samePose } from "../../src/assembly.ts";
-import { posedBounds, relativePose, seatLift, thenPose } from "../../src/model-space.ts";
+import { applyPose, IDENTITY_POSE, posedBounds, relativePose, seatLift, thenPose } from "../../src/model-space.ts";
+import { closeCracks, edgeReport } from "../../src/mesh-check.ts";
 import { meshVolume } from "../../src/interference.ts";
 import { formatMm } from "../../src/model-plane.ts";
 import { editRequest } from "../../src/model-request.ts";
@@ -158,14 +159,22 @@ export function skippedOn(refused: readonly { id: number; tool: string; line: nu
   return `${rows.length === 1 ? "This step was" : "These steps were"} refused earlier on ${id}, so ${rows.length === 1 ? "its piece is" : "their pieces are"} not in it: ${listed}${more}. Unless the recipe built ${rows.length === 1 ? "that piece" : "those pieces"} another way, a piece left out can leave the faces it was to cover open. `;
 }
 
-/** A mesh part's box in model space, as it stands on its seat at its model pose, and its volume; null for no mesh. */
-function meshBox(part: PlateObject): { bounds: { min: number[]; max: number[] }; volumeMm3: number } | null {
+/**
+ * A mesh part's box in model space, as it stands on its seat at its model pose, and the volume it encloses there (a
+ * scaled pose scales it); null for no mesh. A mesh that does not close encloses no volume: `open` gives its open edges
+ * instead, as model_check counts them.
+ */
+function meshBox(part: PlateObject): { bounds: { min: number[]; max: number[] }; volumeMm3?: number; open?: number } | null {
   if (part.source.length < 9) return null;
-  const positions = part.source instanceof Float32Array ? part.source : new Float32Array(part.source);
-  const box = posedBounds(positions, thenPose(seatLift(part.seatMm), part.modelPose));
+  const pose = thenPose(seatLift(part.seatMm), part.modelPose);
+  const placed = new Float32Array(part.source.length);
+  for (let i = 0; i + 2 < part.source.length; i += 3) placed.set(applyPose(pose, [part.source[i]!, part.source[i + 1]!, part.source[i + 2]!]), i);
+  const box = posedBounds(placed, IDENTITY_POSE);
   if (!box) return null;
   const r = (v: number) => Math.round(v * 1e4) / 1e4;
-  return { bounds: { min: box.min.map(r), max: box.max.map(r) }, volumeMm3: r(meshVolume(positions)) };
+  const edges = edgeReport(closeCracks(placed), 0);
+  const open = edges.open + edges.nonManifold;
+  return { bounds: { min: box.min.map(r), max: box.max.map(r) }, ...(open > 0 ? { open } : { volumeMm3: r(meshVolume(placed)) }) };
 }
 
 export { budgetOf } from "./plugin.ts";
@@ -541,7 +550,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     if (site.tool === "model_describe") {
       const target = this.find(typeof site.args.object === "string" ? site.args.object : this.selected ?? "");
       const box = target && this.meshBlock(target) ? meshBox(target) : null;
-      if (box) return { ok: true, result: { ok: true, mesh: true, ...box, frame: "model", note: "A mesh: its box and volume. Faces, edges and Model edits need a solid (a STEP file or solid_new)." } };
+      if (box) return { ok: true, result: { ok: true, mesh: true, ...box, frame: "model", note: `A mesh: its box${box.open ? `, and no volume: it does not close (${box.open} open edges)` : " and volume"}. Faces, edges and Model edits need a solid (a STEP file or solid_new).` } };
     }
     // --- I21. How far along: the call count of the last run of this name stands in for the total.
     const about = this.recipeCallCounts.get(name);

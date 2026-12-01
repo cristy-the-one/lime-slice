@@ -120,6 +120,27 @@ fn main() {
 `;
   const boxed = await mesher.call("recipe_run", { source: bounds, name: "mesh-bounds", object: cube.object, mode: "dry", timeoutS: 120 });
   check("s.bounds answers a mesh part's box: the 20 mm cube", boxed.ok === true && JSON.stringify(boxed.metrics) === JSON.stringify({ x: 20, y: 20, z: 20 }), boxed);
+  // Its volume where it stands, and none for a mesh that does not close: a 20 mm box with its top left open.
+  const describe = `use lime_recipe::{Json, Session};
+fn main() {
+    let mut s = Session::start();
+    let p = s.object().expect("a part");
+    let r = s.call("model_describe", Json::obj().set("object", p.object.as_str()).set("limit", 1u32)).unwrap();
+    let v = r.get("volumeMm3").and_then(|j| j.as_f64()).unwrap_or(-1.0);
+    let open = r.get("open").and_then(|j| j.as_f64()).unwrap_or(0.0);
+    s.done_with(&p, Json::obj().set("volume", v).set("open", open));
+}
+`;
+  const closedVolume = await mesher.call("recipe_run", { source: describe, name: "mesh-volume", object: cube.object, mode: "dry", timeoutS: 120 });
+  check("a closed mesh's describe in a recipe gives its volume", closedVolume.ok === true && Math.abs(Number((closedVolume.metrics as { volume?: number }).volume) - 8000) < 1, closedVolume);
+  const quads = [[[0, 0, 0], [0, 20, 0], [20, 20, 0], [20, 0, 0]], [[0, 0, 0], [20, 0, 0], [20, 0, 20], [0, 0, 20]], [[20, 0, 0], [20, 20, 0], [20, 20, 20], [20, 0, 20]], [[20, 20, 0], [0, 20, 0], [0, 20, 20], [20, 20, 20]], [[0, 20, 0], [0, 0, 0], [0, 0, 20], [0, 20, 20]]];
+  // The stand-in engine reads every file as the same box, so the open mesh is given to the part directly.
+  const openBox = await mesher.call("mesh_import", { path: join(root, "samples", "calibration_cube_20mm.stl") });
+  const openPart = (mesher as unknown as { find(id: string): { source: Float32Array; triangles: number } }).find(String(openBox.object));
+  openPart.source = new Float32Array(quads.flatMap((q) => [q[0]!, q[1]!, q[2]!, q[0]!, q[2]!, q[3]!]).flat());
+  openPart.triangles = openPart.source.length / 9;
+  const openVolume = await mesher.call("recipe_run", { source: describe, name: "open-volume", object: openBox.object, mode: "dry", timeoutS: 120 });
+  check("an open mesh's describe in a recipe gives no volume, and its open edges", openVolume.ok === true && (openVolume.metrics as { volume?: number }).volume === -1 && Number((openVolume.metrics as { open?: number }).open) > 0, openVolume);
   // --- O8 holds for a read of a second part: measure {to} reaches only the run's object and the parts it made.
   const reach = (to: string) => `use lime_recipe::{ops, Json, Session};
 fn main() {

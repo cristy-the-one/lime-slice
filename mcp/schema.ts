@@ -1989,7 +1989,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "model_describe",
-    description: "Describe a solid: its faces, edges and size in part-frame mm, to 0.0001, after a STEP import or solid_new. Then faces_find or edges_find.",
+    description: "Describe a solid: its faces, edges and size in part-frame mm, to 0.0001, after a STEP import or solid_new. Then faces_find or edges_find. A mesh part (an STL) has no solid and is refused here; inside a recipe run (s.bounds) it answers its box in model space and its volume, or open edges for a mesh that does not close.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
