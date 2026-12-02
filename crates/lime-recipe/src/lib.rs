@@ -5148,7 +5148,7 @@ pub mod mech {
             "open" => 0,
             "closed" => 1,
             "closed-ground" => 2,
-            _ => panic!("Spring ends are \"open\", \"closed\" or \"closed-ground\", not \"{}\".", ends),
+            _ => panic!("Spring ends are \"open\", \"closed\" or \"closed-ground\", not \"{ends}\"."),
         }
     }
 
