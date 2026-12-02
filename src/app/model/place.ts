@@ -35,7 +35,7 @@ import { fx } from "../fx";
 import { session, state } from "../state";
 import type { Params } from "../../modeling/expr.ts";
 import { readAssemblies, resolveForParameters } from "../../assembly";
-import { assemblyOfObject, followAssemblyMove, syncAssemblyView, takeSpringLine } from "../assemblies.ts";
+import { assemblyOfObject, followAssemblyMove, springParamLines, syncAssemblyView, takeSpringLine } from "../assemblies.ts";
 import { readout } from "./pick";
 import { S } from "./shared";
 import { currentParams } from "./parameters";
@@ -127,6 +127,9 @@ export function followAssemblyPoses(before: Params) {
   session.assemblies = followed.assemblies;
   if (followed.moved.length === 0) return;
   for (const { object, pose } of followed.moved) state.plate = withModelPose(state.plate, object, pose);
+  // A parameter that closes a seated spring past its stop is not clamped back (the number is the person's): the readout
+  // says so, the sentence MCP's model_params gives in assemblyErrors.
+  void springParamLines().then((lines) => { if (lines.length) readout(lines.join(" ")); });
   syncAssemblyView();
   if (S.open && followed.moved.some((row) => row.object === S.open!.objectId)) {
     fx.model?.setPose(openPose());

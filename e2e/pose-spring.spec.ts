@@ -435,3 +435,47 @@ test("the Export dialog writes a seated spring at its length, a blocked one at i
   await expect.poll(() => closed(String(refused[0]!.key)), { message: "the refused build's history is closed" }).toBe(true);
   expect(tree.of("export").length).toBe(exportsBefore);
 });
+
+test("a parameter that moves a seat past the spring's stop says so in the window, as model_params does over MCP", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await mockModelTree(page, {
+    open: (request) => {
+      const primitive = request.primitive as PrimitiveSpec | undefined;
+      return primitive ? primitiveSolid(primitive) : primitiveSolid({ primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] });
+    },
+    apply: (_req, parent) => parent,
+  });
+  await page.goto("/");
+  await autoSliceOff(page);
+  const doc = await modelValveParts(page);
+  const [blockObj, retainerObj, springObj] = doc.objects as [TestObject, TestObject, TestObject];
+  blockObj.name = "Block";
+  retainerObj.name = "Retainer";
+  springObj.name = "Valve spring";
+  // The Retainer's height over the Block reads the parameter seat: 31 mm puts its underside 21 mm over the Block's top.
+  const members: Member[] = [
+    { object: blockObj.id, parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: retainerObj.id, parent: blockObj.id, offset: [0, 0, 31], turn: [0, 0, 0], exprs: { offset: [null, null, "seat"] } } as Member,
+    { object: springObj.id, parent: blockObj.id, offset: [0, 0, 10], turn: [0, 0, 0] },
+  ];
+  const assembly = { id: "asm_1", name: "Valve train", members, springs: [{ id: "spr_1", spring: springObj.id, from: { member: blockObj.id, at: [0, 0, 10] }, to: { member: retainerObj.id, at: [0, 0, 0] } }] };
+  const solved = solveAssembly(assembly, () => undefined).poses;
+  for (const obj of [blockObj, retainerObj, springObj]) obj.modelPose = solved.get(obj.id);
+  doc.assemblies = [assembly];
+  doc.parameters = { seat: 31 };
+  await page.reload();
+  await page.locator("#projectFile").setInputFiles({ name: "valve-param.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
+  await expect(page.locator("[data-assembly-head]")).toHaveCount(1);
+  await page.locator(`#objectList [data-plate-select='${blockObj.id}']`).click();
+  await page.locator("#tabModel").click();
+  await page.keyboard.press("Control+Alt+p");
+  await expect(page.locator("#modelParamsMain")).toBeVisible();
+  const value = page.locator("#modelParams [data-param-value]").first();
+  // seat 16: the Retainer's underside 6 mm over the Block's top, closer than the spring's 9 mm stop. The number is the
+  // person's, so it stands, and the readout says what it did.
+  await value.fill("16");
+  await value.blur();
+  await expect(page.locator("#modelReadout")).toContainText("Valve spring is solid at 9.00 mm: its seats now stand 6.00 mm apart.");
+});
