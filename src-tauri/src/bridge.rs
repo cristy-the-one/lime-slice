@@ -46,8 +46,10 @@ const MAX_BODY: usize = 256 * 1024 * 1024;
 /// What this window does beyond the mirror, named on every authorised answer, so a server
 /// sends an open message only to a window that will not take it for a plate. `tandem-live`:
 /// the page takes Model and assembly snapshots (uncommitted parts, poses, assemblies), so the
-/// server waits for their receipts; to an older window it says they do not show live.
-const FEATURES: &str = "open tandem-context tandem-receipts tandem-live";
+/// server waits for their receipts; to an older window it says they do not show live. `tandem-park`: a part new
+/// to the window that MCP dropped on the person's parts is put on free plate space, and the receipt says where
+/// (`parked`), so the server takes that place too.
+const FEATURES: &str = "open tandem-context tandem-receipts tandem-live tandem-park";
 
 /// Bumped by the page each time it mounts, so a reloaded page reads as a new desktop.
 static PAGE_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -85,11 +87,33 @@ fn part_row(row: &Value, kinds: &[&str]) -> Option<Value> {
     Some(serde_json::json!({ "object": field("object")?, "name": field("name")?, "kind": kind }))
 }
 
+/// A part the page put on free plate space: `{object, name, offset: {x, y, z}}`, text cut short, numbers finite.
+fn parked_row(row: &Value) -> Option<Value> {
+    let field = |key: &str| {
+        row.get(key)
+            .and_then(Value::as_str)
+            .map(|text| text.chars().take(120).collect::<String>())
+    };
+    let offset = row.get("offset")?;
+    let axis = |key: &str| {
+        offset
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite() && value.abs() < 1e6)
+    };
+    Some(serde_json::json!({
+        "object": field("object")?,
+        "name": field("name")?,
+        "offset": { "x": axis("x")?, "y": axis("y")?, "z": axis("z")? },
+    }))
+}
+
 /// Record a bounded outcome after the page has actually handled an MCP snapshot. A conflict names the parts it held
 /// back; the rest of that snapshot applied. `replaced` names the parts where MCP's version replaced the window's own
 /// (a person's edits, or a Model history MCP's does not continue); the window keeps its version as one undo step.
 /// `waiting` says the page holds the snapshot until the person finishes (`reason`: a gesture, typing, a Model edit);
-/// its outcome follows under the same sequence number.
+/// its outcome follows under the same sequence number. `parked` names the parts new to the window that it put on free
+/// plate space, off the person's parts, and where (the server takes that place).
 #[tauri::command]
 pub fn bridge_receipt(
     session: String,
@@ -98,6 +122,7 @@ pub fn bridge_receipt(
     held: Option<Vec<Value>>,
     replaced: Option<Vec<Value>>,
     reason: Option<String>,
+    parked: Option<Vec<Value>>,
 ) {
     if session.is_empty()
         || session.len() > 120
@@ -119,6 +144,12 @@ pub fn bridge_receipt(
     let replaced = rows(replaced, &["human-edits", "removed-here", "model-history"]);
     let reason =
         reason.filter(|text| matches!(text.as_str(), "gesture" | "typing" | "model-edit"));
+    let parked: Vec<Value> = parked
+        .unwrap_or_default()
+        .iter()
+        .take(20)
+        .filter_map(parked_row)
+        .collect();
     if let Ok(mut receipts) = RECEIPTS.lock() {
         if receipts.len() == 64 {
             receipts.pop_front();
@@ -132,6 +163,9 @@ pub fn bridge_receipt(
         }
         if let Some(reason) = reason {
             receipt["reason"] = Value::String(reason);
+        }
+        if !parked.is_empty() {
+            receipt["parked"] = Value::Array(parked);
         }
         receipts.push_back(receipt);
     }
@@ -732,10 +766,10 @@ mod tests {
     #[test]
     fn receipts_are_bounded_and_ignore_invalid_outcomes() {
         RECEIPTS.lock().unwrap().clear();
-        bridge_receipt("s".into(), 0, "invented".into(), None, None, None);
+        bridge_receipt("s".into(), 0, "invented".into(), None, None, None, None);
         assert!(RECEIPTS.lock().unwrap().is_empty());
         for seq in 0..70 {
-            bridge_receipt("s".into(), seq, "applied".into(), None, None, None);
+            bridge_receipt("s".into(), seq, "applied".into(), None, None, None, None);
         }
         {
             let receipts = RECEIPTS.lock().unwrap();
@@ -747,7 +781,7 @@ mod tests {
             serde_json::json!({ "object": "obj-1", "name": "Sphere 1", "kind": "model-history", "extra": "dropped" }),
             serde_json::json!({ "object": "obj_9", "name": "x", "kind": "invented" }),
         ];
-        bridge_receipt("s".into(), 70, "conflict".into(), Some(held), None, None);
+        bridge_receipt("s".into(), 70, "conflict".into(), Some(held), None, None, None);
         let receipts = RECEIPTS.lock().unwrap();
         let last = receipts.back().unwrap();
         assert_eq!(last["outcome"], "conflict");
@@ -761,9 +795,9 @@ mod tests {
             serde_json::json!({ "object": "obj_1", "name": "Glasses frame", "kind": "human-edits" }),
             serde_json::json!({ "object": "obj_2", "name": "x", "kind": "both-changed" }),
         ];
-        bridge_receipt("s".into(), 71, "applied".into(), None, Some(replaced), None);
-        bridge_receipt("s".into(), 72, "waiting".into(), None, None, Some("model-edit".into()));
-        bridge_receipt("s".into(), 73, "waiting".into(), None, None, Some("<script>".into()));
+        bridge_receipt("s".into(), 71, "applied".into(), None, Some(replaced), None, None);
+        bridge_receipt("s".into(), 72, "waiting".into(), None, None, Some("model-edit".into()), None);
+        bridge_receipt("s".into(), 73, "waiting".into(), None, None, Some("<script>".into()), None);
         let receipts = RECEIPTS.lock().unwrap();
         let rows: Vec<&Value> = receipts.iter().rev().take(3).collect();
         assert_eq!(
@@ -773,6 +807,19 @@ mod tests {
         assert_eq!(rows[1]["outcome"], "waiting");
         assert_eq!(rows[1]["reason"], "model-edit");
         assert!(rows[0].get("reason").is_none());
+        drop(receipts);
+        // A part the window put on free plate space: text and three finite numbers, nothing else.
+        let parked = vec![
+            serde_json::json!({ "object": "obj_2", "name": "MCP arm", "offset": { "x": 12.5, "y": -3, "z": 0 }, "extra": "dropped" }),
+            serde_json::json!({ "object": "obj_3", "name": "x", "offset": { "x": "1", "y": 0, "z": 0 } }),
+            serde_json::json!({ "object": "obj_4", "name": "x" }),
+        ];
+        bridge_receipt("s".into(), 74, "applied".into(), None, None, None, Some(parked));
+        let receipts = RECEIPTS.lock().unwrap();
+        assert_eq!(
+            receipts.back().unwrap()["parked"],
+            serde_json::json!([{ "object": "obj_2", "name": "MCP arm", "offset": { "x": 12.5, "y": -3.0, "z": 0.0 } }])
+        );
     }
 
     #[test]

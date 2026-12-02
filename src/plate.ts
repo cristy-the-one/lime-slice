@@ -1260,7 +1260,11 @@ export function boundsSize(bounds: Bounds): string {
   return bounds.max.map((value, index) => String(Number((value - bounds.min[index]).toFixed(1)))).join(" × ");
 }
 
-function parkClear(incoming: PlateObject, existing: readonly PlateObject[], bedX: number, bedY: number, gap = ARRANGE_GAP_MM, edge = ARRANGE_EDGE_MM): PlateObject {
+/**
+ * `incoming` in the first clear shelf slot among `existing`, as an added object lands: off the bed's sides by `edge`, the
+ * arrange gap from every other part. Only its plate place changes (`centered` false and a new `offset`).
+ */
+export function parkClear(incoming: PlateObject, existing: readonly PlateObject[], bedX: number, bedY: number, gap = ARRANGE_GAP_MM, edge = ARRANGE_EDGE_MM): PlateObject {
   const parked = placeObject({ ...incoming, centered: false, offset: { x: 0, y: 0, z: 0 } }, bedX, bedY).bounds;
   const width = parked.max[0] - parked.min[0];
   const height = parked.max[1] - parked.min[1];

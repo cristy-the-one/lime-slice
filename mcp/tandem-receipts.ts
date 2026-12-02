@@ -18,6 +18,10 @@
  *   version of those and marks its slice stale; the next snapshot tries them again.
  * - `older-app`: a Model or assembly change, and the window is an app older than the live mirror: it does not take them,
  *   so they show only after a plate change or app_open.
+ *
+ * `parked` (with any status that shows the snapshot): new parts MCP dropped on the person's parts, which the window put
+ * on free plate space as its own Add would, each with its plate offset. The session takes those places (`tandemParked`),
+ * so both sides agree; a window older than `tandem-park` sends none and shows the parts where MCP put them.
  */
 import { bridgeDelivery, bridgeFeatures, bridgeReceipts } from "./bridge-client.ts";
 import type { BridgeLeftOut } from "../src/bridge.ts";
@@ -27,14 +31,35 @@ export const RECEIPT_WAIT_MS = 1500;
 const LOST_AFTER_MS = 30_000;
 const POLL_MS = 100;
 
+/** A new part the window put on free plate space, and its plate offset there. */
+export interface TandemParked {
+  object: string;
+  name: string;
+  offset: { x: number; y: number; z: number };
+}
+
 interface ReceiptHost {
   readonly bridgeSession: string;
   readonly tandemPending: { seq: number; at: number }[];
   /** Parts a snapshot could not carry, by its sequence number. */
   readonly tandemLeftOut?: ReadonlyMap<number, readonly BridgeLeftOut[]>;
+  /** Take the places the window gave new parts of snapshot `seq`; the ids it took. */
+  tandemParked?(seq: number, rows: readonly TandemParked[]): string[];
 }
 
-type Receipt = { session?: unknown; seq?: unknown; outcome?: unknown; held?: unknown; replaced?: unknown; reason?: unknown };
+type Receipt = { session?: unknown; seq?: unknown; outcome?: unknown; held?: unknown; replaced?: unknown; reason?: unknown; parked?: unknown };
+
+/** The receipt's `parked` rows that read as one: a part, its name, three finite numbers. */
+function parkedRows(row: Receipt): TandemParked[] {
+  if (!Array.isArray(row.parked)) return [];
+  return row.parked.flatMap((raw): TandemParked[] => {
+    const item = raw as { object?: unknown; name?: unknown; offset?: { x?: unknown; y?: unknown; z?: unknown } } | null;
+    const offset = item?.offset;
+    const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+    if (!item || typeof item.object !== "string" || typeof item.name !== "string" || !offset || !finite(offset.x) || !finite(offset.y) || !finite(offset.z)) return [];
+    return [{ object: item.object, name: item.name, offset: { x: offset.x, y: offset.y, z: offset.z } }];
+  });
+}
 
 /** The newest receipt the window wrote for `seq` of this session, or null. */
 function receiptFor(receipts: readonly unknown[], session: string, seq: number): Receipt | null {
@@ -54,8 +79,14 @@ function described(host: ReceiptHost, seq: number, row: Receipt): Record<string,
   const held = Array.isArray(row.held) && row.held.length ? row.held : null;
   const outcome = String(row.outcome);
   const shown = outcome === "applied" && replaced ? "applied-replaced" : outcome;
+  // The window's places for MCP's new parts it moved off the person's: taken here, so plate_list and the next snapshot
+  // have them. The session takes each only while its place is still the one this snapshot sent.
+  const parkedHere = SHOWN.has(shown) ? parkedRows(row) : [];
+  const taken = parkedHere.length && host.tandemParked ? new Set(host.tandemParked(seq, parkedHere)) : new Set<string>();
+  const parked = parkedHere.filter((item) => taken.has(item.object));
+  const parkedNote = parked.length ? `The window put ${parked.length === 1 ? parked[0]!.name : `${parked.length} new parts (${parked.slice(0, 5).map((item) => item.name).join(", ")})`} on free plate space, off the person's parts; MCP's plate has ${parked.length === 1 ? "it" : "them"} there now (plate_list).` : "";
   const left = host.tandemLeftOut?.get(seq);
-  if (left?.length && SHOWN.has(shown)) return partial(seq, left, shown, { ...(replaced ? { replaced } : {}) });
+  if (left?.length && SHOWN.has(shown)) return partial(seq, left, shown, { ...(replaced ? { replaced } : {}), ...(parked.length ? { parked } : {}) });
   const status = shown;
   const notes: Record<string, string> = {
     "applied-replaced": "Applied live. It replaced the window's own version of the parts in replaced; tell the person: Ctrl+Z in the window puts theirs back.",
@@ -64,13 +95,15 @@ function described(host: ReceiptHost, seq: number, row: Receipt): Record<string,
     missing: "The window lacked a mesh; the next call sends it again.",
     failed: "The window could not show this change.",
   };
+  const note = [notes[status] ?? "", parkedNote].filter(Boolean).join(" ");
   return {
     seq,
     status,
     ...(replaced ? { replaced } : {}),
     ...(held ? { held } : {}),
+    ...(parked.length ? { parked } : {}),
     ...(typeof row.reason === "string" ? { reason: row.reason } : {}),
-    ...(notes[status] ? { note: notes[status] } : {}),
+    ...(note ? { note } : {}),
   };
 }
 
