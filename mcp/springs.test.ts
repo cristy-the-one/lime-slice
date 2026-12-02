@@ -320,10 +320,15 @@ const joinedOnto = await call("model_place", { objects: [nut], to: "Valve spring
 assert.equal(joinedOnto.ok, false, JSON.stringify(joinedOnto));
 assert.equal(joinedOnto.reason, "Valve spring follows its seats: remove its seats before you link a part to it.");
 assert.equal(JSON.stringify(s.assemblies), seatsBefore, "the refusals changed nothing");
-// Back where the next sections measure from (they took this state from the undo that followed the old drop): the Cap
-// gone, and the Tappet at rest, so the Valve spring stands at 21 mm.
+// Back to the state the next sections measure from. Before 2026-12-02 they ran after section 12's `plate_undo` of the
+// dropped link, and that state was recorded on origin/main at 3610334d just before section 13: the Cap was not on the
+// plate (the undo took back to before its solid_new), the Valve and the Retainer stood at z 29 and the Tappet at z 40
+// (the travel of section 10 undone too), so the Valve spring stood at 21 mm. Here the refusals changed nothing, so that
+// state is made by hand and checked.
 assert.equal((await call("object_remove", { object: nut })).ok, true);
 assert.equal((await call("model_place", { object: "Tappet", travel: 0 })).ok, true);
+assert.equal(s.find(nut), null, "the Cap is off the plate");
+assert.deepEqual([valve, retainer, tappet].map((id) => s.find(id)!.modelPose.t[2]), [29, 29, 40], "the Valve and Retainer at 29, the Tappet at 40");
 
 // 13. Reach is clamped like a turn. A Lever hinged on a Base at z = 20, a spring from the Base at (20, 0, 6) to the
 // Lever's tip (20, 0, 20): 14 mm, solid at 6 mm. Reaching the tip toward the point of its circle nearest the base seat

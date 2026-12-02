@@ -25,7 +25,7 @@ import type { PrintOrder } from "../src/settings-rules.ts";
 import type { LayerAction } from "../src/layer-actions.ts";
 import { builtinLibrary, type MachineLibrary } from "../src/ui/machine-library.ts";
 import { systemOpener, type AppOpener } from "./app-open.ts";
-import { bridgeFeatures, bridgeTarget, mirror, warmBridgeIdentity, type BridgeLink } from "./bridge-client.ts";
+import { bridgeFeatures, bridgeTarget, learnBridgeFeatures, mirror, warmBridgeIdentity, type BridgeLink } from "./bridge-client.ts";
 import { RECEIPT_WAIT_MS, tandemEarlier, tandemOutcome } from "./tandem-receipts.ts";
 import { ProtocolError, type Engine } from "./engine.ts";
 import { imagesOf, withImages } from "./inline.ts";
@@ -160,6 +160,10 @@ export class Session {
   readonly tandemLeftOut = new Map<number, BridgeLeftOut[]>();
   /** The mesh each part was last sent to the window with, so a part left out keeps the version the window has. */
   readonly bridgeRowHash = new Map<string, string>();
+  /** Parts left out of the window, by the version of each that was named there once (`buildBridge`). */
+  readonly bridgeLeft = new Map<string, string>();
+  /** Every part the last plate snapshot left out, said or not: `session_info.tandem.notMirrored`. */
+  tandemStanding: BridgeLeftOut[] = [];
   /** The assemblies the window was last sent, as JSON: they ride again only when they change. */
   bridgeAssembliesSent: string | null = null;
   /** The mesh data one snapshot may carry (`BRIDGE_MESH_BUDGET`); a test lowers it to leave a part out. */
@@ -400,6 +404,7 @@ export class Session {
       let earlier: Record<string, unknown>[] = [];
       if (!this.isolated) {
         if (bridgeTarget()) {
+          await learnBridgeFeatures();
           const { payload, carriedAll } = this.bridgePayload(name, input, value);
           this.lastBridge = payload;
           const sent = mirror(payload, this.bridgeLink, carriedAll);
@@ -738,7 +743,7 @@ export class Session {
    * `leftOut` and keeps the version the window has. Pure: `ctx` is the bookkeeping before the call, and the result says
    * what to keep after it.
    */
-  buildBridge(name: string, input: Record<string, unknown>, value: Record<string, unknown>, seq: number, ctx: BridgeBook): { payload: Record<string, unknown>; plateSnapshot: boolean; leftOut: BridgeLeftOut[]; next: BridgeBook | null } {
+  buildBridge(name: string, input: Record<string, unknown>, value: Record<string, unknown>, seq: number, ctx: BridgeBook): { payload: Record<string, unknown>; plateSnapshot: boolean; leftOut: BridgeLeftOut[]; standing: BridgeLeftOut[]; next: BridgeBook | null } {
     const objectId = typeof input.object === "string" ? input.object : "";
     const obj = objectId ? this.find(objectId) : null;
     const settings = (name === "settings_apply" || name === "settings_set") && value.ok === true && value.dryRun !== true
@@ -758,7 +763,16 @@ export class Session {
     const modelHistories: NonNullable<BridgeMessage["modelHistories"]> = {};
     const leftOut: BridgeLeftOut[] = [];
     const plate: Record<string, unknown>[] = [];
-    const next: BridgeBook = { known: new Set(), objectIds: new Set(), rowHash: new Map(), assemblies: ctx.assemblies, live: ctx.live };
+    const next: BridgeBook = { known: new Set(), objectIds: new Set(), rowHash: new Map(), assemblies: ctx.assemblies, live: ctx.live, left: new Map() };
+    // Each part left out is named once per version of it (its mesh, or "no-shape"): the snapshot that left it out says
+    // so, later ones do not, until that part changes again or arrives (review of #981: every receipt was partial).
+    const leave = (row: PlateObject, why: BridgeLeftOut["why"], version: string) => {
+      const entry = { object: row.id, name: shownName(row.name), why };
+      leftOut.push(entry);
+      next.left.set(row.id, version);
+      if (ctx.left.get(row.id) !== version) said.push(entry);
+    };
+    const said: BridgeLeftOut[] = [];
     let budget = this.bridgeMeshBudget;
     for (const row of this.objects) {
       const shown = this.shownMesh(row);
@@ -780,7 +794,7 @@ export class Session {
         ...(row.sim ? { sim: structuredClone(row.sim) } : {}),
       };
       if (!shown) {
-        if (plateSnapshot) leftOut.push({ object: row.id, name: shownName(row.name), why: "no-shape" });
+        if (plateSnapshot) leave(row, "no-shape", "no-shape");
         if (kept) {
           plate.push({ ...pose, meshHash: kept });
           next.known.add(kept);
@@ -796,7 +810,7 @@ export class Session {
       const needsMesh = newShape && !(hash in meshes);
       const cost = (needsMesh ? meshCost(shown) : 0) + (history ? history.cost : 0);
       if (plateSnapshot && cost > budget) {
-        leftOut.push({ object: row.id, name: shownName(row.name), why: "too-large" });
+        leave(row, "too-large", hash);
         if (kept) {
           plate.push({ ...pose, meshHash: kept });
           next.known.add(kept);
@@ -821,7 +835,10 @@ export class Session {
       next.rowHash.set(row.id, hash);
     }
     const assemblies = plateSnapshot ? JSON.stringify(readAssemblies(this.assemblies, this.objects)) : null;
-    const sendAssemblies = assemblies !== null && (assemblies !== ctx.assemblies || name === "plate_sync");
+    // An empty list goes only to take back assemblies this window was sent: it never reads as "drop yours" (review of #981:
+    // a fresh server's [] wiped the person's own assemblies in the window).
+    const hadSome = ctx.assemblies !== null && ctx.assemblies !== "[]";
+    const sendAssemblies = assemblies !== null && (assemblies !== ctx.assemblies || name === "plate_sync") && (assemblies !== "[]" || hadSome);
     if (assemblies !== null) next.assemblies = assemblies;
     const commit = name === "model_commit" && value.ok === true && obj && obj.bytes.byteLength > 0
       ? { object: obj.id, meshHash: this.meshHashOf(obj.bytes) }
@@ -841,9 +858,9 @@ export class Session {
       ...(Object.keys(modelHistories).length ? { modelHistories } : {}),
       ...(change ? { change } : {}),
       ...(sendAssemblies ? { assemblies: JSON.parse(assemblies!) as unknown[] } : {}),
-      ...(leftOut.length ? { leftOut: leftOut.slice(0, 20) } : {}),
+      ...(said.length ? { leftOut: said.slice(0, 20) } : {}),
     };
-    return { payload, plateSnapshot, leftOut, next: plateSnapshot ? next : null };
+    return { payload, plateSnapshot, leftOut: said, standing: leftOut, next: plateSnapshot ? next : null };
   }
 
   /** A part's editable history for the window: at its plate step, or for uncommitted work at its current step, with no
@@ -858,11 +875,11 @@ export class Session {
 
   /** The bookkeeping `buildBridge` starts from: what the window was sent so far. */
   bridgeBook(): BridgeBook {
-    return { known: this.bridgeLink.known, objectIds: this.bridgeObjectIds, rowHash: this.bridgeRowHash, assemblies: this.bridgeAssembliesSent, live: this.windowTakesLive() };
+    return { known: this.bridgeLink.known, objectIds: this.bridgeObjectIds, rowHash: this.bridgeRowHash, assemblies: this.bridgeAssembliesSent, live: this.windowTakesLive(), left: this.bridgeLeft };
   }
 
   /** Keep what a snapshot sent, and the parts it left out for its receipt. */
-  keepBridge(seq: number, built: { plateSnapshot: boolean; leftOut: BridgeLeftOut[]; next: BridgeBook | null }): void {
+  keepBridge(seq: number, built: { plateSnapshot: boolean; leftOut: BridgeLeftOut[]; standing: BridgeLeftOut[]; next: BridgeBook | null }): void {
     if (built.plateSnapshot) this.bridgePlateSeq = seq;
     if (built.next) {
       const { known } = this.bridgeLink;
@@ -873,6 +890,9 @@ export class Session {
       this.bridgeRowHash.clear();
       for (const [id, hash] of built.next.rowHash) this.bridgeRowHash.set(id, hash);
       this.bridgeAssembliesSent = built.next.assemblies;
+      this.bridgeLeft.clear();
+      for (const [id, version] of built.next.left) this.bridgeLeft.set(id, version);
+      this.tandemStanding = built.standing.slice(0, 20);
     }
     if (built.leftOut.length) {
       this.tandemLeftOut.set(seq, built.leftOut.slice(0, 20));
@@ -900,7 +920,7 @@ export class Session {
   recordLazyBridge(name: string, input: Record<string, unknown>, value: Record<string, unknown>): void {
     this.bridgeSeq += 1;
     const seq = this.bridgeSeq;
-    const before: BridgeBook = { known: new Set(this.bridgeLink.known), objectIds: new Set(this.bridgeObjectIds), rowHash: new Map(this.bridgeRowHash), assemblies: this.bridgeAssembliesSent, live: true };
+    const before: BridgeBook = { known: new Set(this.bridgeLink.known), objectIds: new Set(this.bridgeObjectIds), rowHash: new Map(this.bridgeRowHash), assemblies: this.bridgeAssembliesSent, live: true, left: new Map(this.bridgeLeft) };
     const bridgeTool = name === "object_select" && typeof input.name === "string" ? "plate_sync" : name;
     if (bridgeHasPlateUpdate({ tool: bridgeTool, ok: value.ok === true, plate: [] })) {
       this.bridgePlateSeq = seq;
@@ -924,6 +944,8 @@ export class Session {
   /** A new desktop answered: send it the whole plate with every mesh. */
   resyncBridge(): void {
     this.bridgeLink.known.clear();
+    // A new window has been told nothing: what is still left out is said to it again.
+    this.bridgeLeft.clear();
     const { payload } = this.bridgePayload("plate_sync", {}, { ok: true });
     void mirror(payload, this.bridgeLink, true);
   }
@@ -1028,6 +1050,8 @@ export interface BridgeBook {
   rowHash: Map<string, string>;
   assemblies: string | null;
   live: boolean;
+  /** Parts left out, by the version of each already named to the window. */
+  left: Map<string, string>;
 }
 
 /**

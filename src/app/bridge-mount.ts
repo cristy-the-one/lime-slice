@@ -3,7 +3,7 @@
  * The headless MCP server does not import this file.
  */
 import { readAssemblies } from "../assembly.ts";
-import { bridgeDrifted, bridgeHasPlateUpdate, bridgeHistoryRelation, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
+import { bridgeDrifted, bridgeHasPlateUpdate, bridgeHistoryRelation, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
 import type { Mat3 } from "../mesh-place.ts";
 import { isIdentity } from "../model-space.ts";
 import { bridgedObject, emptyPlate, mirroredPlate, pinPlateMeshes, setMeshSeat, snapPlate, type PlateObject } from "../plate.ts";
@@ -29,8 +29,10 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let processing = false;
 let lastMissing = "";
 let baseline = new Map<string, MirrorObject<null>>();
-/** MCP's assemblies as the window last took them, as JSON; null before any. A difference now is the person's edit. */
-let lastAssemblies: string | null = null;
+/** MCP's assemblies as the window last took them, each as JSON by id: what `bridgeMergeAssemblies` compares with. */
+let lastAssemblies = new Map<string, string>();
+/** The glass flag MCP last sent per part: a window flag that differs from it is the person's. */
+const lastGlass = new Map<string, boolean>();
 /**
  * Mirrored parts a person changed here (an undo step changed them) since the version both sides last agreed on. Only
  * these count as the person's changes: a difference the window made by itself is put right by the next snapshot.
@@ -254,25 +256,44 @@ function apply(message: BridgeMessage): void {
   const human = humanTouched();
   // MCP's version of every part applies (wave 8: live, every time, never held back). What it overwrites here, a Model
   // history or the person's own edits, becomes one named undo step, and the receipt names what was the person's.
-  const { swaps, replaced } = bridgeOverrides(current, message, seen, baseline, owned, { hasModel: (row) => !!row.extra?.modelTree, touched: human, historyBehind: (id) => historyBehind(message, id) });
+  const { swaps, replaced: overridden } = bridgeOverrides(current, message, seen, baseline, owned, { hasModel: (row) => !!row.extra?.modelTree, touched: human, historyBehind: (id) => historyBehind(message, id) });
   const merged = bridgeMerge(current, message, seen, baseline, [], human);
   const result = mirrorPlate(current, merged.message, seen, owned);
   // An assembly edit from MCP (model_place, model_params, assembly_link): the places it changed in Model's shared space,
   // and its assemblies when they are not the window's. MCP's version applies, as every other change of MCP's does.
   const fresh = result.applied && bridgeHasPlateUpdate(message);
   const posed = new Set(fresh ? bridgeModelPoseChanges(message, baseline).filter((id) => movesHere(result.plate.find((row) => row.id === id))) : []);
-  // Read as a project file's assemblies are: a member that is not on the plate is dropped, a bad row refused. The window's
-  // own are read the same way for the comparison, so the same assemblies written in another key order are the same.
+  const nameOf = (id: string) => result.plate.find((row) => row.id === id)?.name ?? id;
+  // A place the person changed here since MCP's last (a Pose drag) that MCP now changes: MCP's applies, theirs is the undo
+  // step and the receipt names it, as for a pose on the plate both changed.
+  const posedSwaps = [...posed].filter((id) => placeChangedHere(result.plate.find((row) => row.id === id), baseline.get(id)));
+  // Read as a project file's assemblies are: a member that is not on the plate is dropped, a bad row refused. Merged by
+  // assembly (`bridgeMergeAssemblies`): the person's own assemblies are kept, MCP's changed ones applied.
   const parts = result.plate.map((row) => ({ id: row.id, modelPose: row.model?.pose ?? row.extra?.modelPose }));
   const incoming = fresh && Array.isArray(message.assemblies) ? readAssemblies(message.assemblies, parts) : null;
-  const windowAssemblies = incoming ? JSON.stringify(readAssemblies(session.assemblies, parts)) : "";
-  const assembliesChanged = incoming !== null && JSON.stringify(incoming) !== windowAssemblies;
-  // The window's own assemblies (a person's links, or a file's) that MCP's replace become the undo step, as a part's do.
-  const assembliesSwapped = assembliesChanged && session.assemblies.length > 0 && windowAssemblies !== lastAssemblies;
+  // A new server process (its own numbering) has sent the window nothing yet: what an old one sent is the desktop's now.
+  const sameServer = (message.session ?? "") === seen.session;
+  if (!sameServer) {
+    lastAssemblies = new Map();
+    lastGlass.clear();
+  }
+  const previousAssemblies = lastAssemblies;
+  const assemblyMerge = incoming ? bridgeMergeAssemblies(readAssemblies(session.assemblies, parts), incoming, lastAssemblies, result.owned) : null;
+  const assembliesChanged = !!assemblyMerge?.changed;
+  const assembliesSwapped = (assemblyMerge?.replaced.length ?? 0) > 0;
   const leftOut = fresh ? (message.leftOut ?? []).filter((row) => row && typeof row.name === "string").slice(0, 20) : [];
   // See-through in Pose (model_place {glass}): MCP's word when it sends one; an older server sends none.
   const glassOf = new Map(fresh ? (message.plate ?? []).filter((row) => typeof row.glass === "boolean").map((row) => [row.object, row.glass === true]) : []);
-  const glassChanged = result.plate.some((row) => glassOf.has(row.id) && (row.extra?.glass === true) !== glassOf.get(row.id));
+  const glassMoved = result.plate.filter((row) => row.extra && glassOf.has(row.id) && (row.extra.glass === true) !== glassOf.get(row.id)).map((row) => row.id);
+  const glassChanged = glassMoved.length > 0 || result.plate.some((row) => !row.extra && glassOf.get(row.id) === true);
+  // A glass flag the person set here, which MCP's now changes: the same, one undo step and named.
+  const glassSwaps = glassMoved.filter((id) => lastGlass.has(id) && lastGlass.get(id) !== (result.plate.find((row) => row.id === id)?.extra?.glass === true));
+  const placeSwaps = [...new Set([...posedSwaps, ...glassSwaps])];
+  const replaced: BridgeReplaced[] = [
+    ...overridden,
+    ...placeSwaps.filter((id) => !overridden.some((row) => row.object === id)).map((id) => ({ object: id, name: nameOf(id), kind: "human-edits" as const })),
+    ...(assemblyMerge?.replaced ?? []),
+  ];
   if (result.missing) {
     // Say it once per gap. Telling the listener this window is new makes the server send every mesh again.
     if (lastMissing !== `${message.session}:${message.seq}`) pushToast(result.missing, "info");
@@ -295,16 +316,18 @@ function apply(message: BridgeMessage): void {
     owned = result.owned;
     if (result.applied && bridgeHasPlateUpdate(message)) {
       baseline = bridgeNextBaseline(message, baseline, []);
+      for (const [id, glass] of glassOf) lastGlass.set(id, glass);
+      if (incoming) lastAssemblies = new Map(incoming.map((row) => [row.id, JSON.stringify(row)]));
       plateSeen = result.seen;
       // A swapped part is MCP's now; the person's change to it lives on as the undo step.
-      for (const id of swaps) touched.delete(id);
+      for (const id of [...swaps, ...placeSwaps]) touched.delete(id);
       pruneTouched(desktopRows());
     }
     if (result.applied) refreshHumanContext?.();
     receipt(message, !result.applied ? "stale" : merged.diverged ? "diverged" : "applied", { replaced: result.applied ? replaced : [] });
   };
   // The window as it stands, for the undo step a swap makes: taken before anything below changes it.
-  const before = result.applied && (swaps.length || assembliesSwapped) ? captureEdit() : null;
+  const before = result.applied && (swaps.length || placeSwaps.length || assembliesSwapped) ? captureEdit() : null;
   const plateChanged = result.plate.length !== current.length || posed.size > 0 || assembliesChanged || glassChanged || result.plate.some((obj, at) => obj.mesh || obj.extra !== current[at]?.extra || !samePose(obj, current[at]));
   if (!plateChanged) {
     if (settings || leftOut.length) {
@@ -348,15 +371,12 @@ function apply(message: BridgeMessage): void {
     if (incomingTrees.size && modelApi()) modelApi()!.adoptSavedTrees(incomingTrees);
     applySelectedToState(state.plate);
   }
-  if (incoming && assembliesChanged) {
-    session.assemblies = incoming;
-    lastAssemblies = JSON.stringify(incoming);
-  }
+  if (assemblyMerge?.changed) session.assemblies = assemblyMerge.assemblies;
   let label = "";
   if (before) {
     // One named step, before the trees are released, so the window's own trees stay reachable from it.
-    const names = swaps.map((id) => result.plate.find((row) => row.id === id)?.name ?? current.find((row) => row.id === id)?.name ?? id);
-    label = bridgeSwapLabel(message, names.length ? names : assembliesSwapped ? ["the assemblies"] : []);
+    const names = [...new Set([...swaps, ...placeSwaps])].map((id) => result.plate.find((row) => row.id === id)?.name ?? current.find((row) => row.id === id)?.name ?? id);
+    label = bridgeSwapLabel(message, [...names, ...(assemblyMerge?.replaced ?? []).map((row) => row.name)]);
     recordForeignStep(before, label);
     // In Model on a swapped part, Model's Undo takes this step too, back to the window's tree.
     const open = state.plate.selectedId;
@@ -370,10 +390,27 @@ function apply(message: BridgeMessage): void {
   modelApi()?.followSelection();
   keepWrittenPoses(result.plate, result.owned);
   session.projectDirty = dirty;
-  rebaseOnto(current, new Set(swaps), new Set([...posed, ...result.plate.filter((row) => glassOf.has(row.id) && (row.extra?.glass === true) !== glassOf.get(row.id)).map((row) => row.id)]), incoming && assembliesChanged && !assembliesSwapped ? incoming : undefined);
+  // MCP's places, glass and assemblies are no step of the person's: every kept step takes them, as it takes MCP's parts
+  // and moves. What a snapshot replaced of the person's is the exception: its undo step brings that back, so neither it
+  // nor, when assemblies were replaced, any place MCP changed is written into the steps.
+  const kept = new Set([...swaps, ...placeSwaps, ...(assembliesSwapped ? posed : [])]);
+  const stepAssemblies = incoming && assembliesChanged && !assembliesSwapped
+    ? (old: unknown[]) => bridgeMergeAssemblies(readAssemblies(old, parts), incoming, previousAssemblies, result.owned).assemblies
+    : undefined;
+  rebaseOnto(current, kept, new Set([...posed, ...glassMoved].filter((id) => !kept.has(id))), stepAssemblies);
   renderChrome();
   accept();
   if (label) sayReplaced(label, replaced);
+}
+
+/** Whether the window's place for this part is not the one MCP last sent: the person moved it here since. */
+function placeChangedHere(row: MirrorObject<PlateObject> | undefined, before: MirrorObject<null> | undefined): boolean {
+  const was = before?.model;
+  if (!row?.extra || !was) return false;
+  const here = row.extra.modelPose;
+  if ((row.extra.frame === "part") !== (was.frame === "part")) return true;
+  if (!here) return !isIdentity(was.pose);
+  return here.m.some((value, at) => value !== was.pose.m[at]) || here.t.some((value, at) => value !== was.pose.t[at]);
 }
 
 /** Whether MCP's place for this row is not the one the window draws it at now. */
@@ -391,7 +428,7 @@ function movesHere(row: MirrorObject<PlateObject> | undefined): boolean {
  * Undo takes back only their own edits and never MCP's parts or moves. The parts in `swapped` are the exception: the
  * snapshot's own undo step puts the window's version of them back, so no step takes MCP's version of them as given.
  */
-function rebaseOnto(before: readonly MirrorObject<PlateObject>[], swapped: ReadonlySet<string> = new Set(), posed: ReadonlySet<string> = new Set(), assemblies?: typeof session.assemblies): void {
+function rebaseOnto(before: readonly MirrorObject<PlateObject>[], swapped: ReadonlySet<string> = new Set(), posed: ReadonlySet<string> = new Set(), assemblies?: (old: unknown[]) => unknown[]): void {
   const was = new Map(before.map((row) => [row.id, row]));
   const now = desktopRows();
   const ids = new Set(now.filter((row) => {
@@ -503,7 +540,8 @@ export function resetBridgeMirror(): void {
   owned = new Set();
   lastMissing = "";
   baseline.clear();
-  lastAssemblies = null;
+  lastAssemblies = new Map();
+  lastGlass.clear();
   touched.clear();
   for (const item of activity.values()) clearTimeout(item.timer);
   activity.clear();

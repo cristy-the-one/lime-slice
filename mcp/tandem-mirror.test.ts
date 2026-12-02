@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
-import { mirror } from "./bridge-client.ts";
+import { bridgeFeatures, mirror } from "./bridge-client.ts";
 import { mirrorPlate, type BridgeMessage, type BridgeSeen, type MirrorObject } from "../src/bridge.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-tandem-mirror-"));
@@ -45,9 +45,15 @@ const window: Server = createServer((request, response) => {
   const chunks: Buffer[] = [];
   request.on("data", (chunk: Buffer) => chunks.push(chunk));
   request.on("end", () => {
-    response.writeHead(204).end();
     const body = JSON.parse(Buffer.concat(chunks).toString()) as BridgeMessage;
-    if (body.activity || typeof body.seq !== "number") return;
+    // The window answers an activity message late, as a busy window may: the server must not wait for one to learn
+    // what the window takes (the first call after a connect came back `missing` before it asked /health).
+    if (body.activity) {
+      setTimeout(() => response.writeHead(204).end(), 400);
+      return;
+    }
+    response.writeHead(204).end();
+    if (typeof body.seq !== "number") return;
     sent.push(body);
     // An older window takes only the plate tools it knows; it writes no receipt for the others.
     if (!features.includes("tandem-live") && /^(model_|assembly_|recipe_run|ribs_apply|mesh_close_holes)/.test(String(body.tool)) && body.tool !== "model_commit") return;
@@ -72,8 +78,19 @@ const call = async (name: string, args: Record<string, unknown> = {}) => await s
 const last = () => sent.at(-1)!;
 const status = (reply: Record<string, unknown>) => (reply.tandemReceipt as { status?: string } | undefined)?.status;
 
+// --- The first call after a connect is a Model call: the server asks the window what it takes first, so its snapshot
+// carries the mesh, and the window applies it (it answered `missing` when the server guessed an older window).
+assert.equal(bridgeFeatures(), null, "nothing has answered yet");
+const seed = await call("model_build", { base: { primitive: "box", dx: 6, dy: 6, dz: 6 }, ops: [], name: "Seed" });
+assert.equal(seed.ok, true, JSON.stringify(seed));
+assert.equal(status(seed), "applied", JSON.stringify(seed.tandemReceipt));
+assert.ok(Object.keys(last().meshes ?? {}).length > 0, "the first snapshot carries its mesh");
+// A server whose list of assemblies is empty sends none: an empty list never reads as "drop the window's own".
+assert.equal(last().assemblies, undefined);
+
 // --- A. A new solid shows at once, as its kernel mesh, with its history; no commit.
 assert.equal(status(await call("project_create", {})), "applied");
+assert.equal(last().assemblies, undefined, "a new project with no assemblies sends no empty list");
 const made = await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 10, name: "Block" });
 const block = String(made.object);
 assert.equal(status(made), "applied", JSON.stringify(made.tandemReceipt));
@@ -158,10 +175,19 @@ assert.ok(!last().plate?.some((row) => row.object === dome), "a new part left ou
 assert.deepEqual(last().leftOut, [{ object: dome, name: "Dome", why: "too-large" }], "the window is told what did not arrive");
 const said = (await call("session_info", {})).tandem as { notMirrored?: { parts: { object: string }[] } };
 assert.deepEqual(said.notMirrored?.parts.map((row) => row.object), [dome]);
+// Said once per version of the part: the next snapshot, with the Dome still left out and unchanged, is applied and does
+// not name it again (the window toasts once); session_info keeps the standing list.
+const quiet = await call("object_place", { object: block, centreX: 100, centreY: 110 });
+assert.equal(status(quiet), "applied", JSON.stringify(quiet.tandemReceipt));
+assert.equal(last().leftOut, undefined, "the window is not told again");
+assert.deepEqual(((await call("session_info", {})).tandem as { notMirrored?: { parts: { object: string }[] } }).notMirrored?.parts.map((row) => row.object), [dome]);
 // A part the window already has, edited past the bound: the window keeps the version it has, and the receipt says so.
 const blockHash = last().plate?.find((row) => row.object === block)?.meshHash;
-const grown = await call("model_apply", { object: block, op: { kind: "hole", diameterMm: 3, depth: 5, origin: [5, 5, 10], axis: [0, 0, -1] }, probe: true });
+// (model_undo takes the Block back to its first shape, not committed: a mesh the window does not have.)
+const grown = await call("model_undo", { object: block });
+assert.equal(grown.ok, true, JSON.stringify(grown));
 assert.equal(status(grown), "partial", JSON.stringify(grown.tandemReceipt));
+assert.deepEqual((grown.tandemReceipt as { notMirrored: { object: string }[] }).notMirrored.map((row) => row.object), [block], "only the part newly left out is named");
 assert.equal(last().plate?.find((row) => row.object === block)?.meshHash, blockHash, "the window keeps the shape it has for the part left out");
 session.bridgeMeshBudget = 192 * 1024 * 1024;
 const caught = await call("object_place", { object: dome, centreX: 60, centreY: 60 });

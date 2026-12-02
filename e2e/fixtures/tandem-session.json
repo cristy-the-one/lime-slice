@@ -1,0 +1,1409 @@
+{
+ "parts": {
+  "block": "obj_1",
+  "retainer": "obj_2",
+  "spring": "obj_3"
+ },
+ "messages": [
+  {
+   "tool": "project_create",
+   "session": "mcp",
+   "seq": 1,
+   "plate": [],
+   "ok": true
+  },
+  {
+   "tool": "solid_new",
+   "session": "mcp",
+   "seq": 2,
+   "plate": [
+    {
+     "object": "obj_1",
+     "name": "Block",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "10b2591838efc27d"
+    }
+   ],
+   "meshes": {
+    "10b2591838efc27d": {
+     "fileName": "box.stl",
+     "bytesB64": "bGltZS1zbGljZSBib3guc3RsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAIA/AABwwQAAcMEAACBBAABwQQAAcMEAACBBAABwQQAAcEEAACBBAAAAAAAAAAAAAAAAgD8AAHDBAABwwQAAIEEAAHBBAABwQQAAIEEAAHDBAABwQQAAIEEAAAAAAAAAAAAAAACAvwAAcMEAAHDBAAAAAAAAcMEAAHBBAAAAAAAAcEEAAHBBAAAAAAAAAAAAAAAAAAAAAIC/AABwwQAAcMEAAAAAAABwQQAAcEEAAAAAAABwQQAAcMEAAAAAAAAAAIA/AAAAAAAAAAAAAHBBAABwwQAAAAAAAHBBAABwQQAAAAAAAHBBAABwQQAAIEEAAAAAgD8AAAAAAAAAAAAAcEEAAHDBAAAAAAAAcEEAAHBBAAAgQQAAcEEAAHDBAAAgQQAAAACAvwAAAAAAAAAAAABwwQAAcMEAAAAAAABwwQAAcMEAACBBAABwwQAAcEEAACBBAAAAAIC/AAAAAAAAAAAAAHDBAABwwQAAAAAAAHDBAABwQQAAIEEAAHDBAABwQQAAAAAAAAAAAAAAAIA/AAAAAAAAcMEAAHBBAAAAAAAAcMEAAHBBAAAgQQAAcEEAAHBBAAAgQQAAAAAAAAAAgD8AAAAAAABwwQAAcEEAAAAAAABwQQAAcEEAACBBAABwQQAAcEEAAAAAAAAAAAAAAACAvwAAAAAAAHDBAABwwQAAAAAAAHBBAABwwQAAAAAAAHBBAABwwQAAIEEAAAAAAAAAAIC/AAAAAAAAcMEAAHDBAAAAAAAAcEEAAHDBAAAgQQAAcMEAAHDBAAAgQQAA",
+     "positionsB64": "AABwwQAAcMEAACBBAABwQQAAcMEAACBBAABwQQAAcEEAACBBAABwwQAAcMEAACBBAABwQQAAcEEAACBBAABwwQAAcEEAACBBAABwwQAAcMEAAAAAAABwwQAAcEEAAAAAAABwQQAAcEEAAAAAAABwwQAAcMEAAAAAAABwQQAAcEEAAAAAAABwQQAAcMEAAAAAAABwQQAAcMEAAAAAAABwQQAAcEEAAAAAAABwQQAAcEEAACBBAABwQQAAcMEAAAAAAABwQQAAcEEAACBBAABwQQAAcMEAACBBAABwwQAAcMEAAAAAAABwwQAAcMEAACBBAABwwQAAcEEAACBBAABwwQAAcMEAAAAAAABwwQAAcEEAACBBAABwwQAAcEEAAAAAAABwwQAAcEEAAAAAAABwwQAAcEEAACBBAABwQQAAcEEAACBBAABwwQAAcEEAAAAAAABwQQAAcEEAACBBAABwQQAAcEEAAAAAAABwwQAAcMEAAAAAAABwQQAAcMEAAAAAAABwQQAAcMEAACBBAABwwQAAcMEAAAAAAABwQQAAcMEAACBBAABwwQAAcMEAACBB",
+     "seatMm": 0
+    }
+   },
+   "ok": true,
+   "modelHistories": {
+    "obj_1": {
+     "tree": {
+      "nodes": [
+       {
+        "id": 0,
+        "parent": null,
+        "op": null,
+        "fingerprint": null
+       }
+      ],
+      "current": 0,
+      "committed": 0,
+      "nextId": 1,
+      "rootPrimitive": {
+       "primitive": "box",
+       "origin": [
+        -15,
+        -15,
+        0
+       ],
+       "size": [
+        30,
+        30,
+        10
+       ],
+       "radius": 0,
+       "height": 0,
+       "turn": [
+        0,
+        0,
+        0
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "tool": "solid_new",
+   "session": "mcp",
+   "seq": 3,
+   "plate": [
+    {
+     "object": "obj_1",
+     "name": "Block",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "10b2591838efc27d"
+    },
+    {
+     "object": "obj_2",
+     "name": "Retainer",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "dc4870f78b83df48"
+    }
+   ],
+   "meshes": {
+    "dc4870f78b83df48": {
+     "fileName": "cylinder.stl",
+     "bytesB64": "bGltZS1zbGljZSBjeWxpbmRlci5zdGwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAKBBAACgQQAAAAAAAKBBAACgQQAAoEEAAKBBAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAoEEAAKBBAACgQQAAoEEAAAAAAACgQQAAoEEAAAAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAAAAAAKBBAAAAAAAAoEEAAKBBAAAAAAAAAAAAAAAAAAAAAIC/AAAAAAAAAAAAAAAAAACgQQAAoEEAAAAAAACgQQAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAKBBAAAAAAAAAAAAAKBBAACgQQAAAAAAAKBBAACgQQAAoEEAAAAAgD8AAAAAAAAAAAAAoEEAAAAAAAAAAAAAoEEAAKBBAACgQQAAoEEAAAAAAACgQQAAAACAvwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKBBAAAAAAAAoEEAAKBBAAAAAIC/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgQQAAoEEAAAAAAACgQQAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAKBBAAAAAAAAAAAAAKBBAACgQQAAoEEAAKBBAACgQQAAAAAAAAAAgD8AAAAAAAAAAAAAoEEAAAAAAACgQQAAoEEAAKBBAACgQQAAoEEAAAAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAAAAAAKBBAAAAAAAAAAAAAKBBAAAAAAAAoEEAAAAAAAAAAIC/AAAAAAAAAAAAAAAAAAAAAAAAoEEAAAAAAACgQQAAAAAAAAAAAACgQQAA",
+     "positionsB64": "AAAAAAAAAAAAAKBBAACgQQAAAAAAAKBBAACgQQAAoEEAAKBBAAAAAAAAAAAAAKBBAACgQQAAoEEAAKBBAAAAAAAAoEEAAKBBAAAAAAAAAAAAAAAAAAAAAAAAoEEAAAAAAACgQQAAoEEAAAAAAAAAAAAAAAAAAAAAAACgQQAAoEEAAAAAAACgQQAAAAAAAAAAAACgQQAAAAAAAAAAAACgQQAAoEEAAAAAAACgQQAAoEEAAKBBAACgQQAAAAAAAAAAAACgQQAAoEEAAKBBAACgQQAAAAAAAKBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKBBAAAAAAAAoEEAAKBBAAAAAAAAAAAAAAAAAAAAAAAAoEEAAKBBAAAAAAAAoEEAAAAAAAAAAAAAoEEAAAAAAAAAAAAAoEEAAKBBAACgQQAAoEEAAKBBAAAAAAAAoEEAAAAAAACgQQAAoEEAAKBBAACgQQAAoEEAAAAAAAAAAAAAAAAAAAAAAACgQQAAAAAAAAAAAACgQQAAAAAAAKBBAAAAAAAAAAAAAAAAAACgQQAAAAAAAKBBAAAAAAAAAAAAAKBB",
+     "seatMm": 0
+    }
+   },
+   "ok": true,
+   "modelHistories": {
+    "obj_2": {
+     "tree": {
+      "nodes": [
+       {
+        "id": 0,
+        "parent": null,
+        "op": null,
+        "fingerprint": null
+       }
+      ],
+      "current": 0,
+      "committed": 0,
+      "nextId": 1,
+      "rootPrimitive": {
+       "primitive": "cylinder",
+       "origin": [
+        0,
+        0,
+        0
+       ],
+       "size": [
+        0,
+        0,
+        0
+       ],
+       "radius": 9,
+       "height": 4,
+       "turn": [
+        0,
+        0,
+        0
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "tool": "solid_new",
+   "session": "mcp",
+   "seq": 4,
+   "plate": [
+    {
+     "object": "obj_1",
+     "name": "Block",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "10b2591838efc27d"
+    },
+    {
+     "object": "obj_2",
+     "name": "Retainer",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "dc4870f78b83df48"
+    },
+    {
+     "object": "obj_3",
+     "name": "Valve spring",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "ca6a31748e85dd85"
+    }
+   ],
+   "meshes": {
+    "ca6a31748e85dd85": {
+     "fileName": "part.stl",
+     "bytesB64": "bGltZS1zbGljZSBwYXJ0LnN0bAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAKBBAACgQQAAAAAAAKBBAACgQQAAoEEAAKBBAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAoEEAAKBBAACgQQAAoEEAAAAAAACgQQAAoEEAAAAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAAAAAAKBBAAAAAAAAoEEAAKBBAAAAAAAAAAAAAAAAAAAAAIC/AAAAAAAAAAAAAAAAAACgQQAAoEEAAAAAAACgQQAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAKBBAAAAAAAAAAAAAKBBAACgQQAAAAAAAKBBAACgQQAAoEEAAAAAgD8AAAAAAAAAAAAAoEEAAAAAAAAAAAAAoEEAAKBBAACgQQAAoEEAAAAAAACgQQAAAACAvwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKBBAAAAAAAAoEEAAKBBAAAAAIC/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgQQAAoEEAAAAAAACgQQAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAKBBAAAAAAAAAAAAAKBBAACgQQAAoEEAAKBBAACgQQAAAAAAAAAAgD8AAAAAAAAAAAAAoEEAAAAAAACgQQAAoEEAAKBBAACgQQAAoEEAAAAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAAAAAAKBBAAAAAAAAAAAAAKBBAAAAAAAAoEEAAAAAAAAAAIC/AAAAAAAAAAAAAAAAAAAAAAAAoEEAAAAAAACgQQAAAAAAAAAAAACgQQAA",
+     "positionsB64": "AAAAAAAAAAAAAKBBAACgQQAAAAAAAKBBAACgQQAAoEEAAKBBAAAAAAAAAAAAAKBBAACgQQAAoEEAAKBBAAAAAAAAoEEAAKBBAAAAAAAAAAAAAAAAAAAAAAAAoEEAAAAAAACgQQAAoEEAAAAAAAAAAAAAAAAAAAAAAACgQQAAoEEAAAAAAACgQQAAAAAAAAAAAACgQQAAAAAAAAAAAACgQQAAoEEAAAAAAACgQQAAoEEAAKBBAACgQQAAAAAAAAAAAACgQQAAoEEAAKBBAACgQQAAAAAAAKBBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKBBAAAAAAAAoEEAAKBBAAAAAAAAAAAAAAAAAAAAAAAAoEEAAKBBAAAAAAAAoEEAAAAAAAAAAAAAoEEAAAAAAAAAAAAAoEEAAKBBAACgQQAAoEEAAKBBAAAAAAAAoEEAAAAAAACgQQAAoEEAAKBBAACgQQAAoEEAAAAAAAAAAAAAAAAAAAAAAACgQQAAAAAAAAAAAACgQQAAAAAAAKBBAAAAAAAAAAAAAAAAAACgQQAAAAAAAKBBAAAAAAAAAAAAAKBB",
+     "seatMm": 0
+    }
+   },
+   "ok": true,
+   "modelHistories": {
+    "obj_3": {
+     "tree": {
+      "nodes": [
+       {
+        "id": 0,
+        "parent": null,
+        "op": null,
+        "fingerprint": null
+       }
+      ],
+      "current": 0,
+      "committed": 0,
+      "nextId": 1,
+      "rootPrimitive": {
+       "primitive": "part",
+       "origin": [
+        0,
+        0,
+        0
+       ],
+       "size": [
+        0,
+        0,
+        0
+       ],
+       "radius": 0,
+       "height": 0,
+       "turn": [
+        0,
+        0,
+        0
+       ],
+       "partKind": "spring",
+       "diameter": 10,
+       "wire": 1.2,
+       "coils": 5,
+       "ends": "closed-ground",
+       "freeLength": 20
+      }
+     }
+    }
+   }
+  },
+  {
+   "tool": "model_place",
+   "session": "mcp",
+   "seq": 5,
+   "plate": [
+    {
+     "object": "obj_1",
+     "name": "Block",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "10b2591838efc27d"
+    },
+    {
+     "object": "obj_2",
+     "name": "Retainer",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       30
+      ]
+     },
+     "frame": "part",
+     "glass": false,
+     "meshHash": "dc4870f78b83df48"
+    },
+    {
+     "object": "obj_3",
+     "name": "Valve spring",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "ca6a31748e85dd85"
+    }
+   ],
+   "objectId": "obj_2",
+   "objectName": "Retainer",
+   "ok": true,
+   "assemblies": [
+    {
+     "id": "asm_1",
+     "name": "Valve",
+     "members": [
+      {
+       "object": "obj_1",
+       "parent": null,
+       "offset": [
+        0,
+        0,
+        0
+       ],
+       "turn": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "object": "obj_2",
+       "parent": "obj_1",
+       "offset": [
+        0,
+        0,
+        30
+       ],
+       "turn": [
+        0,
+        0,
+        0
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tool": "model_place",
+   "session": "mcp",
+   "seq": 6,
+   "plate": [
+    {
+     "object": "obj_1",
+     "name": "Block",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "10b2591838efc27d"
+    },
+    {
+     "object": "obj_2",
+     "name": "Retainer",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       30
+      ]
+     },
+     "frame": "part",
+     "glass": false,
+     "meshHash": "dc4870f78b83df48"
+    },
+    {
+     "object": "obj_3",
+     "name": "Valve spring",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "ca6a31748e85dd85"
+    }
+   ],
+   "objectId": "obj_2",
+   "objectName": "Retainer",
+   "ok": true,
+   "assemblies": [
+    {
+     "id": "asm_1",
+     "name": "Valve",
+     "members": [
+      {
+       "object": "obj_1",
+       "parent": null,
+       "offset": [
+        0,
+        0,
+        0
+       ],
+       "turn": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "object": "obj_2",
+       "parent": "obj_1",
+       "offset": [
+        0,
+        0,
+        30
+       ],
+       "turn": [
+        0,
+        0,
+        0
+       ],
+       "joint": {
+        "kind": "slide",
+        "pivot": [
+         0,
+         0,
+         0
+        ],
+        "axis": [
+         0,
+         0,
+         -1
+        ],
+        "travel": 0,
+        "min": -10,
+        "max": 20
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tool": "model_place",
+   "session": "mcp",
+   "seq": 7,
+   "plate": [
+    {
+     "object": "obj_1",
+     "name": "Block",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "10b2591838efc27d"
+    },
+    {
+     "object": "obj_2",
+     "name": "Retainer",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       30
+      ]
+     },
+     "frame": "part",
+     "glass": false,
+     "meshHash": "dc4870f78b83df48"
+    },
+    {
+     "object": "obj_3",
+     "name": "Valve spring",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       6.123233995736766e-17,
+       1,
+       0,
+       -1,
+       6.123233995736766e-17,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       10
+      ]
+     },
+     "frame": "part",
+     "glass": false,
+     "meshHash": "ca6a31748e85dd85"
+    }
+   ],
+   "objectId": "obj_3",
+   "objectName": "Valve spring",
+   "ok": true,
+   "assemblies": [
+    {
+     "id": "asm_1",
+     "name": "Valve",
+     "members": [
+      {
+       "object": "obj_1",
+       "parent": null,
+       "offset": [
+        0,
+        0,
+        0
+       ],
+       "turn": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "object": "obj_2",
+       "parent": "obj_1",
+       "offset": [
+        0,
+        0,
+        30
+       ],
+       "turn": [
+        0,
+        0,
+        0
+       ],
+       "joint": {
+        "kind": "slide",
+        "pivot": [
+         0,
+         0,
+         0
+        ],
+        "axis": [
+         0,
+         0,
+         -1
+        ],
+        "travel": 0,
+        "min": -10,
+        "max": 20
+       }
+      },
+      {
+       "object": "obj_3",
+       "parent": "obj_1",
+       "offset": [
+        0,
+        0,
+        10
+       ],
+       "turn": [
+        0,
+        0,
+        -90
+       ]
+      }
+     ],
+     "springs": [
+      {
+       "id": "spr_1",
+       "spring": "obj_3",
+       "from": {
+        "member": "obj_1",
+        "at": [
+         0,
+         0,
+         10
+        ]
+       },
+       "to": {
+        "member": "obj_2",
+        "at": [
+         0,
+         0,
+         0
+        ]
+       },
+       "basis": {
+        "axis": [
+         0,
+         0,
+         1
+        ],
+        "x": [
+         0,
+         -1,
+         0
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tool": "model_place",
+   "session": "mcp",
+   "seq": 8,
+   "plate": [
+    {
+     "object": "obj_1",
+     "name": "Block",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "10b2591838efc27d"
+    },
+    {
+     "object": "obj_2",
+     "name": "Retainer",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       25
+      ]
+     },
+     "frame": "part",
+     "glass": false,
+     "meshHash": "dc4870f78b83df48"
+    },
+    {
+     "object": "obj_3",
+     "name": "Valve spring",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       6.123233995736766e-17,
+       1,
+       0,
+       -1,
+       6.123233995736766e-17,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       10
+      ]
+     },
+     "frame": "part",
+     "glass": false,
+     "meshHash": "ca6a31748e85dd85"
+    }
+   ],
+   "objectId": "obj_2",
+   "objectName": "Retainer",
+   "ok": true,
+   "assemblies": [
+    {
+     "id": "asm_1",
+     "name": "Valve",
+     "members": [
+      {
+       "object": "obj_1",
+       "parent": null,
+       "offset": [
+        0,
+        0,
+        0
+       ],
+       "turn": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "object": "obj_2",
+       "parent": "obj_1",
+       "offset": [
+        0,
+        0,
+        25
+       ],
+       "turn": [
+        0,
+        0,
+        0
+       ],
+       "joint": {
+        "kind": "slide",
+        "pivot": [
+         0,
+         0,
+         0
+        ],
+        "axis": [
+         0,
+         0,
+         -1
+        ],
+        "travel": 5,
+        "min": -10,
+        "max": 20
+       }
+      },
+      {
+       "object": "obj_3",
+       "parent": "obj_1",
+       "offset": [
+        0,
+        0,
+        10
+       ],
+       "turn": [
+        0,
+        0,
+        -90
+       ]
+      }
+     ],
+     "springs": [
+      {
+       "id": "spr_1",
+       "spring": "obj_3",
+       "from": {
+        "member": "obj_1",
+        "at": [
+         0,
+         0,
+         10
+        ]
+       },
+       "to": {
+        "member": "obj_2",
+        "at": [
+         0,
+         0,
+         0
+        ]
+       },
+       "basis": {
+        "axis": [
+         0,
+         0,
+         1
+        ],
+        "x": [
+         0,
+         -1,
+         0
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "tool": "model_place",
+   "session": "mcp",
+   "seq": 9,
+   "plate": [
+    {
+     "object": "obj_1",
+     "name": "Block",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       0
+      ]
+     },
+     "glass": false,
+     "meshHash": "10b2591838efc27d"
+    },
+    {
+     "object": "obj_2",
+     "name": "Retainer",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       1,
+       0,
+       0,
+       0,
+       1,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       25
+      ]
+     },
+     "frame": "part",
+     "glass": true,
+     "meshHash": "dc4870f78b83df48"
+    },
+    {
+     "object": "obj_3",
+     "name": "Valve spring",
+     "scalePercent": 100,
+     "centered": true,
+     "offset": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "orient": [
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1
+     ],
+     "modelPose": {
+      "m": [
+       6.123233995736766e-17,
+       1,
+       0,
+       -1,
+       6.123233995736766e-17,
+       0,
+       0,
+       0,
+       1
+      ],
+      "t": [
+       0,
+       0,
+       10
+      ]
+     },
+     "frame": "part",
+     "glass": false,
+     "meshHash": "ca6a31748e85dd85"
+    }
+   ],
+   "objectId": "obj_2",
+   "objectName": "Retainer",
+   "ok": true
+  }
+ ]
+}
