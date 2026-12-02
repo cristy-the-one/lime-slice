@@ -30,7 +30,9 @@ or edited in Model as its current step's shape and history (no commit needed), a
 form, links, joints, seated springs) and plate moves. Each such reply has `tandemReceipt`: `applied` means the window
 shows it; `partial` names the parts that did not arrive (too large for one message, or no shape yet); `older-app` means
 the app predates this and shows Model and assembly changes only after the next plate change or `app_open`. Paint,
-support edits and slices are not mirrored.
+support edits and slices are not mirrored. A mirrored change never moves the person's stage, selection or view; a new
+part you drop on the person's parts on the plate goes to free plate space there (`tandemReceipt.parked`), and your
+plate takes that place.
 A refused call changes nothing and **lists the real field names** — read it instead of guessing. `guide {kind}`
 ends with `seenInPractice`: your own lessons first, then the shipped technique lessons for that op (from 7.4.0).
 

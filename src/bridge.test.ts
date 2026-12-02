@@ -1,5 +1,6 @@
-import { BRIDGE_RESEND, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
+import { BRIDGE_RESEND, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
+import { parkClear } from "./plate.ts";
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = "") {
@@ -51,7 +52,8 @@ const added = mirrorPlate([mine], {
 const fresh = added.plate.find((obj) => obj.id === "obj_1");
 check("a new server object arrives with its mesh", added.applied && fresh?.mesh?.source.length === 9 && fresh.mesh.fileName === "sphere.step" && fresh.mesh.seatMm === 1.5);
 check("the desktop's own object stays", added.plate[0]?.id === "obj-1" && added.plate[0].extra === "desktop paint");
-check("the new object is the server's and selected", added.owned.has("obj_1") && !added.owned.has("obj-1") && added.selectId === "obj_1");
+// The selection is the person's: a snapshot never names one (it selected MCP's part until 2026-12-02).
+check("the new object is the server's, and the snapshot selects nothing", added.owned.has("obj_1") && !added.owned.has("obj-1") && !("selectId" in added));
 
 const placed = mirrorPlate(added.plate, {
   tool: "object_place",
@@ -345,6 +347,42 @@ check("live: the undo step is named for MCP's change and the part, with no vendo
   check("one MCP did not change keeps the person's edit to it", json(untouched.assemblies.find((row) => row.id === "asm_1")) === json(linkedHere) && untouched.replaced.length === 0);
   const dropped = bridgeMergeAssemblies([theirs, first.assemblies[1]!], [], base, owned);
   check("MCP's removal of its own assembly drops it, and the person's stays", dropped.assemblies.length === 1 && json(dropped.assemblies[0]!.members) === json(mine.members));
+}
+
+// Found 2026-12-02 on 7.10.1: MCP's new parts arrived on the bed's centre, on the person's two boxes. The window puts a
+// new part MCP dropped on the person's parts where its own Add would, and only that part.
+{
+  const cube = (size: number) => {
+    const s = size;
+    return new Float32Array([0, 0, 0, s, 0, 0, s, s, 0, 0, 0, s, s, s, s, 0, s, s]);
+  };
+  const at = (id: string, x: number, y: number, size = 20) => ({ id, sourcePos: cube(size), orient: [...ID_MATRIX] as Mat3, partScale: 1, centered: false, offset: { x, y, z: 0 } });
+  const centred = (id: string, size = 20) => ({ ...at(id, 0, 0, size), centered: true });
+  const bed = 220;
+  const boxOf = (part: ReturnType<typeof at>, offset = part.offset, centered = part.centered) => {
+    const shift = centered ? { x: bed / 2 - 10, y: bed / 2 - 10 } : offset;
+    return { min: [shift.x, shift.y], max: [shift.x + 20, shift.y + 20] };
+  };
+  const clear = (a: { min: number[]; max: number[] }, b: { min: number[]; max: number[] }) => a.max[0]! <= b.min[0]! || b.max[0]! <= a.min[0]! || a.max[1]! <= b.min[1]! || b.max[1]! <= a.min[1]!;
+  // The person's two boxes on the centre; MCP's post and arm, each dropped on the centre as MCP's solid_new places it.
+  const box1 = at("p1", 95, 100);
+  const box2 = at("p2", 120, 100);
+  const parts = [box1, box2, centred("obj_1"), centred("obj_2")];
+  const parked = bridgeParkNew(parts, new Set(["obj_1", "obj_2"]), new Set(["p1", "p2"]), bed, bed);
+  check("both new parts on the person's boxes are parked", parked.size === 2, JSON.stringify([...parked]));
+  const post = boxOf(centred("obj_1"), parked.get("obj_1")!, false);
+  const arm = boxOf(centred("obj_2"), parked.get("obj_2")!, false);
+  check("neither overlaps a box of the person's or the other", [boxOf(box1), boxOf(box2)].every((box) => clear(post, box) && clear(arm, box)) && clear(post, arm), JSON.stringify({ post, arm }));
+  const added = parkClear({ ...centred("obj_1"), name: "x" } as never, [box1, box2] as never, bed, bed);
+  check("the first one lands where the window's own Add puts a part", added.offset.x === parked.get("obj_1")!.x && added.offset.y === parked.get("obj_1")!.y);
+  check("a new part clear of the person's keeps MCP's place", bridgeParkNew([box1, at("obj_3", 10, 150)], new Set(["obj_3"]), new Set(["p1"]), bed, bed).size === 0);
+  check("a part the window had already is never moved", bridgeParkNew([box1, at("obj_4", 95, 100)], new Set(), new Set(["p1"]), bed, bed).size === 0);
+  check("MCP's own parts on each other stay as MCP laid them out", bridgeParkNew([box1, centred("obj_5"), centred("obj_6")].map((part, n) => n === 0 ? at("p1", 10, 10) : part), new Set(["obj_5", "obj_6"]), new Set(["p1"]), bed, bed).size === 0);
+  // The places the window chose ride over MCP's rows, so the mirror keeps them until MCP sends them itself.
+  const message: BridgeMessage = { tool: "solid_new", session: "s", seq: 3, ok: true, plate: [{ ...row("obj_1", "h"), centered: true }, row("obj_9", "h", 40)] };
+  const placed = bridgeWithPlaces(message, new Map([["obj_1", { x: 12, y: 13, z: 0 }]]));
+  check("a parked row takes the window's place, the others stay", placed.plate![0]!.centered === false && placed.plate![0]!.offset.x === 12 && placed.plate![0]!.offset.y === 13 && placed.plate![1] === message.plate![1]);
+  check("the place key tells MCP's place from the parked one", bridgePlateKey(message.plate![0]!) !== bridgePlateKey(placed.plate![0]!) && bridgePlateKey(message.plate![0]!) === bridgePlateKey({ ...message.plate![0]! }));
 }
 
 if (failed) {

@@ -180,15 +180,16 @@ assert.ok(springBoxIs(await listedBox(), 10, 24), JSON.stringify(await listedBox
 assert.equal((await call("model_place", { object: "Tappet", travel: 0 })).ok, true);
 
 // 8. Turning, sliding, or typing the pose of a seated spring is refused; placing Retainer below solid height is refused.
-// A turn or a travel keeps the plan's sentence (key the driver); a placement by numbers says to move the driver or
+// A turn or a travel says to turn or slide the driver, by its joint (it said "key Tappet" until 2026-12-02: that is the
+// animation word); a placement by numbers says to move the driver or
 // remove the seats; a link says to remove the seats first (one helper, springKeySentence, one sentence per context).
 const turnSpring = await call("model_place", { object: "Valve spring", angle: 10 });
 assert.equal(turnSpring.ok, false);
-assert.equal(turnSpring.reason, "Valve spring follows its seats: key Tappet.");
+assert.equal(turnSpring.reason, "Valve spring follows its seats: slide Tappet.");
 
 const slideSpring = await call("model_place", { object: "Valve spring", travel: 5 });
 assert.equal(slideSpring.ok, false);
-assert.equal(slideSpring.reason, "Valve spring follows its seats: key Tappet.");
+assert.equal(slideSpring.reason, "Valve spring follows its seats: slide Tappet.");
 
 const typeSpringPose = await call("model_place", { object: "Valve spring", z: 5 });
 assert.equal(typeSpringPose.ok, false);

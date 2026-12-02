@@ -10,7 +10,7 @@
 import { base64ToBytes } from "./base64.ts";
 import type { Mat3 } from "./mesh-place.ts";
 import type { Affine, ObjectFrame } from "./model-space.ts";
-import type { PlateFileObject } from "./plate.ts";
+import { boxesOverlapXY, parkClear, placeObject, type PlateFileObject, type PlateObject } from "./plate.ts";
 import { savedToolObjects, treeBody } from "./saved-tree-body.ts";
 import type { SavedTree } from "./model-tree-file.ts";
 import type { Assembly } from "./assembly.ts";
@@ -173,8 +173,6 @@ export interface MirrorResult<T = unknown> {
   /** Set when a row needs a mesh this window does not have. The plate is left as it was. */
   missing: string | null;
   applied: boolean;
-  /** The selection the server's tool points at, when it is on the plate. */
-  selectId: string | null;
 }
 
 /** Tools whose result is a new plate. `plate_sync` is the server's full resend. */
@@ -627,7 +625,6 @@ export function mirrorPlate<T>(
     owned: new Set(owned),
     missing,
     applied,
-    selectId: null,
   });
   if (!bridgeIsNew(seen, message)) return unchanged(false);
   // A new server process numbers its objects again: what the old one sent is the desktop's now.
@@ -672,8 +669,64 @@ export function mirrorPlate<T>(
       extra: old ? old.extra : null,
     });
   }
-  const selectId = message.objectId && listed.has(message.objectId) ? message.objectId : null;
-  return { plate, seen: nextSeen(seen, message), owned: listed, missing: null, applied: true, selectId };
+  // The window's selection is the person's: a snapshot never selects the part MCP's tool named (docs/plan-tandem.md).
+  return { plate, seen: nextSeen(seen, message), owned: listed, missing: null, applied: true };
+}
+
+/** A part on the window's plate as laying out reads it: its triangles and its place on the bed. */
+export interface BridgeBedPart {
+  id: string;
+  sourcePos: Float32Array;
+  orient: Mat3;
+  partScale: number;
+  centered: boolean;
+  offset: { x: number; y: number; z: number };
+}
+
+/** Where the window put a part new to it, on free plate space: its plate offset (`centered` false). */
+export type BridgeParked = { x: number; y: number; z: number };
+
+/**
+ * Where the window puts the parts of a snapshot that are new to it (`fresh`) and that MCP dropped on a part MCP does not
+ * own (`theirs`: the person's): each in the first clear shelf slot, as the window's own Add places a part (`parkClear`).
+ * Only those move, one after the other in plate order, each clear of every other part, those laid out before it
+ * included. A new part clear of the person's keeps MCP's place, also when it overlaps another of MCP's (MCP's own layout,
+ * as without a window). Only the print layout changes: the place in Model's shared space is not read or written.
+ * The offsets by part, for the parts that moved; MCP takes them from the receipt (`parked`).
+ */
+export function bridgeParkNew(parts: readonly BridgeBedPart[], fresh: ReadonlySet<string>, theirs: ReadonlySet<string>, bedX: number, bedY: number): Map<string, BridgeParked> {
+  const laid = parts.map((part) => ({ ...part }));
+  const parked = new Map<string, BridgeParked>();
+  if (fresh.size === 0 || theirs.size === 0) return parked;
+  const asObject = (part: BridgeBedPart) => part as unknown as PlateObject;
+  const box = (part: BridgeBedPart) => placeObject(asObject(part), bedX, bedY).bounds;
+  for (const [at, part] of laid.entries()) {
+    if (!fresh.has(part.id) || theirs.has(part.id)) continue;
+    const here = box(part);
+    if (!laid.some((other) => other.id !== part.id && theirs.has(other.id) && boxesOverlapXY(here, box(other)))) continue;
+    const moved = parkClear(asObject(part), laid.filter((other) => other.id !== part.id).map(asObject), bedX, bedY);
+    laid[at] = { ...part, centered: false, offset: { ...moved.offset } };
+    parked.set(part.id, { ...moved.offset });
+  }
+  return parked;
+}
+
+/**
+ * `message` with the plate places in `places` written over its rows (`centered` false and that offset): the window's
+ * own places for MCP's new parts, so the mirror compares and keeps them as if MCP had sent them, which it does once
+ * it has taken them from the receipt. Rows not named are as they were.
+ */
+export function bridgeWithPlaces(message: BridgeMessage, places: ReadonlyMap<string, BridgeParked>): BridgeMessage {
+  if (places.size === 0 || !message.plate) return message;
+  return { ...message, plate: message.plate.map((row) => {
+    const offset = places.get(row.object);
+    return offset ? { ...row, centered: false, offset: { ...offset } } : row;
+  }) };
+}
+
+/** A row's place on the plate as one string, to tell whether MCP still sends the place the window parked a part from. */
+export function bridgePlateKey(row: { centered: boolean; offset: { x: number; y: number; z: number }; orient: readonly number[]; scalePercent: number }): string {
+  return JSON.stringify([row.centered, row.offset.x, row.offset.y, row.offset.z, ...row.orient, row.scalePercent]);
 }
 
 function decodeMesh(mesh: BridgeMesh | undefined): MirrorObject["mesh"] | null {

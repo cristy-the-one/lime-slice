@@ -200,7 +200,9 @@ and line, and where the driver stops ("Valve spring is solid at 9.00 mm from fra
 
 Rules:
 
-- A spring is never keyed or turned: "Valve spring follows its seats: key Tappet."
+- A spring is never keyed or turned: "Valve spring follows its seats: key Tappet." in an animation, and "…: slide
+  Tappet." (or "turn Tappet." for a driver on a hinge) for a turn or travel by hand (`springKeySentence`, contexts `key`
+  and `drive`; the second since 2026-12-02).
 - The spring member has no joint and no children. Giving it either is refused, and nothing changes: "Valve spring
   follows its seats: remove its seats to give it a joint." and "Valve spring follows its seats: remove its seats before
   you link a part to it." (`springKeySentence`, contexts `joint` and `child`), in the window (Joint select, Link, Attach)
@@ -453,7 +455,8 @@ Refusals, each a refusal that changes nothing:
 | The spring has a joint or children | "Valve spring turns on a hinge: a seated spring has no joint." |
 | Giving a seated spring a joint (`model_place {joint}`), decided 2026-12-02 | "Valve spring follows its seats: remove its seats to give it a joint." |
 | Linking a part onto a seated spring (`model_place {to}`, `{objects, to}`, `assembly_link`), decided 2026-12-02 | "Valve spring follows its seats: remove its seats before you link a part to it." |
-| Keying or turning a seated spring (`pose_animate`, `model_place {angle}`) | "Valve spring follows its seats: key Tappet." |
+| Keying a seated spring (`pose_animate`) | "Valve spring follows its seats: key Tappet." |
+| Turning or sliding a seated spring by hand (`model_place {angle}`, `{travel}`), changed 2026-12-02 | "Valve spring follows its seats: slide Tappet." for a driver on a slide, "…: turn Tappet." for one on a hinge. *Until 2026-12-02 this said "key Tappet.", the animation word, to a person posing by hand (spring follow-ups).* |
 
 Seats farther apart than the free length are not refused: the spring is free, and the reply gives the gap.
 

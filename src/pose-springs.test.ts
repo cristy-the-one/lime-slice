@@ -194,6 +194,11 @@ assert.ok("issues" in animSample && animSample.issues.some((i) => i.reason === "
 // One helper, one sentence per context: a key or a turn keys the driver (the plan's words), a placement or a drag moves
 // it, a link removes the seats first.
 assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "key"), "Valve spring follows its seats: key Tappet.");
+// Turning or sliding it by hand (model_place {angle | travel}) is posing, not animating: the driver's own joint names
+// the verb (decided 2026-12-02; it said "key Tappet" before).
+assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "drive"), "Valve spring follows its seats: slide Tappet.");
+const onHinge = { ...seated.assembly, members: seated.assembly.members.map((member) => member.object === "tappet" ? { ...member, joint: { kind: "hinge" as const, pivot: [0, 0, 0] as [number, number, number], axis: [0, 1, 0] as [number, number, number], angle: 0 } } : member) };
+assert.equal(springKeySentence(onHinge, seated.seat, names, poseOf, "drive"), "Valve spring follows its seats: turn Tappet.");
 assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "move"), "Valve spring follows its seats: move Tappet, or remove its seats.");
 assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "link"), "Valve spring follows its seats: remove its seats before you link it.");
 

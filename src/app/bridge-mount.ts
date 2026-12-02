@@ -3,7 +3,7 @@
  * The headless MCP server does not import this file.
  */
 import { readAssemblies } from "../assembly.ts";
-import { bridgeDrifted, bridgeHasPlateUpdate, bridgeHistoryRelation, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
+import { bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryRelation, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
 import type { Mat3 } from "../mesh-place.ts";
 import { isIdentity } from "../model-space.ts";
 import { bridgedObject, emptyPlate, mirroredPlate, pinPlateMeshes, setMeshSeat, snapPlate, type PlateObject } from "../plate.ts";
@@ -38,6 +38,12 @@ const lastGlass = new Map<string, boolean>();
  * these count as the person's changes: a difference the window made by itself is put right by the next snapshot.
  */
 const touched = new Set<string>();
+/**
+ * MCP's new parts the window put on free plate space, off the person's parts (`bridgeParkNew`): the plate place MCP sent
+ * (`from`, a `bridgePlateKey`) and the offset the window chose. While MCP keeps sending `from` the window keeps its own
+ * place; MCP takes it from the receipt (`parked`), and any other place MCP sends (an object_place) is MCP's and applies.
+ */
+const parked = new Map<string, { from: string; offset: BridgeParked }>();
 /** Snapshots already reported as waiting, so the receipt says it once. */
 const toldWaiting = new WeakSet<BridgeMessage>();
 /** A mesh hash per buffer, so a big part is hashed once and not on every message. */
@@ -131,11 +137,12 @@ type Outcome = "applied" | "diverged" | "conflict" | "missing" | "failed" | "sta
  * What the window did with a snapshot. `replaced` names the parts where MCP's version replaced the window's own (kept as
  * one undo step); `waiting` says it waits for the person (`reason`), and its outcome follows under the same number.
  */
-function receipt(message: BridgeMessage, outcome: Outcome, extra: { held?: readonly BridgeHold[]; replaced?: readonly BridgeReplaced[]; reason?: string } = {}): void {
+function receipt(message: BridgeMessage, outcome: Outcome, extra: { held?: readonly BridgeHold[]; replaced?: readonly BridgeReplaced[]; reason?: string; parked?: readonly { object: string; name: string; offset: BridgeParked }[] } = {}): void {
   if (!message.session || typeof message.seq !== "number" || !bridgeHasPlateUpdate(message)) return;
   const held = (extra.held ?? []).slice(0, 20).map((row) => ({ object: row.object, name: row.name, kind: row.kind }));
   const replaced = (extra.replaced ?? []).slice(0, 20).map((row) => ({ object: row.object, name: row.name, kind: row.kind }));
-  const args = { session: message.session, seq: message.seq, outcome, ...(held.length ? { held } : {}), ...(replaced.length ? { replaced } : {}), ...(extra.reason ? { reason: extra.reason } : {}) };
+  const parkedRows = (extra.parked ?? []).slice(0, 20).map((row) => ({ object: row.object, name: row.name, offset: { ...row.offset } }));
+  const args = { session: message.session, seq: message.seq, outcome, ...(held.length ? { held } : {}), ...(replaced.length ? { replaced } : {}), ...(extra.reason ? { reason: extra.reason } : {}), ...(parkedRows.length ? { parked: parkedRows } : {}) };
   void import("@tauri-apps/api/core").then(({ invoke }) => invoke("bridge_receipt", args)).catch(() => {});
 }
 
@@ -241,8 +248,25 @@ function pruneTouched(current: readonly MirrorObject<PlateObject>[]): void {
   }
 }
 
-function apply(message: BridgeMessage): void {
-  const settings = bridgeSettings(message);
+/**
+ * Apply one snapshot to the window's data, where the person is: their stage, selection, open tool and panel, camera and
+ * any edit in progress stay as they are, and the view they are in redraws in place (Pose: the assembly and poses;
+ * Model: the open part when it is the one that changed; Prepare: the plate; Preview and G-code: the slice is stale).
+ * Found 2026-12-02 on 7.10.1: each mirrored solid_new or model_place took a person posing in Pose to Prepare and
+ * selected MCP's part (the window's own Add does both: that is navigation, not data).
+ */
+function apply(raw: BridgeMessage): void {
+  const settings = bridgeSettings(raw);
+  // The window's own places for MCP's new parts it parked, while MCP still sends the place they were parked from.
+  const sameSession = (raw.session ?? "") === seen.session;
+  const keepParked = new Map<string, BridgeParked>();
+  if (sameSession && bridgeHasPlateUpdate(raw)) {
+    for (const row of raw.plate ?? []) {
+      const entry = parked.get(row.object);
+      if (entry && bridgePlateKey(row) === entry.from) keepParked.set(row.object, entry.offset);
+    }
+  }
+  let message = bridgeWithPlaces(raw, keepParked);
   if (settings) assignSettings(settings);
   // A focused Place field's text is the person's, for the part selected now: it lands there before the snapshot, and is
   // not stored again by the rebuild after it, on the part the snapshot selects or over the pose it sets (bug A, 2026-11-09).
@@ -259,6 +283,16 @@ function apply(message: BridgeMessage): void {
   const { swaps, replaced: overridden } = bridgeOverrides(current, message, seen, baseline, owned, { hasModel: (row) => !!row.extra?.modelTree, touched: human, historyBehind: (id) => historyBehind(message, id) });
   const merged = bridgeMerge(current, message, seen, baseline, [], human);
   const result = mirrorPlate(current, merged.message, seen, owned);
+  // MCP placed its new parts as if its plate were the window's: one dropped on the person's parts goes to free plate
+  // space, as the window's own Add places a part, and the receipt tells MCP where (`parked`).
+  const newlyParked = result.applied && bridgeHasPlateUpdate(raw) ? parkNew(result.plate, result.owned) : new Map<string, BridgeParked>();
+  if (newlyParked.size) {
+    result.plate = result.plate.map((row) => {
+      const offset = newlyParked.get(row.id);
+      return offset ? { ...row, centered: false, offset: { ...offset } } : row;
+    });
+    message = bridgeWithPlaces(message, newlyParked);
+  }
   // An assembly edit from MCP (model_place, model_params, assembly_link): the places it changed in Model's shared space,
   // and its assemblies when they are not the window's. MCP's version applies, as every other change of MCP's does.
   const fresh = result.applied && bridgeHasPlateUpdate(message);
@@ -276,6 +310,7 @@ function apply(message: BridgeMessage): void {
   if (!sameServer) {
     lastAssemblies = new Map();
     lastGlass.clear();
+    parked.clear();
   }
   const previousAssemblies = lastAssemblies;
   const assemblyMerge = incoming ? bridgeMergeAssemblies(readAssemblies(session.assemblies, parts), incoming, lastAssemblies, result.owned) : null;
@@ -317,6 +352,12 @@ function apply(message: BridgeMessage): void {
     if (result.applied && bridgeHasPlateUpdate(message)) {
       baseline = bridgeNextBaseline(message, baseline, []);
       for (const [id, glass] of glassOf) lastGlass.set(id, glass);
+      // A parked part MCP now sends at another place (it took the window's, or moved it itself) is MCP's again.
+      for (const id of [...parked.keys()]) if (!keepParked.has(id)) parked.delete(id);
+      for (const [id, offset] of newlyParked) {
+        const sent = raw.plate?.find((row) => row.object === id);
+        if (sent) parked.set(id, { from: bridgePlateKey(sent), offset });
+      }
       if (incoming) lastAssemblies = new Map(incoming.map((row) => [row.id, JSON.stringify(row)]));
       plateSeen = result.seen;
       // A swapped part is MCP's now; the person's change to it lives on as the undo step.
@@ -324,7 +365,8 @@ function apply(message: BridgeMessage): void {
       pruneTouched(desktopRows());
     }
     if (result.applied) refreshHumanContext?.();
-    receipt(message, !result.applied ? "stale" : merged.diverged ? "diverged" : "applied", { replaced: result.applied ? replaced : [] });
+    const parkedRows = [...newlyParked].map(([id, offset]) => ({ object: id, name: nameOf(id), offset }));
+    receipt(message, !result.applied ? "stale" : merged.diverged ? "diverged" : "applied", { replaced: result.applied ? replaced : [], parked: result.applied ? parkedRows : [] });
   };
   // The window as it stands, for the undo step a swap makes: taken before anything below changes it.
   const before = result.applied && (swaps.length || placeSwaps.length || assembliesSwapped) ? captureEdit() : null;
@@ -367,7 +409,11 @@ function apply(message: BridgeMessage): void {
     state.mesh = null;
     state.sourcePos = null;
   } else {
-    state.plate = mirroredPlate(objects, result.selectId ?? state.plate.selectedId);
+    // The person's selection stays, none included; only when it is gone (MCP removed that part, or the window was
+    // empty) does the window pick one, as it does after any removal.
+    const kept = state.plate.selectedId;
+    state.plate = mirroredPlate(objects, kept);
+    if (kept === null && current.length > 0) state.plate = { ...state.plate, selectedId: null };
     if (incomingTrees.size && modelApi()) modelApi()!.adoptSavedTrees(incomingTrees);
     applySelectedToState(state.plate);
   }
@@ -383,10 +429,13 @@ function apply(message: BridgeMessage): void {
     if (open && swaps.includes(open) && state.plate.objects.some((obj) => obj.id === open && obj.modelTree)) modelApi()?.noteBridgeSwap(open);
   }
   modelApi()?.releaseModelTrees();
-  place("load");
+  // Redraw where the person is: "transform", not "load", which frames the camera on the selection and resets a split
+  // plane, as opening a file does. A window that had no parts has no view to keep: its first parts are framed.
+  place(current.length === 0 ? "load" : "transform");
   markStale();
-  // A fresh window opens on Preview, and a changed plate makes any preview stale: show the plate. Model stays put.
-  if (objects.length > 0 && state.stage !== "model" && state.stage !== "prepare") fx.setStage("prepare");
+  // The stage is the person's. The one exception is a window with nothing on it, on a stage that shows a slice: there
+  // is no slice and no work to leave, so the first parts show on the plate, as an opened file's do.
+  if (current.length === 0 && objects.length > 0 && (state.stage === "preview" || state.stage === "gcode")) fx.setStage("prepare");
   modelApi()?.followSelection();
   keepWrittenPoses(result.plate, result.owned);
   session.projectDirty = dirty;
@@ -401,6 +450,21 @@ function apply(message: BridgeMessage): void {
   renderChrome();
   accept();
   if (label) sayReplaced(label, replaced);
+}
+
+/**
+ * The window's places for the parts of a snapshot new to it that MCP dropped on the person's parts (`bridgeParkNew`),
+ * on the window's own bed.
+ */
+function parkNew(rows: readonly MirrorObject<PlateObject>[], mine: ReadonlySet<string>): Map<string, BridgeParked> {
+  const fresh = new Set(rows.filter((row) => !row.extra && row.mesh && mine.has(row.id)).map((row) => row.id));
+  const theirs = new Set(rows.filter((row) => !mine.has(row.id)).map((row) => row.id));
+  if (fresh.size === 0 || theirs.size === 0) return new Map();
+  const parts = rows.flatMap((row) => {
+    const sourcePos = row.mesh?.source ?? row.extra?.sourcePos;
+    return sourcePos ? [{ id: row.id, sourcePos, orient: row.orient, partScale: row.scalePercent / 100, centered: row.centered, offset: row.offset }] : [];
+  });
+  return bridgeParkNew(parts, fresh, theirs, state.profile.bedX, state.profile.bedY);
 }
 
 /** Whether the window's place for this part is not the one MCP last sent: the person moved it here since. */
@@ -542,6 +606,7 @@ export function resetBridgeMirror(): void {
   baseline.clear();
   lastAssemblies = new Map();
   lastGlass.clear();
+  parked.clear();
   touched.clear();
   for (const item of activity.values()) clearTimeout(item.timer);
   activity.clear();

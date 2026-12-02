@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { bytesToBase64 } from "../src/base64.ts";
-import { BRIDGE_LIVE_FEATURE, bridgeHasPlateUpdate, LIVE_PLATE_TOOLS, type BridgeLeftOut, type BridgeMessage } from "../src/bridge.ts";
+import { BRIDGE_LIVE_FEATURE, bridgeHasPlateUpdate, bridgePlateKey, LIVE_PLATE_TOOLS, type BridgeLeftOut, type BridgeMessage, type BridgePlateRow } from "../src/bridge.ts";
 import { readAssemblies } from "../src/assembly.ts";
 import { closeCracks } from "../src/mesh-check.ts";
 import { settleBy } from "../src/mesh-place.ts";
@@ -26,7 +26,7 @@ import type { LayerAction } from "../src/layer-actions.ts";
 import { builtinLibrary, type MachineLibrary } from "../src/ui/machine-library.ts";
 import { systemOpener, type AppOpener } from "./app-open.ts";
 import { bridgeFeatures, bridgeTarget, learnBridgeFeatures, mirror, warmBridgeIdentity, type BridgeLink } from "./bridge-client.ts";
-import { RECEIPT_WAIT_MS, tandemEarlier, tandemOutcome } from "./tandem-receipts.ts";
+import { RECEIPT_WAIT_MS, tandemEarlier, tandemOutcome, type TandemParked } from "./tandem-receipts.ts";
 import { ProtocolError, type Engine } from "./engine.ts";
 import { imagesOf, withImages } from "./inline.ts";
 import { leanReply } from "./lean.ts";
@@ -158,6 +158,9 @@ export class Session {
   readonly tandemPending: { seq: number; at: number }[] = [];
   /** Parts a snapshot could not carry, by its sequence number (the last 32): its receipt then says `partial`. */
   readonly tandemLeftOut = new Map<number, BridgeLeftOut[]>();
+  /** The plate place each part was sent with, by snapshot (the last 32, `bridgePlateKey`): a place the window parked a
+   * new part at is taken only while the part still stands where that snapshot had it. */
+  readonly tandemSentPlaces = new Map<number, Map<string, string>>();
   /** The mesh each part was last sent to the window with, so a part left out keeps the version the window has. */
   readonly bridgeRowHash = new Map<string, string>();
   /** Parts left out of the window, by the version of each that was named there once (`buildBridge`). */
@@ -909,7 +912,37 @@ export class Session {
     this.bridgeSeq += 1;
     const built = this.buildBridge(name, input, value, this.bridgeSeq, this.bridgeBook());
     this.keepBridge(this.bridgeSeq, built);
+    if (built.plateSnapshot) {
+      const rows = (built.payload.plate ?? []) as BridgePlateRow[];
+      this.tandemSentPlaces.set(this.bridgeSeq, new Map(rows.map((row) => [row.object, bridgePlateKey(row)])));
+      for (const old of this.tandemSentPlaces.keys()) if (this.tandemSentPlaces.size > 32) this.tandemSentPlaces.delete(old);
+    }
     return { payload: built.payload, carriedAll };
+  }
+
+  /**
+   * The window put these new parts of snapshot `seq` on free plate space, off the person's parts (its receipt's
+   * `parked`): take each place, so plate_list, a slice and the next snapshot agree with the window. Only a part still
+   * where that snapshot had it: one MCP moved since (object_place) keeps MCP's place, and the window takes that one.
+   * Not a plate step of MCP's: the window chose it, as it lays out its own Add. The ids taken.
+   */
+  tandemParked(seq: number, rows: readonly TandemParked[]): string[] {
+    const sent = this.tandemSentPlaces.get(seq);
+    if (!sent) return [];
+    const taken: string[] = [];
+    for (const row of rows) {
+      const obj = this.find(row.object);
+      if (!obj || sent.get(obj.id) !== bridgePlateKey({ centered: obj.centered, offset: obj.offset, orient: obj.orient, scalePercent: obj.scale * 100 })) continue;
+      obj.centered = false;
+      obj.offset = { x: row.offset.x, y: row.offset.y, z: row.offset.z };
+      taken.push(obj.id);
+    }
+    if (taken.length) {
+      this.relink();
+      this.autosaveDirty = true;
+      this.scheduleAutosave();
+    }
+    return taken;
   }
 
   /**

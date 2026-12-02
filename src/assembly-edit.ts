@@ -740,7 +740,7 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   const original = assembly;
   const seatRow = (original.springs ?? []).find((s) => s.spring === obj.id);
   if (seatRow && input.joint === undefined) {
-    return refuse("bad-placement", springKeySentence(original, seatRow, (id) => w.name(id), w.poseOf, input.reach !== undefined ? "move" : "key"));
+    return refuse("bad-placement", springKeySentence(original, seatRow, (id) => w.name(id), w.poseOf, input.reach !== undefined ? "move" : "drive"));
   }
   // A seated spring is given no joint: refused, its seats kept, as the window's Joint controls are (decided 2026-12-02).
   if (seatRow && input.joint !== undefined && input.joint !== null) {
