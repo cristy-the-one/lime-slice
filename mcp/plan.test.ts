@@ -281,9 +281,11 @@ check("the plans guide is served", !!plans && plans.text.includes("$2.faces.0.in
     typeof refused === "object" && refused.ok === false && refusedRows?.[1]?.result?.ok === false && typeof refusedRows?.[1]?.result?.reason === "string",
     typeof refused === "string" ? refused : JSON.stringify(refused).slice(0, 500),
   );
-  const DEFAULT = '{"ok":true,"steps":[{"step":1,"tool":"solid_new","ok":true,"object":"obj_1"},{"step":2,"tool":"plate_list","result":{"ok":true,"objects":[{"object":"obj_1","name":"box","bboxMm":{"min":[109.5,109.5,0],"max":[110.5,110.5,0]},"centreMm":[110,110,0],"assembledMm":{"min":[-2,-2,0],"max":[2,2,4]},"scalePercent":100,"notes":[]}]}}]}';
+  // A solid not committed yet stands on the plate as its real shape (the live mirror, 2026-12-02); until then plate_list
+  // gave it the 1 mm stand-in box, which these replies pinned.
+  const DEFAULT = '{"ok":true,"steps":[{"step":1,"tool":"solid_new","ok":true,"object":"obj_1"},{"step":2,"tool":"plate_list","result":{"ok":true,"objects":[{"object":"obj_1","name":"box","bboxMm":{"min":[108,108,0],"max":[112,112,4]},"centreMm":[110,110,2],"assembledMm":{"min":[-2,-2,0],"max":[2,2,4]},"scalePercent":100,"notes":[]}]}}]}';
   const LAST = DEFAULT;
-  const ALL = '{"ok":true,"steps":[{"step":1,"tool":"solid_new","result":{"ok":true,"object":"obj_1","fingerprint":{"volumeMm3":64,"faces":6,"edges":12},"bounds":{"min":[-2,-2,0],"max":[2,2,4]},"frame":"part","groupOpened":"model"}},{"step":2,"tool":"plate_list","result":{"ok":true,"objects":[{"object":"obj_1","name":"box","bboxMm":{"min":[109.5,109.5,0],"max":[110.5,110.5,0]},"centreMm":[110,110,0],"assembledMm":{"min":[-2,-2,0],"max":[2,2,4]},"scalePercent":100,"notes":[]}]}}]}';
+  const ALL = '{"ok":true,"steps":[{"step":1,"tool":"solid_new","result":{"ok":true,"object":"obj_1","fingerprint":{"volumeMm3":64,"faces":6,"edges":12},"bounds":{"min":[-2,-2,0],"max":[2,2,4]},"frame":"part","groupOpened":"model"}},{"step":2,"tool":"plate_list","result":{"ok":true,"objects":[{"object":"obj_1","name":"box","bboxMm":{"min":[108,108,0],"max":[112,112,4]},"centreMm":[110,110,2],"assembledMm":{"min":[-2,-2,0],"max":[2,2,4]},"scalePercent":100,"notes":[]}]}}]}';
   const NUMS = '{"ok":true,"steps":[{"step":1,"tool":"solid_new","result":{"ok":true,"object":"obj_1","fingerprint":{"volumeMm3":64,"faces":6,"edges":12},"bounds":{"min":[-2,-2,0],"max":[2,2,4]},"frame":"part","groupOpened":"model"}},{"step":2,"tool":"plate_list","ok":true}]}';
   check("the default plan reply is unchanged", JSON.stringify(await run()) === DEFAULT, JSON.stringify(await run()));
   check("results last is unchanged", JSON.stringify(await run("last")) === LAST);
