@@ -157,6 +157,9 @@ test("the Part card makes a compression spring, previews live sizing and print l
   // Print length: Typed vs Free updates the live ghost height and sizing line
   await page.locator("#modelPartPrintMode").selectOption("typed");
   await expect(page.locator("#modelPartPrintLength")).toBeVisible();
+  // The select is "Print length"; the number beside it is "Typed length", one visible word each.
+  await expect(page.getByLabel("Typed print length, mm")).toBeVisible();
+  await expect(page.locator('label:has(#modelPartPrintLength) [data-scrub]')).toHaveText("Typed length");
   await page.locator("#modelPartPrintLength").fill("21");
   await expect(page.locator("#modelPartRow")).toContainText("print 21.00 mm");
   await expect(page.locator("#model")).toHaveAttribute("data-ghost", "0.00 0.00 10.50 16.80 16.80 21.00");
