@@ -103,7 +103,9 @@ test("pose_animate keys a slide in millimetres and a frame shows that travel", a
   await page.locator("#pluginTrust [data-choice='run']").click();
   const frame = page.locator("[data-pose-animation-frame]");
   await expect(frame).toBeVisible();
-  await page.locator("[data-pose-action='animation-play']").click();
+  // The five frames play once (1.25 s) and stop: the button then reads Play again. A click here to pause raced the end
+  // on a slow runner (a click after it starts playback again), so the test waits for the state the app shows.
+  await expect(page.locator("[data-pose-action='animation-play']")).toHaveText("Play");
   const pose = page.locator("#pose");
   const seek = async (index: string) => {
     await frame.evaluate((el: HTMLInputElement, value) => { el.value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }, index);
@@ -117,6 +119,38 @@ test("pose_animate keys a slide in millimetres and a frame shows that travel", a
   expect(mid.max - start.max).toBeCloseTo(10, 1);
   await seek("4");
   await expect.poll(async () => axisX(await pose.getAttribute("data-posed"), "ram").min - start.min).toBeCloseTo(20, 1);
+});
+
+test("a seek or a pause during playback keeps the frame slider on the page", async ({ page }) => {
+  await scriptSlide(page);
+  await loadSlide(page, true);
+  await page.locator("#posePanel [data-object='ram']").click();
+  await page.locator("[data-pose-animation='choice']").selectOption("slide-travel");
+  await page.locator("[data-pose-action='animation-play']").click();
+  await page.locator("#pluginTrust [data-choice='run']").click();
+  const frame = page.locator("[data-pose-animation-frame]");
+  await expect(frame).toBeVisible();
+  const frames = (n: number) => page.evaluate((count) => new Promise<void>((done) => { const step = (left: number) => (left ? requestAnimationFrame(() => step(left - 1)) : done()); step(count); }), n);
+  // A seek while it plays: the slider the pointer is on stays, at the frame it was moved to, and playback stops.
+  const seeked = await frame.evaluate((el: HTMLInputElement) => {
+    el.dataset.mark = "seek";
+    el.value = "2";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    return el.isConnected;
+  });
+  expect(seeked).toBe(true);
+  await frames(4);
+  expect(await page.evaluate(() => { const el = document.querySelector<HTMLInputElement>("[data-pose-animation-frame]"); return [el?.dataset.mark, el?.value]; })).toEqual(["seek", "2"]);
+  await expect(page.locator("[data-pose-action='animation-play']")).toHaveText("Play");
+  // A pause: the panel is drawn once, by the click, not again a frame later. Play runs on from frame 2 (0.75 s); a
+  // runner too slow to click Pause inside that has nothing to pause, and the check is skipped rather than raced.
+  await page.locator("[data-pose-action='animation-play']").click();
+  if ((await page.locator("[data-pose-action='animation-play']").textContent()) === "Pause") {
+    await page.locator("[data-pose-action='animation-play']").click();
+    await frame.evaluate((el: HTMLElement) => { el.dataset.mark = "paused"; });
+    await frames(4);
+    expect(await page.evaluate(() => document.querySelector<HTMLElement>("[data-pose-animation-frame]")?.dataset.mark)).toBe("paused");
+  }
 });
 
 test("dragging the slide arrow moves travel, and Ctrl+Z restores it", async ({ page }) => {

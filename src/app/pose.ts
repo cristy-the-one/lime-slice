@@ -201,11 +201,27 @@ function springDraftFor(id: string): SpringSeatDraft {
   }
   return springDraft;
 }
+/**
+ * The spring parts a part that is not a spring could mean: those in its assembly, else those on the plate. One names
+ * itself in the sentence (and the panel's line selects it); none sends the person to make one.
+ */
+function springsNear(id: string): string[] {
+  const home = assemblyOf(liveAssemblies(), id);
+  const inAssembly = (home?.members ?? []).map((m) => m.object).filter((one) => one !== id && springOf(one));
+  return inAssembly.length ? inAssembly : state.plate.objects.map((obj) => obj.id).filter((one) => one !== id && springOf(one));
+}
+/** "Retainer is not a spring: select Valve spring to seat it.", or a spring part, or how to make one when there is none. */
+function notSpringSentence(id: string): string {
+  const name = loopNames(id), near = springsNear(id);
+  if (near.length === 1) return `${name} is not a spring: select ${loopNames(near[0]!)} to seat it.`;
+  if (near.length > 1) return `${name} is not a spring: select a spring part to seat it.`;
+  return `${name} is not a spring: make one with New solid → Part → Spring.`;
+}
 /** Why Seat spring command cannot run (docs/plan-spring.md §7 Q4). Null when it can. */
 function springSeatCommandReason(id: string | null): string | null {
   if (!id) return "Select a spring part.";
   const name = loopNames(id);
-  if (!springOf(id)) return `${name} is not a spring: make one with New solid → Part → Spring.`;
+  if (!springOf(id)) return notSpringSentence(id);
   const assemblies = liveAssemblies();
   const assembly = assemblyOf(assemblies, id);
   const member = assembly?.members.find((m) => m.object === id);
@@ -297,6 +313,15 @@ function stopAnimation(): void {
   animationRequest = 0;
   animation = null;
 }
+/**
+ * A pause or a seek ends playback here: the tick already asked for would see it stopped and draw the panel again a
+ * frame later, replacing the frame slider under a pointer that is dragging it (and a seek made in that frame went to a
+ * slider no longer on the page). The caller draws what changed itself.
+ */
+function stopTicking(): void {
+  if (animationRequest) cancelAnimationFrame(animationRequest);
+  animationRequest = 0;
+}
 /** The frame the last tick drew, or -1 when the next tick must draw. */
 let animationDrawn = -1;
 function animationTick(): void {
@@ -387,7 +412,7 @@ async function playAnimation(): Promise<void> {
   const missing = missingMember(rigNamesOf(row.assembly), file.memberParams, file.memberNames, file.params, animationValues(file, row.assembly));
   if (missing) { message = missing; renderPanel(); return; }
   if (animation && animation.assembly === row.assembly.id) {
-    if (animation.clock.playing) animation.clock.pause(performance.now());
+    if (animation.clock.playing) { animation.clock.pause(performance.now()); stopTicking(); syncPose(); }
     else { animation.clock.play(performance.now()); animationDrawn = -1; animationTick(); }
     renderPanel(); return;
   }
@@ -1063,9 +1088,12 @@ function mount(): PoseView | null {
   document.querySelector("#posePanel")?.addEventListener("input", (event) => {
     const slider = event.target as HTMLInputElement;
     if (!slider.hasAttribute("data-pose-animation-frame") || !animation) return;
-    animation.clock.seek(Number(slider.value)); syncPose();
+    // A seek pauses playback. The slider being dragged stays on the page: only its label and the Play button change.
+    animation.clock.seek(Number(slider.value)); stopTicking(); animationDrawn = animation.clock.frame(performance.now()); syncPose();
     const label = document.querySelector<HTMLElement>("[data-pose-animation-count]");
     if (label) label.textContent = `Frame ${Number(slider.value) + 1} / ${animation.result.frames.length}`;
+    const play = document.querySelector<HTMLElement>("#posePanel [data-pose-action='animation-play'], #posePanel [data-pose-action='motion-play']");
+    if (play) play.textContent = "Play";
   });
   window.addEventListener("keydown", (event) => {
     if (state.stage !== "pose") return;
@@ -1456,6 +1484,10 @@ function fillPanel(panel: HTMLElement): void {
   for (const [value, name] of kinds) { const option = document.createElement("option"); option.value = value!; option.textContent = name!; select.append(option); }
   select.value = row.member.joint?.kind ?? (row.member.held ? "held" : "none"); label.append(select); panel.append(label);
   select.dataset.tip = "Fixed rides its parent. Held stays fixed on purpose: Couple gears never gives it a hinge.";
+  // A seated spring has no joint: giving it one would drop its seats. The select stays, disabled, with the reason.
+  const seatedHere = springSeatOf(row.assembly, row.member.object);
+  const seatedReason = seatedHere ? springKeySentence(row.assembly, seatedHere, loopNames, poseOf, "joint") : null;
+  if (seatedReason) { select.setAttribute("aria-disabled", "true"); select.classList.add("is-disabled"); select.dataset.tip = `Joint.\n${seatedReason}`; select.title = seatedReason; }
   const joint = row.member.joint;
   if (joint) {
     for (let i = 0; i < 3; i++) field(panel, `Pivot ${"XYZ"[i]} mm`, `pivot${i}`, joint.pivot[i]);
@@ -1470,7 +1502,7 @@ function fillPanel(panel: HTMLElement): void {
       field(panel, "Minimum mm", "min", joint.min, "Free"); field(panel, "Maximum mm", "max", joint.max, "Free");
     } else field(panel, "Cone °", "cone", joint.cone, "Free");
   }
-  fromContactSection(panel, row.assembly, row.member);
+  fromContactSection(panel, row.assembly, row.member, seatedReason);
   if (tool === "joint") {
     springSeatSection(panel, row.member.object);
     loopSection(panel, row);
@@ -1632,6 +1664,17 @@ function springSeatSection(panel: HTMLElement, springId: string | null): void {
   // (docs/plan-spring.md §7, question 4).
   const cannot = springSeatCommandReason(springId);
   if (cannot || !springId) {
+    // What to do, in words, as Close a loop says it: the spring to select is a button that selects it.
+    const near = springId && !springOf(springId) ? springsNear(springId) : [];
+    const line = addText(box, "p", near.length === 1 ? `${loopNames(springId!)} is not a spring: select ` : cannot ?? "");
+    line.dataset.poseSpringHint = "";
+    if (near.length === 1) {
+      const pickSpring = button(line, loopNames(near[0]!), "select-spring");
+      pickSpring.classList.add("pose-inline-link");
+      pickSpring.dataset.springId = near[0]!;
+      pickSpring.dataset.tip = `Select ${loopNames(near[0]!)}.`;
+      line.append(" to seat it.");
+    }
     const disabled = (parent: HTMLElement, label: string, action: string) => {
       const one = button(parent, label, action);
       one.setAttribute("aria-disabled", "true");
@@ -1944,16 +1987,18 @@ function contactBody(assembly: Assembly, member: Member): Member | null {
   return driven && drives(driven.joint) ? driven : null;
 }
 /** "From contact", beside Minimum and Maximum. Disabled, with the reason, when it cannot run. It does not move the joint. */
-function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Member): void {
+function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Member, seatedReason: string | null = null): void {
   const driven = contactBody(assembly, member);
   const joint = driven?.joint;
-  const block = fromContactBlock(joint);
+  // A seated spring: its seats set where it stands, so the reason is that sentence, on the button only.
+  const block = seatedReason ?? fromContactBlock(joint);
   const actions = document.createElement("div"); actions.className = "pose-buttons"; actions.dataset.poseFromContact = ""; panel.append(actions);
   const control = button(actions, "From contact", "from-contact");
   const minBlock = joint && drives(joint) ? slideSideBlock(joint, -1) : null;
   const maxBlock = joint && drives(joint) ? slideSideBlock(joint, 1) : null;
   if (block) {
     control.setAttribute("aria-disabled", "true");
+    if (seatedReason) control.classList.add("is-disabled");
     control.dataset.tip = `From contact.\n${block}`;
     control.title = block;
   } else {
@@ -1964,7 +2009,7 @@ function fromContactSection(panel: HTMLElement, assembly: Assembly, member: Memb
   control.setAttribute("aria-pressed", String(fromContactRunning));
   const said = fromContactNote?.object === member.object ? fromContactNote.text : "";
   const waiting = !said && !block ? [minBlock ? `Minimum: ${minBlock}` : "", maxBlock ? `Maximum: ${maxBlock}` : ""].filter(Boolean).join(" ") : "";
-  const line = said || block || waiting;
+  const line = said || (seatedReason ? "" : block) || waiting;
   if (line) { const note = addText(panel, "p", line); note.dataset.poseFromContactNote = ""; note.setAttribute("role", "status"); }
 }
 /** "Until contact", one button for each way, and what the last press found. */
@@ -2497,6 +2542,7 @@ function panelClick(event: Event): void {
     const frameIndex = current ? current.clock.frame(performance.now()) : undefined;
     if (current?.clock.playing) {
       current.clock.pause(performance.now());
+      stopTicking();
       syncPose();
       renderPanel();
     }
@@ -2512,7 +2558,7 @@ function panelClick(event: Event): void {
   if (action === "motion-run") { void startMotion(); return; }
   if (action === "motion-cancel") { cancelMotion("Run cancelled: nothing changed."); return; }
   if (action === "motion-play" && animation?.motion) {
-    if (animation.clock.playing) animation.clock.pause(performance.now());
+    if (animation.clock.playing) { animation.clock.pause(performance.now()); stopTicking(); syncPose(); }
     else { animation.clock.play(performance.now()); animationDrawn = -1; animationTick(); }
     renderPanel(); return;
   }
@@ -2574,6 +2620,7 @@ function panelClick(event: Event): void {
     return;
   }
   if (action === "select" && target.dataset.object) { pick(target.dataset.object); return; }
+  if (action === "select-spring" && target.dataset.springId) { pick(target.dataset.springId); return; }
   if (action === "contact-back" || action === "contact-on") { void untilContact(action === "contact-on" ? 1 : -1); return; }
   if (action === "from-contact") { if (target.getAttribute("aria-disabled") === "true") return; void fromContact(); return; }
   if (action === "contact-exact") { void exactContact(); return; }
@@ -2771,6 +2818,7 @@ function panelChange(event: Event): void {
   if (name && animation) stopAnimation();
   const row = selected(); if (!name || !row || (!row.member.parent && name !== "kind" && !turnsOnPlate(row.member))) return;
   message = "";
+  if (name === "kind" && input.getAttribute("aria-disabled") === "true") { message = input.title; renderPanel(); return; }
   if (name === "kind") {
     const kind = input.value;
     const pivot = row.member.joint?.pivot ?? [0, 0, 0];
