@@ -11,7 +11,7 @@ import { modelTrees } from "../model-trees";
 import { state } from "../state";
 import { exportParts, type Assembly } from "../../assembly";
 import { exportStem, partStem } from "../../modeling/partition-export.ts";
-import { defaultMemberColor, springExportLines, springExportRows, type SpringExportRow } from "../../pose-export.ts";
+import { defaultMemberColor, SPRING_EXPORT_LINE, springExportLines, springExportRows, type SpringExportRow } from "../../pose-export.ts";
 import { solveSprings, springLaterSteps, springParamsOfTree } from "../../pose-springs.ts";
 import { plainModelError } from "../model-error";
 import { post, restoreShared, treeCall } from "./engine";
@@ -76,8 +76,18 @@ let springSerial = 0;
  */
 export async function springSolidAt(params: SpringParams, length: number, chordMm: number): Promise<{ key: string; positions: Float32Array } | string> {
   const key = `pose-spring-at-${++springSerial}`;
-  const reply = await post(newSolidRequest(key, springRootAt(params, length) as unknown as PrimitiveSpec, chordMm));
-  if (typeof reply.error === "string" && reply.error) return plainModelError(reply.error);
+  let reply: Body;
+  try {
+    reply = await post(newSolidRequest(key, springRootAt(params, length) as unknown as PrimitiveSpec, chordMm));
+  } catch (err) {
+    // A call that threw may still have opened the history: close it here, since the caller never hears its key.
+    closeSpringSolids([key]);
+    throw err;
+  }
+  if (typeof reply.error === "string" && reply.error) {
+    closeSpringSolids([key]);
+    return plainModelError(reply.error);
+  }
   const solid = decodeSolid(reply);
   if (typeof solid === "string" || solid.positions.length < 9) {
     closeSpringSolids([key]);
@@ -259,7 +269,7 @@ async function writeAssemblyStep(
     : `${held.length} members (${distinctParts} ${distinctParts === 1 ? "part" : "parts"}) as a STEP AP242 assembly.`;
   const names = (id: string) => byId.get(id)?.name ?? id;
   const springText = springRows.size
-    ? [" Seated springs are at the length their seats give them here.", ...springExportLines(springRows.values(), names).map((line) => ` ${line}`)].join("")
+    ? [` ${SPRING_EXPORT_LINE}`, ...springExportLines(springRows.values(), names).map((line) => ` ${line}`)].join("")
     : "";
   return { ok: true, message: `Saved ${file}: ${kindText}${springText}`, bytes, fileName: file, members: held.length, parts: distinctParts };
 }

@@ -45,6 +45,7 @@ import {
   poseSheetSprings,
   SPRING_FORCE_NOTE,
   springExportKey,
+  springExportForce,
   springExportLength,
   springExportLines,
   springExportRoot,
@@ -521,7 +522,8 @@ function parseGlb(bytes: Uint8Array) {
   if ("reason" in resolved) throw new Error(resolved.reason);
   const p: SpringParams = resolved.params;
   const stop = springStopLength(p);
-  check("spring export length: the solved length to 0.01 mm", springExportLength(p, 21) === 21 && springExportLength(p, 21.004) === 21 && springExportLength(p, 16.006) === 16.01);
+  // Down to 0.01 mm, never up (M5 review): rounded up, a spring would stand into its `to` seat.
+  check("spring export length: the solved length down to 0.01 mm", springExportLength(p, 21) === 21 && springExportLength(p, 21.004) === 21 && springExportLength(p, 16.006) === 16 && springExportLength(p, 20.996) === 20.99 && springExportLength(p, 20.29) === 20.29, String([springExportLength(p, 16.006), springExportLength(p, 20.996), springExportLength(p, 20.29)]));
   check("spring export length: no longer than the free length", springExportLength(p, 30) === 24);
   check("spring export length: just above the stop when the seats are closer", Math.abs(springExportLength(p, 6) - (stop + 1e-4)) < 1e-9 && Math.abs(springExportLength(p, stop + 0.001) - (stop + 1e-4)) < 1e-9, String(springExportLength(p, 6)));
   check("spring export key: one per length to 0.01 mm", springExportKey(p, 21) === springExportKey(p, 21.003) && springExportKey(p, 21) !== springExportKey(p, 16));
@@ -582,6 +584,21 @@ function parseGlb(bytes: Uint8Array) {
     closedLines.length === 1 && closedLines[0] === "Valve spring is solid at 9.00 mm: its seats stand 6.00 mm apart here, so it is exported at 9.00 mm and runs 3.00 mm into its seats.",
     JSON.stringify(closedLines),
   );
+
+  check("pose sheet row of a blocked spring: no travel left, not a negative number", closedSheet!.travelLeftMm === 0, JSON.stringify(closedSheet));
+
+  // Seats 20.0448 mm apart: the spring is written at 20.04 mm, and the sheet's length and force are those of that
+  // length, the export reply's (springExportForce), not the force at 20.0448 mm (40.6 N there, 40.7 N at 20.04 mm).
+  const between = rowsAt(28.0448);
+  const betweenRow = between.get("spring")!;
+  const [betweenSheet] = poseSheetSprings(between.values(), springName);
+  check(
+    "pose sheet row: the length and force of the length the spring is written at, as the export reply gives them",
+    betweenRow.length === 20.04 && betweenSheet!.lengthMm === 20.04 && betweenSheet!.forceN === Math.round(springExportForce(betweenRow) * 10) / 10 && betweenSheet!.forceN === 40.7,
+    JSON.stringify({ length: betweenRow.length, sheet: betweenSheet }),
+  );
+  const [nearSheet] = poseSheetSprings(rowsAt(28.996).values(), springName);
+  check("seats 20.996 mm apart: written at 20.99 mm, not 21.00", rowsAt(28.996).get("spring")!.length === 20.99 && nearSheet!.lengthMm === 20.99, JSON.stringify(nearSheet));
 
   const [freeSheet] = poseSheetSprings(rowsAt(35).values(), springName);
   check("pose sheet row of a free spring: free length, no force, the gap", freeSheet!.lengthMm === 24 && freeSheet!.forceN === 0 && freeSheet!.freeGapMm === 3 && freeSheet!.seatDistanceMm === 27 && freeSheet!.solid === undefined, JSON.stringify(freeSheet));

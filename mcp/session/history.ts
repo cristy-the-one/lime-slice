@@ -12,8 +12,7 @@ import { exportedCommit, exportsPieces } from "../partition.ts";
 import { partStem } from "../../src/modeling/partition-export.ts";
 import { dropRefusal } from "../../src/model-history.ts";
 import { crossEditRequest, exportRequest, gotoRequest, isBrep, keepSketch, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
-import { springExportLines, type SpringExportRow } from "../../src/pose-export.ts";
-import { springForce } from "../../src/model-spring.ts";
+import { SPRING_EXPORT_LINE, springExportForce, springExportLines, type SpringExportRow } from "../../src/pose-export.ts";
 import { springExportRowsOf, SpringSolids } from "./model.ts";
 import { readBroken, readBuilt, nodeHandle, parseNode } from "../../src/modeling/model-calls.ts";
 import { markSheet, showsSheet, solidView } from "./sheet.ts";
@@ -738,7 +737,7 @@ export function springExportReply(s: Session, rows: ReadonlyMap<string, SpringEx
       name: shownName(s.find(row.solved.spring)?.name ?? row.solved.spring),
       lengthMm: Math.round(row.length * 100) / 100,
       stopMm: Math.round(row.solved.stopLength * 100) / 100,
-      forceN: Math.round(springForce(row.solved.rate, row.solved.freeLength, row.length) * 10) / 10,
+      forceN: Math.round(springExportForce(row) * 10) / 10,
       ...(row.blocked ? { blocked: true } : {}),
     })),
   };
@@ -748,7 +747,7 @@ export function springExportReply(s: Session, rows: ReadonlyMap<string, SpringEx
 export function springExportNote(s: Session, rows: ReadonlyMap<string, SpringExportRow>): string {
   if (!rows.size) return "";
   const names = (id: string) => shownName(s.find(id)?.name ?? id);
-  return [" Seated springs are written at the length their seats give them here; a part export and the print layout keep the print length.", ...springExportLines(rows.values(), names).map((line) => ` ${line}`)].join("");
+  return [` ${SPRING_EXPORT_LINE}`, ...springExportLines(rows.values(), names).map((line) => ` ${line}`)].join("");
 }
 
 async function exportStep(this: Session, obj: PlateObject, name: string): Promise<Record<string, unknown>> {

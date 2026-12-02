@@ -258,6 +258,14 @@ check("Print layout did not move", show((await plate()).map((r) => r.bboxMm)) ==
   const stlFiles = asmStl.ok === true ? unzipSync(readFileSync(String(asmStl.path))) : {};
   const stlTall = (name: string) => { const file = Object.keys(stlFiles).find((k) => k.includes(name)); return file ? tall(parseBinaryStlBounds(stlFiles[file]!).box) : NaN; };
   check("assembly STL: Spring A 21 mm and Spring B 16 mm tall, from the kernel mesh", Math.abs(stlTall("Spring A") - 21) < 0.05 && Math.abs(stlTall("Spring B") - 16) < 0.05, show({ files: Object.keys(stlFiles), a: stlTall("Spring A"), b: stlTall("Spring B"), reply: asmStl }));
+  // The kernel mesh of each spring's build stands where its pose puts it (M5 review, item 1): its base on its from seat
+  // (Spring A on the Block's top at the Block's centre, Spring B 20 mm along X on a seat 5 mm higher), not at the origin.
+  const stlBox = (name: string) => { const file = Object.keys(stlFiles).find((k) => k.includes(name)); return file ? parseBinaryStlBounds(stlFiles[file]!).box : undefined; };
+  const placedOn = (spring: Box | undefined, block: Box | undefined, dx: number, dz: number) => !!spring && !!block
+    && Math.abs(spring.min[2]! - (block.max[2]! + dz)) < 0.05
+    && Math.abs((spring.min[0]! + spring.max[0]!) / 2 - ((block.min[0]! + block.max[0]!) / 2 + dx)) < 0.05
+    && Math.abs((spring.min[1]! + spring.max[1]!) / 2 - (block.min[1]! + block.max[1]!) / 2) < 0.05;
+  check("assembly STL: each spring's kernel mesh stands on its from seat at the pose", placedOn(stlBox("Spring A"), stlBox("Block"), 0, 0) && placedOn(stlBox("Spring B"), stlBox("Block"), 20, 5), show({ a: stlBox("Spring A"), b: stlBox("Spring B"), block: stlBox("Block") }));
 
   // The print layout keeps the free length while the pose compresses the springs (decision S5, owner's answer 3(a)).
   const print3mf = await sCall("export", { scope: "plate-print", format: "3mf", name: "spring-print-layout.3mf" });
@@ -303,9 +311,33 @@ fn main() {
     check("frame pose sheet records each spring's length and force there", frameRows.some((r) => r.name === "Spring A" && r.lengthMm === 16 && r.forceN === 82.2) && frameRows.some((r) => r.name === "Spring B" && r.lengthMm === 11), show(frameRows));
     const heldGlb = await sCall("pose_export", { assembly: "SpringRig", format: "glb", animation: "press", path: "press.glb" });
     check("animated glTF says each spring holds its now length", heldGlb.ok === true && String(heldGlb.note).includes('Seated springs hold their "now" length in every frame (Spring A 21.00 mm, Spring B 16.00 mm)'), show(heldGlb));
+  } else if (process.env.LIME_RECIPE_REQUIRED === "1") {
+    check("STEP at two animation frames: lust is required here (LIME_RECIPE_REQUIRED=1)", false);
   } else {
     console.log("pose-export spring frames: skipped (LIME_LUST unset)");
   }
+
+  // A blocked spring on the real kernel (M5 review, item 1): a parameter moves the Retainer down until Spring A's seats
+  // stand 6 mm apart, under its 9.00 mm stop. The export writes it at its stop, with the line, in STEP and in a mesh.
+  check("a seat parameter", (await sCall("model_params", { set: { seat: 29 } })).ok === true);
+  check("the Retainer placed by it", (await sCall("model_place", { object: sRet, to: sBlock, x: 0, y: 0, z: "seat" })).ok === true);
+  const closing = await sCall("model_params", { set: { seat: 14 } });
+  check("a seat parameter that closes the springs is taken, and reported", closing.ok === true, show(closing));
+  const blockedLine = "Spring A is solid at 9.00 mm: its seats stand 6.00 mm apart here, so it is exported at 9.00 mm and runs 3.00 mm into its seats.";
+  const blockedStep = await sCall("pose_export", { assembly: "SpringRig", format: "step", path: "spring-rig-blocked.step" });
+  check("blocked spring STEP: written, with the blocked line", blockedStep.ok === true && String(blockedStep.note).includes(blockedLine), show(blockedStep));
+  const blockedBack = await reimport(String(blockedStep.path));
+  check("blocked spring STEP re-imports with Spring A at its 9.00 mm stop", blockedBack.added.ok === true && Math.abs(tall(springRow(blockedBack.rows, "Spring A")?.bboxMm) - 9) < 0.05, show(blockedBack.rows));
+  const blockedStl = await sCall("pose_export", { assembly: "SpringRig", format: "stl", stl: "each", path: "spring-rig-blocked.zip" });
+  const blockedFiles = blockedStl.ok === true ? unzipSync(readFileSync(String(blockedStl.path))) : {};
+  const blockedBox = (name: string) => { const file = Object.keys(blockedFiles).find((k) => k.includes(name)); return file ? parseBinaryStlBounds(blockedFiles[file]!).box : undefined; };
+  const aBlocked = blockedBox("Spring A");
+  const blockBlocked = blockedBox("Block");
+  check(
+    "blocked spring STL: the kernel mesh at its stop, on its from seat, with the line",
+    String(blockedStl.note).includes(blockedLine) && Math.abs(tall(aBlocked) - 9) < 0.05 && !!aBlocked && !!blockBlocked && Math.abs(aBlocked.min[2]! - blockBlocked.max[2]!) < 0.05,
+    show({ a: aBlocked, block: blockBlocked, note: blockedStl.note }),
+  );
 }
 
 if (failed) {

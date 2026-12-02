@@ -203,15 +203,29 @@ export function springMeshAt(params: SpringParams, length: number): Float32Array
  * length and cached for the call"). Each is a temporary history opened on first use and closed by `close`, which the
  * caller runs in a `finally`.
  */
+/** Numbers each `SpringSolids`, so two calls' temporary histories never share a key (one never closes the other's). */
+let springSolidsSerial = 0;
+
 export class SpringSolids {
   /** Per spring: the length its open history is at, and that history (or why it did not build). */
   private readonly opened = new Map<string, { tag: string; kept: { key: string; volume: number } | { reason: string } }>();
   private serial = 0;
+  /** This instance's number, in every key it opens. */
+  private readonly id = ++springSolidsSerial;
   private readonly s: Session;
   lengths: Map<string, SpringAtLength>;
   constructor(s: Session, lengths: Map<string, SpringAtLength>) {
     this.s = s;
     this.lengths = lengths;
+  }
+  /** A temporary history: opened under `key`, and closed at once if the call throws, since nothing else holds the key. */
+  private async openKey(key: string, request: Parameters<Session["treeCall"]>[0]): Promise<Record<string, unknown>> {
+    try {
+      return await this.s.treeCall(request);
+    } catch (err) {
+      await this.closeOne({ key, volume: 0 });
+      throw err;
+    }
   }
   has(id: string): boolean {
     return this.lengths.has(id);
@@ -232,8 +246,8 @@ export class SpringSolids {
     }
     if (!row) {
       this.serial += 1;
-      const key = `mcp-spring-at-${id}-${this.serial}`;
-      const reply = await this.s.treeCall(newSolidRequest(key, springRootAt(at.params, length) as unknown as PrimitiveSpec, CHORD));
+      const key = `mcp-spring-at-${id}-${this.id}-${this.serial}`;
+      const reply = await this.openKey(key, newSolidRequest(key, springRootAt(at.params, length) as unknown as PrimitiveSpec, CHORD));
       const error = typeof reply.error === "string" ? reply.error : "";
       const solid = error ? null : solidView(reply);
       row = { tag, kept: solid ? { key, volume: solid.volumeMm3 } : { reason: `Not measured: the spring at ${length.toFixed(2)} mm did not build${error ? ` (${plainModelError(error)})` : ""}.` } };
@@ -260,8 +274,8 @@ export class SpringSolids {
     let kept = this.built.get(tag);
     if (!kept) {
       this.serial += 1;
-      const key = `mcp-spring-export-${this.serial}`;
-      const reply = await this.s.treeCall(newSolidRequest(key, springExportRoot(row.params, row.length), chordMm));
+      const key = `mcp-spring-export-${this.id}-${this.serial}`;
+      const reply = await this.openKey(key, newSolidRequest(key, springExportRoot(row.params, row.length), chordMm));
       const error = typeof reply.error === "string" ? reply.error : "";
       const solid = error ? null : solidView(reply);
       kept = solid && solid.positions.length >= 9

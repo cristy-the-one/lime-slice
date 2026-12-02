@@ -12,7 +12,8 @@ import { Session } from "./session.ts";
 import { validateTool } from "./schema.ts";
 import { resolveSpring, type SpringParams } from "../src/model-spring.ts";
 import { springParamsOfTree, springStopLength } from "../src/pose-springs.ts";
-import { springMeshAt } from "./session/model.ts";
+import { SpringSolids, springMeshAt } from "./session/model.ts";
+import type { SpringExportRow } from "../src/pose-export.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-springs-"));
 process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-springs-plugins-"));
@@ -485,4 +486,32 @@ const springExportOpens = (from: number) => engineSeen.opens.slice(from).filter(
   assert.ok((plateObj.springs as { name: string; lengthMm: number }[]).some((row) => row.name === "Valve spring" && row.lengthMm === 21), JSON.stringify(plateObj.springs));
 }
 
-console.log("all MCP springs (M3, M4 and M5) tests passed");
+// 30. Temporary spring histories (M5 review): each SpringSolids names its keys with its own number, so two calls'
+// exports never share a key (one would close the other's history), and a build call that throws closes the history it
+// named instead of leaving it open.
+{
+  const sent: Record<string, unknown>[] = [];
+  let throwOpen = false;
+  const stub = {
+    treeCall: async (body: Record<string, unknown>) => {
+      sent.push(body);
+      if (body.call === "open" && throwOpen) throw new Error("The modeler stopped.");
+      return body.call === "open" ? { error: "The stub builds nothing." } : { ok: true };
+    },
+  } as unknown as Session;
+  const resolved30 = resolveSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 });
+  if ("reason" in resolved30) throw new Error(resolved30.reason);
+  const row30 = { solved: {}, params: resolved30.params, length: 21, key: "spring:21", blocked: false, laterSteps: 0 } as unknown as SpringExportRow;
+  await new SpringSolids(stub, new Map()).exported(row30, 0.05, "Valve spring");
+  await new SpringSolids(stub, new Map()).exported(row30, 0.05, "Valve spring");
+  const openKeys = sent.filter((body) => body.call === "open").map((body) => String(body.key));
+  assert.equal(openKeys.length, 2, JSON.stringify(sent));
+  assert.notEqual(openKeys[0], openKeys[1], "two SpringSolids open two keys");
+  assert.ok(openKeys.every((key) => key.startsWith("mcp-spring-export-")), JSON.stringify(openKeys));
+  throwOpen = true;
+  await assert.rejects(new SpringSolids(stub, new Map()).exported(row30, 0.05, "Valve spring"), /The modeler stopped/);
+  const thrownKey = String(sent.filter((body) => body.call === "open").at(-1)!.key);
+  assert.ok(sent.some((body) => body.call === "close" && body.key === thrownKey), JSON.stringify(sent.slice(-2)));
+}
+
+console.log("all MCP springs (M3 to M6) tests passed");
