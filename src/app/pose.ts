@@ -928,7 +928,7 @@ function reach(event: ReachEvent): boolean | void {
     // A seated spring follows its seats: it is never grabbed and dragged itself (docs/plan-spring.md §3).
     const seatHome = assemblyOf(liveAssemblies(), event.object);
     const seat = seatHome?.springs?.find((row) => row.spring === event.object);
-    if (seatHome && seat) { message = springKeySentence(seatHome, seat, loopNames, poseOf); renderPanel(); return false; }
+    if (seatHome && seat) { message = springKeySentence(seatHome, seat, loopNames, poseOf, "move"); renderPanel(); return false; }
     if (plants.length === 0) {
       if (!sceneShift) return false;
       if (event.object !== state.plate.selectedId) fx.selectPlateObject(event.object);

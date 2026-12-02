@@ -100,13 +100,13 @@ export function springEdit(before: Assembly | undefined, after: Assembly, ctx: S
 }
 
 /**
- * Link: `child` sits on `parent`. A seated spring is never linked as a child ("Valve spring follows its seats: key
- * Tappet."), and a seated spring given a child drops its seats, with the line that says so (plan §3).
+ * Link: `child` sits on `parent`. A seated spring is never linked as a child ("Valve spring follows its seats: remove
+ * its seats before you link it."), and a seated spring given a child drops its seats, with the line that says so (plan §3).
  */
 export function springLink(assemblies: readonly Assembly[], child: string, parent: string, ctx: SpringMoveContext): { refuse: string } | { line?: string } {
   const childAsm = assemblyOf(assemblies, child);
   const childSeat = childAsm?.springs?.find((row) => row.spring === child);
-  if (childAsm && childSeat) return { refuse: springKeySentence(childAsm, childSeat, ctx.names, ctx.poseOf) };
+  if (childAsm && childSeat) return { refuse: springKeySentence(childAsm, childSeat, ctx.names, ctx.poseOf, "link") };
   const parentAsm = assemblyOf(assemblies, parent);
   const parentSeat = parentAsm?.springs?.some((row) => row.spring === parent);
   return parentSeat ? { line: `Dropped spring seats on ${ctx.names(parent)} because a seated spring has no children.` } : {};

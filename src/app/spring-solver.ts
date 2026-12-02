@@ -11,7 +11,7 @@ import type { SpringParams } from "../model-spring.ts";
 import type { Vec3 } from "../model-tree.ts";
 import { modelPoseOf } from "../plate.ts";
 import { springMove, type SpringMoveContext } from "../pose-spring-moves.ts";
-import { solveSprings, springKeySentence, springMeshForLength, SpringMeshCache, springParamsOfTree, type SolvedSpring } from "../pose-springs.ts";
+import { solveSprings, springKeySentence, springMeshForLength, SpringMeshCache, springParamsOfTree, springSeatsStopLines, type SolvedSpring } from "../pose-springs.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { modelTrees } from "./model-trees.ts";
 import { state } from "./state.ts";
@@ -77,6 +77,11 @@ export function springOverrides(assemblies: readonly Assembly[], coarse = false)
   return { overrides, solvedById, keep, failed };
 }
 
+/** The lines for springs a parameter change closed past their stop, where the parts stand now: MCP's assemblyErrors. */
+export function paramStopLines(assemblies: readonly Assembly[]): string[] {
+  return springSeatsStopLines(assemblies, poseOf, springOf, names);
+}
+
 /** A seated spring's mesh at `length`, for a frame being drawn. Null when the mesher cannot build it. */
 export function springMeshAt(id: string, length: number, coarse = false): Float32Array | null {
   const params = springOf(id);
@@ -97,7 +102,7 @@ export function solveSeated(assembly: Assembly): Assembly {
 export function gateHandMove(assembly: Assembly, id: string, from: Affine, pose: Affine): { pose: Affine; assembly: Assembly; line?: string } | { reason: string } {
   const ctx = springCtx();
   const seat = assembly.springs?.find((row) => row.spring === id);
-  if (seat) return { reason: springKeySentence(assembly, seat, ctx.names, ctx.poseOf) };
+  if (seat) return { reason: springKeySentence(assembly, seat, ctx.names, ctx.poseOf, "move") };
   const turns = pose.m.some((v, k) => Math.abs(v - from.m[k]!) > 1e-12);
   const at = (t: number): Affine | null => (t >= 1 ? pose : t <= 0 ? from : turns ? null : { m: [...from.m] as Affine["m"], t: [0, 1, 2].map((k) => from.t[k]! + (pose.t[k]! - from.t[k]!) * t) as Vec3 });
   const gated = springMove(assembly, (t) => { const there = at(t); return there ? movedTo(assembly, id, there, ctx.poseOf).assembly : null; }, id, ctx);
@@ -107,9 +112,9 @@ export function gateHandMove(assembly: Assembly, id: string, from: Affine, pose:
   return { pose: kept, assembly: gated.assembly, ...(line ? { line } : {}) };
 }
 
-/** "Valve spring follows its seats: key Tappet." for a seated spring someone tried to move or link by hand. */
+/** "Valve spring follows its seats: remove its seats before you link it." for a seated spring someone tried to link. */
 export function keySentence(assembly: Assembly, seat: NonNullable<Assembly["springs"]>[number]): string {
-  return springKeySentence(assembly, seat, names, poseOf);
+  return springKeySentence(assembly, seat, names, poseOf, "link");
 }
 
 /** The poses of `assembly` with `id` standing at `pose`. */

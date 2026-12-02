@@ -142,7 +142,7 @@ const seatGap = (assembly: Assembly) => {
 
 // 5. Link: a seated spring is never linked as a child, and a seated spring given a child drops its seats with a line.
 {
-  assert.deepEqual(springLink([valveTrain], "spring", "block", ctx), { refuse: "Valve spring follows its seats: key Tappet." });
+  assert.deepEqual(springLink([valveTrain], "spring", "block", ctx), { refuse: "Valve spring follows its seats: remove its seats before you link it." });
   assert.deepEqual(springLink([valveTrain], "cap", "spring", ctx), { line: "Dropped spring seats on Valve spring because a seated spring has no children." });
   assert.deepEqual(springLink([valveTrain], "cap", "retainer", ctx), {});
 }
