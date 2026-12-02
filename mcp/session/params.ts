@@ -215,10 +215,15 @@ function followAssemblies(this: Session, before: Record<string, number>): { move
     return solved.assembly;
   });
   this.assemblies = nextAssemblies;
-  const moved = followed.moved.flatMap(({ object, pose }) => {
+  // Every pose first, then the boxes: a seated spring's box is its mesh at the length its seats give it, so it is read
+  // only once both seat parts stand where this parameter put them (PR #980 review: the upper seat was written after).
+  for (const { object, pose } of followed.moved) {
+    const obj = this.find(object);
+    if (obj) obj.modelPose = pose;
+  }
+  const moved = followed.moved.flatMap(({ object }) => {
     const obj = this.find(object);
     if (!obj) return [];
-    obj.modelPose = pose;
     const box = this.assembledBox(obj);
     return [{ object, name: shownName(obj.name), ...(box ? { assembledMm: box } : {}) }];
   });

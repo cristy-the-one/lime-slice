@@ -16,7 +16,7 @@ import { cylinderJoint } from "../pose-cylinder.ts";
 import { coaxialPinAt, loopPickStatus, pickLoopFace, pickSeatFace } from "../pose-loop-pick.ts";
 import { closeLoop, closureGapMm, removeLoop } from "../pose-loops.ts";
 import { removeSpringSeats, seatSpring, solveSprings, springKeySentence, springStopWords, springLeanLines, springNote, type SolvedSpring } from "../pose-springs.ts";
-import { springEdit, springLink, springMove, springTurn } from "../pose-spring-moves.ts";
+import { springEdit, springLink, springMove, springToSeat, springTurn } from "../pose-spring-moves.ts";
 import type { SpringParams } from "../model-spring.ts";
 import { loadModel } from "./workspaces.ts";
 import { markProjectDirty } from "../project-dirty.ts";
@@ -202,19 +202,18 @@ function springDraftFor(id: string): SpringSeatDraft {
   return springDraft;
 }
 /**
- * The spring parts a part that is not a spring could mean: those in its assembly, else those on the plate. One names
- * itself in the sentence (and the panel's line selects it); none sends the person to make one.
+ * The spring a part that is not a spring could mean (`springToSeat`): the one unseated spring of its own assembly, as a
+ * list of one, or none. One names itself in the sentence (and the panel's line selects it).
  */
 function springsNear(id: string): string[] {
-  const home = assemblyOf(liveAssemblies(), id);
-  const inAssembly = (home?.members ?? []).map((m) => m.object).filter((one) => one !== id && springOf(one));
-  return inAssembly.length ? inAssembly : state.plate.objects.map((obj) => obj.id).filter((one) => one !== id && springOf(one));
+  const one = springToSeat(liveAssemblies(), id, state.plate.objects.map((obj) => obj.id).filter((other) => springOf(other)));
+  return one ? [one] : [];
 }
 /** "Retainer is not a spring: select Valve spring to seat it.", or a spring part, or how to make one when there is none. */
 function notSpringSentence(id: string): string {
   const name = loopNames(id), near = springsNear(id);
   if (near.length === 1) return `${name} is not a spring: select ${loopNames(near[0]!)} to seat it.`;
-  if (near.length > 1) return `${name} is not a spring: select a spring part to seat it.`;
+  if (state.plate.objects.some((obj) => obj.id !== id && springOf(obj.id))) return `${name} is not a spring: select a spring part to seat it.`;
   return `${name} is not a spring: make one with New solid → Part → Spring.`;
 }
 /** Why Seat spring command cannot run (docs/plan-spring.md §7 Q4). Null when it can. */
@@ -825,14 +824,12 @@ function pick(id: string | null, hit?: PoseHit): void {
     if (!linkParent) { linkParent = id; message = "Now choose the child."; fx.selectPlateObject(id); syncPose(); return; }
     const parent = linkParent;
     linkParent = null;
-    // A seated spring is not linked as a child; one given a child drops its seats with a line (docs/plan-spring.md §3).
+    // A seated spring is not linked as a child, nor given one: both are refused, seats kept (docs/plan-spring.md §3).
     const springRule = springLink(liveAssemblies(), id, parent, springCtx());
     if ("refuse" in springRule) { message = springRule.refuse; renderPanel(); return; }
     message = "Linked. Both parts kept their positions.";
     const refused = linkAssemblyParts(id, parent);
     if (refused) { message = refused; renderPanel(); return; }
-    const dropped = takeSpringLine();
-    if (dropped) { message = `${message} ${dropped}`; springDraft = null; }
     syncPose();
     return;
   }

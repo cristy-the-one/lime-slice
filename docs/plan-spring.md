@@ -201,7 +201,16 @@ and line, and where the driver stops ("Valve spring is solid at 9.00 mm from fra
 Rules:
 
 - A spring is never keyed or turned: "Valve spring follows its seats: key Tappet."
-- The spring member has no joint and no children. Giving it either drops its seats, with a line that says so.
+- The spring member has no joint and no children. Giving it either is refused, and nothing changes: "Valve spring
+  follows its seats: remove its seats to give it a joint." and "Valve spring follows its seats: remove its seats before
+  you link a part to it." (`springKeySentence`, contexts `joint` and `child`), in the window (Joint select, Link, Attach)
+  and over MCP (`model_place {joint}`, `model_place {to: spring}`, `model_place {objects, to: spring}`, `assembly_link`)
+  alike. *Decided 2026-12-02 ("Refuse everywhere"): until then MCP dropped the seats with a line, and a link onto a
+  seated spring dropped them in both.*
+- Seats are still dropped, with a line that says so, where keeping them cannot be right: the spring part is removed or
+  taken out of the assembly, it is edited into a part that is no longer a spring ("Dropped spring seats on Valve spring
+  because it is no longer a spring."), or it is made the assembly's root (`model_place {root: true}`: "because the root
+  cannot be a seated spring"). `spring: {remove: true}` drops them on request.
 - A seat on a part that is not in the spring's assembly, or both seats on one part, is refused (section 7).
 
 ## 4. How it is drawn per frame
@@ -442,6 +451,8 @@ Refusals, each a refusal that changes nothing:
 | Seats in no one assembly | "Block and Retainer are in no one assembly: link them first (model_place {to})." |
 | Seats closer than the solid height where the parts stand | "Block and Retainer stand 8.20 mm apart here; Valve spring is solid at 9.00 mm." |
 | The spring has a joint or children | "Valve spring turns on a hinge: a seated spring has no joint." |
+| Giving a seated spring a joint (`model_place {joint}`), decided 2026-12-02 | "Valve spring follows its seats: remove its seats to give it a joint." |
+| Linking a part onto a seated spring (`model_place {to}`, `{objects, to}`, `assembly_link`), decided 2026-12-02 | "Valve spring follows its seats: remove its seats before you link a part to it." |
 | Keying or turning a seated spring (`pose_animate`, `model_place {angle}`) | "Valve spring follows its seats: key Tappet." |
 
 Seats farther apart than the free length are not refused: the spring is free, and the reply gives the gap.

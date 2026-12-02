@@ -165,6 +165,37 @@ export function mirror(payload: unknown, link?: BridgeLink, carriedAll = false):
 
 /** Why the last message did not reach the window, or empty when it did. Never names the token. */
 let lastFailure = "";
+/** The feature words the window named on its last answer (`X-Lime-Bridge-Features`); null before any answer. */
+let features: Set<string> | null = null;
+
+/**
+ * What the window on the bridge does beyond the mirror, as its last answer said: `tandem-live` for a window that takes
+ * Model and assembly snapshots (src/bridge.ts `LIVE_PLATE_TOOLS`). Null while no window has answered.
+ */
+export function bridgeFeatures(): ReadonlySet<string> | null {
+  return features;
+}
+
+/**
+ * Ask the window what it takes before the first snapshot is built (and after a failed send forgot it): one bounded
+ * `/health` request, as an open does. Without it the first Model or assembly call after a connect was built as for an
+ * older window (no meshes), and the window answered `missing` (review of #981).
+ */
+export async function learnBridgeFeatures(): Promise<void> {
+  if (features !== null) return;
+  const target = bridgeTarget();
+  if (!target) return;
+  try {
+    const response = await fetchBridge(target, "/health", { signal: () => AbortSignal.timeout(1000) });
+    if (response.ok && features === null) features = featuresOf(response);
+  } catch {
+    // Nobody answers: the send says so.
+  }
+}
+
+function featuresOf(response: Response): Set<string> {
+  return new Set((response.headers.get("x-lime-bridge-features") ?? "").split(/[\s,]+/).filter(Boolean));
+}
 
 /** Whether a window accepted the last message, and why not. */
 export function bridgeDelivery(): { ok: boolean; why: string } {
@@ -188,6 +219,7 @@ async function send(target: { url: string; token: string }, payload: unknown, li
       return false;
     }
     lastFailure = "";
+    features = featuresOf(response);
     const answered = response.headers.get("x-lime-bridge-instance") ?? "";
     if (answered !== instance) {
       const first = instance === "";
@@ -204,6 +236,7 @@ async function send(target: { url: string; token: string }, payload: unknown, li
     // The desktop may be closed. The next desktop gets every mesh again.
     link?.known.clear();
     instance = "";
+    features = null;
     return false;
   }
 }

@@ -297,21 +297,38 @@ assert.equal((await call("plate_undo", {})).ok, true);
 assert.equal((await call("plate_undo", {})).ok, true);
 assert.equal(s.assemblies.find((row) => row.members.some((member) => member.object === spring))!.springs?.length, 1);
 
-// 11. Giving a seated spring a joint drops its seats with a note
+// 11. Giving a seated spring a joint is refused and drops nothing, as the window's Joint controls are (decided
+// 2026-12-02; until then MCP dropped the seats with a note).
+const seatsBefore = JSON.stringify(s.assemblies);
 const withJoint = await call("model_place", {
   object: "Valve spring",
   joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1] },
 });
-assert.equal(withJoint.ok, true, JSON.stringify(withJoint));
-assert.match(String(withJoint.note), /Dropped spring seats on Valve spring/);
-assert.equal((await call("plate_undo", {})).ok, true);
+assert.equal(withJoint.ok, false, JSON.stringify(withJoint));
+assert.equal(withJoint.reason, "Valve spring follows its seats: remove its seats to give it a joint.");
+assert.equal(JSON.stringify(s.assemblies), seatsBefore, "the refusal changed nothing");
 
-// 12. Giving a seated spring a child drops its seats with a note
+// 12. Linking a part onto a seated spring is refused the same way, in the window and over MCP (decided 2026-12-02).
 const nut = String((await call("solid_new", { primitive: "box", name: "Cap", dx: 4, dy: 4, dz: 2 })).object);
 const withChild = await call("model_place", { object: nut, to: "Valve spring" });
-assert.equal(withChild.ok, true, JSON.stringify(withChild));
-assert.match(String(withChild.note), /Dropped spring seats on Valve spring/);
-assert.equal((await call("plate_undo", {})).ok, true);
+assert.equal(withChild.ok, false, JSON.stringify(withChild));
+assert.equal(withChild.reason, "Valve spring follows its seats: remove its seats before you link a part to it.");
+const linkedOnto = await call("assembly_link", { child: nut, parent: "Valve spring" });
+assert.equal(linkedOnto.ok, false, JSON.stringify(linkedOnto));
+assert.equal(linkedOnto.reason, "Valve spring follows its seats: remove its seats before you link a part to it.");
+const joinedOnto = await call("model_place", { objects: [nut], to: "Valve spring" });
+assert.equal(joinedOnto.ok, false, JSON.stringify(joinedOnto));
+assert.equal(joinedOnto.reason, "Valve spring follows its seats: remove its seats before you link a part to it.");
+assert.equal(JSON.stringify(s.assemblies), seatsBefore, "the refusals changed nothing");
+// Back to the state the next sections measure from. Before 2026-12-02 they ran after section 12's `plate_undo` of the
+// dropped link, and that state was recorded on origin/main at 3610334d just before section 13: the Cap was not on the
+// plate (the undo took back to before its solid_new), the Valve and the Retainer stood at z 29 and the Tappet at z 40
+// (the travel of section 10 undone too), so the Valve spring stood at 21 mm. Here the refusals changed nothing, so that
+// state is made by hand and checked.
+assert.equal((await call("object_remove", { object: nut })).ok, true);
+assert.equal((await call("model_place", { object: "Tappet", travel: 0 })).ok, true);
+assert.equal(s.find(nut), null, "the Cap is off the plate");
+assert.deepEqual([valve, retainer, tappet].map((id) => s.find(id)!.modelPose.t[2]), [29, 29, 40], "the Valve and Retainer at 29, the Tappet at 40");
 
 // 13. Reach is clamped like a turn. A Lever hinged on a Base at z = 20, a spring from the Base at (20, 0, 6) to the
 // Lever's tip (20, 0, 20): 14 mm, solid at 6 mm. Reaching the tip toward the point of its circle nearest the base seat
@@ -535,6 +552,52 @@ const springExportOpens = (from: number) => engineSeen.opens.slice(from).filter(
   await assert.rejects(new SpringSolids(stub, new Map()).exported(row30, 0.05, "Valve spring"), /The modeler stopped/);
   const thrownKey = String(sent.filter((body) => body.call === "open").at(-1)!.key);
   assert.ok(sent.some((body) => body.call === "close" && body.key === thrownKey), JSON.stringify(sent.slice(-2)));
+}
+
+// 20. A parameter that moves both seats (PR #980 review): model_params' moved rows read the spring's box after every
+// pose is written. The spring is a member listed before its upper seat, so its box was read with the upper seat still
+// where it stood, at a length it never had.
+{
+  const p = new Session(fakeEngine());
+  const pc = (name: string, input: Record<string, unknown> = {}) => p.call(name, input);
+  assert.equal((await pc("model_params", { set: { a: 5 } })).ok, true);
+  const frame = String((await pc("solid_new", { primitive: "box", name: "Frame", dx: 30, dy: 30, dz: 4 })).object);
+  const lower = String((await pc("solid_new", { primitive: "box", name: "Lower", dx: 20, dy: 20, dz: 2 })).object);
+  const coil = String((await pc("solid_new", { primitive: "part", partKind: "spring", name: "Coil", wire: 1, diameter: 8, coils: 6, ends: "closed-ground", freeLength: 24 })).object);
+  const upper = String((await pc("solid_new", { primitive: "box", name: "Upper", dx: 20, dy: 20, dz: 2 })).object);
+  assert.equal((await pc("model_place", { object: lower, to: frame, x: 0, y: 0, z: "a", assembly: "Press" })).ok, true);
+  assert.equal((await pc("model_place", { object: coil, to: frame, x: 0, y: 0, z: 0 })).ok, true);
+  assert.equal((await pc("model_place", { object: upper, to: frame, x: 0, y: 0, z: "a + 22" })).ok, true);
+  const seat = await pc("model_place", { object: coil, spring: { from: lower, fromAt: [0, 0, 2], to: upper, toAt: [0, 0, 0] } });
+  assert.equal(seat.ok, true, JSON.stringify(seat));
+  const order = p.assemblies[0]!.members.map((row) => row.object);
+  assert.ok(order.indexOf(coil) < order.indexOf(upper), JSON.stringify(order));
+  const set = await pc("model_params", { set: { a: 9 } });
+  assert.equal(set.ok, true, JSON.stringify(set));
+  const movedRows = set.moved as { object: string; assembledMm?: { min: number[]; max: number[] } }[];
+  const coilRow = movedRows.find((row) => row.object === coil);
+  assert.ok(coilRow?.assembledMm, JSON.stringify(movedRows));
+  const listedCoil = ((await pc("plate_list", {})).objects as { object: string; assembledMm?: unknown }[]).find((row) => row.object === coil);
+  assert.deepEqual(coilRow.assembledMm, listedCoil?.assembledMm, "the moved row's box is the spring as it stands after the change");
+  // The same in the session's writeSolved (model_place {until} writes its solve through it): a carrier moved with both
+  // seats on it, the spring listed before its upper seat.
+  const carrier = String((await pc("solid_new", { primitive: "box", name: "Carrier", dx: 30, dy: 30, dz: 2 })).object);
+  const low2 = String((await pc("solid_new", { primitive: "box", name: "Low", dx: 20, dy: 20, dz: 2 })).object);
+  const coil2 = String((await pc("solid_new", { primitive: "part", partKind: "spring", name: "Coil 2", wire: 1, diameter: 8, coils: 6, ends: "closed-ground", freeLength: 24 })).object);
+  const up2 = String((await pc("solid_new", { primitive: "box", name: "Up", dx: 20, dy: 20, dz: 2 })).object);
+  assert.equal((await pc("model_place", { object: carrier, to: frame, x: 60, y: 0, z: 0 })).ok, true);
+  assert.equal((await pc("model_place", { object: low2, to: carrier, x: 0, y: 0, z: 2 })).ok, true);
+  assert.equal((await pc("model_place", { object: coil2, to: carrier, x: 0, y: 0, z: 4 })).ok, true);
+  assert.equal((await pc("model_place", { object: up2, to: carrier, x: 0, y: 0, z: 26 })).ok, true);
+  assert.equal((await pc("model_place", { object: coil2, spring: { from: low2, fromAt: [0, 0, 2], to: up2, toAt: [0, 0, 0] } })).ok, true);
+  const press = p.assemblies.find((row) => row.members.some((member) => member.object === carrier))!;
+  const lifted = { ...press, members: press.members.map((member) => (member.object === carrier ? { ...member, offset: [60, 0, 15] as [number, number, number] } : member)) };
+  p.assemblies = p.assemblies.map((row) => (row.id === press.id ? lifted : row));
+  const carried = p.writeSolved(lifted, "");
+  const carriedCoil = (carried.moved as { object: string; assembledMm?: unknown }[]).find((row) => row.object === coil2);
+  const listedCoil2 = ((await pc("plate_list", {})).objects as { object: string; assembledMm?: unknown }[]).find((row) => row.object === coil2);
+  assert.ok(carriedCoil?.assembledMm, JSON.stringify(carried.moved));
+  assert.deepEqual(carriedCoil.assembledMm, listedCoil2?.assembledMm, "writeSolved's moved row reads the spring after both seats moved");
 }
 
 console.log("all MCP springs (M3 to M6) tests passed");

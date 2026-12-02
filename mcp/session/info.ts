@@ -13,7 +13,8 @@ import { COMPOSITE_KINDS, isComposite, MAX_PIECES } from "../../src/modeling/com
 import { shownName, type ToolHandler } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
-import { bridgeHumanContext, bridgeReceipts, bridgeStatus } from "../bridge-client.ts";
+import { bridgeFeatures, bridgeHumanContext, bridgeReceipts, bridgeStatus } from "../bridge-client.ts";
+import { BRIDGE_LIVE_FEATURE } from "../../src/bridge.ts";
 import { tandemEarlier } from "../tandem-receipts.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 
@@ -85,6 +86,11 @@ async function sessionInfo(this: Session, verbose = false): Promise<Record<strin
   this.infoSaid = true;
   this.infoBridgeSaid = bridgeState;
   // Always present, so an agent can tell a missing bridge from a quiet one (feedback 2026-11-09, section 3).
+  // The last plate snapshot's parts that did not reach the window: until a later one carries them, it is not all there.
+  const leftSeq = this.bridgePlateSeq;
+  const notMirrored = status.bridge === "connected" ? this.tandemStanding : undefined;
+  const features = bridgeFeatures();
+  const older = status.bridge === "connected" && features !== null && !features.has(BRIDGE_LIVE_FEATURE);
   const tandem = {
     bridge: status.bridge,
     ...(sayBridge && status.why ? { why: status.why } : {}),
@@ -92,8 +98,10 @@ async function sessionInfo(this: Session, verbose = false): Promise<Record<strin
     ...(human ? { human } : {}),
     ...(receipts ? { receipts: receipts.slice(-8) } : {}),
     ...(earlier.length ? { earlier } : {}),
+    ...(notMirrored?.length ? { notMirrored: { seq: leftSeq, parts: notMirrored.map((row) => ({ object: row.object, name: row.name, why: row.why })), note: "These parts have not reached the window: it shows their last version and its slice is stale. Each was named once, in the receipt of the change that left it out; the next change of the part tries again." } } : {}),
+    ...(older ? { window: "older-app", windowNote: "This app is older than the server: Model edits and assembly moves made over MCP show there only after the next plate change or app_open." } : {}),
     ...(sayBridge ? { note: status.bridge === "connected"
-      ? "MCP changes show in the window live, shape and Model history included; what they replace there is one Ctrl+Z away. Each change's reply has tandemReceipt (applied, applied-replaced, waiting, no-bridge…). tandem_pull imports the person's placements."
+      ? "What the window mirrors when each call returns: parts (a new or edited part as its current step's shape, committed or not), their Model history, poses on the plate, assembly links, joints and places, seated springs, glass, and settings. Not mirrored: paint, support edits, slices and G-code; a step renamed with the shape unchanged arrives with the part's next shape. The person's own assemblies stay. Where MCP's change replaces something the person changed in the window (a part, a place, an assembly), the window's version is one Ctrl+Z away and tandemReceipt says applied-replaced. Receipts: applied, applied-replaced, partial (names the parts that did not arrive, once), waiting, older-app, no-bridge… tandem_pull imports the person's placements."
       : "No window is connected: app_open reloads the whole file in the app, and later changes do not show live." } : {}),
   };
   return {

@@ -3,7 +3,7 @@
  * carries a root's members or re-seats a member, Link and Ungroup from Pose, Lay out from the object list, and the
  * assembly view, which draws every object at its pose in model space on Prepare's viewport.
  */
-import { assemblyOf, attached, freshAssemblyId, movedTo, readAssemblies, samePose, solveAssembly, withSprings, type Assembly } from "../assembly.ts";
+import { assemblyOf, attached, freshAssemblyId, movedTo, readAssemblies, samePose, solveAssembly, type Assembly } from "../assembly.ts";
 import type { Bounds } from "../mesh-place.ts";
 import type { PairResult } from "../interference.ts";
 import type { ContextPart } from "../model-context.ts";
@@ -96,14 +96,16 @@ export function attachTo(child: string, parent: string): string | null {
     const solver = springSolver();
     return solver ? solver.keySentence(childHome, childSeat) : `${state.plate.objects.find((obj) => obj.id === child)?.name ?? child} follows its seats: remove its seats before you link it.`;
   }
+  // Nor is a part linked onto a seated spring: refused, its seats kept, as over MCP (decided 2026-12-02).
+  const parentHome = assemblyOf(live, parent);
+  const parentSeat = parentHome?.springs?.find((row) => row.spring === parent);
+  if (parentHome && parentSeat) {
+    const solver = springSolver();
+    return solver ? solver.keySentence(parentHome, parentSeat, "child") : `${name} follows its seats: remove its seats before you link a part to it.`;
+  }
   const next = attached(live, child, parent, poseOf, name.replace(/\.[a-z0-9]+$/i, ""));
   if ("reason" in next) return next.reason;
-  // A seated spring given a child drops its seats, and the line says so.
-  session.assemblies = next.map((row) => {
-    if (!(row.springs ?? []).some((s) => s.spring === parent)) return row;
-    springLine = `Dropped spring seats on ${name} because a seated spring has no children.`;
-    return withSprings(row, row.springs!.filter((s) => s.spring !== parent));
-  });
+  session.assemblies = next;
   return null;
 }
 

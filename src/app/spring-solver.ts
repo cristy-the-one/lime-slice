@@ -112,9 +112,12 @@ export function gateHandMove(assembly: Assembly, id: string, from: Affine, pose:
   return { pose: kept, assembly: gated.assembly, ...(line ? { line } : {}) };
 }
 
-/** "Valve spring follows its seats: remove its seats before you link it." for a seated spring someone tried to link. */
-export function keySentence(assembly: Assembly, seat: NonNullable<Assembly["springs"]>[number]): string {
-  return springKeySentence(assembly, seat, names, poseOf, "link");
+/**
+ * "Valve spring follows its seats: remove its seats before you link it." for a seated spring someone tried to link, or,
+ * with `child`, "…: remove its seats before you link a part to it." for one someone tried to link a part onto.
+ */
+export function keySentence(assembly: Assembly, seat: NonNullable<Assembly["springs"]>[number], context: "link" | "child" = "link"): string {
+  return springKeySentence(assembly, seat, names, poseOf, context);
 }
 
 /** The poses of `assembly` with `id` standing at `pose`. */

@@ -185,6 +185,8 @@ mcp/bridge-port-change.test.ts
 mcp/tandem-receipt.test.ts
 mcp/tandem-pull.test.ts
 mcp/tandem-live.test.ts
+mcp/tandem-mirror.test.ts
+mcp/tandem-fixture.test.ts
 mcp/beta-identity.test.ts
 mcp/recipe-followups.test.ts
 mcp/schema.test.ts

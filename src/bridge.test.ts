@@ -1,4 +1,4 @@
-import { BRIDGE_RESEND, bridgeBaseline, bridgeConflict, bridgeDrifted, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
+import { BRIDGE_RESEND, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
 
 let failed = 0;
@@ -298,6 +298,55 @@ check("live: the undo step is named for MCP's change and the part, with no vendo
   check("a pose that is not nine and three numbers is no pose", byId.get("obj_3")?.model === undefined);
   check("the copy is the window's own", byId.get("obj_1")?.model?.pose !== placed && byId.get("obj_1")?.model?.pose.t !== placed!.t);
 }
+// --- The live mirror (2026-12-02): Model and assembly tools are plate snapshots, and a place MCP changed is MCP's.
+{
+  const pose = (z: number) => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, z] });
+  const row = (object: string, z: number): BridgePlateRow => ({ object, name: object, scalePercent: 100, centered: true, offset: { x: 0, y: 0, z: 0 }, orient: [...ID_MATRIX] as Mat3, meshHash: "h", modelPose: pose(z) as BridgePlateRow["modelPose"] });
+  for (const tool of ["model_apply", "model_place", "model_params", "assembly_link", "recipe_run", "model_undo"]) {
+    check(`${tool} is a plate snapshot the window takes`, bridgeHasPlateUpdate({ tool, ok: true, plate: [] }));
+  }
+  check("a paint is not", !bridgeHasPlateUpdate({ tool: "paint_supports", ok: true, plate: [] }));
+  const first: BridgeMessage = { tool: "plate_sync", session: "s", seq: 1, ok: true, plate: [row("a", 0), row("b", 28)] };
+  const base = bridgeServerBaseline(first);
+  check("the baseline keeps each part's place", base.get("b")?.model?.pose.t[2] === 28);
+  const placed: BridgeMessage = { tool: "model_place", session: "s", seq: 2, ok: true, plate: [row("a", 0), row("b", 40)] };
+  check("a place MCP changed is listed", JSON.stringify(bridgeModelPoseChanges(placed, base)) === JSON.stringify(["b"]));
+  check("a place MCP left alone is not", bridgeModelPoseChanges({ ...placed, plate: [row("a", 0), row("b", 28)] }, base).length === 0);
+  check("a part MCP never placed is not", bridgeModelPoseChanges({ ...placed, plate: [row("a", 0), row("c", 5)] }, base).length === 0);
+  const desk: MirrorObject<null>[] = [{ id: "a", name: "a", scalePercent: 100, centered: true, offset: { x: 0, y: 0, z: 0 }, orient: [...ID_MATRIX] as Mat3, meshHash: "h", extra: null }];
+  const applied = mirrorPlate(desk, { tool: "model_apply", session: "s", seq: 3, ok: true, plate: [row("a", 0)] }, { session: "s", seq: 2 }, new Set(["a"]));
+  check("the window applies a model_apply snapshot", applied.applied && applied.seen.seq === 3 && applied.owned.has("a"));
+}
+
+// --- MCP's assemblies merged into the window's, assembly by assembly (review of #981: MCP's first snapshot replaced the
+// whole list, so the person's own assemblies became []).
+{
+  const member = (object: string, parent: string | null, joint?: unknown) => ({ object, parent, offset: [0, 0, 0] as [number, number, number], turn: [0, 0, 0] as [number, number, number], ...(joint ? { joint } : {}) });
+  const hinge = { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1], angle: 30 };
+  const mine = { id: "asm_1", name: "Arm", members: [member("p1", null), member("p2", "p1", hinge)] } as unknown as import("./assembly.ts").Assembly;
+  const theirs = { id: "asm_1", name: "Valve", members: [member("m1", null), member("m2", "m1")] } as unknown as import("./assembly.ts").Assembly;
+  const owned = new Set(["m1", "m2", "m3"]);
+  const none = new Map<string, string>();
+  const json = (row: unknown) => JSON.stringify(row);
+  const empty = bridgeMergeAssemblies([mine], [], none, owned);
+  check("an empty list from a server that sent none leaves the person's assembly", !empty.changed && json(empty.assemblies) === json([mine]) && empty.replaced.length === 0);
+  const first = bridgeMergeAssemblies([mine], [theirs], none, owned);
+  check("MCP's new assembly joins the person's, which keeps its parts and joint under a fresh id", first.changed && first.assemblies.length === 2 && json(first.assemblies[0]) === json(theirs) && first.assemblies[1]!.id !== "asm_1" && json(first.assemblies[1]!.members) === json(mine.members) && first.replaced.length === 0, json(first.assemblies));
+  const base = new Map([[theirs.id, json(theirs)]]);
+  const again = bridgeMergeAssemblies(first.assemblies, [theirs], base, owned);
+  check("the same list again changes nothing", !again.changed && again.replaced.length === 0);
+  const moved = { ...theirs, members: [member("m1", null), member("m2", "m1", hinge)] } as typeof theirs;
+  const next = bridgeMergeAssemblies(first.assemblies, [moved], base, owned);
+  check("MCP's changed assembly replaces its own, the person's stays, nothing reported", next.changed && json(next.assemblies[0]) === json(moved) && json(next.assemblies[1]!.members) === json(mine.members) && next.replaced.length === 0);
+  const linkedHere = { ...theirs, members: [...theirs.members, member("p3", "m2")] } as typeof theirs;
+  const mixed = bridgeMergeAssemblies([linkedHere, first.assemblies[1]!], [moved], base, owned);
+  check("an assembly the person linked their part into, which MCP changed, takes MCP's and is reported", json(mixed.assemblies[0]) === json(moved) && mixed.replaced.length === 1 && mixed.replaced[0]!.kind === "human-edits" && mixed.replaced[0]!.object === "asm_1", json(mixed.replaced));
+  const untouched = bridgeMergeAssemblies([linkedHere], [theirs, { id: "asm_9", name: "Other", members: [member("m3", null)] } as typeof theirs], base, owned);
+  check("one MCP did not change keeps the person's edit to it", json(untouched.assemblies.find((row) => row.id === "asm_1")) === json(linkedHere) && untouched.replaced.length === 0);
+  const dropped = bridgeMergeAssemblies([theirs, first.assemblies[1]!], [], base, owned);
+  check("MCP's removal of its own assembly drops it, and the person's stays", dropped.assemblies.length === 1 && json(dropped.assemblies[0]!.members) === json(mine.members));
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   throw new Error(`${failed} failed`);

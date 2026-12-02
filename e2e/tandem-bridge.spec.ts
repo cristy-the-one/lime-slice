@@ -50,12 +50,15 @@ async function openWithBridge(page: Page) {
       invoke(cmd: string, args: Record<string, unknown>) {
         if (cmd === "plugin:event|listen") {
           if (args.event === "lime-bridge") w.__emitBridge = (payload: unknown) => callbacks.get(args.handler as number)?.({ event: "lime-bridge", id: 1, payload });
+          // The file an MCP app_open asks the window to open, as the shell hands it over.
+          if (args.event === "lime-open-file") w.__emitOpen = (payload: unknown) => callbacks.get(args.handler as number)?.({ event: "lime-open-file", id: 2, payload });
           return Promise.resolve(1);
         }
         // The Tandem light: an MCP server talked lately.
         if (cmd === "bridge_status") return Promise.resolve({ state: "connected", beta: true, port: 43129, source: "app", url: "http://127.0.0.1:43129/" });
         if (cmd === "bridge_receipt") (w.__receipts as unknown[]).push(args);
         else if (cmd === "bridge_human_context") (w.__contexts as unknown[]).push(args.context);
+        else if (cmd === "take_launch_file") return Promise.resolve(null);
         else if (cmd !== "bridge_ready") return Promise.reject(new Error(`No ${cmd} in this test.`));
         return Promise.resolve(null);
       },
@@ -219,10 +222,210 @@ test("a part MCP gives a new shape keeps its place in the assembly", async ({ pa
   await page.locator("#tabPose").click();
   await expect.poll(lift, "a new shape takes MCP's place for it").toBeCloseTo(40, 1);
 
-  // A placement alone leaves the window's place as it is: a person's pose is not overwritten by a move on the plate.
-  await emit(page, { tool: "object_place", session: "s1", seq: 4, ok: true, objectId: "obj_2", plate: [part("obj_1", "Legs", -40, 0), part("obj_2", "Carapace", 55, 12)], meshes });
+  // A placement alone, MCP's place unchanged, leaves the window's place as it is: a move on the plate is not a move in
+  // the assembly. (Until 2026-12-02 this step sent a changed place with object_place and pinned that the window ignored
+  // it; since the live mirror, a place MCP changed is MCP's assembly edit and applies, as below.)
+  await emit(page, { tool: "object_place", session: "s1", seq: 4, ok: true, objectId: "obj_2", plate: [part("obj_1", "Legs", -40, 0), part("obj_2", "Carapace", 55, 40)], meshes });
   expect((await receipt(page, 4)).outcome).toBe("applied");
   await page.locator("#tabPose").click();
   await expect.poll(lift, "a move on the plate does not change the place in the assembly").toBeCloseTo(40, 1);
+  expect(warnings).toEqual([]);
+});
+
+// Found 2026-12-02 on 7.10.0 with the bridge connected: model_place (link, joint, spring seats, travel) got no receipt
+// and never reached the window; a part made or edited in Model showed only after model_commit.
+test("an assembly edit from MCP reaches Pose live: the place it set and its assemblies, with a receipt", async ({ page }) => {
+  const warnings = tandemWarnings(page);
+  await openWithBridge(page);
+  const at = (z: number) => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, z] });
+  const part = (object: string, name: string, x: number, z: number) => ({ ...row(object, name, x), modelPose: at(z) });
+  const lift = async () => {
+    const raw = await page.locator("#pose").getAttribute("data-posed");
+    const box = Object.fromEntries((raw ?? "").split(" ").filter(Boolean).map((entry) => [entry.split(":")[0]!, entry.split(":")[1]!.split(",").map(Number)]));
+    return box.obj_2 && box.obj_1 ? box.obj_2[2]! - box.obj_1[2]! : NaN;
+  };
+  await emit(page, { tool: "plate_sync", session: "s1", seq: 1, ok: true, objectId: "obj_1", plate: [part("obj_1", "Block", -40, 0), part("obj_2", "Retainer", 40, 0)], meshes, assemblies: [] });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  // model_place {object: Retainer, to: Block, z: 30}: the link and the place.
+  const linked = [{ id: "asm_1", name: "Valve", members: [{ object: "obj_1", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }, { object: "obj_2", parent: "obj_1", offset: [0, 0, 30], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, -1], min: -10, max: 20 } }] }];
+  await emit(page, { tool: "model_place", session: "s1", seq: 2, ok: true, objectId: "obj_2", plate: [part("obj_1", "Block", -40, 0), { ...part("obj_2", "Retainer", 40, 30), frame: "part" }], assemblies: linked });
+  expect((await receipt(page, 2)).outcome).toBe("applied");
+  await page.locator("#tabPose").click();
+  await expect.poll(lift, "the place model_place set shows in Pose").toBeCloseTo(30, 1);
+  await expect(page.locator('[data-pose-assembly="asm_1"]')).toContainText("Valve");
+  await expect(page.locator('[data-pose-assembly="asm_1"]')).toContainText("2 parts");
+  // model_place {object: Retainer, travel: 5}: the slide moves it; the assemblies stay as they were and are not resent.
+  await emit(page, { tool: "model_place", session: "s1", seq: 3, ok: true, objectId: "obj_2", plate: [part("obj_1", "Block", -40, 0), { ...part("obj_2", "Retainer", 40, 25), frame: "part" }] });
+  expect((await receipt(page, 3)).outcome).toBe("applied");
+  await page.locator("#tabPose").click();
+  await expect.poll(lift, "the travel shows in Pose").toBeCloseTo(25, 1);
+  await expect(page.locator('[data-pose-assembly="asm_1"]')).toBeVisible();
+  // model_place {object: Retainer, glass: true}: Pose draws it see-through.
+  await emit(page, { tool: "model_place", session: "s1", seq: 4, ok: true, objectId: "obj_2", plate: [{ ...part("obj_1", "Block", -40, 0), glass: false }, { ...part("obj_2", "Retainer", 40, 25), frame: "part", glass: true }] });
+  expect((await receipt(page, 4)).outcome).toBe("applied");
+  await page.locator("#tabPose").click();
+  await page.locator('#posePanel [data-object="obj_2"]').click();
+  await expect(page.locator('[data-pose-glass="obj_2"]')).toBeChecked();
+  expect(warnings).toEqual([]);
+});
+
+test("a part made or edited in Model over MCP shows before any commit; one MCP could not send is said", async ({ page }) => {
+  const warnings = tandemWarnings(page);
+  await openWithBridge(page);
+  // solid_new: the kernel's mesh of the new solid, with its history at that step.
+  await emit(page, { tool: "solid_new", session: "s1", seq: 1, ok: true, objectId: "obj_1", plate: [row("obj_1", "Block", 0)], meshes, modelHistories: { obj_1: before } });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  await expect.poll(() => tip(page, "obj_1")).toContain(`${cube.count} triangles`);
+  // model_apply, not committed: the new shape and the history at the new step.
+  await emit(page, { tool: "model_apply", session: "s1", seq: 2, ok: true, objectId: "obj_1", plate: [row("obj_1", "Block", 0, post.hash)], meshes: { [post.hash]: post.mesh }, modelHistories: { obj_1: after } });
+  expect((await receipt(page, 2)).outcome).toBe("applied");
+  await expect.poll(() => tip(page, "obj_1")).toContain(`${post.count} triangles`);
+  // A part MCP made that did not fit in the message: the window says so, keeps what it has, and the slice is stale.
+  await emit(page, { tool: "solid_new", session: "s1", seq: 3, ok: true, objectId: "obj_2", plate: [row("obj_1", "Block", 0, post.hash)], leftOut: [{ object: "obj_2", name: "Dome", why: "too-large" }] });
+  expect((await receipt(page, 3)).outcome).toBe("applied");
+  await expect(page.locator(".toast", { hasText: "Dome from MCP did not arrive" })).toBeVisible();
+  await expect.poll(() => tip(page, "obj_1")).toContain(`${post.count} triangles`);
+  expect(warnings).toEqual([]);
+});
+
+// Found 2026-12-02 (F): the window asked "Discard unsaved changes?" when MCP's app_open opened the project MCP had just
+// saved, right after the person had started a new project. What made it dirty was MCP's own parts arriving (every
+// applied snapshot that changes the plate ran the window's place, which marks the project dirty), not the person.
+test("a file MCP opens through the bridge does not ask to discard MCP's own mirrored parts; the person's edits still ask", async ({ page }) => {
+  await openWithBridge(page);
+  await page.waitForFunction(() => typeof (window as unknown as { __emitOpen?: unknown }).__emitOpen === "function");
+  const open = () => page.evaluate(() => (window as unknown as { __emitOpen: (p: unknown) => void }).__emitOpen({ name: "saved.lime", bytesB64: btoa("not a project") }));
+  await emit(page, { tool: "project_create", session: "s1", seq: 1, ok: true, plate: [] });
+  await emit(page, { tool: "solid_new", session: "s1", seq: 2, ok: true, objectId: "obj_1", plate: [row("obj_1", "Block", 0)], meshes });
+  expect((await receipt(page, 2)).outcome).toBe("applied");
+  await open();
+  // No question: the file is read (this one is not a project, so it says so, with Retry).
+  await expect(page.locator(".toast", { hasText: "Retry" })).toBeVisible();
+  await expect(page.getByText("Discard unsaved changes?")).toHaveCount(0);
+  // The person's own edit is unsaved work: now the open asks.
+  await page.locator('[data-plate-select="obj_1"]').click();
+  await page.locator("#placeX").fill("60");
+  await page.locator("#placeX").press("Enter");
+  await page.locator("#placeX").blur();
+  await open();
+  await expect(page.getByText("Discard unsaved changes?")).toBeVisible();
+});
+
+/** The Pose view's assembled boxes, by part: `[minX, minY, minZ, maxX, maxY, maxZ]`. */
+async function posedBoxes(page: Page): Promise<Record<string, number[]>> {
+  await page.locator("#tabPose").click();
+  await expect.poll(async () => (await page.locator("#pose").getAttribute("data-posed")) ?? "").not.toBe("");
+  const raw = (await page.locator("#pose").getAttribute("data-posed")) ?? "";
+  return Object.fromEntries(raw.split(" ").filter(Boolean).map((entry) => [entry.split(":")[0]!, entry.split(":")[1]!.split(",").map(Number)]));
+}
+
+// Review of #981 (must fix): MCP's first snapshot replaced the window's whole list of assemblies, so a person's own
+// links and joints were gone as soon as an assistant started a project. The person's assembly here is the one a window
+// keeps from an earlier server process (its parts are the desktop's now), as after opening a file.
+test("a window's own assembly, joint and place stay when MCP starts a project and links its own parts", async ({ page }) => {
+  const warnings = tandemWarnings(page);
+  await openWithBridge(page);
+  const at = (z: number) => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, z] });
+  const part = (object: string, name: string, x: number, z: number) => ({ ...row(object, name, x), modelPose: at(z) });
+  const arm = [{ id: "asm_1", name: "Arm", members: [{ object: "p_1", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }, { object: "p_2", parent: "p_1", offset: [0, 0, 40], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 1, 0], angle: 0 } }] }];
+  await emit(page, { tool: "plate_sync", session: "earlier", seq: 1, ok: true, objectId: "p_1", plate: [part("p_1", "Base", -60, 0), { ...part("p_2", "Arm", -30, 40), frame: "part" }], meshes, assemblies: arm });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  const armLift = async () => { const box = await posedBoxes(page); return box.p_2![2]! - box.p_1![2]!; };
+  await expect.poll(armLift).toBeCloseTo(40, 1);
+  await expect(page.locator('[data-pose-assembly="asm_1"]')).toContainText("Arm");
+
+  // A new MCP server: project_create, as a server before the fix sent it (an empty list of assemblies), then a part.
+  await emit(page, { tool: "project_create", session: "s1", seq: 1, ok: true, plate: [], assemblies: [] });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  await emit(page, { tool: "solid_new", session: "s1", seq: 2, ok: true, objectId: "obj_1", plate: [part("obj_1", "Block", 30, 0)], meshes, assemblies: [] });
+  expect((await receipt(page, 2)).outcome).toBe("applied");
+  await emit(page, { tool: "solid_new", session: "s1", seq: 3, ok: true, objectId: "obj_2", plate: [part("obj_1", "Block", 30, 0), part("obj_2", "Lid", 60, 0)], meshes });
+  expect((await receipt(page, 3)).outcome).toBe("applied");
+  // MCP links its own parts: its assembly is called asm_1 too.
+  const valve = [{ id: "asm_1", name: "Valve", members: [{ object: "obj_1", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }, { object: "obj_2", parent: "obj_1", offset: [0, 0, 25], turn: [0, 0, 0] }] }];
+  await emit(page, { tool: "model_place", session: "s1", seq: 4, ok: true, objectId: "obj_2", plate: [part("obj_1", "Block", 30, 0), { ...part("obj_2", "Lid", 60, 25), frame: "part" }], assemblies: valve });
+  const linked = await receipt(page, 4);
+  expect(linked.outcome).toBe("applied");
+  expect(linked.replaced).toBeUndefined();
+
+  // Both assemblies are there: MCP's, and the person's with its parts, joint and place.
+  await page.locator("#tabPose").click();
+  await expect(page.locator("[data-pose-assembly]")).toHaveCount(2);
+  await expect(page.locator("#posePanel .pose-assembly", { hasText: "Arm" })).toContainText("2 parts");
+  await expect(page.locator("#posePanel .pose-assembly", { hasText: "Valve" })).toContainText("2 parts");
+  await expect.poll(armLift).toBeCloseTo(40, 1);
+  await page.locator('#posePanel [data-object="p_2"]').click();
+  await page.locator("[data-pose-tool='joint']").click();
+  await expect(page.locator("#posePanel [data-pose-field='kind']")).toHaveValue("hinge");
+  expect(warnings).toEqual([]);
+});
+
+// Review of #981: the window tests fed hand-built messages. These are the messages a real MCP session sent
+// (mcp/tandem-fixture.test.ts records them, and fails when the session's output drifts from the file), fed to the
+// window's own code: what the window then holds is checked, not only that it answered.
+test("a real MCP session's messages build the same valve in the window: parts, link, slide, seated spring, travel, glass", async ({ page }) => {
+  const warnings = tandemWarnings(page);
+  const recorded = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/tandem-session.json"), "utf8")) as { parts: { block: string; retainer: string; spring: string }; messages: { seq: number }[] };
+  const { block, retainer, spring } = recorded.parts;
+  await openWithBridge(page);
+  for (const message of recorded.messages) {
+    await emit(page, message);
+    expect((await receipt(page, message.seq)).outcome, `message ${message.seq}`).toBe("applied");
+  }
+  await expect(page.locator("[data-plate-select]")).toHaveCount(3);
+  // The link and the slide: one assembly of three (the spring is a member), the Retainer on a slide.
+  await page.locator("#tabPose").click();
+  await expect(page.locator("[data-pose-assembly]")).toHaveCount(1);
+  await expect(page.locator("[data-pose-assembly]")).toContainText("Valve");
+  await expect(page.locator("[data-pose-assembly]")).toContainText("3 parts");
+  // The travel: the Retainer 25 mm over the Block (30, travelled 5 down its slide).
+  const box = await posedBoxes(page);
+  expect(box[retainer]![2]! - box[block]![2]!).toBeCloseTo(25, 1);
+  // The seated spring: Pose solves its length between its seats.
+  await expect(page.locator("#pose")).toHaveAttribute("data-spring-lengths", new RegExp(`"${spring}"`));
+  await page.locator(`#posePanel [data-object="${retainer}"]`).click();
+  await expect(page.locator(`[data-pose-glass="${retainer}"]`)).toBeChecked();
+  await page.locator("[data-pose-tool='joint']").click();
+  await expect(page.locator("#posePanel [data-pose-field='kind']")).toHaveValue("slide");
+  // MCP's work does not mark the window's project unsaved: opening MCP's file does not ask to discard it.
+  await page.waitForFunction(() => typeof (window as unknown as { __emitOpen?: unknown }).__emitOpen === "function");
+  await page.evaluate(() => (window as unknown as { __emitOpen: (p: unknown) => void }).__emitOpen({ name: "valve.lime", bytesB64: btoa("not a project") }));
+  await expect(page.locator(".toast", { hasText: "Retry" })).toBeVisible();
+  await expect(page.getByText("Discard unsaved changes?")).toHaveCount(0);
+  expect(warnings).toEqual([]);
+});
+
+// Review of #981: a place MCP changed was written into every undo step, the person's open one included, so the
+// person's own move of that part was lost with no Ctrl+Z and nothing reported. Now MCP's place applies, the person's is
+// one undo step, and the receipt names what it replaced.
+test("an MCP travel over the person's own travel of the same part applies, is reported, and Ctrl+Z puts the person's back", async ({ page }) => {
+  const warnings = tandemWarnings(page);
+  await openWithBridge(page);
+  const at = (z: number) => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, z] });
+  const part = (object: string, name: string, x: number, z: number) => ({ ...row(object, name, x), modelPose: at(z) });
+  const slide = (travel: number) => ({ kind: "slide", pivot: [0, 0, 0], axis: [0, 0, -1], min: -10, max: 20, travel });
+  const valve = (travel: number) => [{ id: "asm_1", name: "Valve", members: [{ object: "obj_1", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }, { object: "obj_2", parent: "obj_1", offset: [0, 0, 30], turn: [0, 0, 0], joint: slide(travel) }] }];
+  await emit(page, { tool: "plate_sync", session: "s1", seq: 1, ok: true, objectId: "obj_2", plate: [part("obj_1", "Block", -40, 0), { ...part("obj_2", "Retainer", 40, 30), frame: "part" }], meshes, assemblies: valve(0) });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  const lift = async () => { const box = await posedBoxes(page); return box.obj_2![2]! - box.obj_1![2]!; };
+  await expect.poll(lift).toBeCloseTo(30, 1);
+  // The person slides the Retainer 3 mm in the Joint tool.
+  await page.locator('#posePanel [data-object="obj_2"]').click();
+  await page.locator("[data-pose-tool='joint']").click();
+  await page.locator("#posePanel [data-pose-field='travel']").fill("3");
+  await page.locator("#posePanel [data-pose-field='travel']").press("Enter");
+  await page.locator("#posePanel [data-pose-field='travel']").blur();
+  await expect.poll(lift).toBeCloseTo(27, 1);
+  // MCP slides it 5 mm: MCP's applies, and the receipt says what of the person's it replaced.
+  await emit(page, { tool: "model_place", session: "s1", seq: 2, ok: true, objectId: "obj_2", plate: [part("obj_1", "Block", -40, 0), { ...part("obj_2", "Retainer", 40, 25), frame: "part" }], assemblies: valve(5) });
+  const travelled = await receipt(page, 2);
+  expect(travelled.outcome).toBe("applied");
+  expect(travelled.replaced?.map((row) => row.kind)).toEqual(expect.arrayContaining(["human-edits"]));
+  expect(travelled.replaced?.map((row) => row.object)).toEqual(expect.arrayContaining(["obj_2"]));
+  await expect.poll(lift).toBeCloseTo(25, 1);
+  // One Ctrl+Z: the person's 3 mm is back.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Control+z");
+  await expect.poll(lift).toBeCloseTo(27, 1);
   expect(warnings).toEqual([]);
 });

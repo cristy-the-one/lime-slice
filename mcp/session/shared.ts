@@ -155,6 +155,8 @@ export function changesPlate(name: string): boolean {
   if (name === "tandem_pull") return true;
   if (name === "model_export_step" || name === "model_check" || name === "model_params" || name === "model_define") return false;
   if (name === "sim_setup" || name === "sim_sweep") return true;
+  // Each gives a part a new shape (ribs as Model steps, a closed mesh), which the window draws.
+  if (name === "ribs_apply" || name === "mesh_close_holes") return true;
   return /^(model_|object_|plate_|assembly_|paint_|workplane_|support_edit|reinforce_|modifier_|range_|override_)/.test(name) || name === "solid_new" || name === "recipe_run" || name === "mesh_import" || name === "project_open" || name === "project_create";
 }
 

@@ -359,11 +359,15 @@ function fileObject(this: Session, obj: PlateObject): NonNullable<LimeProject["o
   return row;
 }
 
-function savedModelTree(this: Session, obj: PlateObject): NonNullable<LimeProject["objects"]>[number]["modelTree"] | undefined {
+/**
+ * The object's history as a project file keeps it. `plated` is the step its plate mesh shows, the committed one unless
+ * given: the live mirror sends an uncommitted part with its current step there, since the window draws that step.
+ */
+function savedModelTree(this: Session, obj: PlateObject, plated?: number): NonNullable<LimeProject["objects"]>[number]["modelTree"] | undefined {
   const tree = obj.tree;
   if (!tree || tree.root.kind === "piece") return undefined;
   const owner = (key: string) => this.byTreeKey(key)?.id;
-  const body = savedTree(tree, tree.committed, owner);
+  const body = savedTree(tree, plated ?? tree.committed, owner);
   // --- D25. A primitive root keeps the expressions its sizes were typed with, as the app saves them.
   if (tree.root.kind === "primitive") return { ...body, rootPrimitive: tree.root.solid, ...(tree.root.exprs && Object.keys(tree.root.exprs).length > 0 ? { rootExprs: tree.root.exprs } : {}) };
   // --- K2 feature root. The op as stored, no STEP. ---

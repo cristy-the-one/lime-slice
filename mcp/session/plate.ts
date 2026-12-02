@@ -330,9 +330,15 @@ async function splitSolids(this: Session, obj: PlateObject, undoable: boolean): 
   return { ok: true, objects: made.map((piece) => piece.id), names: made.map((piece) => piece.name), solids: made.length, ...(assembly ? { assembly } : {}), label: "Separate solids" };
 }
 
+/**
+ * The part where it stands on the bed. A solid never committed stands as its current step's shape, as the window draws
+ * it (`shownMesh`), not as the 1 mm stand-in triangle `solidNew` keeps in `source` until a commit writes the plate mesh;
+ * that stand-in stays, since an empty `source` reads as "no part" elsewhere. A committed part stands as its plate mesh.
+ */
 function placed(this: Session, obj: PlateObject) {
   const printer = this.printer();
-  return placeMesh(obj.source, obj.orient, obj.scale, printer.bedX, printer.bedY, obj.centered, obj.offset);
+  const shown = obj.bytes.byteLength === 0 ? this.shownMesh(obj) : null;
+  return placeMesh(shown?.source ?? obj.source, obj.orient, obj.scale, printer.bedX, printer.bedY, obj.centered, obj.offset);
 }
 
 function overlaps(this: Session, obj: PlateObject): boolean {
@@ -811,13 +817,14 @@ async function closeMeshHoles(this: Session, input: Record<string, unknown>): Pr
   return { ok: true, ...identity, changed: true, label: "Close holes", summary: parts.join(" ") };
 }
 
+/** The part as Arrange lays it out: a solid never committed by its real shape, as `placed` stands it, not its stand-in. */
 function asBed(this: Session, obj: PlateObject): SliceObject {
   return {
     id: obj.id,
     name: obj.name,
     fileName: obj.fileName,
     bytes: obj.bytes.buffer as ArrayBuffer,
-    sourcePos: obj.source,
+    sourcePos: obj.bytes.byteLength === 0 ? this.shownMesh(obj)?.source ?? obj.source : obj.source,
     orient: obj.orient,
     partScale: obj.scale,
     centered: obj.centered,

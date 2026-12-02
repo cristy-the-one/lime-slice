@@ -9,7 +9,7 @@ import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { resolveSpring, type SpringParams } from "./model-spring.ts";
 import { turnBall } from "./pose.ts";
 import { seatSpring, springStopLength } from "./pose-springs.ts";
-import { springEdit, springLink, springMove, springTurn, type SpringMoveContext } from "./pose-spring-moves.ts";
+import { springEdit, springLink, springMove, springToSeat, springTurn, type SpringMoveContext } from "./pose-spring-moves.ts";
 
 const made = resolveSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 });
 if ("reason" in made) throw new Error(made.reason);
@@ -143,8 +143,26 @@ const seatGap = (assembly: Assembly) => {
 // 5. Link: a seated spring is never linked as a child, and a seated spring given a child drops its seats with a line.
 {
   assert.deepEqual(springLink([valveTrain], "spring", "block", ctx), { refuse: "Valve spring follows its seats: remove its seats before you link it." });
-  assert.deepEqual(springLink([valveTrain], "cap", "spring", ctx), { line: "Dropped spring seats on Valve spring because a seated spring has no children." });
+  // Decided 2026-12-02: a part linked onto a seated spring is refused too, the seats kept (it dropped them before).
+  assert.deepEqual(springLink([valveTrain], "cap", "spring", ctx), { refuse: "Valve spring follows its seats: remove its seats before you link a part to it." });
   assert.deepEqual(springLink([valveTrain], "cap", "retainer", ctx), {});
+}
+
+// The Seat a spring hint names a spring only when it is the one unseated spring of the part's own assembly (PR #980
+// review: it named a spring already seated, or one in another assembly).
+{
+  const spare: Assembly = { id: "asm_2", name: "Rocker arm", members: [{ object: "rocker", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }, { object: "spring2", parent: "rocker", offset: [0, 0, 5], turn: [0, 0, 0] }] };
+  const springs = ["spring", "spring2", "loose"];
+  // The rocker arm's unseated spring is named for a part of the rocker arm.
+  assert.equal(springToSeat([valveTrain, spare], "rocker", springs), "spring2");
+  // For the valve train, whose only spring is seated already, neither that one nor the rocker arm's: the one standing
+  // in no assembly (it named Valve spring, the seated one, before).
+  assert.equal(springToSeat([valveTrain, spare], "retainer", springs), "loose");
+  assert.equal(springToSeat([valveTrain, spare], "retainer", ["spring", "spring2"]), null);
+  // A part in no assembly: the one spring in no assembly.
+  assert.equal(springToSeat([valveTrain, spare], "cap", springs), "loose");
+  // Two to choose from: none named, the hint says "select a spring part".
+  assert.equal(springToSeat([valveTrain, spare], "cap", [...springs, "loose2"]), null);
 }
 
 console.log("pose-spring-moves: ok");

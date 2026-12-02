@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { assemblyOf } from "../../src/assembly.ts";
 import { boxUnder, seatLift } from "../../src/model-space.ts";
 import { boundsOf, type Bounds } from "../../src/mesh-place.ts";
-import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
+import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationFrame, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
 import { eventLoopTurn, runAnimation } from "../animation-run.ts";
 import { GIF_END, gifFrame, gifHead } from "../animation-gif.ts";
@@ -195,23 +195,9 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
       // A turn of the event loop before each frame: the server answers other calls and hears slice_cancel meanwhile.
       await eventLoopTurn();
       if (meta?.signal?.aborted) { clean(); return refuse("cancelled", `The animation was cancelled at frame ${i + 1} of ${drawCount}; no file was written.`); }
-      const frame = sampled.frames[i]!;
-      let start = 0;
-      const tints: { start: number; end: number; rgb: [number, number, number] }[] = [];
-      const meshes = parts.map((part, at) => {
-        // A seated spring holds only its length on the frame: its mesh is made here, as the frame is drawn.
-        const length = frame.springs?.get(part.object)?.length;
-        const positions = (part.spring && length !== undefined ? springMeshAt(part.spring, length) : null) ?? part.positions!, pose = frame.poses.get(part.object);
-        const mesh = pose ? posedPositions(positions, pose) : positions;
-        const end = start + mesh.length / 9;
-        // The caller's partColours, else the script's colour for this frame, else the part's palette colour.
-        const color = frame.colors.get(part.object);
-        tints.push({ start, end, rgb: options.partColours?.get(part.object) ?? (color ? hexRgb(color) : partPaletteColour(at)) });
-        start = end;
-        return mesh;
-      });
+      const { meshes, tints, smoothSpans } = framePieces(parts, sampled.frames[i]!, options.partColours);
       const inGif = gif !== undefined && i < gifCount;
-      const drawn = renderMesh(joinedPositions(meshes), read.camera, edge, undefined, { fit, partTints: tints, pixels: inGif, background });
+      const drawn = renderMesh(joinedPositions(meshes), read.camera, edge, undefined, { fit, partTints: tints, pixels: inGif, background, ...(smoothSpans.length ? { smoothSpans } : {}) });
       if (files[i]) { writeFileSync(partial(files[i]!), drawn.png); written.push(partial(files[i]!)); }
       // Frame i shows from i/fps to (i+1)/fps, in the GIF's whole hundredths: the delays add up to the frames' times.
       if (inGif) writeSync(gif!, gifFrame(edge, edge, { rgb: drawn.rgb!, delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
@@ -226,6 +212,32 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
   return { files: { ...(gifPath ? { gif: gifPath } : {}), ...(gifPath && gifCount !== sampled.frames.length ? { gifFrames: gifCount } : {}), ...(out.frames ? { frames: out.frames, count: files.length } : {}) } };
 }
 const hexRgb = (hex: string): [number, number, number] => { const n = parseInt(hex.replace(/^#/, ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+
+/**
+ * One frame's meshes in part order, each part's triangle span with its colour (the caller's partColours, else the
+ * script's colour for this frame, else the part's palette colour), and the spans of the seated springs drawn at their
+ * length there, which the renderer draws smooth (`RenderOptions.smoothSpans`), as render_view and Pose do: no facet
+ * stripes along the wire (PR #980 review).
+ */
+export function framePieces(parts: readonly AnimationPart[], frame: AnimationFrame, partColours?: ReadonlyMap<string, [number, number, number]>): { meshes: Float32Array[]; tints: { start: number; end: number; rgb: [number, number, number] }[]; smoothSpans: { start: number; end: number }[] } {
+  let start = 0;
+  const tints: { start: number; end: number; rgb: [number, number, number] }[] = [];
+  const smoothSpans: { start: number; end: number }[] = [];
+  const meshes = parts.map((part, at) => {
+    // A seated spring holds only its length on the frame: its mesh is made here, as the frame is drawn.
+    const length = frame.springs?.get(part.object)?.length;
+    const spring = part.spring && length !== undefined ? springMeshAt(part.spring, length) : null;
+    const positions = spring ?? part.positions!, pose = frame.poses.get(part.object);
+    const mesh = pose ? posedPositions(positions, pose) : positions;
+    const end = start + mesh.length / 9;
+    const color = frame.colors.get(part.object);
+    tints.push({ start, end, rgb: partColours?.get(part.object) ?? (color ? hexRgb(color) : partPaletteColour(at)) });
+    if (spring) smoothSpans.push({ start, end });
+    start = end;
+    return mesh;
+  });
+  return { meshes, tints, smoothSpans };
+}
 
 /**
  * How frames are drawn, beyond the camera: `partColours` by member handle, over the script's colours and the palette;

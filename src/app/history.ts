@@ -61,10 +61,15 @@ export function pendingTouched(): string[] {
  * open, takes them as if they had always been there. So Undo takes back only what the person did, and never undoes MCP's
  * parts or moves in the window, and a gesture open while a snapshot lands does not count MCP's changes as the person's.
  * `set` is each changed or added object as the plate has it now, with its mesh pin; `removed` the objects that went.
+ * `posed` names the objects whose place in Model's shared space (or glass) MCP changed: every step takes that too.
+ * `assemblies`, when MCP changed them, merges MCP's into each step's own the way the window's were merged.
  */
-export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"][number]; pin: MeshPin }>, removed: ReadonlySet<string>) {
-  if (set.size === 0 && removed.size === 0) return;
+export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"][number]; pin: MeshPin }>, removed: ReadonlySet<string>, more: { posed?: ReadonlySet<string>; assemblies?: (old: NonNullable<EditSnap["assemblies"]>) => NonNullable<EditSnap["assemblies"]> } = {}) {
+  const { posed, assemblies } = more;
+  if (set.size === 0 && removed.size === 0 && !assemblies) return;
   const rebase = (snap: EditSnap | null) => {
+    // Each step's own assemblies, merged with MCP's as the window's were: the person's assemblies there stay.
+    if (snap && assemblies) snap.assemblies = structuredClone(assemblies(snap.assemblies ?? []));
     if (!snap?.plate) return;
     const have = new Set(snap.plate.objects.map((row) => row.id));
     const tokens = new Map((snap.meshPins ?? []).map((pin) => [pin.id, pin.token]));
@@ -80,7 +85,16 @@ export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"]
         if (!next) return row;
         // A new mesh from MCP is the object's own now, history and all; a move keeps what the step had besides the pose.
         if (tokens.get(row.id) !== next.pin.token) return copy(next.row);
-        return { ...row, name: next.row.name, orient: [...next.row.orient], partScale: next.row.partScale, centered: next.row.centered, offset: { ...next.row.offset } };
+        const moved: PlateSnap["objects"][number] = { ...row, name: next.row.name, orient: [...next.row.orient], partScale: next.row.partScale, centered: next.row.centered, offset: { ...next.row.offset } };
+        // An assembly edit from MCP moved its place in Model's shared space: no step of the person's takes that back.
+        if (!posed?.has(row.id)) return moved;
+        if (next.row.modelPose) moved.modelPose = next.row.modelPose;
+        else delete moved.modelPose;
+        if (next.row.frame) moved.frame = next.row.frame;
+        else delete moved.frame;
+        if (next.row.glass) moved.glass = true;
+        else delete moved.glass;
+        return moved;
       }),
       ...[...set].filter(([id]) => !have.has(id)).map(([, { row }]) => copy(row)),
     ];

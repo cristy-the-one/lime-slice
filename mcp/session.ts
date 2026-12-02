@@ -8,7 +8,10 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { bytesToBase64 } from "../src/base64.ts";
-import { bridgeHasPlateUpdate, type BridgeMessage } from "../src/bridge.ts";
+import { BRIDGE_LIVE_FEATURE, bridgeHasPlateUpdate, LIVE_PLATE_TOOLS, type BridgeLeftOut, type BridgeMessage } from "../src/bridge.ts";
+import { readAssemblies } from "../src/assembly.ts";
+import { closeCracks } from "../src/mesh-check.ts";
+import { settleBy } from "../src/mesh-place.ts";
 import { fnv1aHex, meshKeyHex } from "../src/slice-action.ts";
 import type { Mat3 } from "../src/mesh-place.ts";
 import type { SolidView } from "../src/modeling/model-calls.ts";
@@ -22,13 +25,13 @@ import type { PrintOrder } from "../src/settings-rules.ts";
 import type { LayerAction } from "../src/layer-actions.ts";
 import { builtinLibrary, type MachineLibrary } from "../src/ui/machine-library.ts";
 import { systemOpener, type AppOpener } from "./app-open.ts";
-import { bridgeTarget, mirror, warmBridgeIdentity, type BridgeLink } from "./bridge-client.ts";
+import { bridgeFeatures, bridgeTarget, learnBridgeFeatures, mirror, warmBridgeIdentity, type BridgeLink } from "./bridge-client.ts";
 import { RECEIPT_WAIT_MS, tandemEarlier, tandemOutcome } from "./tandem-receipts.ts";
 import { ProtocolError, type Engine } from "./engine.ts";
 import { imagesOf, withImages } from "./inline.ts";
 import { leanReply } from "./lean.ts";
 import { RecipeHost } from "./recipe.ts";
-import { blendOf } from "./request.ts";
+import { blendOf, stlBytes } from "./request.ts";
 import { guideByUri } from "./guides.ts";
 import { GROUP_NAMES, groupOf, SCHEMAS_REPLY_CAP, startingGroups } from "./groups.ts";
 import { groupTools, nearestTools } from "./catalog.ts";
@@ -40,7 +43,7 @@ import { expressionMentions, isPlainNumber } from "../src/modeling/params.ts";
 import type { Assembly } from "../src/assembly.ts";
 import { ExprError, resolveNumbers, resolveTexts, substituteNames } from "../src/modeling/expr.ts";
 import { textsNeedingFonts, UserFontShelf } from "../src/modeling/user-fonts.ts";
-import { type CallMeta, DETACHABLE, type Job, LONG_CALLS, type PickRow, type PlateObject, type PlateSnap, type Recipe, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT, type WorkJob, changedValues, changesPlate, domainRefusal, edgePicksAsTyped, shownName, startsAsJob, withPicks } from "./session/shared.ts";
+import { type CallMeta, DETACHABLE, type Job, LONG_CALLS, type PickRow, type PlateObject, type PlateSnap, type Recipe, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT, type WorkJob, changedValues, changesPlate, domainRefusal, edgePicksAsTyped, shownName, startsAsJob, stlFileName, withPicks } from "./session/shared.ts";
 import { workMethods } from "./session/work.ts";
 import { recipeMethods, recipeHandlers } from "./session/recipe.ts";
 import { pluginMethods, pluginHandlers } from "./session/plugin.ts";
@@ -153,6 +156,20 @@ export class Session {
   commitChange: { object: string; change: string | undefined } | null = null;
   /** Snapshots whose desktop outcome a reply could not give yet; the next call's reply gives it. Oldest first. */
   readonly tandemPending: { seq: number; at: number }[] = [];
+  /** Parts a snapshot could not carry, by its sequence number (the last 32): its receipt then says `partial`. */
+  readonly tandemLeftOut = new Map<number, BridgeLeftOut[]>();
+  /** The mesh each part was last sent to the window with, so a part left out keeps the version the window has. */
+  readonly bridgeRowHash = new Map<string, string>();
+  /** Parts left out of the window, by the version of each that was named there once (`buildBridge`). */
+  readonly bridgeLeft = new Map<string, string>();
+  /** Every part the last plate snapshot left out, said or not: `session_info.tandem.notMirrored`. */
+  tandemStanding: BridgeLeftOut[] = [];
+  /** The assemblies the window was last sent, as JSON: they ride again only when they change. */
+  bridgeAssembliesSent: string | null = null;
+  /** The mesh data one snapshot may carry (`BRIDGE_MESH_BUDGET`); a test lowers it to leave a part out. */
+  bridgeMeshBudget = BRIDGE_MESH_BUDGET;
+  /** The mesh a part with uncommitted edits shows in the window, by the kernel solid it is made from. */
+  readonly liveMeshes = new WeakMap<object, ShownMesh>();
   readonly meshHashes = new WeakMap<Uint8Array, string>();
   readonly meshKeys = new WeakMap<ArrayBufferView, string>();
   readonly stlCache = new WeakMap<Float32Array, Map<string, Uint8Array>>();
@@ -360,7 +377,8 @@ export class Session {
     if ("refusal" in named) return Promise.resolve(named.refusal);
     args = named.args;
     const input = (args ?? {}) as Record<string, unknown>;
-    const changes = !annotationsFor(name).readOnlyHint && (changesPlate(name) || (name === "model_params" && input.rebuild === true));
+    // model_params changes the plate when it sets names (an assembly that reads them moves) or rebuilds; a bare read does not.
+    const changes = !annotationsFor(name).readOnlyHint && (changesPlate(name) || (name === "model_params" && (input.rebuild === true || input.set !== undefined || input.clear === true)));
     const activity = changes && !this.isolated ? crypto.randomUUID() : null;
     if (activity) void mirror({ activity: { id: activity, phase: "start", tool: name, ...(typeof input.object === "string" ? { object: input.object } : {}) } });
     // The plate as it stood before a call that can run long is on disk before it starts; others rely on the save after.
@@ -386,13 +404,14 @@ export class Session {
       let earlier: Record<string, unknown>[] = [];
       if (!this.isolated) {
         if (bridgeTarget()) {
+          await learnBridgeFeatures();
           const { payload, carriedAll } = this.bridgePayload(name, input, value);
           this.lastBridge = payload;
           const sent = mirror(payload, this.bridgeLink, carriedAll);
           if (changes && bridgeHasPlateUpdate(payload as BridgeMessage)) {
             // Wait briefly for the window's own answer, so the reply says whether the change is in the app (section 2).
             // A step of a plan does not wait; its outcome comes with the next reply.
-            receipt = await tandemOutcome(this, this.bridgeSeq, sent, inPlan ? 0 : RECEIPT_WAIT_MS);
+            receipt = await tandemOutcome(this, this.bridgeSeq, sent, inPlan ? 0 : RECEIPT_WAIT_MS, LIVE_PLATE_TOOLS.has(String(payload.tool)) ? { needs: BRIDGE_LIVE_FEATURE } : {});
           }
           earlier = await tandemEarlier(this, receipt ? Number(receipt.seq) : null);
         } else {
@@ -692,10 +711,39 @@ export class Session {
   }
 
   /**
-   * The plate after `name`, for the desktop. A mesh the desktop has not been sent rides along once.
-   * A new solid that was never committed has no file yet, so it is not on the desktop's plate.
+   * The mesh the window draws for `obj`: its plate mesh, or, while it has Model edits not committed (a new solid, an
+   * apply, an undo of one), the kernel's mesh of its current step, made as model_commit makes the plate mesh (cracks
+   * closed, seated on Z = 0, written as STL), so a later commit of that step sends nothing new. Null: no shape at all.
+   * The plate mesh itself (`obj.bytes`, what a slice reads) is still written only by a commit; a slice commits first.
    */
-  bridgePayload(name: string, input: Record<string, unknown>, value: Record<string, unknown>): { payload: Record<string, unknown>; carriedAll: boolean } {
+  shownMesh(obj: PlateObject): ShownMesh | null {
+    const solid = obj.solid;
+    const uncommitted = !!obj.tree && !!solid && solid.positions.length >= 9 && (obj.bytes.byteLength === 0 || obj.platedNode !== obj.tree.current);
+    if (!uncommitted) return obj.bytes.byteLength > 0 ? { fileName: obj.fileName, bytes: obj.bytes, source: obj.source, seatMm: obj.seatMm, live: false } : null;
+    const fileName = stlFileName(obj.fileName);
+    let made = this.liveMeshes.get(solid!);
+    if (!made || made.fileName !== fileName) {
+      const source = closeCracks(solid!.positions);
+      const seatMm = settleBy(source);
+      made = { fileName, bytes: stlBytes(source, fileName), source, seatMm, live: true };
+      this.liveMeshes.set(solid!, made);
+    }
+    return made;
+  }
+
+  /** Whether the window on the bridge takes Model and assembly snapshots (`LIVE_PLATE_TOOLS`); false while unknown. */
+  windowTakesLive(): boolean {
+    return bridgeFeatures()?.has(BRIDGE_LIVE_FEATURE) === true;
+  }
+
+  /**
+   * The plate after `name`, for the desktop: every part as the window should draw it (`shownMesh`), uncommitted Model
+   * work included, with its history when its shape is new to the window, and the assemblies when they changed. A mesh the
+   * desktop has not been sent rides along once, within `BRIDGE_MESH_BUDGET`; a part over it, or with no shape, is named in
+   * `leftOut` and keeps the version the window has. Pure: `ctx` is the bookkeeping before the call, and the result says
+   * what to keep after it.
+   */
+  buildBridge(name: string, input: Record<string, unknown>, value: Record<string, unknown>, seq: number, ctx: BridgeBook): { payload: Record<string, unknown>; plateSnapshot: boolean; leftOut: BridgeLeftOut[]; standing: BridgeLeftOut[]; next: BridgeBook | null } {
     const objectId = typeof input.object === "string" ? input.object : "";
     const obj = objectId ? this.find(objectId) : null;
     const settings = (name === "settings_apply" || name === "settings_set") && value.ok === true && value.dryRun !== true
@@ -708,174 +756,196 @@ export class Session {
           ...(name === "settings_set" && Array.isArray(value.changed) ? { values: changedValues(value.changed) } : {}),
         }
       : undefined;
-    const shown = this.objects.filter((row) => row.bytes.byteLength > 0);
     const bridgeTool = name === "object_select" && typeof input.name === "string" ? "plate_sync" : name;
-    const plateSnapshot = bridgeHasPlateUpdate({ tool: bridgeTool, ok: value.ok === true, plate: [] });
-    const known = this.bridgeLink.known;
-    const carriedAll = known.size === 0;
+    // A window older than the live mirror ignores a Model or assembly snapshot: nothing it carries counts as sent.
+    const plateSnapshot = bridgeHasPlateUpdate({ tool: bridgeTool, ok: value.ok === true, plate: [] }) && (!LIVE_PLATE_TOOLS.has(bridgeTool) || ctx.live);
     const meshes: Record<string, unknown> = {};
-    /** Rows whose shape is new to the desktop: they carry their history too, so the window takes both together. */
-    const newShape = new Set<string>();
-    for (const row of shown) {
-      const hash = this.meshHashOf(row.bytes);
-      if (!known.has(hash) || !this.bridgeObjectIds.has(row.id)) newShape.add(row.id);
-      if ((known.has(hash) && this.bridgeObjectIds.has(row.id)) || hash in meshes) continue;
-      meshes[hash] = {
-        fileName: row.fileName,
-        bytesB64: bytesToBase64(row.bytes),
-        positionsB64: bytesToBase64(new Uint8Array(row.source.buffer, row.source.byteOffset, row.source.byteLength)),
-        seatMm: row.seatMm,
-      };
-    }
-    // The desktop keeps a mesh only while an object on its plate uses it, so an undone remove sends it again.
-    known.clear();
-    for (const row of shown) known.add(this.meshHashOf(row.bytes));
-    if (plateSnapshot) {
-      this.bridgeObjectIds.clear();
-      for (const row of shown) this.bridgeObjectIds.add(row.id);
-    }
-    const commit = name === "model_commit" && value.ok === true && obj && obj.bytes.byteLength > 0
-      ? { object: obj.id, meshHash: this.meshHashOf(obj.bytes) }
-      : null;
-    // A history rides with a commit, a full resync, and every part whose shape is new to the desktop (an undo of a commit,
-    // a new part), so the window replaces shape and history together. Ordinary placements stay light.
     const modelHistories: NonNullable<BridgeMessage["modelHistories"]> = {};
-    if (plateSnapshot) {
-      for (const row of shown) {
-        if (!(name === "plate_sync" || (name === "model_commit" && row.id === obj?.id) || newShape.has(row.id))) continue;
-        const tree = this.savedModelTree(row);
-        if (tree) modelHistories[row.id] = { tree, ...(row.brep ? { brepB64: bytesToBase64(row.brep) } : {}) };
-      }
-    }
-    const change = commit && this.commitChange?.object === obj?.id ? this.commitChange?.change : undefined;
-    this.bridgeSeq += 1;
-    if (plateSnapshot) this.bridgePlateSeq = this.bridgeSeq;
-    const payload = {
-      tool: bridgeTool,
-      session: this.bridgeSession,
-      seq: this.bridgeSeq,
-      plate: shown.map((row) => ({
+    const leftOut: BridgeLeftOut[] = [];
+    const plate: Record<string, unknown>[] = [];
+    const next: BridgeBook = { known: new Set(), objectIds: new Set(), rowHash: new Map(), assemblies: ctx.assemblies, live: ctx.live, left: new Map() };
+    // Each part left out is named once per version of it (its mesh, or "no-shape"): the snapshot that left it out says
+    // so, later ones do not, until that part changes again or arrives (review of #981: every receipt was partial).
+    const leave = (row: PlateObject, why: BridgeLeftOut["why"], version: string) => {
+      const entry = { object: row.id, name: shownName(row.name), why };
+      leftOut.push(entry);
+      next.left.set(row.id, version);
+      if (ctx.left.get(row.id) !== version) said.push(entry);
+    };
+    const said: BridgeLeftOut[] = [];
+    let budget = this.bridgeMeshBudget;
+    for (const row of this.objects) {
+      const shown = this.shownMesh(row);
+      const sentBefore = ctx.rowHash.get(row.id);
+      // The version the window has of a part this snapshot cannot carry: it keeps that one.
+      const kept = sentBefore && ctx.known.has(sentBefore) && ctx.objectIds.has(row.id) ? sentBefore : null;
+      const pose = {
         object: row.id,
         name: shownName(row.name),
         scalePercent: row.scale * 100,
         centered: row.centered,
         offset: { ...row.offset },
         orient: [...row.orient],
-        meshHash: this.meshHashOf(row.bytes),
-        // The part's place in Model's shared space, for every part: the window takes it with a new part and with a
-        // new shape, so an edited part stays in its assembly there (src/bridge.ts `BridgePlateRow.modelPose`).
+        // The part's place in Model's shared space, for every part: the window takes it with a new part, a new shape,
+        // and when MCP changed it (src/bridge.ts `BridgePlateRow.modelPose`, `bridgeModelPoseChanges`).
         modelPose: { m: [...row.modelPose.m], t: [...row.modelPose.t] },
         ...(row.frame === "part" ? { frame: row.frame } : {}),
-        ...(row.sim ? { sim: row.sim } : {}),
-      })),
-      ...(Object.keys(meshes).length > 0 ? { meshes } : {}),
+        glass: row.glass === true,
+        ...(row.sim ? { sim: structuredClone(row.sim) } : {}),
+      };
+      if (!shown) {
+        if (plateSnapshot) leave(row, "no-shape", "no-shape");
+        if (kept) {
+          plate.push({ ...pose, meshHash: kept });
+          next.known.add(kept);
+          next.objectIds.add(row.id);
+          next.rowHash.set(row.id, kept);
+        }
+        continue;
+      }
+      const hash = this.meshHashOf(shown.bytes);
+      const newShape = !ctx.known.has(hash) || !ctx.objectIds.has(row.id);
+      // Shape and history travel together, so the window takes both (a commit, a new part, an uncommitted edit).
+      const history = plateSnapshot && (name === "plate_sync" || (name === "model_commit" && row.id === obj?.id) || newShape) ? this.bridgeHistoryOf(row, shown.live) : null;
+      const needsMesh = newShape && !(hash in meshes);
+      const cost = (needsMesh ? meshCost(shown) : 0) + (history ? history.cost : 0);
+      if (plateSnapshot && cost > budget) {
+        leave(row, "too-large", hash);
+        if (kept) {
+          plate.push({ ...pose, meshHash: kept });
+          next.known.add(kept);
+          next.objectIds.add(row.id);
+          next.rowHash.set(row.id, kept);
+        }
+        continue;
+      }
+      budget -= cost;
+      if (needsMesh) {
+        meshes[hash] = {
+          fileName: shown.fileName,
+          bytesB64: bytesToBase64(shown.bytes),
+          positionsB64: bytesToBase64(new Uint8Array(shown.source.buffer, shown.source.byteOffset, shown.source.byteLength)),
+          seatMm: shown.seatMm,
+        };
+      }
+      if (history) modelHistories[row.id] = history.saved;
+      plate.push({ ...pose, meshHash: hash });
+      next.known.add(hash);
+      next.objectIds.add(row.id);
+      next.rowHash.set(row.id, hash);
+    }
+    const assemblies = plateSnapshot ? JSON.stringify(readAssemblies(this.assemblies, this.objects)) : null;
+    // An empty list goes only to take back assemblies this window was sent: it never reads as "drop yours" (review of #981:
+    // a fresh server's [] wiped the person's own assemblies in the window).
+    const hadSome = ctx.assemblies !== null && ctx.assemblies !== "[]";
+    const sendAssemblies = assemblies !== null && (assemblies !== ctx.assemblies || name === "plate_sync") && (assemblies !== "[]" || hadSome);
+    if (assemblies !== null) next.assemblies = assemblies;
+    const commit = name === "model_commit" && value.ok === true && obj && obj.bytes.byteLength > 0
+      ? { object: obj.id, meshHash: this.meshHashOf(obj.bytes) }
+      : null;
+    const change = commit && this.commitChange?.object === obj?.id ? this.commitChange?.change : undefined;
+    const payload = {
+      tool: bridgeTool,
+      session: this.bridgeSession,
+      seq,
+      plate,
+      // Only a snapshot the window takes carries meshes and histories: one it ignores would leave them unsent.
+      ...(plateSnapshot && Object.keys(meshes).length > 0 ? { meshes } : {}),
       ...(obj ? { objectId: obj.id, objectName: obj.name } : {}),
       ok: value.ok === true,
       ...(settings ? { settings } : {}),
       ...(commit ? { commit } : {}),
       ...(Object.keys(modelHistories).length ? { modelHistories } : {}),
       ...(change ? { change } : {}),
+      ...(sendAssemblies ? { assemblies: JSON.parse(assemblies!) as unknown[] } : {}),
+      ...(said.length ? { leftOut: said.slice(0, 20) } : {}),
     };
-    return { payload, carriedAll };
+    return { payload, plateSnapshot, leftOut: said, standing: leftOut, next: plateSnapshot ? next : null };
+  }
+
+  /** A part's editable history for the window: at its plate step, or for uncommitted work at its current step, with no
+   * stale solid. Its size in the message, `cost`, counts against the mesh bound. */
+  bridgeHistoryOf(row: PlateObject, live: boolean): { saved: NonNullable<BridgeMessage["modelHistories"]>[string]; cost: number } | null {
+    const tree = this.savedModelTree(row, live ? row.tree?.current : undefined);
+    if (!tree) return null;
+    const brep = !live && row.brep ? bytesToBase64(row.brep) : undefined;
+    const saved = { tree, ...(brep ? { brepB64: brep } : {}) };
+    return { saved, cost: JSON.stringify(tree).length + (brep?.length ?? 0) };
+  }
+
+  /** The bookkeeping `buildBridge` starts from: what the window was sent so far. */
+  bridgeBook(): BridgeBook {
+    return { known: this.bridgeLink.known, objectIds: this.bridgeObjectIds, rowHash: this.bridgeRowHash, assemblies: this.bridgeAssembliesSent, live: this.windowTakesLive(), left: this.bridgeLeft };
+  }
+
+  /** Keep what a snapshot sent, and the parts it left out for its receipt. */
+  keepBridge(seq: number, built: { plateSnapshot: boolean; leftOut: BridgeLeftOut[]; standing: BridgeLeftOut[]; next: BridgeBook | null }): void {
+    if (built.plateSnapshot) this.bridgePlateSeq = seq;
+    if (built.next) {
+      const { known } = this.bridgeLink;
+      known.clear();
+      for (const hash of built.next.known) known.add(hash);
+      this.bridgeObjectIds.clear();
+      for (const id of built.next.objectIds) this.bridgeObjectIds.add(id);
+      this.bridgeRowHash.clear();
+      for (const [id, hash] of built.next.rowHash) this.bridgeRowHash.set(id, hash);
+      this.bridgeAssembliesSent = built.next.assemblies;
+      this.bridgeLeft.clear();
+      for (const [id, version] of built.next.left) this.bridgeLeft.set(id, version);
+      this.tandemStanding = built.standing.slice(0, 20);
+    }
+    if (built.leftOut.length) {
+      this.tandemLeftOut.set(seq, built.leftOut.slice(0, 20));
+      for (const old of this.tandemLeftOut.keys()) if (this.tandemLeftOut.size > 32) this.tandemLeftOut.delete(old);
+    }
   }
 
   /**
-   * Headless fast path when no desktop bridge is active: updates bridge sequence and known-hash tracking without
-   * Base64-encoding meshes/B-reps or serializing model trees, materializing `lastBridge` only if `bridgeSnapshot()` is read.
+   * The plate after `name`, for the desktop, and the bookkeeping kept: what the window was sent, what was left out.
+   * `carriedAll` says the message holds every mesh, so a new window needs nothing more from it.
+   */
+  bridgePayload(name: string, input: Record<string, unknown>, value: Record<string, unknown>): { payload: Record<string, unknown>; carriedAll: boolean } {
+    const carriedAll = this.bridgeLink.known.size === 0;
+    this.bridgeSeq += 1;
+    const built = this.buildBridge(name, input, value, this.bridgeSeq, this.bridgeBook());
+    this.keepBridge(this.bridgeSeq, built);
+    return { payload: built.payload, carriedAll };
+  }
+
+  /**
+   * Headless fast path when no desktop bridge is active: the sequence moves, and the snapshot is built only if
+   * `bridgeSnapshot()` is read (no mesh is encoded, no uncommitted part meshed, no tree serialised otherwise). What it
+   * would have sent counts as sent, as before: a window that appears later gets a full resend anyway.
    */
   recordLazyBridge(name: string, input: Record<string, unknown>, value: Record<string, unknown>): void {
-    const objectId = typeof input.object === "string" ? input.object : "";
-    const obj = objectId ? this.find(objectId) : null;
-    const settings = (name === "settings_apply" || name === "settings_set") && value.ok === true && value.dryRun !== true
-      ? {
-          layerHeight: this.settings.layerHeight,
-          supports: this.settings.supports,
-          blendKind: this.settings.blendKind,
-          strategy: this.settings.strategy,
-          toughness: this.settings.toughness,
-          ...(name === "settings_set" && Array.isArray(value.changed) ? { values: changedValues(value.changed) } : {}),
-        }
-      : undefined;
-    const shown = this.objects.filter((row) => row.bytes.byteLength > 0);
-    const bridgeTool = name === "object_select" && typeof input.name === "string" ? "plate_sync" : name;
-    const plateSnapshot = bridgeHasPlateUpdate({ tool: bridgeTool, ok: value.ok === true, plate: [] });
-    const known = this.bridgeLink.known;
-    const pendingMeshes: Array<{ hash: string; fileName: string; bytes: Uint8Array; source: Float32Array; seatMm: number }> = [];
-    const seenMeshHashes = new Set<string>();
-    const newShape = new Set<string>();
-    for (const row of shown) {
-      const hash = this.meshHashOf(row.bytes);
-      if (!known.has(hash) || !this.bridgeObjectIds.has(row.id)) newShape.add(row.id);
-      if ((known.has(hash) && this.bridgeObjectIds.has(row.id)) || seenMeshHashes.has(hash)) continue;
-      seenMeshHashes.add(hash);
-      pendingMeshes.push({ hash, fileName: row.fileName, bytes: row.bytes, source: row.source, seatMm: row.seatMm });
-    }
-    known.clear();
-    for (const row of shown) known.add(this.meshHashOf(row.bytes));
-    if (plateSnapshot) {
-      this.bridgeObjectIds.clear();
-      for (const row of shown) this.bridgeObjectIds.add(row.id);
-    }
-    const commit = name === "model_commit" && value.ok === true && obj && obj.bytes.byteLength > 0
-      ? { object: obj.id, meshHash: this.meshHashOf(obj.bytes) }
-      : null;
-    const historyRows = plateSnapshot
-      ? shown.filter((row) => name === "plate_sync" || (name === "model_commit" && row.id === obj?.id) || newShape.has(row.id))
-      : [];
-    const change = commit && this.commitChange?.object === obj?.id ? this.commitChange?.change : undefined;
     this.bridgeSeq += 1;
-    if (plateSnapshot) this.bridgePlateSeq = this.bridgeSeq;
     const seq = this.bridgeSeq;
-    const plate = shown.map((row) => ({
-      object: row.id,
-      name: shownName(row.name),
-      scalePercent: row.scale * 100,
-      centered: row.centered,
-      offset: { ...row.offset },
-      orient: [...row.orient],
-      meshHash: this.meshHashOf(row.bytes),
-      modelPose: { m: [...row.modelPose.m], t: [...row.modelPose.t] },
-      ...(row.frame === "part" ? { frame: row.frame } : {}),
-      ...(row.sim ? { sim: structuredClone(row.sim) } : {}),
-    }));
-    const ok = value.ok === true;
-    const objId = obj?.id;
-    const objName = obj?.name;
+    const before: BridgeBook = { known: new Set(this.bridgeLink.known), objectIds: new Set(this.bridgeObjectIds), rowHash: new Map(this.bridgeRowHash), assemblies: this.bridgeAssembliesSent, live: true, left: new Map(this.bridgeLeft) };
+    const bridgeTool = name === "object_select" && typeof input.name === "string" ? "plate_sync" : name;
+    if (bridgeHasPlateUpdate({ tool: bridgeTool, ok: value.ok === true, plate: [] })) {
+      this.bridgePlateSeq = seq;
+      // Committed meshes only: an uncommitted part is meshed when a snapshot is read or a window is there.
+      const { known } = this.bridgeLink;
+      known.clear();
+      this.bridgeObjectIds.clear();
+      this.bridgeRowHash.clear();
+      for (const row of this.objects) {
+        if (row.bytes.byteLength === 0) continue;
+        const hash = this.meshHashOf(row.bytes);
+        known.add(hash);
+        this.bridgeObjectIds.add(row.id);
+        this.bridgeRowHash.set(row.id, hash);
+      }
+    }
     this._lastBridge = null;
-    this._pendingBridge = () => {
-      const meshes: Record<string, unknown> = {};
-      for (const m of pendingMeshes) {
-        meshes[m.hash] = {
-          fileName: m.fileName,
-          bytesB64: bytesToBase64(m.bytes),
-          positionsB64: bytesToBase64(new Uint8Array(m.source.buffer, m.source.byteOffset, m.source.byteLength)),
-          seatMm: m.seatMm,
-        };
-      }
-      const modelHistories: NonNullable<BridgeMessage["modelHistories"]> = {};
-      for (const row of historyRows) {
-        const tree = this.savedModelTree(row);
-        if (tree) modelHistories[row.id] = { tree, ...(row.brep ? { brepB64: bytesToBase64(row.brep) } : {}) };
-      }
-      return {
-        tool: bridgeTool,
-        session: this.bridgeSession,
-        seq,
-        plate,
-        ...(Object.keys(meshes).length > 0 ? { meshes } : {}),
-        ...(objId ? { objectId: objId, objectName: objName } : {}),
-        ok,
-        ...(settings ? { settings } : {}),
-        ...(commit ? { commit } : {}),
-        ...(Object.keys(modelHistories).length ? { modelHistories } : {}),
-        ...(change ? { change } : {}),
-      };
-    };
+    this._pendingBridge = () => this.buildBridge(name, input, value, seq, before).payload;
   }
 
   /** A new desktop answered: send it the whole plate with every mesh. */
   resyncBridge(): void {
     this.bridgeLink.known.clear();
+    // A new window has been told nothing: what is still left out is said to it again.
+    this.bridgeLeft.clear();
     const { payload } = this.bridgePayload("plate_sync", {}, { ok: true });
     void mirror(payload, this.bridgeLink, true);
   }
@@ -963,6 +1033,38 @@ export interface Session extends Installed {}
 Object.assign(Session.prototype, animationMethods, poseExportMethods, exportModelMethods, motionMethods, workMethods, recipeMethods, pluginMethods, nuggetMethods, fontsMethods, infoMethods, plateMethods, projectMethods, machineMethods, settingsMethods, sliceMethods, layersMethods, modelMethods, placeMethods, probeMethods, applyMethods, paramsMethods, historyMethods, splitMethods, paintMethods, calibrationMethods, stressMethods, ribsMethods);
 
 export { blendOf };
+
+/** What the window draws for a part (`Session.shownMesh`). `live`: uncommitted Model work, from the kernel's mesh. */
+export interface ShownMesh {
+  fileName: string;
+  bytes: Uint8Array;
+  source: Float32Array;
+  seatMm: number;
+  live: boolean;
+}
+
+/** What the window was sent so far: mesh hashes, parts, each part's mesh, the assemblies, and whether it takes live tools. */
+export interface BridgeBook {
+  known: Set<string>;
+  objectIds: Set<string>;
+  rowHash: Map<string, string>;
+  assemblies: string | null;
+  live: boolean;
+  /** Parts left out, by the version of each already named to the window. */
+  left: Map<string, string>;
+}
+
+/**
+ * The mesh data one snapshot may carry, as sent (Base64 of the STL and of the triangles, plus histories): 192 MiB, under
+ * the app's 256 MiB message bound (`MAX_BODY`, src-tauri/src/bridge.rs) with room for the rest. About 1.7 million
+ * triangles. A part over it is left out of that snapshot (`leftOut`) and tried again with the next one.
+ */
+export const BRIDGE_MESH_BUDGET = 192 * 1024 * 1024;
+
+/** A mesh's size in a message: its STL and its triangles, each as Base64. */
+function meshCost(mesh: ShownMesh): number {
+  return 4 * Math.ceil(mesh.bytes.byteLength / 3) + 4 * Math.ceil(mesh.source.byteLength / 3);
+}
 
 /** The tool and arguments of a call {tool, args}, or a ProtocolError a client reads as one short refusal. */
 function unwrapCall(args: unknown): { tool: string; args: Record<string, unknown> } {

@@ -708,9 +708,12 @@ export function springDriverName(
  *   "Valve spring follows its seats: key Tappet." (docs/plan-spring.md §3, §9);
  * - `move`: place it by numbers, a typed pose, a drag, the Move tool or a Reach: "…: move Tappet, or remove its seats.";
  * - `link`: link it onto another part (`model_place {to}`, Link): "…: remove its seats before you link it.";
- * - `joint`: give it a joint (the Joint select, From contact in Pose): "…: remove its seats to give it a joint.".
+ * - `joint`: give it a joint (the Joint select, From contact in Pose, `model_place {joint}`): "…: remove its seats to give it
+ *   a joint.";
+ * - `child`: link another part onto it (`model_place {to: spring}`, Link, Attach): "…: remove its seats before you link a
+ *   part to it.". Both are refused everywhere, the window and MCP alike (decided 2026-12-02); nothing is dropped.
  */
-export type SpringRefusalContext = "key" | "move" | "link" | "joint";
+export type SpringRefusalContext = "key" | "move" | "link" | "joint" | "child";
 
 /** The one sentence that refuses a seated spring being keyed, moved or linked by hand, in that context's words. */
 export function springKeySentence(
@@ -723,6 +726,7 @@ export function springKeySentence(
   const name = names(row.spring);
   if (context === "link") return `${name} follows its seats: remove its seats before you link it.`;
   if (context === "joint") return `${name} follows its seats: remove its seats to give it a joint.`;
+  if (context === "child") return `${name} follows its seats: remove its seats before you link a part to it.`;
   const driver = springDriverName(assembly, row, names, poseOf);
   if (context === "move") {
     return driver ? `${name} follows its seats: move ${driver}, or remove its seats.` : `${name} follows its rigid seats: remove its seats to move it.`;
