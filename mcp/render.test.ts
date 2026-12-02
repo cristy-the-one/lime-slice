@@ -11,6 +11,8 @@ import { fakeEngine } from "./engine.ts";
 import { renderMesh } from "./render.ts";
 import { resolveSpring, springMesh, type SpringParams } from "../src/model-spring.ts";
 import { Session } from "./session.ts";
+import { framePieces } from "./session/animation.ts";
+import type { AnimationFrame } from "../src/pose-anim.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-render-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
@@ -237,6 +239,13 @@ for (const bad of ["red", "#abc", "12ab56", "#12ab5g", "#12ab566", ""]) {
   };
   const striped = inked(false), smooth = inked(true);
   check("a spring drawn smooth has no edge lines along its wire", smooth < striped * 0.75, `${smooth} dark pixels smooth, ${striped} striped`);
+  // pose_animate's frames draw the spring smooth too (PR #980 review): the frame's pieces give the spring's span, at its
+  // length on that frame, as the span to draw smooth, and the block's is not one.
+  const block = new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]);
+  const frame = { time: 0, assembly: { id: "a", name: "A", members: [] }, poses: new Map(), colors: new Map(), springs: new Map([["spring", { length: 18 }]]) } as unknown as AnimationFrame;
+  const pieces = framePieces([{ object: "block", name: "Block", positions: block }, { object: "spring", name: "Spring", positions: tube, spring: params }], frame);
+  const springTris = pieces.meshes[1]!.length / 9;
+  check("pose_animate's frame draws its seated spring smooth, at the frame's length", pieces.smoothSpans.length === 1 && pieces.smoothSpans[0]!.start === 1 && pieces.smoothSpans[0]!.end === 1 + springTris && pieces.tints[1]!.start === 1, JSON.stringify({ spans: pieces.smoothSpans, tints: pieces.tints.map(({ start, end }) => [start, end]) }));
 }
 
 if (failed) {

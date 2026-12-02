@@ -142,18 +142,21 @@ function placeNumbersMethod(this: Session, input: Record<string, unknown>, keys:
 /** Each member of `assembly` at its solved pose. Returns the members other than `except` that moved, with their boxes. */
 function writeSolved(this: Session, assembly: Assembly, except: string, includeMoved = true): { moved?: Record<string, unknown>[] } {
   const solved = solveAssembly(assembly, (id) => this.find(id)?.modelPose, this.params);
-  const moved: Record<string, unknown>[] = [];
+  const changed: PlateObject[] = [];
   for (const row of assembly.members) {
     const obj = this.find(row.object);
     const pose = solved.poses.get(row.object);
     // A fixed root stands where it was put; a hinged root turns on the plate and is written with the others.
     if (!obj || !pose || (row.parent === null && !turnsOnPlate(row))) continue;
-    const changed = !samePose(pose, obj.modelPose);
+    if (!samePose(pose, obj.modelPose) && row.object !== except) changed.push(obj);
     obj.modelPose = pose;
-    if (!changed || row.object === except || !includeMoved) continue;
-    const box = this.assembledBox(obj);
-    moved.push({ object: row.object, name: shownName(obj.name), ...(box ? { assembledMm: box } : {}) });
   }
+  if (!includeMoved) return {};
+  // The boxes after every pose is written: a seated spring's box depends on where both its seat parts stand.
+  const moved = changed.map((obj) => {
+    const box = this.assembledBox(obj);
+    return { object: obj.id, name: shownName(obj.name), ...(box ? { assembledMm: box } : {}) };
+  });
   return moved.length ? { moved } : {};
 }
 

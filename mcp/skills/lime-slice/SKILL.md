@@ -25,6 +25,12 @@ guide {query:"few words"}                 → tools, op kinds, sections that mat
 guide {tool:"x"} | {kind:"fillet"} | {topic:"recipes", section:"api,params"}
 nugget {action:"find", query:"…"}         → kept plugins / ingredients / presets / lessons BEFORE writing code
 ```
+With `session_info.tandem.bridge: "connected"` the open window mirrors the session as each call returns: a part made
+or edited in Model as its current step's shape and history (no commit needed), assembly edits (`model_place` in every
+form, links, joints, seated springs) and plate moves. Each such reply has `tandemReceipt`: `applied` means the window
+shows it; `partial` names the parts that did not arrive (too large for one message, or no shape yet); `older-app` means
+the app predates this and shows Model and assembly changes only after the next plate change or `app_open`. Paint,
+support edits and slices are not mirrored.
 A refused call changes nothing and **lists the real field names** — read it instead of guessing. `guide {kind}`
 ends with `seenInPractice`: your own lessons first, then the shipped technique lessons for that op (from 7.4.0).
 
@@ -139,7 +145,8 @@ In the app, Model's Scale solid is Shift+S, and the stage keys follow the tabs: 
 Preview 4, G-code 5. Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) are one command each, routed by stage: Model undoes the open part
 (the rail buttons are that history; an open sketch keeps its own undo); Pose, Prepare, Preview and G-code undo the
 plate; the palette names the step ("Undo Move"). An MCP move, link or joint is not on the window's Ctrl+Z: use
-`model_undo` / `plate_undo`.
+`model_undo` / `plate_undo`. A seated spring takes no joint and no part linked onto it: both are refused (remove its
+seats first), in the window and over MCP.
 
 Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.rig().unwrap(); rig.group("Petal *")`,
 `Animation::new(fps)`, `a.key(t, Pose::new().set(name, deg).colour(name,"#hex")).ease(Ease::InOut)`, `.hold(s)`,

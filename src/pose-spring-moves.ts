@@ -101,13 +101,29 @@ export function springEdit(before: Assembly | undefined, after: Assembly, ctx: S
 
 /**
  * Link: `child` sits on `parent`. A seated spring is never linked as a child ("Valve spring follows its seats: remove
- * its seats before you link it."), and a seated spring given a child drops its seats, with the line that says so (plan §3).
+ * its seats before you link it.") nor given one ("…: remove its seats before you link a part to it."): both are refused
+ * and nothing changes (plan §3, decided 2026-12-02; until then a seated parent dropped its seats).
  */
 export function springLink(assemblies: readonly Assembly[], child: string, parent: string, ctx: SpringMoveContext): { refuse: string } | { line?: string } {
   const childAsm = assemblyOf(assemblies, child);
   const childSeat = childAsm?.springs?.find((row) => row.spring === child);
   if (childAsm && childSeat) return { refuse: springKeySentence(childAsm, childSeat, ctx.names, ctx.poseOf, "link") };
   const parentAsm = assemblyOf(assemblies, parent);
-  const parentSeat = parentAsm?.springs?.some((row) => row.spring === parent);
-  return parentSeat ? { line: `Dropped spring seats on ${ctx.names(parent)} because a seated spring has no children.` } : {};
+  const parentSeat = parentAsm?.springs?.find((row) => row.spring === parent);
+  return parentAsm && parentSeat ? { refuse: springKeySentence(parentAsm, parentSeat, ctx.names, ctx.poseOf, "child") } : {};
+}
+
+/**
+ * The spring part a "Retainer is not a spring: select Valve spring to seat it." hint may name for `id`: an unseated
+ * spring of the part's own assembly first, else an unseated spring in no assembly (seating it joins it). A spring already
+ * seated, or one in another assembly, is never named (PR #980 review). Null when there is none, or several to choose
+ * from, and the hint then says "select a spring part". `springs` are the spring parts on the plate.
+ */
+export function springToSeat(assemblies: readonly Assembly[], id: string, springs: readonly string[]): string | null {
+  const seated = new Set(assemblies.flatMap((row) => (row.springs ?? []).map((seat) => seat.spring)));
+  const home = assemblyOf(assemblies, id);
+  const unseated = springs.filter((one) => one !== id && !seated.has(one));
+  const mine = home ? unseated.filter((one) => assemblyOf(assemblies, one) === home) : [];
+  const pick = mine.length ? mine : unseated.filter((one) => !assemblyOf(assemblies, one));
+  return pick.length === 1 ? pick[0]! : null;
 }

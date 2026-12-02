@@ -11,8 +11,7 @@ import { cancelEdit, flushEdit, noteEdit } from "./history.ts";
 import { loadModel, modelApi, withModel } from "./workspaces.ts";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync.ts";
 import { session, state } from "./state.ts";
-import { toastTransient } from "./settings.ts";
-import { assemblyOfObject, attachTo, liveAssemblies, takeSpringLine, ungroup } from "./assemblies.ts";
+import { assemblyOfObject, attachTo, liveAssemblies, ungroup } from "./assemblies.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { clearSuggestedPartPercent } from "../scale-fill.ts";
 import { prepareCheckOpen, refreshModelCheck } from "../ui/model-check-panel.ts";
@@ -94,9 +93,6 @@ export function attachPlateObject(id: string): string | null {
   state.plate = { ...state.plate, objects: state.plate.objects.map((obj) => (obj.id === id ? { ...obj, frame: "part" as const } : obj)) };
   place();
   flushEdit();
-  // A seated spring given a child here drops its seats: the line says so, as Pose's Link does.
-  const dropped = takeSpringLine();
-  if (dropped) toastTransient(dropped, "warn");
   return null;
 }
 

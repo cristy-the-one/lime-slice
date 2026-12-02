@@ -210,6 +210,17 @@ export function placeEdit(world: AssemblyWorld, self: AssemblyPart, input: Recor
 }
 
 /**
+ * A part linked onto a seated spring is refused, its seats kept (docs/plan-spring.md §3, decided 2026-12-02, the same in
+ * the window): "Valve spring follows its seats: remove its seats before you link a part to it." Null when `parentId` is
+ * no seated spring.
+ */
+function seatedParentRefusal(w: Work, parentId: string): Reply | null {
+  const home = assemblyOf(w.assemblies, parentId);
+  const seat = home?.springs?.find((s) => s.spring === parentId);
+  return home && seat ? refuse("bad-placement", springKeySentence(home, seat, (id) => w.name(id), w.poseOf, "child")) : null;
+}
+
+/**
  * Pose's Link, for a host: seat `child` on `parent` where both stand. A free parent starts an assembly named after it,
  * with the parent as its root. The child gets frame part. A cycle, or a part already in another assembly, is refused
  * in one sentence and nothing changes.
@@ -227,20 +238,16 @@ export function linkEdit(world: AssemblyWorld, input: Record<string, unknown>): 
   if (childAsm && childSpring) {
     return w.done(refuse("bad-placement", springKeySentence(childAsm, childSpring, (id) => w.name(id), w.poseOf, "link")));
   }
+  const refusedParent = seatedParentRefusal(w, parent.id);
+  if (refusedParent) return w.done(refusedParent);
   const name = parent.name.replace(/\.[a-z0-9]+$/i, "") || "Assembly";
   const next = attached(w.assemblies, child.id, parent.id, w.poseOf, name);
   if ("reason" in next) return w.done(refuse("bad-placement", next.reason));
-  let droppedSpring = "";
-  const cleaned = next.map((row) => {
-    if (!(row.springs ?? []).some((s) => s.spring === parent.id)) return row;
-    droppedSpring = ` Dropped spring seats on ${parent.name} because a seated spring has no children.`;
-    return withSprings(row, row.springs!.filter((s) => s.spring !== parent.id));
-  });
   w.remember("Link");
-  w.setAssemblies(cleaned);
+  w.setAssemblies(next);
   w.setFrame(child.id, "part");
-  const assembly = cleaned.find((row) => row.members.some((member) => member.object === child.id));
-  return w.done({ ok: true, child: child.id, parent: parent.id, assembly: assembly?.id, name: assembly?.name, note: `Linked. Both parts kept their positions.${droppedSpring}` });
+  const assembly = next.find((row) => row.members.some((member) => member.object === child.id));
+  return w.done({ ok: true, child: child.id, parent: parent.id, assembly: assembly?.id, name: assembly?.name, note: "Linked. Both parts kept their positions." });
 }
 
 /** model_place {objects, to}: join several parts at their current poses, every one checked before anything changes. */
@@ -257,6 +264,8 @@ function modelPlaceMany(w: Work, input: Record<string, unknown>): Reply {
   const parent = w.find(input.to);
   if (!parent) return refuse("no-object", `to: ${UNKNOWN_PART}`, "plate");
   if (ids.includes(parent.id)) return refuse("bad-placement", "A part cannot sit on itself.");
+  const refusedParent = seatedParentRefusal(w, parent.id);
+  if (refusedParent) return refusedParent;
   const assemblies = w.assemblies;
   const theirs = assemblyOf(assemblies, parent.id);
   const named = givenName(input.assembly);
@@ -277,14 +286,9 @@ function modelPlaceMany(w: Work, input: Record<string, unknown>): Reply {
     if (!current) newMembers.push(part.id);
   }
   if (named) assembly = { ...assembly, name: named };
-  let droppedSpring = "";
-  if ((assembly.springs ?? []).some((s) => s.spring === parent.id)) {
-    assembly = withSprings(assembly, assembly.springs!.filter((s) => s.spring !== parent.id));
-    droppedSpring = ` Dropped spring seats on ${parent.name} because a seated spring has no children.`;
-  }
   w.setAssemblies(theirs ? assemblies.map((row) => row.id === assembly.id ? assembly : row) : [...assemblies, assembly]);
   for (const id of newMembers) w.setFrame(id, "part");
-  return { ok: true, assembly: assembly.name, parent: parent.id, objects: ids, ...(input.compact === true ? {} : { note: `${ids.length} parts joined at their current assembled poses.${droppedSpring} The print layout is unchanged.` }) };
+  return { ok: true, assembly: assembly.name, parent: parent.id, objects: ids, ...(input.compact === true ? {} : { note: `${ids.length} parts joined at their current assembled poses. The print layout is unchanged.` }) };
 }
 
 /**
@@ -330,6 +334,11 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   }
   const parent = w.find(parentId);
   if (!assembly || !parent) return refuse("no-object", UNKNOWN_PART, "plate");
+  // Linking onto a seated spring is refused, as in the window; a member already on one (an older file) may still move.
+  if (to) {
+    const refusedParent = seatedParentRefusal(w, parentId);
+    if (refusedParent) return refusedParent;
+  }
   const same = member && member.parent === parentId ? member : null;
   const typed = PLACE_KEYS.some((key) => input[key] !== undefined);
   const start = same ?? (typed ? { offset: [0, 0, 0] as [number, number, number], turn: [0, 0, 0] as [number, number, number], exprs: undefined } : { ...memberFields(relativePose(parent.modelPose, w.current(obj).modelPose)), exprs: undefined });
@@ -344,11 +353,6 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   const written = withMember(assembly, next);
   if ("reason" in written) return refuse("bad-placement", written.reason);
   let result = { ...written, ...(named ? { name: named } : {}) };
-  let droppedSpring = "";
-  if ((result.springs ?? []).some((s) => s.spring === parentId)) {
-    result = withSprings(result, result.springs!.filter((s) => s.spring !== parentId));
-    droppedSpring = ` Dropped spring seats on ${parent.name} because a seated spring has no children.`;
-  }
   const springSolved = result.springs?.length ? solveSprings(result, w.poseOf, w.springOf) : null;
   if (springSolved?.blocked) {
     return refuse("bad-placement", `${springSolidWords(springSolved.blocked, (id) => w.name(id))}: move ${obj.name} back.`);
@@ -390,7 +394,7 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     ...(box ? { assembledMm: box } : {}),
     ...moved,
     ...(touched.length ? { springs: touched.map((s) => springReply(s, (id) => w.name(id))) } : {}),
-    note: `Assembled pose set: ${obj.name} sits on ${parent.name} in ${result.name}.${droppedSpring}${springNotes.length ? ` ${springNotes.join(" ")}` : ""} The print layout is unchanged. ${frameNote(frame)}`,
+    note: `Assembled pose set: ${obj.name} sits on ${parent.name} in ${result.name}.${springNotes.length ? ` ${springNotes.join(" ")}` : ""} The print layout is unchanged. ${frameNote(frame)}`,
   };
 }
 
@@ -738,14 +742,14 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   if (seatRow && input.joint === undefined) {
     return refuse("bad-placement", springKeySentence(original, seatRow, (id) => w.name(id), w.poseOf, input.reach !== undefined ? "move" : "key"));
   }
+  // A seated spring is given no joint: refused, its seats kept, as the window's Joint controls are (decided 2026-12-02).
+  if (seatRow && input.joint !== undefined && input.joint !== null) {
+    return refuse("bad-placement", springKeySentence(original, seatRow, (id) => w.name(id), w.poseOf, "joint"));
+  }
   let droppedSpringNote = "";
   assembly = solveAssembly(assembly, w.poseOf, w.world.params).assembly;
   member = assembly.members.find((row) => row.object === obj.id)!;
   if (input.joint !== undefined) {
-    if (seatRow && input.joint !== null) {
-      assembly = withSprings(assembly, (assembly.springs ?? []).filter((s) => s.spring !== obj.id));
-      droppedSpringNote = ` Dropped spring seats on ${obj.name} because a seated spring has no joint.`;
-    }
     const { joint: _old, held: _held, ...plain } = member;
     const given0 = input.joint as Record<string, unknown> | null;
     if (input.joint === null) member = plain;
