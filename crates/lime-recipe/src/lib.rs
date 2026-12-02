@@ -5140,15 +5140,24 @@ pub mod mech {
     /// working length is `H_s + n · 0.1 · d` (docs/plan-spring.md section 8, the owner's answer 11.6).
     pub const SPRING_MARGIN_PER_COIL: f64 = 0.1;
 
-    /// Which end type `ends` names. Any other text stops the recipe at the caller's line with one sentence, the way
-    /// `solid_new` refuses it, instead of being read as one of the three.
+    /// The sentence `solid_new` refuses an unknown `ends` with, word for word (`src/model-spring.ts`, the kernel's
+    /// `tree/part.rs`): a recipe's `mech` helpers stop with the same one.
+    const SPRING_ENDS_REFUSAL: &str = "Spring ends are open, closed, or closed-ground.";
+
+    /// Which end type `ends` names, read the way `solid_new` reads it: trimmed, and empty means `"closed-ground"`. Any
+    /// other text ends the run with `SPRING_ENDS_REFUSAL` as its plain refusal at the caller's line (as `Session::refuse`
+    /// does, so the person reads the sentence, not a panic), instead of being read as one of the three.
     #[track_caller]
     fn spring_ends(ends: &str) -> u8 {
-        match ends {
+        match ends.trim() {
             "open" => 0,
             "closed" => 1,
-            "closed-ground" => 2,
-            _ => panic!("Spring ends are \"open\", \"closed\" or \"closed-ground\", not \"{ends}\"."),
+            "closed-ground" | "" => 2,
+            _ => {
+                let line = std::panic::Location::caller().line();
+                super::tell(super::Json::obj().set("refuse", super::Json::obj().set("reason", SPRING_ENDS_REFUSAL).set("line", line)));
+                panic!("{}", SPRING_ENDS_REFUSAL)
+            }
         }
     }
 
@@ -5239,7 +5248,16 @@ pub mod mech {
         }
 
         #[test]
-        #[should_panic(expected = "Spring ends are \"open\", \"closed\" or \"closed-ground\", not \"ground\".")]
+        fn ends_are_read_like_solid_new() {
+            // Trimmed, and empty is closed-ground, as solid_new reads them.
+            assert_eq!(spring_solid_height(1.8, 5.0, " open"), spring_solid_height(1.8, 5.0, "open"));
+            assert_eq!(spring_solid_height(1.8, 5.0, "closed "), spring_solid_height(1.8, 5.0, "closed"));
+            assert_eq!(spring_solid_height(1.8, 5.0, ""), spring_solid_height(1.8, 5.0, "closed-ground"));
+            assert_eq!(spring_active_coils(5.0, "  "), 3.0);
+        }
+
+        #[test]
+        #[should_panic(expected = "Spring ends are open, closed, or closed-ground.")]
         fn unknown_ends_are_refused() {
             spring_solid_height(1.8, 5.0, "ground");
         }

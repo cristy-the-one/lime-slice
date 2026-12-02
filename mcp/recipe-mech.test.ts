@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { compoundPeriod, pendulumLength, pendulumPeriod } from "../src/mass.ts";
 import {
+  springActiveCoils,
   springMinInstalled,
   springMinLength,
   springPitch,
@@ -57,11 +58,14 @@ const SPRINGS: [number, number, number, SpringEnds, number, number][] = [
   [1.8, 15, 5, "closed-ground", 21, 7],
   [1.2, 10, 6, "closed", 18, 4],
   [2.0, 16, 4, "open", 20, 5],
+  // Fractional coils: a half turn more, ground and open.
+  [1.5, 12, 6.5, "closed-ground", 18, 4],
+  [1.0, 8, 5.5, "open", 14, 3],
 ];
 
 // The period is the parameter; the recipe solves the rod's length and cuts it. The rows are each value's bits.
 const source = `use lime_recipe::{ops, Json, Session};
-use lime_recipe::mech::{compound_period, equivalent_length, pendulum_length, pendulum_period, spring_min_installed, spring_min_length, spring_pitch, spring_rate, spring_solid_height, G_MM_S2};
+use lime_recipe::mech::{compound_period, equivalent_length, pendulum_length, pendulum_period, spring_active_coils, spring_min_installed, spring_min_length, spring_pitch, spring_rate, spring_solid_height, G_MM_S2};
 
 fn bits(v: f64) -> String {
     format!("{:016x}", v.to_bits())
@@ -90,6 +94,7 @@ fn main() {
         rows.push(bits(spring_min_length(w, n, ends)));
         rows.push(bits(spring_min_installed(w, n, ends, lift)));
         rows.push(bits(spring_rate(w, d, n, ends, None)));
+        rows.push(bits(spring_active_coils(n, ends)));
     }
     s.done_with(&part, Json::obj().set("rod", rod).set("rows", rows.join(";")));
 }
@@ -151,6 +156,7 @@ if (lib.status === 0) {
         springMinLength(w, n, ends),
         springMinInstalled(w, n, ends, lift),
         springRate(w, d, n, ends),
+        springActiveCoils(n, ends),
       ]),
     ];
     const crate = String(viaRustc.metrics?.rows ?? "").split(";");

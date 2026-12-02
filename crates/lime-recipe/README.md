@@ -157,7 +157,7 @@ or the tool's sentence when it is refused. Its length then follows its seats as 
 at its stop. `lime_recipe::mech` sizes it with the numbers of `docs/plan-spring.md` section 8, the same as the app's
 (`mcp/recipe-mech.test.ts`): `spring_active_coils`, `spring_solid_height`, `spring_pitch`, `spring_min_length`
 (`H_s + n · SPRING_MARGIN_PER_COIL · d`), `spring_min_installed` (that plus a lift) and `spring_rate` (steel,
-`SPRING_STEEL_G_MPA`, unless typed). An `ends` other than the three stops the recipe with one sentence.
+`SPRING_STEEL_G_MPA`, unless typed). `ends` is read as `solid_new` reads it (trimmed; empty is `"closed-ground"`), and any other text ends the run with `solid_new`'s own refusal, "Spring ends are open, closed, or closed-ground.", at its line.
 `samples/recipes/valve_spring.rs` builds a valve train with them. A printed spring is a model of the spring, not a
 working one, and its force is reported, never simulated.
 
