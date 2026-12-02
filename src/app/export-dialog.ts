@@ -30,6 +30,7 @@ import {
   orderedPoseProblem,
   poseExportFileName,
   poseSheetSprings,
+  SPRING_EXPORT_LINE,
   SPRING_FORCE_NOTE,
   springExportLines,
   springGlbLine,
@@ -522,7 +523,7 @@ export function showExport(preset: ExportPreset = {}): void {
         const springName = (id: string) => byId.get(id)?.name ?? id;
         const springLines = springExportLines(springRows.values(), springName);
         const springText = springRows.size
-          ? [animatedGlb ? springGlbLine(springRows.values(), springName) : "Seated springs are at the length their seats give them here.", ...springLines].map((line) => ` ${line}`).join("")
+          ? [animatedGlb ? springGlbLine(springRows.values(), springName) : SPRING_EXPORT_LINE, ...springLines].map((line) => ` ${line}`).join("")
           : "";
 
         const meshByPartKey = new Map<string, Float32Array>();

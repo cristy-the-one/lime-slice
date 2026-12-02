@@ -1,0 +1,281 @@
+{
+ "about": "Generic valve train (block, valve, retainer, tappet, spring) from samples/recipes/valve_spring.rs at these params; written by e2e/fixtures/valve-spring/build-fixture.ts, checked by mcp/valve-spring.test.ts.",
+ "sample": "samples/recipes/valve_spring.rs",
+ "params": {
+  "lift": 7,
+  "wire": 1.8,
+  "diameter": 15,
+  "coils": 5,
+  "installed": 21,
+  "preload": 3
+ },
+ "metrics": {
+  "installedMm": 21,
+  "freeLengthMm": 24,
+  "atLiftMm": 14,
+  "solidHeightMm": 9,
+  "stopMm": 9,
+  "minWorkingMm": 9.540000000000001,
+  "minInstalledMm": 16.54,
+  "rateNPerMm": 10.277280000000003
+ },
+ "calls": [
+  [
+   "solid_new",
+   {
+    "primitive": "box",
+    "dx": 28.8,
+    "dy": 28.8,
+    "dz": 12,
+    "centre": [
+     0,
+     0,
+     6
+    ],
+    "name": "Block"
+   }
+  ],
+  [
+   "model_apply",
+   {
+    "object": "obj_1",
+    "op": {
+     "primitive": "cylinder",
+     "radius": 4.15,
+     "height": 5,
+     "kind": "boolean",
+     "op": "fuse",
+     "origin": [
+      0,
+      0,
+      11.5
+     ]
+    },
+    "probe": true
+   }
+  ],
+  [
+   "model_apply",
+   {
+    "object": "obj_1",
+    "op": {
+     "primitive": "cylinder",
+     "radius": 2.65,
+     "height": 18.5,
+     "kind": "boolean",
+     "op": "cut",
+     "origin": [
+      0,
+      0,
+      -1
+     ]
+    },
+    "probe": true
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "cylinder",
+    "radius": 2.5,
+    "height": 41.5,
+    "centre": [
+     0,
+     0,
+     18.25
+    ],
+    "name": "Valve"
+   }
+  ],
+  [
+   "model_apply",
+   {
+    "object": "obj_2",
+    "op": {
+     "primitive": "cylinder",
+     "radius": 7,
+     "height": 2,
+     "kind": "boolean",
+     "op": "fuse",
+     "origin": [
+      0,
+      0,
+      -2.5
+     ]
+    },
+    "probe": true
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "cylinder",
+    "radius": 9.9,
+    "height": 3,
+    "centre": [
+     0,
+     0,
+     34.5
+    ],
+    "name": "Retainer"
+   }
+  ],
+  [
+   "model_apply",
+   {
+    "object": "obj_3",
+    "op": {
+     "primitive": "cylinder",
+     "radius": 2.65,
+     "height": 5,
+     "kind": "boolean",
+     "op": "cut",
+     "origin": [
+      0,
+      0,
+      32
+     ]
+    },
+    "probe": true
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "cylinder",
+    "radius": 6,
+    "height": 8,
+    "centre": [
+     0,
+     0,
+     43.2
+    ],
+    "name": "Tappet"
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "part",
+    "partKind": "spring",
+    "wire": 1.8,
+    "diameter": 15,
+    "coils": 5,
+    "ends": "closed-ground",
+    "freeLength": 24,
+    "name": "Valve spring"
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_2",
+    "to": "obj_1",
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "turnX": 0,
+    "turnY": 0,
+    "turnZ": 0
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_3",
+    "to": "obj_2",
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "turnX": 0,
+    "turnY": 0,
+    "turnZ": 0
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_4",
+    "to": "obj_1",
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "turnX": 0,
+    "turnY": 0,
+    "turnZ": 0
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_2",
+    "joint": {
+     "kind": "slide",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      -1
+     ]
+    }
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_4",
+    "joint": {
+     "kind": "slide",
+     "pivot": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      -1
+     ],
+     "min": 0,
+     "max": 7
+    }
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_4",
+    "couple": {
+     "driven": "obj_2",
+     "kind": "ratio",
+     "ratio": 1
+    }
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_5",
+    "spring": {
+     "from": "obj_1",
+     "fromAt": [
+      0,
+      0,
+      12
+     ],
+     "to": "obj_3",
+     "toAt": [
+      0,
+      0,
+      33
+     ]
+    }
+   }
+  ]
+ ],
+ "animation": "use lime_recipe::{anim::*, Session};\nfn main() {\n    let mut s = Session::start();\n    let mut a = Animation::new(12);\n    a.key(0.0, Pose::new().set(\"Tappet\", Aim::Travel(0.0)));\n    a.key(0.6, Pose::new().set(\"Tappet\", Aim::Travel(7.0))).hold(0.2);\n    a.key(1.4, Pose::new().set(\"Tappet\", Aim::Travel(0.0)));\n    s.animate(&a).unwrap();\n}\n"
+}

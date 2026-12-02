@@ -470,7 +470,12 @@ pub struct Part {
 /// reads the JSON number as millimetres when the joint is a slide (degrees when it is a hinge).
 /// 1.20: a closed loop. `Session::close_loop` and `Session::close_loop_on_line` send `model_place {loop}`: two
 /// part-frame points meet, or, with a direction, the first stays on the line through the second.
-pub const API: (u32, u32) = (1, 20);
+/// 1.21: a compression spring (docs/plan-spring.md, app 7.10.0). `ops::spring` builds the `solid_new` arguments of a
+/// spring part, `Session::spring_seat` seats it between a point on one part and a point on another (`model_place
+/// {spring}`, answering the tool's reply: its length, stop, minimum working length and force), and `mech` gains the
+/// sizing of section 8 (`spring_active_coils`, `spring_solid_height`, `spring_pitch`, `spring_min_length`,
+/// `spring_min_installed`, `spring_rate`, `SPRING_STEEL_G_MPA`, `SPRING_MARGIN_PER_COIL`).
+pub const API: (u32, u32) = (1, 21);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1604,6 +1609,28 @@ impl Session {
         self.call("model_place", close_loop_place(a.object.as_str(), at, b.object.as_str(), at_b, Some(along))).map(|_| ())
     }
 
+    /// Seats a compression spring part between `from_at` on `from` and `to_at` on `to` (API 1.21):
+    /// `model_place {object: spring, spring: {from, fromAt, to, toAt}}`, each point in that part's own frame. Both seat
+    /// parts must be in one assembly, and made by this run, as for `attach`. The answer is the tool's reply: its
+    /// `spring` row (`length`, `stopMm`, `minLength`, `force`, ...) and its `note`. A seat on one part, on the spring
+    /// itself, or closer than the spring's stop is refused with the tool's sentence.
+    #[track_caller]
+    pub fn spring_seat(
+        &mut self,
+        spring: &Part,
+        from: &Part,
+        from_at: [f64; 3],
+        to: &Part,
+        to_at: [f64; 3],
+    ) -> Result<Json, Refusal> {
+        let seats = Json::obj()
+            .set("from", from.object.as_str())
+            .set("fromAt", from_at)
+            .set("to", to.object.as_str())
+            .set("toAt", to_at);
+        self.call("model_place", Json::obj().set("object", spring.object.as_str()).set("spring", seats))
+    }
+
     /// Couples the gears of `part`'s assembly that mesh (API 1.16): `model_place {object, gears: "couple"}`, with the
     /// same checks and refusals as the tool. Gears in no assembly get a hinge and an assembly of their own. The reply
     /// lists the `couplings`, and any pair `notCoupled` or `locked` with the reason.
@@ -1772,6 +1799,21 @@ pub mod ops {
     /// A cylinder standing on Z = 0.
     pub fn cylinder(radius: f64, height: f64) -> Json {
         Json::obj().set("primitive", "cylinder").set("radius", radius).set("height", height)
+    }
+
+    /// A compression spring part (API 1.21) standing on Z = 0, axis +Z: `wire` and mean coil `diameter` in mm, `coils`
+    /// the total a person counts (a fraction is allowed), `ends` `"open"`, `"closed"` or `"closed-ground"`, and its
+    /// `free_length` in mm. Chain `.set("name", ...)`, `.set("printLength", ...)`, `.set("rate", ...)` or
+    /// `.set("hand", "left")` as needed. The kernel refuses an `ends` it does not know, with its sentence.
+    pub fn spring(wire: f64, diameter: f64, coils: f64, ends: &str, free_length: f64) -> Json {
+        Json::obj()
+            .set("primitive", "part")
+            .set("partKind", "spring")
+            .set("wire", wire)
+            .set("diameter", diameter)
+            .set("coils", coils)
+            .set("ends", ends)
+            .set("freeLength", free_length)
     }
 
     /// A through hole of `diameter` mm from `origin` along `axis` (part frame).
@@ -5091,6 +5133,76 @@ pub mod mech {
         inertia_g_mm2 / (mass_g * d_mm)
     }
 
+    /// Shear modulus of spring steel, MPa (N/mm²), used when no spring rate is typed (API 1.21): 79.3 GPa.
+    pub const SPRING_STEEL_G_MPA: f64 = 79_300.0;
+
+    /// The margin per active coil above the solid height, as a fraction of the wire diameter (API 1.21): the minimum
+    /// working length is `H_s + n · 0.1 · d` (docs/plan-spring.md section 8, the owner's answer 11.6).
+    pub const SPRING_MARGIN_PER_COIL: f64 = 0.1;
+
+    /// Which end type `ends` names. Any other text stops the recipe at the caller's line with one sentence, the way
+    /// `solid_new` refuses it, instead of being read as one of the three.
+    #[track_caller]
+    fn spring_ends(ends: &str) -> u8 {
+        match ends {
+            "open" => 0,
+            "closed" => 1,
+            "closed-ground" => 2,
+            _ => panic!("Spring ends are \"open\", \"closed\" or \"closed-ground\", not \"{ends}\"."),
+        }
+    }
+
+    /// Active coil count `n` for total coils `coils` and ends `"open"`, `"closed"`, or `"closed-ground"` (API 1.21):
+    /// all of them when open, two fewer (one dead coil at each end) otherwise.
+    #[track_caller]
+    pub fn spring_active_coils(coils: f64, ends: &str) -> f64 {
+        if spring_ends(ends) == 0 { coils } else { coils - 2.0 }
+    }
+
+    /// Solid height `H_s` (mm) when all coils touch (API 1.21): `(n_t + 1) d`, or `n_t d` with ground ends.
+    #[track_caller]
+    pub fn spring_solid_height(wire: f64, coils: f64, ends: &str) -> f64 {
+        if spring_ends(ends) == 2 { coils * wire } else { (coils + 1.0) * wire }
+    }
+
+    /// Active pitch `p` (mm) at length `length_mm` (API 1.21): `(L - d) / n` open, `(L - 3d) / n` closed,
+    /// `(L - 2d) / n` closed and ground. With no active coil the division gives an infinite pitch, as in the app.
+    #[track_caller]
+    pub fn spring_pitch(wire: f64, coils: f64, ends: &str, length_mm: f64) -> f64 {
+        let n = spring_active_coils(coils, ends);
+        match spring_ends(ends) {
+            0 => (length_mm - wire) / n,
+            1 => (length_mm - 3.0 * wire) / n,
+            _ => (length_mm - 2.0 * wire) / n,
+        }
+    }
+
+    /// Minimum working length (mm, API 1.21): the solid height plus `SPRING_MARGIN_PER_COIL` of the wire for each
+    /// active coil, `H_s + n · 0.1 · d`. Below it the app warns; at its stop it stops the mechanism.
+    #[track_caller]
+    pub fn spring_min_length(wire: f64, coils: f64, ends: &str) -> f64 {
+        spring_solid_height(wire, coils, ends) + spring_active_coils(coils, ends) * SPRING_MARGIN_PER_COIL * wire
+    }
+
+    /// Minimum installed length (mm) for a lift of `lift_mm` (API 1.21): `spring_min_length + lift_mm`, so the spring
+    /// never closes under its minimum working length at full lift.
+    #[track_caller]
+    pub fn spring_min_installed(wire: f64, coils: f64, ends: &str, lift_mm: f64) -> f64 {
+        spring_min_length(wire, coils, ends) + lift_mm
+    }
+
+    /// Spring rate `k` (N/mm, API 1.21): `typed_rate` when given, else steel `G d⁴ / (8 D³ n)`. A printed spring has no
+    /// rate the app can give: the force it reports is for a steel spring of these numbers, never simulated.
+    #[track_caller]
+    pub fn spring_rate(wire: f64, diameter: f64, coils: f64, ends: &str, typed_rate: Option<f64>) -> f64 {
+        let n = spring_active_coils(coils, ends);
+        if let Some(r) = typed_rate {
+            return r;
+        }
+        let w2 = wire * wire;
+        (SPRING_STEEL_G_MPA * (w2 * w2)) / (8.0 * (diameter * diameter * diameter) * n)
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -5111,6 +5223,25 @@ pub mod mech {
             assert!((t - 2.0 * std::f64::consts::PI * (2.0 * l / (3.0 * G_MM_S2)).sqrt()).abs() < 1e-12);
             assert!((equivalent_length(m * l * l / 3.0, m, l / 2.0) - 2.0 * l / 3.0).abs() < 1e-9);
             assert!((pendulum_period(equivalent_length(m * l * l / 3.0, m, l / 2.0)) - t).abs() < 1e-12);
+        }
+
+        #[test]
+        fn compression_spring_sizing_reference() {
+            // docs/plan-spring.md §8 worked example: d=1.8, D=15, n_t=5, closed-ground, lift=7
+            assert!((spring_solid_height(1.8, 5.0, "closed-ground") - 9.0).abs() < 1e-12);
+            assert!((spring_min_length(1.8, 5.0, "closed-ground") - 9.54).abs() < 1e-12);
+            assert!((spring_min_installed(1.8, 5.0, "closed-ground", 7.0) - 16.54).abs() < 1e-12);
+            assert!((spring_pitch(1.8, 5.0, "closed-ground", 21.0) - 5.8).abs() < 1e-12);
+            assert!((spring_rate(1.8, 15.0, 5.0, "closed-ground", None) - 10.27728).abs() < 1e-5);
+            assert!((spring_rate(1.8, 15.0, 5.0, "closed-ground", Some(12.5)) - 12.5).abs() < 1e-12);
+            assert_eq!(spring_active_coils(5.5, "open"), 5.5);
+            assert!(spring_pitch(1.0, 2.0, "closed", 10.0).is_infinite());
+        }
+
+        #[test]
+        #[should_panic(expected = "Spring ends are \"open\", \"closed\" or \"closed-ground\", not \"ground\".")]
+        fn unknown_ends_are_refused() {
+            spring_solid_height(1.8, 5.0, "ground");
         }
     }
 }
@@ -7111,7 +7242,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 20));
+        assert_eq!(API, (1, 21));
     }
 
     #[test]

@@ -305,13 +305,24 @@ export interface PoseSheet {
 export const SPRING_FORCE_NOTE =
   "Spring forces are reported, not simulated: rate × (free length − length), with steel's rate unless one is typed. No force acts in a run, and a printed spring carries no such force.";
 
+/** The one line every assembly export (app and MCP) adds when it writes seated springs. */
+export const SPRING_EXPORT_LINE =
+  "Seated springs are written at the length their seats give them here; a part export and the print layout keep the print length.";
+
 /**
- * The length an assembly export builds a seated spring at (docs/plan-spring.md S5): its solved length to 0.01 mm, kept
- * just above its stop and no longer than its free length, as `springRootAt` keeps it. One build, one shape, per value.
+ * The length an assembly export builds a seated spring at (docs/plan-spring.md S5): its solved length down to 0.01 mm,
+ * kept just above its stop and no longer than its free length, as `springRootAt` keeps it. One build, one shape, per
+ * value. Rounded down, never up: a spring rounded up would stand into its `to` seat (seats 20.996 mm apart give 20.99).
  */
 export function springExportLength(params: SpringParams, length: number): number {
   const kept = (value: number) => Number(springRootAt(params, value).printLength);
-  return kept(Math.round(kept(length) * 100) / 100);
+  // The 1e-6 keeps a length that is a whole hundredth in floating point (20.29 * 100 = 2028.9999…) on that hundredth.
+  return kept(Math.floor(kept(length) * 100 + 1e-6) / 100);
+}
+
+/** The force an export reports for a spring (reply and pose sheet alike): at the length it is written at. */
+export function springExportForce(row: SpringExportRow): number {
+  return springForce(row.solved.rate, row.solved.freeLength, row.length);
 }
 
 /** One AP242 product and one mesh per spring and export length: the same numbers at the same length share it. */
@@ -394,12 +405,14 @@ export function poseSheetSprings(rows: Iterable<SpringExportRow>, nameOf: (id: s
   return [...rows].map((row) => {
     const s = row.solved;
     const p = row.params;
-    // A blocked spring is written at its stop, with the numbers of that length; any other at its solved length.
-    const length = row.blocked ? row.length : s.length;
-    const pitch = row.blocked ? springPitch(p.wire, p.coils, p.ends, Math.max(length, s.solidHeight)) : s.pitch;
-    const coilGap = row.blocked ? springCoilGap(p.wire, p.diameter, pitch) : s.coilGap;
-    const force = row.blocked ? springForce(s.rate, s.freeLength, length) : s.force;
-    const travelLeft = length - s.minLength;
+    // Every row has the numbers of the length its spring is written at (a blocked spring at its stop), so the sheet's
+    // length and force are the export reply's.
+    const length = row.length;
+    const pitch = springPitch(p.wire, p.coils, p.ends, Math.max(length, s.solidHeight));
+    const coilGap = springCoilGap(p.wire, p.diameter, pitch);
+    const force = springExportForce(row);
+    // Below the minimum working length there is no travel left: 0, not a negative number (belowMin says why).
+    const travelLeft = Math.max(0, length - s.minLength);
     const seatsApart = s.freeGap > 1e-4 || row.blocked;
     return {
       id: s.id,

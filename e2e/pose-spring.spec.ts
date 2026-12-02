@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { unzipSync } from "fflate";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
@@ -90,24 +91,12 @@ async function settled(canvas: Locator, name: string): Promise<string> {
   return last;
 }
 
-test("a spring seated through the Joint tool follows the slide drag, stops at its solid height, and plays clamped", async ({ page }) => {
-  test.setTimeout(180_000);
-  await scriptAnimation(page);
-  await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-  await mockModelTree(page, {
-    open: (request) => request.primitive
-      ? primitiveSolid(request.primitive as PrimitiveSpec)
-      : primitiveSolid({ primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] }),
-    apply: (_req, parent) => parent,
-  });
-  await page.goto("/");
-  await autoSliceOff(page);
-
-  // 1. Three solids made in Model: the Block (40 x 40 x 10), the Retainer (30 x 30 x 4) and the valve spring
-  // (1.8 mm wire, 15 mm mean diameter, 5 coils, closed and ground, 24 mm free: solid at 9.00 mm, 9.54 mm minimum).
+/**
+ * The valve rig's three solids made in Model, then saved: the Block (40 x 40 x 10), the Retainer (30 x 30 x 4) and the
+ * valve spring (1.8 mm wire, 15 mm mean diameter, 5 coils, closed and ground, 24 mm free: solid at 9.00 mm, 9.54 mm
+ * minimum). The saved project comes back for the test to link.
+ */
+async function modelValveParts(page: Page): Promise<TestDocument> {
   await page.locator("#tabModel").click();
   const box = async (dx: number, dy: number, dz: number) => {
     await page.locator("#modelToolNew").click();
@@ -131,13 +120,33 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   await page.locator("#modelPartFreeLength").fill("24");
   await page.locator("#modelApply").click();
   await expect(page.locator("#objectList .obj")).toHaveCount(3);
-
-  // 2. The Retainer linked to the Block on a slide down its Z, its underside 21 mm over the Block's top. The spring is
-  // in no assembly yet, standing aside.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const [file] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
   const doc = JSON.parse(fs.readFileSync((await file.path())!, "utf8")) as TestDocument;
   expect(doc.objects).toHaveLength(3);
+  return doc;
+}
+
+test("a spring seated through the Joint tool follows the slide drag, stops at its solid height, and plays clamped", async ({ page }) => {
+  test.setTimeout(180_000);
+  await scriptAnimation(page);
+  await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await mockModelTree(page, {
+    open: (request) => request.primitive
+      ? primitiveSolid(request.primitive as PrimitiveSpec)
+      : primitiveSolid({ primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] }),
+    apply: (_req, parent) => parent,
+  });
+  await page.goto("/");
+  await autoSliceOff(page);
+
+  // 1. Three solids made in Model (modelValveParts).
+  // 2. The Retainer linked to the Block on a slide down its Z, its underside 21 mm over the Block's top. The spring is
+  // in no assembly yet, standing aside.
+  const doc = await modelValveParts(page);
   const [blockObj, retainerObj, springObj] = doc.objects as [TestObject, TestObject, TestObject];
   blockObj.name = "Block";
   retainerObj.name = "Retainer";
@@ -277,4 +286,152 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   await expect(page.locator("#modelPartPrintMode")).toHaveValue("typed");
   await expect(page.locator("#modelPartPrintLength")).toHaveValue("9.01");
   await expect(page.locator("#modelApply")).toBeEnabled();
+});
+
+/** The box of a binary STL's vertices. */
+function stlBox(bytes: Uint8Array): { min: number[]; max: number[] } {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const count = view.getUint32(80, true);
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let t = 0; t < count; t += 1) {
+    for (let v = 0; v < 3; v += 1) {
+      for (let a = 0; a < 3; a += 1) {
+        const value = view.getFloat32(84 + t * 50 + 12 + v * 12 + a * 4, true);
+        min[a] = Math.min(min[a]!, value);
+        max[a] = Math.max(max[a]!, value);
+      }
+    }
+  }
+  return { min, max };
+}
+
+/**
+ * Spring milestone 5 in the window (M5 review, item 1): the Export dialog writes an assembly with a seated spring. The
+ * STEP builds the spring from its numbers at its seated length in a history of its own, hands that history to the
+ * export and closes it after; a mesh export takes that build's mesh where the spring stands; a spring whose seats a
+ * project left closer than its stop is written at its stop, with the sentence; a spring that does not build stops the
+ * export with a sentence and its history is closed. The engine is the tree mock: it answers each spring build with the
+ * spring mesher's mesh at the length asked, and its STEP is a stand-in. What the real kernel's solid and STEP hold is
+ * proven in mcp/pose-export.test.ts (section 10) on Open CASCADE.
+ */
+test("the Export dialog writes a seated spring at its length, a blocked one at its stop, and closes its builds", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  let refuseSprings = false;
+  const tree = await mockModelTree(page, {
+    open: (request) => {
+      const primitive = request.primitive as (PrimitiveSpec & { partKind?: string }) | undefined;
+      if (refuseSprings && primitive?.partKind === "spring") return { error: "The sweep failed." };
+      return primitive ? primitiveSolid(primitive) : primitiveSolid({ primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] });
+    },
+    apply: (_req, parent) => parent,
+  });
+  await page.goto("/");
+  await autoSliceOff(page);
+  const doc = await modelValveParts(page);
+  const [blockObj, retainerObj, springObj] = doc.objects as [TestObject, TestObject, TestObject];
+  blockObj.name = "Block";
+  retainerObj.name = "Retainer";
+  springObj.name = "Valve spring";
+
+  /** The rig with the Retainer's underside `gap` mm over the Block's top, the spring seated between the two. */
+  const load = async (gap: number) => {
+    const members: Member[] = [
+      { object: blockObj.id, parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+      { object: retainerObj.id, parent: blockObj.id, offset: [0, 0, 10 + gap], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [0, 0, -1], travel: 0, min: -10, max: 30 } },
+      { object: springObj.id, parent: blockObj.id, offset: [0, 0, 10], turn: [0, 0, 0] },
+    ];
+    const assembly = { id: "asm_1", name: "Valve train", members, springs: [{ id: "spr_1", spring: springObj.id, from: { member: blockObj.id, at: [0, 0, 10] }, to: { member: retainerObj.id, at: [0, 0, 0] } }] };
+    const solved = solveAssembly(assembly, () => undefined).poses;
+    for (const obj of [blockObj, retainerObj, springObj]) obj.modelPose = solved.get(obj.id);
+    doc.assemblies = [assembly];
+    await page.reload();
+    await page.locator("#projectFile").setInputFiles({ name: "valve-export.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
+    await expect(page.locator("[data-assembly-head]")).toHaveCount(1);
+    await page.locator(`#objectList [data-plate-select='${blockObj.id}']`).click();
+  };
+  const exportAs = async (format: "step" | "stl") => {
+    await page.keyboard.press("Control+Shift+E");
+    const dlg = page.locator("[data-export-dialog]");
+    await expect(dlg).toBeVisible();
+    await expect(dlg.locator("[data-export='scope']")).toHaveValue("assembly");
+    await dlg.locator("[data-pose-export='format']").selectOption(format);
+    if (format === "stl") await dlg.locator("[data-pose-export='stl']").selectOption("each");
+    return dlg;
+  };
+  const springOpens = () => tree.of("open").filter((request) => (request.primitive as { partKind?: string } | undefined)?.partKind === "spring" && /^pose-spring-at-/.test(String(request.key)));
+  // The app numbers its spring histories from 1 again after a reload, so a close counts only after the export began.
+  let callsBefore = 0;
+  const closed = (key: string) => tree.calls.slice(callsBefore).some((request) => request.call === "close" && request.key === key);
+  const toasts = page.locator("#toasts");
+  const seatedLine = "Seated springs are written at the length their seats give them here; a part export and the print layout keep the print length.";
+
+  // 1. Seated at 21 mm: the STEP builds the spring at 21 mm, hands that history to the export, and closes it.
+  await load(21);
+  let opensBefore = springOpens().length;
+  let exportsBefore = tree.of("export").length;
+  callsBefore = tree.calls.length;
+  let dlg = await exportAs("step");
+  const [step] = await Promise.all([page.waitForEvent("download"), dlg.locator("[data-pose-export-action='submit']").click()]);
+  expect(step.suggestedFilename().endsWith(".step")).toBe(true);
+  await expect(toasts).toContainText(seatedLine);
+  const built = springOpens().slice(opensBefore);
+  expect(built).toHaveLength(1);
+  expect((built[0]!.primitive as { printLength?: number }).printLength).toBe(21);
+  const sentStep = await tree.sent("export", exportsBefore);
+  expect(JSON.stringify(sentStep)).toContain(String(built[0]!.key));
+  await expect.poll(() => closed(String(built[0]!.key)), { message: "the spring's export history is closed" }).toBe(true);
+
+  // 2. An STL for each member: the spring is that build's mesh, 21 mm tall, standing on the Block's top at its centre.
+  opensBefore = springOpens().length;
+  callsBefore = tree.calls.length;
+  dlg = await exportAs("stl");
+  const [zip] = await Promise.all([page.waitForEvent("download"), dlg.locator("[data-pose-export-action='submit']").click()]);
+  await expect(toasts).toContainText(seatedLine);
+  const files = unzipSync(new Uint8Array(fs.readFileSync((await zip.path())!)));
+  const fileOf = (name: string) => files[Object.keys(files).find((key) => key.includes(name))!]!;
+  const spring = stlBox(fileOf("Valve spring"));
+  const block = stlBox(fileOf("Block"));
+  expect(spring.max[2]! - spring.min[2]!).toBeCloseTo(21, 1);
+  expect(spring.min[2]!).toBeCloseTo(block.max[2]!, 1);
+  expect((spring.min[0]! + spring.max[0]!) / 2).toBeCloseTo((block.min[0]! + block.max[0]!) / 2, 1);
+  expect((spring.min[1]! + spring.max[1]!) / 2).toBeCloseTo((block.min[1]! + block.max[1]!) / 2, 1);
+  const meshBuilt = springOpens().slice(opensBefore);
+  expect(meshBuilt).toHaveLength(1);
+  await expect.poll(() => closed(String(meshBuilt[0]!.key))).toBe(true);
+
+  // 3. A project whose Retainer stands 6 mm over the Block's top: the spring is written at its 9.00 mm stop, with the
+  // sentence, in the STEP and in the STL.
+  await load(6);
+  const blockedLine = "Valve spring is solid at 9.00 mm: its seats stand 6.00 mm apart here, so it is exported at 9.00 mm and runs 3.00 mm into its seats.";
+  opensBefore = springOpens().length;
+  dlg = await exportAs("step");
+  await Promise.all([page.waitForEvent("download"), dlg.locator("[data-pose-export-action='submit']").click()]);
+  await expect(toasts).toContainText(blockedLine);
+  const atStop = springOpens().slice(opensBefore);
+  expect(atStop).toHaveLength(1);
+  expect(Number((atStop[0]!.primitive as { printLength?: number }).printLength)).toBeCloseTo(9.004, 3);
+  dlg = await exportAs("stl");
+  const [blockedZip] = await Promise.all([page.waitForEvent("download"), dlg.locator("[data-pose-export-action='submit']").click()]);
+  await expect(toasts).toContainText(blockedLine);
+  const blockedFiles = unzipSync(new Uint8Array(fs.readFileSync((await blockedZip.path())!)));
+  const blockedSpring = stlBox(blockedFiles[Object.keys(blockedFiles).find((key) => key.includes("Valve spring"))!]!);
+  expect(blockedSpring.max[2]! - blockedSpring.min[2]!).toBeCloseTo(9, 1);
+
+  // 4. A spring the engine cannot build stops the export with a sentence that names it, and its history is closed.
+  await load(21);
+  refuseSprings = true;
+  opensBefore = springOpens().length;
+  exportsBefore = tree.of("export").length;
+  callsBefore = tree.calls.length;
+  dlg = await exportAs("step");
+  await dlg.locator("[data-pose-export-action='submit']").click();
+  await expect(page.locator("#toasts .toast-error").last()).toContainText("Valve spring at 21.00 mm did not build");
+  const refused = springOpens().slice(opensBefore);
+  expect(refused).toHaveLength(1);
+  await expect.poll(() => closed(String(refused[0]!.key)), { message: "the refused build's history is closed" }).toBe(true);
+  expect(tree.of("export").length).toBe(exportsBefore);
 });

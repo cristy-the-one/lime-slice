@@ -13,6 +13,14 @@ import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { compoundPeriod, pendulumLength, pendulumPeriod } from "../src/mass.ts";
+import {
+  springMinInstalled,
+  springMinLength,
+  springPitch,
+  springRate,
+  springSolidHeight,
+  type SpringEnds,
+} from "../src/model-spring.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -45,10 +53,15 @@ const PERIODS = [0.25, 0.75, 1, 2, 3.7];
 /** A number as a Rust float literal. */
 const float = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(v));
 const COMPOUND: [number, number, number][] = [[569712.96, 15.128, 184.836], [40000, 3, 100], [1.5e7, 120.5, 310.25]];
+const SPRINGS: [number, number, number, SpringEnds, number, number][] = [
+  [1.8, 15, 5, "closed-ground", 21, 7],
+  [1.2, 10, 6, "closed", 18, 4],
+  [2.0, 16, 4, "open", 20, 5],
+];
 
 // The period is the parameter; the recipe solves the rod's length and cuts it. The rows are each value's bits.
 const source = `use lime_recipe::{ops, Json, Session};
-use lime_recipe::mech::{compound_period, equivalent_length, pendulum_length, pendulum_period, G_MM_S2};
+use lime_recipe::mech::{compound_period, equivalent_length, pendulum_length, pendulum_period, spring_min_installed, spring_min_length, spring_pitch, spring_rate, spring_solid_height, G_MM_S2};
 
 fn bits(v: f64) -> String {
     format!("{:016x}", v.to_bits())
@@ -71,6 +84,13 @@ fn main() {
         rows.push(bits(equivalent_length(i, m, d)));
     }
     rows.push(bits(G_MM_S2));
+    for (w, d, n, ends, len, lift) in [${SPRINGS.map(([w, d, n, e, l, lift]) => `(${float(w)}, ${float(d)}, ${float(n)}, "${e}", ${float(l)}, ${float(lift)})`).join(", ")}] {
+        rows.push(bits(spring_solid_height(w, n, ends)));
+        rows.push(bits(spring_pitch(w, n, ends, len)));
+        rows.push(bits(spring_min_length(w, n, ends)));
+        rows.push(bits(spring_min_installed(w, n, ends, lift)));
+        rows.push(bits(spring_rate(w, d, n, ends, None)));
+    }
     s.done_with(&part, Json::obj().set("rod", rod).set("rows", rows.join(";")));
 }
 `;
@@ -119,12 +139,19 @@ if (lib.status === 0) {
     check("lust and rustc report the same bits", !!viaLust.metrics?.rows && viaLust.metrics.rows === viaRustc.metrics?.rows, { lust: viaLust.metrics, rustc: viaRustc.metrics });
     const solved = viaLust.calls.find((c) => c.tool === "solid_new")?.args as { dz?: number } | undefined;
     check("a period of 1 s solves a 248.4 mm rod (g / 4π²)", typeof solved?.dz === "number" && Math.abs(solved.dz - pendulumLength(1)) < 1e-9 && Math.abs(solved.dz - 248.4) < 0.1, solved);
-    // The window's numbers: the same functions in src/mass.ts.
+    // The window's numbers: the same functions in src/mass.ts and src/model-spring.ts.
     const window = [
       ...LENGTHS.map((l) => pendulumPeriod(l)),
       ...PERIODS.map((t) => pendulumLength(t)),
       ...COMPOUND.flatMap(([i, m, d]) => [compoundPeriod(i, m, d), i / (m * d)]),
       9806.65,
+      ...SPRINGS.flatMap(([w, d, n, ends, len, lift]) => [
+        springSolidHeight(w, n, ends),
+        springPitch(w, n, ends, len),
+        springMinLength(w, n, ends),
+        springMinInstalled(w, n, ends, lift),
+        springRate(w, d, n, ends),
+      ]),
     ];
     const crate = String(viaRustc.metrics?.rows ?? "").split(";");
     const off = window.map((v, at) => ({ at, window: v, crate: crate[at] ? fromBits(crate[at]!) : NaN })).filter((row) => Math.abs(row.window - row.crate) > 1e-12 * Math.abs(row.window));

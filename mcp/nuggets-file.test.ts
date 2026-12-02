@@ -115,8 +115,8 @@ check("every shipped lesson's about passes isAbout", badAbout.length === 0, badA
 const missed = SHIPPED_LESSONS.filter((lesson) => !lessonHits(lesson.words).some((hit) => hit.n === lesson.n && hit.about === lesson.about));
 check("every shipped lesson is found by a find of its own words", missed.length === 0, missed.map((lesson) => `${lesson.about}/${lesson.n} [${lesson.words}]`).join("; "));
 const spring = lessonHits("spring").map((lesson) => lesson.n);
-check("a find for spring hits the coil lessons", [-34, -35, -36].every((n) => spring.includes(n)), spring.join(","));
-const kept = ["[0,0,0],[0,0,0]", "max(rb, c*cos(t) + rn) - rb", "c*sin(t)", "(N-1-k)/(N-1)", "d/cos(t) + 2R*sin(t)", "[0,y,0]", "[90,0,0]", "0.02 mm", "4.2 mm", "4.5", "0.15 mm", "0.4 mm", "0.05 mm", "0.42 mm", "3 mm", "{loop:{to, at, toAt}}"];
+check("a find for spring hits the spring lessons", [-34, -35, -36].every((n) => spring.includes(n)), spring.join(","));
+const kept = ["[0,0,0],[0,0,0]", "max(rb, c*cos(t) + rn) - rb", "c*sin(t)", "(N-1-k)/(N-1)", "0.1*wire per active coil", "partKind:\"spring\"", "[0,y,0]", "[90,0,0]", "0.02 mm", "4.2 mm", "4.5", "0.15 mm", "0.4 mm", "0.05 mm", "0.42 mm", "3 mm", "{loop:{to, at, toAt}}"];
 for (const formula of kept) {
   const lesson = SHIPPED_LESSONS.find((row) => row.created === "2026-12-01" && row.text.includes(formula));
   check(`a shipped lesson keeps ${formula}`, !!lesson, "");

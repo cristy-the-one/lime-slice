@@ -146,6 +146,21 @@ end)` returns exactly those times (before 1.17 it returned the old `round(end * 
 `k as f64 / fps as f64` is the same number, so a script that keys every `1/fps` puts each key on a frame. A plugin of an
 earlier level built against this crate gets the new times too: they are the host's. See `docs/plan-pose-animation.md`.
 
+## Compression springs (API 1.21)
+
+`ops::spring(wire, diameter, coils, ends, free_length)` is the `solid_new` of a spring part (`partKind: "spring"`,
+`coils` a total that may be fractional, `ends` `"open"`, `"closed"` or `"closed-ground"`); chain `.set("name", ..)`,
+`printLength`, `rate` or `hand`. `Session::spring_seat(&spring, &from, from_at, &to, to_at)` seats it between a point on
+one part and a point on another, each in that part's frame (`model_place {object, spring:{from, fromAt, to, toAt}}`),
+on parts this run made, and answers the tool's reply as `Json`: the spring's length, `stopMm`, `minLength` and force,
+or the tool's sentence when it is refused. Its length then follows its seats as the mechanism moves, and it stops a move
+at its stop. `lime_recipe::mech` sizes it with the numbers of `docs/plan-spring.md` section 8, the same as the app's
+(`mcp/recipe-mech.test.ts`): `spring_active_coils`, `spring_solid_height`, `spring_pitch`, `spring_min_length`
+(`H_s + n · SPRING_MARGIN_PER_COIL · d`), `spring_min_installed` (that plus a lift) and `spring_rate` (steel,
+`SPRING_STEEL_G_MPA`, unless typed). An `ends` other than the three stops the recipe with one sentence.
+`samples/recipes/valve_spring.rs` builds a valve train with them. A printed spring is a model of the spring, not a
+working one, and its force is reported, never simulated.
+
 ## Closed loops (API 1.20)
 
 `Session::close_loop(a, at, b, at_b)` pins two part-frame points together: `model_place {object, loop:{to, at, toAt}}`.
