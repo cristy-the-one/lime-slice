@@ -13,8 +13,14 @@
  * - `failed`, `stale`: the window could not show it, or had newer.
  * - `no-bridge`: no window took the snapshot (`why`). `unconfirmed`: an older window that gives no receipts took it.
  * - `pending`: taken, no answer within the wait; the next reply gives it.
+ * - `partial`: the window applied the snapshot, but MCP could not put every changed part in it (`notMirrored`, each with
+ *   why: `too-large` for the message's mesh bound, `no-shape` for a part with no shape yet). The window keeps its last
+ *   version of those and marks its slice stale; the next snapshot tries them again.
+ * - `older-app`: a Model or assembly change, and the window is an app older than the live mirror: it does not take them,
+ *   so they show only after a plate change or app_open.
  */
-import { bridgeDelivery, bridgeReceipts } from "./bridge-client.ts";
+import { bridgeDelivery, bridgeFeatures, bridgeReceipts } from "./bridge-client.ts";
+import type { BridgeLeftOut } from "../src/bridge.ts";
 
 export const RECEIPT_WAIT_MS = 1500;
 /** A snapshot the window took but never answered for this long counts as lost: the window went away. */
@@ -24,6 +30,8 @@ const POLL_MS = 100;
 interface ReceiptHost {
   readonly bridgeSession: string;
   readonly tandemPending: { seq: number; at: number }[];
+  /** Parts a snapshot could not carry, by its sequence number. */
+  readonly tandemLeftOut?: ReadonlyMap<number, readonly BridgeLeftOut[]>;
 }
 
 type Receipt = { session?: unknown; seq?: unknown; outcome?: unknown; held?: unknown; replaced?: unknown; reason?: unknown };
@@ -37,12 +45,18 @@ function receiptFor(receipts: readonly unknown[], session: string, seq: number):
   return null;
 }
 
+/** Outcomes that say the window shows the snapshot: with parts left out of it, they are `partial`. */
+const SHOWN = new Set(["applied", "applied-replaced", "diverged", "unconfirmed"]);
+
 /** A receipt as the reply gives it. */
-function described(seq: number, row: Receipt): Record<string, unknown> {
+function described(host: ReceiptHost, seq: number, row: Receipt): Record<string, unknown> {
   const replaced = Array.isArray(row.replaced) && row.replaced.length ? row.replaced : null;
   const held = Array.isArray(row.held) && row.held.length ? row.held : null;
   const outcome = String(row.outcome);
-  const status = outcome === "applied" && replaced ? "applied-replaced" : outcome;
+  const shown = outcome === "applied" && replaced ? "applied-replaced" : outcome;
+  const left = host.tandemLeftOut?.get(seq);
+  if (left?.length && SHOWN.has(shown)) return partial(seq, left, shown, { ...(replaced ? { replaced } : {}) });
+  const status = shown;
   const notes: Record<string, string> = {
     "applied-replaced": "Applied live. It replaced the window's own version of the parts in replaced; tell the person: Ctrl+Z in the window puts theirs back.",
     waiting: "The person is editing that part in the window; the change applies when they finish.",
@@ -60,6 +74,21 @@ function described(seq: number, row: Receipt): Record<string, unknown> {
   };
 }
 
+/** The window shows the snapshot, but not the parts in `left`: never "applied" (docs/plan-tandem.md D3). */
+function partial(seq: number, left: readonly BridgeLeftOut[], window: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const names = left.map((row) => row.name);
+  const why = left.some((row) => row.why === "too-large") ? "too large for one live message" : "no shape yet";
+  return {
+    seq,
+    status: "partial",
+    window,
+    notMirrored: left.map((row) => ({ object: row.object, name: row.name, why: row.why })),
+    notMirroredCount: left.length,
+    ...extra,
+    note: `The window shows this change except ${names.length === 1 ? names[0] : `${names.length} parts (${names.slice(0, 5).join(", ")}${names.length > 5 ? ", ..." : ""})`}: ${why}. It keeps its last version of ${names.length === 1 ? "it" : "them"} and its slice is stale; the next change tries again, and app_open shows everything.`,
+  };
+}
+
 function settled(status: unknown): boolean {
   return status !== "pending" && status !== "waiting";
 }
@@ -68,19 +97,24 @@ function settled(status: unknown): boolean {
  * The window's outcome for snapshot `seq`, waiting up to `waitMs` for it. `sent` says whether a window took it. What is
  * not settled by then (pending, waiting) is remembered for the next reply.
  */
-export async function tandemOutcome(host: ReceiptHost, seq: number, sent: Promise<boolean>, waitMs: number): Promise<Record<string, unknown>> {
+export async function tandemOutcome(host: ReceiptHost, seq: number, sent: Promise<boolean>, waitMs: number, options: { needs?: string } = {}): Promise<Record<string, unknown>> {
   const deadline = Date.now() + waitMs;
   const delivered = await Promise.race([sent, new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(0, waitMs)))]);
   if (delivered === false) return { seq, status: "no-bridge", why: bridgeDelivery().why || "no window took the snapshot" };
+  // A Model or assembly change to a window that does not take them: say so now, rather than wait for a receipt.
+  if (delivered === true && options.needs && !bridgeFeatures()?.has(options.needs)) {
+    return { seq, status: "older-app", note: "The window is an older Lime Slice: it shows Model edits and assembly moves made over MCP only after the next plate change (a commit, a move on the plate) or app_open. Update the app to see them live." };
+  }
   let last: Record<string, unknown> = { seq, status: "pending" };
   while (delivered === true) {
     const receipts = await bridgeReceipts();
     if (receipts === null) {
-      last = { seq, status: "unconfirmed", note: "The window took the change but gives no receipts (an older app)." };
+      const left = host.tandemLeftOut?.get(seq);
+      last = left?.length ? partial(seq, left, "unconfirmed") : { seq, status: "unconfirmed", note: "The window took the change but gives no receipts (an older app)." };
       break;
     }
     const row = receiptFor(receipts, host.bridgeSession, seq);
-    if (row) last = described(seq, row);
+    if (row) last = described(host, seq, row);
     if (settled(last.status) || Date.now() + POLL_MS > deadline) break;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
@@ -105,7 +139,7 @@ export async function tandemEarlier(host: ReceiptHost, except: number | null): P
   const keep: { seq: number; at: number }[] = host.tandemPending.filter((row) => row.seq === except);
   for (const pending of open) {
     const row = receipts ? receiptFor(receipts, host.bridgeSession, pending.seq) : null;
-    const now = row ? described(pending.seq, row) : null;
+    const now = row ? described(host, pending.seq, row) : null;
     if (now && settled(now.status)) out.push(now);
     else if (!receipts || Date.now() - pending.at > LOST_AFTER_MS) out.push({ seq: pending.seq, status: "no-bridge", why: receipts ? "the window never answered for this change" : bridgeDelivery().why || "the window is not answering" });
     else keep.push(pending);

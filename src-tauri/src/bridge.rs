@@ -44,8 +44,10 @@ const MAX_HEADER: usize = 16 * 1024;
 const MAX_BODY: usize = 256 * 1024 * 1024;
 
 /// What this window does beyond the mirror, named on every authorised answer, so a server
-/// sends an open message only to a window that will not take it for a plate.
-const FEATURES: &str = "open tandem-context tandem-receipts";
+/// sends an open message only to a window that will not take it for a plate. `tandem-live`:
+/// the page takes Model and assembly snapshots (uncommitted parts, poses, assemblies), so the
+/// server waits for their receipts; to an older window it says they do not show live.
+const FEATURES: &str = "open tandem-context tandem-receipts tandem-live";
 
 /// Bumped by the page each time it mounts, so a reloaded page reads as a new desktop.
 static PAGE_EPOCH: AtomicU64 = AtomicU64::new(0);

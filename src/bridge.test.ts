@@ -1,4 +1,4 @@
-import { BRIDGE_RESEND, bridgeBaseline, bridgeConflict, bridgeDrifted, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
+import { BRIDGE_RESEND, bridgeBaseline, bridgeHasPlateUpdate, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
 
 let failed = 0;
@@ -298,6 +298,26 @@ check("live: the undo step is named for MCP's change and the part, with no vendo
   check("a pose that is not nine and three numbers is no pose", byId.get("obj_3")?.model === undefined);
   check("the copy is the window's own", byId.get("obj_1")?.model?.pose !== placed && byId.get("obj_1")?.model?.pose.t !== placed!.t);
 }
+// --- The live mirror (2026-12-02): Model and assembly tools are plate snapshots, and a place MCP changed is MCP's.
+{
+  const pose = (z: number) => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, z] });
+  const row = (object: string, z: number): BridgePlateRow => ({ object, name: object, scalePercent: 100, centered: true, offset: { x: 0, y: 0, z: 0 }, orient: [...ID_MATRIX] as Mat3, meshHash: "h", modelPose: pose(z) as BridgePlateRow["modelPose"] });
+  for (const tool of ["model_apply", "model_place", "model_params", "assembly_link", "recipe_run", "model_undo"]) {
+    check(`${tool} is a plate snapshot the window takes`, bridgeHasPlateUpdate({ tool, ok: true, plate: [] }));
+  }
+  check("a paint is not", !bridgeHasPlateUpdate({ tool: "paint_supports", ok: true, plate: [] }));
+  const first: BridgeMessage = { tool: "plate_sync", session: "s", seq: 1, ok: true, plate: [row("a", 0), row("b", 28)] };
+  const base = bridgeServerBaseline(first);
+  check("the baseline keeps each part's place", base.get("b")?.model?.pose.t[2] === 28);
+  const placed: BridgeMessage = { tool: "model_place", session: "s", seq: 2, ok: true, plate: [row("a", 0), row("b", 40)] };
+  check("a place MCP changed is listed", JSON.stringify(bridgeModelPoseChanges(placed, base)) === JSON.stringify(["b"]));
+  check("a place MCP left alone is not", bridgeModelPoseChanges({ ...placed, plate: [row("a", 0), row("b", 28)] }, base).length === 0);
+  check("a part MCP never placed is not", bridgeModelPoseChanges({ ...placed, plate: [row("a", 0), row("c", 5)] }, base).length === 0);
+  const desk: MirrorObject<null>[] = [{ id: "a", name: "a", scalePercent: 100, centered: true, offset: { x: 0, y: 0, z: 0 }, orient: [...ID_MATRIX] as Mat3, meshHash: "h", extra: null }];
+  const applied = mirrorPlate(desk, { tool: "model_apply", session: "s", seq: 3, ok: true, plate: [row("a", 0)] }, { session: "s", seq: 2 }, new Set(["a"]));
+  check("the window applies a model_apply snapshot", applied.applied && applied.seen.seq === 3 && applied.owned.has("a"));
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   throw new Error(`${failed} failed`);

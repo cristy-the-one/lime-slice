@@ -165,6 +165,20 @@ export function mirror(payload: unknown, link?: BridgeLink, carriedAll = false):
 
 /** Why the last message did not reach the window, or empty when it did. Never names the token. */
 let lastFailure = "";
+/** The feature words the window named on its last answer (`X-Lime-Bridge-Features`); null before any answer. */
+let features: Set<string> | null = null;
+
+/**
+ * What the window on the bridge does beyond the mirror, as its last answer said: `tandem-live` for a window that takes
+ * Model and assembly snapshots (src/bridge.ts `LIVE_PLATE_TOOLS`). Null while no window has answered.
+ */
+export function bridgeFeatures(): ReadonlySet<string> | null {
+  return features;
+}
+
+function featuresOf(response: Response): Set<string> {
+  return new Set((response.headers.get("x-lime-bridge-features") ?? "").split(/[\s,]+/).filter(Boolean));
+}
 
 /** Whether a window accepted the last message, and why not. */
 export function bridgeDelivery(): { ok: boolean; why: string } {
@@ -188,6 +202,7 @@ async function send(target: { url: string; token: string }, payload: unknown, li
       return false;
     }
     lastFailure = "";
+    features = featuresOf(response);
     const answered = response.headers.get("x-lime-bridge-instance") ?? "";
     if (answered !== instance) {
       const first = instance === "";
@@ -204,6 +219,7 @@ async function send(target: { url: string; token: string }, payload: unknown, li
     // The desktop may be closed. The next desktop gets every mesh again.
     link?.known.clear();
     instance = "";
+    features = null;
     return false;
   }
 }

@@ -44,6 +44,9 @@ export interface BridgePlateRow {
   modelPose?: Affine;
   /** `"part"` when Model numbers are typed in the part's own frame; absent is model space. Read with `modelPose`. */
   frame?: ObjectFrame;
+  /** Whether Pose draws the part see-through (`model_place {glass}`). A server since the live mirror always sends it; an
+   * older one sends none, and the window keeps what it has. */
+  glass?: boolean;
 }
 
 /** A row's `modelPose` when it is one: nine and three finite numbers. Anything else is no pose. */
@@ -94,6 +97,24 @@ export interface BridgeMessage {
   modelHistories?: Record<string, { tree: NonNullable<PlateFileObject["modelTree"]>; brepB64?: string }>;
   /** What the tool did, in a few words ("Fuse Ornament gear"), for the window's undo step. Absent when MCP cannot say. */
   change?: string;
+  /**
+   * MCP's assemblies after the tool (links, joints, couplings, loops, seated springs), as the project file keeps them.
+   * Sent with a plate snapshot when they changed since the last one this window was sent, and with a full resend. An
+   * older window ignores the field.
+   */
+  assemblies?: unknown[];
+  /**
+   * Parts MCP changed that this snapshot does not carry (a mesh over the message's bound, a part with no shape yet):
+   * the window keeps its last version of each and marks its slice stale. At most 20, text only.
+   */
+  leftOut?: BridgeLeftOut[];
+}
+
+/** A part a snapshot could not carry, and why: `too-large` (over the message's mesh bound) or `no-shape`. */
+export interface BridgeLeftOut {
+  object: string;
+  name: string;
+  why: "too-large" | "no-shape";
 }
 
 /** Decode a self-contained history. Linked trees need a coordinated transfer and are refused here. */
@@ -174,8 +195,34 @@ const PLATE_TOOLS = new Set([
   "tandem_pull",
 ]);
 
+/**
+ * Tools whose snapshot a window takes since the live mirror of uncommitted parts and assemblies (feature word
+ * `tandem-live`): a Model edit's shape and history, and an assembly edit's poses and assemblies. An older window takes
+ * none of them, so the server tells the agent so rather than wait for a receipt that never comes.
+ */
+export const LIVE_PLATE_TOOLS: ReadonlySet<string> = new Set([
+  "model_apply",
+  "model_apply_batch",
+  "model_build",
+  "model_edit",
+  "model_undo",
+  "model_redo",
+  "model_goto",
+  "model_drop",
+  "model_place",
+  "model_params",
+  "assembly_link",
+  "assembly_merge",
+  "recipe_run",
+  "ribs_apply",
+  "mesh_close_holes",
+]);
+
+/** The feature word a window names in `X-Lime-Bridge-Features` when it takes `LIVE_PLATE_TOOLS` snapshots. */
+export const BRIDGE_LIVE_FEATURE = "tandem-live";
+
 export function bridgeHasPlateUpdate(message: BridgeMessage): boolean {
-  return message.ok !== false && !!message.tool && PLATE_TOOLS.has(message.tool) && !!message.plate;
+  return message.ok !== false && !!message.tool && (PLATE_TOOLS.has(message.tool) || LIVE_PLATE_TOOLS.has(message.tool)) && !!message.plate;
 }
 
 /** Never replace or remove a desktop Model history with a mesh-only bridge snapshot. The first part it would, or null. */
@@ -478,10 +525,34 @@ export function bridgeBaseline<T>(plate: readonly MirrorObject<T>[], owned: Read
 
 /** Remember what the server sent, even when the desktop keeps its own independent edit. */
 export function bridgeServerBaseline(message: BridgeMessage): Map<string, MirrorObject<null>> {
-  return new Map((message.plate ?? []).map((row) => [row.object, {
-    id: row.object, name: row.name, scalePercent: row.scalePercent, centered: row.centered,
-    offset: { ...row.offset }, orient: [...row.orient] as Mat3, meshHash: row.meshHash ?? "", extra: null,
-  }]));
+  return new Map((message.plate ?? []).map((row) => {
+    const pose = bridgeModelPose(row.modelPose);
+    return [row.object, {
+      id: row.object, name: row.name, scalePercent: row.scalePercent, centered: row.centered,
+      offset: { ...row.offset }, orient: [...row.orient] as Mat3, meshHash: row.meshHash ?? "",
+      ...(pose ? { model: { pose, ...(row.frame === "part" ? { frame: "part" as const } : {}) } } : {}),
+      extra: null,
+    }];
+  }));
+}
+
+/**
+ * The parts whose place in Model's shared space MCP changed with this snapshot (an assembly edit: a link, a joint, a
+ * travel, a seated spring's length): their incoming `modelPose` is not the one MCP sent last (`baseline`). The window
+ * takes MCP's place for these, as it takes MCP's pose on the plate; a place MCP did not change stays the window's, so a
+ * person's own pose there is not overwritten by MCP's unrelated work. A part MCP never sent a place for is not listed.
+ */
+export function bridgeModelPoseChanges(message: BridgeMessage, baseline: ReadonlyMap<string, MirrorObject<null>>): string[] {
+  if (!bridgeHasPlateUpdate(message) || !message.plate) return [];
+  const out: string[] = [];
+  for (const row of message.plate) {
+    const pose = bridgeModelPose(row.modelPose);
+    const before = baseline.get(row.object)?.model;
+    if (!pose || !before) continue;
+    const frame = row.frame === "part" ? "part" : undefined;
+    if (before.frame !== frame || pose.m.some((value, at) => value !== before.pose.m[at]) || pose.t.some((value, at) => value !== before.pose.t[at])) out.push(row.object);
+  }
+  return out;
 }
 
 function sameBridgeObject(a: MirrorObject<unknown> | undefined, b: MirrorObject<unknown> | undefined): boolean {
@@ -560,7 +631,7 @@ export function mirrorPlate<T>(
   if (!bridgeIsNew(seen, message)) return unchanged(false);
   // A new server process numbers its objects again: what the old one sent is the desktop's now.
   const stillOwned = (message.session ?? "") === seen.session ? owned : new Set<string>();
-  if (message.ok === false || !message.tool || !PLATE_TOOLS.has(message.tool) || !message.plate) {
+  if (!bridgeHasPlateUpdate(message) || !message.plate) {
     return { ...unchanged(true), owned: new Set(stillOwned) };
   }
   const rows = message.plate;

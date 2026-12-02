@@ -48,7 +48,8 @@ async function take(name: string, args: unknown = {}) {
 
 const made = await take("solid_new", { dx: 20, dy: 20, dz: 20 });
 const object = String(made.value.object);
-check("a new solid is not on the plate before its first commit", made.mirrored?.applied === true && desktop.length === 0 && made.message?.plate?.length === 0, JSON.stringify(made.message?.plate));
+// Since the live mirror (2026-12-02): a new solid shows in the window at once, as its kernel mesh, before any commit.
+check("a new solid is on the window's plate before its first commit, as its kernel mesh", made.mirrored?.applied === true && desktop.length === 1 && desktop[0]?.id === object && (desktop[0]?.extra?.source.length ?? 0) > 9 && made.message?.modelHistories?.[object] !== undefined, JSON.stringify(made.message?.plate));
 const first = await take("model_commit", { object });
 const firstMesh = first.message?.meshes?.[String(first.message?.commit?.meshHash)];
 check(
@@ -85,8 +86,11 @@ check("a gap still applies the snapshot", skipped.applied && skipped.plate.lengt
 const probed = await take("model_probe", { object, op: { kind: "hole", diameterMm: 4, depth: 5, origin: [10, 10, 20], axis: [0, 0, -1] } });
 const applied = await take("model_apply", { object, op: { kind: "hole", diameterMm: 4, depth: 5, origin: [10, 10, 20], axis: [0, 0, -1] } });
 check("an apply is not a commit", probed.value.ok === true && applied.value.ok === true && applied.message?.commit === undefined && !("op" in (applied.message ?? {})));
+// The apply's shape is in the window before the commit (live mirror), with the history at that step.
+check("an uncommitted apply shows its shape in the window", applied.mirrored?.applied === true && desktop[0]?.meshHash !== first.message?.commit?.meshHash && (desktop[0]?.extra?.source.length ?? 0) >= 9, JSON.stringify(desktop[0]?.meshHash));
 
 const before = desktop[0]?.extra?.source;
+const shownHash = desktop[0]?.meshHash;
 const committed = await take("model_commit", { object });
 const commit = committed.message?.commit;
 check(
@@ -94,10 +98,11 @@ check(
   committed.value.ok === true && commit?.object === object && commit.meshHash !== first.message?.commit?.meshHash && committed.message?.meshes?.[commit.meshHash] !== undefined && !("op" in (committed.message ?? {})),
   JSON.stringify(commit),
 );
+// The commit's mesh is the one the apply already showed (made the same way), so the window's plate does not change.
 check(
-  "the desktop takes the committed mesh",
-  committed.mirrored?.applied === true && desktop[0]?.meshHash === commit?.meshHash && (desktop[0]?.extra?.source.length ?? 0) >= 9 && desktop[0]?.extra?.source !== before,
-  JSON.stringify({ hash: desktop[0]?.meshHash, triangles: (desktop[0]?.extra?.source.length ?? 0) / 9 }),
+  "the commit's mesh is the one the window already shows",
+  committed.mirrored?.applied === true && commit?.meshHash === shownHash && desktop[0]?.meshHash === commit?.meshHash && desktop[0]?.extra?.source === before,
+  JSON.stringify({ hash: desktop[0]?.meshHash, shownHash, triangles: (desktop[0]?.extra?.source.length ?? 0) / 9 }),
 );
 
 const tuned = await call("settings_set", { values: { ironingSpeed: 15 } });
