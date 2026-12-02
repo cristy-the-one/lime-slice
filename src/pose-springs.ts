@@ -707,9 +707,10 @@ export function springDriverName(
  * - `key`: key it in an animation, or turn or slide it (`pose_animate`, `model_place {angle | travel}`): the plan's
  *   "Valve spring follows its seats: key Tappet." (docs/plan-spring.md §3, §9);
  * - `move`: place it by numbers, a typed pose, a drag, the Move tool or a Reach: "…: move Tappet, or remove its seats.";
- * - `link`: link it onto another part (`model_place {to}`, Link): "…: remove its seats before you link it.".
+ * - `link`: link it onto another part (`model_place {to}`, Link): "…: remove its seats before you link it.";
+ * - `joint`: give it a joint (the Joint select, From contact in Pose): "…: remove its seats to give it a joint.".
  */
-export type SpringRefusalContext = "key" | "move" | "link";
+export type SpringRefusalContext = "key" | "move" | "link" | "joint";
 
 /** The one sentence that refuses a seated spring being keyed, moved or linked by hand, in that context's words. */
 export function springKeySentence(
@@ -721,6 +722,7 @@ export function springKeySentence(
 ): string {
   const name = names(row.spring);
   if (context === "link") return `${name} follows its seats: remove its seats before you link it.`;
+  if (context === "joint") return `${name} follows its seats: remove its seats to give it a joint.`;
   const driver = springDriverName(assembly, row, names, poseOf);
   if (context === "move") {
     return driver ? `${name} follows its seats: move ${driver}, or remove its seats.` : `${name} follows its rigid seats: remove its seats to move it.`;

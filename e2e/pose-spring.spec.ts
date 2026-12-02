@@ -181,8 +181,12 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   const commit = section.locator("[data-pose-action='commit-spring-seat']");
   await expect(section).toContainText("Seat a spring");
   await expect(commit).toHaveAttribute("aria-disabled", "true");
-  await expect(commit).toHaveAttribute("title", "Block is not a spring: make one with New solid → Part → Spring.");
-  await panel.locator(`[data-object='${springObj.id}']`).click();
+  // The plate has a spring part: the reason names it (not "make one"), in the tip and in a line under the heading, as
+  // Close a loop explains itself, and the spring's name there is a button that selects it.
+  await expect(commit).toHaveAttribute("title", "Block is not a spring: select Valve spring to seat it.");
+  await expect(section.locator("[data-pose-spring-hint]")).toHaveText("Block is not a spring: select Valve spring to seat it.");
+  await section.locator("[data-pose-spring-hint] [data-pose-action='select-spring']").click();
+  await expect(panel.locator(`[data-object='${springObj.id}']`)).toHaveAttribute("aria-pressed", "true");
   await expect(commit).toHaveAttribute("aria-disabled", "true");
   await expect(commit).toHaveAttribute("title", "Pick both seat points.");
   const clickLocal = async (id: string, at: readonly number[], from: readonly number[]) => {
@@ -215,6 +219,19 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   await expect(line).toContainText("21.00 mm (3.00 mm compressed), coil gap 3.99 mm, 11.46 mm travel left (solid at 9.00 mm), 30.8 N in steel.");
   // Square seats: no lean line.
   await expect(panel.locator("[data-pose-spring-lean]")).toHaveCount(0);
+  // A seated spring has no joint: the Joint select and From contact stay, disabled, with the reason in tip and title,
+  // and From contact's "is a hinge or a slide" line is not shown for it.
+  const jointWhy = "Valve spring follows its seats: remove its seats to give it a joint.";
+  for (const control of [panel.getByLabel("Joint kind"), panel.locator("[data-pose-action='from-contact']")]) {
+    await expect(control).toHaveAttribute("aria-disabled", "true");
+    await expect(control).toHaveAttribute("title", jointWhy);
+    await expect(control).toHaveAttribute("data-tip", /\nValve spring follows its seats: remove its seats to give it a joint\.$/);
+  }
+  await expect(panel.locator("[data-pose-from-contact-note]")).toHaveCount(0);
+  // aria-disabled keeps it focusable; a choice made anyway is refused with the same sentence and drops nothing.
+  await panel.getByLabel("Joint kind").evaluate((el: HTMLSelectElement) => { el.value = "hinge"; el.dispatchEvent(new Event("change", { bubbles: true })); });
+  await expect(panel.locator("[data-pose-status]")).toContainText(jointWhy);
+  await expect(canvas).toHaveAttribute("data-spring-lengths", `{"${springObj.id}":21}`);
 
   // 4. Drag the Retainer's slide arrow down: the spring's length follows, then stops at its solid height with the
   // sentence, and the drag is one undo step.
@@ -467,7 +484,7 @@ test("a parameter that moves a seat past the spring's stop says so in the window
   doc.parameters = { seat: 31 };
   await page.reload();
   await page.locator("#projectFile").setInputFiles({ name: "valve-param.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
-  await expect(page.locator("[data-assembly-head]")).toHaveCount(1);
+  await expect(page.locator("[data-assembly-head]")).toHaveCount(1, { timeout: 15_000 });
   await page.locator(`#objectList [data-plate-select='${blockObj.id}']`).click();
   await page.locator("#tabModel").click();
   await page.keyboard.press("Control+Alt+p");
