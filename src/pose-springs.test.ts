@@ -22,12 +22,14 @@ import {
   seatTiltWarning,
   solveSprings,
   springKeyRefusals,
+  springKeySentence,
   springLeanLines,
   springMeshForLength,
   SpringMeshCache,
   springNote,
   springParamsOfTree,
   springReply,
+  springSeatsStopLines,
   springStopLength,
   touchedSprings,
 } from "./pose-springs.ts";
@@ -188,6 +190,28 @@ const animSample = sampleAnimation(
   ["block", "valve", "retainer", "tappet", "spring"].map((object) => ({ object, name: names(object) })),
 );
 assert.ok("issues" in animSample && animSample.issues.some((i) => i.reason === "Valve spring follows its seats: key Tappet."), JSON.stringify(animSample));
+// One helper, one sentence per context: a key or a turn keys the driver (the plan's words), a placement or a drag moves
+// it, a link removes the seats first.
+assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "key"), "Valve spring follows its seats: key Tappet.");
+assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "move"), "Valve spring follows its seats: move Tappet, or remove its seats.");
+assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "link"), "Valve spring follows its seats: remove its seats before you link it.");
+
+// 6a. A parameter that moves a seat past the stop gives one line per assembly, the same in MCP and in the window.
+{
+  const lowered: Assembly = { ...seated.assembly, members: seated.assembly.members.map((m) => (m.object === "valve" ? { ...m, offset: [m.offset[0], m.offset[1], m.offset[2] - 15] as Vec3 } : m)) };
+  assert.deepEqual(springSeatsStopLines([lowered], poseOf, springOf, names), ["Valve spring is solid at 9.00 mm: its seats now stand 6.00 mm apart."]);
+  assert.deepEqual(springSeatsStopLines([seated.assembly], poseOf, springOf, names), []);
+}
+
+// 6b. Under its minimum working length a spring has no travel left: 0, never negative, in the solve and every reply.
+{
+  const short = seatSpring([baseAsm], { spring: "spring", from: "block", fromAt: [0, 0, 10], to: "retainer", toAt: [0, 0, -9.7] }, springOf, names, poseOf);
+  assert.ok(!("reason" in short), "reason" in short ? short.reason : "");
+  assert.equal(Math.round(short.solved.length * 100) / 100, 9.3);
+  assert.equal(short.solved.belowMin, true);
+  assert.equal(short.solved.travelLeft, 0);
+  assert.equal(springReply(short.solved, names).travelLeft, 0);
+}
 
 // 7. Save & reopen through readAssemblies preserves springs; missing seat member drops row
 const roundTripped = readAssemblies(
@@ -288,6 +312,7 @@ assert.equal(removed.assembly.springs, undefined);
     springKeyRefusals(rigidSeated.assembly, new Set(["spring"]), names, poseOf),
     ["Valve spring follows its rigid seats and cannot move."],
   );
+  assert.equal(springKeySentence(rigidSeated.assembly, rigidSeated.seat, names, poseOf, "move"), "Valve spring follows its rigid seats: remove its seats to move it.");
 }
 
 // 12. Seating a second spring on a seated spring is refused; two independent springs work

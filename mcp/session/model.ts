@@ -9,7 +9,7 @@ import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
-import { droppedSpringLines, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
+import { droppedSpringLines, seatedSpringMesh, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
 import { springRootAt, type SpringParams } from "../../src/model-spring.ts";
 import { springExportRoot, springExportRows, type SpringExportRow } from "../../src/pose-export.ts";
 import { isBrep, joinOp, newSolidRequest, openRequest, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
@@ -193,6 +193,11 @@ export function springExportRowsOf(s: Session, assembly: Assembly | undefined, p
   return springExportRows(solveSprings(assembly, poseOf, springOf).springs, springOf, (id) => springLaterSteps(s.find(id)?.tree));
 }
 
+/** A seated spring's mesh at `length`, for its box (`assembledBox`), from the server's cache; null when `tree` is no spring. */
+export function seatedSpringMeshAt(tree: ModelTree | null | undefined, length: number): Float32Array | null {
+  return seatedSpringMesh(tree, length, SPRING_MESHES);
+}
+
 /** A seated spring's mesh at `length` from the server's cache. Null when the mesher cannot build it. */
 export function springMeshAt(params: SpringParams, length: number): Float32Array | null {
   return springMeshForLength(params, length, SPRING_MESHES);
@@ -268,6 +273,10 @@ export class SpringSolids {
   /**
    * The solid an assembly export writes for a seated spring: built from its numbers at its export length, the same way
    * at every length, print length included, and kept for the call. A refusal is a sentence that names the spring.
+   * The window builds the same solid in `springSolidAt` (src/app/model/assembly.ts): the same request
+   * (`newSolidRequest` of the spring's root at that length), sent through the window's engine and read by its
+   * `decodeSolid`. The two are kept apart because each host opens, caches and closes kernel histories its own way; a
+   * change to how a spring is built for export goes in both (mcp/spring.test.ts checks the window's request).
    */
   async exported(row: SpringExportRow, chordMm: number, name: string): Promise<{ key: string; positions: Float32Array } | { reason: string }> {
     const tag = `${row.key}@${chordMm}`;
