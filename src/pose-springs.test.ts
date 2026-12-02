@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { jointAt, readAssemblies, solveAssembly, type Assembly, type Member } from "./assembly.ts";
 import { trainTurn } from "./gear-train.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
-import { resolveSpring, type SpringParams } from "./model-spring.ts";
+import { resolveSpring, springMesh, SPRING_CREASE_DEG, type SpringParams } from "./model-spring.ts";
 import { newTree, type Vec3 } from "./model-tree.ts";
 import { box } from "./box-mesh.ts";
 import { moveSlide, turnHinge } from "./pose.ts";
@@ -34,6 +34,7 @@ import {
   touchedSprings,
 } from "./pose-springs.ts";
 import { boundsOf } from "./mesh-place.ts";
+import { sharpEdges } from "./mesh-edges.ts";
 
 function mustSpring(input: Parameters<typeof resolveSpring>[0]): SpringParams {
   const res = resolveSpring(input);
@@ -643,3 +644,19 @@ const meshParts: AnimationPart[] = [
 }
 
 console.log("all pose-springs unit tests passed");
+
+// The edge lines a seated spring is drawn with (Pose view, SPRING_CREASE_DEG): only its real edges, the ground ends'
+// rims on the two end planes and the wire's end faces, never the facets along its wire, which a part's 30 degree angle
+// drew as stripes (the fine mesh turns 30 degrees around the wire, the drag mesh 45).
+{
+  const params = mustSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 });
+  for (const [what, options, around] of [["fine", {}, 12], ["drag", { perTurn: 24, aroundWire: 8 }, 8]] as const) {
+    const tube = springMesh(params, 21, options);
+    const lines = sharpEdges(tube, SPRING_CREASE_DEG);
+    let rim = 0, other = 0;
+    const onEnd = (z: number) => Math.abs(z) < 1e-3 || Math.abs(z - 21) < 1e-3;
+    for (let i = 0; i < lines.length; i += 6) if (onEnd(lines[i + 2]!) && onEnd(lines[i + 5]!)) rim += 1; else other += 1;
+    assert.ok(rim > 0 && other <= 2 * around, `${what}: ${rim} rim segments, ${other} others`);
+    assert.ok(sharpEdges(tube, 30).length / 6 > 10 * (rim + other), `${what}: a part's angle stripes the wire`);
+  }
+}

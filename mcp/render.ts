@@ -1,6 +1,7 @@
 import { deflateSync } from "node:zlib";
 import { applyPose, type Affine } from "../src/model-space.ts";
 import { BACKGROUND_REFUSAL, isBackground } from "../src/pose-anim.ts";
+import { SPRING_CREASE_DEG } from "../src/model-spring.ts";
 
 /** A small PNG of the mesh. The tool result is the file path, and the same pixels inline. */
 
@@ -103,6 +104,11 @@ export interface RenderOptions {
   /** Shading blended across a curved surface's facets (default true); creases stay sharp. */
   smooth?: boolean;
   tints?: Tint[];
+  /**
+   * Triangle ranges drawn as smooth tubes (a seated spring at its length): their shading and edge lines crease at
+   * SPRING_CREASE_DEG, not at a part's angles, so the wire is not striped by its facets. Real edges stay.
+   */
+  smoothSpans?: { start: number; end: number }[];
   /** Triangle ranges in the joined mesh; unlike tint boxes these do not bleed between overlapping parts. */
   partTints?: { start: number; end: number; rgb: Vec }[];
   /** Each triangle's face, as the solid's reply numbers them: a tint then takes whole faces, mostly inside its box. */
@@ -290,7 +296,8 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
   // Compute welded vertex IDs and facet normals once, shared by smooth shading and CAD edge ink.
   const triCount = Math.floor(positions.length / 9);
   const topo = buildMeshTopology(positions, triCount);
-  const corners = options.smooth === false ? null : cornerNormalsFrom(topo, triCount);
+  const smoothTri = smoothTriangles(options.smoothSpans, triCount);
+  const corners = options.smooth === false ? null : cornerNormalsFrom(topo, triCount, smoothTri);
   const tints = options.tints ?? [];
   const partTints = options.partTints ?? [];
   const pads = tints.map((box) => Math.max(0.3, 0.06 * Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2])));
@@ -378,7 +385,7 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
       paintTri(ax, ay, az, bx, by, bz, cx, cy, cz, s, s, s, ghostDepth, ghostShade, false, 0, false, 0, 0, 0, -1);
     }
   }
-  const ink = edgeInk(positions, topo, triCount, r0, r1, r2, u0, u1, u2, e0, e1, e2, midX, midY, fit, halfW, halfH, owner, depth, options.faces ?? null, width, height, section);
+  const ink = edgeInk(positions, topo, triCount, r0, r1, r2, u0, u1, u2, e0, e1, e2, midX, midY, fit, halfW, halfH, owner, depth, options.faces ?? null, width, height, section, smoothTri);
   const transparent = options.transparent === true;
   const background = options.background ?? BACKGROUND;
   const bg0 = background[0], bg1 = background[1], bg2 = background[2];
@@ -542,13 +549,26 @@ function buildMeshTopology(mesh: Float32Array, triCount: number): MeshTopology {
   return { vertId, uniqueVerts, vertHead, cornerTri, triNext, facetNormals, facetValid };
 }
 
-/** Each triangle corner's normal: the mean of the facets at that point within SMOOTH_DEG of the corner's own facet. */
-function cornerNormalsFrom(topo: MeshTopology, triCount: number): Float32Array {
-  const limit = Math.cos((SMOOTH_DEG * Math.PI) / 180);
+/** 1 for each triangle in a smooth span (`RenderOptions.smoothSpans`), or null when there is none. */
+function smoothTriangles(spans: RenderOptions["smoothSpans"], triCount: number): Uint8Array | null {
+  if (!spans?.length) return null;
+  const out = new Uint8Array(triCount);
+  for (const { start, end } of spans) out.fill(1, Math.max(0, start), Math.min(triCount, end));
+  return out;
+}
+
+/**
+ * Each triangle corner's normal: the mean of the facets at that point within SMOOTH_DEG of the corner's own facet
+ * (SPRING_CREASE_DEG for a triangle in a smooth span).
+ */
+function cornerNormalsFrom(topo: MeshTopology, triCount: number, smoothTri: Uint8Array | null = null): Float32Array {
+  const partLimit = Math.cos((SMOOTH_DEG * Math.PI) / 180);
+  const tubeLimit = Math.cos((SPRING_CREASE_DEG * Math.PI) / 180);
   const { vertId, vertHead, cornerTri, triNext, facetNormals } = topo;
   const out = new Float32Array(triCount * 9);
   for (let t = 0; t < triCount; t += 1) {
     const nBase = t * 3;
+    const limit = smoothTri?.[t] ? tubeLimit : partLimit;
     const ox = facetNormals[nBase]!, oy = facetNormals[nBase + 1]!, oz = facetNormals[nBase + 2]!;
     for (let k = 0; k < 3; k += 1) {
       const vid = vertId[nBase + k]!;
@@ -603,6 +623,7 @@ function edgeInk(
   width: number,
   height: number,
   section: { point: Vec; normal: Vec } | null = null,
+  smoothTri: Uint8Array | null = null,
 ): Uint8Array {
   const spx = section ? section.point[0] : 0, spy = section ? section.point[1] : 0, spz = section ? section.point[2] : 0;
   const snx = section ? section.normal[0] : 0, sny = section ? section.normal[1] : 0, snz = section ? section.normal[2] : 0;
@@ -633,6 +654,7 @@ function edgeInk(
     }
   }
   const crease = Math.cos((CREASE_DEG * Math.PI) / 180);
+  const tubeCrease = Math.cos((SPRING_CREASE_DEG * Math.PI) / 180);
   const smoothSeams = seamPartners(mesh, edges, facetNormals, crease);
   const bias = 2.5 / fit;
   for (const [key, { a, b, t1, t2, extra }] of edges) {
@@ -649,7 +671,7 @@ function edgeInk(
       const f1 = n1x * e0 + n1y * e1 + n1z * e2;
       const f2 = n2x * e0 + n2y * e1 + n2z * e2;
       if (f1 * f2 < 0) strength = 230;
-      else if (n1x * n2x + n1y * n2y + n1z * n2z < crease && (f1 > 0 || f2 > 0)) strength = 170;
+      else if (n1x * n2x + n1y * n2y + n1z * n2z < (smoothTri?.[t1] && smoothTri[t2] ? tubeCrease : crease) && (f1 > 0 || f2 > 0)) strength = 170;
     }
     if (!strength) continue;
     const ax = mesh[a]!, ay = mesh[a + 1]!, az = mesh[a + 2]!;

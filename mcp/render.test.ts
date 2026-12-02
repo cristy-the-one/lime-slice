@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import { fakeEngine } from "./engine.ts";
 import { renderMesh } from "./render.ts";
+import { resolveSpring, springMesh, type SpringParams } from "../src/model-spring.ts";
 import { Session } from "./session.ts";
 
 const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-render-"));
@@ -221,6 +222,21 @@ check("render_view answers the cropped size", plateShown.ok === true && plateSho
 for (const bad of ["red", "#abc", "12ab56", "#12ab5g", "#12ab566", ""]) {
   const refused = await backgroundSession.call("render_view", { object: backgroundPart, background: bad, inline: false });
   check(`render_view refuses the background ${JSON.stringify(bad)} with a sentence`, refused.ok === false && String(refused.reason).includes("#rrggbb"), JSON.stringify(refused));
+}
+
+// A seated spring at its length is a smooth tube (RenderOptions.smoothSpans): its wire's facets draw no edge lines and
+// shade as one surface, where a part's 25 degree crease striped it along the wire.
+{
+  const params = (resolveSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 }) as { params: SpringParams }).params;
+  const tube = springMesh(params, 21);
+  const inked = (smooth: boolean) => {
+    const drawn = renderMesh(tube, "iso", 256, undefined, { pixels: true, background: [255, 255, 255], ...(smooth ? { smoothSpans: [{ start: 0, end: tube.length / 9 }] } : {}) });
+    let dark = 0;
+    for (let i = 0; i < drawn.rgb!.length; i += 3) if (drawn.rgb![i]! + drawn.rgb![i + 1]! + drawn.rgb![i + 2]! < 200) dark += 1;
+    return dark;
+  };
+  const striped = inked(false), smooth = inked(true);
+  check("a spring drawn smooth has no edge lines along its wire", smooth < striped * 0.75, `${smooth} dark pixels smooth, ${striped} striped`);
 }
 
 if (failed) {

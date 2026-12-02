@@ -13,6 +13,8 @@ import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
 import { posedBounds } from "./model-space";
 import { sharpEdges } from "./mesh-edges";
+import { creasedNormals } from "./mesh-crease";
+import { SPRING_CREASE_DEG } from "./model-spring";
 import type { Bounds } from "./mesh-place";
 import { hexToThree, themeColors, type ThemeColors } from "./theme";
 import { mountBedReference, mountStudioLights, mountViewHelper, renderViewHelper, viewHelperHit } from "./viewport-chrome";
@@ -223,10 +225,14 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         springHeld.set(positions, entry);
         return entry;
       }
-      const geometry = plateGeometry(positions);
+      // A spring is a smooth tube: its normals and its edge lines crease at SPRING_CREASE_DEG, not at a part's angle,
+      // so its wire is not striped by its facets; the ground ends' rims and the wire's end faces keep their lines.
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute("normal", new THREE.BufferAttribute(creasedNormals(positions, SPRING_CREASE_DEG), 3));
       geometry.computeBoundingSphere();
       const edges = new THREE.BufferGeometry();
-      edges.setAttribute("position", new THREE.BufferAttribute(sharpEdges(positions, EDGE_ANGLE_DEG), 3));
+      edges.setAttribute("position", new THREE.BufferAttribute(sharpEdges(positions, SPRING_CREASE_DEG), 3));
       // Positions, normals and the outline: what this length holds on the GPU.
       let bytes = (edges.attributes.position!.array as Float32Array).byteLength;
       for (const attribute of Object.values(geometry.attributes)) bytes += (attribute.array as Float32Array).byteLength;

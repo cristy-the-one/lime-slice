@@ -394,6 +394,13 @@ export interface SpringMeshOptions {
 }
 
 /**
+ * The angle a spring mesh's edge lines and shading crease at. Its tube turns 30 degrees from facet to facet around the
+ * wire (45 on the coarse drag mesh), which a part's 25 to 30 degree crease draws as stripes along the wire; a spring is
+ * smooth there, and only its real edges stay: the ground ends' rims and the wire's end faces.
+ */
+export const SPRING_CREASE_DEG = 60;
+
+/**
  * Build a closed, outward-oriented triangle mesh (flat Float32Array of xyz triplets) of a compression spring
  * at `length` mm, standing on z = 0..length centred on the Z axis.
  * Throws if `length` is at or below solid height or if coils would overlap.
