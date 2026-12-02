@@ -1,7 +1,8 @@
 # Plan: a spring that compresses
 
-Status: plan, decisions locked (see §11); milestone 1 merged, milestones 2–3 in review. Originally written 2026-12-01 against `main` at
-`9ec072c5` (the merge of #963, the 7.9.0 bump), updated with milestone 1 measurements and milestone 3 notes.
+Status: built, for release 7.10.0. Decisions locked (see §11); milestones 1 to 5 merged (#972, #974, #975, #976, #977),
+milestone 6 in #978. Originally written 2026-12-01 against `main` at `9ec072c5` (the merge of #963, the 7.9.0 bump), updated
+with each milestone's measurements and notes. What this feature does not do is listed under "Not built" in section 10.
 
 ## Why
 
@@ -277,12 +278,17 @@ length, and the length Pose solves is design-space state, like a joint angle.
 | glTF animation (kept frames) | the "now" length, held for every frame | glTF moves nodes rigidly. Morph targets could show it compressing; that is later. The export reply says so. |
 | Pose sheet | each frame's length and force | It already records each frame's joint values. |
 
-Recorded 2026-12-02 (milestone 5, follows from S5 and the stop of section 3): every length, the print length included,
-is built the same way, from the spring's numbers through `springRootAt` (its length to 0.01 mm, kept just above its
-stop), so one frame serves every length. A spring whose seats stand closer than its stop (a parameter moved a seat) is
-written at its stop, as `model_check` draws it, with one line in the reply and the pose sheet; a spring part with Model
-steps after its spring root is written from its numbers, with a line saying those steps are left out; a mesh that does
-not build stops the export with a sentence.
+Recorded 2026-12-02 (milestone 5): every length, the print length included, is built the same way, from the spring's
+numbers through `springRootAt` (its length rounded down to 0.01 mm, kept just above its stop), so one frame serves every
+length, and a mesh that does not build stops the export with a sentence. Two more rules were choices made during
+milestone 5, not answers of section 11, and wait for the owner's confirmation; the code does them now:
+
+- A spring whose seats stand closer than its stop (a parameter moved a seat) is written at its stop, as `model_check`
+  draws it, running into its seats, with one line in the reply and the pose sheet. The alternative was to refuse the
+  export with that sentence.
+- A spring part with Model steps after its spring root (a cut, a fillet) is written in an assembly export from its spring
+  numbers, without those steps, with a line saying so; a part export and the print layout keep them. The alternative was
+  to apply the later steps to the spring at that length.
 
 The Model panel's spring fields include "Print length: Free | Typed" and a button, "Use current length", that copies
 the seated length into the typed number once. The print layout never changes by itself when someone drags the tappet.
@@ -447,7 +453,7 @@ short section:
 
 > **Springs.** A spring part (`partKind: "spring"`) stands between a seat on one part and a seat on another:
 > `model_place {object: spring, spring: {from, fromAt, to, toAt}}`. Its length follows the seats as the mechanism moves.
-> It stops a move at its solid height and warns below its minimum working length. It is never keyed: key what moves
+> It stops a move at its stop and warns below its minimum working length. It is never keyed: key what moves
 > its seats. It is printed at its print length (its free length unless typed), and assembly exports show it at the
 > pose's length. It carries no force in `motion_run`.
 
@@ -466,13 +472,15 @@ coupled to the valve at a ratio of 1:
 ### Recipes (API 1.21)
 
 ```rust
-let spring = s.solid_new(ops::spring(1.8, 15.0, 5, "closed-ground", 24.0))?;
+let spring = s.solid_new(ops::spring(1.8, 15.0, 5.0, "closed-ground", 24.0))?;
 s.spring_seat(&spring, &block, [0.0, 0.0, 32.0], &retainer, [0.0, 0.0, 2.0])?;
-let lmin = mech::spring_min_installed(1.8, 5, "closed-ground", 7.0); // 16.54
+let lmin = mech::spring_min_installed(1.8, 5.0, "closed-ground", 7.0); // 16.54
 ```
 
-`ops::spring` builds the `solid_new` arguments, `Session::spring_seat` sends `model_place {spring}`, and the `mech`
-functions are section 8's. `mcp/recipe-api.test.ts` fails if any is missing from the guide's `api` section.
+`ops::spring` builds the `solid_new` arguments (`coils` an `f64`, as the kernel takes a fractional count),
+`Session::spring_seat` sends `model_place {spring}` and answers the tool's reply, and the `mech` functions are section 8's,
+with the margin as `SPRING_MARGIN_PER_COIL`; an `ends` other than the three stops the recipe with one sentence.
+`mcp/recipe-api.test.ts` fails if any is missing from the guide's `api` section.
 
 ## 10. Milestones
 
@@ -480,12 +488,12 @@ Each is its own PR into `main`, with this plan as its spec.
 
 | # | What | Proof | Size |
 |---|---|---|---|
-| 1 | **The spring solid.** `partKind: "spring"` in the kernel (section 2, option B), `solid_new` and its refusals, the sizing numbers in the reply, the guide's part table. The TypeScript spring mesher. Measure and record the kernel's build time for 3, 10 and 30 coils. | Kernel tests: the volume of an open spring against the wire's cross-section times its centreline length; a ground spring's box is exactly `L` tall with flat faces at both ends; the sweep-along-points solid within 0.01 mm. Mesher test: its mesh within the chord tolerance of the kernel solid at five lengths. MCP test with the refusals. | large |
-| 2 | **Spring in the Model window.** Add dialog entry with fields, the ghost from the mesher, Edit step, the sizing lines, print length with "Use current length". | e2e in `test:smoke`: make a spring, edit its coils, undo. Screenshot in the owner's dark 1440×1000 view. | medium |
-| 3 | **Seats and the solve.** `Assembly.springs`, read and save, the solve after loops (MCP moves, Reach, contact, parameters), the clamp at solid height, the free gap, `model_place {spring}` and `springs` and `stopped` in replies, keying refused, drop rules, `plate_undo`. | Unit tests in `src/` for the solve and clamp. `mcp/springs.test.ts` with the fake engine: seat, drive the tappet, clamp, remove, undo, save and reopen. | medium |
-| 4 | **Seats in Pose, drawn per frame.** The Joint tool's "Seat a spring" section and its command, per-length geometry in the Pose view, the sampler's per-frame spring solve and meshes, seat-face tilt warning (> 3°), `pose_animate` shortest-length warning and `model_check` crossings with spring meshes, the Pose panel line. | e2e: seat a spring between two parts, drag the slide (length changes, stop at solid height), play an animation. A GIF of the valve cycle. | medium to large |
-| 5 | **Exports.** Assembly exports at the pose's length (STEP built per length), print length for part scope and the print layout, the glTF note, the pose sheet's lengths and forces. | `mcp/pose-export.test.ts` cases: STEP at two frames has two different spring heights; the print-layout 3MF has the free length. | medium |
-| 6 | **Recipes and a sample.** API 1.21 (`ops::spring`, `spring_seat`, the `mech` functions), a generic valve-train fixture (block, valve, retainer, tappet, spring) built by a script in `e2e/fixtures/valve-spring/`, and `samples/recipes/valve_spring.rs`. | The recipe runs under lust and rustc with the same calls; the fixture's animation has no crossing and the spring never goes under its minimum length. | small to medium |
+| 1 | **Done, #972.** **The spring solid.** `partKind: "spring"` in the kernel (section 2, option B), `solid_new` and its refusals, the sizing numbers in the reply, the guide's part table. The TypeScript spring mesher. Measure and record the kernel's build time for 3, 10 and 30 coils. | Kernel tests: the volume of an open spring against the wire's cross-section times its centreline length; a ground spring's box is exactly `L` tall with flat faces at both ends; the sweep-along-points solid within 0.01 mm. Mesher test: its mesh within the chord tolerance of the kernel solid at five lengths. MCP test with the refusals. | large |
+| 2 | **Done, #974.** **Spring in the Model window.** Add dialog entry with fields, the ghost from the mesher, Edit step, the sizing lines, print length with "Use current length". | e2e in `test:smoke`: make a spring, edit its coils, undo. Screenshot in the owner's dark 1440×1000 view. | medium |
+| 3 | **Done, #975.** **Seats and the solve.** `Assembly.springs`, read and save, the solve after loops (MCP moves, Reach, contact, parameters), the clamp at solid height, the free gap, `model_place {spring}` and `springs` and `stopped` in replies, keying refused, drop rules, `plate_undo`. | Unit tests in `src/` for the solve and clamp. `mcp/springs.test.ts` with the fake engine: seat, drive the tappet, clamp, remove, undo, save and reopen. | medium |
+| 4 | **Done, #976.** **Seats in Pose, drawn per frame.** The Joint tool's "Seat a spring" section and its command, per-length geometry in the Pose view, the sampler's per-frame spring solve and meshes, seat-face tilt warning (> 3°), `pose_animate` shortest-length warning and `model_check` crossings with spring meshes, the Pose panel line. | e2e: seat a spring between two parts, drag the slide (length changes, stop at solid height), play an animation. A GIF of the valve cycle. | medium to large |
+| 5 | **Done, #977.** **Exports.** Assembly exports at the pose's length (STEP built per length), print length for part scope and the print layout, the glTF note, the pose sheet's lengths and forces. | `mcp/pose-export.test.ts` cases: STEP at two frames has two different spring heights; the print-layout 3MF has the free length. | medium |
+| 6 | **#978.** **Recipes and a sample.** API 1.21 (`ops::spring`, `spring_seat`, the `mech` functions), a generic valve-train fixture (block, valve, retainer, tappet, spring) built by a script in `e2e/fixtures/valve-spring/`, and `samples/recipes/valve_spring.rs`. | The recipe runs under lust and rustc with the same calls; the fixture's animation has no crossing and the spring never goes under its minimum length. | small to medium |
 
 Milestone 1 checks the drawing decision with numbers. If the kernel builds a ten-coil spring in well under 50 ms, the
 Pose view could show the exact solid once a drag stops, and this plan is updated before milestone 4.
@@ -493,6 +501,16 @@ Pose view could show the exact solid once a drag stops, and this plan is updated
 Out of scope: spring force in `motion_run`; cams and valve float; extension, torsion, conical and barrel springs;
 bowing and buckling; stress and fatigue in the wire; a glTF that compresses; a "Don't print" option (its own plan,
 section 5).
+
+**Not built** (7.10.0 ships without these; each needs its own plan):
+
+- A spring force in motion runs: `motion_run` carries no spring force, and forces are reported from the rate, never
+  simulated (S7). It belongs with the clock-feedback hinge stiffness.
+- Extension, torsion, conical and barrel springs, and variable pitch: only compression springs of one diameter are parts.
+  The shipped lesson -35 keeps the coil-by-coil coupling for an extension or conical spring.
+- "Don't print": a spring prints like any part, with the panel's note (S6, answer 4(c)).
+- A glTF that compresses: an animated glb holds each spring at its now length.
+- Bowing and buckling under tilted seats (only the lean line), and stress or fatigue in the wire.
 
 ## 11. Questions for the owner
 
@@ -543,3 +561,9 @@ section 5).
   two shapes. Verified in milestone 5 (2026-12-02, `mcp/pose-export.test.ts` on OCCT 8.0.2): two springs at 21 and
   16 mm are two AP242 products and re-import at those heights, STEP at two animation frames re-imports at two heights,
   and the print-layout 3MF keeps the 24 mm free length while the pose compresses them.
+
+**Verified in milestone 6 (2026-12-02):** `samples/recipes/valve_spring.rs` built by lust and by rustc sends the same 16
+calls and metrics through an MCP session, which are the calls of `e2e/fixtures/valve-spring/valve-spring.json`. Replayed
+on OCCT 8.0.2, the valve train has no crossing at rest (and the same calls without the block's bore do), and its
+animation (the tappet keyed 7 mm open and shut) has no crossing on any frame, with the spring closing to 14.00 mm, above
+its 9.54 mm minimum working length (`mcp/valve-spring.test.ts`). Locally with lust 0.3.1; CI's pinned lust is 0.4.1.
