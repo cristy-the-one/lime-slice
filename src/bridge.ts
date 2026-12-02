@@ -48,6 +48,12 @@ export interface BridgePlateRow {
   /** Whether Pose draws the part see-through (`model_place {glass}`). A server since the live mirror always sends it; an
    * older one sends none, and the window keeps what it has. */
   glass?: boolean;
+  /**
+   * True on the row of a part the tool just made on MCP's default spot (the bed's centre, no place given: `solid_new`,
+   * `mesh_import`, `model_build`). Only such a part may the window move off the person's parts (`bridgeParkNew`); every
+   * other place MCP sends stands. An older server sends none, so its parts are never moved.
+   */
+  placedByDefault?: boolean;
 }
 
 /** A row's `modelPose` when it is one: nine and three finite numbers. Anything else is no pose. */
@@ -683,12 +689,16 @@ export interface BridgeBedPart {
   offset: { x: number; y: number; z: number };
 }
 
+/** How far past the bed's edge a parked part may reach: float rounding, never a real overhang. */
+const OFF_BED_SLACK_MM = 0.05;
+
 /** Where the window put a part new to it, on free plate space: its plate offset (`centered` false). */
 export type BridgeParked = { x: number; y: number; z: number };
 
 /**
- * Where the window puts the parts of a snapshot that are new to it (`fresh`) and that MCP dropped on a part MCP does not
- * own (`theirs`: the person's): each in the first clear shelf slot, as the window's own Add places a part (`parkClear`).
+ * Where the window puts the parts of a snapshot that are new to it (`fresh`: MCP made them on its default spot, rows
+ * marked `placedByDefault`) and that MCP dropped on a part MCP does not own (`theirs`: the person's): each in the first
+ * clear shelf slot, as the window's own Add places a part (`parkClear`), and only when that slot is on the bed.
  * Only those move, one after the other in plate order, each clear of every other part, those laid out before it
  * included. A new part clear of the person's keeps MCP's place, also when it overlaps another of MCP's (MCP's own layout,
  * as without a window). Only the print layout changes: the place in Model's shared space is not read or written.
@@ -705,6 +715,10 @@ export function bridgeParkNew(parts: readonly BridgeBedPart[], fresh: ReadonlySe
     const here = box(part);
     if (!laid.some((other) => other.id !== part.id && theirs.has(other.id) && boxesOverlapXY(here, box(other)))) continue;
     const moved = parkClear(asObject(part), laid.filter((other) => other.id !== part.id).map(asObject), bedX, bedY);
+    // No free spot on the bed (a full plate, a part larger than the bed): the part stays at MCP's place, overlapping,
+    // and Prepare's overlap note says so. A place off the bed would move MCP's own slice off it too.
+    const there = box({ ...part, centered: false, offset: moved.offset });
+    if (there.min[0] < -OFF_BED_SLACK_MM || there.min[1] < -OFF_BED_SLACK_MM || there.max[0] > bedX + OFF_BED_SLACK_MM || there.max[1] > bedY + OFF_BED_SLACK_MM) continue;
     laid[at] = { ...part, centered: false, offset: { ...moved.offset } };
     parked.set(part.id, { ...moved.offset });
   }

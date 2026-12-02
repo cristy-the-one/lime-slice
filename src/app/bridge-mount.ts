@@ -285,7 +285,7 @@ function apply(raw: BridgeMessage): void {
   const result = mirrorPlate(current, merged.message, seen, owned);
   // MCP placed its new parts as if its plate were the window's: one dropped on the person's parts goes to free plate
   // space, as the window's own Add places a part, and the receipt tells MCP where (`parked`).
-  const newlyParked = result.applied && bridgeHasPlateUpdate(raw) ? parkNew(result.plate, result.owned) : new Map<string, BridgeParked>();
+  const newlyParked = result.applied && bridgeHasPlateUpdate(raw) ? parkNew(result.plate, result.owned, raw) : new Map<string, BridgeParked>();
   if (newlyParked.size) {
     result.plate = result.plate.map((row) => {
       const offset = newlyParked.get(row.id);
@@ -453,11 +453,13 @@ function apply(raw: BridgeMessage): void {
 }
 
 /**
- * The window's places for the parts of a snapshot new to it that MCP dropped on the person's parts (`bridgeParkNew`),
- * on the window's own bed.
+ * The window's places for the parts of a snapshot new to it that MCP made on its default spot (`placedByDefault`) and
+ * dropped on the person's parts (`bridgeParkNew`), on the window's own bed.
  */
-function parkNew(rows: readonly MirrorObject<PlateObject>[], mine: ReadonlySet<string>): Map<string, BridgeParked> {
-  const fresh = new Set(rows.filter((row) => !row.extra && row.mesh && mine.has(row.id)).map((row) => row.id));
+function parkNew(rows: readonly MirrorObject<PlateObject>[], mine: ReadonlySet<string>, message: BridgeMessage): Map<string, BridgeParked> {
+  // Only a part MCP just made on its default spot: a saved layout, a resend, a duplicate or a redo keeps MCP's place.
+  const byDefault = new Set((message.plate ?? []).filter((row) => row.placedByDefault === true).map((row) => row.object));
+  const fresh = new Set(rows.filter((row) => !row.extra && row.mesh && mine.has(row.id) && byDefault.has(row.id)).map((row) => row.id));
   const theirs = new Set(rows.filter((row) => !mine.has(row.id)).map((row) => row.id));
   if (fresh.size === 0 || theirs.size === 0) return new Map();
   const parts = rows.flatMap((row) => {

@@ -28,9 +28,12 @@ const row = (object: string, name: string, x: number, hash = H) => ({ object, na
 type Receipt = { session: string; seq: number; outcome: string; held?: { object: string; name: string; kind: string }[]; replaced?: { object: string; name: string; kind: string }[]; reason?: string };
 type Context = { humanChanges: { object: string }[]; conflicts: { object: string; reason: string }[] };
 
-async function openWithBridge(page: Page) {
+/** A slice the stubbed desktop engine answers with (`slice_model`), for a spec that needs a slice on screen. */
+const sliceReply = fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8");
+
+async function openWithBridge(page: Page, slice?: string) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.addInitScript(() => {
+  await page.addInitScript((reply) => {
     const w = window as unknown as Record<string, unknown>;
     const callbacks = new Map<number, (value: unknown) => void>();
     let next = 1;
@@ -59,11 +62,12 @@ async function openWithBridge(page: Page) {
         if (cmd === "bridge_receipt") (w.__receipts as unknown[]).push(args);
         else if (cmd === "bridge_human_context") (w.__contexts as unknown[]).push(args.context);
         else if (cmd === "take_launch_file") return Promise.resolve(null);
+        else if (cmd === "slice_model" && reply) return Promise.resolve(reply);
         else if (cmd !== "bridge_ready") return Promise.reject(new Error(`No ${cmd} in this test.`));
         return Promise.resolve(null);
       },
     };
-  });
+  }, slice ?? "");
   await page.goto("/");
   await page.waitForFunction(() => typeof (window as unknown as { __emitBridge?: unknown }).__emitBridge === "function");
 }
@@ -323,7 +327,7 @@ async function posedBoxes(page: Page): Promise<Record<string, number[]>> {
 async function plateCentre(page: Page, id: string): Promise<[number, number]> {
   if ((await page.locator("#tabPrepare").getAttribute("aria-selected")) !== "true") await page.locator("#tabPrepare").click();
   await page.locator(`[data-plate-select="${id}"]`).click();
-  await page.waitForTimeout(150);
+  await expect(page.locator(`[data-plate-id="${id}"]`)).toHaveAttribute("data-selected", "true");
   return [Number(await page.locator("#placeX").inputValue()), Number(await page.locator("#placeY").inputValue())];
 }
 const turnZ = (degrees: number, t: [number, number, number]) => {
@@ -348,47 +352,54 @@ async function personAndMcp(page: Page) {
   return { base, armRow, arm };
 }
 
-/** The window's own word on where the person is: the stage and selected part it reports (`session_info.tandem.human`). */
-async function where(page: Page): Promise<{ stage: string; selected: string | null }> {
-  await page.waitForTimeout(250);
-  return page.evaluate(() => {
-    const last = (window as unknown as { __contexts: { stage: string; selected: string | null }[] }).__contexts.at(-1)!;
-    return { stage: last.stage, selected: last.selected };
-  });
+/**
+ * The window's own word on where the person is: the stage and selected part it reports (`session_info.tandem.human`),
+ * once the context published after `seq`'s receipt says so (the window publishes it after each applied snapshot).
+ */
+async function expectWhere(page: Page, want: { stage: string; selected: string | null }, message = "") {
+  await expect.poll(() => page.evaluate(() => {
+    const last = (window as unknown as { __contexts: { stage: string; selected: string | null }[] }).__contexts.at(-1);
+    return last ? { stage: last.stage, selected: last.selected } : null;
+  }), message).toEqual(want);
 }
 
 // Found 2026-12-02 on 7.10.1 (three times, confirmed by the owner): the window was on Pose, one MCP call was mirrored
 // (solid_new, or model_place {angle} on a part already mirrored), and the window was on Prepare with MCP's part selected.
 // The mirror went through the window's own Add path, which goes to Prepare, selects the new part and frames the camera.
-for (const stage of ["model", "pose", "prepare", "preview"] as const) {
+for (const stage of ["model", "pose", "prepare", "preview", "gcode"] as const) {
   test(`a mirrored solid_new and model_place {angle} leave a person on ${stage} with their selection; the view shows the change`, async ({ page }) => {
     const warnings = tandemWarnings(page);
-    await openWithBridge(page);
+    const sliced = stage === "preview" || stage === "gcode";
+    await openWithBridge(page, sliced ? sliceReply : undefined);
     const { base, armRow, arm } = await personAndMcp(page);
-    // The person selects their Box 2 and goes to the stage they work in.
+    // The person selects their Box 2 and goes to the stage they work in; on Preview and G-code with a slice made.
     await page.locator("#tabPrepare").click();
     await page.locator('[data-plate-select="p_2"]').click();
-    const tab = { model: "#tabModel", pose: "#tabPose", prepare: "#tabPrepare", preview: "#tabPreview" }[stage];
+    if (sliced) {
+      await page.locator("#slice").click();
+      await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
+    }
+    const tab = { model: "#tabModel", pose: "#tabPose", prepare: "#tabPrepare", preview: "#tabPreview", gcode: "#tabGcode" }[stage];
     await page.locator(tab).click();
     await expect(page.locator(tab)).toHaveAttribute("aria-selected", "true");
-    expect(await where(page)).toEqual({ stage, selected: "Box 2" });
+    await expectWhere(page, { stage, selected: "Box 2" });
     const armBefore = stage === "pose" ? (await posedBoxes(page)).obj_2! : [];
     const plate = page.locator("#prepare");
     await expect(plate).toHaveAttribute("data-plate-objects", "4");
 
     // solid_new: a new part, at the bed's centre as MCP places one.
-    const post = { ...row("obj_3", "MCP post", 0), centered: true, modelPose: { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] } };
+    const post = { ...row("obj_3", "MCP post", 0), centered: true, modelPose: { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] }, placedByDefault: true };
     await emit(page, { tool: "solid_new", session: "s1", seq: 2, ok: true, objectId: "obj_3", plate: [base, armRow(0), post], meshes, modelHistories: { obj_3: before } });
     expect((await receipt(page, 2)).outcome).toBe("applied");
     await expect(page.locator(tab)).toHaveAttribute("aria-selected", "true");
-    expect(await where(page), "after solid_new").toEqual({ stage, selected: "Box 2" });
+    await expectWhere(page, { stage, selected: "Box 2" }, "after solid_new");
     await expect(plate).toHaveAttribute("data-plate-objects", "5");
 
     // model_place {object: MCP arm, angle: 30}: the arm turns on its hinge.
     await emit(page, { tool: "model_place", session: "s1", seq: 3, ok: true, objectId: "obj_2", plate: [base, armRow(30), post], assemblies: arm(30) });
     expect((await receipt(page, 3)).outcome).toBe("applied");
     await expect(page.locator(tab)).toHaveAttribute("aria-selected", "true");
-    expect(await where(page), "after model_place").toEqual({ stage, selected: "Box 2" });
+    await expectWhere(page, { stage, selected: "Box 2" }, "after model_place");
 
     // The view the person is in shows the change.
     if (stage === "pose") {
@@ -401,7 +412,10 @@ for (const stage of ["model", "pose", "prepare", "preview"] as const) {
     } else if (stage === "model") {
       await expect(page.locator("#modelBody")).toBeVisible();
     } else {
-      await expect(page.locator("#previewBody")).toBeVisible();
+      // Preview and G-code: the slice on screen is marked out of date, nothing else.
+      await expect(page.locator(stage === "preview" ? "#previewBody" : "#tabGcode")).toBeVisible();
+      await expect(page.locator("#export")).toHaveAttribute("data-slice", "first");
+      if (stage === "preview") await expect(page.locator("#staleChip")).toBeVisible();
     }
     expect((await context(page)).humanChanges).toEqual([]);
     expect(warnings).toEqual([]);
@@ -420,11 +434,13 @@ test("new MCP parts dropped on the person's parts take free plate space; the per
   const ident = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
   const post = { ...row("obj_3", "MCP post", 0), centered: true, modelPose: ident };
   const beam = { ...row("obj_4", "MCP beam", 0), centered: true, modelPose: ident };
-  await emit(page, { tool: "solid_new", session: "s1", seq: 2, ok: true, objectId: "obj_3", plate: [base, armRow(0), post], meshes });
+  // solid_new marks the part it made on its default spot; only such a part is parked.
+  const made = <T extends object>(part: T) => ({ ...part, placedByDefault: true });
+  await emit(page, { tool: "solid_new", session: "s1", seq: 2, ok: true, objectId: "obj_3", plate: [base, armRow(0), made(post)], meshes });
   const first = await receipt(page, 2) as Receipt & { parked?: { object: string; name: string; offset: { x: number; y: number; z: number } }[] };
   expect(first.outcome).toBe("applied");
   expect(first.parked?.map((row) => [row.object, row.name])).toEqual([["obj_3", "MCP post"]]);
-  await emit(page, { tool: "solid_new", session: "s1", seq: 3, ok: true, objectId: "obj_4", plate: [base, armRow(0), post, beam], meshes });
+  await emit(page, { tool: "solid_new", session: "s1", seq: 3, ok: true, objectId: "obj_4", plate: [base, armRow(0), post, made(beam)], meshes });
   const second = await receipt(page, 3) as typeof first;
   expect(second.parked?.map((row) => row.object)).toEqual(["obj_4"]);
 
@@ -452,6 +468,34 @@ test("new MCP parts dropped on the person's parts take free plate space; the per
   expect(moved.parked).toBeUndefined();
   expect(await plateCentre(page, "obj_3")).toEqual(box1);
   await expect(page.locator("#plateOverlap")).toContainText("Box 1 overlaps MCP post");
+  expect(warnings).toEqual([]);
+});
+
+// Review of #983: the window parked any part it had not seen that landed on the person's, so a saved project's layout
+// was rewritten because a box of the person's stood there. Only a part a tool just made on MCP's default spot moves.
+test("a saved layout MCP opens, and a duplicate, keep MCP's places over the person's parts; the overlap is said", async ({ page }) => {
+  const warnings = tandemWarnings(page);
+  await openWithBridge(page);
+  const { base, armRow } = await personAndMcp(page);
+  const box1 = await plateCentre(page, "p_1");
+  const ident = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
+  // project_open: a saved part stands on the bed's centre, where the person's Box 1 is. It keeps its saved place.
+  const saved = { ...row("obj_5", "Saved lid", 0), centered: true, modelPose: ident };
+  await emit(page, { tool: "project_open", session: "s1", seq: 2, ok: true, objectId: "obj_5", plate: [base, armRow(0), saved], meshes });
+  const opened = await receipt(page, 2) as Receipt & { parked?: unknown[] };
+  expect(opened.outcome).toBe("applied");
+  expect(opened.parked).toBeUndefined();
+  expect(await plateCentre(page, "obj_5")).toEqual(box1);
+  // object_duplicate: the copy stands where the original does (the window's own duplicate keeps the pose too).
+  await emit(page, { tool: "object_duplicate", session: "s1", seq: 3, ok: true, objectId: "obj_6", plate: [base, armRow(0), saved, { ...saved, object: "obj_6", name: "Saved lid 2" }], meshes });
+  const copied = await receipt(page, 3) as typeof opened;
+  expect(copied.outcome).toBe("applied");
+  expect(copied.parked).toBeUndefined();
+  expect(await plateCentre(page, "obj_6")).toEqual(box1);
+  // A new part from an older server, which does not mark its default spot, is not moved either.
+  await emit(page, { tool: "solid_new", session: "s1", seq: 4, ok: true, objectId: "obj_7", plate: [base, armRow(0), saved, { ...saved, object: "obj_6", name: "Saved lid 2" }, { ...row("obj_7", "Old post", 0), centered: true, modelPose: ident }], meshes });
+  expect(((await receipt(page, 4)) as typeof opened).parked).toBeUndefined();
+  await expect(page.locator("#plateOverlap")).toContainText("Box 1 overlaps Saved lid");
   expect(warnings).toEqual([]);
 });
 

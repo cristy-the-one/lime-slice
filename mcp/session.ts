@@ -104,6 +104,9 @@ const HANDLERS: Record<string, ToolHandler> = {
   tools_enable: (s, input) => s.toolsEnable(input),
 };
 
+/** Tools that put a new part on MCP's default spot when no place is given: its row says so (`placedByDefault`). */
+const DEFAULT_PLACE_TOOLS: ReadonlySet<string> = new Set(["solid_new", "mesh_import", "model_build"]);
+
 export class Session {
   readonly objects: PlateObject[] = [];
   selected = "";
@@ -777,6 +780,13 @@ export class Session {
     };
     const said: BridgeLeftOut[] = [];
     let budget = this.bridgeMeshBudget;
+    // The part this call made on MCP's default spot (the bed's centre, no place given): the only kind the window may
+    // move off the person's parts (`placedByDefault`). A part from a saved project, a resend, a duplicate, a split or a
+    // redo keeps the place MCP sends, and so does any part on a plate link.
+    const made = DEFAULT_PLACE_TOOLS.has(name) && value.ok === true && typeof value.object === "string" ? value.object : null;
+    const byDefault = (row: PlateObject) => row.id === made && !ctx.objectIds.has(row.id) && row.centered && row.scale === 1
+      && row.offset.x === 0 && row.offset.y === 0 && row.offset.z === 0 && row.orient.every((value, at) => value === (at % 4 === 0 ? 1 : 0))
+      && !row.chain && !this.objects.some((other) => other.chain?.parent === row.id);
     for (const row of this.objects) {
       const shown = this.shownMesh(row);
       const sentBefore = ctx.rowHash.get(row.id);
@@ -795,6 +805,7 @@ export class Session {
         ...(row.frame === "part" ? { frame: row.frame } : {}),
         glass: row.glass === true,
         ...(row.sim ? { sim: structuredClone(row.sim) } : {}),
+        ...(byDefault(row) ? { placedByDefault: true } : {}),
       };
       if (!shown) {
         if (plateSnapshot) leave(row, "no-shape", "no-shape");

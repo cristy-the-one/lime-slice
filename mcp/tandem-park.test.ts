@@ -6,7 +6,9 @@
  * Here, against a stand-in window that lays out as the window does (`bridgeParkNew`, `bridgeWithPlaces`):
  * - the session takes the window's place for each parked part, so plate_list and the next snapshot agree with it;
  * - a part MCP then places itself (object_place) keeps MCP's place, and the window takes it;
- * - a place the window chose for a part MCP has moved since is not taken.
+ * - a place the window chose for a part MCP has moved since is not taken;
+ * - only a part a tool just made on MCP's default spot is marked `placedByDefault` (review of #983): a duplicate, a
+ *   resend or a part on a plate link is not, so the window never moves it.
  */
 import { strict as assert } from "node:assert";
 import { createServer, type Server } from "node:http";
@@ -68,7 +70,8 @@ const window: Server = createServer((request, response) => {
     const result = mirrorPlate(desktop, bridgeWithPlaces(raw, keep), seen, owned);
     if (!result.applied) return;
     for (const row of result.plate) if (row.mesh) sources.set(row.id, row.mesh.source);
-    const fresh = new Set(result.plate.filter((row) => !desktop.some((old) => old.id === row.id) && result.owned.has(row.id)).map((row) => row.id));
+    const byDefault = new Set((raw.plate ?? []).filter((row) => row.placedByDefault === true).map((row) => row.object));
+    const fresh = new Set(result.plate.filter((row) => !desktop.some((old) => old.id === row.id) && result.owned.has(row.id) && byDefault.has(row.id)).map((row) => row.id));
     const theirs = new Set(result.plate.filter((row) => !result.owned.has(row.id)).map((row) => row.id));
     const parts = result.plate.map((row) => ({ id: row.id, sourcePos: sources.get(row.id)!, orient: row.orient, partScale: row.scalePercent / 100, centered: row.centered, offset: row.offset }));
     const fresher = bridgeParkNew(parts, fresh, theirs, BED, BED);
@@ -106,7 +109,9 @@ const postId = String(post.object);
 assert.equal(receiptOf(post)?.status, "applied", JSON.stringify(post.tandemReceipt));
 assert.deepEqual(receiptOf(post)?.parked?.map((row) => row.object), [postId], JSON.stringify(post.tandemReceipt));
 assert.match(String(receiptOf(post)?.note), /MCP post on free plate space/);
+assert.equal(sent.at(-1)!.plate!.find((row) => row.object === postId)?.placedByDefault, true, "a new solid on the default spot is marked");
 const arm = await call("solid_new", { primitive: "box", dx: 40, dy: 10, dz: 10, name: "MCP arm" });
+assert.equal(sent.at(-1)!.plate!.find((row) => row.object === postId)?.placedByDefault, undefined, "only in the snapshot that made it");
 const armId = String(arm.object);
 assert.deepEqual(receiptOf(arm)?.parked?.map((row) => row.object), [armId], JSON.stringify(arm.tandemReceipt));
 
@@ -131,6 +136,7 @@ for (const id of [postId, armId]) {
   assert.ok(near([row.offset.x, row.offset.y], [desktop.find((item) => item.id === id)!.offset.x, desktop.find((item) => item.id === id)!.offset.y]), `${id} is sent at the window's place`);
 }
 assert.equal(parked.size, 0, "the window has nothing of its own left to keep: MCP sends its places");
+const beforeMove = session.bridgePlateSeq;
 
 // --- A part MCP places itself keeps MCP's place, on the person's boxes too: object_place is MCP's explicit choice.
 const placed = await call("object_place", { object: postId, centreX: 110, centreY: 110 });
@@ -141,8 +147,35 @@ assert.ok(near([(atCentre.min[0]! + atCentre.max[0]!) / 2, (atCentre.min[1]! + a
 const placedRow = (await listed()).find((row) => row.object === postId)!;
 assert.ok(near([(placedRow.bboxMm.min[0]! + placedRow.bboxMm.max[0]!) / 2, (placedRow.bboxMm.min[1]! + placedRow.bboxMm.max[1]!) / 2], [110, 110]));
 
+// --- A duplicate keeps MCP's place, on the person's Box 1 too (the app's own duplicate keeps the pose as well).
+assert.equal((await call("model_commit", { object: postId })).ok, true);
+const copy = await call("object_duplicate", { object: postId });
+assert.equal(copy.ok, true, JSON.stringify(copy));
+const copyId = String((copy.objects as string[])[0]);
+assert.equal(sent.at(-1)!.plate!.find((row) => row.object === copyId)?.placedByDefault, undefined);
+assert.equal(receiptOf(copy)?.parked, undefined, "a duplicate is not parked");
+assert.ok(theirBoxes().some((box) => overlap(bounds(desktop.find((row) => row.id === copyId)!), box)), "it stays where MCP put it");
+
+// --- A part on a plate link is never marked: parking it alone would split it from its parent (relink moves it back).
+const linked = await call("solid_new", { primitive: "box", dx: 10, dy: 10, dz: 10, name: "Linked" });
+const linkedId = String(linked.object);
+// (The window parked it off Box 1 and MCP took that place; back on the default spot for these checks.)
+Object.assign(session.find(linkedId)!, { centered: true, offset: { x: 0, y: 0, z: 0 } });
+session.find(linkedId)!.chain = { parent: armId, offset: [0, 0, 0], turn: [...ID_MATRIX] as Mat3 };
+const book = { ...session.bridgeBook(), objectIds: new Set<string>() };
+const rebuilt = session.buildBridge("solid_new", {}, { ok: true, object: linkedId }, 999, book).payload.plate as { object: string; placedByDefault?: boolean }[];
+assert.equal(rebuilt.find((row) => row.object === linkedId)?.placedByDefault, undefined, "a linked child is not marked");
+session.find(linkedId)!.chain = undefined;
+session.find(armId)!.chain = { parent: linkedId, offset: [0, 0, 0], turn: [...ID_MATRIX] as Mat3 };
+const asParent = session.buildBridge("solid_new", {}, { ok: true, object: linkedId }, 999, book).payload.plate as { object: string; placedByDefault?: boolean }[];
+assert.equal(asParent.find((row) => row.object === linkedId)?.placedByDefault, undefined, "nor a part another is linked to");
+session.find(armId)!.chain = undefined;
+const unlinked = session.buildBridge("solid_new", {}, { ok: true, object: linkedId }, 999, book).payload.plate as { object: string; placedByDefault?: boolean }[];
+assert.equal(unlinked.find((row) => row.object === linkedId)?.placedByDefault, true, "unlinked, it is");
+assert.equal(receiptOf(linked)?.parked?.[0]?.object, linkedId, "and the new solid itself was parked off Box 1");
+
 // --- A place the window chose for a part MCP moved since that snapshot is not taken: MCP's later move stands.
-const stale = session.tandemParked(session.bridgePlateSeq - 1, [{ object: postId, name: "MCP post", offset: { x: 1, y: 2, z: 0 } }]);
+const stale = session.tandemParked(beforeMove, [{ object: postId, name: "MCP post", offset: { x: 1, y: 2, z: 0 } }]);
 assert.deepEqual(stale, []);
 assert.deepEqual(session.tandemParked(9999, [{ object: postId, name: "MCP post", offset: { x: 1, y: 2, z: 0 } }]), [], "an unknown snapshot takes nothing");
 

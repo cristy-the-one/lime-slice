@@ -57,6 +57,7 @@
       ]
      },
      "glass": false,
+     "placedByDefault": true,
      "meshHash": "10b2591838efc27d"
     }
    ],
@@ -194,6 +195,7 @@
       ]
      },
      "glass": false,
+     "placedByDefault": true,
      "meshHash": "dc4870f78b83df48"
     }
    ],
@@ -373,6 +375,7 @@
       ]
      },
      "glass": false,
+     "placedByDefault": true,
      "meshHash": "ca6a31748e85dd85"
     }
    ],

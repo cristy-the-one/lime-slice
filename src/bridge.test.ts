@@ -378,6 +378,12 @@ check("live: the undo step is named for MCP's change and the part, with no vendo
   check("a new part clear of the person's keeps MCP's place", bridgeParkNew([box1, at("obj_3", 10, 150)], new Set(["obj_3"]), new Set(["p1"]), bed, bed).size === 0);
   check("a part the window had already is never moved", bridgeParkNew([box1, at("obj_4", 95, 100)], new Set(), new Set(["p1"]), bed, bed).size === 0);
   check("MCP's own parts on each other stay as MCP laid them out", bridgeParkNew([box1, centred("obj_5"), centred("obj_6")].map((part, n) => n === 0 ? at("p1", 10, 10) : part), new Set(["obj_5", "obj_6"]), new Set(["p1"]), bed, bed).size === 0);
+  // Review of #983: when no spot on the bed is free, the fallback beyond the last part was taken, and MCP's own slice
+  // then had its part off the bed. Now the part stays at MCP's place, overlapping, and is not reported as parked.
+  const small = 60;
+  const full = [at("p1", 0, 0, 30), at("p2", 30, 0, 30), at("p3", 0, 30, 30), at("p4", 30, 30, 30), centred("obj_7")].map((part) => ({ ...part, sourcePos: part.id === "obj_7" ? cube(20) : cube(30) }));
+  check("a full plate parks nothing", bridgeParkNew(full, new Set(["obj_7"]), new Set(["p1", "p2", "p3", "p4"]), small, small).size === 0);
+  check("a part larger than the bed parks nothing", bridgeParkNew([at("p1", 95, 100), { ...centred("obj_8"), sourcePos: cube(300) }], new Set(["obj_8"]), new Set(["p1"]), bed, bed).size === 0);
   // The places the window chose ride over MCP's rows, so the mirror keeps them until MCP sends them itself.
   const message: BridgeMessage = { tool: "solid_new", session: "s", seq: 3, ok: true, plate: [{ ...row("obj_1", "h"), centered: true }, row("obj_9", "h", 40)] };
   const placed = bridgeWithPlaces(message, new Map([["obj_1", { x: 12, y: 13, z: 0 }]]));
