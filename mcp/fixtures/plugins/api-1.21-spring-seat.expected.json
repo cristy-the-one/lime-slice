@@ -1,0 +1,113 @@
+{
+  "run": {},
+  "api": "1.21",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 40,
+        "dy": 40,
+        "dz": 10,
+        "centre": [
+          0,
+          0,
+          5
+        ]
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "cylinder",
+        "radius": 10,
+        "height": 4,
+        "centre": [
+          0,
+          0,
+          33
+        ]
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "part",
+        "partKind": "spring",
+        "wire": 1.8,
+        "diameter": 15,
+        "coils": 5.5,
+        "ends": "closed-ground",
+        "freeLength": 24,
+        "name": "Corpus spring"
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "to": "obj_1",
+        "x": 0,
+        "y": 0,
+        "z": 0,
+        "turnX": 0,
+        "turnY": 0,
+        "turnZ": 0
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "joint": {
+          "kind": "slide",
+          "pivot": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            -1
+          ]
+        }
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_3",
+        "spring": {
+          "from": "obj_1",
+          "fromAt": [
+            0,
+            0,
+            10
+          ],
+          "to": "obj_2",
+          "toAt": [
+            0,
+            0,
+            31
+          ]
+        }
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-20,-20,0],\"size\":[40,40,10],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null"
+  ],
+  "fingerprint": {
+    "volumeMm3": 16000,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "lengthMm": 21,
+    "minInstalledMm": 17.53,
+    "rateNPerMm": 8.809097142857144
+  },
+  "log": []
+}
