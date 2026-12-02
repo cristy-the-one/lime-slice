@@ -16,7 +16,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { resolveSpring, springMesh } from "../src/model-spring.ts";
+import { resolveSpring, springMesh, springRootAt } from "../src/model-spring.ts";
+import { decodeSolid } from "../src/model-reply.ts";
+import { newSolidRequest } from "../src/model-request.ts";
+import type { PrimitiveSpec } from "../src/model-primitive.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { Session } from "./session.ts";
 
@@ -330,6 +333,34 @@ if ("reason" in resolved) {
       `two-way mesher/kernel within ${CHORD_BOUND_MM} mm at L=${length} mm`,
       kernelPos.length > 0 && devMtoK <= CHORD_BOUND_MM && devKtoM <= CHORD_BOUND_MM,
       `mesher->kernel=${devMtoK.toFixed(4)} mm, kernel->mesher=${devKtoM.toFixed(4)} mm`,
+    );
+  }
+
+  // 6. The app's own path to a spring at a length (src/app/model/assembly.ts springSolidAt, which Measure and the
+  // window's assembly exports use): its request (newSolidRequest of springRootAt) on the real kernel, read by the app's
+  // decodeSolid, is a solid in the frame the mesher draws in: standing on z = 0, centred on the axis, the length tall,
+  // within the same chord bound both ways.
+  for (const length of [21, 14]) {
+    const key = `app-spring-at-${length}`;
+    const raw = JSON.parse(await session.engine.modelTree(JSON.stringify(newSolidRequest(key, springRootAt(resolved.params, length) as unknown as PrimitiveSpec, 0.01)))) as Record<string, unknown>;
+    await session.engine.modelTree(JSON.stringify({ call: "close", key }));
+    const solid = decodeSolid(raw);
+    if (typeof solid === "string") {
+      check(`decodeSolid reads the kernel's spring at L=${length}`, false, solid);
+      continue;
+    }
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < solid.positions.length; i += 1) {
+      min[i % 3] = Math.min(min[i % 3]!, solid.positions[i]!);
+      max[i % 3] = Math.max(max[i % 3]!, solid.positions[i]!);
+    }
+    const mesherPos = springMesh(resolved.params, length);
+    const devMtoK = directedMaxDeviation(mesherPos, solid.positions, 9);
+    const devKtoM = directedMaxDeviation(solid.positions, mesherPos, 9);
+    check(
+      `the app's spring request at L=${length}, read by decodeSolid, stands on z = 0 in the mesher's frame`,
+      Math.abs(min[2]!) < 0.02 && Math.abs(max[2]! - length) < 0.02 && Math.abs(min[0]! + max[0]!) < 0.1 && Math.abs(min[1]! + max[1]!) < 0.1 && devMtoK <= CHORD_BOUND_MM && devKtoM <= CHORD_BOUND_MM,
+      show({ min, max, devMtoK, devKtoM }),
     );
   }
 }

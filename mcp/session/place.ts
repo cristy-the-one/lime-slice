@@ -12,6 +12,8 @@ import { boundsOf } from "../../src/mesh-place.ts";
 import { linkEdit, placeEdit, placeManyEdit, type AssemblyEdit, type AssemblyPart, type AssemblyRefusal, type AssemblyWorld } from "../../src/assembly-edit.ts";
 import { memberFields, readAssemblies, rootOf, samePose, solveAssembly, turnsOnPlate, withCouplings, type Assembly, type Member, type MemberExprs } from "../../src/assembly.ts";
 import { type PlateObject, resolvePartRef, shownName } from "./shared.ts";
+import { seatedSpringLength, springParamsOfTree } from "../../src/pose-springs.ts";
+import { seatedSpringMeshAt as springMeshAt } from "./model.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, type Refusal } from "../refusals.ts";
 
@@ -27,9 +29,9 @@ function assemblyWorld(this: Session, self?: PlateObject): AssemblyWorld {
     parts: this.objects.map(partOf),
     params: this.params,
     pluginCode: (sha) => this.projectPlugins.get(sha),
-    box: (id, pose) => {
+    box: (id, pose, springLength) => {
       const part = self && id === self.id ? self : this.find(id);
-      return part ? this.assembledBox(part, pose) : null;
+      return part ? this.assembledBox(part, pose, springLength) : null;
     },
     centre: (id) => {
       const part = this.find(id);
@@ -175,10 +177,19 @@ function frameWhereMethod(this: Session, obj: PlateObject): string {
 
 /**
  * The part's box in model space, where Model draws it: its solid (or else its plate mesh) under `pose` (its model pose
- * when none is given), to 0.01 mm.
+ * when none is given), to 0.01 mm. A seated spring's box is its mesh at the length it stands at (between its seats, at
+ * its stop when blocked, at its free length when free), the length drawings, checks and exports use, not its
+ * print-length solid's: `springLength` gives that length (null: not a seated spring), else it is read from the session's
+ * assemblies where the parts stand now. plate_list, model_place's rows and model_params' moved rows all read it here.
  */
-function assembledBox(this: Session, obj: PlateObject, pose: Affine = obj.modelPose): { min: number[]; max: number[] } | null {
-  const box = obj.solid && obj.solid.positions.length >= 9
+function assembledBox(this: Session, obj: PlateObject, pose: Affine = obj.modelPose, springLength?: number | null): { min: number[]; max: number[] } | null {
+  const length = springLength !== undefined
+    ? springLength
+    : seatedSpringLength(this.assemblies, obj.id, (id) => this.find(id)?.modelPose, (id) => springParamsOfTree(this.find(id)?.tree));
+  const spring = length !== null ? springMeshAt(obj.tree, length) : null;
+  const box = spring
+    ? posedBounds(spring, pose)
+    : obj.solid && obj.solid.positions.length >= 9
     ? posedBounds(obj.solid.positions, pose)
     : posedBounds(obj.source, thenPose(seatLift(obj.seatMm), pose));
   if (!box) return null;

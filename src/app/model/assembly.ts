@@ -72,7 +72,9 @@ let springSerial = 0;
 /**
  * A seated spring's solid at `length` (kept just above its stop, `springRootAt`), built from its numbers in a history
  * of its own: the one build every length uses, for Measure and for assembly exports (docs/plan-spring.md S4, S5). The
- * caller closes the key (`closeSpringSolids`). A refusal is a sentence.
+ * caller closes the key (`closeSpringSolids`). A refusal is a sentence. The MCP server builds the same solid in
+ * `SpringSolids.exported` (mcp/session/model.ts) with the same request; each host keeps its own history handling, so a
+ * change to how a spring is built for export goes in both.
  */
 export async function springSolidAt(params: SpringParams, length: number, chordMm: number): Promise<{ key: string; positions: Float32Array } | string> {
   const key = `pose-spring-at-${++springSerial}`;

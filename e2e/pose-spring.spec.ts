@@ -181,8 +181,12 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   const commit = section.locator("[data-pose-action='commit-spring-seat']");
   await expect(section).toContainText("Seat a spring");
   await expect(commit).toHaveAttribute("aria-disabled", "true");
-  await expect(commit).toHaveAttribute("title", "Block is not a spring: make one with New solid → Part → Spring.");
-  await panel.locator(`[data-object='${springObj.id}']`).click();
+  // The plate has a spring part: the reason names it (not "make one"), in the tip and in a line under the heading, as
+  // Close a loop explains itself, and the spring's name there is a button that selects it.
+  await expect(commit).toHaveAttribute("title", "Block is not a spring: select Valve spring to seat it.");
+  await expect(section.locator("[data-pose-spring-hint]")).toHaveText("Block is not a spring: select Valve spring to seat it.");
+  await section.locator("[data-pose-spring-hint] [data-pose-action='select-spring']").click();
+  await expect(panel.locator(`[data-object='${springObj.id}']`)).toHaveAttribute("aria-pressed", "true");
   await expect(commit).toHaveAttribute("aria-disabled", "true");
   await expect(commit).toHaveAttribute("title", "Pick both seat points.");
   const clickLocal = async (id: string, at: readonly number[], from: readonly number[]) => {
@@ -215,6 +219,19 @@ test("a spring seated through the Joint tool follows the slide drag, stops at it
   await expect(line).toContainText("21.00 mm (3.00 mm compressed), coil gap 3.99 mm, 11.46 mm travel left (solid at 9.00 mm), 30.8 N in steel.");
   // Square seats: no lean line.
   await expect(panel.locator("[data-pose-spring-lean]")).toHaveCount(0);
+  // A seated spring has no joint: the Joint select and From contact stay, disabled, with the reason in tip and title,
+  // and From contact's "is a hinge or a slide" line is not shown for it.
+  const jointWhy = "Valve spring follows its seats: remove its seats to give it a joint.";
+  for (const control of [panel.getByLabel("Joint kind"), panel.locator("[data-pose-action='from-contact']")]) {
+    await expect(control).toHaveAttribute("aria-disabled", "true");
+    await expect(control).toHaveAttribute("title", jointWhy);
+    await expect(control).toHaveAttribute("data-tip", /\nValve spring follows its seats: remove its seats to give it a joint\.$/);
+  }
+  await expect(panel.locator("[data-pose-from-contact-note]")).toHaveCount(0);
+  // aria-disabled keeps it focusable; a choice made anyway is refused with the same sentence and drops nothing.
+  await panel.getByLabel("Joint kind").evaluate((el: HTMLSelectElement) => { el.value = "hinge"; el.dispatchEvent(new Event("change", { bubbles: true })); });
+  await expect(panel.locator("[data-pose-status]")).toContainText(jointWhy);
+  await expect(canvas).toHaveAttribute("data-spring-lengths", `{"${springObj.id}":21}`);
 
   // 4. Drag the Retainer's slide arrow down: the spring's length follows, then stops at its solid height with the
   // sentence, and the drag is one undo step.
@@ -434,4 +451,48 @@ test("the Export dialog writes a seated spring at its length, a blocked one at i
   expect(refused).toHaveLength(1);
   await expect.poll(() => closed(String(refused[0]!.key)), { message: "the refused build's history is closed" }).toBe(true);
   expect(tree.of("export").length).toBe(exportsBefore);
+});
+
+test("a parameter that moves a seat past the spring's stop says so in the window, as model_params does over MCP", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await mockModelTree(page, {
+    open: (request) => {
+      const primitive = request.primitive as PrimitiveSpec | undefined;
+      return primitive ? primitiveSolid(primitive) : primitiveSolid({ primitive: "box", origin: [0, 0, 0], size: [20, 20, 10], radius: 0, height: 0, turn: [0, 0, 0] });
+    },
+    apply: (_req, parent) => parent,
+  });
+  await page.goto("/");
+  await autoSliceOff(page);
+  const doc = await modelValveParts(page);
+  const [blockObj, retainerObj, springObj] = doc.objects as [TestObject, TestObject, TestObject];
+  blockObj.name = "Block";
+  retainerObj.name = "Retainer";
+  springObj.name = "Valve spring";
+  // The Retainer's height over the Block reads the parameter seat: 31 mm puts its underside 21 mm over the Block's top.
+  const members: Member[] = [
+    { object: blockObj.id, parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: retainerObj.id, parent: blockObj.id, offset: [0, 0, 31], turn: [0, 0, 0], exprs: { offset: [null, null, "seat"] } } as Member,
+    { object: springObj.id, parent: blockObj.id, offset: [0, 0, 10], turn: [0, 0, 0] },
+  ];
+  const assembly = { id: "asm_1", name: "Valve train", members, springs: [{ id: "spr_1", spring: springObj.id, from: { member: blockObj.id, at: [0, 0, 10] }, to: { member: retainerObj.id, at: [0, 0, 0] } }] };
+  const solved = solveAssembly(assembly, () => undefined).poses;
+  for (const obj of [blockObj, retainerObj, springObj]) obj.modelPose = solved.get(obj.id);
+  doc.assemblies = [assembly];
+  doc.parameters = { seat: 31 };
+  await page.reload();
+  await page.locator("#projectFile").setInputFiles({ name: "valve-param.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
+  await expect(page.locator("[data-assembly-head]")).toHaveCount(1, { timeout: 15_000 });
+  await page.locator(`#objectList [data-plate-select='${blockObj.id}']`).click();
+  await page.locator("#tabModel").click();
+  await page.keyboard.press("Control+Alt+p");
+  await expect(page.locator("#modelParamsMain")).toBeVisible();
+  const value = page.locator("#modelParams [data-param-value]").first();
+  // seat 16: the Retainer's underside 6 mm over the Block's top, closer than the spring's 9 mm stop. The number is the
+  // person's, so it stands, and the readout says what it did.
+  await value.fill("16");
+  await value.blur();
+  await expect(page.locator("#modelReadout")).toContainText("Valve spring is solid at 9.00 mm: its seats now stand 6.00 mm apart.");
 });

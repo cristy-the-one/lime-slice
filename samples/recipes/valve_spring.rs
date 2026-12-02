@@ -145,7 +145,11 @@ fn main() {
     // The spring between the block's top face and the retainer's underside, both on the axis.
     let seated = s.spring_seat(&spring, &block, [0.0, 0.0, seat_z], &retainer, [0.0, 0.0, retainer_z]);
     let seated = or_refuse(seated, &s);
-    let stop = seated.at("spring.stopMm").and_then(Json::as_f64).unwrap_or(solid_h);
+    // The stop as the seat's reply gives it (it can be a little above the solid height); null when the reply has none.
+    let stop = match seated.at("spring.stopMm").and_then(Json::as_f64) {
+        Some(mm) => Json::from(mm),
+        None => Json::Null,
+    };
 
     s.done_with(
         &block,

@@ -87,12 +87,14 @@ export function followAssemblyMove(id: string, pose: Affine): boolean {
 export function attachTo(child: string, parent: string): string | null {
   const name = state.plate.objects.find((obj) => obj.id === parent)?.name ?? "Assembly";
   const live = liveAssemblies();
-  // A seated spring follows its seats: it is not linked onto another part (docs/plan-spring.md §3).
+  // A seated spring follows its seats: it is not linked onto another part (docs/plan-spring.md §3). The sentence is
+  // springKeySentence's "link" one; before the solver's chunk loads it is written here, word for word, so the first chunk
+  // does not carry the spring solver.
   const childHome = assemblyOf(live, child);
   const childSeat = childHome?.springs?.find((row) => row.spring === child);
   if (childHome && childSeat) {
     const solver = springSolver();
-    return solver ? solver.keySentence(childHome, childSeat) : `${state.plate.objects.find((obj) => obj.id === child)?.name ?? child} follows its seats: key what moves them.`;
+    return solver ? solver.keySentence(childHome, childSeat) : `${state.plate.objects.find((obj) => obj.id === child)?.name ?? child} follows its seats: remove its seats before you link it.`;
   }
   const next = attached(live, child, parent, poseOf, name.replace(/\.[a-z0-9]+$/i, ""));
   if ("reason" in next) return next.reason;
@@ -249,6 +251,16 @@ function springSolver(): typeof import("./spring-solver.ts") | null {
   }).catch(() => { solverLoading = false; });
   return null;
 }
+/**
+ * The lines for seated springs a parameter change closed past their stop (MCP's `assemblyErrors` sentence), read where
+ * the parts stand now; it loads the solver's chunk when it is not in yet. Empty without a seated spring.
+ */
+export async function springParamLines(): Promise<string[]> {
+  if (!session.assemblies.some((row) => row.springs?.length)) return [];
+  solverModule ??= await import("./spring-solver.ts");
+  return solverModule.paramStopLines(liveAssemblies());
+}
+
 /** The seated springs at their lengths where they stand, or null while the solver loads (springs are then left out). */
 function currentOverrides(): ReadonlyMap<string, MeshOverride> | undefined {
   const assemblies = liveAssemblies();

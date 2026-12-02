@@ -20,7 +20,7 @@ import { gearsInTree, type WorldGear } from "./gear-pair.ts";
 import { assemblyOf, attached, DECLARED_KINDS, freshAssemblyId, jointAt, memberFields, memberPose, readJoint, reparentJoint, rerooted, rootOf, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withFound, withMember, withRootAt, withSprings, type Assembly, type Coupling, type Member, type MemberExprs } from "./assembly.ts";
 import { closeLoop, closureGapMm, removeLoop } from "./pose-loops.ts";
 import { solvePlanted, type Plant } from "./pose-plant.ts";
-import { followSpringsTurn, removeSpringSeats, seatSpring, solveSprings, springKeySentence, springMoveNotes, springNote, springParamsOfTree, springReply, springSolidWords, type SolvedSpring } from "./pose-springs.ts";
+import { followSpringsTurn, removeSpringSeats, seatSpring, solveSprings, springKeySentence, springMoveNotes, springNote, springParamsOfTree, springReply, springSolidWords, seatedSpringLength, type SolvedSpring } from "./pose-springs.ts";
 
 /** What a reply says of a part the plate does not hold. */
 export const UNKNOWN_PART = "That object is not on the plate. Call plate_list for the current handles.";
@@ -47,8 +47,12 @@ export interface AssemblyWorld {
   parts: readonly AssemblyPart[];
   /** The project's parameters, for numbers typed as expressions. */
   params: Record<string, number>;
-  /** The part's box in model space at `pose`, to 0.01 mm, as a reply shows it. */
-  box(id: string, pose: Affine): { min: number[]; max: number[] } | null;
+  /**
+   * The part's box in model space at `pose`, to 0.01 mm, as a reply shows it. `springLength` is the length a seated
+   * spring stands at in this edit (`seatedSpringLength`), whose box is its mesh at that length, not its print-length
+   * solid's; null for every other part.
+   */
+  box(id: string, pose: Affine, springLength: number | null): { min: number[]; max: number[] } | null;
   /** The centre of the part's own box, in its own frame: where reach measures from. */
   centre(id: string): Vec3 | undefined;
   /** The code of a plugin this project keeps, by its SHA-256: where a part's plugin stamp is read against. */
@@ -163,12 +167,13 @@ class Work {
   }
 
   box(part: AssemblyPart): { min: number[]; max: number[] } | null {
-    return this.world.box(part.id, this.current(part).modelPose);
+    return this.world.box(part.id, this.current(part).modelPose, seatedSpringLength(this.assemblies, part.id, this.poseOf, this.springOf));
   }
 
   /** Each member of `assembly` at its solved pose. Returns the members other than `except` that moved, with their boxes. */
   writeSolved(assembly: Assembly, except: string, includeMoved = true): { moved?: Record<string, unknown>[] } {
     const solved = solveAssembly(assembly, this.poseOf, this.world.params);
+    const solvedPose = (id: string) => solved.poses.get(id) ?? this.poseOf(id);
     const moved: Record<string, unknown>[] = [];
     for (const row of assembly.members) {
       const obj = this.find(row.object);
@@ -178,7 +183,7 @@ class Work {
       const changed = !samePose(pose, obj.modelPose);
       this.poses.set(row.object, pose);
       if (!changed || row.object === except || !includeMoved) continue;
-      const box = this.world.box(row.object, pose);
+      const box = this.world.box(row.object, pose, seatedSpringLength([assembly], row.object, solvedPose, this.springOf));
       moved.push({ object: row.object, name: obj.name, ...(box ? { assembledMm: box } : {}) });
     }
     return moved.length ? { moved } : {};
@@ -220,7 +225,7 @@ export function linkEdit(world: AssemblyWorld, input: Record<string, unknown>): 
   const childAsm = assemblyOf(w.assemblies, child.id);
   const childSpring = childAsm?.springs?.find((s) => s.spring === child.id);
   if (childAsm && childSpring) {
-    return w.done(refuse("bad-placement", springKeySentence(childAsm, childSpring, (id) => w.name(id), w.poseOf)));
+    return w.done(refuse("bad-placement", springKeySentence(childAsm, childSpring, (id) => w.name(id), w.poseOf, "link")));
   }
   const name = parent.name.replace(/\.[a-z0-9]+$/i, "") || "Assembly";
   const next = attached(w.assemblies, child.id, parent.id, w.poseOf, name);
@@ -300,7 +305,7 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   const mine = assemblyOf(assemblies, obj.id);
   const seatedSelf = mine?.springs?.find((s) => s.spring === obj.id);
   if (mine && seatedSelf && (input.to !== undefined || PLACE_KEYS.some((key) => input[key] !== undefined))) {
-    return refuse("bad-placement", springKeySentence(mine, seatedSelf, (id) => w.name(id), w.poseOf));
+    return refuse("bad-placement", springKeySentence(mine, seatedSelf, (id) => w.name(id), w.poseOf, input.to !== undefined ? "link" : "move"));
   }
   const member = mine?.members.find((row) => row.object === obj.id);
   const named = givenName(input.assembly);
@@ -731,7 +736,7 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   const original = assembly;
   const seatRow = (original.springs ?? []).find((s) => s.spring === obj.id);
   if (seatRow && input.joint === undefined) {
-    return refuse("bad-placement", springKeySentence(original, seatRow, (id) => w.name(id), w.poseOf));
+    return refuse("bad-placement", springKeySentence(original, seatRow, (id) => w.name(id), w.poseOf, input.reach !== undefined ? "move" : "key"));
   }
   let droppedSpringNote = "";
   assembly = solveAssembly(assembly, w.poseOf, w.world.params).assembly;

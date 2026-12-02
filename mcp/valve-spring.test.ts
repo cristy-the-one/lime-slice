@@ -122,6 +122,24 @@ const seat = viaLust.calls.find(([tool, args]) => tool === "model_place" && args
 check("spring_seat sends model_place {object, spring: {from, fromAt, to, toAt}}", JSON.stringify(seat) === JSON.stringify({ object: "obj_5", spring: { from: "obj_1", fromAt: [0, 0, 12], to: "obj_3", toAt: [0, 0, 33] } }), seat);
 const m = lustRun.metrics as Record<string, number> | undefined;
 check("the seat's reply is read back: its stop, 9.00 mm", m?.stopMm === 9, m);
+// The stop metric is the reply's, not the solid height again: a seat reply with no stopMm leaves it null.
+{
+  /** The sample's host, but each seat reply reaches the recipe without its stopMm. */
+  class NoStopHost extends TapHost {
+    override run(exe: string, start: Record<string, unknown>, call: RecipeCall, limits?: RecipeLimits, signal?: AbortSignal): Promise<RunOutcome> {
+      return super.run(exe, start, async (site) => {
+        const reply = await call(site);
+        const row = (reply as { result?: { spring?: Record<string, unknown> } }).result?.spring;
+        if (site.tool === "model_place" && row && typeof row === "object") delete row.stopMm;
+        return reply;
+      }, limits, signal);
+    }
+  }
+  const { session } = sessionWith(new NoStopHost({ crateDir, root: join(scratch, "host-no-stop"), lust }));
+  const run = (await session.call("recipe_run", { source: sample, name: "valve-spring-no-stop", params: fixture.params })) as Record<string, unknown>;
+  const metrics = run.metrics as Record<string, unknown> | undefined;
+  check("a seat reply with no stop gives no stop metric (the check above can fail)", run.ok === true && metrics?.stopMm === null && metrics.solidHeightMm === 9, run);
+}
 check("the mech sizing: installed 21, 14 at full lift, minimum installed 16.54, minimum working 9.54", m?.installedMm === 21 && m.atLiftMm === 14 && Math.abs(m.minInstalledMm! - 16.54) < 1e-9 && Math.abs(m.minWorkingMm! - 9.54) < 1e-9 && Math.abs(m.rateNPerMm! - 10.27728) < 1e-9, m);
 const coupled = viaLust.calls.find(([tool, args]) => tool === "model_place" && args.couple !== undefined)?.[1];
 check("the coupling names its driven part (driven, not to)", JSON.stringify(coupled?.couple) === JSON.stringify({ driven: "obj_2", kind: "ratio", ratio: 1 }), coupled);
@@ -161,16 +179,37 @@ for (const [what, corner] of [["the steepest spring the ranges allow", { lift: 1
   const r = await sessionWith(new TapHost({ crateDir, root: join(scratch, `host-${corner.wire}`), lust })).call("recipe_run", { source: sample, name: `valve-spring-${corner.wire}`, params: corner });
   check(`${what} builds`, r.ok === true, r);
 }
-const badEnds = `use lime_recipe::{mech, ops, Json, Session};
+// The mech helpers read ends the way solid_new does: trimmed, empty is closed-ground, and anything else is refused with
+// solid_new's own sentence, as a plain refusal at its line (not "The recipe panicked at line N: ..."), under lust and
+// rustc alike.
+const endsRecipe = (ends: string) => `use lime_recipe::{mech, ops, Json, Session};
 fn main() {
     let mut s = Session::start();
-    let h = mech::spring_solid_height(1.8, 5.0, "ground");
+    let h = mech::spring_solid_height(1.8, 5.0, ${JSON.stringify(ends)});
     let p = s.solid_new(ops::cuboid(h, 10.0, 2.0)).unwrap();
-    s.done_with(&p, Json::obj());
+    s.done_with(&p, Json::obj().set("h", h));
 }
 `;
-const ends = await sessionWith(new TapHost({ crateDir, root: join(scratch, "host-ends"), lust })).call("recipe_run", { source: badEnds, name: "bad-ends" });
-check("an unknown ends stops the recipe at its line with the sentence", ends.ok === false && ends.line === 4 && String(ends.reason).includes('Spring ends are "open", "closed" or "closed-ground", not "ground".'), ends);
+/** The ends recipe built by rustc against this crate, run by a host like the sample's. */
+function rustcEnds(ends: string): RustcHost | null {
+  if (lib.status !== 0) return null;
+  const src = join(scratch, `ends-${ends.trim() || "empty"}.rs`);
+  writeFileSync(src, endsRecipe(ends));
+  const out = join(scratch, `ends-${ends.trim() || "empty"}${exe}`);
+  const built = spawnSync("rustc", ["--edition", "2024", "-O", src, "--extern", `lime_recipe=${rlib}`, "-o", out], { encoding: "utf8" });
+  check(`rustc builds the ends recipe (${JSON.stringify(ends)})`, built.status === 0, built.stderr);
+  return built.status === 0 ? new RustcHost({ crateDir, root: join(scratch, `host-rustc-ends-${ends.trim() || "empty"}`), lust }, out) : null;
+}
+for (const [via, hostOf] of [["lust", (ends: string) => new TapHost({ crateDir, root: join(scratch, `host-ends-${ends.trim() || "empty"}`), lust })], ["rustc", rustcEnds]] as const) {
+  const bad = hostOf("ground");
+  const ends = bad ? await sessionWith(bad).call("recipe_run", { source: endsRecipe("ground"), name: "bad-ends" }) : { ok: false, reason: "not built" };
+  check(`${via}: an unknown ends stops the recipe at its line with solid_new's sentence, not a panic`, ends.ok === false && ends.line === 4 && ends.reason === "Spring ends are open, closed, or closed-ground.", ends);
+  for (const [given, height] of [["", 9], [" open", 10.8], ["closed ", 10.8]] as const) {
+    const host = hostOf(given);
+    const run = host ? await sessionWith(host).call("recipe_run", { source: endsRecipe(given), name: "ends" }) : { ok: false, reason: "not built" };
+    check(`${via}: ends ${JSON.stringify(given)} is read like solid_new (solid at ${height} mm)`, run.ok === true && Math.abs(Number((run.metrics as { h?: number } | undefined)?.h) - height) < 1e-9, run);
+  }
+}
 
 // --- 3. O8: seats only on parts the run made.
 {

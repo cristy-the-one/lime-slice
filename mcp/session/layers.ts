@@ -78,10 +78,15 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
     }
   }
   const solidMesh = !!obj.solid && obj.solid.positions.length >= 9;
-  const mesh = input.view === "assembly" || input.view === "print" ? this.viewMesh(obj, input.view) : fit ? posedPositions(solidMesh ? obj.solid!.positions : obj.source, solidMesh ? obj.modelPose : thenPose(seatLift(obj.seatMm), obj.modelPose)) : solidMesh ? obj.solid!.positions : this.placed(obj).positions;
+  const parts = input.view === "assembly" || input.view === "print" ? viewParts(this, obj, input.view) : null;
+  const spans = parts ? viewSpans(parts) : null;
+  const mesh = parts ? joinedPositions(parts.map((part) => part.positions)) : fit ? posedPositions(solidMesh ? obj.solid!.positions : obj.source, solidMesh ? obj.modelPose : thenPose(seatLift(obj.seatMm), obj.modelPose)) : solidMesh ? obj.solid!.positions : this.placed(obj).positions;
   const multi = input.view === "assembly" || input.view === "print";
   const looks = this.renderLooks(obj, multi ? { ...input, colours: undefined } : input, solidMesh);
   if ("reason" in looks) return refuse("bad-view", looks.reason);
+  // A seated spring at its length is a smooth tube: no edge lines along its wire's facets.
+  const smoothSpans = (spans ?? []).filter((span) => span.spring).map(({ start, end }) => ({ start, end }));
+  if (smoothSpans.length) looks.options.smoothSpans = smoothSpans;
   const warnings = [...looks.warnings];
   const rows = multi ? viewRows(this, obj, input.view as "assembly" | "print") : [obj];
   const chosen = new Map<string, [number, number, number]>();
@@ -114,19 +119,11 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
     }
   }
   if (chosen.size > 0) {
-    let start = 0;
     looks.options.partTints = [];
-    const spans = multi
-      ? rows.map((row) => {
-        const solid = row.solid && row.solid.positions.length >= 9;
-        return { id: row.id, count: (input.view === "print" ? this.placed(row).positions.length : solid ? row.solid!.positions.length : row.source.length) / 9 };
-      })
-      : [{ id: obj.id, count: mesh.length / 9 }];
-    for (const span of spans) {
-      const end = start + span.count;
+    // Each part's span in the joined mesh as it was joined: a seated spring's at its length, not its print solid's.
+    for (const span of spans ?? [{ id: obj.id, start: 0, end: mesh.length / 9, spring: false }]) {
       const rgb = chosen.get(span.id);
-      if (rgb) looks.options.partTints.push({ start, end, rgb });
-      start = end;
+      if (rgb) looks.options.partTints.push({ start: span.start, end: span.end, rgb });
     }
   }
   // A single solid is normally drawn in its own frame; fixed boxes are in model space.
@@ -220,16 +217,35 @@ function renderLooks(this: Session, obj: PlateObject, input: Record<string, unkn
  * their poses in model space. "print": every object where it prints on the bed.
  */
 function viewMesh(this: Session, obj: PlateObject, view: "assembly" | "print"): Float32Array {
-  const shown = viewRows(this, obj, view);
-  if (view === "print") return joinedPositions(shown.map((row) => this.placed(row).positions));
+  return joinedPositions(viewParts(this, obj, view).map((part) => part.positions));
+}
+
+/**
+ * Each part of a view's joined mesh, in its order: its triangles there, and whether it is a seated spring drawn at its
+ * length (its own mesh, which part tints count and the renderer draws smooth, `RenderOptions.smoothSpans`).
+ */
+function viewParts(session: Session, obj: PlateObject, view: "assembly" | "print"): { id: string; positions: Float32Array; spring: boolean }[] {
+  const shown = viewRows(session, obj, view);
+  if (view === "print") return shown.map((row) => ({ id: row.id, positions: session.placed(row).positions, spring: false }));
   // A seated spring is drawn at the length its seats give it there, not at its print length (docs/plan-spring.md §4).
-  const springs = springsAtLength(this, assemblyOf(this.liveAssemblies(), obj.id));
-  return joinedPositions(shown.map((row) => {
+  const springs = springsAtLength(session, assemblyOf(session.liveAssemblies(), obj.id));
+  return shown.map((row) => {
     const spring = springs.get(row.id);
-    if (spring?.mesh) return posedPositions(spring.mesh, spring.solved.worldPose);
+    if (spring?.mesh) return { id: row.id, positions: posedPositions(spring.mesh, spring.solved.worldPose), spring: true };
     const solid = row.solid && row.solid.positions.length >= 9;
-    return posedPositions(solid ? row.solid!.positions : row.source, solid ? row.modelPose : thenPose(seatLift(row.seatMm), row.modelPose));
-  }));
+    return { id: row.id, positions: posedPositions(solid ? row.solid!.positions : row.source, solid ? row.modelPose : thenPose(seatLift(row.seatMm), row.modelPose)), spring: false };
+  });
+}
+
+/** Triangle spans of a joined view mesh, one per part in order, with whether each is a spring drawn at its length. */
+function viewSpans(parts: readonly { id: string; positions: Float32Array; spring: boolean }[]): { id: string; start: number; end: number; spring: boolean }[] {
+  let start = 0;
+  return parts.map((part) => {
+    const end = start + part.positions.length / 9;
+    const span = { id: part.id, start, end, spring: part.spring };
+    start = end;
+    return span;
+  });
 }
 
 function viewRows(session: Session, obj: PlateObject, view: "assembly" | "print"): PlateObject[] {

@@ -2147,7 +2147,7 @@ function syncSpringCurrentLengthButton() {
   if (len && Number.isFinite(len) && len > 0) {
     btn.removeAttribute("aria-disabled");
     btn.classList.remove("is-disabled");
-    btn.dataset.tip = `Copy seated length (${len.toFixed(2)} mm) into Print length.`;
+    btn.dataset.tip = `Copy seated length (${len.toFixed(2)} mm) into Typed length.`;
   } else {
     btn.setAttribute("aria-disabled", "true");
     btn.classList.add("is-disabled");

@@ -26,6 +26,7 @@ import { clampPieces } from "../modeling/partition.ts";
 import { checkReply, historyReply, keptSide, labelBox, measureReply, splitCheck, splitKeep, type StepGroup } from "../modeling/part-reads.ts";
 import { assembledBox, frameWhere, placeOnPlate, placedBounds, type PlatePlace } from "../modeling/placing.ts";
 import { placeEdit, placeManyEdit, type AssemblyEdit, type AssemblyRefusal, type AssemblyWorld } from "../assembly-edit.ts";
+import { seatedSpringMesh } from "../pose-springs.ts";
 import { freshAssemblyId, type Assembly } from "../assembly.ts";
 import { typedView } from "../modeling/typed-view.ts";
 import { cutPlanes, MAX_SECTION_POINTS, pointsIn } from "../modeling/sections.ts";
@@ -572,7 +573,12 @@ export class AppRecipeCalls {
       assemblies: this.assemblies,
       parts: parts.map((row) => ({ id: row.id, name: row.name, modelPose: row.modelPose, ...(row.frame ? { frame: row.frame } : {}), tree: row.tree })),
       params: this.env.params ?? {},
-      box: (id, pose) => assembledBox(this.parts.get(id)?.solid?.positions, pose),
+      // A seated spring's box is its mesh at the length it stands at (src/pose-springs.ts seatedSpringLength), as MCP's.
+      box: (id, pose, springLength) => {
+        const part = this.parts.get(id);
+        const mesh = springLength !== null ? seatedSpringMesh(part?.tree, springLength) : null;
+        return assembledBox(mesh ?? part?.solid?.positions, pose);
+      },
       centre: (id) => {
         const positions = this.parts.get(id)?.solid?.positions;
         if (!positions || positions.length < 3) return undefined;

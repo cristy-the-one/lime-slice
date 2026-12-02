@@ -68,7 +68,7 @@ export interface SolvedSpring {
   minLength: number;
   pitch: number;
   coilGap: number;
-  /** Travel remaining above minimum working length (negative when below minLength), mm. */
+  /** Travel remaining above minimum working length, mm: 0 at or below it (`belowMin` then says so), never negative. */
   travelLeft: number;
   force: number;
   rate: number;
@@ -247,7 +247,9 @@ function computeOneSpring(
   const rate = springRate(params.wire, params.diameter, params.coils, params.ends, params.rate);
   const rateFrom: "steel" | "typed" = params.rate !== undefined ? "typed" : "steel";
   const force = springForce(rate, params.freeLength, length);
-  const travelLeft = length - minLength;
+  // Below the minimum working length there is no travel left: 0, not a negative number (belowMin says why). Every reply,
+  // status line and note reads it from here.
+  const travelLeft = Math.max(0, length - minLength);
   const solid = seatDistance <= stopLength + SOLID_EPS;
   const belowMin = length < minLength - 1e-6;
 
@@ -467,6 +469,23 @@ export function springSeatDepth(rows: readonly SpringSeats[], a: string, b: stri
   return params ? params.wire / 2 + MESH_TOLERANCE_MM : undefined;
 }
 
+/**
+ * The line for a spring a parameter change closed past its stop: the number is the person's, so it is not clamped back;
+ * MCP's `model_params` reports it in `assemblyErrors` and the window's Model readout says it.
+ */
+export function springSeatsStopLine(blocked: Pick<SolvedSpring, "spring" | "stopLength" | "solidHeight" | "seatDistance">, names: (id: string) => string): string {
+  return `${springSolidWords(blocked, names)}: its seats now stand ${blocked.seatDistance.toFixed(2)} mm apart.`;
+}
+
+/** Each assembly's `springSeatsStopLine` where `poseOf` stands the parts: the first spring past its stop in each. */
+export function springSeatsStopLines(assemblies: readonly Assembly[], poseOf: PoseOf, springOf: SpringSpecOf, names: (id: string) => string): string[] {
+  return assemblies.flatMap((asm) => {
+    if (!asm.springs?.length) return [];
+    const blocked = solveSprings(asm, poseOf, springOf).blocked;
+    return blocked ? [springSeatsStopLine(blocked, names)] : [];
+  });
+}
+
 /** The line a move adds for each spring whose seats it dropped because the part is no longer a spring. */
 export function droppedSpringLines(dropped: readonly string[] | undefined, names: (id: string) => string): string[] {
   return (dropped ?? []).map((id) => `Dropped spring seats on ${names(id)} because it is no longer a spring.`);
@@ -683,17 +702,32 @@ export function springDriverName(
   return driverId ? names(driverId) : null;
 }
 
-/** Plain-language refusal when someone tries to key, turn, or type the pose of a seated spring. */
+/**
+ * What the person tried to do to a seated spring, for the one sentence that refuses it:
+ * - `key`: key it in an animation, or turn or slide it (`pose_animate`, `model_place {angle | travel}`): the plan's
+ *   "Valve spring follows its seats: key Tappet." (docs/plan-spring.md §3, §9);
+ * - `move`: place it by numbers, a typed pose, a drag, the Move tool or a Reach: "…: move Tappet, or remove its seats.";
+ * - `link`: link it onto another part (`model_place {to}`, Link): "…: remove its seats before you link it.";
+ * - `joint`: give it a joint (the Joint select, From contact in Pose): "…: remove its seats to give it a joint.".
+ */
+export type SpringRefusalContext = "key" | "move" | "link" | "joint";
+
+/** The one sentence that refuses a seated spring being keyed, moved or linked by hand, in that context's words. */
 export function springKeySentence(
   assembly: Assembly,
   row: SpringSeats,
   names: (id: string) => string,
   poseOf: PoseOf = () => undefined,
+  context: SpringRefusalContext = "key",
 ): string {
+  const name = names(row.spring);
+  if (context === "link") return `${name} follows its seats: remove its seats before you link it.`;
+  if (context === "joint") return `${name} follows its seats: remove its seats to give it a joint.`;
   const driver = springDriverName(assembly, row, names, poseOf);
-  return driver
-    ? `${names(row.spring)} follows its seats: key ${driver}.`
-    : `${names(row.spring)} follows its rigid seats and cannot move.`;
+  if (context === "move") {
+    return driver ? `${name} follows its seats: move ${driver}, or remove its seats.` : `${name} follows its rigid seats: remove its seats to move it.`;
+  }
+  return driver ? `${name} follows its seats: key ${driver}.` : `${name} follows its rigid seats and cannot move.`;
 }
 
 /** Keying refusals for any seated spring in `keyed` (docs/plan-spring.md §3 & §9). */
@@ -830,6 +864,33 @@ export function springMeshForLength(
     }
   }
   return null;
+}
+
+/**
+ * The length a seated spring stands at where `poseOf` puts its seats, the length it is drawn, checked and exported at:
+ * its solved length between its seats, its free length when they stand farther apart (the free gap stays off its box),
+ * and its stop when they stand closer. Null when `id` is not a seated spring in `assemblies`. Every reported box of a
+ * seated spring (`assembledMm`) is the box at this length, not its print-length solid's.
+ */
+export function seatedSpringLength(assemblies: readonly Assembly[], id: string, poseOf: PoseOf, springOf: SpringSpecOf): number | null {
+  for (const asm of assemblies) {
+    const row = asm.springs?.find((one) => one.spring === id);
+    if (!row) continue;
+    const params = springOf(id);
+    if (!params) return null;
+    const solved = computeOneSpring(row, params, poseOf(row.from.member) ?? IDENTITY_POSE, poseOf(row.to.member) ?? IDENTITY_POSE);
+    return Math.max(solved.length, solved.stopLength);
+  }
+  return null;
+}
+
+/**
+ * The mesh a seated spring's box is read from at `length` (`seatedSpringLength`), in the spring's own frame like its
+ * solid; null when `tree` is not a spring or the length does not mesh (the caller then keeps the solid's box).
+ */
+export function seatedSpringMesh(tree: ModelTree | null | undefined, length: number, cache?: SpringMeshCache): Float32Array | null {
+  const params = springParamsOfTree(tree);
+  return params ? springMeshForLength(params, length, cache) : null;
 }
 
 /** Acute angle in degrees between the spring's axis and a picked seat face normal (0° = square). */

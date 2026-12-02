@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { jointAt, readAssemblies, solveAssembly, type Assembly, type Member } from "./assembly.ts";
 import { trainTurn } from "./gear-train.ts";
 import { applyPose, IDENTITY_POSE, type Affine } from "./model-space.ts";
-import { resolveSpring, type SpringParams } from "./model-spring.ts";
+import { resolveSpring, springMesh, SPRING_CREASE_DEG, type SpringParams } from "./model-spring.ts";
 import { newTree, type Vec3 } from "./model-tree.ts";
 import { box } from "./box-mesh.ts";
 import { moveSlide, turnHinge } from "./pose.ts";
@@ -22,16 +22,19 @@ import {
   seatTiltWarning,
   solveSprings,
   springKeyRefusals,
+  springKeySentence,
   springLeanLines,
   springMeshForLength,
   SpringMeshCache,
   springNote,
   springParamsOfTree,
   springReply,
+  springSeatsStopLines,
   springStopLength,
   touchedSprings,
 } from "./pose-springs.ts";
 import { boundsOf } from "./mesh-place.ts";
+import { sharpEdges } from "./mesh-edges.ts";
 
 function mustSpring(input: Parameters<typeof resolveSpring>[0]): SpringParams {
   const res = resolveSpring(input);
@@ -188,6 +191,28 @@ const animSample = sampleAnimation(
   ["block", "valve", "retainer", "tappet", "spring"].map((object) => ({ object, name: names(object) })),
 );
 assert.ok("issues" in animSample && animSample.issues.some((i) => i.reason === "Valve spring follows its seats: key Tappet."), JSON.stringify(animSample));
+// One helper, one sentence per context: a key or a turn keys the driver (the plan's words), a placement or a drag moves
+// it, a link removes the seats first.
+assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "key"), "Valve spring follows its seats: key Tappet.");
+assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "move"), "Valve spring follows its seats: move Tappet, or remove its seats.");
+assert.equal(springKeySentence(seated.assembly, seated.seat, names, poseOf, "link"), "Valve spring follows its seats: remove its seats before you link it.");
+
+// 6a. A parameter that moves a seat past the stop gives one line per assembly, the same in MCP and in the window.
+{
+  const lowered: Assembly = { ...seated.assembly, members: seated.assembly.members.map((m) => (m.object === "valve" ? { ...m, offset: [m.offset[0], m.offset[1], m.offset[2] - 15] as Vec3 } : m)) };
+  assert.deepEqual(springSeatsStopLines([lowered], poseOf, springOf, names), ["Valve spring is solid at 9.00 mm: its seats now stand 6.00 mm apart."]);
+  assert.deepEqual(springSeatsStopLines([seated.assembly], poseOf, springOf, names), []);
+}
+
+// 6b. Under its minimum working length a spring has no travel left: 0, never negative, in the solve and every reply.
+{
+  const short = seatSpring([baseAsm], { spring: "spring", from: "block", fromAt: [0, 0, 10], to: "retainer", toAt: [0, 0, -9.7] }, springOf, names, poseOf);
+  assert.ok(!("reason" in short), "reason" in short ? short.reason : "");
+  assert.equal(Math.round(short.solved.length * 100) / 100, 9.3);
+  assert.equal(short.solved.belowMin, true);
+  assert.equal(short.solved.travelLeft, 0);
+  assert.equal(springReply(short.solved, names).travelLeft, 0);
+}
 
 // 7. Save & reopen through readAssemblies preserves springs; missing seat member drops row
 const roundTripped = readAssemblies(
@@ -288,6 +313,7 @@ assert.equal(removed.assembly.springs, undefined);
     springKeyRefusals(rigidSeated.assembly, new Set(["spring"]), names, poseOf),
     ["Valve spring follows its rigid seats and cannot move."],
   );
+  assert.equal(springKeySentence(rigidSeated.assembly, rigidSeated.seat, names, poseOf, "move"), "Valve spring follows its rigid seats: remove its seats to move it.");
 }
 
 // 12. Seating a second spring on a seated spring is refused; two independent springs work
@@ -618,3 +644,19 @@ const meshParts: AnimationPart[] = [
 }
 
 console.log("all pose-springs unit tests passed");
+
+// The edge lines a seated spring is drawn with (Pose view, SPRING_CREASE_DEG): only its real edges, the ground ends'
+// rims on the two end planes and the wire's end faces, never the facets along its wire, which a part's 30 degree angle
+// drew as stripes (the fine mesh turns 30 degrees around the wire, the drag mesh 45).
+{
+  const params = mustSpring({ wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 });
+  for (const [what, options, around] of [["fine", {}, 12], ["drag", { perTurn: 24, aroundWire: 8 }, 8]] as const) {
+    const tube = springMesh(params, 21, options);
+    const lines = sharpEdges(tube, SPRING_CREASE_DEG);
+    let rim = 0, other = 0;
+    const onEnd = (z: number) => Math.abs(z) < 1e-3 || Math.abs(z - 21) < 1e-3;
+    for (let i = 0; i < lines.length; i += 6) if (onEnd(lines[i + 2]!) && onEnd(lines[i + 5]!)) rim += 1; else other += 1;
+    assert.ok(rim > 0 && other <= 2 * around, `${what}: ${rim} rim segments, ${other} others`);
+    assert.ok(sharpEdges(tube, 30).length / 6 > 10 * (rim + other), `${what}: a part's angle stripes the wire`);
+  }
+}

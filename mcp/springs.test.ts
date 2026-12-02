@@ -128,6 +128,14 @@ assert.equal(sprRow.travelLeft, 11.46);
 assert.equal(sprRow.force, 30.8);
 assert.equal(sprRow.rateFrom, "steel");
 assert.match(String(seated.note), /21\.00 mm, 3\.00 mm compressed \(30\.8 N in steel\)/);
+// The spring's reported box is its box at its seated length, 21 mm from the Block's top face, not its 24 mm print solid's.
+type Box = { min: number[]; max: number[] };
+const near = (a: number | undefined, b: number, tol = 0.01) => a !== undefined && Math.abs(a - b) <= tol;
+const springBoxIs = (box: Box | undefined, from: number, length: number) => !!box && near(box.min[2], from) && near(box.max[2], from + length) && near(box.max[0] - box.min[0], 16.8, 0.05);
+const seatedMoved = (seated.moved as { object: string; assembledMm?: Box }[] | undefined)?.find((row) => row.object === spring);
+assert.ok(springBoxIs(seatedMoved?.assembledMm, 10, 21), JSON.stringify(seated.moved));
+const listedBox = async () => ((await call("plate_list", {})).objects as { object: string; assembledMm?: Box }[]).find((row) => row.object === spring)?.assembledMm;
+assert.ok(springBoxIs(await listedBox(), 10, 21), JSON.stringify(await listedBox()));
 
 // 5. Drive Tappet 7 mm (valve opens -> spring closes to 14.00 mm)
 const atLift = await call("model_place", { object: "Tappet", travel: 7 });
@@ -137,11 +145,14 @@ const liftSprings = atLift.springs as Record<string, unknown>[];
 assert.equal(liftSprings.length, 1);
 assert.equal(liftSprings[0]!.length, 14);
 assert.equal(liftSprings[0]!.force, 102.8);
+assert.ok(springBoxIs(await listedBox(), 10, 14), JSON.stringify(await listedBox()));
 
 // 5b. Drive Tappet below minimum working length (travel 11.8 -> L = 9.20 mm < 9.54 mm) warns in note
 const belowMin = await call("model_place", { object: "Tappet", travel: 11.8 });
 assert.equal(belowMin.ok, true, JSON.stringify(belowMin));
 assert.match(String(belowMin.note), /under its minimum working length 9\.54 mm/);
+// Under the minimum working length there is no travel left: 0, never a negative number.
+assert.deepEqual([(belowMin.springs as Record<string, unknown>[])[0]!.travelLeft, (belowMin.springs as Record<string, unknown>[])[0]!.belowMin], [0, true]);
 
 // 6. Drive Tappet past solid height (ask for 15 mm -> clamped to 12.00 mm, L = 9.00 mm)
 const clamped = await call("model_place", { object: "Tappet", travel: 15 });
@@ -149,6 +160,10 @@ assert.equal(clamped.ok, true, JSON.stringify(clamped));
 assert.equal(clamped.stopped, "Valve spring is solid at 9.00 mm: Tappet stops at 12.00 mm.");
 const clampedSprings = clamped.springs as Record<string, unknown>[];
 assert.equal(clampedSprings[0]!.length, 9);
+assert.equal(clampedSprings[0]!.travelLeft, 0, JSON.stringify(clampedSprings[0]));
+assert.equal(clampedSprings[0]!.belowMin, true);
+// At the stop its box is its box at the stop, 9 mm.
+assert.ok(springBoxIs(await listedBox(), 10, 9), JSON.stringify(await listedBox()));
 
 // 7. Drive Tappet back to -5 mm (past free length -> stays at 24.00 mm with 2.00 mm free gap and note)
 const atFree = await call("model_place", { object: "Tappet", travel: -5 });
@@ -158,11 +173,15 @@ assert.equal(freeSprings[0]!.length, 24);
 assert.equal(freeSprings[0]!.freeGap, 2);
 assert.equal(freeSprings[0]!.force, 0);
 assert.match(String(atFree.note), /Valve spring is free: 2\.00 mm off Retainer\./);
+// Free: its box is at its free length on its from seat, with the 2 mm gap off the Retainer left out.
+assert.ok(springBoxIs(await listedBox(), 10, 24), JSON.stringify(await listedBox()));
 
 // Return Tappet to 0
 assert.equal((await call("model_place", { object: "Tappet", travel: 0 })).ok, true);
 
-// 8. Turning, sliding, or typing the pose of a seated spring is refused; placing Retainer below solid height is refused
+// 8. Turning, sliding, or typing the pose of a seated spring is refused; placing Retainer below solid height is refused.
+// A turn or a travel keeps the plan's sentence (key the driver); a placement by numbers says to move the driver or
+// remove the seats; a link says to remove the seats first (one helper, springKeySentence, one sentence per context).
 const turnSpring = await call("model_place", { object: "Valve spring", angle: 10 });
 assert.equal(turnSpring.ok, false);
 assert.equal(turnSpring.reason, "Valve spring follows its seats: key Tappet.");
@@ -173,7 +192,11 @@ assert.equal(slideSpring.reason, "Valve spring follows its seats: key Tappet.");
 
 const typeSpringPose = await call("model_place", { object: "Valve spring", z: 5 });
 assert.equal(typeSpringPose.ok, false);
-assert.equal(typeSpringPose.reason, "Valve spring follows its seats: key Tappet.");
+assert.equal(typeSpringPose.reason, "Valve spring follows its seats: move Tappet, or remove its seats.");
+
+const linkSpring = await call("model_place", { object: "Valve spring", to: "Tappet" });
+assert.equal(linkSpring.ok, false);
+assert.equal(linkSpring.reason, "Valve spring follows its seats: remove its seats before you link it.");
 
 const badNumPlace = await call("model_place", { object: "Retainer", z: -20 });
 assert.equal(badNumPlace.ok, false);
