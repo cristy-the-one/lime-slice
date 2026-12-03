@@ -519,3 +519,33 @@ needles" (1b) as the last milestone and the automatic setting (4b) asked again o
 - How a stale mark is detected cheaply after a Model edit, and how cheaply a straight-down line ending in a closed void
   is found.
 - How easily needles snap off in PETG compared with PLA, and the size of the marks.
+
+## 14. Coupon results on the IR3 V2 (2026-12-03)
+
+Three hand-made coupons, PETG, 0.4 mm nozzle, 0.2 mm layers, printed by the owner on 7.10.2. The project is
+`belt-support-coupon/belt-support-coupon.lime` in the owner's workspace (not in the repo): a 32 mm "table" with a flat
+top, a flat shelf and two ledges tilted ±20°. The helpers were separate plate objects built from Model solids.
+
+Note: the belt prints the **high-Y end first** (`s = −y·sin α + z·cos α`, `src/belt.ts`), so "first-printed edge" below
+is the +Y edge.
+
+| What was printed | Result |
+|---|---|
+| Flat undersides parallel to the belt, held only at their first-printed edge | Printed well. They need holding **only where they begin**. |
+| Descending ledge (+20°, its underside about 25° from facing straight down), 3 blades running across the belt (parallel to the layer lines) | Underside "wiggly", beads not stuck to each other. Each layer line lands either on a blade or wholly between two. |
+| Same ledge, 7 blades running **along** the belt, 1.2 to 2.5 mm apart, plus one at its first-printed edge | Not perfectly smooth, but OK. |
+| Blades with 0.8 × 0.8 mm teeth every 1.6 mm, no gap | Held, but hard to remove. |
+| Blade tops narrowed to one bead (0.4 mm), 0.4 mm contacts every 2 mm, **no gap** | "Perfect"; comes off with a little effort. |
+| The same with a **0.1 mm gap** | Worse: the descending ledge much uglier, and a line across the belt in the flat top above it (not diagnosed). |
+
+What this changes in the plan:
+
+- **Contact:** no gap, one bead wide, short contacts at about 2 mm. This confirms section 4's "no gap" rule and narrows
+  the contact.
+- **Placement on the belt:** flat faces get one row, flush with the first-printed edge, never inset (an inset of half a
+  bead left that edge's first bead in the air). Descending slopes get rows that **cross the layer lines**, along the
+  belt, about 2 mm apart. Rows parallel to the layer lines do not hold a slope.
+- **Shape:** a thin wall ("blade") printed as one bead per layer was faster than a row of cones (4.9 against 7.9 min on
+  the coupon) and did not fall over. Section 2's options should add blades beside needles.
+- The slice's unheld measure is unreliable with several objects on the plate (one plate read 600 mm against 264 mm for
+  the coupon alone); section 6 needs that fixed before Check can judge helper objects.
