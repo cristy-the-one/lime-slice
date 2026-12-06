@@ -136,6 +136,8 @@ const primitiveFields = {
   printLength: { oneOf: [{ enum: ["free"] }, { type: "number", exclusiveMinimum: 0, maximum: 10000 }], description: "Spring solid length: \"free\" (default) or mm." },
   rate: { type: "number", exclusiveMinimum: 0, maximum: 100000, description: "Optional spring rate, N/mm. Absent reports spring steel." },
   rolling: { enum: ["ball", "roller", "needle"], description: "Bearing rolling element. Default ball." },
+  form: { enum: ["nu", "nj", "nup", "n"], description: "Roller bearing ribs. Default nu." },
+  elementLength: { type: "number", exclusiveMinimum: 0, maximum: 250, description: "Roller length, mm." },
   variant: { enum: ["reference", "print"], description: "Bearing variant. Default reference." },
   shields: { enum: ["none", "both"], description: "Bearing shields. Default none." },
   cage: { type: "boolean", description: "Bearing ribbon cage. Default true." },
@@ -3627,13 +3629,18 @@ function withOpFields(problem: string, input: unknown): string {
   return fields ? `${problem} ${fields}` : problem;
 }
 
-/** R0 bearing field refusals (docs/plan-bearings.md §13 B10): no aliases for old names, and roller/needle not built yet. */
+/** Bearing field refusals (docs/plan-bearings.md §13 B10): no aliases for old names, needles not built yet, roller fields on a ball. */
 function bearingFieldRefusal(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const rec = value as Record<string, unknown>;
   if (Object.prototype.hasOwnProperty.call(rec, "balls")) return "balls is now elementCount.";
   if (Object.prototype.hasOwnProperty.call(rec, "ballDiameter")) return "ballDiameter is now elementDiameter.";
-  if (rec.rolling === "roller" || rec.rolling === "needle") return "Roller and needle bearings are not built yet.";
+  if (rec.rolling === "needle") return "Roller and needle bearings are not built yet.";
+  const roller = rec.rolling === "roller";
+  if (rec.partKind === "bearing" || rec.kind === "bearing") {
+    if (!roller && rec.form !== undefined) return "form is for roller and needle bearings.";
+    if (!roller && rec.elementLength !== undefined) return "elementLength is for roller and needle bearings.";
+  }
   return null;
 }
 

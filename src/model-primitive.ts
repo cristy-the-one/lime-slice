@@ -7,7 +7,7 @@ import { formatMm } from "./model-plane.ts";
 import { boreGhostOutline, gearGhostOutline, gearLabel, rackBack, rackGhostOutline, ringGhostOutline, ringRim, tipRadius, type GearFields } from "./model-gear.ts";
 import { holeDiameter, isShaftFit, partLabel, resolvedPart, type PartFields, type PartSpec } from "./model-part.ts";
 import { resolveSpring, springMesh } from "./model-spring.ts";
-import { bearingGhostMesh, resolveBearing, ringLayout } from "./model-bearing.ts";
+import { bearingGhostMesh, innerLandRadius, resolveBearing } from "./model-bearing.ts";
 
 // Lives in ./model-space.ts, which loads with the app (the plate places solids with it), so it need not load this module.
 export { turnCentre } from "./model-solid-op.ts";
@@ -108,6 +108,8 @@ export interface PrimitiveSpec {
   printLength?: number;
   rate?: number;
   rolling?: PartFields["rolling"];
+  form?: PartFields["form"];
+  elementLength?: number;
   variant?: PartFields["variant"];
   shields?: PartFields["shields"];
   cage?: boolean;
@@ -347,7 +349,7 @@ export function primitiveLabel(spec: PrimitiveSpec): string {
   }
 }
 
-function partSpec(spec: PrimitiveSpec): PartSpec {
+export function partSpec(spec: PrimitiveSpec): PartSpec {
   return {
     partKind: spec.partKind,
     nominal: spec.nominal,
@@ -378,6 +380,8 @@ function partSpec(spec: PrimitiveSpec): PartSpec {
     printLength: spec.printLength,
     rate: spec.rate,
     rolling: spec.rolling,
+    form: spec.form,
+    elementLength: spec.elementLength,
     variant: spec.variant,
     shields: spec.shields,
     cage: spec.cage,
@@ -460,6 +464,8 @@ export function primitiveMesh(spec: PrimitiveSpec, options: { preview?: boolean 
       if (spec.partKind === "bearing") {
         const res = resolveBearing({
           rolling: spec.rolling,
+          form: spec.form,
+          elementLength: spec.elementLength,
           nominal: spec.nominal,
           bore: spec.bore,
           diameter: spec.diameter,
@@ -477,8 +483,7 @@ export function primitiveMesh(spec: PrimitiveSpec, options: { preview?: boolean 
         if (seatFit && isShaftFit(seatFit)) {
           const pocketD = holeDiameter(res.outer, seatFit, spec.allowance ?? 0);
           if (pocketD !== null) {
-            const lay = ringLayout(res);
-            const boreD = Math.min(2 * lay.rInSh + 1, res.outer - 1);
+            const boreD = Math.min(2 * innerLandRadius(res) + 1, res.outer - 1);
             const stub = Math.max(res.width * 0.5, 3);
             const shift = (dz: number): Quad => {
               const up = (p: Vec3): Vec3 => [p[0], p[1], p[2] + dz];
