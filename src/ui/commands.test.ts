@@ -32,6 +32,7 @@ eq("fuzzy miss", fuzzyScore("xyz", "Slice"), null);
 check("fuzzy hit is positive", (fuzzyScore("sl", "Slice") ?? 0) > 0);
 check("boundary bonus beats a buried match", (fuzzyScore("s", "Slice") ?? 0) > (fuzzyScore("s", "preset") ?? 0));
 
+for (const word of ["roller", "needle", "NU", "HK"]) check(`model-new found by ${word}`, rankCommands(COMMANDS, word).some(command => command.id === "model-new"));
 const ids = COMMANDS.map((command) => command.id);
 eq("unique ids", new Set(ids).size, ids.length);
 check("Prepare has no legacy IK command", !ids.includes("tool-ik"));
