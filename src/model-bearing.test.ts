@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import needleFrequencies from "../crates/lime-model-occt/tests/fixtures/needle-frequencies.json" with { type: "json" };
 import kernelLayouts from "../crates/lime-model-occt/tests/fixtures/bearing-layouts.json" with { type: "json" };
 import {
+  NEEDLE_BEARING_TABLE,
+  needleLayout,
+  needleRow,
+  defaultBearingSeatFit,
   ALL_BEARING_ROWS,
   BEARING_DESIGNATIONS,
   BEARING_TABLE,
@@ -112,7 +117,7 @@ console.log(`derived ball diameter max relative error across 25 sourced rows: ${
   assert.ok("reason" in rollerRef && rollerRef.reason.startsWith('Unknown roller bearing size "608".'));
 
   const needleRef = resolveBearing({ nominal: "608", rolling: "needle" });
-  assert.ok("reason" in needleRef && needleRef.reason === "Roller and needle bearings are not built yet.");
+  assert.ok("reason" in needleRef && needleRef.reason === 'Unknown needle bearing size "608". Pick HK0810, NA4900, RNA4900 or custom.');
 
   const ballOk = resolveBearing({ nominal: "608", rolling: "ball" });
   assert.ok(!("reason" in ballOk) && ballOk.rolling === "ball");
@@ -125,7 +130,7 @@ type BallFixture = {
   name: string; rInBot: number; rOutBot: number; rInSh: number; rOutSh: number; dzIn: number; dzOut: number; chamfer: number;
   cageRIn: number; cageROut: number; cageZLo: number; cageZHi: number; cagePocketR: number;
 };
-const ballFixtures = kernelLayouts.filter((row) => (row as { rolling?: string }).rolling !== "roller") as unknown as BallFixture[];
+const ballFixtures = kernelLayouts.filter((row) => (row as { rolling?: string }).rolling !== "roller" && (row as { rolling?: string }).rolling !== "needle") as unknown as BallFixture[];
 assert.equal(ballFixtures.length, 3);
 for (const fx of ballFixtures) {
   const b = resolveBearing({ nominal: fx.name, shields: "none" });
@@ -288,7 +293,7 @@ for (const fx of ballFixtures) {
 // 9. R1 (§13 B10–B13): cylindrical roller bearings, NU/NJ/NUP/N 202–204.
 {
   assert.equal(ROLLER_BEARING_TABLE.length, 3, "202, 203, 204");
-  assert.equal(ALL_BEARING_ROWS.length, 28, "25 ball rows + 3 roller rows in one shared table");
+  assert.equal(ALL_BEARING_ROWS.length, 38, "25 ball rows + 3 roller rows in one shared table");
   assert.ok(BEARING_TABLE.every((row) => row.rolling === "ball"), "every ball row says rolling ball");
   assert.deepEqual(BEARING_DESIGNATIONS, BEARING_TABLE.map((row) => row.name), "the ball card lists ball rows only");
   for (const row of ROLLER_BEARING_TABLE) {
@@ -342,7 +347,7 @@ for (const fx of ballFixtures) {
   assert.equal(why({ nominal: "608", form: "nu" }), "form is for roller and needle bearings.");
   assert.equal(why({ nominal: "608", elementLength: 3 }), "elementLength is for roller and needle bearings.");
   assert.equal(why({ nominal: "NU204" }), "NU204 is a cylindrical roller bearing: use rolling: roller.");
-  assert.equal(why({ rolling: "needle", nominal: "NU204" }), "Roller and needle bearings are not built yet.");
+  assert.equal(why({ rolling: "needle", nominal: "NU204" }), 'Unknown needle bearing size "NU204". Pick HK0810, NA4900, RNA4900 or custom.');
   assert.equal(why({ rolling: "roller", nominal: "NU204", shields: "both" }), "Roller bearings have no shields here.");
   assert.ok(why({ rolling: "roller", nominal: "NU204", variant: "print" }).startsWith("Print-in-place bearings are not available yet."));
   assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 2 }), "A roller bearing needs at least 3 rollers.");
@@ -498,6 +503,103 @@ for (const fx of ballFixtures) {
   assert.ok(part !== null);
   assert.deepEqual(part.min, [-23.5, -23.5, 0]);
   assert.deepEqual(part.max, [23.5, 23.5, 14]);
+}
+
+
+
+// R2: all forms resolve, share the kernel fixture, and measure correctly on ghost meshes.
+{
+  for (const form of ["hk", "na", "rna"]) {
+    const p = resolveBearing({ rolling: "needle", form });
+    assert.ok(!("reason" in p), JSON.stringify(p));
+    assert.equal(p.form, form);
+  }
+  assert.equal(NEEDLE_BEARING_TABLE.length, 10);
+  assert.equal(needleFrequencies.length, 12);
+  for (const reading of needleFrequencies) {
+    const p = resolveBearing({ rolling: "needle", nominal: reading.nominal });
+    assert.ok(!("reason" in p), JSON.stringify(p));
+    const kin = bearingKinematics(p);
+    assert.equal(p.elementDiameter, reading.usedDiameter);
+    assert.equal(p.elementCount, reading.bpfo + reading.bpfi);
+    assert.ok(Math.abs(kin.ftfOrder-reading.ftf)<0.002, `${reading.nominal} FTF`);
+    assert.ok(Math.abs(kin.bpfoOrder-reading.bpfo)<0.002, `${reading.nominal} BPFO`);
+    assert.ok(Math.abs(kin.bpfiOrder-reading.bpfi)<0.002, `${reading.nominal} BPFI`);
+    assert.ok(!p.derived!.includes("elementDiameter") && !p.derived!.includes("elementCount"));
+    console.log(`needle ${reading.nominal}: FTF ${kin.ftfOrder.toFixed(6)}, BPFO ${kin.bpfoOrder.toFixed(6)}, BPFI ${kin.bpfiOrder.toFixed(6)}, Dw ${reading.unsnappedDiameter.toFixed(9)} -> ${p.elementDiameter}, snapped ${reading.snapped}`);
+  }
+  assert.equal(needleRow("RNA4900"), needleRow("NA4900"));
+  for (const row of NEEDLE_BEARING_TABLE) {
+    for (const form of row.forms!) {
+      const nominal = form === "rna" ? row.name.replace("NA", "RNA") : row.name;
+      const p = resolveBearing({ rolling: "needle", nominal });
+      assert.ok(!("reason" in p), JSON.stringify(p));
+      assert.equal(p.form, form);
+      assert.equal(p.bore, form === "rna" ? row.racewayDiameter : row.bore);
+      assert.equal(defaultBearingSeatFit(p), form === "hk" ? "press" : "sliding");
+      assert.ok(bearingAxialLine(p)?.startsWith("Floats along the shaft"));
+      assert.ok(p.derived!.length > 0);
+      if (row.frequencies) {
+        const k = bearingKinematics(p);
+        assert.ok(Math.abs(k.ftfOrder - row.frequencies.ftf) < 0.002);
+        assert.ok(Math.abs(k.bpfoOrder - row.frequencies.bpfo) < 0.002);
+        assert.ok(Math.abs(k.bpfiOrder - row.frequencies.bpfi) < 0.002);
+      }
+      const full = resolveBearing({ rolling: "needle", nominal, cage: false });
+      assert.ok(!("reason" in full));
+      assert.ok(full.elementCount <= Math.floor(Math.PI * bearingPitchDiameter(full) / (full.elementDiameter + 0.02)));
+      assert.ok(bearingPitchDiameter(full) * Math.sin(Math.PI / full.elementCount) >= full.elementDiameter + 0.02 - 1e-9);
+    }
+  }
+  const cases = JSON.parse(fs.readFileSync(new URL("../crates/lime-model-occt/tests/fixtures/needle-refusals.json", import.meta.url), "utf8"));
+  for (const c of cases) assert.deepEqual(resolveBearing(c.input), { reason: c.reason }, JSON.stringify(c.input));
+  const fixtures = kernelLayouts.filter(fx => (fx as { rolling?: string }).rolling === "needle");
+  assert.equal(fixtures.length, 3);
+  for (const fx of fixtures) {
+    const p = resolveBearing({ rolling: "needle", nominal: fx.name });
+    assert.ok(!("reason" in p));
+    const l = needleLayout(p), c = rollerCageLayout(l);
+    const near = (a: number, b: number) => assert.ok(Math.abs(a-b) < 1e-9, `${fx.name}: ${a} vs ${b}`);
+    for (const [key, val] of Object.entries({ raceIn:l.raceIn, raceOut:l.raceOut, ribH:l.ribH, zRace:l.zRace, chamfer:l.chamfer, corner:l.corner, innerLandR:l.innerLandR,
+      cageRIn:c.rIn, cageROut:c.rOut, cageZHalf:c.zHalf, cageWindowR:c.windowR, cageWindowHalfL:c.windowHalfL })) near(val, (fx as unknown as Record<string,number>)[key]!);
+    near(innerLandRadius(p), l.raceIn);
+    const mesh = bearingComponentMeshes(p);
+    assert.equal(mesh.innerRace.length > 0, p.form === "na");
+    const crossing = (m: Float32Array, z: number) => {
+      const radii: number[]=[];
+      for(let i=0;i<m.length;i+=9) {
+        const zs=[m[i+2]!,m[i+5]!,m[i+8]!];
+        if(zs.some(v=>v<z-1e-6) && zs.some(v=>v>z+1e-6)) for(let j=0;j<9;j+=3) radii.push(Math.hypot(m[i+j]!,m[i+j+1]!));
+      }
+      return radii;
+    };
+    assert.ok(Math.abs(Math.min(...crossing(mesh.outerRace,p.width/2))-l.raceOut)<0.01);
+    if(p.form==="na") assert.ok(Math.abs(Math.max(...crossing(mesh.innerRace,p.width/2))-l.raceIn)<0.01);
+    let radius=0,zmin=Infinity,zmax=-Infinity;
+    for(let i=0;i<mesh.ball.length;i+=3) {radius=Math.max(radius,Math.hypot(mesh.ball[i]!,mesh.ball[i+1]!));zmin=Math.min(zmin,mesh.ball[i+2]!);zmax=Math.max(zmax,mesh.ball[i+2]!);}
+    assert.ok(Math.abs(radius-p.elementDiameter/2)<1e-5 && Math.abs(zmax-zmin-p.elementLength!)<1e-5);
+    const ghost=bearingGhostMesh(p); let lo=Infinity,hi=-Infinity,maxR=0;
+    for(let i=0;i<ghost.length;i+=3) {lo=Math.min(lo,ghost[i+2]!);hi=Math.max(hi,ghost[i+2]!);maxR=Math.max(maxR,Math.hypot(ghost[i]!,ghost[i+1]!));}
+    assert.ok(Math.abs(lo)<1e-5 && Math.abs(hi-p.width)<1e-5 && Math.abs(maxR-p.outer/2)<1e-5);
+    console.log(`needle ${fx.name}: ghost matches kernel fixture; box ${p.outer} x ${p.outer} x ${p.width}; pitch ${bearingPitchDiameter(p)}; through bore ${Math.min(2*innerLandRadius(p)+1,p.outer-1)}; default ${defaultBearingSeatFit(p)}`);
+  }
+  assert.equal(bearingRowText({ partKind:"bearing", rolling:"needle", nominal:"HK0810", height:0 }), "HK0810 · 8 × 12 × 10 · 12 needles ⌀1.5 × 8.8 · runs on a ⌀8 shaft · pitch ⌀9.5 · cage 0.42× shaft · BPFO 5.05× · BPFI 6.95× · derived");
+}
+
+// The calibrated B12 coefficient reproduces the original three sourced HK counts for custom sizes.
+for (const [bore, diameter, expected] of [[8,12,12],[10,14,15],[12,16,18]]) {
+  const p = resolveBearing({ rolling: "needle", nominal: "custom", bore, diameter, width: 10 });
+  assert.ok(!("reason" in p), JSON.stringify(p));
+  assert.equal(p.elementDiameter, 1.5);
+  assert.equal(p.elementCount, expected);
+}
+
+// A small custom shaft needs the chord limit as well as B11's circumference bound.
+{
+  const full = resolveBearing({ rolling: "needle", nominal: "custom", bore: 1, diameter: 8, width: 10, cage: false });
+  assert.ok(!("reason" in full), JSON.stringify(full));
+  assert.equal(full.elementCount, 3);
+  assert.ok(bearingPitchDiameter(full) * Math.sin(Math.PI / full.elementCount) >= full.elementDiameter + 0.02);
 }
 
 console.log("model-bearing.test.ts: all assertions passed");

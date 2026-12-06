@@ -998,7 +998,7 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
     spec.rolling = value.rolling;
   }
   if (value.form !== undefined) {
-    if (value.form !== "nu" && value.form !== "nj" && value.form !== "nup" && value.form !== "n") return undefined;
+    if (value.form !== "nu" && value.form !== "nj" && value.form !== "nup" && value.form !== "n" && value.form !== "hk" && value.form !== "na" && value.form !== "rna") return undefined;
     spec.form = value.form;
   }
   if (value.variant !== undefined) {

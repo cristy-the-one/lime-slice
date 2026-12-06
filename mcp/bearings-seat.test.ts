@@ -224,4 +224,30 @@ for (const badVal of [-0.01, 0.06, "fast"]) {
   assert.ok(typeof refused.reason === "string" && refused.reason.length > 0, JSON.stringify(refused));
 }
 
+// R2: needle seats turn through MCP and preserve their form through project save/reopen.
+for (const nominal of ["HK0810", "RNA4900", "NA4900"]) {
+  const session = new Session(fakeEngine());
+  const call = (name: string, input: Record<string,unknown>) => session.call(name,input);
+  const housing = String((await call("solid_new",{primitive:"box",name:"Housing",dx:40,dy:40,dz:30})).object);
+  const made = await call("solid_new",{primitive:"part",partKind:"bearing",rolling:"needle",nominal});
+  assert.equal(made.ok,true,JSON.stringify(made));
+  const bearing = String(made.object);
+  const shaft = String((await call("solid_new",{primitive:"cylinder",name:"Shaft",radius:4,height:40})).object);
+  assert.equal((await call("model_place",{object:bearing,to:housing,x:0,y:0,z:0,assembly:"Needle spindle"})).ok,true);
+  assert.equal((await call("model_place",{object:shaft,to:housing,x:0,y:0,z:0})).ok,true);
+  const hinged = await call("model_place",{object:shaft,joint:{kind:"hinge",pivot:[0,0,0],axis:[0,0,1]}});
+  assert.equal(hinged.ok,true,JSON.stringify(hinged));
+  assert.equal((await call("model_place",{bearing:{bearing,inner:shaft}})).ok,true);
+  const turned = await call("model_place",{object:shaft,angle:765});
+  const p = resolveBearing({rolling:"needle",nominal}); assert.ok(!("reason" in p));
+  const rows = turned.bearings as Record<string,unknown>[];
+  assert.equal(rows.length,1); assert.ok(Math.abs(Number(rows[0]!.cageAngleDeg)-bearingKinematics(p).cageRatioInner*765)<0.1);
+  const saved = await call("project_save",{name:`${nominal}.lime`});assert.equal(saved.ok,true);
+  const reopened = new Session(fakeEngine());assert.equal((await reopened.call("project_open",{path:String(saved.path)})).ok,true);
+  const turn = await reopened.call("model_place",{object:shaft,angle:90}); assert.equal(turn.ok,true);
+  const again=turn.bearings as Record<string,unknown>[];
+  assert.equal(again.length,1);assert.ok(Math.abs(Number(again[0]!.cageAngleDeg)-bearingKinematics(p).cageRatioInner*90)<0.1);
+  console.log(`needle ${nominal}: MCP seat, multi-turn cage ratio and save/reopen passed`);
+}
+
 console.log("mcp/bearings-seat.test.ts: all passed");

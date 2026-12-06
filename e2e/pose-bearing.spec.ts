@@ -353,3 +353,66 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
     return moved && ratioOk;
   }).toBe(true);
 });
+
+
+test("HK0810 seats on a hinged shaft and a Turn drag drives its needle cage", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.route("**/api/health", route => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/jobs**", route => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await mockModelTree(page, { open: req => primitiveSolid(req.primitive as PrimitiveSpec), apply: (_req, parent) => parent });
+  await page.goto("/");
+  await autoSliceOff(page);
+  await page.locator("#tabModel").click();
+  await page.locator("#modelToolNew").click();
+  await page.locator('#modelPrim [data-kind="box"]').click();
+  await page.locator("#modelApply").click();
+  await expect(page.locator("#objectList .obj")).toHaveCount(1);
+  await page.locator("#modelToolNew").click();
+  await page.locator('#modelPrim [data-kind="part"]').click();
+  await page.locator("#modelPartKind").selectOption("bearing");
+  await page.locator("#modelApply").click();
+  await expect(page.locator("#objectList .obj")).toHaveCount(2);
+  await page.locator("#modelToolNew").click();
+  await page.locator('#modelPrim [data-kind="cylinder"]').click();
+  await page.locator("#modelRadius").fill("3.8");
+  await page.locator("#modelHeight").fill("30");
+  await page.locator("#modelApply").click();
+  await expect(page.locator("#objectList .obj")).toHaveCount(3);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const [file] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  const doc = JSON.parse(fs.readFileSync((await file.path())!, "utf8")) as TestDocument;
+  const [housing, bearing, shaft] = doc.objects as [TestObject, TestObject, TestObject];
+  housing.name = "Housing"; bearing.name = "HK0810"; shaft.name = "Shaft";
+  const tree = bearing.modelTree as { rootPrimitive: PrimitiveSpec };
+  tree.rootPrimitive = { primitive: "part", partKind: "bearing", rolling: "needle", form: "hk", nominal: "HK0810", origin: [0,0,0], size: [0,0,0], radius: 0, height: 0, turn: [0,0,0] };
+  const assembly = { id: "asm_1", name: "Needle spindle", members: [
+    { object: housing.id, parent: null, offset: [0,0,0], turn: [0,0,0] },
+    { object: bearing.id, parent: housing.id, offset: [40,0,0], turn: [0,0,0] },
+    { object: shaft.id, parent: housing.id, offset: [40,0,0], turn: [0,0,0], joint: { kind: "hinge", pivot: [0,0,5], axis: [0,0,1], angle: 0 } },
+  ] as Member[] };
+  const poses = solveAssembly(assembly, () => undefined).poses;
+  for (const obj of doc.objects) obj.modelPose = poses.get(obj.id);
+  doc.assemblies = [assembly];
+  await page.reload();
+  await page.locator("#projectFile").setInputFiles({ name: "needle-spindle.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
+  await expect(page.locator("[data-assembly-head]")).toHaveCount(1);
+  await page.locator("#tabPose").click();
+  const panel = page.locator("#posePanel");
+  await page.locator("[data-pose-tool='joint']").click();
+  await panel.locator(`[data-object='${bearing.id}']`).click();
+  const section = panel.locator("[data-pose-bearing='seat-section']");
+  await section.locator("[data-pose-bearing-inner]").selectOption(shaft.id);
+  await section.locator("[data-pose-action='commit-bearing-seat']").click();
+  await expect(section.locator("[data-pose-bearing-readout]")).toContainText("Cage 0.42×");
+  const readNeedle = () => page.evaluate((id) => Object.values((window as unknown as { __limePoseBearings?: Record<string, DebugBearingRow> }).__limePoseBearings ?? {}).find(row => row.bearing === id), bearing.id);
+  await expect.poll(async () => Boolean(await readNeedle())).toBe(true);
+  const before = (await readNeedle())!;
+  await panel.locator(`[data-object='${shaft.id}']`).click();
+  await dragRing(page);
+  await expect.poll(async () => {
+    const after = await readNeedle();
+    return !!after && Math.abs(after.innerAngleDeg-before.innerAngleDeg)>5 && Math.abs(after.cageAngleDeg-0.4211*after.innerAngleDeg)<0.1;
+  }).toBe(true);
+  const after = (await readNeedle())!;
+  console.log(`HK0810 Turn: inner ${after.innerAngleDeg.toFixed(6)}, cage ${after.cageAngleDeg.toFixed(6)}, expected ${(0.4211*after.innerAngleDeg).toFixed(6)}, error ${Math.abs(after.cageAngleDeg-0.4211*after.innerAngleDeg).toFixed(6)} deg`);
+});
