@@ -1164,6 +1164,10 @@ async function probeMeasured(this: Session, obj: PlateObject, input: Record<stri
 function model(this: Session, name: string, input: Record<string, unknown>): Record<string, unknown> | Promise<Record<string, unknown>> {
   if (name === "model_place" && Array.isArray(input.objects)) return this.modelPlaceMany(input);
   let requested = typeof input.object === "string" ? input.object : "";
+  if (name === "model_place" && requested === "" && input.bearing && typeof input.bearing === "object" && !Array.isArray(input.bearing)) {
+    const bRef = (input.bearing as Record<string, unknown>).bearing;
+    if (typeof bRef === "string" && bRef !== "") requested = bRef;
+  }
   if (name === "model_place" && requested !== "") {
     const resolved = resolvePartRef(this.objects, requested);
     if ("refusal" in resolved) return resolved.refusal;

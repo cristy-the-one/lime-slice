@@ -179,6 +179,21 @@ export interface Assembly {
    * solved after couplings and loops. An older app ignores the field. The project version stays 4.
    */
   springs?: SpringSeats[];
+  /**
+   * Seated ball bearings (docs/plan-bearings.md §3 B5): each bearing sits in its housing (parent, no joint)
+   * and names the inner member (shaft / gear) whose relative turn drives its balls and cage.
+   * An older app ignores the field. The project version stays 4.
+   */
+  bearings?: BearingSeat[];
+}
+
+/** A seated ball bearing in an assembly (docs/plan-bearings.md §3 B5). */
+export interface BearingSeat {
+  id: string;
+  /** The bearing part: a member of this assembly. Its parent is the housing; its outer ring moves with it. */
+  bearing: string;
+  /** The member on the bore: the shaft, or a gear on the shaft. Its inner ring moves with it. */
+  inner: string;
 }
 
 /**
@@ -502,7 +517,7 @@ export function withoutMember(assembly: Assembly, object: string, poseOf: PoseOf
     const joint = reparentJoint(member.joint, oldParent, parentPose);
     return { object: member.object, parent, ...memberFields(relativePose(parentPose, poseOf(member.object) ?? IDENTITY_POSE)), ...(joint ? { joint } : {}), ...(member.held ? { held: true as const } : {}) };
   });
-  return members.length >= 2 ? dropSpring(dropClosure(withCouplings({ ...assembly, members }, assembly.couplings?.filter((row) => !touches(row, [object]))), object), object) : null;
+  return members.length >= 2 ? dropBearing(dropSpring(dropClosure(withCouplings({ ...assembly, members }, assembly.couplings?.filter((row) => !touches(row, [object]))), object), object), object) : null;
 }
 
 /** A loop naming `gone` is dropped with that member, as a coupling that no longer fits is. */
@@ -513,6 +528,11 @@ function dropClosure(assembly: Assembly, gone: string): Assembly {
 /** A seated spring whose spring or seat member is gone is dropped with that member. */
 function dropSpring(assembly: Assembly, gone: string): Assembly {
   return withSprings(assembly, assembly.springs?.filter((row) => row.spring !== gone && row.from.member !== gone && row.to.member !== gone));
+}
+
+/** A seated bearing whose bearing or inner member is gone is dropped with that member. */
+function dropBearing(assembly: Assembly, gone: string): Assembly {
+  return withBearings(assembly, assembly.bearings?.filter((row) => row.bearing !== gone && row.inner !== gone));
 }
 
 export type Body = { body: string; fixed: boolean } | { reason: string };
@@ -634,6 +654,12 @@ export function withClosures(assembly: Assembly, closures: Closure[] | undefined
 export function withSprings(assembly: Assembly, springs: SpringSeats[] | undefined): Assembly {
   const { springs: _old, ...rest } = assembly;
   return springs && springs.length > 0 ? { ...rest, springs } : rest;
+}
+
+/** `assembly` with `bearings`, the field left out when there are none. */
+export function withBearings(assembly: Assembly, bearings: BearingSeat[] | undefined): Assembly {
+  const { bearings: _old, ...rest } = assembly;
+  return bearings && bearings.length > 0 ? { ...rest, bearings } : rest;
 }
 
 /**
@@ -962,15 +988,78 @@ function wellFormed(members: readonly Member[]): boolean {
   return reached.size === members.length;
 }
 
+/** Seated bearings a file keeps. Damaged, duplicate, or self-referencing rows are left out; missing/invalid members are dropped later. */
+function readBearings(value: unknown): BearingSeat[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: BearingSeat[] = [];
+  const seenIds = new Set<string>();
+  const seenBearings = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== "string" || !row.id || typeof row.bearing !== "string" || !row.bearing || typeof row.inner !== "string" || !row.inner) continue;
+    if (row.bearing === row.inner) continue;
+    if (seenIds.has(row.id) || seenBearings.has(row.bearing)) continue;
+    seenIds.add(row.id);
+    seenBearings.add(row.bearing);
+    out.push({ id: row.id, bearing: row.bearing, inner: row.inner });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+type BearingTreeLike = {
+  root?: { kind?: string; solid?: { primitive?: string; partKind?: string } };
+  nodes?: ReadonlyMap<number, { parent: number | null; op?: { kind?: string; primitive?: string; partKind?: string } | null }>;
+  current?: number;
+};
+
+/** Whether a model history tree's active root is a ball bearing (`partKind: "bearing"`). */
+export function isBearingTree(tree: BearingTreeLike | null | undefined): boolean {
+  if (!tree || !tree.root) return false;
+  let bearing = tree.root.kind === "primitive" && tree.root.solid?.primitive === "part" && tree.root.solid?.partKind === "bearing";
+  if (tree.nodes && typeof tree.current === "number") {
+    const chain: number[] = [];
+    for (let id: number | null = tree.current; id !== null; ) {
+      chain.push(id);
+      id = tree.nodes.get(id)?.parent ?? null;
+    }
+    chain.reverse();
+    for (const id of chain) {
+      const op = tree.nodes.get(id)?.op;
+      if (op?.kind === "root") {
+        bearing = op.primitive === "part" && op.partKind === "bearing";
+      }
+    }
+  }
+  return bearing;
+}
+
 /**
  * The assemblies a file keeps, against the objects it holds. A damaged row, or an assembly a solve could not walk, is
  * left out and does not refuse the file. A member whose object is not in the file (one an older app removed) is
  * dropped as `withoutMember` drops it, its children keeping the poses saved with them. An object already claimed by an
  * earlier assembly is dropped from a later one the same way.
  */
-export function readAssemblies(value: unknown, objects: readonly { id: string; modelPose?: Affine }[]): Assembly[] {
+export function readAssemblies(
+  value: unknown,
+  objects: readonly {
+    id: string;
+    modelPose?: Affine;
+    isBearing?: boolean;
+    tree?: BearingTreeLike | null;
+  }[],
+  isBearing?: (id: string) => boolean,
+): Assembly[] {
   if (!Array.isArray(value)) return [];
   const poseOf: PoseOf = (object) => objects.find((obj) => obj.id === object)?.modelPose ?? IDENTITY_POSE;
+  const objectIsBearing = (id: string): boolean => {
+    if (isBearing) return isBearing(id);
+    const obj = objects.find((o) => o.id === id);
+    if (!obj) return false;
+    if (obj.isBearing !== undefined) return obj.isBearing;
+    if (obj.tree !== undefined) return isBearingTree(obj.tree);
+    return true;
+  };
   const out: Assembly[] = [];
   const claimed = new Set<string>();
   for (const item of value) {
@@ -980,7 +1069,7 @@ export function readAssemblies(value: unknown, objects: readonly { id: string; m
     if (out.some((assembly) => assembly.id === row.id)) continue;
     const members = row.members.map(readMember);
     if (members.some((member) => member === null) || !wellFormed(members as Member[])) continue;
-    let assembly: Assembly | null = withSprings(withClosures(withCouplings({ id: row.id, name: row.name, members: members as Member[] }, readCouplings(row.couplings)), readClosures(row.closures)), readSprings(row.springs));
+    let assembly: Assembly | null = withBearings(withSprings(withClosures(withCouplings({ id: row.id, name: row.name, members: members as Member[] }, readCouplings(row.couplings)), readClosures(row.closures)), readSprings(row.springs)), readBearings(row.bearings));
     for (const member of members as Member[]) {
       if (!assembly) break;
       if (claimed.has(member.object) || !objects.some((obj) => obj.id === member.object)) assembly = withoutMember(assembly, member.object, poseOf);
@@ -1008,6 +1097,15 @@ export function readAssemblies(value: unknown, objects: readonly { id: string; m
         if (!have.has(row.spring) || !have.has(row.from.member) || !have.has(row.to.member)) return false;
         const member = assembly!.members.find((m) => m.object === row.spring);
         return !!member && member.parent !== null && !member.joint && !parents.has(row.spring);
+      }));
+    }
+    if (assembly.bearings) {
+      const have = new Set(assembly.members.map((member) => member.object));
+      assembly = withBearings(assembly, assembly.bearings.filter((row) => {
+        if (row.bearing === row.inner || !have.has(row.bearing) || !have.has(row.inner)) return false;
+        if (!objectIsBearing(row.bearing)) return false;
+        const member = assembly!.members.find((m) => m.object === row.bearing);
+        return !!member && !member.joint;
       }));
     }
     for (const member of assembly.members) claimed.add(member.object);

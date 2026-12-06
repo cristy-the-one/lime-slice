@@ -2164,6 +2164,16 @@ export const TOOLS: ToolSpec[] = [
             remove: { type: "boolean", description: "true drops this spring's seats." },
           },
         },
+        bearing: {
+          type: "object",
+          additionalProperties: false,
+          description: "Seat a ball bearing on a shaft ({bearing, inner}) or remove its seat ({bearing, remove: true}). guide {kind:\"pose\"}.",
+          properties: {
+            bearing: onePart({ type: "string", minLength: 1, maxLength: 64, description: "Bearing part (id or unique name)." }),
+            inner: onePart({ type: "string", minLength: 1, maxLength: 64, description: "Inner member on the bore (shaft or gear, id or unique name)." }),
+            remove: { type: "boolean", description: "true drops this bearing's seat." },
+          },
+        },
         couple: {
           type: "object",
           additionalProperties: false,

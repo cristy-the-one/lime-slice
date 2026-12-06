@@ -29,6 +29,7 @@ function assemblyWorld(this: Session, self?: PlateObject): AssemblyWorld {
     parts: this.objects.map(partOf),
     params: this.params,
     pluginCode: (sha) => this.projectPlugins.get(sha),
+    bearingUnwrap: this.bearingUnwrap,
     box: (id, pose, springLength) => {
       const part = self && id === self.id ? self : this.find(id);
       return part ? this.assembledBox(part, pose, springLength) : null;

@@ -41,6 +41,7 @@ import { autosavePath, readIdentity, sameProject, shelveAutosave, takePreviousAu
 import { withBoxAnchor, isComposite } from "../src/modeling/compose.ts";
 import { expressionMentions, isPlainNumber } from "../src/modeling/params.ts";
 import type { Assembly } from "../src/assembly.ts";
+import type { BearingUnwrapState } from "../src/pose-bearings.ts";
 import { ExprError, resolveNumbers, resolveTexts, substituteNames } from "../src/modeling/expr.ts";
 import { textsNeedingFonts, UserFontShelf } from "../src/modeling/user-fonts.ts";
 import { type CallMeta, DETACHABLE, type Job, LONG_CALLS, type PickRow, type PlateObject, type PlateSnap, type Recipe, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT, type WorkJob, changedValues, changesPlate, domainRefusal, edgePicksAsTyped, shownName, startsAsJob, stlFileName, withPicks } from "./session/shared.ts";
@@ -204,6 +205,8 @@ export class Session {
   paramText: Record<string, string | number> = {};
   /** Plate objects held at poses relative to each other, as the project file keeps them (`src/assembly.ts`). */
   assemblies: Assembly[] = [];
+  /** Session-local unwrap angles for seated bearings (seat id -> last inner angle deg). Never saved to file. */
+  readonly bearingUnwrap: BearingUnwrapState = new Map();
   /** Parts model_define stored, which an op list places with {kind: "use"}. */
   parts = new Map<string, PartDef>();
   /**
