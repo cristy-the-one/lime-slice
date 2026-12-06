@@ -1,6 +1,6 @@
 # Plan: ball bearings that turn
 
-Status: approved 2026-12-06, D1–D6 as recommended (section 11). Section 13 adds cylindrical roller and needle bearings to this round (proposed 2026-12-06, D7–D11 open). Written 2026-12-06 against `main` at `537a621a` (app 7.10.2). This is the spec an implementation
+Status: approved 2026-12-06, D1–D6 as recommended (section 11). Section 13 adds cylindrical roller and needle bearings to this round (approved 2026-12-06, D7–D11 as recommended). Written 2026-12-06 against `main` at `537a621a` (app 7.10.2). This is the spec an implementation
 follows. It answers the six questions in `CLAUDE.md` ("Where a feature goes").
 
 It is written for an ambitious implementer. Go big: real raceways, instanced balls, a bearing you can spin with your
@@ -346,7 +346,7 @@ Boundary dimensions ($d$, $D$, $B$) follow ISO 15 / `horology::bearing`. Ball co
 
 ## 13. Addendum: cylindrical roller and needle bearings
 
-Added 2026-12-06 at the owner's request ("cylindrical and needle in this round"). Same rules as the sections above.
+Added 2026-12-06 at the owner's request ("cylindrical and needle in this round"). D7–D11 approved as recommended the same day. Same rules as the sections above.
 This section only says what differs from the ball bearing. Everything it doesn't mention stays as above:
 - the seat and Make the hinge;
 - the unwrap and Spin;
