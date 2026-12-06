@@ -1611,7 +1611,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
           cage: resolved.cage,
           elementCount: resolved.elementCount,
           elementDiameter: resolved.elementDiameter,
-          ...(resolved.rolling === "roller" ? { form: resolved.form, elementLength: resolved.elementLength, axial: bearingAxialLine(resolved) } : {}),
+          ...(resolved.rolling !== "ball" ? { form: resolved.form, elementLength: resolved.elementLength, axial: bearingAxialLine(resolved) } : {}),
           pitchDiameter: kin.pitchDiameter,
           gamma: kin.gamma,
           cageRatioInner: kin.cageRatioInner,

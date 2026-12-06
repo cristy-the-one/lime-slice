@@ -24,6 +24,9 @@ import rawTable from "../crates/lime-model-occt/data/bearings.json" with { type:
 
 export type BearingRolling = "ball" | "roller" | "needle";
 /** A cylindrical roller bearing's rib layout (§13 B11). */
+export type NeedleForm = "hk" | "na" | "rna";
+export const NEEDLE_FORMS: readonly NeedleForm[] = ["hk", "na", "rna"];
+export type BearingForm = RollerForm | NeedleForm;
 export type RollerForm = "nu" | "nj" | "nup" | "n";
 export const ROLLER_FORMS: readonly RollerForm[] = ["nu", "nj", "nup", "n"];
 export type BearingVariant = "reference" | "print";
@@ -35,7 +38,7 @@ export interface BearingRow {
   /** "ball" or "roller" (§13 B12). */
   readonly rolling: BearingRolling;
   /** Roller rows: the forms this size is made in. */
-  readonly forms?: readonly RollerForm[];
+  readonly forms?: readonly BearingForm[];
   readonly bore: number;
   readonly outer: number;
   /** Shielded (ZZ) width, mm. */
@@ -52,6 +55,8 @@ export interface BearingRow {
   readonly racewayDiameter?: number;
   /** Columns the catalogue does not publish, derived as §13 B12 says. */
   readonly derived?: readonly string[];
+  readonly cupWall?: number;
+  readonly frequencies?: { ftf: number; bpfo: number; bpfi: number };
   readonly source: string;
 }
 
@@ -144,7 +149,8 @@ export interface BearingParams {
   phase: number;
   source: string;
   /** Roller bearings: the rib layout. */
-  form?: RollerForm;
+  form?: BearingForm;
+  cupWall?: number;
   /** Roller bearings: roller length Lw, mm. */
   elementLength?: number;
   /** Columns of the row that are derived, not read from a catalogue. */
@@ -206,9 +212,7 @@ function minRingWall(variant: BearingVariant): number {
 export function resolveBearing(input: BearingInput = {}): BearingParams | { reason: string } {
   const rollingStr = (input.rolling ?? "").trim() || "ball";
   if (rollingStr === "roller") return resolveRoller(input);
-  if (rollingStr === "needle") {
-    return { reason: "Roller and needle bearings are not built yet." };
-  }
+  if (rollingStr === "needle") return resolveNeedle(input);
   if (rollingStr !== "ball") {
     return { reason: "Bearing rolling element is ball, roller, or needle." };
   }
@@ -449,7 +453,7 @@ function resolveRoller(input: BearingInput): BearingParams | { reason: string } 
 
 /** What a roller bearing's form does to the shaft along its axis (§13 B13); null for a ball bearing. */
 export function bearingAxialLine(p: BearingParams): string | null {
-  if (p.rolling !== "roller") return null;
+  if (p.rolling === "ball") return null;
   if (p.form === "nj") return "Locates the shaft one way.";
   if (p.form === "nup") return "Locates the shaft both ways.";
   return "Floats along the shaft: locate the shaft with a ball bearing or a shoulder.";
@@ -457,7 +461,7 @@ export function bearingAxialLine(p: BearingParams): string | null {
 
 /** The inner ring's largest radius (its land), which a seat's through bore clears: min(2·land + 1, D − 1). */
 export function innerLandRadius(p: BearingParams): number {
-  return p.rolling === "roller" ? rollerLayout(p).innerLandR : ringLayout(p).rInSh;
+  return p.rolling === "needle" ? needleLayout(p).innerLandR : p.rolling === "roller" ? rollerLayout(p).innerLandR : ringLayout(p).rInSh;
 }
 
 /** Exact ring profile dimensions matching `build_bearing` in `crates/lime-model-occt/src/tree/part.rs`. */
@@ -777,7 +781,7 @@ export interface BearingComponentMeshes {
 }
 
 export function bearingComponentMeshes(p: BearingParams, coarse = false): BearingComponentMeshes {
-  if (p.rolling === "roller") return rollerComponentMeshes(p, coarse);
+  if (p.rolling !== "ball") return rollerComponentMeshes(p, coarse);
   const lay = ringLayout(p);
   const ringSegs = coarse ? 36 : 64;
   const grooveSegs = coarse ? 6 : 10;
@@ -802,7 +806,7 @@ export function bearingComponentMeshes(p: BearingParams, coarse = false): Bearin
 
 /** Combined triangle soup for the Model ghost preview (never asks the engine). */
 export function bearingGhostMesh(p: BearingParams, coarse = false): Float32Array {
-  const lay = p.rolling === "roller" ? rollerLayout(p) : ringLayout(p);
+  const lay = p.rolling === "needle" ? needleLayout(p) : p.rolling === "roller" ? rollerLayout(p) : ringLayout(p);
   const comps = bearingComponentMeshes(p, coarse);
   const totalLen =
     comps.innerRace.length +
@@ -1013,9 +1017,9 @@ function buildWindowCageMesh(p: BearingParams, lay: RollerLayout, cl: RollerCage
 }
 
 function rollerComponentMeshes(p: BearingParams, coarse: boolean): BearingComponentMeshes {
-  const lay = rollerLayout(p);
+  const lay = p.rolling === "needle" ? needleLayout(p) : rollerLayout(p);
   const ringSegs = coarse ? 36 : 64;
-  const innerRace = buildRevolvedMesh(rollerInnerProfile(lay), ringSegs);
+  const innerRace = p.rolling === "needle" && p.form !== "na" ? new Float32Array() : buildRevolvedMesh(rollerInnerProfile(lay), ringSegs);
   const outerRace = buildRevolvedMesh(rollerOuterProfile(lay), ringSegs);
   const washer = lay.washer ? buildRevolvedMesh(rollerWasherProfile(lay), ringSegs) : null;
   const ball = buildRevolvedMesh(rollerProfile(lay, coarse ? 2 : 4), coarse ? 16 : 24);
@@ -1023,3 +1027,84 @@ function rollerComponentMeshes(p: BearingParams, coarse: boolean): BearingCompon
   return { innerRace, outerRace, ball, shields: null, cage, washer };
 }
 
+
+
+/** Needle rows share one NA row between its NA and RNA designations. */
+export const NEEDLE_BEARING_TABLE: readonly BearingRow[] = ALL_BEARING_ROWS.filter(row => row.rolling === "needle");
+export function needleDesignation(name: string | undefined): { form: NeedleForm; size: string } | null {
+  const match = /^(HK|RNA|NA)([0-9]+)$/i.exec((name ?? "").trim());
+  return match ? { form: match[1]!.toLowerCase() as NeedleForm, size: match[2]! } : null;
+}
+export function needleRow(name: string | undefined): BearingRow | undefined {
+  const named = needleDesignation(name);
+  const key = named ? `${named.form === "hk" ? "HK" : "NA"}${named.size}` : (name ?? "").trim().toUpperCase();
+  return NEEDLE_BEARING_TABLE.find(row => row.name === key);
+}
+/** ISO 3096:2018 table 1 diameters, mm. */
+export function derivedNeedleDiameter(available: number): number {
+  return [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6].filter(d => d <= available + 1e-9).at(-1) ?? 0;
+}
+export function defaultBearingSeatFit(p: BearingParams): "press" | "sliding" {
+  return p.rolling === "needle" && p.form === "hk" ? "press" : "sliding";
+}
+function resolveNeedle(input: BearingInput): BearingParams | { reason: string } {
+  const fail = (reason: string) => ({ reason });
+  const variant = (input.variant ?? "").trim() || "reference";
+  if (variant === "print") return fail("A printed needle is too thin to turn: use rolling: roller with variant: print.");
+  if (variant !== "reference") return fail("Bearing variant is reference or print.");
+  if (input.clearance !== undefined) return fail("Reference bearings have zero radial clearance; clearance is for the print variant.");
+  if ((input.shields ?? "none").trim() && input.shields !== undefined && input.shields.trim() !== "none") return fail("Needle bearings have no shields here.");
+  const typed = (input.form ?? "").trim().toLowerCase();
+  if (typed && !(NEEDLE_FORMS as readonly string[]).includes(typed)) return fail("A needle bearing's form is hk, na, or rna.");
+  const nominal = (input.nominal ?? "").trim() || (typed === "na" ? "NA4900" : typed === "rna" ? "RNA4900" : "HK0810");
+  const custom = nominal.toLowerCase() === "custom";
+  const named = custom ? null : needleDesignation(nominal);
+  const row = custom ? needleRow(typed === "na" || typed === "rna" ? "NA4900" : "HK0810")! : needleRow(nominal);
+  if (!row) return fail(`Unknown needle bearing size "${nominal}". Pick HK0810, NA4900, RNA4900 or custom.`);
+  if (named && typed && named.form !== typed) return fail(`${nominal} is form ${named.form}; form says ${typed}.`);
+  const form = ((named?.form ?? typed) || "hk") as NeedleForm;
+  const bore = input.bore !== undefined && input.bore > 0 ? input.bore : form === "rna" ? row.racewayDiameter! : row.bore;
+  const outer = input.diameter !== undefined && input.diameter > 0 ? input.diameter : row.outer;
+  const width = input.width !== undefined && input.width > 0 ? input.width : row.width;
+  const phase = input.phase ?? 0;
+  if (!Number.isFinite(phase)) return fail("Bearing phase must be a finite angle in degrees.");
+  if (!Number.isFinite(bore) || bore < 1 || bore > 300) return fail("Bearing bore must be between 1 and 300 mm.");
+  if (!Number.isFinite(outer) || outer < bore + 2 - 1e-9 || outer > 500) return fail(`Bearing outer diameter must be at least ${(bore + 2).toFixed(1)} mm and at most 500 mm.`);
+  if (!Number.isFinite(width) || width < 1.5 || width > 200) return fail("Bearing width must be between 1.5 and 200 mm.");
+  const fromRow = !custom && input.bore === undefined && input.diameter === undefined;
+  const fw = form !== "na" ? bore : fromRow ? row.racewayDiameter! : bore + 2 * (row.racewayDiameter! - row.bore) / 2;
+  const t = form === "hk" ? row.cupWall! : 1;
+  const typedD = input.elementDiameter !== undefined && input.elementDiameter > 0;
+  const dw = typedD ? input.elementDiameter! : fromRow ? row.elementDiameter : derivedNeedleDiameter((outer - fw) / 2 - t);
+  if (!Number.isFinite(dw) || dw < 0.5) return fail("Needle diameter must be at least 0.5 mm.");
+  const pitchDiameter = form === "na" && fromRow && row.raceway === "E" ? row.racewayDiameter! - dw : fw + dw;
+  const wall = (outer - pitchDiameter - dw) / 2;
+  if (form === "hk" && wall < 0.3 - 1e-6) return fail("A drawn cup needs at least 0.3 mm of cup wall.");
+  if (wall < 0.2 - 1e-6 || (form === "na" && (pitchDiameter - dw - bore) / 2 < 0.2 - 1e-6)) return fail("A needle bearing needs at least 0.2 mm of ring wall.");
+  const lw = input.elementLength ?? (fromRow && !typedD ? row.elementLength! : Math.floor((width - 2.4 * t + 1e-9) * 5) / 5);
+  if (!Number.isFinite(lw) || lw < 2.5 * dw - 1e-9) return fail("A needle shorter than 2.5 × its diameter is a roller: use rolling: roller.");
+  const maxL = width - 2 * (rollerRibMin(dw) + ROLLER_END_PLAY);
+  if (lw > maxL + 1e-9) return fail(`Needles of ${lw.toFixed(3)} mm do not fit the ${width.toFixed(1)} mm width less its ribs and end play: use at most ${(Math.floor(maxL * 1000) / 1000).toFixed(3)} mm.`);
+  const cage = input.cage ?? true;
+  // Circumference is B11's upper bound. The chord also keeps adjacent full-complement
+  // needles apart when a custom shaft is small compared with Dw.
+  const maxFull = Math.min(Math.floor(Math.PI * pitchDiameter / (dw + 0.02)), Math.floor(Math.PI / Math.asin(Math.min(1, (dw + 0.02) / pitchDiameter))));
+  const maxCount = cage ? Math.floor(Math.PI * pitchDiameter * 0.9 / dw) : maxFull;
+  const count = input.elementCount ?? (!cage ? maxCount : fromRow && !typedD ? row.elementCount : Math.floor(Math.PI * pitchDiameter * 0.85 / dw));
+  if (!Number.isFinite(count) || count !== Math.round(count)) return fail("Bearing needle count must be a whole number.");
+  if (count < 3) return fail("A needle bearing needs at least 3 needles.");
+  if (count > maxCount) return fail(`At most ${maxCount} needles of ${dw.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle ${cage ? "with a cage" : "without a cage"}.`);
+  const matches = !custom && fromRow && width === row.width && dw === row.elementDiameter && lw === row.elementLength && count === row.elementCount;
+  return { name: matches ? form === "hk" ? row.name : `${form.toUpperCase()}${row.name.slice(2)}` : "custom", rolling: "needle", form,
+    bore, outer, width, phase, cage, variant: "reference", shields: "none", elementCount: count, elementDiameter: dw, elementLength: lw,
+    pitchDiameter, ...(form === "hk" ? { cupWall: wall } : {}), source: matches ? row.source : "derived", derived: matches ? row.derived : undefined };
+}
+/** Needle cup/machined ring and plain NA inner sleeve; shared window cage and rounded element. */
+export function needleLayout(p: BearingParams): RollerLayout {
+  const lay = rollerLayout({ ...p, form: "nu" });
+  const outerWall = lay.rOut - lay.raceOut;
+  lay.chamfer = Math.min(Math.max(0.1, Math.min(0.3, 0.04 * p.width)), outerWall * 0.2,
+    p.form === "na" ? (lay.raceIn - lay.rBore) * 0.2 : outerWall * 0.2, (lay.halfW - lay.zRace) * 0.5);
+  lay.innerLandR = lay.raceIn;
+  return lay;
+}

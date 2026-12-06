@@ -2047,6 +2047,8 @@ struct BearingRow {
     /// Roller length Lw, mm. Roller rows only.
     #[serde(default)]
     element_length: Option<f64>,
+    #[serde(default)]
+    cup_wall: Option<f64>,
     /// Which raceway diameter the catalogue prints: "F" (inner) or "E" (outer). Roller rows only.
     #[serde(default)]
     raceway: Option<String>,
@@ -2212,9 +2214,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     match rolling {
         "ball" => {}
         "roller" => return build_roller_bearing(solid),
-        "needle" => {
-            return Err("Roller and needle bearings are not built yet.".into());
-        }
+        "needle" => return build_needle_bearing(solid),
         _ => return Err("Bearing rolling element is ball, roller, or needle.".into()),
     }
     if text_set(&solid.form) {
@@ -2932,9 +2932,28 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
         return Ok(tool);
     }
 
+    build_cylindrical_components(solid, lay, count, has_cage, phase_deg, true)
+}
+
+/// Shared one-boolean window cage and rounded cylinders for roller and needle bearings.
+fn build_cylindrical_components(
+    solid: &Solid,
+    lay: RollerLayout,
+    count: i32,
+    has_cage: bool,
+    phase_deg: f64,
+    inner_ring: bool,
+) -> Result<Shape, String> {
     let mid = turned([0.0, 0.0, lay.half_w], solid.turn);
-    let plane_origin = [solid.origin[0] + mid[0], solid.origin[1] + mid[1], solid.origin[2] + mid[2]];
-    let plane_turn = euler_of(mat_mul(turn_matrix(solid.turn), turn_matrix([90.0, 0.0, 0.0])));
+    let plane_origin = [
+        solid.origin[0] + mid[0],
+        solid.origin[1] + mid[1],
+        solid.origin[2] + mid[2],
+    ];
+    let plane_turn = euler_of(mat_mul(
+        turn_matrix(solid.turn),
+        turn_matrix([90.0, 0.0, 0.0]),
+    ));
     let revolve = |origin: [f64; 3], profile: Vec<[f64; 2]>, loops: Vec<ProfileLoop>| {
         Shape::feature(&Op::Revolve {
             op: BooleanOp::Fuse,
@@ -2951,10 +2970,24 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
     };
 
     let mut pieces: Vec<Shape> = Vec::with_capacity(count as usize + 4);
-    pieces.push(revolve(plane_origin, roller_inner_profile(&lay), Vec::new())?);
-    pieces.push(revolve(plane_origin, roller_outer_profile(&lay), Vec::new())?);
+    if inner_ring {
+        pieces.push(revolve(
+            plane_origin,
+            roller_inner_profile(&lay),
+            Vec::new(),
+        )?);
+    }
+    pieces.push(revolve(
+        plane_origin,
+        roller_outer_profile(&lay),
+        Vec::new(),
+    )?);
     if lay.washer {
-        pieces.push(revolve(plane_origin, roller_washer_profile(&lay), Vec::new())?);
+        pieces.push(revolve(
+            plane_origin,
+            roller_washer_profile(&lay),
+            Vec::new(),
+        )?);
     }
 
     // Each roller: a revolve about its own axis (parallel to the bearing's), with a corner radius at both ends.
@@ -2963,7 +2996,9 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
     let roller_loop = || ProfileLoop {
         start: [0.0, -hl],
         segments: vec![
-            ProfileSegment::Line { to: [rr - rho, -hl] },
+            ProfileSegment::Line {
+                to: [rr - rho, -hl],
+            },
             ProfileSegment::Arc {
                 through: [rr - rho + rho * s45, -hl + rho - rho * s45],
                 to: [rr, -hl + rho],
@@ -2982,8 +3017,15 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
     let mut centres: Vec<[f64; 3]> = Vec::with_capacity(count as usize);
     for k in 0..count {
         let phi = phase_rad + f64::from(k) * step;
-        let delta = turned([lay.pitch_r * phi.cos(), lay.pitch_r * phi.sin(), 0.0], solid.turn);
-        let centre = [plane_origin[0] + delta[0], plane_origin[1] + delta[1], plane_origin[2] + delta[2]];
+        let delta = turned(
+            [lay.pitch_r * phi.cos(), lay.pitch_r * phi.sin(), 0.0],
+            solid.turn,
+        );
+        let centre = [
+            plane_origin[0] + delta[0],
+            plane_origin[1] + delta[1],
+            plane_origin[2] + delta[2],
+        ];
         centres.push(centre);
         pieces.push(revolve(centre, Vec::new(), vec![roller_loop()])?);
     }
@@ -3005,20 +3047,285 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
         let mut windows: Vec<Shape> = Vec::with_capacity(centres.len());
         let down = turned([0.0, 0.0, -cl.window_half_l], solid.turn);
         for centre in &centres {
-            let base = [centre[0] + down[0], centre[1] + down[1], centre[2] + down[2]];
-            windows.push(Shape::primitive(&cylinder(base, solid.turn, cl.window_r, 2.0 * cl.window_half_l))?);
+            let base = [
+                centre[0] + down[0],
+                centre[1] + down[1],
+                centre[2] + down[2],
+            ];
+            windows.push(Shape::primitive(&cylinder(
+                base,
+                solid.turn,
+                cl.window_r,
+                2.0 * cl.window_half_l,
+            ))?);
         }
         let window_refs: Vec<&Shape> = windows.iter().collect();
         let all_windows = Shape::compound(&window_refs)?;
         let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
         let cage = Shape::made(|error| unsafe {
-            lime_tree_join(tube.raw(), all_windows.raw(), c"cut".as_ptr(), identity.as_ptr(), error)
+            lime_tree_join(
+                tube.raw(),
+                all_windows.raw(),
+                c"cut".as_ptr(),
+                identity.as_ptr(),
+                error,
+            )
         })?;
         pieces.push(cage);
     }
 
     let refs: Vec<&Shape> = pieces.iter().collect();
     Shape::compound(&refs)
+}
+
+/// Needle designations: RNA and NA share a table row; HK has its own cup row.
+fn needle_designation(name: &str) -> Option<(&'static str, String)> {
+    let upper = name.to_ascii_uppercase();
+    for (prefix, form, row_prefix) in [("RNA", "rna", "NA"), ("NA", "na", "NA"), ("HK", "hk", "HK")]
+    {
+        if let Some(size) = upper
+            .strip_prefix(prefix)
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Some((form, format!("{row_prefix}{size}")));
+        }
+    }
+    None
+}
+
+fn derived_needle_diameter(available: f64) -> f64 {
+    [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0]
+        .into_iter()
+        .filter(|d| *d <= available + 1e-9)
+        .next_back()
+        .unwrap_or(0.0)
+}
+
+fn needle_layout(
+    dimensions: (f64, f64, f64),
+    pitch_d: f64,
+    dw: f64,
+    lw: f64,
+    inner: bool,
+) -> RollerLayout {
+    let mut lay = roller_layout(dimensions, pitch_d, dw, lw, RollerForm::Nu);
+    let outer_wall = lay.r_out - lay.race_out;
+    lay.chamfer = (0.04 * dimensions.2)
+        .clamp(0.1, 0.3)
+        .min(outer_wall * 0.2)
+        .min(if inner {
+            (lay.race_in - lay.r_bore) * 0.2
+        } else {
+            outer_wall * 0.2
+        })
+        .min((lay.half_w - lay.z_race) * 0.5);
+    lay
+}
+
+/// B11: drawn cup HK or two-rib machined outer RNA, optionally a plain NA inner sleeve.
+fn build_needle_bearing(solid: &Solid) -> Result<Shape, String> {
+    match solid
+        .variant
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("reference")
+    {
+        "reference" => {}
+        "print" => {
+            return Err(
+                "A printed needle is too thin to turn: use rolling: roller with variant: print."
+                    .into(),
+            );
+        }
+        _ => return Err("Bearing variant is reference or print.".into()),
+    }
+    if solid.clearance.is_some() {
+        return Err(
+            "Reference bearings have zero radial clearance; clearance is for the print variant."
+                .into(),
+        );
+    }
+    if solid
+        .shields
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|s| s != "none")
+    {
+        return Err("Needle bearings have no shields here.".into());
+    }
+    let typed = solid
+        .form
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !typed.is_empty() && !["hk", "na", "rna"].contains(&typed.as_str()) {
+        return Err("A needle bearing's form is hk, na, or rna.".into());
+    }
+    let nominal = solid
+        .nominal
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if typed == "na" { "NA4900" } else if typed == "rna" { "RNA4900" } else { "HK0810" });
+    let custom = nominal.eq_ignore_ascii_case("custom");
+    let named = if custom {
+        None
+    } else {
+        needle_designation(nominal)
+    };
+    let key = if custom {
+        if typed == "na" || typed == "rna" {
+            "NA4900"
+        } else {
+            "HK0810"
+        }
+    } else {
+        named
+            .as_ref()
+            .map(|(_, key)| key.as_str())
+            .unwrap_or(nominal)
+    };
+    let row = bearing_table()
+        .iter()
+        .find(|r| r.rolling == "needle" && r.name.eq_ignore_ascii_case(key))
+        .ok_or_else(|| {
+            format!(
+                "Unknown needle bearing size \"{nominal}\". Pick HK0810, NA4900, RNA4900 or custom."
+            )
+        })?;
+    if let Some((form, _)) = &named {
+        if !typed.is_empty() && *form != typed {
+            return Err(format!("{nominal} is form {form}; form says {typed}."));
+        }
+    }
+    let form = named
+        .as_ref()
+        .map(|(f, _)| *f)
+        .unwrap_or(if typed.is_empty() { "hk" } else { &typed });
+    let bore = solid.bore.filter(|v| *v > 0.0).unwrap_or(if form == "rna" {
+        row.raceway_diameter.unwrap()
+    } else {
+        row.bore
+    });
+    let outer = solid.diameter.filter(|v| *v > 0.0).unwrap_or(row.outer);
+    let width = if solid.height > 0.0 {
+        solid.height
+    } else {
+        row.width
+    };
+    let phase = solid.phase.unwrap_or(0.0);
+    if !phase.is_finite() {
+        return Err("Bearing phase must be a finite angle in degrees.".into());
+    }
+    if !bore.is_finite() || !(1.0..=300.0).contains(&bore) {
+        return Err("Bearing bore must be between 1 and 300 mm.".into());
+    }
+    if !outer.is_finite() || outer < bore + 2.0 - 1e-9 || outer > 500.0 {
+        return Err(format!(
+            "Bearing outer diameter must be at least {:.1} mm and at most 500 mm.",
+            bore + 2.0
+        ));
+    }
+    if !width.is_finite() || !(1.5..=200.0).contains(&width) {
+        return Err("Bearing width must be between 1.5 and 200 mm.".into());
+    }
+    let from_row = !custom && solid.bore.is_none() && solid.diameter.is_none();
+    let fw = if form != "na" {
+        bore
+    } else if from_row {
+        row.raceway_diameter.unwrap()
+    } else {
+        bore + row.raceway_diameter.unwrap() - row.bore
+    };
+    let t = if form == "hk" {
+        row.cup_wall.unwrap()
+    } else {
+        1.0
+    };
+    let typed_d = solid.element_diameter.is_some_and(|v| v > 0.0);
+    let dw = solid
+        .element_diameter
+        .filter(|v| *v > 0.0)
+        .unwrap_or_else(|| {
+            if from_row {
+                row.element_diameter
+            } else {
+                derived_needle_diameter((outer - fw) * 0.5 - t)
+            }
+        });
+    if !dw.is_finite() || dw < 0.5 {
+        return Err("Needle diameter must be at least 0.5 mm.".into());
+    }
+    let pitch = if form == "na" && from_row && row.raceway.as_deref() == Some("E") {
+        row.raceway_diameter.unwrap() - dw
+    } else {
+        fw + dw
+    };
+    let wall = (outer - pitch - dw) * 0.5;
+    if form == "hk" && wall < 0.3 - 1e-6 {
+        return Err("A drawn cup needs at least 0.3 mm of cup wall.".into());
+    }
+    if wall < 0.2 - 1e-6 || (form == "na" && (pitch - dw - bore) * 0.5 < 0.2 - 1e-6) {
+        return Err("A needle bearing needs at least 0.2 mm of ring wall.".into());
+    }
+    let lw = solid.element_length.unwrap_or_else(|| {
+        if from_row && !typed_d {
+            row.element_length.unwrap()
+        } else {
+            ((width - 2.4 * t + 1e-9) * 5.0).floor() / 5.0
+        }
+    });
+    if !lw.is_finite() || lw < 2.5 * dw - 1e-9 {
+        return Err(
+            "A needle shorter than 2.5 × its diameter is a roller: use rolling: roller.".into(),
+        );
+    }
+    let max_l = width - 2.0 * (roller_rib_min(dw) + ROLLER_END_PLAY);
+    if lw > max_l + 1e-9 {
+        return Err(format!(
+            "Needles of {lw:.3} mm do not fit the {width:.1} mm width less its ribs and end play: use at most {:.3} mm.",
+            (max_l * 1000.0).floor() / 1000.0
+        ));
+    }
+    let cage = solid.cage.unwrap_or(true);
+    // B11's circumference bound, also limited by the actual chord between neighbours.
+    let max_full = (std::f64::consts::PI * pitch / (dw + 0.02)).floor()
+        .min((std::f64::consts::PI / ((dw + 0.02) / pitch).min(1.0).asin()).floor()) as i32;
+    let max_count = if cage { (std::f64::consts::PI * pitch * 0.9 / dw).floor() as i32 } else { max_full };
+    let count_f = solid.element_count.unwrap_or_else(|| {
+        if !cage {
+            f64::from(max_count)
+        } else if from_row && !typed_d {
+            f64::from(row.element_count)
+        } else {
+            (std::f64::consts::PI * pitch * 0.85 / dw).floor()
+        }
+    });
+    if !count_f.is_finite() || (count_f - count_f.round()).abs() > 1e-9 {
+        return Err("Bearing needle count must be a whole number.".into());
+    }
+    let count = count_f.round() as i32;
+    if count < 3 {
+        return Err("A needle bearing needs at least 3 needles.".into());
+    }
+    if count > max_count {
+        return Err(format!(
+            "At most {max_count} needles of {dw:.3} mm fit on a {pitch:.1} mm pitch circle {}.",
+            if cage {
+                "with a cage"
+            } else {
+                "without a cage"
+            }
+        ));
+    }
+    let lay = needle_layout((bore, outer, width), pitch, dw, lw, form == "na");
+    if let Some(tool) = bearing_seat_tool(solid, outer, width, 2.0 * lay.inner_land_r())? {
+        return Ok(tool);
+    }
+    build_cylindrical_components(solid, lay, count, cage, phase, form == "na")
 }
 
 /// The part `solid` describes, or the one sentence why it is not one.
@@ -3472,6 +3779,154 @@ mod roller_tests {
             assert_eq!(lay.washer, row.washer, "{} washer", row.name);
             // The cage passes under the outer ribs and over the inner ribs.
             assert!(cage.r_out < lay.race_out - lay.rib_h && cage.r_in > lay.race_in + lay.rib_h, "{} cage meets a rib", row.name);
+        }
+    }
+
+    #[test]
+    fn needle_raceways_cup_cage_and_fixture() {
+        let all: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../tests/fixtures/bearing-layouts.json"))
+                .unwrap();
+        for fx in all.iter().filter(|v| v["rolling"] == "needle") {
+            let name = fx["name"].as_str().unwrap();
+            let f = |k: &str| fx[k].as_f64().unwrap();
+            let form = fx["form"].as_str().unwrap();
+            let lay = needle_layout(
+                (f("bore"), f("outer"), f("width")),
+                f("pitchDiameter"),
+                f("elementDiameter"),
+                f("elementLength"),
+                form == "na",
+            );
+            let cl = roller_cage_layout(&lay);
+            for (k, v) in [
+                ("raceIn", lay.race_in),
+                ("raceOut", lay.race_out),
+                ("ribH", lay.rib_h),
+                ("zRace", lay.z_race),
+                ("chamfer", lay.chamfer),
+                ("corner", lay.corner),
+                ("innerLandR", lay.inner_land_r()),
+                ("cageRIn", cl.r_in),
+                ("cageROut", cl.r_out),
+                ("cageZHalf", cl.z_half),
+                ("cageWindowR", cl.window_r),
+                ("cageWindowHalfL", cl.window_half_l),
+            ] {
+                assert!(
+                    (v - f(k)).abs() < 1e-12,
+                    "{name} fixture {k}: {v} vs {}",
+                    f(k)
+                );
+            }
+            let mut spec = roller(name, true);
+            spec.rolling = Some("needle".into());
+            let shape = match build_bearing(&spec) {
+                Ok(s) => s,
+                Err(e)
+                    if e.contains("Open CASCADE")
+                        && std::env::var_os("LIME_REQUIRE_OCCT").is_none() =>
+                {
+                    return;
+                }
+                Err(e) => panic!("{name}: {e}"),
+            };
+            let mut solids = shape.solids().unwrap();
+            let mut cage = solids.pop().unwrap();
+            assert_eq!(cage.check().solids, 1, "{name} cage connected");
+            for piece in &solids {
+                assert_eq!(shared_volume(&cage, piece), 0.0, "{name} cage overlap");
+            }
+            let mut inner = if form == "na" {
+                Some(solids.remove(0))
+            } else {
+                None
+            };
+            let mut outer = solids.remove(0);
+            let op = vertices(&mut outer, 0.002);
+            let race = crossing(&op, f("width") / 2.0)
+                .iter()
+                .map(|p| p[0].hypot(p[1]))
+                .fold(f64::INFINITY, f64::min);
+            assert!((race - f("raceOut")).abs() < 0.01, "{name} outer raceway");
+            let mut needle = solids.remove(0);
+            let pts = vertices(&mut needle, 0.002);
+            let min = pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+            let max = pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+            assert!(
+                (min - f("raceIn")).abs() < 0.01 && (max - race).abs() < 0.01,
+                "{name} needle contact"
+            );
+            assert!(
+                shared_volume(&needle, &outer) < 1e-6,
+                "{name} needle penetrates outer"
+            );
+            if let Some(inner) = inner.as_mut() {
+                let pts = vertices(inner, 0.002);
+                let race = crossing(&pts, f("width") / 2.0)
+                    .iter()
+                    .map(|p| p[0].hypot(p[1]))
+                    .fold(f64::NEG_INFINITY, f64::max);
+                assert!((race - min).abs() < 0.01, "{name} inner raceway");
+                assert!(
+                    shared_volume(&needle, inner) < 1e-6,
+                    "{name} needle penetrates inner"
+                );
+            } else {
+                assert!(
+                    (2.0 * min - f("bore")).abs() < 0.01,
+                    "{name} inner needle envelope"
+                );
+            }
+            if form == "hk" {
+                assert!(
+                    (f("outer") / 2.0 - race - 0.5).abs() < 0.01,
+                    "HK cup wall t=0.5"
+                );
+            }
+            println!(
+                "needle {name}: raceways {min:.6}..{race:.6}; needle max {max:.6}; cup wall {:.6}; cage one connected solid, zero overlap with every piece",
+                f("outer") / 2.0 - race
+            );
+            // Measure the sourced rows' factors from the exact layout.
+            println!("needle {name}: fixture geometry matched");
+            let _ = vertices(&mut cage, 0.01);
+        }
+        for row in bearing_table().iter().filter(|r| r.rolling == "needle") {
+            assert!(row.outer <= 50.0);
+            let fw = row.raceway_diameter.unwrap();
+            let t = row.cup_wall.unwrap_or(1.0);
+            let dw = derived_needle_diameter((row.outer - fw) / 2.0 - t);
+            let lw = ((row.width - 2.4 * t + 1e-9) * 5.0).floor() / 5.0;
+            let z = (std::f64::consts::PI * (fw + dw) * 0.85 / dw).floor();
+            println!(
+                "needle row {}: Dw table {} derived {dw} (error {:+.4}%); Lw table {} derived {lw} (error {:+.4}%); count table {} derived {z} (error {:+.0}); derived {:?}",
+                row.name,
+                row.element_diameter,
+                100.0 * (dw - row.element_diameter) / row.element_diameter,
+                row.element_length.unwrap(),
+                100.0 * (lw - row.element_length.unwrap()) / row.element_length.unwrap(),
+                row.element_count,
+                z - f64::from(row.element_count),
+                row.derived
+            );
+        }
+        for (name, ftf, bpfo, bpfi) in [
+            ("HK0810", 0.4211, 5.0526, 6.9474),
+            ("HK1010", 0.4348, 6.5217, 8.4783),
+            ("HK1210", 0.4444, 8.0, 10.0),
+        ] {
+            let row = bearing_table().iter().find(|r| r.name == name).unwrap();
+            let gamma = row.element_diameter / (row.bore + row.element_diameter);
+            let ours = (1.0 - gamma) / 2.0;
+            assert!((ours - ftf).abs() < 0.002);
+            assert!((f64::from(row.element_count) * ours - bpfo).abs() < 0.002);
+            assert!((f64::from(row.element_count) * (1.0 - ours) - bpfi).abs() < 0.002);
+            println!(
+                "needle {name}: FTF {ours:.6} vs {ftf}; BPFO {:.6} vs {bpfo}; BPFI {:.6} vs {bpfi}",
+                f64::from(row.element_count) * ours,
+                f64::from(row.element_count) * (1.0 - ours)
+            );
         }
     }
 

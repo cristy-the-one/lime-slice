@@ -50,7 +50,7 @@ fn shared_imports(exe: &Path) -> Vec<String> {
     #[cfg(windows)]
     {
         let bytes = std::fs::read(exe).expect("read test executable");
-        return pe_import_dlls(&bytes).expect("PE imports");
+        pe_import_dlls(&bytes).expect("PE imports")
     }
     #[cfg(not(windows))]
     {

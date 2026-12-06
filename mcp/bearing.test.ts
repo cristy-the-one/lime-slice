@@ -67,8 +67,8 @@ assert.equal(
   null,
 );
 assert.equal(
-  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", rolling: "needle" }),
-  "Roller and needle bearings are not built yet.",
+  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "HK0810", rolling: "needle" }),
+  null,
 );
 
 assert.equal(
@@ -214,6 +214,26 @@ assert.equal(
   const shielded = await session.call("solid_new", { primitive: "part", partKind: "bearing", rolling: "roller", nominal: "NU204", shields: "both" });
   assert.equal(shielded.ok, false);
   assert.match(String(shielded.reason), /Roller bearings have no shields here\./);
+}
+
+
+
+// R2: the guide's own needle example validates; all forms carry the axial line.
+assert.ok(guideText.includes("forms hk (drawn cup), na (inner ring), rna (shaft raceway)"));
+assert.ok(guideText.includes('solid_new {primitive:"part", partKind:"bearing", rolling:"needle", nominal:"HK0810"}'));
+const needleExample = guideText.match(/solid_new (\{primitive:"part", partKind:"bearing", rolling:"needle", nominal:"HK0810"\})/);
+assert.ok(needleExample);
+assert.equal(validateTool("solid_new", JSON.parse(needleExample[1]!.replace(/(\w+):/g, '"$1":'))), null);
+assert.equal(validateTool("solid_new", {primitive:"part",partKind:"bearing",rolling:"needle",form:"nu"}), "A needle bearing's form is hk, na, or rna.");
+assert.equal(validateTool("solid_new", {primitive:"part",partKind:"bearing",rolling:"roller",form:"hk"}), "A roller bearing's form is nu, nj, nup, or n.");
+const session = new Session(fakeEngine());
+for (const nominal of ["HK0810","RNA4900","NA4900"]) {
+  const made=await session.call("solid_new",{primitive:"part",partKind:"bearing",rolling:"needle",nominal});
+  assert.equal(made.ok,true,JSON.stringify(made));
+  const bearing=made.bearing as Record<string,unknown>;
+  assert.equal(bearing.axial,"Floats along the shaft: locate the shaft with a ball bearing or a shoulder.");
+  assert.equal(bearing.rolling,"needle");
+  assert.ok(String(bearing.text).includes("needles ⌀"));
 }
 
 console.log("mcp/bearing.test.ts: all assertions passed");

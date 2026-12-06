@@ -99,6 +99,8 @@ export function bearingParamsOfTree(tree: ModelTree | null | undefined): Bearing
   if (!spec) return null;
   const resolved = resolveBearing({
     rolling: typeof spec.rolling === "string" ? spec.rolling : undefined,
+    form: typeof spec.form === "string" ? spec.form : undefined,
+    elementLength: typeof spec.elementLength === "number" ? spec.elementLength : undefined,
     nominal: typeof spec.nominal === "string" ? spec.nominal : undefined,
     bore: typeof spec.bore === "number" ? spec.bore : undefined,
     diameter: typeof spec.diameter === "number" ? spec.diameter : undefined,
