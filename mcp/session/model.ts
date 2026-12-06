@@ -1512,6 +1512,28 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
   const kind = typed.primitive;
   const spec = solidNewRoot(typed, centre);
   this.seq += 1;
+  let resolvedBearing: ReturnType<typeof resolveBearing> | null = null;
+  if (kind === "part" && typed.partKind === "bearing") {
+    resolvedBearing = resolveBearing({
+      rolling: typed.rolling,
+      form: typed.form,
+      elementLength: typed.elementLength,
+      nominal: typed.nominal,
+      bore: typed.bore,
+      diameter: typed.diameter,
+      width: typed.height > 0 ? typed.height : undefined,
+      variant: typed.variant,
+      shields: typed.shields,
+      cage: typed.cage,
+      elementCount: typed.elementCount,
+      elementDiameter: typed.elementDiameter,
+      clearance: typed.clearance,
+      phase: typed.phase,
+    });
+    if ("reason" in resolvedBearing) {
+      return refuse("refused", resolvedBearing.reason);
+    }
+  }
   const id = `obj_${this.seq}`;
   const key = `mcp-${id}`;
   // A part's model_describe box is the mesh box. 0.01 mm keeps that box within 0.02 mm of the analytic solid.
@@ -1574,58 +1596,42 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
       };
     }
   }
-  if (kind === "part" && typed.partKind === "bearing") {
-    const resolved = resolveBearing({
-      rolling: typed.rolling,
-      form: typed.form,
-      elementLength: typed.elementLength,
-      nominal: typed.nominal,
-      bore: typed.bore,
-      diameter: typed.diameter,
-      width: typed.height > 0 ? typed.height : undefined,
-      variant: typed.variant,
-      shields: typed.shields,
-      cage: typed.cage,
-      elementCount: typed.elementCount,
-      elementDiameter: typed.elementDiameter,
-      clearance: typed.clearance,
-      phase: typed.phase,
-    });
-    if (!("reason" in resolved)) {
-      const kin = bearingKinematics(resolved);
-      return {
-        ok: true,
-        object: obj.id,
-        name: obj.name,
-        fingerprint: obj.solid?.fingerprint ?? null,
-        bounds: obj.solid?.bounds ?? null,
-        frame: "part",
-        bearing: {
-          name: resolved.name,
-          rolling: resolved.rolling,
-          bore: resolved.bore,
-          outer: resolved.outer,
-          width: resolved.width,
-          variant: resolved.variant,
-          shields: resolved.shields,
-          cage: resolved.cage,
-          elementCount: resolved.elementCount,
-          elementDiameter: resolved.elementDiameter,
-          ...(resolved.rolling !== "ball" ? { form: resolved.form, elementLength: resolved.elementLength, axial: bearingAxialLine(resolved) } : {}),
-          pitchDiameter: kin.pitchDiameter,
-          gamma: kin.gamma,
-          cageRatioInner: kin.cageRatioInner,
-          cageRatioOuter: kin.cageRatioOuter,
-          ballSpinRatio: kin.ballSpinRatio,
-          ftfOrder: kin.ftfOrder,
-          bpfoOrder: kin.bpfoOrder,
-          bpfiOrder: kin.bpfiOrder,
-          bsfOrder: kin.bsfOrder,
-          source: resolved.source,
-          text: bearingRowText(partSpec(typed)),
-        },
-      };
-    }
+  if (resolvedBearing && !("reason" in resolvedBearing)) {
+    const resolved = resolvedBearing;
+    const kin = bearingKinematics(resolved);
+    return {
+      ok: true,
+      object: obj.id,
+      name: obj.name,
+      fingerprint: obj.solid?.fingerprint ?? null,
+      bounds: obj.solid?.bounds ?? null,
+      frame: "part",
+      bearing: {
+        name: resolved.name,
+        rolling: resolved.rolling,
+        bore: resolved.bore,
+        outer: resolved.outer,
+        width: resolved.width,
+        variant: resolved.variant,
+        ...(resolved.clearance !== undefined ? { clearance: resolved.clearance } : {}),
+        shields: resolved.shields,
+        cage: resolved.cage,
+        elementCount: resolved.elementCount,
+        elementDiameter: resolved.elementDiameter,
+        ...(resolved.rolling !== "ball" ? { form: resolved.form, elementLength: resolved.elementLength, axial: bearingAxialLine(resolved) } : {}),
+        pitchDiameter: kin.pitchDiameter,
+        gamma: kin.gamma,
+        cageRatioInner: kin.cageRatioInner,
+        cageRatioOuter: kin.cageRatioOuter,
+        ballSpinRatio: kin.ballSpinRatio,
+        ftfOrder: kin.ftfOrder,
+        bpfoOrder: kin.bpfoOrder,
+        bpfiOrder: kin.bpfiOrder,
+        bsfOrder: kin.bsfOrder,
+        source: resolved.source,
+        text: bearingRowText(partSpec(typed)),
+      },
+    };
   }
   return { ok: true, object: obj.id, fingerprint: obj.solid?.fingerprint ?? null, bounds: obj.solid?.bounds ?? null, frame: "part" };
 }

@@ -159,6 +159,8 @@ export interface BearingParams {
   elementLength?: number;
   /** Columns of the row that are derived, not read from a catalogue. */
   derived?: readonly string[];
+  /** Print-in-place radial clearance per side, mm (print variant only). */
+  clearance?: number;
   /**
    * Roller bearings: the pitch diameter Dm, mm. A row sized from the table puts it where the catalogue's printed
    * raceway says (E − Dw or F + Dw); custom or typed-over sizes use (bore + outer) / 2. Balls leave it unset.
@@ -259,6 +261,34 @@ export interface BearingKinematics {
   ballPitchRad: number;
 }
 
+/** Minimum surface-to-surface gap between neighbouring elements in a print-in-place bearing (two beads), mm. */
+export const PRINT_ELEMENT_GAP_MM = 0.8;
+/** Minimum rolling-element diameter for print-in-place balls and rollers, mm (§4 B9, §13 B14). */
+export const PRINT_MIN_ELEMENT_D_MM = 3.0;
+
+/** Largest number of elements of diameter `elemD` on pitch diameter `pitchD` keeping at least 0.8 mm between neighbours. */
+export function maxPrintElements(pitchD: number, elemD: number): number {
+  const ratio = (elemD + PRINT_ELEMENT_GAP_MM) / pitchD;
+  if (!Number.isFinite(ratio) || ratio >= 1) return 0;
+  return Math.floor(Math.PI / Math.asin(ratio));
+}
+
+function validateBearingClearance(variant: BearingVariant, clearance: number | undefined): number | { reason: string } {
+  if (variant === "reference") {
+    if (clearance !== undefined) {
+      return { reason: "Reference bearings have zero radial clearance; clearance is for the print variant." };
+    }
+    return 0;
+  }
+  if (clearance === undefined) {
+    return { reason: "Give a clearance: the fit coupon sets the print default (milestone 6)." };
+  }
+  if (!Number.isFinite(clearance) || clearance < 0.05 || clearance > 0.5) {
+    return { reason: "Bearing clearance must be between 0.05 and 0.5 mm." };
+  }
+  return clearance;
+}
+
 function minRingWall(variant: BearingVariant): number {
   return variant === "print" ? 0.35 : 0.2;
 }
@@ -274,21 +304,26 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
   if ((input.form ?? "").trim().length > 0) return { reason: "form is for roller and needle bearings." };
   if (input.elementLength !== undefined) return { reason: "elementLength is for roller and needle bearings." };
   const variantStr = (input.variant ?? "").trim() || "reference";
-  if (variantStr === "print") {
-    return { reason: 'Print-in-place bearings are not available yet. Use variant "reference".' };
-  }
-  if (variantStr !== "reference") {
+  if (variantStr !== "reference" && variantStr !== "print") {
     return { reason: "Bearing variant is reference or print." };
   }
-  if (input.clearance !== undefined) {
-    return { reason: "Reference bearings have zero radial clearance; clearance is for the print variant." };
-  }
+  const variant: BearingVariant = variantStr;
+  const isPrint = variant === "print";
+  const clearanceRes = validateBearingClearance(variant, input.clearance);
+  if (typeof clearanceRes !== "number") return clearanceRes;
+  const clearance = clearanceRes;
   const shieldsStr = (input.shields ?? "").trim() || "none";
   if (shieldsStr !== "none" && shieldsStr !== "both") {
     return { reason: "Bearing shields are none or both." };
   }
+  if (isPrint && shieldsStr !== "none") {
+    return { reason: "Shields are not printed on print-in-place bearings." };
+  }
+  if (isPrint && input.cage === true) {
+    return { reason: "Cages are not printed on print-in-place bearings." };
+  }
   const shields: BearingShields = shieldsStr;
-  const cage = input.cage ?? true;
+  const cage = isPrint ? false : (input.cage ?? true);
   const phase = input.phase ?? 0;
   if (!Number.isFinite(phase)) {
     return { reason: "Bearing phase must be a finite angle in degrees." };
@@ -328,9 +363,12 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
   if (!Number.isFinite(elementDiameter) || elementDiameter < 0.5) {
     return { reason: "Ball diameter must be at least 0.5 mm." };
   }
-  const minWall = minRingWall(variantStr);
-  if ((radialSpan - elementDiameter) * 0.5 < minWall - 1e-6) {
-    const maxBall = Math.floor((radialSpan - 2 * minWall) * 1000) / 1000;
+  if (isPrint && elementDiameter < PRINT_MIN_ELEMENT_D_MM - 1e-9) {
+    return { reason: "Printed balls need a 3 mm element at least." };
+  }
+  const minWall = minRingWall(variant);
+  if ((radialSpan - elementDiameter) * 0.5 - clearance < minWall - 1e-6) {
+    const maxBall = Math.floor((radialSpan - 2 * (minWall + clearance)) * 1000) / 1000;
     return { reason: `Balls of ${elementDiameter.toFixed(3)} mm leave less than ${minWall} mm of ring wall: use at most ${maxBall.toFixed(3)} mm.` };
   }
   if (elementDiameter > width - 0.3 + 1e-6) {
@@ -339,13 +377,20 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
   }
 
   const pitchDiameter = (bore + outer) * 0.5;
-  const maxElements = Math.max(3, Math.floor((Math.PI * pitchDiameter * 0.9) / elementDiameter));
+  const maxElements = isPrint
+    ? maxPrintElements(pitchDiameter, elementDiameter)
+    : Math.max(3, Math.floor((Math.PI * pitchDiameter * 0.9) / elementDiameter));
+  if (isPrint && maxElements < 3) {
+    return { reason: `Fewer than 3 printed balls of ${elementDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle with ${PRINT_ELEMENT_GAP_MM} mm spacing.` };
+  }
   const rawCount =
     input.elementCount !== undefined && input.elementCount > 0
       ? input.elementCount
       : !isCustom && input.bore === undefined && input.diameter === undefined && !hasCustomElemD
-        ? row.elementCount
-        : Math.max(6, Math.min(maxElements, Math.floor((maxElements * 2) / 3)));
+        ? isPrint ? Math.min(row.elementCount, maxElements) : row.elementCount
+        : isPrint
+          ? maxElements
+          : Math.max(6, Math.min(maxElements, Math.floor((maxElements * 2) / 3)));
 
   if (!Number.isFinite(rawCount) || Math.abs(rawCount - Math.round(rawCount)) > 1e-9) {
     return { reason: "Bearing ball count must be a whole number." };
@@ -355,7 +400,27 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
     return { reason: "A ball bearing needs at least 3 balls." };
   }
   if (elementCount > maxElements) {
+    if (isPrint) {
+      return { reason: `At most ${maxElements} printed balls of ${elementDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle with ${PRINT_ELEMENT_GAP_MM} mm spacing.` };
+    }
     return { reason: `At most ${maxElements} balls of ${elementDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle.` };
+  }
+  if (isPrint) {
+    const rg = elementDiameter * 0.5 + clearance;
+    const lipInset = 0.15 * elementDiameter;
+    const halfW = width * 0.5;
+    const rInSh = pitchDiameter * 0.5 - lipInset;
+    const rOutSh = pitchDiameter * 0.5 + lipInset;
+    const chamfer = Math.min(
+      Math.max(0.1, Math.min(0.3, 0.04 * width)),
+      (rInSh - bore * 0.5) * 0.2,
+      (outer * 0.5 - rOutSh) * 0.2,
+      width * 0.12,
+    );
+    const dz = Math.sqrt(Math.max(0.01, rg * rg - lipInset * lipInset));
+    if (dz > halfW - chamfer - 0.08) {
+      return { reason: `Printed balls of ${elementDiameter.toFixed(3)} mm with ${clearance.toFixed(2)} mm clearance leave no capturing lip in ${width.toFixed(1)} mm width.` };
+    }
   }
 
   const matchesRow =
@@ -372,13 +437,14 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
     bore,
     outer,
     width,
-    variant: "reference",
+    variant,
     shields,
     cage,
     elementCount,
     elementDiameter,
     phase,
     source: matchesRow ? row.source : "derived",
+    ...(isPrint ? { clearance } : {}),
   };
 }
 
@@ -399,16 +465,18 @@ function isRollerForm(value: string): value is RollerForm {
 /** Resolve a cylindrical roller bearing, matching `build_roller_bearing` in `crates/lime-model-occt/src/tree/part.rs`. */
 function resolveRoller(input: BearingInput): BearingParams | { reason: string } {
   const variantStr = (input.variant ?? "").trim() || "reference";
-  if (variantStr === "print") {
-    return { reason: 'Print-in-place bearings are not available yet. Use variant "reference".' };
-  }
-  if (variantStr !== "reference") return { reason: "Bearing variant is reference or print." };
-  if (input.clearance !== undefined) {
-    return { reason: "Reference bearings have zero radial clearance; clearance is for the print variant." };
-  }
+  if (variantStr !== "reference" && variantStr !== "print") return { reason: "Bearing variant is reference or print." };
+  const variant: BearingVariant = variantStr;
+  const isPrint = variant === "print";
+  const clearanceRes = validateBearingClearance(variant, input.clearance);
+  if (typeof clearanceRes !== "number") return clearanceRes;
+  const clearance = clearanceRes;
   const shieldsStr = (input.shields ?? "").trim();
-  if (shieldsStr.length > 0 && shieldsStr !== "none") return { reason: "Roller bearings have no shields here." };
-  const cage = input.cage ?? true;
+  if (shieldsStr.length > 0 && shieldsStr !== "none") {
+    return { reason: isPrint ? "Shields are not printed on print-in-place bearings." : "Roller bearings have no shields here." };
+  }
+  if (isPrint && input.cage === true) return { reason: "Cages are not printed on print-in-place bearings." };
+  const cage = isPrint ? false : (input.cage ?? true);
   const phase = input.phase ?? 0;
   if (!Number.isFinite(phase)) return { reason: "Bearing phase must be a finite angle in degrees." };
   const formText = (input.form ?? "").trim().toLowerCase();
@@ -424,6 +492,7 @@ function resolveRoller(input: BearingInput): BearingParams | { reason: string } 
   }
   if (named && typedForm && named.form !== typedForm) return { reason: `${rawNom} is form ${named.form}; form says ${typedForm}.` };
   const form: RollerForm = named?.form ?? typedForm ?? "nu";
+  if (isPrint && form !== "nu") return { reason: "Only form nu prints: its V-grooves hold the rollers." };
 
   const bore = input.bore !== undefined && input.bore > 0 ? input.bore : row.bore;
   const outer = input.diameter !== undefined && input.diameter > 0 ? input.diameter : row.outer;
@@ -438,44 +507,88 @@ function resolveRoller(input: BearingInput): BearingParams | { reason: string } 
   const typedD = input.elementDiameter !== undefined && input.elementDiameter > 0;
   const elementDiameter = typedD ? input.elementDiameter! : sizedByRow ? row.elementDiameter : Math.round(0.25 * (outer - bore) * 1000) / 1000;
   if (!Number.isFinite(elementDiameter) || elementDiameter < 0.5) return { reason: "Roller diameter must be at least 0.5 mm." };
+  if (isPrint && elementDiameter < PRINT_MIN_ELEMENT_D_MM - 1e-9) {
+    return { reason: "Printed rollers need a 3 mm element at least." };
+  }
   // The pitch circle: where the catalogue's printed raceway puts it for a row sized from the table (the rollers touch
   // that raceway), else midway between bore and outer diameter.
   const printed = sizedByRow && !typedD && row.racewayDiameter !== undefined && (row.raceway === "E" || row.raceway === "F");
   const pitchDiameter = printed
     ? row.raceway === "E" ? row.racewayDiameter! - elementDiameter : row.racewayDiameter! + elementDiameter
     : (bore + outer) * 0.5;
-  const wall = Math.min((pitchDiameter - elementDiameter - bore) * 0.5, (outer - pitchDiameter - elementDiameter) * 0.5);
-  if (wall < 0.2 - 1e-6) {
-    const maxD = Math.floor((Math.min(pitchDiameter - bore, outer - pitchDiameter) - 0.4) * 1000) / 1000;
-    return { reason: `Rollers of ${elementDiameter.toFixed(3)} mm leave less than 0.2 mm of ring wall: use at most ${maxD.toFixed(3)} mm.` };
+  const minWall = minRingWall(variant);
+  const wall = Math.min((pitchDiameter - elementDiameter - bore) * 0.5 - clearance, (outer - pitchDiameter - elementDiameter) * 0.5 - clearance);
+  if (wall < minWall - 1e-6) {
+    const maxD = Math.floor((Math.min(pitchDiameter - bore, outer - pitchDiameter) - 2 * (minWall + clearance)) * 1000) / 1000;
+    return { reason: `Rollers of ${elementDiameter.toFixed(3)} mm leave less than ${minWall} mm of ring wall: use at most ${maxD.toFixed(3)} mm.` };
   }
   const elementLength = input.elementLength !== undefined
     ? input.elementLength
-    : sizedByRow && !typedD ? (row.elementLength ?? row.elementDiameter) : elementDiameter;
+    : isPrint
+      ? width
+      : sizedByRow && !typedD ? (row.elementLength ?? row.elementDiameter) : elementDiameter;
   if (!Number.isFinite(elementLength) || elementLength < 0.5) return { reason: "Roller length must be at least 0.5 mm." };
   if (elementLength > 2.5 * elementDiameter + 1e-9) {
     return { reason: "A roller longer than 2.5 × its diameter is a needle: use rolling: needle." };
   }
-  const maxL = width - 2 * (rollerRibMin(elementDiameter) + ROLLER_END_PLAY);
-  if (elementLength > maxL + 1e-9) {
-    return { reason: `Rollers of ${elementLength.toFixed(3)} mm do not fit the ${width.toFixed(1)} mm width less its ribs and end play: use at most ${(Math.floor(maxL * 1000) / 1000).toFixed(3)} mm.` };
+  if (isPrint) {
+    if (elementLength > width + 1e-9) {
+      return { reason: `Printed rollers of ${elementLength.toFixed(3)} mm exceed the ${width.toFixed(1)} mm bearing width.` };
+    }
+  } else {
+    const maxL = width - 2 * (rollerRibMin(elementDiameter) + ROLLER_END_PLAY);
+    if (elementLength > maxL + 1e-9) {
+      return { reason: `Rollers of ${elementLength.toFixed(3)} mm do not fit the ${width.toFixed(1)} mm width less its ribs and end play: use at most ${(Math.floor(maxL * 1000) / 1000).toFixed(3)} mm.` };
+    }
   }
 
-  const maxCaged = Math.floor((Math.PI * pitchDiameter * 0.9) / elementDiameter);
-  const maxFull = Math.floor((Math.PI * pitchDiameter) / (elementDiameter + 0.02));
-  const maxCount = cage ? maxCaged : maxFull;
+  const maxCount = isPrint
+    ? maxPrintElements(pitchDiameter, elementDiameter)
+    : cage
+      ? Math.floor((Math.PI * pitchDiameter * 0.9) / elementDiameter)
+      : Math.floor((Math.PI * pitchDiameter) / (elementDiameter + 0.02));
+  if (isPrint && maxCount < 3) {
+    return { reason: `Fewer than 3 printed rollers of ${elementDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle with ${PRINT_ELEMENT_GAP_MM} mm spacing.` };
+  }
   const rawCount = input.elementCount !== undefined && input.elementCount > 0
     ? input.elementCount
-    : sizedByRow && !typedD
-      ? row.elementCount
-      : Math.min(Math.max(Math.floor((Math.PI * pitchDiameter * 0.8) / elementDiameter), 3), Math.max(maxCount, 3));
+    : isPrint
+      ? sizedByRow && !typedD ? Math.min(row.elementCount, maxCount) : maxCount
+      : sizedByRow && !typedD
+        ? row.elementCount
+        : Math.min(Math.max(Math.floor((Math.PI * pitchDiameter * 0.8) / elementDiameter), 3), Math.max(maxCount, 3));
   if (!Number.isFinite(rawCount) || Math.abs(rawCount - Math.round(rawCount)) > 1e-9) {
     return { reason: "Bearing roller count must be a whole number." };
   }
   const elementCount = Math.round(rawCount);
   if (elementCount < 3) return { reason: "A roller bearing needs at least 3 rollers." };
   if (elementCount > maxCount) {
+    if (isPrint) {
+      return { reason: `At most ${maxCount} printed rollers of ${elementDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle with ${PRINT_ELEMENT_GAP_MM} mm spacing.` };
+    }
     return { reason: `At most ${maxCount} rollers of ${elementDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle ${cage ? "with a cage" : "without a cage"}.` };
+  }
+  if (isPrint) {
+    const rollerR = elementDiameter * 0.5;
+    const halfW = width * 0.5;
+    const halfL = elementLength * 0.5;
+    const minCone = Math.SQRT2 * clearance + 0.35;
+    const maxCone = Math.min(0.65 * rollerR, halfL - 0.35);
+    if (minCone > maxCone) {
+      return { reason: `Printed rollers of ${elementDiameter.toFixed(3)} × ${elementLength.toFixed(3)} mm cannot form a capturing 45° V-groove at ${clearance.toFixed(2)} mm clearance.` };
+    }
+    const coneH = Math.max(minCone, Math.min(maxCone, 0.3 * elementDiameter));
+    const halfCyl = halfL - coneH;
+    const zGroove = halfCyl + (Math.SQRT2 - 1) * clearance;
+    if (zGroove >= halfW - 0.1) {
+      return { reason: `Printed rollers of ${elementDiameter.toFixed(3)} × ${elementLength.toFixed(3)} mm leave no V-groove lip in ${width.toFixed(1)} mm width.` };
+    }
+    const lipRun = halfW - zGroove;
+    const rInLip = pitchDiameter * 0.5 - rollerR - clearance + lipRun;
+    const rOutLip = pitchDiameter * 0.5 + rollerR + clearance - lipRun;
+    if (rOutLip - rInLip < 0.4) {
+      return { reason: "Print-in-place roller ring lips come too close together." };
+    }
   }
 
   const matchesRow =
@@ -492,7 +605,7 @@ function resolveRoller(input: BearingInput): BearingParams | { reason: string } 
     bore,
     outer,
     width,
-    variant: "reference",
+    variant,
     shields: "none",
     cage,
     elementCount,
@@ -502,6 +615,7 @@ function resolveRoller(input: BearingInput): BearingParams | { reason: string } 
     form,
     elementLength,
     pitchDiameter,
+    ...(isPrint ? { clearance } : {}),
     ...(matchesRow && row.derived && row.derived.length > 0 ? { derived: row.derived } : {}),
   };
 }

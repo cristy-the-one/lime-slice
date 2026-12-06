@@ -32,6 +32,7 @@
 #include <TopoDS_Vertex.hxx>
 #include <TopLoc_Location.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <ShapeAnalysis_Surface.hxx>
@@ -4166,6 +4167,33 @@ int lime_tree_distance(
             set_error(error, message);
             return 0;
         }
+        return 1;
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return 0;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return 0;
+    }
+}
+
+/// Exact BRepExtrema minimum distance between two shapes. Returns 1 with `out` set, or 0 with `error` set.
+int lime_tree_shape_distance(
+    const LimeShape* a,
+    const LimeShape* b,
+    double* out,
+    char** error) {
+    try {
+        LIME_CATCH_FAULTS;
+        BRepExtrema_DistShapeShape dist(a->held.shape, b->held.shape);
+        if (!dist.IsDone()) {
+            dist.Perform();
+        }
+        if (!dist.IsDone() || dist.NbSolution() < 1) {
+            set_error(error, "Open CASCADE could not measure shape distance");
+            return 0;
+        }
+        *out = dist.Value();
         return 1;
     } catch (const Standard_Failure& failure) {
         set_failure(error, failure);

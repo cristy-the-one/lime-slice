@@ -2120,6 +2120,83 @@ fn bearing_cage_layout(lay: &BearingRingLayout, width: f64, ball_d: f64, has_shi
     }
 }
 
+/// Minimum surface-to-surface gap between neighbouring elements in a print-in-place bearing (two beads), mm.
+const PRINT_ELEMENT_GAP_MM: f64 = 0.8;
+/// Minimum rolling-element diameter for print-in-place balls and rollers, mm (§4 B9, §13 B14).
+const PRINT_MIN_ELEMENT_D_MM: f64 = 3.0;
+
+/// Largest number of elements of diameter `elem_d` on pitch diameter `pitch_d` keeping at least 0.8 mm between neighbours.
+fn max_print_elements(pitch_d: f64, elem_d: f64) -> i32 {
+    let ratio = (elem_d + PRINT_ELEMENT_GAP_MM) / pitch_d;
+    if !ratio.is_finite() || ratio >= 1.0 {
+        return 0;
+    }
+    (std::f64::consts::PI / ratio.asin()).floor() as i32
+}
+
+/// Validate `clearance` against `variant`: refused on "reference", required in 0.05..=0.5 mm on "print".
+fn validate_bearing_clearance(variant: &str, clearance: Option<f64>) -> Result<f64, String> {
+    if variant == "reference" {
+        if clearance.is_some() {
+            return Err("Reference bearings have zero radial clearance; clearance is for the print variant.".into());
+        }
+        return Ok(0.0);
+    }
+    let Some(c) = clearance else {
+        return Err("Give a clearance: the fit coupon sets the print default (milestone 6).".into());
+    };
+    if !c.is_finite() || !(0.05..=0.5).contains(&c) {
+        return Err("Bearing clearance must be between 0.05 and 0.5 mm.".into());
+    }
+    Ok(c)
+}
+
+/// Print-in-place ball ring profile (§4 B9): concentric raceway arcs of radius `Dw/2 + clearance`
+/// with capturing lips whose edges sit `0.15·Dw` inside the pitch circle on each ring's side.
+fn print_ball_ring_layout(
+    bore: f64,
+    outer: f64,
+    width: f64,
+    ball_d: f64,
+    clearance: f64,
+) -> Result<BearingRingLayout, String> {
+    let r_bore = bore * 0.5;
+    let r_out = outer * 0.5;
+    let pitch_r = (bore + outer) * 0.25;
+    let ball_r = ball_d * 0.5;
+    let rg = ball_r + clearance;
+    let r_in_bot = pitch_r - rg;
+    let r_out_bot = pitch_r + rg;
+    let lip_inset = 0.15 * ball_d;
+    let r_in_sh = pitch_r - lip_inset;
+    let r_out_sh = pitch_r + lip_inset;
+    let half_w = width * 0.5;
+    let chamfer = (0.04 * width)
+        .clamp(0.1, 0.3)
+        .min((r_in_sh - r_bore) * 0.2)
+        .min((r_out - r_out_sh) * 0.2)
+        .min(width * 0.12);
+    let dz = (rg * rg - lip_inset * lip_inset).max(0.01).sqrt();
+    let max_dz = half_w - chamfer - 0.08;
+    if dz > max_dz {
+        return Err(format!(
+            "Printed balls of {ball_d:.3} mm with {clearance:.2} mm clearance leave no capturing lip in {width:.1} mm width."
+        ));
+    }
+    Ok(BearingRingLayout {
+        r_bore,
+        r_out,
+        r_in_bot,
+        r_out_bot,
+        r_in_sh,
+        r_out_sh,
+        dz_in: dz,
+        dz_out: dz,
+        chamfer,
+        half_w,
+    })
+}
+
 fn bearing_ring_layout(bore: f64, outer: f64, width: f64, ball_d: f64) -> BearingRingLayout {
     let r_bore = bore * 0.5;
     let r_out = outer * 0.5;
@@ -2226,16 +2303,12 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("reference");
-    match variant {
-        "reference" => {}
-        "print" => {
-            return Err("Print-in-place bearings are not available yet. Use variant \"reference\".".into());
-        }
+    let is_print = match variant {
+        "reference" => false,
+        "print" => true,
         _ => return Err("Bearing variant is reference or print.".into()),
-    }
-    if solid.clearance.is_some() {
-        return Err("Reference bearings have zero radial clearance; clearance is for the print variant.".into());
-    }
+    };
+    let clearance = validate_bearing_clearance(variant, solid.clearance)?;
     let shields_str = solid
         .shields
         .as_deref()
@@ -2247,7 +2320,13 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
         "both" => true,
         _ => return Err("Bearing shields are none or both.".into()),
     };
-    let has_cage = solid.cage.unwrap_or(true);
+    if is_print && has_shields {
+        return Err("Shields are not printed on print-in-place bearings.".into());
+    }
+    if is_print && solid.cage == Some(true) {
+        return Err("Cages are not printed on print-in-place bearings.".into());
+    }
+    let has_cage = if is_print { false } else { solid.cage.unwrap_or(true) };
     let phase_deg = solid.phase.unwrap_or(0.0);
     if !phase_deg.is_finite() {
         return Err("Bearing phase must be a finite angle in degrees.".into());
@@ -2314,9 +2393,12 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     if !elem_d.is_finite() || elem_d < 0.5 {
         return Err("Ball diameter must be at least 0.5 mm.".into());
     }
-    let min_wall = if variant == "print" { 0.35 } else { 0.2 };
-    if (radial_span - elem_d) * 0.5 < min_wall - 1e-6 {
-        let max_ball = ((radial_span - 2.0 * min_wall) * 1000.0).floor() / 1000.0;
+    if is_print && elem_d < PRINT_MIN_ELEMENT_D_MM - 1e-9 {
+        return Err("Printed balls need a 3 mm element at least.".into());
+    }
+    let min_wall = if is_print { 0.35 } else { 0.2 };
+    if (radial_span - elem_d) * 0.5 - clearance < min_wall - 1e-6 {
+        let max_ball = ((radial_span - 2.0 * (min_wall + clearance)) * 1000.0).floor() / 1000.0;
         return Err(format!(
             "Balls of {elem_d:.3} mm leave less than {min_wall} mm of ring wall: use at most {max_ball:.3} mm."
         ));
@@ -2331,12 +2413,23 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     let pitch_d = (bore + outer) * 0.5;
     let pitch_r = pitch_d * 0.5;
     let ball_r = elem_d * 0.5;
-    let max_elements = ((std::f64::consts::PI * pitch_d * 0.9) / elem_d)
-        .floor()
-        .max(3.0) as i32;
+    let max_elements = if is_print {
+        max_print_elements(pitch_d, elem_d)
+    } else {
+        ((std::f64::consts::PI * pitch_d * 0.9) / elem_d)
+            .floor()
+            .max(3.0) as i32
+    };
+    if is_print && max_elements < 3 {
+        return Err(format!(
+            "Fewer than 3 printed balls of {elem_d:.3} mm fit on a {pitch_d:.1} mm pitch circle with {PRINT_ELEMENT_GAP_MM} mm spacing."
+        ));
+    }
     let elem_count_f = solid.element_count.filter(|&v| v > 0.0).unwrap_or_else(|| {
         if !is_custom && solid.bore.is_none() && solid.diameter.is_none() && solid.element_diameter.is_none() {
-            f64::from(row.element_count)
+            f64::from(if is_print { row.element_count.min(max_elements) } else { row.element_count })
+        } else if is_print {
+            f64::from(max_elements)
         } else {
             f64::from((max_elements * 2 / 3).clamp(6, max_elements))
         }
@@ -2349,12 +2442,21 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
         return Err("A ball bearing needs at least 3 balls.".into());
     }
     if element_count > max_elements {
+        if is_print {
+            return Err(format!(
+                "At most {max_elements} printed balls of {elem_d:.3} mm fit on a {pitch_d:.1} mm pitch circle with {PRINT_ELEMENT_GAP_MM} mm spacing."
+            ));
+        }
         return Err(format!(
             "At most {max_elements} balls of {elem_d:.3} mm fit on a {pitch_d:.1} mm pitch circle."
         ));
     }
 
-    let lay = bearing_ring_layout(bore, outer, width, elem_d);
+    let lay = if is_print {
+        print_ball_ring_layout(bore, outer, width, elem_d, clearance)?
+    } else {
+        bearing_ring_layout(bore, outer, width, elem_d)
+    };
 
     // Seat housing cut tool (docs/plan-bearings.md §5 B8):
     // pocket Ø(D + ISO 286 fit clearance + allowance) × W deep, fused with a coaxial through bore
@@ -2784,25 +2886,25 @@ fn roller_washer_profile(lay: &RollerLayout) -> Vec<[f64; 2]> {
     ]
 }
 
-/// Reference cylindrical roller bearing (docs/plan-bearings.md §13 B11): inner ring, outer ring, the nup washer, N
-/// rollers and one window cage, each its own solid in one compound. The rollers touch both raceways.
+/// Cylindrical roller bearing (reference §13 B11, or print-in-place NU V-groove §13 B14):
+/// inner ring, outer ring, optional nup washer, N rollers and optional window cage, each its own solid in one compound.
 fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
     let variant = solid.variant.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("reference");
-    match variant {
-        "reference" => {}
-        "print" => {
-            return Err("Print-in-place bearings are not available yet. Use variant \"reference\".".into());
-        }
+    let is_print = match variant {
+        "reference" => false,
+        "print" => true,
         _ => return Err("Bearing variant is reference or print.".into()),
-    }
-    if solid.clearance.is_some() {
-        return Err("Reference bearings have zero radial clearance; clearance is for the print variant.".into());
-    }
+    };
+    let clearance = validate_bearing_clearance(variant, solid.clearance)?;
     match solid.shields.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         None | Some("none") => {}
+        Some(_) if is_print => return Err("Shields are not printed on print-in-place bearings.".into()),
         Some(_) => return Err("Roller bearings have no shields here.".into()),
     }
-    let has_cage = solid.cage.unwrap_or(true);
+    if is_print && solid.cage == Some(true) {
+        return Err("Cages are not printed on print-in-place bearings.".into());
+    }
+    let has_cage = if is_print { false } else { solid.cage.unwrap_or(true) };
     let phase_deg = solid.phase.unwrap_or(0.0);
     if !phase_deg.is_finite() {
         return Err("Bearing phase must be a finite angle in degrees.".into());
@@ -2840,6 +2942,9 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
         (None, Some(b)) => b,
         (None, None) => RollerForm::Nu,
     };
+    if is_print && form != RollerForm::Nu {
+        return Err("Only form nu prints: its V-grooves hold the rollers.".into());
+    }
 
     let bore = solid.bore.filter(|&v| v > 0.0).unwrap_or(row.bore);
     let outer = solid.diameter.filter(|&v| v > 0.0).unwrap_or(row.outer);
@@ -2868,18 +2973,24 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
     if !roller_d.is_finite() || roller_d < 0.5 {
         return Err("Roller diameter must be at least 0.5 mm.".into());
     }
+    if is_print && roller_d < PRINT_MIN_ELEMENT_D_MM - 1e-9 {
+        return Err("Printed rollers need a 3 mm element at least.".into());
+    }
     // The pitch circle: where the catalogue's printed raceway puts it for a row sized from the table (the rollers touch
     // that raceway), else midway between bore and outer diameter.
     let pitch_d = roller_pitch_d(row, sized_by_row && solid.element_diameter.is_none(), bore, outer, roller_d);
-    let wall = ((pitch_d - roller_d - bore) * 0.5).min((outer - pitch_d - roller_d) * 0.5);
-    if wall < 0.2 - 1e-6 {
-        let max_d = (((pitch_d - bore).min(outer - pitch_d) - 0.4) * 1000.0).floor() / 1000.0;
+    let min_wall = if is_print { 0.35 } else { 0.2 };
+    let wall = ((pitch_d - roller_d - bore) * 0.5 - clearance).min((outer - pitch_d - roller_d) * 0.5 - clearance);
+    if wall < min_wall - 1e-6 {
+        let max_d = (((pitch_d - bore).min(outer - pitch_d) - 2.0 * (min_wall + clearance)) * 1000.0).floor() / 1000.0;
         return Err(format!(
-            "Rollers of {roller_d:.3} mm leave less than 0.2 mm of ring wall: use at most {max_d:.3} mm."
+            "Rollers of {roller_d:.3} mm leave less than {min_wall} mm of ring wall: use at most {max_d:.3} mm."
         ));
     }
     let roller_l = solid.element_length.unwrap_or_else(|| {
-        if sized_by_row && solid.element_diameter.is_none() {
+        if is_print {
+            width
+        } else if sized_by_row && solid.element_diameter.is_none() {
             row.element_length.unwrap_or(row.element_diameter)
         } else {
             roller_d
@@ -2891,19 +3002,42 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
     if roller_l > 2.5 * roller_d + 1e-9 {
         return Err("A roller longer than 2.5 × its diameter is a needle: use rolling: needle.".into());
     }
-    let max_l = width - 2.0 * (roller_rib_min(roller_d) + ROLLER_END_PLAY);
-    if roller_l > max_l + 1e-9 {
-        let max_l = (max_l * 1000.0).floor() / 1000.0;
-        return Err(format!(
-            "Rollers of {roller_l:.3} mm do not fit the {width:.1} mm width less its ribs and end play: use at most {max_l:.3} mm."
-        ));
+    if is_print {
+        if roller_l > width + 1e-9 {
+            return Err(format!(
+                "Printed rollers of {roller_l:.3} mm exceed the {width:.1} mm bearing width."
+            ));
+        }
+    } else {
+        let max_l = width - 2.0 * (roller_rib_min(roller_d) + ROLLER_END_PLAY);
+        if roller_l > max_l + 1e-9 {
+            let max_l = (max_l * 1000.0).floor() / 1000.0;
+            return Err(format!(
+                "Rollers of {roller_l:.3} mm do not fit the {width:.1} mm width less its ribs and end play: use at most {max_l:.3} mm."
+            ));
+        }
     }
 
-    let max_caged = ((std::f64::consts::PI * pitch_d * 0.9) / roller_d).floor() as i32;
-    let max_full = ((std::f64::consts::PI * pitch_d) / (roller_d + 0.02)).floor() as i32;
-    let max_count = if has_cage { max_caged } else { max_full };
+    let max_count = if is_print {
+        max_print_elements(pitch_d, roller_d)
+    } else {
+        let max_caged = ((std::f64::consts::PI * pitch_d * 0.9) / roller_d).floor() as i32;
+        let max_full = ((std::f64::consts::PI * pitch_d) / (roller_d + 0.02)).floor() as i32;
+        if has_cage { max_caged } else { max_full }
+    };
+    if is_print && max_count < 3 {
+        return Err(format!(
+            "Fewer than 3 printed rollers of {roller_d:.3} mm fit on a {pitch_d:.1} mm pitch circle with {PRINT_ELEMENT_GAP_MM} mm spacing."
+        ));
+    }
     let count_f = solid.element_count.filter(|&v| v > 0.0).unwrap_or_else(|| {
-        if sized_by_row && solid.element_diameter.is_none() {
+        if is_print {
+            if sized_by_row && solid.element_diameter.is_none() {
+                f64::from(row.element_count.min(max_count))
+            } else {
+                f64::from(max_count)
+            }
+        } else if sized_by_row && solid.element_diameter.is_none() {
             f64::from(row.element_count)
         } else {
             let derived = ((std::f64::consts::PI * pitch_d * 0.8) / roller_d).floor() as i32;
@@ -2918,10 +3052,23 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
         return Err("A roller bearing needs at least 3 rollers.".into());
     }
     if count > max_count {
+        if is_print {
+            return Err(format!(
+                "At most {max_count} printed rollers of {roller_d:.3} mm fit on a {pitch_d:.1} mm pitch circle with {PRINT_ELEMENT_GAP_MM} mm spacing."
+            ));
+        }
         let with = if has_cage { "with a cage" } else { "without a cage" };
         return Err(format!(
             "At most {max_count} rollers of {roller_d:.3} mm fit on a {pitch_d:.1} mm pitch circle {with}."
         ));
+    }
+
+    if is_print {
+        let lay = print_roller_layout((bore, outer, width), pitch_d, roller_d, roller_l, clearance)?;
+        if let Some(tool) = bearing_seat_tool(solid, outer, width, 2.0 * lay.r_in_lip)? {
+            return Ok(tool);
+        }
+        return build_print_roller_components(solid, lay, count, phase_deg);
     }
 
     let lay = roller_layout((bore, outer, width), pitch_d, roller_d, roller_l, form);
@@ -2930,6 +3077,177 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
     }
 
     build_cylindrical_components(solid, lay, count, has_cage, phase_deg, true)
+}
+
+/// Print-in-place NU V-groove roller layout (§13 B14): each roller is a cylinder with 45° cones at both ends,
+/// sitting flat on z = 0 (`-half_w`) and captured by matching 45° V-grooves in both rings with exact perpendicular
+/// clearance `c` on both cylindrical and conical surfaces.
+#[derive(Clone, Copy, Debug)]
+struct PrintRollerLayout {
+    r_bore: f64,
+    r_out: f64,
+    pitch_r: f64,
+    roller_r: f64,
+    half_w: f64,
+    half_l: f64,
+    half_cyl: f64,
+    r_end: f64,
+    r_in_race: f64,
+    r_out_race: f64,
+    z_groove: f64,
+    r_in_lip: f64,
+    r_out_lip: f64,
+    chamfer_bore: f64,
+    chamfer_out: f64,
+}
+
+fn print_roller_layout(
+    (bore, outer, width): (f64, f64, f64),
+    pitch_d: f64,
+    roller_d: f64,
+    roller_l: f64,
+    clearance: f64,
+) -> Result<PrintRollerLayout, String> {
+    let r_bore = bore * 0.5;
+    let r_out = outer * 0.5;
+    let pitch_r = pitch_d * 0.5;
+    let roller_r = roller_d * 0.5;
+    let half_w = width * 0.5;
+    let half_l = roller_l * 0.5;
+
+    // 45° cone height at each end: deep enough to capture the roller past the clearance gap,
+    // while leaving a flat end >= 0.35·roller_r for bed adhesion and a cylindrical waist >= 0.5 mm.
+    let min_cone = std::f64::consts::SQRT_2 * clearance + 0.35;
+    let max_cone = (0.65 * roller_r).min(half_l - 0.35);
+    if min_cone > max_cone {
+        return Err(format!(
+            "Printed rollers of {roller_d:.3} × {roller_l:.3} mm cannot form a capturing 45° V-groove at {clearance:.2} mm clearance."
+        ));
+    }
+    let cone_h = (0.30 * roller_d).clamp(min_cone, max_cone);
+    let r_end = roller_r - cone_h;
+    let half_cyl = half_l - cone_h;
+
+    let r_in_race = pitch_r - roller_r - clearance;
+    let r_out_race = pitch_r + roller_r + clearance;
+    // Exact perpendicular distance `clearance` from the 45° cone puts the groove bend at:
+    // z_groove = half_cyl + (sqrt(2) - 1) * clearance.
+    let z_groove = half_cyl + (std::f64::consts::SQRT_2 - 1.0) * clearance;
+    if z_groove >= half_w - 0.1 {
+        return Err(format!(
+            "Printed rollers of {roller_d:.3} × {roller_l:.3} mm leave no V-groove lip in {width:.1} mm width."
+        ));
+    }
+    let lip_run = half_w - z_groove;
+    let r_in_lip = r_in_race + lip_run;
+    let r_out_lip = r_out_race - lip_run;
+    if r_out_lip - r_in_lip < 0.4 {
+        return Err("Print-in-place roller ring lips come too close together.".into());
+    }
+    let chamfer_bore = (0.04 * width).clamp(0.1, 0.25).min((r_in_race - r_bore) * 0.25);
+    let chamfer_out = (0.04 * width).clamp(0.1, 0.25).min((r_out - r_out_race) * 0.25);
+
+    Ok(PrintRollerLayout {
+        r_bore,
+        r_out,
+        pitch_r,
+        roller_r,
+        half_w,
+        half_l,
+        half_cyl,
+        r_end,
+        r_in_race,
+        r_out_race,
+        z_groove,
+        r_in_lip,
+        r_out_lip,
+        chamfer_bore,
+        chamfer_out,
+    })
+}
+
+fn build_print_roller_components(
+    solid: &Solid,
+    lay: PrintRollerLayout,
+    count: i32,
+    phase_deg: f64,
+) -> Result<Shape, String> {
+    let mid = turned([0.0, 0.0, lay.half_w], solid.turn);
+    let plane_origin = [
+        solid.origin[0] + mid[0],
+        solid.origin[1] + mid[1],
+        solid.origin[2] + mid[2],
+    ];
+    let plane_turn = euler_of(mat_mul(
+        turn_matrix(solid.turn),
+        turn_matrix([90.0, 0.0, 0.0]),
+    ));
+    let revolve = |origin: [f64; 3], profile: Vec<[f64; 2]>| {
+        Shape::feature(&Op::Revolve {
+            op: BooleanOp::Fuse,
+            origin,
+            turn: plane_turn,
+            profile,
+            axis_origin: Some([0.0, 0.0]),
+            axis_dir: Some([0.0, 1.0]),
+            angle_deg: Some(360.0),
+            smooth: false,
+            corners: Vec::new(),
+            loops: Vec::new(),
+        })
+    };
+
+    let hw = lay.half_w;
+    let cb = lay.chamfer_bore;
+    let co = lay.chamfer_out;
+    let inner_profile = vec![
+        [lay.r_bore + cb, -hw],
+        [lay.r_in_lip, -hw],
+        [lay.r_in_race, -lay.z_groove],
+        [lay.r_in_race, lay.z_groove],
+        [lay.r_in_lip, hw],
+        [lay.r_bore + cb, hw],
+        [lay.r_bore, hw - cb],
+        [lay.r_bore, -hw + cb],
+    ];
+    let outer_profile = vec![
+        [lay.r_out_lip, -hw],
+        [lay.r_out - co, -hw],
+        [lay.r_out, -hw + co],
+        [lay.r_out, hw - co],
+        [lay.r_out - co, hw],
+        [lay.r_out_lip, hw],
+        [lay.r_out_race, lay.z_groove],
+        [lay.r_out_race, -lay.z_groove],
+    ];
+    let roller_profile = vec![
+        [0.0, -lay.half_l],
+        [lay.r_end, -lay.half_l],
+        [lay.roller_r, -lay.half_cyl],
+        [lay.roller_r, lay.half_cyl],
+        [lay.r_end, lay.half_l],
+        [0.0, lay.half_l],
+    ];
+
+    let mut pieces: Vec<Shape> = Vec::with_capacity(2 + count as usize);
+    pieces.push(revolve(plane_origin, inner_profile)?);
+    pieces.push(revolve(plane_origin, outer_profile)?);
+
+    let phase_rad = phase_deg.to_radians();
+    let pitch_rad = std::f64::consts::TAU / f64::from(count);
+    for k in 0..count {
+        let phi = phase_rad + f64::from(k) * pitch_rad;
+        let delta = turned([lay.pitch_r * phi.cos(), lay.pitch_r * phi.sin(), 0.0], solid.turn);
+        let center = [
+            plane_origin[0] + delta[0],
+            plane_origin[1] + delta[1],
+            plane_origin[2] + delta[2],
+        ];
+        pieces.push(revolve(center, roller_profile.clone())?);
+    }
+
+    let refs: Vec<&Shape> = pieces.iter().collect();
+    Shape::compound(&refs)
 }
 
 /// Shared one-boolean window cage and rounded cylinders for roller and needle bearings.
@@ -4065,5 +4383,478 @@ mod roller_tests {
                 assert_eq!(b.bore, bore, "{name} bore");
             }
         }
+    }
+}
+
+/// M6a (docs/plan-bearings.md §4 B9, §13 B14): print-in-place ball & NU V-groove roller solids and the fit coupon.
+#[cfg(test)]
+mod print_tests {
+    use super::*;
+    use super::super::ffi::{lime_tree_join, lime_tree_mesh, lime_tree_shape_distance, MeshView};
+    use super::super::shape::Mesh;
+    use std::path::PathBuf;
+    use std::ptr::NonNull;
+    use std::time::Instant;
+
+    fn shape_distance(a: &Shape, b: &Shape) -> f64 {
+        let mut dist = 0.0;
+        let mut error: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let ok = unsafe { lime_tree_shape_distance(a.raw(), b.raw(), &mut dist, &mut error) };
+        let msg = super::super::shape::take_text(error);
+        assert_eq!(ok, 1, "BRepExtrema distance failed: {msg:?}");
+        dist
+    }
+
+    fn triangles(shape: &mut Shape, chord: f64) -> Vec<[[f64; 3]; 3]> {
+        let mut view = MeshView {
+            positions: std::ptr::null(),
+            positions_bytes: 0,
+            normals: std::ptr::null(),
+            normals_bytes: 0,
+            triangles: std::ptr::null(),
+            triangles_bytes: 0,
+            edge_points: std::ptr::null(),
+            edge_points_bytes: 0,
+            edge_offsets: std::ptr::null(),
+            edge_offsets_bytes: 0,
+            meta: std::ptr::null(),
+        };
+        let mut error: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let raw = unsafe { lime_tree_mesh(shape.0.as_ptr(), chord, 0, &mut view, &mut error) };
+        let _ = super::super::shape::take_text(error);
+        let mesh = NonNull::new(raw).map(Mesh).expect("piece mesh");
+        let bytes = unsafe { mesh.bytes(view.positions, view.positions_bytes) };
+        let pts: Vec<[f64; 3]> = bytes
+            .chunks_exact(12)
+            .map(|c| {
+                let w = |i: usize| f64::from(f32::from_le_bytes(c[i..i + 4].try_into().unwrap()));
+                [w(0), w(4), w(8)]
+            })
+            .collect();
+        pts.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect()
+    }
+
+    fn bbox_of(tris: &[[[f64; 3]; 3]]) -> ([f64; 3], [f64; 3]) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for t in tris {
+            for p in t {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(p[i]);
+                    hi[i] = hi[i].max(p[i]);
+                }
+            }
+        }
+        (lo, hi)
+    }
+
+    fn print_ball_608(clearance: f64) -> Solid {
+        Solid {
+            primitive: Primitive::Part,
+            part_kind: Some("bearing".into()),
+            rolling: Some("ball".into()),
+            nominal: Some("608".into()),
+            variant: Some("print".into()),
+            clearance: Some(clearance),
+            ..Solid::default()
+        }
+    }
+
+    fn print_roller_608(clearance: f64) -> Solid {
+        Solid {
+            primitive: Primitive::Part,
+            part_kind: Some("bearing".into()),
+            rolling: Some("roller".into()),
+            form: Some("nu".into()),
+            nominal: Some("custom".into()),
+            bore: Some(8.0),
+            diameter: Some(22.0),
+            height: 7.0,
+            element_diameter: Some(4.0),
+            variant: Some("print".into()),
+            clearance: Some(clearance),
+            ..Solid::default()
+        }
+    }
+
+    #[test]
+    fn print_608_ball_and_roller_geometry_clearance_and_capture() {
+        type PrintCase = (&'static str, f64, usize, bool, fn(f64) -> Solid);
+        let cases: [PrintCase; 6] = [
+            ("ball-0.15", 0.15, 7, false, print_ball_608),
+            ("ball-0.20", 0.20, 7, false, print_ball_608),
+            ("ball-0.25", 0.25, 7, false, print_ball_608),
+            ("roller-0.15", 0.15, 9, true, print_roller_608),
+            ("roller-0.20", 0.20, 9, true, print_roller_608),
+            ("roller-0.25", 0.25, 9, true, print_roller_608),
+        ];
+
+        for (label, clearance, want_elements, is_roller, make_spec) in cases {
+            let spec = make_spec(clearance);
+            let t0 = Instant::now();
+            let shape = match build_bearing(&spec) {
+                Ok(s) => s,
+                Err(err) if err.contains("Open CASCADE") => return,
+                Err(err) => panic!("{label}: {err}"),
+            };
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let elem_d = if is_roller { 4.0 } else { 3.969 };
+
+            // 1. Envelope 22 x 22 x 7 within 0.01 mm.
+            let mut shape = shape;
+            let (lo, hi) = bbox_of(&triangles(&mut shape, 0.002));
+            let dx = hi[0] - lo[0];
+            let dy = hi[1] - lo[1];
+            let dz = hi[2] - lo[2];
+            assert!((dx - 22.0).abs() < 0.01, "{label}: dx={dx:.4}");
+            assert!((dy - 22.0).abs() < 0.01, "{label}: dy={dy:.4}");
+            assert!((dz - 7.0).abs() < 0.01, "{label}: dz={dz:.4}");
+            assert!(lo[2].abs() < 0.01, "{label}: min_z={:.4}", lo[2]);
+
+            // 2. Solid count = 2 + elements, pairwise disjoint (BRepExtrema distance > 0).
+            let mut solids = shape.solids().expect("solids");
+            assert_eq!(solids.len(), 2 + want_elements, "{label}: expected 2 + {want_elements} solids");
+            let mut min_pair = f64::INFINITY;
+            for i in 0..solids.len() {
+                for j in (i + 1)..solids.len() {
+                    let d = shape_distance(&solids[i], &solids[j]);
+                    assert!(d > 1e-4, "{label}: solids {i} and {j} are not disjoint (dist={d:.6})");
+                    min_pair = min_pair.min(d);
+                }
+            }
+
+            // 3. Ring-to-element minimum distance = clearance within 0.01 mm.
+            let mut min_in_d = f64::INFINITY;
+            let mut max_in_d = 0.0_f64;
+            let mut min_out_d = f64::INFINITY;
+            let mut max_out_d = 0.0_f64;
+            for k in 0..want_elements {
+                let d_in = shape_distance(&solids[0], &solids[2 + k]);
+                let d_out = shape_distance(&solids[1], &solids[2 + k]);
+                assert!(
+                    (d_in - clearance).abs() < 0.01,
+                    "{label}: inner-to-elem[{k}] dist {d_in:.4} != {clearance:.4}"
+                );
+                assert!(
+                    (d_out - clearance).abs() < 0.01,
+                    "{label}: outer-to-elem[{k}] dist {d_out:.4} != {clearance:.4}"
+                );
+                min_in_d = min_in_d.min(d_in);
+                max_in_d = max_in_d.max(d_in);
+                min_out_d = min_out_d.min(d_out);
+                max_out_d = max_out_d.max(d_out);
+            }
+
+            // 4. Element-to-element minimum distance >= 0.8 mm.
+            let mut min_elem_gap = f64::INFINITY;
+            for i in 0..want_elements {
+                for j in (i + 1)..want_elements {
+                    let d = shape_distance(&solids[2 + i], &solids[2 + j]);
+                    min_elem_gap = min_elem_gap.min(d);
+                }
+            }
+            assert!(
+                min_elem_gap >= 0.8 - 1e-4,
+                "{label}: element-to-element gap {min_elem_gap:.4} < 0.8 mm"
+            );
+
+            // 5. Captured: radial lip gap between inner and outer rings < Dw, and elements sit strictly between rings.
+            let lip_gap = shape_distance(&solids[0], &solids[1]);
+            assert!(
+                lip_gap < elem_d - 0.5,
+                "{label}: lip gap {lip_gap:.4} >= Dw {elem_d:.4} (element could escape axially)"
+            );
+            let (_, inner_hi) = bbox_of(&triangles(&mut solids[0], 0.05));
+            let (_, outer_hi) = bbox_of(&triangles(&mut solids[1], 0.05));
+            let (elem0_lo, elem0_hi) = bbox_of(&triangles(&mut solids[2], 0.05));
+            let r_in_max = inner_hi[0];
+            let elem_r_min = elem0_lo[0];
+            let elem_r_max = elem0_hi[0];
+            assert!(
+                r_in_max > elem_r_min + 0.1,
+                "{label}: inner lip {r_in_max:.4} does not overlap element inner edge {elem_r_min:.4}"
+            );
+            assert!(
+                outer_hi[0] > elem_r_max + 0.5,
+                "{label}: outer ring does not enclose element radially"
+            );
+
+            // 6. Roller only: every sampled face normal on the rings' grooves and the rollers is >= 45° from -Z.
+            if is_roller {
+                let check_overhang = |piece_label: &str, tris: &[[[f64; 3]; 3]], filter_groove: Option<(f64, f64)>| {
+                    let mut min_angle_deg = 180.0_f64;
+                    let mut checked = 0usize;
+                    for &[a, b, c] in tris {
+                        let z_max = a[2].max(b[2]).max(c[2]);
+                        let z_min = a[2].min(b[2]).min(c[2]);
+                        // Skip flat bottom face resting on the build plate (z = 0) and flat top face (z = 7).
+                        if z_max < 0.02 || z_min > 6.98 {
+                            continue;
+                        }
+                        if let Some((r_lo, r_hi)) = filter_groove {
+                            let cx = (a[0] + b[0] + c[0]) / 3.0;
+                            let cy = (a[1] + b[1] + c[1]) / 3.0;
+                            let r = cx.hypot(cy);
+                            if r < r_lo || r > r_hi {
+                                continue;
+                            }
+                        }
+                        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                        let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                        let n = [
+                            ab[1] * ac[2] - ab[2] * ac[1],
+                            ab[2] * ac[0] - ab[0] * ac[2],
+                            ab[0] * ac[1] - ab[1] * ac[0],
+                        ];
+                        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                        if len < 1e-9 {
+                            continue;
+                        }
+                        let nz = n[2] / len;
+                        // Angle from straight down (-Z): cos(theta) = -nz.
+                        let angle_deg = (-nz).clamp(-1.0, 1.0).acos().to_degrees();
+                        min_angle_deg = min_angle_deg.min(angle_deg);
+                        checked += 1;
+                    }
+                    assert!(checked > 20, "{label} {piece_label}: too few triangles sampled ({checked})");
+                    assert!(
+                        min_angle_deg >= 44.0,
+                        "{label} {piece_label}: overhang angle {min_angle_deg:.2}° from -Z < 45°"
+                    );
+                    min_angle_deg
+                };
+                let inner_tris = triangles(&mut solids[0], 0.05);
+                let outer_tris = triangles(&mut solids[1], 0.05);
+                let roller_tris = triangles(&mut solids[2], 0.05);
+                let a_in = check_overhang("inner groove", &inner_tris, Some((4.4, 7.5)));
+                let a_out = check_overhang("outer groove", &outer_tris, Some((7.5, 10.6)));
+                let a_rol = check_overhang("roller", &roller_tris, None);
+                println!(
+                    "{label}: built in {elapsed_ms:.1} ms | solids={} | d_in={min_in_d:.4}..{max_in_d:.4} | d_out={min_out_d:.4}..{max_out_d:.4} | elem_gap={min_elem_gap:.4} | lip_gap={lip_gap:.4} | min_angle_from_-Z=({a_in:.1}°, {a_out:.1}°, {a_rol:.1}°)",
+                    solids.len()
+                );
+            } else {
+                println!(
+                    "{label}: built in {elapsed_ms:.1} ms | solids={} | d_in={min_in_d:.4}..{max_in_d:.4} | d_out={min_out_d:.4}..{max_out_d:.4} | elem_gap={min_elem_gap:.4} | lip_gap={lip_gap:.4}",
+                    solids.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn print_bearing_refusals() {
+        let base_ball = |f: fn(&mut Solid)| {
+            let mut s = print_ball_608(0.2);
+            f(&mut s);
+            s
+        };
+        let base_roller = |f: fn(&mut Solid)| {
+            let mut s = print_roller_608(0.2);
+            f(&mut s);
+            s
+        };
+        let cases: [(&str, Solid, &str); 12] = [
+            (
+                "ball missing clearance",
+                base_ball(|s| s.clearance = None),
+                "Give a clearance: the fit coupon sets the print default (milestone 6).",
+            ),
+            (
+                "roller missing clearance",
+                base_roller(|s| s.clearance = None),
+                "Give a clearance: the fit coupon sets the print default (milestone 6).",
+            ),
+            (
+                "clearance too low",
+                base_ball(|s| s.clearance = Some(0.04)),
+                "Bearing clearance must be between 0.05 and 0.5 mm.",
+            ),
+            (
+                "clearance too high",
+                base_ball(|s| s.clearance = Some(0.55)),
+                "Bearing clearance must be between 0.05 and 0.5 mm.",
+            ),
+            (
+                "needle print",
+                Solid {
+                    primitive: Primitive::Part,
+                    part_kind: Some("bearing".into()),
+                    rolling: Some("needle".into()),
+                    nominal: Some("HK0810".into()),
+                    variant: Some("print".into()),
+                    clearance: Some(0.2),
+                    ..Solid::default()
+                },
+                "A printed needle is too thin to turn: use rolling: roller with variant: print.",
+            ),
+            (
+                "roller nj print",
+                base_roller(|s| s.form = Some("nj".into())),
+                "Only form nu prints: its V-grooves hold the rollers.",
+            ),
+            (
+                "roller nup print",
+                base_roller(|s| s.form = Some("nup".into())),
+                "Only form nu prints: its V-grooves hold the rollers.",
+            ),
+            (
+                "roller n print",
+                base_roller(|s| s.form = Some("n".into())),
+                "Only form nu prints: its V-grooves hold the rollers.",
+            ),
+            (
+                "shields on print ball",
+                base_ball(|s| s.shields = Some("both".into())),
+                "Shields are not printed on print-in-place bearings.",
+            ),
+            (
+                "cage on print ball",
+                base_ball(|s| s.cage = Some(true)),
+                "Cages are not printed on print-in-place bearings.",
+            ),
+            (
+                "ball under 3 mm",
+                base_ball(|s| s.nominal = Some("625".into())),
+                "Printed balls need a 3 mm element at least.",
+            ),
+            (
+                "roller under 3 mm",
+                base_roller(|s| s.element_diameter = Some(2.5)),
+                "Printed rollers need a 3 mm element at least.",
+            ),
+        ];
+        for (label, spec, expect) in cases {
+            let Err(err) = build_bearing(&spec) else {
+                panic!("{label}: expected refusal `{expect}`");
+            };
+            assert!(err.contains(expect), "{label}: got `{err}`, expected `{expect}`");
+        }
+    }
+
+    fn write_binary_stl(path: &std::path::Path, tris: &[[[f64; 3]; 3]]) {
+        let mut buf = Vec::with_capacity(84 + tris.len() * 50);
+        let mut header = [0u8; 80];
+        let label = b"lime-slice bearing-coupon M6a";
+        header[..label.len()].copy_from_slice(label);
+        buf.extend_from_slice(&header);
+        buf.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+        for &[a, b, c] in tris {
+            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let mut n = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len > 1e-12 {
+                n = [n[0] / len, n[1] / len, n[2] / len];
+            } else {
+                n = [0.0, 0.0, 0.0];
+            }
+            for v in [n, a, b, c] {
+                for x in v {
+                    buf.extend_from_slice(&(x as f32).to_le_bytes());
+                }
+            }
+            buf.extend_from_slice(&0u16.to_le_bytes());
+        }
+        std::fs::write(path, &buf).expect("write binary STL");
+    }
+
+    /// Cut `notch_count` (1, 2, or 3) rim notches into the outer ring's top face:
+    /// 0.6 mm wide, 0.4 mm deep, 0.6 mm radial from outer rim (clear of the races).
+    fn cut_rim_notches(outer_ring: Shape, outer_d: f64, width: f64, notch_count: usize) -> Shape {
+        let r_out = outer_d * 0.5;
+        let notch_w = 0.6;
+        let notch_depth = 0.4;
+        let notch_radial = 0.6;
+        let pitch_deg = 10.0_f64;
+        let start_deg = 90.0 - 0.5 * (notch_count as f64 - 1.0) * pitch_deg;
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+        let mut current = outer_ring;
+        for i in 0..notch_count {
+            let deg = start_deg + (i as f64) * pitch_deg;
+            let rad = deg.to_radians();
+            // Place a box spanning from r_out - notch_radial to r_out + 0.5 radially,
+            // width 0.6 mm tangentially, and z from width - 0.4 to width + 0.5.
+            let box_len = notch_radial + 0.5;
+            let mid_r = r_out - notch_radial + box_len * 0.5;
+            let cx = mid_r * rad.cos();
+            let cy = mid_r * rad.sin();
+            let local_origin = [-box_len * 0.5, -notch_w * 0.5, 0.0];
+            let delta = turned(local_origin, [0.0, 0.0, deg]);
+            let cutter = Shape::primitive(&Solid {
+                primitive: Primitive::Box,
+                origin: [cx + delta[0], cy + delta[1], width - notch_depth],
+                turn: [0.0, 0.0, deg],
+                size: [box_len, notch_w, notch_depth + 0.5],
+                ..Solid::default()
+            })
+            .expect("notch cutter");
+            current = Shape::made(|error| unsafe {
+                lime_tree_join(current.raw(), cutter.raw(), c"cut".as_ptr(), identity.as_ptr(), error)
+            })
+            .expect("cut rim notch");
+        }
+        current
+    }
+
+    /// Generate the 6 individual coupon STLs + the combined 2x3 `bearing-coupon.stl` in `samples/bearing-coupon/`.
+    /// Run on request:
+    ///   OCCT_ROOT=D:\occt-8.0.2 CARGO_BUILD_JOBS=4 cargo test -p lime-model-occt --lib print_tests::generate_bearing_coupon_stls -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn generate_bearing_coupon_stls() {
+        let out_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("samples")
+            .join("bearing-coupon");
+        std::fs::create_dir_all(&out_dir).expect("create samples/bearing-coupon");
+
+        let items: [(&str, f64, usize, [f64; 2], Solid); 6] = [
+            ("ball-0.15", 0.15, 1, [0.0, 27.0], print_ball_608(0.15)),
+            ("ball-0.20", 0.20, 2, [27.0, 27.0], print_ball_608(0.20)),
+            ("ball-0.25", 0.25, 3, [54.0, 27.0], print_ball_608(0.25)),
+            ("roller-0.15", 0.15, 1, [0.0, 0.0], print_roller_608(0.15)),
+            ("roller-0.20", 0.20, 2, [27.0, 0.0], print_roller_608(0.20)),
+            ("roller-0.25", 0.25, 3, [54.0, 0.0], print_roller_608(0.25)),
+        ];
+
+        let mut plate_tris: Vec<[[f64; 3]; 3]> = Vec::new();
+        for (name, clearance, notches, [gx, gy], spec) in items {
+            let shape = build_bearing(&spec).expect(name);
+            let mut solids = shape.solids().expect("solids");
+            let inner = solids.remove(0);
+            let outer = cut_rim_notches(solids.remove(0), 22.0, 7.0, notches);
+            let mut all = Vec::with_capacity(2 + solids.len());
+            all.push(inner);
+            all.push(outer);
+            all.extend(solids);
+            let refs: Vec<&Shape> = all.iter().collect();
+            let mut compound = Shape::compound(&refs).expect("notched compound");
+            let tris = triangles(&mut compound, 0.02);
+            let stl_path = out_dir.join(format!("{name}.stl"));
+            write_binary_stl(&stl_path, &tris);
+            println!(
+                "wrote {} ({} triangles, {} solids, clearance {clearance:.2}, {notches} notch(es))",
+                stl_path.display(),
+                tris.len(),
+                all.len()
+            );
+            for &[a, b, c] in &tris {
+                plate_tris.push([
+                    [a[0] + gx, a[1] + gy, a[2]],
+                    [b[0] + gx, b[1] + gy, b[2]],
+                    [c[0] + gx, c[1] + gy, c[2]],
+                ]);
+            }
+        }
+
+        let plate_path = out_dir.join("bearing-coupon.stl");
+        write_binary_stl(&plate_path, &plate_tris);
+        println!("wrote {} ({} triangles total)", plate_path.display(), plate_tris.len());
     }
 }

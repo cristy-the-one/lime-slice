@@ -75,6 +75,7 @@ mcp/springs.test.ts
 mcp/bearings-seat.test.ts
 mcp/bearings-spin.test.ts
 mcp/bearings-friction.test.ts
+mcp/bearings-print.test.ts
 mcp/spool-holder.test.ts
 mcp/render-unnamed.test.ts
 mcp/slice-collisions.test.ts
