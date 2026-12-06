@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
-import { bearingPitchDiameter, resolveBearing } from "../src/model-bearing.ts";
+import { bearingFrictionArmMm, resolveBearing } from "../src/model-bearing.ts";
 import { G_MM_S2 } from "../src/mass.ts";
 import { N_MM } from "../src/dynamics.ts";
 
@@ -95,6 +95,7 @@ const brgRows = brgRun.bearings as {
   bearing: string;
   name: string;
   size: string;
+  armMm: number;
   frictionMu: number;
   frictionSource: string;
   loadG: number;
@@ -105,9 +106,10 @@ const p608 = resolveBearing({ nominal: "608" });
 if ("reason" in p608) throw new Error(p608.reason);
 for (const row of brgRows) {
   assert.equal(row.size, "608");
+  assert.equal(row.armMm, 8);
   assert.equal(row.frictionMu, 0.0015);
   assert.equal(row.frictionSource, "default");
-  const expectedNmm = (0.0015 * row.loadG * G_MM_S2 * (bearingPitchDiameter(p608) * 0.5)) / N_MM;
+  const expectedNmm = (0.0015 * row.loadG * G_MM_S2 * (bearingFrictionArmMm(p608) * 0.5)) / N_MM;
   assert.ok(Math.abs(row.startTorqueNmm - expectedNmm) < 1e-5, `startTorqueNmm ${row.startTorqueNmm} vs ${expectedNmm}`);
 }
 const sentences = brgRun.sentences as string[];

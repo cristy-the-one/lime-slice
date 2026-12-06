@@ -20,7 +20,7 @@ import { trainScales } from "./gear-train.ts";
 import { loopFollowers, reducedLoop, type LoopModel, type MassPiece } from "./loop-dynamics.ts";
 import { aboutAxis, bodyOf as massBodyOf, G_MM_S2, movingBody, partIntegrals, type BodyPart } from "./mass.ts";
 import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
-import { bearingPitchDiameter, defaultBearingFrictionMu, isValidBearingFrictionMu, type BearingParams } from "./model-bearing.ts";
+import { bearingFrictionArmMm, defaultBearingFrictionMu, isValidBearingFrictionMu, type BearingParams } from "./model-bearing.ts";
 import { loopJointIds } from "./pose-loops.ts";
 
 export type Vec3 = [number, number, number];
@@ -156,12 +156,13 @@ export interface BearingFrictionReport {
   innerName: string;
   size: string;
   rolling: BearingParams["rolling"];
-  pitchDiameterMm: number;
+  /** Friction lever-arm diameter, mm: bore d for ball/cylindrical bearings, Fw for needle bearings. */
+  armMm: number;
   frictionMu: number;
   frictionSource: "default" | "override";
   /** Static reaction load carried by this seat at the run's start, g. */
   loadG: number;
-  /** Rolling friction torque at the run's start, N·mm: μb · F · Dm / 2. */
+  /** Rolling friction torque at the run's start, N·mm: μb · F · arm / 2. */
   torqueNmm: number;
 }
 
@@ -244,9 +245,9 @@ function name(nameOf: (id: string) => string, id: string): string {
 /**
  * Compute Coulomb friction torque (g·mm²/s²) for a hinge body:
  * - When `body.object` is the `inner` of one or more seated bearings (with known `BearingParams`),
- *   replaces the pin term with rolling friction: τ = Σ over its seats of μb · F · Dm/2,
+ *   replaces the pin term with rolling friction: τ = Σ over its seats of μb · F · arm/2,
  *   where F = (loadG · g) / k splits the hinge's reaction load evenly across its k seats,
- *   and Dm = bearingPitchDiameter(params).
+ *   and arm = bearingFrictionArmMm(params) (bore d for ball/cylindrical, Fw for needle bearings).
  * - Otherwise keeps the pin term: inputs.friction · inputs.pinRadiusMm · loadG · g.
  */
 export function hingeFrictionTorque(
@@ -270,8 +271,8 @@ export function hingeFrictionTorque(
     const params = bearingById.get(seat.bearing)!;
     const isOverride = isValidBearingFrictionMu(seat.frictionMu);
     const mu: number = isValidBearingFrictionMu(seat.frictionMu) ? seat.frictionMu : defaultBearingFrictionMu(params);
-    const dm = bearingPitchDiameter(params);
-    const torque = mu * seatForce * (dm * 0.5);
+    const arm = bearingFrictionArmMm(params);
+    const torque = mu * seatForce * (arm * 0.5);
     total += torque;
     seats.push({
       seatId: seat.id,
@@ -281,7 +282,7 @@ export function hingeFrictionTorque(
       innerName: body.name,
       size: params.name,
       rolling: params.rolling,
-      pitchDiameterMm: dm,
+      armMm: arm,
       frictionMu: mu,
       frictionSource: isOverride ? "override" : "default",
       loadG: seatLoadG,
@@ -544,7 +545,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
     }
   }
 
-  // Pins (or seated bearings): Coulomb torque μ r N, or rolling friction Σ μb F Dm/2 when seated on bearings.
+  // Pins (or seated bearings): Coulomb torque μ r N, or rolling friction Σ μb F arm/2 when seated on bearings.
   const bearingReports: BearingFrictionReport[] = [];
   for (const body of bodies) {
     if (body.kind !== "hinge") continue;

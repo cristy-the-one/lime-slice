@@ -172,11 +172,27 @@ export function bearingPitchDiameter(p: BearingParams): number {
 }
 
 /**
+ * Friction lever-arm diameter (mm) for SKF's constant-coefficient rolling friction formula:
+ * - ball and cylindrical roller bearings: bore diameter `d` (`M = 0.5 · μ · P · d`)
+ * - radial needle roller bearings: diameter under rollers `Fw` (`M = 0.5 · μ · P · Fw`),
+ *   which is `bore` for `hk`/`rna` and the inner-ring raceway diameter `F = Dm − Dw` for `na`.
+ *
+ * Source: SKF *Needle roller bearings* (PUB PSD/P1 06003/3 EN, September 2015), p. 34.
+ */
+export function bearingFrictionArmMm(p: BearingParams): number {
+  if (p.rolling === "needle") {
+    return p.form === "na" ? bearingPitchDiameter(p) - p.elementDiameter : p.bore;
+  }
+  return p.bore;
+}
+
+/**
  * Constant-coefficient rolling friction defaults μb by rolling element kind and cage
  * (`docs/plan-bearings.md` §4 B7, §13 B13 "Friction").
  *
- * Source: SKF Rolling Bearings — "Estimating frictional moment using a constant coefficient of friction"
- * (unsealed bearings under normal load P ≈ 0.1 C and good lubrication):
+ * Source: SKF *Needle roller bearings* (PUB PSD/P1 06003/3 EN, September 2015), p. 34,
+ * "Estimating the frictional moment" (`M = 0.5 · μ · P · d`, or `M = 0.5 · μ · P · Fw`
+ * for radial needle roller bearings; unsealed bearings under normal load P ≈ 0.1 C):
  *   - deep-groove ball: 0.0015
  *   - cylindrical roller with a cage: 0.0011
  *   - cylindrical roller without a cage (full complement): 0.0020

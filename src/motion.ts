@@ -593,7 +593,7 @@ export interface MotionReport {
     innerName: string;
     size: string;
     rolling: string;
-    pitchDiameterMm: number;
+    armMm: number;
     frictionMu: number;
     frictionSource: "default" | "override";
     loadG: number;
@@ -850,7 +850,7 @@ function report(p: Prepared, results: RunResult[], labels: string[], o: { second
         innerName: b.innerName,
         size: b.size,
         rolling: b.rolling,
-        pitchDiameterMm: round(b.pitchDiameterMm, 4),
+        armMm: round(b.armMm, 4),
         frictionMu: b.frictionMu,
         frictionSource: b.frictionSource,
         loadG: round(b.loadG, 3),

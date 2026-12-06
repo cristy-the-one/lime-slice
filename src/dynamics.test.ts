@@ -13,7 +13,7 @@
  */
 import { solveAssembly, type Assembly, type Member } from "./assembly.ts";
 import { buildSystem, driveSense, hingeFrictionTorque, largeSwingPeriod, pivotShares, restOf, Stepper, SwingMeter, turnVec, N_MM, type DynPart, type DynamicsInputs, type System } from "./dynamics.ts";
-import { bearingPitchDiameter, resolveBearing } from "./model-bearing.ts";
+import { bearingFrictionArmMm, resolveBearing } from "./model-bearing.ts";
 import { bodyOf, G_MM_S2, meshIntegrals, swing, type Integrals } from "./mass.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
 import { turnHinge } from "./pose.ts";
@@ -325,10 +325,11 @@ function runPendulum(deg: number, swings: number, h = 1e-4): { meter: SwingMeter
   const shaftBody = sys.bodies.find((b) => b.object === "shaft")!;
   const pinBody = sys.bodies.find((b) => b.object === "pinHinge")!;
 
-  // Two seated 608s share F = loadG * g evenly: τ = Σ μb · (F/2) · (Dm/2) = μb · F · Dm/2.
-  const wantBearingTorque = 0.0015 * (shaftBody.pinLoadG * G_MM_S2) * (bearingPitchDiameter(p608) * 0.5);
-  check("two seated 608s: τ = μb·F·Dm/2 within 1e-9", Math.abs(shaftBody.pinFriction - wantBearingTorque) < 1e-9, [shaftBody.pinFriction, wantBearingTorque]);
-  check("system.bearings lists both seats with default μb", sys.bearings?.length === 2 && sys.bearings.every((b) => b.frictionMu === 0.0015 && b.frictionSource === "default"), sys.bearings);
+  // Two seated 608s share F = loadG * g evenly: τ = Σ μb · (F/2) · (d/2) = μb · F · d/2, with d = 8 mm.
+  check("608 friction lever arm is bore d = 8 mm", bearingFrictionArmMm(p608) === 8, bearingFrictionArmMm(p608));
+  const wantBearingTorque = 0.0015 * (shaftBody.pinLoadG * G_MM_S2) * (bearingFrictionArmMm(p608) * 0.5);
+  check("two seated 608s: τ = μb·F·d/2 within 1e-9", Math.abs(shaftBody.pinFriction - wantBearingTorque) < 1e-9, [shaftBody.pinFriction, wantBearingTorque]);
+  check("system.bearings lists both seats with default μb and arm=8", sys.bearings?.length === 2 && sys.bearings.every((b) => b.frictionMu === 0.0015 && b.frictionSource === "default" && b.armMm === 8), sys.bearings);
 
   // Hinge without seats keeps the exact pin term.
   const wantPinTorque = dynIn.friction * dynIn.pinRadiusMm * pinBody.pinLoadG * G_MM_S2;
@@ -349,19 +350,35 @@ function runPendulum(deg: number, swings: number, h = 1e-4): { meter: SwingMeter
   const sysOverride = buildSystem(asmOverride, baseParts, dynIn, (id) => id);
   if ("reason" in sysOverride) throw new Error(sysOverride.reason);
   const overBody = sysOverride.bodies.find((b) => b.object === "shaft")!;
-  const wantOver = (0.004 + 0.0015) * 0.5 * (overBody.pinLoadG * G_MM_S2) * (bearingPitchDiameter(p608) * 0.5);
+  const wantOver = (0.004 + 0.0015) * 0.5 * (overBody.pinLoadG * G_MM_S2) * (bearingFrictionArmMm(p608) * 0.5);
   check("per-seat frictionMu override changes τ within 1e-9", Math.abs(overBody.pinFriction - wantOver) < 1e-9, [overBody.pinFriction, wantOver]);
   check("override reports frictionSource=override on b1 and default on b2", sysOverride.bearings?.[0]?.frictionSource === "override" && sysOverride.bearings?.[1]?.frictionSource === "default", sysOverride.bearings);
 
-  // Direct unit check for NU204 caged (0.0011) and full-complement (0.0020) using Dm = 34 from bearingPitchDiameter.
+  // Direct unit checks for NU204 caged (0.0011) and full-complement (0.0020) using bore d = 20 mm,
+  // plus needle bearings HK0810 (Fw = 8 mm), RNA4900 (Fw = 14 mm) and NA4900 (Fw = 14 mm, bore = 10 mm) at μb = 0.0025.
   const loadG = 500;
   const nuCagedMap = new Map([["b1", nu204Caged]]);
   const nuFullMap = new Map([["b1", nu204Full]]);
   const oneSeatAsm: Assembly = { id: "nu", name: "NU", members: [frame, shaft, b1], bearings: [{ id: "brg_1", bearing: "b1", inner: "shaft" }] };
   const frCaged = hingeFrictionTorque(oneSeatAsm, { object: "shaft", name: "shaft" }, loadG, dynIn, nuCagedMap, (id) => id);
   const frFull = hingeFrictionTorque(oneSeatAsm, { object: "shaft", name: "shaft" }, loadG, dynIn, nuFullMap, (id) => id);
-  check("NU204 caged uses μb=0.0011 and Dm=34 within 1e-9", Math.abs(frCaged.torque - 0.0011 * loadG * G_MM_S2 * 17) < 1e-9, frCaged.torque);
-  check("NU204 full-complement uses μb=0.0020 and Dm=34 within 1e-9", Math.abs(frFull.torque - 0.0020 * loadG * G_MM_S2 * 17) < 1e-9, frFull.torque);
+  check("NU204 caged uses μb=0.0011 and arm d=20 within 1e-9", Math.abs(frCaged.torque - 0.0011 * loadG * G_MM_S2 * 10) < 1e-9 && frCaged.seats[0]?.armMm === 20, frCaged);
+  check("NU204 full-complement uses μb=0.0020 and arm d=20 within 1e-9", Math.abs(frFull.torque - 0.0020 * loadG * G_MM_S2 * 10) < 1e-9 && frFull.seats[0]?.armMm === 20, frFull);
+
+  const hk0810 = resolveBearing({ rolling: "needle", nominal: "HK0810" });
+  if ("reason" in hk0810) throw new Error(hk0810.reason);
+  const frHk = hingeFrictionTorque(oneSeatAsm, { object: "shaft", name: "shaft" }, loadG, dynIn, new Map([["b1", hk0810]]), (id) => id);
+  check("HK0810 needle uses μb=0.0025 and arm Fw=8 within 1e-9", Math.abs(frHk.torque - 0.0025 * loadG * G_MM_S2 * 4) < 1e-9 && frHk.seats[0]?.armMm === 8, frHk);
+
+  const na4900 = resolveBearing({ rolling: "needle", nominal: "NA4900" });
+  if ("reason" in na4900) throw new Error(na4900.reason);
+  const frNa = hingeFrictionTorque(oneSeatAsm, { object: "shaft", name: "shaft" }, loadG, dynIn, new Map([["b1", na4900]]), (id) => id);
+  check("NA4900 needle uses μb=0.0025 and arm Fw=14 (not bore 10) within 1e-9", Math.abs(frNa.torque - 0.0025 * loadG * G_MM_S2 * 7) < 1e-9 && frNa.seats[0]?.armMm === 14, frNa);
+
+  const rna4900 = resolveBearing({ rolling: "needle", nominal: "RNA4900" });
+  if ("reason" in rna4900) throw new Error(rna4900.reason);
+  const frRna = hingeFrictionTorque(oneSeatAsm, { object: "shaft", name: "shaft" }, loadG, dynIn, new Map([["b1", rna4900]]), (id) => id);
+  check("RNA4900 needle uses μb=0.0025 and arm Fw=14 within 1e-9", Math.abs(frRna.torque - 0.0025 * loadG * G_MM_S2 * 7) < 1e-9 && frRna.seats[0]?.armMm === 14, frRna);
 }
 
 if (failed) { console.error(`dynamics: ${failed} failed`); process.exit(1); }
