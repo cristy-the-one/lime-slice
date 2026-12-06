@@ -155,9 +155,11 @@ test("the Part card makes a 608 bearing, edits to 6202 and undoes, shows Prepare
     await page.locator("#modelPartAllowance").fill("0.1");
     await expect(page.locator("#modelPartRow")).toContainText(`seat ⌀${wantPocketD.toFixed(2)}`);
     await expect(page.locator("#modelPartRow")).toContainText(`bore ⌀${wantBoreD.toFixed(2)}`);
+    const applied = tree.of("apply").length;
     await apply(page).click();
 
-    const cutOp = tree.of("apply").at(-1)?.op as Record<string, unknown> | undefined;
+    // Wait for this cut's request: under a loaded smoke shard it can land after the click returns.
+    const cutOp = (await tree.sent("apply", applied)).op as Record<string, unknown>;
     expect(cutOp).toMatchObject({
       kind: "boolean",
       op: "cut",
