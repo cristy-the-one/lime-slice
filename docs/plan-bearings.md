@@ -1,6 +1,6 @@
 # Plan: ball bearings that turn
 
-Status: proposed. Written 2026-12-06 against `main` at `537a621a` (app 7.10.2). This is the spec an implementation
+Status: approved 2026-12-06, D1–D6 as recommended (section 11). Written 2026-12-06 against `main` at `537a621a` (app 7.10.2). This is the spec an implementation
 follows. It answers the six questions in `CLAUDE.md` ("Where a feature goes").
 
 It is written for an ambitious implementer. Go big: real raceways, instanced balls, a bearing you can spin with your
