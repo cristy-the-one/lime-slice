@@ -826,6 +826,13 @@ extern "C" {
         out: *mut f64,
         error: *mut *mut c_char,
     ) -> c_int;
+    #[cfg(test)]
+    pub(super) fn lime_tree_shape_distance(
+        a: *const RawShape,
+        b: *const RawShape,
+        out: *mut f64,
+        error: *mut *mut c_char,
+    ) -> c_int;
     pub(super) fn lime_tree_write_step(
         shape: *const RawShape,
         path: *const c_char,

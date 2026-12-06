@@ -101,7 +101,7 @@ console.log(`derived ball diameter max relative error across 25 sourced rows: ${
   assert.ok("reason" in unknown && unknown.reason.includes("Unknown bearing size"));
 
   const printVar = resolveBearing({ nominal: "608", variant: "print" });
-  assert.ok("reason" in printVar && printVar.reason.includes("Print-in-place bearings are not available yet"));
+  assert.ok("reason" in printVar && printVar.reason.includes("Give a clearance: the fit coupon sets the print default (milestone 6)."));
 
   const clearRef = resolveBearing({ nominal: "608", clearance: 0.2 });
   assert.ok("reason" in clearRef && clearRef.reason.includes("zero radial clearance"));
@@ -349,7 +349,7 @@ for (const fx of ballFixtures) {
   assert.equal(why({ nominal: "NU204" }), "NU204 is a cylindrical roller bearing: use rolling: roller.");
   assert.equal(why({ rolling: "needle", nominal: "NU204" }), 'Unknown needle bearing size "NU204". Pick HK0810, NA4900, RNA4900 or custom.');
   assert.equal(why({ rolling: "roller", nominal: "NU204", shields: "both" }), "Roller bearings have no shields here.");
-  assert.ok(why({ rolling: "roller", nominal: "NU204", variant: "print" }).startsWith("Print-in-place bearings are not available yet."));
+  assert.ok(why({ rolling: "roller", nominal: "NU204", variant: "print" }).startsWith("Give a clearance: the fit coupon sets the print default (milestone 6)."));
   assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 2 }), "A roller bearing needs at least 3 rollers.");
   assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 13 }), "At most 12 rollers of 7.500 mm fit on a 34.0 mm pitch circle with a cage.");
   assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 15, cage: false }), "At most 14 rollers of 7.500 mm fit on a 34.0 mm pitch circle without a cage.");

@@ -418,7 +418,7 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
     // Refusals: unknown size, print variant, clearance on reference, stray fields.
     for (label, spec, expect) in [
         ("unknown size", json!({ "primitive": "part", "partKind": "bearing", "nominal": "9999" }), "Unknown bearing size"),
-        ("print variant", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "variant": "print" }), "Print-in-place bearings are not available yet"),
+        ("print variant missing clearance", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "variant": "print" }), "Give a clearance: the fit coupon sets the print default (milestone 6)."),
         ("clearance on ref", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "clearance": 0.2 }), "zero radial clearance"),
         ("too many elements", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "elementCount": 20 }), "At most"),
         ("element too big", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "elementDiameter": 6.8 }), "ring wall"),
@@ -704,7 +704,7 @@ fn roller_bearing_refusals_and_derived_error() {
         ("roller name as a ball", json!({ "primitive": "part", "partKind": "bearing", "nominal": "NU204", "origin": [0.0, 0.0, 0.0] }), "NU204 is a cylindrical roller bearing: use rolling: roller."),
         ("needle", json!({ "primitive": "part", "partKind": "bearing", "rolling": "needle", "nominal": "NU204", "origin": [0.0, 0.0, 0.0] }), "Unknown needle bearing size"),
         ("shields on a roller", base(json!({ "shields": "both" })), "Roller bearings have no shields here."),
-        ("print roller", base(json!({ "variant": "print" })), "Print-in-place bearings are not available yet."),
+        ("print roller missing clearance", base(json!({ "variant": "print" })), "Give a clearance: the fit coupon sets the print default (milestone 6)."),
         ("too few rollers", base(json!({ "elementCount": 2 })), "A roller bearing needs at least 3 rollers."),
         ("too many caged", base(json!({ "elementCount": 13 })), "At most 12 rollers of 7.500 mm fit on a 34.0 mm pitch circle with a cage."),
         ("too many full", base(json!({ "elementCount": 15, "cage": false })), "At most 14 rollers of 7.500 mm fit on a 34.0 mm pitch circle without a cage."),
