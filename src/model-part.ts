@@ -6,7 +6,7 @@
  */
 import { formatMm } from "./model-plane.ts";
 import { resolveSpring, type SpringEnds, type SpringHand } from "./model-spring.ts";
-import { bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingRolling, type BearingShields, type BearingVariant, type RollerForm } from "./model-bearing.ts";
+import { bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm } from "./model-bearing.ts";
 
 export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring" | "bearing";
 
@@ -58,8 +58,8 @@ export interface PartFields {
   rate?: number;
   /** Bearing rolling element kind: ball (default), roller, or needle (§13 B10). */
   rolling?: BearingRolling;
-  /** Roller bearing form: nu (default), nj, nup, or n (§13 B11). */
-  form?: RollerForm;
+  /** Bearing form: roller nu/nj/nup/n; needle hk/na/rna (§13 B11). */
+  form?: BearingForm;
   /** Roller bearing roller length, mm. */
   elementLength?: number;
   /** Bearing variant: reference (default) or print. */
@@ -1148,10 +1148,10 @@ export function bearingRowText(spec: PartSpec): string {
       seatNote = ` · seat ⌀${pocketD.toFixed(2)} × ${formatMm(res.width)} (bore ⌀${boreD.toFixed(2)})`;
     }
   }
-  const elements = res.rolling === "roller"
-    ? `${res.elementCount} rollers ⌀${formatMm(res.elementDiameter)} × ${formatMm(res.elementLength ?? res.elementDiameter)}`
+  const elements = res.rolling !== "ball"
+    ? `${res.elementCount} ${res.rolling === "needle" ? "needles" : "rollers"} ⌀${formatMm(res.elementDiameter)} × ${formatMm(res.elementLength ?? res.elementDiameter)}`
     : `${res.elementCount} balls ⌀${res.elementDiameter.toFixed(3)}`;
-  return `${tag} · ${formatMm(res.bore)} × ${formatMm(res.outer)} × ${formatMm(res.width)} · ${elements} · pitch ⌀${formatMm(kin.pitchDiameter)} · cage ${kin.cageRatioInner.toFixed(2)}× shaft · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×${srcNote}${seatNote}`;
+  return `${tag} · ${formatMm(res.bore)} × ${formatMm(res.outer)} × ${formatMm(res.width)} · ${elements}${res.rolling === "needle" && res.form !== "na" ? ` · runs on a ⌀${formatMm(res.bore)} shaft` : ""} · pitch ⌀${formatMm(kin.pitchDiameter)} · cage ${kin.cageRatioInner.toFixed(2)}× shaft · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×${srcNote}${seatNote}`;
 }
 
 function num(value: unknown): number | undefined {
@@ -1240,7 +1240,7 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
   }
   if (kind === "bearing") {
     if (spec.rolling && spec.rolling.trim().length > 0) fields.rolling = spec.rolling.trim() as BearingRolling;
-    if (spec.form && spec.form.trim().length > 0) fields.form = spec.form.trim().toLowerCase() as RollerForm;
+    if (spec.form && spec.form.trim().length > 0) fields.form = spec.form.trim().toLowerCase() as BearingForm;
     if (spec.elementLength !== undefined) fields.elementLength = spec.elementLength;
     if (spec.variant && spec.variant.trim().length > 0) fields.variant = spec.variant.trim() as BearingVariant;
     if (spec.shields && spec.shields.trim().length > 0) fields.shields = spec.shields.trim() as BearingShields;

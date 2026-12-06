@@ -4,7 +4,7 @@
  *
  * Every element instance is placed directly from the `part.matrix` that `assembledParts(...)`
  * gives the bearing (carrying bed placement, joints, scene shift, and the frame) — never `modelPoseOf`.
- * Element geometries are keyed on `rolling` (balls by diameter; rollers by diameter + length).
+ * Element geometries are keyed on `rolling` (balls by diameter; rollers and needles by diameter + length).
  */
 import { bearingComponentMeshes, bearingPitchDiameter, type BearingParams } from "./model-bearing.ts";
 import type { Affine } from "./model-space.ts";
@@ -28,7 +28,7 @@ export interface PoseBearingDraw {
   ballSpinDeg: number;
 }
 
-/** Cache key for one rolling element geometry (keyed on `rolling` + diameter, plus length for rollers, per §13 B13). */
+/** Cache key for one rolling element geometry (keyed on `rolling` + diameter, plus length for rollers/needles, per §13 B13). */
 export function elementGeometryKey(params: BearingParams): string {
   if (params.rolling === "ball") return `ball:${params.elementDiameter.toFixed(4)}`;
   const len = params.elementLength ?? params.elementDiameter;
@@ -62,15 +62,19 @@ export function cachedBearingParts(params: BearingParams): CachedBearingParts {
   if (hit) return hit;
   // Build component meshes at phase = 0 so the cage rotates cleanly via its world matrix.
   const comps = bearingComponentMeshes({ ...params, phase: 0 }, false);
+  // HK and RNA run on the shaft: their static ring mesh is only the cup/outer ring.
+  const innerRace = params.rolling === "needle" && params.form !== "na" ? null : comps.innerRace;
   const ringLen =
-    comps.innerRace.length +
+    (innerRace ? innerRace.length : 0) +
     comps.outerRace.length +
     (comps.shields ? comps.shields.length : 0) +
     (comps.washer ? comps.washer.length : 0);
   const rings = new Float32Array(ringLen);
   let off = 0;
-  rings.set(comps.innerRace, off);
-  off += comps.innerRace.length;
+  if (innerRace) {
+    rings.set(innerRace, off);
+    off += innerRace.length;
+  }
   rings.set(comps.outerRace, off);
   off += comps.outerRace.length;
   if (comps.shields) {
@@ -82,6 +86,8 @@ export function cachedBearingParts(params: BearingParams): CachedBearingParts {
   const eKey = elementGeometryKey(params);
   let element = elementCache.get(eKey);
   if (!element) {
+    // The shared component slot carries the needle mesher's +Z cylinder for rolling:
+    // needle (and the roller cylinder for rolling: roller), centred at the origin.
     element = comps.ball;
     elementCache.set(eKey, element);
   }

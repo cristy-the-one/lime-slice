@@ -521,4 +521,27 @@ const kin608 = bearingKinematics(p608);
   assert.equal(clock.cycles, 2, "crossed two full loop restarts");
 }
 
+// R2: needle forms preserve form and length through Model history; an HK shaft drives its cage.
+for (const nominal of ["HK0810", "RNA4900", "NA4900"]) {
+  const params=resolveBearing({rolling:"needle",nominal,elementLength: nominal==="HK0810"?8:10});
+  assert.ok(!("reason" in params));
+  const tree=makeBearingTree(nominal);
+  assert.equal(tree.root.kind,"primitive");
+  if(tree.root.kind!=="primitive") throw new Error("primitive");
+  tree.root.solid.rolling="needle";tree.root.solid.form=params.form;tree.root.solid.elementLength=params.elementLength;
+  const restored=bearingParamsOfTree(tree);
+  assert.equal(restored?.form,params.form);assert.equal(restored?.elementLength,params.elementLength);
+  for(const angle of [90,190,370,765]) {
+    const asm: Assembly=withBearings({id:"needle",name:"Needle spindle",members:[
+      {object:"housing",parent:null,offset:[0,0,0],turn:[0,0,0]},
+      {object:"bearing",parent:"housing",offset:[0,0,0],turn:[0,0,0]},
+      {object:"shaft",parent:"housing",offset:[0,0,0],turn:[0,0,0],joint:{kind:"hinge",pivot:[0,0,params.width/2],axis:[0,0,1],angle}}
+    ]},[{id:"needle-seat",bearing:"bearing",inner:"shaft"}]);
+    const solved=solveBearings(asm,()=>IDENTITY_POSE,id=>id==="bearing"?params:null,id=>id);
+    assert.equal(solved.length,1);assert.equal(solved[0]!.innerAngleDeg,angle);
+    assert.ok(Math.abs(solved[0]!.cageAngleDeg-(1-params.elementDiameter/bearingKinematics(params).pitchDiameter)/2*angle)<1e-9);
+  }
+}
+
+
 console.log("pose-bearings.test.ts: all passed");

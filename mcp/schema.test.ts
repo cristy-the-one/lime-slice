@@ -259,4 +259,5 @@ if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);
 }
+check("guide needle example validates", validateTool("solid_new", {primitive:"part", partKind:"bearing", rolling:"needle", nominal:"HK0810"}) === null);
 console.log("schema: ok");

@@ -1,0 +1,138 @@
+[
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "elementLength": 3
+    },
+    "reason": "A needle shorter than 2.5 × its diameter is a roller: use rolling: roller."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "variant": "print"
+    },
+    "reason": "A printed needle is too thin to turn: use rolling: roller with variant: print."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "elementDiameter": 1.8
+    },
+    "reason": "A drawn cup needs at least 0.3 mm of cup wall."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "elementCount": 2
+    },
+    "reason": "A needle bearing needs at least 3 needles."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "elementCount": 3.5
+    },
+    "reason": "Bearing needle count must be a whole number."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "elementCount": 18
+    },
+    "reason": "At most 17 needles of 1.500 mm fit on a 9.5 mm pitch circle with a cage."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "elementCount": 20,
+      "cage": false
+    },
+    "reason": "At most 19 needles of 1.500 mm fit on a 9.5 mm pitch circle without a cage."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "elementLength": 9.4
+    },
+    "reason": "Needles of 9.400 mm do not fit the 10.0 mm width less its ribs and end play: use at most 9.300 mm."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "form": "nu"
+    },
+    "reason": "A needle bearing's form is hk, na, or rna."
+  },
+  {
+    "input": {
+      "rolling": "roller",
+      "nominal": "NU204",
+      "form": "hk"
+    },
+    "reason": "A roller bearing's form is nu, nj, nup, or n."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "RNA4900",
+      "form": "na"
+    },
+    "reason": "RNA4900 is form rna; form says na."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "NA4900",
+      "elementDiameter": 3.9
+    },
+    "reason": "A needle bearing needs at least 0.2 mm of ring wall."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "shields": "both"
+    },
+    "reason": "Needle bearings have no shields here."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "clearance": 0.1
+    },
+    "reason": "Reference bearings have zero radial clearance; clearance is for the print variant."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK9999"
+    },
+    "reason": "Unknown needle bearing size \"HK9999\". Pick HK0810, NA4900, RNA4900 or custom."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "elementDiameter": 0.1
+    },
+    "reason": "Needle diameter must be at least 0.5 mm."
+  },
+  {
+    "input": {
+      "rolling": "needle",
+      "nominal": "HK0810",
+      "variant": "wood"
+    },
+    "reason": "Bearing variant is reference or print."
+  }
+]

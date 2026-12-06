@@ -30,7 +30,7 @@ import { holePointsSentence, refusedHole } from "../sketch/holes.ts";
 import { GEAR_DEFAULTS, gearRefusal, isBoreShape, type BoreShape, type GearFields } from "../model-gear";
 import { bearingRowText, heatRow, ISO_273, isPartKind, partProblem, partRowText, springRowText, vRow, type PartKind, type PartSpec } from "../model-part";
 import { isSpringEnds, springDefaultFreeLength } from "../model-spring";
-import { bearingRow } from "../model-bearing";
+import { bearingRow, defaultBearingSeatFit, resolveBearing, needleDesignation } from "../model-bearing";
 import { gearAt, nearestVerdict, verdictSentence, type WorldGear } from "../gear-pair";
 import { gearOf, isPrimitiveKind, primitiveBounds, primitiveMesh, primitiveSpec, type PrimitiveKind, type PrimitiveSpec } from "../model-primitive";
 import { FEATURE_CHOICE_DEFAULTS, featureName, isFeatureTool, panelChoices, type FeatureChoices, type FeatureTool } from "../model-features";
@@ -1212,7 +1212,10 @@ function fillEdit() {
       const bSeat = document.querySelector<HTMLInputElement>("#modelPartSeat");
       if (bSeat) bSeat.checked = !!panel.seat;
       const bSeatFit = document.querySelector<HTMLSelectElement>("#modelPartSeatFit");
-      if (bSeatFit && panel.seat) bSeatFit.value = panel.seat;
+      if (bSeatFit) {
+        const bearing = resolveBearing({ rolling: needleDesignation(panel.nominal) ? "needle" : "ball", nominal: panel.nominal });
+        bSeatFit.value = panel.seat || ("reason" in bearing ? "sliding" : defaultBearingSeatFit(bearing));
+      }
     }
     const holeFor = document.querySelector<HTMLSelectElement>("#modelPartHoleFor");
     if (holeFor && panel.holeFor) {

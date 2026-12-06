@@ -426,7 +426,7 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
         ("seat in open", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding" }), "A bearing seat is a cut: use Boolean → Cut."),
         ("stray on nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "elementCount": 7 }), "Only a ball bearing"),
         ("rolling roller on a ball size", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "rolling": "roller" }), "Unknown roller bearing size \"608\"."),
-        ("rolling needle", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "rolling": "needle" }), "Roller and needle bearings are not built yet."),
+        ("rolling needle", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "rolling": "needle" }), "Unknown needle bearing size"),
         ("old balls field", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "balls": 7 }), "balls is now elementCount."),
         ("old ballDiameter field", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "ballDiameter": 4 }), "ballDiameter is now elementDiameter."),
     ] {
@@ -702,7 +702,7 @@ fn roller_bearing_refusals_and_derived_error() {
         ("form on a ball", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "form": "nu", "origin": [0.0, 0.0, 0.0] }), "form is for roller and needle bearings."),
         ("elementLength on a ball", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "elementLength": 3.0, "origin": [0.0, 0.0, 0.0] }), "elementLength is for roller and needle bearings."),
         ("roller name as a ball", json!({ "primitive": "part", "partKind": "bearing", "nominal": "NU204", "origin": [0.0, 0.0, 0.0] }), "NU204 is a cylindrical roller bearing: use rolling: roller."),
-        ("needle", json!({ "primitive": "part", "partKind": "bearing", "rolling": "needle", "nominal": "NU204", "origin": [0.0, 0.0, 0.0] }), "Roller and needle bearings are not built yet."),
+        ("needle", json!({ "primitive": "part", "partKind": "bearing", "rolling": "needle", "nominal": "NU204", "origin": [0.0, 0.0, 0.0] }), "Unknown needle bearing size"),
         ("shields on a roller", base(json!({ "shields": "both" })), "Roller bearings have no shields here."),
         ("print roller", base(json!({ "variant": "print" })), "Print-in-place bearings are not available yet."),
         ("too few rollers", base(json!({ "elementCount": 2 })), "A roller bearing needs at least 3 rollers."),
@@ -750,5 +750,188 @@ fn roller_bearing_refusals_and_derived_error() {
         );
         assert!((dw_derived - dw).abs() / dw < 0.15, "derived Dw within 15% of the catalogue's");
         assert!((ours - printed).abs() < 1e-9, "our raceway is the printed one");
+    }
+}
+
+fn analytic_needle_volume(
+    form: &str,
+    (bore, outer, width): (f64, f64, f64),
+    (dw, lw, dm): (f64, f64, f64),
+    count: usize,
+    cage: bool,
+) -> f64 {
+    use std::f64::consts::PI;
+    let (rb, ro, rm, rr) = (bore / 2.0, outer / 2.0, dm / 2.0, dw / 2.0);
+    let (fi, eo, hw, hl) = (rm - rr, rm + rr, width / 2.0, lw / 2.0);
+    let zr = hl + 0.05;
+    let h = 0.25 * dw;
+    let c = (0.04 * width)
+        .clamp(0.1, 0.3)
+        .min(if form == "na" {
+            (fi - rb) * 0.2
+        } else {
+            (ro - eo) * 0.2
+        })
+        .min((ro - eo) * 0.2)
+        .min((hw - zr) * 0.5);
+    let outer_ring = if form == "n" {
+        revolved(&[
+            [eo, -hw],
+            [ro - c, -hw],
+            [ro, -hw + c],
+            [ro, hw - c],
+            [ro - c, hw],
+            [eo, hw],
+        ])
+    } else {
+        revolved(&[
+            [eo - h, -hw],
+            [ro - c, -hw],
+            [ro, -hw + c],
+            [ro, hw - c],
+            [ro - c, hw],
+            [eo - h, hw],
+            [eo - h, zr],
+            [eo, zr],
+            [eo, -zr],
+            [eo - h, -zr],
+        ])
+    };
+    // Inner ring: the plain sleeve, plus each rib as its own annulus.
+    let top = if form == "nup" { zr } else { hw };
+    let sleeve = revolved(&[
+        [rb + c, -hw],
+        [fi, -hw],
+        [fi, top],
+        [rb + c, top],
+        [rb, top - c],
+        [rb, -hw + c],
+    ]);
+    // A roller: the cylinder less what its two corner radii (ρ = 0.1·Dw) take off. One corner removes the region
+    // between the ρ × ρ square and the quarter disc, revolved about the roller's axis: 2π ∫ r dA, integrated in strips.
+    let rho = 0.1 * dw;
+    let steps = 20_000;
+    let mut moment = 0.0;
+    for i in 0..steps {
+        // Strip at x from the arc centre, height between the arc and the square's edge.
+        let x = (f64::from(i) + 0.5) / f64::from(steps) * rho;
+        let strip = rho - (rho * rho - x * x).sqrt();
+        moment += (rr - rho + x) * strip * (rho / f64::from(steps));
+    }
+    let one_roller = PI * rr * rr * lw - 2.0 * 2.0 * PI * moment;
+    let rollers = count as f64 * one_roller;
+    let cage_volume = if cage {
+        let t = 0.3 * dw;
+        let (c_in, c_out) = (rm - t / 2.0, rm + t / 2.0);
+        let whl = hl + 0.05;
+        let z_half = hw - (0.1_f64).min((hw - whl) / 3.0);
+        let wr = rr + 0.05;
+        // Area of the grown roller's circle inside the tube's annulus: ∫ 2 r θ(r) dr.
+        let n = 20_000;
+        let mut area = 0.0;
+        for i in 0..n {
+            let r = c_in + (f64::from(i) + 0.5) / f64::from(n) * (c_out - c_in);
+            let cos = ((r * r + rm * rm - wr * wr) / (2.0 * r * rm)).clamp(-1.0, 1.0);
+            area += 2.0 * r * cos.acos() * (c_out - c_in) / f64::from(n);
+        }
+        PI * (c_out * c_out - c_in * c_in) * 2.0 * z_half - count as f64 * area * 2.0 * whl
+    } else {
+        0.0
+    };
+    outer_ring + if form == "na" { sleeve } else { 0.0 } + rollers + cage_volume
+}
+
+#[test]
+fn needle_forms_geometry_volume_step_timing_and_refusals() {
+    if !kernel() {
+        return;
+    }
+    for (name, form, d, outer, width, dw, lw, dm, caged_count) in [
+        ("HK0810", "hk", 8.0, 12.0, 10.0, 1.5, 8.8, 9.5, 12usize),
+        ("RNA4900", "rna", 14.0, 22.0, 13.0, 2.5, 9.4, 16.5, 12usize),
+        ("NA4900", "na", 10.0, 22.0, 13.0, 2.5, 9.4, 16.5, 12usize),
+    ] {
+        for cage in [true, false] {
+            let count = if cage {
+                caged_count
+            } else {
+                (std::f64::consts::PI * dm / (dw + 0.02)).floor() as usize
+            };
+            let key = format!("needle-{name}-{cage}");
+            let (rep, ms) = open_bearing(
+                &key,
+                json!({"primitive":"part","partKind":"bearing","rolling":"needle","nominal":name,"cage":cage}),
+            );
+            let [min, max] = bounds(&rep);
+            for (got, want) in [min[0], min[1], min[2], max[0], max[1], max[2]]
+                .into_iter()
+                .zip([
+                    -outer / 2.0,
+                    -outer / 2.0,
+                    0.0,
+                    outer / 2.0,
+                    outer / 2.0,
+                    width,
+                ])
+            {
+                assert!((got - want).abs() < 0.01, "{name} box {got} vs {want}");
+            }
+            let got = volume(&rep);
+            let want = analytic_needle_volume(form, (d, outer, width), (dw, lw, dm), count, cage);
+            let err = (got - want).abs() / want;
+            assert!(err < 0.005, "{name} cage={cage}: {got} vs {want}");
+            let exported = ok(json!({"call":"export","key":key,"node":0,"format":"step"}));
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(exported["bytesBase64"].as_str().unwrap())
+                .unwrap();
+            let pieces = lime_model_occt::step_solids(&bytes).unwrap();
+            assert_eq!(
+                pieces.len(),
+                1 + usize::from(form == "na") + count + usize::from(cage)
+            );
+            for piece in &pieces {
+                assert!(piece.valid && piece.closed);
+                assert_eq!(piece.solids, 1);
+            }
+            println!(
+                "needle {name} cage={cage}, count {count}: {ms:.1} ms; box {outer} x {outer} x {width}; volume {got:.6} vs analytic {want:.6}, error {:.6}%; STEP {} valid connected solids",
+                100.0 * err,
+                pieces.len()
+            );
+            let _ = call(json!({"call":"close","key":key}));
+        }
+    }
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("fixtures/needle-refusals.json")).unwrap();
+    for (i, case) in cases.iter().enumerate() {
+        let mut input = case["input"].clone();
+        input["primitive"] = json!("part");
+        input["partKind"] = json!("bearing");
+        input["origin"] = json!([0, 0, 0]);
+        let rep =
+            call(json!({"call":"open","key":format!("needle-refusal-{i}"),"primitive":input}));
+        assert_eq!(rep["error"], case["reason"], "refusal {i}: {rep}");
+        println!("needle refusal {i}: {}", case["reason"]);
+    }
+}
+
+#[test]
+fn needle_seat_pocket_and_through_bore() {
+    if !kernel() { return; }
+    for (name,fit,d,w,through) in [("HK0810","press",12.0,10.0,9.0),("RNA4900","sliding",22.0,13.0,15.0),("NA4900","sliding",22.0,13.0,15.0)] {
+        let key=format!("needle-seat-{name}");
+        let _=ok(json!({"call":"open","key":key,"box":[50,50,20]}));
+        let cut=ok(json!({"call":"apply","key":key,"parent":0,"node":1,"chordMm":0.002,"op":{"kind":"boolean","op":"cut","primitive":"part","partKind":"bearing","rolling":"needle","nominal":name,"seat":fit,"origin":[25,25,5],"size":[0,0,0],"radius":0,"height":0,"turn":[0,0,0]}}));
+        let named_fit=if fit=="press" {lime_recipe::horology::Fit::Press} else {lime_recipe::horology::Fit::Sliding};
+        let pocket=lime_recipe::horology::hole(d,named_fit,0.0).unwrap();
+        let pts=points(&cut);
+        for (z,want) in [(0.0,through),(5.0+w,pocket)] {
+            let radii:Vec<_>=pts.iter().filter(|p|(p[2]-z).abs()<0.001).map(|p|(p[0]-25.0).hypot(p[1]-25.0)).filter(|r|*r<20.0).collect();
+            assert!(!radii.is_empty());
+            let radius = radii.into_iter().fold(f64::NEG_INFINITY, f64::max);
+            assert!((2.0*radius-want).abs()<0.01,"{name} seat z {z}: {} vs {want}",2.0*radius);
+        }
+        println!("needle seat {name}: {fit}, pocket {pocket:.6} x {w}, through bore {through}");
+        let _=call(json!({"call":"close","key":key}));
     }
 }
