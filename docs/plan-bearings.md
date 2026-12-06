@@ -314,32 +314,32 @@ effects; a ball spin you can see in exports; a bearing-only "don't print" flag.
 
 ## 12. Sourced data (filled before milestone 1 merges)
 
-Boundary dimensions ($d$, $D$, $B$) follow ISO 15 / `horology::bearing`. Ball counts ($z$) and ball diameters ($D_w$) are from NSK's online per-bearing product datasheets (`nsk.com`); `MR104` is marked `derived` ($D_w = 0.3\,(D - d) = 1.800$ mm) because NSK does not publish its ball complement on an open datasheet.
+Boundary dimensions ($d$, $D$, $B$) follow ISO 15 / `horology::bearing`. Ball counts ($z$) and ball diameters ($D_w$) are from NSK's online per-bearing product datasheets; `MR104` is marked `derived` ($D_w = 0.3\,(D - d) = 1.800$ mm, $z = 6$) because NSK does not publish its ball complement on an open datasheet.
 
 | Name | Bore | Outer | Width (ZZ) | Open width | Balls | Ball ⌀ | Source |
 |---|---:|---:|---:|---:|---:|---:|---|
-| 608 | 8 | 22 | 7 | 7 | 7 | 3.969 | NSK product datasheet (nsk.com) |
-| 623 | 3 | 10 | 4 | 4 | 7 | 1.588 | NSK product datasheet (nsk.com) |
-| 624 | 4 | 13 | 5 | 5 | 7 | 2.381 | NSK product datasheet (nsk.com) |
-| 625 | 5 | 16 | 5 | 5 | 7 | 2.778 | NSK product datasheet (nsk.com) |
-| 626 | 6 | 19 | 6 | 6 | 6 | 3.500 | NSK product datasheet (nsk.com) |
-| 683 | 3 | 7 | 3 | 2 | 7 | 1.200 | NSK product datasheet (nsk.com) |
-| 684 | 4 | 9 | 4 | 2.5 | 7 | 1.588 | NSK product datasheet (nsk.com) |
-| 685 | 5 | 11 | 5 | 3 | 8 | 1.588 | NSK product datasheet (nsk.com) |
-| 693 | 3 | 8 | 4 | 3 | 6 | 1.588 | NSK product datasheet (nsk.com) |
-| 694 | 4 | 11 | 4 | 4 | 7 | 2.000 | NSK product datasheet (nsk.com) |
-| 695 | 5 | 13 | 4 | 4 | 8 | 2.000 | NSK product datasheet (nsk.com) |
-| MR63 | 3 | 6 | 2.5 | 2 | 8 | 0.800 | NSK product datasheet (nsk.com) |
-| MR74 | 4 | 7 | 2.5 | 2 | 11 | 0.800 | NSK product datasheet (nsk.com) |
-| MR83 | 3 | 8 | 3 | 2.5 | 6 | 1.588 | NSK product datasheet (nsk.com) |
-| MR84 | 4 | 8 | 3 | 2 | 7 | 1.200 | NSK product datasheet (nsk.com) |
-| MR85 | 5 | 8 | 2.5 | 2 | 13 | 0.800 | NSK product datasheet (nsk.com) |
-| MR95 | 5 | 9 | 3 | 2.5 | 8 | 1.200 | NSK product datasheet (nsk.com) |
-| MR104 | 4 | 10 | 4 | 3 | 7 | 1.800 | derived |
-| MR105 | 5 | 10 | 4 | 3 | 8 | 1.200 | NSK product datasheet (nsk.com) |
-| MR115 | 5 | 11 | 4 | 4 | 8 | 1.588 | NSK product datasheet (nsk.com) |
-| 6000 | 10 | 26 | 8 | 8 | 7 | 4.762 | NSK product datasheet (nsk.com) |
-| 6001 | 12 | 28 | 8 | 8 | 8 | 4.762 | NSK product datasheet (nsk.com) |
-| 6200 | 10 | 30 | 9 | 9 | 8 | 4.762 | NSK product datasheet (nsk.com) |
-| 6201 | 12 | 32 | 10 | 10 | 7 | 5.953 | NSK product datasheet (nsk.com) |
-| 6202 | 15 | 35 | 11 | 11 | 8 | 5.953 | NSK product datasheet (nsk.com) |
+| 608 | 8 | 22 | 7 | 7 | 7 | 3.969 | https://www.nsk.com/products/bearing/detail?partId=608_1 |
+| 623 | 3 | 10 | 4 | 4 | 7 | 1.588 | https://www.nsk.com/products/bearing/detail?partId=623_1 |
+| 624 | 4 | 13 | 5 | 5 | 7 | 2.381 | https://www.nsk.com/products/bearing/detail?partId=624_1 |
+| 625 | 5 | 16 | 5 | 5 | 7 | 2.778 | https://www.nsk.com/products/bearing/detail?partId=625_1 |
+| 626 | 6 | 19 | 6 | 6 | 6 | 3.500 | https://www.nsk.com/products/bearing/detail?partId=626_1 |
+| 683 | 3 | 7 | 3 | 2 | 7 | 1.200 | https://www.nsk.com/products/bearing/detail?partId=683_1 |
+| 684 | 4 | 9 | 4 | 2.5 | 7 | 1.588 | https://www.nsk.com/products/bearing/detail?partId=684_1 |
+| 685 | 5 | 11 | 5 | 3 | 8 | 1.588 | https://www.nsk.com/products/bearing/detail?partId=685_1 |
+| 693 | 3 | 8 | 4 | 3 | 6 | 1.588 | https://www.nsk.com/products/bearing/detail?partId=693_1 |
+| 694 | 4 | 11 | 4 | 4 | 7 | 2.000 | https://www.nsk.com/products/bearing/detail?partId=694_1 |
+| 695 | 5 | 13 | 4 | 4 | 8 | 2.000 | https://www.nsk.com/products/bearing/detail?partId=695_1 |
+| MR63 | 3 | 6 | 2.5 | 2 | 8 | 0.800 | https://www.nsk.com/products/bearing/detail?partId=MR63_1 |
+| MR74 | 4 | 7 | 2.5 | 2 | 11 | 0.800 | https://www.nsk.com/products/bearing/detail?partId=MR74_1 |
+| MR83 | 3 | 8 | 3 | 2.5 | 6 | 1.588 | https://www.nsk.com/products/bearing/detail?partId=MR83_1 |
+| MR84 | 4 | 8 | 3 | 2 | 7 | 1.200 | https://www.nsk.com/products/bearing/detail?partId=MR84_1 |
+| MR85 | 5 | 8 | 2.5 | 2 | 13 | 0.800 | https://www.nsk.com/products/bearing/detail?partId=MR85_1 |
+| MR95 | 5 | 9 | 3 | 2.5 | 8 | 1.200 | https://www.nsk.com/products/bearing/detail?partId=MR95_1 |
+| MR104 | 4 | 10 | 4 | 3 | 6 | 1.800 | derived |
+| MR105 | 5 | 10 | 4 | 3 | 8 | 1.200 | https://www.nsk.com/products/bearing/detail?partId=MR105_1 |
+| MR115 | 5 | 11 | 4 | 4 | 8 | 1.588 | https://www.nsk.com/products/bearing/detail?partId=MR115_1 |
+| 6000 | 10 | 26 | 8 | 8 | 7 | 4.762 | https://www.nsk.com/products/bearing/detail?partId=6000_1 |
+| 6001 | 12 | 28 | 8 | 8 | 8 | 4.762 | https://www.nsk.com/products/bearing/detail?partId=6001_1 |
+| 6200 | 10 | 30 | 9 | 9 | 8 | 4.762 | https://www.nsk.com/products/bearing/detail?partId=6200_1 |
+| 6201 | 12 | 32 | 10 | 10 | 7 | 5.953 | https://www.nsk.com/products/bearing/detail?partId=6201_1 |
+| 6202 | 15 | 35 | 11 | 11 | 8 | 5.953 | https://www.nsk.com/products/bearing/detail?partId=6202_1 |

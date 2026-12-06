@@ -13,7 +13,7 @@
 use std::sync::OnceLock;
 use serde::Deserialize;
 
-use super::ffi::{lime_tree_boolean, lime_tree_spring};
+use super::ffi::{lime_tree_boolean, lime_tree_join, lime_tree_spring};
 use super::ops::{BooleanOp, Op, Primitive, ProfileLoop, ProfileSegment, Solid};
 use super::shape::Shape;
 
@@ -2362,7 +2362,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
         if z_hi > pocket_r + 0.08 && cage_t > 0.15 {
             let r_c_in = pitch_r - cage_t * 0.5;
             let r_c_out = pitch_r + cage_t * 0.5;
-            let mut cage = Shape::feature(&Op::Revolve {
+            let cage_band = Shape::feature(&Op::Revolve {
                 op: BooleanOp::Fuse,
                 origin: plane_origin,
                 turn: plane_turn,
@@ -2379,15 +2379,27 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
                 corners: Vec::new(),
                 loops: Vec::new(),
             })?;
+            let mut pockets: Vec<Shape> = Vec::with_capacity(ball_centers.len());
             for &center in &ball_centers {
-                let pocket = Solid {
+                pockets.push(Shape::primitive(&Solid {
                     primitive: Primitive::Sphere,
                     origin: center,
                     radius: pocket_r,
                     ..Solid::default()
-                };
-                cage = combine(cage, c"cut", &pocket)?;
+                })?);
             }
+            let pocket_refs: Vec<&Shape> = pockets.iter().collect();
+            let all_pockets = Shape::compound(&pocket_refs)?;
+            let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+            let cage = Shape::made(|error| unsafe {
+                lime_tree_join(
+                    cage_band.raw(),
+                    all_pockets.raw(),
+                    c"cut".as_ptr(),
+                    identity.as_ptr(),
+                    error,
+                )
+            })?;
             pieces.push(cage);
         }
     }
