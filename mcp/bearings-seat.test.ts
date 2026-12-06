@@ -194,7 +194,35 @@ for (const row of reopenedRows) {
   assert.ok(Math.abs(Number(row.cageAngleDeg) - kin608.cageRatioInner * 360) < 0.1);
 }
 
+// 14. M5: frictionMu override through model_place, plate_undo restores it, save/reopen keeps it, bad value refused
+const setMu = await call("model_place", { bearing: { bearing: b1, inner: shaft, frictionMu: 0.004 } });
+assert.equal(setMu.ok, true, JSON.stringify(setMu));
+assert.equal((setMu.bearing as Record<string, unknown>).frictionMu, 0.004);
+assert.equal((setMu.bearing as Record<string, unknown>).frictionSource, "override");
+assert.equal(s.assemblies[0]!.bearings!.find((r) => r.bearing === b1)?.frictionMu, 0.004);
 
+// plate_undo restores previous default frictionMu
+const undoMu = await call("plate_undo");
+assert.equal(undoMu.ok, true, JSON.stringify(undoMu));
+assert.equal(s.assemblies[0]!.bearings!.find((r) => r.bearing === b1)?.frictionMu, undefined);
+
+// Re-apply frictionMu, save, and reopen in a fresh Session
+const setMu2 = await call("model_place", { bearing: { bearing: b1, inner: shaft, frictionMu: 0.004 } });
+assert.equal(setMu2.ok, true, JSON.stringify(setMu2));
+const savedMu = await call("project_save", { name: "spindle-mu" });
+assert.equal(savedMu.ok, true, JSON.stringify(savedMu));
+const s3 = new Session(fakeEngine());
+const openedMu = await s3.call("project_open", { path: String(savedMu.path) });
+assert.equal(openedMu.ok, true, JSON.stringify(openedMu));
+assert.equal(s3.assemblies[0]!.bearings!.find((r) => r.bearing === b1)?.frictionMu, 0.004);
+assert.equal(s3.assemblies[0]!.bearings!.find((r) => r.bearing === b2)?.frictionMu, undefined);
+
+// Bad frictionMu values are refused with a sentence
+for (const badVal of [-0.01, 0.06, "fast"]) {
+  const refused = await call("model_place", { bearing: { bearing: b1, inner: shaft, frictionMu: badVal } });
+  assert.equal(refused.ok, false, `bad frictionMu=${String(badVal)} must be refused`);
+  assert.ok(typeof refused.reason === "string" && refused.reason.length > 0, JSON.stringify(refused));
+}
 
 // R2: needle seats turn through MCP and preserve their form through project save/reopen.
 for (const nominal of ["HK0810", "RNA4900", "NA4900"]) {

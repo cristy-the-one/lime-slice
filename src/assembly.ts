@@ -187,13 +187,15 @@ export interface Assembly {
   bearings?: BearingSeat[];
 }
 
-/** A seated ball bearing in an assembly (docs/plan-bearings.md §3 B5). */
+/** A seated bearing in an assembly (docs/plan-bearings.md §3 B5, §4 B7). */
 export interface BearingSeat {
   id: string;
   /** The bearing part: a member of this assembly. Its parent is the housing; its outer ring moves with it. */
   bearing: string;
   /** The member on the bore: the shaft, or a gear on the shaft. Its inner ring moves with it. */
   inner: string;
+  /** Optional per-seat rolling friction coefficient μb override (finite number in [0, 0.05]). */
+  frictionMu?: number;
 }
 
 /**
@@ -1002,7 +1004,9 @@ function readBearings(value: unknown): BearingSeat[] | undefined {
     if (seenIds.has(row.id) || seenBearings.has(row.bearing)) continue;
     seenIds.add(row.id);
     seenBearings.add(row.bearing);
-    out.push({ id: row.id, bearing: row.bearing, inner: row.inner });
+    const mu = row.frictionMu;
+    const validMu = typeof mu === "number" && Number.isFinite(mu) && mu >= 0 && mu <= 0.05;
+    out.push({ id: row.id, bearing: row.bearing, inner: row.inner, ...(validMu ? { frictionMu: mu } : {}) });
   }
   return out.length > 0 ? out : undefined;
 }

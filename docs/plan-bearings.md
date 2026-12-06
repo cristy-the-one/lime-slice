@@ -193,12 +193,13 @@ Rendering speed:
 ### Decision B7: bearing friction in motion runs (milestone 5)
 
 A hinge carried by seated bearings uses rolling friction instead of the pin's Coulomb friction:
-`τ = μb · F · Dm/2`, with `μb = 0.0015` for a deep-groove bearing (a typed override per seat, `frictionMu`), and `F`
-from the run's own reaction at that hinge. Add it to `src/dynamics.ts` as a per-hinge friction torque, the way
-viscous drag is per hinge already. Then a flywheel on two 608s coasts for minutes, and on a plain printed pin for
-seconds, and `motion_run` says which. Record a coast-down on a fixture (a disc on a shaft in two 608s) against the
-same disc on pins. The first attempt's exponential coast integrator is sound math. Here, the integrator is
-`src/dynamics.ts`'s, with one more torque term.
+`τ = μb · F · d/2` (`Fw/2` for needle bearings), as SKF defines the constant coefficient (*SKF Needle roller bearings*,
+PUB PSD/P1 06003/3 EN, September 2015, p. 34: `M = 0,5 µ P d` and `M = 0,5 µ P Fw`), with `μb = 0.0015` for a
+deep-groove bearing (a typed override per seat, `frictionMu`), and `F` from the run's own reaction at that hinge. Add it
+to `src/dynamics.ts` as a per-hinge friction torque, the way viscous drag is per hinge already. Then a flywheel on two
+608s coasts for minutes, and on a plain printed pin for seconds, and `motion_run` says which. Record a coast-down on a
+fixture (a disc on a shaft in two 608s) against the same disc on pins. The first attempt's exponential coast integrator
+is sound math. Here, the integrator is `src/dynamics.ts`'s, with one more torque term.
 
 ## 5. Print and export
 
@@ -563,8 +564,9 @@ are three geometries. The instance matrix is the orbit rotation about the bearin
 B6. A roller's spin about its own axis is invisible, as a ball's is. M4 builds the rig on `rolling` from the start, so
 rollers need only their geometry once R1 lands.
 
-**Friction (M5).** `μb` comes from `rolling` and `form`. These defaults are the constant-coefficient estimates that
-bearing makers publish:
+**Friction (M5).** `μb` comes from `rolling` and `form`, applied on `d/2` (`Fw/2` for needle bearings), as SKF defines
+the constant coefficient (*SKF Needle roller bearings*, PUB PSD/P1 06003/3 EN, September 2015, p. 34). These defaults
+are the constant-coefficient estimates that bearing makers publish:
 
 | Bearing | `μb` |
 |---|---|
