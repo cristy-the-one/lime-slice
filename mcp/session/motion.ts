@@ -8,6 +8,7 @@ import { assemblyOf } from "../../src/assembly.ts";
 import { seatLift, thenPose } from "../../src/model-space.ts";
 import { animationRig, sampleAnimationSteps, type AnimationPart, type AnimationResult } from "../../src/pose-anim.ts";
 import { DEFAULTS, LIMITS, motionJob, prepareMotion, type MotionSpec } from "../../src/motion.ts";
+import { bearingParamsOfTree } from "../../src/pose-bearings.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
 import type { DynPart } from "../../src/dynamics.ts";
 import { eventLoopTurn } from "../animation-run.ts";
@@ -67,6 +68,14 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
     if (typeof at !== "string") return refuse("bad-argument", at.reason);
     spec.pendulum = at;
   }
+  if (input.initialSpeed !== undefined) {
+    const s = input.initialSpeed as Input;
+    const at = member(s.member, "initialSpeed.member");
+    if (typeof at !== "string") return refuse("bad-argument", at.reason);
+    const rpm = num(s.rpm);
+    if (rpm === undefined) return refuse("bad-argument", "initialSpeed.rpm must be a finite number.");
+    spec.initialSpeed = { member: at, rpm };
+  }
   if (input.hand !== undefined) {
     const h = input.hand as Input;
     const at = member(h.member, "hand.member");
@@ -94,7 +103,12 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
     const part = this.find(row.object);
     if (!part) return refuse("bad-assembly", `Assembly member ${row.object} is missing.`);
     const solid = !!part.solid && part.solid.positions.length >= 9;
-    parts.push(solid ? { object: part.id, name: shownName(part.name), positions: part.solid!.positions, pose: part.modelPose } : { object: part.id, name: shownName(part.name), positions: part.source, pose: thenPose(seatLift(part.seatMm), part.modelPose), frame: part.modelPose });
+    const bearing = bearingParamsOfTree(part.tree);
+    parts.push(
+      solid
+        ? { object: part.id, name: shownName(part.name), positions: part.solid!.positions, pose: part.modelPose, ...(bearing ? { bearing } : {}) }
+        : { object: part.id, name: shownName(part.name), positions: part.source, pose: thenPose(seatLift(part.seatMm), part.modelPose), frame: part.modelPose, ...(bearing ? { bearing } : {}) },
+    );
     // A seated spring is drawn at each frame's length (docs/plan-spring.md §4): the sampler solves it from its numbers.
     const spring = springParamsOfTree(part.tree);
     drawn.push({ object: part.id, name: part.name, positions: solid ? part.solid!.positions : posedPositions(part.source, seatLift(part.seatMm)), ...(spring ? { spring } : {}) });

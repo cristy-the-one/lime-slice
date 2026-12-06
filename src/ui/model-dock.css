@@ -375,11 +375,17 @@ html:not(.layout-compact) .model-dock .model-stress .model-params-main { padding
 /* The gear's tooth form, folded under its main numbers: a full row of the fields grid, its own grid inside. */
 .model-fields > .model-gear-more,
 .model-fields > .model-part-row,
+.model-fields > .model-bearing-axial,
 .model-fields > .model-part-more { grid-column: 1 / -1; margin: 0; }
 .model-fields > .model-part-current-btn { grid-column: span 2; align-self: end; }
-.model-fields > label:has(#modelPartKind) { grid-column: span 2; }
+.model-fields > label:has(#modelPartKind),
+.model-fields > label:has(#modelPartBearingSize),
+.model-fields > label:has(#modelPartVariant) { grid-column: span 2; }
+.model-fields > label:has(#modelPartBearingType) { grid-column: 1 / -1; }
 .model-part-current-btn.is-disabled { opacity: 0.48; cursor: not-allowed; }
 .model-part-row { color: var(--text-dim); }
+.model-bearing-axial { color: var(--text-dim); font-size: var(--fs-1); }
+.model-fields label.is-disabled { cursor: not-allowed; }
 .model-gear-more[hidden] { display: none; }
 .stress-label { margin: 0; font-weight: 600; }
 .stress-note { margin: 0; color: var(--text-dim); font-size: var(--fs-1); }

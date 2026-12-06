@@ -74,6 +74,7 @@ mcp/pose-loops.test.ts
 mcp/springs.test.ts
 mcp/bearings-seat.test.ts
 mcp/bearings-spin.test.ts
+mcp/bearings-friction.test.ts
 mcp/spool-holder.test.ts
 mcp/render-unnamed.test.ts
 mcp/slice-collisions.test.ts
@@ -408,3 +409,4 @@ mcp/loft-fillet-v2.test.ts
 mcp/open-sheets.test.ts
 mcp/patch-blend.test.ts
 mcp/nurbs-surface.test.ts
+src/model-part.test.ts

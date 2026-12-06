@@ -17,7 +17,7 @@ import { coaxialPinAt, loopPickStatus, pickLoopFace, pickSeatFace } from "../pos
 import { closeLoop, closureGapMm, removeLoop } from "../pose-loops.ts";
 import { removeSpringSeats, seatSpring, solveSprings, springKeySentence, springStopWords, springLeanLines, springNote, type SolvedSpring } from "../pose-springs.ts";
 import { bearingParamsOfTree, makeBearingHingeOffer, removeBearingSeat, seatBearing, solveBearings, type BearingUnwrapState, type SolvedBearing } from "../pose-bearings.ts";
-import { bearingFrequencies, type BearingParams } from "../model-bearing.ts";
+import { bearingFrequencies, defaultBearingFrictionMu, isValidBearingFrictionMu, type BearingParams } from "../model-bearing.ts";
 import type { PoseBearingDraw } from "../bearing-rig.ts";
 import { buildSpinAnimation, resolveSpinTarget, spinBearingAnglesAt, spinBearingPeriods, spinFollowers } from "../pose-spin.ts";
 import { springEdit, springLink, springMove, springToSeat, springTurn } from "../pose-spring-moves.ts";
@@ -197,6 +197,7 @@ function spinCommandReason(id: string | null): string | null {
 interface BearingSeatDraft {
   forId: string;
   inner: string | null;
+  frictionMu: string;
   picking: boolean;
 }
 let bearingDraft: BearingSeatDraft | null = null;
@@ -206,7 +207,12 @@ function bearingDraftFor(id: string): BearingSeatDraft {
     const existing = liveAssemblies().map((a) => bearingSeatOf(a, id)).find(Boolean);
     const home = assemblyOf(liveAssemblies(), id);
     const fallbackInner = existing?.inner ?? home?.members.find((m) => m.object !== id && m.parent !== null)?.object ?? home?.members.find((m) => m.object !== id)?.object ?? null;
-    bearingDraft = { forId: id, inner: fallbackInner, picking: false };
+    bearingDraft = {
+      forId: id,
+      inner: fallbackInner,
+      frictionMu: existing?.frictionMu !== undefined ? String(existing.frictionMu) : "",
+      picking: false,
+    };
   }
   return bearingDraft;
 }
@@ -1953,7 +1959,7 @@ function bearingStatusSection(panel: HTMLElement, assembly: Assembly, bearingId:
   const box = document.createElement("div"); box.dataset.poseBearing = "status"; panel.append(box);
   addText(box, "h3", "Bearing");
   const kin = solved.kinematics;
-  const line = `Seated on ${loopNames(seat.inner)} · cage ${kin.cageRatioInner.toFixed(2)}× · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×`;
+  const line = `Seated on ${loopNames(seat.inner)} · μb ${solved.frictionMu} (${solved.frictionSource}) · cage ${kin.cageRatioInner.toFixed(2)}× · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×`;
   addText(box, "p", line).dataset.poseBearingLine = "";
   const hzLine = motionBearingHzLine(solved);
   if (hzLine) addText(box, "p", hzLine).dataset.poseBearingHz = "";
@@ -2004,6 +2010,20 @@ function bearingSeatSection(panel: HTMLElement, bearingId: string | null): void 
   label.append(select);
   box.append(label);
 
+  const params = bearingOf(bearingId);
+  const defaultMu = params ? defaultBearingFrictionMu(params) : 0.0015;
+  const muLabel = document.createElement("label"); muLabel.className = "pose-field";
+  addText(muLabel, "span", "Friction μb");
+  const muInput = document.createElement("input");
+  muInput.type = "number"; muInput.step = "0.0001"; muInput.min = "0"; muInput.max = "0.05";
+  muInput.placeholder = String(defaultMu);
+  muInput.value = draft.frictionMu;
+  muInput.dataset.poseBearingMu = "";
+  muInput.setAttribute("aria-label", "Bearing friction coefficient");
+  muLabel.dataset.tip = `Rolling friction μb in motion runs (0 to 0.05; blank uses default ${defaultMu}).`;
+  muLabel.append(muInput);
+  box.append(muLabel);
+
   const pickRow = document.createElement("div"); pickRow.className = "pose-buttons"; box.append(pickRow);
   const pickBtn = button(pickRow, draft.picking ? "Click shaft…" : "Pick inner", "bearing-pick-inner");
   pickBtn.setAttribute("aria-pressed", String(draft.picking));
@@ -2039,7 +2059,18 @@ function commitBearingSeat(): void {
   if (reason) { message = reason; renderPanel(); return; }
   const draft = bearingDraftFor(bearingId);
   if (!draft.inner) { message = "Choose the inner member (shaft or gear)."; renderPanel(); return; }
-  const res = seatBearing(liveAssemblies(), { bearing: bearingId, inner: draft.inner }, bearingOf, loopNames, poseOf, bearingUnwrap);
+  const muText = draft.frictionMu.trim();
+  let frictionMu: number | null = null;
+  if (muText !== "") {
+    const parsed = Number(muText);
+    if (!isValidBearingFrictionMu(parsed)) {
+      message = "Bearing frictionMu must be a finite number from 0 to 0.05.";
+      renderPanel();
+      return;
+    }
+    frictionMu = parsed;
+  }
+  const res = seatBearing(liveAssemblies(), { bearing: bearingId, inner: draft.inner, frictionMu }, bearingOf, loopNames, poseOf, bearingUnwrap);
   if ("reason" in res) { message = res.reason; renderPanel(); return; }
   const parts = [`${loopNames(bearingId)} seated on ${loopNames(draft.inner)}.`, res.solved.axisLine ?? ""].filter(Boolean);
   message = parts.join(" ");
@@ -2252,7 +2283,9 @@ async function startMotion(): Promise<void> {
   const rig = memberNamesOf(snapshot.members, (id) => names.get(id));
   const parts = snapshot.members.flatMap((m) => {
     const part = state.plate.objects.find((item) => item.id === m.object);
-    return part ? [{ object: part.id, name: part.name, positions: part.sourcePos.slice(), pose: meshToModel(part), frame: modelPoseOf(part) }] : [];
+    if (!part) return [];
+    const bearing = bearingOf(part.id);
+    return [{ object: part.id, name: part.name, positions: part.sourcePos.slice(), pose: meshToModel(part), frame: modelPoseOf(part), ...(bearing ? { bearing } : {}) }];
   });
   const ticket = ++motionTicket;
   const job: MotionJobMessage = { id: ticket, assembly: snapshot, parts, spec, names: [...names], rig: [...rig] };
@@ -3156,6 +3189,14 @@ function panelChange(event: Event): void {
     if (id) {
       const draft = bearingDraftFor(id);
       bearingDraft = { ...draft, inner: input.value || null, picking: false };
+    }
+    return;
+  }
+  if (input.hasAttribute("data-pose-bearing-mu") && input instanceof HTMLInputElement) {
+    const id = state.plate.selectedId;
+    if (id) {
+      const draft = bearingDraftFor(id);
+      bearingDraft = { ...draft, frictionMu: input.value };
     }
     return;
   }

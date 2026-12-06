@@ -14,7 +14,7 @@ import type { BoreShape } from "./model-gear.ts";
 import type { PrimitiveKind, PrimitiveSpec } from "./model-primitive.ts";
 import { heatRow, isPartKind, isShaftFit, vRow, type PartKind } from "./model-part.ts";
 import { resolveSpring } from "./model-spring.ts";
-import { resolveBearing } from "./model-bearing.ts";
+import { resolveBearing, type BearingRolling, type BearingForm } from "./model-bearing.ts";
 import { thenPose, type Affine } from "./model-space.ts";
 import { fromSolidOp } from "./model-solid-op.ts";
 import { storedEdgeStep } from "./model-edge-step.ts";
@@ -333,7 +333,10 @@ export interface EditPanel {
   hand?: string;
   printTyped?: boolean;
   freeDefault?: boolean;
-  /** Bearing selects: shields, cage, seat fit (when cutting a seat). */
+  /** Bearing type, form, variant, cage and seat fit (when cutting a seat). */
+  rolling?: BearingRolling;
+  form?: BearingForm;
+  variant?: string;
   shields?: string;
   cage?: boolean;
   seat?: string;
@@ -404,7 +407,7 @@ export function draftPanelOp(
 }
 
 /** The panel's choices that are not numbers: a polygon's Flats or Corners, a gear's bore shape. */
-function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape" | "ring" | "rack" | "partKind" | "nominal" | "fit" | "article" | "hollow" | "holeFor" | "section" | "ends" | "hand" | "printTyped" | "freeDefault" | "shields" | "cage" | "seat"> {
+function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape" | "ring" | "rack" | "partKind" | "nominal" | "fit" | "article" | "hollow" | "holeFor" | "section" | "ends" | "hand" | "printTyped" | "freeDefault" | "rolling" | "form" | "variant" | "shields" | "cage" | "seat"> {
   if (spec.primitive === "polygon") return { flats: spec.flats ?? false };
   if (spec.primitive === "gear") return { boreShape: spec.boreShape ?? "round", ...(spec.internal ? { ring: true } : {}), ...(spec.rack ? { rack: true } : {}) };
   if (spec.primitive === "part") {
@@ -437,7 +440,7 @@ function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape
       ...(partKind === "plate" || partKind === "bracket" ? { holeFor: spec.holeFor || "M4" } : {}),
       ...(partKind === "v" ? { section: vRow(spec.section)?.section ?? "SPZ" } : {}),
       ...(partKind === "spring" ? { ends: spec.ends || "closed-ground", hand: spec.hand || "right", printTyped: typeof spec.printLength === "number", freeDefault: spec.freeLength === undefined } : {}),
-      ...(partKind === "bearing" ? { shields: spec.shields || "none", cage: spec.cage !== false, ...(spec.seat ? { seat: spec.seat } : {}) } : {}),
+      ...(partKind === "bearing" ? { rolling: spec.rolling ?? "ball", form: bearingRes && !("reason" in bearingRes) ? bearingRes.form : spec.form, variant: spec.variant ?? "reference", shields: spec.shields || "none", cage: spec.cage !== false, ...(spec.seat ? { seat: spec.seat } : {}) } : {}),
     };
   }
   return {};
@@ -672,8 +675,9 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
           modelPartBore: bore,
           modelPartDiameter: outer,
           modelPartBearingWidth: width,
-          modelPartBalls: elemCount,
-          modelPartBallDiameter: elemDiameter,
+          modelPartElements: elemCount,
+          modelPartElementDiameter: elemDiameter,
+          modelPartElementLength: !("reason" in res) ? (res.elementLength ?? 0) : (spec.elementLength ?? 0),
           modelPartAllowance: spec.allowance ?? 0.1,
         };
       }

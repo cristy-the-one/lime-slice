@@ -21,6 +21,7 @@ import { assemblyOf, attached, DECLARED_KINDS, freshAssemblyId, jointAt, memberF
 import { closeLoop, closureGapMm, removeLoop } from "./pose-loops.ts";
 import { solvePlanted, type Plant } from "./pose-plant.ts";
 import { followSpringsTurn, removeSpringSeats, seatSpring, solveSprings, springKeySentence, springMoveNotes, springNote, springParamsOfTree, springReply, springSolidWords, seatedSpringLength, type SolvedSpring } from "./pose-springs.ts";
+import { isValidBearingFrictionMu } from "./model-bearing.ts";
 import { bearingParamsOfTree, bearingSeatReply, removeBearingSeat, seatBearing, solveBearings, type BearingUnwrapState } from "./pose-bearings.ts";
 
 /** What a reply says of a part the plate does not hold. */
@@ -765,11 +766,21 @@ function bearingMember(w: Work, obj: AssemblyPart, input: Record<string, unknown
   if (typeof spec.inner !== "string" || !spec.inner) {
     return refuse("bad-argument", "bearing needs inner: the shaft or gear on its bore.");
   }
+  let frictionMu: number | null | undefined;
+  if (spec.frictionMu !== undefined) {
+    if (spec.frictionMu === null) {
+      frictionMu = null;
+    } else if (isValidBearingFrictionMu(spec.frictionMu)) {
+      frictionMu = spec.frictionMu;
+    } else {
+      return refuse("bad-argument", "Bearing frictionMu must be a finite number from 0 to 0.05.");
+    }
+  }
   const innerPart = w.find(spec.inner);
   if (!innerPart) return refuse("no-object", `inner: ${UNKNOWN_PART}`, "plate");
   const seated = seatBearing(
     w.assemblies,
-    { bearing: bearingPart.id, inner: innerPart.id },
+    { bearing: bearingPart.id, inner: innerPart.id, ...(frictionMu !== undefined ? { frictionMu } : {}) },
     w.bearingOf,
     names,
     w.poseOf,

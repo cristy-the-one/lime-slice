@@ -6,7 +6,7 @@
  */
 import { formatMm } from "./model-plane.ts";
 import { resolveSpring, type SpringEnds, type SpringHand } from "./model-spring.ts";
-import { bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm } from "./model-bearing.ts";
+import { ALL_BEARING_ROWS, NEEDLE_FORMS, ROLLER_FORMS, needleRow, rollerRow, bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm } from "./model-bearing.ts";
 
 export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring" | "bearing";
 
@@ -258,7 +258,7 @@ export const SPRING_KINDS: readonly { id: PartKind; label: string }[] = [
 ];
 
 export const BEARING_KINDS: readonly { id: PartKind; label: string }[] = [
-  { id: "bearing", label: "Ball bearing" },
+  { id: "bearing", label: "Bearing" },
 ];
 
 export const PART_GROUPS: readonly { label: string; kinds: readonly { id: PartKind; label: string }[] }[] = [
@@ -1257,4 +1257,26 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
   if (spec.pitchCircle !== undefined) fields.pitchCircle = spec.pitchCircle;
   if (spec.size) fields.size = spec.size;
   return { fields, height: spec.height };
+}
+
+/** The Model card's catalogue designations, preserving each needle row's available forms. */
+export function bearingSizeNames(rolling: BearingRolling, form?: BearingForm): string[] {
+  return ALL_BEARING_ROWS.filter(row => row.rolling === rolling).map(row =>
+    rolling === "roller" ? `${(form && ROLLER_FORMS.includes(form as typeof ROLLER_FORMS[number]) ? form : "nu").toUpperCase()}${row.name}`
+    : rolling === "needle" && row.forms?.includes("na") ? `${form === "rna" ? "RNA" : "NA"}${row.name.slice(2)}` : row.name);
+}
+
+export function bearingFormsFor(rolling: BearingRolling, nominal: string): readonly BearingForm[] {
+  if (rolling === "ball") return [];
+  if (rolling === "roller") return ROLLER_FORMS;
+  return needleRow(nominal)?.forms ?? NEEDLE_FORMS;
+}
+
+/** A form changes the designation, retaining the underlying size. Custom numbers stay custom. */
+export function bearingNameForForm(nominal: string, form: BearingForm): string {
+  if (nominal === "custom") return nominal;
+  const row = rollerRow(nominal) ?? needleRow(nominal);
+  if (!row || !row.forms?.includes(form)) return nominal;
+  return row.rolling === "roller" ? `${form.toUpperCase()}${row.name}`
+    : form === "hk" ? row.name : `${form.toUpperCase()}${row.name.slice(2)}`;
 }

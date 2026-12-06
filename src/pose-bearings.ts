@@ -18,7 +18,14 @@ import {
   type BearingSeat,
   type PoseOf,
 } from "./assembly.ts";
-import { bearingKinematics, resolveBearing, type BearingKinematics, type BearingParams } from "./model-bearing.ts";
+import {
+  bearingKinematics,
+  defaultBearingFrictionMu,
+  isValidBearingFrictionMu,
+  resolveBearing,
+  type BearingKinematics,
+  type BearingParams,
+} from "./model-bearing.ts";
 import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
 import { pathTo, type ModelTree, type Vec3 } from "./model-tree.ts";
 
@@ -63,6 +70,10 @@ export interface SolvedBearing {
   axisLine: string | null;
   /** Ready-to-send `model_place` hinge call when `inner` has no joint; null when `inner` already has a joint. */
   makeHinge: MakeHingeOffer | null;
+  /** Effective rolling friction coefficient μb for this seat (override or default from rolling/cage). */
+  frictionMu: number;
+  /** Whether `frictionMu` is a per-seat override or the catalogue default. */
+  frictionSource: "default" | "override";
 }
 
 const RAD_TO_DEG = 180 / Math.PI;
@@ -260,6 +271,10 @@ export function solveBearingSeat(
     ? makeBearingHingeOffer(bearingPose, params.width, seat.inner, innerPose)
     : null;
 
+  const isOverride = isValidBearingFrictionMu(seat.frictionMu);
+  const frictionMu: number = isValidBearingFrictionMu(seat.frictionMu) ? seat.frictionMu : defaultBearingFrictionMu(params);
+  const frictionSource: "default" | "override" = isOverride ? "override" : "default";
+
   return {
     id: seat.id,
     bearing: seat.bearing,
@@ -274,6 +289,8 @@ export function solveBearingSeat(
     axisOffsetMm,
     axisLine,
     makeHinge,
+    frictionMu,
+    frictionSource,
   };
 }
 
@@ -310,13 +327,16 @@ function freshBearingSeatId(assembly: Assembly): string {
  */
 export function seatBearing(
   assemblies: readonly Assembly[],
-  spec: { bearing: string; inner: string },
+  spec: { bearing: string; inner: string; frictionMu?: number | null },
   bearingOf: BearingSpecOf,
   names: (id: string) => string,
   poseOf: PoseOf,
   unwrap?: BearingUnwrapState,
 ): { assembly: Assembly; seat: BearingSeat; solved: SolvedBearing } | { reason: string } {
-  const { bearing, inner } = spec;
+  const { bearing, inner, frictionMu } = spec;
+  if (frictionMu !== undefined && frictionMu !== null && !isValidBearingFrictionMu(frictionMu)) {
+    return { reason: "Bearing frictionMu must be a finite number from 0 to 0.05." };
+  }
   const bearingName = names(bearing);
   const innerName = names(inner);
   const params = bearingOf(bearing);
@@ -340,7 +360,13 @@ export function seatBearing(
     return { reason: `${innerName} is not in ${home.name}: link it to the same assembly first.` };
   }
   const existing = (home.bearings ?? []).find((row) => row.bearing === bearing);
-  const seat: BearingSeat = existing ? { ...existing, inner } : { id: freshBearingSeatId(home), bearing, inner };
+  const nextMu = frictionMu === null ? undefined : frictionMu !== undefined ? frictionMu : existing?.frictionMu;
+  const seat: BearingSeat = {
+    id: existing ? existing.id : freshBearingSeatId(home),
+    bearing,
+    inner,
+    ...(nextMu !== undefined ? { frictionMu: nextMu } : {}),
+  };
   const nextBearings = existing
     ? (home.bearings ?? []).map((row) => (row.bearing === bearing ? seat : row))
     : [...(home.bearings ?? []), seat];
@@ -389,6 +415,8 @@ export function bearingSeatReply(solved: SolvedBearing, names: (id: string) => s
     innerAngleDeg: round(solved.innerAngleDeg, 3),
     cageAngleDeg: round(solved.cageAngleDeg, 3),
     ballSpinDeg: round(solved.ballSpinDeg, 3),
+    frictionMu: solved.frictionMu,
+    frictionSource: solved.frictionSource,
     ...(solved.axisLine ? { axisLine: solved.axisLine } : {}),
     ...(solved.makeHinge ? { makeHinge: solved.makeHinge } : {}),
   };
