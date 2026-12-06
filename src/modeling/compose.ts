@@ -147,7 +147,7 @@ const READS: Record<PrimitiveKind, readonly string[]> = {
   torus: ["radius", "tubeRadius"],
   polygon: ["height", "sides", "across", "flats"],
   gear: ["height", "teeth", "module", "pressureDeg", "backlash", "profileShift", "phaseDeg", "bore", "boreShape", "boreFlat", "hubDiameter", "hubHeight", "internal", "rim", "rack", "back"],
-  part: ["height", "partKind", "nominal", "allowance", "length", "headDiameter", "headHeight", "socketDepth", "boreKind", "diameter", "bore", "hollow", "fit", "article", "taper", "setScrew", "teeth", "holeFor", "holes", "pitchCircle", "section", "grooves", "wire", "coils", "ends", "hand", "freeLength", "printLength", "rate", "variant", "shields", "cage", "balls", "ballDiameter", "clearance", "phase", "seat"],
+  part: ["height", "partKind", "nominal", "allowance", "length", "headDiameter", "headHeight", "socketDepth", "boreKind", "diameter", "bore", "hollow", "fit", "article", "taper", "setScrew", "teeth", "holeFor", "holes", "pitchCircle", "section", "grooves", "wire", "coils", "ends", "hand", "freeLength", "printLength", "rate", "rolling", "variant", "shields", "cage", "elementCount", "elementDiameter", "clearance", "phase", "seat"],
 };
 
 /** An op as a caller reads it back: a primitive keeps only the fields its kind reads. */

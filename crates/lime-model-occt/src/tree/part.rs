@@ -687,6 +687,9 @@ fn refuse_bearing(solid: &Solid) -> Result<(), String> {
 
 fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
     if !matches!(kind, Kind::Bearing) {
+        if text_set(&solid.rolling) {
+            return Err("Only a ball bearing takes a rolling element kind.".into());
+        }
         if text_set(&solid.variant) {
             return Err("Only a ball bearing takes a variant.".into());
         }
@@ -696,11 +699,11 @@ fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
         if solid.cage.is_some() {
             return Err("Only a ball bearing takes a cage.".into());
         }
-        if solid.balls.is_some() {
-            return Err("Only a ball bearing takes a ball count.".into());
+        if solid.element_count.is_some() {
+            return Err("Only a ball bearing takes an element count.".into());
         }
-        if solid.ball_diameter.is_some() {
-            return Err("Only a ball bearing takes a ball diameter.".into());
+        if solid.element_diameter.is_some() {
+            return Err("Only a ball bearing takes an element diameter.".into());
         }
         if solid.clearance.is_some() {
             return Err("Only a ball bearing takes a clearance.".into());
@@ -2027,8 +2030,8 @@ struct BearingRow {
     width: f64,
     #[serde(default)]
     open_width: Option<f64>,
-    balls: i32,
-    ball_diameter: f64,
+    element_count: i32,
+    element_diameter: f64,
     #[allow(dead_code)]
     source: String,
 }
@@ -2138,6 +2141,19 @@ fn bearing_ring_layout(bore: f64, outer: f64, width: f64, ball_d: f64) -> Bearin
 /// separate solids (inner ring, outer ring, N balls, optional shields and one-piece crown cage)
 /// combined into one multi-solid `TopoDS_Compound` without fusing balls to rings.
 fn build_bearing(solid: &Solid) -> Result<Shape, String> {
+    let rolling = solid
+        .rolling
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ball");
+    match rolling {
+        "ball" => {}
+        "roller" | "needle" => {
+            return Err("Roller and needle bearings are not built yet.".into());
+        }
+        _ => return Err("Bearing rolling element is ball, roller, or needle.".into()),
+    }
     let variant = solid
         .variant
         .as_deref()
@@ -2219,57 +2235,57 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     }
 
     let radial_span = (outer - bore) * 0.5;
-    let ball_d = solid.ball_diameter.filter(|&v| v > 0.0).unwrap_or_else(|| {
+    let elem_d = solid.element_diameter.filter(|&v| v > 0.0).unwrap_or_else(|| {
         if !is_custom && solid.bore.is_none() && solid.diameter.is_none() {
-            row.ball_diameter
+            row.element_diameter
         } else {
             ((0.3 * (outer - bore)) * 1000.0).round() / 1000.0
         }
     });
-    if !ball_d.is_finite() || ball_d < 0.5 {
+    if !elem_d.is_finite() || elem_d < 0.5 {
         return Err("Ball diameter must be at least 0.5 mm.".into());
     }
     let min_wall = if variant == "print" { 0.35 } else { 0.2 };
-    if (radial_span - ball_d) * 0.5 < min_wall - 1e-6 {
+    if (radial_span - elem_d) * 0.5 < min_wall - 1e-6 {
         let max_ball = ((radial_span - 2.0 * min_wall) * 1000.0).floor() / 1000.0;
         return Err(format!(
-            "Balls of {ball_d:.3} mm leave less than {min_wall} mm of ring wall: use at most {max_ball:.3} mm."
+            "Balls of {elem_d:.3} mm leave less than {min_wall} mm of ring wall: use at most {max_ball:.3} mm."
         ));
     }
-    if ball_d > width - 0.3 + 1e-6 {
+    if elem_d > width - 0.3 + 1e-6 {
         let max_ball_w = ((width - 0.3) * 1000.0).floor() / 1000.0;
         return Err(format!(
-            "Balls of {ball_d:.3} mm exceed the {width:.1} mm width: use at most {max_ball_w:.3} mm."
+            "Balls of {elem_d:.3} mm exceed the {width:.1} mm width: use at most {max_ball_w:.3} mm."
         ));
     }
 
     let pitch_d = (bore + outer) * 0.5;
     let pitch_r = pitch_d * 0.5;
-    let ball_r = ball_d * 0.5;
-    let max_balls = ((std::f64::consts::PI * pitch_d * 0.9) / ball_d)
+    let ball_r = elem_d * 0.5;
+    let max_elements = ((std::f64::consts::PI * pitch_d * 0.9) / elem_d)
         .floor()
         .max(3.0) as i32;
-    let balls_f = solid.balls.filter(|&v| v > 0.0).unwrap_or_else(|| {
-        if !is_custom && solid.bore.is_none() && solid.diameter.is_none() && solid.ball_diameter.is_none() {
-            f64::from(row.balls)
+    let elem_count_f = solid.element_count.filter(|&v| v > 0.0).unwrap_or_else(|| {
+        if !is_custom && solid.bore.is_none() && solid.diameter.is_none() && solid.element_diameter.is_none() {
+            f64::from(row.element_count)
         } else {
-            f64::from((max_balls * 2 / 3).clamp(6, max_balls))
+            f64::from((max_elements * 2 / 3).clamp(6, max_elements))
         }
     });
-    if !balls_f.is_finite() || (balls_f - balls_f.round()).abs() > 1e-9 {
+    if !elem_count_f.is_finite() || (elem_count_f - elem_count_f.round()).abs() > 1e-9 {
         return Err("Bearing ball count must be a whole number.".into());
     }
-    let balls = balls_f.round() as i32;
-    if balls < 3 {
+    let element_count = elem_count_f.round() as i32;
+    if element_count < 3 {
         return Err("A ball bearing needs at least 3 balls.".into());
     }
-    if balls > max_balls {
+    if element_count > max_elements {
         return Err(format!(
-            "At most {max_balls} balls of {ball_d:.3} mm fit on a {pitch_d:.1} mm pitch circle."
+            "At most {max_elements} balls of {elem_d:.3} mm fit on a {pitch_d:.1} mm pitch circle."
         ));
     }
 
-    let lay = bearing_ring_layout(bore, outer, width, ball_d);
+    let lay = bearing_ring_layout(bore, outer, width, elem_d);
 
     // Seat housing cut tool (docs/plan-bearings.md §5 B8):
     // pocket Ø(D + ISO 286 fit clearance + allowance) × W deep, fused with a coaxial through bore
@@ -2373,15 +2389,15 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
         loops: vec![outer_loop],
     })?;
 
-    let mut pieces: Vec<Shape> = Vec::with_capacity(balls as usize + 5);
+    let mut pieces: Vec<Shape> = Vec::with_capacity(element_count as usize + 5);
     pieces.push(inner_ring);
     pieces.push(outer_ring);
 
     // Place N exact spheres on the pitch circle at k*360/N + phase.
     let phase_rad = phase_deg.to_radians();
-    let pitch_rad = std::f64::consts::TAU / f64::from(balls);
-    let mut ball_centers: Vec<[f64; 3]> = Vec::with_capacity(balls as usize);
-    for k in 0..balls {
+    let pitch_rad = std::f64::consts::TAU / f64::from(element_count);
+    let mut ball_centers: Vec<[f64; 3]> = Vec::with_capacity(element_count as usize);
+    for k in 0..element_count {
         let phi = phase_rad + f64::from(k) * pitch_rad;
         let local = [pitch_r * phi.cos(), pitch_r * phi.sin(), 0.0];
         let delta = turned(local, solid.turn);
@@ -2426,7 +2442,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     // ball pockets so the unbroken crown ring above the pockets holds all prongs into one solid,
     // staying inside the bearing width and clear of any shields.
     if has_cage {
-        if let Some(cl) = bearing_cage_layout(&lay, width, ball_d, has_shields) {
+        if let Some(cl) = bearing_cage_layout(&lay, width, elem_d, has_shields) {
             let cage_band = Shape::feature(&Op::Revolve {
                 op: BooleanOp::Fuse,
                 origin: plane_origin,
@@ -2617,7 +2633,7 @@ mod bearing_tests {
             bore: f64,
             outer: f64,
             width: f64,
-            ball_diameter: f64,
+            element_diameter: f64,
             r_in_bot: f64,
             r_out_bot: f64,
             r_in_sh: f64,
@@ -2637,8 +2653,8 @@ mod bearing_tests {
         .expect("valid bearing-layouts.json");
         assert_eq!(rows.len(), 3);
         for row in &rows {
-            let lay = bearing_ring_layout(row.bore, row.outer, row.width, row.ball_diameter);
-            let cage = bearing_cage_layout(&lay, row.width, row.ball_diameter, false).expect("cage layout");
+            let lay = bearing_ring_layout(row.bore, row.outer, row.width, row.element_diameter);
+            let cage = bearing_cage_layout(&lay, row.width, row.element_diameter, false).expect("cage layout");
             let near = |a: f64, b: f64, label: &str| {
                 assert!(
                     (a - b).abs() < 1e-12,

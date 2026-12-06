@@ -107,11 +107,12 @@ export interface PrimitiveSpec {
   freeLength?: number;
   printLength?: number;
   rate?: number;
+  rolling?: PartFields["rolling"];
   variant?: PartFields["variant"];
   shields?: PartFields["shields"];
   cage?: boolean;
-  balls?: number;
-  ballDiameter?: number;
+  elementCount?: number;
+  elementDiameter?: number;
   clearance?: number;
   phase?: number;
   seat?: PartFields["seat"];
@@ -376,11 +377,12 @@ function partSpec(spec: PrimitiveSpec): PartSpec {
     freeLength: spec.freeLength,
     printLength: spec.printLength,
     rate: spec.rate,
+    rolling: spec.rolling,
     variant: spec.variant,
     shields: spec.shields,
     cage: spec.cage,
-    balls: spec.balls,
-    ballDiameter: spec.ballDiameter,
+    elementCount: spec.elementCount,
+    elementDiameter: spec.elementDiameter,
     clearance: spec.clearance,
     phase: spec.phase,
     seat: spec.seat,
@@ -457,6 +459,7 @@ export function primitiveMesh(spec: PrimitiveSpec, options: { preview?: boolean 
     case "part": {
       if (spec.partKind === "bearing") {
         const res = resolveBearing({
+          rolling: spec.rolling,
           nominal: spec.nominal,
           bore: spec.bore,
           diameter: spec.diameter,
@@ -464,8 +467,8 @@ export function primitiveMesh(spec: PrimitiveSpec, options: { preview?: boolean 
           variant: spec.variant,
           shields: spec.shields,
           cage: spec.cage,
-          balls: spec.balls,
-          ballDiameter: spec.ballDiameter,
+          elementCount: spec.elementCount,
+          elementDiameter: spec.elementDiameter,
           clearance: spec.clearance,
           phase: spec.phase,
         });

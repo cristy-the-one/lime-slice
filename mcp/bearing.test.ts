@@ -33,14 +33,37 @@ assert.equal(
     primitive: "part",
     kind: "bearing",
     nominal: "6202",
+    rolling: "ball",
     variant: "reference",
     shields: "both",
     cage: true,
-    balls: 8,
-    ballDiameter: 5.953,
+    elementCount: 8,
+    elementDiameter: 5.953,
     phase: 22.5,
   }),
   null,
+);
+
+// 2b. R0: validateTool refuses old field names with exact sentences, accepts rolling: "ball", refuses roller/needle.
+assert.equal(
+  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", balls: 7 }),
+  "balls is now elementCount.",
+);
+assert.equal(
+  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", ballDiameter: 4 }),
+  "ballDiameter is now elementDiameter.",
+);
+assert.equal(
+  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", rolling: "ball" }),
+  null,
+);
+assert.equal(
+  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", rolling: "roller" }),
+  "Roller and needle bearings are not built yet.",
+);
+assert.equal(
+  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", rolling: "needle" }),
+  "Roller and needle bearings are not built yet.",
 );
 
 assert.equal(

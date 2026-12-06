@@ -32,11 +32,11 @@ for (const row of BEARING_TABLE) {
   const kin = bearingKinematics(openRes);
   assert.ok(kin.gamma > 0 && kin.gamma < 1, `${row.name} gamma in (0, 1)`);
   assert.ok(Math.abs(kin.cageRatioInner + kin.cageRatioOuter - 1) < 1e-12);
-  assert.ok(Math.abs(kin.bpfoOrder + kin.bpfiOrder - row.balls) < 1e-12);
+  assert.ok(Math.abs(kin.bpfoOrder + kin.bpfiOrder - row.elementCount) < 1e-12);
 
   // Track derived ball size error vs catalogue (§2 B3)
   const derived = derivedBallDiameter(row.bore, row.outer);
-  maxDerivedErr = Math.max(maxDerivedErr, Math.abs(derived - row.ballDiameter) / row.ballDiameter);
+  maxDerivedErr = Math.max(maxDerivedErr, Math.abs(derived - row.elementDiameter) / row.elementDiameter);
 }
 console.log(`derived ball diameter max relative error across 25 sourced rows: ${(maxDerivedErr * 100).toFixed(1)}%`);
 
@@ -92,11 +92,20 @@ console.log(`derived ball diameter max relative error across 25 sourced rows: ${
   const clearRef = resolveBearing({ nominal: "608", clearance: 0.2 });
   assert.ok("reason" in clearRef && clearRef.reason.includes("zero radial clearance"));
 
-  const tooMany = resolveBearing({ nominal: "608", balls: 20 });
+  const tooMany = resolveBearing({ nominal: "608", elementCount: 20 });
   assert.ok("reason" in tooMany && tooMany.reason.includes("At most"));
 
-  const bigBall = resolveBearing({ nominal: "608", ballDiameter: 6.8 });
+  const bigBall = resolveBearing({ nominal: "608", elementDiameter: 6.8 });
   assert.ok("reason" in bigBall && bigBall.reason.includes("ring wall"));
+
+  const rollerRef = resolveBearing({ nominal: "608", rolling: "roller" });
+  assert.ok("reason" in rollerRef && rollerRef.reason === "Roller and needle bearings are not built yet.");
+
+  const needleRef = resolveBearing({ nominal: "608", rolling: "needle" });
+  assert.ok("reason" in needleRef && needleRef.reason === "Roller and needle bearings are not built yet.");
+
+  const ballOk = resolveBearing({ nominal: "608", rolling: "ball" });
+  assert.ok(!("reason" in ballOk) && ballOk.rolling === "ball");
 }
 
 // 5. TypeScript ghost mesher: measure innerRace and outerRace ALONE (no balls!) for groove contact,
@@ -177,7 +186,7 @@ for (const fx of kernelLayouts) {
 // 6. Native Part integration (`src/model-part.ts`).
 {
   assert.equal(partProblem({ partKind: "bearing", nominal: "608", height: 0 }), null);
-  assert.ok(partProblem({ partKind: "nut", balls: 7, height: 0 })?.includes("ball bearing"));
+  assert.ok(partProblem({ partKind: "nut", elementCount: 7, height: 0 })?.includes("ball bearing"));
   const resolved = resolvedPart({ partKind: "bearing", nominal: "608", height: 0 });
   assert.ok(resolved !== null);
   assert.deepEqual(resolved.min, [-11, -11, 0]);
@@ -205,16 +214,16 @@ for (const fx of kernelLayouts) {
         width: parsed.height > 0 ? parsed.height : undefined,
         shields: parsed.fields.shields,
         cage: parsed.fields.cage,
-        balls: parsed.fields.balls,
-        ballDiameter: parsed.fields.ballDiameter,
+        elementCount: parsed.fields.elementCount,
+        elementDiameter: parsed.fields.elementDiameter,
       });
       assert.ok(!("reason" in resolved), `${row.name} (${shields}) resolveBearing failed`);
       assert.equal(resolved.name, row.name);
       assert.equal(resolved.bore, row.bore);
       assert.equal(resolved.outer, row.outer);
       assert.equal(resolved.width, shields === "both" ? row.width : (row.openWidth ?? row.width));
-      assert.equal(resolved.balls, row.balls);
-      assert.equal(resolved.ballDiameter, row.ballDiameter);
+      assert.equal(resolved.elementCount, row.elementCount);
+      assert.equal(resolved.elementDiameter, row.elementDiameter);
     }
   }
 

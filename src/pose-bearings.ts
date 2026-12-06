@@ -98,6 +98,7 @@ export function bearingParamsOfTree(tree: ModelTree | null | undefined): Bearing
   }
   if (!spec) return null;
   const resolved = resolveBearing({
+    rolling: typeof spec.rolling === "string" ? spec.rolling : undefined,
     nominal: typeof spec.nominal === "string" ? spec.nominal : undefined,
     bore: typeof spec.bore === "number" ? spec.bore : undefined,
     diameter: typeof spec.diameter === "number" ? spec.diameter : undefined,
@@ -105,8 +106,8 @@ export function bearingParamsOfTree(tree: ModelTree | null | undefined): Bearing
     variant: typeof spec.variant === "string" ? spec.variant : undefined,
     shields: typeof spec.shields === "string" ? spec.shields : undefined,
     cage: typeof spec.cage === "boolean" ? spec.cage : undefined,
-    balls: typeof spec.balls === "number" ? spec.balls : undefined,
-    ballDiameter: typeof spec.ballDiameter === "number" ? spec.ballDiameter : undefined,
+    elementCount: typeof spec.elementCount === "number" ? spec.elementCount : undefined,
+    elementDiameter: typeof spec.elementDiameter === "number" ? spec.elementDiameter : undefined,
     clearance: typeof spec.clearance === "number" ? spec.clearance : undefined,
     phase: typeof spec.phase === "number" ? spec.phase : undefined,
   });
@@ -374,8 +375,8 @@ export function bearingSeatReply(solved: SolvedBearing, names: (id: string) => s
     bore: solved.params.bore,
     outer: solved.params.outer,
     width: solved.params.width,
-    balls: solved.params.balls,
-    ballDiameter: solved.params.ballDiameter,
+    elementCount: solved.params.elementCount,
+    elementDiameter: solved.params.elementDiameter,
     pitchDiameter: round(kin.pitchDiameter, 4),
     gamma: round(kin.gamma, 4),
     cageRatio: round(kin.cageRatioInner, 4),

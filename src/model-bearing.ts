@@ -22,6 +22,7 @@
 
 import rawTable from "../crates/lime-model-occt/data/bearings.json" with { type: "json" };
 
+export type BearingRolling = "ball" | "roller" | "needle";
 export type BearingVariant = "reference" | "print";
 export type BearingShields = "none" | "both";
 
@@ -34,8 +35,8 @@ export interface BearingRow {
   readonly width: number;
   /** Open width, mm, when narrower than shielded width (used when shields is "none"). */
   readonly openWidth?: number;
-  readonly balls: number;
-  readonly ballDiameter: number;
+  readonly elementCount: number;
+  readonly elementDiameter: number;
   readonly source: string;
 }
 
@@ -52,13 +53,15 @@ export function bearingRow(name: string | undefined): BearingRow | undefined {
   return BEARING_TABLE.find((row) => row.name.toUpperCase() === key);
 }
 
-/** Derived ball diameter when a custom size or unsourced row omits `ballDiameter` (§2 B3). */
+/** Derived element diameter when a custom size or unsourced row omits `elementDiameter` (§2 B3). */
 export function derivedBallDiameter(bore: number, outer: number): number {
   return Math.round(0.3 * (outer - bore) * 1000) / 1000;
 }
 
 /** Raw input fields accepted from Solid, UI, or MCP. */
 export interface BearingInput {
+  /** Rolling element kind: "ball" (default), "roller", or "needle" (§13 B10). */
+  rolling?: string;
   /** Size name (e.g. "608", "625", "MR85", "6202") or "custom". Defaults to "608". */
   nominal?: string;
   /** Bore diameter d, mm. Overrides the table when positive. */
@@ -73,27 +76,28 @@ export interface BearingInput {
   shields?: string;
   /** Whether a ribbon cage is included. Default true. */
   cage?: boolean;
-  /** Number of rolling balls N. Overrides the table when positive. */
-  balls?: number;
-  /** Ball diameter db, mm. Overrides the table when positive. */
-  ballDiameter?: number;
+  /** Number of rolling elements N. Overrides the table when positive. */
+  elementCount?: number;
+  /** Rolling element diameter Dw, mm. Overrides the table when positive. */
+  elementDiameter?: number;
   /** Radial clearance per side, mm (print variant only). */
   clearance?: number;
-  /** Ball/cage orbit phase in degrees (default 0). */
+  /** Element/cage orbit phase in degrees (default 0). */
   phase?: number;
 }
 
-/** Validated, fully-resolved ball bearing parameters. */
+/** Validated, fully-resolved bearing parameters. */
 export interface BearingParams {
   name: string;
+  rolling: BearingRolling;
   bore: number;
   outer: number;
   width: number;
   variant: BearingVariant;
   shields: BearingShields;
   cage: boolean;
-  balls: number;
-  ballDiameter: number;
+  elementCount: number;
+  elementDiameter: number;
   phase: number;
   source: string;
 }
@@ -104,7 +108,7 @@ export interface BearingKinematics {
   pitchDiameter: number;
   /** Pitch radius Rm = Dm / 2, mm. */
   pitchRadius: number;
-  /** Ball radius rb = ballDiameter / 2, mm. */
+  /** Element radius rb = elementDiameter / 2, mm. */
   ballRadius: number;
   /** Groove arc radius rg = 0.52 · db, mm. */
   grooveRadius: number;
@@ -141,6 +145,13 @@ function minRingWall(variant: BearingVariant): number {
 
 /** Resolve and validate bearing parameters, matching `crates/lime-model-occt/src/tree/part.rs` exactly. */
 export function resolveBearing(input: BearingInput = {}): BearingParams | { reason: string } {
+  const rollingStr = (input.rolling ?? "").trim() || "ball";
+  if (rollingStr === "roller" || rollingStr === "needle") {
+    return { reason: "Roller and needle bearings are not built yet." };
+  }
+  if (rollingStr !== "ball") {
+    return { reason: "Bearing rolling element is ball, roller, or needle." };
+  }
   const variantStr = (input.variant ?? "").trim() || "reference";
   if (variantStr === "print") {
     return { reason: 'Print-in-place bearings are not available yet. Use variant "reference".' };
@@ -185,44 +196,44 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
   }
 
   const radialSpan = (outer - bore) * 0.5;
-  const hasCustomBallD = input.ballDiameter !== undefined && input.ballDiameter > 0;
-  const ballDiameter = hasCustomBallD
-    ? input.ballDiameter!
+  const hasCustomElemD = input.elementDiameter !== undefined && input.elementDiameter > 0;
+  const elementDiameter = hasCustomElemD
+    ? input.elementDiameter!
     : !isCustom && input.bore === undefined && input.diameter === undefined
-      ? row.ballDiameter
+      ? row.elementDiameter
       : derivedBallDiameter(bore, outer);
 
-  if (!Number.isFinite(ballDiameter) || ballDiameter < 0.5) {
+  if (!Number.isFinite(elementDiameter) || elementDiameter < 0.5) {
     return { reason: "Ball diameter must be at least 0.5 mm." };
   }
   const minWall = minRingWall(variantStr);
-  if ((radialSpan - ballDiameter) * 0.5 < minWall - 1e-6) {
+  if ((radialSpan - elementDiameter) * 0.5 < minWall - 1e-6) {
     const maxBall = Math.floor((radialSpan - 2 * minWall) * 1000) / 1000;
-    return { reason: `Balls of ${ballDiameter.toFixed(3)} mm leave less than ${minWall} mm of ring wall: use at most ${maxBall.toFixed(3)} mm.` };
+    return { reason: `Balls of ${elementDiameter.toFixed(3)} mm leave less than ${minWall} mm of ring wall: use at most ${maxBall.toFixed(3)} mm.` };
   }
-  if (ballDiameter > width - 0.3 + 1e-6) {
+  if (elementDiameter > width - 0.3 + 1e-6) {
     const maxBallW = Math.floor((width - 0.3) * 1000) / 1000;
-    return { reason: `Balls of ${ballDiameter.toFixed(3)} mm exceed the ${width.toFixed(1)} mm width: use at most ${maxBallW.toFixed(3)} mm.` };
+    return { reason: `Balls of ${elementDiameter.toFixed(3)} mm exceed the ${width.toFixed(1)} mm width: use at most ${maxBallW.toFixed(3)} mm.` };
   }
 
   const pitchDiameter = (bore + outer) * 0.5;
-  const maxBalls = Math.max(3, Math.floor((Math.PI * pitchDiameter * 0.9) / ballDiameter));
-  const rawBalls =
-    input.balls !== undefined && input.balls > 0
-      ? input.balls
-      : !isCustom && input.bore === undefined && input.diameter === undefined && !hasCustomBallD
-        ? row.balls
-        : Math.max(6, Math.min(maxBalls, Math.floor((maxBalls * 2) / 3)));
+  const maxElements = Math.max(3, Math.floor((Math.PI * pitchDiameter * 0.9) / elementDiameter));
+  const rawCount =
+    input.elementCount !== undefined && input.elementCount > 0
+      ? input.elementCount
+      : !isCustom && input.bore === undefined && input.diameter === undefined && !hasCustomElemD
+        ? row.elementCount
+        : Math.max(6, Math.min(maxElements, Math.floor((maxElements * 2) / 3)));
 
-  if (!Number.isFinite(rawBalls) || Math.abs(rawBalls - Math.round(rawBalls)) > 1e-9) {
+  if (!Number.isFinite(rawCount) || Math.abs(rawCount - Math.round(rawCount)) > 1e-9) {
     return { reason: "Bearing ball count must be a whole number." };
   }
-  const balls = Math.round(rawBalls);
-  if (balls < 3) {
+  const elementCount = Math.round(rawCount);
+  if (elementCount < 3) {
     return { reason: "A ball bearing needs at least 3 balls." };
   }
-  if (balls > maxBalls) {
-    return { reason: `At most ${maxBalls} balls of ${ballDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle.` };
+  if (elementCount > maxElements) {
+    return { reason: `At most ${maxElements} balls of ${elementDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle.` };
   }
 
   const matchesRow =
@@ -230,19 +241,20 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
     Math.abs(bore - row.bore) <= 1e-6 &&
     Math.abs(outer - row.outer) <= 1e-6 &&
     Math.abs(width - defaultWidth) <= 1e-6 &&
-    balls === row.balls &&
-    Math.abs(ballDiameter - row.ballDiameter) <= 1e-6;
+    elementCount === row.elementCount &&
+    Math.abs(elementDiameter - row.elementDiameter) <= 1e-6;
 
   return {
     name: matchesRow ? row.name : "custom",
+    rolling: "ball",
     bore,
     outer,
     width,
     variant: "reference",
     shields,
     cage,
-    balls,
-    ballDiameter,
+    elementCount,
+    elementDiameter,
     phase,
     source: matchesRow ? row.source : "derived",
   };
@@ -271,15 +283,15 @@ export function ringLayout(p: BearingParams): RingLayout {
   const rBore = p.bore * 0.5;
   const rOut = p.outer * 0.5;
   const pitchR = (p.bore + p.outer) * 0.25;
-  const ballR = p.ballDiameter * 0.5;
-  const rg = 0.52 * p.ballDiameter;
+  const ballR = p.elementDiameter * 0.5;
+  const rg = 0.52 * p.elementDiameter;
   const rInBot = pitchR - ballR;
   const rOutBot = pitchR + ballR;
   const rGIn = rInBot + rg;
   const rGOut = rOutBot - rg;
 
-  let rInSh = Math.min(rInBot + 0.2 * p.ballDiameter, pitchR - 0.15 * p.ballDiameter);
-  let rOutSh = Math.max(rOutBot - 0.2 * p.ballDiameter, pitchR + 0.15 * p.ballDiameter);
+  let rInSh = Math.min(rInBot + 0.2 * p.elementDiameter, pitchR - 0.15 * p.elementDiameter);
+  let rOutSh = Math.max(rOutBot - 0.2 * p.elementDiameter, pitchR + 0.15 * p.elementDiameter);
   const halfW = p.width * 0.5;
   const chamfer = Math.min(
     Math.max(0.1, Math.min(0.3, 0.04 * p.width)),
@@ -303,11 +315,11 @@ export function ringLayout(p: BearingParams): RingLayout {
 export function bearingKinematics(p: BearingParams): BearingKinematics {
   const lay = ringLayout(p);
   const pitchDiameter = (p.bore + p.outer) * 0.5;
-  const gamma = p.ballDiameter / pitchDiameter;
+  const gamma = p.elementDiameter / pitchDiameter;
   const cageRatioInner = (1 - gamma) * 0.5;
   const cageRatioOuter = (1 + gamma) * 0.5;
-  const ballSpinRatio = (pitchDiameter / (2 * p.ballDiameter)) * (1 - gamma * gamma);
-  const maxBalls = Math.max(3, Math.floor((Math.PI * pitchDiameter * 0.9) / p.ballDiameter));
+  const ballSpinRatio = (pitchDiameter / (2 * p.elementDiameter)) * (1 - gamma * gamma);
+  const maxBalls = Math.max(3, Math.floor((Math.PI * pitchDiameter * 0.9) / p.elementDiameter));
 
   return {
     pitchDiameter,
@@ -323,11 +335,11 @@ export function bearingKinematics(p: BearingParams): BearingKinematics {
     cageRatioOuter,
     ballSpinRatio,
     ftfOrder: cageRatioInner,
-    bpfoOrder: (p.balls * (1 - gamma)) * 0.5,
-    bpfiOrder: (p.balls * (1 + gamma)) * 0.5,
+    bpfoOrder: (p.elementCount * (1 - gamma)) * 0.5,
+    bpfiOrder: (p.elementCount * (1 + gamma)) * 0.5,
     bsfOrder: ballSpinRatio,
     maxBalls,
-    ballPitchRad: (2 * Math.PI) / p.balls,
+    ballPitchRad: (2 * Math.PI) / p.elementCount,
   };
 }
 
@@ -352,8 +364,8 @@ export function bearingFrequencies(
   const inv2Pi = 1 / (2 * Math.PI);
   return {
     ftfHz: Math.abs(cageOmega) * inv2Pi,
-    bpfoHz: params.balls * Math.abs(cageOmega - outerOmegaRadS) * inv2Pi,
-    bpfiHz: params.balls * Math.abs(innerOmegaRadS - cageOmega) * inv2Pi,
+    bpfoHz: params.elementCount * Math.abs(cageOmega - outerOmegaRadS) * inv2Pi,
+    bpfiHz: params.elementCount * Math.abs(innerOmegaRadS - cageOmega) * inv2Pi,
     bsfHz: Math.abs(ballSpinOmega) * inv2Pi,
     cageOmega,
     ballSpinOmega,
@@ -482,13 +494,13 @@ export interface CageLayout {
 export function cageLayout(p: BearingParams, lay: RingLayout = ringLayout(p)): CageLayout | null {
   if (lay.rOutSh - lay.rInSh <= 0.3) return null;
   const shieldT = Math.max(0.2, Math.min(0.5, 0.06 * p.width));
-  const cageT = Math.min(Math.max(0.18, Math.min(0.7, 0.16 * p.ballDiameter)), (lay.rOutSh - lay.rInSh) * 0.45);
+  const cageT = Math.min(Math.max(0.18, Math.min(0.7, 0.16 * p.elementDiameter)), (lay.rOutSh - lay.rInSh) * 0.45);
   const pocketR = lay.ballR + 0.05;
   const hasShields = p.shields === "both";
   const maxZ = lay.halfW - (hasShields ? shieldT + 0.08 : 0.08);
-  const crownExtra = Math.max(0.2, Math.min(0.45, 0.08 * p.ballDiameter));
+  const crownExtra = Math.max(0.2, Math.min(0.45, 0.08 * p.elementDiameter));
   const zHi = Math.min(pocketR + crownExtra, maxZ);
-  const zLo = Math.max(-0.3 * p.ballDiameter, -maxZ);
+  const zLo = Math.max(-0.3 * p.elementDiameter, -maxZ);
   if (zHi > pocketR + 0.08 && cageT > 0.15) {
     return {
       rIn: lay.pitchR - cageT * 0.5,
@@ -515,7 +527,7 @@ function buildCrownCageMesh(p: BearingParams, lay: RingLayout, cl: CageLayout, r
   );
   // 2. N prongs between adjacent ball pockets (zMid + zLo .. zMid + pocketR)
   const phaseRad = (p.phase * Math.PI) / 180;
-  const pitchRad = (2 * Math.PI) / p.balls;
+  const pitchRad = (2 * Math.PI) / p.elementCount;
   const halfPocketAngle = Math.asin(Math.min(0.95, cl.pocketR / lay.pitchR));
   const prongSpan = pitchRad - 2 * halfPocketAngle;
   if (prongSpan <= 0.02) return crown;
@@ -530,7 +542,7 @@ function buildCrownCageMesh(p: BearingParams, lay: RingLayout, cl: CageLayout, r
   };
   const pt = (r: number, ang: number, z: number): [number, number, number] => [r * Math.cos(ang), r * Math.sin(ang), z];
 
-  for (let i = 0; i < p.balls; i++) {
+  for (let i = 0; i < p.elementCount; i++) {
     const aStart = phaseRad + i * pitchRad + halfPocketAngle;
     const aEnd = phaseRad + (i + 1) * pitchRad - halfPocketAngle;
     for (let s = 0; s < subSegs; s++) {
@@ -592,7 +604,7 @@ export function bearingGhostMesh(p: BearingParams, coarse = false): Float32Array
   const totalLen =
     comps.innerRace.length +
     comps.outerRace.length +
-    comps.ball.length * p.balls +
+    comps.ball.length * p.elementCount +
     (comps.shields ? comps.shields.length : 0) +
     (comps.cage ? comps.cage.length : 0);
   const out = new Float32Array(totalLen);
@@ -610,9 +622,9 @@ export function bearingGhostMesh(p: BearingParams, coarse = false): Float32Array
     off += comps.cage.length;
   }
   const phaseRad = (p.phase * Math.PI) / 180;
-  const pitchRad = (2 * Math.PI) / p.balls;
+  const pitchRad = (2 * Math.PI) / p.elementCount;
   const zMid = lay.halfW;
-  for (let i = 0; i < p.balls; i++) {
+  for (let i = 0; i < p.elementCount; i++) {
     const phi = phaseRad + i * pitchRad;
     const cx = lay.pitchR * Math.cos(phi);
     const cy = lay.pitchR * Math.sin(phi);

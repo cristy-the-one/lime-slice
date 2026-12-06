@@ -237,32 +237,57 @@ pub struct Solid {
     /// Optional typed spring rate, N/mm. Absent reports the spring-steel rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<f64>,
-    // --- A ball bearing (docs/plan-bearings.md). `nominal` is the size name (e.g. "608") or "custom";
+    // --- A rolling bearing (docs/plan-bearings.md §13 B10). `nominal` is the size name (e.g. "608") or "custom";
     // `bore`, `diameter` (outer), and `height` (width override) reuse existing fields.
+    /// Rolling element kind: "ball" (default), "roller", or "needle".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolling: Option<String>,
     /// Bearing variant: "reference" (default) or "print".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
     /// Bearing shields: "none" (default) or "both".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shields: Option<String>,
-    /// Whether the bearing includes a ball retainer cage. True when absent.
+    /// Whether the bearing includes a retainer cage. True when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cage: Option<bool>,
-    /// Number of rolling balls. Table default when absent.
+    /// Number of rolling elements. Table default when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub balls: Option<f64>,
-    /// Ball diameter, mm. Table default when absent.
+    pub element_count: Option<f64>,
+    /// Rolling element diameter, mm. Table default when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ball_diameter: Option<f64>,
+    pub element_diameter: Option<f64>,
     /// Print-in-place radial clearance per side, mm (print variant only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearance: Option<f64>,
-    /// Ball/cage orbit phase in degrees (default 0; used by frame exports).
+    /// Rolling element / cage orbit phase in degrees (default 0; used by frame exports).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<f64>,
     /// Bearing seat housing cut fit: "running", "sliding", or "press" (docs/plan-bearings.md §5 B8).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<String>,
+    /// Rejected legacy field name (R0): never serialized; fails deserialization with the R0 sentence.
+    #[serde(default, skip_serializing, rename = "balls", deserialize_with = "reject_old_balls")]
+    pub _old_element_count: (),
+    /// Rejected legacy field name (R0): never serialized; fails deserialization with the R0 sentence.
+    #[serde(default, skip_serializing, rename = "ballDiameter", deserialize_with = "reject_old_ball_diameter")]
+    pub _old_element_diameter: (),
+}
+
+fn reject_old_balls<'de, D>(deserializer: D) -> Result<(), D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let _ = Value::deserialize(deserializer)?;
+    Err(serde::de::Error::custom("balls is now elementCount."))
+}
+
+fn reject_old_ball_diameter<'de, D>(deserializer: D) -> Result<(), D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let _ = Value::deserialize(deserializer)?;
+    Err(serde::de::Error::custom("ballDiameter is now elementDiameter."))
 }
 
 /// Accepts null, "free" (meaning use freeLength -> None), or a number in mm.
