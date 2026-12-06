@@ -207,6 +207,8 @@ export class Session {
   assemblies: Assembly[] = [];
   /** Session-local unwrap angles for seated bearings (seat id -> last inner angle deg). Never saved to file. */
   readonly bearingUnwrap: BearingUnwrapState = new Map();
+  /** Active session-local Spin state (`pose_spin`), never saved to file. */
+  activeSpin: { assembly: string; member: string; rpm: number; turnsWith: string[] } | null = null;
   /** Parts model_define stored, which an op list places with {kind: "use"}. */
   parts = new Map<string, PartDef>();
   /**

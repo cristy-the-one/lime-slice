@@ -371,6 +371,8 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   '[data-pose-action="from-contact"]': ["pose"],
   '[data-pose-action="close-loop"]': ["pose"],
   '[data-pose-action="seat-spring"]': ["pose"],
+  '[data-pose-action="seat-bearing"]': ["pose"],
+  '[data-pose-action="spin"]': ["pose"],
   '[data-pose-action="animation-play"]': ["pose"],
   '[data-pose-action="animation-stop"]': ["pose"],
   '[data-pose-action="animation-keep"]': ["pose"],
@@ -835,6 +837,16 @@ const seatSpringCmd = COMMANDS.find((command) => command.id === "pose-seat-sprin
 check("pose-seat-spring is Seat spring, in Tools, in Pose, with no key", !!seatSpringCmd && seatSpringCmd.label === "Seat spring" && seatSpringCmd.group === "Tools" && JSON.stringify(seatSpringCmd.when) === JSON.stringify(["pose"]) && !seatSpringCmd.keys?.length);
 check("pose-seat-spring targets the Seat spring button", seatSpringCmd?.target === '[data-pose-action="seat-spring"]');
 check("pose still builds seat-spring", poseSource.includes(`"seat-spring"`));
+
+const seatBearingCmd = COMMANDS.find((command) => command.id === "pose-seat-bearing");
+check("pose-seat-bearing is Seat bearing, in Tools, in Pose, with no key", !!seatBearingCmd && seatBearingCmd.label === "Seat bearing" && seatBearingCmd.group === "Tools" && JSON.stringify(seatBearingCmd.when) === JSON.stringify(["pose"]) && !seatBearingCmd.keys?.length);
+check("pose-seat-bearing targets the Seat bearing button", seatBearingCmd?.target === '[data-pose-action="seat-bearing"]');
+check("pose still builds seat-bearing", poseSource.includes(`"seat-bearing"`));
+
+const spinCmd = COMMANDS.find((command) => command.id === "pose-spin");
+check("pose-spin is Spin, in Tools, in Pose, with no key", !!spinCmd && spinCmd.label === "Spin" && spinCmd.group === "Tools" && JSON.stringify(spinCmd.when) === JSON.stringify(["pose"]) && !spinCmd.keys?.length);
+check("pose-spin targets the Spin button", spinCmd?.target === '[data-pose-action="spin"]');
+check("pose still builds spin", poseSource.includes(`"spin"`));
 
 const plantCommand = COMMANDS.find((command) => command.id === "pose-plant");
 check("pose-plant is Plant, in Tools, in Pose, with no key", !!plantCommand && plantCommand.label === "Plant" && plantCommand.group === "Tools" && JSON.stringify(plantCommand.when) === JSON.stringify(["pose"]) && !plantCommand.keys?.length);

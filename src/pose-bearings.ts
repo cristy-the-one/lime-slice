@@ -99,6 +99,7 @@ export function bearingParamsOfTree(tree: ModelTree | null | undefined): Bearing
   if (!spec) return null;
   const resolved = resolveBearing({
     rolling: typeof spec.rolling === "string" ? spec.rolling : undefined,
+    form: typeof spec.form === "string" ? spec.form : undefined,
     nominal: typeof spec.nominal === "string" ? spec.nominal : undefined,
     bore: typeof spec.bore === "number" ? spec.bore : undefined,
     diameter: typeof spec.diameter === "number" ? spec.diameter : undefined,
@@ -108,6 +109,7 @@ export function bearingParamsOfTree(tree: ModelTree | null | undefined): Bearing
     cage: typeof spec.cage === "boolean" ? spec.cage : undefined,
     elementCount: typeof spec.elementCount === "number" ? spec.elementCount : undefined,
     elementDiameter: typeof spec.elementDiameter === "number" ? spec.elementDiameter : undefined,
+    elementLength: typeof spec.elementLength === "number" ? spec.elementLength : undefined,
     clearance: typeof spec.clearance === "number" ? spec.clearance : undefined,
     phase: typeof spec.phase === "number" ? spec.phase : undefined,
   });

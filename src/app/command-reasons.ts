@@ -54,6 +54,32 @@ export function setSpringSeatFacts(next: SpringSeatFacts): void {
   springSeatFacts = next;
 }
 
+/** Why Seat bearing cannot run (docs/plan-bearings.md §6 Q4). Null when it can. */
+export interface BearingSeatFacts {
+  reason: string | null;
+}
+
+const EMPTY_BEARING_SEAT: BearingSeatFacts = { reason: "Select a bearing part." };
+let bearingSeatFacts: BearingSeatFacts = { ...EMPTY_BEARING_SEAT };
+
+/** Pose publishes this whenever selection or assemblies change in Pose. */
+export function setBearingSeatFacts(next: BearingSeatFacts): void {
+  bearingSeatFacts = next;
+}
+
+/** Why Spin cannot run (docs/plan-bearings.md §6 Q4). Null when it can. */
+export interface SpinFacts {
+  reason: string | null;
+}
+
+const EMPTY_SPIN: SpinFacts = { reason: "Spin turns a hinge: select a hinged part." };
+let spinFacts: SpinFacts = { ...EMPTY_SPIN };
+
+/** Pose publishes this whenever selection or assemblies change in Pose. */
+export function setSpinFacts(next: SpinFacts): void {
+  spinFacts = next;
+}
+
 /** Why Plant cannot run while Reach is the tool. Choosing the command while Reach is not the tool opens Reach. */
 export interface PlantFacts {
   reachTool: boolean;
@@ -181,6 +207,12 @@ export function actionReason(id: string): string | null {
     case "pose-seat-spring":
       if (state.stage !== "pose") return "Seat spring is in Pose.";
       return springSeatFacts.reason;
+    case "pose-seat-bearing":
+      if (state.stage !== "pose") return "Seat bearing is in Pose.";
+      return bearingSeatFacts.reason;
+    case "pose-spin":
+      if (state.stage !== "pose") return "Spin is in Pose.";
+      return spinFacts.reason;
     case "pose-animation-play":
       if (state.stage !== "pose") return "Play is in Pose.";
       if (animationFacts.preparing) return "An animation is already being prepared.";

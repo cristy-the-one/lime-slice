@@ -13,6 +13,9 @@ import { exportParts, type Assembly } from "../../assembly";
 import { exportStem, partStem } from "../../modeling/partition-export.ts";
 import { defaultMemberColor, SPRING_EXPORT_LINE, springExportLines, springExportRows, type SpringExportRow } from "../../pose-export.ts";
 import { solveSprings, springLaterSteps, springParamsOfTree } from "../../pose-springs.ts";
+import { bearingParamsOfTree, solveBearings } from "../../pose-bearings.ts";
+import type { BearingParams } from "../../model-bearing.ts";
+import type { FrameBearing } from "../../pose-anim.ts";
 import { plainModelError } from "../model-error";
 import { post, restoreShared, treeCall } from "./engine";
 import { exportSolid, saveStepFile } from "./export";
@@ -131,6 +134,10 @@ export interface AssemblyStepOptions {
   fileName?: string;
   /** Save through the app's save path (default true). False returns the bytes only. */
   save?: boolean;
+  /** Unwrapped bearing angles from a sampled animation frame, when exporting at a frame. */
+  bearings?: ReadonlyMap<string, FrameBearing>;
+  /** Session-local unwrap map for still poses when a bearing's shaft has no coaxial hinge. */
+  bearingUnwrap?: ReadonlyMap<string, number>;
 }
 
 export interface AssemblyStepResult {
@@ -154,10 +161,37 @@ export async function exportAssemblyStep(assembly: Assembly, options: AssemblySt
     return options.poses?.get(id) ?? (obj ? modelPoseOf(obj) : undefined);
   });
   const springKeys = new Map<string, string>();
+  const bearingTempKeys: string[] = [];
+  const bearingOf = (id: string) => {
+    const obj = byId.get(id);
+    return obj?.modelTree ? bearingParamsOfTree(modelTrees.get(obj.modelTree)) : null;
+  };
+  const bearingMap = new Map<string, { params: BearingParams; phase: number; cageAngleDeg: number }>();
+  if (assembly.bearings?.length) {
+    if (options.bearings?.size) {
+      for (const seat of assembly.bearings) {
+        const fb = options.bearings.get(seat.bearing);
+        const params = bearingOf(seat.bearing);
+        if (fb && params) bearingMap.set(seat.bearing, { params, phase: params.phase + fb.cageAngleDeg, cageAngleDeg: fb.cageAngleDeg });
+      }
+    } else {
+      const solvedB = solveBearings(
+        assembly,
+        (id) => (options.poses ? options.poses.get(id) : (byId.get(id) ? modelPoseOf(byId.get(id)!) : undefined)),
+        bearingOf,
+        (id) => byId.get(id)?.name ?? id,
+        options.bearingUnwrap ? new Map(options.bearingUnwrap) : undefined,
+      );
+      for (const sb of solvedB) {
+        bearingMap.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg, cageAngleDeg: sb.cageAngleDeg });
+      }
+    }
+  }
   try {
-    return await writeAssemblyStep(assembly, options, springRows, springKeys);
+    return await writeAssemblyStep(assembly, options, springRows, springKeys, bearingMap, bearingTempKeys);
   } finally {
     closeSpringSolids(springKeys.values());
+    closeSpringSolids(bearingTempKeys);
   }
 }
 
@@ -180,6 +214,8 @@ async function writeAssemblyStep(
   options: AssemblyStepOptions,
   springRows: ReadonlyMap<string, SpringExportRow>,
   springKeys: Map<string, string>,
+  bearingMap: ReadonlyMap<string, { params: BearingParams; phase: number; cageAngleDeg: number }>,
+  bearingTempKeys: string[],
 ): Promise<AssemblyStepResult> {
   const objects = livePlate();
   const byId = new Map(objects.map((obj) => [obj.id, obj]));
@@ -200,6 +236,50 @@ async function writeAssemblyStep(
         springKeys.set(spring.key, key);
       }
       held.push({ object: row.object, key, node: 0, name: row.name, pose: spring.solved.worldPose, partKey: spring.key, color: options.colors?.get(row.object) ?? defaultMemberColor(index) });
+      continue;
+    }
+    const brg = bearingMap.get(row.object);
+    if (brg && Math.abs(brg.cageAngleDeg) > 1e-6) {
+      const tempKey = `brg-step-${row.object}-${Date.now()}-${bearingTempKeys.length}`;
+      const p = brg.params;
+      const isCatalogueRoller = p.rolling === "roller" && p.name !== "custom";
+      const primitive: PrimitiveSpec = {
+        primitive: "part",
+        partKind: "bearing",
+        rolling: p.rolling,
+        ...(p.form ? { form: p.form } : {}),
+        nominal: p.name,
+        height: isCatalogueRoller ? 0 : p.width,
+        ...(isCatalogueRoller
+          ? {}
+          : {
+              bore: p.bore,
+              diameter: p.outer,
+              elementCount: p.elementCount,
+              elementDiameter: p.elementDiameter,
+              ...(p.elementLength !== undefined ? { elementLength: p.elementLength } : {}),
+            }),
+        variant: p.variant,
+        ...(p.rolling === "ball" ? { shields: p.shields } : {}),
+        cage: p.cage,
+        phase: brg.phase,
+        origin: [0, 0, 0],
+        size: [0, 0, 0],
+        radius: 0,
+        turn: [0, 0, 0],
+      };
+      const reply = await post({ call: "open", key: tempKey, primitive, chordMm: obj.stepTolerance || state.stepTolerance });
+      if (reply.error) return { ok: false, message: `${obj.name} at phase ${brg.phase.toFixed(1)}° did not build (${plainModelError(String(reply.error))}), so nothing was saved.` };
+      bearingTempKeys.push(tempKey);
+      held.push({
+        object: row.object,
+        key: tempKey,
+        node: 0,
+        name: row.name,
+        pose: options.poses?.get(row.object) ?? modelPoseOf(obj),
+        partKey: `bearing:${row.object}:${brg.phase.toFixed(3)}`,
+        color: options.colors?.get(row.object) ?? defaultMemberColor(index),
+      });
       continue;
     }
     const at = await toolTreeOf(obj);

@@ -13,6 +13,9 @@ import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { newTree } from "./model-tree.ts";
 import { bearingKinematics, resolveBearing } from "./model-bearing.ts";
+import { sampleAnimation } from "./pose-anim.ts";
+import { PosePlayback } from "./pose-playback.ts";
+import { buildSpinAnimation, spinBearingAnglesAt, spinBearingPeriods } from "./pose-spin.ts";
 import {
   bearingAxisMisalignment,
   bearingParamsOfTree,
@@ -451,6 +454,71 @@ const kin608 = bearingKinematics(p608);
   assert.ok(!("reason" in removed));
   assert.equal(removed.assembly.bearings, undefined);
   assert.equal(seated.assembly.bearings?.length, 1);
+}
+
+// 7. M4 Spin continuity across two loop restarts (spun shaft + seat on a gear coupled at -0.5):
+//    every frame-to-frame cage step is within 1e-6 of the steady step (zero jump on wrap).
+{
+  const asm: Assembly = withBearings(
+    {
+      id: "asm_spin",
+      name: "SpinTrain",
+      members: [
+        { object: "housing", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+        { object: "b_shaft", parent: "housing", offset: [0, 0, 2], turn: [0, 0, 0] },
+        { object: "b_gear", parent: "housing", offset: [25, 0, 2], turn: [0, 0, 0] },
+        { object: "shaft", parent: "housing", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 5.5], axis: [0, 0, 1], angle: 30 } },
+        { object: "gear", parent: "housing", offset: [25, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 5.5], axis: [0, 0, 1], angle: 0 } },
+      ],
+      couplings: [{ driver: "shaft", driven: "gear", kind: "ratio", ratio: -0.5 }],
+    },
+    [
+      { id: "brg_1", bearing: "b_shaft", inner: "shaft" },
+      { id: "brg_2", bearing: "b_gear", inner: "gear" },
+    ],
+  );
+  const bearingOf = (id: string) => (id === "b_shaft" || id === "b_gear" ? p608 : null);
+  const parts = [
+    { object: "housing", name: "Housing" },
+    { object: "b_shaft", name: "Bearing shaft", bearing: p608 },
+    { object: "b_gear", name: "Bearing gear", bearing: p608 },
+    { object: "shaft", name: "Shaft" },
+    { object: "gear", name: "Gear" },
+  ];
+  const spec = buildSpinAnimation(asm, "shaft", 60, parts);
+  assert.ok(!("reason" in spec));
+  const sampled = sampleAnimation(spec, asm, () => IDENTITY_POSE, parts, { interference: false });
+  assert.ok(!("issues" in sampled));
+
+  const periods = spinBearingPeriods(sampled);
+  assert.ok(Math.abs((periods.get("b_shaft") ?? 0) - 360) < 1e-9);
+  assert.ok(Math.abs((periods.get("b_gear") ?? 0) - -180) < 1e-9);
+
+  const clock = new PosePlayback(sampled.frames.length, sampled.fps);
+  clock.loop = true;
+  clock.play(0);
+  const periodFrames = sampled.frames.length - 1;
+  const steadyShaftCageStep = kin608.cageRatioInner * (360 / periodFrames);
+  const steadyGearCageStep = kin608.cageRatioInner * (-180 / periodFrames);
+
+  let prevShaftCage: number | null = null;
+  let prevGearCage: number | null = null;
+  // Walk across 2.5 revolutions (crossing two loop restarts cleanly).
+  const totalSteps = Math.floor(periodFrames * 2.5);
+  for (let step = 0; step <= totalSteps; step++) {
+    const tMs = (step * 1000) / sampled.fps + 0.001;
+    const fIdx = clock.frame(tMs);
+    const angles = spinBearingAnglesAt(sampled, fIdx, clock.cycles, bearingOf, periods);
+    const sCage = angles.get("b_shaft")!.cageAngleDeg;
+    const gCage = angles.get("b_gear")!.cageAngleDeg;
+    if (prevShaftCage !== null && prevGearCage !== null) {
+      assert.ok(Math.abs((sCage - prevShaftCage) - steadyShaftCageStep) < 1e-6, `shaft step ${step}: ${sCage - prevShaftCage} vs ${steadyShaftCageStep}`);
+      assert.ok(Math.abs((gCage - prevGearCage) - steadyGearCageStep) < 1e-6, `gear step ${step}: ${gCage - prevGearCage} vs ${steadyGearCageStep}`);
+    }
+    prevShaftCage = sCage;
+    prevGearCage = gCage;
+  }
+  assert.equal(clock.cycles, 2, "crossed two full loop restarts");
 }
 
 console.log("pose-bearings.test.ts: all passed");
