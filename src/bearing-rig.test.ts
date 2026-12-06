@@ -5,7 +5,7 @@
  * and verifies cage world matrix placement and element geometry keying on `rolling`.
  */
 import assert from "node:assert/strict";
-import { bearingKinematics, bearingPitchDiameter, resolveBearing } from "./model-bearing.ts";
+import { bearingComponentMeshes, bearingKinematics, bearingPitchDiameter, resolveBearing } from "./model-bearing.ts";
 import { applyPose, thenPose, type Affine } from "./model-space.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { bearingCageMatrix, cachedBearingParts, elementGeometryKey, writeBearingElementMatrices } from "./bearing-rig.ts";
@@ -152,6 +152,56 @@ assert.equal(elementGeometryKey(p608), "ball:3.9690");
   assert.ok(Math.abs(cagePt[0] - out[12]!) < 1e-5, "NU204 cage aligns with roller 0 X");
   assert.ok(Math.abs(cagePt[1] - out[13]!) < 1e-5, "NU204 cage aligns with roller 0 Y");
   assert.ok(Math.abs(cagePt[2] - out[14]!) < 1e-5, "NU204 cage aligns with roller 0 Z");
+}
+
+// R2: needle geometry, cup-only HK/RNA rings, and transformed instance placement.
+{
+  const hk = resolveBearing({ rolling: "needle", nominal: "HK0810" });
+  if ("reason" in hk) throw new Error(hk.reason);
+  assert.equal(elementGeometryKey(hk), "needle:1.5000:8.8000");
+  assert.notEqual(elementGeometryKey(hk), elementGeometryKey({ ...hk, rolling: "roller" }));
+  assert.notEqual(elementGeometryKey(hk), elementGeometryKey({ ...hk, elementLength: 8 }));
+  assert.notEqual(elementGeometryKey(hk), elementGeometryKey({ ...hk, elementDiameter: 1.4 }));
+  const parts = cachedBearingParts(hk);
+  const comps = bearingComponentMeshes(hk);
+  assert.equal(comps.innerRace.length, 0);
+  assert.deepEqual(parts.rings, comps.outerRace, "HK's static mesh contains only its cup");
+  assert.deepEqual(parts.element, comps.ball, "the rig uses the needle mesher's element");
+  assert.equal(cachedBearingParts(hk).element, parts.element, "needle geometry is cached");
+  let maxR = 0, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < parts.element.length; i += 3) {
+    maxR = Math.max(maxR, Math.hypot(parts.element[i]!, parts.element[i + 1]!));
+    minZ = Math.min(minZ, parts.element[i + 2]!);
+    maxZ = Math.max(maxZ, parts.element[i + 2]!);
+  }
+  assert.ok(Math.abs(maxR - 0.75) < 1e-6);
+  assert.ok(Math.abs(minZ + 4.4) < 1e-6 && Math.abs(maxZ - 4.4) < 1e-6, "needle axis is local +Z");
+  const kin = bearingKinematics(hk);
+  assert.ok(Math.abs(kin.cageRatioInner - 0.4211) < 0.0001);
+  const shaftDeg = 90;
+  const cageDeg = kin.cageRatioInner * shaftDeg;
+  assert.ok(Math.abs(cageDeg - 0.4211 * shaftDeg) < 0.01);
+  // Modest translations keep Float32 quantisation below the requested 1e-6 mm.
+  const partMatrix: Affine = { m: eulerOrient(23, -17, 41), t: [1.25, -2.5, 0.75] };
+  const out = new Float32Array(hk.elementCount * 16);
+  writeBearingElementMatrices(out, 0, partMatrix, hk, cageDeg, -kin.ballSpinRatio * shaftDeg);
+  const centre = applyPose(partMatrix, [0, 0, hk.width / 2]);
+  for (let k = 0; k < hk.elementCount; k++) {
+    const phi = (hk.phase + cageDeg + k * 360 / hk.elementCount) * Math.PI / 180;
+    const want = applyPose(partMatrix, [4.75 * Math.cos(phi), 4.75 * Math.sin(phi), hk.width / 2]);
+    const base = k * 16;
+    for (let axis = 0; axis < 3; axis++) {
+      assert.ok(Math.abs(out[base + 12 + axis]! - want[axis]!) < 1e-6, `HK0810 needle ${k} position ${axis}`);
+      assert.ok(Math.abs(out[base + 8 + axis]! - partMatrix.m[axis * 3 + 2]!) < 1e-6, `HK0810 needle ${k} axis ${axis}`);
+    }
+    assert.ok(Math.abs(Math.hypot(out[base + 12]! - centre[0], out[base + 13]! - centre[1], out[base + 14]! - centre[2]) - 4.75) < 1e-6);
+  }
+  const cagePoint = applyPose(bearingCageMatrix(partMatrix, hk.phase, cageDeg), [4.75, 0, 5]);
+  for (let axis = 0; axis < 3; axis++) assert.ok(Math.abs(cagePoint[axis]! - out[12 + axis]!) < 1e-6);
+  const rna = resolveBearing({ rolling: "needle", nominal: "RNA4900" });
+  if ("reason" in rna) throw new Error(rna.reason);
+  assert.deepEqual(cachedBearingParts(rna).rings, bearingComponentMeshes(rna).outerRace, "RNA's static mesh contains only its outer ring");
+  console.log("HK0810 rig: needle axis +Z, pitch radius 4.75 under non-identity part.matrix within 1e-6; cage 0.4211 x shaft; HK/RNA rings contain no inner sleeve");
 }
 
 console.log("bearing-rig.test.ts: all passed");
