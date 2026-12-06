@@ -1575,6 +1575,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
   }
   if (kind === "part" && typed.partKind === "bearing") {
     const resolved = resolveBearing({
+      rolling: typed.rolling,
       nominal: typed.nominal,
       bore: typed.bore,
       diameter: typed.diameter,
@@ -1582,8 +1583,8 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
       variant: typed.variant,
       shields: typed.shields,
       cage: typed.cage,
-      balls: typed.balls,
-      ballDiameter: typed.ballDiameter,
+      elementCount: typed.elementCount,
+      elementDiameter: typed.elementDiameter,
       clearance: typed.clearance,
       phase: typed.phase,
     });
@@ -1598,14 +1599,15 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
         frame: "part",
         bearing: {
           name: resolved.name,
+          rolling: resolved.rolling,
           bore: resolved.bore,
           outer: resolved.outer,
           width: resolved.width,
           variant: resolved.variant,
           shields: resolved.shields,
           cage: resolved.cage,
-          balls: resolved.balls,
-          ballDiameter: resolved.ballDiameter,
+          elementCount: resolved.elementCount,
+          elementDiameter: resolved.elementDiameter,
           pitchDiameter: kin.pitchDiameter,
           gamma: kin.gamma,
           cageRatioInner: kin.cageRatioInner,

@@ -411,6 +411,7 @@ function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape
     const partKind = isPartKind(spec.partKind) ? spec.partKind : "nut";
     const bearingRes = partKind === "bearing"
       ? resolveBearing({
+          rolling: spec.rolling,
           nominal: spec.nominal,
           bore: spec.bore,
           diameter: spec.diameter,
@@ -418,8 +419,8 @@ function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape
           variant: spec.variant,
           shields: spec.shields,
           cage: spec.cage,
-          balls: spec.balls,
-          ballDiameter: spec.ballDiameter,
+          elementCount: spec.elementCount,
+          elementDiameter: spec.elementDiameter,
           clearance: spec.clearance,
           phase: spec.phase,
         })
@@ -645,6 +646,7 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
       }
       if (kind === "bearing") {
         const res = resolveBearing({
+          rolling: spec.rolling,
           nominal: spec.nominal,
           bore: spec.bore,
           diameter: spec.diameter,
@@ -652,22 +654,22 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
           variant: spec.variant,
           shields: spec.shields,
           cage: spec.cage,
-          balls: spec.balls,
-          ballDiameter: spec.ballDiameter,
+          elementCount: spec.elementCount,
+          elementDiameter: spec.elementDiameter,
           clearance: spec.clearance,
           phase: spec.phase,
         });
         const bore = !("reason" in res) ? res.bore : (spec.bore ?? 8);
         const outer = !("reason" in res) ? res.outer : (spec.diameter ?? 22);
         const width = !("reason" in res) ? res.width : (spec.height > 0 ? spec.height : 7);
-        const balls = !("reason" in res) ? res.balls : (spec.balls ?? 7);
-        const ballDiameter = !("reason" in res) ? res.ballDiameter : (spec.ballDiameter ?? 3.969);
+        const elemCount = !("reason" in res) ? res.elementCount : (spec.elementCount ?? 7);
+        const elemDiameter = !("reason" in res) ? res.elementDiameter : (spec.elementDiameter ?? 3.969);
         return {
           modelPartBore: bore,
           modelPartDiameter: outer,
           modelPartBearingWidth: width,
-          modelPartBalls: balls,
-          modelPartBallDiameter: ballDiameter,
+          modelPartBalls: elemCount,
+          modelPartBallDiameter: elemDiameter,
           modelPartAllowance: spec.allowance ?? 0.1,
         };
       }

@@ -955,7 +955,7 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
     if (typeof value.section !== "string") return undefined;
     spec.section = value.section;
   }
-  for (const key of ["allowance", "length", "headDiameter", "headHeight", "socketDepth", "diameter", "taper", "setScrew", "holes", "pitchCircle", "grooves", "wire", "coils", "freeLength", "rate", "balls", "ballDiameter", "clearance", "phase"] as const) {
+  for (const key of ["allowance", "length", "headDiameter", "headHeight", "socketDepth", "diameter", "taper", "setScrew", "holes", "pitchCircle", "grooves", "wire", "coils", "freeLength", "rate", "elementCount", "elementDiameter", "clearance", "phase"] as const) {
     const raw = value[key];
     if (raw === undefined) continue;
     if (!finite(raw)) return undefined;
@@ -992,6 +992,10 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
   if (value.holeFor !== undefined) {
     if (typeof value.holeFor !== "string") return undefined;
     spec.holeFor = value.holeFor;
+  }
+  if (value.rolling !== undefined) {
+    if (value.rolling !== "ball" && value.rolling !== "roller" && value.rolling !== "needle") return undefined;
+    spec.rolling = value.rolling;
   }
   if (value.variant !== undefined) {
     if (value.variant !== "reference" && value.variant !== "print") return undefined;

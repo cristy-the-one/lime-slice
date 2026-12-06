@@ -86,7 +86,7 @@ assert.equal(seat1.ok, true, JSON.stringify(seat1));
 const brg1 = seat1.bearing as Record<string, unknown>;
 assert.equal(brg1.id, "brg_1");
 assert.equal(brg1.size, "608");
-assert.equal(brg1.balls, 7);
+assert.equal(brg1.elementCount, 7);
 assert.equal(brg1.pitchDiameter, 15);
 assert.ok(Math.abs(Number(brg1.cageRatio) - kin608.cageRatioInner) < 0.001);
 assert.equal(brg1.innerAngleDeg, 0);

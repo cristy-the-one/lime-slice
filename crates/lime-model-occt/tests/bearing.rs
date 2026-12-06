@@ -159,7 +159,7 @@ fn multi_solid_part_end_to_end() {
 
 /// Analytic volume of inner + outer rings (Pappus's centroid theorem over the exact 2D profile)
 /// plus N spheres, plus optional shields.
-fn analytic_rings_and_balls_volume(bore: f64, outer: f64, width: f64, balls: usize, ball_d: f64, shields: bool) -> f64 {
+fn analytic_rings_and_balls_volume(bore: f64, outer: f64, width: f64, element_count: usize, ball_d: f64, shields: bool) -> f64 {
     use std::f64::consts::PI;
     let r_bore = bore * 0.5;
     let r_out = outer * 0.5;
@@ -231,7 +231,7 @@ fn analytic_rings_and_balls_volume(bore: f64, outer: f64, width: f64, balls: usi
     out_pts.push([r_out_sh, -half_w + c]);
 
     let v_rings = revolve_vol(&in_pts) + revolve_vol(&out_pts);
-    let v_balls = (balls as f64) * (4.0 / 3.0) * PI * ball_r.powi(3);
+    let v_balls = (element_count as f64) * (4.0 / 3.0) * PI * ball_r.powi(3);
     let v_shields = if shields && r_out_sh - r_in_sh > 0.25 {
         let shield_t = (0.06 * width).clamp(0.2, 0.5);
         let r_s_in = r_in_sh + 0.05;
@@ -259,7 +259,7 @@ fn reference_bearing_608_and_6202_geometry_and_timing() {
         return;
     }
 
-    for (name, bore, outer, width, balls, ball_d) in [
+    for (name, bore, outer, width, element_count, ball_d) in [
         ("608", 8.0, 22.0, 7.0, 7usize, 3.969),
         ("6202", 15.0, 35.0, 11.0, 8usize, 5.953),
         ("MR63", 3.0, 6.0, 2.0, 8usize, 0.800),
@@ -286,7 +286,7 @@ fn reference_bearing_608_and_6202_geometry_and_timing() {
             assert!((got - want).abs() < 0.02, "{name} box mismatch: got {got}, want {want}");
         }
         let v_got = volume(&rep_nc);
-        let v_want = analytic_rings_and_balls_volume(bore, outer, width, balls, ball_d, false);
+        let v_want = analytic_rings_and_balls_volume(bore, outer, width, element_count, ball_d, false);
         let rel_err = (v_got - v_want).abs() / v_want;
         assert!(
             rel_err < 0.005,
@@ -320,7 +320,7 @@ fn reference_bearing_608_and_6202_geometry_and_timing() {
             .decode(exported["bytesBase64"].as_str().expect("step"))
             .expect("base64");
         let step_solids = lime_model_occt::step_solids(&step_bytes).expect("STEP reads");
-        assert_eq!(step_solids.len(), 2 + balls, "{name} STEP should contain 2 rings + {balls} balls");
+        assert_eq!(step_solids.len(), 2 + element_count, "{name} STEP should contain 2 rings + {element_count} balls");
 
         // Build WITH crown cage and verify:
         //  - STEP holds exact 2 + N + 1 solids (2 rings + N balls + 1 connected cage solid)
@@ -345,8 +345,8 @@ fn reference_bearing_608_and_6202_geometry_and_timing() {
         let step_solids_c = lime_model_occt::step_solids(&step_bytes_c).expect("STEP cage reads");
         assert_eq!(
             step_solids_c.len(),
-            2 + balls + 1,
-            "{name} with cage STEP must hold 2 rings + {balls} balls + 1 connected cage solid, got {}: {step_solids_c:?}",
+            2 + element_count + 1,
+            "{name} with cage STEP must hold 2 rings + {element_count} balls + 1 connected cage solid, got {}: {step_solids_c:?}",
             step_solids_c.len()
         );
         for s in &step_solids_c {
@@ -420,11 +420,15 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
         ("unknown size", json!({ "primitive": "part", "partKind": "bearing", "nominal": "9999" }), "Unknown bearing size"),
         ("print variant", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "variant": "print" }), "Print-in-place bearings are not available yet"),
         ("clearance on ref", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "clearance": 0.2 }), "zero radial clearance"),
-        ("too many balls", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "balls": 20 }), "At most"),
-        ("ball too big", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "ballDiameter": 6.8 }), "ring wall"),
+        ("too many elements", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "elementCount": 20 }), "At most"),
+        ("element too big", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "elementDiameter": 6.8 }), "ring wall"),
         ("allowance without seat", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "allowance": 0.1 }), "no allowance"),
         ("seat in open", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding" }), "A bearing seat is a cut: use Boolean → Cut."),
-        ("stray on nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "balls": 7 }), "Only a ball bearing"),
+        ("stray on nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "elementCount": 7 }), "Only a ball bearing"),
+        ("rolling roller", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "rolling": "roller" }), "Roller and needle bearings are not built yet."),
+        ("rolling needle", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "rolling": "needle" }), "Roller and needle bearings are not built yet."),
+        ("old balls field", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "balls": 7 }), "balls is now elementCount."),
+        ("old ballDiameter field", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "ballDiameter": 4 }), "ballDiameter is now elementDiameter."),
     ] {
         let mut spec = spec;
         if let Some(obj) = spec.as_object_mut() {

@@ -2083,13 +2083,13 @@ function onBearingSize() {
   const bore = document.querySelector<HTMLInputElement>("#modelPartBore");
   const outer = document.querySelector<HTMLInputElement>("#modelPartDiameter");
   const wEl = document.querySelector<HTMLInputElement>("#modelPartBearingWidth");
-  const balls = document.querySelector<HTMLInputElement>("#modelPartBalls");
-  const ballD = document.querySelector<HTMLInputElement>("#modelPartBallDiameter");
+  const elemCountEl = document.querySelector<HTMLInputElement>("#modelPartBalls");
+  const elemDEl = document.querySelector<HTMLInputElement>("#modelPartBallDiameter");
   if (bore) bore.value = String(row.bore);
   if (outer) outer.value = String(row.outer);
   if (wEl) wEl.value = String(width);
-  if (balls) balls.value = String(row.balls);
-  if (ballD) ballD.value = String(row.ballDiameter);
+  if (elemCountEl) elemCountEl.value = String(row.elementCount);
+  if (elemDEl) elemDEl.value = String(row.elementDiameter);
 }
 
 /** Switching Shields None ↔ Both updates Width between openWidth and ZZ width for a standard row. */
@@ -2225,23 +2225,23 @@ function partFields(): PartSpec {
     const bore = num("#modelPartBore");
     const outer = num("#modelPartDiameter");
     const width = num("#modelPartBearingWidth");
-    const balls = num("#modelPartBalls");
-    const ballD = num("#modelPartBallDiameter");
+    const elemCount = num("#modelPartBalls");
+    const elemD = num("#modelPartBallDiameter");
     const row = size === "custom" ? undefined : bearingRow(size);
     const defaultW = row ? (shields === "both" ? row.width : (row.openWidth ?? row.width)) : width;
     const matchesRow = !!row
       && Math.abs(bore - row.bore) <= 1e-6
       && Math.abs(outer - row.outer) <= 1e-6
       && Math.abs(width - defaultW) <= 1e-6
-      && Math.abs(balls - row.balls) <= 1e-6
-      && Math.abs(ballD - row.ballDiameter) <= 1e-6;
+      && Math.abs(elemCount - row.elementCount) <= 1e-6
+      && Math.abs(elemD - row.elementDiameter) <= 1e-6;
     spec.nominal = matchesRow ? row!.name : "custom";
     if (!matchesRow) {
       spec.bore = bore;
       spec.diameter = outer;
       spec.height = width;
-      spec.balls = balls;
-      spec.ballDiameter = ballD;
+      spec.elementCount = elemCount;
+      spec.elementDiameter = elemD;
     }
     spec.shields = shields;
     spec.cage = cage;

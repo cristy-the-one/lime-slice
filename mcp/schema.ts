@@ -135,11 +135,12 @@ const primitiveFields = {
   freeLength: { type: "number", exclusiveMinimum: 0, maximum: 10000, description: "Spring unloaded length, mm. Default from pitch max(D/3, 1.25 d)." },
   printLength: { oneOf: [{ enum: ["free"] }, { type: "number", exclusiveMinimum: 0, maximum: 10000 }], description: "Spring solid length: \"free\" (default) or mm." },
   rate: { type: "number", exclusiveMinimum: 0, maximum: 100000, description: "Optional spring rate, N/mm. Absent reports spring steel." },
+  rolling: { enum: ["ball", "roller", "needle"], description: "Bearing rolling element. Default ball." },
   variant: { enum: ["reference", "print"], description: "Bearing variant. Default reference." },
   shields: { enum: ["none", "both"], description: "Bearing shields. Default none." },
   cage: { type: "boolean", description: "Bearing ribbon cage. Default true." },
-  balls: { type: "integer", minimum: 3, maximum: 60, description: "Bearing ball count." },
-  ballDiameter: { type: "number", exclusiveMinimum: 0, maximum: 100, description: "Bearing ball diameter, mm." },
+  elementCount: { type: "integer", minimum: 3, maximum: 60, description: "Bearing rolling element count." },
+  elementDiameter: { type: "number", exclusiveMinimum: 0, maximum: 100, description: "Bearing rolling element diameter, mm." },
   clearance: { type: "number", minimum: 0, maximum: 2, description: "Print-in-place bearing radial clearance per side, mm." },
   phase: { type: "number", minimum: -360, maximum: 360, description: "Bearing ball/cage orbit phase, degrees. Default 0." },
   seat: { enum: ["running", "sliding", "press"], description: "Bearing seat housing cut fit (pocket + through bore)." },
@@ -3613,7 +3614,25 @@ function withOpFields(problem: string, input: unknown): string {
   return fields ? `${problem} ${fields}` : problem;
 }
 
+/** R0 bearing field refusals (docs/plan-bearings.md §13 B10): no aliases for old names, and roller/needle not built yet. */
+function bearingFieldRefusal(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(rec, "balls")) return "balls is now elementCount.";
+  if (Object.prototype.hasOwnProperty.call(rec, "ballDiameter")) return "ballDiameter is now elementDiameter.";
+  if (rec.rolling === "roller" || rec.rolling === "needle") return "Roller and needle bearings are not built yet.";
+  return null;
+}
+
 export function validateTool(name: string, input: unknown): string | null {
+  const directBearing = bearingFieldRefusal(input);
+  if (directBearing) return directBearing;
+  if (OP_TOOLS.has(name) && input && typeof input === "object" && !Array.isArray(input)) {
+    const given = input as { op?: unknown; ops?: unknown };
+    const opRefusal = bearingFieldRefusal(given.op)
+      ?? (Array.isArray(given.ops) ? given.ops.map((one) => bearingFieldRefusal(one)).find((r) => r !== null) ?? null : null);
+    if (opRefusal) return opRefusal;
+  }
   const problem = checkTool(name, input);
   if (problem && OP_TOOLS.has(name)) return withOpFields(problem, input ?? {});
   // A tool with more fields than a refusal names: say where the rest are, so the next call is right.
