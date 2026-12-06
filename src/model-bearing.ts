@@ -190,9 +190,11 @@ export function bearingFrictionArmMm(p: BearingParams): number {
  * Constant-coefficient rolling friction defaults μb by rolling element kind and cage
  * (`docs/plan-bearings.md` §4 B7, §13 B13 "Friction").
  *
- * Source: SKF *Needle roller bearings* (PUB PSD/P1 06003/3 EN, September 2015), p. 34,
- * "Estimating the frictional moment" (`M = 0.5 · μ · P · d`, or `M = 0.5 · μ · P · Fw`
- * for radial needle roller bearings; unsealed bearings under normal load P ≈ 0.1 C):
+ * Values: SKF's general *Rolling bearings* catalogue, table of constant coefficients of friction
+ * under "Estimating the frictional moment" (unsealed bearings under normal load P ≈ 0.1 C).
+ * Formula (`M = 0.5 · μ · P · d`, or `M = 0.5 · μ · P · Fw` for radial needle roller bearings):
+ * SKF *Needle roller bearings* (PUB PSD/P1 06003/3 EN, September 2015), p. 34. That catalogue's
+ * own Table 1 gives 0.0022 for needle roller bearings with a cage; the default keeps 0.0025.
  *   - deep-groove ball: 0.0015
  *   - cylindrical roller with a cage: 0.0011
  *   - cylindrical roller without a cage (full complement): 0.0020

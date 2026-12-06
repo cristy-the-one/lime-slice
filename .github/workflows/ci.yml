@@ -372,6 +372,8 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/pose-export.test.ts
           # Spring milestone 6 (docs/plan-spring.md): the valve-spring sample under lust and rustc sends the fixture's calls, O8 on seats, and the fixture's animation on real OCCT has no crossing and keeps the spring above its minimum working length.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/valve-spring.test.ts
+          # Bearings milestone 7 (docs/plan-bearings.md): the spool-holder sample under lust and rustc sends the fixture's calls, O8 on bearing seats, and the fixture on real OCCT has no crossing at rest or through one turn of the shaft.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/spool-holder.test.ts
           node --experimental-strip-types mcp/assembly-part-frame.test.ts
           # Tandem live shapes: a commit sends shape and Model history together, a fast-forward of what the window holds.
           node --experimental-strip-types mcp/tandem-history-occt.test.ts

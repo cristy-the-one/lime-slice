@@ -166,6 +166,7 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
   let seated = s.spring_seat(&spring, &block, [0.0, 0.0, 12.0], &retainer, [0.0, 0.0, 33.0]).unwrap(); // 21 mm
   ```
   Only compression springs of one diameter are parts; extension, torsion and conical springs are not.
+- Bearings (7.11.0): a recipe (API 1.22) makes one with `ops::bearing(nominal)`, seats it with `s.bearing_seat(&bearing, &inner)`, and reads sizes from `horology::bearing`; `samples/recipes/spool_holder.rs` is a spool holder on two 608s.
 - A reach stops at `from`, or at a joint keyed in that frame; with neither, it climbs to the first fixed part.
 - A reach can plant: `model_place {reach:{at, to, plant:[{object, at}]}}` holds each point where it stands, then reaches; leave plant out, or send [], and the reply is unchanged.
 - From 7.7.0 `model_place {glass:true}` draws a part see-through in Pose (saved with the project; drawing only).

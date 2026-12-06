@@ -1,0 +1,146 @@
+{
+  "run": {},
+  "api": "1.22",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 40,
+        "dy": 40,
+        "dz": 10
+      }
+    },
+    {
+      "tool": "model_apply",
+      "args": {
+        "object": "obj_1",
+        "op": {
+          "primitive": "part",
+          "partKind": "bearing",
+          "nominal": "608",
+          "seat": "sliding",
+          "allowance": 0.1,
+          "kind": "boolean",
+          "op": "cut",
+          "origin": [
+            0,
+            0,
+            3
+          ]
+        },
+        "probe": true
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "part",
+        "partKind": "bearing",
+        "nominal": "608",
+        "name": "Corpus 608"
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "cylinder",
+        "radius": 3.9440000000000004,
+        "height": 30
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "to": "obj_1",
+        "x": 0,
+        "y": 0,
+        "z": 3,
+        "turnX": 0,
+        "turnY": 0,
+        "turnZ": 0
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_3",
+        "to": "obj_1",
+        "x": 0,
+        "y": 0,
+        "z": 0,
+        "turnX": 0,
+        "turnY": 0,
+        "turnZ": 0
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_3",
+        "joint": {
+          "kind": "hinge",
+          "pivot": [
+            0,
+            0,
+            0
+          ],
+          "axis": [
+            0,
+            0,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "bearing": {
+          "bearing": "obj_2",
+          "inner": "obj_3"
+        }
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "bearing": {
+          "bearing": "obj_2",
+          "remove": true
+        }
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "bearing": {
+          "bearing": "obj_2",
+          "inner": "obj_3"
+        }
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-20,-20,0],\"size\":[40,40,10],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null",
+    "{\"kind\":\"boolean\",\"op\":\"cut\",\"primitive\":\"part\",\"origin\":[0,0,3],\"size\":[20,20,20],\"radius\":10,\"height\":0,\"turn\":[0,0,0],\"partKind\":\"bearing\",\"nominal\":\"608\",\"allowance\":0.1,\"seat\":\"sliding\",\"merge\":true}"
+  ],
+  "fingerprint": {
+    "volumeMm3": 16000,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "cageRatio": 0.3677,
+    "seatMm": 22.117,
+    "nu204PitchMm": 34,
+    "rna4900BoreMm": 14,
+    "rows": 38
+  },
+  "log": []
+}
