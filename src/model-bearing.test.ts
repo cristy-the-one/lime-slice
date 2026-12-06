@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import kernelLayouts from "../crates/lime-model-occt/tests/fixtures/bearing-layouts.json" with { type: "json" };
 import {
   BEARING_TABLE,
@@ -11,7 +13,7 @@ import {
   resolveBearing,
   ringLayout,
 } from "./model-bearing.ts";
-import { bearingRowText, partFrom, partLabel, partProblem, resolvedPart } from "./model-part.ts";
+import { bearingRowText, fitClearance, holeDiameter, ISO_286_CLEARANCE, partFrom, partLabel, partProblem, resolvedPart } from "./model-part.ts";
 
 // 1. Shared table (`crates/lime-model-occt/data/bearings.json`): all 25 rows resolve cleanly with sources.
 assert.equal(BEARING_TABLE.length, 25, "20 horology rows + 6000, 6001, 6200, 6201, 6202");
@@ -173,6 +175,73 @@ for (const fx of kernelLayouts) {
   assert.equal(parsed.fields.shields, "both");
   assert.equal(parsed.fields.cage, false);
   assert.equal(parsed.fields.phase, 15);
+}
+
+// 7. M2: Card ↔ resolveBearing round trip (every table row, custom override, seat & allowance).
+{
+  for (const row of BEARING_TABLE) {
+    for (const shields of ["none", "both"] as const) {
+      const parsed = partFrom({ partKind: "bearing", nominal: row.name, shields, cage: true });
+      assert.ok(!("reason" in parsed), `${row.name} (${shields}) partFrom failed`);
+      const resolved = resolveBearing({
+        nominal: parsed.fields.nominal,
+        bore: parsed.fields.bore,
+        diameter: parsed.fields.diameter,
+        width: parsed.height > 0 ? parsed.height : undefined,
+        shields: parsed.fields.shields,
+        cage: parsed.fields.cage,
+        balls: parsed.fields.balls,
+        ballDiameter: parsed.fields.ballDiameter,
+      });
+      assert.ok(!("reason" in resolved), `${row.name} (${shields}) resolveBearing failed`);
+      assert.equal(resolved.name, row.name);
+      assert.equal(resolved.bore, row.bore);
+      assert.equal(resolved.outer, row.outer);
+      assert.equal(resolved.width, shields === "both" ? row.width : (row.openWidth ?? row.width));
+      assert.equal(resolved.balls, row.balls);
+      assert.equal(resolved.ballDiameter, row.ballDiameter);
+    }
+  }
+
+  // Typing over a row value turns the row text's name to "custom" and marks it derived.
+  const customText = bearingRowText({ partKind: "bearing", nominal: "608", diameter: 24, height: 0 });
+  assert.ok(customText.startsWith("custom · "), `expected custom prefix, got: ${customText}`);
+  assert.ok(customText.endsWith(" · derived"), `expected derived suffix, got: ${customText}`);
+
+  // Allowance is refused on a plain bearing, allowed with seat.
+  assert.ok(partProblem({ partKind: "bearing", nominal: "608", allowance: 0.1, height: 0 })?.includes("no allowance"));
+  assert.equal(partProblem({ partKind: "bearing", nominal: "608", seat: "sliding", allowance: 0.1, height: 0 }), null);
+  assert.equal(partProblem({ partKind: "bearing", nominal: "6202", seat: "sliding", allowance: 0.1, height: 0 }), null);
+  assert.ok(partProblem({ partKind: "bearing", nominal: "custom", bore: 20, diameter: 52, height: 12, seat: "sliding" })?.includes("50 mm"));
+  assert.ok(partProblem({ partKind: "nut", nominal: "M6", seat: "sliding", height: 0 })?.includes("Only a ball bearing"));
+
+  const seatParsed = partFrom({ partKind: "bearing", nominal: "608", seat: "sliding", allowance: 0.1 });
+  assert.ok(!("reason" in seatParsed));
+  assert.equal(seatParsed.fields.seat, "sliding");
+  assert.equal(seatParsed.fields.allowance, 0.1);
+  assert.equal(partLabel({ partKind: "bearing", nominal: "608", seat: "sliding", allowance: 0.1, height: 0 }), "Bearing 608 seat (sliding)");
+}
+
+// 8. M2: TS ISO 286 fit clearance table agrees exactly with Rust `crates/lime-recipe/src/lib.rs`.
+{
+  const rustSrc = fs.readFileSync(path.resolve("crates/lime-recipe/src/lib.rs"), "utf8");
+  const extract = (variant: string): number[] => {
+    const m = rustSrc.match(new RegExp(`Fit::${variant}\\s*=>\\s*\\[([^\\]]+)\\]`));
+    assert.ok(m, `Could not find Fit::${variant} table in crates/lime-recipe/src/lib.rs`);
+    return m[1]!.split(",").map((s) => Number(s.trim()));
+  };
+  assert.deepEqual([...ISO_286_CLEARANCE.running], extract("Running"), "Running ISO 286 table matches Rust");
+  assert.deepEqual([...ISO_286_CLEARANCE.sliding], extract("Sliding"), "Sliding ISO 286 table matches Rust");
+  assert.deepEqual([...ISO_286_CLEARANCE.press], extract("Press"), "Press ISO 286 table matches Rust");
+
+  // Spot-check 608 (OD 22 -> 18–30 mm row) and 6202 (OD 35 -> 30–50 mm row) and >50 mm out-of-range.
+  assert.equal(fitClearance(22, "sliding"), 0.017);
+  assert.equal(fitClearance(35, "running"), 0.142);
+  assert.equal(fitClearance(35, "sliding"), 0.0205);
+  assert.equal(fitClearance(35, "press"), -0.0215);
+  assert.ok(Math.abs((holeDiameter(22, "sliding", 0.1) ?? 0) - 22.117) < 1e-12);
+  assert.ok(Math.abs((holeDiameter(35, "sliding", 0.1) ?? 0) - 35.1205) < 1e-12);
+  assert.equal(fitClearance(51, "sliding"), null);
 }
 
 console.log("model-bearing.test.ts: all assertions passed");

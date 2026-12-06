@@ -955,7 +955,7 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
     if (typeof value.section !== "string") return undefined;
     spec.section = value.section;
   }
-  for (const key of ["allowance", "length", "headDiameter", "headHeight", "socketDepth", "diameter", "taper", "setScrew", "holes", "pitchCircle", "grooves", "wire", "coils", "freeLength", "rate"] as const) {
+  for (const key of ["allowance", "length", "headDiameter", "headHeight", "socketDepth", "diameter", "taper", "setScrew", "holes", "pitchCircle", "grooves", "wire", "coils", "freeLength", "rate", "balls", "ballDiameter", "clearance", "phase"] as const) {
     const raw = value[key];
     if (raw === undefined) continue;
     if (!finite(raw)) return undefined;
@@ -992,6 +992,22 @@ function readPrimitive(value: unknown): PrimitiveSpec | undefined {
   if (value.holeFor !== undefined) {
     if (typeof value.holeFor !== "string") return undefined;
     spec.holeFor = value.holeFor;
+  }
+  if (value.variant !== undefined) {
+    if (value.variant !== "reference" && value.variant !== "print") return undefined;
+    spec.variant = value.variant;
+  }
+  if (value.shields !== undefined) {
+    if (value.shields !== "none" && value.shields !== "both") return undefined;
+    spec.shields = value.shields;
+  }
+  if (value.cage !== undefined) {
+    if (typeof value.cage !== "boolean") return undefined;
+    spec.cage = value.cage;
+  }
+  if (value.seat !== undefined) {
+    if (value.seat !== "running" && value.seat !== "sliding" && value.seat !== "press") return undefined;
+    spec.seat = value.seat;
   }
   return spec;
 }

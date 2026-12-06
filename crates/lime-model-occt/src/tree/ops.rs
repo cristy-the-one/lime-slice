@@ -260,6 +260,9 @@ pub struct Solid {
     /// Ball/cage orbit phase in degrees (default 0; used by frame exports).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<f64>,
+    /// Bearing seat housing cut fit: "running", "sliding", or "press" (docs/plan-bearings.md §5 B8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
 }
 
 /// Accepts null, "free" (meaning use freeLength -> None), or a number in mm.

@@ -26,7 +26,7 @@ function isFeatureDrag(tool: ModelTool | null): tool is "pocket" | "boss" | "tex
 // --- end A3 ---
 
 /** A primitive's size fields, whichever kind shows them. New solid and Boolean share them. */
-const SIZE_FIELDS = ["modelDx", "modelDy", "modelDz", "modelTopX", "modelRadius", "modelTopR", "modelTube", "modelInnerR", "modelSides", "modelAcross", "modelHeight", "modelGearTeeth", "modelGearModule", "modelGearBore", "modelGearBoreFlat", "modelGearHub", "modelGearHubH", "modelGearRim", "modelGearBack", "modelPartLength", "modelPartAllowance", "modelPartDiameter", "modelPartBore", "modelPartTaper", "modelPartScrew", "modelPartWidth", "modelPartDepth", "modelPartGauge", "modelPartHoles", "modelPartPitch", "modelPartTeeth", "modelPartGrooves", "modelPartWire", "modelPartCoils", "modelPartFreeLength", "modelPartPrintLength"];
+const SIZE_FIELDS = ["modelDx", "modelDy", "modelDz", "modelTopX", "modelRadius", "modelTopR", "modelTube", "modelInnerR", "modelSides", "modelAcross", "modelHeight", "modelGearTeeth", "modelGearModule", "modelGearBore", "modelGearBoreFlat", "modelGearHub", "modelGearHubH", "modelGearRim", "modelGearBack", "modelPartLength", "modelPartAllowance", "modelPartDiameter", "modelPartBore", "modelPartTaper", "modelPartScrew", "modelPartWidth", "modelPartDepth", "modelPartGauge", "modelPartHoles", "modelPartPitch", "modelPartTeeth", "modelPartGrooves", "modelPartWire", "modelPartCoils", "modelPartFreeLength", "modelPartPrintLength", "modelPartBearingWidth"];
 
 /** The fields a mouse can drag, per tool. The panel shows each of them as a number too. */
 export const DRAG_FIELDS: Record<ModelTool, readonly string[]> = {
@@ -442,6 +442,13 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
           knob("part-wire", "modelPartWire", axes[1], "accent", "Wire ⌀", { rate: 2, min: 0.1 }),
           knob("part-coils", "modelPartCoils", back(axes[1]), "accent", "Coils", { min: minCoils, max: 100 }),
           lengthKnob,
+        ];
+      }
+      if (kind === "bearing") {
+        const bore = Math.max(1, ctx.read("modelPartBore") || 8);
+        return [
+          knob("part-diameter", "modelPartDiameter", axes[0], "accent", "Outside ⌀", { rate: 2, min: bore + 2, max: 500 }),
+          knob("part-length", "modelPartBearingWidth", axes[2], "z", "Width", { min: 1.5, max: 200 }),
         ];
       }
       if (kind === "heat-set") {

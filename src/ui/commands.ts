@@ -114,7 +114,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "model-measure", label: "Measure", group: "View", keys: ["Shift+M"], when: "model", target: "#modelToolMeasure", keywords: "ruler distance model" },
   { id: "measure", label: "Measure", group: "View", keys: ["Shift+M"], when: ["prepare", "preview", "gcode"], target: "#measureField", layouts: ["desktop"], keywords: "ruler size dimensions scale bar millimetres" },
   { id: "measure-points", label: "Measure between points", group: "View", when: ["prepare"], target: "#measurePoints", keywords: "distance two points snap" },
-  { id: "model-new", label: "New solid", group: "Model", keys: ["Shift+N"], when: "model", target: "#modelToolNew", keywords: "create primitive box cylinder sphere cone torus wedge polygon hexagon tube spring empty" },
+  { id: "model-new", label: "New solid", group: "Model", keys: ["Shift+N"], when: "model", target: "#modelToolNew", keywords: "create primitive box cylinder sphere cone torus wedge polygon hexagon tube spring bearing 608 ball empty" },
   { id: "model-face", label: "Pick faces", group: "Model", keys: ["Q"], when: "model", target: "#modelPickFace", keywords: "select face" },
   { id: "model-edge", label: "Pick edges", group: "Model", keys: ["W"], when: "model", target: "#modelPickEdge", keywords: "select edge" },
   { id: "model-boolean", label: "Boolean", group: "Model", keys: ["G"], when: "model", target: "#modelToolBoolean", keywords: "fuse cut intersect box cylinder sphere cone torus wedge polygon tube" },

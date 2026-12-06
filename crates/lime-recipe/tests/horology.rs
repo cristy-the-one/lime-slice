@@ -380,7 +380,12 @@ fn bores_follow_iso_286_plus_the_printers_allowance() {
     assert!((pin_bore(2.0, Fit::Running, 0.2).unwrap() - 2.245).abs() < 1e-12);
     assert!((pin_bore(3.0, Fit::Press, 0.0).unwrap() - 2.996).abs() < 1e-12, "3 mm is in the 0 to 3 mm row");
     assert!((pin_bore(1.5, Fit::Sliding, 0.1).unwrap() - 1.608).abs() < 1e-12);
-    assert_eq!(fit_clearance(31.0, Fit::Running), None);
+    // 30 to 50 mm ISO 286-2:2010 row (covers 6201 OD 32 mm and 6202 OD 35 mm)
+    assert!((fit_clearance(35.0, Fit::Running).unwrap() - 0.142).abs() < 1e-12);
+    assert!((fit_clearance(35.0, Fit::Sliding).unwrap() - 0.0205).abs() < 1e-12);
+    assert!((fit_clearance(35.0, Fit::Press).unwrap() - (-0.0215)).abs() < 1e-12);
+    assert!((hole(35.0, Fit::Sliding, 0.1).unwrap() - 35.1205).abs() < 1e-12);
+    assert_eq!(fit_clearance(51.0, Fit::Running), None);
     assert_eq!(hole(0.0, Fit::Running, 0.0), None);
     let b = bearing("623").unwrap();
     assert_eq!((b.bore, b.outer, b.width), (3.0, 10.0, 4.0));

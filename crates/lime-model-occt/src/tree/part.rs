@@ -655,7 +655,7 @@ fn refuse_bearing(solid: &Solid) -> Result<(), String> {
     if solid.length.is_some() {
         return Err("A ball bearing's width is its height.".into());
     }
-    if solid.allowance.is_some() {
+    if solid.allowance.is_some() && !text_set(&solid.seat) {
         return Err("A ball bearing has no allowance.".into());
     }
     if set_positive(solid.head_diameter) {
@@ -707,6 +707,9 @@ fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
         }
         if solid.phase.is_some() {
             return Err("Only a ball bearing takes a phase.".into());
+        }
+        if text_set(&solid.seat) {
+            return Err("Only a ball bearing takes a seat fit.".into());
         }
     }
     if !matches!(kind, Kind::Spring) {
@@ -2230,6 +2233,39 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     }
 
     let lay = bearing_ring_layout(bore, outer, width, ball_d);
+
+    // Seat housing cut tool (docs/plan-bearings.md §5 B8):
+    // pocket Ø(D + ISO 286 fit clearance + allowance) × W deep, fused with a coaxial through bore
+    // of Ø = min(inner ring land Ø + 1 mm, D − 1 mm) that clears the inner ring.
+    if let Some(seat_raw) = solid.seat.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let fit = match seat_raw {
+            "running" => lime_recipe::horology::Fit::Running,
+            "sliding" => lime_recipe::horology::Fit::Sliding,
+            "press" => lime_recipe::horology::Fit::Press,
+            _ => return Err("Bearing seat fit is running, sliding, or press.".into()),
+        };
+        let allowance = solid.allowance.unwrap_or(0.0);
+        if !allowance.is_finite() || !(0.0..=1.0).contains(&allowance) {
+            return Err("Bearing seat allowance must be between 0 and 1 mm.".into());
+        }
+        let Some(pocket_d) = lime_recipe::horology::hole(outer, fit, allowance) else {
+            return Err("Bearing seat fit covers outer diameters up to 50 mm.".into());
+        };
+        let through_d = (2.0 * lay.r_in_sh + 1.0).min(outer - 1.0);
+        let ext = (width * 6.0).max(60.0);
+        let shift = turned([0.0, 0.0, -ext], solid.turn);
+        let through_origin = [
+            solid.origin[0] + shift[0],
+            solid.origin[1] + shift[1],
+            solid.origin[2] + shift[2],
+        ];
+        let pocket = Shape::primitive(&cylinder(solid.origin, solid.turn, pocket_d * 0.5, width))?;
+        return combine(
+            pocket,
+            c"fuse",
+            &cylinder(through_origin, solid.turn, through_d * 0.5, width + 2.0 * ext),
+        );
+    }
     let r_bore = lay.r_bore;
     let r_out = lay.r_out;
     let r_in_bot = lay.r_in_bot;

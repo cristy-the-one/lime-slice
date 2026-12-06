@@ -7071,7 +7071,14 @@ pub mod horology {
         "608", "623", "624", "625", "626", "683", "684", "685", "693", "694", "695", "MR63", "MR74", "MR83", "MR84", "MR85", "MR95", "MR104", "MR105", "MR115",
     ];
 
-    /// The mean diametral clearance of `fit` at `nominal_mm` (over 30 mm, the 18 to 30 mm row).
+    /// The mean diametral clearance of `fit` at `nominal_mm` (over 30 to 50 mm, the 30 to 50 mm row),
+    /// from ISO 286-2:2010 tolerance grades (H9/d9, H7/h6, H7/p6):
+    ///   - 0..=3:   H9 (+25/0), d9 (-20/-45) -> +0.045; H7 (+10/0), h6 (0/-6)  -> +0.008;  p6 (+12/+6)  -> -0.004
+    ///   - 3..=6:   H9 (+30/0), d9 (-30/-60) -> +0.060; H7 (+12/0), h6 (0/-8)  -> +0.010;  p6 (+20/+12) -> -0.010
+    ///   - 6..=10:  H9 (+36/0), d9 (-40/-76) -> +0.076; H7 (+15/0), h6 (0/-9)  -> +0.012;  p6 (+24/+15) -> -0.012
+    ///   - 10..=18: H9 (+43/0), d9 (-50/-93) -> +0.093; H7 (+18/0), h6 (0/-11) -> +0.0145; p6 (+29/+18) -> -0.0145
+    ///   - 18..=30: H9 (+52/0), d9 (-65/-117)-> +0.117; H7 (+21/0), h6 (0/-13) -> +0.017;  p6 (+35/+22) -> -0.018
+    ///   - 30..=50: H9 (+62/0), d9 (-80/-142)-> +0.142; H7 (+25/0), h6 (0/-16) -> +0.0205; p6 (+42/+26) -> -0.0215
     fn clearance_row(nominal_mm: f64, fit: Fit) -> f64 {
         let row = if nominal_mm <= 3.0 {
             0
@@ -7081,22 +7088,24 @@ pub mod horology {
             2
         } else if nominal_mm <= 18.0 {
             3
-        } else {
+        } else if nominal_mm <= 30.0 {
             4
+        } else {
+            5
         };
-        let table: [f64; 5] = match fit {
-            Fit::Running => [0.045, 0.060, 0.076, 0.093, 0.117],
-            Fit::Sliding => [0.008, 0.010, 0.012, 0.0145, 0.017],
-            Fit::Press => [-0.004, -0.010, -0.012, -0.0145, -0.018],
+        let table: [f64; 6] = match fit {
+            Fit::Running => [0.045, 0.060, 0.076, 0.093, 0.117, 0.142],
+            Fit::Sliding => [0.008, 0.010, 0.012, 0.0145, 0.017, 0.0205],
+            Fit::Press => [-0.004, -0.010, -0.012, -0.0145, -0.018, -0.0215],
         };
         table[row]
     }
 
-    /// The mean diametral clearance of `fit` at a nominal size over 0 to 30 mm, mm, from the ISO 286 tolerance grades
-    /// (negative is interference): Running H9/d9 0.045 to 0.117, Sliding H7/h6 0.008 to 0.017, Press H7/p6 -0.004 to
-    /// -0.018, by the ISO size rows (to 3, 6, 10, 18 and 30 mm). None outside 0 to 30 mm.
+    /// The mean diametral clearance of `fit` at a nominal size over 0 to 50 mm, mm, from the ISO 286-2:2010 tolerance
+    /// grades (negative is interference): Running H9/d9 0.045 to 0.142, Sliding H7/h6 0.008 to 0.0205, Press H7/p6
+    /// -0.004 to -0.0215, by the ISO size rows (to 3, 6, 10, 18, 30 and 50 mm). None outside 0 to 50 mm.
     pub fn fit_clearance(nominal_mm: f64, fit: Fit) -> Option<f64> {
-        if !(nominal_mm > 0.0 && nominal_mm <= 30.0) {
+        if !(nominal_mm > 0.0 && nominal_mm <= 50.0) {
             return None;
         }
         Some(clearance_row(nominal_mm, fit))
@@ -7104,13 +7113,13 @@ pub mod horology {
 
     /// A printed hole for a steel part of `nominal_mm`: the nominal size, the fit's clearance, and `allowance_mm`, how
     /// much this printer and material make a hole of that size undersize (measure it, with a fit coupon say; the
-    /// fit's clearance is microns, the allowance is usually tenths). None outside 0 to 30 mm.
+    /// fit's clearance is microns, the allowance is usually tenths). None outside 0 to 50 mm.
     pub fn hole(nominal_mm: f64, fit: Fit, allowance_mm: f64) -> Option<f64> {
         fit_clearance(nominal_mm, fit).map(|c| nominal_mm + c + allowance_mm)
     }
 
     /// A printed shaft for a steel bore of `nominal_mm` (a bearing's inner ring, say): the nominal size less the fit's
-    /// clearance and less `allowance_mm`, how much this printer makes a shaft oversize. None outside 0 to 30 mm.
+    /// clearance and less `allowance_mm`, how much this printer makes a shaft oversize. None outside 0 to 50 mm.
     pub fn shaft(nominal_mm: f64, fit: Fit, allowance_mm: f64) -> Option<f64> {
         fit_clearance(nominal_mm, fit).map(|c| nominal_mm - c - allowance_mm)
     }
