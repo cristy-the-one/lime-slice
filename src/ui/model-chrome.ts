@@ -1528,6 +1528,7 @@ function syncFields() {
   const withMode = withObject ? "object" : "primitive";
   syncBearingSeat();
   syncBearingControls();
+  document.querySelectorAll<HTMLElement>("#modelPanel [data-bearing-kind]:not([data-for])").forEach((node) => node.toggleAttribute("hidden", !node.dataset.bearingKind!.split(" ").includes(bearingTypeNow())));
   // --- A5. `[data-when]` is the step-edge fields, shown with Fillet and Chamfer in that mode. ---
   // A field under a gear's More that only one kind of gear takes (Shift: an external gear's).
   document.querySelectorAll<HTMLElement>("#modelPanel [data-gear-kind]:not([data-for])").forEach((node) => node.toggleAttribute("hidden", !node.dataset.gearKind!.split(" ").includes(gearKind())));
@@ -2104,14 +2105,14 @@ function paintBearingForms(nominal: string, preferred?: BearingForm) {
   const select = document.querySelector<HTMLSelectElement>("#modelPartBearingForm");
   if (!select) return;
   const forms = bearingFormsFor(bearingTypeNow(), nominal);
-  select.innerHTML = forms.map(form => `<option value="${form}">${form.toUpperCase()}</option>`).join("");
+  select.replaceChildren(...forms.map(form => new Option(form.toUpperCase(), form)));
   select.value = preferred && forms.includes(preferred) ? preferred : forms[0] ?? "";
 }
 function paintBearingSizes(preferred?: string) {
   const select = document.querySelector<HTMLSelectElement>("#modelPartBearingSize");
   if (!select) return;
   const names = bearingSizeNames(bearingTypeNow(), bearingFormNow());
-  select.innerHTML = names.map(name => `<option value="${name}">${name}</option>`).join("") + '<option value="custom">Custom</option>';
+  select.replaceChildren(...names.map(name => new Option(name, name)), new Option("Custom", "custom"));
   select.value = preferred === "custom" || names.includes(preferred ?? "") ? preferred! : names[0] ?? "custom";
 }
 function onBearingType() {

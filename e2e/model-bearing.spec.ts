@@ -181,8 +181,10 @@ test("roller and needle cards preserve forms, undo edits, and cut an HK press se
   await page.locator("#modelPartKind").selectOption("bearing");
   const type = page.locator("#modelPartBearingType"), size = page.locator("#modelPartBearingSize"), form = page.locator("#modelPartBearingForm");
   await expect(form).toBeHidden();
+  await expect(page.locator("#modelPartElementLength")).toBeHidden();
   await type.selectOption("roller");
   await expect(size).toHaveValue("NU202");
+  await expect(page.locator("#modelPartElementLength")).toBeVisible();
   await expect(size.locator('option[value="custom"]')).toHaveCount(1);
   await expect(size.locator('option[value="608"]')).toHaveCount(0);
   await size.selectOption("NU204");
@@ -241,6 +243,7 @@ test("roller and needle cards preserve forms, undo edits, and cut an HK press se
   await type.selectOption("needle");
   await expect(size).toHaveValue("HK0408");
   await size.selectOption("HK0810");
+  await expect(page.locator("#modelPartElementLength")).toBeVisible();
   await expect(form.locator("option")).toHaveText(["HK"]);
   await expect(page.locator("#modelPartElementsLabel")).toHaveText("Needles");
   await page.locator("#modelPartSeat").check();
