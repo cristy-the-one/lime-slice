@@ -1,4 +1,4 @@
-# Plan: "Don't print"
+# Plan: "Don't print", and renaming an object
 
 Status: plan, for review. Written 2026-12-07 against `main` at `e11b963b` (7.11.0 plus the bearings' M6a). Docs only.
 
@@ -6,7 +6,9 @@ A project often holds parts that nobody prints: a bought bearing, a steel pin, a
 
 "Don't print" is a switch on **any** part. The part stays in the project, in Model, and in Pose with its joints, seats and animations. It is left out of the slice and of the print-layout files. Nothing about it is special to bearings or springs; they are only two kinds of part that start with it on (D4).
 
-It is the general option that `docs/plan-spring.md` S6 and `docs/plan-bearings.md` B8 left to a plan of its own.
+The owner also asked to rename an object. That is section 5: a small piece that shares the same row in Prepare and needs nothing from the switch, so it can ship first.
+
+The switch is the general option that `docs/plan-spring.md` S6 and `docs/plan-bearings.md` B8 left to a plan of its own.
 
 ## 1. What happens today
 
@@ -98,12 +100,44 @@ Four traps:
 
 The settings that depend on how many parts there are (print order, one at a time) count printed parts only.
 
-## 5. Milestones
+## 5. Rename an object
+
+The MCP can rename an object (`object_select {name}`). The window cannot: only Model's steps and the settings profiles have a Rename. A part keeps its file's name, or "Part 1", unless an agent changes it.
+
+1. **Stage.** App level: the name is the same in every stage. The object list in Prepare is where the names are listed.
+2. **Home.** The name in Prepare's object row. Double-click it, or press F2, and it becomes a text field. Enter or leaving the field keeps the name; Escape does not. In Pose, F2 on the selected part edits the same name in Pose's list of parts.
+3. **Command.** `plate-rename`, label "Rename object", group "Plate", key F2 in Prepare and Pose. F2 already renames a step in Model's History, and stays that there.
+4. **When it cannot run.** With nothing selected, it is shown disabled: "Select a part first."
+5. **Word.** "Rename object", beside "Duplicate object" and "Remove object".
+6. **Undo.** One step, "Rename", as in the MCP.
+
+The rules are the MCP's: spaces at the ends are trimmed, the same length limit applies, and an empty name changes nothing. Two parts may share a name, as they may today.
+
+### D7. Animations that name the part
+
+An animation script finds parts by name: `set("Shaft", 120.0)`. After "Shaft" is renamed, that script no longer finds it. The joints, seats, couplings and links hold the part's id, so they are not affected. The MCP's rename has the same gap today.
+
+- **A. Rename, and say so.** If an animation saved in the project names the part, a line under the field says which: "The animation Coast names Shaft: change it there too."
+- **B. Rewrite the script.** Names can be patterns, parameters or built in code, so a rewrite could change the wrong thing.
+- **C. Refuse.** The person could not rename the part at all.
+
+**Recommended: A**, in the window and in the MCP's reply. A renamed part does not make the last slice stale, because a name changes no toolpath.
+
+## 6. Milestones
 
 | | What lands | Proof |
 |---|---|---|
+| **N1** | Rename an object: the field in the row, F2, the command, the animation line in the window and the MCP | See below |
 | **P1** | The flag and the filter; the row's toggle, the command and the faded part; slice, checks, Arrange, Lay out, the print-layout exports; the MCP fields and replies; the guide | See below |
 | **P2** | Springs and reference bearings start with it on; the bearing note is replaced; the README, the recipe docs, `plan-spring` S6 and `plan-bearings` B8 updated | See below |
+
+N1 proofs:
+
+- **In the window** (Playwright, headless Chromium): F2, type a name, press Enter. The new name is in Prepare, Pose, the export dialog and the saved project, and Ctrl+Z brings the old one back. Escape and an empty name change nothing.
+- **Kept links.** A hinged shaft with a seated bearing keeps its joint and its seat after both are renamed.
+- **Both ways.** A rename in the window reaches `plate_list`, and one from the MCP reaches the window.
+- **The slice stays current** after a rename.
+- **The animation line** appears when a saved animation names the part, and not otherwise.
 
 P1 proofs:
 
@@ -121,17 +155,18 @@ P2 proofs:
 - The spool holder slices straight after the recipe, with its printed parts only.
 - A 7.11.0 project with a bearing opens with the bearing still printing.
 
-## 6. Not in this plan
+## 7. Not in this plan
 
 - One switch for a whole assembly, or for several selected parts at once.
 - A parts list of what to buy.
 - A recipe call that sets the switch on any part. A recipe's springs and bearings get it from D4.
 - A material or weight for bought parts. `motion_run` still weighs every part at the filament's density.
 
-## 7. Questions for the owner
+## 8. Questions for the owner
 
 1. **D1**: is the split right, with bed things leaving the part out and design things keeping it?
 2. **D2**: faded in Prepare (A, recommended), or not drawn (B)?
 3. **D4**: springs and reference bearings start with it on (A, recommended), also fasteners (B), or nothing (C)?
 4. **D5**: old projects keep printing everything (A, recommended), or their bearings and springs are switched off (B)?
 5. **D6**: does the MCP refuse to slice one part that is switched off (A, recommended), or slice it anyway (B)?
+6. **D7**: rename and say which animations name the part (A, recommended)? And should rename (N1) be built first, on its own?
