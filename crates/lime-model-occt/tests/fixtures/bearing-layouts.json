@@ -1,0 +1,44 @@
+[
+  {
+    "name": "608",
+    "bore": 8,
+    "outer": 22,
+    "width": 7,
+    "ballDiameter": 3.969,
+    "rInBot": 5.5155,
+    "rOutBot": 9.4845,
+    "rInSh": 6.3093,
+    "rOutSh": 8.6907,
+    "dzIn": 1.626805903603746,
+    "dzOut": 1.6268059036037466,
+    "chamfer": 0.28
+  },
+  {
+    "name": "6202",
+    "bore": 15,
+    "outer": 35,
+    "width": 11,
+    "ballDiameter": 5.953,
+    "rInBot": 9.5235,
+    "rOutBot": 15.4765,
+    "rInSh": 10.7141,
+    "rOutSh": 14.2859,
+    "dzIn": 2.440003916390299,
+    "dzOut": 2.440003916390299,
+    "chamfer": 0.3
+  },
+  {
+    "name": "MR63",
+    "bore": 3,
+    "outer": 6,
+    "width": 2,
+    "ballDiameter": 0.8,
+    "rInBot": 1.85,
+    "rOutBot": 2.65,
+    "rInSh": 2.0100000000000002,
+    "rOutSh": 2.4899999999999998,
+    "dzIn": 0.3279024245107074,
+    "dzOut": 0.3279024245107074,
+    "chamfer": 0.1
+  }
+]

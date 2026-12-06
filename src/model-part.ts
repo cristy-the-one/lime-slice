@@ -6,8 +6,9 @@
  */
 import { formatMm } from "./model-plane.ts";
 import { resolveSpring, type SpringEnds, type SpringHand } from "./model-spring.ts";
+import { bearingKinematics, resolveBearing, type BearingShields, type BearingVariant } from "./model-bearing.ts";
 
-export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring";
+export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring" | "bearing";
 
 export type ShaftFit = "running" | "sliding" | "press";
 
@@ -55,6 +56,20 @@ export interface PartFields {
   printLength?: number;
   /** Optional spring rate, N/mm. */
   rate?: number;
+  /** Bearing variant: reference (default) or print. */
+  variant?: BearingVariant;
+  /** Bearing shields: none (default) or both. */
+  shields?: BearingShields;
+  /** Bearing ribbon cage toggle (default true). */
+  cage?: boolean;
+  /** Bearing ball count. */
+  balls?: number;
+  /** Bearing ball diameter, mm. */
+  ballDiameter?: number;
+  /** Print-in-place bearing radial clearance per side, mm. */
+  clearance?: number;
+  /** Bearing ball/cage orbit phase, degrees. */
+  phase?: number;
 }
 
 /** What the kernel stores on a part, plus `height` (0 is a fastener's table row, or a fitting's default length). */
@@ -89,6 +104,13 @@ export interface PartSpec {
   freeLength?: number;
   printLength?: number | "free";
   rate?: number;
+  variant?: string;
+  shields?: string;
+  cage?: boolean;
+  balls?: number;
+  ballDiameter?: number;
+  clearance?: number;
+  phase?: number;
   height: number;
 }
 
@@ -223,12 +245,17 @@ export const SPRING_KINDS: readonly { id: PartKind; label: string }[] = [
   { id: "spring", label: "Spring" },
 ];
 
+export const BEARING_KINDS: readonly { id: PartKind; label: string }[] = [
+  { id: "bearing", label: "Ball bearing" },
+];
+
 export const PART_GROUPS: readonly { label: string; kinds: readonly { id: PartKind; label: string }[] }[] = [
   { label: "Fasteners", kinds: PART_KINDS },
   { label: "Fittings", kinds: FITTING_KINDS },
   { label: "Brackets", kinds: BRACKET_KINDS },
   { label: "Pulleys", kinds: PULLEY_KINDS },
   { label: "Springs", kinds: SPRING_KINDS },
+  { label: "Bearings", kinds: BEARING_KINDS },
 ];
 
 /** ISO 273 medium clearance, section 4.8. The drilled hole is this plus the allowance. */
@@ -281,7 +308,7 @@ const TABLES: Record<"nut" | "socket" | "hex" | "washer", string> = {
   washer: "ISO 7089 washer table",
 };
 
-const PART_KIND_IDS: readonly string[] = [...PART_KINDS, ...FITTING_KINDS, ...BRACKET_KINDS, ...PULLEY_KINDS, ...SPRING_KINDS].map((entry) => entry.id);
+const PART_KIND_IDS: readonly string[] = [...PART_KINDS, ...FITTING_KINDS, ...BRACKET_KINDS, ...PULLEY_KINDS, ...SPRING_KINDS, ...BEARING_KINDS].map((entry) => entry.id);
 
 export function isPartKind(value: unknown): value is PartKind {
   return typeof value === "string" && PART_KIND_IDS.includes(value);
@@ -656,10 +683,48 @@ function springProblem(spec: PartSpec): string | null {
   return "reason" in res ? res.reason : null;
 }
 
+/** Stray fields and ball bearing validation (docs/plan-bearings.md §2 B3). */
+function bearingProblem(spec: PartSpec): string | null {
+  if (spec.length !== undefined) return "A ball bearing's width is its height.";
+  if (spec.allowance !== undefined) return "A ball bearing has no allowance.";
+  const headSet = (value: number | undefined) => value !== undefined && value !== 0;
+  if (headSet(spec.headDiameter)) return "Only a socket screw takes a head diameter.";
+  if (headSet(spec.headHeight)) return "Only a socket screw takes a head height.";
+  if (headSet(spec.socketDepth)) return "Only a socket screw takes a socket depth.";
+  if (spec.hollow !== undefined) return "Only a spacer is hollow or solid.";
+  if (textSet(spec.fit)) return "Only a shaft takes a fit.";
+  if (textSet(spec.article)) return "Only a heat-set boss takes an article.";
+  if (headSet(spec.taper)) return "Only a heat-set boss takes a taper.";
+  if (spec.setScrew !== undefined) return "Only a collar takes a set screw.";
+  const res = resolveBearing({
+    nominal: spec.nominal,
+    bore: spec.bore,
+    diameter: spec.diameter,
+    width: spec.height > 0 ? spec.height : undefined,
+    variant: spec.variant,
+    shields: spec.shields,
+    cage: spec.cage,
+    balls: spec.balls,
+    ballDiameter: spec.ballDiameter,
+    clearance: spec.clearance,
+    phase: spec.phase,
+  });
+  return "reason" in res ? res.reason : null;
+}
+
 /** The sentence a part is refused with, or null when the kernel can build it. */
 export function partProblem(spec: PartSpec): string | null {
-  if (!isPartKind(spec.partKind)) return "A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, v, or spring.";
+  if (!isPartKind(spec.partKind)) return "A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, v, spring, or bearing.";
   const kind = spec.partKind;
+  if (kind !== "bearing") {
+    if (textSet(spec.variant)) return "Only a ball bearing takes a variant.";
+    if (textSet(spec.shields)) return "Only a ball bearing takes shields.";
+    if (spec.cage !== undefined) return "Only a ball bearing takes a cage.";
+    if (spec.balls !== undefined) return "Only a ball bearing takes a ball count.";
+    if (spec.ballDiameter !== undefined) return "Only a ball bearing takes a ball diameter.";
+    if (spec.clearance !== undefined) return "Only a ball bearing takes a clearance.";
+    if (spec.phase !== undefined) return "Only a ball bearing takes a phase.";
+  }
   if (kind !== "spring") {
     if (spec.wire !== undefined) return "Only a spring takes a wire diameter.";
     if (spec.coils !== undefined) return "Only a spring takes coils.";
@@ -682,6 +747,7 @@ export function partProblem(spec: PartSpec): string | null {
   if (spec.pitchCircle !== undefined) return "Only a plate takes a pitch circle.";
   if (kind === "v") return vProblem(spec);
   if (kind === "spring") return springProblem(spec);
+  if (kind === "bearing") return bearingProblem(spec);
   if ((kind === "nut" || kind === "washer") && spec.length !== undefined) {
     return kind === "nut" ? "A nut has no length under a head." : "A washer has no length under a head.";
   }
@@ -843,6 +909,31 @@ export function resolvedPart(spec: PartSpec): ResolvedPart | null {
     const len = res.params.printLength;
     return { kind, nominal: "", min: [-rOut, -rOut, 0], max: [rOut, rOut, len], centreZ: len / 2, rounds: [] };
   }
+  if (kind === "bearing") {
+    const res = resolveBearing({
+      nominal: spec.nominal,
+      bore: spec.bore,
+      diameter: spec.diameter,
+      width: spec.height > 0 ? spec.height : undefined,
+      variant: spec.variant,
+      shields: spec.shields,
+      cage: spec.cage,
+      balls: spec.balls,
+      ballDiameter: spec.ballDiameter,
+      clearance: spec.clearance,
+      phase: spec.phase,
+    });
+    if ("reason" in res) return null;
+    const rOut = res.outer / 2;
+    return {
+      kind,
+      nominal: res.name,
+      min: [-rOut, -rOut, 0],
+      max: [rOut, rOut, res.width],
+      centreZ: res.width / 2,
+      rounds: [{ radius: rOut, z0: 0, z1: res.width, hole: res.bore / 2 }],
+    };
+  }
   if (kind === "heat-set") {
     const row = heatRow(spec.article)!;
     const boss = spec.diameter ?? row.d1 + 2 * row.w;
@@ -916,6 +1007,25 @@ export function partLabel(spec: PartSpec): string {
     const res = resolveSpring(spec);
     if ("reason" in res) return "Spring";
     return `Spring ⌀${formatMm(res.params.diameter)} × ${formatMm(res.params.printLength)}`;
+  }
+  if (part.kind === "bearing") {
+    const res = resolveBearing({
+      nominal: spec.nominal,
+      bore: spec.bore,
+      diameter: spec.diameter,
+      width: spec.height > 0 ? spec.height : undefined,
+      variant: spec.variant,
+      shields: spec.shields,
+      cage: spec.cage,
+      balls: spec.balls,
+      ballDiameter: spec.ballDiameter,
+      clearance: spec.clearance,
+      phase: spec.phase,
+    });
+    if ("reason" in res) return "Ball bearing";
+    return res.name !== "custom"
+      ? `Bearing ${res.name} (${formatMm(res.bore)}×${formatMm(res.outer)}×${formatMm(res.width)})`
+      : `Bearing ⌀${formatMm(res.bore)} / ⌀${formatMm(res.outer)} × ${formatMm(res.width)}`;
   }
   if (part.kind === "plate" || part.kind === "bracket") {
     const [a, b, c] = spec.size ?? [0, 0, 0];
@@ -991,6 +1101,28 @@ export function springRowText(spec: PartSpec): string {
   return `${sizing.active} active coils · solid ${sizing.solidHeight.toFixed(2)} mm · min ${sizing.minLength.toFixed(2)} mm · pitch ${sizing.pitch.toFixed(2)} mm (${sizing.helixDeg.toFixed(1)}°) · OD ${formatMm(sizing.outside)} / ID ${formatMm(sizing.inside)} mm · index ${sizing.index.toFixed(2)}${indexNote} · ${rateLabel}${printNote}. A printed spring is a model of the spring, not a working one.`;
 }
 
+/** Live kinematic & sizing summary for a ball bearing (§2 B4). */
+export function bearingRowText(spec: PartSpec): string {
+  const res = resolveBearing({
+    nominal: spec.nominal,
+    bore: spec.bore,
+    diameter: spec.diameter,
+    width: spec.height > 0 ? spec.height : undefined,
+    variant: spec.variant,
+    shields: spec.shields,
+    cage: spec.cage,
+    balls: spec.balls,
+    ballDiameter: spec.ballDiameter,
+    clearance: spec.clearance,
+    phase: spec.phase,
+  });
+  if ("reason" in res) return "";
+  const kin = bearingKinematics(res);
+  const tag = res.name !== "custom" ? res.name : "Custom";
+  const srcNote = res.source === "derived" ? " · derived" : "";
+  return `${tag} · ${formatMm(res.bore)} × ${formatMm(res.outer)} × ${formatMm(res.width)} · ${res.balls} balls ⌀${res.ballDiameter.toFixed(3)} · pitch ⌀${formatMm(kin.pitchDiameter)} · cage ${kin.cageRatioInner.toFixed(2)}× shaft · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×${srcNote}`;
+}
+
 function num(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -1027,6 +1159,13 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
     freeLength: num(input.freeLength),
     printLength: input.printLength === "free" ? "free" : num(input.printLength),
     rate: num(input.rate),
+    variant: typeof input.variant === "string" ? input.variant : undefined,
+    shields: typeof input.shields === "string" ? input.shields : undefined,
+    cage: typeof input.cage === "boolean" ? input.cage : undefined,
+    balls: num(input.balls),
+    ballDiameter: num(input.ballDiameter),
+    clearance: num(input.clearance),
+    phase: num(input.phase),
     size: input.partKind === "plate" || input.partKind === "bracket"
       ? [num(input.dx) ?? 0, num(input.dy) ?? 0, num(input.dz) ?? 0]
       : undefined,
@@ -1036,7 +1175,7 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
   if (why) return { reason: why };
   const kind = spec.partKind as PartKind;
   const fields: PartFields = { partKind: kind };
-  if (spec.nominal && spec.nominal.trim().length > 0 && (kind === "nut" || kind === "socket" || kind === "hex" || kind === "washer")) fields.nominal = spec.nominal.trim();
+  if (spec.nominal && spec.nominal.trim().length > 0 && (kind === "nut" || kind === "socket" || kind === "hex" || kind === "washer" || kind === "bearing")) fields.nominal = spec.nominal.trim();
   if (spec.allowance !== undefined && (kind === "shaft" || kind === "plate" || kind === "bracket" || spec.allowance !== 0)) fields.allowance = spec.allowance;
   if (spec.length !== undefined) fields.length = spec.length;
   if (spec.headDiameter) fields.headDiameter = spec.headDiameter;
@@ -1061,6 +1200,15 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
     if (spec.freeLength !== undefined) fields.freeLength = spec.freeLength;
     if (typeof spec.printLength === "number") fields.printLength = spec.printLength;
     if (spec.rate !== undefined) fields.rate = spec.rate;
+  }
+  if (kind === "bearing") {
+    if (spec.variant && spec.variant.trim().length > 0) fields.variant = spec.variant.trim() as BearingVariant;
+    if (spec.shields && spec.shields.trim().length > 0) fields.shields = spec.shields.trim() as BearingShields;
+    if (spec.cage !== undefined) fields.cage = spec.cage;
+    if (spec.balls !== undefined) fields.balls = spec.balls;
+    if (spec.ballDiameter !== undefined) fields.ballDiameter = spec.ballDiameter;
+    if (spec.clearance !== undefined) fields.clearance = spec.clearance;
+    if (spec.phase !== undefined) fields.phase = spec.phase;
   }
   if (spec.holeFor && spec.holeFor.trim().length > 0) fields.holeFor = spec.holeFor.trim();
   if (spec.holes !== undefined) fields.holes = spec.holes;

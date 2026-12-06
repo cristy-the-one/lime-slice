@@ -99,7 +99,7 @@ PR; never fuse balls to rings to make it one solid.
 
 The refusals are sentences with the limit they name (`gear.rs` is the pattern): bore 1–300 mm, outer at least
 `bore + 2` mm, width 1.5–200 mm, at least 3 balls, the most balls that fit (`floor(π·Dm·0.9 / db)`), a ball that leaves
-at least 0.35 mm of ring wall.
+at least 0.2 mm of ring wall for the reference, 0.35 mm for print.
 
 ### Decision B4: the readouts are numbers, not a simulation
 
@@ -314,6 +314,32 @@ effects; a ball spin you can see in exports; a bearing-only "don't print" flag.
 
 ## 12. Sourced data (filled before milestone 1 merges)
 
+Boundary dimensions ($d$, $D$, $B$) follow ISO 15 / `horology::bearing`. Ball counts ($z$) and ball diameters ($D_w$) are read directly from NSK's online engineering specification pages (all 25 rows).
+
 | Name | Bore | Outer | Width (ZZ) | Open width | Balls | Ball ⌀ | Source |
-|---|---|---|---|---|---|---|---|
-| (each row of B2) | | | | | | | catalogue, page |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 608 | 8 | 22 | 7 | 7 | 7 | 3.969 | NSK: https://www.nsk.com/engineering/608mc5-apn.html |
+| 623 | 3 | 10 | 4 | 4 | 7 | 1.588 | NSK: https://www.nsk.com/engineering/623mc5-apn.html |
+| 624 | 4 | 13 | 5 | 5 | 7 | 2.381 | NSK: https://www.nsk.com/engineering/624mc5-apn.html |
+| 625 | 5 | 16 | 5 | 5 | 7 | 2.778 | NSK: https://www.nsk.com/engineering/625mc5-apn.html |
+| 626 | 6 | 19 | 6 | 6 | 6 | 3.500 | NSK: https://www.nsk.com/engineering/626mc5-apn.html |
+| 683 | 3 | 7 | 3 | 2 | 7 | 1.200 | NSK: https://www.nsk.com/engineering/683amc5-apn.html |
+| 684 | 4 | 9 | 4 | 2.5 | 7 | 1.588 | NSK: https://www.nsk.com/engineering/684amc5-apn.html |
+| 685 | 5 | 11 | 5 | 3 | 8 | 1.588 | NSK: https://www.nsk.com/engineering/685mc5-apn.html |
+| 693 | 3 | 8 | 4 | 3 | 6 | 1.588 | NSK: https://www.nsk.com/engineering/693mc5-apn.html |
+| 694 | 4 | 11 | 4 | 4 | 7 | 2.000 | NSK: https://www.nsk.com/engineering/694mc5-apn.html |
+| 695 | 5 | 13 | 4 | 4 | 8 | 2.000 | NSK: https://www.nsk.com/engineering/695mc5-apn.html |
+| MR63 | 3 | 6 | 2.5 | 2 | 8 | 0.800 | NSK: https://www.nsk.com/engineering/mr63mc5-apn.html |
+| MR74 | 4 | 7 | 2.5 | 2 | 8 | 1.000 | NSK: https://www.nsk.com/engineering/mr74mc5-apn.html |
+| MR83 | 3 | 8 | 3 | 2.5 | 6 | 1.588 | NSK: https://www.nsk.com/engineering/mr83mc5-apn.html |
+| MR84 | 4 | 8 | 3 | 2 | 7 | 1.200 | NSK: https://www.nsk.com/engineering/mr84mc5-apn.html |
+| MR85 | 5 | 8 | 2.5 | 2 | 8 | 1.000 | NSK: https://www.nsk.com/engineering/mr85mc5-apn.html |
+| MR95 | 5 | 9 | 3 | 2.5 | 8 | 1.200 | NSK: https://www.nsk.com/engineering/mr95mc5-apn.html |
+| MR104 | 4 | 10 | 4 | 3 | 8 | 1.588 | NSK: https://www.nsk.com/engineering/mr104bmc5-apn.html |
+| MR105 | 5 | 10 | 4 | 3 | 8 | 1.200 | NSK: https://www.nsk.com/engineering/mr105mc5-apn.html |
+| MR115 | 5 | 11 | 4 | 4 | 8 | 1.588 | NSK: https://www.nsk.com/engineering/mr115zzmc5-apn.html |
+| 6000 | 10 | 26 | 8 | 8 | 7 | 4.762 | NSK: https://www.nsk.com/engineering/6000-dgbb-sr.html |
+| 6001 | 12 | 28 | 8 | 8 | 8 | 4.762 | NSK: https://www.nsk.com/engineering/6001-dgbb-sr.html |
+| 6200 | 10 | 30 | 9 | 9 | 8 | 4.762 | NSK: https://www.nsk.com/engineering/6200-dgbb-sr.html |
+| 6201 | 12 | 32 | 10 | 10 | 7 | 5.953 | NSK: https://www.nsk.com/engineering/6201-dgbb-sr.html |
+| 6202 | 15 | 35 | 11 | 11 | 8 | 5.953 | NSK: https://www.nsk.com/engineering/6202-dgbb-sr.html |

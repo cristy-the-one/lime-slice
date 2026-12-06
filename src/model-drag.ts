@@ -124,7 +124,7 @@ export interface DragContext {
   /** A gear card set to Rack (stage 3): a back knob under its bar. */
   rack?: boolean;
   /** A part card's kind. Absent leaves the length and allowance knobs, which do not meet. */
-  partKind?: "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring";
+  partKind?: "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring" | "bearing";
   /** A plate or L-bracket on Free: the free-diameter knob stands in for the allowance. */
   holeFree?: boolean;
   /** A spring set to Typed print length: the top +Z knob drives print length instead of free length. */

@@ -51,6 +51,8 @@ src/pose-anim.test.ts
 src/pose-loops.test.ts
 src/pose-springs.test.ts
 src/pose-spring-moves.test.ts
+src/model-bearing.test.ts
+mcp/bearing.test.ts
 src/pose-loop-paths.test.ts
 src/pose-loop-rank.test.ts
 src/pose-plant.test.ts

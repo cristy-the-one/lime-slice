@@ -1,0 +1,439 @@
+//! Ball bearing milestone 1 tests (docs/plan-bearings.md §8 M1).
+//!
+//! Step 1 proves a multi-solid part (several disjoint solids in one Model object, never fused)
+//! works end to end: save/reopen (BREP), mesh, plate bounds, STEP export as one part, and
+//! boolean cut tool. `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
+
+use base64::Engine;
+use serde_json::{json, Value};
+
+fn require() -> bool {
+    std::env::var_os("LIME_REQUIRE_OCCT").is_some()
+}
+
+fn call(request: Value) -> Value {
+    let text = lime_model_occt::tree(&request.to_string());
+    serde_json::from_str(&text).unwrap_or_else(|err| panic!("not JSON ({err}): {text}"))
+}
+
+fn ok(request: Value) -> Value {
+    let reply = call(request.clone());
+    assert!(
+        reply.get("error").is_none() && reply["ok"] != json!(false),
+        "{} -> {}",
+        short(&request),
+        short(&reply)
+    );
+    reply
+}
+
+fn short(value: &Value) -> String {
+    value.to_string().chars().take(500).collect()
+}
+
+fn kernel() -> bool {
+    let probe = call(json!({ "call": "open", "key": "bearing-kernel-probe", "box": [1.0, 1.0, 1.0] }));
+    if probe.get("error").is_some() {
+        assert!(!require(), "OCCT was required: {probe}");
+        return false;
+    }
+    let _ = call(json!({ "call": "close", "key": "bearing-kernel-probe" }));
+    true
+}
+
+fn volume(reply: &Value) -> f64 {
+    reply["volumeMm3"].as_f64().expect("volumeMm3")
+}
+
+fn points(reply: &Value) -> Vec<[f64; 3]> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(reply["positions"].as_str().expect("positions"))
+        .expect("base64");
+    bytes
+        .chunks_exact(12)
+        .map(|corner| {
+            let word = |i: usize| f64::from(f32::from_le_bytes(corner[i..i + 4].try_into().unwrap()));
+            [word(0), word(4), word(8)]
+        })
+        .collect()
+}
+
+fn bounds(reply: &Value) -> [[f64; 3]; 2] {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for p in points(reply) {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(p[axis]);
+            max[axis] = max[axis].max(p[axis]);
+        }
+    }
+    [min, max]
+}
+
+/// Step 1 (§2 B3): prove a multi-solid Model object saves, reopens, meshes, exports to STEP as one
+/// part, and works as a boolean cut tool without fusing disjoint solids.
+#[test]
+fn multi_solid_part_end_to_end() {
+    if !kernel() {
+        return;
+    }
+
+    // Build one Model object holding 2 disjoint 8x10x10 solids separated by a 4 mm gap (x: 0..8 and 12..20).
+    let _ = ok(json!({ "call": "open", "key": "ms-part", "box": [20.0, 10.0, 10.0] }));
+    let multi = ok(json!({
+        "call": "apply",
+        "key": "ms-part",
+        "parent": 0,
+        "node": 1,
+        "op": {
+            "kind": "boolean",
+            "op": "cut",
+            "primitive": "box",
+            "origin": [8.0, -1.0, -1.0],
+            "size": [4.0, 12.0, 12.0],
+            "radius": 0.0,
+            "height": 0.0,
+            "turn": [0.0, 0.0, 0.0]
+        }
+    }));
+
+    // 1. Exact volume (2 * 800 = 1600 mm³) and mesh bounds ([0..20, 0..10, 0..10])
+    assert!((volume(&multi) - 1600.0).abs() < 1e-2, "volume {}", volume(&multi));
+    let [min, max] = bounds(&multi);
+    for (got, want) in [min[0], min[1], min[2], max[0], max[1], max[2]]
+        .into_iter()
+        .zip([0.0, 0.0, 0.0, 20.0, 10.0, 10.0])
+    {
+        assert!((got - want).abs() < 0.02, "mesh bound {got} != {want}");
+    }
+
+    // 2. Save (BREP) and reopen as a fresh Model object
+    let saved = ok(json!({ "call": "export", "key": "ms-part", "node": 1, "format": "brep" }));
+    let brep_b64 = saved["bytesBase64"].as_str().expect("brep bytesBase64");
+    let reopened = ok(json!({ "call": "open", "key": "ms-reopened", "dataB64": brep_b64 }));
+    assert!((volume(&reopened) - 1600.0).abs() < 1e-2, "reopened volume {}", volume(&reopened));
+    let [rmin, rmax] = bounds(&reopened);
+    for (got, want) in [rmin[0], rmin[1], rmin[2], rmax[0], rmax[1], rmax[2]]
+        .into_iter()
+        .zip([0.0, 0.0, 0.0, 20.0, 10.0, 10.0])
+    {
+        assert!((got - want).abs() < 0.02, "reopened bound {got} != {want}");
+    }
+
+    // 3. Export to STEP as one part and verify step_solids reads back both disjoint solids cleanly
+    let exported = ok(json!({ "call": "export", "key": "ms-part", "node": 1, "format": "step" }));
+    let step_bytes = base64::engine::general_purpose::STANDARD
+        .decode(exported["bytesBase64"].as_str().expect("step bytesBase64"))
+        .expect("base64");
+    let step_solids = lime_model_occt::step_solids(&step_bytes).expect("STEP reads");
+    assert_eq!(step_solids.len(), 2, "STEP preserves both disjoint solids: {step_solids:?}");
+    let step_vol: f64 = step_solids.iter().map(|s| s.volume_mm3).sum();
+    assert!((step_vol - 1600.0).abs() < 0.1, "STEP total volume {step_vol}");
+    for s in &step_solids {
+        assert!(s.valid, "STEP solid valid");
+        assert!(s.closed, "STEP solid closed");
+    }
+
+    // 4. Use the multi-solid part as a boolean cut tool on a larger host block (30x20x20 = 12000 mm³)
+    let _ = ok(json!({ "call": "open", "key": "ms-host", "box": [30.0, 20.0, 20.0] }));
+    let cut = ok(json!({
+        "call": "apply",
+        "key": "ms-host",
+        "parent": 0,
+        "node": 1,
+        "op": {
+            "kind": "join",
+            "op": "cut",
+            "tool": { "key": "ms-part", "node": 1, "object": "obj-ms", "name": "Multi" },
+            "relative": { "m": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], "t": [5.0, 5.0, 5.0] },
+            "keepTool": false
+        }
+    }));
+    // Host (12000) minus both 800 mm³ solids = 10400 mm³
+    assert!((volume(&cut) - 10400.0).abs() < 0.1, "cut host volume {}", volume(&cut));
+
+    let _ = call(json!({ "call": "close", "key": "ms-part" }));
+    let _ = call(json!({ "call": "close", "key": "ms-reopened" }));
+    let _ = call(json!({ "call": "close", "key": "ms-host" }));
+}
+
+/// Analytic volume of inner + outer rings (Pappus's centroid theorem over the exact 2D profile)
+/// plus N spheres, plus optional shields.
+fn analytic_rings_and_balls_volume(bore: f64, outer: f64, width: f64, balls: usize, ball_d: f64, shields: bool) -> f64 {
+    use std::f64::consts::PI;
+    let r_bore = bore * 0.5;
+    let r_out = outer * 0.5;
+    let pitch_r = (bore + outer) * 0.25;
+    let ball_r = ball_d * 0.5;
+    let rg = 0.52 * ball_d;
+    let r_in_bot = pitch_r - ball_r;
+    let r_out_bot = pitch_r + ball_r;
+    let r_g_in = r_in_bot + rg;
+    let r_g_out = r_out_bot - rg;
+
+    let mut r_in_sh = (r_in_bot + 0.20 * ball_d).min(pitch_r - 0.15 * ball_d);
+    let mut r_out_sh = (r_out_bot - 0.20 * ball_d).max(pitch_r + 0.15 * ball_d);
+    let half_w = width * 0.5;
+    let c = (0.04 * width)
+        .clamp(0.1, 0.3)
+        .min((r_in_sh - r_bore) * 0.2)
+        .min((r_out - r_out_sh) * 0.2)
+        .min(width * 0.12);
+    let max_dz = (half_w - c - 0.08).max(0.15);
+
+    let dz_in = (rg * rg - (r_g_in - r_in_sh).max(0.0).powi(2)).max(0.01).sqrt().min(max_dz);
+    r_in_sh = r_g_in - (rg * rg - dz_in * dz_in).max(0.0).sqrt();
+
+    let dz_out = (rg * rg - (r_out_sh - r_g_out).max(0.0).powi(2)).max(0.01).sqrt().min(max_dz);
+    r_out_sh = r_g_out + (rg * rg - dz_out * dz_out).max(0.0).sqrt();
+
+    // Revolve volume of a closed polygon in (r, z) using exact Pappus/Shoelace integration.
+    let revolve_vol = |pts: &[[f64; 2]]| -> f64 {
+        let mut sum = 0.0;
+        for i in 0..pts.len() {
+            let [r0, z0] = pts[i];
+            let [r1, z1] = pts[(i + 1) % pts.len()];
+            // ∫ 2π r (r dz) -> Green's theorem: (2π/3) Σ (r0² + r0 r1 + r1²) (z1 - z0) / 2
+            sum += (r0 * r0 + r0 * r1 + r1 * r1) * (z1 - z0);
+        }
+        (PI / 3.0) * sum.abs()
+    };
+
+    let steps = 64;
+    let a_in = (dz_in / rg).clamp(-1.0, 1.0).asin();
+    let mut in_pts = vec![[r_bore + c, -half_w], [r_in_sh - c, -half_w], [r_in_sh, -half_w + c]];
+    for i in 0..=steps {
+        let a = -a_in + (2.0 * a_in * i as f64) / steps as f64;
+        in_pts.push([r_g_in - rg * a.cos(), rg * a.sin()]);
+    }
+    in_pts.extend_from_slice(&[
+        [r_in_sh, half_w - c],
+        [r_in_sh - c, half_w],
+        [r_bore + c, half_w],
+        [r_bore, half_w - c],
+        [r_bore, -half_w + c],
+    ]);
+
+    let a_out = (dz_out / rg).clamp(-1.0, 1.0).asin();
+    let mut out_pts = vec![
+        [r_out_sh + c, -half_w],
+        [r_out - c, -half_w],
+        [r_out, -half_w + c],
+        [r_out, half_w - c],
+        [r_out - c, half_w],
+        [r_out_sh + c, half_w],
+        [r_out_sh, half_w - c],
+    ];
+    for i in 0..=steps {
+        let a = a_out - (2.0 * a_out * i as f64) / steps as f64;
+        out_pts.push([r_g_out + rg * a.cos(), rg * a.sin()]);
+    }
+    out_pts.push([r_out_sh, -half_w + c]);
+
+    let v_rings = revolve_vol(&in_pts) + revolve_vol(&out_pts);
+    let v_balls = (balls as f64) * (4.0 / 3.0) * PI * ball_r.powi(3);
+    let v_shields = if shields && r_out_sh - r_in_sh > 0.25 {
+        let shield_t = (0.06 * width).clamp(0.2, 0.5);
+        let r_s_in = r_in_sh + 0.05;
+        let r_s_out = r_out_sh - 0.05;
+        2.0 * PI * (r_s_out * r_s_out - r_s_in * r_s_in) * shield_t
+    } else {
+        0.0
+    };
+    v_rings + v_balls + v_shields
+}
+
+fn open_bearing(key: &str, mut spec: Value) -> (Value, f64) {
+    if let Some(obj) = spec.as_object_mut() {
+        obj.entry("origin").or_insert_with(|| json!([0.0, 0.0, 0.0]));
+    }
+    let t0 = std::time::Instant::now();
+    let reply = ok(json!({ "call": "open", "key": key, "primitive": spec, "chordMm": 0.01 }));
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    (reply, ms)
+}
+
+#[test]
+fn reference_bearing_608_and_6202_geometry_and_timing() {
+    if !kernel() {
+        return;
+    }
+
+    for (name, bore, outer, width, balls, ball_d) in [
+        ("608", 8.0, 22.0, 7.0, 7usize, 3.969),
+        ("6202", 15.0, 35.0, 11.0, 8usize, 5.953),
+        ("MR63", 3.0, 6.0, 2.0, 8usize, 0.800),
+        ("MR74", 4.0, 7.0, 2.0, 8usize, 1.000),
+        ("MR85", 5.0, 8.0, 2.0, 8usize, 1.000),
+    ] {
+        // Build WITHOUT cage first: verify exact box, volume within 0.5%, and ball-to-groove contact within 0.01 mm.
+        let key_nocage = format!("b-{name}-nocage");
+        let (rep_nc, ms_nc) = open_bearing(
+            &key_nocage,
+            json!({
+                "primitive": "part",
+                "partKind": "bearing",
+                "nominal": name,
+                "cage": false
+            }),
+        );
+        let [min, max] = bounds(&rep_nc);
+        let half_d = outer * 0.5;
+        for (got, want) in [min[0], min[1], min[2], max[0], max[1], max[2]]
+            .into_iter()
+            .zip([-half_d, -half_d, 0.0, half_d, half_d, width])
+        {
+            assert!((got - want).abs() < 0.02, "{name} box mismatch: got {got}, want {want}");
+        }
+        let v_got = volume(&rep_nc);
+        let v_want = analytic_rings_and_balls_volume(bore, outer, width, balls, ball_d, false);
+        let rel_err = (v_got - v_want).abs() / v_want;
+        assert!(
+            rel_err < 0.005,
+            "{name} no-cage volume {v_got:.2} vs analytic {v_want:.2} (err {:.3}%)",
+            rel_err * 100.0
+        );
+
+        // Verify balls touch both grooves within 0.01 mm at the mid-plane z = W/2:
+        // Ball 0 sits at (+Rm, 0, W/2). Its radial span is [Rm - rb, Rm + rb], which must meet
+        // the inner groove bottom (Rm - rb) and outer groove bottom (Rm + rb) within 0.01 mm.
+        let rm = (bore + outer) * 0.25;
+        let rb = ball_d * 0.5;
+        let r_in_bot = rm - rb;
+        let r_out_bot = rm + rb;
+        let pts = points(&rep_nc);
+        let mut closest_in = f64::INFINITY;
+        let mut closest_out = f64::INFINITY;
+        for p in &pts {
+            if (p[2] - width * 0.5).abs() < 0.15 {
+                let r = p[0].hypot(p[1]);
+                closest_in = closest_in.min((r - r_in_bot).abs());
+                closest_out = closest_out.min((r - r_out_bot).abs());
+            }
+        }
+        assert!(closest_in < 0.01, "{name} inner groove contact gap {closest_in:.4} mm >= 0.01 mm");
+        assert!(closest_out < 0.01, "{name} outer groove contact gap {closest_out:.4} mm >= 0.01 mm");
+
+        // Verify STEP export keeps all 2 + N solids separate (never fused!).
+        let exported = ok(json!({ "call": "export", "key": key_nocage, "node": 0, "format": "step" }));
+        let step_bytes = base64::engine::general_purpose::STANDARD
+            .decode(exported["bytesBase64"].as_str().expect("step"))
+            .expect("base64");
+        let step_solids = lime_model_occt::step_solids(&step_bytes).expect("STEP reads");
+        assert_eq!(step_solids.len(), 2 + balls, "{name} STEP should contain 2 rings + {balls} balls");
+
+        // Build WITH crown cage and verify:
+        //  - STEP holds exact 2 + N + 1 solids (2 rings + N balls + 1 connected cage solid)
+        //  - every solid (including the cage) is 1 valid, closed solid
+        //  - record exact build time (§2 B3: check if cage costs > ~150 ms at 6202)
+        let key_cage = format!("b-{name}-cage");
+        let (rep_c, ms_c) = open_bearing(
+            &key_cage,
+            json!({
+                "primitive": "part",
+                "partKind": "bearing",
+                "nominal": name,
+                "cage": true
+            }),
+        );
+        let v_cage = volume(&rep_c);
+        assert!(v_cage > v_got, "{name} with cage ({v_cage:.2}) must exceed no-cage ({v_got:.2})");
+        let exported_c = ok(json!({ "call": "export", "key": key_cage, "node": 0, "format": "step" }));
+        let step_bytes_c = base64::engine::general_purpose::STANDARD
+            .decode(exported_c["bytesBase64"].as_str().expect("step cage"))
+            .expect("base64");
+        let step_solids_c = lime_model_occt::step_solids(&step_bytes_c).expect("STEP cage reads");
+        assert_eq!(
+            step_solids_c.len(),
+            2 + balls + 1,
+            "{name} with cage STEP must hold 2 rings + {balls} balls + 1 connected cage solid, got {}: {step_solids_c:?}",
+            step_solids_c.len()
+        );
+        for s in &step_solids_c {
+            assert_eq!(s.solids, 1, "{name} STEP piece should be 1 solid");
+            assert!(s.valid && s.closed, "{name} STEP piece must be valid and closed");
+        }
+        println!(
+            "bearing {name}: no-cage = {ms_nc:.1} ms (vol {v_got:.2} vs analytic {v_want:.2}, err {:.3}%), with-cage = {ms_c:.1} ms (cage delta = {:.1} ms, vol {v_cage:.2}, STEP solids = {})",
+            rel_err * 100.0,
+            ms_c - ms_nc,
+            step_solids_c.len()
+        );
+
+        let _ = call(json!({ "call": "close", "key": key_nocage }));
+        let _ = call(json!({ "call": "close", "key": key_cage }));
+    }
+}
+
+#[test]
+fn reference_bearing_shields_open_width_phase_and_refusals() {
+    if !kernel() {
+        return;
+    }
+
+    // D2: 683 has openWidth 2 mm when shields="none", and shielded width 3 mm when shields="both".
+    let (open_683, _) = open_bearing(
+        "b-683-open",
+        json!({ "primitive": "part", "partKind": "bearing", "nominal": "683", "shields": "none", "cage": false }),
+    );
+    let [min_o, max_o] = bounds(&open_683);
+    assert!((max_o[2] - min_o[2] - 2.0).abs() < 0.02, "683 open width should be 2 mm, got {}", max_o[2] - min_o[2]);
+
+    let (zz_683, _) = open_bearing(
+        "b-683-zz",
+        json!({ "primitive": "part", "partKind": "bearing", "nominal": "683", "shields": "both", "cage": false }),
+    );
+    let [min_z, max_z] = bounds(&zz_683);
+    assert!((max_z[2] - min_z[2] - 3.0).abs() < 0.02, "683 ZZ width should be 3 mm, got {}", max_z[2] - min_z[2]);
+    let v_zz = volume(&zz_683);
+    let v_zz_want = analytic_rings_and_balls_volume(3.0, 7.0, 3.0, 7, 1.200, true);
+    assert!((v_zz - v_zz_want).abs() / v_zz_want < 0.005, "683 ZZ vol {v_zz:.2} vs {v_zz_want:.2}");
+
+    // Phase shifts ball 0's centre by 25° around +Z without changing volume or box.
+    let (phased, _) = open_bearing(
+        "b-608-phase",
+        json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "cage": false, "phase": 25.0 }),
+    );
+    let v_608_want = analytic_rings_and_balls_volume(8.0, 22.0, 7.0, 7, 3.969, false);
+    assert!((volume(&phased) - v_608_want).abs() / v_608_want < 0.005);
+    // Ball 0's top pole (z = W/2 + rb) sits directly above ball 0's centre at (Rm*cos(25°), Rm*sin(25°)).
+    let rm_608 = 7.5_f64;
+    let rb_608 = 3.969 * 0.5;
+    let phi = 25.0_f64.to_radians();
+    let want_cx = rm_608 * phi.cos();
+    let want_cy = rm_608 * phi.sin();
+    let want_top_z = 3.5 + rb_608;
+    let phased_pts = points(&phased);
+    let mut dist_to_25 = f64::INFINITY;
+    let mut dist_to_0 = f64::INFINITY;
+    for p in &phased_pts {
+        if (p[2] - want_top_z).abs() < 0.05 {
+            dist_to_25 = dist_to_25.min((p[0] - want_cx).hypot(p[1] - want_cy));
+            dist_to_0 = dist_to_0.min((p[0] - rm_608).hypot(p[1]));
+        }
+    }
+    assert!(dist_to_25 < 0.05, "ball 0 did not move to 25°: nearest top-pole dist = {dist_to_25:.4} mm");
+    assert!(dist_to_0 > 0.5, "a ball remained at 0° after phase=25°: dist = {dist_to_0:.4} mm");
+
+    // Refusals: unknown size, print variant, clearance on reference, stray fields.
+    for (label, spec, expect) in [
+        ("unknown size", json!({ "primitive": "part", "partKind": "bearing", "nominal": "9999" }), "Unknown bearing size"),
+        ("print variant", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "variant": "print" }), "Print-in-place bearings are not available yet"),
+        ("clearance on ref", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "clearance": 0.2 }), "zero radial clearance"),
+        ("too many balls", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "balls": 20 }), "At most"),
+        ("ball too big", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "ballDiameter": 6.8 }), "ring wall"),
+        ("stray on nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "balls": 7 }), "Only a ball bearing"),
+    ] {
+        let mut spec = spec;
+        if let Some(obj) = spec.as_object_mut() {
+            obj.entry("origin").or_insert_with(|| json!([0.0, 0.0, 0.0]));
+        }
+        let rep = call(json!({ "call": "open", "key": format!("refuse-{label}"), "primitive": spec }));
+        let err = rep["error"].as_str().unwrap_or("");
+        assert!(err.contains(expect), "{label}: expected '{expect}' in '{err}'");
+    }
+
+    let _ = call(json!({ "call": "close", "key": "b-683-open" }));
+    let _ = call(json!({ "call": "close", "key": "b-683-zz" }));
+    let _ = call(json!({ "call": "close", "key": "b-608-phase" }));
+}

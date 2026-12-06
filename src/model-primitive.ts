@@ -7,6 +7,7 @@ import { formatMm } from "./model-plane.ts";
 import { boreGhostOutline, gearGhostOutline, gearLabel, rackBack, rackGhostOutline, ringGhostOutline, ringRim, tipRadius, type GearFields } from "./model-gear.ts";
 import { partLabel, resolvedPart, type PartFields, type PartSpec } from "./model-part.ts";
 import { resolveSpring, springMesh } from "./model-spring.ts";
+import { bearingGhostMesh, resolveBearing } from "./model-bearing.ts";
 
 // Lives in ./model-space.ts, which loads with the app (the plate places solids with it), so it need not load this module.
 export { turnCentre } from "./model-solid-op.ts";
@@ -106,6 +107,13 @@ export interface PrimitiveSpec {
   freeLength?: number;
   printLength?: number;
   rate?: number;
+  variant?: PartFields["variant"];
+  shields?: PartFields["shields"];
+  cage?: boolean;
+  balls?: number;
+  ballDiameter?: number;
+  clearance?: number;
+  phase?: number;
 }
 
 /** A gear spec's gear numbers, or null for any other kind. */
@@ -367,6 +375,13 @@ function partSpec(spec: PrimitiveSpec): PartSpec {
     freeLength: spec.freeLength,
     printLength: spec.printLength,
     rate: spec.rate,
+    variant: spec.variant,
+    shields: spec.shields,
+    cage: spec.cage,
+    balls: spec.balls,
+    ballDiameter: spec.ballDiameter,
+    clearance: spec.clearance,
+    phase: spec.phase,
     size: spec.partKind === "plate" || spec.partKind === "bracket" ? spec.size : undefined,
     height: spec.height,
   };
@@ -438,6 +453,31 @@ export function primitiveMesh(spec: PrimitiveSpec, options: { preview?: boolean 
       break;
     }
     case "part": {
+      if (spec.partKind === "bearing") {
+        const res = resolveBearing({
+          nominal: spec.nominal,
+          bore: spec.bore,
+          diameter: spec.diameter,
+          width: spec.height > 0 ? spec.height : undefined,
+          variant: spec.variant,
+          shields: spec.shields,
+          cage: spec.cage,
+          balls: spec.balls,
+          ballDiameter: spec.ballDiameter,
+          clearance: spec.clearance,
+          phase: spec.phase,
+        });
+        if ("reason" in res) break;
+        const mesh = bearingGhostMesh(res, options.preview ?? true);
+        for (let i = 0; i < mesh.length; i += 9) {
+          tri(
+            [mesh[i]!, mesh[i + 1]!, mesh[i + 2]!],
+            [mesh[i + 3]!, mesh[i + 4]!, mesh[i + 5]!],
+            [mesh[i + 6]!, mesh[i + 7]!, mesh[i + 8]!],
+          );
+        }
+        break;
+      }
       if (spec.partKind === "spring") {
         const res = resolveSpring(partSpec(spec));
         if ("reason" in res) break;
