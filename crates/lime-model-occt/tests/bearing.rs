@@ -422,6 +422,8 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
         ("clearance on ref", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "clearance": 0.2 }), "zero radial clearance"),
         ("too many balls", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "balls": 20 }), "At most"),
         ("ball too big", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "ballDiameter": 6.8 }), "ring wall"),
+        ("allowance without seat", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "allowance": 0.1 }), "no allowance"),
+        ("seat in open", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding" }), "A bearing seat is a cut: use Boolean → Cut."),
         ("stray on nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "balls": 7 }), "Only a ball bearing"),
     ] {
         let mut spec = spec;
@@ -436,4 +438,120 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
     let _ = call(json!({ "call": "close", "key": "b-683-open" }));
     let _ = call(json!({ "call": "close", "key": "b-683-zz" }));
     let _ = call(json!({ "call": "close", "key": "b-608-phase" }));
+}
+
+/// M2 (§5 B8): cutting a bearing seat into a plate produces the exact ISO 286 pocket Ø (including
+/// the new 30–50 mm row for 6202) and the inner-ring-clearing through bore.
+#[test]
+fn bearing_seat_cuts_pocket_and_through_bore_for_608_and_6202() {
+    if !kernel() {
+        return;
+    }
+    use std::f64::consts::PI;
+
+    for (name, plate_w, plate_h, z0, outer, width, allowance, want_clear, want_bore_d) in [
+        // 608: D=22 (18–30 mm row -> sliding 0.017), W=7, inner shoulder r=6.309 -> bore = 2*6.309 + 1 = 13.618
+        ("608", 50.0, 12.0, 5.0, 22.0, 7.0, 0.1, 0.017, 13.618),
+        // 6202: D=35 (30–50 mm row -> sliding 0.0205), W=11, inner shoulder r=10.713 -> bore = 2*10.713 + 1 = 22.426
+        ("6202", 60.0, 16.0, 5.0, 35.0, 11.0, 0.1, 0.0205, 22.426),
+    ] {
+        let key = format!("seat-{name}");
+        let _ = ok(json!({ "call": "open", "key": key, "box": [plate_w, plate_w, plate_h] }));
+        let cx = plate_w * 0.5;
+        let cy = plate_w * 0.5;
+        let cut = ok(json!({
+            "call": "apply",
+            "key": key,
+            "parent": 0,
+            "node": 1,
+            "chordMm": 0.01,
+            "op": {
+                "kind": "boolean",
+                "op": "cut",
+                "primitive": "part",
+                "partKind": "bearing",
+                "nominal": name,
+                "seat": "sliding",
+                "allowance": allowance,
+                "origin": [cx, cy, z0],
+                "size": [0.0, 0.0, 0.0],
+                "radius": 0.0,
+                "height": 0.0,
+                "turn": [0.0, 0.0, 0.0]
+            }
+        }));
+
+        let want_pocket_d = outer + want_clear + allowance;
+        let want_pocket_r = want_pocket_d * 0.5;
+        let want_bore_r = want_bore_d * 0.5;
+
+        // Measure pocket rim radius at the top face (z = z0 + W) and through-bore rim radius at z = 0.
+        let pts = points(&cut);
+        let mut pocket_radii: Vec<f64> = Vec::new();
+        let mut bore_radii: Vec<f64> = Vec::new();
+        for p in &pts {
+            let r = (p[0] - cx).hypot(p[1] - cy);
+            if r < plate_w * 0.45 && r > 1.0 {
+                if (p[2] - (z0 + width)).abs() < 0.01 {
+                    pocket_radii.push(r);
+                } else if p[2].abs() < 0.01 {
+                    bore_radii.push(r);
+                }
+            }
+        }
+        assert!(!pocket_radii.is_empty(), "{name}: no pocket wall vertices found");
+        assert!(!bore_radii.is_empty(), "{name}: no through-bore wall vertices found");
+        let got_pocket_d = 2.0 * (pocket_radii.iter().sum::<f64>() / pocket_radii.len() as f64);
+        let got_bore_d = 2.0 * (bore_radii.iter().sum::<f64>() / bore_radii.len() as f64);
+        assert!(
+            (got_pocket_d - want_pocket_d).abs() < 0.01,
+            "{name} pocket Ø got {got_pocket_d:.4} != want {want_pocket_d:.4}"
+        );
+        assert!(
+            (got_bore_d - want_bore_d).abs() < 0.05,
+            "{name} through bore Ø got {got_bore_d:.4} != want {want_bore_d:.4}"
+        );
+
+        // Volume check: plate minus pocket minus through-bore below pocket
+        let want_vol = plate_w * plate_w * plate_h
+            - PI * want_pocket_r * want_pocket_r * width
+            - PI * want_bore_r * want_bore_r * z0;
+        let got_vol = volume(&cut);
+        assert!(
+            (got_vol - want_vol).abs() / want_vol < 0.002,
+            "{name} seat cut volume {got_vol:.2} vs analytic {want_vol:.2}"
+        );
+
+        let _ = call(json!({ "call": "close", "key": key }));
+    }
+
+    // Seat is refused on fuse and common booleans, on non-bearings, and with invalid fit names.
+    let _ = ok(json!({ "call": "open", "key": "seat-refuse-host", "box": [40.0, 40.0, 12.0] }));
+    for (label, op, expect) in [
+        (
+            "fuse with seat",
+            json!({ "kind": "boolean", "op": "fuse", "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding", "origin": [20.0, 20.0, 5.0], "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": [0.0, 0.0, 0.0] }),
+            "A bearing seat is a cut: use Boolean → Cut.",
+        ),
+        (
+            "common with seat",
+            json!({ "kind": "boolean", "op": "common", "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding", "origin": [20.0, 20.0, 5.0], "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": [0.0, 0.0, 0.0] }),
+            "A bearing seat is a cut: use Boolean → Cut.",
+        ),
+        (
+            "cut seat on nut",
+            json!({ "kind": "boolean", "op": "cut", "primitive": "part", "partKind": "nut", "nominal": "M6", "seat": "sliding", "origin": [20.0, 20.0, 5.0], "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": [0.0, 0.0, 0.0] }),
+            "Only a ball bearing",
+        ),
+        (
+            "cut bad seat fit",
+            json!({ "kind": "boolean", "op": "cut", "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "loose", "origin": [20.0, 20.0, 5.0], "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": [0.0, 0.0, 0.0] }),
+            "running, sliding, or press",
+        ),
+    ] {
+        let rep = call(json!({ "call": "apply", "key": "seat-refuse-host", "parent": 0, "node": 1, "op": op }));
+        let err = rep["error"].as_str().unwrap_or("");
+        assert!(err.contains(expect), "{label}: expected '{expect}' in '{err}'");
+    }
+    let _ = call(json!({ "call": "close", "key": "seat-refuse-host" }));
 }

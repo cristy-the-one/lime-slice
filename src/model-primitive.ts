@@ -5,9 +5,9 @@
  */
 import { formatMm } from "./model-plane.ts";
 import { boreGhostOutline, gearGhostOutline, gearLabel, rackBack, rackGhostOutline, ringGhostOutline, ringRim, tipRadius, type GearFields } from "./model-gear.ts";
-import { partLabel, resolvedPart, type PartFields, type PartSpec } from "./model-part.ts";
+import { holeDiameter, isShaftFit, partLabel, resolvedPart, type PartFields, type PartSpec } from "./model-part.ts";
 import { resolveSpring, springMesh } from "./model-spring.ts";
-import { bearingGhostMesh, resolveBearing } from "./model-bearing.ts";
+import { bearingGhostMesh, resolveBearing, ringLayout } from "./model-bearing.ts";
 
 // Lives in ./model-space.ts, which loads with the app (the plate places solids with it), so it need not load this module.
 export { turnCentre } from "./model-solid-op.ts";
@@ -114,6 +114,7 @@ export interface PrimitiveSpec {
   ballDiameter?: number;
   clearance?: number;
   phase?: number;
+  seat?: PartFields["seat"];
 }
 
 /** A gear spec's gear numbers, or null for any other kind. */
@@ -382,6 +383,7 @@ function partSpec(spec: PrimitiveSpec): PartSpec {
     ballDiameter: spec.ballDiameter,
     clearance: spec.clearance,
     phase: spec.phase,
+    seat: spec.seat,
     size: spec.partKind === "plate" || spec.partKind === "bracket" ? spec.size : undefined,
     height: spec.height,
   };
@@ -468,6 +470,22 @@ export function primitiveMesh(spec: PrimitiveSpec, options: { preview?: boolean 
           phase: spec.phase,
         });
         if ("reason" in res) break;
+        const seatFit = spec.seat?.trim();
+        if (seatFit && isShaftFit(seatFit)) {
+          const pocketD = holeDiameter(res.outer, seatFit, spec.allowance ?? 0);
+          if (pocketD !== null) {
+            const lay = ringLayout(res);
+            const boreD = Math.min(2 * lay.rInSh + 1, res.outer - 1);
+            const stub = Math.max(res.width * 0.5, 3);
+            const shift = (dz: number): Quad => {
+              const up = (p: Vec3): Vec3 => [p[0], p[1], p[2] + dz];
+              return (a, b, c, d) => quad(up(a), up(b), up(c), up(d));
+            };
+            lathe(shift(0), ROUND, 0, pocketD / 2, pocketD / 2, res.width, 0);
+            lathe(shift(-stub), ROUND, 0, boreD / 2, boreD / 2, res.width + 2 * stub, 0);
+            break;
+          }
+        }
         const mesh = bearingGhostMesh(res, options.preview ?? true);
         for (let i = 0; i < mesh.length; i += 9) {
           tri(

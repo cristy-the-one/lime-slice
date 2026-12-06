@@ -142,6 +142,7 @@ const primitiveFields = {
   ballDiameter: { type: "number", exclusiveMinimum: 0, maximum: 100, description: "Bearing ball diameter, mm." },
   clearance: { type: "number", minimum: 0, maximum: 2, description: "Print-in-place bearing radial clearance per side, mm." },
   phase: { type: "number", minimum: -360, maximum: 360, description: "Bearing ball/cage orbit phase, degrees. Default 0." },
+  seat: { enum: ["running", "sliding", "press"], description: "Bearing seat housing cut fit (pocket + through bore)." },
   nominal: { type: "string", description: "M3–M24. Default M6." },
   allowance: { type: "number", minimum: 0, maximum: 1, description: "Hole or shaft allowance, mm." },
   length: { type: "number", minimum: 0, maximum: 200, description: "Under the head, mm." },
@@ -166,7 +167,7 @@ const primitiveFields = {
 
 /** What solid_new and model_build's base take: a primitive's kind and sizes, stood centred on Z = 0. */
 const solidFields = (() => {
-  const { origin: _origin, centre: _centre, ...rest } = primitiveFields;
+  const { origin: _origin, centre: _centre, seat: _seat, ...rest } = primitiveFields;
   return rest;
 })();
 

@@ -28,8 +28,9 @@ import type { EdgeFilter } from "../model-tree";
 import { SCREWS, screwOf } from "../model-hole";
 import { holePointsSentence, refusedHole } from "../sketch/holes.ts";
 import { GEAR_DEFAULTS, gearRefusal, isBoreShape, type BoreShape, type GearFields } from "../model-gear";
-import { heatRow, ISO_273, isPartKind, partProblem, partRowText, springRowText, vRow, type PartKind, type PartSpec } from "../model-part";
+import { bearingRowText, heatRow, ISO_273, isPartKind, partProblem, partRowText, springRowText, vRow, type PartKind, type PartSpec } from "../model-part";
 import { isSpringEnds, springDefaultFreeLength } from "../model-spring";
+import { bearingRow } from "../model-bearing";
 import { gearAt, nearestVerdict, verdictSentence, type WorldGear } from "../gear-pair";
 import { gearOf, isPrimitiveKind, primitiveBounds, primitiveMesh, primitiveSpec, type PrimitiveKind, type PrimitiveSpec } from "../model-primitive";
 import { FEATURE_CHOICE_DEFAULTS, featureName, isFeatureTool, panelChoices, type FeatureChoices, type FeatureTool } from "../model-features";
@@ -664,21 +665,25 @@ export function mountModelChrome(next: ModelChromeHooks) {
     if (ev.target instanceof HTMLElement && (ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind")) {
       syncFields();
       refreshGhost();
+      keepNewSolidInView();
       refreshApply();
       refreshNote();
       hooks?.paramsChanged();
       return;
     }
-    // A part's kind, nominal, fit, article, section, hollow, or spring selects change the row, the fields and the ghost at once.
-    if (ev.target instanceof HTMLElement && (ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection" || ev.target.id === "modelPartEnds" || ev.target.id === "modelPartHand" || ev.target.id === "modelPartPrintMode")) {
+    // A part's kind, nominal, fit, article, section, hollow, spring, or bearing selects change the row, the fields and the ghost at once.
+    if (ev.target instanceof HTMLElement && (ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection" || ev.target.id === "modelPartEnds" || ev.target.id === "modelPartHand" || ev.target.id === "modelPartPrintMode" || ev.target.id === "modelPartBearingSize" || ev.target.id === "modelPartShields" || ev.target.id === "modelPartCage" || ev.target.id === "modelPartSeat" || ev.target.id === "modelPartSeatFit")) {
       if (ev.target.id === "modelPartKind") onPartKind();
       if (ev.target.id === "modelPartArticle") onHeatArticle();
       if (ev.target.id === "modelPartHoleFor") onHoleFor();
       if (ev.target.id === "modelPartSection") onVSection();
       if (ev.target.id === "modelPartEnds") syncSpringDefaultFree();
       if (ev.target.id === "modelPartPrintMode") onSpringPrintMode();
+      if (ev.target.id === "modelPartBearingSize") onBearingSize();
+      if (ev.target.id === "modelPartShields") onBearingShields();
       syncFields();
       refreshGhost();
+      keepNewSolidInView();
       refreshApply();
       refreshNote();
       hooks?.paramsChanged();
@@ -729,7 +734,7 @@ export function mountModelChrome(next: ModelChromeHooks) {
     }
     if (tool === "measure" && (typed === "modelAx" || typed === "modelAy" || typed === "modelAz" || typed === "modelBx" || typed === "modelBy" || typed === "modelBz")) refreshNote();
     // A box or the screw list changes on `change`, all at once.
-    if (ev.target instanceof HTMLElement && (HOLE_CHOICES.has(ev.target.id) || ev.target.id === "modelShellClosed" || ev.target.id === "modelChamferFlip" || ev.target.id === "modelFilletVariable" || ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind" || ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection" || ev.target.id === "modelPartEnds" || ev.target.id === "modelPartHand" || ev.target.id === "modelPartPrintMode")) return;
+    if (ev.target instanceof HTMLElement && (HOLE_CHOICES.has(ev.target.id) || ev.target.id === "modelShellClosed" || ev.target.id === "modelChamferFlip" || ev.target.id === "modelFilletVariable" || ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind" || ev.target.id === "modelPartKind" || ev.target.id === "modelPartNominal" || ev.target.id === "modelShaftFit" || ev.target.id === "modelPartArticle" || ev.target.id === "modelPartHollow" || ev.target.id === "modelPartHoleFor" || ev.target.id === "modelPartSection" || ev.target.id === "modelPartEnds" || ev.target.id === "modelPartHand" || ev.target.id === "modelPartPrintMode" || ev.target.id === "modelPartBearingSize" || ev.target.id === "modelPartShields" || ev.target.id === "modelPartCage" || ev.target.id === "modelPartSeat" || ev.target.id === "modelPartSeatFit")) return;
     if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartLength" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartBore" || ev.target.id === "modelPartFreeLength" || ev.target.id === "modelPartPrintLength")) ev.target.dataset.touched = "1";
     if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartWire" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartCoils")) syncSpringDefaultFree();
     if (tool === "place") {
@@ -1197,6 +1202,18 @@ function fillEdit() {
     if (hand && panel.hand) hand.value = panel.hand;
     const printMode = document.querySelector<HTMLSelectElement>("#modelPartPrintMode");
     if (printMode && panel.partKind === "spring") printMode.value = panel.printTyped ? "typed" : "free";
+    if (panel.partKind === "bearing") {
+      const bSize = document.querySelector<HTMLSelectElement>("#modelPartBearingSize");
+      if (bSize) bSize.value = panel.nominal || "608";
+      const bShields = document.querySelector<HTMLSelectElement>("#modelPartShields");
+      if (bShields) bShields.value = panel.shields || "none";
+      const bCage = document.querySelector<HTMLInputElement>("#modelPartCage");
+      if (bCage) bCage.checked = panel.cage !== false;
+      const bSeat = document.querySelector<HTMLInputElement>("#modelPartSeat");
+      if (bSeat) bSeat.checked = !!panel.seat;
+      const bSeatFit = document.querySelector<HTMLSelectElement>("#modelPartSeatFit");
+      if (bSeatFit && panel.seat) bSeatFit.value = panel.seat;
+    }
     const holeFor = document.querySelector<HTMLSelectElement>("#modelPartHoleFor");
     if (holeFor && panel.holeFor) {
       holeFor.value = panel.holeFor;
@@ -1472,6 +1489,10 @@ function onObjectKey(ev: KeyboardEvent) {
 
 function setBoolOp(id: string) {
   paintBoolOp(id);
+  syncFields();
+  refreshGhost();
+  refreshApply();
+  refreshNote();
   hooks?.paramsChanged();
 }
 
@@ -1487,6 +1508,7 @@ function paintBoolOp(id: string) {
 function syncFields() {
   const kind = primitiveKind();
   const withMode = withObject ? "object" : "primitive";
+  syncBearingSeat();
   // --- A5. `[data-when]` is the step-edge fields, shown with Fillet and Chamfer in that mode. ---
   // A field under a gear's More that only one kind of gear takes (Shift: an external gear's).
   document.querySelectorAll<HTMLElement>("#modelPanel [data-gear-kind]:not([data-for])").forEach((node) => node.toggleAttribute("hidden", !node.dataset.gearKind!.split(" ").includes(gearKind())));
@@ -1528,7 +1550,9 @@ function syncFields() {
     const gearBoreOk = (!node.dataset.gearBore || (node.dataset.gearBore === gearBoreShape() && gearKind() === "external")) && (!node.dataset.gearKind || node.dataset.gearKind.split(" ").includes(gearKind()));
     const partOk = !node.dataset.partKind || node.dataset.partKind.split(" ").includes(partKindNow());
     const springPrintOk = !node.dataset.springPrint || node.dataset.springPrint === springPrintModeNow();
-    node.toggleAttribute("hidden", !(forOk && primOk && withOk && editOk && boreOk && shapeOk && cellOk && chamferOk && filletProfileOk && filletVarOk && whenOk && modeOk && holeOk && memberOk && fontOk && roundOk && flatOk && gearBoreOk && partOk && springPrintOk));
+    const bearingSeatOk = (!node.dataset.bearingSeat || (node.dataset.bearingSeat === "on" && bearingSeatOnNow()))
+      && !(partKindNow() === "bearing" && node.querySelector("#modelPartAllowance") && !bearingSeatOnNow());
+    node.toggleAttribute("hidden", !(forOk && primOk && withOk && editOk && boreOk && shapeOk && cellOk && chamferOk && filletProfileOk && filletVarOk && whenOk && modeOk && holeOk && memberOk && fontOk && roundOk && flatOk && gearBoreOk && partOk && springPrintOk && bearingSeatOk));
   });
   // --- A3 composite features ---
   // --- Text with real fonts: what the font picked allows, and the sample line, whenever the card shows.
@@ -1566,7 +1590,7 @@ function syncFields() {
   const partKind = partKindNow();
   setLabel("#modelPartLengthLabel", "#modelPartLength", partKind === "collar" ? "Width" : partKind === "heat-set" ? "Height" : partKind === "gt2" ? "Belt width" : "Length", partKind === "collar" ? "Collar width, mm" : partKind === "heat-set" ? "Boss height, mm" : partKind === "gt2" ? "Belt width, mm" : "Length, mm");
   setLabel("#modelPartDiameterLabel", "#modelPartDiameter", partKind === "shaft" ? "Nominal ⌀" : partKind === "heat-set" ? "Boss ⌀" : partKind === "v" ? "Datum ⌀" : partKind === "spring" ? "Mean ⌀" : "Outside ⌀", partKind === "v" ? "Datum diameter, mm" : partKind === "spring" ? "Mean coil diameter, mm" : undefined);
-  setLabel("#modelPartBoreLabel", "#modelPartBore", partKind === "collar" || partKind === "gt2" || partKind === "v" ? "Bore ⌀" : "Hole ⌀");
+  setLabel("#modelPartBoreLabel", "#modelPartBore", partKind === "collar" || partKind === "gt2" || partKind === "v" || partKind === "bearing" ? "Bore ⌀" : "Hole ⌀");
   const partDiameter = document.querySelector<HTMLInputElement>("#modelPartDiameter");
   if (partDiameter) {
     partDiameter.step = partKind === "v" ? "0.5" : "0.1";
@@ -2004,6 +2028,19 @@ function onPartKind() {
     if (printMode) printMode.value = "free";
     if (rate) rate.value = "0";
     syncSpringDefaultFree();
+  } else if (kind === "bearing") {
+    const bSize = document.querySelector<HTMLSelectElement>("#modelPartBearingSize");
+    const bShields = document.querySelector<HTMLSelectElement>("#modelPartShields");
+    const bCage = document.querySelector<HTMLInputElement>("#modelPartCage");
+    const bSeat = document.querySelector<HTMLInputElement>("#modelPartSeat");
+    const bSeatFit = document.querySelector<HTMLSelectElement>("#modelPartSeatFit");
+    if (bSize) bSize.value = "608";
+    if (bShields) bShields.value = "none";
+    if (bCage) bCage.checked = true;
+    if (bSeat) bSeat.checked = false;
+    if (bSeatFit) bSeatFit.value = "sliding";
+    if (allowance) allowance.value = "0.1";
+    onBearingSize();
   } else if (kind === "heat-set") {
     if (taper) taper.value = "0";
     if (allowance) allowance.value = "0";
@@ -2033,6 +2070,70 @@ function onPartKind() {
       holeFor.dataset.screw = "M4";
     }
   }
+}
+
+/** Fill bearing Bore ⌀, Outside ⌀, Width, Balls, and Ball ⌀ from the selected catalogue row. */
+function onBearingSize() {
+  const size = document.querySelector<HTMLSelectElement>("#modelPartBearingSize")?.value || "608";
+  if (size === "custom") return;
+  const row = bearingRow(size);
+  if (!row) return;
+  const shields = document.querySelector<HTMLSelectElement>("#modelPartShields")?.value || "none";
+  const width = shields === "both" ? row.width : (row.openWidth ?? row.width);
+  const bore = document.querySelector<HTMLInputElement>("#modelPartBore");
+  const outer = document.querySelector<HTMLInputElement>("#modelPartDiameter");
+  const wEl = document.querySelector<HTMLInputElement>("#modelPartBearingWidth");
+  const balls = document.querySelector<HTMLInputElement>("#modelPartBalls");
+  const ballD = document.querySelector<HTMLInputElement>("#modelPartBallDiameter");
+  if (bore) bore.value = String(row.bore);
+  if (outer) outer.value = String(row.outer);
+  if (wEl) wEl.value = String(width);
+  if (balls) balls.value = String(row.balls);
+  if (ballD) ballD.value = String(row.ballDiameter);
+}
+
+/** Switching Shields None ↔ Both updates Width between openWidth and ZZ width for a standard row. */
+function onBearingShields() {
+  const size = document.querySelector<HTMLSelectElement>("#modelPartBearingSize")?.value || "608";
+  const row = bearingRow(size);
+  if (!row) return;
+  const wEl = document.querySelector<HTMLInputElement>("#modelPartBearingWidth");
+  if (!wEl) return;
+  const cur = Number(wEl.value);
+  const openW = row.openWidth ?? row.width;
+  if (Math.abs(cur - row.width) <= 1e-6 || Math.abs(cur - openW) <= 1e-6) {
+    const shields = document.querySelector<HTMLSelectElement>("#modelPartShields")?.value || "none";
+    wEl.value = String(shields === "both" ? row.width : openW);
+  }
+}
+
+/** Whether Seat can run right now: Cut mode on a selected body. */
+function bearingCanSeat(): boolean {
+  if (!hooks?.solidBox()) return false;
+  if (tool !== "boolean" || withObject) return false;
+  return document.querySelector<HTMLButtonElement>("#modelCut")?.getAttribute("aria-pressed") === "true";
+}
+
+function syncBearingSeat() {
+  const seat = document.querySelector<HTMLInputElement>("#modelPartSeat");
+  const wrap = document.querySelector<HTMLElement>("#modelPartSeatWrap");
+  if (!seat || !wrap) return;
+  const ok = bearingCanSeat();
+  seat.disabled = !ok;
+  if (!ok) seat.checked = false;
+  wrap.classList.toggle("is-disabled", !ok);
+  const tip = ok
+    ? "Cut a stepped bearing housing (ISO 286 pocket + inner-ring through bore) instead of the bearing."
+    : !hooks?.solidBox()
+      ? "Select the body to cut the seat into."
+      : "Switch to Boolean → Cut to cut a bearing seat.";
+  wrap.dataset.tip = tip;
+  seat.dataset.tip = tip;
+}
+
+function bearingSeatOnNow(): boolean {
+  const seat = document.querySelector<HTMLInputElement>("#modelPartSeat");
+  return !!seat && !seat.disabled && seat.checked;
 }
 
 /** The article's boss and height, while those fields are still the row's. */
@@ -2117,6 +2218,38 @@ function partFields(): PartSpec {
     const rate = num("#modelPartRate");
     if (rate !== 0) spec.rate = rate;
   }
+  if (kind === "bearing") {
+    const size = document.querySelector<HTMLSelectElement>("#modelPartBearingSize")?.value || "608";
+    const shields = document.querySelector<HTMLSelectElement>("#modelPartShields")?.value || "none";
+    const cage = document.querySelector<HTMLInputElement>("#modelPartCage")?.checked ?? true;
+    const bore = num("#modelPartBore");
+    const outer = num("#modelPartDiameter");
+    const width = num("#modelPartBearingWidth");
+    const balls = num("#modelPartBalls");
+    const ballD = num("#modelPartBallDiameter");
+    const row = size === "custom" ? undefined : bearingRow(size);
+    const defaultW = row ? (shields === "both" ? row.width : (row.openWidth ?? row.width)) : width;
+    const matchesRow = !!row
+      && Math.abs(bore - row.bore) <= 1e-6
+      && Math.abs(outer - row.outer) <= 1e-6
+      && Math.abs(width - defaultW) <= 1e-6
+      && Math.abs(balls - row.balls) <= 1e-6
+      && Math.abs(ballD - row.ballDiameter) <= 1e-6;
+    spec.nominal = matchesRow ? row!.name : "custom";
+    if (!matchesRow) {
+      spec.bore = bore;
+      spec.diameter = outer;
+      spec.height = width;
+      spec.balls = balls;
+      spec.ballDiameter = ballD;
+    }
+    spec.shields = shields;
+    spec.cage = cage;
+    if (bearingSeatOnNow()) {
+      spec.seat = document.querySelector<HTMLSelectElement>("#modelPartSeatFit")?.value || "sliding";
+      spec.allowance = num("#modelPartAllowance");
+    }
+  }
   if (kind === "heat-set") {
     spec.article = document.querySelector<HTMLSelectElement>("#modelPartArticle")?.value || "RX-M3x5,7";
     spec.diameter = num("#modelPartDiameter");
@@ -2161,7 +2294,9 @@ function paintPartNote() {
   const fields = partFields();
   row.textContent = fields.partKind === "spring"
     ? springRowText(fields)
-    : partRowText(fields.partKind ?? "", fields.nominal ?? "M6", fields.article, fields.holeFor, fields.section, fields.diameter, fields.grooves);
+    : fields.partKind === "bearing"
+      ? bearingRowText(fields)
+      : partRowText(fields.partKind ?? "", fields.nominal ?? "M6", fields.article, fields.holeFor, fields.section, fields.diameter, fields.grooves);
   if (fields.partKind === "spring") syncSpringCurrentLengthButton();
 }
 
@@ -2938,6 +3073,10 @@ function onHandleDrag(drag: HandleDrag) {
       if (el) el.dataset.touched = "1";
     }
     if (field === "modelPartWire" || field === "modelPartDiameter" || field === "modelPartCoils") syncSpringDefaultFree();
+    if (partKindNow() === "bearing" && (field === "modelPartDiameter" || field === "modelPartBearingWidth")) {
+      const bSize = document.querySelector<HTMLSelectElement>("#modelPartBearingSize");
+      if (bSize) bSize.value = "custom";
+    }
   }
   document.querySelector("#modelPanel")?.dispatchEvent(new Event("input", { bubbles: true }));
   if (tool === "measure") refreshNote();

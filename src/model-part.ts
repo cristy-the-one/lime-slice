@@ -70,6 +70,8 @@ export interface PartFields {
   clearance?: number;
   /** Bearing ball/cage orbit phase, degrees. */
   phase?: number;
+  /** Bearing seat housing cut fit: running, sliding, or press. */
+  seat?: ShaftFit;
 }
 
 /** What the kernel stores on a part, plus `height` (0 is a fastener's table row, or a fitting's default length). */
@@ -111,6 +113,7 @@ export interface PartSpec {
   ballDiameter?: number;
   clearance?: number;
   phase?: number;
+  seat?: string;
   height: number;
 }
 
@@ -292,13 +295,15 @@ export const HEAT_ROWS: readonly HeatRow[] = [
 export const HEAT_DEFAULT = "RX-M3x5,7";
 
 /**
- * Mean diametral clearance of `lime_recipe::horology::shaft`, the ISO 286 rows the crate publishes
- * (to 3, 6, 10, 18, else). The kernel calls the crate. This copy is only the ghost's box.
+ * Mean diametral clearance of `lime_recipe::horology::fit_clearance`, the ISO 286-2:2010 rows the
+ * crate publishes (to 3, 6, 10, 18, 30, and 50 mm): Running H9/d9, Sliding H7/h6, Press H7/p6.
+ * The kernel calls the crate. This copy is used for ghosts and live UI sizing and tested against
+ * `lime-recipe` in unit tests.
  */
-const SHAFT_CLEARANCE: Record<ShaftFit, readonly number[]> = {
-  running: [0.045, 0.06, 0.076, 0.093, 0.117],
-  sliding: [0.008, 0.01, 0.012, 0.0145, 0.017],
-  press: [-0.004, -0.01, -0.012, -0.0145, -0.018],
+export const ISO_286_CLEARANCE: Record<ShaftFit, readonly [number, number, number, number, number, number]> = {
+  running: [0.045, 0.06, 0.076, 0.093, 0.117, 0.142],
+  sliding: [0.008, 0.01, 0.012, 0.0145, 0.017, 0.0205],
+  press: [-0.004, -0.01, -0.012, -0.0145, -0.018, -0.0215],
 };
 
 const TABLES: Record<"nut" | "socket" | "hex" | "washer", string> = {
@@ -325,11 +330,23 @@ export function heatRow(article: string | undefined): HeatRow | undefined {
   return HEAT_ROWS.find((row) => row.article === name);
 }
 
-/** Printed shaft diameter, or null outside 0 to 30 mm, as `horology::shaft` returns. */
+/** Mean ISO 286-2:2010 diametral clearance for nominal sizes over 0 to 50 mm, or null outside. */
+export function fitClearance(nominal: number, fit: ShaftFit): number | null {
+  if (!(nominal > 0 && nominal <= 50)) return null;
+  const row = nominal <= 3 ? 0 : nominal <= 6 ? 1 : nominal <= 10 ? 2 : nominal <= 18 ? 3 : nominal <= 30 ? 4 : 5;
+  return ISO_286_CLEARANCE[fit][row]!;
+}
+
+/** Printed hole diameter for a steel part of `nominal` (0 to 50 mm), as `horology::hole` returns. */
+export function holeDiameter(nominal: number, fit: ShaftFit, allowance: number): number | null {
+  const clearance = fitClearance(nominal, fit);
+  return clearance === null ? null : nominal + clearance + allowance;
+}
+
+/** Printed shaft diameter, or null outside 0 to 50 mm, as `horology::shaft` returns. */
 export function shaftDiameter(nominal: number, fit: ShaftFit, allowance: number): number | null {
-  if (!(nominal > 0 && nominal <= 30)) return null;
-  const row = nominal <= 3 ? 0 : nominal <= 6 ? 1 : nominal <= 10 ? 2 : nominal <= 18 ? 3 : 4;
-  return nominal - SHAFT_CLEARANCE[fit][row]! - allowance;
+  const clearance = fitClearance(nominal, fit);
+  return clearance === null ? null : nominal - clearance - allowance;
 }
 
 function formatTenth(tenths: number): string {
@@ -448,7 +465,7 @@ function fittingProblem(spec: PartSpec, kind: PartKind): string | null {
     if (!(Number.isFinite(allowance) && allowance >= 0 && allowance <= 0.5)) return "The allowance is from 0 to 0.5 mm.";
     if (fit !== "" && !isShaftFit(fit)) return "The fit is running, sliding, or press.";
     const named = (fit === "" ? "sliding" : fit) as ShaftFit;
-    if (shaftDiameter(nominal, named, allowance) === null) return "A printed shaft is only defined over 0 to 30 mm.";
+    if (!(nominal > 0 && nominal <= 30) || shaftDiameter(nominal, named, allowance) === null) return "A printed shaft is only defined over 0 to 30 mm.";
     if (!(nominal >= 2 && nominal <= 30)) return "A shaft's nominal diameter is from 2 to 30 mm.";
     return null;
   }
@@ -683,10 +700,11 @@ function springProblem(spec: PartSpec): string | null {
   return "reason" in res ? res.reason : null;
 }
 
-/** Stray fields and ball bearing validation (docs/plan-bearings.md §2 B3). */
+/** Stray fields and ball bearing validation (docs/plan-bearings.md §2 B3 & §5 B8). */
 function bearingProblem(spec: PartSpec): string | null {
   if (spec.length !== undefined) return "A ball bearing's width is its height.";
-  if (spec.allowance !== undefined) return "A ball bearing has no allowance.";
+  const seatRaw = spec.seat?.trim() ?? "";
+  if (spec.allowance !== undefined && seatRaw.length === 0) return "A ball bearing has no allowance.";
   const headSet = (value: number | undefined) => value !== undefined && value !== 0;
   if (headSet(spec.headDiameter)) return "Only a socket screw takes a head diameter.";
   if (headSet(spec.headHeight)) return "Only a socket screw takes a head height.";
@@ -709,7 +727,18 @@ function bearingProblem(spec: PartSpec): string | null {
     clearance: spec.clearance,
     phase: spec.phase,
   });
-  return "reason" in res ? res.reason : null;
+  if ("reason" in res) return res.reason;
+  if (seatRaw.length > 0) {
+    if (!isShaftFit(seatRaw)) return "Bearing seat fit is running, sliding, or press.";
+    const allowance = spec.allowance ?? 0;
+    if (!Number.isFinite(allowance) || allowance < 0 || allowance > 1) {
+      return "Bearing seat allowance must be between 0 and 1 mm.";
+    }
+    if (holeDiameter(res.outer, seatRaw, allowance) === null) {
+      return "Bearing seat fit covers outer diameters up to 50 mm.";
+    }
+  }
+  return null;
 }
 
 /** The sentence a part is refused with, or null when the kernel can build it. */
@@ -724,6 +753,7 @@ export function partProblem(spec: PartSpec): string | null {
     if (spec.ballDiameter !== undefined) return "Only a ball bearing takes a ball diameter.";
     if (spec.clearance !== undefined) return "Only a ball bearing takes a clearance.";
     if (spec.phase !== undefined) return "Only a ball bearing takes a phase.";
+    if (textSet(spec.seat)) return "Only a ball bearing takes a seat fit.";
   }
   if (kind !== "spring") {
     if (spec.wire !== undefined) return "Only a spring takes a wire diameter.";
@@ -1023,6 +1053,11 @@ export function partLabel(spec: PartSpec): string {
       phase: spec.phase,
     });
     if ("reason" in res) return "Ball bearing";
+    const seatFit = spec.seat?.trim();
+    if (seatFit && isShaftFit(seatFit)) {
+      const tag = res.name !== "custom" ? res.name : `⌀${formatMm(res.outer)}×${formatMm(res.width)}`;
+      return `Bearing ${tag} seat (${seatFit})`;
+    }
     return res.name !== "custom"
       ? `Bearing ${res.name} (${formatMm(res.bore)}×${formatMm(res.outer)}×${formatMm(res.width)})`
       : `Bearing ⌀${formatMm(res.bore)} / ⌀${formatMm(res.outer)} × ${formatMm(res.width)}`;
@@ -1118,9 +1153,18 @@ export function bearingRowText(spec: PartSpec): string {
   });
   if ("reason" in res) return "";
   const kin = bearingKinematics(res);
-  const tag = res.name !== "custom" ? res.name : "Custom";
+  const tag = res.name;
   const srcNote = res.source === "derived" ? " · derived" : "";
-  return `${tag} · ${formatMm(res.bore)} × ${formatMm(res.outer)} × ${formatMm(res.width)} · ${res.balls} balls ⌀${res.ballDiameter.toFixed(3)} · pitch ⌀${formatMm(kin.pitchDiameter)} · cage ${kin.cageRatioInner.toFixed(2)}× shaft · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×${srcNote}`;
+  const seatFit = spec.seat?.trim();
+  let seatNote = "";
+  if (seatFit && isShaftFit(seatFit)) {
+    const pocketD = holeDiameter(res.outer, seatFit, spec.allowance ?? 0);
+    if (pocketD !== null) {
+      const boreD = Math.min(2 * kin.innerShoulderR + 1, res.outer - 1);
+      seatNote = ` · seat ⌀${pocketD.toFixed(2)} × ${formatMm(res.width)} (bore ⌀${boreD.toFixed(2)})`;
+    }
+  }
+  return `${tag} · ${formatMm(res.bore)} × ${formatMm(res.outer)} × ${formatMm(res.width)} · ${res.balls} balls ⌀${res.ballDiameter.toFixed(3)} · pitch ⌀${formatMm(kin.pitchDiameter)} · cage ${kin.cageRatioInner.toFixed(2)}× shaft · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×${srcNote}${seatNote}`;
 }
 
 function num(value: unknown): number | undefined {
@@ -1166,6 +1210,7 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
     ballDiameter: num(input.ballDiameter),
     clearance: num(input.clearance),
     phase: num(input.phase),
+    seat: typeof input.seat === "string" ? input.seat : undefined,
     size: input.partKind === "plate" || input.partKind === "bracket"
       ? [num(input.dx) ?? 0, num(input.dy) ?? 0, num(input.dz) ?? 0]
       : undefined,
@@ -1209,6 +1254,8 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
     if (spec.ballDiameter !== undefined) fields.ballDiameter = spec.ballDiameter;
     if (spec.clearance !== undefined) fields.clearance = spec.clearance;
     if (spec.phase !== undefined) fields.phase = spec.phase;
+    const seatFit = spec.seat?.trim();
+    if (seatFit && isShaftFit(seatFit)) fields.seat = seatFit;
   }
   if (spec.holeFor && spec.holeFor.trim().length > 0) fields.holeFor = spec.holeFor.trim();
   if (spec.holes !== undefined) fields.holes = spec.holes;

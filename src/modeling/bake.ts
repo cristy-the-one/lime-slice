@@ -1135,6 +1135,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     const booleanOp = spec.op === "fuse" || spec.op === "common" ? spec.op : "cut";
     const local = primitiveFrom(spec, "box");
     if ("reason" in local) return local;
+    if (booleanOp !== "cut" && local.seat) return { reason: "A bearing seat is a cut: use Boolean → Cut." };
     const solid = planePrimitive(local, ctx.plane);
     const op = toSolidOp({ kind: "boolean", op: booleanOp, ...solid, merge: true }, ctx.pose);
     // A tool placed by centre already says where its middle goes: turnEcho has no note for it. cleanOp drops the mark.
@@ -1143,6 +1144,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
   if (kind === "root") {
     const local = primitiveFrom(spec, "box");
     if ("reason" in local) return local;
+    if (local.seat) return { reason: "A bearing seat is a cut: use Boolean → Cut." };
     const solid = rootSpec(local);
     const op: ModelOp = { kind: "root", ...solid };
     return { op, typed: { kind: "root", ...solid } };

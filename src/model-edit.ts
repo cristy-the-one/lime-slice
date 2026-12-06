@@ -14,6 +14,7 @@ import type { BoreShape } from "./model-gear.ts";
 import type { PrimitiveKind, PrimitiveSpec } from "./model-primitive.ts";
 import { heatRow, isPartKind, isShaftFit, vRow, type PartKind } from "./model-part.ts";
 import { resolveSpring } from "./model-spring.ts";
+import { resolveBearing } from "./model-bearing.ts";
 import { thenPose, type Affine } from "./model-space.ts";
 import { fromSolidOp } from "./model-solid-op.ts";
 import { storedEdgeStep } from "./model-edge-step.ts";
@@ -332,6 +333,10 @@ export interface EditPanel {
   hand?: string;
   printTyped?: boolean;
   freeDefault?: boolean;
+  /** Bearing selects: shields, cage, seat fit (when cutting a seat). */
+  shields?: string;
+  cage?: boolean;
+  seat?: string;
   /**
    * A split's base axis, and whether its normal is that axis turned around: a face split on a face that points down an
    * axis keeps the other side, which the panel's X, Y and Z cannot say on their own.
@@ -399,20 +404,37 @@ export function draftPanelOp(
 }
 
 /** The panel's choices that are not numbers: a polygon's Flats or Corners, a gear's bore shape. */
-function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape" | "ring" | "rack" | "partKind" | "nominal" | "fit" | "article" | "hollow" | "holeFor" | "section" | "ends" | "hand" | "printTyped" | "freeDefault"> {
+function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape" | "ring" | "rack" | "partKind" | "nominal" | "fit" | "article" | "hollow" | "holeFor" | "section" | "ends" | "hand" | "printTyped" | "freeDefault" | "shields" | "cage" | "seat"> {
   if (spec.primitive === "polygon") return { flats: spec.flats ?? false };
   if (spec.primitive === "gear") return { boreShape: spec.boreShape ?? "round", ...(spec.internal ? { ring: true } : {}), ...(spec.rack ? { rack: true } : {}) };
   if (spec.primitive === "part") {
     const partKind = isPartKind(spec.partKind) ? spec.partKind : "nut";
+    const bearingRes = partKind === "bearing"
+      ? resolveBearing({
+          nominal: spec.nominal,
+          bore: spec.bore,
+          diameter: spec.diameter,
+          width: spec.height > 0 ? spec.height : undefined,
+          variant: spec.variant,
+          shields: spec.shields,
+          cage: spec.cage,
+          balls: spec.balls,
+          ballDiameter: spec.ballDiameter,
+          clearance: spec.clearance,
+          phase: spec.phase,
+        })
+      : null;
+    const bearingName = bearingRes && !("reason" in bearingRes) ? bearingRes.name : (spec.nominal || "608");
     return {
       partKind,
-      nominal: spec.nominal || "M6",
+      nominal: partKind === "bearing" ? bearingName : (spec.nominal || "M6"),
       ...(partKind === "shaft" ? { fit: isShaftFit(spec.fit) ? spec.fit : "sliding" } : {}),
       ...(partKind === "heat-set" ? { article: spec.article || "RX-M3x5,7" } : {}),
       ...(partKind === "spacer" ? { hollow: spec.hollow !== false } : {}),
       ...(partKind === "plate" || partKind === "bracket" ? { holeFor: spec.holeFor || "M4" } : {}),
       ...(partKind === "v" ? { section: vRow(spec.section)?.section ?? "SPZ" } : {}),
       ...(partKind === "spring" ? { ends: spec.ends || "closed-ground", hand: spec.hand || "right", printTyped: typeof spec.printLength === "number", freeDefault: spec.freeLength === undefined } : {}),
+      ...(partKind === "bearing" ? { shields: spec.shields || "none", cage: spec.cage !== false, ...(spec.seat ? { seat: spec.seat } : {}) } : {}),
     };
   }
   return {};
@@ -619,6 +641,34 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
           modelPartFreeLength: freeLength,
           modelPartPrintLength: printLength,
           modelPartRate: spec.rate ?? 0,
+        };
+      }
+      if (kind === "bearing") {
+        const res = resolveBearing({
+          nominal: spec.nominal,
+          bore: spec.bore,
+          diameter: spec.diameter,
+          width: spec.height > 0 ? spec.height : undefined,
+          variant: spec.variant,
+          shields: spec.shields,
+          cage: spec.cage,
+          balls: spec.balls,
+          ballDiameter: spec.ballDiameter,
+          clearance: spec.clearance,
+          phase: spec.phase,
+        });
+        const bore = !("reason" in res) ? res.bore : (spec.bore ?? 8);
+        const outer = !("reason" in res) ? res.outer : (spec.diameter ?? 22);
+        const width = !("reason" in res) ? res.width : (spec.height > 0 ? spec.height : 7);
+        const balls = !("reason" in res) ? res.balls : (spec.balls ?? 7);
+        const ballDiameter = !("reason" in res) ? res.ballDiameter : (spec.ballDiameter ?? 3.969);
+        return {
+          modelPartBore: bore,
+          modelPartDiameter: outer,
+          modelPartBearingWidth: width,
+          modelPartBalls: balls,
+          modelPartBallDiameter: ballDiameter,
+          modelPartAllowance: spec.allowance ?? 0.1,
         };
       }
       if (kind === "heat-set") {

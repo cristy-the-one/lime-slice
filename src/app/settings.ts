@@ -1,5 +1,7 @@
 import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Plus, RotateCw, createElement, type IconNode } from "lucide";
 import { SHEET_OBJECT_NOTE } from "../model-sheet";
+import { pathTo } from "../model-tree";
+import { modelTrees } from "./model-trees";
 import { fx } from "./fx";
 import { assemblyClashes, assemblyView, liveAssemblies } from "./assemblies.ts";
 import { modelExportReason } from "./export-availability.ts";
@@ -868,6 +870,22 @@ export function refreshObjectList() {
   setHtml(slot, html`${objectListHtml()}`);
 }
 
+const BEARING_OBJECT_NOTE = "Bearings are usually bought: hide it from the print by deleting it from the print layout.";
+
+function isBearingObject(modelTreeKey: string | undefined): boolean {
+  if (!modelTreeKey) return false;
+  const tree = modelTrees.get(modelTreeKey);
+  if (!tree) return false;
+  let bearing = tree.root.kind === "primitive" && tree.root.solid.primitive === "part" && tree.root.solid.partKind === "bearing";
+  for (const id of pathTo(tree, tree.current)) {
+    const op = tree.nodes.get(id)?.op;
+    if (op?.kind === "root") {
+      bearing = op.primitive === "part" && op.partKind === "bearing";
+    }
+  }
+  return bearing;
+}
+
 const EYE_OPEN = raw(`<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>`);
 const EYE_SHUT = raw(`<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" opacity=".55"/><path d="M2.5 13.5l11-11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`);
 
@@ -885,6 +903,7 @@ function objectListHtml(): Html | "" {
     const marks = objectMarks(obj);
     const splitNote: string | null = fx.exportSplitNote?.(obj.id) ?? null;
     const sheetNote = obj.sheet ? SHEET_OBJECT_NOTE : null;
+    const bearingNote = isBearingObject(obj.modelTree) ? BEARING_OBJECT_NOTE : null;
     // --- Print transitions (decision 5): steps made for another pose, with Re-aim and Keep.
     const stale: { text: string } | null = fx.transitionStaleNote?.(obj.id) ?? null;
     const selected = obj.id === state.plate.selectedId;
@@ -927,6 +946,7 @@ function objectListHtml(): Html | "" {
         </div>
         ${splitNote ? html`<p class="obj-split">${splitNote}</p>` : ""}
         ${sheetNote ? html`<p class="obj-split obj-sheet" data-sheet="true">${sheetNote}</p>` : ""}
+        ${bearingNote ? html`<p class="obj-split obj-bearing" data-bearing="true">${bearingNote}</p>` : ""}
         ${stale ? html`<div class="obj-stale" role="status" data-transition-stale="${obj.id}"><p>${stale.text}</p><div class="obj-stale-actions"><button class="btn" type="button" data-transition-reaim="${obj.id}" data-tip="Open Model and rebuild these steps with the build direction of this pose">Re-aim</button><button class="btn" type="button" data-transition-keep="${obj.id}" data-tip="Keep them as they are, made for the other pose">Keep</button></div></div>` : ""}
       </div>`;
   };
