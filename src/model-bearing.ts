@@ -135,6 +135,10 @@ export interface BearingKinematics {
   ballPitchRad: number;
 }
 
+function minRingWall(variant: BearingVariant): number {
+  return variant === "print" ? 0.35 : 0.2;
+}
+
 /** Resolve and validate bearing parameters, matching `crates/lime-model-occt/src/tree/part.rs` exactly. */
 export function resolveBearing(input: BearingInput = {}): BearingParams | { reason: string } {
   const variantStr = (input.variant ?? "").trim() || "reference";
@@ -191,7 +195,7 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
   if (!Number.isFinite(ballDiameter) || ballDiameter < 0.5) {
     return { reason: "Ball diameter must be at least 0.5 mm." };
   }
-  const minWall = 0.35;
+  const minWall = minRingWall(variantStr);
   if ((radialSpan - ballDiameter) * 0.5 < minWall - 1e-6) {
     const maxBall = Math.floor((radialSpan - 2 * minWall) * 1000) / 1000;
     return { reason: `Balls of ${ballDiameter.toFixed(3)} mm leave less than ${minWall} mm of ring wall: use at most ${maxBall.toFixed(3)} mm.` };

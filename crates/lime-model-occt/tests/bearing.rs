@@ -263,6 +263,8 @@ fn reference_bearing_608_and_6202_geometry_and_timing() {
         ("608", 8.0, 22.0, 7.0, 7usize, 3.969),
         ("6202", 15.0, 35.0, 11.0, 8usize, 5.953),
         ("MR63", 3.0, 6.0, 2.0, 8usize, 0.800),
+        ("MR74", 4.0, 7.0, 2.0, 8usize, 1.000),
+        ("MR85", 5.0, 8.0, 2.0, 8usize, 1.000),
     ] {
         // Build WITHOUT cage first: verify exact box, volume within 0.5%, and ball-to-groove contact within 0.01 mm.
         let key_nocage = format!("b-{name}-nocage");

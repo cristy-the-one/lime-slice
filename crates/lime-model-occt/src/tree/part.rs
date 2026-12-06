@@ -2189,7 +2189,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     if !ball_d.is_finite() || ball_d < 0.5 {
         return Err("Ball diameter must be at least 0.5 mm.".into());
     }
-    let min_wall = 0.35;
+    let min_wall = if variant == "print" { 0.35 } else { 0.2 };
     if (radial_span - ball_d) * 0.5 < min_wall - 1e-6 {
         let max_ball = ((radial_span - 2.0 * min_wall) * 1000.0).floor() / 1000.0;
         return Err(format!(
@@ -2479,6 +2479,8 @@ mod bearing_tests {
             ("608", 8.0, 22.0, 7.0, 3.969),
             ("6202", 15.0, 35.0, 11.0, 5.953),
             ("MR63", 3.0, 6.0, 2.0, 0.800),
+            ("MR74", 4.0, 7.0, 2.0, 1.000),
+            ("MR85", 5.0, 8.0, 2.0, 1.000),
         ] {
             let solid = Solid {
                 primitive: Primitive::Part,
