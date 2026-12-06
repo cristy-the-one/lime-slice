@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import needleFrequencies from "../crates/lime-model-occt/tests/fixtures/needle-frequencies.json" with { type: "json" };
 import kernelLayouts from "../crates/lime-model-occt/tests/fixtures/bearing-layouts.json" with { type: "json" };
 import {
   NEEDLE_BEARING_TABLE,
@@ -514,6 +515,19 @@ for (const fx of ballFixtures) {
     assert.equal(p.form, form);
   }
   assert.equal(NEEDLE_BEARING_TABLE.length, 10);
+  assert.equal(needleFrequencies.length, 12);
+  for (const reading of needleFrequencies) {
+    const p = resolveBearing({ rolling: "needle", nominal: reading.nominal });
+    assert.ok(!("reason" in p), JSON.stringify(p));
+    const kin = bearingKinematics(p);
+    assert.equal(p.elementDiameter, reading.usedDiameter);
+    assert.equal(p.elementCount, reading.bpfo + reading.bpfi);
+    assert.ok(Math.abs(kin.ftfOrder-reading.ftf)<0.002, `${reading.nominal} FTF`);
+    assert.ok(Math.abs(kin.bpfoOrder-reading.bpfo)<0.002, `${reading.nominal} BPFO`);
+    assert.ok(Math.abs(kin.bpfiOrder-reading.bpfi)<0.002, `${reading.nominal} BPFI`);
+    assert.ok(!p.derived!.includes("elementDiameter") && !p.derived!.includes("elementCount"));
+    console.log(`needle ${reading.nominal}: FTF ${kin.ftfOrder.toFixed(6)}, BPFO ${kin.bpfoOrder.toFixed(6)}, BPFI ${kin.bpfiOrder.toFixed(6)}, Dw ${reading.unsnappedDiameter.toFixed(9)} -> ${p.elementDiameter}, snapped ${reading.snapped}`);
+  }
   assert.equal(needleRow("RNA4900"), needleRow("NA4900"));
   for (const row of NEEDLE_BEARING_TABLE) {
     for (const form of row.forms!) {
@@ -570,6 +584,14 @@ for (const fx of ballFixtures) {
     console.log(`needle ${fx.name}: ghost matches kernel fixture; box ${p.outer} x ${p.outer} x ${p.width}; pitch ${bearingPitchDiameter(p)}; through bore ${Math.min(2*innerLandRadius(p)+1,p.outer-1)}; default ${defaultBearingSeatFit(p)}`);
   }
   assert.equal(bearingRowText({ partKind:"bearing", rolling:"needle", nominal:"HK0810", height:0 }), "HK0810 · 8 × 12 × 10 · 12 needles ⌀1.5 × 8.8 · runs on a ⌀8 shaft · pitch ⌀9.5 · cage 0.42× shaft · BPFO 5.05× · BPFI 6.95× · derived");
+}
+
+// The calibrated B12 coefficient reproduces the original three sourced HK counts for custom sizes.
+for (const [bore, diameter, expected] of [[8,12,12],[10,14,15],[12,16,18]]) {
+  const p = resolveBearing({ rolling: "needle", nominal: "custom", bore, diameter, width: 10 });
+  assert.ok(!("reason" in p), JSON.stringify(p));
+  assert.equal(p.elementDiameter, 1.5);
+  assert.equal(p.elementCount, expected);
 }
 
 // A small custom shaft needs the chord limit as well as B11's circumference bound.

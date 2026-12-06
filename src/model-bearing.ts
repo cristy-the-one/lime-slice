@@ -57,6 +57,10 @@ export interface BearingRow {
   readonly derived?: readonly string[];
   readonly cupWall?: number;
   readonly frequencies?: { ftf: number; bpfo: number; bpfi: number };
+  readonly frequencySources?: readonly {
+    designation: string; ftf: number; bpfo: number; bpfi: number;
+    unsnappedDiameter: number; usedDiameter: number; snapped: boolean; url: string;
+  }[];
   readonly source: string;
 }
 
@@ -1040,7 +1044,7 @@ export function needleRow(name: string | undefined): BearingRow | undefined {
   const key = named ? `${named.form === "hk" ? "HK" : "NA"}${named.size}` : (name ?? "").trim().toUpperCase();
   return NEEDLE_BEARING_TABLE.find(row => row.name === key);
 }
-/** ISO 3096:2018 table 1 diameters, mm. */
+/** ISO 3096:2018 table 2 preferred diameters, mm. */
 export function derivedNeedleDiameter(available: number): number {
   return [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6].filter(d => d <= available + 1e-9).at(-1) ?? 0;
 }
@@ -1072,7 +1076,7 @@ function resolveNeedle(input: BearingInput): BearingParams | { reason: string } 
   if (!Number.isFinite(outer) || outer < bore + 2 - 1e-9 || outer > 500) return fail(`Bearing outer diameter must be at least ${(bore + 2).toFixed(1)} mm and at most 500 mm.`);
   if (!Number.isFinite(width) || width < 1.5 || width > 200) return fail("Bearing width must be between 1.5 and 200 mm.");
   const fromRow = !custom && input.bore === undefined && input.diameter === undefined;
-  const fw = form !== "na" ? bore : fromRow ? row.racewayDiameter! : bore + 2 * (row.racewayDiameter! - row.bore) / 2;
+  const fw = form !== "na" ? bore : fromRow ? row.racewayDiameter! : bore + row.racewayDiameter! - row.bore;
   const t = form === "hk" ? row.cupWall! : 1;
   const typedD = input.elementDiameter !== undefined && input.elementDiameter > 0;
   const dw = typedD ? input.elementDiameter! : fromRow ? row.elementDiameter : derivedNeedleDiameter((outer - fw) / 2 - t);
@@ -1090,7 +1094,7 @@ function resolveNeedle(input: BearingInput): BearingParams | { reason: string } 
   // needles apart when a custom shaft is small compared with Dw.
   const maxFull = Math.min(Math.floor(Math.PI * pitchDiameter / (dw + 0.02)), Math.floor(Math.PI / Math.asin(Math.min(1, (dw + 0.02) / pitchDiameter))));
   const maxCount = cage ? Math.floor(Math.PI * pitchDiameter * 0.9 / dw) : maxFull;
-  const count = input.elementCount ?? (!cage ? maxCount : fromRow && !typedD ? row.elementCount : Math.floor(Math.PI * pitchDiameter * 0.85 / dw));
+  const count = input.elementCount ?? (!cage ? maxCount : fromRow && !typedD ? row.elementCount : Math.floor(Math.PI * pitchDiameter * 0.64 / dw));
   if (!Number.isFinite(count) || count !== Math.round(count)) return fail("Bearing needle count must be a whole number.");
   if (count < 3) return fail("A needle bearing needs at least 3 needles.");
   if (count > maxCount) return fail(`At most ${maxCount} needles of ${dw.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle ${cage ? "with a cage" : "without a cage"}.`);

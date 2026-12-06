@@ -3301,7 +3301,7 @@ fn build_needle_bearing(solid: &Solid) -> Result<Shape, String> {
         } else if from_row && !typed_d {
             f64::from(row.element_count)
         } else {
-            (std::f64::consts::PI * pitch * 0.85 / dw).floor()
+            (std::f64::consts::PI * pitch * 0.64 / dw).floor()
         }
     });
     if !count_f.is_finite() || (count_f - count_f.round()).abs() > 1e-9 {
@@ -3895,10 +3895,10 @@ mod roller_tests {
         for row in bearing_table().iter().filter(|r| r.rolling == "needle") {
             assert!(row.outer <= 50.0);
             let fw = row.raceway_diameter.unwrap();
-            let t = row.cup_wall.unwrap_or(1.0);
+            let t = (row.outer - fw) / 2.0 - row.element_diameter;
             let dw = derived_needle_diameter((row.outer - fw) / 2.0 - t);
             let lw = ((row.width - 2.4 * t + 1e-9) * 5.0).floor() / 5.0;
-            let z = (std::f64::consts::PI * (fw + dw) * 0.85 / dw).floor();
+            let z = (std::f64::consts::PI * (fw + dw) * 0.64 / dw).floor();
             println!(
                 "needle row {}: Dw table {} derived {dw} (error {:+.4}%); Lw table {} derived {lw} (error {:+.4}%); count table {} derived {z} (error {:+.0}); derived {:?}",
                 row.name,
@@ -3911,21 +3911,77 @@ mod roller_tests {
                 row.derived
             );
         }
-        for (name, ftf, bpfo, bpfi) in [
-            ("HK0810", 0.4211, 5.0526, 6.9474),
-            ("HK1010", 0.4348, 6.5217, 8.4783),
-            ("HK1210", 0.4444, 8.0, 10.0),
-        ] {
-            let row = bearing_table().iter().find(|r| r.name == name).unwrap();
-            let gamma = row.element_diameter / (row.bore + row.element_diameter);
-            let ours = (1.0 - gamma) / 2.0;
-            assert!((ours - ftf).abs() < 0.002);
-            assert!((f64::from(row.element_count) * ours - bpfo).abs() < 0.002);
-            assert!((f64::from(row.element_count) * (1.0 - ours) - bpfi).abs() < 0.002);
+    }
+
+    #[test]
+    fn needle_all_twelve_bearinx_factors_and_derivation_errors() {
+        let readings: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../tests/fixtures/needle-frequencies.json")).unwrap();
+        assert_eq!(readings.len(), 12);
+        for reading in readings {
+            let nominal = reading["nominal"].as_str().unwrap();
+            let (form, key) = needle_designation(nominal).unwrap();
+            let row = bearing_table().iter().find(|r| r.name == key).unwrap();
+            assert!(
+                !row.derived
+                    .iter()
+                    .any(|k| k == "elementCount" || k == "elementDiameter")
+            );
+            assert!(
+                row.source
+                    .contains("Dw from Bearinx factors (implied, not printed)")
+            );
+            let fw = reading["fw"].as_f64().unwrap();
+            let f = |k: &str| reading[k].as_f64().unwrap();
+            let dw = row.element_diameter;
+            let gamma = dw / (fw + dw);
+            let ftf = (1.0 - gamma) / 2.0;
+            let bpfo = f64::from(row.element_count) * ftf;
+            let bpfi = f64::from(row.element_count) * (1.0 - ftf);
+            for (k, v) in [("ftf", ftf), ("bpfo", bpfo), ("bpfi", bpfi)] {
+                assert!((v - f(k)).abs() < 0.002, "{nominal} {k}: {v} vs {}", f(k));
+            }
+            assert_eq!(f64::from(row.element_count), f("bpfo") + f("bpfi"));
+            assert_eq!(dw, f("usedDiameter"));
+            let t = (row.outer - fw) / 2.0 - dw;
+            let derived_dw = derived_needle_diameter((row.outer - fw) / 2.0 - t);
+            let derived_z = (std::f64::consts::PI * (fw + derived_dw) * 0.64 / derived_dw).floor();
+            let derived_lw = ((row.width - 2.4 * t + 1e-9) * 5.0).floor() / 5.0;
             println!(
-                "needle {name}: FTF {ours:.6} vs {ftf}; BPFO {:.6} vs {bpfo}; BPFI {:.6} vs {bpfi}",
-                f64::from(row.element_count) * ours,
-                f64::from(row.element_count) * (1.0 - ours)
+                "needle {}: Dw unrounded {:.9}, used {dw}, snapped {}; FTF {ftf:.6} vs {}; BPFO {bpfo:.6} vs {}; BPFI {bpfi:.6} vs {}; derived Dw {derived_dw} (error {:+.4}%), Lw {derived_lw} (error {:+.4}%), count {derived_z} vs {} (error {:+.0})",
+                reading["designation"].as_str().unwrap(),
+                f("unsnappedDiameter"),
+                reading["snapped"],
+                f("ftf"),
+                f("bpfo"),
+                f("bpfi"),
+                100.0 * (derived_dw - dw) / dw,
+                100.0 * (derived_lw - row.element_length.unwrap()) / row.element_length.unwrap(),
+                row.element_count,
+                derived_z - f64::from(row.element_count)
+            );
+            let mut spec = roller(nominal, false);
+            spec.rolling = Some("needle".into());
+            spec.element_count = Some(f64::from(row.element_count));
+            let shape = match build_bearing(&spec) {
+                Ok(s) => s,
+                Err(e)
+                    if e.contains("Open CASCADE")
+                        && std::env::var_os("LIME_REQUIRE_OCCT").is_none() =>
+                {
+                    continue;
+                }
+                Err(e) => panic!("{nominal}: {e}"),
+            };
+            let mut pieces = shape.solids().unwrap();
+            let offset = usize::from(form == "na");
+            let out_race = crossing(&vertices(&mut pieces[offset], 0.002), row.width / 2.0)
+                .iter()
+                .map(|p| p[0].hypot(p[1]))
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                (2.0 * out_race - fw - 2.0 * dw).abs() < 0.01,
+                "{nominal} measured raceway"
             );
         }
     }

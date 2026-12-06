@@ -848,8 +848,8 @@ fn needle_forms_geometry_volume_step_timing_and_refusals() {
     }
     for (name, form, d, outer, width, dw, lw, dm, caged_count) in [
         ("HK0810", "hk", 8.0, 12.0, 10.0, 1.5, 8.8, 9.5, 12usize),
-        ("RNA4900", "rna", 14.0, 22.0, 13.0, 3.0, 10.6, 17.0, 15usize),
-        ("NA4900", "na", 10.0, 22.0, 13.0, 3.0, 10.6, 17.0, 15usize),
+        ("RNA4900", "rna", 14.0, 22.0, 13.0, 2.5, 9.4, 16.5, 12usize),
+        ("NA4900", "na", 10.0, 22.0, 13.0, 2.5, 9.4, 16.5, 12usize),
     ] {
         for cage in [true, false] {
             let count = if cage {
