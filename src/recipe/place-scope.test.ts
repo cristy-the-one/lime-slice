@@ -17,7 +17,10 @@ check("a loop names its other member", same(placementOthers({ object: "a", loop:
 const seats = placementOthers({ object: "spring", spring: { from: "block", fromAt: [0, 0, 0], to: "retainer", toAt: [0, 0, 2] } });
 check("a spring names both its seats", same(seats, ["block", "retainer"]), seats);
 check("spring {remove: true} names no other part", same(placementOthers({ object: "spring", spring: { remove: true } }), []));
-check("odd values are ignored", same(placementOthers({ object: "a", to: 3, couple: "x", loop: null, spring: [1, 2] }), []));
+const bearing = placementOthers({ object: "bearing", bearing: { bearing: "bearing", inner: "shaft" } });
+check("a bearing seat names the bearing and the shaft it seats on", same(bearing, ["bearing", "shaft"]), bearing);
+check("bearing {remove: true} names only the bearing", same(placementOthers({ object: "b", bearing: { bearing: "b", remove: true } }), ["b"]));
+check("odd values are ignored", same(placementOthers({ object: "a", to: 3, couple: "x", loop: null, spring: [1, 2], bearing: "x" }), []));
 
 if (failed > 0) {
   console.error(`${failed} place-scope test(s) failed`);

@@ -407,6 +407,19 @@ No fetched page prints Lw or cup wall. Derived: t = (D − Fw)/2 − Dw, Lw = fl
 
 ISO 3096:2018 §5, **table 2** preferred dimensions fetched at https://preview.sist.si/sist-preview/67519/8ef4abfef2164853b643007d89adb482/ISO-3096-2018.pdf . Tests print derived-vs-sourced errors and check all 12 FTF/BPFO/BPFI factors within 0.002. Needle rows stop below 50 mm OD.
 
+### Recipes read this table (M7, shipped 2026-12-06)
+
+Milestone 7 gave recipes these rows: recipe API 1.22, `horology::bearing` with every column above, the pitch diameter
+by the kernel's rule, and `BEARINGS` naming all 38 rows. The path across crates in B2 is refused for packaging: the
+recipe hosts (`mcp/recipe.ts`, the app's runner) and the installers (`tools/mcp/bundle.mjs`) copy only
+`crates/lime-recipe/src/lib.rs`, so an `include_str!` of `../../lime-model-occt/data/bearings.json` would not resolve
+there. `lime-recipe` has no dependencies by design (lust and a bare `rustc` build it from that one file), so a shared
+crate is out too. The fallback is the copy: `lib.rs` holds the file's text, and two tests hold it to the kernel's. In
+`lime-recipe`, `table_is_the_kernels` reads the file with `include_str!`, which only `cargo test` builds. In the kernel,
+`recipe_bearings_are_the_kernels_rows` reads every row through `horology::bearing` against the kernel's own parse and
+pitch rule. Edit the JSON file, then copy it over the text in `lib.rs`. `samples/recipes/spool_holder.rs` (two 608s
+press-fitted in seat-tool pockets on a printed shaft) and `mcp/spool-holder.test.ts` are the proof.
+
 ## 13. Addendum: cylindrical roller and needle bearings
 
 Added 2026-12-06 at the owner's request ("cylindrical and needle in this round"). D7–D11 approved as recommended the same day. Same rules as the sections above.

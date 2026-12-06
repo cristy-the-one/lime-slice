@@ -4017,4 +4017,56 @@ mod roller_tests {
             assert_eq!(row.derived, ["elementLength"], "{} derived columns", row.name);
         }
     }
+
+    /// Recipe API 1.22 (docs/plan-bearings.md M7): `lime_recipe::horology::bearing` reads every row as this kernel
+    /// parses it, with the kernel's pitch rule and the kernel's reading of a roller or needle name.
+    #[test]
+    fn recipe_bearings_are_the_kernels_rows() {
+        use lime_recipe::horology::{bearing, BEARINGS};
+        let names: Vec<&str> = bearing_table().iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, BEARINGS.to_vec(), "horology::BEARINGS lists the table's rows in order");
+        for row in bearing_table() {
+            let b = bearing(&row.name).unwrap_or_else(|| panic!("horology::bearing({}) is None", row.name));
+            assert_eq!(b.name, row.name);
+            assert_eq!(b.rolling, row.rolling, "{} rolling", row.name);
+            assert_eq!(b.forms, row.forms, "{} forms", row.name);
+            assert_eq!((b.bore, b.outer, b.width), (row.bore, row.outer, row.width), "{} boundary", row.name);
+            assert_eq!(b.open_width, row.open_width.unwrap_or(row.width), "{} open width", row.name);
+            assert_eq!(b.element_count as i32, row.element_count, "{} element count", row.name);
+            assert_eq!(b.element_diameter, row.element_diameter, "{} element diameter", row.name);
+            assert_eq!(b.element_length, row.element_length, "{} element length", row.name);
+            assert_eq!(b.cup_wall, row.cup_wall, "{} cup wall", row.name);
+            assert_eq!(b.derived, row.derived, "{} derived", row.name);
+            assert_eq!(b.source, row.source, "{} source", row.name);
+            let pitch = if row.rolling == "ball" {
+                // The groove bottoms sit a ball radius either side of the pitch circle.
+                let lay = bearing_ring_layout(row.bore, row.outer, row.width, row.element_diameter);
+                lay.r_in_bot + lay.r_out_bot
+            } else {
+                roller_pitch_d(row, true, row.bore, row.outer, row.element_diameter)
+            };
+            assert!((b.pitch_diameter - pitch).abs() < 1e-12, "{} pitch {} != kernel {pitch}", row.name, b.pitch_diameter);
+        }
+        for row in bearing_table().iter().filter(|r| r.rolling == "roller") {
+            for form in ["NU", "NJ", "NUP", "N"] {
+                let name = format!("{form}{}", row.name);
+                let (kernel_form, size) = roller_designation(&name).unwrap();
+                let b = bearing(&name).unwrap();
+                assert_eq!((b.name.as_str(), b.form.as_deref()), (size, Some(kernel_form.word())), "{name}");
+            }
+        }
+        for row in bearing_table().iter().filter(|r| r.rolling == "needle") {
+            let mut asked = vec![row.name.clone()];
+            if row.name.starts_with("NA") {
+                asked.push(format!("R{}", row.name));
+            }
+            for name in asked {
+                let (kernel_form, key) = needle_designation(&name).unwrap();
+                let b = bearing(&name).unwrap();
+                assert_eq!((b.name.as_str(), b.form.as_deref()), (key.as_str(), Some(kernel_form)), "{name}");
+                let bore = if kernel_form == "rna" { row.raceway_diameter.unwrap() } else { row.bore };
+                assert_eq!(b.bore, bore, "{name} bore");
+            }
+        }
+    }
 }

@@ -475,7 +475,11 @@ pub struct Part {
 /// {spring}`, answering the tool's reply: its length, stop, minimum working length and force), and `mech` gains the
 /// sizing of section 8 (`spring_active_coils`, `spring_solid_height`, `spring_pitch`, `spring_min_length`,
 /// `spring_min_installed`, `spring_rate`, `SPRING_STEEL_G_MPA`, `SPRING_MARGIN_PER_COIL`).
-pub const API: (u32, u32) = (1, 21);
+/// 1.22: bearings (docs/plan-bearings.md, app 7.11.0). `ops::bearing` builds the `solid_new` arguments of a bearing
+/// part; `Session::bearing_seat` seats it on its inner member (`model_place {bearing}`) and `Session::bearing_unseat`
+/// takes that seat away; `horology::bearing` reads the shared table (`crates/lime-model-occt/data/bearings.json`): the
+/// ball, cylindrical roller and needle rows with their element counts and diameters, pitch diameters and sources.
+pub const API: (u32, u32) = (1, 22);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1631,6 +1635,27 @@ impl Session {
         self.call("model_place", Json::obj().set("object", spring.object.as_str()).set("spring", seats))
     }
 
+    /// Seats a bearing part on `inner`, the shaft or gear on its bore (API 1.22): `model_place {object: bearing,
+    /// bearing: {bearing, inner}}`. The bearing sits in its housing with no joint (attach it there first), `inner` is
+    /// in the same assembly, and both were made by this run, as for `attach`. The answer is the tool's reply: its
+    /// `bearing` row (`size`, `pitchDiameter`, `cageRatio`, `innerAngleDeg`, `cageAngleDeg`, ...), an `axisLine` when
+    /// `inner`'s hinge is off the bearing's axis, and `makeHinge`, a `model_place` input ready to send, when `inner` has
+    /// no joint yet. A bearing in no assembly, one on a joint, or an `inner` elsewhere is refused with the tool's
+    /// sentence.
+    #[track_caller]
+    pub fn bearing_seat(&mut self, bearing: &Part, inner: &Part) -> Result<Json, Refusal> {
+        let seat = Json::obj().set("bearing", bearing.object.as_str()).set("inner", inner.object.as_str());
+        self.call("model_place", Json::obj().set("object", bearing.object.as_str()).set("bearing", seat))
+    }
+
+    /// Takes a bearing's seat away (API 1.22): `model_place {object: bearing, bearing: {bearing, remove: true}}`. The
+    /// bearing stays where it is, in its housing. A bearing with no seat is refused with the tool's sentence.
+    #[track_caller]
+    pub fn bearing_unseat(&mut self, bearing: &Part) -> Result<Json, Refusal> {
+        let seat = Json::obj().set("bearing", bearing.object.as_str()).set("remove", true);
+        self.call("model_place", Json::obj().set("object", bearing.object.as_str()).set("bearing", seat))
+    }
+
     /// Couples the gears of `part`'s assembly that mesh (API 1.16): `model_place {object, gears: "couple"}`, with the
     /// same checks and refusals as the tool. Gears in no assembly get a hinge and an assembly of their own. The reply
     /// lists the `couplings`, and any pair `notCoupled` or `locked` with the reason.
@@ -1814,6 +1839,31 @@ pub mod ops {
             .set("coils", coils)
             .set("ends", ends)
             .set("freeLength", free_length)
+    }
+
+    /// A bearing part (API 1.22) of the shared table's size `nominal`, standing on Z = 0 with its axis +Z and its bore
+    /// on the axis, as wide as the row says (`horology::bearing` reads the same rows): a ball bearing ("608", "625",
+    /// "MR85", "6202"), a cylindrical roller bearing whose name carries its form ("NU204", "NJ204", "NUP204",
+    /// "N204"), a needle bearing ("HK0810", "NA4900", "RNA4900"), or "custom" with `.set("bore", ..)`,
+    /// `.set("diameter", ..)` and `.set("height", ..)`. A roller or needle size sends its `rolling` too. Chain
+    /// `.set("name", ..)`, `.set("shields", "both")`, `.set("cage", false)`, `.set("form", "nj")`,
+    /// `.set("elementCount", ..)` and the rest of `solid_new`'s bearing fields as needed; the kernel refuses what it
+    /// does not build, with its sentence.
+    ///
+    /// The same arguments with a `seat` are the housing's cut tool, for a Boolean → Cut only: a pocket of the outer
+    /// diameter plus the fit's ISO 286 clearance plus the `allowance`, as deep as the bearing is wide, and a through
+    /// bore that clears the inner ring. For a 608 in a plate whose top face is at Z = 10:
+    ///
+    /// ```ignore
+    /// let tool = ops::bearing("608").set("seat", "sliding").set("allowance", 0.1);
+    /// s.apply(&plate, ops::boolean("cut", tool, [0.0, 0.0, 3.0]))?; // pocket from Z = 3 up to the top face
+    /// ```
+    pub fn bearing(nominal: &str) -> Json {
+        let part = Json::obj().set("primitive", "part").set("partKind", "bearing").set("nominal", nominal);
+        match crate::horology::bearing(nominal) {
+            Some(row) if row.rolling != "ball" => part.set("rolling", row.rolling.as_str()),
+            _ => part,
+        }
     }
 
     /// A through hole of `diameter` mm from `origin` along `axis` (part frame).
@@ -5695,6 +5745,7 @@ pub mod gear_pair {
 pub mod horology {
     use super::gears::{Outline, Piece, P2};
     use super::geom2d::{atan2, clamp, sin_cos, sin_cos_deg};
+    use super::Json;
 
     const PI: f64 = std::f64::consts::PI;
     const DEG: f64 = PI / 180.0;
@@ -7066,9 +7117,15 @@ pub mod horology {
     /// Steel pin (arbor) diameters a clock commonly uses, mm.
     pub const STEEL_PINS: [f64; 4] = [1.0, 1.5, 2.0, 3.0];
 
-    /// The small ball bearings `bearing` knows.
-    pub const BEARINGS: [&str; 20] = [
-        "608", "623", "624", "625", "626", "683", "684", "685", "693", "694", "695", "MR63", "MR74", "MR83", "MR84", "MR85", "MR95", "MR104", "MR105", "MR115",
+    /// The name of every row of the shared bearing table, in its order (`bearing` reads each): the deep-groove ball
+    /// bearings 608, 623 to 626, 683 to 685, 693 to 695, MR63, MR74, MR83 to MR85, MR95, MR104, MR105, MR115, 6000,
+    /// 6001 and 6200 to 6202; the cylindrical roller sizes 202 to 204 (named with their form: NU204, NJ204, NUP204,
+    /// N204); the drawn-cup needle bearings HK0408 to HK2010; and the needle bearings NA4900 and NA4901 (RNA4900 and
+    /// RNA4901 without the inner ring).
+    pub const BEARINGS: [&str; 38] = [
+        "608", "623", "624", "625", "626", "683", "684", "685", "693", "694", "695", "MR63", "MR74", "MR83", "MR84",
+        "MR85", "MR95", "MR104", "MR105", "MR115", "6000", "6001", "6200", "6201", "6202", "202", "203", "204",
+        "HK0408", "HK0509", "HK0608", "HK0810", "HK1010", "HK1210", "HK1512", "HK2010", "NA4900", "NA4901",
     ];
 
     /// The mean diametral clearance of `fit` at `nominal_mm` (over 30 to 50 mm, the 30 to 50 mm row),
@@ -7129,42 +7186,178 @@ pub mod horology {
         hole(pin_mm, fit, allowance_mm)
     }
 
-    /// A deep-groove ball bearing: its name, bore, outer diameter and width, mm (ISO 15 dimension series).
+    /// A bearing of the shared table (docs/plan-bearings.md §2 B2 and §13 B12), mm. The boundary dimensions are ISO 15
+    /// (ISO 1206 for the needle rows); the element count and diameter are the maker's, named in `source`.
     #[derive(Clone, Debug, PartialEq)]
     pub struct Bearing {
+        /// The table row's name: "608", "204" for NU204, "NA4900" for RNA4900.
         pub name: String,
+        /// The bore, the shaft it takes. An RNA (a needle bearing with no inner ring) runs on the shaft: its bore is
+        /// the raceway under the needles, Fw, as the kernel builds it.
         pub bore: f64,
         pub outer: f64,
+        /// The width with shields (ZZ) for a ball bearing, the width for the others.
         pub width: f64,
+        /// The width with no shields (`shields: "none"`, the kernel's default): `width` where the row has no other.
+        pub open_width: f64,
+        /// "ball", "roller" or "needle" (`solid_new`'s `rolling`).
+        pub rolling: String,
+        /// The forms this size is made in: nu, nj, nup and n for a roller row, hk, or na and rna, for a needle row,
+        /// none for a ball row.
+        pub forms: Vec<String>,
+        /// The form the name asked for ("nu" for NU204, "rna" for RNA4900, "hk" for HK0810), or None: a ball bearing,
+        /// or a roller size named without one (the kernel builds that as nu).
+        pub form: Option<String>,
+        pub element_count: u32,
+        pub element_diameter: f64,
+        /// The roller or needle length, Lw. None for a ball bearing.
+        pub element_length: Option<f64>,
+        /// A drawn cup's wall, t (HK rows only).
+        pub cup_wall: Option<f64>,
+        /// The pitch diameter Dm the elements roll on, as the kernel sets it: from the raceway the catalogue prints
+        /// when the row has one (E − Dw, or F + Dw), else (bore + outer) / 2.
+        pub pitch_diameter: f64,
+        /// The catalogue page the element count and diameter come from.
+        pub source: String,
+        /// The columns the catalogue does not print, derived as the plan says ("elementLength", "cupWall").
+        pub derived: Vec<String>,
     }
 
-    /// The bearing of that name (one of `BEARINGS`: 608, 623 to 626, 683 to 685, 693 to 695, MR63, MR74, MR83, MR84,
-    /// MR85, MR95, MR104, MR105, MR115), or None.
+    /// The shared bearing table, `crates/lime-model-occt/data/bearings.json`, as text. The kernel reads that file
+    /// with `include_str!`. This crate is built from its `lib.rs` alone (the recipe hosts and the installers copy only
+    /// that file), so the text is copied here, and the test `table_is_the_kernels` fails when the two differ: copy
+    /// the file over this text again.
+    const TABLE: &str = r#"[
+  { "name": "608", "rolling": "ball", "bore": 8, "outer": 22, "width": 7, "elementCount": 7, "elementDiameter": 3.969, "source": "https://www.nsk.com/engineering/608mc5-apn.html" },
+  { "name": "623", "rolling": "ball", "bore": 3, "outer": 10, "width": 4, "elementCount": 7, "elementDiameter": 1.588, "source": "https://www.nsk.com/engineering/623mc5-apn.html" },
+  { "name": "624", "rolling": "ball", "bore": 4, "outer": 13, "width": 5, "elementCount": 7, "elementDiameter": 2.381, "source": "https://www.nsk.com/engineering/624mc5-apn.html" },
+  { "name": "625", "rolling": "ball", "bore": 5, "outer": 16, "width": 5, "elementCount": 7, "elementDiameter": 2.778, "source": "https://www.nsk.com/engineering/625mc5-apn.html" },
+  { "name": "626", "rolling": "ball", "bore": 6, "outer": 19, "width": 6, "elementCount": 6, "elementDiameter": 3.500, "source": "https://www.nsk.com/engineering/626mc5-apn.html" },
+  { "name": "683", "rolling": "ball", "bore": 3, "outer": 7, "width": 3, "openWidth": 2, "elementCount": 7, "elementDiameter": 1.200, "source": "https://www.nsk.com/engineering/683amc5-apn.html" },
+  { "name": "684", "rolling": "ball", "bore": 4, "outer": 9, "width": 4, "openWidth": 2.5, "elementCount": 7, "elementDiameter": 1.588, "source": "https://www.nsk.com/engineering/684amc5-apn.html" },
+  { "name": "685", "rolling": "ball", "bore": 5, "outer": 11, "width": 5, "openWidth": 3, "elementCount": 8, "elementDiameter": 1.588, "source": "https://www.nsk.com/engineering/685mc5-apn.html" },
+  { "name": "693", "rolling": "ball", "bore": 3, "outer": 8, "width": 4, "openWidth": 3, "elementCount": 6, "elementDiameter": 1.588, "source": "https://www.nsk.com/engineering/693mc5-apn.html" },
+  { "name": "694", "rolling": "ball", "bore": 4, "outer": 11, "width": 4, "elementCount": 7, "elementDiameter": 2.000, "source": "https://www.nsk.com/engineering/694mc5-apn.html" },
+  { "name": "695", "rolling": "ball", "bore": 5, "outer": 13, "width": 4, "elementCount": 8, "elementDiameter": 2.000, "source": "https://www.nsk.com/engineering/695mc5-apn.html" },
+  { "name": "MR63", "rolling": "ball", "bore": 3, "outer": 6, "width": 2.5, "openWidth": 2, "elementCount": 8, "elementDiameter": 0.800, "source": "https://www.nsk.com/engineering/mr63mc5-apn.html" },
+  { "name": "MR74", "rolling": "ball", "bore": 4, "outer": 7, "width": 2.5, "openWidth": 2, "elementCount": 8, "elementDiameter": 1.000, "source": "https://www.nsk.com/engineering/mr74mc5-apn.html" },
+  { "name": "MR83", "rolling": "ball", "bore": 3, "outer": 8, "width": 3, "openWidth": 2.5, "elementCount": 6, "elementDiameter": 1.588, "source": "https://www.nsk.com/engineering/mr83mc5-apn.html" },
+  { "name": "MR84", "rolling": "ball", "bore": 4, "outer": 8, "width": 3, "openWidth": 2, "elementCount": 7, "elementDiameter": 1.200, "source": "https://www.nsk.com/engineering/mr84mc5-apn.html" },
+  { "name": "MR85", "rolling": "ball", "bore": 5, "outer": 8, "width": 2.5, "openWidth": 2, "elementCount": 8, "elementDiameter": 1.000, "source": "https://www.nsk.com/engineering/mr85mc5-apn.html" },
+  { "name": "MR95", "rolling": "ball", "bore": 5, "outer": 9, "width": 3, "openWidth": 2.5, "elementCount": 8, "elementDiameter": 1.200, "source": "https://www.nsk.com/engineering/mr95mc5-apn.html" },
+  { "name": "MR104", "rolling": "ball", "bore": 4, "outer": 10, "width": 4, "openWidth": 3, "elementCount": 8, "elementDiameter": 1.588, "source": "https://www.nsk.com/engineering/mr104bmc5-apn.html" },
+  { "name": "MR105", "rolling": "ball", "bore": 5, "outer": 10, "width": 4, "openWidth": 3, "elementCount": 8, "elementDiameter": 1.200, "source": "https://www.nsk.com/engineering/mr105mc5-apn.html" },
+  { "name": "MR115", "rolling": "ball", "bore": 5, "outer": 11, "width": 4, "elementCount": 8, "elementDiameter": 1.588, "source": "https://www.nsk.com/engineering/mr115zzmc5-apn.html" },
+  { "name": "6000", "rolling": "ball", "bore": 10, "outer": 26, "width": 8, "elementCount": 7, "elementDiameter": 4.762, "source": "https://www.nsk.com/engineering/6000-dgbb-sr.html" },
+  { "name": "6001", "rolling": "ball", "bore": 12, "outer": 28, "width": 8, "elementCount": 8, "elementDiameter": 4.762, "source": "https://www.nsk.com/engineering/6001-dgbb-sr.html" },
+  { "name": "6200", "rolling": "ball", "bore": 10, "outer": 30, "width": 9, "elementCount": 8, "elementDiameter": 4.762, "source": "https://www.nsk.com/engineering/6200-dgbb-sr.html" },
+  { "name": "6201", "rolling": "ball", "bore": 12, "outer": 32, "width": 10, "elementCount": 7, "elementDiameter": 5.953, "source": "https://www.nsk.com/engineering/6201-dgbb-sr.html" },
+  { "name": "6202", "rolling": "ball", "bore": 15, "outer": 35, "width": 11, "elementCount": 8, "elementDiameter": 5.953, "source": "https://www.nsk.com/engineering/6202-dgbb-sr.html" },
+  { "name": "202", "rolling": "roller", "forms": ["nu", "nj", "nup", "n"], "bore": 15, "outer": 35, "width": 11, "elementCount": 11, "elementDiameter": 5.5, "elementLength": 5.5, "raceway": "E", "racewayDiameter": 30.3, "derived": ["elementLength"], "source": "Schaeffler N202-E-XL-TVP2: E 30,3 mm; BPFFO 4,2802 + BPFFI 6,7198 = 11; FTFF_i 0,3891. Rollers: count = BPFFO + BPFFI, Dw = E·γ/(1+γ) with γ = 1 − 2·FTFF_i. Length derived (Lw = Dw). https://medias-at.schaeffler.com/en/product/rotary/rolling-and-plain-bearings/roller-bearings/cylindrical-roller-bearings/n202-e-xl-tvp2/p/367514 ; https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=N202-E-XL-TVP2&locale=En_US&decimalseparator=comma" },
+  { "name": "203", "rolling": "roller", "forms": ["nu", "nj", "nup", "n"], "bore": 17, "outer": 40, "width": 12, "elementCount": 11, "elementDiameter": 6.5, "elementLength": 6.5, "raceway": "E", "racewayDiameter": 35.1, "derived": ["elementLength"], "source": "Schaeffler N203-E-XL-TVP2: E 35,1 mm; BPFFO 4,25 + BPFFI 6,75 = 11; FTFF_i 0,3864. Rollers: count = BPFFO + BPFFI, Dw = E·γ/(1+γ) with γ = 1 − 2·FTFF_i. Length derived (Lw = Dw). https://medias-at.schaeffler.com/en/product/rotary/rolling-and-plain-bearings/roller-bearings/cylindrical-roller-bearings/n203-e-xl-tvp2/p/367515 ; https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=N203-E-XL-TVP2&locale=En_US&decimalseparator=comma" },
+  { "name": "204", "rolling": "roller", "forms": ["nu", "nj", "nup", "n"], "bore": 20, "outer": 47, "width": 14, "elementCount": 12, "elementDiameter": 7.5, "elementLength": 7.5, "raceway": "E", "racewayDiameter": 41.5, "derived": ["elementLength"], "source": "Schaeffler N204-E-XL-TVP2: E 41,5 mm; BPFFO 4,6765 + BPFFI 7,3235 = 12; FTFF_i 0,3897. Rollers: count = BPFFO + BPFFI, Dw = E·γ/(1+γ) with γ = 1 − 2·FTFF_i. Length derived (Lw = Dw). https://medias-at.schaeffler.com/en/product/rotary/rolling-and-plain-bearings/roller-bearings/cylindrical-roller-bearings/n204-e-xl-tvp2/p/367516 ; https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=N204-E-XL-TVP2&locale=En_US&decimalseparator=comma" },
+  {"name": "HK0408", "rolling": "needle", "forms": ["hk"], "bore": 4, "outer": 8, "width": 8, "elementCount": 7, "elementDiameter": 1.5, "elementLength": 6.8, "cupWall": 0.5, "raceway": "F", "racewayDiameter": 4, "derived": ["elementLength", "cupWall"], "source": "PTI HK catalogue p. 1: Fw 4, D 8, C 8 mm (ISO 3245). https://pti.eu/pdf/needle/HK.pdf . Schaeffler Bearinx HK0408: BPFFO 2.5455, BPFFI 4.4545, FTFF_i 0.3636; z=7; Dw from Bearinx factors (implied, not printed): unrounded 1.500550055 mm, used 1.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK0408&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=0.5 mm; Lw=floor((width-2.4*t)*5)/5=6.8 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.3636, "bpfo": 2.5455, "bpfi": 4.4545}, "frequencySources": [{"designation": "HK0408", "ftf": 0.3636, "bpfo": 2.5455, "bpfi": 4.4545, "gamma": 0.27280000000000004, "unsnappedDiameter": 1.5005500550055009, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK0408&locale=En_US&decimalseparator=comma", "usedDiameter": 1.5, "snapped": true}]},
+  {"name": "HK0509", "rolling": "needle", "forms": ["hk"], "bore": 5, "outer": 9, "width": 9, "elementCount": 8, "elementDiameter": 1.5, "elementLength": 7.8, "cupWall": 0.5, "raceway": "F", "racewayDiameter": 5, "derived": ["elementLength", "cupWall"], "source": "PTI HK catalogue p. 1: Fw 5, D 9, C 9 mm (ISO 3245). https://pti.eu/pdf/needle/HK.pdf . Schaeffler Bearinx HK0509: BPFFO 3.0769, BPFFI 4.9231, FTFF_i 0.3846; z=8; Dw from Bearinx factors (implied, not printed): unrounded 1.500260010 mm, used 1.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK0509&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=0.5 mm; Lw=floor((width-2.4*t)*5)/5=7.8 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.3846, "bpfo": 3.0769, "bpfi": 4.9231}, "frequencySources": [{"designation": "HK0509", "ftf": 0.3846, "bpfo": 3.0769, "bpfi": 4.9231, "gamma": 0.2308, "unsnappedDiameter": 1.500260010400416, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK0509&locale=En_US&decimalseparator=comma", "usedDiameter": 1.5, "snapped": true}]},
+  {"name": "HK0608", "rolling": "needle", "forms": ["hk"], "bore": 6, "outer": 10, "width": 8, "elementCount": 8, "elementDiameter": 1.5, "elementLength": 6.8, "cupWall": 0.5, "raceway": "F", "racewayDiameter": 6, "derived": ["elementLength", "cupWall"], "source": "PTI HK catalogue p. 1: Fw 6, D 10, C 8 mm (ISO 3245). https://pti.eu/pdf/needle/HK.pdf . Schaeffler Bearinx HK0608: BPFFO 3.2, BPFFI 4.8, FTFF_i 0.4; z=8; Dw from Bearinx factors (implied, not printed): unrounded 1.500000000 mm, used 1.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK0608&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=0.5 mm; Lw=floor((width-2.4*t)*5)/5=6.8 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.4, "bpfo": 3.2, "bpfi": 4.8}, "frequencySources": [{"designation": "HK0608", "ftf": 0.4, "bpfo": 3.2, "bpfi": 4.8, "gamma": 0.19999999999999996, "unsnappedDiameter": 1.4999999999999996, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK0608&locale=En_US&decimalseparator=comma", "usedDiameter": 1.5, "snapped": true}]},
+  {"name": "HK0810", "rolling": "needle", "forms": ["hk"], "bore": 8, "outer": 12, "width": 10, "elementCount": 12, "elementDiameter": 1.5, "elementLength": 8.8, "cupWall": 0.5, "raceway": "F", "racewayDiameter": 8, "derived": ["elementLength", "cupWall"], "source": "PTI HK catalogue p. 1: Fw 8, D 12, C 10 mm (ISO 3245). https://pti.eu/pdf/needle/HK.pdf . Schaeffler Bearinx HK0810: BPFFO 5.0526, BPFFI 6.9474, FTFF_i 0.4211; z=12; Dw from Bearinx factors (implied, not printed): unrounded 1.498931370 mm, used 1.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK0810&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=0.5 mm; Lw=floor((width-2.4*t)*5)/5=8.8 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.4211, "bpfo": 5.0526, "bpfi": 6.9474}, "frequencySources": [{"designation": "HK0810", "ftf": 0.4211, "bpfo": 5.0526, "bpfi": 6.9474, "gamma": 0.15780000000000005, "unsnappedDiameter": 1.4989313702208507, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK0810&locale=En_US&decimalseparator=comma", "usedDiameter": 1.5, "snapped": true}]},
+  {"name": "HK1010", "rolling": "needle", "forms": ["hk"], "bore": 10, "outer": 14, "width": 10, "elementCount": 15, "elementDiameter": 1.5, "elementLength": 8.8, "cupWall": 0.5, "raceway": "F", "racewayDiameter": 10, "derived": ["elementLength", "cupWall"], "source": "PTI HK catalogue p. 1: Fw 10, D 14, C 10 mm (ISO 3245). https://pti.eu/pdf/needle/HK.pdf . Schaeffler Bearinx HK1010: BPFFO 6.5217, BPFFI 8.4783, FTFF_i 0.4348; z=15; Dw from Bearinx factors (implied, not printed): unrounded 1.499540018 mm, used 1.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK1010&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=0.5 mm; Lw=floor((width-2.4*t)*5)/5=8.8 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.4348, "bpfo": 6.5217, "bpfi": 8.4783}, "frequencySources": [{"designation": "HK1010", "ftf": 0.4348, "bpfo": 6.5217, "bpfi": 8.4783, "gamma": 0.13039999999999996, "unsnappedDiameter": 1.4995400183992635, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK1010&locale=En_US&decimalseparator=comma", "usedDiameter": 1.5, "snapped": true}]},
+  {"name": "HK1210", "rolling": "needle", "forms": ["hk"], "bore": 12, "outer": 16, "width": 10, "elementCount": 18, "elementDiameter": 1.5, "elementLength": 8.8, "cupWall": 0.5, "raceway": "F", "racewayDiameter": 12, "derived": ["elementLength", "cupWall"], "source": "PTI HK catalogue p. 1: Fw 12, D 16, C 10 mm (ISO 3245). https://pti.eu/pdf/needle/HK.pdf . Schaeffler Bearinx HK1210: BPFFO 8.0, BPFFI 10.0, FTFF_i 0.4444; z=18; Dw from Bearinx factors (implied, not printed): unrounded 1.501350135 mm, used 1.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK1210&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=0.5 mm; Lw=floor((width-2.4*t)*5)/5=8.8 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.4444, "bpfo": 8.0, "bpfi": 10.0}, "frequencySources": [{"designation": "HK1210", "ftf": 0.4444, "bpfo": 8.0, "bpfi": 10.0, "gamma": 0.11119999999999997, "unsnappedDiameter": 1.5013501350135008, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK1210&locale=En_US&decimalseparator=comma", "usedDiameter": 1.5, "snapped": true}]},
+  {"name": "HK1512", "rolling": "needle", "forms": ["hk"], "bore": 15, "outer": 21, "width": 12, "elementCount": 15, "elementDiameter": 2.2, "elementLength": 10.0, "cupWall": 0.8, "raceway": "F", "racewayDiameter": 15, "derived": ["elementLength", "cupWall"], "source": "PTI HK catalogue p. 1: Fw 15, D 21, C 12 mm (ISO 3245). https://pti.eu/pdf/needle/HK.pdf . Schaeffler Bearinx HK1512: BPFFO 6.5407, BPFFI 8.4593, FTFF_i 0.436; z=15; Dw from Bearinx factors (implied, not printed): unrounded 2.201834862 mm, used 2.2 mm (rounded to 0.01 mm; ISO snap fails factor tolerance). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK1512&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=0.8 mm; Lw=floor((width-2.4*t)*5)/5=10.0 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.436, "bpfo": 6.5407, "bpfi": 8.4593}, "frequencySources": [{"designation": "HK1512", "ftf": 0.436, "bpfo": 6.5407, "bpfi": 8.4593, "gamma": 0.128, "unsnappedDiameter": 2.2018348623853212, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK1512&locale=En_US&decimalseparator=comma", "usedDiameter": 2.2, "snapped": false}]},
+  {"name": "HK2010", "rolling": "needle", "forms": ["hk"], "bore": 20, "outer": 26, "width": 10, "elementCount": 21, "elementDiameter": 2, "elementLength": 7.6, "cupWall": 1.0, "raceway": "F", "racewayDiameter": 20, "derived": ["elementLength", "cupWall"], "source": "PTI HK catalogue p. 2: Fw 20, D 26, C 10 mm (ISO 3245). https://pti.eu/pdf/needle/HK.pdf . Schaeffler Bearinx HK2010: BPFFO 9.5455, BPFFI 11.4545, FTFF_i 0.4545; z=21; Dw from Bearinx factors (implied, not printed): unrounded 2.002200220 mm, used 2 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK2010&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=1.0 mm; Lw=floor((width-2.4*t)*5)/5=7.6 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.4545, "bpfo": 9.5455, "bpfi": 11.4545}, "frequencySources": [{"designation": "HK2010", "ftf": 0.4545, "bpfo": 9.5455, "bpfi": 11.4545, "gamma": 0.09099999999999997, "unsnappedDiameter": 2.0022002200220013, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=HK2010&locale=En_US&decimalseparator=comma", "usedDiameter": 2, "snapped": true}]},
+  {"name": "NA4900", "rolling": "needle", "forms": ["na", "rna"], "bore": 10, "outer": 22, "width": 13, "elementCount": 12, "elementDiameter": 2.5, "elementLength": 9.4, "raceway": "F", "racewayDiameter": 14, "derived": ["elementLength"], "source": "ZVL NA49 table: d 10, Fw 14, D 22, B 13 mm (ISO 1206). https://www.zvlbearing-catalog.sk/en/katalog/ihl-3/ . Schaeffler Bearinx NA4900-XL: BPFFO 5.0909, BPFFI 6.9091, FTFF_i 0.4242; z=12; Dw from Bearinx factors (implied, not printed): unrounded 2.501650165 mm, used 2.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=NA4900-XL&locale=En_US&decimalseparator=comma . Schaeffler Bearinx RNA4900-XL: BPFFO 5.0909, BPFFI 6.9091, FTFF_i 0.4242; z=12; Dw from Bearinx factors (implied, not printed): unrounded 2.501650165 mm, used 2.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=RNA4900-XL&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=1.5 mm; Lw=floor((width-2.4*t)*5)/5=9.4 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.4242, "bpfo": 5.0909, "bpfi": 6.9091}, "frequencySources": [{"designation": "NA4900-XL", "ftf": 0.4242, "bpfo": 5.0909, "bpfi": 6.9091, "gamma": 0.15159999999999996, "unsnappedDiameter": 2.5016501650165006, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=NA4900-XL&locale=En_US&decimalseparator=comma", "usedDiameter": 2.5, "snapped": true}, {"designation": "RNA4900-XL", "ftf": 0.4242, "bpfo": 5.0909, "bpfi": 6.9091, "gamma": 0.15159999999999996, "unsnappedDiameter": 2.5016501650165006, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=RNA4900-XL&locale=En_US&decimalseparator=comma", "usedDiameter": 2.5, "snapped": true}]},
+  {"name": "NA4901", "rolling": "needle", "forms": ["na", "rna"], "bore": 12, "outer": 24, "width": 13, "elementCount": 14, "elementDiameter": 2.5, "elementLength": 9.4, "raceway": "F", "racewayDiameter": 16, "derived": ["elementLength"], "source": "ZVL NA49 table: d 12, Fw 16, D 24, B 13 mm (ISO 1206). https://www.zvlbearing-catalog.sk/en/katalog/ihl-3/ . Schaeffler Bearinx NA4901-XL: BPFFO 6.0541, BPFFI 7.9459, FTFF_i 0.4324; z=14; Dw from Bearinx factors (implied, not printed): unrounded 2.501387604 mm, used 2.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=NA4901-XL&locale=En_US&decimalseparator=comma . Schaeffler Bearinx RNA4901-XL: BPFFO 6.0541, BPFFI 7.9459, FTFF_i 0.4324; z=14; Dw from Bearinx factors (implied, not printed): unrounded 2.501387604 mm, used 2.5 mm (ISO 3096 snap within 0.002 for FTF/BPFO/BPFI). https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=RNA4901-XL&locale=En_US&decimalseparator=comma . Derived: radial wall t=(D-Fw)/2-Dw=1.5 mm; Lw=floor((width-2.4*t)*5)/5=9.4 mm. Unpublished internal length and cup wall are model estimates. Count derivation for custom needles: floor(pi*Dm*0.64/Dw).", "frequencies": {"ftf": 0.4324, "bpfo": 6.0541, "bpfi": 7.9459}, "frequencySources": [{"designation": "NA4901-XL", "ftf": 0.4324, "bpfo": 6.0541, "bpfi": 7.9459, "gamma": 0.1352, "unsnappedDiameter": 2.501387604070305, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=NA4901-XL&locale=En_US&decimalseparator=comma", "usedDiameter": 2.5, "snapped": true}, {"designation": "RNA4901-XL", "ftf": 0.4324, "bpfo": 6.0541, "bpfi": 7.9459, "gamma": 0.1352, "unsnappedDiameter": 2.501387604070305, "url": "https://bearinx.schaeffler.com/catalog/api/v3/CatalogBearing/basicfrequencies/pdf?designation=RNA4901-XL&locale=En_US&decimalseparator=comma", "usedDiameter": 2.5, "snapped": true}]}
+]
+"#;
+
+    /// A roller name's form and size ("NU204" is nu on 204: NUP, NU, NJ and N), or a needle name's form and row
+    /// ("RNA4900" is rna on NA4900: RNA, NA and HK), as the kernel reads them, with the `rolling` of that row. None
+    /// for any other name.
+    fn designation(name: &str) -> Option<(String, String, &'static str)> {
+        let upper = name.to_ascii_uppercase();
+        for prefix in ["NUP", "NU", "NJ", "N"] {
+            if let Some(size) = upper.strip_prefix(prefix) {
+                if !size.is_empty() && size.chars().all(|c| c.is_ascii_digit()) {
+                    return Some((prefix.to_ascii_lowercase(), size.to_string(), "roller"));
+                }
+            }
+        }
+        for (prefix, row) in [("RNA", "NA"), ("NA", "NA"), ("HK", "HK")] {
+            if let Some(size) = upper.strip_prefix(prefix) {
+                if !size.is_empty() && size.chars().all(|c| c.is_ascii_digit()) {
+                    return Some((prefix.to_ascii_lowercase(), format!("{row}{size}"), "needle"));
+                }
+            }
+        }
+        None
+    }
+
+    /// A row's list of words (`forms`, `derived`); empty when the row has none.
+    fn words(row: &Json, key: &str) -> Vec<String> {
+        match row.get(key).and_then(Json::as_array) {
+            Some(items) => items.iter().filter_map(|item| item.as_str().map(|text| text.to_string())).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The bearing of that name, read from the shared table as the kernel reads it (in any case), or None: a row's
+    /// name (one of `BEARINGS`), or a roller or needle name with its form ("NU204", "NJ203", "RNA4900", "HK0810").
+    /// "custom" is not a size, so it is None.
     pub fn bearing(name: &str) -> Option<Bearing> {
-        let (bore, outer, width) = match name {
-            "608" => (8.0, 22.0, 7.0),
-            "623" => (3.0, 10.0, 4.0),
-            "624" => (4.0, 13.0, 5.0),
-            "625" => (5.0, 16.0, 5.0),
-            "626" => (6.0, 19.0, 6.0),
-            "683" => (3.0, 7.0, 3.0),
-            "684" => (4.0, 9.0, 4.0),
-            "685" => (5.0, 11.0, 5.0),
-            "693" => (3.0, 8.0, 4.0),
-            "694" => (4.0, 11.0, 4.0),
-            "695" => (5.0, 13.0, 4.0),
-            "MR63" => (3.0, 6.0, 2.5),
-            "MR74" => (4.0, 7.0, 2.5),
-            "MR83" => (3.0, 8.0, 3.0),
-            "MR84" => (4.0, 8.0, 3.0),
-            "MR85" => (5.0, 8.0, 2.5),
-            "MR95" => (5.0, 9.0, 3.0),
-            "MR104" => (4.0, 10.0, 4.0),
-            "MR105" => (5.0, 10.0, 4.0),
-            "MR115" => (5.0, 11.0, 4.0),
-            _ => return None,
+        let asked = name.trim();
+        let (form, key, rolling) = match designation(asked) {
+            Some((form, key, rolling)) => (Some(form), key, Some(rolling)),
+            None => (None, asked.to_string(), None),
         };
-        Some(Bearing { name: name.to_string(), bore, outer, width })
+        let table = Json::parse(TABLE).ok()?;
+        let row = table.as_array()?.iter().find(|row| {
+            let named = match row.get("name").and_then(Json::as_str) {
+                Some(n) => n.eq_ignore_ascii_case(&key),
+                None => false,
+            };
+            let kind = match rolling {
+                Some(r) => row.get("rolling").and_then(Json::as_str) == Some(r),
+                None => true,
+            };
+            named && kind
+        })?;
+        let forms = words(row, "forms");
+        if let Some(form) = &form {
+            if !forms.contains(form) {
+                return None;
+            }
+        }
+        let num = |key: &str| row.get(key).and_then(Json::as_f64);
+        let row_bore = num("bore")?;
+        let outer = num("outer")?;
+        let width = num("width")?;
+        let element_diameter = num("elementDiameter")?;
+        let raceway = num("racewayDiameter");
+        let pitch_diameter = match (row.get("raceway").and_then(Json::as_str), raceway) {
+            (Some("E"), Some(e)) => e - element_diameter,
+            (Some("F"), Some(f)) => f + element_diameter,
+            _ => (row_bore + outer) * 0.5,
+        };
+        let bore = match (form.as_deref(), raceway) {
+            (Some("rna"), Some(f)) => f,
+            _ => row_bore,
+        };
+        Some(Bearing {
+            name: row.get("name").and_then(Json::as_str)?.to_string(),
+            bore,
+            outer,
+            width,
+            open_width: num("openWidth").unwrap_or(width),
+            rolling: row.get("rolling").and_then(Json::as_str)?.to_string(),
+            forms,
+            form,
+            element_count: num("elementCount")? as u32,
+            element_diameter,
+            element_length: num("elementLength"),
+            cup_wall: num("cupWall"),
+            pitch_diameter,
+            source: row.get("source").and_then(Json::as_str)?.to_string(),
+            derived: words(row, "derived"),
+        })
     }
 
     impl Bearing {
@@ -7176,6 +7369,114 @@ pub mod horology {
         /// A printed shaft for the inner ring: `shaft` of the bore.
         pub fn shaft(&self, fit: Fit, allowance_mm: f64) -> f64 {
             self.bore - clearance_row(self.bore, fit) - allowance_mm
+        }
+    }
+
+    #[cfg(test)]
+    mod bearing_table_tests {
+        use super::*;
+
+        /// The kernel's file, with the line ends git may have given it on this checkout.
+        fn kernel_text() -> String {
+            include_str!("../../lime-model-occt/data/bearings.json").replace("\r\n", "\n")
+        }
+
+        #[test]
+        fn table_is_the_kernels() {
+            assert!(
+                TABLE == kernel_text(),
+                "horology's TABLE is not crates/lime-model-occt/data/bearings.json: copy the file over it again"
+            );
+        }
+
+        #[test]
+        fn bearings_names_every_row_in_order() {
+            let table = Json::parse(TABLE).unwrap();
+            let names: Vec<&str> = table.as_array().unwrap().iter().map(|row| row.get("name").and_then(Json::as_str).unwrap()).collect();
+            assert_eq!(names, BEARINGS.to_vec());
+            for name in BEARINGS {
+                let b = bearing(name).unwrap_or_else(|| panic!("{name}"));
+                assert_eq!(b.name, name);
+                assert!(b.bore < b.outer && b.width > 0.0 && b.element_count > 0 && b.element_diameter > 0.0, "{name}");
+                assert!(b.source.contains("https://"), "{name} source {}", b.source);
+                assert!(b.pitch_diameter > b.bore && b.pitch_diameter < b.outer, "{name} pitch {}", b.pitch_diameter);
+            }
+        }
+
+        #[test]
+        fn the_first_twenty_keep_their_sizes() {
+            // The rows `bearing` held before the shared table (API 1.14 to 1.21): bore, outer, shielded width.
+            let before = [
+                ("608", 8.0, 22.0, 7.0), ("623", 3.0, 10.0, 4.0), ("624", 4.0, 13.0, 5.0), ("625", 5.0, 16.0, 5.0),
+                ("626", 6.0, 19.0, 6.0), ("683", 3.0, 7.0, 3.0), ("684", 4.0, 9.0, 4.0), ("685", 5.0, 11.0, 5.0),
+                ("693", 3.0, 8.0, 4.0), ("694", 4.0, 11.0, 4.0), ("695", 5.0, 13.0, 4.0), ("MR63", 3.0, 6.0, 2.5),
+                ("MR74", 4.0, 7.0, 2.5), ("MR83", 3.0, 8.0, 3.0), ("MR84", 4.0, 8.0, 3.0), ("MR85", 5.0, 8.0, 2.5),
+                ("MR95", 5.0, 9.0, 3.0), ("MR104", 4.0, 10.0, 4.0), ("MR105", 5.0, 10.0, 4.0), ("MR115", 5.0, 11.0, 4.0),
+            ];
+            for (name, bore, outer, width) in before {
+                let b = bearing(name).unwrap();
+                assert_eq!((b.bore, b.outer, b.width), (bore, outer, width), "{name}");
+                assert_eq!((b.rolling.as_str(), b.form.as_deref(), b.element_length), ("ball", None, None), "{name}");
+                assert_eq!(b.pitch_diameter, (bore + outer) * 0.5, "{name}");
+            }
+            let b = bearing("608").unwrap();
+            assert_eq!((b.element_count, b.element_diameter, b.open_width), (7, 3.969, 7.0));
+            assert_eq!(bearing("683").unwrap().open_width, 2.0);
+            assert!(bearing("608").unwrap().forms.is_empty() && bearing("608").unwrap().derived.is_empty());
+        }
+
+        #[test]
+        fn roller_and_needle_names_resolve_as_the_kernel_does() {
+            let nu = bearing("NU204").unwrap();
+            assert_eq!((nu.name.as_str(), nu.rolling.as_str(), nu.form.as_deref()), ("204", "roller", Some("nu")));
+            assert_eq!((nu.bore, nu.outer, nu.width, nu.element_count, nu.element_diameter), (20.0, 47.0, 14.0, 12, 7.5));
+            assert_eq!(nu.element_length, Some(7.5));
+            assert_eq!(nu.forms, ["nu", "nj", "nup", "n"]);
+            assert_eq!(nu.derived, ["elementLength"]);
+            // The printed outer raceway E = 41.5 sets the pitch: E − Dw.
+            assert!((nu.pitch_diameter - 34.0).abs() < 1e-12, "{}", nu.pitch_diameter);
+            assert_eq!(bearing("nj204").unwrap().form.as_deref(), Some("nj"));
+            assert_eq!(bearing("NUP202").unwrap().form.as_deref(), Some("nup"));
+            assert_eq!(bearing("N203").unwrap().form.as_deref(), Some("n"));
+            let bare = bearing("204").unwrap();
+            assert_eq!((bare.form, bare.bore), (None, 20.0));
+
+            let hk = bearing("HK0810").unwrap();
+            assert_eq!((hk.name.as_str(), hk.rolling.as_str(), hk.form.as_deref()), ("HK0810", "needle", Some("hk")));
+            assert_eq!((hk.bore, hk.outer, hk.width, hk.element_count, hk.element_diameter), (8.0, 12.0, 10.0, 12, 1.5));
+            assert_eq!((hk.element_length, hk.cup_wall), (Some(8.8), Some(0.5)));
+            assert_eq!(hk.derived, ["elementLength", "cupWall"]);
+            assert!((hk.pitch_diameter - 9.5).abs() < 1e-12, "{}", hk.pitch_diameter);
+
+            let na = bearing("NA4900").unwrap();
+            assert_eq!((na.form.as_deref(), na.bore, na.outer), (Some("na"), 10.0, 22.0));
+            assert!((na.pitch_diameter - 16.5).abs() < 1e-12);
+            // RNA4900 is NA4900 without its inner ring: it runs on the shaft, Fw = 14.
+            let rna = bearing("RNA4900").unwrap();
+            assert_eq!((rna.name.as_str(), rna.form.as_deref(), rna.bore, rna.outer), ("NA4900", Some("rna"), 14.0, 22.0));
+            assert!((rna.pitch_diameter - 16.5).abs() < 1e-12);
+            assert!((rna.shaft(Fit::Sliding, 0.0) - (14.0 - 0.0145)).abs() < 1e-12);
+
+            for name in ["custom", "NU608", "HK4900", "RNA0810", "NU", "6204", ""] {
+                assert_eq!(bearing(name), None, "{name}");
+            }
+        }
+
+        #[test]
+        fn ops_bearing_sends_the_rolling_of_its_row() {
+            assert_eq!(
+                crate::ops::bearing("608").to_string(),
+                r#"{"primitive":"part","partKind":"bearing","nominal":"608"}"#
+            );
+            assert_eq!(crate::ops::bearing("NU204").get("rolling").and_then(Json::as_str), Some("roller"));
+            assert_eq!(crate::ops::bearing("RNA4900").get("rolling").and_then(Json::as_str), Some("needle"));
+            assert_eq!(crate::ops::bearing("204").get("rolling").and_then(Json::as_str), Some("roller"));
+            assert_eq!(crate::ops::bearing("custom").get("rolling"), None);
+            let seat = crate::ops::boolean("cut", crate::ops::bearing("608").set("seat", "press").set("allowance", 0.1), [0.0, 0.0, 3.0]);
+            assert_eq!(
+                seat.to_string(),
+                r#"{"primitive":"part","partKind":"bearing","nominal":"608","seat":"press","allowance":0.1,"kind":"boolean","op":"cut","origin":[0,0,3]}"#
+            );
         }
     }
 }
@@ -7269,7 +7570,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 21));
+        assert_eq!(API, (1, 22));
     }
 
     #[test]

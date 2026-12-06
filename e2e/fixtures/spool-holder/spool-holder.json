@@ -1,0 +1,264 @@
+{
+ "about": "Generic spool holder (base, two uprights, two 608 bearings, shaft, hub) from samples/recipes/spool_holder.rs at these params; written by e2e/fixtures/spool-holder/build-fixture.ts, checked by mcp/spool-holder.test.ts.",
+ "sample": "samples/recipes/spool_holder.rs",
+ "params": {
+  "span": 90,
+  "hub": 50,
+  "allowance": 0.15
+ },
+ "metrics": {
+  "pocketMm": 22.131999999999998,
+  "shaftMm": 7.838,
+  "pitchMm": 15,
+  "balls": 7,
+  "cageRatio": 0.3677,
+  "axisLines": 0,
+  "hinged": true
+ },
+ "calls": [
+  [
+   "solid_new",
+   {
+    "primitive": "box",
+    "dx": 120,
+    "dy": 80,
+    "dz": 5,
+    "name": "Base"
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "box",
+    "dx": 30,
+    "dy": 125,
+    "dz": 10,
+    "name": "Left upright"
+   }
+  ],
+  [
+   "model_apply",
+   {
+    "object": "obj_2",
+    "op": {
+     "primitive": "part",
+     "partKind": "bearing",
+     "nominal": "608",
+     "seat": "press",
+     "allowance": 0.15,
+     "kind": "boolean",
+     "op": "cut",
+     "origin": [
+      0,
+      42.5,
+      3
+     ]
+    },
+    "probe": true
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "box",
+    "dx": 30,
+    "dy": 125,
+    "dz": 10,
+    "name": "Right upright"
+   }
+  ],
+  [
+   "model_apply",
+   {
+    "object": "obj_3",
+    "op": {
+     "primitive": "part",
+     "partKind": "bearing",
+     "nominal": "608",
+     "seat": "press",
+     "allowance": 0.15,
+     "kind": "boolean",
+     "op": "cut",
+     "origin": [
+      0,
+      42.5,
+      3
+     ]
+    },
+    "probe": true
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "part",
+    "partKind": "bearing",
+    "nominal": "608",
+    "name": "Left 608"
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "part",
+    "partKind": "bearing",
+    "nominal": "608",
+    "name": "Right 608"
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "cylinder",
+    "radius": 3.919,
+    "height": 103,
+    "name": "Shaft"
+   }
+  ],
+  [
+   "solid_new",
+   {
+    "primitive": "cylinder",
+    "radius": 25,
+    "height": 76,
+    "name": "Hub"
+   }
+  ],
+  [
+   "model_apply",
+   {
+    "object": "obj_7",
+    "op": {
+     "primitive": "cylinder",
+     "radius": 4.069,
+     "height": 78,
+     "kind": "boolean",
+     "op": "cut",
+     "origin": [
+      0,
+      0,
+      -1
+     ]
+    },
+    "probe": true
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_2",
+    "to": "obj_1",
+    "x": -55,
+    "y": 0,
+    "z": 67.5,
+    "turnX": 90,
+    "turnY": 0,
+    "turnZ": 90
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_3",
+    "to": "obj_1",
+    "x": 55,
+    "y": 0,
+    "z": 67.5,
+    "turnX": 90,
+    "turnY": 0,
+    "turnZ": -90
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_4",
+    "to": "obj_1",
+    "x": -52,
+    "y": 0,
+    "z": 110,
+    "turnX": 0,
+    "turnY": 90,
+    "turnZ": 0
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_5",
+    "to": "obj_1",
+    "x": 52,
+    "y": 0,
+    "z": 110,
+    "turnX": 0,
+    "turnY": -90,
+    "turnZ": 0
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_6",
+    "to": "obj_1",
+    "x": -51.5,
+    "y": 0,
+    "z": 110,
+    "turnX": 0,
+    "turnY": 90,
+    "turnZ": 0
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_7",
+    "to": "obj_6",
+    "x": 0,
+    "y": 0,
+    "z": 13.5,
+    "turnX": 0,
+    "turnY": 0,
+    "turnZ": 0
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_4",
+    "bearing": {
+     "bearing": "obj_4",
+     "inner": "obj_6"
+    }
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_6",
+    "joint": {
+     "kind": "hinge",
+     "pivot": [
+      0,
+      0,
+      3
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   }
+  ],
+  [
+   "model_place",
+   {
+    "object": "obj_5",
+    "bearing": {
+     "bearing": "obj_5",
+     "inner": "obj_6"
+    }
+   }
+  ]
+ ]
+}
