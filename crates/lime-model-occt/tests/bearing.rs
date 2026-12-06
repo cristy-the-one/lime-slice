@@ -423,8 +423,7 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
         ("too many balls", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "balls": 20 }), "At most"),
         ("ball too big", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "ballDiameter": 6.8 }), "ring wall"),
         ("allowance without seat", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "allowance": 0.1 }), "no allowance"),
-        ("seat on nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "seat": "sliding" }), "Only a ball bearing"),
-        ("bad seat fit", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "loose" }), "running, sliding, or press"),
+        ("seat in open", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding" }), "A bearing seat is a cut: use Boolean → Cut."),
         ("stray on nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "balls": 7 }), "Only a ball bearing"),
     ] {
         let mut spec = spec;
@@ -525,4 +524,34 @@ fn bearing_seat_cuts_pocket_and_through_bore_for_608_and_6202() {
 
         let _ = call(json!({ "call": "close", "key": key }));
     }
+
+    // Seat is refused on fuse and common booleans, on non-bearings, and with invalid fit names.
+    let _ = ok(json!({ "call": "open", "key": "seat-refuse-host", "box": [40.0, 40.0, 12.0] }));
+    for (label, op, expect) in [
+        (
+            "fuse with seat",
+            json!({ "kind": "boolean", "op": "fuse", "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding", "origin": [20.0, 20.0, 5.0], "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": [0.0, 0.0, 0.0] }),
+            "A bearing seat is a cut: use Boolean → Cut.",
+        ),
+        (
+            "common with seat",
+            json!({ "kind": "boolean", "op": "common", "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding", "origin": [20.0, 20.0, 5.0], "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": [0.0, 0.0, 0.0] }),
+            "A bearing seat is a cut: use Boolean → Cut.",
+        ),
+        (
+            "cut seat on nut",
+            json!({ "kind": "boolean", "op": "cut", "primitive": "part", "partKind": "nut", "nominal": "M6", "seat": "sliding", "origin": [20.0, 20.0, 5.0], "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": [0.0, 0.0, 0.0] }),
+            "Only a ball bearing",
+        ),
+        (
+            "cut bad seat fit",
+            json!({ "kind": "boolean", "op": "cut", "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "loose", "origin": [20.0, 20.0, 5.0], "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": [0.0, 0.0, 0.0] }),
+            "running, sliding, or press",
+        ),
+    ] {
+        let rep = call(json!({ "call": "apply", "key": "seat-refuse-host", "parent": 0, "node": 1, "op": op }));
+        let err = rep["error"].as_str().unwrap_or("");
+        assert!(err.contains(expect), "{label}: expected '{expect}' in '{err}'");
+    }
+    let _ = call(json!({ "call": "close", "key": "seat-refuse-host" }));
 }

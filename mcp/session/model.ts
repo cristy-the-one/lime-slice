@@ -1501,6 +1501,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
   const turn = askedTurn(input.turn) ?? [0, 0, 0];
   const typed = gear ? primitiveFrom({ ...gear, primitive: "gear", origin: [0, 0, 0], turn }, "gear") : primitiveFrom(args);
   if ("reason" in typed) return refusePartReason(typed.reason, "bad-argument");
+  if (typed.seat) return refuse("bad-argument", "A bearing seat is a cut: use Boolean → Cut.");
   const gearWhy = gear ? gearRefusal(gearOf(typed)!, typed.height) : null;
   if (gearWhy) return refuse("bad-argument", gearWhy);
   const kind = typed.primitive;

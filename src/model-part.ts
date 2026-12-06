@@ -465,7 +465,7 @@ function fittingProblem(spec: PartSpec, kind: PartKind): string | null {
     if (!(Number.isFinite(allowance) && allowance >= 0 && allowance <= 0.5)) return "The allowance is from 0 to 0.5 mm.";
     if (fit !== "" && !isShaftFit(fit)) return "The fit is running, sliding, or press.";
     const named = (fit === "" ? "sliding" : fit) as ShaftFit;
-    if (shaftDiameter(nominal, named, allowance) === null) return "A printed shaft is only defined over 0 to 30 mm.";
+    if (!(nominal > 0 && nominal <= 30) || shaftDiameter(nominal, named, allowance) === null) return "A printed shaft is only defined over 0 to 30 mm.";
     if (!(nominal >= 2 && nominal <= 30)) return "A shaft's nominal diameter is from 2 to 30 mm.";
     return null;
   }

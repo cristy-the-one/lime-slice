@@ -665,6 +665,7 @@ export function mountModelChrome(next: ModelChromeHooks) {
     if (ev.target instanceof HTMLElement && (ev.target.id === "modelGearBoreShape" || ev.target.id === "modelGearKind")) {
       syncFields();
       refreshGhost();
+      keepNewSolidInView();
       refreshApply();
       refreshNote();
       hooks?.paramsChanged();
@@ -682,6 +683,7 @@ export function mountModelChrome(next: ModelChromeHooks) {
       if (ev.target.id === "modelPartShields") onBearingShields();
       syncFields();
       refreshGhost();
+      keepNewSolidInView();
       refreshApply();
       refreshNote();
       hooks?.paramsChanged();

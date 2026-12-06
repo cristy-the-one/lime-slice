@@ -167,7 +167,7 @@ const primitiveFields = {
 
 /** What solid_new and model_build's base take: a primitive's kind and sizes, stood centred on Z = 0. */
 const solidFields = (() => {
-  const { origin: _origin, centre: _centre, ...rest } = primitiveFields;
+  const { origin: _origin, centre: _centre, seat: _seat, ...rest } = primitiveFields;
   return rest;
 })();
 

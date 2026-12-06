@@ -11,7 +11,12 @@
     "rOutSh": 8.6907,
     "dzIn": 1.626805903603746,
     "dzOut": 1.6268059036037466,
-    "chamfer": 0.28
+    "chamfer": 0.28,
+    "cageRIn": 7.18248,
+    "cageROut": 7.81752,
+    "cageZLo": -1.1907,
+    "cageZHi": 2.35202,
+    "cagePocketR": 2.0345
   },
   {
     "name": "6202",
@@ -25,7 +30,12 @@
     "rOutSh": 14.2859,
     "dzIn": 2.440003916390299,
     "dzOut": 2.440003916390299,
-    "chamfer": 0.3
+    "chamfer": 0.3,
+    "cageRIn": 12.15,
+    "cageROut": 12.85,
+    "cageZLo": -1.7859,
+    "cageZHi": 3.4765,
+    "cagePocketR": 3.0265
   },
   {
     "name": "MR63",
@@ -39,6 +49,11 @@
     "rOutSh": 2.4899999999999998,
     "dzIn": 0.3279024245107074,
     "dzOut": 0.3279024245107074,
-    "chamfer": 0.1
+    "chamfer": 0.1,
+    "cageRIn": 2.16,
+    "cageROut": 2.34,
+    "cageZLo": -0.24,
+    "cageZHi": 0.65,
+    "cagePocketR": 0.45
   }
 ]

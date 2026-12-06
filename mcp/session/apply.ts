@@ -257,6 +257,7 @@ function pieceOf(this: Session, obj: PlateObject, raw: Record<string, unknown>):
   const local = primitiveFrom(raw, "box");
   if ("reason" in local) return local;
   const op = raw.op === "fuse" || raw.op === "common" ? raw.op : "cut";
+  if (op !== "cut" && local.seat) return { reason: "A bearing seat is a cut: use Boolean → Cut." };
   return { op, spec: planePrimitive(local, this.typedPlane(obj)), merge: true };
 }
 

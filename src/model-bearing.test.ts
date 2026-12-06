@@ -9,6 +9,7 @@ import {
   bearingGhostMesh,
   bearingKinematics,
   bearingRow,
+  cageLayout,
   derivedBallDiameter,
   resolveBearing,
   ringLayout,
@@ -112,12 +113,26 @@ for (const fx of kernelLayouts) {
   assert.ok(Math.abs(lay.dzOut - fx.dzOut) < 1e-9, `${fx.name} dzOut vs kernel`);
   assert.ok(Math.abs(lay.chamfer - fx.chamfer) < 1e-9, `${fx.name} chamfer vs kernel`);
 
+  const cl = cageLayout(b, lay);
+  assert.ok(cl !== null, `${fx.name} cageLayout`);
+  assert.ok(Math.abs(cl.rIn - fx.cageRIn) < 1e-9, `${fx.name} cageRIn vs kernel`);
+  assert.ok(Math.abs(cl.rOut - fx.cageROut) < 1e-9, `${fx.name} cageROut vs kernel`);
+  assert.ok(Math.abs(cl.zLo - fx.cageZLo) < 1e-9, `${fx.name} cageZLo vs kernel`);
+  assert.ok(Math.abs(cl.zHi - fx.cageZHi) < 1e-9, `${fx.name} cageZHi vs kernel`);
+  assert.ok(Math.abs(cl.pocketR - fx.cagePocketR) < 1e-9, `${fx.name} cagePocketR vs kernel`);
+
   const kin = bearingKinematics(b);
   const comps = bearingComponentMeshes(b, false);
   assert.ok(comps.innerRace.length > 0 && comps.innerRace.length % 9 === 0);
   assert.ok(comps.outerRace.length > 0 && comps.outerRace.length % 9 === 0);
   assert.ok(comps.ball.length > 0 && comps.ball.length % 9 === 0);
+  assert.ok(comps.cage !== null && comps.cage.length > 0 && comps.cage.length % 9 === 0, `${fx.name} crown cage mesh present`);
   assert.equal(comps.shields, null);
+
+  // Toggling cage off removes the crown cage triangles from the ghost mesh.
+  const noCageMesh = bearingGhostMesh({ ...b, cage: false }, true);
+  const withCageMesh = bearingGhostMesh({ ...b, cage: true }, true);
+  assert.ok(withCageMesh.length > noCageMesh.length, `${fx.name} cage adds triangles to ghost`);
 
   // Inner race ALONE: groove bottom at z ≈ W/2 must sit at Rm - rb within 0.01 mm
   let inGrooveR = -Infinity;

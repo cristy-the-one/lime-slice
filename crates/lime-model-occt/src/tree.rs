@@ -421,7 +421,12 @@ fn root_shape(
         (None, Some(path), None, None) => {
             Shape::read_step(std::path::Path::new(&path)).map_err(Failure::Message)
         }
-        (None, None, Some(solid), None) => Shape::primitive(&solid).map_err(Failure::Message),
+        (None, None, Some(solid), None) => {
+            if solid.seat.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                return Err(Failure::Message("A bearing seat is a cut: use Boolean → Cut.".into()));
+            }
+            Shape::primitive(&solid).map_err(Failure::Message)
+        }
         // --- K2 feature root. The op is built against nothing. ---
         (None, None, None, Some(op)) => Shape::feature(&op).map_err(Failure::Message),
         _ => Err(if feature_sent {

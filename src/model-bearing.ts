@@ -470,12 +470,96 @@ function buildSphereMesh(r: number, lonSegs = 20, latSegs = 12): Float32Array {
   return out.subarray(0, ptr);
 }
 
+/** Exact crown cage dimensions matching `bearing_cage_layout` in `crates/lime-model-occt/src/tree/part.rs`. */
+export interface CageLayout {
+  rIn: number;
+  rOut: number;
+  zLo: number;
+  zHi: number;
+  pocketR: number;
+}
+
+export function cageLayout(p: BearingParams, lay: RingLayout = ringLayout(p)): CageLayout | null {
+  if (lay.rOutSh - lay.rInSh <= 0.3) return null;
+  const shieldT = Math.max(0.2, Math.min(0.5, 0.06 * p.width));
+  const cageT = Math.min(Math.max(0.18, Math.min(0.7, 0.16 * p.ballDiameter)), (lay.rOutSh - lay.rInSh) * 0.45);
+  const pocketR = lay.ballR + 0.05;
+  const hasShields = p.shields === "both";
+  const maxZ = lay.halfW - (hasShields ? shieldT + 0.08 : 0.08);
+  const crownExtra = Math.max(0.2, Math.min(0.45, 0.08 * p.ballDiameter));
+  const zHi = Math.min(pocketR + crownExtra, maxZ);
+  const zLo = Math.max(-0.3 * p.ballDiameter, -maxZ);
+  if (zHi > pocketR + 0.08 && cageT > 0.15) {
+    return {
+      rIn: lay.pitchR - cageT * 0.5,
+      rOut: lay.pitchR + cageT * 0.5,
+      zLo,
+      zHi,
+      pocketR,
+    };
+  }
+  return null;
+}
+
+function buildCrownCageMesh(p: BearingParams, lay: RingLayout, cl: CageLayout, ringSegs: number): Float32Array {
+  const zMid = lay.halfW;
+  // 1. Unbroken crown ring above the ball pockets (zMid + pocketR .. zMid + zHi)
+  const crown = buildRevolvedMesh(
+    [
+      [cl.rIn, zMid + cl.pocketR],
+      [cl.rOut, zMid + cl.pocketR],
+      [cl.rOut, zMid + cl.zHi],
+      [cl.rIn, zMid + cl.zHi],
+    ],
+    ringSegs,
+  );
+  // 2. N prongs between adjacent ball pockets (zMid + zLo .. zMid + pocketR)
+  const phaseRad = (p.phase * Math.PI) / 180;
+  const pitchRad = (2 * Math.PI) / p.balls;
+  const halfPocketAngle = Math.asin(Math.min(0.95, cl.pocketR / lay.pitchR));
+  const prongSpan = pitchRad - 2 * halfPocketAngle;
+  if (prongSpan <= 0.02) return crown;
+
+  const subSegs = 3;
+  const z0 = zMid + cl.zLo;
+  const z1 = zMid + cl.pocketR;
+  const tris: number[] = [];
+  const pushQuad = (a: [number, number, number], b: [number, number, number], c: [number, number, number], d: [number, number, number]) => {
+    tris.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    tris.push(a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+  };
+  const pt = (r: number, ang: number, z: number): [number, number, number] => [r * Math.cos(ang), r * Math.sin(ang), z];
+
+  for (let i = 0; i < p.balls; i++) {
+    const aStart = phaseRad + i * pitchRad + halfPocketAngle;
+    const aEnd = phaseRad + (i + 1) * pitchRad - halfPocketAngle;
+    for (let s = 0; s < subSegs; s++) {
+      const t0 = aStart + (prongSpan * s) / subSegs;
+      const t1 = aStart + (prongSpan * (s + 1)) / subSegs;
+      // Outer cylindrical wall
+      pushQuad(pt(cl.rOut, t0, z0), pt(cl.rOut, t1, z0), pt(cl.rOut, t1, z1), pt(cl.rOut, t0, z1));
+      // Inner cylindrical wall
+      pushQuad(pt(cl.rIn, t1, z0), pt(cl.rIn, t0, z0), pt(cl.rIn, t0, z1), pt(cl.rIn, t1, z1));
+      // Bottom face
+      pushQuad(pt(cl.rIn, t0, z0), pt(cl.rIn, t1, z0), pt(cl.rOut, t1, z0), pt(cl.rOut, t0, z0));
+    }
+    // Two pocket-side end walls
+    pushQuad(pt(cl.rIn, aStart, z0), pt(cl.rOut, aStart, z0), pt(cl.rOut, aStart, z1), pt(cl.rIn, aStart, z1));
+    pushQuad(pt(cl.rOut, aEnd, z0), pt(cl.rIn, aEnd, z0), pt(cl.rIn, aEnd, z1), pt(cl.rOut, aEnd, z1));
+  }
+  const out = new Float32Array(crown.length + tris.length);
+  out.set(crown, 0);
+  out.set(tris, crown.length);
+  return out;
+}
+
 /** Component triangle soups matching `build_bearing` in the OCCT kernel within chord tolerance. */
 export interface BearingComponentMeshes {
   innerRace: Float32Array;
   outerRace: Float32Array;
   ball: Float32Array;
   shields: Float32Array | null;
+  cage: Float32Array | null;
 }
 
 export function bearingComponentMeshes(p: BearingParams, coarse = false): BearingComponentMeshes {
@@ -496,7 +580,9 @@ export function bearingComponentMeshes(p: BearingParams, coarse = false): Bearin
     shields.set(s0, 0);
     shields.set(s1, s0.length);
   }
-  return { innerRace, outerRace, ball, shields };
+  const cl = p.cage ? cageLayout(p, lay) : null;
+  const cage = cl ? buildCrownCageMesh(p, lay, cl, ringSegs) : null;
+  return { innerRace, outerRace, ball, shields, cage };
 }
 
 /** Combined triangle soup for the Model ghost preview (never asks the engine). */
@@ -507,7 +593,8 @@ export function bearingGhostMesh(p: BearingParams, coarse = false): Float32Array
     comps.innerRace.length +
     comps.outerRace.length +
     comps.ball.length * p.balls +
-    (comps.shields ? comps.shields.length : 0);
+    (comps.shields ? comps.shields.length : 0) +
+    (comps.cage ? comps.cage.length : 0);
   const out = new Float32Array(totalLen);
   let off = 0;
   out.set(comps.innerRace, off);
@@ -517,6 +604,10 @@ export function bearingGhostMesh(p: BearingParams, coarse = false): Float32Array
   if (comps.shields) {
     out.set(comps.shields, off);
     off += comps.shields.length;
+  }
+  if (comps.cage) {
+    out.set(comps.cage, off);
+    off += comps.cage.length;
   }
   const phaseRad = (p.phase * Math.PI) / 180;
   const pitchRad = (2 * Math.PI) / p.balls;

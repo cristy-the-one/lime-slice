@@ -9,6 +9,9 @@
 import assert from "node:assert/strict";
 import { validateTool } from "./schema.ts";
 import { guideSections } from "./guides.ts";
+import { bakeOp } from "../src/modeling/bake.ts";
+import { GLOBAL_WORKPLANE } from "../src/workplane.ts";
+import { IDENTITY_POSE } from "../src/model-space.ts";
 
 // 1. Guide carries the ball bearing row and its own example passes validateTool!
 const opsSections = guideSections("ops") ?? [];
@@ -80,7 +83,33 @@ assert.equal(
   "validateTool must accept the guide's own bearing seat cut example",
 );
 
-// 3. Invalid enum values are rejected by schema validation.
+// 3. Seat is refused outside Boolean Cut (solid_new, model_build.base, boolean fuse/common).
+assert.ok(
+  validateTool("solid_new", {
+    primitive: "part",
+    partKind: "bearing",
+    nominal: "608",
+    seat: "sliding",
+  }) !== null,
+  "solid_new with seat must be refused",
+);
+
+const stubCtx = {
+  plane: GLOBAL_WORKPLANE,
+  pose: IDENTITY_POSE,
+  bounds: () => ({ min: [0, 0, 0] as [number, number, number], max: [40, 40, 12] as [number, number, number] }),
+  face: () => ({ reason: "no face" }),
+  first: () => null,
+};
+for (const badOp of ["fuse", "common"] as const) {
+  const res = bakeOp(
+    { kind: "boolean", op: badOp, primitive: "part", partKind: "bearing", nominal: "608", seat: "sliding" },
+    stubCtx,
+  );
+  assert.ok("reason" in res && res.reason === "A bearing seat is a cut: use Boolean → Cut.", `${badOp} with seat must be refused`);
+}
+
+// 4. Invalid enum values are rejected by schema validation.
 assert.ok(
   validateTool("model_apply", {
     op: {

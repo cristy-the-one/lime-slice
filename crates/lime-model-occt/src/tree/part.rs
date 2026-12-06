@@ -1126,7 +1126,10 @@ fn build_shaft(solid: &Solid) -> Result<Shape, String> {
         return Err("The allowance is from 0 to 0.5 mm.".into());
     }
     let fit = shaft_fit(solid)?;
-    // None is the crate's limit: over 0 to 30 mm. A nominal inside that and under 2 mm is this card's range.
+    // Shaft card covers over 0 to 30 mm (horology::shaft now extends to 50 mm for bearing seats).
+    if !(nominal > 0.0 && nominal <= 30.0) {
+        return Err("A printed shaft is only defined over 0 to 30 mm.".into());
+    }
     let Some(diameter) = lime_recipe::horology::shaft(nominal, fit, allowance) else {
         return Err("A printed shaft is only defined over 0 to 30 mm.".into());
     };
@@ -2053,6 +2056,40 @@ struct BearingRingLayout {
     half_w: f64,
 }
 
+struct BearingCageLayout {
+    r_in: f64,
+    r_out: f64,
+    z_lo: f64,
+    z_hi: f64,
+    pocket_r: f64,
+}
+
+fn bearing_cage_layout(lay: &BearingRingLayout, width: f64, ball_d: f64, has_shields: bool) -> Option<BearingCageLayout> {
+    if lay.r_out_sh - lay.r_in_sh <= 0.3 {
+        return None;
+    }
+    let shield_t = (0.06 * width).clamp(0.2, 0.5);
+    let cage_t = (0.16 * ball_d).clamp(0.18, 0.7).min((lay.r_out_sh - lay.r_in_sh) * 0.45);
+    let ball_r = ball_d * 0.5;
+    let pocket_r = ball_r + 0.05;
+    let max_z = lay.half_w - if has_shields { shield_t + 0.08 } else { 0.08 };
+    let crown_extra = (0.08 * ball_d).clamp(0.20, 0.45);
+    let z_hi = (pocket_r + crown_extra).min(max_z);
+    let z_lo = (-0.30 * ball_d).max(-max_z);
+    if z_hi > pocket_r + 0.08 && cage_t > 0.15 {
+        let pitch_r = (lay.r_bore + lay.r_out) * 0.5;
+        Some(BearingCageLayout {
+            r_in: pitch_r - cage_t * 0.5,
+            r_out: pitch_r + cage_t * 0.5,
+            z_lo,
+            z_hi,
+            pocket_r,
+        })
+    } else {
+        None
+    }
+}
+
 fn bearing_ring_layout(bore: f64, outer: f64, width: f64, ball_d: f64) -> BearingRingLayout {
     let r_bore = bore * 0.5;
     let r_out = outer * 0.5;
@@ -2388,25 +2425,17 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     // Optional one-piece crown cage: spans from ~0.3·db below ball centre to ~0.25+ mm above the
     // ball pockets so the unbroken crown ring above the pockets holds all prongs into one solid,
     // staying inside the bearing width and clear of any shields.
-    if has_cage && r_out_sh - r_in_sh > 0.3 {
-        let cage_t = (0.16 * ball_d).clamp(0.18, 0.7).min((r_out_sh - r_in_sh) * 0.45);
-        let pocket_r = ball_r + 0.05;
-        let max_z = half_w - if has_shields { shield_t + 0.08 } else { 0.08 };
-        let crown_extra = (0.08 * ball_d).clamp(0.20, 0.45);
-        let z_hi = (pocket_r + crown_extra).min(max_z);
-        let z_lo = (-0.30 * ball_d).max(-max_z);
-        if z_hi > pocket_r + 0.08 && cage_t > 0.15 {
-            let r_c_in = pitch_r - cage_t * 0.5;
-            let r_c_out = pitch_r + cage_t * 0.5;
+    if has_cage {
+        if let Some(cl) = bearing_cage_layout(&lay, width, ball_d, has_shields) {
             let cage_band = Shape::feature(&Op::Revolve {
                 op: BooleanOp::Fuse,
                 origin: plane_origin,
                 turn: plane_turn,
                 profile: vec![
-                    [r_c_in, z_lo],
-                    [r_c_out, z_lo],
-                    [r_c_out, z_hi],
-                    [r_c_in, z_hi],
+                    [cl.r_in, cl.z_lo],
+                    [cl.r_out, cl.z_lo],
+                    [cl.r_out, cl.z_hi],
+                    [cl.r_in, cl.z_hi],
                 ],
                 axis_origin: Some([0.0, 0.0]),
                 axis_dir: Some([0.0, 1.0]),
@@ -2420,7 +2449,7 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
                 pockets.push(Shape::primitive(&Solid {
                     primitive: Primitive::Sphere,
                     origin: center,
-                    radius: pocket_r,
+                    radius: cl.pocket_r,
                     ..Solid::default()
                 })?);
             }
@@ -2596,6 +2625,11 @@ mod bearing_tests {
             dz_in: f64,
             dz_out: f64,
             chamfer: f64,
+            cage_r_in: f64,
+            cage_r_out: f64,
+            cage_z_lo: f64,
+            cage_z_hi: f64,
+            cage_pocket_r: f64,
         }
         let rows: Vec<FixtureRow> = serde_json::from_str(include_str!(
             "../../tests/fixtures/bearing-layouts.json"
@@ -2604,6 +2638,7 @@ mod bearing_tests {
         assert_eq!(rows.len(), 3);
         for row in &rows {
             let lay = bearing_ring_layout(row.bore, row.outer, row.width, row.ball_diameter);
+            let cage = bearing_cage_layout(&lay, row.width, row.ball_diameter, false).expect("cage layout");
             let near = |a: f64, b: f64, label: &str| {
                 assert!(
                     (a - b).abs() < 1e-12,
@@ -2618,6 +2653,11 @@ mod bearing_tests {
             near(lay.dz_in, row.dz_in, "dz_in");
             near(lay.dz_out, row.dz_out, "dz_out");
             near(lay.chamfer, row.chamfer, "chamfer");
+            near(cage.r_in, row.cage_r_in, "cage_r_in");
+            near(cage.r_out, row.cage_r_out, "cage_r_out");
+            near(cage.z_lo, row.cage_z_lo, "cage_z_lo");
+            near(cage.z_hi, row.cage_z_hi, "cage_z_hi");
+            near(cage.pocket_r, row.cage_pocket_r, "cage_pocket_r");
         }
     }
 }
