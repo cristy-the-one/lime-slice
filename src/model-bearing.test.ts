@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import kernelLayouts from "../crates/lime-model-occt/tests/fixtures/bearing-layouts.json" with { type: "json" };
 import {
   BEARING_TABLE,
   bearingComponentMeshes,
@@ -8,6 +9,7 @@ import {
   bearingRow,
   derivedBallDiameter,
   resolveBearing,
+  ringLayout,
 } from "./model-bearing.ts";
 import { bearingRowText, partFrom, partLabel, partProblem, resolvedPart } from "./model-part.ts";
 
@@ -94,10 +96,20 @@ console.log(`derived ball diameter max relative error across 25 sourced rows: ${
   assert.ok("reason" in bigBall && bigBall.reason.includes("ring wall"));
 }
 
-// 5. TypeScript ghost mesher matches exact kernel envelope (D×D×W) & ball-to-groove contact within chord tolerance.
-for (const name of ["608", "6202", "683"]) {
-  const b = resolveBearing({ nominal: name, shields: "none" });
+// 5. TypeScript ghost mesher: measure innerRace and outerRace ALONE (no balls!) for groove contact,
+//    and compare TS ringLayout directly against the kernel-verified layout fixture within 1e-9.
+for (const fx of kernelLayouts) {
+  const b = resolveBearing({ nominal: fx.name, shields: "none" });
   assert.ok(!("reason" in b));
+  const lay = ringLayout(b);
+  assert.ok(Math.abs(lay.rInBot - fx.rInBot) < 1e-9, `${fx.name} rInBot vs kernel`);
+  assert.ok(Math.abs(lay.rOutBot - fx.rOutBot) < 1e-9, `${fx.name} rOutBot vs kernel`);
+  assert.ok(Math.abs(lay.rInSh - fx.rInSh) < 1e-9, `${fx.name} rInSh vs kernel`);
+  assert.ok(Math.abs(lay.rOutSh - fx.rOutSh) < 1e-9, `${fx.name} rOutSh vs kernel`);
+  assert.ok(Math.abs(lay.dzIn - fx.dzIn) < 1e-9, `${fx.name} dzIn vs kernel`);
+  assert.ok(Math.abs(lay.dzOut - fx.dzOut) < 1e-9, `${fx.name} dzOut vs kernel`);
+  assert.ok(Math.abs(lay.chamfer - fx.chamfer) < 1e-9, `${fx.name} chamfer vs kernel`);
+
   const kin = bearingKinematics(b);
   const comps = bearingComponentMeshes(b, false);
   assert.ok(comps.innerRace.length > 0 && comps.innerRace.length % 9 === 0);
@@ -105,9 +117,31 @@ for (const name of ["608", "6202", "683"]) {
   assert.ok(comps.ball.length > 0 && comps.ball.length % 9 === 0);
   assert.equal(comps.shields, null);
 
+  // Inner race ALONE: groove bottom at z ≈ W/2 must sit at Rm - rb within 0.01 mm
+  let inGrooveR = -Infinity;
+  for (let i = 0; i < comps.innerRace.length; i += 3) {
+    const x = comps.innerRace[i]!, y = comps.innerRace[i + 1]!, z = comps.innerRace[i + 2]!;
+    const r = Math.hypot(x, y);
+    if (Math.abs(z - b.width / 2) < 0.05 && r > b.bore / 2 + 0.05) {
+      if (r > inGrooveR) inGrooveR = r;
+    }
+  }
+  assert.ok(Math.abs(inGrooveR - kin.innerGrooveBotR) < 0.01, `${fx.name} innerRace groove ${inGrooveR} != ${kin.innerGrooveBotR}`);
+
+  // Outer race ALONE: groove bottom at z ≈ W/2 must sit at Rm + rb within 0.01 mm
+  let outGrooveR = Infinity;
+  for (let i = 0; i < comps.outerRace.length; i += 3) {
+    const x = comps.outerRace[i]!, y = comps.outerRace[i + 1]!, z = comps.outerRace[i + 2]!;
+    const r = Math.hypot(x, y);
+    if (Math.abs(z - b.width / 2) < 0.05 && r < b.outer / 2 - 0.05) {
+      if (r < outGrooveR) outGrooveR = r;
+    }
+  }
+  assert.ok(Math.abs(outGrooveR - kin.outerGrooveBotR) < 0.01, `${fx.name} outerRace groove ${outGrooveR} != ${kin.outerGrooveBotR}`);
+
+  // Combined ghost envelope bounds
   const mesh = bearingGhostMesh(b, false);
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  let closestIn = Infinity, closestOut = Infinity;
   for (let i = 0; i < mesh.length; i += 3) {
     const x = mesh[i]!, y = mesh[i + 1]!, z = mesh[i + 2]!;
     if (x < minX) minX = x;
@@ -116,19 +150,11 @@ for (const name of ["608", "6202", "683"]) {
     if (y > maxY) maxY = y;
     if (z < minZ) minZ = z;
     if (z > maxZ) maxZ = z;
-    if (Math.abs(z - b.width / 2) < 0.05) {
-      const r = Math.hypot(x, y);
-      closestIn = Math.min(closestIn, Math.abs(r - kin.innerGrooveBotR));
-      closestOut = Math.min(closestOut, Math.abs(r - kin.outerGrooveBotR));
-    }
   }
   const halfD = b.outer / 2;
-  // Chord tolerance at 64 radial segments: R*(1 - cos(π/64)) <= 0.022 mm for R <= 17.5 mm
-  assert.ok(Math.abs(minX - (-halfD)) < 0.03 && Math.abs(maxX - halfD) < 0.03, `${name} X bounds`);
-  assert.ok(Math.abs(minY - (-halfD)) < 0.03 && Math.abs(maxY - halfD) < 0.03, `${name} Y bounds`);
-  assert.ok(Math.abs(minZ - 0) < 1e-5 && Math.abs(maxZ - b.width) < 1e-5, `${name} Z bounds`);
-  assert.ok(closestIn < 0.01, `${name} ghost inner groove contact ${closestIn}`);
-  assert.ok(closestOut < 0.01, `${name} ghost outer groove contact ${closestOut}`);
+  assert.ok(Math.abs(minX - (-halfD)) < 0.03 && Math.abs(maxX - halfD) < 0.03, `${fx.name} X bounds`);
+  assert.ok(Math.abs(minY - (-halfD)) < 0.03 && Math.abs(maxY - halfD) < 0.03, `${fx.name} Y bounds`);
+  assert.ok(Math.abs(minZ - 0) < 1e-5 && Math.abs(maxZ - b.width) < 1e-5, `${fx.name} Z bounds`);
 }
 
 // 6. Native Part integration (`src/model-part.ts`).

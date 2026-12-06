@@ -2035,9 +2035,68 @@ fn bearing_table() -> &'static [BearingRow] {
     })
 }
 
+/// Exact ring profile layout shared between `build_bearing` and kernel↔TS verification tests.
+#[derive(Clone, Copy, Debug)]
+struct BearingRingLayout {
+    r_bore: f64,
+    r_out: f64,
+    r_in_bot: f64,
+    r_out_bot: f64,
+    r_in_sh: f64,
+    r_out_sh: f64,
+    dz_in: f64,
+    dz_out: f64,
+    chamfer: f64,
+    half_w: f64,
+}
+
+fn bearing_ring_layout(bore: f64, outer: f64, width: f64, ball_d: f64) -> BearingRingLayout {
+    let r_bore = bore * 0.5;
+    let r_out = outer * 0.5;
+    let pitch_r = (bore + outer) * 0.25;
+    let ball_r = ball_d * 0.5;
+    let rg = 0.52 * ball_d;
+    let r_in_bot = pitch_r - ball_r;
+    let r_out_bot = pitch_r + ball_r;
+    let r_g_in = r_in_bot + rg;
+    let r_g_out = r_out_bot - rg;
+
+    // Shoulder height ~0.2 * db above groove bottom on each ring (rings never touch each other).
+    let mut r_in_sh = (r_in_bot + 0.20 * ball_d).min(pitch_r - 0.15 * ball_d);
+    let mut r_out_sh = (r_out_bot - 0.20 * ball_d).max(pitch_r + 0.15 * ball_d);
+    let half_w = width * 0.5;
+    let chamfer = (0.04 * width)
+        .clamp(0.1, 0.3)
+        .min((r_in_sh - r_bore) * 0.2)
+        .min((r_out - r_out_sh) * 0.2)
+        .min(width * 0.12);
+
+    let max_dz = (half_w - chamfer - 0.08).max(0.15);
+    let dr_in = (r_g_in - r_in_sh).max(0.0);
+    let dz_in = (rg * rg - dr_in * dr_in).max(0.01).sqrt().min(max_dz);
+    r_in_sh = r_g_in - (rg * rg - dz_in * dz_in).max(0.0).sqrt();
+
+    let dr_out = (r_out_sh - r_g_out).max(0.0);
+    let dz_out = (rg * rg - dr_out * dr_out).max(0.01).sqrt().min(max_dz);
+    r_out_sh = r_g_out + (rg * rg - dz_out * dz_out).max(0.0).sqrt();
+
+    BearingRingLayout {
+        r_bore,
+        r_out,
+        r_in_bot,
+        r_out_bot,
+        r_in_sh,
+        r_out_sh,
+        dz_in,
+        dz_out,
+        chamfer,
+        half_w,
+    }
+}
+
 /// Reference deep-groove ball bearing (docs/plan-bearings.md §2 B3):
-/// separate solids (inner ring, outer ring, N balls, optional shields and ribbon cage) combined
-/// into one multi-solid `TopoDS_Compound` without fusing balls to rings.
+/// separate solids (inner ring, outer ring, N balls, optional shields and one-piece crown cage)
+/// combined into one multi-solid `TopoDS_Compound` without fusing balls to rings.
 fn build_bearing(solid: &Solid) -> Result<Shape, String> {
     let variant = solid
         .variant
@@ -2170,33 +2229,17 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
         ));
     }
 
-    // Exact groove conformity 0.52 * db touching the ball at r_in_bot = Rm - rb and r_out_bot = Rm + rb (§2 B3).
-    let r_bore = bore * 0.5;
-    let r_out = outer * 0.5;
-    let rg = 0.52 * ball_d;
-    let r_in_bot = pitch_r - ball_r;
-    let r_out_bot = pitch_r + ball_r;
-    let r_g_in = r_in_bot + rg;
-    let r_g_out = r_out_bot - rg;
-
-    // Shoulder height ~0.2 * db above groove bottom on each ring (rings never touch each other).
-    let mut r_in_sh = (r_in_bot + 0.20 * ball_d).min(pitch_r - 0.15 * ball_d);
-    let mut r_out_sh = (r_out_bot - 0.20 * ball_d).max(pitch_r + 0.15 * ball_d);
-    let half_w = width * 0.5;
-    let c = (0.04 * width)
-        .clamp(0.1, 0.3)
-        .min((r_in_sh - r_bore) * 0.2)
-        .min((r_out - r_out_sh) * 0.2)
-        .min(width * 0.12);
-
-    let max_dz = (half_w - c - 0.08).max(0.15);
-    let dr_in = (r_g_in - r_in_sh).max(0.0);
-    let dz_in = (rg * rg - dr_in * dr_in).max(0.01).sqrt().min(max_dz);
-    r_in_sh = r_g_in - (rg * rg - dz_in * dz_in).max(0.0).sqrt();
-
-    let dr_out = (r_out_sh - r_g_out).max(0.0);
-    let dz_out = (rg * rg - dr_out * dr_out).max(0.01).sqrt().min(max_dz);
-    r_out_sh = r_g_out + (rg * rg - dz_out * dz_out).max(0.0).sqrt();
+    let lay = bearing_ring_layout(bore, outer, width, ball_d);
+    let r_bore = lay.r_bore;
+    let r_out = lay.r_out;
+    let r_in_bot = lay.r_in_bot;
+    let r_out_bot = lay.r_out_bot;
+    let r_in_sh = lay.r_in_sh;
+    let r_out_sh = lay.r_out_sh;
+    let dz_in = lay.dz_in;
+    let dz_out = lay.dz_out;
+    let c = lay.chamfer;
+    let half_w = lay.half_w;
 
     let plane_origin = [solid.origin[0], solid.origin[1], solid.origin[2] + half_w];
     let plane_turn = euler_of(mat_mul(turn_matrix(solid.turn), turn_matrix([90.0, 0.0, 0.0])));
@@ -2306,24 +2349,28 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
         }
     }
 
-    // Optional ribbon cage: thin annulus at mid-width with spherical pockets cut around each ball.
+    // Optional one-piece crown cage: spans from ~0.3·db below ball centre to ~0.25+ mm above the
+    // ball pockets so the unbroken crown ring above the pockets holds all prongs into one solid,
+    // staying inside the bearing width and clear of any shields.
     if has_cage && r_out_sh - r_in_sh > 0.3 {
         let cage_t = (0.16 * ball_d).clamp(0.18, 0.7).min((r_out_sh - r_in_sh) * 0.45);
-        let max_cage_h = width - if has_shields { 2.0 * shield_t + 0.2 } else { 0.2 };
-        let cage_h = (0.45 * ball_d).min(max_cage_h).max(0.25);
-        if cage_h > 0.2 && cage_t > 0.15 {
+        let pocket_r = ball_r + 0.05;
+        let max_z = half_w - if has_shields { shield_t + 0.08 } else { 0.08 };
+        let crown_extra = (0.08 * ball_d).clamp(0.20, 0.45);
+        let z_hi = (pocket_r + crown_extra).min(max_z);
+        let z_lo = (-0.30 * ball_d).max(-max_z);
+        if z_hi > pocket_r + 0.08 && cage_t > 0.15 {
             let r_c_in = pitch_r - cage_t * 0.5;
             let r_c_out = pitch_r + cage_t * 0.5;
-            let half_ch = cage_h * 0.5;
             let mut cage = Shape::feature(&Op::Revolve {
                 op: BooleanOp::Fuse,
                 origin: plane_origin,
                 turn: plane_turn,
                 profile: vec![
-                    [r_c_in, -half_ch],
-                    [r_c_out, -half_ch],
-                    [r_c_out, half_ch],
-                    [r_c_in, half_ch],
+                    [r_c_in, z_lo],
+                    [r_c_out, z_lo],
+                    [r_c_out, z_hi],
+                    [r_c_in, z_hi],
                 ],
                 axis_origin: Some([0.0, 0.0]),
                 axis_dir: Some([0.0, 1.0]),
@@ -2332,7 +2379,6 @@ fn build_bearing(solid: &Solid) -> Result<Shape, String> {
                 corners: Vec::new(),
                 loops: Vec::new(),
             })?;
-            let pocket_r = ball_r + 0.05;
             for &center in &ball_centers {
                 let pocket = Solid {
                     primitive: Primitive::Sphere,
@@ -2370,5 +2416,158 @@ pub(super) fn build_part(solid: &Solid) -> Result<Shape, String> {
         Kind::V => build_v(solid),
         Kind::Spring => build_spring(solid),
         Kind::Bearing => build_bearing(solid),
+    }
+}
+
+#[cfg(test)]
+mod bearing_tests {
+    use super::*;
+    use super::super::ffi::{lime_tree_join, lime_tree_mesh, MeshView};
+    use super::super::shape::Mesh;
+    use std::ptr::NonNull;
+
+    fn ring_vertices(shape: &mut Shape, chord: f64) -> Vec<[f64; 3]> {
+        let mut view = MeshView {
+            positions: std::ptr::null(),
+            positions_bytes: 0,
+            normals: std::ptr::null(),
+            normals_bytes: 0,
+            triangles: std::ptr::null(),
+            triangles_bytes: 0,
+            edge_points: std::ptr::null(),
+            edge_points_bytes: 0,
+            edge_offsets: std::ptr::null(),
+            edge_offsets_bytes: 0,
+            meta: std::ptr::null(),
+        };
+        let mut error: *mut std::os::raw::c_char = std::ptr::null_mut();
+        let raw = unsafe { lime_tree_mesh(shape.0.as_ptr(), chord, 0, &mut view, &mut error) };
+        let _ = super::super::shape::take_text(error);
+        let mesh = NonNull::new(raw).map(Mesh).expect("ring mesh");
+        let bytes = unsafe { mesh.bytes(view.positions, view.positions_bytes) };
+        bytes
+            .chunks_exact(12)
+            .map(|c| {
+                let w = |i: usize| f64::from(f32::from_le_bytes(c[i..i + 4].try_into().unwrap()));
+                [w(0), w(4), w(8)]
+            })
+            .collect()
+    }
+
+    fn common_shape(a: &Shape, b: &Shape) -> Result<Shape, String> {
+        let place = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+        Shape::made(|error| unsafe {
+            lime_tree_join(a.raw(), b.raw(), c"common".as_ptr(), place.as_ptr(), error)
+        })
+    }
+
+    #[test]
+    fn bearing_rings_only_contact_and_zero_overlap() {
+        for (name, bore, outer, width, ball_d) in [
+            ("608", 8.0, 22.0, 7.0, 3.969),
+            ("6202", 15.0, 35.0, 11.0, 5.953),
+            ("MR63", 3.0, 6.0, 2.0, 0.800),
+        ] {
+            let solid = Solid {
+                primitive: Primitive::Part,
+                part_kind: Some("bearing".into()),
+                nominal: Some(name.into()),
+                cage: Some(false),
+                shields: Some("none".into()),
+                ..Solid::default()
+            };
+            let shape = match build_bearing(&solid) {
+                Ok(s) => s,
+                Err(err) if err.contains("Open CASCADE") => return,
+                Err(err) => panic!("{name}: {err}"),
+            };
+            let mut solids = shape.solids().expect("solids");
+            assert!(solids.len() >= 3, "{name} expected rings + balls");
+            let mut inner = solids.remove(0);
+            let mut outer_ring = solids.remove(0);
+            let ball0 = solids.remove(0);
+
+            let rm = (bore + outer) * 0.25;
+            let rb = ball_d * 0.5;
+            let want_in = rm - rb;
+            let want_out = rm + rb;
+            let z_mid = width * 0.5;
+
+            // Measure inner ring ALONE (no balls present) at z ≈ W/2: outer surface of inner ring is the groove bottom.
+            let in_pts = ring_vertices(&mut inner, 0.01);
+            let in_groove_r = in_pts
+                .iter()
+                .filter(|p| (p[2] - z_mid).abs() < 0.05 && p[0].hypot(p[1]) > bore * 0.5 + 0.05)
+                .map(|p| p[0].hypot(p[1]))
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert!(
+                (in_groove_r - want_in).abs() < 0.01,
+                "{name} inner ring groove bottom {in_groove_r:.4} != Rm-rb {want_in:.4}"
+            );
+
+            // Measure outer ring ALONE (no balls present) at z ≈ W/2: inner surface of outer ring is the groove bottom.
+            let out_pts = ring_vertices(&mut outer_ring, 0.01);
+            let out_groove_r = out_pts
+                .iter()
+                .filter(|p| (p[2] - z_mid).abs() < 0.05 && p[0].hypot(p[1]) < outer * 0.5 - 0.05)
+                .map(|p| p[0].hypot(p[1]))
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                (out_groove_r - want_out).abs() < 0.01,
+                "{name} outer ring groove bottom {out_groove_r:.4} != Rm+rb {want_out:.4}"
+            );
+
+            // Ball 0 must have 0 common volume with both inner and outer rings (tangent contact, zero penetration).
+            assert!(
+                common_shape(&ball0, &inner).is_err(),
+                "{name}: ball 0 penetrates inner ring!"
+            );
+            assert!(
+                common_shape(&ball0, &outer_ring).is_err(),
+                "{name}: ball 0 penetrates outer ring!"
+            );
+        }
+    }
+
+    #[test]
+    fn bearing_layout_matches_fixture() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct FixtureRow {
+            name: String,
+            bore: f64,
+            outer: f64,
+            width: f64,
+            ball_diameter: f64,
+            r_in_bot: f64,
+            r_out_bot: f64,
+            r_in_sh: f64,
+            r_out_sh: f64,
+            dz_in: f64,
+            dz_out: f64,
+            chamfer: f64,
+        }
+        let rows: Vec<FixtureRow> = serde_json::from_str(include_str!(
+            "../../tests/fixtures/bearing-layouts.json"
+        ))
+        .expect("valid bearing-layouts.json");
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            let lay = bearing_ring_layout(row.bore, row.outer, row.width, row.ball_diameter);
+            let near = |a: f64, b: f64, label: &str| {
+                assert!(
+                    (a - b).abs() < 1e-12,
+                    "{} {label}: kernel {a:.15} != fixture {b:.15}",
+                    row.name
+                );
+            };
+            near(lay.r_in_bot, row.r_in_bot, "r_in_bot");
+            near(lay.r_out_bot, row.r_out_bot, "r_out_bot");
+            near(lay.r_in_sh, row.r_in_sh, "r_in_sh");
+            near(lay.r_out_sh, row.r_out_sh, "r_out_sh");
+            near(lay.dz_in, row.dz_in, "dz_in");
+            near(lay.dz_out, row.dz_out, "dz_out");
+            near(lay.chamfer, row.chamfer, "chamfer");
+        }
     }
 }

@@ -262,6 +262,7 @@ fn reference_bearing_608_and_6202_geometry_and_timing() {
     for (name, bore, outer, width, balls, ball_d) in [
         ("608", 8.0, 22.0, 7.0, 7usize, 3.969),
         ("6202", 15.0, 35.0, 11.0, 8usize, 5.953),
+        ("MR63", 3.0, 6.0, 2.0, 8usize, 0.800),
     ] {
         // Build WITHOUT cage first: verify exact box, volume within 0.5%, and ball-to-groove contact within 0.01 mm.
         let key_nocage = format!("b-{name}-nocage");
@@ -319,7 +320,10 @@ fn reference_bearing_608_and_6202_geometry_and_timing() {
         let step_solids = lime_model_occt::step_solids(&step_bytes).expect("STEP reads");
         assert_eq!(step_solids.len(), 2 + balls, "{name} STEP should contain 2 rings + {balls} balls");
 
-        // Build WITH cage and record exact build time (§2 B3: check if cage costs > ~150 ms at 6202).
+        // Build WITH crown cage and verify:
+        //  - STEP holds exact 2 + N + 1 solids (2 rings + N balls + 1 connected cage solid)
+        //  - every solid (including the cage) is 1 valid, closed solid
+        //  - record exact build time (§2 B3: check if cage costs > ~150 ms at 6202)
         let key_cage = format!("b-{name}-cage");
         let (rep_c, ms_c) = open_bearing(
             &key_cage,
@@ -332,10 +336,26 @@ fn reference_bearing_608_and_6202_geometry_and_timing() {
         );
         let v_cage = volume(&rep_c);
         assert!(v_cage > v_got, "{name} with cage ({v_cage:.2}) must exceed no-cage ({v_got:.2})");
+        let exported_c = ok(json!({ "call": "export", "key": key_cage, "node": 0, "format": "step" }));
+        let step_bytes_c = base64::engine::general_purpose::STANDARD
+            .decode(exported_c["bytesBase64"].as_str().expect("step cage"))
+            .expect("base64");
+        let step_solids_c = lime_model_occt::step_solids(&step_bytes_c).expect("STEP cage reads");
+        assert_eq!(
+            step_solids_c.len(),
+            2 + balls + 1,
+            "{name} with cage STEP must hold 2 rings + {balls} balls + 1 connected cage solid, got {}: {step_solids_c:?}",
+            step_solids_c.len()
+        );
+        for s in &step_solids_c {
+            assert_eq!(s.solids, 1, "{name} STEP piece should be 1 solid");
+            assert!(s.valid && s.closed, "{name} STEP piece must be valid and closed");
+        }
         println!(
-            "bearing {name}: no-cage = {ms_nc:.1} ms (vol {v_got:.2} vs analytic {v_want:.2}, err {:.3}%), with-cage = {ms_c:.1} ms (cage delta = {:.1} ms, vol {v_cage:.2})",
+            "bearing {name}: no-cage = {ms_nc:.1} ms (vol {v_got:.2} vs analytic {v_want:.2}, err {:.3}%), with-cage = {ms_c:.1} ms (cage delta = {:.1} ms, vol {v_cage:.2}, STEP solids = {})",
             rel_err * 100.0,
-            ms_c - ms_nc
+            ms_c - ms_nc,
+            step_solids_c.len()
         );
 
         let _ = call(json!({ "call": "close", "key": key_nocage }));
@@ -364,16 +384,34 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
     let [min_z, max_z] = bounds(&zz_683);
     assert!((max_z[2] - min_z[2] - 3.0).abs() < 0.02, "683 ZZ width should be 3 mm, got {}", max_z[2] - min_z[2]);
     let v_zz = volume(&zz_683);
-    let v_zz_want = analytic_rings_and_balls_volume(3.0, 7.0, 3.0, 6, 1.200, true);
+    let v_zz_want = analytic_rings_and_balls_volume(3.0, 7.0, 3.0, 7, 1.200, true);
     assert!((v_zz - v_zz_want).abs() / v_zz_want < 0.005, "683 ZZ vol {v_zz:.2} vs {v_zz_want:.2}");
 
-    // Phase shifts ball positions without changing volume or box.
+    // Phase shifts ball 0's centre by 25° around +Z without changing volume or box.
     let (phased, _) = open_bearing(
         "b-608-phase",
         json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "cage": false, "phase": 25.0 }),
     );
     let v_608_want = analytic_rings_and_balls_volume(8.0, 22.0, 7.0, 7, 3.969, false);
     assert!((volume(&phased) - v_608_want).abs() / v_608_want < 0.005);
+    // Ball 0's top pole (z = W/2 + rb) sits directly above ball 0's centre at (Rm*cos(25°), Rm*sin(25°)).
+    let rm_608 = 7.5_f64;
+    let rb_608 = 3.969 * 0.5;
+    let phi = 25.0_f64.to_radians();
+    let want_cx = rm_608 * phi.cos();
+    let want_cy = rm_608 * phi.sin();
+    let want_top_z = 3.5 + rb_608;
+    let phased_pts = points(&phased);
+    let mut dist_to_25 = f64::INFINITY;
+    let mut dist_to_0 = f64::INFINITY;
+    for p in &phased_pts {
+        if (p[2] - want_top_z).abs() < 0.05 {
+            dist_to_25 = dist_to_25.min((p[0] - want_cx).hypot(p[1] - want_cy));
+            dist_to_0 = dist_to_0.min((p[0] - rm_608).hypot(p[1]));
+        }
+    }
+    assert!(dist_to_25 < 0.05, "ball 0 did not move to 25°: nearest top-pole dist = {dist_to_25:.4} mm");
+    assert!(dist_to_0 > 0.5, "a ball remained at 0° after phase=25°: dist = {dist_to_0:.4} mm");
 
     // Refusals: unknown size, print variant, clearance on reference, stray fields.
     for (label, spec, expect) in [

@@ -245,7 +245,7 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
 }
 
 /** Exact ring profile dimensions matching `build_bearing` in `crates/lime-model-occt/src/tree/part.rs`. */
-interface RingLayout {
+export interface RingLayout {
   rBore: number;
   rOut: number;
   pitchR: number;
@@ -263,7 +263,7 @@ interface RingLayout {
   halfW: number;
 }
 
-function ringLayout(p: BearingParams): RingLayout {
+export function ringLayout(p: BearingParams): RingLayout {
   const rBore = p.bore * 0.5;
   const rOut = p.outer * 0.5;
   const pitchR = (p.bore + p.outer) * 0.25;
