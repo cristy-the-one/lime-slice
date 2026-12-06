@@ -5,6 +5,8 @@ export class PosePlayback {
   private startedFrame = 0;
   readonly frameCount: number;
   readonly fps: number;
+  /** When true (e.g. Spin), wraps cleanly to frame 0 instead of stopping on the last frame. */
+  loop = false;
   constructor(frameCount: number, fps: number) {
     if (!Number.isInteger(frameCount) || frameCount < 1 || !Number.isFinite(fps) || fps <= 0) throw new Error("Playback needs frames and a positive frame rate.");
     this.frameCount = frameCount; this.fps = fps;
@@ -14,8 +16,12 @@ export class PosePlayback {
   frame(now: number): number {
     if (this.startedAt !== null) {
       const advanced = Math.floor(Math.max(0, now - this.startedAt) * this.fps / 1000);
-      this.index = Math.min(this.frameCount - 1, this.startedFrame + advanced);
-      if (this.startedFrame + advanced >= this.frameCount) this.startedAt = null;
+      if (this.loop) {
+        this.index = (this.startedFrame + advanced) % this.frameCount;
+      } else {
+        this.index = Math.min(this.frameCount - 1, this.startedFrame + advanced);
+        if (this.startedFrame + advanced >= this.frameCount) this.startedAt = null;
+      }
     }
     return this.index;
   }

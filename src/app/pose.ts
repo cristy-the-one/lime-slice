@@ -16,6 +16,10 @@ import { cylinderJoint } from "../pose-cylinder.ts";
 import { coaxialPinAt, loopPickStatus, pickLoopFace, pickSeatFace } from "../pose-loop-pick.ts";
 import { closeLoop, closureGapMm, removeLoop } from "../pose-loops.ts";
 import { removeSpringSeats, seatSpring, solveSprings, springKeySentence, springStopWords, springLeanLines, springNote, type SolvedSpring } from "../pose-springs.ts";
+import { bearingParamsOfTree, makeBearingHingeOffer, removeBearingSeat, seatBearing, solveBearings, type BearingUnwrapState, type SolvedBearing } from "../pose-bearings.ts";
+import { bearingFrequencies, type BearingParams } from "../model-bearing.ts";
+import type { PoseBearingDraw } from "../bearing-rig.ts";
+import { buildSpinAnimation, resolveSpinTarget, spinFollowers } from "../pose-spin.ts";
 import { springEdit, springLink, springMove, springToSeat, springTurn } from "../pose-spring-moves.ts";
 import type { SpringParams } from "../model-spring.ts";
 import { loadModel } from "./workspaces.ts";
@@ -30,7 +34,7 @@ import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
 import { exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
-import { setAnimationFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpringSeatFacts } from "./command-reasons.ts";
+import { setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
 import { PosePlayback } from "../pose-playback.ts";
@@ -156,6 +160,118 @@ function publishLoopFacts(): void {
   const row = state.stage === "pose" && tool === "joint" ? selected() : null;
   setLoopFacts({ jointTool: state.stage === "pose" && tool === "joint", reason: loopReason(row?.member.object ?? null) });
   setSpringSeatFacts({ reason: springSeatCommandReason(state.plate.selectedId) });
+  setBearingSeatFacts({ reason: bearingSeatCommandReason(state.plate.selectedId) });
+  setSpinFacts({ reason: spinCommandReason(state.plate.selectedId) });
+}
+const bearingUnwrap: BearingUnwrapState = new Map();
+function bearingOf(id: string): BearingParams | null {
+  const obj = state.plate.objects.find((item) => item.id === id);
+  if (!obj?.modelTree) return null;
+  return bearingParamsOfTree(modelTrees.get(obj.modelTree));
+}
+function bearingSeatOf(assembly: Assembly, bearingId: string) {
+  return (assembly.bearings ?? []).find((row) => row.bearing === bearingId);
+}
+/** Why Seat bearing cannot run (docs/plan-bearings.md §6 Q4). Null when it can. */
+function bearingSeatCommandReason(id: string | null): string | null {
+  if (!id) return "Select a bearing part.";
+  const name = loopNames(id);
+  if (!bearingOf(id)) return `${name} is not a bearing: make one with New solid → Part → Ball bearing.`;
+  const assemblies = liveAssemblies();
+  const assembly = assemblyOf(assemblies, id);
+  if (!assembly) return "Link the bearing to its housing first.";
+  const member = assembly.members.find((m) => m.object === id);
+  if (member?.joint) {
+    const verb = member.joint.kind === "hinge" ? "turns on a hinge" : "has a joint";
+    return `${name} ${verb}: a seated bearing sits in its housing with no joint.`;
+  }
+  return null;
+}
+/** Why Spin cannot run (docs/plan-bearings.md §6 Q4). Null when it can. */
+function spinCommandReason(id: string | null): string | null {
+  const target = resolveSpinTarget(liveAssemblies(), id, loopNames);
+  return "reason" in target ? target.reason : null;
+}
+interface BearingSeatDraft {
+  forId: string;
+  inner: string | null;
+  picking: boolean;
+}
+let bearingDraft: BearingSeatDraft | null = null;
+let spinRpm = 60;
+function bearingDraftFor(id: string): BearingSeatDraft {
+  if (!bearingDraft || bearingDraft.forId !== id) {
+    const existing = liveAssemblies().map((a) => bearingSeatOf(a, id)).find(Boolean);
+    const home = assemblyOf(liveAssemblies(), id);
+    const fallbackInner = existing?.inner ?? home?.members.find((m) => m.object !== id && m.parent !== null)?.object ?? home?.members.find((m) => m.object !== id)?.object ?? null;
+    bearingDraft = { forId: id, inner: fallbackInner, picking: false };
+  }
+  return bearingDraft;
+}
+/** Palette command `pose-seat-bearing`: opens the Joint tool on the Seat a bearing section. */
+export function runPoseSeatBearing(): void {
+  if (state.stage !== "pose") return;
+  if (!view) showPose();
+  const reason = bearingSeatCommandReason(state.plate.selectedId);
+  if (reason) { message = reason; renderPanel(); return; }
+  if (tool !== "joint") setTool("joint");
+  const id = state.plate.selectedId!;
+  bearingDraftFor(id);
+  message = "";
+  renderPanel();
+}
+/** Palette command `pose-spin`: spins the selected hinge (or seated bearing's shaft) at `spinRpm` via PosePlayback. */
+export async function runPoseSpin(rpmOverride?: number): Promise<void> {
+  if (state.stage !== "pose") return;
+  if (!view) showPose();
+  const id = state.plate.selectedId;
+  const target = resolveSpinTarget(liveAssemblies(), id, loopNames);
+  if ("reason" in target) { message = target.reason; renderPanel(); return; }
+  const rpm = rpmOverride !== undefined ? rpmOverride : spinRpm;
+  if (!Number.isFinite(rpm) || Math.abs(rpm) < 1e-6) { message = "Enter a non-zero RPM to spin."; renderPanel(); return; }
+  spinRpm = rpm;
+  stopAnimation();
+  const snapshot = structuredClone(target.assembly);
+  const poses = new Map(snapshot.members.map((member) => [member.object, poseOf(member.object)]));
+  const parts: AnimationPart[] = snapshot.members.flatMap((member) => {
+    const part = state.plate.objects.find((item) => item.id === member.object);
+    if (!part) return [];
+    const seat = meshSeat(part.bytes) ?? 0;
+    const positions = part.sourcePos.slice();
+    if (seat) for (let i = 2; i < positions.length; i += 3) positions[i] += seat;
+    return [{ object: part.id, name: part.name, positions, spring: springOf(part.id), bearing: bearingOf(part.id) }];
+  });
+  const spec = buildSpinAnimation(snapshot, target.member, rpm, parts);
+  if ("reason" in spec) { message = spec.reason; renderPanel(); return; }
+  const { sampleAnimation } = await import("../pose-anim.ts");
+  if (state.stage !== "pose") return;
+  const result = sampleAnimation(spec, snapshot, (oid) => poses.get(oid), parts, { interference: false });
+  if ("issues" in result) {
+    message = `Spin cannot run: ${result.issues.map((issue) => issue.reason).join("; ")}`;
+    renderPanel();
+    return;
+  }
+  const followers = spinFollowers(snapshot, target.member, loopNames);
+  const clock = new PosePlayback(result.frames.length, result.fps);
+  clock.loop = true;
+  const played: PoseAnimationState = {
+    result,
+    spec,
+    original: snapshot,
+    poses,
+    parts,
+    clock,
+    assembly: snapshot.id,
+    plugin: { sha: "", text: "", name: "pose-spin", source: "", api: RECIPE_API.join("."), params: {} },
+    spin: { member: target.member, rpm, turnsWith: followers.all },
+  };
+  animation = played;
+  const withText = followers.all.length ? ` with ${followers.all.join(", ")}` : "";
+  message = `Spinning ${loopNames(target.member)} at ${rpm} RPM${withText}. Stop restores it.`;
+  played.clock.play(performance.now());
+  animationDrawn = -1;
+  animationTick();
+  renderPanel();
 }
 function springSeatOf(assembly: Assembly, springId: string) {
   return (assembly.springs ?? []).find((row) => row.spring === springId);
@@ -275,7 +391,7 @@ let animationRun = 0;
 const animationMembers = new Map<string, Record<string, string>>();
 /** The code the plugin library holds, by hash: an animation played from other code can be kept there. */
 let libraryShas = new Set<string>();
-export interface PoseAnimationState { result: AnimationResult; spec: PoseAnimation; camera?: unknown; original: Assembly; poses: Map<string, Affine | undefined>; parts: AnimationPart[]; clock: PosePlayback; assembly: string; plugin: { sha: string; text: string; name: string; source: string; api: string; params: Record<string, unknown> }; swatches?: Map<string, string>; background?: string | undefined; used?: string[]; colourOnly?: string[]; motion?: true }
+export interface PoseAnimationState { result: AnimationResult; spec: PoseAnimation; camera?: unknown; original: Assembly; poses: Map<string, Affine | undefined>; parts: AnimationPart[]; clock: PosePlayback; assembly: string; plugin: { sha: string; text: string; name: string; source: string; api: string; params: Record<string, unknown> }; swatches?: Map<string, string>; background?: string | undefined; used?: string[]; colourOnly?: string[]; motion?: true; spin?: { member: string; rpm: number; turnsWith: string[] } }
 let animation: PoseAnimationState | null = null;
 /** "Until contact" (docs/plan-contact-poses.md): the solve running, and what the last one said, for the part it ran on. */
 let contactBusy = false;
@@ -614,6 +730,7 @@ function setTool(next: Tool): void {
   if (loopDraft?.arm) loopDraft = { ...loopDraft, arm: null };
   // Esc (Select) and any other tool leave a half-picked seat as it was, but stop waiting for its next click.
   if (springDraft?.end) springDraft = { ...springDraft, end: null };
+  if (bearingDraft?.picking) bearingDraft = { ...bearingDraft, picking: false };
   message = next === "link" ? "Choose the parent, then its child." : next === "reach" ? (plantArmed ? "Click a point to plant." : "Drag a point on a jointed part.") : next === "joint" ? "Select a linked part, then click its cylindrical face. Shift-click a mesh to snap its pivot." : next === "move" ? "Drag a part in design space. Right-drag turns it. Alt turns snap off. Shift snaps to 1 mm and 15°." : "";
   const nudge = document.querySelector<HTMLElement>("#gizmoNudge");
   if (nudge && state.stage === "pose") nudge.hidden = next !== "move" || !state.plate.selectedId;
@@ -819,6 +936,13 @@ function pick(id: string | null, hit?: PoseHit): void {
   if (!id) return;
   stopAnimation();
   if (tool === "joint" && hit && springDraft?.end && springDraft.forId === state.plate.selectedId) { void pickSpringSeatPoint(id, hit); return; }
+  if (tool === "joint" && bearingDraft?.picking && bearingDraft.forId === state.plate.selectedId) {
+    if (id === state.plate.selectedId) { message = "Pick the shaft or gear on the bearing's bore, not the bearing itself."; renderPanel(); return; }
+    bearingDraft = { ...bearingDraft, inner: id, picking: false };
+    message = `Inner member: ${loopNames(id)}.`;
+    renderPanel();
+    return;
+  }
   if (tool === "joint" && hit && loopDraft?.arm && loopDraft.forId === state.plate.selectedId) { void pickLoopPoint(id, hit); return; }
   if (tool === "link") {
     if (!linkParent) { linkParent = id; message = "Now choose the child."; fx.selectPlateObject(id); syncPose(); return; }
@@ -1224,7 +1348,25 @@ export function syncPose(): void {
     return { ...part, matrix: thenPose(seated, sceneShift!) };
   }) : placed.parts;
   const glass = new Set(state.plate.objects.filter((item) => item.glass).map((item) => item.id));
-  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(glass.size ? { glass } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, clashing: frame ? new Set() : clashing, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  const poseBearings: PoseBearingDraw[] = [];
+  const debugBearings: Record<string, { id: string; seatId: string; bearing: string; inner: string; innerAngleDeg: number; cageAngleDeg: number; ballSpinDeg: number; elementCount: number; elementDiameter: number; rolling: string }> = {};
+  if (frame) {
+    const solvedList = solveBearings(frame.assembly, (id) => frame.poses.get(id) ?? poseOf(id), bearingOf, loopNames, bearingUnwrap);
+    for (const sb of solvedList) {
+      poseBearings.push({ id: sb.bearing, seatId: sb.id, inner: sb.inner, params: sb.params, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg });
+      debugBearings[sb.id] = { id: sb.id, seatId: sb.id, bearing: sb.bearing, inner: sb.inner, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg, elementCount: sb.params.elementCount, elementDiameter: sb.params.elementDiameter, rolling: sb.params.rolling };
+    }
+  } else {
+    for (const assembly of assemblies) {
+      if (!assembly.bearings?.length) continue;
+      for (const sb of solveBearings(assembly, poseOf, bearingOf, loopNames, bearingUnwrap)) {
+        poseBearings.push({ id: sb.bearing, seatId: sb.id, inner: sb.inner, params: sb.params, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg });
+        debugBearings[sb.id] = { id: sb.id, seatId: sb.id, bearing: sb.bearing, inner: sb.inner, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg, elementCount: sb.params.elementCount, elementDiameter: sb.params.elementDiameter, rolling: sb.params.rolling };
+      }
+    }
+  }
+  (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
+  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, clashing: frame ? new Set() : clashing, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();
@@ -1462,6 +1604,7 @@ function fillPanel(panel: HTMLElement): void {
     }
     if (tool === "joint") {
       springSeatSection(panel, state.plate.selectedId);
+      bearingSeatSection(panel, state.plate.selectedId);
       loopSection(panel, null);
     }
     return;
@@ -1470,6 +1613,7 @@ function fillPanel(panel: HTMLElement): void {
   const parentName = state.plate.objects.find((item) => item.id === row.member.parent)?.name;
   addText(panel, "p", parentName ? `Parent: ${parentName}` : turnsOnPlate(row.member) ? "Assembly root (turns on the plate)" : "Assembly root (fixed)");
   if (springOf(row.member.object)) springStatusSection(panel, row.assembly, row.member.object);
+  if (bearingOf(row.member.object)) bearingStatusSection(panel, row.assembly, row.member.object);
   gearSection(panel, row.assembly);
   if (coupleDraftFor !== row.member.object) { coupleDraft = { ...EMPTY_DRAFT }; coupleNote = null; coupleDraftFor = row.member.object; }
   couplingSection(panel, row.assembly, row.member);
@@ -1502,7 +1646,12 @@ function fillPanel(panel: HTMLElement): void {
   fromContactSection(panel, row.assembly, row.member, seatedReason);
   if (tool === "joint") {
     springSeatSection(panel, row.member.object);
+    bearingSeatSection(panel, row.member.object);
     loopSection(panel, row);
+  }
+  if (!bearingOf(row.member.object) && row.member.joint?.kind === "hinge") {
+    const spinBox = document.createElement("div"); spinBox.dataset.poseSpin = "hinge"; panel.append(spinBox);
+    spinControlSection(spinBox, row.member.object);
   }
   contactSection(panel, row.assembly, row.member);
   const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
@@ -1731,6 +1880,183 @@ function dropSpringSeat(): void {
   message = `${loopNames(row.member.object)}'s seats removed.`;
   springDraft = null;
   if (editAssembly(res.assembly)) delete document.querySelector<HTMLCanvasElement>("#pose")?.dataset.springSeatPoint;
+}
+/** Shared Spin control (RPM input + Spin / Stop button), used on any hinge, in Seat a bearing, and on a seated bearing's panel line. */
+function spinControlSection(parent: HTMLElement, targetId: string | null): void {
+  const wrap = document.createElement("div"); wrap.className = "pose-buttons"; wrap.dataset.poseSpinControl = ""; parent.append(wrap);
+  const rpmLabel = document.createElement("label"); rpmLabel.className = "pose-field";
+  addText(rpmLabel, "span", "RPM");
+  const rpmInput = document.createElement("input");
+  rpmInput.type = "number"; rpmInput.step = "any"; rpmInput.value = String(spinRpm);
+  rpmInput.dataset.poseSpinRpm = ""; rpmInput.setAttribute("aria-label", "Spin RPM");
+  rpmLabel.append(rpmInput); wrap.append(rpmLabel);
+  if (animation?.spin) {
+    const stopBtn = button(wrap, "Stop spin", "spin-stop");
+    stopBtn.dataset.tip = "Stop spinning and restore the shaft.";
+    return;
+  }
+  const btn = button(wrap, "Spin", "spin");
+  const cannot = spinCommandReason(targetId);
+  if (cannot) {
+    btn.setAttribute("aria-disabled", "true");
+    btn.classList.add("is-disabled");
+    btn.dataset.tip = `Spin.\n${cannot}`;
+    btn.title = cannot;
+  } else {
+    btn.dataset.tip = "Spin this hinge continuously at the given RPM (not saved; Stop restores it).";
+  }
+}
+/** Compute instantaneous shaft angular speed (rad/s) for a seated bearing during motion_run playback. */
+function motionBearingHzLine(solved: SolvedBearing): string | null {
+  if (!animation?.motion) return null;
+  const frames = animation.result.frames;
+  if (frames.length < 2) return null;
+  const idx = animation.clock.frame(performance.now());
+  const i0 = Math.max(0, Math.min(frames.length - 2, idx));
+  const f0 = frames[i0]!, f1 = frames[i0 + 1]!;
+  const dt = f1.time - f0.time;
+  if (!(dt > 1e-6)) return null;
+  const m0 = f0.assembly.members.find((m) => m.object === solved.inner)?.joint;
+  const m1 = f1.assembly.members.find((m) => m.object === solved.inner)?.joint;
+  if (m0?.kind !== "hinge" || m1?.kind !== "hinge") return null;
+  const omegaRadS = ((jointAt(m1) - jointAt(m0)) / dt) * (Math.PI / 180);
+  const hz = bearingFrequencies(solved.params, solved.kinematics, omegaRadS, 0);
+  return `Motion: cage ${hz.ftfHz.toFixed(2)} Hz · BPFO ${hz.bpfoHz.toFixed(2)} Hz · BPFI ${hz.bpfiHz.toFixed(2)} Hz`;
+}
+/** Panel line for a selected seated bearing (docs/plan-bearings.md §6 Q2). */
+function bearingStatusSection(panel: HTMLElement, assembly: Assembly, bearingId: string): void {
+  const seat = bearingSeatOf(assembly, bearingId);
+  if (!seat) return;
+  const solved = solveBearings(assembly, poseOf, bearingOf, loopNames, bearingUnwrap).find((s) => s.bearing === bearingId);
+  if (!solved) return;
+  const box = document.createElement("div"); box.dataset.poseBearing = "status"; panel.append(box);
+  addText(box, "h3", "Bearing");
+  const kin = solved.kinematics;
+  const line = `Seated on ${loopNames(seat.inner)} · cage ${kin.cageRatioInner.toFixed(2)}× · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×`;
+  addText(box, "p", line).dataset.poseBearingLine = "";
+  const hzLine = motionBearingHzLine(solved);
+  if (hzLine) addText(box, "p", hzLine).dataset.poseBearingHz = "";
+  if (solved.axisLine) addText(box, "p", solved.axisLine, "warn-text").dataset.poseBearingAxis = "";
+  const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+  if (solved.makeHinge) {
+    const mk = button(actions, "Make the hinge", "bearing-make-hinge");
+    mk.dataset.tip = `Add a coaxial hinge on ${loopNames(seat.inner)} at the bearing's centre (one Undo).`;
+  }
+  const edit = button(actions, "Edit seat", "seat-bearing");
+  edit.dataset.tip = "Edit this bearing's seat in the Joint tool.";
+  const remove = button(actions, "Remove seat", "remove-bearing-seat");
+  remove.dataset.tip = "Remove this bearing's seat (Ctrl+Z undoes).";
+  spinControlSection(box, bearingId);
+}
+/** "Seat a bearing" section in the Joint tool, beside "Seat a spring" (docs/plan-bearings.md §6 Q2, M4). */
+function bearingSeatSection(panel: HTMLElement, bearingId: string | null): void {
+  const box = document.createElement("div"); box.dataset.poseBearing = "seat-section"; panel.append(box);
+  addText(box, "h3", "Seat a bearing");
+  const cannot = bearingSeatCommandReason(bearingId);
+  if (cannot || !bearingId) {
+    const line = addText(box, "p", cannot ?? "");
+    line.dataset.poseBearingHint = "";
+    const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
+    const commit = button(actions, "Seat bearing", "commit-bearing-seat");
+    commit.setAttribute("aria-disabled", "true");
+    commit.classList.add("is-disabled");
+    commit.dataset.tip = `Seat bearing.\n${cannot ?? ""}`;
+    commit.title = cannot ?? "";
+    return;
+  }
+  const assembly = assemblyOf(liveAssemblies(), bearingId)!;
+  const draft = bearingDraftFor(bearingId);
+  const candidates = assembly.members.filter((m) => m.object !== bearingId);
+  const label = document.createElement("label"); label.className = "pose-field";
+  addText(label, "span", "Inner member");
+  const select = document.createElement("select");
+  select.dataset.poseBearingInner = "";
+  select.setAttribute("aria-label", "Bearing inner member");
+  for (const m of candidates) {
+    const opt = document.createElement("option");
+    opt.value = m.object;
+    opt.textContent = loopNames(m.object);
+    select.append(opt);
+  }
+  if (draft.inner && candidates.some((m) => m.object === draft.inner)) select.value = draft.inner;
+  else if (candidates[0]) { select.value = candidates[0].object; draft.inner = candidates[0].object; }
+  label.append(select);
+  box.append(label);
+
+  const pickRow = document.createElement("div"); pickRow.className = "pose-buttons"; box.append(pickRow);
+  const pickBtn = button(pickRow, draft.picking ? "Click shaft…" : "Pick inner", "bearing-pick-inner");
+  pickBtn.setAttribute("aria-pressed", String(draft.picking));
+  const commit = button(pickRow, "Seat bearing", "commit-bearing-seat");
+  if (!draft.inner) {
+    commit.setAttribute("aria-disabled", "true");
+    commit.classList.add("is-disabled");
+  } else {
+    commit.dataset.tip = `Seat ${loopNames(bearingId)} on ${loopNames(draft.inner)} (one Undo).`;
+  }
+
+  const existing = bearingSeatOf(assembly, bearingId);
+  if (existing) {
+    const solved = solveBearings(assembly, poseOf, bearingOf, loopNames, bearingUnwrap).find((s) => s.bearing === bearingId);
+    if (solved) {
+      const kin = solved.kinematics;
+      addText(box, "p", `Cage ${kin.cageRatioInner.toFixed(2)}× · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×`).dataset.poseBearingReadout = "";
+      if (solved.axisLine) addText(box, "p", solved.axisLine, "warn-text").dataset.poseBearingAxis = "";
+      const seatBtns = document.createElement("div"); seatBtns.className = "pose-buttons"; box.append(seatBtns);
+      if (solved.makeHinge) {
+        const mk = button(seatBtns, "Make the hinge", "bearing-make-hinge");
+        mk.dataset.tip = `Add a coaxial hinge on ${loopNames(existing.inner)} at the bearing's centre (one Undo).`;
+      }
+      button(seatBtns, "Remove seat", "remove-bearing-seat");
+      spinControlSection(box, bearingId);
+    }
+  }
+}
+function commitBearingSeat(): void {
+  const bearingId = state.plate.selectedId;
+  if (!bearingId) return;
+  const reason = bearingSeatCommandReason(bearingId);
+  if (reason) { message = reason; renderPanel(); return; }
+  const draft = bearingDraftFor(bearingId);
+  if (!draft.inner) { message = "Choose the inner member (shaft or gear)."; renderPanel(); return; }
+  const res = seatBearing(liveAssemblies(), { bearing: bearingId, inner: draft.inner }, bearingOf, loopNames, poseOf, bearingUnwrap);
+  if ("reason" in res) { message = res.reason; renderPanel(); return; }
+  const parts = [`${loopNames(bearingId)} seated on ${loopNames(draft.inner)}.`, res.solved.axisLine ?? ""].filter(Boolean);
+  message = parts.join(" ");
+  bearingDraft = { ...draft, picking: false };
+  editAssembly(res.assembly);
+}
+function dropBearingSeat(): void {
+  const row = selected();
+  if (!row) return;
+  const res = removeBearingSeat(row.assembly, row.member.object, loopNames);
+  if ("reason" in res) { message = res.reason; renderPanel(); return; }
+  bearingUnwrap.delete(res.removed.id);
+  message = `${loopNames(row.member.object)}'s seat removed.`;
+  bearingDraft = null;
+  editAssembly(res.assembly);
+}
+function makeBearingHinge(): void {
+  const row = selected();
+  if (!row) return;
+  const seat = bearingSeatOf(row.assembly, row.member.object);
+  if (!seat) { message = "Seat the bearing first."; renderPanel(); return; }
+  const params = bearingOf(seat.bearing);
+  if (!params) return;
+  const poses = solveAssembly(row.assembly, poseOf).poses;
+  const bearingPose = poses.get(seat.bearing) ?? poseOf(seat.bearing);
+  const innerPose = poses.get(seat.inner) ?? poseOf(seat.inner);
+  if (!bearingPose || !innerPose) return;
+  const innerMember = row.assembly.members.find((m) => m.object === seat.inner);
+  if (!innerMember) return;
+  const offer = makeBearingHingeOffer(bearingPose, params.width, seat.inner, innerPose);
+  const nextMember: Member = {
+    ...innerMember,
+    joint: { kind: "hinge", pivot: offer.input.joint.pivot, axis: offer.input.joint.axis, angle: 0 },
+  };
+  const updated = withMember(row.assembly, nextMember);
+  if ("reason" in updated) { message = updated.reason; renderPanel(); return; }
+  message = `Added coaxial hinge on ${loopNames(seat.inner)}.`;
+  editAssembly(updated);
 }
 function massSection(panel: HTMLElement, assembly: Assembly, object: string): void {
   const moving = movingBody(assembly, object);
@@ -2533,7 +2859,7 @@ function panelClick(event: Event): void {
     return;
   }
   const action = target.dataset.poseAction;
-  if (animation && action && !action.startsWith("animation-") && action !== "pose-export") stopAnimation();
+  if (animation && action && !action.startsWith("animation-") && action !== "pose-export" && action !== "spin-stop") stopAnimation();
   if (action === "pose-export") {
     const current = animation;
     const frameIndex = current ? current.clock.frame(performance.now()) : undefined;
@@ -2691,6 +3017,21 @@ function panelClick(event: Event): void {
   }
   if (action === "commit-spring-seat") { commitSpringSeat(); return; }
   if (action === "remove-spring-seats") { dropSpringSeat(); return; }
+  if (action === "seat-bearing") { runPoseSeatBearing(); return; }
+  if (action === "bearing-pick-inner") {
+    const id = state.plate.selectedId;
+    if (!id || bearingSeatCommandReason(id)) { message = bearingSeatCommandReason(id) ?? "Select a bearing part."; renderPanel(); return; }
+    const draft = bearingDraftFor(id);
+    bearingDraft = { ...draft, picking: !draft.picking };
+    message = bearingDraft.picking ? "Click the shaft or gear on the bearing's bore." : "";
+    renderPanel();
+    return;
+  }
+  if (action === "commit-bearing-seat") { commitBearingSeat(); return; }
+  if (action === "remove-bearing-seat") { dropBearingSeat(); return; }
+  if (action === "bearing-make-hinge") { makeBearingHinge(); return; }
+  if (action === "spin") { void runPoseSpin(); return; }
+  if (action === "spin-stop") { stopAnimation(); message = ""; syncPose(); renderPanel(); return; }
   const row = selected(); if (!row || (action !== "rest" && action !== "make-rest")) return;
   const ids = poseChain([row.assembly], row.member.object);
   // A root that turns on the plate goes back to rest with its train. Its zero stays: the parts hinged on it keep their
@@ -2787,6 +3128,19 @@ function panelChange(event: Event): void {
     motionDraft = { ...motionDraft, [motionKey]: input.value } as MotionDraft;
     // A choice that changes which fields show draws the panel again; a typed number waits for Run.
     if (motionKey === "wheel" || motionKey === "kind") renderPanel();
+    return;
+  }
+  if (input.hasAttribute("data-pose-bearing-inner") && input instanceof HTMLSelectElement) {
+    const id = state.plate.selectedId;
+    if (id) {
+      const draft = bearingDraftFor(id);
+      bearingDraft = { ...draft, inner: input.value || null, picking: false };
+    }
+    return;
+  }
+  if (input.hasAttribute("data-pose-spin-rpm") && input instanceof HTMLInputElement) {
+    const v = Number(input.value);
+    if (Number.isFinite(v) && Math.abs(v) > 1e-6) spinRpm = v;
     return;
   }
   if (input.hasAttribute("data-pose-animation-frame") && animation) { animation.clock.seek(Number(input.value)); syncPose(); renderPanel(); return; }

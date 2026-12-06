@@ -32,6 +32,8 @@ import {
   type SpringExportRow,
 } from "../../src/pose-export.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
+import { bearingParamsOfTree, solveBearings } from "../../src/pose-bearings.ts";
+import { bearingGhostMesh, type BearingParams } from "../../src/model-bearing.ts";
 import { springExportReply, springExportNote } from "./history.ts";
 import { springExportRowsOf, SpringSolids } from "./model.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
@@ -130,12 +132,14 @@ async function sampleNamedAnimation(
     if (!row) return refuse("bad-assembly", `Assembly member ${member.object} is missing.`);
     const solid = row.solid && row.solid.positions.length >= 9;
     const spring = springParamsOfTree(row.tree);
+    const bearing = bearingParamsOfTree(row.tree);
     parts.push({
       object: row.id,
       name: row.name,
       positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)),
       ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}),
       ...(spring ? { spring } : {}),
+      ...(bearing ? { bearing } : {}),
     });
   }
   const rig = animationRig(assembly, parts);
@@ -295,6 +299,7 @@ export async function writePoseAssembly(
       members: membersCount,
       parts: distinctParts,
       ...(Array.isArray(res.springs) ? { springs: res.springs } : {}),
+      ...(Array.isArray(res.bearings) ? { bearings: res.bearings } : {}),
       note: `Wrote ${assembly.name} (${label}) as STEP (${stepMode === "flat" ? "flat" : "AP242 assembly tree"}): ${membersCount} members, ${distinctParts} ${distinctParts === 1 ? "part" : "parts"} (${bytes} bytes).${Array.isArray(res.springs) ? springExportNote(this, springExportRowsOf(this, exportAssembly, (id) => poses.get(id))) : ""}`,
     };
   }
@@ -345,10 +350,22 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
   const names = (id: string) => shownName(this.find(id)?.name ?? id);
   const springReply = springExportReply(this, springRows);
   const springNote = springExportNote(this, springRows);
+  const bearingOf = (id: string) => bearingParamsOfTree(this.find(id)?.tree);
+  const bearingRows = new Map<string, { params: BearingParams; phase: number; cageAngleDeg: number }>();
+  if (exportAssembly.bearings?.length) {
+    for (const sb of solveBearings(exportAssembly, (id) => poses.get(id), bearingOf, names)) {
+      bearingRows.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg, cageAngleDeg: sb.cageAngleDeg });
+    }
+  }
+  const bearingReply = bearingRows.size
+    ? { bearings: [...bearingRows].map(([object, b]) => ({ object, name: names(object), phase: Math.round(b.phase * 1000) / 1000, cageAngleDeg: Math.round(b.cageAngleDeg * 1000) / 1000 })) }
+    : {};
 
   const keyFor = (id: string): string => {
     const spring = springRows.get(id);
     if (spring) return spring.key;
+    const brg = bearingRows.get(id);
+    if (brg) return `bearing:${id}:${brg.phase.toFixed(3)}`;
     const part = this.find(id);
     return part ? partKeyOf(this, part, part.id) : id;
   };
@@ -365,6 +382,11 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
         const built = await springs.exported(spring, chordMm, shownName(part.name));
         if ("reason" in built) return refuse("kernel-refused", built.reason);
         meshByKey.set(key, built.positions);
+        continue;
+      }
+      const brg = bearingRows.get(part.id);
+      if (brg) {
+        meshByKey.set(key, bearingGhostMesh({ ...brg.params, phase: brg.phase }));
         continue;
       }
       const positions = await positionsForPart(this, part, chordMm);
@@ -404,6 +426,7 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
       members: ordered.members.length,
       parts: ordered.parts.length,
       ...springReply,
+      ...bearingReply,
       note: `Wrote ${assembly.name} (${label}) pose sheet: ${ordered.members.length} members (${bytes.byteLength} bytes).${springNote}${springRows.size ? ` ${SPRING_FORCE_NOTE}` : ""}`,
     };
   }
@@ -444,6 +467,7 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
       parts: ordered.parts.length,
       ...(animInfo ? { animation: animInfo } : {}),
       ...springReply,
+      ...bearingReply,
       note: `Wrote ${assembly.name} (${label}) as glTF binary: ${ordered.members.length} members, ${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"}${animNote} (${bytes.byteLength} bytes).${springGlbNote}`,
     };
   }
@@ -462,6 +486,7 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
       members: ordered.members.length,
       parts: ordered.parts.length,
       ...springReply,
+      ...bearingReply,
       note: `Wrote ${assembly.name} (${label}) as 3MF assembly: ${ordered.members.length} members, ${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"} (${bytes.byteLength} bytes).${springNote}`,
     };
   }
@@ -483,6 +508,7 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
       parts: ordered.parts.length,
       triangles,
       ...springReply,
+      ...bearingReply,
       note: `Wrote ${assembly.name} (${label}) as ${stlMode === "each" ? "STL ZIP (one per member)" : "STL"}: ${ordered.members.length} members, ${triangles} triangles (${bytes.byteLength} bytes).${springNote}`,
     };
   }

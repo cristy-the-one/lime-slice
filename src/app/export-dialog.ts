@@ -3,6 +3,9 @@
  * Mesh and assembly writers are the ones Pose already used; print layout uses today's 3MF and STL encoders.
  */
 import { sheetPartNote } from "../model-sheet";
+import { bearingParamsOfTree, solveBearings } from "../pose-bearings.ts";
+import { bearingGhostMesh, type BearingParams } from "../model-bearing.ts";
+import { modelTrees } from "./model-trees.ts";
 import type { Assembly } from "../assembly.ts";
 import {
   EXPORT_SCOPES,
@@ -526,10 +529,23 @@ export function showExport(preset: ExportPreset = {}): void {
           ? [animatedGlb ? springGlbLine(springRows.values(), springName) : SPRING_EXPORT_LINE, ...springLines].map((line) => ` ${line}`).join("")
           : "";
 
+        const bearingRows = new Map<string, { params: BearingParams; phase: number }>();
+        if (exportAssembly.bearings?.length) {
+          const bearingOf = (id: string) => {
+            const obj = byId.get(id);
+            return obj?.modelTree ? bearingParamsOfTree(modelTrees.get(obj.modelTree)) : null;
+          };
+          for (const sb of solveBearings(exportAssembly, (id) => poses.get(id) ?? (byId.get(id) ? modelPoseOf(byId.get(id)!) : undefined), bearingOf, springName)) {
+            bearingRows.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg });
+          }
+        }
+
         const meshByPartKey = new Map<string, Float32Array>();
         const partKeyOf = (id: string): string => {
           const spring = springRows.get(id);
           if (spring) return spring.key;
+          const brg = bearingRows.get(id);
+          if (brg) return `bearing:${id}:${brg.phase.toFixed(3)}`;
           const obj = byId.get(id);
           if (!obj) return id;
           return obj.bytes.byteLength > 0 ? meshTokenOf(obj.bytes) : obj.id;
@@ -550,6 +566,11 @@ export function showExport(preset: ExportPreset = {}): void {
             if (!obj) continue;
             const key = partKeyOf(member.object);
             if (meshByPartKey.has(key)) continue;
+            const brg = bearingRows.get(member.object);
+            if (brg) {
+              meshByPartKey.set(key, bearingGhostMesh({ ...brg.params, phase: brg.phase }));
+              continue;
+            }
             let positions: Float32Array | null = null;
             if (Math.abs(chordMm - (obj.stepTolerance || 0.05)) > 1e-6) {
               modelLoader ??= await loadModel();
