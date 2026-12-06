@@ -146,6 +146,33 @@ end)` returns exactly those times (before 1.17 it returned the old `round(end * 
 `k as f64 / fps as f64` is the same number, so a script that keys every `1/fps` puts each key on a frame. A plugin of an
 earlier level built against this crate gets the new times too: they are the host's. See `docs/plan-pose-animation.md`.
 
+## Bearings (API 1.22)
+
+`ops::bearing(nominal)` is the `solid_new` of a bearing part (`partKind: "bearing"`) of a row of the shared table: a
+ball bearing such as `"608"` or `"6202"`, a cylindrical roller bearing named with its form (`"NU204"`, `"NJ204"`), a
+needle bearing (`"HK0810"`, `"NA4900"`, `"RNA4900"`), or `"custom"` with its sizes set. A roller or needle size sends its
+`rolling` too; chain `.set("shields", "both")`, `.set("cage", false)`, `.set("form", "nj")` and the other `solid_new`
+fields as needed, and the kernel refuses what it does not build, with its sentence. The same arguments with
+`.set("seat", "press" | "sliding" | "running")` and `.set("allowance", mm)` are the housing's cut tool, for a Boolean
+→ Cut only: `ops::boolean("cut", ops::bearing("608").set("seat", "sliding").set("allowance", 0.1), origin)` cuts a
+pocket of the outer diameter plus the fit's ISO 286 clearance plus the allowance, as deep as the bearing is wide, from
+`origin` along +Z, with a through bore that clears the inner ring. `Session::bearing_seat(&bearing, &inner)` sends
+`model_place {object: bearing, bearing: {bearing, inner}}`: the bearing sits in its housing with no joint, `inner` (the
+shaft or gear on its bore) is in the same assembly, and both are parts this run made (rule O8; anything else is refused
+and the run is taken back). It answers the tool's reply as `Json`: the `bearing` row (`size`, `pitchDiameter`,
+`cageRatio`, `innerAngleDeg`, `cageAngleDeg`, ...), an `axisLine` when the shaft's hinge is off the bearing's axis, and
+`makeHinge`, a `model_place` input ready to send, when `inner` has no joint. `Session::bearing_unseat(&bearing)` takes
+the seat away.
+
+`horology::bearing(name)` reads the shared table, `crates/lime-model-occt/data/bearings.json`, as the kernel does: the
+boundary sizes, `open_width`, `rolling`, `forms` and the `form` a roller or needle name asks for, `element_count`,
+`element_diameter`, `element_length` and `cup_wall` where the row has them, `pitch_diameter` by the kernel's rule (from
+the raceway the catalogue prints, E − Dw or F + Dw, else (bore + outer) / 2), `source` and `derived`. An RNA's `bore` is
+the raceway it runs on, Fw. `BEARINGS` names every row; the 20 rows of 1.14 keep their sizes. This crate is built from
+its `lib.rs` alone (the hosts and the installers copy only that file), so the table's text is copied into it, and
+`cargo test -p lime-recipe` fails when the copy and the kernel's file differ; the kernel's own test reads every row
+through `horology::bearing`. `samples/recipes/spool_holder.rs` is a spool holder on two 608s.
+
 ## Compression springs (API 1.21)
 
 `ops::spring(wire, diameter, coils, ends, free_length)` is the `solid_new` of a spring part (`partKind: "spring"`,

@@ -12,7 +12,12 @@ import { readAssemblies, withBearings, type Assembly, type Member } from "./asse
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { newTree } from "./model-tree.ts";
-import { bearingKinematics, resolveBearing } from "./model-bearing.ts";
+import {
+  BEARING_FRICTION_MU,
+  bearingKinematics,
+  defaultBearingFrictionMu,
+  resolveBearing,
+} from "./model-bearing.ts";
 import { sampleAnimation } from "./pose-anim.ts";
 import { PosePlayback } from "./pose-playback.ts";
 import { buildSpinAnimation, spinBearingAnglesAt, spinBearingPeriods } from "./pose-spin.ts";
@@ -27,6 +32,7 @@ import {
   solveBearingSeat,
   unwrapAngleDeg,
   type BearingUnwrapState,
+  type SolvedBearing,
 } from "./pose-bearings.ts";
 
 function makeBearingTree(nominal = "608") {
@@ -75,6 +81,10 @@ function poseRotZ(deg: number, t: [number, number, number] = [0, 0, 0]): Affine 
 
 function poseEuler(rx: number, ry: number, rz: number, t: [number, number, number] = [0, 0, 0]): Affine {
   return { m: eulerOrient(rx, ry, rz), t };
+}
+
+function mulM3(a: Affine["m"], b: Affine["m"]): Affine["m"] {
+  return [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => a[3 * r]! * b[c]! + a[3 * r + 1]! * b[3 + c]! + a[3 * r + 2]! * b[6 + c]!)) as unknown as Affine["m"];
 }
 
 const p608 = resolveBearing({ nominal: "608" });
@@ -151,6 +161,33 @@ const kin608 = bearingKinematics(p608);
     [{ id: "brg_j", bearing: "b608", inner: "shaft" }],
   );
   assert.equal(readAssemblies(JSON.parse(JSON.stringify([jointedAsm])), objects)[0]!.bearings, undefined);
+
+  // frictionMu round-trip & drop rules in readAssemblies (valid [0, 0.05] kept; invalid dropped).
+  for (const goodMu of [0, 0.004, 0.05]) {
+    const muAsm = withBearings(
+      { id: "asm_1", name: "Spindle", members: [housing, bearing, shaft] },
+      [{ id: "brg_1", bearing: "b608", inner: "shaft", frictionMu: goodMu }],
+    );
+    const readMu = readAssemblies(JSON.parse(JSON.stringify([muAsm])), objects);
+    assert.deepEqual(readMu[0]!.bearings, [{ id: "brg_1", bearing: "b608", inner: "shaft", frictionMu: goodMu }]);
+  }
+  for (const badMu of [-0.001, 0.051, NaN, Infinity, "0.002" as unknown as number]) {
+    const rawAsm = {
+      id: "asm_1",
+      name: "Spindle",
+      members: [housing, bearing, shaft],
+      bearings: [{ id: "brg_1", bearing: "b608", inner: "shaft", frictionMu: badMu }],
+    };
+    const readBad = readAssemblies([rawAsm], objects);
+    assert.deepEqual(readBad[0]!.bearings, [{ id: "brg_1", bearing: "b608", inner: "shaft" }]);
+  }
+
+  // Default μb table by rolling kind and cage (SKF constant-coefficient estimates).
+  assert.equal(defaultBearingFrictionMu({ rolling: "ball", cage: true }), BEARING_FRICTION_MU.ball);
+  assert.equal(defaultBearingFrictionMu({ rolling: "ball", cage: true }), 0.0015);
+  assert.equal(defaultBearingFrictionMu({ rolling: "roller", cage: true }), 0.0011);
+  assert.equal(defaultBearingFrictionMu({ rolling: "roller", cage: false }), 0.0020);
+  assert.equal(defaultBearingFrictionMu({ rolling: "needle", cage: true }), 0.0025);
 }
 
 // 2. Inner angle from poses vs from a coaxial hinge.
@@ -543,5 +580,74 @@ for (const nominal of ["HK0810", "RNA4900", "NA4900"]) {
   }
 }
 
+// 8. The angle is the turn about the bearing's own axis since it was seated, however the two parts were modelled.
+{
+  const near = (got: number, want: number, what: string) => assert.ok(Math.abs(got - want) < 1e-6, `${what}: got ${got}, want ${want}`);
+  const bearingOf = (id: string) => (id === "b608" ? p608 : null);
+  const name = (id: string) => id;
+  const poseOf = () => IDENTITY_POSE;
+
+  // Flipped axis: the turn about the bearing's +Z reads with its own sign, on any start angle.
+  const flipped = (deg: number): Affine => ({ m: mulM3(eulerOrient(0, 0, deg), eulerOrient(180, 0, 0)), t: [0, 0, 0] });
+  for (const deg of [0, 30, 90, -120]) near(relativeBearingAngleDeg(IDENTITY_POSE, flipped(deg)), deg, `flipped shaft at ${deg}°`);
+
+  // Different parents: the bearing sits in the housing, the shaft on a carrier that turns on the bearing's axis. The
+  // shaft is modelled along, against and across the bearing's axis, and turned some way when the bearing is seated.
+  for (const turn of [[0, 0, 0], [0, 0, 70], [180, 0, 0], [180, 0, 40], [0, 180, 0], [0, 90, 0], [90, 0, 25]] as [number, number, number][]) {
+    const at = (angle: number, bearings?: Assembly["bearings"]): Assembly => withBearings({
+      id: "asm_p",
+      name: "Parents",
+      members: [
+        { object: "housing", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+        { object: "b608", parent: "housing", offset: [0, 0, 0], turn: [0, 0, 0] },
+        { object: "carrier", parent: "housing", offset: [0, 0, 0], turn: [0, 0, angle], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1], angle } },
+        { object: "shaft", parent: "carrier", offset: [0, 0, 0], turn },
+      ],
+    }, bearings);
+    const unwrap: BearingUnwrapState = new Map();
+    const seated = seatBearing([at(0)], { bearing: "b608", inner: "shaft" }, bearingOf, name, poseOf, unwrap);
+    assert.ok(!("reason" in seated));
+    near(seated.solved.innerAngleDeg, 0, `seated at rest, shaft turned ${turn}`);
+    for (let deg = 15; deg <= 720; deg += 15) {
+      const solved: SolvedBearing = solveBearings(at(deg, seated.assembly.bearings), poseOf, bearingOf, name, unwrap)[0]!;
+      assert.equal(solved.fromCoaxialHinge, false);
+      near(solved.innerAngleDeg, deg, `shaft turned ${turn}, carrier at ${deg}°`);
+      near(solved.cageAngleDeg, kin608.cageRatioInner * deg, `cage, shaft turned ${turn}, carrier at ${deg}°`);
+    }
+
+    // The rest angle is saved with the seat, so a reopened project reads the same angle.
+    const objects = ["housing", "b608", "carrier", "shaft"].map((id) => ({ id, modelPose: IDENTITY_POSE, tree: id === "b608" ? makeBearingTree("608") : makeBoxTree() }));
+    const reopened = readAssemblies(JSON.parse(JSON.stringify([at(90, seated.assembly.bearings)])), objects);
+    near(solveBearings(reopened[0]!, poseOf, bearingOf, name)[0]!.innerAngleDeg, 90, `reopened, shaft turned ${turn}`);
+
+    // Seating again on the same shaft (a new friction value) keeps the angle: the balls do not jump.
+    const again = seatBearing([at(90, seated.assembly.bearings)], { bearing: "b608", inner: "shaft", frictionMu: 0.004 }, bearingOf, name, poseOf);
+    assert.ok(!("reason" in again));
+    near(again.solved.innerAngleDeg, 90, `friction changed, shaft turned ${turn}`);
+  }
+
+  // Seated on another shaft, the bearing starts again at 0, whatever it had counted on the first.
+  const two: Assembly = {
+    id: "asm_two",
+    name: "Two",
+    members: [
+      { object: "housing", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+      { object: "b608", parent: "housing", offset: [0, 0, 0], turn: [0, 0, 0] },
+      { object: "shaft", parent: "housing", offset: [0, 0, 0], turn: [0, 0, 0] },
+      { object: "other", parent: "housing", offset: [0, 0, 0], turn: [0, 0, 50] },
+    ],
+  };
+  const unwrap: BearingUnwrapState = new Map();
+  const first = seatBearing([two], { bearing: "b608", inner: "shaft" }, bearingOf, name, poseOf, unwrap);
+  assert.ok(!("reason" in first));
+  unwrap.set(first.seat.id, 720);
+  const moved = seatBearing([first.assembly], { bearing: "b608", inner: "other" }, bearingOf, name, poseOf, unwrap);
+  assert.ok(!("reason" in moved));
+  near(moved.solved.innerAngleDeg, 0, "seated on another shaft");
+
+  // A damaged rest angle in a file is left out; the seat stays.
+  const bad = readAssemblies([{ ...two, bearings: [{ id: "brg_1", bearing: "b608", inner: "shaft", restDeg: "40" }] }], ["housing", "b608", "shaft", "other"].map((id) => ({ id, modelPose: IDENTITY_POSE, tree: id === "b608" ? makeBearingTree("608") : makeBoxTree() })));
+  assert.deepEqual(bad[0]!.bearings, [{ id: "brg_1", bearing: "b608", inner: "shaft" }]);
+}
 
 console.log("pose-bearings.test.ts: all passed");

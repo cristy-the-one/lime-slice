@@ -127,12 +127,16 @@ interface BearingSeat {
   bearing: string;
   /** The member on the bore: the shaft, or a gear on the shaft. Its inner ring moves with it. */
   inner: string;
+  /** The inner member's turn about the bearing's +Z when it was seated, degrees. Left out when 0. */
+  restDeg?: number;
 }
 interface Assembly { /* as now */ bearings?: BearingSeat[] }
 ```
 
 - The bearing is a member placed in its housing like any part, with no joint (its outer ring is fixed to the parent).
-- The inner ring's angle is the turn of the `inner` member relative to the bearing, about the bearing's +Z.
+- The inner ring's angle is the turn of the `inner` member relative to the bearing, about the bearing's +Z, since it
+  was seated. The seat saves the angle it started from (`restDeg`), so a shaft modelled along, against or across the
+  bearing's axis reads 0 when seated.
 - Read and write `bearings` in `readAssemblies` and the save path, beside `springs`, and drop a row whose bearing or
   inner member is gone. Add the round-trip test (save, reopen, same seats) before the UI. The project version stays 4;
   an older app ignores the field.
@@ -193,12 +197,14 @@ Rendering speed:
 ### Decision B7: bearing friction in motion runs (milestone 5)
 
 A hinge carried by seated bearings uses rolling friction instead of the pin's Coulomb friction:
-`τ = μb · F · Dm/2`, with `μb = 0.0015` for a deep-groove bearing (a typed override per seat, `frictionMu`), and `F`
-from the run's own reaction at that hinge. Add it to `src/dynamics.ts` as a per-hinge friction torque, the way
-viscous drag is per hinge already. Then a flywheel on two 608s coasts for minutes, and on a plain printed pin for
-seconds, and `motion_run` says which. Record a coast-down on a fixture (a disc on a shaft in two 608s) against the
-same disc on pins. The first attempt's exponential coast integrator is sound math. Here, the integrator is
-`src/dynamics.ts`'s, with one more torque term.
+`τ = μb · F · d/2` (`Fw/2` for needle bearings), as SKF defines the constant coefficient (*SKF Needle roller bearings*,
+PUB PSD/P1 06003/3 EN, September 2015, p. 34: `M = 0,5 µ P d` and `M = 0,5 µ P Fw`), with `μb = 0.0015` for a
+deep-groove bearing (the value from SKF's general *Rolling bearings* catalogue, see B13; a typed override per seat,
+`frictionMu`), and `F` from the run's own reaction at that hinge. Add it
+to `src/dynamics.ts` as a per-hinge friction torque, the way viscous drag is per hinge already. Then a flywheel on two
+608s coasts for minutes, and on a plain printed pin for seconds, and `motion_run` says which. Record a coast-down on a
+fixture (a disc on a shaft in two 608s) against the same disc on pins. The first attempt's exponential coast integrator
+is sound math. Here, the integrator is `src/dynamics.ts`'s, with one more torque term.
 
 ## 5. Print and export
 
@@ -411,7 +417,7 @@ ISO 3096:2018 §5, **table 2** preferred dimensions fetched at https://preview.s
 
 | Milestone | Scope | PR |
 |---|---|---|
-| M6a | Kernel `variant: "print"` for balls (B9) and NU V-groove rollers (B14), real-OCCT clearance/capture/45° tests, MCP schema/guide/refusal test, and the 6-bearing fit coupon STLs (`samples/bearing-coupon/`). UI Print stays disabled until M6b reads the coupon. | `gemini/bearings-m6a` (opened 2026-12-06) |
+| M6a | Kernel `variant: "print"` for balls (B9) and NU V-groove rollers (B14), real-OCCT clearance/capture/45° tests, MCP schema/guide/refusal test, and the 6-bearing fit coupon STLs (`samples/bearing-coupon/`). UI Print stays disabled until M6b reads the coupon. | #1000 (`gemini/bearings-m6a`, opened 2026-12-06) |
 
 #### Coupon (to print)
 
@@ -432,6 +438,19 @@ Results (to be filled in M6b after printing):
 | 608 NU roller (1 notch) | 0.15 mm | |
 | 608 NU roller (2 notches) | 0.20 mm | |
 | 608 NU roller (3 notches) | 0.25 mm | |
+
+### Recipes read this table (M7, shipped 2026-12-06)
+
+Milestone 7 gave recipes these rows: recipe API 1.22, `horology::bearing` with every column above, the pitch diameter
+by the kernel's rule, and `BEARINGS` naming all 38 rows. The path across crates in B2 is refused for packaging: the
+recipe hosts (`mcp/recipe.ts`, the app's runner) and the installers (`tools/mcp/bundle.mjs`) copy only
+`crates/lime-recipe/src/lib.rs`, so an `include_str!` of `../../lime-model-occt/data/bearings.json` would not resolve
+there. `lime-recipe` has no dependencies by design (lust and a bare `rustc` build it from that one file), so a shared
+crate is out too. The fallback is the copy: `lib.rs` holds the file's text, and two tests hold it to the kernel's. In
+`lime-recipe`, `table_is_the_kernels` reads the file with `include_str!`, which only `cargo test` builds. In the kernel,
+`recipe_bearings_are_the_kernels_rows` reads every row through `horology::bearing` against the kernel's own parse and
+pitch rule. Edit the JSON file, then copy it over the text in `lib.rs`. `samples/recipes/spool_holder.rs` (two 608s
+press-fitted in seat-tool pockets on a printed shaft) and `mcp/spool-holder.test.ts` are the proof.
 
 ## 13. Addendum: cylindrical roller and needle bearings
 
@@ -589,8 +608,11 @@ are three geometries. The instance matrix is the orbit rotation about the bearin
 B6. A roller's spin about its own axis is invisible, as a ball's is. M4 builds the rig on `rolling` from the start, so
 rollers need only their geometry once R1 lands.
 
-**Friction (M5).** `μb` comes from `rolling` and `form`. These defaults are the constant-coefficient estimates that
-bearing makers publish:
+**Friction (M5).** `μb` comes from `rolling` and `form`, applied on `d/2` (`Fw/2` for needle bearings). The formula
+`M = 0.5 μ P d` (`M = 0.5 μ P Fw` for needle bearings) is from *SKF Needle roller bearings*, PUB PSD/P1 06003/3 EN,
+September 2015, p. 34. The values below are from SKF's general *Rolling bearings* catalogue, in its table of constant coefficients of friction under "Estimating the frictional moment".
+The needle catalogue's own Table 1 on p. 34 gives 0.0022 for needle roller bearings with a cage; the default keeps
+the general catalogue's 0.0025. These defaults are the constant-coefficient estimates that bearing makers publish:
 
 | Bearing | `μb` |
 |---|---|

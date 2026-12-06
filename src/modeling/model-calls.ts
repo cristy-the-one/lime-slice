@@ -6,7 +6,7 @@
  */
 import { decodeSolid, shownFingerprint, shownVolumeMm3 } from "../model-reply.ts";
 import { isPrimitiveKind, type PrimitiveSpec } from "../model-primitive.ts";
-import { boxGap, disjointBoolean, primitiveBox, probeFromBody, probeNote, turnedAxis, type ProbedTool } from "../model-feasibility.ts";
+import { boxGap, cutToolVolume, disjointBoolean, primitiveBox, probeFromBody, probeNote, turnedAxis, type ProbedTool } from "../model-feasibility.ts";
 import { applyPose, IDENTITY_POSE, isIdentity, turnDir, type Affine } from "../model-space.ts";
 import { closeCracks } from "../mesh-check.ts";
 import { eulerOrient } from "../mesh-place.ts";
@@ -324,7 +324,7 @@ export function storedOp(op: ModelOp, reply: Record<string, unknown>): ModelOp {
 export function stepGuard(op: ModelOp, prior: SolidView | null, after: SolidView | null, pose: Affine): { reason: string; touching?: true; damaged?: true } | null {
   if (!prior || !after) return null;
   const box = op.kind === "boolean" ? primitiveBox(op) : null;
-  const lost = lostVolume(op as { kind: string; op?: string }, prior.volumeMm3, after.volumeMm3, box);
+  const lost = lostVolume(op as { kind: string; op?: string }, prior.volumeMm3, after.volumeMm3, op.kind === "boolean" ? cutToolVolume(op) : null);
   if (lost) return { reason: lost };
   // Every kind is judged by what it changed: an extrude-cut whose result Open CASCADE built wrong is refused as a
   // Boolean's is, and edges the part already had (an imported part may bring some) never refuse a sound step.

@@ -6,7 +6,7 @@
  */
 import { formatMm } from "./model-plane.ts";
 import { resolveSpring, type SpringEnds, type SpringHand } from "./model-spring.ts";
-import { bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm } from "./model-bearing.ts";
+import { ALL_BEARING_ROWS, NEEDLE_FORMS, ROLLER_FORMS, needleRow, rollerRow, bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingParams, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm } from "./model-bearing.ts";
 
 export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring" | "bearing";
 
@@ -258,7 +258,7 @@ export const SPRING_KINDS: readonly { id: PartKind; label: string }[] = [
 ];
 
 export const BEARING_KINDS: readonly { id: PartKind; label: string }[] = [
-  { id: "bearing", label: "Ball bearing" },
+  { id: "bearing", label: "Bearing" },
 ];
 
 export const PART_GROUPS: readonly { label: string; kinds: readonly { id: PartKind; label: string }[] }[] = [
@@ -729,6 +729,26 @@ export function bearingInput(spec: PartSpec): BearingInput {
   };
 }
 
+/**
+ * What a bearing seat's cut tool holds, mm³, as the kernel's `bearing_seat_tool` builds it: the pocket, and the through
+ * bore where it reaches past the pocket on both sides. Null when `spec` asks for no seat, or for one that does not build.
+ */
+export function bearingSeatToolVolume(spec: PartSpec): number | null {
+  const fit = spec.seat?.trim() ?? "";
+  if (spec.partKind !== "bearing" || !isShaftFit(fit)) return null;
+  const res = resolveBearing(bearingInput(spec));
+  if ("reason" in res) return null;
+  const pocketD = holeDiameter(res.outer, fit, spec.allowance ?? 0);
+  if (pocketD === null) return null;
+  const reach = Math.max(res.width * 6, 60);
+  return (Math.PI / 4) * (pocketD ** 2 * res.width + seatBoreDiameter(res) ** 2 * 2 * reach);
+}
+
+/** A seat's through bore, mm: it clears the inner ring and leaves the outer ring a shoulder. */
+function seatBoreDiameter(p: BearingParams): number {
+  return Math.min(2 * innerLandRadius(p) + 1, p.outer - 1);
+}
+
 /** Stray fields and ball bearing validation (docs/plan-bearings.md §2 B3 & §5 B8). */
 function bearingProblem(spec: PartSpec): string | null {
   if (spec.length !== undefined) return "A ball bearing's width is its height.";
@@ -1144,7 +1164,7 @@ export function bearingRowText(spec: PartSpec): string {
   if (seatFit && isShaftFit(seatFit)) {
     const pocketD = holeDiameter(res.outer, seatFit, spec.allowance ?? 0);
     if (pocketD !== null) {
-      const boreD = Math.min(2 * innerLandRadius(res) + 1, res.outer - 1);
+      const boreD = seatBoreDiameter(res);
       seatNote = ` · seat ⌀${pocketD.toFixed(2)} × ${formatMm(res.width)} (bore ⌀${boreD.toFixed(2)})`;
     }
   }
@@ -1257,4 +1277,26 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
   if (spec.pitchCircle !== undefined) fields.pitchCircle = spec.pitchCircle;
   if (spec.size) fields.size = spec.size;
   return { fields, height: spec.height };
+}
+
+/** The Model card's catalogue designations, preserving each needle row's available forms. */
+export function bearingSizeNames(rolling: BearingRolling, form?: BearingForm): string[] {
+  return ALL_BEARING_ROWS.filter(row => row.rolling === rolling).map(row =>
+    rolling === "roller" ? `${(form && ROLLER_FORMS.includes(form as typeof ROLLER_FORMS[number]) ? form : "nu").toUpperCase()}${row.name}`
+    : rolling === "needle" && row.forms?.includes("na") ? `${form === "rna" ? "RNA" : "NA"}${row.name.slice(2)}` : row.name);
+}
+
+export function bearingFormsFor(rolling: BearingRolling, nominal: string): readonly BearingForm[] {
+  if (rolling === "ball") return [];
+  if (rolling === "roller") return ROLLER_FORMS;
+  return needleRow(nominal)?.forms ?? NEEDLE_FORMS;
+}
+
+/** A form changes the designation, retaining the underlying size. Custom numbers stay custom. */
+export function bearingNameForForm(nominal: string, form: BearingForm): string {
+  if (nominal === "custom") return nominal;
+  const row = rollerRow(nominal) ?? needleRow(nominal);
+  if (!row || !row.forms?.includes(form)) return nominal;
+  return row.rolling === "roller" ? `${form.toUpperCase()}${row.name}`
+    : form === "hk" ? row.name : `${form.toUpperCase()}${row.name.slice(2)}`;
 }

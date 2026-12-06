@@ -16,20 +16,19 @@ const ADDS = new Set(["boolean", "join", "extrude", "revolve", "loft", "sweep"])
 const mm3 = (value: number) => `${Math.round(value * 10) / 10} mm³`;
 
 /**
- * Why a step's result is refused, or null. `before` and `after` are the part's volume; `toolBox` is a primitive
- * tool's box, the most a cut with it can remove.
+ * Why a step's result is refused, or null. `before` and `after` are the part's volume; `toolMm3` is the
+ * most a cut with a primitive tool can remove (`cutToolVolume`), null for any other step.
  */
-export function lostVolume(op: { kind: string; op?: string }, before: number, after: number, toolBox: Box | null): string | null {
+export function lostVolume(op: { kind: string; op?: string }, before: number, after: number, toolMm3: number | null): string | null {
   if (!(before > 0) || !Number.isFinite(after) || MAY_SHRINK.has(op.kind)) return null;
   const slack = Math.max(before * 1e-4, 0.01);
   if (ADDS.has(op.kind) && op.op === "fuse" && after < before - slack) {
     return `Open CASCADE returned ${mm3(after)} for a fuse on a ${mm3(before)} part, so the part would be lost. The step was taken back. Move or resize it so it overlaps the part more clearly, or split the edit into smaller steps.`;
   }
   if (op.op === "common") return null;
-  if (op.kind === "boolean" && op.op === "cut" && toolBox) {
-    const most = [0, 1, 2].reduce((acc, i) => acc * Math.max(0, Number(toolBox.max[i]) - Number(toolBox.min[i])), 1);
-    if (before - after > most * 1.02 + slack) {
-      return `Open CASCADE removed ${mm3(before - after)} with a cut whose tool holds at most ${mm3(most)}, leaving ${mm3(after)} of a ${mm3(before)} part. The step was taken back. Move the cut off the part's edges, or make it a little larger or smaller.`;
+  if (op.kind === "boolean" && op.op === "cut" && toolMm3 !== null) {
+    if (before - after > toolMm3 * 1.02 + slack) {
+      return `Open CASCADE removed ${mm3(before - after)} with a cut whose tool holds at most ${mm3(toolMm3)}, leaving ${mm3(after)} of a ${mm3(before)} part. The step was taken back. Move the cut off the part's edges, or make it a little larger or smaller.`;
     }
     return null;
   }

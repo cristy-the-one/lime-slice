@@ -2,7 +2,7 @@
  * Seated ball bearings in Pose (docs/plan-bearings.md §3 B5, §4 B6, §6, §8 M3):
  *  - Read `BearingParams` from a part's Model history tree (`bearingParamsOfTree`).
  *  - Seat and remove `BearingSeat` rows on an `Assembly` without mutating in place, with §6 Q4 refusals.
- *  - Compute the inner ring's angle relative to the bearing about its +Z from the poses Pose draws with
+ *  - Compute the inner ring's angle since it was seated, relative to the bearing about its +Z, from the poses Pose draws with
  *    (`solveAssembly` / `assembledParts`), using the coaxial hinge's unwrapped angle when within 1°,
  *    or unwrapping across ±180° in a session-local map (`BearingUnwrapState`) otherwise.
  *  - Derive cage angle `(1−γ)/2 · θ` and ball spin relative to the cage from §2 B4.
@@ -18,7 +18,14 @@ import {
   type BearingSeat,
   type PoseOf,
 } from "./assembly.ts";
-import { bearingKinematics, resolveBearing, type BearingKinematics, type BearingParams } from "./model-bearing.ts";
+import {
+  bearingKinematics,
+  defaultBearingFrictionMu,
+  isValidBearingFrictionMu,
+  resolveBearing,
+  type BearingKinematics,
+  type BearingParams,
+} from "./model-bearing.ts";
 import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
 import { pathTo, type ModelTree, type Vec3 } from "./model-tree.ts";
 
@@ -63,6 +70,10 @@ export interface SolvedBearing {
   axisLine: string | null;
   /** Ready-to-send `model_place` hinge call when `inner` has no joint; null when `inner` already has a joint. */
   makeHinge: MakeHingeOffer | null;
+  /** Effective rolling friction coefficient μb for this seat (override or default from rolling/cage). */
+  frictionMu: number;
+  /** Whether `frictionMu` is a per-seat override or the catalogue default. */
+  frictionSource: "default" | "override";
 }
 
 const RAD_TO_DEG = 180 / Math.PI;
@@ -117,16 +128,30 @@ export function bearingParamsOfTree(tree: ModelTree | null | undefined): Bearing
 }
 
 /**
- * Twist angle of `innerPose` relative to `bearingPose` about `bearing`'s local +Z axis, in (−180, 180] degrees.
- * Uses the exact swing-twist projection `atan2(r10 − r01, r00 + r11)` on `R_rel = R_b^T · R_i`,
- * which is immune to small off-axis tilts.
+ * Below this cosine between the two parts' +Z the shaft counts as pointing against the bearing. It is not 0, so a shaft
+ * modelled across the bearing's axis, a common case, stays on one side of it whatever the rounding.
  */
-export function relativeBearingAngleDeg(bearingPose: Affine, innerPose: Affine): number {
-  const rel = relativePose(bearingPose, innerPose);
-  const m = rel.m;
-  // Row-major 3×3: r00 = m[0], r01 = m[1], r10 = m[3], r11 = m[4].
-  const deg = Math.atan2(m[3] - m[1], m[0] + m[4]) * RAD_TO_DEG;
-  return Object.is(deg, -0) ? 0 : deg;
+const OPPOSED_COS = -0.6;
+
+/**
+ * Turn of `innerPose` relative to `bearingPose` about `bearing`'s local +Z axis since `restDeg`, in (−180, 180] degrees.
+ *
+ * On `R = R_b^T · R_i`, a turn θ about the bearing's +Z adds θ to the angle of both `(r00 + r11, r10 − r01)` and
+ * `(r00 − r11, r10 + r01)`. Their lengths are `1 + r22` and `1 − r22`, with `r22` the cosine between the two +Z axes: the
+ * first vanishes when the axes are opposite, the second when they agree. So the axes choose which one is read. The
+ * choice does not change as the shaft turns, and neither reading is moved by small off-axis tilts.
+ */
+export function relativeBearingAngleDeg(bearingPose: Affine, innerPose: Affine, restDeg = 0): number {
+  const m = relativePose(bearingPose, innerPose).m;
+  // Row-major 3×3: r00 = m[0], r01 = m[1], r10 = m[3], r11 = m[4], r22 = m[8].
+  const sign = m[8] < OPPOSED_COS ? -1 : 1;
+  return wrapDeg(Math.atan2(m[3] - sign * m[1], m[0] + sign * m[4]) * RAD_TO_DEG - restDeg);
+}
+
+/** `deg` in (−180, 180]. */
+function wrapDeg(deg: number): number {
+  const wrapped = deg - 360 * Math.ceil((deg - 180) / 360);
+  return Object.is(wrapped, -0) ? 0 : wrapped;
 }
 
 /** Unwrap a wrapped angle `wrappedDeg` ∈ (−180, 180] continuously from `prevDeg` across ±180° crossings. */
@@ -244,12 +269,12 @@ export function solveBearingSeat(
       innerAngleDeg = mis.axisSign * jointAt(innerMember.joint);
       if (unwrap) unwrap.set(seat.id, innerAngleDeg);
     } else {
-      const wrapped = relativeBearingAngleDeg(bearingPose, innerPose);
+      const wrapped = relativeBearingAngleDeg(bearingPose, innerPose, seat.restDeg);
       innerAngleDeg = unwrapAngleDeg(wrapped, unwrap?.get(seat.id));
       if (unwrap) unwrap.set(seat.id, innerAngleDeg);
     }
   } else {
-    const wrapped = relativeBearingAngleDeg(bearingPose, innerPose);
+    const wrapped = relativeBearingAngleDeg(bearingPose, innerPose, seat.restDeg);
     innerAngleDeg = unwrapAngleDeg(wrapped, unwrap?.get(seat.id));
     if (unwrap) unwrap.set(seat.id, innerAngleDeg);
   }
@@ -259,6 +284,10 @@ export function solveBearingSeat(
   const makeHinge = !innerMember?.joint
     ? makeBearingHingeOffer(bearingPose, params.width, seat.inner, innerPose)
     : null;
+
+  const isOverride = isValidBearingFrictionMu(seat.frictionMu);
+  const frictionMu: number = isValidBearingFrictionMu(seat.frictionMu) ? seat.frictionMu : defaultBearingFrictionMu(params);
+  const frictionSource: "default" | "override" = isOverride ? "override" : "default";
 
   return {
     id: seat.id,
@@ -274,6 +303,8 @@ export function solveBearingSeat(
     axisOffsetMm,
     axisLine,
     makeHinge,
+    frictionMu,
+    frictionSource,
   };
 }
 
@@ -305,18 +336,33 @@ function freshBearingSeatId(assembly: Assembly): string {
 }
 
 /**
+ * The rest angle of a new seat: the pose angle as it stands, so the seat reads 0. When the inner member's own hinge gives
+ * the angle, the pose angle is made to agree with it, so a later change of joint does not turn the balls.
+ */
+function seatRestDeg(home: Assembly, seat: BearingSeat, params: BearingParams, poseOf: PoseOf, names: (id: string) => string): number {
+  const poses = solveAssembly(home, poseOf).poses;
+  const raw = relativeBearingAngleDeg(poses.get(seat.bearing) ?? IDENTITY_POSE, poses.get(seat.inner) ?? IDENTITY_POSE);
+  const solved = solveBearingSeat(home, seat, poses, params, names);
+  const rest = wrapDeg(raw - (solved.fromCoaxialHinge ? solved.innerAngleDeg : 0));
+  return Math.abs(rest) < 1e-9 ? 0 : rest;
+}
+
+/**
  * Seat a ball bearing on an inner member (shaft or gear) in its assembly, returning a new `Assembly`
  * without mutating `assemblies`. Refusals match `docs/plan-bearings.md` §6 Q4 word for word.
  */
 export function seatBearing(
   assemblies: readonly Assembly[],
-  spec: { bearing: string; inner: string },
+  spec: { bearing: string; inner: string; frictionMu?: number | null },
   bearingOf: BearingSpecOf,
   names: (id: string) => string,
   poseOf: PoseOf,
   unwrap?: BearingUnwrapState,
 ): { assembly: Assembly; seat: BearingSeat; solved: SolvedBearing } | { reason: string } {
-  const { bearing, inner } = spec;
+  const { bearing, inner, frictionMu } = spec;
+  if (frictionMu !== undefined && frictionMu !== null && !isValidBearingFrictionMu(frictionMu)) {
+    return { reason: "Bearing frictionMu must be a finite number from 0 to 0.05." };
+  }
   const bearingName = names(bearing);
   const innerName = names(inner);
   const params = bearingOf(bearing);
@@ -340,7 +386,19 @@ export function seatBearing(
     return { reason: `${innerName} is not in ${home.name}: link it to the same assembly first.` };
   }
   const existing = (home.bearings ?? []).find((row) => row.bearing === bearing);
-  const seat: BearingSeat = existing ? { ...existing, inner } : { id: freshBearingSeatId(home), bearing, inner };
+  const nextMu = frictionMu === null ? undefined : frictionMu !== undefined ? frictionMu : existing?.frictionMu;
+  // Seated again on the same member (a new friction value), the bearing keeps its angle. On another one it starts anew.
+  const kept = existing?.inner === inner ? existing : undefined;
+  const id = existing ? existing.id : freshBearingSeatId(home);
+  if (!kept) unwrap?.delete(id);
+  const restDeg = kept ? kept.restDeg ?? 0 : seatRestDeg(home, { id, bearing, inner }, params, poseOf, names);
+  const seat: BearingSeat = {
+    id,
+    bearing,
+    inner,
+    ...(nextMu !== undefined ? { frictionMu: nextMu } : {}),
+    ...(restDeg !== 0 ? { restDeg } : {}),
+  };
   const nextBearings = existing
     ? (home.bearings ?? []).map((row) => (row.bearing === bearing ? seat : row))
     : [...(home.bearings ?? []), seat];
@@ -389,6 +447,8 @@ export function bearingSeatReply(solved: SolvedBearing, names: (id: string) => s
     innerAngleDeg: round(solved.innerAngleDeg, 3),
     cageAngleDeg: round(solved.cageAngleDeg, 3),
     ballSpinDeg: round(solved.ballSpinDeg, 3),
+    frictionMu: solved.frictionMu,
+    frictionSource: solved.frictionSource,
     ...(solved.axisLine ? { axisLine: solved.axisLine } : {}),
     ...(solved.makeHinge ? { makeHinge: solved.makeHinge } : {}),
   };
