@@ -25,6 +25,7 @@ import { grabDegrees } from "./viewport-grab";
 import { isCreased, isShaded, onShading, plateGeometry, shadeGeometry } from "./plate-shading-carry";
 import type { Screen } from "./place-snap";
 import { hoverDrawer, mountHover } from "./hover";
+import { bearingCageMatrix, cachedBearingParts, elementGeometryKey, writeBearingElementMatrices, type PoseBearingDraw } from "./bearing-rig";
 
 export type PoseCamera = "top" | "front" | "iso";
 
@@ -41,6 +42,8 @@ export interface PoseScene extends PoseLooks {
   marks?: { pivot: [number, number, number]; axis?: [number, number, number]; plant?: number }[];
   /** Per-length spring meshes kept in a small LRU cache across drags and animation frames instead of disposed each tick. */
   keep?: ReadonlySet<Float32Array>;
+  /** Seated bearings drawn with instanced rolling elements and rotating cage placed by `part.matrix` (§4 B6). */
+  bearings?: readonly PoseBearingDraw[];
 }
 
 export type ReachEvent =
@@ -164,6 +167,41 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   scene.add(group);
   /** One geometry and one outline per source array: a pose change rewrites matrices and uploads no vertex. */
   const held = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
+  const bearingHeld = new Map<Float32Array, { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry }>();
+  const bearingInstanced = new Map<string, THREE.InstancedMesh>();
+  const partMatrixWorld = new Map<string, THREE.Matrix4>();
+  const cageMaterial = new THREE.MeshStandardMaterial({ color: 0xc99c52, metalness: 0.45, roughness: 0.4 });
+  const cageGlassMaterial = new THREE.MeshStandardMaterial({ color: 0xc99c52, metalness: 0.2, roughness: 0.35, transparent: true, opacity: GLASS_OPACITY, depthWrite: false, side: THREE.DoubleSide });
+  const ballMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.25 });
+  const ballGlassMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.3, transparent: true, opacity: GLASS_OPACITY, depthWrite: false, side: THREE.DoubleSide });
+  function bearingGeomOf(positions: Float32Array, withSpinBands = false): { geometry: THREE.BufferGeometry; edges: THREE.BufferGeometry } {
+    let entry = bearingHeld.get(positions);
+    if (entry) return entry;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    if (withSpinBands) {
+      const vertCount = positions.length / 3;
+      const vColors = new Float32Array(vertCount * 3);
+      for (let i = 0; i < vertCount; i++) {
+        const x = positions[i * 3]!;
+        const y = positions[i * 3 + 1]!;
+        const z = positions[i * 3 + 2]!;
+        const r = Math.hypot(x, y, z) || 1;
+        const stripe = Math.abs(x / r) < 0.18;
+        vColors[i * 3] = stripe ? 0.25 : 0.86;
+        vColors[i * 3 + 1] = stripe ? 0.46 : 0.89;
+        vColors[i * 3 + 2] = stripe ? 0.72 : 0.93;
+      }
+      geometry.setAttribute("color", new THREE.BufferAttribute(vColors, 3));
+    }
+    geometry.computeBoundingSphere();
+    const edges = new THREE.BufferGeometry();
+    edges.setAttribute("position", new THREE.BufferAttribute(sharpEdges(positions, EDGE_ANGLE_DEG), 3));
+    entry = { geometry, edges };
+    bearingHeld.set(positions, entry);
+    return entry;
+  }
   /**
    * Per-length spring geometries (docs/plan-spring.md §4), least recently drawn first, capped by bytes: a drag or a
    * looping animation reuses the lengths it passes without building them again, and never holds more than this much of
@@ -312,10 +350,21 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     const looks: string[] = [];
     let union: Bounds | null = null;
     let selectedBox: Bounds | null = null;
+    partMatrixWorld.clear();
+    const bearingById = new Map((next.bearings ?? []).map((b) => [b.id, b]));
+    type ElemBucket = {
+      key: string;
+      elementPos: Float32Array;
+      glass: boolean;
+      material: THREE.Material;
+      total: number;
+      items: { draw: PoseBearingDraw; partMatrix: ContextPart["matrix"] }[];
+    };
+    const elemBuckets = new Map<string, ElemBucket>();
     for (const part of next.parts) {
-      const entry = geometryOf(part.positions, next.keep?.has(part.positions) === true);
       const look = lookOf(part.id, next);
       const matrix = new THREE.Matrix4().set(...(affineRows(part.matrix) as [number, number, number, number, number, number, number, number, number, number, number, number]), 0, 0, 0, 1);
+      partMatrixWorld.set(part.id, matrix);
       const color = next.colors?.get(part.id);
       const glass = next.glass?.has(part.id) === true;
       let material = glass ? glassMaterials[look] : materials[look];
@@ -325,17 +374,62 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         if (!custom) { custom = glass ? glassOf(color) : solid(color); held.set(color, custom); }
         material = custom;
       }
-      const mesh = new THREE.Mesh(entry.geometry, material);
-      // Transparent parts draw after the opaque ones (three sorts them so); the order here puts them after each other too.
-      if (glass) { mesh.renderOrder = 2; glassIds.push(part.id); }
-      mesh.matrixAutoUpdate = false;
-      mesh.matrix.copy(matrix);
-      mesh.userData.id = part.id;
-      const lines = new THREE.LineSegments(entry.edges, edgeMaterial);
-      lines.matrixAutoUpdate = false;
-      lines.matrix.copy(matrix);
-      lines.raycast = () => undefined;
-      group.add(mesh, lines);
+      const bDraw = bearingById.get(part.id);
+      if (bDraw) {
+        const partsMesh = cachedBearingParts(bDraw.params);
+        const ringsEntry = bearingGeomOf(partsMesh.rings, false);
+        const ringsMesh = new THREE.Mesh(ringsEntry.geometry, material);
+        if (glass) { ringsMesh.renderOrder = 2; glassIds.push(part.id); }
+        ringsMesh.matrixAutoUpdate = false;
+        ringsMesh.matrix.copy(matrix);
+        ringsMesh.userData.id = part.id;
+        const ringLines = new THREE.LineSegments(ringsEntry.edges, edgeMaterial);
+        ringLines.matrixAutoUpdate = false;
+        ringLines.matrix.copy(matrix);
+        ringLines.raycast = () => undefined;
+        group.add(ringsMesh, ringLines);
+
+        if (partsMesh.cage) {
+          const cageEntry = bearingGeomOf(partsMesh.cage, false);
+          const cageMat = look === "clash" || look === "selected" ? material : glass ? cageGlassMaterial : cageMaterial;
+          const cageMesh = new THREE.Mesh(cageEntry.geometry, cageMat);
+          if (glass) cageMesh.renderOrder = 2;
+          const cm = bearingCageMatrix(part.matrix, bDraw.params.phase, bDraw.cageAngleDeg);
+          cageMesh.matrixAutoUpdate = false;
+          cageMesh.matrix.set(...(affineRows(cm) as [number, number, number, number, number, number, number, number, number, number, number, number]), 0, 0, 0, 1);
+          cageMesh.userData.id = part.id;
+          group.add(cageMesh);
+        }
+
+        const eKey = `${elementGeometryKey(bDraw.params)}:${glass ? "g" : "o"}:${look === "clash" ? "c" : "n"}`;
+        let bucket = elemBuckets.get(eKey);
+        if (!bucket) {
+          bucket = {
+            key: eKey,
+            elementPos: partsMesh.element,
+            glass,
+            material: look === "clash" ? material : glass ? ballGlassMaterial : ballMaterial,
+            total: 0,
+            items: [],
+          };
+          elemBuckets.set(eKey, bucket);
+        }
+        bucket.total += bDraw.params.elementCount;
+        bucket.items.push({ draw: bDraw, partMatrix: part.matrix });
+      } else {
+        const entry = geometryOf(part.positions, next.keep?.has(part.positions) === true);
+        const mesh = new THREE.Mesh(entry.geometry, material);
+        // Transparent parts draw after the opaque ones (three sorts them so); the order here puts them after each other too.
+        if (glass) { mesh.renderOrder = 2; glassIds.push(part.id); }
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(matrix);
+        mesh.userData.id = part.id;
+        const lines = new THREE.LineSegments(entry.edges, edgeMaterial);
+        lines.matrixAutoUpdate = false;
+        lines.matrix.copy(matrix);
+        lines.raycast = () => undefined;
+        group.add(mesh, lines);
+      }
       const one = posedBounds(part.positions, part.matrix);
       if (one) {
         published.push(`${part.id}:${[...one.min, ...one.max].map((value) => value.toFixed(2)).join(",")}`);
@@ -345,6 +439,33 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       }
       if (part.id === next.selectedId && one) selectedBox = one;
       if (look !== "part") looks.push(`${part.id}:${look}`);
+    }
+    // Emit one InstancedMesh per element geometry bucket (zero-allocation matrix write per bearing).
+    for (const [k, oldInst] of bearingInstanced) {
+      if (!elemBuckets.has(k)) { oldInst.dispose(); bearingInstanced.delete(k); }
+    }
+    for (const bucket of elemBuckets.values()) {
+      const elemEntry = bearingGeomOf(bucket.elementPos, true);
+      let inst = bearingInstanced.get(bucket.key);
+      if (!inst || inst.count !== bucket.total || inst.geometry !== elemEntry.geometry || inst.material !== bucket.material) {
+        inst?.dispose();
+        inst = new THREE.InstancedMesh(elemEntry.geometry, bucket.material, bucket.total);
+        inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        inst.frustumCulled = false;
+        bearingInstanced.set(bucket.key, inst);
+      }
+      if (bucket.glass) inst.renderOrder = 2;
+      const arr = inst.instanceMatrix.array as Float32Array;
+      const instanceIds: string[] = new Array(bucket.total);
+      let idx = 0;
+      for (const item of bucket.items) {
+        writeBearingElementMatrices(arr, idx * 16, item.partMatrix, item.draw.params, item.draw.cageAngleDeg, item.draw.ballSpinDeg);
+        for (let k = 0; k < item.draw.params.elementCount; k++) instanceIds[idx + k] = item.draw.id;
+        idx += item.draw.params.elementCount;
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.userData.instanceIds = instanceIds;
+      group.add(inst);
     }
     group.updateMatrixWorld(true);
     for (const mark of marks.children) if (mark instanceof THREE.Line) mark.geometry.dispose();
@@ -889,13 +1010,21 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     }
     press = ev.button === 0 ? { x: ev.clientX, y: ev.clientY, id: ev.pointerId } : null;
   });
+  function hitObjectId(hit: THREE.Intersection | undefined): string | null {
+    if (!hit) return null;
+    if (typeof hit.object.userData.id === "string") return hit.object.userData.id;
+    const ids = hit.object.userData.instanceIds as string[] | undefined;
+    if (ids && hit.instanceId !== undefined && hit.instanceId >= 0 && hit.instanceId < ids.length) return ids[hit.instanceId] ?? null;
+    return null;
+  }
+
   canvas.addEventListener("pointerup", (ev) => {
     const start = press;
     press = null;
     if (!start || start.id !== ev.pointerId || Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > CLICK_PX) return;
     rayAt(ev.clientX, ev.clientY);
-    const hit = raycaster.intersectObjects(group.children, false).find((row) => typeof row.object.userData.id === "string");
-    const id = hit ? hit.object.userData.id as string : null;
+    const hit = raycaster.intersectObjects(group.children, false).find((row) => hitObjectId(row) !== null);
+    const id = hitObjectId(hit);
     canvas.dataset.picked = id ?? "";
     const attr = hit?.object instanceof THREE.Mesh ? hit.object.geometry.getAttribute("position") : null;
     const triangle: [number, number, number][] = [];
@@ -912,11 +1041,11 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     canvas,
     pick(x, y) {
       rayAt(x, y);
-      const hit = raycaster.intersectObjects(group.children, false).find((row) => typeof row.object.userData.id === "string");
-      const id = hit ? (hit.object.userData.id as string) : null;
+      const hit = raycaster.intersectObjects(group.children, false).find((row) => hitObjectId(row) !== null);
+      const id = hitObjectId(hit);
       if (!hit || id === null || id === sceneSelected) return null;
       const part = sceneParts.find((row) => row.id === id);
-      return part ? { id, positions: part.positions, matrixWorld: hit.object.matrixWorld } : null;
+      return part ? { id, positions: part.positions, matrixWorld: partMatrixWorld.get(id) ?? hit.object.matrixWorld } : null;
     },
     draw: outline.draw,
   });

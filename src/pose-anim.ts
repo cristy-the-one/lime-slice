@@ -8,6 +8,8 @@ import { interference, MESH_TOLERANCE_MM } from "./interference.ts";
 import { trainOf, trainTurn } from "./gear-train.ts";
 import { loopFollowerIds, loopKeyRefusals, loopSentence, solveLoops, walkLoops } from "./pose-loops.ts";
 import { clampSpringMove, passThroughSteps, solveSprings, springKeySentence, springMeshForLength, springSolidWords, SpringMeshCache, type SolvedSpring } from "./pose-springs.ts";
+import { solveBearings, type BearingUnwrapState } from "./pose-bearings.ts";
+import type { BearingParams } from "./model-bearing.ts";
 import type { SpringParams } from "./model-spring.ts";
 import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
 import { memberNamesOf, nameMatcher } from "./anim-members.ts";
@@ -21,7 +23,7 @@ export const BACKGROUND_REFUSAL = "A background is a colour written #rrggbb, suc
 export const isBackground = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 /** `positions` and `centre` are in the part frame, before its model pose. */
 /** `chordMm`: a solid's kernel mesh carries the chord it was made at, for contact reads (src/contact.ts `ContactPart`). */
-export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null }
+export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null; bearing?: BearingParams | null }
 export interface RigMember { object: string; name: string; parent: string | null; joint: Member["joint"]; aligned?: number }
 export interface AnimationIssue { line?: number; reason: string }
 /**
@@ -34,9 +36,11 @@ export interface AnimationWarning extends AnimationIssue { pair?: [string, strin
  * viewer meshes the length when it draws it (`springMeshForLength`, through its own byte-capped cache).
  */
 export interface FrameSpring { length: number; force: number; solidHeight: number; minLength: number; freeGap: number; belowMin: boolean }
+/** A seated bearing on one frame: its unwrapped inner angle, cage orbit angle, and ball spin angle (degrees). */
+export interface FrameBearing { seatId: string; innerAngleDeg: number; cageAngleDeg: number; ballSpinDeg: number }
 /** Bytes of spring triangles the sampler's crossing check keeps while it runs (docs/plan-spring.md §4). */
 export const SAMPLER_SPRING_BYTES = 16 * 1024 * 1024;
-export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; springs?: Map<string, FrameSpring> }
+export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; springs?: Map<string, FrameSpring>; bearings?: Map<string, FrameBearing> }
 export interface AnimationSpringSummary { object: string; name: string; shortestMm: number; shortestFrame: number; minLength: number; solidHeight: number; stopMm: number; freeLength: number }
 /**
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
@@ -457,6 +461,8 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const checkPairs = options.interference !== false;
   const skipped = "pairs" in ignore ? ignore : { pairs: [], names: [] };
   const springOf = (id: string): SpringParams | null => partById.get(id)?.spring ?? null;
+  const bearingOf = (id: string): BearingParams | null => partById.get(id)?.bearing ?? null;
+  const bearingUnwrap: BearingUnwrapState = new Map();
   const springShortest = new Map<string, { solved: SolvedSpring; frame: number; time: number }>();
   // The springs stopping the mechanism on the last frame: a stop is said once, when it starts, not on every held frame.
   const springStops = new Set<string>();
@@ -725,8 +731,18 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       bounds = bounds ? { min: bounds.min.map((v, i) => Math.min(v, one.min[i]!)) as Vec3, max: bounds.max.map((v, i) => Math.max(v, one.max[i]!)) as Vec3 } : one;
     }
     crossings?.frame(frame, time, poses, frameLengths);
+    let frameBearings: Map<string, FrameBearing> | undefined;
+    if (assembly.bearings?.length) {
+      const solvedB = solveBearings(assembly, (id) => poses.get(id) ?? poseOf(id), bearingOf, rigName, bearingUnwrap);
+      if (solvedB.length) {
+        frameBearings = new Map();
+        for (const sb of solvedB) {
+          frameBearings.set(sb.bearing, { seatId: sb.id, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg });
+        }
+      }
+    }
     // The assembly is replaced, never written to, from one time to the next, so a frame can hold it as it is.
-    frames.push({ time, assembly, poses: new Map(poses), colors: new Map(colors), ...(frameSprings ? { springs: frameSprings } : {}) });
+    frames.push({ time, assembly, poses: new Map(poses), colors: new Map(colors), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
     yield { frame: frames.length, count };
   }
   const springSummaries: AnimationSpringSummary[] = [];

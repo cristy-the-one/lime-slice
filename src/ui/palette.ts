@@ -714,6 +714,12 @@ export function runCommand(id: string) {
     case "pose-seat-spring":
       void import("../app/pose.ts").then(({ runPoseSeatSpring }) => runPoseSeatSpring());
       return;
+    case "pose-seat-bearing":
+      void import("../app/pose.ts").then(({ runPoseSeatBearing }) => runPoseSeatBearing());
+      return;
+    case "pose-spin":
+      void import("../app/pose.ts").then(({ runPoseSpin }) => runPoseSpin());
+      return;
     case "orient":
       void import("../app/orient-ui.ts").then(({ openOrient }) => openOrient());
       return;

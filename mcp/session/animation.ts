@@ -15,8 +15,11 @@ import { RecipeHost, recipeCrateDir, recipeSourceFile } from "../recipe.ts";
 import { resolveWrite } from "../workspace.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
 import { SESSION_URL } from "../session-url.ts";
-import { CHORD, joinedPositions, posedPositions, resolvePartRef, type CallMeta, type ToolHandler } from "./shared.ts";
+import { CHORD, joinedPositions, posedPositions, resolvePartRef, shownName, type CallMeta, type ToolHandler } from "./shared.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
+import { bearingParamsOfTree } from "../../src/pose-bearings.ts";
+import { bearingGhostMesh } from "../../src/model-bearing.ts";
+import { buildSpinAnimation, resolveSpinTarget, spinFollowers } from "../../src/pose-spin.ts";
 import { springMeshAt } from "./model.ts";
 import type { Session } from "../session.ts";
 
@@ -74,7 +77,8 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     if (!row) return refuse("bad-assembly", `Assembly member ${member.object} is missing.`);
     const solid = row.solid && row.solid.positions.length >= 9;
     const spring = springParamsOfTree(row.tree);
-    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}) });
+    const bearing = bearingParamsOfTree(row.tree);
+    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}) });
   }
   // Member names kept with the project's animation are for the assembly it played on; another assembly starts from the defaults.
   const keptOn = typeof input.plugin === "string" ? this.animations.get(input.plugin)?.assembly : undefined;
@@ -227,7 +231,9 @@ export function framePieces(parts: readonly AnimationPart[], frame: AnimationFra
     // A seated spring holds only its length on the frame: its mesh is made here, as the frame is drawn.
     const length = frame.springs?.get(part.object)?.length;
     const spring = part.spring && length !== undefined ? springMeshAt(part.spring, length) : null;
-    const positions = spring ?? part.positions!, pose = frame.poses.get(part.object);
+    const frameBearing = frame.bearings?.get(part.object);
+    const bearingMesh = part.bearing && frameBearing ? bearingGhostMesh({ ...part.bearing, phase: part.bearing.phase + frameBearing.cageAngleDeg }) : null;
+    const positions = spring ?? bearingMesh ?? part.positions!, pose = frame.poses.get(part.object);
     const mesh = pose ? posedPositions(positions, pose) : positions;
     const end = start + mesh.length / 9;
     const color = frame.colors.get(part.object);
@@ -419,5 +425,60 @@ function animationHeader(this: Session, id: string, source?: string): PluginHead
   return listExtra().find((file) => file.header.plugin === id && file.header.kind === "animation")?.header;
 }
 
-export const animationMethods = { poseAnimate, keepAnimation, animationSaveFrom, animationHeader, writeAnimationFrames };
-export const animationHandlers: Record<string, ToolHandler> = { pose_animate: (session, input, meta) => session.poseAnimate(input, meta) };
+/** Spin any hinge (or a seated bearing's shaft) continuously at RPM without saving (`docs/plan-bearings.md` §4 B6, §7). */
+async function poseSpin(this: Session, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (input.stop === true) {
+    if (input.member !== undefined || input.rpm !== undefined) {
+      return refuse("conflicting-arguments", "Give stop: true alone to stop spinning, or member and rpm to spin.");
+    }
+    const prev = this.activeSpin;
+    this.activeSpin = null;
+    const prevName = prev ? shownName(this.find(prev.member)?.name ?? prev.member) : "";
+    return {
+      ok: true,
+      stopped: true,
+      ...(prev ? { assembly: prev.assembly, member: prev.member, name: prevName } : {}),
+      note: prev ? `Stopped spinning ${prevName}. The assembly is unchanged.` : "No spin was running.",
+    };
+  }
+  if (typeof input.member !== "string" || !input.member.trim()) {
+    return refuse("bad-argument", "pose_spin needs member and rpm, or stop: true.");
+  }
+  if (typeof input.rpm !== "number" || !Number.isFinite(input.rpm) || Math.abs(input.rpm) < 1e-6) {
+    return refuse("bad-argument", "pose_spin needs a finite non-zero rpm.");
+  }
+  const obj = this.find(input.member);
+  if (!obj) return refuse("no-object", `member: ${input.member} is not on the plate.`, undefined, NEXT.plate);
+  const names = (id: string) => shownName(this.find(id)?.name ?? id);
+  const target = resolveSpinTarget(this.liveAssemblies(), obj.id, names);
+  if ("reason" in target) return refuse("bad-placement", target.reason);
+  const parts: AnimationPart[] = target.assembly.members.flatMap((m) => {
+    const row = this.find(m.object);
+    if (!row) return [];
+    const bearing = bearingParamsOfTree(row.tree);
+    return [{ object: row.id, name: row.name, ...(bearing ? { bearing } : {}) }];
+  });
+  const spec = buildSpinAnimation(target.assembly, target.member, input.rpm, parts);
+  if ("reason" in spec) return refuse("bad-argument", spec.reason);
+  const followers = spinFollowers(target.assembly, target.member, names);
+  this.activeSpin = { assembly: target.assembly.name, member: target.member, rpm: input.rpm, turnsWith: followers.all };
+  const withText = followers.all.length ? ` Turning with it: ${followers.all.join(", ")}.` : "";
+  return {
+    ok: true,
+    spinning: true,
+    assembly: target.assembly.name,
+    member: target.member,
+    name: names(target.member),
+    rpm: input.rpm,
+    turnsWith: followers.all,
+    coupled: followers.coupled,
+    bearings: followers.bearings,
+    note: `Spinning ${names(target.member)} at ${input.rpm} RPM.${withText} Nothing is saved; pose_spin {stop:true} stops it.`,
+  };
+}
+
+export const animationMethods = { poseAnimate, poseSpin, keepAnimation, animationSaveFrom, animationHeader, writeAnimationFrames };
+export const animationHandlers: Record<string, ToolHandler> = {
+  pose_animate: (session, input, meta) => session.poseAnimate(input, meta),
+  pose_spin: (session, input) => session.poseSpin(input),
+};

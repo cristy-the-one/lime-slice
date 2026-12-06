@@ -3,6 +3,12 @@
  * Mesh and assembly writers are the ones Pose already used; print layout uses today's 3MF and STL encoders.
  */
 import { sheetPartNote } from "../model-sheet";
+import { bearingParamsOfTree, solveBearings } from "../pose-bearings.ts";
+import { bearingGhostMesh, type BearingParams } from "../model-bearing.ts";
+import type { FrameBearing } from "../pose-anim.ts";
+import { spinBearingAnglesAt } from "../pose-spin.ts";
+import { currentBearingUnwrap } from "./pose.ts";
+import { modelTrees } from "./model-trees.ts";
 import type { Assembly } from "../assembly.ts";
 import {
   EXPORT_SCOPES,
@@ -437,6 +443,7 @@ export function showExport(preset: ExportPreset = {}): void {
         let exportAssembly: Assembly;
         const poses = new Map<string, Affine>();
         const colors = new Map<string, string>();
+        let frameBearings: ReadonlyMap<string, FrameBearing> | undefined;
 
         if (scope === "part") {
           const obj = partObject();
@@ -479,6 +486,15 @@ export function showExport(preset: ExportPreset = {}): void {
           }
           const matched = config.kind === "frame" ? matchingAnimation() : null;
           const frame = matched ? matched.anim.result.frames[matched.frameIndex]! : null;
+          const bearingOf = (id: string) => {
+            const obj = byId.get(id);
+            return obj?.modelTree ? bearingParamsOfTree(modelTrees.get(obj.modelTree)) : null;
+          };
+          if (frame && matched) {
+            frameBearings = matched.anim.spin
+              ? spinBearingAnglesAt(matched.anim.result, matched.frameIndex, matched.anim.clock.cycles, bearingOf, matched.anim.spin.periods)
+              : frame.bearings;
+          }
           exportAssembly = frame ? frame.assembly : asm;
           const memberIndex = new Map(exportAssembly.members.map((member, index) => [member.object, index] as const));
           for (const member of exportAssembly.members) {
@@ -498,7 +514,7 @@ export function showExport(preset: ExportPreset = {}): void {
 
         if (fmt === "step") {
           const flat = stepLayoutSelect.value === "flat";
-          const res = await (await loadModel()).exportAssemblyStep(exportAssembly, { flat, poses, colors, fileName });
+          const res = await (await loadModel()).exportAssemblyStep(exportAssembly, { flat, poses, colors, fileName, bearings: frameBearings, bearingUnwrap: currentBearingUnwrap() });
           pushToast(res.message, res.ok ? "info" : "error");
           if (!res.ok) {
             status.textContent = res.message;
@@ -526,10 +542,31 @@ export function showExport(preset: ExportPreset = {}): void {
           ? [animatedGlb ? springGlbLine(springRows.values(), springName) : SPRING_EXPORT_LINE, ...springLines].map((line) => ` ${line}`).join("")
           : "";
 
+        const bearingRows = new Map<string, { params: BearingParams; phase: number }>();
+        if (exportAssembly.bearings?.length) {
+          const bearingOf = (id: string) => {
+            const obj = byId.get(id);
+            return obj?.modelTree ? bearingParamsOfTree(modelTrees.get(obj.modelTree)) : null;
+          };
+          if (frameBearings?.size) {
+            for (const seat of exportAssembly.bearings) {
+              const fb = frameBearings.get(seat.bearing);
+              const params = bearingOf(seat.bearing);
+              if (fb && params) bearingRows.set(seat.bearing, { params, phase: params.phase + fb.cageAngleDeg });
+            }
+          } else {
+            for (const sb of solveBearings(exportAssembly, (id) => poses.get(id), bearingOf, springName, new Map(currentBearingUnwrap()))) {
+              bearingRows.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg });
+            }
+          }
+        }
+
         const meshByPartKey = new Map<string, Float32Array>();
         const partKeyOf = (id: string): string => {
           const spring = springRows.get(id);
           if (spring) return spring.key;
+          const brg = bearingRows.get(id);
+          if (brg) return `bearing:${id}:${brg.phase.toFixed(3)}`;
           const obj = byId.get(id);
           if (!obj) return id;
           return obj.bytes.byteLength > 0 ? meshTokenOf(obj.bytes) : obj.id;
@@ -550,6 +587,11 @@ export function showExport(preset: ExportPreset = {}): void {
             if (!obj) continue;
             const key = partKeyOf(member.object);
             if (meshByPartKey.has(key)) continue;
+            const brg = bearingRows.get(member.object);
+            if (brg) {
+              meshByPartKey.set(key, bearingGhostMesh({ ...brg.params, phase: brg.phase }));
+              continue;
+            }
             let positions: Float32Array | null = null;
             if (Math.abs(chordMm - (obj.stepTolerance || 0.05)) > 1e-6) {
               modelLoader ??= await loadModel();

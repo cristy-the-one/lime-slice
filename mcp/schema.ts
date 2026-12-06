@@ -2584,6 +2584,19 @@ export const TOOLS: ToolSpec[] = [
     } },
   },
   {
+    name: "pose_spin",
+    description: "Spin any hinge (or a seated bearing's shaft) continuously at a given RPM without saving; couplings and seated bearings turn with it. Call with {stop:true} to stop and restore.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        member: onePart({ type: "string", description: "Hinged member (or seated bearing) to spin, by handle or unique name." }),
+        rpm: { type: "number", minimum: -100000, maximum: 100000, description: "Spin speed in revolutions per minute (non-zero; sign sets direction)." },
+        stop: { type: "boolean", description: "Pass true to stop spinning and restore the shaft." },
+      },
+    },
+  },
+  {
     name: "pose_export",
     description: "Export a posed assembly (or a sampled animation frame) for external programs without changing the assembly or print layout. Formats: step (AP242 assembly tree by default, or flat), glb (glTF 2.0 binary in metres Y-up, with joint tree, shared part meshes, colours, and optional kept animation), 3mf (assembly at the pose, shared parts and colours), stl (one file or ZIP of one STL per member), obj (OBJ + MTL with one group per member), pose (JSON pose sheet with joint values and 4x4 placements in mm). Overwrites the target path in the workspace. A seated spring is written at the length its seats give it at that pose or frame: step builds the spring at each length, the mesh formats use the kernel mesh of that build, a glb with animation holds each spring at its now length in every frame (glTF moves parts rigidly), and one closed past its stop is written at its stop with a line. It is built from its spring numbers: Model steps after the spring, such as a cut, are left out with a line (a part export and the print layout keep them). The reply lists springs {object, name, lengthMm, stopMm, forceN, blocked}; the pose sheet adds each spring row (length, stop, rate, force, solid, blocked) and says forces are reported, not simulated. A part export (export {scope:\"part\"}) and the print layout keep the print length. The same as export {scope:\"assembly\"}.",
     inputSchema: {
