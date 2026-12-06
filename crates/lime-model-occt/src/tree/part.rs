@@ -3987,6 +3987,20 @@ mod roller_tests {
     }
 
     #[test]
+    fn custom_hk_count_uses_calibrated_derivation() {
+        for (bore, outer, count) in [(8.0,12.0,12),(10.0,14.0,15),(12.0,16.0,18)] {
+            let mut spec = roller("custom",true);
+            spec.rolling=Some("needle".into());spec.bore=Some(bore);spec.diameter=Some(outer);spec.height=10.0;
+            let shape = match build_bearing(&spec) {
+                Ok(s)=>s,
+                Err(e) if e.contains("Open CASCADE") && std::env::var_os("LIME_REQUIRE_OCCT").is_none()=>return,
+                Err(e)=>panic!("custom HK {bore}: {e}"),
+            };
+            assert_eq!(shape.solids().unwrap().len(),count+2,"custom HK {bore}: cup, {count} needles and cage");
+        }
+    }
+
+    #[test]
     fn roller_designations_and_table() {
         assert_eq!(roller_designation("NU204"), Some((RollerForm::Nu, "204")));
         assert_eq!(roller_designation("nup202"), Some((RollerForm::Nup, "202")));

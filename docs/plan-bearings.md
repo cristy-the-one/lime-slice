@@ -522,7 +522,7 @@ with their form. `NA4900` and `RNA4900` resolve to one needle row.
 Sizes stop at a 50 mm outer diameter because the seat's fit table (M2) stops there. Larger rows wait for the
 50–80 mm ISO 286 row.
 
-**Sources, as B2.** Element counts and sizes are maker data. Where Bearinx factors exist, count is BPFFO + BPFFI and Dw = Fw·γ/(1−γ), γ = 1 − 2 FTFF_i. Round to 0.01 mm; snap to a preferred ISO 3096 size only if FTF, BPFO and BPFI all still match within 0.002. Otherwise keep the implied value. Source notes say "Dw from Bearinx factors (implied, not printed)". ISO-size round-down in the derivation below applies only to rows and custom sizes without maker data. Each row names the catalogue and the page in `source`, and
+**Sources, as B2.** Element counts and sizes are maker data. For needle rows where Bearinx factors exist, count is BPFFO + BPFFI and Dw = Fw·γ/(1−γ), γ = 1 − 2 FTFF_i. Round to 0.01 mm; snap to a preferred ISO 3096 size only if FTF, BPFO and BPFI all still match within 0.002. Otherwise keep the implied value. Source notes say "Dw from Bearinx factors (implied, not printed)". ISO-size round-down in the derivation below applies only to rows and custom sizes without maker data. Each row names the catalogue and the page in `source`, and
 section 12 gains the rows before R1 or R2 merges. Fetch each cited page yourself. The M1 review found pattern-built
 URLs that were all 404. Makers often do not publish needle and roller counts. A row without a source is derived, and
 its row text says "derived". The derivations:
