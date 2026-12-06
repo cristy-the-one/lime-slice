@@ -242,19 +242,26 @@ async function writeAssemblyStep(
     if (brg && Math.abs(brg.cageAngleDeg) > 1e-6) {
       const tempKey = `brg-step-${row.object}-${Date.now()}-${bearingTempKeys.length}`;
       const p = brg.params;
+      const isCatalogueRoller = p.rolling === "roller" && p.name !== "custom";
       const primitive: PrimitiveSpec = {
         primitive: "part",
         partKind: "bearing",
         rolling: p.rolling,
+        ...(p.form ? { form: p.form } : {}),
         nominal: p.name,
-        bore: p.bore,
-        diameter: p.outer,
-        height: p.width,
+        height: isCatalogueRoller ? 0 : p.width,
+        ...(isCatalogueRoller
+          ? {}
+          : {
+              bore: p.bore,
+              diameter: p.outer,
+              elementCount: p.elementCount,
+              elementDiameter: p.elementDiameter,
+              ...(p.elementLength !== undefined ? { elementLength: p.elementLength } : {}),
+            }),
         variant: p.variant,
-        shields: p.shields,
+        ...(p.rolling === "ball" ? { shields: p.shields } : {}),
         cage: p.cage,
-        elementCount: p.elementCount,
-        elementDiameter: p.elementDiameter,
         phase: brg.phase,
         origin: [0, 0, 0],
         size: [0, 0, 0],

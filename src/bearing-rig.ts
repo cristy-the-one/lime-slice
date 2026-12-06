@@ -4,9 +4,9 @@
  *
  * Every element instance is placed directly from the `part.matrix` that `assembledParts(...)`
  * gives the bearing (carrying bed placement, joints, scene shift, and the frame) — never `modelPoseOf`.
- * Element geometries are keyed on `rolling` (currently `"ball"`; rollers/needles add keys in R1/R2).
+ * Element geometries are keyed on `rolling` (balls by diameter; rollers by diameter + length).
  */
-import { bearingComponentMeshes, bearingKinematics, type BearingParams } from "./model-bearing.ts";
+import { bearingComponentMeshes, bearingPitchDiameter, type BearingParams } from "./model-bearing.ts";
 import type { Affine } from "./model-space.ts";
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -28,14 +28,19 @@ export interface PoseBearingDraw {
   ballSpinDeg: number;
 }
 
-/** Cache key for one rolling element geometry (keyed on `rolling` + diameter per §13 B13). */
+/** Cache key for one rolling element geometry (keyed on `rolling` + diameter, plus length for rollers, per §13 B13). */
 export function elementGeometryKey(params: BearingParams): string {
-  return `${params.rolling}:${params.elementDiameter.toFixed(4)}`;
+  if (params.rolling === "ball") return `ball:${params.elementDiameter.toFixed(4)}`;
+  const len = params.elementLength ?? params.elementDiameter;
+  return `${params.rolling}:${params.elementDiameter.toFixed(4)}:${len.toFixed(4)}`;
 }
 
-/** Cache key for the bearing's static rings (+ shields) and optional cage meshes. */
+/** Cache key for the bearing's static rings (+ shields / washer) and optional cage meshes. */
 export function bearingComponentKey(params: BearingParams): string {
-  return `${params.rolling}:${params.bore.toFixed(3)}:${params.outer.toFixed(3)}:${params.width.toFixed(3)}:${params.elementCount}:${params.elementDiameter.toFixed(4)}:${params.shields}:${params.cage ? 1 : 0}`;
+  const pitch = bearingPitchDiameter(params);
+  const len = params.elementLength ?? 0;
+  const form = params.form ?? "";
+  return `${params.rolling}:${form}:${params.bore.toFixed(3)}:${params.outer.toFixed(3)}:${params.width.toFixed(3)}:${pitch.toFixed(4)}:${params.elementCount}:${params.elementDiameter.toFixed(4)}:${len.toFixed(4)}:${params.shields}:${params.cage ? 1 : 0}`;
 }
 
 export interface CachedBearingParts {
@@ -57,14 +62,22 @@ export function cachedBearingParts(params: BearingParams): CachedBearingParts {
   if (hit) return hit;
   // Build component meshes at phase = 0 so the cage rotates cleanly via its world matrix.
   const comps = bearingComponentMeshes({ ...params, phase: 0 }, false);
-  const ringLen = comps.innerRace.length + comps.outerRace.length + (comps.shields ? comps.shields.length : 0);
+  const ringLen =
+    comps.innerRace.length +
+    comps.outerRace.length +
+    (comps.shields ? comps.shields.length : 0) +
+    (comps.washer ? comps.washer.length : 0);
   const rings = new Float32Array(ringLen);
   let off = 0;
   rings.set(comps.innerRace, off);
   off += comps.innerRace.length;
   rings.set(comps.outerRace, off);
   off += comps.outerRace.length;
-  if (comps.shields) rings.set(comps.shields, off);
+  if (comps.shields) {
+    rings.set(comps.shields, off);
+    off += comps.shields.length;
+  }
+  if (comps.washer) rings.set(comps.washer, off);
 
   const eKey = elementGeometryKey(params);
   let element = elementCache.get(eKey);
@@ -95,7 +108,7 @@ export function writeBearingElementMatrices(
   ballSpinDeg: number,
 ): void {
   const n = params.elementCount;
-  const rm = bearingKinematics(params).pitchRadius;
+  const rm = bearingPitchDiameter(params) * 0.5;
   const zMid = params.width * 0.5;
   const pitchRad = (2 * Math.PI) / n;
   const phi0 = (params.phase + cageAngleDeg) * DEG_TO_RAD;

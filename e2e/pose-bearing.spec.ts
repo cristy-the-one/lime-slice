@@ -37,7 +37,27 @@ interface DebugBearingRow {
 const p608 = resolveBearing({ nominal: "608" });
 if ("reason" in p608) throw new Error(p608.reason);
 const kin608 = bearingKinematics(p608);
+const pNu204 = resolveBearing({ rolling: "roller", nominal: "NU204" });
+if ("reason" in pNu204) throw new Error(pNu204.reason);
+const kinNu204 = bearingKinematics(pNu204);
 const shots = path.resolve("test-results/pose-bearing");
+
+/** Drag the selected part's hinge ring a quarter turn in the top view, as a person does. */
+async function dragRing(page: Page): Promise<void> {
+  await page.locator("[data-pose-tool='turn']").click();
+  await page.locator("[data-pose-view='top']").click();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const canvas = page.locator("#pose");
+  await expect(canvas).toHaveAttribute("data-turn-handles", /0:/);
+  const xy = (raw: string | null) => (raw ?? "").split(",").map(Number) as [number, number];
+  const handle = xy((await canvas.getAttribute("data-turn-handles"))!.split(":")[1] ?? "");
+  const centre = xy(await canvas.getAttribute("data-turn-center"));
+  await page.mouse.move(...handle);
+  await page.mouse.down();
+  await page.mouse.move(centre[0] - (handle[1] - centre[1]), centre[1] + (handle[0] - centre[0]), { steps: 12 });
+  await page.mouse.up();
+  await page.locator("[data-pose-tool='select']").click();
+}
 
 function primitiveSolid(spec: PrimitiveSpec): MockSolid {
   const mesh = primitiveMesh(spec);
@@ -91,11 +111,13 @@ async function modelBearingRigParts(page: Page): Promise<TestDocument> {
   await expect(page.locator("#objectList .obj")).toHaveCount(4);
   await makeBox(16, 6, 6); // Coupled arm (rectangular so rotation visibly changes its posed box)
   await expect(page.locator("#objectList .obj")).toHaveCount(5);
+  await make608(); // Placeholder bearing converted to NU204 roller bearing in the fixture
+  await expect(page.locator("#objectList .obj")).toHaveCount(6);
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const [file] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
   const doc = JSON.parse(fs.readFileSync((await file.path())!, "utf8")) as TestDocument;
-  expect(doc.objects).toHaveLength(5);
+  expect(doc.objects).toHaveLength(6);
   return doc;
 }
 
@@ -116,15 +138,28 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
   await autoSliceOff(page);
 
   const doc = await modelBearingRigParts(page);
-  const [housingObj, shaftObj, b1Obj, b2Obj, gearObj] = doc.objects as [TestObject, TestObject, TestObject, TestObject, TestObject];
+  const [housingObj, shaftObj, b1Obj, b2Obj, gearObj, nu204Obj] = doc.objects as [TestObject, TestObject, TestObject, TestObject, TestObject, TestObject];
   housingObj.name = "Housing";
   shaftObj.name = "Shaft";
   b1Obj.name = "Bearing 608";
   b2Obj.name = "Bearing 608 B";
   gearObj.name = "Coupled gear";
+  nu204Obj.name = "Bearing NU204";
+  const nuTree = nu204Obj.modelTree as { rootPrimitive?: Record<string, unknown> } | undefined;
+  if (nuTree?.rootPrimitive) {
+    nuTree.rootPrimitive.rolling = "roller";
+    nuTree.rootPrimitive.nominal = "NU204";
+    nuTree.rootPrimitive.form = "nu";
+    delete nuTree.rootPrimitive.bore;
+    delete nuTree.rootPrimitive.diameter;
+    delete nuTree.rootPrimitive.height;
+    delete nuTree.rootPrimitive.elementCount;
+    delete nuTree.rootPrimitive.elementDiameter;
+    delete nuTree.rootPrimitive.shields;
+  }
 
   // Place Housing away from bearings (at x = -40) so initially nothing clashes;
-  // Bearing 608 at z = 2, Bearing 608 B at z = 20, Shaft coaxial at z = 0 (unjointed!), Coupled gear at x = 32.
+  // Bearing 608 at z = 2, Bearing 608 B at z = 20, Bearing NU204 at z = -24, Shaft coaxial at z = 0 (unjointed!), Coupled gear at x = 70.
   const members: Member[] = [
     { object: housingObj.id, parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
     { object: shaftObj.id, parent: housingObj.id, offset: [40, 0, 0], turn: [0, 0, 0] },
@@ -137,6 +172,7 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
       turn: [0, 0, 0],
       joint: { kind: "hinge", pivot: [0, 0, 3], axis: [0, 0, 1], angle: 0 },
     },
+    { object: nu204Obj.id, parent: housingObj.id, offset: [40, 0, -24], turn: [0, 0, 0] },
   ];
   const assembly = { id: "asm_1", name: "Spindle", members };
   const solved = solveAssembly(assembly, () => undefined).poses;
@@ -296,4 +332,24 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
   await dzInput.fill("2");
   await dzInput.dispatchEvent("change");
   await expect(canvas).toHaveAttribute("data-looks", new RegExp(`${b1Obj.id}:clash`));
+
+  // 7. Cylindrical roller bearing (NU204): seat on Shaft, verify Cage 0.39× readout, and Turn drag
+  await page.locator("[data-pose-tool='joint']").click();
+  await panel.locator(`[data-object='${nu204Obj.id}']`).click();
+  await section.locator("[data-pose-bearing-inner]").selectOption(shaftObj.id);
+  await section.locator("[data-pose-action='commit-bearing-seat']").click();
+  await expect(section.locator("[data-pose-bearing-readout]")).toContainText("Cage 0.39×");
+  const findNu204 = async () => Object.values(await readBearings()).find((r) => r.bearing === nu204Obj.id);
+  await expect.poll(async () => Boolean(await findNu204())).toBe(true);
+
+  const nuBefore = (await findNu204())!;
+  await panel.locator(`[data-object='${shaftObj.id}']`).click();
+  await dragRing(page);
+  await expect.poll(async () => {
+    const nuAfter = await findNu204();
+    if (!nuAfter) return false;
+    const moved = Math.abs(nuAfter.innerAngleDeg - nuBefore.innerAngleDeg) > 5;
+    const ratioOk = Math.abs(nuAfter.cageAngleDeg - kinNu204.cageRatioInner * nuAfter.innerAngleDeg) < 0.1;
+    return moved && ratioOk;
+  }).toBe(true);
 });

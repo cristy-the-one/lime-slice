@@ -5,10 +5,10 @@
  * and verifies cage world matrix placement and element geometry keying on `rolling`.
  */
 import assert from "node:assert/strict";
-import { resolveBearing } from "./model-bearing.ts";
+import { bearingKinematics, bearingPitchDiameter, resolveBearing } from "./model-bearing.ts";
 import { applyPose, thenPose, type Affine } from "./model-space.ts";
 import { eulerOrient } from "./mesh-place.ts";
-import { bearingCageMatrix, elementGeometryKey, writeBearingElementMatrices } from "./bearing-rig.ts";
+import { bearingCageMatrix, cachedBearingParts, elementGeometryKey, writeBearingElementMatrices } from "./bearing-rig.ts";
 
 const p608 = resolveBearing({ nominal: "608" });
 if ("reason" in p608) throw new Error(p608.reason);
@@ -71,6 +71,87 @@ assert.equal(elementGeometryKey(p608), "ball:3.9690");
   assert.ok(Math.abs(cagePt[0] - out[ball0Base + 12]!) < 1e-5, "cage aligns with ball 0 X");
   assert.ok(Math.abs(cagePt[1] - out[ball0Base + 13]!) < 1e-5, "cage aligns with ball 0 Y");
   assert.ok(Math.abs(cagePt[2] - out[ball0Base + 14]!) < 1e-5, "cage aligns with ball 0 Z");
+}
+
+// 4. Cylindrical roller bearing (NU204): pitch from R1's bearingPitchDiameter (Dm = 34 -> r = 17, not 16.75),
+//    roller element geometry from R1's mesher with its axis along the bearing's +Z axis,
+//    and cage = 0.3897 × shaft.
+{
+  const nu204 = resolveBearing({ rolling: "roller", nominal: "NU204" });
+  if ("reason" in nu204) throw new Error(nu204.reason);
+  assert.equal(nu204.rolling, "roller");
+  assert.equal(bearingPitchDiameter(nu204), 34, "NU204 pitch diameter from printed raceway is 34 mm (not 33.5)");
+  assert.equal(elementGeometryKey(nu204), "roller:7.5000:7.5000");
+
+  // Roller element geometry from R1's mesher is a cylinder centred at origin with axis along +Z:
+  // radial extent in XY = elementDiameter / 2 = 3.75 mm, axial extent along Z = [-3.75, +3.75].
+  const parts = cachedBearingParts(nu204);
+  assert.ok(parts.rings.length > 0, "NU204 rings mesh non-empty");
+  assert.ok(parts.cage && parts.cage.length > 0, "NU204 window cage mesh non-empty");
+  assert.ok(parts.element.length > 0, "NU204 roller element mesh non-empty");
+  let maxR = 0;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < parts.element.length; i += 3) {
+    const x = parts.element[i]!;
+    const y = parts.element[i + 1]!;
+    const z = parts.element[i + 2]!;
+    maxR = Math.max(maxR, Math.hypot(x, y));
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  assert.ok(Math.abs(maxR - nu204.elementDiameter * 0.5) < 1e-3, `roller radius ${maxR} ≈ 3.75`);
+  assert.ok(Math.abs(minZ + nu204.elementLength! * 0.5) < 1e-3, `roller minZ ${minZ} ≈ -3.75`);
+  assert.ok(Math.abs(maxZ - nu204.elementLength! * 0.5) < 1e-3, `roller maxZ ${maxZ} ≈ +3.75`);
+
+  // Cage orbit ratio = (1 − 7.5/34)/2 = 26.5/68 ≈ 0.38970588
+  const kin = bearingKinematics(nu204);
+  assert.ok(Math.abs(kin.cageRatioInner - 0.3897) < 1e-4, `NU204 cageRatioInner ${kin.cageRatioInner} ≈ 0.3897`);
+
+  const shaftDeg = 90;
+  const cageDeg = kin.cageRatioInner * shaftDeg;
+  const spinDeg = -kin.ballSpinRatio * shaftDeg;
+  assert.ok(Math.abs(cageDeg - 0.3897 * shaftDeg) < 0.01, `NU204 cage angle ${cageDeg} ≈ 0.3897 × shaft`);
+
+  // Test under non-identity bed placement + arbitrary 3D orientation + scene shift:
+  const bedPlacement: Affine = { m: eulerOrient(-18, 32, -45), t: [60.25, -42.5, 19.0] };
+  const sceneShift: Affine = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [-100, -80, 0] };
+  const partMatrix = thenPose(bedPlacement, sceneShift);
+  const out = new Float32Array(nu204.elementCount * 16);
+  writeBearingElementMatrices(out, 0, partMatrix, nu204, cageDeg, spinDeg);
+
+  const rm = 17; // bearingPitchDiameter(nu204) / 2
+  const zMid = nu204.width * 0.5;
+  const bearingAxisWorld = [partMatrix.m[2]!, partMatrix.m[5]!, partMatrix.m[8]!];
+  const bearingCenterWorld = applyPose(partMatrix, [0, 0, zMid]);
+
+  for (let k = 0; k < nu204.elementCount; k++) {
+    const phi = ((nu204.phase + cageDeg + (k * 360) / nu204.elementCount) * Math.PI) / 180;
+    const wantWorld = applyPose(partMatrix, [rm * Math.cos(phi), rm * Math.sin(phi), zMid]);
+    const base = k * 16;
+    const wx = out[base + 12]!;
+    const wy = out[base + 13]!;
+    const wz = out[base + 14]!;
+    assert.ok(Math.abs(wx - wantWorld[0]) < 1e-5, `NU204 roller ${k} X: ${wx} vs ${wantWorld[0]}`);
+    assert.ok(Math.abs(wy - wantWorld[1]) < 1e-5, `NU204 roller ${k} Y: ${wy} vs ${wantWorld[1]}`);
+    assert.ok(Math.abs(wz - wantWorld[2]) < 1e-5, `NU204 roller ${k} Z: ${wz} vs ${wantWorld[2]}`);
+
+    // Radial distance from bearing centre at midplane is exact r = 17 mm (not 16.75)
+    const dist = Math.hypot(wx - bearingCenterWorld[0], wy - bearingCenterWorld[1], wz - bearingCenterWorld[2]);
+    assert.ok(Math.abs(dist - 17) < 1e-5, `NU204 roller ${k} radius ${dist} === 17`);
+
+    // Roller local +Z axis (column 2) stays aligned with bearing's world +Z axis
+    assert.ok(Math.abs(out[base + 8]! - bearingAxisWorld[0]!) < 1e-6, `NU204 roller ${k} axis X`);
+    assert.ok(Math.abs(out[base + 9]! - bearingAxisWorld[1]!) < 1e-6, `NU204 roller ${k} axis Y`);
+    assert.ok(Math.abs(out[base + 10]! - bearingAxisWorld[2]!) < 1e-6, `NU204 roller ${k} axis Z`);
+  }
+
+  // Window cage aligns with roller 0
+  const cageM = bearingCageMatrix(partMatrix, nu204.phase, cageDeg);
+  const cagePt = applyPose(cageM, [rm, 0, zMid]);
+  assert.ok(Math.abs(cagePt[0] - out[12]!) < 1e-5, "NU204 cage aligns with roller 0 X");
+  assert.ok(Math.abs(cagePt[1] - out[13]!) < 1e-5, "NU204 cage aligns with roller 0 Y");
+  assert.ok(Math.abs(cagePt[2] - out[14]!) < 1e-5, "NU204 cage aligns with roller 0 Z");
 }
 
 console.log("bearing-rig.test.ts: all passed");
