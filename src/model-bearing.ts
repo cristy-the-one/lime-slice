@@ -161,6 +161,39 @@ export function bearingPitchDiameter(p: BearingParams): number {
   return p.pitchDiameter ?? (p.bore + p.outer) * 0.5;
 }
 
+/**
+ * Constant-coefficient rolling friction defaults μb by rolling element kind and cage
+ * (`docs/plan-bearings.md` §4 B7, §13 B13 "Friction").
+ *
+ * Source: SKF Rolling Bearings — "Estimating frictional moment using a constant coefficient of friction"
+ * (unsealed bearings under normal load P ≈ 0.1 C and good lubrication):
+ *   - deep-groove ball: 0.0015
+ *   - cylindrical roller with a cage: 0.0011
+ *   - cylindrical roller without a cage (full complement): 0.0020
+ *   - needle roller: 0.0025
+ */
+export const BEARING_FRICTION_MU = {
+  ball: 0.0015,
+  rollerCaged: 0.0011,
+  rollerFull: 0.0020,
+  needle: 0.0025,
+} as const;
+
+export const BEARING_FRICTION_MU_MIN = 0;
+export const BEARING_FRICTION_MU_MAX = 0.05;
+
+/** Default constant-coefficient rolling friction μb for a bearing by rolling kind and cage. */
+export function defaultBearingFrictionMu(p: Pick<BearingParams, "rolling" | "cage">): number {
+  if (p.rolling === "ball") return BEARING_FRICTION_MU.ball;
+  if (p.rolling === "roller") return p.cage ? BEARING_FRICTION_MU.rollerCaged : BEARING_FRICTION_MU.rollerFull;
+  return BEARING_FRICTION_MU.needle;
+}
+
+/** Whether `value` is a valid per-seat `frictionMu` override: a finite number from 0 to 0.05. */
+export function isValidBearingFrictionMu(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= BEARING_FRICTION_MU_MIN && value <= BEARING_FRICTION_MU_MAX;
+}
+
 /** Exact precomputed geometric & epicyclic kinematic ratios/orders (§2 B4). */
 export interface BearingKinematics {
   /** Pitch diameter Dm, mm: (bore + outer) / 2, or a roller row's printed raceway ∓ Dw. */

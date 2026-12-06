@@ -50,6 +50,8 @@ export interface MotionSpec {
   escapement?: EscapementSpec;
   /** The part whose swing is measured when there is no escapement. */
   pendulum?: string;
+  /** Initial angular speed on a hinge member for a coast-down run, RPM. */
+  initialSpeed?: { member: string; rpm: number };
   /**
    * Degrees the pendulum is pushed from where it hangs for the second run. Default: with an escapement, the push that puts
    * the anchor min(1, supplementary / 2) degrees past the let-off from its middle; without one, 5.
@@ -131,6 +133,13 @@ export function prepareMotion(assembly: Assembly, parts: readonly DynPart[], spe
   if ("reason" in system) return system;
   const prepared: Prepared = { assembly, spec, inputs, system, nameOf, parts };
   const bodyOf = (id: string) => system.bodies.find((b) => b.parts.includes(id));
+  if (spec.initialSpeed) {
+    if (!Number.isFinite(spec.initialSpeed.rpm)) return { reason: "initialSpeed.rpm must be a finite number." };
+    const sb = bodyOf(spec.initialSpeed.member);
+    if (!sb || sb.kind !== "hinge" || sb.coord < 0) {
+      return { reason: `${nameOf(spec.initialSpeed.member)} does not turn on a hinge: initialSpeed acts on a hinge.` };
+    }
+  }
   const stepper = new Stepper(system, spec.dt ?? DEFAULTS.dt);
   if (spec.escapement) {
     const e = spec.escapement;
@@ -270,6 +279,10 @@ export interface RunResult {
   residualShare: number;
   keys?: { t: number; q: number[] }[];
   endQ: number[];
+  /** Coast-down time when `initialSpeed` stops before `seconds`, or null if still turning. */
+  stoppedAtS?: number | null;
+  /** Angular speed of `initialSpeed.member` at the end of the run, RPM. */
+  endRpm?: number | null;
 }
 
 export interface StallReport {
@@ -338,7 +351,17 @@ export function* runMotion(p: Prepared, o: RunOptions): Generator<number, RunRes
   const q0 = new Float64Array(sys.coords.length);
   // A push of `o.push` hinge degrees from rest; 0 is the assembly as it stands.
   if (p.pendulum && (o.push !== 0 || o.hang)) q0[p.pendulum.coord] = p.pendulum.rest + o.push / p.pendulum.rateDeg;
-  const stepper = new Stepper(sys, o.dt, q0);
+  let v0: Float64Array | undefined;
+  let coastBodyIndex = -1;
+  if (p.spec.initialSpeed) {
+    coastBodyIndex = sys.bodies.findIndex((b) => b.parts.includes(p.spec.initialSpeed!.member));
+    const sb = coastBodyIndex >= 0 ? sys.bodies[coastBodyIndex] : undefined;
+    if (sb && sb.kind === "hinge" && sb.coord >= 0) {
+      v0 = new Float64Array(sys.coords.length);
+      v0[sb.coord] = ((p.spec.initialSpeed.rpm * 2 * Math.PI) / 60) / sb.scale;
+    }
+  }
+  const stepper = v0 ? new Stepper(sys, o.dt, q0, v0) : new Stepper(sys, o.dt, q0);
   const escapement = sys.elements.find((e) => e.kind === "escapement") as EscapementElement | undefined;
   const meter = p.pendulum ? new SwingMeter(p.pendulum.rest) : null;
   const pc = p.pendulum?.coord ?? 0;
@@ -371,10 +394,24 @@ export function* runMotion(p: Prepared, o: RunOptions): Generator<number, RunRes
   const pitchQ = p.wheel && p.graham ? (360 / p.graham.wheel.teeth) / Math.abs(p.wheel.rateDeg) : NaN;
   const toDeg = (rows: { t: number; a: number; side: 1 | -1 }[]) => rows.map((row) => ({ t: row.t, deg: row.a * Math.abs(rateDeg), side: (rateDeg < 0 ? -row.side : row.side) as 1 | -1 }));
   let endedAtS = o.seconds;
+  let stoppedAtS: number | null = null;
+  const checkCoastStop = Boolean(v0 && !p.pendulum && !p.graham && !p.spec.drive);
   let loopStop: string | null = null;
   let worstGap = sys.loop ? sys.loop.gap : NaN;
   for (let s = 0; s < total; s += 1) {
     stepper.step();
+    if (checkCoastStop) {
+      let still = true;
+      for (let c = 0; c < stepper.n; c += 1) {
+        if (Math.abs(stepper.v[c]!) > STILL_RAD_S) { still = false; break; }
+      }
+      if (still) {
+        stoppedAtS = stepper.t;
+        endedAtS = stepper.t;
+        yield stepper.t;
+        break;
+      }
+    }
     if (sys.loop) {
       if (sys.loop.gap > worstGap) worstGap = sys.loop.gap;
       if (sys.loop.stopped) {
@@ -507,6 +544,9 @@ export function* runMotion(p: Prepared, o: RunOptions): Generator<number, RunRes
       else perBeat[key] = value;
     }
   }
+  const endRpm = coastBodyIndex >= 0
+    ? ((stepper.v[sys.bodies[coastBodyIndex]!.coord]! * sys.bodies[coastBodyIndex]!.scale) * 60) / (2 * Math.PI)
+    : null;
   return {
     dt: o.dt, seconds: o.seconds, endedAtS: round(endedAtS, 3), friction: o.friction, pushDeg: o.push, releaseDeg, releaseAnchorDeg,
     amplitudes, swing, steady, periodS, periodOver: Math.max(0, periodCrossings.length - 1), state, runs, largest, stillSinceS, anchorReach: p.link ? reach : null, teethEscaped,
@@ -514,6 +554,7 @@ export function* runMotion(p: Prepared, o: RunOptions): Generator<number, RunRes
     residualShare: stepper.ledger.driveIn > 0 ? stepper.residual() / stepper.ledger.driveIn : 0,
     ...(fps > 0 ? { keys } : {}),
     endQ: Array.from(stepper.q),
+    ...(p.spec.initialSpeed ? { stoppedAtS: stoppedAtS !== null ? round(stoppedAtS, 4) : null, endRpm: endRpm !== null ? round(endRpm, 3) : null } : {}),
   };
 }
 
@@ -543,6 +584,28 @@ export interface MotionReport {
   animation?: PoseAnimation;
   freePeriodS?: number;
   designPeriodS?: number;
+  /** Seated bearings used in the run, with μb (default or override) and friction torque at start. */
+  bearings?: {
+    seatId: string;
+    bearing: string;
+    name: string;
+    inner: string;
+    innerName: string;
+    size: string;
+    rolling: string;
+    pitchDiameterMm: number;
+    frictionMu: number;
+    frictionSource: "default" | "override";
+    loadG: number;
+    startTorqueNmm: number;
+  }[];
+  /** Coast-down summary when `initialSpeed` is given. */
+  coastDown?: {
+    member: string;
+    startRpm: number;
+    endRpm: number;
+    stoppedAtS: number | null;
+  };
 }
 
 export const LEFT_OUT = [
@@ -767,7 +830,36 @@ function report(p: Prepared, results: RunResult[], labels: string[], o: { second
     sentences.push(`This is the model's clock: solid parts at ${spec.densityGCm3} g/cm³, friction ${o.friction} on ${inputs.pinRadiusMm} mm pins, no train losses. A printed clock is set by its bob.`);
   } else {
     const r = main;
-    sentences.push(r.loopStop ? r.loopStop : r.stall ? `It stops: ${r.stall.where}.` : `It moves for the ${o.seconds} s run.`);
+    if (spec.initialSpeed) {
+      const targetName = p.nameOf(spec.initialSpeed.member);
+      sentences.push(
+        r.stoppedAtS !== undefined && r.stoppedAtS !== null
+          ? `${targetName} coasted from ${spec.initialSpeed.rpm} RPM to a stop in ${fmt(r.stoppedAtS, 3)} s.`
+          : `${targetName} was still turning at ${fmt(r.endRpm ?? 0, 2)} RPM after ${o.seconds} s (started at ${spec.initialSpeed.rpm} RPM).`,
+      );
+    } else {
+      sentences.push(r.loopStop ? r.loopStop : r.stall ? `It stops: ${r.stall.where}.` : `It moves for the ${o.seconds} s run.`);
+    }
+  }
+  const bearingList = p.system.bearings?.length
+    ? p.system.bearings.map((b) => ({
+        seatId: b.seatId,
+        bearing: b.bearing,
+        name: b.bearingName,
+        inner: b.inner,
+        innerName: b.innerName,
+        size: b.size,
+        rolling: b.rolling,
+        pitchDiameterMm: round(b.pitchDiameterMm, 4),
+        frictionMu: b.frictionMu,
+        frictionSource: b.frictionSource,
+        loadG: round(b.loadG, 3),
+        startTorqueNmm: round(b.torqueNmm, 6),
+      }))
+    : undefined;
+  if (bearingList) {
+    const parts = bearingList.map((b) => `${b.name} (${b.size}, μb ${b.frictionMu} ${b.frictionSource}, ${fmt(b.startTorqueNmm, 6)} N·mm at start on ${b.innerName})`);
+    sentences.push(`Bearing friction: ${parts.join("; ")}.`);
   }
   const loopGaps = results.map((r) => r.worstGapMm).filter((gap): gap is number => gap !== null && Number.isFinite(gap));
   const leftOut = p.system.loop && loopGaps.length
@@ -782,7 +874,9 @@ function report(p: Prepared, results: RunResult[], labels: string[], o: { second
     amplitudeOverTime: thin(main.amplitudes, 200).map((row) => ({ t: round(row.t, 3), deg: round(row.deg, 4), side: row.side })),
     ...(pend ? { freePeriodS: round(pend.freePeriodS, 7) } : {}),
     ...(p.designPeriodS ? { designPeriodS: round(p.designPeriodS, 7) } : {}),
-    ...(main.loopStop ? { endedAtS: main.endedAtS } : {}),
+    ...(main.loopStop || (main.stoppedAtS !== undefined && main.stoppedAtS !== null) ? { endedAtS: main.endedAtS } : {}),
+    ...(bearingList ? { bearings: bearingList } : {}),
+    ...(spec.initialSpeed ? { coastDown: { member: spec.initialSpeed.member, startRpm: spec.initialSpeed.rpm, endRpm: main.endRpm ?? 0, stoppedAtS: main.stoppedAtS ?? null } } : {}),
   };
   void labels;
   const keyed = results.find((r) => r.keys)?.keys;

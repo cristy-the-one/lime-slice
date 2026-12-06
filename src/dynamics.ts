@@ -20,6 +20,7 @@ import { trainScales } from "./gear-train.ts";
 import { loopFollowers, reducedLoop, type LoopModel, type MassPiece } from "./loop-dynamics.ts";
 import { aboutAxis, bodyOf as massBodyOf, G_MM_S2, movingBody, partIntegrals, type BodyPart } from "./mass.ts";
 import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
+import { bearingPitchDiameter, defaultBearingFrictionMu, isValidBearingFrictionMu, type BearingParams } from "./model-bearing.ts";
 import { loopJointIds } from "./pose-loops.ts";
 
 export type Vec3 = [number, number, number];
@@ -32,7 +33,15 @@ const DEG = Math.PI / 180;
  * own part frame in model space, where its joint's pivot and axis are read. They differ by a mesh's seat lift (a mesh is
  * kept dropped onto the bed); without `frame` it is `pose`.
  */
-export interface DynPart { object: string; name: string; positions: ArrayLike<number>; pose: Affine; frame?: Affine }
+export interface DynPart {
+  object: string;
+  name: string;
+  positions: ArrayLike<number>;
+  pose: Affine;
+  frame?: Affine;
+  /** Resolved bearing parameters when this member is a bearing part (for rolling friction in motion runs). */
+  bearing?: BearingParams;
+}
 
 export interface Drive {
   /** The part the drive acts on: its body's joint takes the torque, or carries the weight. */
@@ -138,6 +147,24 @@ export interface Element {
   signature?(q: ArrayLike<number>): string;
 }
 
+/** One seated bearing's rolling friction contribution at the run's start (docs/plan-bearings.md §4 B7). */
+export interface BearingFrictionReport {
+  seatId: string;
+  bearing: string;
+  bearingName: string;
+  inner: string;
+  innerName: string;
+  size: string;
+  rolling: BearingParams["rolling"];
+  pitchDiameterMm: number;
+  frictionMu: number;
+  frictionSource: "default" | "override";
+  /** Static reaction load carried by this seat at the run's start, g. */
+  loadG: number;
+  /** Rolling friction torque at the run's start, N·mm: μb · F · Dm / 2. */
+  torqueNmm: number;
+}
+
 export interface System {
   coords: Coord[];
   bodies: Body[];
@@ -147,6 +174,8 @@ export interface System {
   notes: string[];
   /** The ratchets between coordinates (they are not reduced into a train): which way each holds, for the drive's sense. */
   ratchets?: RatchetLink[];
+  /** Seated bearings whose rolling friction replaced a hinge's pin Coulomb term. Absent when no hinge uses bearings. */
+  bearings?: BearingFrictionReport[];
   /**
    * Set when a pin or a line ties a chain. The stepper integrates the independent coordinate; this holds M(q), the
    * Coriolis term, the dependent rates and the projection. Absent on a clock, and the step is unchanged.
@@ -212,7 +241,61 @@ function name(nameOf: (id: string) => string, id: string): string {
  * ratchets and clutches. Elements that need more than the assembly says (an escapement) are added by the caller.
  * Refused, with a sentence, for what the model does not cover (docs/plan-hinge-dynamics.md, section 5).
  */
+/**
+ * Compute Coulomb friction torque (g·mm²/s²) for a hinge body:
+ * - When `body.object` is the `inner` of one or more seated bearings (with known `BearingParams`),
+ *   replaces the pin term with rolling friction: τ = Σ over its seats of μb · F · Dm/2,
+ *   where F = (loadG · g) / k splits the hinge's reaction load evenly across its k seats,
+ *   and Dm = bearingPitchDiameter(params).
+ * - Otherwise keeps the pin term: inputs.friction · inputs.pinRadiusMm · loadG · g.
+ */
+export function hingeFrictionTorque(
+  assembly: Assembly,
+  body: Pick<Body, "object" | "name">,
+  loadG: number,
+  inputs: Pick<DynamicsInputs, "friction" | "pinRadiusMm">,
+  bearingById: ReadonlyMap<string, BearingParams>,
+  nameOf: (id: string) => string,
+  g = G_MM_S2,
+): { torque: number; seats: BearingFrictionReport[] } {
+  const matched = (assembly.bearings ?? []).filter((seat) => seat.inner === body.object && bearingById.has(seat.bearing));
+  if (matched.length === 0) {
+    return { torque: inputs.friction * inputs.pinRadiusMm * loadG * g, seats: [] };
+  }
+  const seatLoadG = loadG / matched.length;
+  const seatForce = seatLoadG * g;
+  let total = 0;
+  const seats: BearingFrictionReport[] = [];
+  for (const seat of matched) {
+    const params = bearingById.get(seat.bearing)!;
+    const isOverride = isValidBearingFrictionMu(seat.frictionMu);
+    const mu: number = isValidBearingFrictionMu(seat.frictionMu) ? seat.frictionMu : defaultBearingFrictionMu(params);
+    const dm = bearingPitchDiameter(params);
+    const torque = mu * seatForce * (dm * 0.5);
+    total += torque;
+    seats.push({
+      seatId: seat.id,
+      bearing: seat.bearing,
+      bearingName: nameOf(seat.bearing),
+      inner: seat.inner,
+      innerName: body.name,
+      size: params.name,
+      rolling: params.rolling,
+      pitchDiameterMm: dm,
+      frictionMu: mu,
+      frictionSource: isOverride ? "override" : "default",
+      loadG: seatLoadG,
+      torqueNmm: torque / N_MM,
+    });
+  }
+  return { torque: total, seats };
+}
+
 export function buildSystem(assembly: Assembly, parts: readonly DynPart[], inputs: DynamicsInputs, nameOf: (id: string) => string, g = G_MM_S2): System | Refusal {
+  const bearingById = new Map<string, BearingParams>();
+  for (const part of parts) {
+    if (part.bearing) bearingById.set(part.object, part.bearing);
+  }
   const root = rootOf(assembly);
   if (!root) return { reason: "The assembly has no root." };
   if (root.joint) return { reason: "The root turns on a hinge of its own: a run needs a fixed frame." };
@@ -347,6 +430,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
         weight.drives = true;
       }
     }
+    const loopBearings: BearingFrictionReport[] = [];
     for (const body of bodies) {
       if (body.coord <= 0 || body.kind !== "hinge") continue;
       let load = body.massG + (body.cord?.massG ?? 0);
@@ -357,7 +441,9 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
         }
       }
       body.pinLoadG = load;
-      body.pinFriction = inputs.friction * inputs.pinRadiusMm * load * g;
+      const fr = hingeFrictionTorque(assembly, body, load, inputs, bearingById, nameOf, g);
+      body.pinFriction = fr.torque;
+      loopBearings.push(...fr.seats);
     }
     for (let c = 1; c < coords.length; c += 1) {
       const coord = coords[c]!;
@@ -398,7 +484,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
       }
     }
     notes.push(...made.notes);
-    return { coords, bodies, elements, restitution: inputs.restitution, notes, loop: made.loop, ...(ratchets.length ? { ratchets } : {}) };
+    return { coords, bodies, elements, restitution: inputs.restitution, notes, loop: made.loop, ...(ratchets.length ? { ratchets } : {}), ...(loopBearings.length ? { bearings: loopBearings } : {}) };
   }
 
   // Coordinates: each rigid train once, its lead the drive's body or its first body.
@@ -458,7 +544,8 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
     }
   }
 
-  // Pins: Coulomb torque μ r N, N the static load. A drum's pin also carries its weight's pull.
+  // Pins (or seated bearings): Coulomb torque μ r N, or rolling friction Σ μb F Dm/2 when seated on bearings.
+  const bearingReports: BearingFrictionReport[] = [];
   for (const body of bodies) {
     if (body.kind !== "hinge") continue;
     let load = body.massG + (body.cord?.massG ?? 0);
@@ -469,7 +556,9 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
       }
     }
     body.pinLoadG = load;
-    body.pinFriction = inputs.friction * inputs.pinRadiusMm * load * g;
+    const fr = hingeFrictionTorque(assembly, body, load, inputs, bearingById, nameOf, g);
+    body.pinFriction = fr.torque;
+    bearingReports.push(...fr.seats);
   }
   for (const [c, coord] of coords.entries()) {
     for (const k of coord.bodies) {
@@ -508,7 +597,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
     }
   }
   if (assembly.couplings?.some((row) => row.click)) notes.push("A click counts with the part it sits on; its own swing, its spring and its drop into each notch are left out.");
-  return { coords, bodies, elements, restitution: inputs.restitution, notes, ...(ratchets.length ? { ratchets } : {}) };
+  return { coords, bodies, elements, restitution: inputs.restitution, notes, ...(ratchets.length ? { ratchets } : {}), ...(bearingReports.length ? { bearings: bearingReports } : {}) };
 }
 
 /**

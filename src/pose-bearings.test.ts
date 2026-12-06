@@ -12,7 +12,12 @@ import { readAssemblies, withBearings, type Assembly, type Member } from "./asse
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { newTree } from "./model-tree.ts";
-import { bearingKinematics, resolveBearing } from "./model-bearing.ts";
+import {
+  BEARING_FRICTION_MU,
+  bearingKinematics,
+  defaultBearingFrictionMu,
+  resolveBearing,
+} from "./model-bearing.ts";
 import { sampleAnimation } from "./pose-anim.ts";
 import { PosePlayback } from "./pose-playback.ts";
 import { buildSpinAnimation, spinBearingAnglesAt, spinBearingPeriods } from "./pose-spin.ts";
@@ -151,6 +156,33 @@ const kin608 = bearingKinematics(p608);
     [{ id: "brg_j", bearing: "b608", inner: "shaft" }],
   );
   assert.equal(readAssemblies(JSON.parse(JSON.stringify([jointedAsm])), objects)[0]!.bearings, undefined);
+
+  // frictionMu round-trip & drop rules in readAssemblies (valid [0, 0.05] kept; invalid dropped).
+  for (const goodMu of [0, 0.004, 0.05]) {
+    const muAsm = withBearings(
+      { id: "asm_1", name: "Spindle", members: [housing, bearing, shaft] },
+      [{ id: "brg_1", bearing: "b608", inner: "shaft", frictionMu: goodMu }],
+    );
+    const readMu = readAssemblies(JSON.parse(JSON.stringify([muAsm])), objects);
+    assert.deepEqual(readMu[0]!.bearings, [{ id: "brg_1", bearing: "b608", inner: "shaft", frictionMu: goodMu }]);
+  }
+  for (const badMu of [-0.001, 0.051, NaN, Infinity, "0.002" as unknown as number]) {
+    const rawAsm = {
+      id: "asm_1",
+      name: "Spindle",
+      members: [housing, bearing, shaft],
+      bearings: [{ id: "brg_1", bearing: "b608", inner: "shaft", frictionMu: badMu }],
+    };
+    const readBad = readAssemblies([rawAsm], objects);
+    assert.deepEqual(readBad[0]!.bearings, [{ id: "brg_1", bearing: "b608", inner: "shaft" }]);
+  }
+
+  // Default μb table by rolling kind and cage (SKF constant-coefficient estimates).
+  assert.equal(defaultBearingFrictionMu({ rolling: "ball", cage: true }), BEARING_FRICTION_MU.ball);
+  assert.equal(defaultBearingFrictionMu({ rolling: "ball", cage: true }), 0.0015);
+  assert.equal(defaultBearingFrictionMu({ rolling: "roller", cage: true }), 0.0011);
+  assert.equal(defaultBearingFrictionMu({ rolling: "roller", cage: false }), 0.0020);
+  assert.equal(defaultBearingFrictionMu({ rolling: "needle", cage: true }), 0.0025);
 }
 
 // 2. Inner angle from poses vs from a coaxial hinge.

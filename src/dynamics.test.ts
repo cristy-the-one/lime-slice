@@ -12,7 +12,8 @@
  * - The refusals.
  */
 import { solveAssembly, type Assembly, type Member } from "./assembly.ts";
-import { buildSystem, driveSense, largeSwingPeriod, pivotShares, restOf, Stepper, SwingMeter, turnVec, N_MM, type DynPart, type DynamicsInputs, type System } from "./dynamics.ts";
+import { buildSystem, driveSense, hingeFrictionTorque, largeSwingPeriod, pivotShares, restOf, Stepper, SwingMeter, turnVec, N_MM, type DynPart, type DynamicsInputs, type System } from "./dynamics.ts";
+import { bearingPitchDiameter, resolveBearing } from "./model-bearing.ts";
 import { bodyOf, G_MM_S2, meshIntegrals, swing, type Integrals } from "./mass.ts";
 import { IDENTITY_POSE } from "./model-space.ts";
 import { turnHinge } from "./pose.ts";
@@ -283,6 +284,84 @@ function runPendulum(deg: number, swings: number, h = 1e-4): { meter: SwingMeter
   check("refused: a weight with no winch and no radius", "reason" in noWinch && noWinch.reason.includes("couple a drum to the weight's slide"), noWinch);
   const still = buildSystem(a, parts(a), inputs({ drive: { member: "frame", torqueNmm: 1 } }), (id) => id);
   check("refused: a drive on the frame", "reason" in still && still.reason.includes("does not move"), still);
+}
+
+// --- Bearing rolling friction (M5, docs/plan-bearings.md §4 B7 & §13 B13).
+{
+  const p608 = resolveBearing({ nominal: "608" });
+  if ("reason" in p608) throw new Error(p608.reason);
+  const nu204Caged = resolveBearing({ rolling: "roller", nominal: "NU204", cage: true });
+  if ("reason" in nu204Caged) throw new Error(nu204Caged.reason);
+  const nu204Full = resolveBearing({ rolling: "roller", nominal: "NU204", cage: false });
+  if ("reason" in nu204Full) throw new Error(nu204Full.reason);
+
+  const shaft: Member = { object: "shaft", parent: "frame", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1] } };
+  const pinHinge: Member = { object: "pinHinge", parent: "frame", offset: [80, 0, 0], turn: [0, 0, 0], joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1] } };
+  const b1: Member = { object: "b1", parent: "frame", offset: [0, 0, 2], turn: [0, 0, 0] };
+  const b2: Member = { object: "b2", parent: "frame", offset: [0, 0, 18], turn: [0, 0, 0] };
+
+  const asm: Assembly = {
+    id: "brg_asm",
+    name: "BearingTest",
+    members: [frame, shaft, pinHinge, b1, b2],
+    bearings: [
+      { id: "brg_1", bearing: "b1", inner: "shaft" },
+      { id: "brg_2", bearing: "b2", inner: "shaft" },
+    ],
+  };
+
+  const baseParts = partsOf(asm, {
+    frame: FRAME,
+    shaft: box(40, 40, 20),
+    pinHinge: box(20, 20, 10),
+    b1: box(22, 22, 7),
+    b2: box(22, 22, 7),
+  }).map((p) => (p.object === "b1" || p.object === "b2" ? { ...p, bearing: p608 } : p));
+
+  const dynIn = inputs({ friction: 0.3, pinRadiusMm: 1.5, viscous: 0.02 });
+  const sys = buildSystem(asm, baseParts, dynIn, (id) => id);
+  if ("reason" in sys) throw new Error(sys.reason);
+
+  const shaftBody = sys.bodies.find((b) => b.object === "shaft")!;
+  const pinBody = sys.bodies.find((b) => b.object === "pinHinge")!;
+
+  // Two seated 608s share F = loadG * g evenly: τ = Σ μb · (F/2) · (Dm/2) = μb · F · Dm/2.
+  const wantBearingTorque = 0.0015 * (shaftBody.pinLoadG * G_MM_S2) * (bearingPitchDiameter(p608) * 0.5);
+  check("two seated 608s: τ = μb·F·Dm/2 within 1e-9", Math.abs(shaftBody.pinFriction - wantBearingTorque) < 1e-9, [shaftBody.pinFriction, wantBearingTorque]);
+  check("system.bearings lists both seats with default μb", sys.bearings?.length === 2 && sys.bearings.every((b) => b.frictionMu === 0.0015 && b.frictionSource === "default"), sys.bearings);
+
+  // Hinge without seats keeps the exact pin term.
+  const wantPinTorque = dynIn.friction * dynIn.pinRadiusMm * pinBody.pinLoadG * G_MM_S2;
+  check("hinge without seats keeps exact pin term", pinBody.pinFriction === wantPinTorque, [pinBody.pinFriction, wantPinTorque]);
+
+  // Viscous term is untouched on the bearing-carried coordinate.
+  const shaftCoord = sys.coords[shaftBody.coord]!;
+  check("viscous term unchanged on bearing-carried hinge", Math.abs(shaftCoord.viscous - 0.02 * N_MM) < 1e-9, shaftCoord.viscous);
+
+  // Per-seat frictionMu override on one seat changes τ exactly.
+  const asmOverride: Assembly = {
+    ...asm,
+    bearings: [
+      { id: "brg_1", bearing: "b1", inner: "shaft", frictionMu: 0.004 },
+      { id: "brg_2", bearing: "b2", inner: "shaft" },
+    ],
+  };
+  const sysOverride = buildSystem(asmOverride, baseParts, dynIn, (id) => id);
+  if ("reason" in sysOverride) throw new Error(sysOverride.reason);
+  const overBody = sysOverride.bodies.find((b) => b.object === "shaft")!;
+  const wantOver = (0.004 + 0.0015) * 0.5 * (overBody.pinLoadG * G_MM_S2) * (bearingPitchDiameter(p608) * 0.5);
+  check("per-seat frictionMu override changes τ within 1e-9", Math.abs(overBody.pinFriction - wantOver) < 1e-9, [overBody.pinFriction, wantOver]);
+  check("override reports frictionSource=override on b1 and default on b2", sysOverride.bearings?.[0]?.frictionSource === "override" && sysOverride.bearings?.[1]?.frictionSource === "default", sysOverride.bearings);
+
+  // Direct unit check for NU204 caged (0.0011) and full-complement (0.0020) using Dm = 34 from bearingPitchDiameter.
+  const loadG = 500;
+  const nuCagedMap = new Map([["b1", nu204Caged]]);
+  const nuFullMap = new Map([["b1", nu204Full]]);
+  const oneSeatAsm: Assembly = { id: "nu", name: "NU", members: [frame, shaft, b1], bearings: [{ id: "brg_1", bearing: "b1", inner: "shaft" }] };
+  const frCaged = hingeFrictionTorque(oneSeatAsm, { object: "shaft", name: "shaft" }, loadG, dynIn, nuCagedMap, (id) => id);
+  const frFull = hingeFrictionTorque(oneSeatAsm, { object: "shaft", name: "shaft" }, loadG, dynIn, nuFullMap, (id) => id);
+  check("NU204 caged uses μb=0.0011 and Dm=34 within 1e-9", Math.abs(frCaged.torque - 0.0011 * loadG * G_MM_S2 * 17) < 1e-9, frCaged.torque);
+  check("NU204 full-complement uses μb=0.0020 and Dm=34 within 1e-9", Math.abs(frFull.torque - 0.0020 * loadG * G_MM_S2 * 17) < 1e-9, frFull.torque);
 }
 
 if (failed) { console.error(`dynamics: ${failed} failed`); process.exit(1); }
