@@ -3,7 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import kernelLayouts from "../crates/lime-model-occt/tests/fixtures/bearing-layouts.json" with { type: "json" };
 import {
+  ALL_BEARING_ROWS,
+  BEARING_DESIGNATIONS,
   BEARING_TABLE,
+  ROLLER_BEARING_TABLE,
+  ROLLER_FORMS,
+  bearingAxialLine,
   bearingComponentMeshes,
   bearingFrequencies,
   bearingGhostMesh,
@@ -11,8 +16,11 @@ import {
   bearingRow,
   cageLayout,
   derivedBallDiameter,
+  innerLandRadius,
   resolveBearing,
   ringLayout,
+  rollerCageLayout,
+  rollerLayout,
 } from "./model-bearing.ts";
 import { bearingRowText, fitClearance, holeDiameter, ISO_286_CLEARANCE, partFrom, partLabel, partProblem, resolvedPart } from "./model-part.ts";
 
@@ -98,8 +106,9 @@ console.log(`derived ball diameter max relative error across 25 sourced rows: ${
   const bigBall = resolveBearing({ nominal: "608", elementDiameter: 6.8 });
   assert.ok("reason" in bigBall && bigBall.reason.includes("ring wall"));
 
+  // R1: rollers are built now; 608 is not a roller size.
   const rollerRef = resolveBearing({ nominal: "608", rolling: "roller" });
-  assert.ok("reason" in rollerRef && rollerRef.reason === "Roller and needle bearings are not built yet.");
+  assert.ok("reason" in rollerRef && rollerRef.reason.startsWith('Unknown roller bearing size "608".'));
 
   const needleRef = resolveBearing({ nominal: "608", rolling: "needle" });
   assert.ok("reason" in needleRef && needleRef.reason === "Roller and needle bearings are not built yet.");
@@ -110,7 +119,14 @@ console.log(`derived ball diameter max relative error across 25 sourced rows: ${
 
 // 5. TypeScript ghost mesher: measure innerRace and outerRace ALONE (no balls!) for groove contact,
 //    and compare TS ringLayout directly against the kernel-verified layout fixture within 1e-9.
-for (const fx of kernelLayouts) {
+/** A ball row of the kernel's layout fixture (the roller rows are checked in section 9). */
+type BallFixture = {
+  name: string; rInBot: number; rOutBot: number; rInSh: number; rOutSh: number; dzIn: number; dzOut: number; chamfer: number;
+  cageRIn: number; cageROut: number; cageZLo: number; cageZHi: number; cagePocketR: number;
+};
+const ballFixtures = kernelLayouts.filter((row) => (row as { rolling?: string }).rolling !== "roller") as unknown as BallFixture[];
+assert.equal(ballFixtures.length, 3);
+for (const fx of ballFixtures) {
   const b = resolveBearing({ nominal: fx.name, shields: "none" });
   assert.ok(!("reason" in b));
   const lay = ringLayout(b);
@@ -266,6 +282,174 @@ for (const fx of kernelLayouts) {
   assert.ok(Math.abs((holeDiameter(22, "sliding", 0.1) ?? 0) - 22.117) < 1e-12);
   assert.ok(Math.abs((holeDiameter(35, "sliding", 0.1) ?? 0) - 35.1205) < 1e-12);
   assert.equal(fitClearance(51, "sliding"), null);
+}
+
+// 9. R1 (§13 B10–B13): cylindrical roller bearings, NU/NJ/NUP/N 202–204.
+{
+  assert.equal(ROLLER_BEARING_TABLE.length, 3, "202, 203, 204");
+  assert.equal(ALL_BEARING_ROWS.length, 28, "25 ball rows + 3 roller rows in one shared table");
+  assert.ok(BEARING_TABLE.every((row) => row.rolling === "ball"), "every ball row says rolling ball");
+  assert.deepEqual(BEARING_DESIGNATIONS, BEARING_TABLE.map((row) => row.name), "the ball card lists ball rows only");
+  for (const row of ROLLER_BEARING_TABLE) {
+    assert.deepEqual(row.forms, ["nu", "nj", "nup", "n"]);
+    assert.ok(row.source.includes("https://"), `${row.name} cites its pages`);
+    for (const form of ROLLER_FORMS) {
+      const designation = `${form.toUpperCase()}${row.name}`;
+      const res = resolveBearing({ rolling: "roller", nominal: designation });
+      assert.ok(!("reason" in res), `${designation}: ${"reason" in res ? res.reason : ""}`);
+      assert.equal(res.name, designation);
+      assert.equal(res.form, form);
+      assert.equal(res.elementCount, row.elementCount);
+      assert.equal(res.elementDiameter, row.elementDiameter);
+      assert.equal(res.elementLength, row.elementLength);
+      // "204" with form nj is NJ204.
+      const byField = resolveBearing({ rolling: "roller", nominal: row.name, form });
+      assert.ok(!("reason" in byField) && byField.name === designation);
+    }
+    // Derived against sourced (§13 B12), recorded as B3 does for balls.
+    const derivedD = 0.25 * (row.outer - row.bore);
+    const dm = (row.bore + row.outer) / 2;
+    const derivedN = Math.floor((Math.PI * dm * 0.8) / derivedD);
+    const ours = row.raceway === "E" ? dm + row.elementDiameter : dm - row.elementDiameter;
+    console.log(`roller ${row.name}: Dw ${row.elementDiameter} vs derived ${derivedD} (${(((derivedD - row.elementDiameter) / row.elementDiameter) * 100).toFixed(1)}%), count ${row.elementCount} vs derived ${derivedN}, ${row.raceway} printed ${row.racewayDiameter} vs ours ${ours}`);
+  }
+
+  // Row text (B13), and the ball row text is unchanged.
+  const nu204 = bearingRowText({ partKind: "bearing", rolling: "roller", nominal: "NU204", height: 0 });
+  assert.equal(nu204, "NU204 · 20 × 47 × 14 · 12 rollers ⌀7.5 × 7.5 · pitch ⌀33.5 · cage 0.39× shaft · BPFO 4.66× · BPFI 7.34× · derived");
+  assert.equal(bearingRowText({ partKind: "bearing", nominal: "608", height: 0 }), "608 · 8 × 22 × 7 · 7 balls ⌀3.969 · pitch ⌀15 · cage 0.37× shaft · BPFO 2.57× · BPFI 4.43×");
+  const custom = bearingRowText({ partKind: "bearing", rolling: "roller", nominal: "custom", bore: 25, diameter: 52, height: 15 });
+  assert.ok(custom.startsWith("custom · 25 × 52 × 15 · ") && custom.endsWith(" · derived"), custom);
+
+  // The axial line per form.
+  const line = (form: string) => {
+    const res = resolveBearing({ rolling: "roller", nominal: "204", form });
+    assert.ok(!("reason" in res));
+    return bearingAxialLine(res);
+  };
+  assert.equal(line("nu"), "Floats along the shaft: locate the shaft with a ball bearing or a shoulder.");
+  assert.equal(line("n"), "Floats along the shaft: locate the shaft with a ball bearing or a shoulder.");
+  assert.equal(line("nj"), "Locates the shaft one way.");
+  assert.equal(line("nup"), "Locates the shaft both ways.");
+  const b608 = resolveBearing({ nominal: "608" });
+  assert.ok(!("reason" in b608) && bearingAxialLine(b608) === null);
+
+  // Refusals: the kernel's sentences.
+  const why = (input: Parameters<typeof resolveBearing>[0]) => {
+    const res = resolveBearing(input);
+    return "reason" in res ? res.reason : "";
+  };
+  assert.equal(why({ nominal: "608", form: "nu" }), "form is for roller and needle bearings.");
+  assert.equal(why({ nominal: "608", elementLength: 3 }), "elementLength is for roller and needle bearings.");
+  assert.equal(why({ nominal: "NU204" }), "NU204 is a cylindrical roller bearing: use rolling: roller.");
+  assert.equal(why({ rolling: "needle", nominal: "NU204" }), "Roller and needle bearings are not built yet.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", shields: "both" }), "Roller bearings have no shields here.");
+  assert.ok(why({ rolling: "roller", nominal: "NU204", variant: "print" }).startsWith("Print-in-place bearings are not available yet."));
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 2 }), "A roller bearing needs at least 3 rollers.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 13 }), "At most 12 rollers of 7.500 mm fit on a 33.5 mm pitch circle with a cage.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 14, cage: false }), "At most 13 rollers of 7.500 mm fit on a 33.5 mm pitch circle without a cage.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementDiameter: 6, elementLength: 13 }), "Rollers of 13.000 mm do not fit the 14.0 mm width less its ribs and end play: use at most 12.700 mm.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementDiameter: 4.5, elementLength: 12 }), "A roller longer than 2.5 × its diameter is a needle: use rolling: needle.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementDiameter: 13.2 }), "Rollers of 13.200 mm leave less than 0.2 mm of ring wall: use at most 13.100 mm.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", form: "nj" }), "NU204 is form nu; form says nj.");
+  assert.equal(partProblem({ partKind: "nut", nominal: "M6", form: "nu", height: 0 }), "Only a roller bearing takes a form.");
+  assert.equal(partProblem({ partKind: "nut", nominal: "M6", elementLength: 3, height: 0 }), "Only a roller bearing takes an element length.");
+
+  // partFrom keeps the roller fields.
+  const parsed = partFrom({ partKind: "bearing", rolling: "roller", nominal: "NUP204", elementLength: 7 });
+  assert.ok(!("reason" in parsed), "reason" in parsed ? parsed.reason : "");
+  assert.equal(parsed.fields.rolling, "roller");
+  assert.equal(parsed.fields.elementLength, 7);
+  assert.equal(partLabel({ partKind: "bearing", rolling: "roller", nominal: "NUP204", height: 0 }), "Bearing NUP204 (20×47×14)");
+
+  // The ghost against the kernel's layout fixture (NU, NJ, NUP and N 204), and measured on its own meshes.
+  const rollerFixtures = kernelLayouts.filter((fx) => (fx as { rolling?: string }).rolling === "roller") as unknown as {
+    name: string; form: string; raceIn: number; raceOut: number; ribH: number; zRace: number; chamfer: number; corner: number;
+    outerRibs: number; innerRibs: number; washer: boolean; innerLandR: number;
+    cageRIn: number; cageROut: number; cageZHalf: number; cageWindowR: number; cageWindowHalfL: number;
+  }[];
+  assert.equal(rollerFixtures.length, 4);
+  for (const fx of rollerFixtures) {
+    const b = resolveBearing({ rolling: "roller", nominal: fx.name });
+    assert.ok(!("reason" in b));
+    const lay = rollerLayout(b);
+    const cl = rollerCageLayout(lay);
+    const near = (a: number, want: number, label: string) => assert.ok(Math.abs(a - want) < 1e-9, `${fx.name} ${label}: ${a} vs kernel ${want}`);
+    near(lay.raceIn, fx.raceIn, "raceIn");
+    near(lay.raceOut, fx.raceOut, "raceOut");
+    near(lay.ribH, fx.ribH, "ribH");
+    near(lay.zRace, fx.zRace, "zRace");
+    near(lay.chamfer, fx.chamfer, "chamfer");
+    near(lay.corner, fx.corner, "corner");
+    near(lay.innerLandR, fx.innerLandR, "innerLandR");
+    near(innerLandRadius(b), fx.innerLandR, "innerLandRadius");
+    near(cl.rIn, fx.cageRIn, "cageRIn");
+    near(cl.rOut, fx.cageROut, "cageROut");
+    near(cl.zHalf, fx.cageZHalf, "cageZHalf");
+    near(cl.windowR, fx.cageWindowR, "cageWindowR");
+    near(cl.windowHalfL, fx.cageWindowHalfL, "cageWindowHalfL");
+    assert.equal(lay.outerRibs, fx.outerRibs);
+    assert.equal(lay.innerRibs, fx.innerRibs);
+    assert.equal(lay.washer, fx.washer);
+
+    const comps = bearingComponentMeshes(b, false);
+    const radii = (mesh: Float32Array, keep: (r: number, z: number) => boolean) => {
+      const out: number[] = [];
+      for (let i = 0; i < mesh.length; i += 3) {
+        const r = Math.hypot(mesh[i]!, mesh[i + 1]!);
+        if (keep(r, mesh[i + 2]!)) out.push(r);
+      }
+      return out;
+    };
+    /** Radii of the corners of every triangle that crosses the plane z: they lie on the faces the plane cuts. */
+    const crossingRadii = (mesh: Float32Array, z: number) => {
+      const out: number[] = [];
+      for (let i = 0; i < mesh.length; i += 9) {
+        const zs = [mesh[i + 2]!, mesh[i + 5]!, mesh[i + 8]!];
+        if (!zs.some((v) => v < z - 1e-6) || !zs.some((v) => v > z + 1e-6)) continue;
+        for (let k = 0; k < 9; k += 3) out.push(Math.hypot(mesh[i + k]!, mesh[i + k + 1]!));
+      }
+      return out;
+    };
+    const mid = b.width / 2;
+    // Rings alone: the raceways where the rollers touch, within 0.01 mm (the chord tolerance) of Dm ∓ Dw.
+    const inRace = Math.max(...crossingRadii(comps.innerRace, mid));
+    const outRace = Math.min(...crossingRadii(comps.outerRace, mid));
+    assert.ok(Math.abs(inRace - fx.raceIn) < 0.01, `${fx.name} ghost inner raceway ${inRace}`);
+    assert.ok(Math.abs(outRace - fx.raceOut) < 0.01, `${fx.name} ghost outer raceway ${outRace}`);
+    // nu's inner ring has no rib anywhere; the others reach a rib's height.
+    const inMax = Math.max(...radii(comps.innerRace, () => true));
+    if (fx.innerRibs === 0 && !fx.washer) assert.ok(Math.abs(inMax - fx.raceIn) < 1e-5, `${fx.name} inner ring has a rib`);
+    else assert.ok(Math.abs(inMax - (fx.raceIn + fx.ribH)) < 1e-5, `${fx.name} inner ring rib`);
+    assert.equal(comps.washer !== null && comps.washer !== undefined, fx.washer, `${fx.name} washer mesh`);
+    assert.ok(comps.cage !== null && comps.cage.length % 9 === 0);
+    // The roller mesh spans Dw across and Lw along.
+    let rMax = 0, zLo = Infinity, zHi = -Infinity;
+    for (let i = 0; i < comps.ball.length; i += 3) {
+      rMax = Math.max(rMax, Math.hypot(comps.ball[i]!, comps.ball[i + 1]!));
+      zLo = Math.min(zLo, comps.ball[i + 2]!);
+      zHi = Math.max(zHi, comps.ball[i + 2]!);
+    }
+    assert.ok(Math.abs(rMax - b.elementDiameter / 2) < 1e-5 && Math.abs(zHi - zLo - b.elementLength!) < 1e-5, `${fx.name} roller mesh`);
+    // The whole ghost: D × D × W.
+    const mesh = bearingGhostMesh(b, false);
+    let minZ = Infinity, maxZ = -Infinity, maxR = 0;
+    for (let i = 0; i < mesh.length; i += 3) {
+      minZ = Math.min(minZ, mesh[i + 2]!);
+      maxZ = Math.max(maxZ, mesh[i + 2]!);
+      maxR = Math.max(maxR, Math.hypot(mesh[i]!, mesh[i + 1]!));
+    }
+    assert.ok(Math.abs(minZ) < 1e-5 && Math.abs(maxZ - b.width) < 1e-5, `${fx.name} ghost Z bounds`);
+    assert.ok(Math.abs(maxR - b.outer / 2) < 1e-4, `${fx.name} ghost outer radius ${maxR}`);
+    const noCage = bearingGhostMesh({ ...b, cage: false }, true);
+    assert.ok(bearingGhostMesh(b, true).length > noCage.length, `${fx.name} cage adds triangles`);
+  }
+
+  // The part's box and label.
+  const part = resolvedPart({ partKind: "bearing", rolling: "roller", nominal: "N204", height: 0 });
+  assert.ok(part !== null);
+  assert.deepEqual(part.min, [-23.5, -23.5, 0]);
+  assert.deepEqual(part.max, [23.5, 23.5, 14]);
 }
 
 console.log("model-bearing.test.ts: all assertions passed");

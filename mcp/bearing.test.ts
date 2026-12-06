@@ -12,6 +12,11 @@ import { guideSections } from "./guides.ts";
 import { bakeOp, type BakeContext } from "../src/modeling/bake.ts";
 import { GLOBAL_WORKPLANE } from "../src/workplane.ts";
 import { IDENTITY_POSE } from "../src/model-space.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fakeEngine } from "./engine.ts";
+import { Session } from "./session.ts";
 
 // 1. Guide carries the ball bearing row and its own example passes validateTool!
 const opsSections = guideSections("ops") ?? [];
@@ -44,7 +49,7 @@ assert.equal(
   null,
 );
 
-// 2b. R0: validateTool refuses old field names with exact sentences, accepts rolling: "ball", refuses roller/needle.
+// 2b. R0: validateTool refuses old field names with exact sentences, accepts rolling: "ball", refuses needle (R1 builds rollers).
 assert.equal(
   validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", balls: 7 }),
   "balls is now elementCount.",
@@ -58,8 +63,8 @@ assert.equal(
   null,
 );
 assert.equal(
-  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", rolling: "roller" }),
-  "Roller and needle bearings are not built yet.",
+  validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "NU204", rolling: "roller" }),
+  null,
 );
 assert.equal(
   validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", rolling: "needle" }),
@@ -160,5 +165,55 @@ assert.ok(
   validateTool("solid_new", { primitive: "part", partKind: "bearing", variant: "steel" }) !== null,
   "invalid variant enum rejected",
 );
+
+// 5. R1: cylindrical roller bearings. The guide's own example validates; form and elementLength are refused on a ball.
+assert.ok(guideText.includes('rolling:\\"roller\\"') || guideText.includes('rolling:"roller"'), "part guide names rolling roller");
+assert.ok(/NU202–NU204/.test(guideText) && guideText.includes("elementLength") && guideText.includes("form nu|nj|nup|n"), "part guide names NU/NJ/NUP/N 202–204, form and elementLength");
+const rollerExample = guideText.match(/solid_new (\{primitive:"part", partKind:"bearing", rolling:"roller", nominal:"NU204"\})/);
+assert.ok(rollerExample, "the guide carries a roller solid_new example");
+const rollerArgs = JSON.parse(rollerExample[1]!.replace(/(\w+):/g, '"$1":')) as Record<string, unknown>;
+assert.equal(validateTool("solid_new", rollerArgs), null, "validateTool accepts the guide's roller example");
+for (const form of ["nu", "nj", "nup", "n"]) {
+  assert.equal(validateTool("solid_new", { primitive: "part", partKind: "bearing", rolling: "roller", nominal: "204", form, elementLength: 7, cage: false, elementCount: 12, elementDiameter: 7.5 }), null, form);
+}
+assert.equal(validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", form: "nu" }), "form is for roller and needle bearings.");
+assert.equal(validateTool("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", elementLength: 3 }), "elementLength is for roller and needle bearings.");
+assert.equal(
+  validateTool("model_apply", { op: { kind: "boolean", op: "cut", primitive: "part", partKind: "bearing", nominal: "608", form: "nj", seat: "sliding" } }),
+  "form is for roller and needle bearings.",
+);
+assert.ok(validateTool("solid_new", { primitive: "part", partKind: "bearing", rolling: "roller", form: "nx" }) !== null, "invalid form enum rejected");
+assert.equal(
+  validateTool("model_build", { base: { primitive: "part", kind: "bearing", rolling: "roller", nominal: "NUP204" }, ops: [] }),
+  null,
+);
+
+// 6. R1: solid_new's reply for a roller bearing carries rolling, form, elementLength, the axial line and the row text.
+{
+  process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-bearing-r1-"));
+  process.env.LIME_PLUGINS_DIR = mkdtempSync(join(tmpdir(), "lime-bearing-r1-plugins-"));
+  const session = new Session(fakeEngine());
+  const made = await session.call("solid_new", { primitive: "part", partKind: "bearing", rolling: "roller", nominal: "NU204" });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  const bearing = made.bearing as Record<string, unknown>;
+  assert.equal(bearing.rolling, "roller");
+  assert.equal(bearing.form, "nu");
+  assert.equal(bearing.elementLength, 7.5);
+  assert.equal(bearing.elementCount, 12);
+  assert.equal(bearing.axial, "Floats along the shaft: locate the shaft with a ball bearing or a shoulder.");
+  assert.equal(bearing.text, "NU204 · 20 × 47 × 14 · 12 rollers ⌀7.5 × 7.5 · pitch ⌀33.5 · cage 0.39× shaft · BPFO 4.66× · BPFI 7.34× · derived");
+  for (const [nominal, axial] of [["NJ204", "Locates the shaft one way."], ["NUP204", "Locates the shaft both ways."], ["N203", "Floats along the shaft: locate the shaft with a ball bearing or a shoulder."]] as const) {
+    const reply = await session.call("solid_new", { primitive: "part", partKind: "bearing", rolling: "roller", nominal });
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.equal((reply.bearing as Record<string, unknown>).axial, axial, nominal);
+  }
+  const ball = await session.call("solid_new", { primitive: "part", partKind: "bearing", nominal: "608" });
+  const ballReply = ball.bearing as Record<string, unknown>;
+  assert.equal(ballReply.text, "608 · 8 × 22 × 7 · 7 balls ⌀3.969 · pitch ⌀15 · cage 0.37× shaft · BPFO 2.57× · BPFI 4.43×");
+  assert.ok(!("form" in ballReply) && !("axial" in ballReply), "a ball reply has no roller fields");
+  const shielded = await session.call("solid_new", { primitive: "part", partKind: "bearing", rolling: "roller", nominal: "NU204", shields: "both" });
+  assert.equal(shielded.ok, false);
+  assert.match(String(shielded.reason), /Roller bearings have no shields here\./);
+}
 
 console.log("mcp/bearing.test.ts: all assertions passed");

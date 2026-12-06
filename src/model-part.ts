@@ -6,7 +6,7 @@
  */
 import { formatMm } from "./model-plane.ts";
 import { resolveSpring, type SpringEnds, type SpringHand } from "./model-spring.ts";
-import { bearingKinematics, resolveBearing, type BearingRolling, type BearingShields, type BearingVariant } from "./model-bearing.ts";
+import { bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingRolling, type BearingShields, type BearingVariant, type RollerForm } from "./model-bearing.ts";
 
 export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring" | "bearing";
 
@@ -58,6 +58,10 @@ export interface PartFields {
   rate?: number;
   /** Bearing rolling element kind: ball (default), roller, or needle (§13 B10). */
   rolling?: BearingRolling;
+  /** Roller bearing form: nu (default), nj, nup, or n (§13 B11). */
+  form?: RollerForm;
+  /** Roller bearing roller length, mm. */
+  elementLength?: number;
   /** Bearing variant: reference (default) or print. */
   variant?: BearingVariant;
   /** Bearing shields: none (default) or both. */
@@ -109,6 +113,8 @@ export interface PartSpec {
   printLength?: number | "free";
   rate?: number;
   rolling?: string;
+  form?: string;
+  elementLength?: number;
   variant?: string;
   shields?: string;
   cage?: boolean;
@@ -703,6 +709,26 @@ function springProblem(spec: PartSpec): string | null {
   return "reason" in res ? res.reason : null;
 }
 
+/** What `resolveBearing` reads from a part spec. */
+export function bearingInput(spec: PartSpec): BearingInput {
+  return {
+    rolling: spec.rolling,
+    form: spec.form,
+    elementLength: spec.elementLength,
+    nominal: spec.nominal,
+    bore: spec.bore,
+    diameter: spec.diameter,
+    width: spec.height > 0 ? spec.height : undefined,
+    variant: spec.variant,
+    shields: spec.shields,
+    cage: spec.cage,
+    elementCount: spec.elementCount,
+    elementDiameter: spec.elementDiameter,
+    clearance: spec.clearance,
+    phase: spec.phase,
+  };
+}
+
 /** Stray fields and ball bearing validation (docs/plan-bearings.md §2 B3 & §5 B8). */
 function bearingProblem(spec: PartSpec): string | null {
   if (spec.length !== undefined) return "A ball bearing's width is its height.";
@@ -717,20 +743,7 @@ function bearingProblem(spec: PartSpec): string | null {
   if (textSet(spec.article)) return "Only a heat-set boss takes an article.";
   if (headSet(spec.taper)) return "Only a heat-set boss takes a taper.";
   if (spec.setScrew !== undefined) return "Only a collar takes a set screw.";
-  const res = resolveBearing({
-    rolling: spec.rolling,
-    nominal: spec.nominal,
-    bore: spec.bore,
-    diameter: spec.diameter,
-    width: spec.height > 0 ? spec.height : undefined,
-    variant: spec.variant,
-    shields: spec.shields,
-    cage: spec.cage,
-    elementCount: spec.elementCount,
-    elementDiameter: spec.elementDiameter,
-    clearance: spec.clearance,
-    phase: spec.phase,
-  });
+  const res = resolveBearing(bearingInput(spec));
   if ("reason" in res) return res.reason;
   if (seatRaw.length > 0) {
     if (!isShaftFit(seatRaw)) return "Bearing seat fit is running, sliding, or press.";
@@ -751,6 +764,8 @@ export function partProblem(spec: PartSpec): string | null {
   const kind = spec.partKind;
   if (kind !== "bearing") {
     if (textSet(spec.rolling)) return "Only a ball bearing takes a rolling element kind.";
+    if (textSet(spec.form)) return "Only a roller bearing takes a form.";
+    if (spec.elementLength !== undefined) return "Only a roller bearing takes an element length.";
     if (textSet(spec.variant)) return "Only a ball bearing takes a variant.";
     if (textSet(spec.shields)) return "Only a ball bearing takes shields.";
     if (spec.cage !== undefined) return "Only a ball bearing takes a cage.";
@@ -945,20 +960,7 @@ export function resolvedPart(spec: PartSpec): ResolvedPart | null {
     return { kind, nominal: "", min: [-rOut, -rOut, 0], max: [rOut, rOut, len], centreZ: len / 2, rounds: [] };
   }
   if (kind === "bearing") {
-    const res = resolveBearing({
-      rolling: spec.rolling,
-      nominal: spec.nominal,
-      bore: spec.bore,
-      diameter: spec.diameter,
-      width: spec.height > 0 ? spec.height : undefined,
-      variant: spec.variant,
-      shields: spec.shields,
-      cage: spec.cage,
-      elementCount: spec.elementCount,
-      elementDiameter: spec.elementDiameter,
-      clearance: spec.clearance,
-      phase: spec.phase,
-    });
+    const res = resolveBearing(bearingInput(spec));
     if ("reason" in res) return null;
     const rOut = res.outer / 2;
     return {
@@ -1045,20 +1047,7 @@ export function partLabel(spec: PartSpec): string {
     return `Spring ⌀${formatMm(res.params.diameter)} × ${formatMm(res.params.printLength)}`;
   }
   if (part.kind === "bearing") {
-    const res = resolveBearing({
-      rolling: spec.rolling,
-      nominal: spec.nominal,
-      bore: spec.bore,
-      diameter: spec.diameter,
-      width: spec.height > 0 ? spec.height : undefined,
-      variant: spec.variant,
-      shields: spec.shields,
-      cage: spec.cage,
-      elementCount: spec.elementCount,
-      elementDiameter: spec.elementDiameter,
-      clearance: spec.clearance,
-      phase: spec.phase,
-    });
+    const res = resolveBearing(bearingInput(spec));
     if ("reason" in res) return "Ball bearing";
     const seatFit = spec.seat?.trim();
     if (seatFit && isShaftFit(seatFit)) {
@@ -1145,34 +1134,24 @@ export function springRowText(spec: PartSpec): string {
 
 /** Live kinematic & sizing summary for a ball bearing (§2 B4). */
 export function bearingRowText(spec: PartSpec): string {
-  const res = resolveBearing({
-    rolling: spec.rolling,
-    nominal: spec.nominal,
-    bore: spec.bore,
-    diameter: spec.diameter,
-    width: spec.height > 0 ? spec.height : undefined,
-    variant: spec.variant,
-    shields: spec.shields,
-    cage: spec.cage,
-    elementCount: spec.elementCount,
-    elementDiameter: spec.elementDiameter,
-    clearance: spec.clearance,
-    phase: spec.phase,
-  });
+  const res = resolveBearing(bearingInput(spec));
   if ("reason" in res) return "";
   const kin = bearingKinematics(res);
   const tag = res.name;
-  const srcNote = res.source === "derived" ? " · derived" : "";
+  const srcNote = res.source === "derived" || (res.derived?.length ?? 0) > 0 ? " · derived" : "";
   const seatFit = spec.seat?.trim();
   let seatNote = "";
   if (seatFit && isShaftFit(seatFit)) {
     const pocketD = holeDiameter(res.outer, seatFit, spec.allowance ?? 0);
     if (pocketD !== null) {
-      const boreD = Math.min(2 * kin.innerShoulderR + 1, res.outer - 1);
+      const boreD = Math.min(2 * innerLandRadius(res) + 1, res.outer - 1);
       seatNote = ` · seat ⌀${pocketD.toFixed(2)} × ${formatMm(res.width)} (bore ⌀${boreD.toFixed(2)})`;
     }
   }
-  return `${tag} · ${formatMm(res.bore)} × ${formatMm(res.outer)} × ${formatMm(res.width)} · ${res.elementCount} balls ⌀${res.elementDiameter.toFixed(3)} · pitch ⌀${formatMm(kin.pitchDiameter)} · cage ${kin.cageRatioInner.toFixed(2)}× shaft · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×${srcNote}${seatNote}`;
+  const elements = res.rolling === "roller"
+    ? `${res.elementCount} rollers ⌀${formatMm(res.elementDiameter)} × ${formatMm(res.elementLength ?? res.elementDiameter)}`
+    : `${res.elementCount} balls ⌀${res.elementDiameter.toFixed(3)}`;
+  return `${tag} · ${formatMm(res.bore)} × ${formatMm(res.outer)} × ${formatMm(res.width)} · ${elements} · pitch ⌀${formatMm(kin.pitchDiameter)} · cage ${kin.cageRatioInner.toFixed(2)}× shaft · BPFO ${kin.bpfoOrder.toFixed(2)}× · BPFI ${kin.bpfiOrder.toFixed(2)}×${srcNote}${seatNote}`;
 }
 
 function num(value: unknown): number | undefined {
@@ -1214,6 +1193,8 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
     printLength: input.printLength === "free" ? "free" : num(input.printLength),
     rate: num(input.rate),
     rolling: typeof input.rolling === "string" ? input.rolling : undefined,
+    form: typeof input.form === "string" ? input.form : undefined,
+    elementLength: num(input.elementLength),
     variant: typeof input.variant === "string" ? input.variant : undefined,
     shields: typeof input.shields === "string" ? input.shields : undefined,
     cage: typeof input.cage === "boolean" ? input.cage : undefined,
@@ -1259,6 +1240,8 @@ export function partFrom(input: Record<string, unknown>): { fields: PartFields; 
   }
   if (kind === "bearing") {
     if (spec.rolling && spec.rolling.trim().length > 0) fields.rolling = spec.rolling.trim() as BearingRolling;
+    if (spec.form && spec.form.trim().length > 0) fields.form = spec.form.trim().toLowerCase() as RollerForm;
+    if (spec.elementLength !== undefined) fields.elementLength = spec.elementLength;
     if (spec.variant && spec.variant.trim().length > 0) fields.variant = spec.variant.trim() as BearingVariant;
     if (spec.shields && spec.shields.trim().length > 0) fields.shields = spec.shields.trim() as BearingShields;
     if (spec.cage !== undefined) fields.cage = spec.cage;

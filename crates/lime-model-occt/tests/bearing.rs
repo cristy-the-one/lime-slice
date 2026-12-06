@@ -1,4 +1,4 @@
-//! Ball bearing milestone 1 tests (docs/plan-bearings.md §8 M1).
+//! Ball bearing milestone 1 tests (docs/plan-bearings.md §8 M1) and the cylindrical roller bearing (§13 R1).
 //!
 //! Step 1 proves a multi-solid part (several disjoint solids in one Model object, never fused)
 //! works end to end: save/reopen (BREP), mesh, plate bounds, STEP export as one part, and
@@ -425,7 +425,7 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
         ("allowance without seat", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "allowance": 0.1 }), "no allowance"),
         ("seat in open", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "seat": "sliding" }), "A bearing seat is a cut: use Boolean → Cut."),
         ("stray on nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "elementCount": 7 }), "Only a ball bearing"),
-        ("rolling roller", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "rolling": "roller" }), "Roller and needle bearings are not built yet."),
+        ("rolling roller on a ball size", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "rolling": "roller" }), "Unknown roller bearing size \"608\"."),
         ("rolling needle", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "rolling": "needle" }), "Roller and needle bearings are not built yet."),
         ("old balls field", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "balls": 7 }), "balls is now elementCount."),
         ("old ballDiameter field", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "ballDiameter": 4 }), "ballDiameter is now elementDiameter."),
@@ -558,4 +558,191 @@ fn bearing_seat_cuts_pocket_and_through_bore_for_608_and_6202() {
         assert!(err.contains(expect), "{label}: expected '{expect}' in '{err}'");
     }
     let _ = call(json!({ "call": "close", "key": "seat-refuse-host" }));
+}
+
+// --- R1 (docs/plan-bearings.md §13 B11): cylindrical roller bearings, NU, NJ, NUP and N.
+
+/// Volume of a closed (r, z) polygon revolved a full turn about the axis (Pappus, by Green's theorem).
+fn revolved(pts: &[[f64; 2]]) -> f64 {
+    let mut sum = 0.0;
+    for i in 0..pts.len() {
+        let [r0, z0] = pts[i];
+        let [r1, z1] = pts[(i + 1) % pts.len()];
+        sum += (r0 * r0 + r0 * r1 + r1 * r1) * (z1 - z0);
+    }
+    (std::f64::consts::PI / 3.0) * sum.abs()
+}
+
+/// What an NU/NJ/NUP/N 204-size bearing should weigh in mm³, worked out here from §13 B11's numbers, not from the
+/// kernel: rings (and the nup washer) as polygons, rollers with their corner radius, and the window cage as its tube
+/// less one grown roller's cross-section (integrated over the radius) per window.
+fn analytic_roller_volume(form: &str, (bore, outer, width): (f64, f64, f64), dw: f64, lw: f64, count: usize, cage: bool) -> f64 {
+    use std::f64::consts::PI;
+    let (rb, ro, rm, rr) = (bore / 2.0, outer / 2.0, (bore + outer) / 4.0, dw / 2.0);
+    let (fi, eo, hw, hl) = (rm - rr, rm + rr, width / 2.0, lw / 2.0);
+    let zr = hl + 0.05;
+    let h = 0.25 * dw;
+    let c = (0.04 * width).clamp(0.1, 0.3).min((fi - rb) * 0.2).min((ro - eo) * 0.2).min((hw - zr) * 0.5);
+    let outer_ring = if form == "n" {
+        revolved(&[[eo, -hw], [ro - c, -hw], [ro, -hw + c], [ro, hw - c], [ro - c, hw], [eo, hw]])
+    } else {
+        revolved(&[[eo - h, -hw], [ro - c, -hw], [ro, -hw + c], [ro, hw - c], [ro - c, hw], [eo - h, hw], [eo - h, zr], [eo, zr], [eo, -zr], [eo - h, -zr]])
+    };
+    // Inner ring: the plain sleeve, plus each rib as its own annulus.
+    let top = if form == "nup" { zr } else { hw };
+    let sleeve = revolved(&[[rb + c, -hw], [fi, -hw], [fi, top], [rb + c, top], [rb, top - c], [rb, -hw + c]]);
+    let rib = PI * ((fi + h).powi(2) - fi * fi) * (hw - zr);
+    let ribs = match form {
+        "nu" => 0.0,
+        "n" => 2.0 * rib,
+        _ => rib,
+    };
+    let washer = if form == "nup" {
+        revolved(&[[rb, zr], [fi + h, zr], [fi + h, hw], [rb + c, hw], [rb, hw - c]])
+    } else {
+        0.0
+    };
+    // A roller: the cylinder less what its two corner radii (ρ = 0.1·Dw) take off. One corner removes the region
+    // between the ρ × ρ square and the quarter disc, revolved about the roller's axis: 2π ∫ r dA, integrated in strips.
+    let rho = 0.1 * dw;
+    let steps = 20_000;
+    let mut moment = 0.0;
+    for i in 0..steps {
+        // Strip at x from the arc centre, height between the arc and the square's edge.
+        let x = (f64::from(i) + 0.5) / f64::from(steps) * rho;
+        let strip = rho - (rho * rho - x * x).sqrt();
+        moment += (rr - rho + x) * strip * (rho / f64::from(steps));
+    }
+    let one_roller = PI * rr * rr * lw - 2.0 * 2.0 * PI * moment;
+    let rollers = count as f64 * one_roller;
+    let cage_volume = if cage {
+        let t = 0.3 * dw;
+        let (c_in, c_out) = (rm - t / 2.0, rm + t / 2.0);
+        let whl = hl + 0.05;
+        let z_half = hw - (0.1_f64).min((hw - whl) / 3.0);
+        let wr = rr + 0.05;
+        // Area of the grown roller's circle inside the tube's annulus: ∫ 2 r θ(r) dr.
+        let n = 20_000;
+        let mut area = 0.0;
+        for i in 0..n {
+            let r = c_in + (f64::from(i) + 0.5) / f64::from(n) * (c_out - c_in);
+            let cos = ((r * r + rm * rm - wr * wr) / (2.0 * r * rm)).clamp(-1.0, 1.0);
+            area += 2.0 * r * cos.acos() * (c_out - c_in) / f64::from(n);
+        }
+        PI * (c_out * c_out - c_in * c_in) * 2.0 * z_half - count as f64 * area * 2.0 * whl
+    } else {
+        0.0
+    };
+    outer_ring + sleeve + ribs + washer + rollers + cage_volume
+}
+
+#[test]
+fn roller_bearing_204_forms_geometry_volume_step_and_timing() {
+    if !kernel() {
+        return;
+    }
+    let (bore, outer, width, dw, lw, count) = (20.0, 47.0, 14.0, 7.5, 7.5, 12usize);
+    for (name, form, washer) in [("NU204", "nu", false), ("NJ204", "nj", false), ("NUP204", "nup", true), ("N204", "n", false)] {
+        for cage in [false, true] {
+            let key = format!("r-{name}-{cage}");
+            let (rep, ms) = open_bearing(
+                &key,
+                json!({ "primitive": "part", "partKind": "bearing", "rolling": "roller", "nominal": name, "cage": cage }),
+            );
+            let [min, max] = bounds(&rep);
+            let half_d = outer * 0.5;
+            for (got, want) in [min[0], min[1], min[2], max[0], max[1], max[2]]
+                .into_iter()
+                .zip([-half_d, -half_d, 0.0, half_d, half_d, width])
+            {
+                assert!((got - want).abs() < 0.02, "{name} box: got {got}, want {want}");
+            }
+            assert!((max[2] - min[2] - width).abs() < 1e-6, "{name} height {} != {width}", max[2] - min[2]);
+            let v_got = volume(&rep);
+            let v_want = analytic_roller_volume(form, (bore, outer, width), dw, lw, count, cage);
+            let err = (v_got - v_want).abs() / v_want;
+            assert!(err < 0.005, "{name} cage={cage}: volume {v_got:.3} vs analytic {v_want:.3} ({:.3}%)", err * 100.0);
+
+            let exported = ok(json!({ "call": "export", "key": key, "node": 0, "format": "step" }));
+            let step_bytes = base64::engine::general_purpose::STANDARD
+                .decode(exported["bytesBase64"].as_str().expect("step"))
+                .expect("base64");
+            let step = lime_model_occt::step_solids(&step_bytes).expect("STEP reads");
+            let want_solids = 2 + usize::from(washer) + count + usize::from(cage);
+            assert_eq!(step.len(), want_solids, "{name} cage={cage}: STEP holds rings, washer, rollers and cage: {step:?}");
+            for s in &step {
+                assert_eq!(s.solids, 1, "{name} STEP piece is one solid");
+                assert!(s.valid && s.closed, "{name} STEP piece is valid and closed");
+            }
+            println!(
+                "roller {name} cage={cage}: {ms:.1} ms, volume {v_got:.3} vs analytic {v_want:.3} (err {:.4}%), STEP solids {}",
+                err * 100.0,
+                step.len()
+            );
+            let _ = call(json!({ "call": "close", "key": key }));
+        }
+    }
+}
+
+#[test]
+fn roller_bearing_refusals_and_derived_error() {
+    if !kernel() {
+        return;
+    }
+    let base = |extra: Value| {
+        let mut spec = json!({ "primitive": "part", "partKind": "bearing", "rolling": "roller", "nominal": "NU204", "origin": [0.0, 0.0, 0.0] });
+        for (k, v) in extra.as_object().expect("object") {
+            spec[k] = v.clone();
+        }
+        spec
+    };
+    for (label, spec, expect) in [
+        ("form on a ball", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "form": "nu", "origin": [0.0, 0.0, 0.0] }), "form is for roller and needle bearings."),
+        ("elementLength on a ball", json!({ "primitive": "part", "partKind": "bearing", "nominal": "608", "elementLength": 3.0, "origin": [0.0, 0.0, 0.0] }), "elementLength is for roller and needle bearings."),
+        ("roller name as a ball", json!({ "primitive": "part", "partKind": "bearing", "nominal": "NU204", "origin": [0.0, 0.0, 0.0] }), "NU204 is a cylindrical roller bearing: use rolling: roller."),
+        ("needle", json!({ "primitive": "part", "partKind": "bearing", "rolling": "needle", "nominal": "NU204", "origin": [0.0, 0.0, 0.0] }), "Roller and needle bearings are not built yet."),
+        ("shields on a roller", base(json!({ "shields": "both" })), "Roller bearings have no shields here."),
+        ("print roller", base(json!({ "variant": "print" })), "Print-in-place bearings are not available yet."),
+        ("too few rollers", base(json!({ "elementCount": 2 })), "A roller bearing needs at least 3 rollers."),
+        ("too many caged", base(json!({ "elementCount": 13 })), "At most 12 rollers of 7.500 mm fit on a 33.5 mm pitch circle with a cage."),
+        ("too many full", base(json!({ "elementCount": 14, "cage": false })), "At most 13 rollers of 7.500 mm fit on a 33.5 mm pitch circle without a cage."),
+        ("too long for the width", base(json!({ "elementLength": 13.0, "elementDiameter": 6.0 })), "Rollers of 13.000 mm do not fit the 14.0 mm width less its ribs and end play: use at most 12.700 mm."),
+        ("a needle by length", base(json!({ "elementLength": 12.0, "elementDiameter": 4.5 })), "A roller longer than 2.5 × its diameter is a needle: use rolling: needle."),
+        ("ring walls", base(json!({ "elementDiameter": 13.2 })), "Rollers of 13.200 mm leave less than 0.2 mm of ring wall: use at most 13.100 mm."),
+        ("unknown size", base(json!({ "nominal": "NU999" })), "Unknown roller bearing size \"NU999\"."),
+        ("form disagrees", base(json!({ "form": "nj" })), "NU204 is form nu; form says nj."),
+        ("bad form", base(json!({ "nominal": "204", "form": "nx" })), "A roller bearing's form is nu, nj, nup, or n."),
+        ("stray form on a nut", json!({ "primitive": "part", "partKind": "nut", "nominal": "M6", "form": "nu", "origin": [0.0, 0.0, 0.0] }), "Only a roller bearing takes a form."),
+    ] {
+        let rep = call(json!({ "call": "open", "key": format!("roller-refuse-{label}"), "primitive": spec }));
+        let err = rep["error"].as_str().unwrap_or("");
+        assert!(err.contains(expect), "{label}: expected '{expect}' in '{err}'");
+    }
+    // `nominal: "204"` with form nj builds the NJ form: the form field names it when the name does not.
+    let (nj, _) = open_bearing("roller-204-nj", json!({ "primitive": "part", "partKind": "bearing", "rolling": "roller", "nominal": "204", "form": "nj", "cage": false }));
+    let v_nj = analytic_roller_volume("nj", (20.0, 47.0, 14.0), 7.5, 7.5, 12, false);
+    assert!((volume(&nj) - v_nj).abs() / v_nj < 0.005, "204 + form nj builds NJ204");
+    let _ = call(json!({ "call": "close", "key": "roller-204-nj" }));
+
+    // Derived against sourced, per roller row (§13 B12): Dw = 0.25·(D − d), count floor(π·Dm·0.8/Dw), F/E = Dm ∓ Dw
+    // against the catalogue's printed raceway.
+    let table: Vec<Value> = serde_json::from_str(include_str!("../data/bearings.json")).expect("table");
+    for row in table.iter().filter(|r| r["rolling"] == "roller") {
+        let f = |k: &str| row[k].as_f64().expect(k);
+        let (d, big_d, dw, z) = (f("bore"), f("outer"), f("elementDiameter"), f("elementCount"));
+        let dm = (d + big_d) / 2.0;
+        let dw_derived = 0.25 * (big_d - d);
+        let z_derived = (std::f64::consts::PI * dm * 0.8 / dw_derived).floor();
+        let printed = f("racewayDiameter");
+        let ours = if row["raceway"] == "E" { dm + dw } else { dm - dw };
+        println!(
+            "roller row {}: Dw sourced {dw} derived {dw_derived} ({:+.1}%), count sourced {z} derived {z_derived}, {} printed {printed} ours {ours} ({:+.2}%)",
+            row["name"].as_str().unwrap_or("?"),
+            (dw_derived - dw) / dw * 100.0,
+            row["raceway"].as_str().unwrap_or("?"),
+            (ours - printed) / printed * 100.0,
+        );
+        assert!((dw_derived - dw).abs() / dw < 0.15, "derived Dw within 15% of the catalogue's");
+        assert!((ours - printed).abs() / printed < 0.02, "our raceway within 2% of the printed one");
+    }
 }
