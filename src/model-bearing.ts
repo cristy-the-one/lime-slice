@@ -1048,7 +1048,7 @@ export function needleRow(name: string | undefined): BearingRow | undefined {
 export function derivedNeedleDiameter(available: number): number {
   return [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6].filter(d => d <= available + 1e-9).at(-1) ?? 0;
 }
-export function defaultBearingSeatFit(p: BearingParams): "press" | "sliding" {
+export function defaultBearingSeatFit(p: Pick<BearingParams, "rolling" | "form">): "press" | "sliding" {
   return p.rolling === "needle" && p.form === "hk" ? "press" : "sliding";
 }
 function resolveNeedle(input: BearingInput): BearingParams | { reason: string } {
