@@ -426,18 +426,23 @@ Six 608-envelope (`8 × 22 × 7 mm`, pitch ⌀15 mm) print-in-place bearings gen
 - NU V-groove rollers (9 × ⌀4.0 × 7.0 mm, 1.2 mm 45° end cones): `roller-0.15.stl`, `roller-0.20.stl`, `roller-0.25.stl`
 - Combined 2 × 3 plate (balls top row, rollers bottom, 5 mm apart, flat at Z = 0): `bearing-coupon.stl`
 
-**Notch code** on each outer ring's top rim (0.6 mm wide × 0.4 mm deep, clear of the races): **1 notch** = 0.15 mm, **2 notches** = 0.20 mm, **3 notches** = 0.25 mm. Print settings: PETG, 0.4 mm nozzle, 0.2 mm layers, supports off, flat on the bed/belt.
+**Notch code** on each outer ring's top rim (0.6 mm wide × 0.4 mm deep, clear of the races): **1 notch** = 0.15 mm, **2 notches** = 0.20 mm, **3 notches** = 0.25 mm.
+
+Print settings (PETG, 0.4 mm nozzle, 0.2 mm layers; **print the rollers first**):
+- **Flat-bed printer:** flat on a face, no supports.
+- **45° belt printer (e.g. IR3 V2):** import the six separate STLs (not `bearing-coupon.stl`), turn each one `rotX +45` (never `-45`) so the layers run parallel to its face, and turn supports on to hold the lower face (checked on `roller-0.15`/`0.20`/`0.25`: all support paths stop 0.2 mm below the lower face; none land between a roller and a ring, between two rollers, or in the bore).
+- **Balls warning:** each ball starts 1.515 mm above the bed, over the 1.19 mm slot between the lips, with nothing under it. It may fuse to the races. B9's "no support inside" is unproven for balls until the print.
 
 Results (to be filled in M6b after printing):
 
-| bearing | clearance | result |
-|---|---:|---|
-| 608 ball (1 notch) | 0.15 mm | |
-| 608 ball (2 notches) | 0.20 mm | |
-| 608 ball (3 notches) | 0.25 mm | |
-| 608 NU roller (1 notch) | 0.15 mm | |
-| 608 NU roller (2 notches) | 0.20 mm | |
-| 608 NU roller (3 notches) | 0.25 mm | |
+| bearing | clearance | printer and orientation | result |
+|---|---:|---|---|
+| 608 ball (1 notch) | 0.15 mm | | |
+| 608 ball (2 notches) | 0.20 mm | | |
+| 608 ball (3 notches) | 0.25 mm | | |
+| 608 NU roller (1 notch) | 0.15 mm | | |
+| 608 NU roller (2 notches) | 0.20 mm | | |
+| 608 NU roller (3 notches) | 0.25 mm | | |
 
 ### Recipes read this table (M7, shipped 2026-12-06)
 
