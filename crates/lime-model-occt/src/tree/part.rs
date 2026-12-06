@@ -2049,11 +2049,9 @@ struct BearingRow {
     element_length: Option<f64>,
     /// Which raceway diameter the catalogue prints: "F" (inner) or "E" (outer). Roller rows only.
     #[serde(default)]
-    #[allow(dead_code)]
     raceway: Option<String>,
-    /// That raceway diameter as printed, mm.
+    /// That raceway diameter as printed, mm: it sets the pitch circle, Dm = E − Dw or F + Dw.
     #[serde(default)]
-    #[allow(dead_code)]
     raceway_diameter: Option<f64>,
     /// Columns the catalogue does not publish, derived as §13 B12 says.
     #[serde(default)]
@@ -2650,10 +2648,29 @@ impl RollerLayout {
     }
 }
 
-fn roller_layout(bore: f64, outer: f64, width: f64, roller_d: f64, roller_l: f64, form: RollerForm) -> RollerLayout {
+/// The pitch diameter Dm. A row sized from the table (`from_row`: no bore, outer or roller diameter typed over) puts
+/// it where the catalogue's printed raceway says, since the rollers touch it: E − Dw or F + Dw. Anything else, or a
+/// row with no printed raceway, takes (bore + outer) / 2.
+fn roller_pitch_d(row: &BearingRow, from_row: bool, bore: f64, outer: f64, roller_d: f64) -> f64 {
+    let printed = match (from_row, row.raceway.as_deref(), row.raceway_diameter) {
+        (true, Some("E"), Some(e)) => Some(e - roller_d),
+        (true, Some("F"), Some(f)) => Some(f + roller_d),
+        _ => None,
+    };
+    printed.unwrap_or((bore + outer) * 0.5)
+}
+
+/// `pitch_d` is Dm, from `roller_pitch_d`.
+fn roller_layout(
+    (bore, outer, width): (f64, f64, f64),
+    pitch_d: f64,
+    roller_d: f64,
+    roller_l: f64,
+    form: RollerForm,
+) -> RollerLayout {
     let r_bore = bore * 0.5;
     let r_out = outer * 0.5;
-    let pitch_r = (bore + outer) * 0.25;
+    let pitch_r = pitch_d * 0.5;
     let roller_r = roller_d * 0.5;
     let race_in = pitch_r - roller_r;
     let race_out = pitch_r + roller_r;
@@ -2854,9 +2871,12 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
     if !roller_d.is_finite() || roller_d < 0.5 {
         return Err("Roller diameter must be at least 0.5 mm.".into());
     }
-    let radial_span = (outer - bore) * 0.5;
-    if (radial_span - roller_d) * 0.5 < 0.2 - 1e-6 {
-        let max_d = ((radial_span - 0.4) * 1000.0).floor() / 1000.0;
+    // The pitch circle: where the catalogue's printed raceway puts it for a row sized from the table (the rollers touch
+    // that raceway), else midway between bore and outer diameter.
+    let pitch_d = roller_pitch_d(row, sized_by_row && solid.element_diameter.is_none(), bore, outer, roller_d);
+    let wall = ((pitch_d - roller_d - bore) * 0.5).min((outer - pitch_d - roller_d) * 0.5);
+    if wall < 0.2 - 1e-6 {
+        let max_d = (((pitch_d - bore).min(outer - pitch_d) - 0.4) * 1000.0).floor() / 1000.0;
         return Err(format!(
             "Rollers of {roller_d:.3} mm leave less than 0.2 mm of ring wall: use at most {max_d:.3} mm."
         ));
@@ -2882,7 +2902,6 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
         ));
     }
 
-    let pitch_d = (bore + outer) * 0.5;
     let max_caged = ((std::f64::consts::PI * pitch_d * 0.9) / roller_d).floor() as i32;
     let max_full = ((std::f64::consts::PI * pitch_d) / (roller_d + 0.02)).floor() as i32;
     let max_count = if has_cage { max_caged } else { max_full };
@@ -2908,7 +2927,7 @@ fn build_roller_bearing(solid: &Solid) -> Result<Shape, String> {
         ));
     }
 
-    let lay = roller_layout(bore, outer, width, roller_d, roller_l, form);
+    let lay = roller_layout((bore, outer, width), pitch_d, roller_d, roller_l, form);
     if let Some(tool) = bearing_seat_tool(solid, outer, width, 2.0 * lay.inner_land_r())? {
         return Ok(tool);
     }
@@ -3263,9 +3282,9 @@ mod roller_tests {
 
     #[test]
     fn roller_204_rings_touch_rollers_and_cage_clears_every_piece() {
-        let (bore, outer, width, dw, lw, count) = (20.0_f64, 47.0_f64, 14.0_f64, 7.5_f64, 7.5_f64, 12usize);
-        let pitch_r = (bore + outer) * 0.25;
-        let (want_in, want_out) = (pitch_r - dw * 0.5, pitch_r + dw * 0.5);
+        let (width, dw, lw, count) = (14.0_f64, 7.5_f64, 7.5_f64, 12usize);
+        // The raceways as printed: Schaeffler's E 41.5 for N204, NSK's F 26.5 for NUP204 (§12).
+        let (want_in, want_out) = (26.5 * 0.5, 41.5 * 0.5);
         let z_mid = width * 0.5;
         for (name, inner_ribs, washer) in [("NU204", 0, false), ("NJ204", 1, false), ("NUP204", 1, true), ("N204", 2, false)] {
             let shape = match build_bearing(&roller(name, true)) {
@@ -3335,6 +3354,59 @@ mod roller_tests {
         }
     }
 
+    /// The catalogue's numbers, as read (§12): row, rollers, printed outer raceway E, and Schaeffler Bearinx's basic
+    /// frequency factors FTFF_i (cage, inner ring turning), BPFFO and BPFFI.
+    const PRINTED: [(&str, f64, f64, f64, f64, f64); 3] = [
+        ("202", 11.0, 30.3, 0.3891, 4.2802, 6.7198),
+        ("203", 11.0, 35.1, 0.3864, 4.25, 6.75),
+        ("204", 12.0, 41.5, 0.3897, 4.6765, 7.3235),
+    ];
+
+    #[test]
+    fn roller_rows_meet_the_printed_raceway_and_bearinx_factors() {
+        for (size, count, e, ftf_i, bpfo, bpfi) in PRINTED {
+            let name = format!("NU{size}");
+            let shape = match build_bearing(&roller(&name, false)) {
+                Ok(s) => s,
+                Err(err) if err.contains("Open CASCADE") => return,
+                Err(err) => panic!("{name}: {err}"),
+            };
+            let mut solids = shape.solids().expect("solids");
+            assert_eq!(solids.len(), 2 + count as usize, "{name}: rings and rollers");
+            let mut inner = solids.remove(0);
+            let mut outer_ring = solids.remove(0);
+            let mut roller0 = solids.remove(0);
+            let width = bearing_table().iter().find(|r| r.rolling == "roller" && r.name == size).expect("row").width;
+            let z_mid = width * 0.5;
+            // Measured on the solids: the raceways where the mid-plane cuts each ring, and roller 0's span across.
+            let out_race = crossing(&vertices(&mut outer_ring, 0.005), z_mid)
+                .into_iter()
+                .map(|p| p[0].hypot(p[1]))
+                .fold(f64::INFINITY, f64::min);
+            let in_race = crossing(&vertices(&mut inner, 0.005), z_mid)
+                .into_iter()
+                .map(|p| p[0].hypot(p[1]))
+                .fold(f64::NEG_INFINITY, f64::max);
+            let r_pts = vertices(&mut roller0, 0.005);
+            let r_min = r_pts.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+            let r_max = r_pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+            assert!((2.0 * out_race - e).abs() < 0.01, "{name}: outer raceway {:.4} vs printed E {e}", 2.0 * out_race);
+            // The rollers touch both raceways, so Dw is the gap between them (read off exact cylinders) and the
+            // roller's own span agrees within the chord.
+            let (dw, dm) = (out_race - in_race, in_race + out_race);
+            assert!((r_max - r_min - dw).abs() < 0.01, "{name}: roller span {:.4} vs raceway gap {dw:.4}", r_max - r_min);
+            let gamma = dw / dm;
+            let (ftf, bo, bi) = ((1.0 - gamma) * 0.5, count * (1.0 - gamma) * 0.5, count * (1.0 + gamma) * 0.5);
+            println!(
+                "{name}: E {:.4} (printed {e}), Dm {dm:.4}, Dw {dw:.4}, FTF {ftf:.4} ({ftf_i}), BPFO {bo:.4} ({bpfo}), BPFI {bi:.4} ({bpfi})",
+                2.0 * out_race
+            );
+            assert!((ftf - ftf_i).abs() < 0.002, "{name}: FTF {ftf:.5} vs Bearinx {ftf_i}");
+            assert!((bo - bpfo).abs() < 0.002, "{name}: BPFO {bo:.5} vs Bearinx {bpfo}");
+            assert!((bi - bpfi).abs() < 0.002, "{name}: BPFI {bi:.5} vs Bearinx {bpfi}");
+        }
+    }
+
     #[test]
     fn roller_layout_matches_fixture() {
         #[derive(Deserialize)]
@@ -3347,6 +3419,7 @@ mod roller_tests {
             width: f64,
             element_diameter: f64,
             element_length: f64,
+            pitch_diameter: f64,
             race_in: f64,
             race_out: f64,
             rib_h: f64,
@@ -3370,14 +3443,18 @@ mod roller_tests {
             .filter(|row| row["rolling"] == "roller")
             .map(|row| serde_json::from_value(row).expect("roller fixture row"))
             .collect();
-        assert_eq!(rows.len(), 4, "NU, NJ, NUP and N 204");
+        assert_eq!(rows.len(), 12, "NU, NJ, NUP and N of 202, 203 and 204");
         for row in &rows {
             let form = RollerForm::parse(&row.form).expect("form");
-            let lay = roller_layout(row.bore, row.outer, row.width, row.element_diameter, row.element_length, form);
-            let cage = roller_cage_layout(&lay);
+            let (_, size) = roller_designation(&row.name).expect("designation");
+            let table_row = bearing_table().iter().find(|r| r.rolling == "roller" && r.name == size).expect("table row");
+            let pitch_d = roller_pitch_d(table_row, true, row.bore, row.outer, row.element_diameter);
             let near = |a: f64, b: f64, label: &str| {
                 assert!((a - b).abs() < 1e-12, "{} {label}: kernel {a:.15} != fixture {b:.15}", row.name);
             };
+            near(pitch_d, row.pitch_diameter, "pitch_diameter");
+            let lay = roller_layout((row.bore, row.outer, row.width), pitch_d, row.element_diameter, row.element_length, form);
+            let cage = roller_cage_layout(&lay);
             near(lay.race_in, row.race_in, "race_in");
             near(lay.race_out, row.race_out, "race_out");
             near(lay.rib_h, row.rib_h, "rib_h");

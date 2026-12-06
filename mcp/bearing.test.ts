@@ -201,7 +201,7 @@ assert.equal(
   assert.equal(bearing.elementLength, 7.5);
   assert.equal(bearing.elementCount, 12);
   assert.equal(bearing.axial, "Floats along the shaft: locate the shaft with a ball bearing or a shoulder.");
-  assert.equal(bearing.text, "NU204 · 20 × 47 × 14 · 12 rollers ⌀7.5 × 7.5 · pitch ⌀33.5 · cage 0.39× shaft · BPFO 4.66× · BPFI 7.34× · derived");
+  assert.equal(bearing.text, "NU204 · 20 × 47 × 14 · 12 rollers ⌀7.5 × 7.5 · pitch ⌀34 · cage 0.39× shaft · BPFO 4.68× · BPFI 7.32× · derived");
   for (const [nominal, axial] of [["NJ204", "Locates the shaft one way."], ["NUP204", "Locates the shaft both ways."], ["N203", "Floats along the shaft: locate the shaft with a ball bearing or a shoulder."]] as const) {
     const reply = await session.call("solid_new", { primitive: "part", partKind: "bearing", rolling: "roller", nominal });
     assert.equal(reply.ok, true, JSON.stringify(reply));

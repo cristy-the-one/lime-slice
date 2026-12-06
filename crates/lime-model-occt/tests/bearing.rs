@@ -575,10 +575,10 @@ fn revolved(pts: &[[f64; 2]]) -> f64 {
 
 /// What an NU/NJ/NUP/N 204-size bearing should weigh in mm³, worked out here from §13 B11's numbers, not from the
 /// kernel: rings (and the nup washer) as polygons, rollers with their corner radius, and the window cage as its tube
-/// less one grown roller's cross-section (integrated over the radius) per window.
-fn analytic_roller_volume(form: &str, (bore, outer, width): (f64, f64, f64), dw: f64, lw: f64, count: usize, cage: bool) -> f64 {
+/// less one grown roller's cross-section (integrated over the radius) per window. `dm` is the pitch diameter.
+fn analytic_roller_volume(form: &str, (bore, outer, width): (f64, f64, f64), (dw, lw, dm): (f64, f64, f64), count: usize, cage: bool) -> f64 {
     use std::f64::consts::PI;
-    let (rb, ro, rm, rr) = (bore / 2.0, outer / 2.0, (bore + outer) / 4.0, dw / 2.0);
+    let (rb, ro, rm, rr) = (bore / 2.0, outer / 2.0, dm / 2.0, dw / 2.0);
     let (fi, eo, hw, hl) = (rm - rr, rm + rr, width / 2.0, lw / 2.0);
     let zr = hl + 0.05;
     let h = 0.25 * dw;
@@ -642,6 +642,8 @@ fn roller_bearing_204_forms_geometry_volume_step_and_timing() {
         return;
     }
     let (bore, outer, width, dw, lw, count) = (20.0, 47.0, 14.0, 7.5, 7.5, 12usize);
+    // The pitch circle where Schaeffler's printed E 41.5 puts it: Dm = E − Dw.
+    let dm = 41.5 - dw;
     for (name, form, washer) in [("NU204", "nu", false), ("NJ204", "nj", false), ("NUP204", "nup", true), ("N204", "n", false)] {
         for cage in [false, true] {
             let key = format!("r-{name}-{cage}");
@@ -659,7 +661,7 @@ fn roller_bearing_204_forms_geometry_volume_step_and_timing() {
             }
             assert!((max[2] - min[2] - width).abs() < 1e-6, "{name} height {} != {width}", max[2] - min[2]);
             let v_got = volume(&rep);
-            let v_want = analytic_roller_volume(form, (bore, outer, width), dw, lw, count, cage);
+            let v_want = analytic_roller_volume(form, (bore, outer, width), (dw, lw, dm), count, cage);
             let err = (v_got - v_want).abs() / v_want;
             assert!(err < 0.005, "{name} cage={cage}: volume {v_got:.3} vs analytic {v_want:.3} ({:.3}%)", err * 100.0);
 
@@ -704,8 +706,9 @@ fn roller_bearing_refusals_and_derived_error() {
         ("shields on a roller", base(json!({ "shields": "both" })), "Roller bearings have no shields here."),
         ("print roller", base(json!({ "variant": "print" })), "Print-in-place bearings are not available yet."),
         ("too few rollers", base(json!({ "elementCount": 2 })), "A roller bearing needs at least 3 rollers."),
-        ("too many caged", base(json!({ "elementCount": 13 })), "At most 12 rollers of 7.500 mm fit on a 33.5 mm pitch circle with a cage."),
-        ("too many full", base(json!({ "elementCount": 14, "cage": false })), "At most 13 rollers of 7.500 mm fit on a 33.5 mm pitch circle without a cage."),
+        ("too many caged", base(json!({ "elementCount": 13 })), "At most 12 rollers of 7.500 mm fit on a 34.0 mm pitch circle with a cage."),
+        ("too many full", base(json!({ "elementCount": 15, "cage": false })), "At most 14 rollers of 7.500 mm fit on a 34.0 mm pitch circle without a cage."),
+        ("typed-over size keeps (d + D)/2", base(json!({ "elementDiameter": 7.5, "elementCount": 14, "cage": false })), "At most 13 rollers of 7.500 mm fit on a 33.5 mm pitch circle without a cage."),
         ("too long for the width", base(json!({ "elementLength": 13.0, "elementDiameter": 6.0 })), "Rollers of 13.000 mm do not fit the 14.0 mm width less its ribs and end play: use at most 12.700 mm."),
         ("a needle by length", base(json!({ "elementLength": 12.0, "elementDiameter": 4.5 })), "A roller longer than 2.5 × its diameter is a needle: use rolling: needle."),
         ("ring walls", base(json!({ "elementDiameter": 13.2 })), "Rollers of 13.200 mm leave less than 0.2 mm of ring wall: use at most 13.100 mm."),
@@ -720,12 +723,12 @@ fn roller_bearing_refusals_and_derived_error() {
     }
     // `nominal: "204"` with form nj builds the NJ form: the form field names it when the name does not.
     let (nj, _) = open_bearing("roller-204-nj", json!({ "primitive": "part", "partKind": "bearing", "rolling": "roller", "nominal": "204", "form": "nj", "cage": false }));
-    let v_nj = analytic_roller_volume("nj", (20.0, 47.0, 14.0), 7.5, 7.5, 12, false);
+    let v_nj = analytic_roller_volume("nj", (20.0, 47.0, 14.0), (7.5, 7.5, 41.5 - 7.5), 12, false);
     assert!((volume(&nj) - v_nj).abs() / v_nj < 0.005, "204 + form nj builds NJ204");
     let _ = call(json!({ "call": "close", "key": "roller-204-nj" }));
 
-    // Derived against sourced, per roller row (§13 B12): Dw = 0.25·(D − d), count floor(π·Dm·0.8/Dw), F/E = Dm ∓ Dw
-    // against the catalogue's printed raceway.
+    // Derived against sourced, per roller row (§13 B12): Dw = 0.25·(D − d), count floor(π·Dm·0.8/Dw). The model's
+    // raceway now sits on the printed one (Dm = E − Dw); the line also shows where (d + D)/2 would have put it.
     let table: Vec<Value> = serde_json::from_str(include_str!("../data/bearings.json")).expect("table");
     for row in table.iter().filter(|r| r["rolling"] == "roller") {
         let f = |k: &str| row[k].as_f64().expect(k);
@@ -734,15 +737,18 @@ fn roller_bearing_refusals_and_derived_error() {
         let dw_derived = 0.25 * (big_d - d);
         let z_derived = (std::f64::consts::PI * dm * 0.8 / dw_derived).floor();
         let printed = f("racewayDiameter");
-        let ours = if row["raceway"] == "E" { dm + dw } else { dm - dw };
+        let e = row["raceway"] == "E";
+        let pitch = if e { printed - dw } else { printed + dw };
+        let ours = if e { pitch + dw } else { pitch - dw };
+        let midway = if e { dm + dw } else { dm - dw };
         println!(
-            "roller row {}: Dw sourced {dw} derived {dw_derived} ({:+.1}%), count sourced {z} derived {z_derived}, {} printed {printed} ours {ours} ({:+.2}%)",
+            "roller row {}: Dw sourced {dw} derived {dw_derived} ({:+.1}%), count sourced {z} derived {z_derived}, {} printed {printed} ours {ours} ({:+.2}%; Dm {pitch:.1}, was {midway} with Dm = (d + D)/2)",
             row["name"].as_str().unwrap_or("?"),
             (dw_derived - dw) / dw * 100.0,
             row["raceway"].as_str().unwrap_or("?"),
             (ours - printed) / printed * 100.0,
         );
         assert!((dw_derived - dw).abs() / dw < 0.15, "derived Dw within 15% of the catalogue's");
-        assert!((ours - printed).abs() / printed < 0.02, "our raceway within 2% of the printed one");
+        assert!((ours - printed).abs() < 1e-9, "our raceway is the printed one");
     }
 }

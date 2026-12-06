@@ -13,6 +13,7 @@ import {
   bearingFrequencies,
   bearingGhostMesh,
   bearingKinematics,
+  bearingPitchDiameter,
   bearingRow,
   cageLayout,
   derivedBallDiameter,
@@ -310,13 +311,12 @@ for (const fx of ballFixtures) {
     const derivedD = 0.25 * (row.outer - row.bore);
     const dm = (row.bore + row.outer) / 2;
     const derivedN = Math.floor((Math.PI * dm * 0.8) / derivedD);
-    const ours = row.raceway === "E" ? dm + row.elementDiameter : dm - row.elementDiameter;
-    console.log(`roller ${row.name}: Dw ${row.elementDiameter} vs derived ${derivedD} (${(((derivedD - row.elementDiameter) / row.elementDiameter) * 100).toFixed(1)}%), count ${row.elementCount} vs derived ${derivedN}, ${row.raceway} printed ${row.racewayDiameter} vs ours ${ours}`);
+    console.log(`roller ${row.name}: Dw ${row.elementDiameter} vs derived ${derivedD} (${(((derivedD - row.elementDiameter) / row.elementDiameter) * 100).toFixed(1)}%), count ${row.elementCount} vs derived ${derivedN}`);
   }
 
   // Row text (B13), and the ball row text is unchanged.
   const nu204 = bearingRowText({ partKind: "bearing", rolling: "roller", nominal: "NU204", height: 0 });
-  assert.equal(nu204, "NU204 · 20 × 47 × 14 · 12 rollers ⌀7.5 × 7.5 · pitch ⌀33.5 · cage 0.39× shaft · BPFO 4.66× · BPFI 7.34× · derived");
+  assert.equal(nu204, "NU204 · 20 × 47 × 14 · 12 rollers ⌀7.5 × 7.5 · pitch ⌀34 · cage 0.39× shaft · BPFO 4.68× · BPFI 7.32× · derived");
   assert.equal(bearingRowText({ partKind: "bearing", nominal: "608", height: 0 }), "608 · 8 × 22 × 7 · 7 balls ⌀3.969 · pitch ⌀15 · cage 0.37× shaft · BPFO 2.57× · BPFI 4.43×");
   const custom = bearingRowText({ partKind: "bearing", rolling: "roller", nominal: "custom", bore: 25, diameter: 52, height: 15 });
   assert.ok(custom.startsWith("custom · 25 × 52 × 15 · ") && custom.endsWith(" · derived"), custom);
@@ -346,8 +346,10 @@ for (const fx of ballFixtures) {
   assert.equal(why({ rolling: "roller", nominal: "NU204", shields: "both" }), "Roller bearings have no shields here.");
   assert.ok(why({ rolling: "roller", nominal: "NU204", variant: "print" }).startsWith("Print-in-place bearings are not available yet."));
   assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 2 }), "A roller bearing needs at least 3 rollers.");
-  assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 13 }), "At most 12 rollers of 7.500 mm fit on a 33.5 mm pitch circle with a cage.");
-  assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 14, cage: false }), "At most 13 rollers of 7.500 mm fit on a 33.5 mm pitch circle without a cage.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 13 }), "At most 12 rollers of 7.500 mm fit on a 34.0 mm pitch circle with a cage.");
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementCount: 15, cage: false }), "At most 14 rollers of 7.500 mm fit on a 34.0 mm pitch circle without a cage.");
+  // A typed-over size keeps Dm = (d + D)/2.
+  assert.equal(why({ rolling: "roller", nominal: "NU204", elementDiameter: 7.5, elementCount: 14, cage: false }), "At most 13 rollers of 7.500 mm fit on a 33.5 mm pitch circle without a cage.");
   assert.equal(why({ rolling: "roller", nominal: "NU204", elementDiameter: 6, elementLength: 13 }), "Rollers of 13.000 mm do not fit the 14.0 mm width less its ribs and end play: use at most 12.700 mm.");
   assert.equal(why({ rolling: "roller", nominal: "NU204", elementDiameter: 4.5, elementLength: 12 }), "A roller longer than 2.5 × its diameter is a needle: use rolling: needle.");
   assert.equal(why({ rolling: "roller", nominal: "NU204", elementDiameter: 13.2 }), "Rollers of 13.200 mm leave less than 0.2 mm of ring wall: use at most 13.100 mm.");
@@ -362,19 +364,21 @@ for (const fx of ballFixtures) {
   assert.equal(parsed.fields.elementLength, 7);
   assert.equal(partLabel({ partKind: "bearing", rolling: "roller", nominal: "NUP204", height: 0 }), "Bearing NUP204 (20×47×14)");
 
-  // The ghost against the kernel's layout fixture (NU, NJ, NUP and N 204), and measured on its own meshes.
+  // The ghost against the kernel's layout fixture (NU, NJ, NUP and N of 202–204), and measured on its own meshes.
   const rollerFixtures = kernelLayouts.filter((fx) => (fx as { rolling?: string }).rolling === "roller") as unknown as {
-    name: string; form: string; raceIn: number; raceOut: number; ribH: number; zRace: number; chamfer: number; corner: number;
+    name: string; form: string; pitchDiameter: number; raceIn: number; raceOut: number; ribH: number; zRace: number; chamfer: number; corner: number;
     outerRibs: number; innerRibs: number; washer: boolean; innerLandR: number;
     cageRIn: number; cageROut: number; cageZHalf: number; cageWindowR: number; cageWindowHalfL: number;
   }[];
-  assert.equal(rollerFixtures.length, 4);
+  assert.equal(rollerFixtures.length, 12);
   for (const fx of rollerFixtures) {
     const b = resolveBearing({ rolling: "roller", nominal: fx.name });
     assert.ok(!("reason" in b));
     const lay = rollerLayout(b);
     const cl = rollerCageLayout(lay);
     const near = (a: number, want: number, label: string) => assert.ok(Math.abs(a - want) < 1e-9, `${fx.name} ${label}: ${a} vs kernel ${want}`);
+    near(bearingPitchDiameter(b), fx.pitchDiameter, "pitchDiameter");
+    near(bearingKinematics(b).pitchDiameter, fx.pitchDiameter, "kinematics pitchDiameter");
     near(lay.raceIn, fx.raceIn, "raceIn");
     near(lay.raceOut, fx.raceOut, "raceOut");
     near(lay.ribH, fx.ribH, "ribH");
@@ -443,6 +447,50 @@ for (const fx of ballFixtures) {
     assert.ok(Math.abs(maxR - b.outer / 2) < 1e-4, `${fx.name} ghost outer radius ${maxR}`);
     const noCage = bearingGhostMesh({ ...b, cage: false }, true);
     assert.ok(bearingGhostMesh(b, true).length > noCage.length, `${fx.name} cage adds triangles`);
+  }
+
+  // The catalogue, measured on the ghost: for 202, 203 and 204 the outer raceway is the printed E (Schaeffler medias),
+  // and the cage and pass orders are Bearinx's basic frequency factors FTFF_i, BPFFO and BPFFI (§12).
+  const printed: [string, number, number, number, number][] = [
+    ["202", 30.3, 0.3891, 4.2802, 6.7198],
+    ["203", 35.1, 0.3864, 4.25, 6.75],
+    ["204", 41.5, 0.3897, 4.6765, 7.3235],
+  ];
+  const crossing = (mesh: Float32Array, z: number) => {
+    const out: number[] = [];
+    for (let i = 0; i < mesh.length; i += 9) {
+      const zs = [mesh[i + 2]!, mesh[i + 5]!, mesh[i + 8]!];
+      if (!zs.some((v) => v < z - 1e-6) || !zs.some((v) => v > z + 1e-6)) continue;
+      for (let k = 0; k < 9; k += 3) out.push(Math.hypot(mesh[i + k]!, mesh[i + k + 1]!));
+    }
+    return out;
+  };
+  for (const [size, e, ftf, bpfo, bpfi] of printed) {
+    const b = resolveBearing({ rolling: "roller", nominal: `NU${size}` });
+    assert.ok(!("reason" in b));
+    const comps = bearingComponentMeshes(b, false);
+    const outRace = Math.min(...crossing(comps.outerRace, b.width / 2));
+    const inRace = Math.max(...crossing(comps.innerRace, b.width / 2));
+    assert.ok(Math.abs(2 * outRace - e) < 0.01, `NU${size} ghost outer raceway ${2 * outRace} vs printed E ${e}`);
+    // Measured: the rollers touch both raceways, so Dw is their gap and Dm their sum.
+    const gamma = (outRace - inRace) / (outRace + inRace);
+    const n = b.elementCount;
+    assert.ok(Math.abs((1 - gamma) / 2 - ftf) < 0.002, `NU${size} measured FTF ${(1 - gamma) / 2} vs ${ftf}`);
+    assert.ok(Math.abs((n * (1 - gamma)) / 2 - bpfo) < 0.002, `NU${size} measured BPFO vs ${bpfo}`);
+    assert.ok(Math.abs((n * (1 + gamma)) / 2 - bpfi) < 0.002, `NU${size} measured BPFI vs ${bpfi}`);
+    // The kinematics the row text and Pose read.
+    const kin = bearingKinematics(b);
+    assert.ok(Math.abs(kin.pitchDiameter + b.elementDiameter - e) < 1e-9, `NU${size} Dm = E − Dw`);
+    assert.ok(Math.abs(kin.ftfOrder - ftf) < 0.002, `NU${size} FTF ${kin.ftfOrder} vs Bearinx ${ftf}`);
+    assert.ok(Math.abs(kin.bpfoOrder - bpfo) < 0.002, `NU${size} BPFO ${kin.bpfoOrder} vs Bearinx ${bpfo}`);
+    assert.ok(Math.abs(kin.bpfiOrder - bpfi) < 0.002, `NU${size} BPFI ${kin.bpfiOrder} vs Bearinx ${bpfi}`);
+    console.log(`NU${size}: E ${(2 * outRace).toFixed(4)} (printed ${e}), Dm ${kin.pitchDiameter}, FTF ${kin.ftfOrder.toFixed(4)} (${ftf}), BPFO ${kin.bpfoOrder.toFixed(4)} (${bpfo}), BPFI ${kin.bpfiOrder.toFixed(4)} (${bpfi})`);
+  }
+  // Custom and typed-over sizes keep Dm = (d + D)/2.
+  for (const input of [{ nominal: "custom" }, { nominal: "NU204", bore: 20 }, { nominal: "NU204", elementDiameter: 7.5 }]) {
+    const b = resolveBearing({ rolling: "roller", ...input });
+    assert.ok(!("reason" in b));
+    assert.equal(bearingKinematics(b).pitchDiameter, (b.bore + b.outer) / 2, JSON.stringify(input));
   }
 
   // The part's box and label.

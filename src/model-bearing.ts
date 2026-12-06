@@ -149,11 +149,21 @@ export interface BearingParams {
   elementLength?: number;
   /** Columns of the row that are derived, not read from a catalogue. */
   derived?: readonly string[];
+  /**
+   * Roller bearings: the pitch diameter Dm, mm. A row sized from the table puts it where the catalogue's printed
+   * raceway says (E − Dw or F + Dw); custom or typed-over sizes use (bore + outer) / 2. Balls leave it unset.
+   */
+  pitchDiameter?: number;
+}
+
+/** The pitch diameter Dm: the roller row's printed one, else (bore + outer) / 2. */
+export function bearingPitchDiameter(p: BearingParams): number {
+  return p.pitchDiameter ?? (p.bore + p.outer) * 0.5;
 }
 
 /** Exact precomputed geometric & epicyclic kinematic ratios/orders (§2 B4). */
 export interface BearingKinematics {
-  /** Pitch diameter Dm = (bore + outer) / 2, mm. */
+  /** Pitch diameter Dm, mm: (bore + outer) / 2, or a roller row's printed raceway ∓ Dw. */
   pitchDiameter: number;
   /** Pitch radius Rm = Dm / 2, mm. */
   pitchRadius: number;
@@ -369,9 +379,15 @@ function resolveRoller(input: BearingInput): BearingParams | { reason: string } 
   const typedD = input.elementDiameter !== undefined && input.elementDiameter > 0;
   const elementDiameter = typedD ? input.elementDiameter! : sizedByRow ? row.elementDiameter : Math.round(0.25 * (outer - bore) * 1000) / 1000;
   if (!Number.isFinite(elementDiameter) || elementDiameter < 0.5) return { reason: "Roller diameter must be at least 0.5 mm." };
-  const radialSpan = (outer - bore) * 0.5;
-  if ((radialSpan - elementDiameter) * 0.5 < 0.2 - 1e-6) {
-    const maxD = Math.floor((radialSpan - 0.4) * 1000) / 1000;
+  // The pitch circle: where the catalogue's printed raceway puts it for a row sized from the table (the rollers touch
+  // that raceway), else midway between bore and outer diameter.
+  const printed = sizedByRow && !typedD && row.racewayDiameter !== undefined && (row.raceway === "E" || row.raceway === "F");
+  const pitchDiameter = printed
+    ? row.raceway === "E" ? row.racewayDiameter! - elementDiameter : row.racewayDiameter! + elementDiameter
+    : (bore + outer) * 0.5;
+  const wall = Math.min((pitchDiameter - elementDiameter - bore) * 0.5, (outer - pitchDiameter - elementDiameter) * 0.5);
+  if (wall < 0.2 - 1e-6) {
+    const maxD = Math.floor((Math.min(pitchDiameter - bore, outer - pitchDiameter) - 0.4) * 1000) / 1000;
     return { reason: `Rollers of ${elementDiameter.toFixed(3)} mm leave less than 0.2 mm of ring wall: use at most ${maxD.toFixed(3)} mm.` };
   }
   const elementLength = input.elementLength !== undefined
@@ -386,7 +402,6 @@ function resolveRoller(input: BearingInput): BearingParams | { reason: string } 
     return { reason: `Rollers of ${elementLength.toFixed(3)} mm do not fit the ${width.toFixed(1)} mm width less its ribs and end play: use at most ${(Math.floor(maxL * 1000) / 1000).toFixed(3)} mm.` };
   }
 
-  const pitchDiameter = (bore + outer) * 0.5;
   const maxCaged = Math.floor((Math.PI * pitchDiameter * 0.9) / elementDiameter);
   const maxFull = Math.floor((Math.PI * pitchDiameter) / (elementDiameter + 0.02));
   const maxCount = cage ? maxCaged : maxFull;
@@ -427,6 +442,7 @@ function resolveRoller(input: BearingInput): BearingParams | { reason: string } 
     source: matchesRow ? row.source : "derived",
     form,
     elementLength,
+    pitchDiameter,
     ...(matchesRow && row.derived && row.derived.length > 0 ? { derived: row.derived } : {}),
   };
 }
@@ -498,7 +514,7 @@ export function ringLayout(p: BearingParams): RingLayout {
 /** Precompute all exact geometric & epicyclic kinematic ratios/orders (§2 B4). */
 export function bearingKinematics(p: BearingParams): BearingKinematics {
   const lay = ringLayout(p);
-  const pitchDiameter = (p.bore + p.outer) * 0.5;
+  const pitchDiameter = bearingPitchDiameter(p);
   const gamma = p.elementDiameter / pitchDiameter;
   const cageRatioInner = (1 - gamma) * 0.5;
   const cageRatioOuter = (1 + gamma) * 0.5;
@@ -507,7 +523,7 @@ export function bearingKinematics(p: BearingParams): BearingKinematics {
 
   return {
     pitchDiameter,
-    pitchRadius: lay.pitchR,
+    pitchRadius: pitchDiameter * 0.5,
     ballRadius: lay.ballR,
     grooveRadius: lay.rg,
     innerGrooveBotR: lay.rInBot,
@@ -857,7 +873,7 @@ export function rollerLayout(p: BearingParams): RollerLayout {
   const form = p.form ?? "nu";
   const rBore = p.bore * 0.5;
   const rOut = p.outer * 0.5;
-  const pitchR = (p.bore + p.outer) * 0.25;
+  const pitchR = bearingPitchDiameter(p) * 0.5;
   const rollerR = p.elementDiameter * 0.5;
   const raceIn = pitchR - rollerR;
   const raceOut = pitchR + rollerR;

@@ -361,8 +361,11 @@ was fetched on 2026-12-06 and the numbers are as read there.
 
 Cross-check for 204: NSK prints the inner raceway F = 26.5 mm for NUP204ET7C4
 (https://www.nsk.com/engineering/nup204et7c4-apn.html), and (E − F)/2 = (41.5 − 26.5)/2 = 7.5 mm, the same roller
-diameter. The model puts the pitch circle at (d + D)/2 (B11), so its raceways sit 0.5 mm (204) or less inside the
-printed ones: E 30.5 / 35.0 / 41.0 against 30.3 / 35.1 / 41.5.
+diameter. The model sets the pitch circle from the printed raceway (B11), `Dm = E − Dw`: 24.8 / 28.6 / 34.0, so its
+outer raceways are the printed E 30.3 / 35.1 / 41.5 (at `(d + D)/2` they would have been 30.5 / 35.0 / 41.0), and
+for 204 the inner raceway is NSK's F 26.5. The cage and pass orders then meet Bearinx's factors to 0.0001: FTF
+0.3891 / 0.3864 / 0.3897, BPFO 4.2802 / 4.25 / 4.6765, BPFI 6.7198 / 6.75 / 7.3235. The kernel test
+`roller_rows_meet_the_printed_raceway_and_bearinx_factors` and `src/model-bearing.test.ts` measure these.
 
 Derived against sourced (B12 derivation `Dw = 0.25·(D − d)`, `z = floor(π·Dm·0.8/Dw)`): 202 Dw 5.0 vs 5.5 (−9.1 %),
 z 12 vs 11; 203 Dw 5.75 vs 6.5 (−11.5 %), z 12 vs 11; 204 Dw 6.75 vs 7.5 (−10.0 %), z 12 vs 12. The kernel test
@@ -411,7 +414,9 @@ in these examples are made up; the real ones come from the table.
 All forms below are built about local +Z, base at z = 0, like B3. Contact angle is 0 for every one.
 
 **Cylindrical roller (`rolling: "roller"`).** Plain cylinders of diameter `Dw` and length `Lw`, axes parallel to the
-bearing axis, on the pitch circle. The inner raceway diameter is `F = Dm − Dw` and the outer is `E = Dm + Dw`. The
+bearing axis, on the pitch circle. The inner raceway diameter is `F = Dm − Dw` and the outer is `E = Dm + Dw`. A row
+with a printed raceway sets `Dm` from it (`Dm = E − Dw` or `F + Dw`, §12); a custom or typed-over size (bore, outer
+diameter or `elementDiameter` typed) keeps `Dm = (d + D)/2`. The kinematics and the row text use the same `Dm`. The
 rollers **touch** both raceways, as in B3. Roller ends get a corner radius of about `0.1·Dw`. Ribs are the lips that
 guide the roller ends:
 
