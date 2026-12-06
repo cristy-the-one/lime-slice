@@ -23,12 +23,19 @@
 import rawTable from "../crates/lime-model-occt/data/bearings.json" with { type: "json" };
 
 export type BearingRolling = "ball" | "roller" | "needle";
+/** A cylindrical roller bearing's rib layout (§13 B11). */
+export type RollerForm = "nu" | "nj" | "nup" | "n";
+export const ROLLER_FORMS: readonly RollerForm[] = ["nu", "nj", "nup", "n"];
 export type BearingVariant = "reference" | "print";
 export type BearingShields = "none" | "both";
 
 /** One row of the shared bearing table (`crates/lime-model-occt/data/bearings.json`). */
 export interface BearingRow {
   readonly name: string;
+  /** "ball" or "roller" (§13 B12). */
+  readonly rolling: BearingRolling;
+  /** Roller rows: the forms this size is made in. */
+  readonly forms?: readonly RollerForm[];
   readonly bore: number;
   readonly outer: number;
   /** Shielded (ZZ) width, mm. */
@@ -37,10 +44,25 @@ export interface BearingRow {
   readonly openWidth?: number;
   readonly elementCount: number;
   readonly elementDiameter: number;
+  /** Roller rows: roller length Lw, mm. */
+  readonly elementLength?: number;
+  /** Roller rows: which raceway diameter the catalogue prints, "F" (inner) or "E" (outer). */
+  readonly raceway?: "F" | "E";
+  /** Roller rows: that raceway diameter as printed, mm. */
+  readonly racewayDiameter?: number;
+  /** Columns the catalogue does not publish, derived as §13 B12 says. */
+  readonly derived?: readonly string[];
   readonly source: string;
 }
 
-export const BEARING_TABLE: readonly BearingRow[] = rawTable as readonly BearingRow[];
+/** Every row of the shared table: ball rows, then roller rows. */
+export const ALL_BEARING_ROWS: readonly BearingRow[] = rawTable as readonly BearingRow[];
+
+/** The ball rows (the ball bearing card's sizes). */
+export const BEARING_TABLE: readonly BearingRow[] = ALL_BEARING_ROWS.filter((row) => row.rolling === "ball");
+
+/** The cylindrical roller rows (202–204), each made as NU, NJ, NUP and N. */
+export const ROLLER_BEARING_TABLE: readonly BearingRow[] = ALL_BEARING_ROWS.filter((row) => row.rolling === "roller");
 
 export const BEARING_DESIGNATIONS: readonly string[] = BEARING_TABLE.map((row) => row.name);
 
@@ -53,6 +75,23 @@ export function bearingRow(name: string | undefined): BearingRow | undefined {
   return BEARING_TABLE.find((row) => row.name.toUpperCase() === key);
 }
 
+/** "NU204" read as nu and "204", "N204" as n and "204"; null for a name with no roller prefix. */
+export function rollerDesignation(name: string | undefined): { form: RollerForm; size: string } | null {
+  const trimmed = (name ?? "").trim();
+  for (const [prefix, form] of [["NUP", "nup"], ["NU", "nu"], ["NJ", "nj"], ["N", "n"]] as const) {
+    const rest = trimmed.slice(prefix.length);
+    if (trimmed.slice(0, prefix.length).toUpperCase() === prefix && /^[0-9]+$/.test(rest)) return { form, size: rest };
+  }
+  return null;
+}
+
+/** A roller row by its size ("204") or its designation ("NJ204"), case-insensitive. */
+export function rollerRow(name: string | undefined): BearingRow | undefined {
+  if (!name) return undefined;
+  const size = (rollerDesignation(name)?.size ?? name.trim()).toUpperCase();
+  return ROLLER_BEARING_TABLE.find((row) => row.name.toUpperCase() === size);
+}
+
 /** Derived element diameter when a custom size or unsourced row omits `elementDiameter` (§2 B3). */
 export function derivedBallDiameter(bore: number, outer: number): number {
   return Math.round(0.3 * (outer - bore) * 1000) / 1000;
@@ -62,7 +101,11 @@ export function derivedBallDiameter(bore: number, outer: number): number {
 export interface BearingInput {
   /** Rolling element kind: "ball" (default), "roller", or "needle" (§13 B10). */
   rolling?: string;
-  /** Size name (e.g. "608", "625", "MR85", "6202") or "custom". Defaults to "608". */
+  /** Roller form: "nu" (default), "nj", "nup" or "n". Roller bearings only. */
+  form?: string;
+  /** Roller length Lw, mm. Roller bearings only. */
+  elementLength?: number;
+  /** Size name (e.g. "608", "625", "MR85", "6202", "NU204") or "custom". Defaults to "608" ("NU204" for rollers). */
   nominal?: string;
   /** Bore diameter d, mm. Overrides the table when positive. */
   bore?: number;
@@ -100,11 +143,27 @@ export interface BearingParams {
   elementDiameter: number;
   phase: number;
   source: string;
+  /** Roller bearings: the rib layout. */
+  form?: RollerForm;
+  /** Roller bearings: roller length Lw, mm. */
+  elementLength?: number;
+  /** Columns of the row that are derived, not read from a catalogue. */
+  derived?: readonly string[];
+  /**
+   * Roller bearings: the pitch diameter Dm, mm. A row sized from the table puts it where the catalogue's printed
+   * raceway says (E − Dw or F + Dw); custom or typed-over sizes use (bore + outer) / 2. Balls leave it unset.
+   */
+  pitchDiameter?: number;
+}
+
+/** The pitch diameter Dm: the roller row's printed one, else (bore + outer) / 2. */
+export function bearingPitchDiameter(p: BearingParams): number {
+  return p.pitchDiameter ?? (p.bore + p.outer) * 0.5;
 }
 
 /** Exact precomputed geometric & epicyclic kinematic ratios/orders (§2 B4). */
 export interface BearingKinematics {
-  /** Pitch diameter Dm = (bore + outer) / 2, mm. */
+  /** Pitch diameter Dm, mm: (bore + outer) / 2, or a roller row's printed raceway ∓ Dw. */
   pitchDiameter: number;
   /** Pitch radius Rm = Dm / 2, mm. */
   pitchRadius: number;
@@ -146,12 +205,15 @@ function minRingWall(variant: BearingVariant): number {
 /** Resolve and validate bearing parameters, matching `crates/lime-model-occt/src/tree/part.rs` exactly. */
 export function resolveBearing(input: BearingInput = {}): BearingParams | { reason: string } {
   const rollingStr = (input.rolling ?? "").trim() || "ball";
-  if (rollingStr === "roller" || rollingStr === "needle") {
+  if (rollingStr === "roller") return resolveRoller(input);
+  if (rollingStr === "needle") {
     return { reason: "Roller and needle bearings are not built yet." };
   }
   if (rollingStr !== "ball") {
     return { reason: "Bearing rolling element is ball, roller, or needle." };
   }
+  if ((input.form ?? "").trim().length > 0) return { reason: "form is for roller and needle bearings." };
+  if (input.elementLength !== undefined) return { reason: "elementLength is for roller and needle bearings." };
   const variantStr = (input.variant ?? "").trim() || "reference";
   if (variantStr === "print") {
     return { reason: 'Print-in-place bearings are not available yet. Use variant "reference".' };
@@ -177,6 +239,7 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
   const isCustom = rawNom.toLowerCase() === "custom";
   const row = isCustom ? BEARING_TABLE[0]! : bearingRow(rawNom);
   if (!row) {
+    if (rollerDesignation(rawNom)) return { reason: `${rawNom} is a cylindrical roller bearing: use rolling: roller.` };
     return { reason: `Unknown bearing size "${rawNom}". Pick a standard size (such as 608, 625, MR85, 6202) or custom.` };
   }
 
@@ -260,6 +323,143 @@ export function resolveBearing(input: BearingInput = {}): BearingParams | { reas
   };
 }
 
+/** End play between a roller's end and each rib, mm (§13 B11). */
+export const ROLLER_END_PLAY = 0.05;
+/** The window cage's clearance around each roller, mm. */
+export const ROLLER_CAGE_CLEARANCE = 0.05;
+
+/** The thinnest rib a ring keeps beside the rollers, along the axis, mm. */
+function rollerRibMin(rollerD: number): number {
+  return Math.max(0.3, 0.1 * rollerD);
+}
+
+function isRollerForm(value: string): value is RollerForm {
+  return (ROLLER_FORMS as readonly string[]).includes(value);
+}
+
+/** Resolve a cylindrical roller bearing, matching `build_roller_bearing` in `crates/lime-model-occt/src/tree/part.rs`. */
+function resolveRoller(input: BearingInput): BearingParams | { reason: string } {
+  const variantStr = (input.variant ?? "").trim() || "reference";
+  if (variantStr === "print") {
+    return { reason: 'Print-in-place bearings are not available yet. Use variant "reference".' };
+  }
+  if (variantStr !== "reference") return { reason: "Bearing variant is reference or print." };
+  if (input.clearance !== undefined) {
+    return { reason: "Reference bearings have zero radial clearance; clearance is for the print variant." };
+  }
+  const shieldsStr = (input.shields ?? "").trim();
+  if (shieldsStr.length > 0 && shieldsStr !== "none") return { reason: "Roller bearings have no shields here." };
+  const cage = input.cage ?? true;
+  const phase = input.phase ?? 0;
+  if (!Number.isFinite(phase)) return { reason: "Bearing phase must be a finite angle in degrees." };
+  const formText = (input.form ?? "").trim().toLowerCase();
+  if (formText.length > 0 && !isRollerForm(formText)) return { reason: "A roller bearing's form is nu, nj, nup, or n." };
+  const typedForm = formText.length > 0 ? (formText as RollerForm) : null;
+
+  const rawNom = (input.nominal ?? "").trim() || "NU204";
+  const isCustom = rawNom.toLowerCase() === "custom";
+  const named = isCustom ? null : rollerDesignation(rawNom);
+  const row = isCustom ? ROLLER_BEARING_TABLE[ROLLER_BEARING_TABLE.length - 1] : rollerRow(rawNom);
+  if (!row) {
+    return { reason: `Unknown roller bearing size "${rawNom}". Pick NU202, NU203 or NU204 (or their NJ, NUP and N forms) or custom.` };
+  }
+  if (named && typedForm && named.form !== typedForm) return { reason: `${rawNom} is form ${named.form}; form says ${typedForm}.` };
+  const form: RollerForm = named?.form ?? typedForm ?? "nu";
+
+  const bore = input.bore !== undefined && input.bore > 0 ? input.bore : row.bore;
+  const outer = input.diameter !== undefined && input.diameter > 0 ? input.diameter : row.outer;
+  const width = input.width !== undefined && input.width > 0 ? input.width : row.width;
+  if (!Number.isFinite(bore) || bore < 1 || bore > 300) return { reason: "Bearing bore must be between 1 and 300 mm." };
+  if (!Number.isFinite(outer) || outer < bore + 2 - 1e-9 || outer > 500) {
+    return { reason: `Bearing outer diameter must be at least ${(bore + 2).toFixed(1)} mm and at most 500 mm.` };
+  }
+  if (!Number.isFinite(width) || width < 1.5 || width > 200) return { reason: "Bearing width must be between 1.5 and 200 mm." };
+
+  const sizedByRow = !isCustom && input.bore === undefined && input.diameter === undefined;
+  const typedD = input.elementDiameter !== undefined && input.elementDiameter > 0;
+  const elementDiameter = typedD ? input.elementDiameter! : sizedByRow ? row.elementDiameter : Math.round(0.25 * (outer - bore) * 1000) / 1000;
+  if (!Number.isFinite(elementDiameter) || elementDiameter < 0.5) return { reason: "Roller diameter must be at least 0.5 mm." };
+  // The pitch circle: where the catalogue's printed raceway puts it for a row sized from the table (the rollers touch
+  // that raceway), else midway between bore and outer diameter.
+  const printed = sizedByRow && !typedD && row.racewayDiameter !== undefined && (row.raceway === "E" || row.raceway === "F");
+  const pitchDiameter = printed
+    ? row.raceway === "E" ? row.racewayDiameter! - elementDiameter : row.racewayDiameter! + elementDiameter
+    : (bore + outer) * 0.5;
+  const wall = Math.min((pitchDiameter - elementDiameter - bore) * 0.5, (outer - pitchDiameter - elementDiameter) * 0.5);
+  if (wall < 0.2 - 1e-6) {
+    const maxD = Math.floor((Math.min(pitchDiameter - bore, outer - pitchDiameter) - 0.4) * 1000) / 1000;
+    return { reason: `Rollers of ${elementDiameter.toFixed(3)} mm leave less than 0.2 mm of ring wall: use at most ${maxD.toFixed(3)} mm.` };
+  }
+  const elementLength = input.elementLength !== undefined
+    ? input.elementLength
+    : sizedByRow && !typedD ? (row.elementLength ?? row.elementDiameter) : elementDiameter;
+  if (!Number.isFinite(elementLength) || elementLength < 0.5) return { reason: "Roller length must be at least 0.5 mm." };
+  if (elementLength > 2.5 * elementDiameter + 1e-9) {
+    return { reason: "A roller longer than 2.5 × its diameter is a needle: use rolling: needle." };
+  }
+  const maxL = width - 2 * (rollerRibMin(elementDiameter) + ROLLER_END_PLAY);
+  if (elementLength > maxL + 1e-9) {
+    return { reason: `Rollers of ${elementLength.toFixed(3)} mm do not fit the ${width.toFixed(1)} mm width less its ribs and end play: use at most ${(Math.floor(maxL * 1000) / 1000).toFixed(3)} mm.` };
+  }
+
+  const maxCaged = Math.floor((Math.PI * pitchDiameter * 0.9) / elementDiameter);
+  const maxFull = Math.floor((Math.PI * pitchDiameter) / (elementDiameter + 0.02));
+  const maxCount = cage ? maxCaged : maxFull;
+  const rawCount = input.elementCount !== undefined && input.elementCount > 0
+    ? input.elementCount
+    : sizedByRow && !typedD
+      ? row.elementCount
+      : Math.min(Math.max(Math.floor((Math.PI * pitchDiameter * 0.8) / elementDiameter), 3), Math.max(maxCount, 3));
+  if (!Number.isFinite(rawCount) || Math.abs(rawCount - Math.round(rawCount)) > 1e-9) {
+    return { reason: "Bearing roller count must be a whole number." };
+  }
+  const elementCount = Math.round(rawCount);
+  if (elementCount < 3) return { reason: "A roller bearing needs at least 3 rollers." };
+  if (elementCount > maxCount) {
+    return { reason: `At most ${maxCount} rollers of ${elementDiameter.toFixed(3)} mm fit on a ${pitchDiameter.toFixed(1)} mm pitch circle ${cage ? "with a cage" : "without a cage"}.` };
+  }
+
+  const matchesRow =
+    !isCustom &&
+    Math.abs(bore - row.bore) <= 1e-6 &&
+    Math.abs(outer - row.outer) <= 1e-6 &&
+    Math.abs(width - row.width) <= 1e-6 &&
+    elementCount === row.elementCount &&
+    Math.abs(elementDiameter - row.elementDiameter) <= 1e-6 &&
+    Math.abs(elementLength - (row.elementLength ?? row.elementDiameter)) <= 1e-6;
+  return {
+    name: matchesRow ? `${form.toUpperCase()}${row.name}` : "custom",
+    rolling: "roller",
+    bore,
+    outer,
+    width,
+    variant: "reference",
+    shields: "none",
+    cage,
+    elementCount,
+    elementDiameter,
+    phase,
+    source: matchesRow ? row.source : "derived",
+    form,
+    elementLength,
+    pitchDiameter,
+    ...(matchesRow && row.derived && row.derived.length > 0 ? { derived: row.derived } : {}),
+  };
+}
+
+/** What a roller bearing's form does to the shaft along its axis (§13 B13); null for a ball bearing. */
+export function bearingAxialLine(p: BearingParams): string | null {
+  if (p.rolling !== "roller") return null;
+  if (p.form === "nj") return "Locates the shaft one way.";
+  if (p.form === "nup") return "Locates the shaft both ways.";
+  return "Floats along the shaft: locate the shaft with a ball bearing or a shoulder.";
+}
+
+/** The inner ring's largest radius (its land), which a seat's through bore clears: min(2·land + 1, D − 1). */
+export function innerLandRadius(p: BearingParams): number {
+  return p.rolling === "roller" ? rollerLayout(p).innerLandR : ringLayout(p).rInSh;
+}
+
 /** Exact ring profile dimensions matching `build_bearing` in `crates/lime-model-occt/src/tree/part.rs`. */
 export interface RingLayout {
   rBore: number;
@@ -314,7 +514,7 @@ export function ringLayout(p: BearingParams): RingLayout {
 /** Precompute all exact geometric & epicyclic kinematic ratios/orders (§2 B4). */
 export function bearingKinematics(p: BearingParams): BearingKinematics {
   const lay = ringLayout(p);
-  const pitchDiameter = (p.bore + p.outer) * 0.5;
+  const pitchDiameter = bearingPitchDiameter(p);
   const gamma = p.elementDiameter / pitchDiameter;
   const cageRatioInner = (1 - gamma) * 0.5;
   const cageRatioOuter = (1 + gamma) * 0.5;
@@ -323,7 +523,7 @@ export function bearingKinematics(p: BearingParams): BearingKinematics {
 
   return {
     pitchDiameter,
-    pitchRadius: lay.pitchR,
+    pitchRadius: pitchDiameter * 0.5,
     ballRadius: lay.ballR,
     grooveRadius: lay.rg,
     innerGrooveBotR: lay.rInBot,
@@ -572,9 +772,12 @@ export interface BearingComponentMeshes {
   ball: Float32Array;
   shields: Float32Array | null;
   cage: Float32Array | null;
+  /** The nup roller bearing's loose rib washer. */
+  washer?: Float32Array | null;
 }
 
 export function bearingComponentMeshes(p: BearingParams, coarse = false): BearingComponentMeshes {
+  if (p.rolling === "roller") return rollerComponentMeshes(p, coarse);
   const lay = ringLayout(p);
   const ringSegs = coarse ? 36 : 64;
   const grooveSegs = coarse ? 6 : 10;
@@ -599,13 +802,14 @@ export function bearingComponentMeshes(p: BearingParams, coarse = false): Bearin
 
 /** Combined triangle soup for the Model ghost preview (never asks the engine). */
 export function bearingGhostMesh(p: BearingParams, coarse = false): Float32Array {
-  const lay = ringLayout(p);
+  const lay = p.rolling === "roller" ? rollerLayout(p) : ringLayout(p);
   const comps = bearingComponentMeshes(p, coarse);
   const totalLen =
     comps.innerRace.length +
     comps.outerRace.length +
     comps.ball.length * p.elementCount +
     (comps.shields ? comps.shields.length : 0) +
+    (comps.washer ? comps.washer.length : 0) +
     (comps.cage ? comps.cage.length : 0);
   const out = new Float32Array(totalLen);
   let off = 0;
@@ -616,6 +820,10 @@ export function bearingGhostMesh(p: BearingParams, coarse = false): Float32Array
   if (comps.shields) {
     out.set(comps.shields, off);
     off += comps.shields.length;
+  }
+  if (comps.washer) {
+    out.set(comps.washer, off);
+    off += comps.washer.length;
   }
   if (comps.cage) {
     out.set(comps.cage, off);
@@ -637,3 +845,181 @@ export function bearingGhostMesh(p: BearingParams, coarse = false): Float32Array
   }
   return out;
 }
+
+/** Exact roller ring, rib and roller layout matching `roller_layout` in `crates/lime-model-occt/src/tree/part.rs`. */
+export interface RollerLayout {
+  rBore: number;
+  rOut: number;
+  pitchR: number;
+  rollerR: number;
+  halfL: number;
+  corner: number;
+  /** Inner raceway radius F/2 = (Dm − Dw)/2. */
+  raceIn: number;
+  /** Outer raceway radius E/2 = (Dm + Dw)/2. */
+  raceOut: number;
+  ribH: number;
+  /** Where the ribs start, from the mid-plane: Lw/2 plus the end play. */
+  zRace: number;
+  chamfer: number;
+  halfW: number;
+  outerRibs: number;
+  innerRibs: number;
+  washer: boolean;
+  innerLandR: number;
+}
+
+export function rollerLayout(p: BearingParams): RollerLayout {
+  const form = p.form ?? "nu";
+  const rBore = p.bore * 0.5;
+  const rOut = p.outer * 0.5;
+  const pitchR = bearingPitchDiameter(p) * 0.5;
+  const rollerR = p.elementDiameter * 0.5;
+  const raceIn = pitchR - rollerR;
+  const raceOut = pitchR + rollerR;
+  const halfW = p.width * 0.5;
+  const halfL = (p.elementLength ?? p.elementDiameter) * 0.5;
+  const zRace = halfL + ROLLER_END_PLAY;
+  const chamfer = Math.min(
+    Math.max(0.1, Math.min(0.3, 0.04 * p.width)),
+    (raceIn - rBore) * 0.2,
+    (rOut - raceOut) * 0.2,
+    (halfW - zRace) * 0.5,
+  );
+  const ribH = 0.25 * p.elementDiameter;
+  const outerRibs = form === "n" ? 0 : 2;
+  const innerRibs = form === "nu" ? 0 : form === "n" ? 2 : 1;
+  const washer = form === "nup";
+  const innerLandR = innerRibs > 0 || washer ? raceIn + ribH : raceIn;
+  return { rBore, rOut, pitchR, rollerR, halfL, corner: 0.1 * p.elementDiameter, raceIn, raceOut, ribH, zRace, chamfer, halfW, outerRibs, innerRibs, washer, innerLandR };
+}
+
+/** The window cage matching `roller_cage_layout`: a tube 0.3·Dw thick on the pitch circle, one window per roller. */
+export interface RollerCageLayout {
+  rIn: number;
+  rOut: number;
+  zHalf: number;
+  windowR: number;
+  windowHalfL: number;
+}
+
+export function rollerCageLayout(lay: RollerLayout): RollerCageLayout {
+  const t = 0.3 * 2 * lay.rollerR;
+  const windowHalfL = lay.halfL + ROLLER_CAGE_CLEARANCE;
+  const sideRoom = lay.halfW - windowHalfL;
+  return {
+    rIn: lay.pitchR - t * 0.5,
+    rOut: lay.pitchR + t * 0.5,
+    zHalf: lay.halfW - Math.min(0.1, sideRoom / 3),
+    windowR: lay.rollerR + ROLLER_CAGE_CLEARANCE,
+    windowHalfL,
+  };
+}
+
+/** The outer ring's (r, z) profile, z from the base (z = 0), as `roller_outer_profile`. */
+export function rollerOuterProfile(lay: RollerLayout): [number, number][] {
+  const { halfW: hw, chamfer: c } = lay;
+  const pts: [number, number][] = lay.outerRibs === 2
+    ? [
+        [lay.raceOut - lay.ribH, -hw], [lay.rOut - c, -hw], [lay.rOut, -hw + c], [lay.rOut, hw - c], [lay.rOut - c, hw],
+        [lay.raceOut - lay.ribH, hw], [lay.raceOut - lay.ribH, lay.zRace], [lay.raceOut, lay.zRace], [lay.raceOut, -lay.zRace],
+        [lay.raceOut - lay.ribH, -lay.zRace],
+      ]
+    : [[lay.raceOut, -hw], [lay.rOut - c, -hw], [lay.rOut, -hw + c], [lay.rOut, hw - c], [lay.rOut - c, hw], [lay.raceOut, hw]];
+  return pts.map(([r, z]) => [r, z + hw]);
+}
+
+/** The inner ring's (r, z) profile, z from the base, as `roller_inner_profile`. */
+export function rollerInnerProfile(lay: RollerLayout): [number, number][] {
+  const { halfW: hw, chamfer: c } = lay;
+  const rib = lay.raceIn + lay.ribH;
+  const top = lay.washer ? lay.zRace : hw;
+  const pts: [number, number][] = [[lay.rBore + c, -hw]];
+  if (lay.innerRibs >= 1) pts.push([rib, -hw], [rib, -lay.zRace], [lay.raceIn, -lay.zRace]);
+  else pts.push([lay.raceIn, -hw]);
+  if (lay.innerRibs === 2) pts.push([lay.raceIn, lay.zRace], [rib, lay.zRace], [rib, hw]);
+  else pts.push([lay.raceIn, top]);
+  pts.push([lay.rBore + c, top], [lay.rBore, top - c], [lay.rBore, -hw + c]);
+  return pts.map(([r, z]) => [r, z + hw]);
+}
+
+/** The nup loose rib washer's (r, z) profile, z from the base, as `roller_washer_profile`. */
+export function rollerWasherProfile(lay: RollerLayout): [number, number][] {
+  const c = lay.chamfer;
+  const rib = lay.raceIn + lay.ribH;
+  const pts: [number, number][] = [[lay.rBore, lay.zRace], [rib, lay.zRace], [rib, lay.halfW], [lay.rBore + c, lay.halfW], [lay.rBore, lay.halfW - c]];
+  return pts.map(([r, z]) => [r, z + lay.halfW]);
+}
+
+/** One roller about its own axis, centred on z = 0, with the corner radius at both ends. */
+function rollerProfile(lay: RollerLayout, arcSteps: number): [number, number][] {
+  const { rollerR: rr, halfL: hl, corner: rho } = lay;
+  const pts: [number, number][] = [[0, -hl], [rr - rho, -hl]];
+  for (let i = 1; i < arcSteps; i++) {
+    const a = -Math.PI / 2 + (Math.PI / 2) * (i / arcSteps);
+    pts.push([rr - rho + rho * Math.cos(a), -hl + rho + rho * Math.sin(a)]);
+  }
+  pts.push([rr, -hl + rho], [rr, hl - rho]);
+  for (let i = 1; i < arcSteps; i++) {
+    const a = (Math.PI / 2) * (i / arcSteps);
+    pts.push([rr - rho + rho * Math.cos(a), hl - rho + rho * Math.sin(a)]);
+  }
+  pts.push([rr - rho, hl], [0, hl]);
+  return pts;
+}
+
+/** Angle from a window's centre to where its grown circle crosses radius r (law of cosines). */
+function windowHalfAngle(r: number, pitchR: number, windowR: number): number {
+  const c = (r * r + pitchR * pitchR - windowR * windowR) / (2 * r * pitchR);
+  return Math.acos(Math.max(-1, Math.min(1, c)));
+}
+
+/** The window cage's ghost: two side rings and a bar between each pair of windows. */
+function buildWindowCageMesh(p: BearingParams, lay: RollerLayout, cl: RollerCageLayout, ringSegs: number): Float32Array {
+  const zMid = lay.halfW;
+  const low = buildRevolvedMesh([[cl.rIn, zMid - cl.zHalf], [cl.rOut, zMid - cl.zHalf], [cl.rOut, zMid - cl.windowHalfL], [cl.rIn, zMid - cl.windowHalfL]], ringSegs);
+  const high = buildRevolvedMesh([[cl.rIn, zMid + cl.windowHalfL], [cl.rOut, zMid + cl.windowHalfL], [cl.rOut, zMid + cl.zHalf], [cl.rIn, zMid + cl.zHalf]], ringSegs);
+  const tris: number[] = [];
+  const pushQuad = (a: number[], b: number[], c: number[], d: number[]) => {
+    tris.push(...a, ...b, ...c, ...a, ...c, ...d);
+  };
+  const pt = (r: number, ang: number, z: number) => [r * Math.cos(ang), r * Math.sin(ang), z];
+  const z0 = zMid - cl.windowHalfL;
+  const z1 = zMid + cl.windowHalfL;
+  const phaseRad = (p.phase * Math.PI) / 180;
+  const pitchRad = (2 * Math.PI) / p.elementCount;
+  const aIn = windowHalfAngle(cl.rIn, lay.pitchR, cl.windowR);
+  const aOut = windowHalfAngle(cl.rOut, lay.pitchR, cl.windowR);
+  const subSegs = 3;
+  for (let i = 0; i < p.elementCount; i++) {
+    const base = phaseRad + i * pitchRad;
+    const inS = base + aIn, inE = base + pitchRad - aIn;
+    const outS = base + aOut, outE = base + pitchRad - aOut;
+    if (inE - inS <= 1e-4 || outE - outS <= 1e-4) continue;
+    for (let s = 0; s < subSegs; s++) {
+      const i0 = inS + ((inE - inS) * s) / subSegs, i1 = inS + ((inE - inS) * (s + 1)) / subSegs;
+      const o0 = outS + ((outE - outS) * s) / subSegs, o1 = outS + ((outE - outS) * (s + 1)) / subSegs;
+      pushQuad(pt(cl.rOut, o0, z0), pt(cl.rOut, o1, z0), pt(cl.rOut, o1, z1), pt(cl.rOut, o0, z1));
+      pushQuad(pt(cl.rIn, i1, z0), pt(cl.rIn, i0, z0), pt(cl.rIn, i0, z1), pt(cl.rIn, i1, z1));
+    }
+    pushQuad(pt(cl.rIn, inS, z0), pt(cl.rOut, outS, z0), pt(cl.rOut, outS, z1), pt(cl.rIn, inS, z1));
+    pushQuad(pt(cl.rOut, outE, z0), pt(cl.rIn, inE, z0), pt(cl.rIn, inE, z1), pt(cl.rOut, outE, z1));
+  }
+  const out = new Float32Array(low.length + high.length + tris.length);
+  out.set(low, 0);
+  out.set(high, low.length);
+  out.set(tris, low.length + high.length);
+  return out;
+}
+
+function rollerComponentMeshes(p: BearingParams, coarse: boolean): BearingComponentMeshes {
+  const lay = rollerLayout(p);
+  const ringSegs = coarse ? 36 : 64;
+  const innerRace = buildRevolvedMesh(rollerInnerProfile(lay), ringSegs);
+  const outerRace = buildRevolvedMesh(rollerOuterProfile(lay), ringSegs);
+  const washer = lay.washer ? buildRevolvedMesh(rollerWasherProfile(lay), ringSegs) : null;
+  const ball = buildRevolvedMesh(rollerProfile(lay, coarse ? 2 : 4), coarse ? 16 : 24);
+  const cage = p.cage ? buildWindowCageMesh(p, lay, rollerCageLayout(lay), ringSegs) : null;
+  return { innerRace, outerRace, ball, shields: null, cage, washer };
+}
+

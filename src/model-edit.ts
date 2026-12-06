@@ -412,6 +412,8 @@ function shapeChoices(spec: PrimitiveSpec): Pick<EditPanel, "flats" | "boreShape
     const bearingRes = partKind === "bearing"
       ? resolveBearing({
           rolling: spec.rolling,
+          form: spec.form,
+          elementLength: spec.elementLength,
           nominal: spec.nominal,
           bore: spec.bore,
           diameter: spec.diameter,
@@ -647,6 +649,8 @@ function sizeFields(spec: PrimitiveSpec): Record<string, number> {
       if (kind === "bearing") {
         const res = resolveBearing({
           rolling: spec.rolling,
+          form: spec.form,
+          elementLength: spec.elementLength,
           nominal: spec.nominal,
           bore: spec.bore,
           diameter: spec.diameter,

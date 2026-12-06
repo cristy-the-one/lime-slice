@@ -7,9 +7,10 @@ import { plainModelError } from "../../src/app/model-error.ts";
 import { ID_MATRIX } from "../../src/mesh-place.ts";
 import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
-import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
+import { askedTurn, gearOf, partSpec, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
-import { bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
+import { bearingAxialLine, bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
+import { bearingRowText } from "../../src/model-part.ts";
 import { droppedSpringLines, seatedSpringMesh, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
 import { springRootAt, type SpringParams } from "../../src/model-spring.ts";
 import { springExportRoot, springExportRows, type SpringExportRow } from "../../src/pose-export.ts";
@@ -1576,6 +1577,8 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
   if (kind === "part" && typed.partKind === "bearing") {
     const resolved = resolveBearing({
       rolling: typed.rolling,
+      form: typed.form,
+      elementLength: typed.elementLength,
       nominal: typed.nominal,
       bore: typed.bore,
       diameter: typed.diameter,
@@ -1608,6 +1611,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
           cage: resolved.cage,
           elementCount: resolved.elementCount,
           elementDiameter: resolved.elementDiameter,
+          ...(resolved.rolling === "roller" ? { form: resolved.form, elementLength: resolved.elementLength, axial: bearingAxialLine(resolved) } : {}),
           pitchDiameter: kin.pitchDiameter,
           gamma: kin.gamma,
           cageRatioInner: kin.cageRatioInner,
@@ -1618,6 +1622,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
           bpfiOrder: kin.bpfiOrder,
           bsfOrder: kin.bsfOrder,
           source: resolved.source,
+          text: bearingRowText(partSpec(typed)),
         },
       };
     }

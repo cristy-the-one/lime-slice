@@ -242,6 +242,12 @@ pub struct Solid {
     /// Rolling element kind: "ball" (default), "roller", or "needle".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rolling: Option<String>,
+    /// Roller bearing form: "nu" (default), "nj", "nup", or "n" (§13 B11). Refused for a ball bearing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<String>,
+    /// Roller length, mm. Table default when absent. Refused for a ball bearing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element_length: Option<f64>,
     /// Bearing variant: "reference" (default) or "print".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
