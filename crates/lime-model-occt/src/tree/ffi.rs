@@ -67,6 +67,11 @@ extern "C" {
         turn: *const f64,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
+    pub(super) fn lime_tree_compound(
+        shapes: *const *const RawShape,
+        count: c_int,
+        error: *mut *mut c_char,
+    ) -> *mut RawShape;
     pub(super) fn lime_tree_read_step(path: *const c_char, error: *mut *mut c_char) -> *mut RawShape;
     pub(super) fn lime_tree_read_brep(
         data: *const u8,

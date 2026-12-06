@@ -237,6 +237,29 @@ pub struct Solid {
     /// Optional typed spring rate, N/mm. Absent reports the spring-steel rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<f64>,
+    // --- A ball bearing (docs/plan-bearings.md). `nominal` is the size name (e.g. "608") or "custom";
+    // `bore`, `diameter` (outer), and `height` (width override) reuse existing fields.
+    /// Bearing variant: "reference" (default) or "print".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+    /// Bearing shields: "none" (default) or "both".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shields: Option<String>,
+    /// Whether the bearing includes a ball retainer cage. True when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cage: Option<bool>,
+    /// Number of rolling balls. Table default when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balls: Option<f64>,
+    /// Ball diameter, mm. Table default when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ball_diameter: Option<f64>,
+    /// Print-in-place radial clearance per side, mm (print variant only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clearance: Option<f64>,
+    /// Ball/cage orbit phase in degrees (default 0; used by frame exports).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<f64>,
 }
 
 /// Accepts null, "free" (meaning use freeLength -> None), or a number in mm.

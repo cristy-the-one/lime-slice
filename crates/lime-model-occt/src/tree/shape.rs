@@ -118,6 +118,13 @@ impl Shape {
         }
     }
 
+    /// Combines multiple disjoint solids into one multi-solid compound without fusing them.
+    pub(super) fn compound(parts: &[&Shape]) -> Result<Shape, String> {
+        let raw: Vec<*const RawShape> = parts.iter().map(|s| s.raw()).collect();
+        let count = c_int::try_from(raw.len()).map_err(|_| "Too many solids in compound.".to_string())?;
+        Shape::made(|error| unsafe { super::ffi::lime_tree_compound(raw.as_ptr(), count, error) })
+    }
+
     /// --- Split to print. Each solid of this shape on its own, at most 24.
     pub(super) fn solids(&self) -> Result<Vec<Shape>, String> {
         self.solids_up_to(24, "More solids than a partition makes")

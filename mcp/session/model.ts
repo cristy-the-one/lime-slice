@@ -9,6 +9,7 @@ import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";
 import { askedTurn, gearOf, solidNewRoot, sphereTurnRefusal, type PrimitiveSpec } from "../../src/model-primitive.ts";
 import { resolveSpring, springReplyNote } from "../../src/model-spring.ts";
+import { bearingKinematics, resolveBearing } from "../../src/model-bearing.ts";
 import { droppedSpringLines, seatedSpringMesh, followSpringsTurn, solveSprings, springContactShape, springLaterSteps, springMeshForLength, SpringMeshCache, springParamsOfTree, springReply, springSeatDepth, springSolidWords, touchedSprings, type SolvedSpring } from "../../src/pose-springs.ts";
 import { springRootAt, type SpringParams } from "../../src/model-spring.ts";
 import { springExportRoot, springExportRows, type SpringExportRow } from "../../src/pose-export.ts";
@@ -1564,6 +1565,53 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
           printLength: sizing.printLength,
         },
         note: springReplyNote(obj.name, params, sizing),
+      };
+    }
+  }
+  if (kind === "part" && typed.partKind === "bearing") {
+    const resolved = resolveBearing({
+      nominal: typed.nominal,
+      bore: typed.bore,
+      diameter: typed.diameter,
+      width: typed.height > 0 ? typed.height : undefined,
+      variant: typed.variant,
+      shields: typed.shields,
+      cage: typed.cage,
+      balls: typed.balls,
+      ballDiameter: typed.ballDiameter,
+      clearance: typed.clearance,
+      phase: typed.phase,
+    });
+    if (!("reason" in resolved)) {
+      const kin = bearingKinematics(resolved);
+      return {
+        ok: true,
+        object: obj.id,
+        name: obj.name,
+        fingerprint: obj.solid?.fingerprint ?? null,
+        bounds: obj.solid?.bounds ?? null,
+        frame: "part",
+        bearing: {
+          name: resolved.name,
+          bore: resolved.bore,
+          outer: resolved.outer,
+          width: resolved.width,
+          variant: resolved.variant,
+          shields: resolved.shields,
+          cage: resolved.cage,
+          balls: resolved.balls,
+          ballDiameter: resolved.ballDiameter,
+          pitchDiameter: kin.pitchDiameter,
+          gamma: kin.gamma,
+          cageRatioInner: kin.cageRatioInner,
+          cageRatioOuter: kin.cageRatioOuter,
+          ballSpinRatio: kin.ballSpinRatio,
+          ftfOrder: kin.ftfOrder,
+          bpfoOrder: kin.bpfoOrder,
+          bpfiOrder: kin.bpfiOrder,
+          bsfOrder: kin.bsfOrder,
+          source: resolved.source,
+        },
       };
     }
   }

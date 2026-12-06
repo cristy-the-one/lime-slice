@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import {
+  BEARING_TABLE,
+  bearingComponentMeshes,
+  bearingFrequencies,
+  bearingGhostMesh,
+  bearingKinematics,
+  bearingRow,
+  derivedBallDiameter,
+  resolveBearing,
+} from "./model-bearing.ts";
+import { bearingRowText, partFrom, partLabel, partProblem, resolvedPart } from "./model-part.ts";
+
+// 1. Shared table (`crates/lime-model-occt/data/bearings.json`): all 25 rows resolve cleanly with sources.
+assert.equal(BEARING_TABLE.length, 25, "20 horology rows + 6000, 6001, 6200, 6201, 6202");
+let maxDerivedErr = 0;
+for (const row of BEARING_TABLE) {
+  assert.ok(row.source.length > 0, `${row.name} must name its catalogue source`);
+  const openRes = resolveBearing({ nominal: row.name, shields: "none" });
+  assert.ok(!("reason" in openRes), `${row.name} open should resolve: ${"reason" in openRes ? openRes.reason : ""}`);
+  assert.equal(openRes.width, row.openWidth ?? row.width, `${row.name} open width`);
+
+  const zzRes = resolveBearing({ nominal: row.name, shields: "both" });
+  assert.ok(!("reason" in zzRes), `${row.name} ZZ should resolve`);
+  assert.equal(zzRes.width, row.width, `${row.name} shielded ZZ width`);
+
+  const kin = bearingKinematics(openRes);
+  assert.ok(kin.gamma > 0 && kin.gamma < 1, `${row.name} gamma in (0, 1)`);
+  assert.ok(Math.abs(kin.cageRatioInner + kin.cageRatioOuter - 1) < 1e-12);
+  assert.ok(Math.abs(kin.bpfoOrder + kin.bpfiOrder - row.balls) < 1e-12);
+
+  // Track derived ball size error vs catalogue (§2 B3)
+  const derived = derivedBallDiameter(row.bore, row.outer);
+  maxDerivedErr = Math.max(maxDerivedErr, Math.abs(derived - row.ballDiameter) / row.ballDiameter);
+}
+console.log(`derived ball diameter max relative error across 25 sourced rows: ${(maxDerivedErr * 100).toFixed(1)}%`);
+
+// 2. 608 exact kinematics & orders (§2 B4).
+{
+  const b608 = resolveBearing({ nominal: "608" });
+  assert.ok(!("reason" in b608));
+  const kin = bearingKinematics(b608);
+  assert.equal(kin.pitchDiameter, 15);
+  assert.equal(kin.pitchRadius, 7.5);
+  const g = 3.969 / 15;
+  assert.ok(Math.abs(kin.gamma - g) < 1e-12);
+  assert.ok(Math.abs(kin.ftfOrder - (1 - g) / 2) < 1e-12);
+  assert.ok(Math.abs(kin.bpfoOrder - 3.5 * (1 - g)) < 1e-12);
+  assert.ok(Math.abs(kin.bpfiOrder - 3.5 * (1 + g)) < 1e-12);
+  assert.ok(Math.abs(kin.bsfOrder - (15 / (2 * 3.969)) * (1 - g * g)) < 1e-12);
+
+  // Verify exact zero-slip rolling at arbitrary inner & outer angular speeds
+  for (const [wi, wo] of [[10, 0], [0, 10], [15, -7]]) {
+    const f = bearingFrequencies(b608, kin, wi, wo);
+    const wBallWorld = f.cageOmega + f.ballSpinOmega;
+    const vInRace = wi * (kin.pitchRadius - kin.ballRadius);
+    const vInBall = f.cageOmega * kin.pitchRadius - wBallWorld * kin.ballRadius;
+    const vOutRace = wo * (kin.pitchRadius + kin.ballRadius);
+    const vOutBall = f.cageOmega * kin.pitchRadius + wBallWorld * kin.ballRadius;
+    assert.ok(Math.abs(vInBall - vInRace) < 1e-12, "zero slip at inner groove");
+    assert.ok(Math.abs(vOutBall - vOutRace) < 1e-12, "zero slip at outer groove");
+  }
+
+  // Row text format matches §2 B4
+  const text = bearingRowText({ partKind: "bearing", nominal: "608", height: 0 });
+  assert.ok(text.includes("608 · 8 × 22 × 7 · 7 balls ⌀3.969 · pitch ⌀15 · cage 0.37× shaft · BPFO 2.57× · BPFI 4.43×"), text);
+}
+
+// 3. Open width vs shielded width (D2: 683 is 2 mm open, 3 mm shielded).
+{
+  assert.equal(bearingRow("mr104")?.name, "MR104");
+  const open683 = resolveBearing({ nominal: "683", shields: "none" });
+  const zz683 = resolveBearing({ nominal: "683", shields: "both" });
+  assert.ok(!("reason" in open683) && !("reason" in zz683));
+  assert.equal(open683.width, 2);
+  assert.equal(zz683.width, 3);
+}
+
+// 4. Refusals match kernel sentences (§2 B3).
+{
+  const unknown = resolveBearing({ nominal: "9999" });
+  assert.ok("reason" in unknown && unknown.reason.includes("Unknown bearing size"));
+
+  const printVar = resolveBearing({ nominal: "608", variant: "print" });
+  assert.ok("reason" in printVar && printVar.reason.includes("Print-in-place bearings are not available yet"));
+
+  const clearRef = resolveBearing({ nominal: "608", clearance: 0.2 });
+  assert.ok("reason" in clearRef && clearRef.reason.includes("zero radial clearance"));
+
+  const tooMany = resolveBearing({ nominal: "608", balls: 20 });
+  assert.ok("reason" in tooMany && tooMany.reason.includes("At most"));
+
+  const bigBall = resolveBearing({ nominal: "608", ballDiameter: 6.8 });
+  assert.ok("reason" in bigBall && bigBall.reason.includes("ring wall"));
+}
+
+// 5. TypeScript ghost mesher matches exact kernel envelope (D×D×W) & ball-to-groove contact within chord tolerance.
+for (const name of ["608", "6202", "683"]) {
+  const b = resolveBearing({ nominal: name, shields: "none" });
+  assert.ok(!("reason" in b));
+  const kin = bearingKinematics(b);
+  const comps = bearingComponentMeshes(b, false);
+  assert.ok(comps.innerRace.length > 0 && comps.innerRace.length % 9 === 0);
+  assert.ok(comps.outerRace.length > 0 && comps.outerRace.length % 9 === 0);
+  assert.ok(comps.ball.length > 0 && comps.ball.length % 9 === 0);
+  assert.equal(comps.shields, null);
+
+  const mesh = bearingGhostMesh(b, false);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  let closestIn = Infinity, closestOut = Infinity;
+  for (let i = 0; i < mesh.length; i += 3) {
+    const x = mesh[i]!, y = mesh[i + 1]!, z = mesh[i + 2]!;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    if (Math.abs(z - b.width / 2) < 0.05) {
+      const r = Math.hypot(x, y);
+      closestIn = Math.min(closestIn, Math.abs(r - kin.innerGrooveBotR));
+      closestOut = Math.min(closestOut, Math.abs(r - kin.outerGrooveBotR));
+    }
+  }
+  const halfD = b.outer / 2;
+  // Chord tolerance at 64 radial segments: R*(1 - cos(π/64)) <= 0.022 mm for R <= 17.5 mm
+  assert.ok(Math.abs(minX - (-halfD)) < 0.03 && Math.abs(maxX - halfD) < 0.03, `${name} X bounds`);
+  assert.ok(Math.abs(minY - (-halfD)) < 0.03 && Math.abs(maxY - halfD) < 0.03, `${name} Y bounds`);
+  assert.ok(Math.abs(minZ - 0) < 1e-5 && Math.abs(maxZ - b.width) < 1e-5, `${name} Z bounds`);
+  assert.ok(closestIn < 0.01, `${name} ghost inner groove contact ${closestIn}`);
+  assert.ok(closestOut < 0.01, `${name} ghost outer groove contact ${closestOut}`);
+}
+
+// 6. Native Part integration (`src/model-part.ts`).
+{
+  assert.equal(partProblem({ partKind: "bearing", nominal: "608", height: 0 }), null);
+  assert.ok(partProblem({ partKind: "nut", balls: 7, height: 0 })?.includes("ball bearing"));
+  const resolved = resolvedPart({ partKind: "bearing", nominal: "608", height: 0 });
+  assert.ok(resolved !== null);
+  assert.deepEqual(resolved.min, [-11, -11, 0]);
+  assert.deepEqual(resolved.max, [11, 11, 7]);
+  assert.equal(partLabel({ partKind: "bearing", nominal: "608", height: 0 }), "Bearing 608 (8×22×7)");
+
+  const parsed = partFrom({ partKind: "bearing", nominal: "683", shields: "both", cage: false, phase: 15 });
+  assert.ok(!("reason" in parsed));
+  assert.equal(parsed.fields.partKind, "bearing");
+  assert.equal(parsed.fields.shields, "both");
+  assert.equal(parsed.fields.cage, false);
+  assert.equal(parsed.fields.phase, 15);
+}
+
+console.log("model-bearing.test.ts: all assertions passed");

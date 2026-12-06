@@ -833,6 +833,36 @@ LimeShape* lime_tree_spring(
     }
 }
 
+/// Combines `count` shapes into one multi-solid compound without fusing them (docs/plan-bearings.md §2 B3).
+LimeShape* lime_tree_compound(const LimeShape* const* shapes, int count, char** error) {
+    try {
+        LIME_CATCH_FAULTS;
+        if (shapes == nullptr || count <= 0) {
+            set_error(error, "A compound needs at least one solid.");
+            return nullptr;
+        }
+        TopoDS_Compound comp;
+        BRep_Builder builder;
+        builder.MakeCompound(comp);
+        double volume = 0.0;
+        for (int i = 0; i < count; ++i) {
+            if (shapes[i] == nullptr || shapes[i]->held.shape.IsNull()) {
+                set_error(error, "A compound cannot hold an empty solid.");
+                return nullptr;
+            }
+            builder.Add(comp, shapes[i]->held.shape);
+            volume += shapes[i]->held.volume;
+        }
+        return adopt(comp, volume, "Open CASCADE did not build the compound", error, nullptr).release();
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
 LimeShape* lime_tree_read_step(const char* path, char** error) {
     try {
         LIME_CATCH_FAULTS;

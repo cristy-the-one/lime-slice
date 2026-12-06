@@ -10,8 +10,11 @@
 //!
 //! Pulleys: a GT2 pulley (section 5.1) and a V-belt pulley (section 5.2, ISO 4183 narrow sections SPZ, SPA, SPB, SPC).
 
+use std::sync::OnceLock;
+use serde::Deserialize;
+
 use super::ffi::{lime_tree_boolean, lime_tree_spring};
-use super::ops::{BooleanOp, Op, Primitive, Solid};
+use super::ops::{BooleanOp, Op, Primitive, ProfileLoop, ProfileSegment, Solid};
 use super::shape::Shape;
 
 /// A cut that must break a face extends this far past it. Boolean clearance, not a standard size.
@@ -394,6 +397,7 @@ enum Kind {
     Plate,
     Bracket,
     Spring,
+    Bearing,
 }
 
 impl Kind {
@@ -403,6 +407,7 @@ impl Kind {
             Kind::Socket => "ISO 4762 socket head cap screw table",
             Kind::Hex => "ISO 4017 hex head screw table",
             Kind::Washer => "ISO 7089 washer table",
+            Kind::Bearing => "bearing table",
             Kind::Spacer | Kind::Shaft | Kind::Collar | Kind::Heat | Kind::Plate | Kind::Bracket | Kind::Gt2 | Kind::V | Kind::Spring => "part",
         }
     }
@@ -446,7 +451,8 @@ fn kind_of(solid: &Solid) -> Result<Kind, String> {
         Some("gt2") => Ok(Kind::Gt2),
         Some("v") => Ok(Kind::V),
         Some("spring") => Ok(Kind::Spring),
-        _ => Err("A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, v, or spring.".into()),
+        Some("bearing") => Ok(Kind::Bearing),
+        _ => Err("A part needs a kind: nut, socket, hex, washer, spacer, shaft, collar, heat-set, plate, bracket, gt2, v, spring, or bearing.".into()),
     }
 }
 
@@ -645,7 +651,64 @@ fn refuse_spring(solid: &Solid) -> Result<(), String> {
     Ok(())
 }
 
+fn refuse_bearing(solid: &Solid) -> Result<(), String> {
+    if solid.length.is_some() {
+        return Err("A ball bearing's width is its height.".into());
+    }
+    if solid.allowance.is_some() {
+        return Err("A ball bearing has no allowance.".into());
+    }
+    if set_positive(solid.head_diameter) {
+        return Err("Only a socket screw takes a head diameter.".into());
+    }
+    if set_positive(solid.head_height) {
+        return Err("Only a socket screw takes a head height.".into());
+    }
+    if set_positive(solid.socket_depth) {
+        return Err("Only a socket screw takes a socket depth.".into());
+    }
+    if solid.hollow.is_some() {
+        return Err("Only a spacer is hollow or solid.".into());
+    }
+    if text_set(&solid.fit) {
+        return Err("Only a shaft takes a fit.".into());
+    }
+    if text_set(&solid.article) {
+        return Err("Only a heat-set boss takes an article.".into());
+    }
+    if set_positive(solid.taper) {
+        return Err("Only a heat-set boss takes a taper.".into());
+    }
+    if solid.set_screw.is_some() {
+        return Err("Only a collar takes a set screw.".into());
+    }
+    Ok(())
+}
+
 fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
+    if !matches!(kind, Kind::Bearing) {
+        if text_set(&solid.variant) {
+            return Err("Only a ball bearing takes a variant.".into());
+        }
+        if text_set(&solid.shields) {
+            return Err("Only a ball bearing takes shields.".into());
+        }
+        if solid.cage.is_some() {
+            return Err("Only a ball bearing takes a cage.".into());
+        }
+        if solid.balls.is_some() {
+            return Err("Only a ball bearing takes a ball count.".into());
+        }
+        if solid.ball_diameter.is_some() {
+            return Err("Only a ball bearing takes a ball diameter.".into());
+        }
+        if solid.clearance.is_some() {
+            return Err("Only a ball bearing takes a clearance.".into());
+        }
+        if solid.phase.is_some() {
+            return Err("Only a ball bearing takes a phase.".into());
+        }
+    }
     if !matches!(kind, Kind::Spring) {
         if solid.wire.is_some() {
             return Err("Only a spring takes a wire diameter.".into());
@@ -698,6 +761,9 @@ fn refuse_stray(solid: &Solid, kind: Kind) -> Result<(), String> {
     }
     if matches!(kind, Kind::Spring) {
         return refuse_spring(solid);
+    }
+    if matches!(kind, Kind::Bearing) {
+        return refuse_bearing(solid);
     }
     let fastener = matches!(kind, Kind::Nut | Kind::Socket | Kind::Hex | Kind::Washer);
     if matches!(kind, Kind::Nut | Kind::Washer) && solid.length.is_some() {
@@ -1945,6 +2011,345 @@ fn build_spring(solid: &Solid) -> Result<Shape, String> {
     })
 }
 
+/// One row of the shared bearing table (`crates/lime-model-occt/data/bearings.json`, docs/plan-bearings.md §2 B2).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BearingRow {
+    name: String,
+    bore: f64,
+    outer: f64,
+    width: f64,
+    #[serde(default)]
+    open_width: Option<f64>,
+    balls: i32,
+    ball_diameter: f64,
+    #[allow(dead_code)]
+    source: String,
+}
+
+fn bearing_table() -> &'static [BearingRow] {
+    static TABLE: OnceLock<Vec<BearingRow>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../data/bearings.json"))
+            .expect("valid crates/lime-model-occt/data/bearings.json")
+    })
+}
+
+/// Reference deep-groove ball bearing (docs/plan-bearings.md §2 B3):
+/// separate solids (inner ring, outer ring, N balls, optional shields and ribbon cage) combined
+/// into one multi-solid `TopoDS_Compound` without fusing balls to rings.
+fn build_bearing(solid: &Solid) -> Result<Shape, String> {
+    let variant = solid
+        .variant
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("reference");
+    match variant {
+        "reference" => {}
+        "print" => {
+            return Err("Print-in-place bearings are not available yet. Use variant \"reference\".".into());
+        }
+        _ => return Err("Bearing variant is reference or print.".into()),
+    }
+    if solid.clearance.is_some() {
+        return Err("Reference bearings have zero radial clearance; clearance is for the print variant.".into());
+    }
+    let shields_str = solid
+        .shields
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("none");
+    let has_shields = match shields_str {
+        "none" => false,
+        "both" => true,
+        _ => return Err("Bearing shields are none or both.".into()),
+    };
+    let has_cage = solid.cage.unwrap_or(true);
+    let phase_deg = solid.phase.unwrap_or(0.0);
+    if !phase_deg.is_finite() {
+        return Err("Bearing phase must be a finite angle in degrees.".into());
+    }
+
+    let raw_nom = solid
+        .nominal
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("608");
+    let is_custom = raw_nom.eq_ignore_ascii_case("custom");
+    let table = bearing_table();
+    let row = if is_custom {
+        &table[0]
+    } else {
+        match table.iter().find(|r| r.name.eq_ignore_ascii_case(raw_nom)) {
+            Some(r) => r,
+            None => {
+                return Err(format!(
+                    "Unknown bearing size \"{raw_nom}\". Pick a standard size (such as 608, 625, MR85, 6202) or custom."
+                ));
+            }
+        }
+    };
+
+    let bore = solid.bore.filter(|&v| v > 0.0).unwrap_or(row.bore);
+    let outer = solid.diameter.filter(|&v| v > 0.0).unwrap_or(row.outer);
+    let default_width = if !has_shields {
+        row.open_width.unwrap_or(row.width)
+    } else {
+        row.width
+    };
+    let width = if solid.height > 0.0 {
+        solid.height
+    } else {
+        default_width
+    };
+
+    if !bore.is_finite() || !(1.0..=300.0).contains(&bore) {
+        return Err("Bearing bore must be between 1 and 300 mm.".into());
+    }
+    if !outer.is_finite() || outer < bore + 2.0 - 1e-9 || outer > 500.0 {
+        return Err(format!(
+            "Bearing outer diameter must be at least {:.1} mm and at most 500 mm.",
+            bore + 2.0
+        ));
+    }
+    if !width.is_finite() || !(1.5..=200.0).contains(&width) {
+        return Err("Bearing width must be between 1.5 and 200 mm.".into());
+    }
+
+    let radial_span = (outer - bore) * 0.5;
+    let ball_d = solid.ball_diameter.filter(|&v| v > 0.0).unwrap_or_else(|| {
+        if !is_custom && solid.bore.is_none() && solid.diameter.is_none() {
+            row.ball_diameter
+        } else {
+            ((0.3 * (outer - bore)) * 1000.0).round() / 1000.0
+        }
+    });
+    if !ball_d.is_finite() || ball_d < 0.5 {
+        return Err("Ball diameter must be at least 0.5 mm.".into());
+    }
+    let min_wall = 0.35;
+    if (radial_span - ball_d) * 0.5 < min_wall - 1e-6 {
+        let max_ball = ((radial_span - 2.0 * min_wall) * 1000.0).floor() / 1000.0;
+        return Err(format!(
+            "Balls of {ball_d:.3} mm leave less than {min_wall} mm of ring wall: use at most {max_ball:.3} mm."
+        ));
+    }
+    if ball_d > width - 0.3 + 1e-6 {
+        let max_ball_w = ((width - 0.3) * 1000.0).floor() / 1000.0;
+        return Err(format!(
+            "Balls of {ball_d:.3} mm exceed the {width:.1} mm width: use at most {max_ball_w:.3} mm."
+        ));
+    }
+
+    let pitch_d = (bore + outer) * 0.5;
+    let pitch_r = pitch_d * 0.5;
+    let ball_r = ball_d * 0.5;
+    let max_balls = ((std::f64::consts::PI * pitch_d * 0.9) / ball_d)
+        .floor()
+        .max(3.0) as i32;
+    let balls_f = solid.balls.filter(|&v| v > 0.0).unwrap_or_else(|| {
+        if !is_custom && solid.bore.is_none() && solid.diameter.is_none() && solid.ball_diameter.is_none() {
+            f64::from(row.balls)
+        } else {
+            f64::from((max_balls * 2 / 3).clamp(6, max_balls))
+        }
+    });
+    if !balls_f.is_finite() || (balls_f - balls_f.round()).abs() > 1e-9 {
+        return Err("Bearing ball count must be a whole number.".into());
+    }
+    let balls = balls_f.round() as i32;
+    if balls < 3 {
+        return Err("A ball bearing needs at least 3 balls.".into());
+    }
+    if balls > max_balls {
+        return Err(format!(
+            "At most {max_balls} balls of {ball_d:.3} mm fit on a {pitch_d:.1} mm pitch circle."
+        ));
+    }
+
+    // Exact groove conformity 0.52 * db touching the ball at r_in_bot = Rm - rb and r_out_bot = Rm + rb (§2 B3).
+    let r_bore = bore * 0.5;
+    let r_out = outer * 0.5;
+    let rg = 0.52 * ball_d;
+    let r_in_bot = pitch_r - ball_r;
+    let r_out_bot = pitch_r + ball_r;
+    let r_g_in = r_in_bot + rg;
+    let r_g_out = r_out_bot - rg;
+
+    // Shoulder height ~0.2 * db above groove bottom on each ring (rings never touch each other).
+    let mut r_in_sh = (r_in_bot + 0.20 * ball_d).min(pitch_r - 0.15 * ball_d);
+    let mut r_out_sh = (r_out_bot - 0.20 * ball_d).max(pitch_r + 0.15 * ball_d);
+    let half_w = width * 0.5;
+    let c = (0.04 * width)
+        .clamp(0.1, 0.3)
+        .min((r_in_sh - r_bore) * 0.2)
+        .min((r_out - r_out_sh) * 0.2)
+        .min(width * 0.12);
+
+    let max_dz = (half_w - c - 0.08).max(0.15);
+    let dr_in = (r_g_in - r_in_sh).max(0.0);
+    let dz_in = (rg * rg - dr_in * dr_in).max(0.01).sqrt().min(max_dz);
+    r_in_sh = r_g_in - (rg * rg - dz_in * dz_in).max(0.0).sqrt();
+
+    let dr_out = (r_out_sh - r_g_out).max(0.0);
+    let dz_out = (rg * rg - dr_out * dr_out).max(0.01).sqrt().min(max_dz);
+    r_out_sh = r_g_out + (rg * rg - dz_out * dz_out).max(0.0).sqrt();
+
+    let plane_origin = [solid.origin[0], solid.origin[1], solid.origin[2] + half_w];
+    let plane_turn = euler_of(mat_mul(turn_matrix(solid.turn), turn_matrix([90.0, 0.0, 0.0])));
+
+    let inner_loop = ProfileLoop {
+        start: [r_bore + c, -half_w],
+        segments: vec![
+            ProfileSegment::Line { to: [r_in_sh - c, -half_w] },
+            ProfileSegment::Line { to: [r_in_sh, -half_w + c] },
+            ProfileSegment::Line { to: [r_in_sh, -dz_in] },
+            ProfileSegment::Arc { through: [r_in_bot, 0.0], to: [r_in_sh, dz_in] },
+            ProfileSegment::Line { to: [r_in_sh, half_w - c] },
+            ProfileSegment::Line { to: [r_in_sh - c, half_w] },
+            ProfileSegment::Line { to: [r_bore + c, half_w] },
+            ProfileSegment::Line { to: [r_bore, half_w - c] },
+            ProfileSegment::Line { to: [r_bore, -half_w + c] },
+            ProfileSegment::Line { to: [r_bore + c, -half_w] },
+        ],
+    };
+    let inner_ring = Shape::feature(&Op::Revolve {
+        op: BooleanOp::Fuse,
+        origin: plane_origin,
+        turn: plane_turn,
+        profile: Vec::new(),
+        axis_origin: Some([0.0, 0.0]),
+        axis_dir: Some([0.0, 1.0]),
+        angle_deg: Some(360.0),
+        smooth: false,
+        corners: Vec::new(),
+        loops: vec![inner_loop],
+    })?;
+
+    let outer_loop = ProfileLoop {
+        start: [r_out_sh + c, -half_w],
+        segments: vec![
+            ProfileSegment::Line { to: [r_out - c, -half_w] },
+            ProfileSegment::Line { to: [r_out, -half_w + c] },
+            ProfileSegment::Line { to: [r_out, half_w - c] },
+            ProfileSegment::Line { to: [r_out - c, half_w] },
+            ProfileSegment::Line { to: [r_out_sh + c, half_w] },
+            ProfileSegment::Line { to: [r_out_sh, half_w - c] },
+            ProfileSegment::Line { to: [r_out_sh, dz_out] },
+            ProfileSegment::Arc { through: [r_out_bot, 0.0], to: [r_out_sh, -dz_out] },
+            ProfileSegment::Line { to: [r_out_sh, -half_w + c] },
+            ProfileSegment::Line { to: [r_out_sh + c, -half_w] },
+        ],
+    };
+    let outer_ring = Shape::feature(&Op::Revolve {
+        op: BooleanOp::Fuse,
+        origin: plane_origin,
+        turn: plane_turn,
+        profile: Vec::new(),
+        axis_origin: Some([0.0, 0.0]),
+        axis_dir: Some([0.0, 1.0]),
+        angle_deg: Some(360.0),
+        smooth: false,
+        corners: Vec::new(),
+        loops: vec![outer_loop],
+    })?;
+
+    let mut pieces: Vec<Shape> = Vec::with_capacity(balls as usize + 5);
+    pieces.push(inner_ring);
+    pieces.push(outer_ring);
+
+    // Place N exact spheres on the pitch circle at k*360/N + phase.
+    let phase_rad = phase_deg.to_radians();
+    let pitch_rad = std::f64::consts::TAU / f64::from(balls);
+    let mut ball_centers: Vec<[f64; 3]> = Vec::with_capacity(balls as usize);
+    for k in 0..balls {
+        let phi = phase_rad + f64::from(k) * pitch_rad;
+        let local = [pitch_r * phi.cos(), pitch_r * phi.sin(), 0.0];
+        let delta = turned(local, solid.turn);
+        let center = [
+            plane_origin[0] + delta[0],
+            plane_origin[1] + delta[1],
+            plane_origin[2] + delta[2],
+        ];
+        ball_centers.push(center);
+        let ball = Shape::primitive(&Solid {
+            primitive: Primitive::Sphere,
+            origin: center,
+            radius: ball_r,
+            ..Solid::default()
+        })?;
+        pieces.push(ball);
+    }
+
+    // Optional shields: two thin annular discs flush with each face, between the two shoulders.
+    let shield_t = (0.06 * width).clamp(0.2, 0.5);
+    if has_shields && r_out_sh - r_in_sh > 0.25 {
+        let r_s_in = r_in_sh + 0.05;
+        let r_s_out = r_out_sh - 0.05;
+        for (z0, z1) in [(-half_w, -half_w + shield_t), (half_w - shield_t, half_w)] {
+            let shield = Shape::feature(&Op::Revolve {
+                op: BooleanOp::Fuse,
+                origin: plane_origin,
+                turn: plane_turn,
+                profile: vec![[r_s_in, z0], [r_s_out, z0], [r_s_out, z1], [r_s_in, z1]],
+                axis_origin: Some([0.0, 0.0]),
+                axis_dir: Some([0.0, 1.0]),
+                angle_deg: Some(360.0),
+                smooth: false,
+                corners: Vec::new(),
+                loops: Vec::new(),
+            })?;
+            pieces.push(shield);
+        }
+    }
+
+    // Optional ribbon cage: thin annulus at mid-width with spherical pockets cut around each ball.
+    if has_cage && r_out_sh - r_in_sh > 0.3 {
+        let cage_t = (0.16 * ball_d).clamp(0.18, 0.7).min((r_out_sh - r_in_sh) * 0.45);
+        let max_cage_h = width - if has_shields { 2.0 * shield_t + 0.2 } else { 0.2 };
+        let cage_h = (0.45 * ball_d).min(max_cage_h).max(0.25);
+        if cage_h > 0.2 && cage_t > 0.15 {
+            let r_c_in = pitch_r - cage_t * 0.5;
+            let r_c_out = pitch_r + cage_t * 0.5;
+            let half_ch = cage_h * 0.5;
+            let mut cage = Shape::feature(&Op::Revolve {
+                op: BooleanOp::Fuse,
+                origin: plane_origin,
+                turn: plane_turn,
+                profile: vec![
+                    [r_c_in, -half_ch],
+                    [r_c_out, -half_ch],
+                    [r_c_out, half_ch],
+                    [r_c_in, half_ch],
+                ],
+                axis_origin: Some([0.0, 0.0]),
+                axis_dir: Some([0.0, 1.0]),
+                angle_deg: Some(360.0),
+                smooth: false,
+                corners: Vec::new(),
+                loops: Vec::new(),
+            })?;
+            let pocket_r = ball_r + 0.05;
+            for &center in &ball_centers {
+                let pocket = Solid {
+                    primitive: Primitive::Sphere,
+                    origin: center,
+                    radius: pocket_r,
+                    ..Solid::default()
+                };
+                cage = combine(cage, c"cut", &pocket)?;
+            }
+            pieces.push(cage);
+        }
+    }
+
+    let refs: Vec<&Shape> = pieces.iter().collect();
+    Shape::compound(&refs)
+}
+
 /// The part `solid` describes, or the one sentence why it is not one.
 pub(super) fn build_part(solid: &Solid) -> Result<Shape, String> {
     let kind = kind_of(solid)?;
@@ -1964,5 +2369,6 @@ pub(super) fn build_part(solid: &Solid) -> Result<Shape, String> {
         Kind::Gt2 => build_gt2(solid),
         Kind::V => build_v(solid),
         Kind::Spring => build_spring(solid),
+        Kind::Bearing => build_bearing(solid),
     }
 }
