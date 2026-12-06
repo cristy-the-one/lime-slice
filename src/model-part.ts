@@ -6,7 +6,7 @@
  */
 import { formatMm } from "./model-plane.ts";
 import { resolveSpring, type SpringEnds, type SpringHand } from "./model-spring.ts";
-import { ALL_BEARING_ROWS, NEEDLE_FORMS, ROLLER_FORMS, needleRow, rollerRow, bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm } from "./model-bearing.ts";
+import { ALL_BEARING_ROWS, NEEDLE_FORMS, ROLLER_FORMS, needleRow, rollerRow, bearingKinematics, innerLandRadius, resolveBearing, type BearingInput, type BearingParams, type BearingRolling, type BearingShields, type BearingVariant, type BearingForm } from "./model-bearing.ts";
 
 export type PartKind = "nut" | "socket" | "hex" | "washer" | "spacer" | "shaft" | "collar" | "heat-set" | "plate" | "bracket" | "gt2" | "v" | "spring" | "bearing";
 
@@ -729,6 +729,26 @@ export function bearingInput(spec: PartSpec): BearingInput {
   };
 }
 
+/**
+ * What a bearing seat's cut tool holds, mm³, as the kernel's `bearing_seat_tool` builds it: the pocket, and the through
+ * bore where it reaches past the pocket on both sides. Null when `spec` asks for no seat, or for one that does not build.
+ */
+export function bearingSeatToolVolume(spec: PartSpec): number | null {
+  const fit = spec.seat?.trim() ?? "";
+  if (spec.partKind !== "bearing" || !isShaftFit(fit)) return null;
+  const res = resolveBearing(bearingInput(spec));
+  if ("reason" in res) return null;
+  const pocketD = holeDiameter(res.outer, fit, spec.allowance ?? 0);
+  if (pocketD === null) return null;
+  const reach = Math.max(res.width * 6, 60);
+  return (Math.PI / 4) * (pocketD ** 2 * res.width + seatBoreDiameter(res) ** 2 * 2 * reach);
+}
+
+/** A seat's through bore, mm: it clears the inner ring and leaves the outer ring a shoulder. */
+function seatBoreDiameter(p: BearingParams): number {
+  return Math.min(2 * innerLandRadius(p) + 1, p.outer - 1);
+}
+
 /** Stray fields and ball bearing validation (docs/plan-bearings.md §2 B3 & §5 B8). */
 function bearingProblem(spec: PartSpec): string | null {
   if (spec.length !== undefined) return "A ball bearing's width is its height.";
@@ -1144,7 +1164,7 @@ export function bearingRowText(spec: PartSpec): string {
   if (seatFit && isShaftFit(seatFit)) {
     const pocketD = holeDiameter(res.outer, seatFit, spec.allowance ?? 0);
     if (pocketD !== null) {
-      const boreD = Math.min(2 * innerLandRadius(res) + 1, res.outer - 1);
+      const boreD = seatBoreDiameter(res);
       seatNote = ` · seat ⌀${pocketD.toFixed(2)} × ${formatMm(res.width)} (bore ⌀${boreD.toFixed(2)})`;
     }
   }

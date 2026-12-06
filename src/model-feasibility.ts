@@ -4,6 +4,7 @@
  */
 import { plainModelError } from "./app/model-error.ts";
 import { locatedBoxes, type LocatedBox } from "./model-check.ts";
+import { bearingSeatToolVolume, type PartSpec } from "./model-part.ts";
 import { formatMm } from "./model-plane.ts";
 import { primitiveBounds, turnCentre, type PrimitiveSpec } from "./model-primitive.ts";
 import { eulerOrient } from "./mesh-place.ts";
@@ -252,6 +253,17 @@ export function boxGap(a: Box, b: Box): number {
 /** The tool's box, turned, as `disjointBoolean` tests it. */
 export function primitiveBox(spec: PrimitiveSpec): Box {
   return turnedPrimitiveBox(spec);
+}
+
+/**
+ * The most a cut with this primitive can remove, mm³: its turned box, or for a bearing seat the pocket and the through
+ * bore, which reaches far past the bearing's own box.
+ */
+export function cutToolVolume(spec: PrimitiveSpec): number {
+  const seat = spec.primitive === "part" ? bearingSeatToolVolume(spec as PartSpec) : null;
+  if (seat !== null) return seat;
+  const box = primitiveBox(spec);
+  return [0, 1, 2].reduce((acc, i) => acc * Math.max(0, box.max[i]! - box.min[i]!), 1);
 }
 
 /** Apply stays off until the dry-run says the edit works. */

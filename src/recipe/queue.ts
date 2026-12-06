@@ -20,7 +20,7 @@
  */
 import { recipeTimeoutReason } from "./host.ts";
 import { hasAnchor, unionBox, type Box } from "../modeling/anchors.ts";
-import { primitiveBox } from "../model-feasibility.ts";
+import { cutToolVolume, primitiveBox } from "../model-feasibility.ts";
 import type { PrimitiveSpec } from "../model-primitive.ts";
 import type { Fingerprint, ModelOp } from "../model-tree.ts";
 import type { SolidView } from "../modeling/model-calls.ts";
@@ -95,7 +95,7 @@ interface Guarded {
 
 /**
  * The step guards (`src/modeling/step-guard.ts`) of queued ops built together, from the solid before them and after:
- * a fuse that lost volume, cuts that removed more than their boxes hold, and a box primitive that leaves pieces meeting
+ * a fuse that lost volume, cuts that removed more than their tools hold, and a box primitive that leaves pieces meeting
  * only along an edge. Null when none fires; a sentence otherwise, and the queue gives up on building them together.
  */
 export function queuedGuardAt(ops: readonly ModelOp[], before: Guarded | null, after: Guarded | null): { reason: string; index?: number } | null {
@@ -108,7 +108,7 @@ export function queuedGuardAt(ops: readonly ModelOp[], before: Guarded | null, a
   }
   const boxes = ops.map((op) => (op.kind === "boolean" ? primitiveBox(op as unknown as PrimitiveSpec) : null));
   if (ops.every((_, i) => kinds[i] === "cut" && boxes[i])) {
-    const most = boxes.reduce((sum, box) => sum + [0, 1, 2].reduce((acc, i) => acc * Math.max(0, Number(box!.max[i]) - Number(box!.min[i])), 1), 0);
+    const most = ops.reduce((sum, op) => sum + cutToolVolume(op as unknown as PrimitiveSpec), 0);
     const slack = Math.max(before.volumeMm3 * 1e-4, 0.01);
     if (before.volumeMm3 - after.volumeMm3 > most * 1.02 + slack) return { reason: "The queued cuts removed more than their tools hold." };
   }

@@ -2186,12 +2186,9 @@ fn bearing_seat_tool(solid: &Solid, outer: f64, width: f64, inner_land_d: f64) -
     };
     let through_d = (inner_land_d + 1.0).min(outer - 1.0);
     let ext = (width * 6.0).max(60.0);
-    let shift = turned([0.0, 0.0, -ext], solid.turn);
-    let through_origin = [
-        solid.origin[0] + shift[0],
-        solid.origin[1] + shift[1],
-        solid.origin[2] + shift[2],
-    ];
+    // A cylinder turns about its own middle. Reaching `ext` past the pocket both ways along the unturned Z keeps the two
+    // middles together, so the same turn leaves them on one axis.
+    let through_origin = [solid.origin[0], solid.origin[1], solid.origin[2] - ext];
     let pocket = Shape::primitive(&cylinder(solid.origin, solid.turn, pocket_d * 0.5, width))?;
     combine(
         pocket,
