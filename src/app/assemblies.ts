@@ -3,7 +3,8 @@
  * carries a root's members or re-seats a member, Link and Ungroup from Pose, Lay out from the object list, and the
  * assembly view, which draws every object at its pose in model space on Prepare's viewport.
  */
-import { assemblyOf, attached, freshAssemblyId, movedTo, readAssemblies, samePose, solveAssembly, type Assembly } from "../assembly.ts";
+import { assemblyOf, attached, freshAssemblyId, isBearingTree, movedTo, readAssemblies, samePose, solveAssembly, type Assembly } from "../assembly.ts";
+import { modelTrees } from "./model-trees.ts";
 import type { Bounds } from "../mesh-place.ts";
 import type { PairResult } from "../interference.ts";
 import type { ContextPart } from "../model-context.ts";
@@ -21,7 +22,13 @@ import { session, state } from "./state.ts";
  */
 export function liveAssemblies(): Assembly[] {
   if (session.assemblies.length === 0) return session.assemblies;
-  return readAssemblies(session.assemblies, state.plate.objects);
+  return readAssemblies(session.assemblies, state.plate.objects, (id) => {
+    const obj = state.plate.objects.find((item) => item.id === id);
+    if (!obj) return false;
+    if (!obj.modelTree) return false;
+    const tree = modelTrees.get(obj.modelTree);
+    return tree ? isBearingTree(tree) : true;
+  });
 }
 
 export function assemblyOfObject(id: string): Assembly | undefined {

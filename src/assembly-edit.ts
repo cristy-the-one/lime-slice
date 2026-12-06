@@ -21,6 +21,7 @@ import { assemblyOf, attached, DECLARED_KINDS, freshAssemblyId, jointAt, memberF
 import { closeLoop, closureGapMm, removeLoop } from "./pose-loops.ts";
 import { solvePlanted, type Plant } from "./pose-plant.ts";
 import { followSpringsTurn, removeSpringSeats, seatSpring, solveSprings, springKeySentence, springMoveNotes, springNote, springParamsOfTree, springReply, springSolidWords, seatedSpringLength, type SolvedSpring } from "./pose-springs.ts";
+import { bearingParamsOfTree, bearingSeatReply, removeBearingSeat, seatBearing, solveBearings, type BearingUnwrapState } from "./pose-bearings.ts";
 
 /** What a reply says of a part the plate does not hold. */
 export const UNKNOWN_PART = "That object is not on the plate. Call plate_list for the current handles.";
@@ -57,6 +58,8 @@ export interface AssemblyWorld {
   centre(id: string): Vec3 | undefined;
   /** The code of a plugin this project keeps, by its SHA-256: where a part's plugin stamp is read against. */
   pluginCode?(sha256: string): string | null | undefined;
+  /** Session-local unwrap state for seated bearings (seat id -> last inner angle deg). Never saved to file. */
+  bearingUnwrap?: BearingUnwrapState;
 }
 
 export type AssemblyRefusalCode = "bad-placement" | "no-object" | "bad-frame" | "conflicting-arguments" | "no-assembly" | "bad-argument" | "bad-assembly";
@@ -144,6 +147,7 @@ class Work {
 
   poseOf = (id: string): Affine | undefined => this.find(id)?.modelPose;
   springOf = (id: string) => springParamsOfTree(this.find(id)?.tree);
+  bearingOf = (id: string) => bearingParamsOfTree(this.find(id)?.tree);
 
   setAssemblies(list: Assembly[]): void {
     this.assemblies = list;
@@ -303,6 +307,7 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   if (input.couple !== undefined) return coupleMember(w, obj, input);
   if (input.loop !== undefined || input.unloop !== undefined) return loopMember(w, obj, input);
   if (input.spring !== undefined) return springMember(w, obj, input);
+  if (input.bearing !== undefined) return bearingMember(w, obj, input);
   if (input.joint !== undefined || input.angle !== undefined || input.travel !== undefined || input.reach !== undefined) return poseMember(w, obj, input);
   if (input.frame !== undefined && input.frame !== "part" && input.frame !== "model") return refuse("bad-frame", 'frame is "part" or "model".');
   const assemblies = w.assemblies;
@@ -724,6 +729,72 @@ function springMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>
   };
 }
 
+/** Seat or unseat a ball bearing on an inner member (shaft or gear) in its assembly (docs/plan-bearings.md §8 M3). */
+function bearingMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>): Reply {
+  if (input.to !== undefined || input.assembly !== undefined || input.frame !== undefined || input.joint !== undefined || input.angle !== undefined || input.travel !== undefined || input.reach !== undefined || PLACE_KEYS.some((key) => input[key] !== undefined)) {
+    return refuse("conflicting-arguments", "Set or remove a bearing seat separately from placement, linking, or joints.");
+  }
+  const row = input.bearing;
+  if (!row || typeof row !== "object" || Array.isArray(row)) {
+    return refuse("bad-argument", "bearing is an object: { bearing, inner } to seat, or { bearing, remove: true } to remove.");
+  }
+  const spec = row as Record<string, unknown>;
+  const bearingRef = typeof spec.bearing === "string" && spec.bearing ? spec.bearing : obj.id;
+  const bearingPart = w.find(bearingRef);
+  if (!bearingPart) return refuse("no-object", `bearing: ${UNKNOWN_PART}`, "plate");
+  const names = (id: string) => w.name(id);
+  if (spec.remove === true) {
+    if (spec.inner !== undefined) return refuse("conflicting-arguments", "Give inner to seat a bearing, or remove: true to remove its seat.");
+    const home = assemblyOf(w.assemblies, bearingPart.id);
+    if (!home) return refuse("bad-assembly", `${bearingPart.name} is not seated on a shaft.`);
+    const res = removeBearingSeat(home, bearingPart.id, names);
+    if ("reason" in res) return refuse("bad-assembly", res.reason);
+    w.world.bearingUnwrap?.delete(res.removed.id);
+    w.remember("Remove bearing seat");
+    w.setAssemblies(w.assemblies.map((one) => (one.id === res.assembly.id ? res.assembly : one)));
+    w.dirty = true;
+    const remaining = solveBearings(res.assembly, w.poseOf, w.bearingOf, names, w.world.bearingUnwrap);
+    return {
+      ok: true,
+      assembly: res.assembly.name,
+      removed: bearingPart.id,
+      ...(remaining.length ? { bearings: remaining.map((b) => bearingSeatReply(b, names)) } : {}),
+      ...(input.compact === true ? {} : { note: `${bearingPart.name}'s seat is removed.` }),
+    };
+  }
+  if (typeof spec.inner !== "string" || !spec.inner) {
+    return refuse("bad-argument", "bearing needs inner: the shaft or gear on its bore.");
+  }
+  const innerPart = w.find(spec.inner);
+  if (!innerPart) return refuse("no-object", `inner: ${UNKNOWN_PART}`, "plate");
+  const seated = seatBearing(
+    w.assemblies,
+    { bearing: bearingPart.id, inner: innerPart.id },
+    w.bearingOf,
+    names,
+    w.poseOf,
+    w.world.bearingUnwrap,
+  );
+  if ("reason" in seated) return refuse("bad-assembly", seated.reason);
+  w.remember("Bearing seat");
+  w.setAssemblies(w.assemblies.map((one) => (one.id === seated.assembly.id ? seated.assembly : one)));
+  w.dirty = true;
+  const replyBearing = bearingSeatReply(seated.solved, names);
+  const noteParts = [
+    `${bearingPart.name} seated on ${innerPart.name}.`,
+    seated.solved.axisLine ?? "",
+    seated.solved.makeHinge ? `${innerPart.name} has no joint; send makeHinge to add a coaxial hinge.` : "",
+  ].filter(Boolean).join(" ");
+  return {
+    ok: true,
+    assembly: seated.assembly.name,
+    bearing: replyBearing,
+    ...(seated.solved.axisLine ? { axisLine: seated.solved.axisLine } : {}),
+    ...(seated.solved.makeHinge ? { makeHinge: seated.solved.makeHinge } : {}),
+    ...(input.compact === true ? {} : { note: noteParts }),
+  };
+}
+
 /** Change a joint and optionally move its chain, validating everything before writing a pose. */
 function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>): Reply {
   if (input.to !== undefined || input.assembly !== undefined || input.frame !== undefined || PLACE_KEYS.some((key) => input[key] !== undefined)) return refuse("conflicting-arguments", "Set a joint, angle or reach separately from placement and linking.");
@@ -745,6 +816,10 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   // A seated spring is given no joint: refused, its seats kept, as the window's Joint controls are (decided 2026-12-02).
   if (seatRow && input.joint !== undefined && input.joint !== null) {
     return refuse("bad-placement", springKeySentence(original, seatRow, (id) => w.name(id), w.poseOf, "joint"));
+  }
+  const bearingSeatRow = (original.bearings ?? []).find((b) => b.bearing === obj.id);
+  if (bearingSeatRow && input.joint !== undefined && input.joint !== null) {
+    return refuse("bad-placement", `${obj.name} is seated on ${w.name(bearingSeatRow.inner)}: remove its seat before adding a joint.`);
   }
   let droppedSpringNote = "";
   assembly = solveAssembly(assembly, w.poseOf, w.world.params).assembly;
@@ -962,11 +1037,15 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   for (const row of train) if (!angles.some((one) => one.object === row.object)) angles.push(row);
   const reachFields = reach && !("reason" in reach) ? { reached: reach.reached, distanceMm: reach.distance, point: reach.point, anchor: reach.anchor, sweeps: reach.sweeps, ...(plantReply ?? {}) } : {};
   const springFields = touchedSprings.length ? { springs: touchedSprings.map((s) => springReply(s, namesFn)) } : {};
-  if (input.reply === "angles") return { ok: true, angles, ...trainNotes, ...reachFields, ...springFields };
+  const solvedBearings = assembly.bearings?.length
+    ? solveBearings(assembly, w.poseOf, w.bearingOf, namesFn, w.world.bearingUnwrap)
+    : [];
+  const bearingFields = solvedBearings.length ? { bearings: solvedBearings.map((b) => bearingSeatReply(b, namesFn)) } : {};
+  if (input.reply === "angles") return { ok: true, angles, ...trainNotes, ...reachFields, ...springFields, ...bearingFields };
   const current = assembly.members.find((row) => row.object === obj.id)!;
   const noteParts = ["The print layout is unchanged.", droppedSpringNote.trim(), ...springMoveMsgs].filter(Boolean).join(" ");
   return { ok: true, assembly: assembly.name, object: obj.id, ...(current.joint ? { joint: current.joint } : { joint: null }), ...moved,
-    ...(angles.length ? { angles } : {}), ...trainNotes, ...reachFields, ...springFields,
+    ...(angles.length ? { angles } : {}), ...trainNotes, ...reachFields, ...springFields, ...bearingFields,
     ...(input.compact === true ? {} : { note: noteParts }) };
 }
 
