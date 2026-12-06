@@ -19,7 +19,7 @@ import { removeSpringSeats, seatSpring, solveSprings, springKeySentence, springS
 import { bearingParamsOfTree, makeBearingHingeOffer, removeBearingSeat, seatBearing, solveBearings, type BearingUnwrapState, type SolvedBearing } from "../pose-bearings.ts";
 import { bearingFrequencies, type BearingParams } from "../model-bearing.ts";
 import type { PoseBearingDraw } from "../bearing-rig.ts";
-import { buildSpinAnimation, resolveSpinTarget, spinFollowers } from "../pose-spin.ts";
+import { buildSpinAnimation, resolveSpinTarget, spinBearingAnglesAt, spinBearingPeriods, spinFollowers } from "../pose-spin.ts";
 import { springEdit, springLink, springMove, springToSeat, springTurn } from "../pose-spring-moves.ts";
 import type { SpringParams } from "../model-spring.ts";
 import { loadModel } from "./workspaces.ts";
@@ -164,6 +164,8 @@ function publishLoopFacts(): void {
   setSpinFacts({ reason: spinCommandReason(state.plate.selectedId) });
 }
 const bearingUnwrap: BearingUnwrapState = new Map();
+/** Session-local unwrap angles for seated bearings, read by frame/still exports. */
+export function currentBearingUnwrap(): ReadonlyMap<string, number> { return bearingUnwrap; }
 function bearingOf(id: string): BearingParams | null {
   const obj = state.plate.objects.find((item) => item.id === id);
   if (!obj?.modelTree) return null;
@@ -252,6 +254,7 @@ export async function runPoseSpin(rpmOverride?: number): Promise<void> {
     return;
   }
   const followers = spinFollowers(snapshot, target.member, loopNames);
+  const periods = spinBearingPeriods(result);
   const clock = new PosePlayback(result.frames.length, result.fps);
   clock.loop = true;
   const played: PoseAnimationState = {
@@ -263,13 +266,14 @@ export async function runPoseSpin(rpmOverride?: number): Promise<void> {
     clock,
     assembly: snapshot.id,
     plugin: { sha: "", text: "", name: "pose-spin", source: "", api: RECIPE_API.join("."), params: {} },
-    spin: { member: target.member, rpm, turnsWith: followers.all },
+    spin: { member: target.member, rpm, turnsWith: followers.all, periods },
   };
   animation = played;
   const withText = followers.all.length ? ` with ${followers.all.join(", ")}` : "";
   message = `Spinning ${loopNames(target.member)} at ${rpm} RPM${withText}. Stop restores it.`;
   played.clock.play(performance.now());
   animationDrawn = -1;
+  animationCycles = -1;
   animationTick();
   renderPanel();
 }
@@ -391,7 +395,7 @@ let animationRun = 0;
 const animationMembers = new Map<string, Record<string, string>>();
 /** The code the plugin library holds, by hash: an animation played from other code can be kept there. */
 let libraryShas = new Set<string>();
-export interface PoseAnimationState { result: AnimationResult; spec: PoseAnimation; camera?: unknown; original: Assembly; poses: Map<string, Affine | undefined>; parts: AnimationPart[]; clock: PosePlayback; assembly: string; plugin: { sha: string; text: string; name: string; source: string; api: string; params: Record<string, unknown> }; swatches?: Map<string, string>; background?: string | undefined; used?: string[]; colourOnly?: string[]; motion?: true; spin?: { member: string; rpm: number; turnsWith: string[] } }
+export interface PoseAnimationState { result: AnimationResult; spec: PoseAnimation; camera?: unknown; original: Assembly; poses: Map<string, Affine | undefined>; parts: AnimationPart[]; clock: PosePlayback; assembly: string; plugin: { sha: string; text: string; name: string; source: string; api: string; params: Record<string, unknown> }; swatches?: Map<string, string>; background?: string | undefined; used?: string[]; colourOnly?: string[]; motion?: true; spin?: { member: string; rpm: number; turnsWith: string[]; periods: ReadonlyMap<string, number> } }
 let animation: PoseAnimationState | null = null;
 /** "Until contact" (docs/plan-contact-poses.md): the solve running, and what the last one said, for the part it ran on. */
 let contactBusy = false;
@@ -439,12 +443,15 @@ function stopTicking(): void {
 }
 /** The frame the last tick drew, or -1 when the next tick must draw. */
 let animationDrawn = -1;
+let animationCycles = -1;
 function animationTick(): void {
   if (!animation || state.stage !== "pose") { stopAnimation(); return; }
   const frame = animation.clock.frame(performance.now());
+  const cycles = animation.clock.cycles;
   // The display refreshes more often than the animation steps: a tick inside the same frame has nothing to draw.
-  if (frame !== animationDrawn || !animation.clock.playing) {
+  if (frame !== animationDrawn || cycles !== animationCycles || !animation.clock.playing) {
     animationDrawn = frame;
+    animationCycles = cycles;
     syncPose();
     const slider = document.querySelector<HTMLInputElement>("[data-pose-animation-frame]");
     const label = document.querySelector<HTMLElement>("[data-pose-animation-count]");
@@ -1302,7 +1309,8 @@ export function syncPose(): void {
       seatMarks += 1;
     }
   }
-  const frame = animation?.result.frames[animation.clock.frame(performance.now())];
+  const frameIdx = animation ? animation.clock.frame(performance.now()) : -1;
+  const frame = animation ? animation.result.frames[frameIdx] : undefined;
   const poseCanvas = document.querySelector<HTMLCanvasElement>("#pose");
   if (poseCanvas) {
     let gap = 0;
@@ -1350,11 +1358,24 @@ export function syncPose(): void {
   const glass = new Set(state.plate.objects.filter((item) => item.glass).map((item) => item.id));
   const poseBearings: PoseBearingDraw[] = [];
   const debugBearings: Record<string, { id: string; seatId: string; bearing: string; inner: string; innerAngleDeg: number; cageAngleDeg: number; ballSpinDeg: number; elementCount: number; elementDiameter: number; rolling: string }> = {};
-  if (frame) {
-    const solvedList = solveBearings(frame.assembly, (id) => frame.poses.get(id) ?? poseOf(id), bearingOf, loopNames, bearingUnwrap);
-    for (const sb of solvedList) {
-      poseBearings.push({ id: sb.bearing, seatId: sb.id, inner: sb.inner, params: sb.params, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg });
-      debugBearings[sb.id] = { id: sb.id, seatId: sb.id, bearing: sb.bearing, inner: sb.inner, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg, elementCount: sb.params.elementCount, elementDiameter: sb.params.elementDiameter, rolling: sb.params.rolling };
+  if (frame && animation) {
+    const frameBearings = animation.spin
+      ? spinBearingAnglesAt(animation.result, frameIdx, animation.clock.cycles, bearingOf, animation.spin.periods)
+      : frame.bearings;
+    if (frameBearings?.size) {
+      for (const seat of frame.assembly.bearings ?? []) {
+        const fb = frameBearings.get(seat.bearing);
+        const params = bearingOf(seat.bearing);
+        if (!fb || !params) continue;
+        poseBearings.push({ id: seat.bearing, seatId: fb.seatId, inner: seat.inner, params, innerAngleDeg: fb.innerAngleDeg, cageAngleDeg: fb.cageAngleDeg, ballSpinDeg: fb.ballSpinDeg });
+        debugBearings[fb.seatId] = { id: fb.seatId, seatId: fb.seatId, bearing: seat.bearing, inner: seat.inner, innerAngleDeg: fb.innerAngleDeg, cageAngleDeg: fb.cageAngleDeg, ballSpinDeg: fb.ballSpinDeg, elementCount: params.elementCount, elementDiameter: params.elementDiameter, rolling: params.rolling };
+      }
+    } else {
+      const solvedList = solveBearings(frame.assembly, (id) => frame.poses.get(id) ?? poseOf(id), bearingOf, loopNames, bearingUnwrap);
+      for (const sb of solvedList) {
+        poseBearings.push({ id: sb.bearing, seatId: sb.id, inner: sb.inner, params: sb.params, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg });
+        debugBearings[sb.id] = { id: sb.id, seatId: sb.id, bearing: sb.bearing, inner: sb.inner, innerAngleDeg: sb.innerAngleDeg, cageAngleDeg: sb.cageAngleDeg, ballSpinDeg: sb.ballSpinDeg, elementCount: sb.params.elementCount, elementDiameter: sb.params.elementDiameter, rolling: sb.params.rolling };
+      }
     }
   } else {
     for (const assembly of assemblies) {

@@ -5,6 +5,9 @@
 import { sheetPartNote } from "../model-sheet";
 import { bearingParamsOfTree, solveBearings } from "../pose-bearings.ts";
 import { bearingGhostMesh, type BearingParams } from "../model-bearing.ts";
+import type { FrameBearing } from "../pose-anim.ts";
+import { spinBearingAnglesAt } from "../pose-spin.ts";
+import { currentBearingUnwrap } from "./pose.ts";
 import { modelTrees } from "./model-trees.ts";
 import type { Assembly } from "../assembly.ts";
 import {
@@ -440,6 +443,7 @@ export function showExport(preset: ExportPreset = {}): void {
         let exportAssembly: Assembly;
         const poses = new Map<string, Affine>();
         const colors = new Map<string, string>();
+        let frameBearings: ReadonlyMap<string, FrameBearing> | undefined;
 
         if (scope === "part") {
           const obj = partObject();
@@ -482,6 +486,15 @@ export function showExport(preset: ExportPreset = {}): void {
           }
           const matched = config.kind === "frame" ? matchingAnimation() : null;
           const frame = matched ? matched.anim.result.frames[matched.frameIndex]! : null;
+          const bearingOf = (id: string) => {
+            const obj = byId.get(id);
+            return obj?.modelTree ? bearingParamsOfTree(modelTrees.get(obj.modelTree)) : null;
+          };
+          if (frame && matched) {
+            frameBearings = matched.anim.spin
+              ? spinBearingAnglesAt(matched.anim.result, matched.frameIndex, matched.anim.clock.cycles, bearingOf, matched.anim.spin.periods)
+              : frame.bearings;
+          }
           exportAssembly = frame ? frame.assembly : asm;
           const memberIndex = new Map(exportAssembly.members.map((member, index) => [member.object, index] as const));
           for (const member of exportAssembly.members) {
@@ -501,7 +514,7 @@ export function showExport(preset: ExportPreset = {}): void {
 
         if (fmt === "step") {
           const flat = stepLayoutSelect.value === "flat";
-          const res = await (await loadModel()).exportAssemblyStep(exportAssembly, { flat, poses, colors, fileName });
+          const res = await (await loadModel()).exportAssemblyStep(exportAssembly, { flat, poses, colors, fileName, bearings: frameBearings, bearingUnwrap: currentBearingUnwrap() });
           pushToast(res.message, res.ok ? "info" : "error");
           if (!res.ok) {
             status.textContent = res.message;
@@ -535,8 +548,16 @@ export function showExport(preset: ExportPreset = {}): void {
             const obj = byId.get(id);
             return obj?.modelTree ? bearingParamsOfTree(modelTrees.get(obj.modelTree)) : null;
           };
-          for (const sb of solveBearings(exportAssembly, (id) => poses.get(id) ?? (byId.get(id) ? modelPoseOf(byId.get(id)!) : undefined), bearingOf, springName)) {
-            bearingRows.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg });
+          if (frameBearings?.size) {
+            for (const seat of exportAssembly.bearings) {
+              const fb = frameBearings.get(seat.bearing);
+              const params = bearingOf(seat.bearing);
+              if (fb && params) bearingRows.set(seat.bearing, { params, phase: params.phase + fb.cageAngleDeg });
+            }
+          } else {
+            for (const sb of solveBearings(exportAssembly, (id) => poses.get(id), bearingOf, springName, new Map(currentBearingUnwrap()))) {
+              bearingRows.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg });
+            }
           }
         }
 

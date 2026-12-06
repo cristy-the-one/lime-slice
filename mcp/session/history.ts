@@ -16,6 +16,7 @@ import { SPRING_EXPORT_LINE, springExportForce, springExportLines, type SpringEx
 import { springExportRowsOf, SpringSolids } from "./model.ts";
 import { bearingParamsOfTree, solveBearings } from "../../src/pose-bearings.ts";
 import type { BearingParams } from "../../src/model-bearing.ts";
+import type { FrameBearing } from "../../src/pose-anim.ts";
 import type { PrimitiveSpec } from "../../src/model-primitive.ts";
 import { readBroken, readBuilt, nodeHandle, parseNode } from "../../src/modeling/model-calls.ts";
 import { markSheet, showsSheet, solidView } from "./sheet.ts";
@@ -616,6 +617,7 @@ async function exportAssemblyStep(
     assembly?: import("../../src/assembly.ts").Assembly;
     poses?: ReadonlyMap<string, import("../../src/model-space.ts").Affine>;
     colors?: ReadonlyMap<string, string>;
+    bearings?: ReadonlyMap<string, FrameBearing>;
   },
 ): Promise<Record<string, unknown>> {
   const assembly = overrides?.assembly ?? assemblyOf(this.liveAssemblies(), obj.id);
@@ -629,9 +631,23 @@ async function exportAssemblyStep(
   const names = (id: string) => shownName(this.find(id)?.name ?? id);
   const bearingMap = new Map<string, { params: BearingParams; phase: number; cageAngleDeg: number }>();
   if (assembly.bearings?.length) {
-    const solvedB = solveBearings(assembly, (id) => overrides?.poses?.get(id) ?? this.find(id)?.modelPose ?? IDENTITY_POSE, bearingOf, names);
-    for (const sb of solvedB) {
-      bearingMap.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg, cageAngleDeg: sb.cageAngleDeg });
+    if (overrides?.bearings?.size) {
+      for (const seat of assembly.bearings) {
+        const fb = overrides.bearings.get(seat.bearing);
+        const params = bearingOf(seat.bearing);
+        if (fb && params) bearingMap.set(seat.bearing, { params, phase: params.phase + fb.cageAngleDeg, cageAngleDeg: fb.cageAngleDeg });
+      }
+    } else {
+      const solvedB = solveBearings(
+        assembly,
+        (id) => (overrides?.poses ? overrides.poses.get(id) : this.find(id)?.modelPose ?? IDENTITY_POSE),
+        bearingOf,
+        names,
+        new Map(this.bearingUnwrap),
+      );
+      for (const sb of solvedB) {
+        bearingMap.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg, cageAngleDeg: sb.cageAngleDeg });
+      }
     }
   }
   try {

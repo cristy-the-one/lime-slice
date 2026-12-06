@@ -7,7 +7,8 @@
 import { assemblyOf, jointAt, type Assembly } from "./assembly.ts";
 import { memberNamesOf } from "./anim-members.ts";
 import { trainTurn } from "./gear-train.ts";
-import type { AnimationPart, PoseAnimation } from "./pose-anim.ts";
+import { bearingKinematics, type BearingParams } from "./model-bearing.ts";
+import type { AnimationPart, AnimationResult, FrameBearing, PoseAnimation } from "./pose-anim.ts";
 
 export interface SpinTarget {
   assembly: Assembly;
@@ -97,7 +98,7 @@ export function buildSpinAnimation(
   const startAngle = jointAt(member.joint);
   const deltaDeg = rpm >= 0 ? 360 : -360;
   const periodS = 60 / Math.abs(rpm);
-  const fps = Math.max(12, Math.min(60, Math.round(30 / Math.max(0.25, Math.min(2, periodS)))));
+  const fps = Math.max(12, Math.min(30, Math.round(30 / Math.max(0.25, Math.min(2, periodS)))));
   return {
     fps,
     keys: [
@@ -105,4 +106,51 @@ export function buildSpinAnimation(
       { t: periodS, ease: "linear", set: { [keyName]: startAngle + deltaDeg } },
     ],
   };
+}
+
+/**
+ * Per-bearing inner-angle change over one full Spin period (frame N − frame 0), carrying each
+ * member's exact sign and coupling ratio so looping playback stays continuous across restarts.
+ */
+export function spinBearingPeriods(result: AnimationResult): Map<string, number> {
+  const out = new Map<string, number>();
+  const first = result.frames[0]?.bearings;
+  const last = result.frames[result.frames.length - 1]?.bearings;
+  if (!first || !last) return out;
+  for (const [bearingId, b0] of first) {
+    const b1 = last.get(bearingId);
+    if (b1) out.set(bearingId, b1.innerAngleDeg - b0.innerAngleDeg);
+  }
+  return out;
+}
+
+/**
+ * Continuous bearing angles at `(frameIndex, cycles)` during a looping Spin: adds `cycles × deltaPerPeriod`
+ * to each bearing's inner angle and derives exact cage and ball-spin angles from B4, preventing any snap
+ * when the hinge loops from `start + 360°` back to `start`.
+ */
+export function spinBearingAnglesAt(
+  result: AnimationResult,
+  frameIndex: number,
+  cycles: number,
+  bearingOf: (id: string) => BearingParams | null,
+  periods: ReadonlyMap<string, number> = spinBearingPeriods(result),
+): Map<string, FrameBearing> {
+  const out = new Map<string, FrameBearing>();
+  const frameBearings = result.frames[frameIndex]?.bearings;
+  if (!frameBearings) return out;
+  for (const [bearingId, fb] of frameBearings) {
+    const params = bearingOf(bearingId);
+    if (!params) continue;
+    const offset = cycles * (periods.get(bearingId) ?? 0);
+    const innerAngleDeg = fb.innerAngleDeg + offset;
+    const kin = bearingKinematics(params);
+    out.set(bearingId, {
+      seatId: fb.seatId,
+      innerAngleDeg,
+      cageAngleDeg: kin.cageRatioInner * innerAngleDeg,
+      ballSpinDeg: -kin.ballSpinRatio * innerAngleDeg,
+    });
+  }
+  return out;
 }

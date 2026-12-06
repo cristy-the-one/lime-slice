@@ -234,17 +234,26 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
   const gearBoxOf = (posed: string) => posed.split(" ").find((row) => row.startsWith(`${gearObj.id}:`)) ?? "";
   const gearBefore = gearBoxOf(posedBeforeSpin);
 
+  // Spin at 120 RPM (0.5 s/rev) so we cross a full loop restart quickly and verify zero jump in cageAngleDeg
   const spinRpmInput = panel.locator("[data-pose-spin-rpm]").first();
-  await spinRpmInput.fill("60");
+  await spinRpmInput.fill("120");
   await spinRpmInput.dispatchEvent("change");
   await panel.locator("[data-pose-action='spin']").first().click();
 
-  // Coupled gear's posed box changes and bearing cage angles advance while spinning
+  // Sample __limePoseBearings across a loop restart (from 200° past 560° = 200° + 360°):
+  // cageAngleDeg must advance monotonically with zero backward snap at the wrap.
+  let prevCage = kin608.cageRatioInner * 200;
+  let sawGearMove = false;
   await expect.poll(async () => {
     const nowPosed = (await canvas.getAttribute("data-posed")) ?? "";
+    if (gearBoxOf(nowPosed) !== gearBefore) sawGearMove = true;
     const rows = Object.values(await readBearings());
-    return gearBoxOf(nowPosed) !== gearBefore && rows.some((r) => Math.abs(r.cageAngleDeg - kin608.cageRatioInner * 200) > 1);
-  }).toBe(true);
+    const b0 = rows[0];
+    if (!b0) return false;
+    expect(b0.cageAngleDeg).toBeGreaterThanOrEqual(prevCage - 1e-6);
+    prevCage = b0.cageAngleDeg;
+    return sawGearMove && b0.innerAngleDeg > 600;
+  }, { intervals: [30], timeout: 10_000 }).toBe(true);
 
   // Stop spin restores the shaft back to 200° and saves nothing
   await panel.locator("[data-pose-action='spin-stop']").first().click();

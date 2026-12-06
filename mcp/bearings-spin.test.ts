@@ -126,4 +126,38 @@ for (const format of ["step", "glb", "3mf", "stl"] as const) {
   assert.ok(Math.abs(rows[0]!.phase - expectedPhase) < 0.1, `${format} phase ${rows[0]!.phase} vs ${expectedPhase}`);
 }
 
+// 6. Item 4 proof: non-coaxial shaft (driven by a parent carrier) turned past 180° (0° -> 120° -> 240°):
+//    export uses session's bearingUnwrap so cageAngleDeg is 0.3677 * 240 (~88.25°), NOT wrapped (-44.12°).
+{
+  const sWrap = new Session(fakeEngine());
+  const wCall = (name: string, input: Record<string, unknown> = {}) => sWrap.call(name, input);
+  const h = String((await wCall("solid_new", { primitive: "box", name: "Base", dx: 40, dy: 40, dz: 10 })).object);
+  const carrier = String((await wCall("solid_new", { primitive: "cylinder", name: "Carrier", radius: 6, height: 10 })).object);
+  const pin = String((await wCall("solid_new", { primitive: "cylinder", name: "Pin", radius: 4, height: 20 })).object);
+  const brg = String((await wCall("solid_new", { primitive: "part", partKind: "bearing", nominal: "608", name: "Bearing 608" })).object);
+
+  assert.equal((await wCall("model_place", { object: h, x: 0, y: 0, z: 0 })).ok, true);
+  assert.equal((await wCall("model_place", { object: brg, to: h, x: 0, y: 0, z: 2, assembly: "UnwrapExport" })).ok, true);
+  assert.equal((await wCall("model_place", { object: carrier, to: h, x: 0, y: 0, z: 0 })).ok, true);
+  assert.equal((await wCall("model_place", { object: carrier, joint: { kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 1] } })).ok, true);
+  // Pin sits on Carrier with no joint of its own -> relative angle must unwrap across ±180°.
+  assert.equal((await wCall("model_place", { object: pin, to: carrier, x: 0, y: 0, z: 0 })).ok, true);
+  assert.equal((await wCall("model_place", { bearing: { bearing: brg, inner: pin } })).ok, true);
+
+  assert.equal((await wCall("model_place", { object: carrier, angle: 120 })).ok, true);
+  const at240 = await wCall("model_place", { object: carrier, angle: 240 });
+  assert.equal(at240.ok, true);
+  const liveRow = (at240.bearings as { cageAngleDeg: number; innerAngleDeg: number }[])[0]!;
+  assert.ok(Math.abs(liveRow.innerAngleDeg - 240) < 0.1, `expected unwrapped 240°, got ${liveRow.innerAngleDeg}`);
+  const wantCage = kin608.cageRatioInner * 240; // ~88.25°
+  assert.ok(Math.abs(liveRow.cageAngleDeg - wantCage) < 0.1);
+
+  for (const format of ["step", "glb"] as const) {
+    const exp = await wCall("pose_export", { assembly: "UnwrapExport", format, path: `unwrap-240.${format}` });
+    assert.equal(exp.ok, true, `${format}: ${JSON.stringify(exp)}`);
+    const bRows = exp.bearings as { cageAngleDeg: number; phase: number }[];
+    assert.ok(Math.abs(bRows[0]!.cageAngleDeg - liveRow.cageAngleDeg) < 0.01, `${format} wrapped instead of matching unwrapped live cage ${liveRow.cageAngleDeg}: got ${bRows[0]!.cageAngleDeg}`);
+  }
+}
+
 console.log("mcp/bearings-spin.test.ts: all passed");

@@ -15,6 +15,7 @@ import { defaultMemberColor, SPRING_EXPORT_LINE, springExportLines, springExport
 import { solveSprings, springLaterSteps, springParamsOfTree } from "../../pose-springs.ts";
 import { bearingParamsOfTree, solveBearings } from "../../pose-bearings.ts";
 import type { BearingParams } from "../../model-bearing.ts";
+import type { FrameBearing } from "../../pose-anim.ts";
 import { plainModelError } from "../model-error";
 import { post, restoreShared, treeCall } from "./engine";
 import { exportSolid, saveStepFile } from "./export";
@@ -133,6 +134,10 @@ export interface AssemblyStepOptions {
   fileName?: string;
   /** Save through the app's save path (default true). False returns the bytes only. */
   save?: boolean;
+  /** Unwrapped bearing angles from a sampled animation frame, when exporting at a frame. */
+  bearings?: ReadonlyMap<string, FrameBearing>;
+  /** Session-local unwrap map for still poses when a bearing's shaft has no coaxial hinge. */
+  bearingUnwrap?: ReadonlyMap<string, number>;
 }
 
 export interface AssemblyStepResult {
@@ -163,14 +168,23 @@ export async function exportAssemblyStep(assembly: Assembly, options: AssemblySt
   };
   const bearingMap = new Map<string, { params: BearingParams; phase: number; cageAngleDeg: number }>();
   if (assembly.bearings?.length) {
-    const solvedB = solveBearings(
-      assembly,
-      (id) => { const obj = byId.get(id); return options.poses?.get(id) ?? (obj ? modelPoseOf(obj) : undefined); },
-      bearingOf,
-      (id) => byId.get(id)?.name ?? id,
-    );
-    for (const sb of solvedB) {
-      bearingMap.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg, cageAngleDeg: sb.cageAngleDeg });
+    if (options.bearings?.size) {
+      for (const seat of assembly.bearings) {
+        const fb = options.bearings.get(seat.bearing);
+        const params = bearingOf(seat.bearing);
+        if (fb && params) bearingMap.set(seat.bearing, { params, phase: params.phase + fb.cageAngleDeg, cageAngleDeg: fb.cageAngleDeg });
+      }
+    } else {
+      const solvedB = solveBearings(
+        assembly,
+        (id) => (options.poses ? options.poses.get(id) : (byId.get(id) ? modelPoseOf(byId.get(id)!) : undefined)),
+        bearingOf,
+        (id) => byId.get(id)?.name ?? id,
+        options.bearingUnwrap ? new Map(options.bearingUnwrap) : undefined,
+      );
+      for (const sb of solvedB) {
+        bearingMap.set(sb.bearing, { params: sb.params, phase: sb.params.phase + sb.cageAngleDeg, cageAngleDeg: sb.cageAngleDeg });
+      }
     }
   }
   try {

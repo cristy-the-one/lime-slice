@@ -6,7 +6,7 @@
  * gives the bearing (carrying bed placement, joints, scene shift, and the frame) — never `modelPoseOf`.
  * Element geometries are keyed on `rolling` (currently `"ball"`; rollers/needles add keys in R1/R2).
  */
-import { bearingComponentMeshes, type BearingParams } from "./model-bearing.ts";
+import { bearingComponentMeshes, bearingKinematics, type BearingParams } from "./model-bearing.ts";
 import type { Affine } from "./model-space.ts";
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -95,7 +95,7 @@ export function writeBearingElementMatrices(
   ballSpinDeg: number,
 ): void {
   const n = params.elementCount;
-  const rm = (params.bore + params.outer) * 0.25;
+  const rm = bearingKinematics(params).pitchRadius;
   const zMid = params.width * 0.5;
   const pitchRad = (2 * Math.PI) / n;
   const phi0 = (params.phase + cageAngleDeg) * DEG_TO_RAD;
