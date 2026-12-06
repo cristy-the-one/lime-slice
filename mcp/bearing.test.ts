@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { validateTool } from "./schema.ts";
 import { guideSections } from "./guides.ts";
-import { bakeOp } from "../src/modeling/bake.ts";
+import { bakeOp, type BakeContext } from "../src/modeling/bake.ts";
 import { GLOBAL_WORKPLANE } from "../src/workplane.ts";
 import { IDENTITY_POSE } from "../src/model-space.ts";
 
@@ -94,12 +94,18 @@ assert.ok(
   "solid_new with seat must be refused",
 );
 
-const stubCtx = {
+const stubCtx: BakeContext = {
   plane: GLOBAL_WORKPLANE,
   pose: IDENTITY_POSE,
-  bounds: () => ({ min: [0, 0, 0] as [number, number, number], max: [40, 40, 12] as [number, number, number] }),
-  face: () => ({ reason: "no face" }),
-  first: () => null,
+  solid: null,
+  expand: () => ({
+    plane: GLOBAL_WORKPLANE,
+    face: () => ({ reason: "no face" }),
+    faceBy: () => ({ reason: "no face" }),
+    first: () => null,
+  }),
+  nodeOf: () => null,
+  hasNode: () => false,
 };
 for (const badOp of ["fuse", "common"] as const) {
   const res = bakeOp(
