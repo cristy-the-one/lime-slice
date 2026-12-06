@@ -1,6 +1,6 @@
 # Plan: ball bearings that turn
 
-Status: approved 2026-12-06, D1–D6 as recommended (section 11). Written 2026-12-06 against `main` at `537a621a` (app 7.10.2). This is the spec an implementation
+Status: approved 2026-12-06, D1–D6 as recommended (section 11). Section 13 adds cylindrical roller and needle bearings to this round (approved 2026-12-06, D7–D11 as recommended). Written 2026-12-06 against `main` at `537a621a` (app 7.10.2). This is the spec an implementation
 follows. It answers the six questions in `CLAUDE.md` ("Where a feature goes").
 
 It is written for an ambitious implementer. Go big: real raceways, instanced balls, a bearing you can spin with your
@@ -298,7 +298,7 @@ Do not repeat:
 
 ## 10. Not in this plan
 
-Angular-contact, thrust, needle, roller and flanged bearings; bearing life (L10) and load ratings; preload; thermal
+Angular-contact, thrust, tapered roller, spherical roller and flanged bearings (cylindrical roller and needle bearings are in section 13); bearing life (L10) and load ratings; preload; thermal
 effects; a ball spin you can see in exports; a bearing-only "don't print" flag.
 
 ## 11. Questions for the owner
@@ -343,3 +343,216 @@ Boundary dimensions ($d$, $D$, $B$) follow ISO 15 / `horology::bearing`. Ball co
 | 6200 | 10 | 30 | 9 | 9 | 8 | 4.762 | NSK: https://www.nsk.com/engineering/6200-dgbb-sr.html |
 | 6201 | 12 | 32 | 10 | 10 | 7 | 5.953 | NSK: https://www.nsk.com/engineering/6201-dgbb-sr.html |
 | 6202 | 15 | 35 | 11 | 11 | 8 | 5.953 | NSK: https://www.nsk.com/engineering/6202-dgbb-sr.html |
+
+## 13. Addendum: cylindrical roller and needle bearings
+
+Added 2026-12-06 at the owner's request ("cylindrical and needle in this round"). D7–D11 approved as recommended the same day. Same rules as the sections above.
+This section only says what differs from the ball bearing. Everything it doesn't mention stays as above:
+- the seat and Make the hinge;
+- the unwrap and Spin;
+- the exports at a frame;
+- the multi-solid part;
+- the refusal style.
+
+### Why now, and not after milestone 7
+
+- **The field names are still free.** M1–M2 made `balls` and `ballDiameter`. No release has shipped them; the last
+  tag is 7.10.2. Renaming now costs one mechanical PR. After a release it costs a migration of saved projects, MCP
+  calls and recipes.
+- **Rollers may print better than balls.** A roller stands on its end, so every layer is a clean circle. Small balls
+  need overhangs on every layer below the equator. M6's coupon should test both before either becomes a default.
+- **Most of the work is shared.** The kinematics only need the element diameter and the pitch circle. The seat,
+  the Pose rig and friction take one more table column each.
+
+### Decision B10: one kind, a `rolling` field, neutral element names
+
+`partKind: "bearing"` stays the only kind. New and renamed fields:
+
+| Field | Values | Note |
+|---|---|---|
+| `rolling` | `"ball" \| "roller" \| "needle"` | Default `"ball"`. The rolling element. |
+| `form` | roller: `"nu" \| "nj" \| "nup" \| "n"`; needle: `"hk" \| "na" \| "rna"` | Rib layout or needle form, defaults `nu` and `hk`. Refused with `rolling: "ball"`. |
+| `elementCount` | integer | Replaces `balls`. |
+| `elementDiameter` | mm | Replaces `ballDiameter`. |
+| `elementLength` | mm | Roller and needle only; refused for a ball. |
+
+The rename has no aliases: `balls` and `ballDiameter` are refused with a sentence naming the new field ("`balls` is
+now `elementCount`."). This is unreleased code, and a clean schema beats a compatible one here.
+
+The row text uses the element's own word: `7 balls ⌀3.969`, `12 rollers ⌀6 × 6`, `14 needles ⌀2 × 7.8`. The values
+in these examples are made up; the real ones come from the table.
+
+### Decision B11: the forms
+
+All forms below are built about local +Z, base at z = 0, like B3. Contact angle is 0 for every one.
+
+**Cylindrical roller (`rolling: "roller"`).** Plain cylinders of diameter `Dw` and length `Lw`, axes parallel to the
+bearing axis, on the pitch circle. The inner raceway diameter is `F = Dm − Dw` and the outer is `E = Dm + Dw`. The
+rollers **touch** both raceways, as in B3. Roller ends get a corner radius of about `0.1·Dw`. Ribs are the lips that
+guide the roller ends:
+
+| Form | Outer ring | Inner ring | What the shaft does |
+|---|---|---|---|
+| `nu` | two ribs | none: plain cylinder | floats both ways along the axis |
+| `nj` | two ribs | one rib | located one way |
+| `nup` | two ribs | one rib plus a loose rib washer (its own solid) | located both ways |
+| `n` | none | two ribs | floats both ways |
+
+- Rib height about `0.25·Dw`, measured from the raceway.
+- `Lw` fits between the ribs with about 0.05 mm of end play each side.
+
+**Needle (`rolling: "needle"`).** Needles are rollers with `Lw ≥ 2.5·Dw`.
+
+| Form | What it is |
+|---|---|
+| `hk` | A drawn cup: a thin outer shell, of thickness `t` from the row, with a lip at both ends. There is no inner ring, so the needles run on the shaft. `bore` is the needle set's inner diameter `Fw`, which is the shaft's diameter. |
+| `rna` | A machined outer ring with two ribs, and no inner ring. `bore` is `Fw`. |
+| `na` | The `rna` ring plus a plain inner ring. `bore` is that ring's bore. |
+
+**Cage, all forms.** A window cage, one solid:
+- a tube on the pitch circle, of radial thickness about `0.3·Dw`;
+- its windows are cut with one boolean against a compound of the elements, each grown by the cage clearance (the crown
+  cage's trick from M1);
+- the tube runs past the element ends so its two side rings join the bars, passing under or over the ribs. That needs
+  rib height plus half the tube thickness below `Dw/2`. The numbers above give `0.25 + 0.15 = 0.4·Dw`, which passes.
+
+`hk` has a cage too (`cage: false` gives a full complement, the needles packed edge to edge).
+
+**Refusals.** These add to B3's:
+- at least 3 elements;
+- at most `floor(π·Dm·0.9 / Dw)` elements with a cage, or `floor(π·Dm / (Dw + 0.02))` without;
+- `Lw` at most the width less the ribs and end play;
+- a needle at least 2.5·Dw long, and a roller at most 2.5·Dw long ("A roller longer than 2.5 × its diameter is a
+  needle: use rolling: needle.");
+- the ring walls as in B3 (0.2 mm reference, 0.35 mm print);
+- the `hk` cup at least 0.3 mm thick.
+
+**Parts.** Each part is its own solid in one compound, as in B3:
+- the rings, the cup and the washer;
+- each element;
+- the cage.
+
+An `hk`, `rna` or `nu` inner side is open, so a shaft can enter it. Ghost and kernel stay checked against the shared
+fixture file, as M1 does.
+
+### Decision B12: the table
+
+`bearings.json` gains these columns:
+- `rolling` and `form`. A row lists the forms it is made in.
+- `elementLength`.
+- `cupWall`, for `hk` only.
+- `raceway`: `F` or `E` as the catalogue prints it.
+
+`balls` and `ballDiameter` become `elementCount` and `elementDiameter`.
+
+**Naming.** A roller row covers one size, such as `204`. `NU204`, `NJ204`, `NUP204` and `N204` all resolve to it,
+with their form. `NA4900` and `RNA4900` resolve to one needle row.
+
+| Series | Rows | Boundary dimensions |
+|---|---|---|
+| Cylindrical | 202, 203, 204, each as NU, NJ, NUP and N. 15×35×11, 17×40×12 and 20×47×14, the same envelopes as 6202–6204. | ISO 15 |
+| Drawn cup needle | HK0408, HK0509, HK0608, HK0810, HK1010, HK1210, HK1512, HK2010 | ISO 3245 |
+| Machined needle | NA4900, NA4901 (and their RNA forms) | ISO 1206 |
+
+Sizes stop at a 50 mm outer diameter because the seat's fit table (M2) stops there. Larger rows wait for the
+50–80 mm ISO 286 row.
+
+**Sources, as B2.** Element counts and sizes are maker data. Each row names the catalogue and the page in `source`, and
+section 12 gains the rows before R1 or R2 merges. Fetch each cited page yourself. The M1 review found pattern-built
+URLs that were all 404. Makers often do not publish needle and roller counts. A row without a source is derived, and
+its row text says "derived". The derivations:
+
+| Kind | Element diameter | Length | Count |
+|---|---|---|---|
+| Cylindrical | `Dw = 0.25·(D − d)` | `Lw = Dw` | `floor(π·Dm·0.8 / Dw)` |
+| `hk` | `Dw = (D − Fw)/2 − t`, rounded down to an ISO 3096 needle size | `Lw = C − 2.4·t`, rounded down to 0.2 mm | `floor(π·Dm·0.85 / Dw)` |
+
+Record the error against every sourced row in the test, as B3 does for balls.
+
+### Decision B13: kinematics, seats and turning
+
+**Kinematics.** B4's formulas, with `Dw` as the element diameter and α = 0. For `hk` and `rna`, `Dm = Fw + Dw`:
+the shaft is the inner race. BSF reads as roller spin. The readouts, the Pose hertz line and the debug data are the
+same for every form.
+
+**Seat (B8).** The pocket is `D` plus the fit, plus the allowance, as M2 does. The default fit is the form's:
+- `hk` defaults to `press`. A drawn cup is pressed in and takes its roundness from the housing.
+- Every other form defaults to `sliding`.
+
+The through bore is still `min(inner land Ø + 1, D − 1)`. For `hk` and `rna` the inner land is `Fw`. The row text adds
+"runs on a ⌀8 shaft", meaning a hard, ground shaft: a printed shaft wears in a needle bearing within minutes.
+
+**Axial float in Pose.** No new joint. The seat's line in the panel and the `model_place` reply name what the bearing
+locates:
+
+| Forms | Line |
+|---|---|
+| `nu`, `n`, `hk`, `rna`, `na` | "Floats along the shaft: locate the shaft with a ball bearing or a shoulder." |
+| `nj` | "Locates the shaft one way." |
+| `nup` | "Locates the shaft both ways." |
+
+The line is information only. Pose does not move the shaft along its axis.
+
+**Turning (M4).** The rig is one `InstancedMesh` per element geometry. A sphere, a roller (`Dw`, `Lw`) and a needle
+are three geometries. The instance matrix is the orbit rotation about the bearing axis, placed by `part.matrix`, as in
+B6. A roller's spin about its own axis is invisible, as a ball's is. M4 builds the rig on `rolling` from the start, so
+rollers need only their geometry once R1 lands.
+
+**Friction (M5).** `μb` comes from `rolling` and `form`. These defaults are the constant-coefficient estimates that
+bearing makers publish:
+
+| Bearing | `μb` |
+|---|---|
+| deep-groove ball | 0.0015 |
+| cylindrical with a cage | 0.0011 |
+| cylindrical without a cage | 0.0020 |
+| needle | 0.0025 |
+
+Cite the catalogue in M5's PR. `frictionMu` still overrides them per seat.
+
+### Decision B14: printing rollers (with M6)
+
+`variant: "print"` for `rolling: "roller"`, `form: "nu"` only, with a minimum `Dw` of 3 mm. Each roller is a cylinder
+with a 45° cone at both ends, and it runs in a matching 45° V-groove in both rings. The grooves hold the rollers along
+the axis, and the rollers hold the rings together. Every surface is at 45° or steeper, so it prints flat on a face with
+no support inside. The clearance per side comes from the coupon.
+
+Needles are not printed. "A printed needle is too thin to turn: use rolling: roller with variant: print."
+
+**The coupon.** M6's coupon gains a 608-envelope roller bearing at the same three clearances, so one print answers
+both questions: which clearance, and which element turns better. Record the result in section 12, as M6 does for balls.
+
+### Where it lands
+
+| Stage | Change |
+|---|---|
+| Model | The same card. A **Type** select (Ball, Cylindrical roller, Needle) sits above Size and filters its rows. A **Form** select (NU/NJ/NUP/N, or HK/NA/RNA) appears for rollers and needles. **Length** appears for rollers and needles. |
+| Pose | The same "Seat a bearing" section and `pose-seat-bearing`. No new command. |
+| Command | `model-new`'s keywords gain "roller needle NU HK". |
+| Words | **bearing** stays the word. The labels are "Ball bearing", "Cylindrical roller bearing" and "Needle bearing". The fields are `rolling` and `form`, and the guide's part row names all three. |
+| Undo | Unchanged from section 6. |
+
+### Milestones
+
+| # | What | Proof | Size |
+|---|---|---|---|
+| R0 | **The rename**, before M4 starts. `balls` → `elementCount`, `ballDiameter` → `elementDiameter` across: the table, the kernel, `lime-recipe`, the TypeScript, the schema, the guide, the fixtures, the tests and the e2e. Add `rolling` with only `"ball"` accepted. Refuse the old names with the sentence above. No behaviour change. | Every existing bearing test passes unchanged except for names. `validateTool` refuses `balls` with the new sentence. `tsc -p mcp` and clippy are clean. | small |
+| R1 | **The cylindrical solid.** NU, NJ, NUP and N in the kernel; the 202–204 rows with sources; the window cage; the schema and refusals; the TypeScript ghost; the readouts. | As M1, for each form: box exactly `D × D × W`; volume within 0.5%; rollers touching both raceways within 0.01 mm; ribs clear of the cage; `nu`'s inner ring has no rib (it slides out); build times for 204 with a cage. Mesher against kernel on the shared fixture. | large |
+| R2 | **The needle solid.** `hk` (cup and lips), `rna` and `na`; the HK and NA49 rows. | As R1. For `hk`: the needle set's inner diameter is `Fw` within 0.01 mm, and the cup wall equals `t`. | medium |
+| R3 | **In the Model window.** Type, Form and Length on the card. The row text and ghost per form. Seat defaults (`hk` press). | e2e in `test:smoke`: make an NU204, switch to NJ, undo; make an HK0810 and cut its seat; check the pocket and the bore. Screenshot in the owner's dark 1440×1000 view. | medium |
+| R4 | **Rollers in Pose** (only if M4 merged before R1). The roller and needle instance geometries; the axial line in the panel and in `model_place`. | e2e: seat an NU204, Turn drag, cage angle = (1−γ)/2 × shaft within 0.1°. The floats line shows. | small |
+
+**Order.** R0 goes first, right after M3 merges. M4's card is written with the new names. R1 and R2 touch the kernel
+and the table, and M4 touches Pose, so R1–R2 can run beside M4. R3 follows M2's card code. M5–M7 take their
+roller lines (B13, B14, and `ops::bearing("NU204")` in recipes) inside their own milestones. Don't release any version
+that has bearings until R0 is on main.
+
+### Questions for the owner
+
+| # | Question | Recommended |
+|---|---|---|
+| D7 | One kind with `rolling` and `form`, or new part kinds? | One kind (B10). |
+| D8 | Rename to `elementCount` / `elementDiameter` now (R0), with no aliases? | Yes, before M4. |
+| D9 | The rows: cylindrical 202–204 in four forms, HK0408–HK2010, NA/RNA4900–4901? | Yes. Larger sizes wait for the 50–80 mm fit row. |
+| D10 | Axial float as a line only, with no sliding joint? | Yes (B13). |
+| D11 | A printed roller bearing (NU, 45° V-grooves) in M6's coupon, with needles never printed? | Yes (B14). |
