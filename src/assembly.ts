@@ -196,6 +196,11 @@ export interface BearingSeat {
   inner: string;
   /** Optional per-seat rolling friction coefficient μb override (finite number in [0, 0.05]). */
   frictionMu?: number;
+  /**
+   * The inner member's turn about the bearing's +Z when it was seated, degrees. Pose angles are read from here, so the
+   * way the two parts were modelled does not count as a turn. Left out when 0.
+   */
+  restDeg?: number;
 }
 
 /**
@@ -1006,7 +1011,9 @@ function readBearings(value: unknown): BearingSeat[] | undefined {
     seenBearings.add(row.bearing);
     const mu = row.frictionMu;
     const validMu = typeof mu === "number" && Number.isFinite(mu) && mu >= 0 && mu <= 0.05;
-    out.push({ id: row.id, bearing: row.bearing, inner: row.inner, ...(validMu ? { frictionMu: mu } : {}) });
+    const rest = row.restDeg;
+    const validRest = typeof rest === "number" && Number.isFinite(rest) && rest !== 0;
+    out.push({ id: row.id, bearing: row.bearing, inner: row.inner, ...(validMu ? { frictionMu: mu } : {}), ...(validRest ? { restDeg: rest } : {}) });
   }
   return out.length > 0 ? out : undefined;
 }

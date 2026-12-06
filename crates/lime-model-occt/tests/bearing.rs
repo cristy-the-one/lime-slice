@@ -444,6 +444,56 @@ fn reference_bearing_shields_open_width_phase_and_refusals() {
     let _ = call(json!({ "call": "close", "key": "b-608-phase" }));
 }
 
+/// A turned seat tool: the through bore stays on the pocket's axis, and the pocket stays on the axis the turn asks for.
+#[test]
+fn turned_bearing_seat_keeps_the_through_bore_on_the_pocket_axis() {
+    if !kernel() {
+        return;
+    }
+    let vec3 = |value: &Value| -> [f64; 3] { std::array::from_fn(|i| value[i].as_f64().expect("number")) };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+    for (name, turn) in [("x90", [90.0, 0.0, 0.0]), ("oblique", [35.0, 25.0, 15.0])] {
+        let key = format!("seat-turned-{name}");
+        let _ = ok(json!({ "call": "open", "key": key, "box": [60.0, 60.0, 60.0] }));
+        let cut = ok(json!({
+            "call": "apply", "key": key, "parent": 0, "node": 1, "chordMm": 0.05,
+            "op": {
+                "kind": "boolean", "op": "cut", "primitive": "part", "partKind": "bearing", "nominal": "608",
+                "seat": "sliding", "allowance": 0.1, "origin": [30.0, 30.0, 26.5],
+                "size": [0.0, 0.0, 0.0], "radius": 0.0, "height": 0.0, "turn": turn
+            }
+        }));
+        // The turn is about the bearing's middle, X then Y then Z, so its axis passes through (30, 30, 30).
+        let [rx, ry, rz] = turn.map(f64::to_radians);
+        let (y, z) = (-rx.sin(), rx.cos());
+        let (x, z) = (z * ry.sin(), z * ry.cos());
+        let axis = [x * rz.cos() - y * rz.sin(), x * rz.sin() + y * rz.cos(), z];
+
+        let off_axis = |radius: f64| {
+            let walls: Vec<&Value> = cut["faces"]
+                .as_array()
+                .expect("faces")
+                .iter()
+                .filter(|face| face["radiusMm"].as_f64().is_some_and(|r| (r - radius).abs() < 0.01))
+                .collect();
+            assert!(!walls.is_empty(), "{name}: no wall of radius {radius}: {}", short(&cut["faces"]));
+            for wall in walls {
+                let along = vec3(&wall["axis"]);
+                assert!(dot(along, axis).abs() > 1.0 - 1e-9, "{name}: wall r={radius} runs along {along:?}, not {axis:?}");
+                let at = vec3(&wall["axisPoint"]);
+                let d = [at[0] - 30.0, at[1] - 30.0, at[2] - 30.0];
+                let off = (dot(d, d) - dot(d, axis).powi(2)).max(0.0).sqrt();
+                assert!(off < 0.01, "{name}: wall r={radius} is {off:.3} mm off the pocket's axis");
+            }
+        };
+        // Pocket Ø 22 + 0.017 + 0.1; through bore Ø 13.618 (see the unturned test below).
+        off_axis(22.117 * 0.5);
+        off_axis(13.618 * 0.5);
+        let _ = call(json!({ "call": "close", "key": key }));
+    }
+}
+
 /// M2 (§5 B8): cutting a bearing seat into a plate produces the exact ISO 286 pocket Ø (including
 /// the new 30–50 mm row for 6202) and the inner-ring-clearing through bore.
 #[test]

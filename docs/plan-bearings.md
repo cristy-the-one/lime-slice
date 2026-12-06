@@ -127,12 +127,16 @@ interface BearingSeat {
   bearing: string;
   /** The member on the bore: the shaft, or a gear on the shaft. Its inner ring moves with it. */
   inner: string;
+  /** The inner member's turn about the bearing's +Z when it was seated, degrees. Left out when 0. */
+  restDeg?: number;
 }
 interface Assembly { /* as now */ bearings?: BearingSeat[] }
 ```
 
 - The bearing is a member placed in its housing like any part, with no joint (its outer ring is fixed to the parent).
-- The inner ring's angle is the turn of the `inner` member relative to the bearing, about the bearing's +Z.
+- The inner ring's angle is the turn of the `inner` member relative to the bearing, about the bearing's +Z, since it
+  was seated. The seat saves the angle it started from (`restDeg`), so a shaft modelled along, against or across the
+  bearing's axis reads 0 when seated.
 - Read and write `bearings` in `readAssemblies` and the save path, beside `springs`, and drop a row whose bearing or
   inner member is gone. Add the round-trip test (save, reopen, same seats) before the UI. The project version stays 4;
   an older app ignores the field.

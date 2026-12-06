@@ -4,6 +4,7 @@
  */
 import { stepGuard } from "./model-calls.ts";
 import { newTouchingEdges } from "./step-guard.ts";
+import { queuedGuard } from "../recipe/queue.ts";
 import { IDENTITY_POSE } from "../model-space.ts";
 import type { ModelOp } from "../model-tree.ts";
 
@@ -112,6 +113,24 @@ const damaged = (): number[] => {
   const cut: ModelOp = { kind: "boolean", op: "cut", primitive: "box", origin: [40, 0, 2], size: [20, 60, 2], turn: [0, 0, 0] } as ModelOp;
   const verdict = stepGuard(cut, before, solid([], before.volumeMm3 - 100), IDENTITY_POSE);
   check("a step with no mesh yet is read by its volume", verdict === null, JSON.stringify(verdict));
+}
+
+// 6. A bearing seat's tool is a pocket and a through bore: a 608 seat in a 30 mm plate takes more than the bearing's box.
+{
+  const plate = 50 * 50 * 30;
+  const seat = { kind: "boolean", op: "cut", primitive: "part", partKind: "bearing", nominal: "608", seat: "sliding", allowance: 0.1, origin: [25, 25, 23], size: [0, 0, 0], radius: 0, height: 0, turn: [0, 0, 0] } as unknown as ModelOp;
+  // Pocket Ø22.117 × 7, then the Ø13.618 bore through the 23 mm under it, as the kernel cuts it.
+  const removed = (Math.PI / 4) * (22.117 ** 2 * 7 + 13.618 ** 2 * 23);
+  const verdict = stepGuard(seat, solid([], plate), solid([], plate - removed), IDENTITY_POSE);
+  check("a 608 seat through a 30 mm plate is kept", verdict === null, JSON.stringify(verdict));
+  const queued = queuedGuard([seat], solid([], plate), solid([], plate - removed));
+  check("and so is a queued one", queued === null, JSON.stringify(queued));
+  // Pocket and bore together hold about 20 000 mm³, however long the part is.
+  const gone = stepGuard(seat, solid([], plate), solid([], plate - 25000), IDENTITY_POSE);
+  check("a seat cut that takes more than its tool is still refused", gone?.reason.includes("removed 25000 mm³") === true, JSON.stringify(gone));
+  const { seat: _seat, allowance: _allowance, ...plain } = seat as unknown as Record<string, unknown>;
+  const whole = stepGuard(plain as unknown as ModelOp, solid([], plate), solid([], plate - removed), IDENTITY_POSE);
+  check("a bearing cut with no seat is still held to its box", whole !== null, JSON.stringify(whole));
 }
 
 if (failed > 0) {
