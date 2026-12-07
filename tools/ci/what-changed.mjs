@@ -296,6 +296,7 @@ export function skippedJobsFor(result) {
   if (!result.code) {
     return [
       "rust-tests",
+      "rust-tests-occt",
       "rust-mcp-occt",
       "rust-folded-occt",
       "rust-ribs-occt",
@@ -312,7 +313,7 @@ export function skippedJobsFor(result) {
     ];
   }
   if (!result.rust) {
-    skipped.push("rust-tests", "rust-clippy", "rust-tauri", "occt-windows", "occt-macos");
+    skipped.push("rust-tests", "rust-tests-occt", "rust-clippy", "rust-tauri", "occt-windows", "occt-macos");
   } else if (!result.macos) {
     skipped.push("occt-macos");
   }

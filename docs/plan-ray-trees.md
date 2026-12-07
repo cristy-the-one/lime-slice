@@ -173,7 +173,7 @@ Neither beats #484 at a similar cost.
 
 **Tests on that branch:**
 - `support::surface` unit tests: a ceiling bears tips a pitch apart; the same mesh bears the same tips; a slope inside the angle asks for nothing; enforce paint asks.
-- `belt_trees_with_surface_demand_hold_the_roof` in `tests/belt_slice.rs` (the 60° cap with the flag on).
+- `belt_trees_with_surface_demand_hold_the_roof` in `tests/suite/belt_slice.rs` (the 60° cap with the flag on).
 - `an_unknown_support_demand_is_refused`.
 - Golden, flag off.
 

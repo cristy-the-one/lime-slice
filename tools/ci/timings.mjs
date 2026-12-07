@@ -23,6 +23,7 @@ export const REQUIRED_CHECKS = [
 export const GATE_PARENTS = new Map([
   ["test, clippy, and Tauri", [
     "Rust tests",
+    "Rust tests (OCCT)",
     "MCP server against real Open CASCADE",
     "Folded shell against real Open CASCADE",
     "Auto ribs against real Open CASCADE",

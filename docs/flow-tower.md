@@ -1,6 +1,6 @@
 # Flow tower
 
-A hollow single-wall tower, one flow multiplier per band, and a filament field that scales extrusion on a normal slice. Both are off at `1`. A request that omits `flow` keeps the G-code it had before, including the cartesian lock in `crates/lime-slice-core/tests/cartesian_lock.rs`.
+A hollow single-wall tower, one flow multiplier per band, and a filament field that scales extrusion on a normal slice. Both are off at `1`. A request that omits `flow` keeps the G-code it had before, including the cartesian lock in `crates/lime-slice-core/tests/suite/cartesian_lock.rs`.
 
 ## Decisions
 

@@ -1,6 +1,6 @@
 # Retraction length, speed, and tower
 
-A filament can override the strategy retract length and the 30 mm/s retract feed. Both are left out of a slice until the user asks, so a request that omits them keeps the G-code it had before, including the cartesian lock in `crates/lime-slice-core/tests/cartesian_lock.rs`.
+A filament can override the strategy retract length and the 30 mm/s retract feed. Both are left out of a slice until the user asks, so a request that omits them keeps the G-code it had before, including the cartesian lock in `crates/lime-slice-core/tests/suite/cartesian_lock.rs`.
 
 ## Decisions
 

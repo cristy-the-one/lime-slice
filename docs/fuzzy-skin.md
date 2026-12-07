@@ -1,6 +1,6 @@
 # Fuzzy skin
 
-A sideways noise on the outer walls. It is off unless the request carries `fuzzySkin`. A slice that omits the field keeps the G-code it had before, including the cartesian lock in `crates/lime-slice-core/tests/cartesian_lock.rs`.
+A sideways noise on the outer walls. It is off unless the request carries `fuzzySkin`. A slice that omits the field keeps the G-code it had before, including the cartesian lock in `crates/lime-slice-core/tests/suite/cartesian_lock.rs`.
 
 ## Decisions
 

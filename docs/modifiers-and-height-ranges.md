@@ -149,7 +149,7 @@ An override change costs 40 to 70% of a cold slice. The toolpaths key covers the
 
 **Golden.** `tools/golden_ab.sh e7624fe` with the rear cover and the boots gives 60 same, 0 different against the stored seam-picker run.
 
-**Tests.** `crates/lime-slice-core/tests/modifiers.rs` checks, with literal values:
+**Tests.** `crates/lime-slice-core/tests/suite/modifiers.rs` checks, with literal values:
 
 - empty lists, and entries out of the part's reach, keep the G-code bytes;
 - a range with `walls: 4` gives 4 walls on its layers and 2 elsewhere, including both end layers at 0.2 mm;

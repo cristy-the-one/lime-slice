@@ -3444,7 +3444,7 @@ fn dragon_2_5_headlines() {
 
 /// Steep pose of the checked-in dragon, split through the middle. Opt-in: the
 /// mesh is large. Prints support grams for speed, by-region, and toughness.
-///   cargo test -p lime-slice-core --release --test slice_cube dragon_region_organic_supports -- --ignored --nocapture
+///   cargo test -p lime-slice-core --release --test integration slice_cube::dragon_region_organic_supports -- --ignored --nocapture
 #[test]
 #[ignore = "opt-in dragon_2_5 region supports"]
 fn dragon_region_organic_supports() {

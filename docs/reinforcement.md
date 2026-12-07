@@ -97,7 +97,7 @@ The first stroke creates a region at density 1, depth 5 mm, fill through off, an
 
 ## Tests
 
-`crates/lime-slice-core/tests/reinforcement.rs`:
+`crates/lime-slice-core/tests/suite/reinforcement.rs`:
 
 - The field absent, and `"reinforcement": []`, match the G-code of a slice that does not mention it.
 - A hollow cube with a disk on the top face, depth 5 mm, density 1, has solid infill inside the column on a layer within that depth, and none outside it and none below the depth.

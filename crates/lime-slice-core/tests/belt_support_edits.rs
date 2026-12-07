@@ -644,7 +644,7 @@ fn regrow_a_gap_on_a_belt() {
     assert!(flat_regrown.support_edits[1].changed_layers > 0);
 }
 
-/// One box, wound like `tests/slice_cube.rs`.
+/// One box, wound like `tests/suite/slice_cube.rs`.
 fn stl_box(min: [f64; 3], max: [f64; 3]) -> String {
     let [x0, y0, z0] = min;
     let [x1, y1, z1] = max;

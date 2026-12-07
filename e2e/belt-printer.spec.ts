@@ -8,7 +8,7 @@ import { expectSupports, setSupports } from "./supports";
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 // The engine's reply for the same cube on a 45° belt: layer z is the belt
 // position, 40 mm at the top. Regenerate with the ignored test in
-// crates/lime-slice-core/tests/e2e_fixtures.rs.
+// crates/lime-slice-core/tests/suite/e2e_fixtures.rs.
 const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt.json"), "utf8"));
 
 async function quiet(page: Page) {
@@ -468,7 +468,7 @@ test("a belt printer's supports can be picked and pruned", async ({ page }) => {
 
 // The same ledge after a prune of its largest tree, which leaves a gap. `z`, `min`, `max`, and `outline` are in the
 // slice frame, where a regrow runs; `tilted` is where the preview draws it. Regenerate with the ignored test in
-// crates/lime-slice-core/tests/e2e_fixtures.rs.
+// crates/lime-slice-core/tests/suite/e2e_fixtures.rs.
 const beltLedgePruned = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/ledge-belt-pruned.json"), "utf8"));
 
 test("a belt printer draws the gap a prune left and regrows it by the slice-frame region", async ({ page }) => {
@@ -573,7 +573,7 @@ test("a belt printer draws the gap a prune left and regrows it by the slice-fram
 
 // The same ledge printed twice, back to back. The skeleton and the gaps are the first copy's planned part, and
 // `beltCopies` says how far the second copy sits along the belt, in y and in belt position. Regenerate with the ignored
-// tests in crates/lime-slice-core/tests/e2e_fixtures.rs.
+// tests in crates/lime-slice-core/tests/suite/e2e_fixtures.rs.
 const beltCopies = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/ledge-belt-copies.json"), "utf8"));
 const beltCopiesPruned = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/ledge-belt-copies-pruned.json"), "utf8"));
 

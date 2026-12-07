@@ -2,7 +2,7 @@
 
 `printOrder` is omitted for all-at-once, which is today's layer loop: on each layer the objects print in plate order. `sequential` finishes every layer of object 1, including its supports and its skirt, then starts object 2.
 
-Left out, a request keeps its G-code and its disk cache key, including the cartesian lock in `crates/lime-slice-core/tests/cartesian_lock.rs`.
+Left out, a request keeps its G-code and its disk cache key, including the cartesian lock in `crates/lime-slice-core/tests/suite/cartesian_lock.rs`.
 
 ## Decisions
 

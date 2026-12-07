@@ -1,4 +1,5 @@
-# cargo-nextest, as the CI "Rust tests" job runs it: `cargo nextest run --workspace --locked --profile ci`.
+# cargo-nextest, as the CI "Rust tests" (`--workspace --exclude lime-model-occt`) and
+# "Rust tests (OCCT)" (`-p lime-model-occt`) jobs run it with `--locked --profile ci`.
 # Doctests are not run by nextest; CI follows with `cargo test --workspace --doc`.
 
 [profile.ci]

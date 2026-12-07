@@ -4,7 +4,7 @@
 //! The ignored test prints a wall-clock breakdown:
 //!
 //! ```text
-//! cargo test -p lime-slice-core --release --test pipeline_profile -- --ignored --nocapture
+//! cargo test -p lime-slice-core --release --test integration pipeline_profile:: -- --ignored --nocapture
 //! ```
 
 #![allow(clippy::uninlined_format_args)]

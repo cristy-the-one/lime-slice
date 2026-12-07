@@ -59,3 +59,14 @@ opt-level = 2
 # The ribs planner drives repeated sliced solves in the real-OCCT MCP jobs.
 [profile.dev.package.lime-sim-bridge]
 opt-level = 2
+
+# Open CASCADE itself is a release build, while the Rust wrapper and C++ bridge
+# (cpp/*.cpp, which cc compiles at the profile's opt-level) were unoptimised.
+# opt-level 1 keeps PROFILE="debug" and debug_assertions on (required by the
+# fault-hook tests) while cutting patch_blend from ~277-369s to ~108s and the
+# full 445-test OCCT suite to ~4 minutes, compiling ~46s faster than opt-level 2.
+[profile.dev.package.lime-model-occt]
+opt-level = 1
+
+[profile.test.package.lime-model-occt]
+opt-level = 1
