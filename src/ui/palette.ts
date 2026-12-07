@@ -16,7 +16,7 @@ import {
   saveSettingsProfile,
   selectedProfileId,
 } from "../app/profile-actions";
-import { assemblyCommandReason, removePlateObject, runEditInPose, runUngroupAssembly } from "../app/plate-actions";
+import { assemblyCommandReason, removePlateObject, runEditInPose, runUngroupAssembly, toggleDontPrint } from "../app/plate-actions";
 import { pickAddedMesh } from "../app/files";
 import { newProject } from "../app/new-project";
 import { saveCurrentProject } from "../app/project-io";
@@ -484,6 +484,9 @@ export function runCommand(id: string) {
       return;
     case "plate-rename":
       void import("../app/rename-object.ts").then(({ startRenameObject }) => startRenameObject());
+      return;
+    case "plate-dont-print":
+      toggleDontPrint(state.plate.selectedId);
       return;
     case "plate-remove":
       if (state.plate.selectedId) removePlateObject(state.plate.selectedId);

@@ -810,6 +810,8 @@ function readPlateObject(value: unknown): PlateFileObject | string {
   if (row.sheet === true) object.sheet = true;
   // A glass part: drawn see-through in Pose. An older file has no field and reads as opaque. The version stays.
   if (row.glass === true) object.glass = true;
+  // "Don't print". An older file has no field and prints every part. The version stays.
+  if (row.dontPrint === true) object.dontPrint = true;
   if (row.brep !== undefined && row.brep !== null) {
     const brep = readMesh(row.brep);
     if (typeof brep === "string") {

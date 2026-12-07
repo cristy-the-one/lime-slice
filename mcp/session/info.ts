@@ -39,12 +39,12 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
   if (this.inflight !== 1) return refuse("tandem-busy", "Another MCP operation is still running. Wait for it before pulling.");
   if (human.gesture !== false || human.editing !== false) return refuse("tandem-busy", "Finish the active desktop edit before pulling its placements.");
   if (human.humanChangesTruncated !== false || !Array.isArray(human.humanChanges)) return refuse("tandem-unavailable", "The desktop change summary is unavailable or incomplete.");
-  const updates: Array<{ obj: NonNullable<ReturnType<Session["find"]>>; offset: { x: number; y: number; z: number }; orient: Mat3; scale: number; centered: boolean; name: string }> = [];
+  const updates: Array<{ obj: NonNullable<ReturnType<Session["find"]>>; offset: { x: number; y: number; z: number }; orient: Mat3; scale: number; centered: boolean; name: string; dontPrint?: boolean }> = [];
   const ids = new Set<string>();
   for (const raw of human.humanChanges) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return refuse("bad-argument", "The desktop change summary is invalid.");
     const row = raw as Record<string, unknown>;
-    if (typeof row.object !== "string" || ids.has(row.object) || row.removed || row.meshChanged !== false || !row.base || typeof row.base !== "object" || Array.isArray(row.base)) return refuse("tandem-unsupported", "Tandem can currently pull placements and names only; removals, meshes and invalid changes need manual reconciliation.");
+    if (typeof row.object !== "string" || ids.has(row.object) || row.removed || row.meshChanged !== false || !row.base || typeof row.base !== "object" || Array.isArray(row.base)) return refuse("tandem-unsupported", "Tandem can currently pull placements, names and Don't print only; removals, meshes and invalid changes need manual reconciliation.");
     ids.add(row.object);
     const obj = this.find(row.object);
     const base = row.base as Record<string, unknown>;
@@ -55,11 +55,18 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
     const offset = row.offset as Record<string, unknown> | undefined;
     const orient = row.orient;
     if (!offset || typeof offset !== "object" || ![offset.x, offset.y, offset.z, row.scalePercent].every((n) => typeof n === "number" && Number.isFinite(n)) || (row.scalePercent as number) <= 0 || typeof row.centered !== "boolean" || !Array.isArray(orient) || orient.length !== 9 || !orient.every((n) => typeof n === "number" && Number.isFinite(n))) return refuse("bad-argument", `The desktop placement for ${row.object} is invalid.`);
-    updates.push({ obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered, name: row.name === base.name ? obj.name : name });
+    // Don't print comes over only when the person set it in the window, and only over the value the window last had.
+    const switched = typeof row.dontPrint === "boolean";
+    if (switched && (obj.dontPrint === true) !== base.dontPrint) return refuse("tandem-conflict", `Don't print on ${shownName(obj.name)} was changed here too. Check plate_list, then pull again.`);
+    updates.push({ ...(switched ? { dontPrint: row.dontPrint as boolean } : {}), obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered, name: row.name === base.name ? obj.name : name });
   }
   if (updates.length === 0) return { ok: true, changed: [] };
   this.remember("Tandem human placements");
   for (const update of updates) Object.assign(update.obj, { offset: update.offset, orient: update.orient, scale: update.scale, centered: update.centered, name: update.name });
+  for (const { obj, dontPrint } of updates) {
+    if (dontPrint === true) obj.dontPrint = true;
+    else if (dontPrint === false) delete obj.dontPrint;
+  }
   this.relink();
   return { ok: true, changed: updates.map((update) => update.obj.id) };
 }
@@ -105,7 +112,7 @@ async function sessionInfo(this: Session, verbose = false): Promise<Record<strin
     ...(notMirrored?.length ? { notMirrored: { seq: leftSeq, parts: notMirrored.map((row) => ({ object: row.object, name: row.name, why: row.why })), note: "These parts have not reached the window: it shows their last version and its slice is stale. Each was named once, in the receipt of the change that left it out; the next change of the part tries again." } } : {}),
     ...(older ? { window: "older-app", windowNote: "This app is older than the server: Model edits and assembly moves made over MCP show there only after the next plate change or app_open." } : {}),
     ...(sayBridge ? { note: status.bridge === "connected"
-      ? "What the window mirrors when each call returns: parts (a new or edited part as its current step's shape, committed or not), their Model history, poses on the plate, assembly links, joints and places, seated springs, glass, and settings. Not mirrored: paint, support edits, slices and G-code; a step renamed with the shape unchanged arrives with the part's next shape. The person's own assemblies stay. Where MCP's change replaces something the person changed in the window (a part, a place, an assembly), the window's version is one Ctrl+Z away and tandemReceipt says applied-replaced. Receipts: applied, applied-replaced, partial (names the parts that did not arrive, once), waiting, older-app, no-bridge… tandem_pull imports the person's placements. A mirrored change never moves the person's stage, selection or view: what they are looking at redraws in place. A new part made on the default spot (solid_new, mesh_import, model_build with no place) that lands on the person's parts goes to free plate space in the window; the receipt's parked says where, and this session's plate takes that place. Every other place stands, also on the person's parts (plate_arrange does not know them)."
+      ? "What the window mirrors when each call returns: parts (a new or edited part as its current step's shape, committed or not), their Model history, poses on the plate, assembly links, joints and places, seated springs, glass, Don't print, and settings. Not mirrored: paint, support edits, slices and G-code; a step renamed with the shape unchanged arrives with the part's next shape. The person's own assemblies stay. Where MCP's change replaces something the person changed in the window (a part, a place, an assembly), the window's version is one Ctrl+Z away and tandemReceipt says applied-replaced. Receipts: applied, applied-replaced, partial (names the parts that did not arrive, once), waiting, older-app, no-bridge… tandem_pull imports the person's placements. A mirrored change never moves the person's stage, selection or view: what they are looking at redraws in place. A new part made on the default spot (solid_new, mesh_import, model_build with no place) that lands on the person's parts goes to free plate space in the window; the receipt's parked says where, and this session's plate takes that place. Every other place stands, also on the person's parts (plate_arrange does not know them)."
       : "No window is connected: app_open reloads the whole file in the app, and later changes do not show live." } : {}),
   };
   return {

@@ -3,6 +3,7 @@
  * Null when it can run, and null for a command this module does not know.
  */
 import { orientReasonFor } from "../orient-reason.ts";
+import { nothingPrints, NOTHING_PRINTS } from "../plate.ts";
 import { state } from "./state.ts";
 
 export interface AnimationFacts {
@@ -192,6 +193,13 @@ export function actionReason(id: string): string | null {
     case "plate-rename":
       if (state.stage !== "prepare" && state.stage !== "pose") return "Rename object is in Prepare and Pose.";
       return state.plate.selectedId ? null : "Select a part first.";
+    case "plate-dont-print":
+      if (state.stage !== "prepare") return "Don't print is in Prepare.";
+      return state.plate.selectedId ? null : "Select a part first.";
+    case "slice":
+    case "force-slice":
+    case "export":
+      return nothingPrints(state.plate.objects) ? NOTHING_PRINTS : null;
     case "pose-glass":
       if (state.stage !== "pose") return "Glass is in Pose.";
       if (!state.plate.selectedId) return "Select a part.";

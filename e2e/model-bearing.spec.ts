@@ -108,7 +108,7 @@ test("the Part card makes a 608 bearing, edits to 6202 and undoes, shows Prepare
   // Prepare object row shows the bought-part note (§5 B8)
   await page.locator("#tabPrepare").click();
   await expect(page.locator("#objectList .obj-bearing")).toContainText(
-    "Bearings are usually bought: hide it from the print by deleting it from the print layout.",
+    "Usually bought: set it to Don't print to leave it out of the print.",
   );
 
   // Back in Model: edit 608 → 6202, Apply, then Ctrl+Z and check 608 is back

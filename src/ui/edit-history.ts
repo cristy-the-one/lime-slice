@@ -3,7 +3,7 @@ import type { BeltSettings, PrinterKind } from "../belt.ts";
 import type { Firmware } from "../settings-rules.ts";
 import type { OverrideDocument } from "../overrides.ts";
 import type { TreeRef } from "../model-tree.ts";
-import type { MeshPin, PlateSnap } from "../plate.ts";
+import { prints, type MeshPin, type PlateSnap } from "../plate.ts";
 import type { SettingsLevel } from "../project.ts";
 
 export interface PlacementSnap {
@@ -245,23 +245,23 @@ function tokensOf(snap: EditSnap): [string, string][] {
   return (snap.meshPins ?? []).map((pin): [string, string] => [pin.id, pin.token]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/** The name, print-layout and design-space fields aside, plus whether a solid STEP is kept. */
+/** The name, Don't print, print-layout and design-space fields aside, plus whether a solid STEP is kept. */
 function poseRest(row: PlateSnap["objects"][number]): string {
-  const { name, modelPose, offset, orient, partScale, centered, brep, ...keep } = row;
+  const { name, dontPrint, modelPose, offset, orient, partScale, centered, brep, ...keep } = row;
   return stable({ ...keep, hasBrep: brep != null });
 }
 
-function objectPoseChange(before: PlateSnap["objects"][number], after: PlateSnap["objects"][number]): "same" | "Rename" | "Move" | "Rotate" | "Scale" | "mixed" | "other" {
+function objectPoseChange(before: PlateSnap["objects"][number], after: PlateSnap["objects"][number]): "same" | "Rename" | "Don't print" | "Print" | "Move" | "Rotate" | "Scale" | "mixed" | "other" {
   if (poseRest(before) !== poseRest(after)) return "other";
   const pose = stable(before.modelPose) !== stable(after.modelPose);
   const offset = stable(before.offset) !== stable(after.offset) || before.centered !== after.centered;
   const orient = stable(before.orient) !== stable(after.orient);
   const scale = before.partScale !== after.partScale;
   if (pose && offset) return "mixed";
-  const kinds = [...new Set([before.name !== after.name ? "Rename" : "", pose || offset ? "Move" : "", orient ? "Rotate" : "", scale ? "Scale" : ""].filter(Boolean))];
+  const kinds = [...new Set([before.name !== after.name ? "Rename" : "", prints(before) === prints(after) ? "" : prints(after) ? "Print" : "Don't print", pose || offset ? "Move" : "", orient ? "Rotate" : "", scale ? "Scale" : ""].filter(Boolean))];
   if (kinds.length === 0) return "same";
   if (kinds.length > 1) return "mixed";
-  return kinds[0] as "Rename" | "Move" | "Rotate" | "Scale";
+  return kinds[0] as "Rename" | "Don't print" | "Print" | "Move" | "Rotate" | "Scale";
 }
 
 /** The selected object's print layout and the snap's placement move together, or neither does. */

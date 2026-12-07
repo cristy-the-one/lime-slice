@@ -13,7 +13,9 @@ import { NEXT, refuse } from "../refusals.ts";
 import { resolveWrite } from "../workspace.ts";
 import type { Session } from "../session.ts";
 import { writePoseAssembly } from "./pose-export.ts";
+import { nothingPrints, NOTHING_PRINTS, printedObjects, prints } from "../../src/plate.ts";
 import { openSheetRefusal } from "./sheet.ts";
+import { notPrintedRows } from "./slice.ts";
 import type { CallMeta, ToolHandler } from "./shared.ts";
 
 const SCOPES = new Set<ExportScope>(["part", "assembly", "plate-assembled", "plate-print"]);
@@ -77,11 +79,14 @@ function partOf(session: Session, object: unknown) {
 
 async function exportPrintStl(session: Session, name: string, mode: "one" | "each"): Promise<Record<string, unknown>> {
   if (session.objects.length === 0) return refuse("plate-empty", "The plate is empty.", undefined, NEXT.empty);
-  const refused = (await session.commitAll())[0];
+  if (nothingPrints(session.objects)) return refuse("not-printed", NOTHING_PRINTS, undefined, "Call object_place {object, dontPrint: false}, or export {scope: \"part\", object}.");
+  const refused = (await session.commitAll()).find((row) => prints(session.find(row.object)));
   if (refused) return refuse("commit-failed", `${refused.name} (${refused.object}): ${refused.reason}`, { object: refused.object });
-  const sheet = openSheetRefusal(session.objects, "exported to STL");
+  const printed = printedObjects(session.objects);
+  const off = notPrintedRows(session).map((row) => row.name);
+  const sheet = openSheetRefusal(printed, "exported to STL");
   if (sheet) return sheet;
-  const parts = session.objects.map((obj) => ({
+  const parts = printed.map((obj) => ({
     name: obj.name.replace(/\.(stl|3mf|step|stp)$/i, "") || obj.id,
     positions: session.placed(obj).positions,
   }));
@@ -114,7 +119,8 @@ async function exportPrintStl(session: Session, name: string, mode: "one" | "eac
     path,
     bytes: bytes.byteLength,
     format: "stl",
-    note: `Wrote ${parts.length} object${parts.length === 1 ? "" : "s"} as ${mode === "each" && parts.length > 1 ? "STL ZIP" : "STL"}.`,
+    ...(off.length ? { notPrinted: off } : {}),
+    note: `Wrote ${parts.length} object${parts.length === 1 ? "" : "s"} as ${mode === "each" && parts.length > 1 ? "STL ZIP" : "STL"}.${off.length ? ` Left out, set to Don't print: ${off.join(", ")}.` : ""}`,
   };
 }
 

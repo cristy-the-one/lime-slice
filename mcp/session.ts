@@ -809,6 +809,7 @@ export class Session {
         modelPose: { m: [...row.modelPose.m], t: [...row.modelPose.t] },
         ...(row.frame === "part" ? { frame: row.frame } : {}),
         glass: row.glass === true,
+        dontPrint: row.dontPrint === true,
         ...(row.sim ? { sim: structuredClone(row.sim) } : {}),
         ...(byDefault(row) ? { placedByDefault: true } : {}),
       };

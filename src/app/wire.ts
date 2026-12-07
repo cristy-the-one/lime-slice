@@ -2,7 +2,7 @@ import { type ColorMode } from "../colors";
 import { matMul, rotX, rotY, rotZ } from "../mesh-place";
 import { layFlatMatrix } from "../bed-rest";
 import { setSettleOn } from "../bed-rest-pref";
-import { alignSelectedTo, arrangePlate, clearPlateSelection, duplicatePlateObject, editAssemblyInPose, framePlateObject, layOutAssembly, linkPlateObject, notePivotTriple, removePlateObject, selectChain, selectPlateObject, setObjectPivot, showAllPlateObjects, togglePlateHidden, unlinkPlateObject } from "./plate-actions";
+import { alignSelectedTo, arrangePlate, clearPlateSelection, duplicatePlateObject, editAssemblyInPose, framePlateObject, layOutAssembly, linkPlateObject, notePivotTriple, removePlateObject, selectChain, selectPlateObject, setObjectPivot, showAllPlateObjects, toggleDontPrint, togglePlateHidden, unlinkPlateObject } from "./plate-actions";
 import { fx } from "./fx";
 import { alignHowHtml, alignPick } from "./align-ui";
 import { setHtml } from "../ui/html";
@@ -306,6 +306,11 @@ export function wireApp() {
     const plateCheck = t.closest<HTMLElement>("[data-plate-check]")?.dataset.plateCheck;
     if (plateCheck) {
       openPrepareCheck(plateCheck);
+      return;
+    }
+    const dontPrint = t.closest<HTMLElement>("[data-dont-print]")?.dataset.dontPrint;
+    if (dontPrint) {
+      toggleDontPrint(dontPrint);
       return;
     }
     const plateEye = t.closest<HTMLElement>("[data-prep-eye]")?.dataset.prepEye;

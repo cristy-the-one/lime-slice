@@ -3,6 +3,9 @@ import { hexToThree } from "./theme";
 
 /** How solid the other plate objects look next to the one being edited. */
 const CONTEXT_OPACITY = 0.4;
+/** A part set to Don't print, in Prepare: fainter than its neighbours, and the selected one see-through. */
+export const NOT_PRINTED_OPACITY = 0.14;
+export const NOT_PRINTED_SELECTED_OPACITY = 0.35;
 
 /**
  * The grey, see-through, outline-free look both views give the plate objects that are not being edited. `smooth` is for

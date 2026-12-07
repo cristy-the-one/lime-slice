@@ -510,9 +510,14 @@ table.params th:first-child, table.params td:first-child { text-align: left; fon
 .subgroup-body { padding-bottom: var(--space-2); }
 
 /* The eye in Prepare's Objects list: hides the part in the 3D view only; it is still sliced and printed. It sits in the row's corner, so the buttons keep their room. */
-#objectList .obj-row:has(.obj-eye) { position: relative; }
-#objectList .obj-row:has(.obj-eye) .obj-select { padding-right: 38px; }
 #objectList .obj-eye { position: absolute; top: 4px; right: 4px; width: 28px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#objectList .obj-row:has(.obj-print) { position: relative; }
+#objectList .obj-row:has(.obj-print) .obj-select { padding-right: 38px; }
+#objectList .obj-row:has(.obj-eye) .obj-select { padding-right: 68px; }
+#objectList .obj-print { position: absolute; top: 4px; right: 4px; width: 28px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#objectList .obj-row:has(.obj-eye) .obj-print { right: 34px; }
+#objectList .obj-print[aria-pressed="true"] { color: var(--warn); }
+.obj-select .obj-not-printed { color: var(--warn); }
 #objectList .obj-eye[aria-pressed="true"] { color: var(--text-faint); }
 #objectList .obj-eye:disabled { opacity: 0.4; cursor: default; }
 .obj-row[data-hidden="true"] .obj-select { opacity: 0.5; }

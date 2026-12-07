@@ -86,7 +86,8 @@ session.supportUi = mountSupportEdits(view3d, {
     const center = previewCenter();
     // On a plate the editor works on the selected object, in that object's part frame.
     const objects = state.result?.objects;
-    const result = objects ? (objects[selectedObjectIndex()] ?? null) : state.result;
+    const at = selectedObjectIndex();
+    const result = at < 0 ? null : objects ? (objects[at] ?? null) : state.result;
     // A belt reply's layer z is the belt position, not a height, and its knots are cut by that z.
     const belt = !!result?.skeleton?.ls;
     return {

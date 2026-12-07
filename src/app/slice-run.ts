@@ -10,7 +10,7 @@ import { editRequestFields } from "../support-edit-list";
 import { replyOffset, type SlicedBed } from "../bed-offset";
 import { emptyOverrides } from "../overrides";
 import { sliceRequest } from "../slice-request";
-import { meshSeat, plateListed, slicePlateFields, sourceFrame, type PlateObject, type PlateRequestObject } from "../plate";
+import { meshSeat, nothingPrints, NOTHING_PRINTS, plateListed, printedObjects, prints, selectedObject, slicePlateFields, sourceFrame, type PlateObject, type PlateRequestObject } from "../plate";
 import type { SliceHold } from "../model-transition";
 import { readHoldPatches } from "../hold-patches";
 import { normalInfillDensity, reinforcementRequestFields } from "../reinforcement";
@@ -47,7 +47,7 @@ import {
 type DesktopProgress = { progress: number; message: string; stage: string; done: number; total: number; status: JobStatus; early?: boolean };
 
 export function meshFingerprint(): string {
-  if (plateListed(state.plate)) return livePlate().map(objectFingerprint).join(",");
+  if (plateListed(state.plate)) return printedObjects(livePlate()).map(objectFingerprint).join(",");
   const source = state.sourcePos ?? state.mesh?.bytes ?? null;
   if (source && source === session.fingerSource && state.partScale === session.fingerScale) return session.finger;
   session.fingerSource = source;
@@ -98,7 +98,7 @@ export function paintSliceButton(button: HTMLButtonElement) {
 
 export function paintForceButton(button: HTMLButtonElement) {
   const action = currentSliceAction(true);
-  const ready = !state.busy && !!state.mesh && action.state === "force";
+  const ready = !state.busy && !!state.mesh && !nothingPrints(state.plate.objects) && action.state === "force";
   setButtonLabel(button, FORCE_LABEL);
   button.hidden = !ready;
   const more = document.querySelector<HTMLDetailsElement>("#sliceMore");
@@ -112,7 +112,7 @@ export function paintForceButton(button: HTMLButtonElement) {
 }
 
 function quietEligible(): boolean {
-  if (!state.mesh) return false;
+  if (!state.mesh || nothingPrints(state.plate.objects)) return false;
   const request = payload();
   const fingerprint = meshFingerprint();
   return quietRefresh({
@@ -135,7 +135,7 @@ function runQuiet() {
 
 /** A change re-slices by itself: auto-slice is on and the plate has been quick to slice. */
 function autoSliceApplies(): boolean {
-  if (!state.mesh || !state.autoSlice) return false;
+  if (!state.mesh || !state.autoSlice || nothingPrints(state.plate.objects)) return false;
   return autoSliceAllowed({ lastSliceMs: state.result?.coreMs ?? null, triangles: Math.max(0, (state.mesh.bytes.byteLength - 84) / 50) });
 }
 
@@ -172,7 +172,7 @@ export function payload() {
   const order = { printOrder: state.printOrder, clearanceMm: state.sequentialClearance, gantryMm: state.sequentialGantry };
   const listed = plateListed(state.plate);
   // One object at a time prints the tallest last: the gantry only clears the objects before it.
-  const objects = !listed ? [] : sequentialClearance(rules, order) === null ? livePlate() : tallestLast(livePlate(), objectHeight);
+  const objects = !listed ? [] : sequentialClearance(rules, order) === null ? printedObjects(livePlate()) : tallestLast(printedObjects(livePlate()), objectHeight);
   const one = listed
     ? {}
     : {
@@ -308,6 +308,11 @@ function attachMeshes(req: Record<string, unknown>, named: MeshRefs | null): { b
 export async function runSlice(force = false) {
   // A slice asked for inside Model slices the solid on screen.
   fx.commitModel?.();
+  if (nothingPrints(state.plate.objects)) {
+    state.error = NOTHING_PRINTS;
+    renderChrome();
+    return;
+  }
   // A part cut for a printer this app does not slice for is exported, never sliced (split to print, D12).
   const exported: string | null = fx.exportedPart?.() ?? null;
   if (exported) {
@@ -316,7 +321,7 @@ export async function runSlice(force = false) {
     return;
   }
   // --- Organic surfaces S4: an open sheet is on the plate but is no solid: Slice and Export stop with the prompt.
-  const sheet = sheetPartNote(state.plate.objects);
+  const sheet = sheetPartNote(printedObjects(state.plate.objects));
   if (sheet) {
     state.error = sheet;
     renderChrome();
@@ -363,7 +368,9 @@ export async function runSlice(force = false) {
   const holdObjects = request.partHold ? (listed ? listed.flatMap((o) => live.filter((p) => p.id === o.id)) : live.filter((p) => p.id === (state.plate.selectedId ?? live[0]?.id)).slice(0, 1)) : [];
   const edits = (listed ? selected?.supportEdits : request.supportEdits) ? state.supportEdits : [];
   const paint = state.supportPaint;
-  const paintedIndex = listed ? Math.max(0, listed.findIndex((o) => o.id === state.plate.selectedId)) : 0;
+  // A selected part that is not printed is not in the reply: its paint has no tally, rather than the first part's.
+  const paintedAt = listed ? listed.findIndex((o) => o.id === state.plate.selectedId) : 0;
+  const paintedIndex = prints(selectedObject(state.plate)) ? Math.max(0, paintedAt) : -1;
   const slicedObjects = listed?.map((o) => {
     const obj = livePlate().find((p) => p.id === o.id)!;
     return {
@@ -727,6 +734,12 @@ export async function runPareto() {
   fx.commitModel?.();
   if (!state.mesh) {
     state.error = "Load a mesh before comparing blends.";
+    renderChrome();
+    return;
+  }
+  const compared = selectedObject(state.plate);
+  if (compared && !prints(compared)) {
+    state.error = `${compared.name} is set to Don't print. Select a part that prints to compare blends.`;
     renderChrome();
     return;
   }
