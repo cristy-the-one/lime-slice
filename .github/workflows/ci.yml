@@ -76,7 +76,8 @@ jobs:
     env:
       LIME_REQUIRE_OCCT: "1"
       CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
-      RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+      # Keep .cargo/config.toml's GCC 13 library path alongside lld (RUSTFLAGS replaces target.*.rustflags).
+      RUSTFLAGS: "-L native=/usr/lib/gcc/x86_64-linux-gnu/13 -C link-arg=-fuse-ld=lld"
     steps:
       - uses: actions/checkout@v7
 
@@ -102,7 +103,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/apt-archives
-          key: apt-gtk-${{ runner.os }}-noble-v1
+          key: apt-gtk-${{ runner.os }}-noble-v2
 
       - name: Install GTK and WebKitGTK
         timeout-minutes: 40
@@ -193,7 +194,8 @@ jobs:
     env:
       LIME_REQUIRE_OCCT: "1"
       CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
-      RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+      # Keep .cargo/config.toml's GCC 13 library path alongside lld (RUSTFLAGS replaces target.*.rustflags).
+      RUSTFLAGS: "-L native=/usr/lib/gcc/x86_64-linux-gnu/13 -C link-arg=-fuse-ld=lld"
     steps:
       - uses: actions/checkout@v7
 
@@ -673,7 +675,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/apt-archives
-          key: apt-gtk-${{ runner.os }}-noble-v1
+          key: apt-gtk-${{ runner.os }}-noble-v2
 
       - name: Install GTK and WebKitGTK
         timeout-minutes: 40
@@ -771,7 +773,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/apt-archives
-          key: apt-gtk-${{ runner.os }}-noble-v1
+          key: apt-gtk-${{ runner.os }}-noble-v2
 
       - name: Install GTK and WebKitGTK
         timeout-minutes: 40

@@ -22,7 +22,7 @@ Per project direction, this study **does not duplicate** work already in progres
 
 Every proposal in this study adheres to two non-negotiable project constraints:
 
-1. **Golden A/B Byte-Identical G-Code Lock (`tools/golden_ab.sh`, `crates/lime-slice-core/tests/cartesian_lock.rs`)**:
+1. **Golden A/B Byte-Identical G-Code Lock (`tools/golden_ab.sh`, `crates/lime-slice-core/tests/suite/cartesian_lock.rs`)**:
    - All new slicing or G-code engine features must default to **off** (or match existing constants when unset) and use `#[serde(default, skip_serializing_if = ...)]` on `SliceRequest` / `MachineConfig` so existing `.lime` projects and golden fixtures serialize identically and emit **byte-for-byte identical G-code** under `tools/golden_ab.sh`.
 2. **Strict Licensing Hygiene (MIT Repo; No GPL)**:
    - `lime-slice` is MIT-licensed (`Cargo.toml:9`). **No GPL or AGPL code** (e.g., PrusaSlicer/OrcaSlicer/Bambu Studio LGPLv3/GPLv3 C++ sources or CuraEngine AGPLv3 sources) may be copied or statically linked.
@@ -147,7 +147,7 @@ Design principles under evaluation:
 
 ## 3. Print Quality & Engine Feature Proposals (`crates/lime-slice-core` & `crates/lime-model-occt`)
 
-All engine proposals below are strictly **opt-in / off by default** (`#[serde(default, skip_serializing_if = ...)]`) so default `SliceRequest` inputs pass `tools/golden_ab.sh` and `crates/lime-slice-core/tests/cartesian_lock.rs` with byte-identical G-code.
+All engine proposals below are strictly **opt-in / off by default** (`#[serde(default, skip_serializing_if = ...)]`) so default `SliceRequest` inputs pass `tools/golden_ab.sh` and `crates/lime-slice-core/tests/suite/cartesian_lock.rs` with byte-identical G-code.
 
 ---
 
@@ -323,7 +323,7 @@ All engine proposals below are strictly **opt-in / off by default** (`#[serde(de
 - **User Benefit**:
   $3\times$–$6\times$ faster G-code export and printer upload preparation on multi-core desktops while producing **100% byte-for-byte identical G-code**.
 - **Effort**: **M**
-- **Risk to Existing Behaviour**: **Low / Verifiable**: Must preserve exact modal state transitions across layer boundaries; directly guarded by `tools/golden_ab.sh` and `crates/lime-slice-core/tests/cartesian_lock.rs`.
+- **Risk to Existing Behaviour**: **Low / Verifiable**: Must preserve exact modal state transitions across layer boundaries; directly guarded by `tools/golden_ab.sh` and `crates/lime-slice-core/tests/suite/cartesian_lock.rs`.
 - **License Notes**: Uses existing `rayon` (MIT / Apache-2.0).
 
 ---

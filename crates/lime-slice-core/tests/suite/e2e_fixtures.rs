@@ -1,5 +1,5 @@
 //! Writes the slice replies the browser tests serve. Run with
-//! `cargo test -p lime-slice-core --release --test e2e_fixtures -- --ignored`.
+//! `cargo test -p lime-slice-core --release --test integration e2e_fixtures:: -- --ignored`.
 
 use base64::Engine;
 use lime_slice_core::{slice_payload, Job};

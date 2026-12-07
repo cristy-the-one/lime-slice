@@ -1,6 +1,6 @@
 # Per-object infill, walls, and speed
 
-An object can print with its own infill, wall count, or speed cap. Left out, the strategy's numbers stay, so a request that does not set them keeps its G-code and its disk cache key, including the cartesian lock in `crates/lime-slice-core/tests/cartesian_lock.rs`.
+An object can print with its own infill, wall count, or speed cap. Left out, the strategy's numbers stay, so a request that does not set them keeps its G-code and its disk cache key, including the cartesian lock in `crates/lime-slice-core/tests/suite/cartesian_lock.rs`.
 
 ## Decisions
 

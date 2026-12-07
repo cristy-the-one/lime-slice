@@ -1,6 +1,6 @@
 # Temperature tower
 
-A hollow single-wall tower, one nozzle temperature per band. The chosen band is written onto the filament's existing nozzle temperature. There is no new slice field. A request that does not change that temperature keeps the G-code it had before, including the cartesian lock in `crates/lime-slice-core/tests/cartesian_lock.rs`.
+A hollow single-wall tower, one nozzle temperature per band. The chosen band is written onto the filament's existing nozzle temperature. There is no new slice field. A request that does not change that temperature keeps the G-code it had before, including the cartesian lock in `crates/lime-slice-core/tests/suite/cartesian_lock.rs`.
 
 ## Decisions
 

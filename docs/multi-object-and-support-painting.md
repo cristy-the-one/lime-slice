@@ -612,7 +612,7 @@ A move reuses every stage of both objects. A support angle change on B plans onl
 
 ### Tests
 
-`crates/lime-slice-core/tests/plate.rs` checks, with literal values:
+`crates/lime-slice-core/tests/suite/plate.rs` checks, with literal values:
 
 - a one-element `objects` writes the same G-code bytes as the omitted form;
 - on two objects, layer 0 carries `;OBJECT:a` then `;OBJECT:b`, and `;LAYER:1` comes after both;

@@ -684,7 +684,9 @@ cargo build -p lime-model-occt
 $env:LIME_OCCT_BRIDGE = "<bundle>/lime_model_occt.dll"
 $env:LIME_REQUIRE_OCCT = "1"
 cargo test -p lime-model-load --test step_import -- --nocapture
-cargo test -p lime-slice-core --test step_load --test step_backend --test pipeline_profile
+cargo test -p lime-slice-core --test step_backend
+cargo test -p lime-slice-core --test integration step_load::
+cargo test -p lime-slice-core --test integration pipeline_profile::
 ```
 
 `LIME_REQUIRE_OCCT=1` makes a missing bridge fail the regression instead of skipping it. The Windows OCCT CI job runs this check against the bundled bridge.
