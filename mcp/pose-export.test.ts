@@ -268,6 +268,10 @@ check("Print layout did not move", show((await plate()).map((r) => r.bboxMm)) ==
   check("assembly STL: each spring's kernel mesh stands on its from seat at the pose", placedOn(stlBox("Spring A"), stlBox("Block"), 0, 0) && placedOn(stlBox("Spring B"), stlBox("Block"), 20, 5), show({ a: stlBox("Spring A"), b: stlBox("Spring B"), block: stlBox("Block") }));
 
   // The print layout keeps the free length while the pose compresses the springs (decision S5, owner's answer 3(a)).
+  // New springs start as Don't print (docs/plan-dont-print.md, D4), so the layout leaves them out until they are switched on.
+  const without = await sCall("export", { scope: "plate-print", format: "3mf", name: "spring-print-layout-off.3mf" });
+  check("the print layout leaves new springs out, and names them", without.ok === true && Array.isArray(without.notPrinted) && without.notPrinted.length === 2, show(without));
+  for (const object of [sp1, sp2]) await sCall("object_place", { object, dontPrint: false });
   const print3mf = await sCall("export", { scope: "plate-print", format: "3mf", name: "spring-print-layout.3mf" });
   check("print-layout 3MF of a compressed assembly succeeds", print3mf.ok === true, show(print3mf));
   // Read back: one 3MF object per plate part, in plate order (Block, Retainer, Spring A, Spring B), each mesh's height.
