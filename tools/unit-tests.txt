@@ -372,6 +372,7 @@ src/recipe/place-scope.test.ts
 tools/ci/bump-only.test.mjs
 tools/ci/bundle-budget.test.mjs
 tools/ci/smoke-shards.test.mjs
+tools/ci/timings.test.mjs
 src/ui/html.test.ts
 src/ui/html-sinks.test.ts
 tools/ci/e2e-coverage.test.mjs
