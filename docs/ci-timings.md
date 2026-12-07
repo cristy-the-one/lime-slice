@@ -83,3 +83,28 @@ Mixed compile+test steps (`Test`, `Test the dynamic link`, and the three real-OC
 
 - **`OCCT dynamic link (Windows)` double compile (C3):** In run `47765663759`, `"Test the dynamic link"` compiles for **1m19s**, then `"Load the bridge from the bundled layout without PATH"` compiles tests for another **1m19s** (the same double compile happens across all 8 runs, pushing the job's median build time to **175 s**). Find out why the second step rebuilds instead of reusing the first step's artefacts.
 - **`MCP server (macOS)` setup time (C4):** In run `47765663759`, **143 s** of its **215 s** setup is spent in `"Stage the Intel macOS lust package"`.
+
+---
+
+## 4. C3 Measurements & Results (`Rust tests` + `Rust tests (OCCT)`)
+
+### Pre-decision breakdown
+
+- **Per-crate test time (`47765663759`, all 1,512 tests):** `lime-sim` 228 tests / 1,093 s; `lime-model-occt` 445 tests / 1,060 s; `lime-slice-core` 636 tests / 424 s; other 10 crates 203 tests / 97 s → **2,674 CPU-s** (`2,674 / 4 = 669 s` vs `670 s` actual).
+- **Compile time per crate (`cargo test --no-run --timings`, run `47882986117`):** 230 units, `312.1 s` lib + `1,437.6 s` test binaries (`82%` test binaries; `99%` codegen+link, only `16.4 s` `rmeta`). Top crates: `lime-slice-core` (`135.6 s` lib + `933.9 s` across 71 test binaries), `lime-model-occt` (`17.4 s` + `241.9 s` / 84 binaries), `lime-sim` (`84.3 s` + `168.3 s` / 28 binaries).
+- **`lime-model-occt` `opt-level = 1` vs `2` (`47888170621`, `PROFILE="debug"`, `debug-assertions=true`):**
+  - `opt-level = 1` (chosen): cold `test` build `1m36s`, `patch_blend` `107.8 s`, all 445 tests `237.8 s` (`445 passed, 3 skipped`).
+  - `opt-level = 2`: cold `test` build `2m22s` (`+46 s`), `patch_blend` `101.4 s`, all 445 tests `229.2 s` (`445 passed, 3 skipped`).
+- **`OCCT dynamic link (Windows)` second compile:** `"Test the dynamic link"` compiles `lime-model` + `lime-model-occt` (`1m19s`), then `"Load the bridge from the bundled layout without PATH"` runs `cargo test -p lime-model-load --test bundled_layout`, which compiles `lime-model-load`'s `[dev-dependencies]` crate `lime-slice-core` at `opt-level = 2` for the first time in that job (`1m19s`).
+
+### Three-run measurement on final C3 (`bb4ea778`)
+
+| Run | `Rust tests` (Setup / Build / Test / **Run**) | `rib_profiles` (runner ref) | `Rust tests (OCCT)` (Setup / Build / Test / **Run**) | `patch_blend` | Combined machine-min | Max wait (ex-queue) |
+|---|---|---|---|---|---:|---:|
+| `47903538006` | 91s / 393s / 325s / **809s (13m29s)** | 163.8s | 73s / 163s / 219s / **455s (7m35s)** | **92.8s** | 21.1m | **13m29s** |
+| `47907787871` | 130s / 484s / 457s / **1,071s (17m51s)** | 237.1s | 58s / 161s / 230s / **449s (7m29s)** | **101.3s** | 25.3m | **17m51s** |
+| `47907804898` | 152s / 446s / 386s / **984s (16m24s)** | 203.4s | 71s / 210s / 331s / **612s (10m12s)** | **125.7s** | 26.6m | **16m24s** |
+| **C3 median** | **130s / 446s / 386s / 984s (16m24s)** | **203.4s** | **71s / 163s / 230s / 455s (7m35s)** | **101.3s** | **25.3m** | **16m24s** |
+| **C0 baseline** | 106s / 552s / 674s / **1,341s (22m21s)** | 212.8s (normal) / 330.6s (slow) | *(in `Rust tests`)* | 277.4s – 369.0s | **22.3m** | **22m21s** |
+
+- **Nextest counts (all 3 runs):** `Rust tests` `1,068 run, 23 skipped` + `Rust tests (OCCT)` `448 run, 3 skipped` = **`1,516 run, 26 skipped`**, matching `main` after `#1012` (`47903082582`: `1,516 run, 26 skipped`).
