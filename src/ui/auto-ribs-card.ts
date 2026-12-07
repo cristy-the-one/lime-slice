@@ -1252,7 +1252,7 @@ function paintApplied() {
     button.disabled = stressRun?.phase === "running";
     button.textContent = stressRun?.phase === "done" ? "Check again" : "Check with Stress";
     const staticNote = ranWith?.goal.kind === "frequency" ? " A static Stress check has no frequency to check." : ranWith?.goal.kind === "buckling" ? " A static Stress check has no buckling load to check." : "";
-    button.dataset.tip = ((lastSetup?.cases?.length ?? 0) >= 2 ? "Slice and solve the whole part before and after the ribs, once per load case. Each case adds two slices and two solves." : "Slice and solve the whole part before and after the ribs, with the same holds and loads. Slow, so it runs only when asked.") + staticNote;
+    button.dataset.tip = ((lastSetup?.cases?.length ?? 0) >= 2 ? "Check every load case before and after the ribs. Cases share the two slices: one before and one after." : "Slice and solve the whole part before and after the ribs, with the same holds and loads. Slow, so it runs only when asked.") + staticNote;
   }
   const status = $<HTMLElement>("#autoRibsStressLine");
   if (status) {
@@ -1291,7 +1291,7 @@ async function runStressCheck() {
           const stiffer = row.after.maxDisplacementMm > 0 ? row.before.maxDisplacementMm / row.after.maxDisplacementMm : null;
           return `${row.name}: greatest deflection ${mm(row.before.maxDisplacementMm)} → ${mm(row.after.maxDisplacementMm)}${stiffer ? `: ${fmt(stiffer, 2)}× as stiff` : ""}.`;
         }),
-        `Each case is the whole part, sliced, before and after. Each case adds two slices and two solves. Material cards are placeholders: compare before with after.${ranWith?.goal.kind === "frequency" ? " A static Stress check has no frequency to check." : ranWith?.goal.kind === "buckling" ? " A static Stress check has no buckling load to check." : ""}`,
+        `Every case checks the whole part before and after. Cases share the two slices: one before and one after. Material cards are placeholders: compare before with after.${ranWith?.goal.kind === "frequency" ? " A static Stress check has no frequency to check." : ranWith?.goal.kind === "buckling" ? " A static Stress check has no buckling load to check." : ""}`,
       ],
     };
   } else {

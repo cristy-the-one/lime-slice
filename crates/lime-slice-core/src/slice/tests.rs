@@ -328,7 +328,7 @@ fn guessed_tours_match_the_serial_tour() {
 }
 
 /// Root 8 mm wide, tip 0.55 mm, 40 mm long, 12 mm tall. Matches `wedge_wing`
-/// in tests/slice_cube.rs.
+/// in tests/suite/slice_cube.rs.
 fn wedge_wing() -> Mesh {
     let (length, root, tip, z1) = (40.0, 8.0, 0.55, 12.0);
     let y_tip0 = (root - tip) * 0.5;

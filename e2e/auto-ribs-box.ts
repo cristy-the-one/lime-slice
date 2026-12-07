@@ -162,7 +162,10 @@ export async function openPart(page: Page, options: Options = {}): Promise<TreeM
       bag.__limeSimBodies = [];
       bag.__limeSimStudy = (body: string) => {
         bag.__limeSimBodies!.push(body);
-        return texts[(bag.__limeSimBodies!.length - 1) % 2]!;
+        const reply = JSON.parse(texts[(bag.__limeSimBodies!.length - 1) % 2]!) as { report: {maxDisplacementMm:number; minSafetyFactor:number; massG:number; caseSummaries?: unknown[]} };
+        const request = JSON.parse(body) as {study:{loadCases?:{name:string}[]}};
+        if (request.study.loadCases) reply.report.caseSummaries = request.study.loadCases.map(row => ({name:row.name, maxDisplacementMm:reply.report.maxDisplacementMm, minSafetyFactor:reply.report.minSafetyFactor ?? null, massG:reply.report.massG ?? 0}));
+        return JSON.stringify(reply);
       };
     }, replies);
   }

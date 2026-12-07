@@ -413,3 +413,50 @@ fn malformed_targets_are_sentences() {
     assert_eq!(signed_margin(&c, 1.0), 0.0);
     assert_eq!(signed_margin(&c, 3.0), 0.0);
 }
+
+#[test]
+fn batched_case_readouts_match_individual_studies() {
+    let field = bar();
+    let loads = vec![
+        vec![tip_down(0.7)],
+        vec![SlicedLoad::Force {
+            region: Region::Box { min: [L / 3.0, -1.0, -1.0], max: [2.0 * L / 3.0, 10.0, 10.0] },
+            force: [0.0, 0.5, 0.0],
+        }],
+        vec![tip_down(1.3)],
+    ];
+    let mut batch = study(Vec::new(), Vec::new());
+    batch.load_cases = loads
+        .iter()
+        .enumerate()
+        .map(|(i, loads)| LoadCase {
+            name: format!("case-{i}"),
+            loads: loads.clone(),
+        })
+        .collect();
+    let together = run(&field, &batch).unwrap();
+    assert_eq!(together.resolutions[0].factorisations, 1);
+    let encoded = serde_json::to_value(&together).unwrap();
+    let summaries = encoded["caseSummaries"]
+        .as_array()
+        .expect("batched studies expose each case's readouts");
+    assert_eq!(summaries.len(), loads.len());
+    for (i, loads) in loads.into_iter().enumerate() {
+        let alone = run(&field, &study(loads, Vec::new())).unwrap();
+        let row = &summaries[i];
+        assert_eq!(row["name"], format!("case-{i}"));
+        let want = serde_json::to_value(&alone).unwrap();
+        for field in [
+            "maxDisplacementMm",
+            "minSafetyFactor",
+            "rawMinSafetyFactor",
+            "massG",
+        ] {
+            assert_eq!(row[field], want[field], "case {i}, {field}");
+        }
+        assert!(serde_json::to_value(&alone)
+            .unwrap()
+            .get("caseSummaries")
+            .is_none());
+    }
+}

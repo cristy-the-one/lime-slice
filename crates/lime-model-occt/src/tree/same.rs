@@ -214,9 +214,9 @@ pub(super) fn same_request(stored: &Op, incoming: &Op) -> bool {
                     (have, want) => have == want,
                 })
         }
-        // --- A1 group: the steps, recursively. `source` is the composite as typed and is not compared. ---
-        (Op::Group { steps: a, combine: p, .. }, Op::Group { steps: b, combine: q, .. }) => {
-            return p == q && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_request(x, y))
+        // The rib tool version changes face topology. Other source fields only describe the composite as typed.
+        (Op::Group { steps: a, combine: p, source: x, .. }, Op::Group { steps: b, combine: q, source: y, .. }) => {
+            return p == q && super::rib_tools::enabled(x) == super::rib_tools::enabled(y) && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_request(x, y))
         }
         (Op::Group { .. }, _) | (_, Op::Group { .. }) => return false,
         _ => return stored == incoming,
@@ -249,9 +249,9 @@ pub(super) fn same_build(a: &Op, b: &Op) -> bool {
                 ..
             },
         ) => x == y && t.key == u.key && t.node == u.node && r == q,
-        // --- A1 group: the steps, recursively. `source` and the label build nothing. ---
-        (Op::Group { steps: a, combine: p, .. }, Op::Group { steps: b, combine: q, .. }) => {
-            p == q && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_build(x, y))
+        // Keep old and compacted rib topology in distinct cache entries.
+        (Op::Group { steps: a, combine: p, source: x, .. }, Op::Group { steps: b, combine: q, source: y, .. }) => {
+            p == q && super::rib_tools::enabled(x) == super::rib_tools::enabled(y) && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_build(x, y))
         }
         _ => a == b,
     }

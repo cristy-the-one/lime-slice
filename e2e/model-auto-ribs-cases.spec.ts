@@ -71,11 +71,17 @@ test("two load cases with different weights show each factor, equal to the stand
 
   await primary(page).click();
   await expect(page.locator("#autoRibsAppliedLine")).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("#autoRibsStress")).toHaveAttribute("data-tip", /Each case adds two slices and two solves/);
+  await expect(page.locator("#autoRibsStress")).toHaveAttribute("data-tip", /Cases share the two slices/);
   await page.locator("#autoRibsStress").click();
   await expect(page.locator("#autoRibsStressResult li").nth(0)).toHaveText("spread: greatest deflection 0.4 mm → 0.1 mm: 4× as stiff.", { timeout: 20_000 });
   await expect(page.locator("#autoRibsStressResult li").nth(1)).toHaveText("point: greatest deflection 0.4 mm → 0.1 mm: 4× as stiff.");
   const bodies = await page.evaluate(() => (window as unknown as { __limeSimBodies: string[] }).__limeSimBodies.length);
-  expect(bodies, "each case is a solve before and a solve after").toBe(4);
+  expect(bodies, "all cases share one slice and factor before and after").toBe(2);
+  const requests = await page.evaluate(() => (window as unknown as {__limeSimBodies:string[]}).__limeSimBodies.map(text => JSON.parse(text) as {study:{loads?:unknown[];loadCases:{name:string;loads:unknown[]}[]}}));
+  for (const request of requests) {
+    expect(request.study.loads).toBeUndefined();
+    expect(request.study.loadCases.map(row => row.name)).toEqual(["case-1", "case-0"]);
+    expect(request.study.loadCases.every(row => row.loads.length > 0)).toBe(true);
+  }
   await shot(page, "10b-two-cases-stress.png");
 });

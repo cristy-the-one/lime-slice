@@ -419,7 +419,12 @@ pub(super) fn build_combined(from: &mut Shape, label: String, source: Value, ste
             format!("None of its {count} tools built. The first: {first}")
         }));
     }
-    let raws: Vec<*const RawShape> = tools.iter().map(Shape::raw).collect();
+    // Older saved groups retain their original faces and numbering when replayed.
+    let compact = if failed.is_empty() && which == BooleanOp::Fuse && super::rib_tools::enabled(&source) {
+        let merged = super::rib_tools::compact_rib_tools(&steps);
+        if merged.len() < steps.len() { merged.iter().map(|step| step_tool(step, which)).collect::<Result<Vec<_>, _>>().ok() } else { None }
+    } else { None };
+    let raws: Vec<*const RawShape> = compact.as_ref().unwrap_or(&tools).iter().map(Shape::raw).collect();
     // --- docs/plan-native-recipes.md 7.1: a recipe's queued tools also say which of them changed nothing.
     let queued = source.get("kind").and_then(Value::as_str) == Some("queue");
     // A pattern typed with `combine: true`: its copies in one boolean, checked once, as a queue's tools are. Faces on
@@ -437,6 +442,12 @@ pub(super) fn build_combined(from: &mut Shape, label: String, source: Value, ste
         } else {
             lime_tree_combine(from.raw(), which.name().as_ptr(), raws.as_ptr(), raws.len() as c_int, error)
         }
+    }).or_else(|error| {
+        if compact.is_none() { return Err(error) }
+        // Keep the original tools and step indices for failures, and retry the original boolean if OCCT rejects
+        // the smaller tool list. The serialized history always keeps the original steps.
+        let original: Vec<*const RawShape> = tools.iter().map(Shape::raw).collect();
+        Shape::made(|error| unsafe { lime_tree_combine(from.raw(), which.name().as_ptr(), original.as_ptr(), original.len() as c_int, error) })
     })
     .map_err(|message| {
         // A pattern whose copies all miss says what the same pattern built copy by copy says.

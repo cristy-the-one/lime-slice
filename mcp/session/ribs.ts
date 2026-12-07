@@ -778,15 +778,19 @@ async function ribsApplyPlan(this: Session, obj: PlateObject, record: PlanRecord
   let caseBefore: { name: string; study: ObjectStudy; result: Row }[] | null = null;
   const verifyT0 = Date.now();
   if (verify && record.cases?.length) {
-    // One sliced Stress study per load case, on the part as it is. Each case is its own solve.
-    caseBefore = [];
-    for (const [i, c] of record.cases.entries()) {
-      stage(`verify: ${c.name}, the part as it is`, 0.05 + (0.25 * i) / record.cases.length);
+    const studies: { name: string; study: ObjectStudy }[] = [];
+    for (const c of record.cases) {
       const made = this.ribsStudy(obj, record, c.loads);
       if ("reason" in made) return refuse("bad-study", `${c.name}: ${made.reason}`);
-      const res = await this.solveSliced(obj, made, false);
-      if (res.ok !== true) return { ...res, applied: false, note: `The Stress study for ${c.name} before the ribs did not run, so nothing was applied.` };
-      caseBefore.push({ name: c.name, study: made, result: res });
+      studies.push({ name: c.name, study: made });
+    }
+    stage("verify: every load case, the part as it is", 0.05);
+    const results = await this.solveSlicedCases(obj, studies.map(c => c.study));
+    caseBefore = [];
+    for (const [i, c] of studies.entries()) {
+      const result = results[i]!;
+      if (result.ok !== true) return { ...result, applied: false, note: `The Stress study for ${c.name} before the ribs did not run, so nothing was applied.` };
+      caseBefore.push({ ...c, result });
     }
   } else if (verify) {
     stage("verify: slicing and solving the part as it is", 0.05);
@@ -824,17 +828,15 @@ async function ribsApplyPlan(this: Session, obj: PlateObject, record: PlanRecord
   if (bucklingPlan) reply.note = `The ribs are built. A static Stress check has no buckling load to check. ${IDEAL_BUCKLING}`;
   if (caseBefore) {
     const reported: Row[] = [];
+    stage("verify: every load case, the ribbed part", 0.65);
+    const mapped = caseBefore.map(c => this.ribsStudyAfter(c.study, before, { positions: after.positions, faceOf: after.triangles }));
+    const results = await this.solveSlicedCases(obj, mapped);
     for (const [i, c] of caseBefore.entries()) {
-      stage(`verify: ${c.name}, the ribbed part`, 0.65 + (0.3 * i) / caseBefore.length);
-      const mapped = this.ribsStudyAfter(c.study, before, { positions: after.positions, faceOf: after.triangles });
-      const studyAfter = await this.solveSliced(obj, mapped, false);
       const b = studyNumbers(c.result);
-      const a = studyNumbers(studyAfter);
+      const a = studyNumbers(results[i]!);
       const diff = (key: string) => (typeof a[key] === "number" && typeof b[key] === "number" ? r((a[key] as number) - (b[key] as number), 4) : null);
       reported.push({
-        name: c.name,
-        before: b,
-        after: a,
+        name: c.name, before: b, after: a,
         change: { maxDisplacementMm: diff("maxDisplacementMm"), minSafetyFactor: diff("minSafetyFactor") },
         stiffer: typeof a.maxDisplacementMm === "number" && typeof b.maxDisplacementMm === "number" && (a.maxDisplacementMm as number) > 0 ? r((b.maxDisplacementMm as number) / (a.maxDisplacementMm as number), 3) : null,
       });
@@ -842,7 +844,7 @@ async function ribsApplyPlan(this: Session, obj: PlateObject, record: PlanRecord
     reply.verify = {
       cases: reported,
       seconds: r((Date.now() - verifyT0) / 1000, 1),
-      note: `The sliced Stress study of the whole part for each load case, before and after (faces found again on the ribbed part by where they lie). One case is two slices and two solves; each further case adds two more. Material cards are placeholders: the numbers are relative.${frequencyPlan ? " This check is static: it has no frequency to check." : bucklingPlan ? " This check is static: it has no buckling load to check." : ""}`,
+      note: `The sliced Stress study of the whole part for each load case, before and after (faces found again on the ribbed part by where they lie). All cases share one slice and matrix factorization before and after; every case has its own load solve. Material cards are placeholders: the numbers are relative.${frequencyPlan ? " This check is static: it has no frequency to check." : bucklingPlan ? " This check is static: it has no buckling load to check." : ""}`,
     };
   } else if (verify && study && studyBefore) {
     stage("verify: slicing and solving the ribbed part", 0.65);

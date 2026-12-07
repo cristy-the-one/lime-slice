@@ -375,6 +375,17 @@ pub struct Resolution {
     pub governing_value: Option<f64>,
 }
 
+/// Independent readouts from load cases sharing one sliced mesh and factor.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaseSummary {
+    pub name: String,
+    pub max_displacement_mm: f64,
+    pub min_safety_factor: Option<f64>,
+    pub raw_min_safety_factor: Option<f64>,
+    pub mass_g: f64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SlicedReport {
@@ -384,6 +395,10 @@ pub struct SlicedReport {
     pub notes: Vec<String>,
     pub margins: Vec<Margin>,
     pub load_cases: Vec<String>,
+    /// Per-case values, without asking the caller to slice and factor again.
+    /// A one-case study keeps its existing wire reply.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub case_summaries: Vec<CaseSummary>,
     /// The lowest safety factor at any Gauss point of any cell, the
     /// staircase's steps and corners included.
     pub raw_min_safety_factor: Option<f64>,
@@ -1094,6 +1109,21 @@ pub fn run(field: &SliceField, study: &SlicedStudy) -> Result<SlicedReport, SimE
     let min_safety_factor = worst_sf(|c| c.min_sf.map(|s| s.0));
     let max_displacement_mm = first.cases.iter().map(|c| c.max_disp.0).fold(0.0, f64::max);
     let mass_g = first.cases[0].solution.mass_g;
+    let case_summaries = if cases.len() > 1 {
+        cases
+            .iter()
+            .zip(&first.cases)
+            .map(|(given, solved)| CaseSummary {
+                name: given.name.clone(),
+                max_displacement_mm: solved.max_disp.0,
+                min_safety_factor: solved.min_sf.map(|v| v.0),
+                raw_min_safety_factor: solved.raw_min_sf.map(|v| v.0),
+                mass_g: solved.solution.mass_g,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut case_solutions: Vec<Solution> = first.cases.into_iter().map(|c| c.solution).collect();
     Ok(SlicedReport {
         representation: "sliced",
@@ -1102,6 +1132,7 @@ pub fn run(field: &SliceField, study: &SlicedStudy) -> Result<SlicedReport, SimE
         notes,
         margins,
         load_cases: cases.iter().map(|c| c.name.clone()).collect(),
+        case_summaries,
         raw_min_safety_factor,
         min_safety_factor,
         max_displacement_mm,
@@ -1701,7 +1732,9 @@ impl Solved {
     ) -> Result<Option<f64>, SimError> {
         Ok(match governing {
             Governing::Target(i) => self.read(&study.constraints[i])?.map(|r| r.value),
-            Governing::Deflection => Some(self.cases.iter().map(|c| c.max_disp.0).fold(0.0, f64::max)),
+            Governing::Deflection => {
+                Some(self.cases.iter().map(|c| c.max_disp.0).fold(0.0, f64::max))
+            }
             Governing::Nothing => None,
         })
     }
