@@ -26,6 +26,7 @@ import { matchShellSolids, type SolidBounds } from "../shell-solids.ts";
 import { offsetInPlace, pieceFileName, separateBy, solidNames, stepSolidHint } from "../../src/step-solids.ts";
 import { assemblyOf } from "../../src/assembly.ts";
 import { animationsNaming, animationsNamingLine, cleanObjectName } from "../../src/object-name.ts";
+import { BOUGHT_NOT_PRINTED } from "../../src/bought-part.ts";
 import { alignedHinge } from "../../src/pose.ts";
 import { resolveReadAsync } from "../workspace.ts";
 import { type Job, ModelRunaway, OVERLAP, type PlateObject, type PlateSnap, STEP, type SnapObject, type ToolHandler, UNKNOWN_OBJECT, positionsFrom, shownName, xyGap } from "./shared.ts";
@@ -505,6 +506,13 @@ export function setDontPrint(obj: PlateObject, on: boolean): Record<string, unkn
     dontPrint: on,
     note: on ? "Left out of the plate's slice, the print layout and the bed checks. It stays in Model, in its assembly and in animations." : "Printed with the plate again.",
   };
+}
+
+/** A new part that started with "Don't print" on because it is usually bought: what its reply adds (D4). */
+export function boughtReply(obj: PlateObject, before?: unknown): Record<string, unknown> {
+  if (!obj.dontPrint) return {};
+  const note = `${BOUGHT_NOT_PRINTED} object_place {object:"${obj.id}", dontPrint:false} prints it.`;
+  return { dontPrint: true, note: before ? `${String(before)} ${note}` : note };
 }
 
 /** Older jobs keep z and seconds. Only the latest job keeps layer paths. */

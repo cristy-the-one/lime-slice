@@ -380,7 +380,7 @@
       ]
      },
      "glass": false,
-     "dontPrint": false,
+     "dontPrint": true,
      "placedByDefault": true,
      "meshHash": "ca6a31748e85dd85"
     }
@@ -570,7 +570,7 @@
       ]
      },
      "glass": false,
-     "dontPrint": false,
+     "dontPrint": true,
      "meshHash": "ca6a31748e85dd85"
     }
    ],
@@ -746,7 +746,7 @@
       ]
      },
      "glass": false,
-     "dontPrint": false,
+     "dontPrint": true,
      "meshHash": "ca6a31748e85dd85"
     }
    ],
@@ -939,7 +939,7 @@
      },
      "frame": "part",
      "glass": false,
-     "dontPrint": false,
+     "dontPrint": true,
      "meshHash": "ca6a31748e85dd85"
     }
    ],
@@ -1180,7 +1180,7 @@
      },
      "frame": "part",
      "glass": false,
-     "dontPrint": false,
+     "dontPrint": true,
      "meshHash": "ca6a31748e85dd85"
     }
    ],
@@ -1421,7 +1421,7 @@
      },
      "frame": "part",
      "glass": false,
-     "dontPrint": false,
+     "dontPrint": true,
      "meshHash": "ca6a31748e85dd85"
     }
    ],

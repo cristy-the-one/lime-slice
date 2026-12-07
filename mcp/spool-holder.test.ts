@@ -106,7 +106,9 @@ const rustcBuild = lib.status === 0 ? spawnSync("rustc", ["--edition", "2024", "
 check("rustc builds the sample with no warning", rustcBuild?.status === 0 && !/warning/.test(rustcBuild.stderr), rustcBuild?.stderr);
 
 const viaLust = new TapHost({ crateDir, root: join(scratch, "host-lust"), lust });
-const lustRun = await sessionWith(viaLust).call("recipe_run", { source: sample, name: "spool-holder", params: fixture.params });
+const lustSession = sessionWith(viaLust);
+const lustRun = await lustSession.call("recipe_run", { source: sample, name: "spool-holder", params: fixture.params });
+const lustCalls = [...viaLust.calls];
 check("lust: the sample runs at the fixture's values", lustRun.ok === true, lustRun);
 const viaRustc = new RustcHost({ crateDir, root: join(scratch, "host-rustc"), lust }, rustcExe);
 const rustcRun = rustcBuild?.status === 0 ? await sessionWith(viaRustc).call("recipe_run", { source: sample, name: "spool-holder", params: fixture.params }) : { ok: false };
@@ -131,6 +133,22 @@ check("the first seat's makeHinge offer is sent next: the shaft's coaxial hinge 
 const m = lustRun.metrics as Record<string, number | boolean | null> | undefined;
 check("the seat reply is read back: the cage turns at 0.3677 of the shaft, no axis line, a hinge was offered", m?.cageRatio === 0.3677 && m.axisLines === 0 && m.hinged === true, m);
 check("the sizes come from horology: pocket 22.132 mm, shaft 7.838 mm, pitch 15 mm, 7 balls", Math.abs(Number(m?.pocketMm) - POCKET_MM) < 1e-9 && Math.abs(Number(m?.shaftMm) - (8 - 0.012 - 0.15)) < 1e-9 && m?.pitchMm === 15 && m.balls === 7, m);
+// --- docs/plan-dont-print.md, P2: the 608s are bought, so the holder slices straight after the recipe without them.
+check("the fixture's calls were read before the rerun below", lustCalls.length === fixture.calls.length);
+{
+  const { session, call } = lustSession;
+  const off = () => session.objects.filter((obj) => obj.dontPrint).map((obj) => obj.name).sort();
+  check("the recipe's two 608s start with Don't print on, and nothing else does", JSON.stringify(off()) === JSON.stringify(["Left 608", "Right 608"]), off());
+  const sliced = await call("slice_start", { scope: "plate" });
+  check("the plate's slice is the five printed parts", Array.isArray(sliced.sliced) && sliced.sliced.length === 5 && (sliced.notPrinted as unknown[] | undefined)?.length === 2, sliced);
+  // The person prints one 608 and leaves the hub out: the rerun makes every part again and keeps both choices.
+  const idOf = (name: string) => session.objects.find((obj) => obj.name === name)!.id;
+  await call("object_place", { object: idOf("Left 608"), dontPrint: false });
+  await call("object_place", { object: idOf("Hub"), dontPrint: true });
+  const again = await call("recipe_run", { object: idOf("Base"), params: { ...fixture.params, span: 100 } });
+  check("the rerun replaces the seven parts", again.ok === true && (again.replaced as unknown[] | undefined)?.length === 7, again);
+  check("and keeps what the person switched, both ways", JSON.stringify(off()) === JSON.stringify(["Hub", "Right 608"]), off());
+}
 // The cage-ratio metric is the reply's: a seat reply with no bearing row leaves it null.
 {
   class NoRowHost extends TapHost {

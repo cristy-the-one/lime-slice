@@ -1,6 +1,8 @@
 # Plan: "Don't print", and renaming an object
 
-Status: approved by the owner on 2026-12-07, with every recommendation (D1 as the table, D2 A, D4 A, D5 A, D6 A, D7 A) and N1 built first. Written 2026-12-07 against `main` at `e11b963b` (7.11.0 plus the bearings' M6a). Docs only.
+Status: approved by the owner on 2026-12-07, with every recommendation (D1 as the table, D2 A, D4 A, D5 A, D6 A, D7 A) and N1 built first. Written 2026-12-07 against `main` at `e11b963b` (7.11.0 plus the bearings' M6a).
+
+Built: N1 in #1004, P1 in #1005, P2 in the PR after it. One thing was added while building: a recipe's rerun makes its parts again, and each new part takes the switch of the part it replaces.
 
 A project often holds parts that nobody prints: a bought bearing, a steel pin, a spring, a motor, an imported phone that a stand is built around. Today every part on the plate is sliced. The only way to leave one out is to delete it, and deleting it also takes it out of its assembly in Pose.
 

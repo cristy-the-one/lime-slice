@@ -185,6 +185,12 @@ test("the Part card makes a compression spring, previews live sizing and print l
   expect(sent.printLength).toBeUndefined();
   expect(sent.rate).toBeUndefined();
 
+  // A spring is usually bought: it starts with Don't print on (docs/plan-dont-print.md, D4).
+  await page.locator("#tabPrepare").click();
+  await expect(page.locator("#objectList [data-dont-print]")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#objectList .obj-bought")).toHaveText("Usually bought, so it is not printed.");
+  await page.locator("#tabModel").click();
+
   // Edit step: change coils, ends, hand, exact fractional freeLength/printLength (20.004), and typed rate
   const currentRow = page.locator('#modelHistoryTree [role=treeitem][data-state="current"]');
   await rows(page).first().locator(".mh-edit").click();

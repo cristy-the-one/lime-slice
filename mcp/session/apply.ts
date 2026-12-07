@@ -23,6 +23,7 @@ import { ProtocolError } from "../engine.ts";
 import { expand, featureCopies, isComposite, MAX_PIECES, primitiveFrom, TOUCH_TRIM, type ExpandContext, type Piece } from "../../src/modeling/compose.ts";
 import { stepOutOfDate, withExprs } from "../../src/modeling/params.ts";
 import { isFeatureTool } from "../../src/model-features.ts";
+import { boughtReply } from "./plate.ts";
 import { CHORD, NAME_LIMIT, type PlateObject, UNKNOWN_OBJECT, firstAfter, stableKey, typedExprs } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, refusePartReason } from "../refusals.ts";
@@ -882,6 +883,7 @@ async function build(this: Session, input: Record<string, unknown>): Promise<Rec
     }
     obj.buildLog = { base: baseKey, start: obj.tree!.current, steps: [], refused: false };
   }
+  const firstMade = !obj;
   if (!obj) {
     const made = await this.solidNew(base);
     if (made.ok !== true) return made;
@@ -929,7 +931,7 @@ async function build(this: Session, input: Record<string, unknown>): Promise<Rec
   const viaPatch = this.patchedBuild;
   this.patchedBuild = false;
   const next = !viaPatch && this.recipeDepth === 0 && ops.length > 1 ? { edit: `To change steps, model_edit {object:"${obj.id}", patches:[{node: label or op number, patch:{field: value}}]} rebuilds from there without the ops sent again.` } : {};
-  return { ...body, ...resumed, ...once, ...this.takeNotLinked(), applied: reused + Number(body.applied ?? 0), object: obj.id, committed: input.commit !== false, bounds: obj.solid?.bounds ?? null, ...next };
+  return { ...body, ...resumed, ...once, ...this.takeNotLinked(), applied: reused + Number(body.applied ?? 0), object: obj.id, committed: input.commit !== false, bounds: obj.solid?.bounds ?? null, ...next, ...(firstMade ? boughtReply(obj, body.note) : {}) };
 }
 
 /** --- Gaps A1. A new solid's root keeps the expressions its base was typed with, as the app's New solid does. */
