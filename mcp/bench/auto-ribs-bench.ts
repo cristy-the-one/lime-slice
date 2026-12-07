@@ -34,10 +34,9 @@ engine.ribPlanStart = async (body: string) => {
 };
 const session = new Session(engine);
 if (process.argv.includes("--legacy-verify")) {
-  const internal = session as any;
-  internal.solveSlicedCases = async (obj: unknown, studies: unknown[]) => {
+  session.solveSlicedCases = async (obj, studies) => {
     const replies = [];
-    for (const study of studies) replies.push(await internal.solveSliced(obj, study, false));
+    for (const study of studies) replies.push(await session.solveSliced(obj, study, false));
     return replies;
   };
 }
@@ -45,6 +44,11 @@ if (process.argv.includes("--legacy-verify")) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
 const call = async (name: string, input: unknown = {}) => await session.call(name, input) as Reply;
+const heldSolid = (object: string) => {
+  const solid = session.find(object)?.solid;
+  assert.ok(solid, `No solid for ${object}`);
+  return solid;
+};
 async function wait(reply: Reply): Promise<Reply> {
   while (reply.status === "running") reply = await call("slice_wait", { job: reply.job, timeoutS: 2 });
   assert.equal(reply.ok, true, JSON.stringify(reply).slice(0,1000));
@@ -55,7 +59,7 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
   const object = String((await call("solid_new", { primitive: "box", dx: Number(arg("dx", "200")), dy: Number(arg("dy", "100")), dz: Number(arg("dz", "30")) })).object);
   const shelled = await call("model_apply", { object, probe: true, op: { kind: "shell", thickness: 2, openFaces: [{ normal: [0,0,1] }] } });
   assert.equal(shelled.ok, true, JSON.stringify(shelled));
-  const before = (session as any).find(object).solid;
+  const before = heldSolid(object);
   const bareVolume = before.volumeMm3;
   let floor = -1;
   for (let i=0;i<before.positions.length;i+=9) {
@@ -66,19 +70,19 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
 
   const rays = [-50,-25,0,25,50].flatMap(x => [-25,0,25].map(y => ({point:[x,y,-10],direction:[0,0,1]})));
   const outsideBefore = await call("surface_at", {object, rays});
-  (session as any).kernelTap = newTap();
+  session.kernelTap = newTap();
   const t0 = performance.now();
   console.log(`run ${run+1}: planning the actual shelled box`);
   const plan = await wait(await call("ribs_plan", { object, ...(loadCases.length ? {loadCases} : {}), goal: arg("budget") ? {budgetMm3:Number(arg("budget"))} : arg("frequency") ? {frequency:Number(arg("frequency"))} : {stiffer:Number(arg("stiffer", "3"))}, wall: { face: { normal: [0,0,1], nearPoint: [0,0,2] } } }));
   const t1 = performance.now();
-  const planKernel = (session as any).kernelTap.all;
-  (session as any).kernelTap = newTap();
+  const planKernel = session.kernelTap.all;
+  session.kernelTap = newTap();
   console.log(`run ${run+1}: plan ${(t1-t0).toFixed(1)} ms; applying ${plan.plan?.ribs?.length} ribs`);
   const applied = await wait(await call("ribs_apply", { job: plan.job, verify: process.argv.includes("--verify") }));
   const t2 = performance.now();
-  const applyKernel = (session as any).kernelTap.all;
-  (session as any).kernelTap = null;
-  const after = (session as any).find(object).solid;
+  const applyKernel = session.kernelTap.all;
+  session.kernelTap = null;
+  const after = heldSolid(object);
   assert.ok(after.volumeMm3 > bareVolume);
   assert.deepEqual(after.bounds, before.bounds);
   const outsideAfter = await call("surface_at", {object, rays});
@@ -90,7 +94,7 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
     verify:applied.verify?.cases, paths:applied.paths, ribNet:applied.ribNet, planHash:createHash("sha256").update(JSON.stringify(plan.plan.ribs)).digest("hex")};
   console.log(JSON.stringify(row)); rows.push(row);
   assert.equal((await call("model_undo", {object})).ok, true);
-  assert.ok(Math.abs((session as any).find(object).solid.volumeMm3-bareVolume)<1e-6);
+  assert.ok(Math.abs(heldSolid(object).volumeMm3-bareVolume)<1e-6);
 }
 if (arg("json")) writeFileSync(arg("json"), JSON.stringify(rows,null,2));
 if (arg("baseline")) {
