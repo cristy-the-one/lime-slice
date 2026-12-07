@@ -934,7 +934,7 @@ pub enum Op {
     Group {
         /// The history row's name, e.g. "Pocket 10 × 10, 2 bars".
         label: String,
-        /// The composite as typed (`{kind: "pocket", ...}`), kept opaque. Read back for an edit; never built.
+        /// The composite as typed, read back for an edit. Rib networks also carry their replay topology version.
         #[serde(default, skip_serializing_if = "Value::is_null")]
         source: Value,
         steps: Vec<Op>,

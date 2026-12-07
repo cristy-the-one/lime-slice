@@ -36,6 +36,7 @@ mod part;
 mod partition;
 mod request;
 mod resolve;
+mod rib_tools;
 mod same;
 mod shape;
 mod shape_edges;

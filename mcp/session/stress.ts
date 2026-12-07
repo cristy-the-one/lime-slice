@@ -13,6 +13,7 @@ import { recipeRefusal, simRecipe } from "../../src/sim/recipe.ts";
 import { chooseStudyMesh, STUDY_MESH_REFUSAL, type StudyMesh } from "../../src/sim/study-mesh.ts";
 import { beltLayerNormal, cloneStudy, namesFaces, placeRegion, readPlace, readRegion, type ObjectStudy, type SimRepresentation, type StudyConstraint, type StudyHold, type StudyLoad, type StudyRegion, type Vec3 as SimVec } from "../../src/sim/study.ts";
 import { LABEL } from "../../src/sim/label.ts";
+import { combineStudyBodies, studyCaseNumbers } from "../../src/sim/study-cases.ts";
 import { readBeadSection, withBeads } from "../../src/sim/cards.ts";
 import { BEAM_SIZE, OPEN_MESH, SLICED_FIELD, SLICED_SWEEP, RESLICE_BEAM, RESLICE_PARAMETERS, RESLICE_PATTERN_KEEP, SWEEP_CAP, SWEEP_REFUSAL, ZERO_AXIS, axisLength, boxPositions, constraintVerdict, elementRefusal, pageCursor, pageLimit, readLimits, readPatch, representationOf, runSolver, scaleLoads, setupSentence, solverJob, vec3Of, type ConstraintLimits, type SweepPatch } from "../sim.ts";
 import { cardsOf, saveMaterialCard } from "../../src/ui/machine-library.ts";
@@ -432,7 +433,7 @@ function slicedRegion(
  * Solve the object as it is sliced. A sweep `patch` changes that one slice (walls, infill, the pattern) and
  * scales the loads, without touching the plate.
  */
-async function solveSliced(this: Session, obj: PlateObject, saved: ObjectStudy, checkResolution = true, patch?: SweepPatch): Promise<Record<string, unknown>> {
+function slicedStudyBody(this: Session, obj: PlateObject, saved: ObjectStudy, checkResolution = true, patch?: SweepPatch): Record<string, unknown> {
   const stale = this.staleFaces(obj, saved);
   if (stale) return refuse("stale-slice", stale, undefined, NEXT.slice);
   const study = cloneStudy(saved);
@@ -523,6 +524,14 @@ async function solveSliced(this: Session, obj: PlateObject, saved: ObjectStudy, 
       checkResolution,
     },
   });
+  return { payload, study };
+}
+
+async function solveSliced(this: Session, obj: PlateObject, saved: ObjectStudy, checkResolution = true, patch?: SweepPatch): Promise<Record<string, unknown>> {
+  const prepared = this.slicedStudyBody(obj, saved, checkResolution, patch);
+  if (typeof prepared.payload !== "string") return prepared;
+  const payload = prepared.payload;
+  const study = prepared.study as ObjectStudy;
   let text: string;
   try {
     text = await Promise.resolve(this.engine.simStudy(payload));
@@ -531,6 +540,31 @@ async function solveSliced(this: Session, obj: PlateObject, saved: ObjectStudy, 
   }
   this.stressCells = parseStressCells(text, obj.id) ?? this.stressCells;
   return slicedRunReply(text, study.constraints ?? []);
+}
+
+/** One slice and stiffness factor for all loads; a refused/incompatible batch keeps the per-case behavior. */
+async function solveSlicedCases(this: Session, obj: PlateObject, studies: readonly ObjectStudy[]): Promise<Record<string, unknown>[]> {
+  const separate = async () => {
+    const out: Record<string, unknown>[] = [];
+    for (const study of studies) out.push(await this.solveSliced(obj, study, false));
+    return out;
+  };
+  if (studies.some(study => (study.constraints?.length ?? 0) > 0)) return separate();
+  const bodies: string[] = [];
+  for (const study of studies) {
+    const prepared = this.slicedStudyBody(obj, study, false);
+    if (typeof prepared.payload !== "string") return separate();
+    bodies.push(prepared.payload);
+  }
+  const body = combineStudyBodies(bodies);
+  if (typeof body !== "string") return separate();
+  let text: string;
+  try { text = await Promise.resolve(this.engine.simStudy(body)); } catch { return separate(); }
+  const cases = studyCaseNumbers(text, studies.length);
+  if (!Array.isArray(cases)) return separate();
+  this.stressCells = parseStressCells(text, obj.id) ?? this.stressCells;
+  const common = slicedRunReply(text);
+  return cases.map(row => ({ ...common, ...row }));
 }
 
 /**
@@ -746,7 +780,9 @@ export const stressMethods = {
   studyPose,
   faceIds,
   slicedRegion,
+  slicedStudyBody,
   solveSliced,
+  solveSlicedCases,
   patchSliceBody,
   slicedSweep,
   simField,

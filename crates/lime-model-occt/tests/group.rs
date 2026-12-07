@@ -51,6 +51,54 @@ fn group(label: &str, source: Option<Value>, steps: Vec<Value>) -> Value {
 }
 
 #[test]
+fn rib_tool_version_preserves_old_faces_and_replays_both_builds() {
+    let tools = vec![
+        json!({"kind":"boolean","op":"fuse","primitive":"box","origin":[2,5,1.5],"size":[1,5,10]}),
+        json!({"kind":"boolean","op":"fuse","primitive":"box","origin":[2,5,10.5],"size":[1,5,10]}),
+    ];
+    let mut replies = Vec::new();
+    for (i, source) in [json!({"kind":"legacy"}), json!({"kind":"ribNet"}), json!({"kind":"ribNet","ribTools":1})].into_iter().enumerate() {
+        let key = format!("rib-tools-version-{i}");
+        let opened = call(json!({"call":"open","key":key,"box":[30,20,2]}));
+        if opened.get("error").is_some() {
+            assert!(!require(), "OCCT was required: {opened}");
+            return;
+        }
+        let mut op = group("Ribs", Some(source), tools.clone());
+        op["combine"] = json!("fuse");
+        let made = ok(json!({"call":"apply","key":key,"parent":0,"node":1,"op":op}));
+        near(volume(&made), 1292.5);
+        assert_eq!(made["op"]["steps"].as_array().unwrap().len(), 2);
+        let replay_key = format!("rib-tools-replay-{i}");
+        let reopened = ok(json!({"call":"open","key":replay_key,"box":[30,20,2],"nodes":[{"id":1,"parent":0,"op":made["op"]}],"current":1}));
+        assert_eq!(reopened["fingerprint"], made["fingerprint"]);
+        if i == 1 {
+            let mut fast = made["op"].clone();
+            fast["source"]["ribTools"] = json!(1);
+            let distinct = ok(json!({"call":"apply","key":key,"parent":0,"node":2,"op":fast}));
+            assert_eq!(distinct["id"], 2, "the new topology must not reuse an old cached node");
+            assert_ne!(distinct["fingerprint"]["faces"], made["fingerprint"]["faces"]);
+        }
+        if i == 2 {
+            let mut failing = tools.clone();
+            failing.insert(1, json!({"kind":"boolean","op":"cut","primitive":"box","origin":[0,0,0],"size":[1,1,1]}));
+            let mut op = group("One tool refuses", Some(json!({"kind":"ribNet","ribTools":1})), failing);
+            op["combine"] = json!("fuse");
+            let kept = ok(json!({"call":"apply","key":key,"parent":0,"node":2,"op":op}));
+            assert_eq!(kept["combined"]["failed"][0]["index"], 1, "failures keep their original step index");
+            near(volume(&kept), volume(&made));
+            assert_eq!(kept["op"]["steps"].as_array().unwrap().len(), 3);
+        }
+        ok(json!({"call":"close","key":key}));
+        ok(json!({"call":"close","key":replay_key}));
+        replies.push(made);
+    }
+    assert_eq!(replies[0]["fingerprint"], replies[1]["fingerprint"], "untagged saved ribs keep the original faces");
+    assert!(replies[2]["fingerprint"]["faces"].as_u64().unwrap() < replies[1]["fingerprint"]["faces"].as_u64().unwrap(), "only the new build removes the internal prism seams");
+    assert_eq!(replies[2]["op"]["steps"], replies[1]["op"]["steps"], "both versions retain the original history steps");
+}
+
+#[test]
 fn three_cuts_one_row() {
     let opened = call(json!({ "call": "open", "key": "g", "box": [10.0, 10.0, 10.0] }));
     if opened.get("error").is_some() {
