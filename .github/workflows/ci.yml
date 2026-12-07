@@ -170,6 +170,36 @@ jobs:
         run: |
           cargo build -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
+          cargo test --workspace --lib --bins --tests --no-run --locked --timings
+          python3 - <<'PY'
+          import json, re, collections, pathlib
+          html = pathlib.Path("target/cargo-timings/cargo-timing.html").read_text(encoding="utf-8")
+          m = re.search(r"const UNIT_DATA = (\[.*?\]);", html, re.S)
+          units = json.loads(m.group(1))
+          by_crate = collections.defaultdict(lambda: {"lib_s": 0.0, "test_s": 0.0, "test_n": 0, "rmeta_s": 0.0, "post_rmeta_s": 0.0})
+          for u in units:
+              name = u["name"]
+              dur = float(u["duration"])
+              rmeta = float(u.get("rmeta_time") or 0.0)
+              tgt = u.get("target", "")
+              d = by_crate[name]
+              if "test" in tgt or u.get("mode") == "test":
+                  d["test_s"] += dur
+                  d["test_n"] += 1
+              else:
+                  d["lib_s"] += dur
+              d["rmeta_s"] += rmeta
+              d["post_rmeta_s"] += max(0.0, dur - rmeta)
+          tot_lib = sum(d["lib_s"] for d in by_crate.values())
+          tot_test = sum(d["test_s"] for d in by_crate.values())
+          tot_rmeta = sum(d["rmeta_s"] for d in by_crate.values())
+          tot_post = sum(d["post_rmeta_s"] for d in by_crate.values())
+          print(f"TIMINGS_SUMMARY units={len(units)} lib_cpu_s={tot_lib:.1f} test_cpu_s={tot_test:.1f} rmeta_cpu_s={tot_rmeta:.1f} codegen_link_cpu_s={tot_post:.1f}")
+          rows = sorted(by_crate.items(), key=lambda kv: kv[1]["lib_s"] + kv[1]["test_s"], reverse=True)
+          print("CRATE                     LIB_S   TEST_S  TEST_N  RMETA_S  CODEGEN+LINK_S")
+          for name, d in rows[:25]:
+              print(f"{name:24s} {d['lib_s']:6.1f}  {d['test_s']:7.1f}  {d['test_n']:6d}  {d['rmeta_s']:7.1f}  {d['post_rmeta_s']:14.1f}")
+          PY
           if cargo nextest --version >/dev/null 2>&1; then
             cargo nextest run --workspace --locked --profile ci
           else
