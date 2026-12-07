@@ -415,3 +415,4 @@ mcp/nurbs-surface.test.ts
 src/model-part.test.ts
 src/dont-print.test.ts
 mcp/dont-print.test.ts
+tools/ci/what-changed.test.mjs
