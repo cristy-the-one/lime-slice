@@ -1,5 +1,5 @@
 // Run: node tools/lust/pin.test.mjs (listed in tools/unit-tests.txt).
-// lust 0.4.1 is pinned for four packages, and install.sh / zig.sh select the Intel macOS
+// lust 0.4.2 is pinned for four packages, and install.sh / zig.sh select the Intel macOS
 // package when LUST_TARGET is x86_64-apple-darwin (the Intel dmg is built on an arm64 runner).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -20,7 +20,7 @@ function check(name, condition, detail = "") {
 }
 
 const version = readFileSync(join(here, "LUST_VERSION"), "utf8").trim();
-check("LUST_VERSION is 0.4.1", version === "0.4.1", version);
+check("LUST_VERSION is 0.4.2", version === "0.4.2", version);
 
 const rows = readFileSync(join(here, "LUST_SHA256"), "utf8").trim().split(/\n/).filter((line) => line.trim() !== "");
 check("LUST_SHA256 has four rows", rows.length === 4, `${rows.length} rows`);
