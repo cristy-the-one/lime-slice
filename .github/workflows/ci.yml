@@ -122,7 +122,8 @@ jobs:
             librsvg2-dev \
             libsoup-3.0-dev \
             cmake \
-            ninja-build
+            ninja-build \
+            lld
           sudo rm -rf ~/apt-archives/partial ~/apt-archives/lock
           sudo chown -R "$USER" ~/apt-archives
 
@@ -167,10 +168,13 @@ jobs:
           fi
 
       - name: Test
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+          RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
         run: |
           cargo build -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
-          cargo test --workspace --lib --bins --tests --no-run --locked --timings
+          cargo test --workspace --exclude lime-model-occt --lib --bins --tests --no-run --locked --timings
           python3 - <<'PY'
           import json, re, collections, pathlib
           html = pathlib.Path("target/cargo-timings/cargo-timing.html").read_text(encoding="utf-8")
@@ -194,20 +198,62 @@ jobs:
           tot_test = sum(d["test_s"] for d in by_crate.values())
           tot_rmeta = sum(d["rmeta_s"] for d in by_crate.values())
           tot_post = sum(d["post_rmeta_s"] for d in by_crate.values())
-          print(f"TIMINGS_SUMMARY units={len(units)} lib_cpu_s={tot_lib:.1f} test_cpu_s={tot_test:.1f} rmeta_cpu_s={tot_rmeta:.1f} codegen_link_cpu_s={tot_post:.1f}")
+          print(f"TIMINGS_SUMMARY_LLD units={len(units)} lib_cpu_s={tot_lib:.1f} test_cpu_s={tot_test:.1f} rmeta_cpu_s={tot_rmeta:.1f} codegen_link_cpu_s={tot_post:.1f}")
           rows = sorted(by_crate.items(), key=lambda kv: kv[1]["lib_s"] + kv[1]["test_s"], reverse=True)
           print("CRATE                     LIB_S   TEST_S  TEST_N  RMETA_S  CODEGEN+LINK_S")
-          for name, d in rows[:25]:
+          for name, d in rows[:20]:
               print(f"{name:24s} {d['lib_s']:6.1f}  {d['test_s']:7.1f}  {d['test_n']:6d}  {d['rmeta_s']:7.1f}  {d['post_rmeta_s']:14.1f}")
           PY
           if cargo nextest --version >/dev/null 2>&1; then
-            cargo nextest run --workspace --locked --profile ci
+            cargo nextest run --workspace --exclude lime-model-occt --locked --profile ci
           else
-            cargo test --workspace --locked --lib --bins --tests --no-fail-fast
+            cargo test --workspace --exclude lime-model-occt --locked --lib --bins --tests --no-fail-fast
           fi
 
       - name: Doctests
         run: cargo test --workspace --doc --locked
+
+  c3-occt-opt-bench:
+    name: C3 bench lime-model-occt (opt-level=${{ matrix.opt }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [1, 2]
+    env:
+      LIME_REQUIRE_OCCT: "1"
+      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Point at the OCCT install
+        run: |
+          echo "OCCT_ROOT=${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}/lib" >> "$GITHUB_ENV"
+      - name: Install lld
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: c3-occt-opt-${{ matrix.opt }}
+      - name: Restore the OCCT shared libraries
+        id: occt-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}
+          key: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
+          restore-keys: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install cargo-nextest
+        run: |
+          curl -LsSf --retry 4 --retry-delay 5 --retry-max-time 90 https://get.nexte.st/latest/linux -o "$RUNNER_TEMP/cargo-nextest.tar.gz"
+          tar zxf "$RUNNER_TEMP/cargo-nextest.tar.gz" -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+      - name: Build and test lime-model-occt
+        run: |
+          cargo build -p lime-model-occt --locked --config "profile.dev.package.lime-model-occt.opt-level=${{ matrix.opt }}"
+          export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
+          cargo nextest run -p lime-model-occt --locked --profile ci --config "profile.test.package.lime-model-occt.opt-level=${{ matrix.opt }}"
 
   # lust, the recipe runner and the MCP tests against real OCCT. They need the OCCT bridge and node, not GTK.
   rust-mcp-occt:
@@ -647,7 +693,8 @@ jobs:
             librsvg2-dev \
             libsoup-3.0-dev \
             cmake \
-            ninja-build
+            ninja-build \
+            lld
           sudo rm -rf ~/apt-archives/partial ~/apt-archives/lock
           sudo chown -R "$USER" ~/apt-archives
 
@@ -744,7 +791,8 @@ jobs:
             librsvg2-dev \
             libsoup-3.0-dev \
             cmake \
-            ninja-build
+            ninja-build \
+            lld
           sudo rm -rf ~/apt-archives/partial ~/apt-archives/lock
           sudo chown -R "$USER" ~/apt-archives
 
