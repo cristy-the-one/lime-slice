@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { page } from "../../src/modeling/model-calls.ts";
 import { DEFAULT_PRESET, presetKeys, type PresetSettings } from "../../src/presets.ts";
 import { addRange, addVolume, freshOverrideId, removeRange, removeVolume, type SettingOverride } from "../../src/overrides.ts";
-import { settingsEmpty, type PlateObjectSettings } from "../../src/plate.ts";
+import { printedObjects, settingsEmpty, type PlateObjectSettings } from "../../src/plate.ts";
 import { parseSettingsProfile } from "../../src/ui/settings-profiles.ts";
 import { applyPreset } from "../request.ts";
 import { reviewGcode } from "../review.ts";
@@ -57,12 +57,13 @@ function rangeAdd(this: Session, input: Record<string, unknown>): Record<string,
   if ("reason" in override) return refuse("bad-setting", override.reason);
   const id = freshOverrideId("range");
   // A range is plate-wide: it reaches every object its Z span crosses, not only the selected one.
-  const reached = this.objects.filter((obj) => {
+  const printed = printedObjects(this.objects);
+  const reached = printed.filter((obj) => {
     const bounds = this.placed(obj).bounds;
     return zTo >= bounds.min[2] - 1e-6 && zFrom <= bounds.max[2] + 1e-6;
   });
-  const warnings = this.objects.length >= 2
-    ? [`A height range applies to the whole plate: this one reaches ${reached.length} of the ${this.objects.length} objects, every one its Z span crosses. For one object only, use settings_set {object, values:{infill}} (infill there is a fraction from 0 to 1).`]
+  const warnings = printed.length >= 2
+    ? [`A height range applies to the whole plate: this one reaches ${reached.length} of the ${printed.length} objects, every one its Z span crosses. For one object only, use settings_set {object, values:{infill}} (infill there is a fraction from 0 to 1).`]
     : [];
   const reach = { objectsReached: reached.length, ...(warnings.length ? { warnings } : {}) };
   if (input.dryRun === true) return { ok: true, dryRun: true, id, zFrom, zTo, override, ...reach };

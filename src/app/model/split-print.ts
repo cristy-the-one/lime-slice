@@ -8,6 +8,7 @@ import { probeRequest } from "../../model-request";
 import { addMeshBytes } from "../files";
 import { plainModelError } from "../model-error";
 import { freshTreeKey, modelTrees } from "../model-trees";
+import { printedObjects } from "../../plate";
 import { state } from "../state";
 import { printerTarget, selection, targetPrinter, targetPrinters } from "../../ui/machine-library.ts";
 import { setSplitPrintCheck, type PrintOn, type SplitPrintCheck } from "../../ui/split-print.ts";
@@ -186,7 +187,7 @@ export function exportCutTo(tree: ModelTree, node: NodeId): PartitionModelOp | n
  * the part as it was before the cut; a slice and the plate's 3MF refuse with this, as a commit does.
  */
 export function exportedPart(): string | null {
-  for (const obj of state.plate.objects) {
+  for (const obj of printedObjects(state.plate.objects)) {
     const tree = obj.modelTree ? modelTrees.get(obj.modelTree) : undefined;
     const cut = tree && !exportSplitEnds(tree) ? exportCutTo(tree, tree.current) : null;
     if (cut) return exportedCommit(obj.name, targetName(cut));

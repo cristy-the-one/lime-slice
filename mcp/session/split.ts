@@ -21,7 +21,7 @@ import { keptSide, splitKeep } from "../../src/modeling/part-reads.ts";
 import { applyPose, isIdentity, typedPoseOf, type Affine } from "../../src/model-space.ts";
 import { keptSteps, newTree, opLabel, pathTo, renumberedSteps, reserveId, withChild, withNode, type PartitionModelOp, type ModelOp, type ModelTree } from "../../src/model-tree.ts";
 import type { PaintDisk } from "../../src/support-paint.ts";
-import { ARRANGE_GAP_MM, arrangedObjects } from "../../src/plate.ts";
+import { ARRANGE_GAP_MM, arrangedObjects, printedObjects } from "../../src/plate.ts";
 import { checkAgainstSlice, findingSummary, fixableEdges, readFinding, readHoldPatches, sliceCheckSummary, type Finding, type SlicedPose, transitionAngleLimit, transitionFindRequest, transitionBuild, TRANSITION_MAX_DEG, TRANSITION_SIZE_MM, type TransitionFix } from "../../src/model-transition.ts";
 import { sequentialClearance } from "../../src/settings-rules.ts";
 import type { Workplane } from "../../src/workplane.ts";
@@ -430,6 +430,7 @@ function partitionPiece(this: Session, obj: PlateObject, entry: Record<string, u
     seamPaint: [],
     reinforcement: [],
     objectSettings: { ...obj.objectSettings },
+    ...(obj.dontPrint ? { dontPrint: true as const } : {}),
     platedNode: null,
   });
   return id;
@@ -833,7 +834,7 @@ function layOutPieces(this: Session, ids: readonly string[]): boolean {
   const printer = this.printer();
   const fresh = new Set(ids);
   const keep = new Set(this.objects.filter((row) => !fresh.has(row.id)).map((row) => row.id));
-  const clearance = sequentialClearance(this.sliceRules(this.objects.length), this.order());
+  const clearance = sequentialClearance(this.sliceRules(printedObjects(this.objects).length), this.order());
   const gap = clearance === null ? ARRANGE_GAP_MM : clearance + 0.01;
   // A belt printer's length is unbounded (decision 11): the pieces stack along it, so none goes off the bed.
   const arranged = arrangedObjects(this.objects.map((obj) => this.asBed(obj)), printer.bedX, printer.kind === "belt" ? 1e6 : printer.bedY, gap, keep);

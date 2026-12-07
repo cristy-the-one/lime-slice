@@ -48,6 +48,8 @@ export interface BridgePlateRow {
   /** Whether Pose draws the part see-through (`model_place {glass}`). A server since the live mirror always sends it; an
    * older one sends none, and the window keeps what it has. */
   glass?: boolean;
+  /** "Don't print" (`object_place {dontPrint}`). Always sent by a server that knows it; from an older one the window keeps its own. */
+  dontPrint?: boolean;
   /**
    * True on the row of a part the tool just made on MCP's default spot (the bed's centre, no place given: `solid_new`,
    * `mesh_import`, `model_build`). Only such a part may the window move off the person's parts (`bridgeParkNew`); every
@@ -168,6 +170,11 @@ export interface MirrorObject<T = unknown> {
    * It is no part of what makes two rows the same placement: the plate does not read it.
    */
   model?: { pose: Affine; frame?: ObjectFrame };
+  /**
+   * "Don't print". On a baseline row, absent when the server sent none. Like `model` it is no part of what makes two rows
+   * the same placement: it is merged by itself (`bridgeDontPrint`), so a switch set here survives MCP moving the part.
+   */
+  dontPrint?: boolean;
   extra: T | null;
 }
 
@@ -497,6 +504,7 @@ export interface BridgeTouchRow {
   centered: boolean;
   offset: { x: number; y: number; z: number };
   mesh?: string;
+  dontPrint?: boolean;
 }
 
 /** The objects an edit changed, added or removed: what goes in `touched`. */
@@ -506,7 +514,7 @@ export function bridgeTouched(before: readonly BridgeTouchRow[], after: readonly
   for (const row of after) {
     const old = was.get(row.id);
     was.delete(row.id);
-    if (!old || old.name !== row.name || old.partScale !== row.partScale || old.centered !== row.centered || old.mesh !== row.mesh
+    if (!old || old.name !== row.name || old.partScale !== row.partScale || old.centered !== row.centered || old.mesh !== row.mesh || old.dontPrint !== row.dontPrint
       || old.offset.x !== row.offset.x || old.offset.y !== row.offset.y || old.offset.z !== row.offset.z
       || old.orient.some((value, index) => value !== row.orient[index])) ids.add(row.id);
   }
@@ -536,6 +544,7 @@ export function bridgeServerBaseline(message: BridgeMessage): Map<string, Mirror
       id: row.object, name: row.name, scalePercent: row.scalePercent, centered: row.centered,
       offset: { ...row.offset }, orient: [...row.orient] as Mat3, meshHash: row.meshHash ?? "",
       ...(pose ? { model: { pose, ...(row.frame === "part" ? { frame: "part" as const } : {}) } } : {}),
+      ...(typeof row.dontPrint === "boolean" ? { dontPrint: row.dontPrint } : {}),
       extra: null,
     }];
   }));
@@ -560,6 +569,27 @@ export function bridgeModelPoseChanges(message: BridgeMessage, baseline: Readonl
   return out;
 }
 
+/**
+ * "Don't print" for the parts this snapshot changes it on. MCP's word is taken where MCP changed it since it last sent it
+ * (`baseline`, or null for a server that has sent nothing yet); a switch only the person set stays theirs, because
+ * otherwise the next call of any kind would print a part they had just switched off.
+ */
+export function bridgeDontPrint<T>(message: BridgeMessage, current: readonly MirrorObject<T>[], baseline: ReadonlyMap<string, MirrorObject<null>> | null): Map<string, boolean> {
+  const here = new Map(current.map((row) => [row.id, row.dontPrint === true]));
+  const out = new Map<string, boolean>();
+  for (const row of message.plate ?? []) {
+    if (typeof row.dontPrint !== "boolean" || (here.get(row.object) ?? false) === row.dontPrint) continue;
+    if (here.has(row.object) && baseline?.get(row.object)?.dontPrint === row.dontPrint) continue;
+    out.set(row.object, row.dontPrint);
+  }
+  return out;
+}
+
+/** The window's switch is not the one MCP last sent. False for a server that sends none. */
+export function bridgeDontPrintDiffers(row: MirrorObject<unknown> | undefined, before: MirrorObject<unknown>): boolean {
+  return !!row && before.dontPrint !== undefined && (row.dontPrint === true) !== before.dontPrint;
+}
+
 function sameBridgeObject(a: MirrorObject<unknown> | undefined, b: MirrorObject<unknown> | undefined): boolean {
   if (!a || !b) return a === b;
   return a.name === b.name && a.scalePercent === b.scalePercent && a.centered === b.centered && a.meshHash === b.meshHash
@@ -576,9 +606,10 @@ export function bridgeHumanChanges<T>(current: readonly MirrorObject<T>[], basel
   const changed: Array<Record<string, unknown>> = [];
   for (const [id, before] of baseline) {
     const row = here.get(id);
-    if (!humanChanged(id, before, row, touched)) continue;
+    const switched = (!touched || touched.has(id)) && bridgeDontPrintDiffers(row, before);
+    if (!switched && !humanChanged(id, before, row, touched)) continue;
     if (!row) changed.push({ object: id, name: before.name, removed: true });
-    else changed.push({ object: id, name: row.name, scalePercent: row.scalePercent, centered: row.centered, offset: { ...row.offset }, orient: [...row.orient], meshChanged: row.meshHash !== before.meshHash, base: { name: before.name, scalePercent: before.scalePercent, centered: before.centered, offset: { ...before.offset }, orient: [...before.orient], meshHash: before.meshHash } });
+    else changed.push({ object: id, name: row.name, scalePercent: row.scalePercent, centered: row.centered, offset: { ...row.offset }, orient: [...row.orient], meshChanged: row.meshHash !== before.meshHash, ...(switched ? { dontPrint: row.dontPrint === true } : {}), base: { name: before.name, scalePercent: before.scalePercent, centered: before.centered, offset: { ...before.offset }, orient: [...before.orient], meshHash: before.meshHash, ...(switched ? { dontPrint: before.dontPrint } : {}) } });
   }
   return changed;
 }

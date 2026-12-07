@@ -4,6 +4,7 @@ import { flushEdit, noteEdit } from "./history.ts";
 import { loadMachineLibrary, storeMachineLibrary } from "./machine-library.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import { saveProfile } from "../profiles.ts";
+import { nothingPrints, NOTHING_PRINTS } from "../plate.ts";
 import { state } from "./state.ts";
 import { pushToast } from "../ui/toasts.ts";
 import {
@@ -315,6 +316,7 @@ function sendBlock(): string | null {
   if (host) return host;
   if (state.busy) return "Wait for the slice to finish, then send.";
   if (!state.mesh) return "Load a mesh, then send.";
+  if (nothingPrints(state.plate.objects)) return NOTHING_PRINTS;
   return null;
 }
 

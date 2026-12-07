@@ -275,6 +275,8 @@ export interface PlateObject {
   sheet?: true;
   /** A part of glass: Pose draws it see-through (`PlateObject.glass` in the app). `model_place {glass}` sets it; saved with the project. */
   glass?: true;
+  /** "Don't print" (`PlateObject.dontPrint` in the app): left out of the plate's slice and print files. `object_place {dontPrint}` sets it. Read it through `printedObjects`. */
+  dontPrint?: true;
   solid: SolidView | null;
   probes: Map<string, true>;
   supportEdits: EditEntry[];
@@ -391,6 +393,8 @@ export interface Job {
   plateScope: boolean;
   /** Object ids whose meshes went into this slice. */
   slicedIds: string[];
+  /** A plate slice's parts that were left out, set to Don't print. */
+  notPrinted: { object: string; name: string }[];
   /** Another object was on the plate, so the result names the slice set. */
   others: boolean;
   /** The caller left scope out. With another object on the plate, the reply names what was sliced and that scope plate slices them all. */
@@ -506,6 +510,7 @@ export interface SnapObject {
   frame?: ObjectFrame;
   workplane: Workplane;
   glass?: true;
+  dontPrint?: true;
   supportEdits: EditEntry[];
   supportPaint: PaintDisk[];
   seamPaint: SeamDisk[];

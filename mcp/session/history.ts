@@ -543,6 +543,8 @@ async function syncLinked(this: Session, obj: PlateObject): Promise<void> {
     else delete copy.sheet;
     if (obj.glass) copy.glass = true;
     else delete copy.glass;
+    if (obj.dontPrint) copy.dontPrint = true;
+    else delete copy.dontPrint;
     if (obj.brep) copy.brep = obj.brep;
     else delete copy.brep;
     if (obj.buildLog) copy.buildLog = structuredClone(obj.buildLog);

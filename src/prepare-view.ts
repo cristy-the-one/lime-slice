@@ -15,7 +15,7 @@ import { clampSplit, roundSplit, type SplitAxis } from "./split-at";
 import { createModifierScene } from "./modifier-scene";
 import type { OverrideDocument } from "./overrides";
 import type { PlateBound } from "./plate";
-import { contextMaterial } from "./context-look";
+import { contextMaterial, NOT_PRINTED_OPACITY, NOT_PRINTED_SELECTED_OPACITY } from "./context-look";
 import { plateShading } from "./plate-shading";
 import { affineRows, type ContextPart } from "./model-context";
 import { shifted, snapMove, type Footprint, type Screen, type SnapAxis, type SnapHit, type SnapTarget } from "./place-snap";
@@ -332,6 +332,10 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   let plateOthers: ContextPart[] = [];
   // Lit by each mesh's normals: a part with a solid has its exact ones (src/plate-shading-carry.ts), else creased ones from its own triangles.
   const contextMat = contextMaterial(colors.context, true);
+  const notPrintedMat = contextMaterial(colors.context, true);
+  notPrintedMat.opacity = NOT_PRINTED_OPACITY;
+  const notPrinted = (id: unknown) => plateEntries.some((entry) => entry.faded && entry.id === id);
+  const contextLook = (id: unknown) => (id === markedTarget ? targetMat : notPrinted(id) ? notPrintedMat : contextMat);
   const contextGroup = new THREE.Group();
   scene.add(contextGroup);
   /** --- Assemblies M5. The assembly view's own meshes, one geometry per source array. */
@@ -356,7 +360,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     paintTarget();
   }
   function paintTarget() {
-    for (const node of contextGroup.children as THREE.Mesh[]) node.material = node.userData.plateId === markedTarget ? targetMat : contextMat;
+    for (const node of contextGroup.children as THREE.Mesh[]) node.material = contextLook(node.userData.plateId);
     canvas.dataset.snapTarget = markedTarget ?? "";
     requestRender();
   }
@@ -781,7 +785,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       }
       ghosts.add(copy);
       for (const other of contextGroup.children) {
-        const otherCopy = new THREE.Mesh((other as THREE.Mesh).geometry, contextMat);
+        const otherCopy = new THREE.Mesh((other as THREE.Mesh).geometry, notPrinted(other.userData.plateId) ? notPrintedMat : contextMat);
         otherCopy.matrixAutoUpdate = false;
         otherCopy.matrix.copy(other.matrix);
         otherCopy.matrix.elements[14] += sign * i * stride;
@@ -2500,6 +2504,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       pointMeasure?.clear();
       plateEntries = entries;
       plateOthers = others;
+      fadeNotPrinted();
       objectHover.refresh();
       syncContext();
       if (belt) layoutBed();
@@ -2544,6 +2549,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       beltOutLabel.paint(colors.amber);
       copyMat.color.setHex(hexToThree(colors.mesh));
       contextMat.color.setHex(hexToThree(colors.context));
+      notPrintedMat.color.setHex(hexToThree(colors.context));
       assembledMat.color.setHex(hexToThree(colors.context));
       assembledPick.color.setHex(hexToThree(colors.mesh));
       assembledClash.color.setHex(hexToThree(colors.amber));
@@ -2640,6 +2646,18 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     requestRender();
   }
 
+  /** The selected part's own material, see-through while it is set to Don't print. The others take theirs in `syncContext`. */
+  function fadeNotPrinted() {
+    const faded = plateEntries.some((entry) => entry.selected && entry.faded);
+    if (material.transparent !== faded) {
+      material.transparent = faded;
+      material.opacity = faded ? NOT_PRINTED_SELECTED_OPACITY : 1;
+      material.depthWrite = !faded;
+      material.needsUpdate = true;
+    }
+    canvas.dataset.notPrinted = plateEntries.filter((entry) => entry.faded).map((entry) => entry.id).join(" ");
+  }
+
   function syncContext() {
     const wanted = new Set(plateOthers.map((part) => part.positions));
     for (const [positions, geometry] of contextGeometry) {
@@ -2662,7 +2680,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       node.renderOrder = 1;
       node.userData.plateId = part.id;
       node.raycast = () => undefined;
-      node.material = part.id === markedTarget ? targetMat : contextMat;
+      node.material = contextLook(part.id);
       contextGroup.add(node);
       box.setFromObject(node);
       const [x0, y0, z0] = frame.fromScene(box.min);

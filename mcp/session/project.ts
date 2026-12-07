@@ -130,6 +130,7 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
         jointLimits: obj.jointLimits,
         sheet: obj.sheet,
         glass: obj.glass,
+        dontPrint: obj.dontPrint,
       }))
     : [{
         id: undefined as string | undefined,
@@ -154,6 +155,7 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
         jointLimits: undefined,
         sheet: undefined as true | undefined,
         glass: undefined as true | undefined,
+        dontPrint: undefined as true | undefined,
       }];
   const objects: { object: string; name: string }[] = [];
   for (const row of rows) {
@@ -190,6 +192,7 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
     if (row.sheet === true) obj.sheet = true;
     // The app's glass mark (`PlateObject.glass`): Pose draws the part see-through.
     if (row.glass === true) obj.glass = true;
+    if (row.dontPrint === true) obj.dontPrint = true;
     objects.push({ object: obj.id, name: shownName(obj.name) });
   }
   // A tool a saved join took off the plate comes back off the plate, with its history, so model_undo of that join can
@@ -356,6 +359,7 @@ function fileObject(this: Session, obj: PlateObject): NonNullable<LimeProject["o
   // --- Organic surfaces S4. As the app writes it (src/app/project-io.ts); the file is then version 5.
   if (obj.sheet) row.sheet = true;
   if (obj.glass) row.glass = true;
+  if (obj.dontPrint) row.dontPrint = true;
   return row;
 }
 

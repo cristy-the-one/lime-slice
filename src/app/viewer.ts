@@ -36,7 +36,7 @@ import { clampPartPercent } from "../gizmo-math";
 import { freshPreviewMode, gizmoNudge, viewportPending } from "../ui/preview-ux";
 import { FLAT_PAD_CSS, fitFlatView, frameFlatView, mapFlat, panFlat, unmapFlat, wheelKind, wheelZoomFactor, zoomFlat, type FlatView, type XyBounds } from "../ui/flat-view";
 import { type AxisBounds, type SplitSync, splitOutside, nextSplitAt, roundSplit, clampSplit } from "../split-at";
-import { plateUnionBounds } from "../plate";
+import { plateUnionBounds, printedObjects, prints, selectedObject } from "../plate";
 import { matMul, rotX, rotY, rotZ } from "../mesh-place";
 import { contactReadout, endTurn, heldOrient, turnTo } from "./bed-rest";
 import { type Box, unionBox } from "../measure";
@@ -628,11 +628,11 @@ export function setHelp(open: boolean) {
   else if (sheet.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
 }
 
-/** By region is one plane across the plate: every object's box together, or the placed part's alone. */
+/** By region is one plane across the plate: every printed object's box together, or the placed part's alone. */
 export function placedAxisBounds(): AxisBounds | null {
   const placed = state.placed?.bounds ?? null;
   if (!placed || state.plate.objects.length < 2) return placed;
-  return plateUnionBounds(livePlate(), state.profile.bedX, state.profile.bedY) ?? placed;
+  return plateUnionBounds(printedObjects(livePlate()), state.profile.bedX, state.profile.bedY) ?? placed;
 }
 
 export function realignSplit(reason: SplitSync) {
@@ -1277,8 +1277,9 @@ export function adoptPatch(id: number, body: SliceResponse, base: ShownPreview |
   return true;
 }
 
-/** The plate object the support editor works on: the selected one. 0 when the result is not a plate. */
+/** The plate object the support editor works on: the selected one. 0 when the result is not a plate; -1 when the part is not printed, which has no toolpaths. */
 export function selectedObjectIndex(): number {
+  if (!prints(selectedObject(state.plate))) return -1;
   const at = state.result?.objects?.findIndex((o) => o.id === state.plate.selectedId) ?? -1;
   return Math.max(0, at);
 }

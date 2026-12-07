@@ -29,7 +29,7 @@ import { assemblyNotice, shellCount } from "../mesh-shells";
 import { solidsOffer, stepSolidHint } from "../step-solids";
 import { emptyOverrides } from "../overrides";
 import { isLimeProject } from "../file-drop";
-import { addedMesh, boundEntries, emptyPlate, meshTokenOf, oneObjectPlate, placeObject, plateObjectPositions, resetHeldGeometry, setMeshSeat, setSelectedOverride, withLivePose, type PlateObject } from "../plate";
+import { addedMesh, boundEntries, emptyPlate, meshTokenOf, nothingPrints, NOTHING_PRINTS, oneObjectPlate, placeObject, plateObjectPositions, printedObjects, resetHeldGeometry, setMeshSeat, setSelectedOverride, withLivePose, type PlateObject } from "../plate";
 import { bedParts } from "../model-context";
 import { plateShading } from "../plate-shading";
 import { isHidden, pruneHidden, visibleParts } from "../model-hidden";
@@ -574,6 +574,11 @@ export function withPrinterGcode(gcode: string, run?: RunMeta) {
 export async function exportGcode() {
   fx.commitModel?.();
   if (!state.mesh || state.busy) return;
+  if (nothingPrints(state.plate.objects)) {
+    state.error = NOTHING_PRINTS;
+    renderChrome();
+    return;
+  }
   if (!state.result || stale()) await fx.runSlice(false);
   const result = state.result;
   // The slice failed or the settings moved while it ran: the user sees why and presses Export again.
@@ -609,9 +614,14 @@ export function printFileStem(): string {
   return (state.mesh?.name ?? "part").replace(/\.(stl|3mf|step|stp)$/i, "") || "part";
 }
 
-/** Today's print-layout meshes: one buffer, or one per object when several share the bed. Null when export must stop. */
+/** The print layout's meshes, of the parts that print: one buffer, or one per object when several share the bed. Null when export must stop. */
 export function printLayoutPositions(): Float32Array | readonly Float32Array[] | null {
   fx.commitModel?.();
+  if (nothingPrints(state.plate.objects)) {
+    state.error = NOTHING_PRINTS;
+    renderChrome();
+    return null;
+  }
   const exported: string | null = fx.exportedPart?.() ?? null;
   if (exported) {
     state.error = exported;
@@ -619,7 +629,7 @@ export function printLayoutPositions(): Float32Array | readonly Float32Array[] |
     return null;
   }
   // --- Organic surfaces S4: an open sheet is on the plate but is no solid: Slice and Export stop with the prompt.
-  const sheet = sheetPartNote(state.plate.objects);
+  const sheet = sheetPartNote(printedObjects(state.plate.objects));
   if (sheet) {
     state.error = sheet;
     renderChrome();
@@ -627,9 +637,10 @@ export function printLayoutPositions(): Float32Array | readonly Float32Array[] |
   }
   if (!state.placed) return null;
   syncPlateFromState();
+  // Counted before the filter: with one part left to print, the placed mesh may be another part's.
   const objects = livePlate();
   return objects.length > 1
-    ? plateObjectPositions(objects, state.profile.bedX, state.profile.bedY)
+    ? plateObjectPositions(printedObjects(objects), state.profile.bedX, state.profile.bedY)
     : state.placed.positions;
 }
 
@@ -647,7 +658,7 @@ export async function exportPrintLayoutStl(fileName: string, mode: "one" | "each
   const positions = printLayoutPositions();
   if (!positions) return false;
   const parts = Array.isArray(positions) ? [...positions] : [positions];
-  const objects = livePlate();
+  const objects = printedObjects(livePlate());
   if (mode === "each" && parts.length > 1) {
     const files: Record<string, Uint8Array> = {};
     parts.forEach((part, index) => {

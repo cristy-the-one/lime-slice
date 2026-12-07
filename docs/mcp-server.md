@@ -448,6 +448,7 @@ Every refusal is `{ok: false, code, reason}`. `reason` is the sentence a person 
 - `step-kept`: The step cannot be dropped from the history.
 - `history-start`: The model history has nothing to undo or redo.
 - `commit-failed`: The part's open Model history could not be committed to the plate.
+- `not-printed`: The part, or every part on the plate, is set to Don't print, so there is nothing to slice or write.
 - `open-sheet`: A plate object is an open sheet, not a solid: it is not sliced or exported until it is thickened or sewn shut.
 - `step-guard`: A guard caught a step that removed too much of the solid or only touches an edge; the step was taken back.
 - `bad-op`: The op is malformed or cannot be baked into a step.
@@ -570,6 +571,8 @@ Every refusal is `{ok: false, code, reason}`. `reason` is the sentence a person 
 `mesh_import {path, pieces: true}` opens a STEP of several solids as one object per solid, the window's Open as N pieces. Without `pieces` the file is one object.
 
 `object_place` takes `rotX`, `rotY`, and `rotZ` as absolute angles in degrees, and `turn {axis, degrees}` as a relative one. With `settle: true` after a turn, the part rests on the flat face with the most bed contact when one lies within 12°, as the window's Settle on the bed does, and the reply adds `rotationDeg` and `contactMm2`. `align {to, how}` lines the part up with another object, or with `"bed"`, by the same rules as the Place panel's Align to…, from `src/place-snap.ts` (`alignDelta`). `how` is `flush-left`, `flush-right`, `flush-front`, `flush-back` (the same edge on both), `left-of`, `right-of`, `front-of`, `behind` (touching), `centre-x`, `centre-y`, `centre`, or `on-top` (the base on the other's top). Front is low Y. The bed takes only the flush and centre relations. The move is exact in millimetres, and a part aligned to itself, to an unknown object, or to the bed with a touching relation is refused with a sentence. `align` runs after the other options in the same call, and the call is one undo step (`plate_undo`). `object_select {object, name}` renames the object, and `solid_new` takes `name` for the new solid. A pocket or boss takes `from: "box"` as its default anchor.
+
+`object_place {object, dontPrint: true}` is "Don't print", the switch in the part's row in Prepare (`docs/plan-dont-print.md`). Everything about the bed leaves the part out: `slice_start {scope: "plate"}`, the print-layout 3MF and STL, `plate_arrange`, off-bed and overlap notes, and rules that count parts. Everything about the design keeps it: Model, assemblies, joints, animations, `motion_run`, and the part, assembly and assembled-plate exports. The plate's slice and files name the parts left out in `notPrinted`, and moving such a part does not make the slice stale. A slice of that part alone, or of a plate where every part is switched off, is refused with code `not-printed`. `plate_list` reports `dontPrint: true`, `solid_new` takes the field too, the project file keeps it, and `tandem_pull` brings over a switch the person set in the window. A switch only the person set stays theirs when a later MCP call mirrors the plate.
 
 The bed orientation is otherwise a matrix plus the named operations, matching `docs/plate-placement.md`.
 
@@ -1638,6 +1641,7 @@ Common:
       "scalePercent": {"type": "number", "minimum": 10, "maximum": 400},
       "centreOnBed": {"type": "boolean"},
       "layFlat": {"type": "boolean"},
+      "dontPrint": {"type": "boolean"},
       "turn": {
         "type": "object",
         "additionalProperties": false,

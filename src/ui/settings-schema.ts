@@ -8,6 +8,7 @@
  * machine section, tool buttons) are `custom` slots the panel fills from its own renderers.
  */
 import type { state } from "../app/state.ts";
+import { printedObjects } from "../plate.ts";
 import type { PresetSettings } from "../presets.ts";
 import type { SettingsLevel } from "../project.ts";
 import type { ControlId, Rules } from "../settings-rules.ts";
@@ -150,7 +151,8 @@ export const GROUPS: GroupSpec[] = [
     accent: "--group-objects",
     summary: (s) => {
       const n = Math.max(1, s.plate.objects.length);
-      return s.placed ? `${n} on plate` : "";
+      const off = s.plate.objects.length - printedObjects(s.plate.objects).length;
+      return s.placed ? `${n} on plate${off ? `, ${off} not printed` : ""}` : "";
     },
   },
   {

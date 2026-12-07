@@ -1491,7 +1491,7 @@ export function annotationsFor(name: string): { readOnlyHint: boolean; destructi
 export const TOOLS: ToolSpec[] = [
   {
     name: "tandem_pull",
-    description: "Import the desktop's changed plate placements and names when they still match the shared baseline. Refuses concurrent edits, incomplete context and unsupported mesh changes. Requires the local Tandem bridge.",
+    description: "Import the desktop's changed plate placements, names and Don't print when they still match the shared baseline. Refuses concurrent edits, incomplete context and unsupported mesh changes. Requires the local Tandem bridge.",
     inputSchema: empty,
   },
   {
@@ -1594,7 +1594,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "object_place",
-    description: "Place a part: centre, scale 10 to 400, centre on the bed, lay flat, turn, or align to another part. Not a Model edit: the assembled pose is model_place.",
+    description: "Place a part: centre, scale 10 to 400, centre on the bed, lay flat, turn, align to another part, or set Don't print. Not a Model edit: the assembled pose is model_place.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1612,6 +1612,7 @@ export const TOOLS: ToolSpec[] = [
         rotZ: { type: "number", description: "Absolute turn about Z, degrees." },
         faceDown: { type: "integer", minimum: 0, description: "Face index to lay on the bed." },
         z: { type: "number", description: "Lift, mm." },
+        dontPrint: { type: "boolean", description: "true: leave the part out of the plate's slice, print-layout files, Arrange and bed checks. It stays in Model and its assembly. false: print it." },
         align: {
           type: "object",
           additionalProperties: false,
@@ -1894,7 +1895,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "slice_start",
-    description: "Start slicing the selected object, or the whole plate when scope is plate, once it is placed and set; pass wait: true to wait for the result in one call, or follow with slice_wait. A second slice needs cancelRunning. With no scope and more than one object on the plate, the reply names the object it sliced and that scope:\"plate\" slices them all.",
+    description: "Start slicing the selected object, or the whole plate when scope is plate, once it is placed and set; pass wait: true to wait for the result in one call, or follow with slice_wait. A second slice needs cancelRunning. With no scope and more than one object on the plate, the reply names the object it sliced and that scope:\"plate\" slices them all. Parts set to Don't print are left out and named in notPrinted.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1987,6 +1988,7 @@ export const TOOLS: ToolSpec[] = [
         centre: { ...vec3, description: "Centre of the primitive's bounding box. Without it the solid stands on z = 0, centred in X and Y." },
         kind: { enum: ["nut", "socket", "hex", "washer", "spacer", "shaft", "collar", "heat-set", "plate", "bracket", "gt2", "v", "spring", "bearing"], description: "With primitive part. Same as partKind." },
         name: objectName,
+        dontPrint: { type: "boolean", description: "Start as Don't print (object_place)." },
         gear: { type: "object", description: "guide {kind:\"gear\"}." },
         feature: { type: "object", description: "Instead of a primitive: an extrude, a revolve, a loft, a sweep, a nurbsSurface or a sheet, as model_apply takes it. A surface is an open sheet until it is thickened or sewn." },
         coupon: {

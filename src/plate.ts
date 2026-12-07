@@ -141,6 +141,8 @@ export interface PlateFileObject {
   sheet?: true;
   /** A part of glass, drawn see-through in Pose (`PlateObject.glass`). Omitted otherwise; an older app ignores it and drops it on the next save. */
   glass?: true;
+  /** "Don't print" (`PlateObject.dontPrint`). Omitted when the part prints; an older app ignores it and prints the part. */
+  dontPrint?: true;
 }
 
 /** One solid on the plate. Geometry stays in the session, not in the undo JSON. */
@@ -189,6 +191,11 @@ export interface PlateObject {
   sheet?: true;
   /** This part is glass: Pose draws it see-through. Drawing only, the slice never reads it. Absent is opaque. Saved with the project. */
   glass?: true;
+  /**
+   * "Don't print": the part stays in the project, in Model and in Pose, and is left out of the slice, the print-layout
+   * files, the bed checks and Arrange. Absent prints. Read it through `printedObjects`, never by itself.
+   */
+  dontPrint?: true;
 }
 
 export interface PlateState {
@@ -222,6 +229,7 @@ export interface PlateSnapObject {
   jointLimits?: JointLimits;
   sheet?: true;
   glass?: true;
+  dontPrint?: true;
 }
 
 export interface PlateSnap {
@@ -237,6 +245,8 @@ export interface PlateBound {
   max: [number, number, number];
   selected: boolean;
   overlap: boolean;
+  /** Set to Don't print: Prepare draws it faded. */
+  faded?: true;
 }
 
 export interface ArrangeBox {
@@ -451,6 +461,7 @@ export function plateFileIsVersion2(objects: {
   sim?: unknown;
   sheet?: true;
   glass?: true;
+  dontPrint?: true;
 }[]): boolean {
   if (objects.length !== 1) return objects.length > 1;
   const one = objects[0];
@@ -468,7 +479,8 @@ export function plateFileIsVersion2(objects: {
     one?.sim != null ||
     // --- Organic surfaces S4: a lone object marked an open sheet keeps the mark (a version 1 file has no object row).
     one?.sheet === true ||
-    one?.glass === true
+    one?.glass === true ||
+    one?.dontPrint === true
   );
 }
 
@@ -485,7 +497,39 @@ export interface PlateRequestObject {
   reinforcement?: WireReinforceRegion[];
 }
 
-/** The slice request sends `objects`: two or more objects, or one with its own settings. */
+/** What Slice, Export G-code, the print-layout export and the MCP say when no part is left to print. */
+export const NOTHING_PRINTS = "Every part is set to Don't print.";
+
+/**
+ * The parts that print: everything about the bed (the slice, the print-layout files, off-bed and overlap checks, Arrange,
+ * rules that count parts) reads the plate through this, in the window and in the MCP. Everything about the design reads
+ * the whole plate. `docs/plan-dont-print.md`, D1.
+ */
+export function printedObjects<T extends { dontPrint?: true }>(objects: readonly T[]): T[] {
+  return objects.filter((obj) => obj.dontPrint !== true);
+}
+
+/** Whether this part prints: the same rule as `printedObjects`, for one part. */
+export function prints(obj: { dontPrint?: true } | null | undefined): boolean {
+  return obj?.dontPrint !== true;
+}
+
+/** There are parts, and every one is set to Don't print (D3). */
+export function nothingPrints(objects: readonly { dontPrint?: true }[]): boolean {
+  return objects.length > 0 && printedObjects(objects).length === 0;
+}
+
+/** A part with the switch set. The field is absent, not false, when it prints. */
+export function withDontPrint<T extends { dontPrint?: true }>(obj: T, on: boolean): T {
+  if (on) return { ...obj, dontPrint: true };
+  const { dontPrint: _was, ...rest } = obj;
+  return rest as T;
+}
+
+/**
+ * The slice request sends `objects`: two or more objects, or one with its own settings. The count is of all parts: with
+ * one left to print out of several, the request must name that one, not the selected part.
+ */
 export function plateListed(plate: PlateState): boolean {
   return plate.objects.length > 1 || (plate.objects.length === 1 && !settingsEmpty(plate.objects[0].settings));
 }
@@ -650,6 +694,7 @@ export function addedCopy(plate: PlateState): PlateState | null {
     modelPose: duplicatePose(modelPoseOf(source), boxUnder(boundsOf(source.sourcePos), meshToModel(source))),
     ...(source.pivot ? { pivot: [...source.pivot] as [number, number, number] } : {}),
     ...(source.glass ? { glass: true as const } : {}),
+    ...(source.dontPrint ? { dontPrint: true as const } : {}),
     ...(source.jointLimits ? { jointLimits: copyLimits(source.jointLimits) } : {}),
     ...(source.frame ? { frame: source.frame } : {}),
     // Kept in the part's own frame, the workplane moves over with the copy's pose.
@@ -775,6 +820,7 @@ export function addedSplit(plate: PlateState, mesh: IncomingMesh): PlateState | 
     ...(parent.modelPose ? { modelPose: parent.modelPose } : {}),
     ...(parent.frame ? { frame: parent.frame } : {}),
     ...(parent.workplane ? { workplane: copyWorkplane(parent.workplane) } : {}),
+    ...(parent.dontPrint ? { dontPrint: true as const } : {}),
   };
   hold(draft);
   return { objects: [...plate.objects, draft], selectedId: parent.id };
@@ -921,6 +967,7 @@ export function snapPlate(plate: PlateState): PlateSnap {
       ...(obj.jointLimits ? { jointLimits: { ...(obj.jointLimits.x ? { x: [...obj.jointLimits.x] as [number, number] } : {}), ...(obj.jointLimits.y ? { y: [...obj.jointLimits.y] as [number, number] } : {}), ...(obj.jointLimits.z ? { z: [...obj.jointLimits.z] as [number, number] } : {}) } } : {}),
       ...(obj.sheet ? { sheet: true as const } : {}),
       ...(obj.glass ? { glass: true as const } : {}),
+      ...(obj.dontPrint ? { dontPrint: true as const } : {}),
     })),
   };
 }
@@ -958,6 +1005,7 @@ export function revivePlate(snap: PlateSnap): PlateState | null {
       ...(row.jointLimits ? { jointLimits: copyLimits(row.jointLimits) } : {}),
       ...(row.sheet ? { sheet: true as const } : {}),
       ...(row.glass ? { glass: true as const } : {}),
+      ...(row.dontPrint ? { dontPrint: true as const } : {}),
     });
   }
   const selectedId = objects.some((obj) => obj.id === snap.selectedId) ? snap.selectedId : objects[0]?.id ?? null;
@@ -993,6 +1041,7 @@ export function assemblePlate(rows: Array<PlateFileObject & { bytes: ArrayBuffer
       ...(row.jointLimits ? { jointLimits: copyLimits(row.jointLimits) } : {}),
       ...(row.sheet ? { sheet: true as const } : {}),
       ...(row.glass ? { glass: true as const } : {}),
+      ...(row.dontPrint ? { dontPrint: true as const } : {}),
     };
     if (row.meshSeatMm !== undefined) setMeshSeat(row.bytes, row.meshSeatMm);
     // A Model step's mesh was saved as an STL already lowered, so reading it says 0; from a file before seats, Model learns it again.
@@ -1115,12 +1164,14 @@ export function arrangeBoxes(boxes: ArrangeBox[], bedX: number, gap = ARRANGE_GA
  * split to print's lay out does with its new pieces (docs/plan-split-connectors.md, section 10).
  * Every object laid out stays `ARRANGE_EDGE_MM` off the bed's sides: a part flush with the edge leaves its supports,
  * brim and skirt no bed to stand on, and on a belt they came out at X below 0, which the printer refuses.
+ * A part set to Don't print stays where it is and takes no room.
  */
 export function arrangedObjects(objects: PlateObject[], bedX: number, bedY: number, gap = ARRANGE_GAP_MM, keep?: ReadonlySet<string>, edge = ARRANGE_EDGE_MM): PlateObject[] {
+  const printed = printedObjects(objects);
   if (keep && keep.size > 0) {
-    const around = objects.filter((obj) => keep.has(obj.id));
+    const around = printed.filter((obj) => keep.has(obj.id));
     const moved = new Map<string, PlateObject>();
-    for (const obj of objects) {
+    for (const obj of printed) {
       if (keep.has(obj.id)) continue;
       const next = parkClear(obj, around, bedX, bedY, gap, edge);
       around.push(next);
@@ -1128,7 +1179,7 @@ export function arrangedObjects(objects: PlateObject[], bedX: number, bedY: numb
     }
     return objects.map((obj) => moved.get(obj.id) ?? obj);
   }
-  const placed = objects.map((obj) => ({ obj, part: placeObject(obj, bedX, bedY) }));
+  const placed = printed.map((obj) => ({ obj, part: placeObject(obj, bedX, bedY) }));
   const moves = arrangeBoxes(placed.map(({ obj, part }) => ({
     id: obj.id,
     minX: part.bounds.min[0],
@@ -1137,9 +1188,11 @@ export function arrangedObjects(objects: PlateObject[], bedX: number, bedY: numb
     maxY: part.bounds.max[1],
   })), bedX, gap, edge);
   const byId = new Map(moves.map((move) => [move.id, move]));
-  return placed.map(({ obj, part }) => {
+  const partOf = new Map(placed.map(({ obj, part }) => [obj.id, part]));
+  return objects.map((obj) => {
     const move = byId.get(obj.id);
-    if (!move) return obj;
+    const part = partOf.get(obj.id);
+    if (!move || !part) return obj;
     const applied = obj.centered
       ? centeringShift(obj.sourcePos, obj.orient, obj.partScale, bedX, bedY)
       : obj.offset;
@@ -1157,7 +1210,7 @@ export function arrangedObjects(objects: PlateObject[], bedX: number, bedY: numb
 
 export function boundEntries(plate: PlateState, bedX: number, bedY: number): PlateBound[] {
   const placed = plate.objects.map((obj) => ({ obj, bounds: placeObject(obj, bedX, bedY).bounds }));
-  const pairs = overlapPairs(placed.map(({ obj, bounds }) => ({ id: obj.id, name: obj.name, bounds })));
+  const pairs = overlapPairs(placed.filter(({ obj }) => prints(obj)).map(({ obj, bounds }) => ({ id: obj.id, name: obj.name, bounds })));
   const hot = new Set<string>();
   for (const pair of pairs) {
     hot.add(pair.a);
@@ -1170,6 +1223,7 @@ export function boundEntries(plate: PlateState, bedX: number, bedY: number): Pla
     max: bounds.max,
     selected: obj.id === plate.selectedId,
     overlap: hot.has(obj.id),
+    ...(prints(obj) ? {} : { faded: true as const }),
   }));
 }
 
@@ -1387,6 +1441,7 @@ export function replaceWithShells(plate: PlateState, id: string, worlds: readonl
       ...(isIdentity(bedToModel) ? {} : { modelPose: bedToModel }),
       // A shell of an open sheet is a piece of that sheet.
       ...(parent.sheet ? { sheet: true as const } : {}),
+      ...(parent.dontPrint ? { dontPrint: true as const } : {}),
     };
     setMeshSeat(piece.bytes, 0);
     hold(piece);
@@ -1442,6 +1497,7 @@ export function replaceWithSolids(plate: PlateState, id: string, pieces: readonl
       settings: { ...parent.settings },
       ...(parent.modelPose ? { modelPose: parent.modelPose } : {}),
       ...(parent.frame ? { frame: parent.frame } : {}),
+      ...(parent.dontPrint ? { dontPrint: true as const } : {}),
     };
     setMeshSeat(piece.bytes, piece.seatMm);
     hold(draft);

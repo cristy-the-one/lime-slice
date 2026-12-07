@@ -13,7 +13,7 @@ import { placeOnPlate, placedBounds } from "../../src/modeling/placing.ts";
 import { IDENTITY_POSE, type Affine } from "../../src/model-space.ts";
 import { pathTo } from "../../src/model-tree.ts";
 import type { PaintDisk } from "../../src/support-paint.ts";
-import { ARRANGE_GAP_MM, arrangedObjects, type PlateObject as SliceObject } from "../../src/plate.ts";
+import { ARRANGE_GAP_MM, arrangedObjects, printedObjects, prints, type PlateObject as SliceObject } from "../../src/plate.ts";
 import { cloneStudy } from "../../src/sim/study.ts";
 import { sequentialClearance } from "../../src/settings-rules.ts";
 import { GLOBAL_WORKPLANE, type Workplane } from "../../src/workplane.ts";
@@ -109,6 +109,7 @@ function snapObject(this: Session, obj: PlateObject): SnapObject {
     ...(obj.note ? { note: obj.note } : {}),
     ...(obj.frame ? { frame: obj.frame } : {}),
     ...(obj.glass ? { glass: true as const } : {}),
+    ...(obj.dontPrint ? { dontPrint: true as const } : {}),
     modelPose: { m: [...obj.modelPose.m] as Affine["m"], t: [...obj.modelPose.t] as Affine["t"] },
     workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] },
     supportEdits: obj.supportEdits.map((entry) => structuredClone(entry)),
@@ -170,6 +171,8 @@ function install(this: Session, snap: PlateSnap): void {
       kept.frame = row.frame;
       if (row.glass) kept.glass = true;
       else delete kept.glass;
+      if (row.dontPrint) kept.dontPrint = true;
+      else delete kept.dontPrint;
       kept.scale = row.scale;
       kept.centered = row.centered;
       kept.offset = { ...row.offset };
@@ -344,7 +347,7 @@ function placed(this: Session, obj: PlateObject) {
 
 function overlaps(this: Session, obj: PlateObject): boolean {
   const a = this.placed(obj).bounds;
-  return this.objects.some((other) => {
+  return printedObjects(this.objects).some((other) => {
     if (other.id === obj.id) return false;
     const b = this.placed(other).bounds;
     return a.min[0] < b.max[0] - 0.05 && b.min[0] < a.max[0] - 0.05 && a.min[1] < b.max[1] - 0.05 && b.min[1] < a.max[1] - 0.05;
@@ -352,6 +355,8 @@ function overlaps(this: Session, obj: PlateObject): boolean {
 }
 
 function plateNotes(this: Session, obj: PlateObject, bounds: Bounds): string[] {
+  // A part set to Don't print is not on the bed: where it stands matters to nothing.
+  if (!prints(obj)) return [];
   const printer = this.printer();
   const notes = offBed(bounds, printer.bedX, printer.bedY, printer.bedZ, printer.kind === "belt");
   if (this.overlaps(obj)) notes.push(OVERLAP);
@@ -392,6 +397,7 @@ function plateList(this: Session, input: Record<string, unknown>): Record<string
       ...((group?.springs ?? []).some((s) => s.spring === obj.id) ? { springs: (group?.springs ?? []).filter((s) => s.spring === obj.id).map(({ basis: _basis, ...seat }) => structuredClone(seat)) } : {}),
       scalePercent: obj.scale * 100,
       ...(obj.glass ? { glass: true } : {}),
+      ...(obj.dontPrint ? { dontPrint: true } : {}),
       ...(obj.sheet ? { sheet: true, sheetNote: "Open sheet: not printed. Thicken it or sew it shut to make a solid." } : {}),
       notes: this.plateNotes(obj, placed.bounds),
     };
@@ -459,6 +465,11 @@ function relink(this: Session): void {
 function objectPlace(this: Session, input: Record<string, unknown>): Record<string, unknown> {
   const obj = this.find(String(input.object));
   if (!obj) return refuse("no-object", UNKNOWN_OBJECT, undefined, NEXT.plate);
+  const { dontPrint, ...fields } = input;
+  if (typeof dontPrint === "boolean" && Object.keys(fields).length === 1) {
+    if (prints(obj) === dontPrint) this.remember(dontPrint ? "Don't print" : "Print");
+    return { ok: true, ...setDontPrint(obj, dontPrint) };
+  }
   this.remember("Place");
   const printer = this.printer();
   // The place itself is the shared one (src/modeling/placing.ts), as the app's recipe calls set it.
@@ -480,8 +491,20 @@ function objectPlace(this: Session, input: Record<string, unknown>): Record<stri
     obj.centered = place.centered;
     obj.offset = place.offset;
     this.relink();
+    if (typeof dontPrint === "boolean") Object.assign(reply, setDontPrint(obj, dontPrint));
   }
   return reply;
+}
+
+/** Sets "Don't print" on a part, and says what that means in the reply. */
+export function setDontPrint(obj: PlateObject, on: boolean): Record<string, unknown> {
+  if (on) obj.dontPrint = true;
+  else delete obj.dontPrint;
+  return {
+    object: obj.id,
+    dontPrint: on,
+    note: on ? "Left out of the plate's slice, the print layout and the bed checks. It stays in Model, in its assembly and in animations." : "Printed with the plate again.",
+  };
 }
 
 /** Older jobs keep z and seconds. Only the latest job keeps layer paths. */
@@ -663,6 +686,7 @@ function objectDuplicate(this: Session, input: Record<string, unknown>): Record<
       ...(source.sim ? { sim: cloneStudy(source.sim) } : {}),
       ...(source.pivot ? { pivot: [...source.pivot] as Vec3 } : {}),
       ...(source.glass ? { glass: true as const } : {}),
+      ...(source.dontPrint ? { dontPrint: true as const } : {}),
       ...(source.jointLimits ? { jointLimits: structuredClone(source.jointLimits) } : {}),
     };
     delete copy.chain;
@@ -839,13 +863,15 @@ function asBed(this: Session, obj: PlateObject): SliceObject {
     seamPaint: obj.seamPaint,
     reinforcement: obj.reinforcement,
     settings: obj.objectSettings,
+    ...(obj.dontPrint ? { dontPrint: true as const } : {}),
   };
 }
 
 function plateArrange(this: Session, input: Record<string, unknown>): Record<string, unknown> {
-  if (this.objects.length < 2) return refuse("arrange-needs-two", "Arrange needs two objects.");
+  const printed = printedObjects(this.objects);
+  if (printed.length < 2) return refuse("arrange-needs-two", this.objects.length < 2 ? "Arrange needs two objects." : "Arrange needs two objects that print. Parts set to Don't print stay where they are.");
   const printer = this.printer();
-  const clearance = sequentialClearance(this.sliceRules(this.objects.length), this.order());
+  const clearance = sequentialClearance(this.sliceRules(printed.length), this.order());
   const gap = typeof input.gapMm === "number" ? input.gapMm : clearance === null ? ARRANGE_GAP_MM : clearance + 0.01;
   let keep: Set<string> | undefined;
   if (input.assembly !== undefined) {
@@ -868,7 +894,7 @@ function plateArrange(this: Session, input: Record<string, unknown>): Record<str
     const fits = placed ? placed.bounds.max[0] <= printer.bedX + 0.05 && placed.bounds.max[1] <= printer.bedY + 0.05 && placed.bounds.min[0] >= -0.05 && placed.bounds.min[1] >= -0.05 : false;
     return { object: row.id, centre, fits, centered: row.centered, offset: row.offset };
   });
-  const outside = moved.filter((row) => !row.fits).map((row) => row.object);
+  const outside = moved.filter((row) => !row.fits && prints(this.find(row.object))).map((row) => row.object);
   if (input.dryRun !== true) {
     this.remember("Arrange");
     for (const row of arranged) {
@@ -879,12 +905,13 @@ function plateArrange(this: Session, input: Record<string, unknown>): Record<str
     }
     this.relink();
   }
-  return { ok: true, moved: moved.filter((row) => !keep?.has(row.object)).map(({ object, centre }) => ({ object, centre })), fits: outside.length === 0, ...(outside.length ? { outside } : {}), ...(input.dryRun === true ? { dryRun: true } : { stale: true }), label: "Arrange" };
+  return { ok: true, moved: moved.filter((row) => !keep?.has(row.object) && prints(this.find(row.object))).map(({ object, centre }) => ({ object, centre })), fits: outside.length === 0, ...(outside.length ? { outside } : {}), ...(input.dryRun === true ? { dryRun: true } : { stale: true }), label: "Arrange" };
 }
 
 function plateCollisions(this: Session, worstFirst = false): { a: string; b: string }[] {
-  const placed = this.objects.map((obj) => ({ id: obj.id, bounds: this.placed(obj).bounds }));
-  const clearance = this.printOrder === "sequential" ? (sequentialClearance(this.sliceRules(this.objects.length), this.order()) ?? 0) : 0;
+  const printed = printedObjects(this.objects);
+  const placed = printed.map((obj) => ({ id: obj.id, bounds: this.placed(obj).bounds }));
+  const clearance = this.printOrder === "sequential" ? (sequentialClearance(this.sliceRules(printed.length), this.order()) ?? 0) : 0;
   const pairs: { a: string; b: string; gap: number }[] = [];
   for (let i = 0; i < placed.length; i += 1) {
     for (let j = i + 1; j < placed.length; j += 1) {

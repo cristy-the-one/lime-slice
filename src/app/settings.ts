@@ -1,4 +1,4 @@
-import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Plus, RotateCw, createElement, type IconNode } from "lucide";
+import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Plus, Printer, PrinterX, RotateCw, createElement, type IconNode } from "lucide";
 import { SHEET_OBJECT_NOTE } from "../model-sheet";
 import { pathTo } from "../model-tree";
 import { modelTrees } from "./model-trees";
@@ -24,7 +24,7 @@ import { shellCount } from "../mesh-shells";
 import { openEdgesOf } from "./hole-count";
 import { separateBy, stepSolidHint } from "../step-solids";
 import { formatDeg, offBed, orientEuler } from "../mesh-place";
-import { boundsSize, objectMarks, overlapPairs, placeObject, selectedObject, setSelectedOverride, settingsEmpty, sourceFrame } from "../plate";
+import { boundsSize, nothingPrints, NOTHING_PRINTS, objectMarks, overlapPairs, placeObject, printedObjects, prints, selectedObject, setSelectedOverride, settingsEmpty, sourceFrame } from "../plate";
 import { componentIds } from "../chain.ts";
 import { centreOf, usingCustomPivot } from "../pivot.ts";
 import { hiddenCount, isHidden } from "../model-hidden";
@@ -108,16 +108,23 @@ export function staleWarning() {
 
 export function settingsHash() {
   const shift = state.offset;
-  const mesh = state.mesh ? `${state.mesh.name}:${state.mesh.bytes.byteLength}:${state.partScale}:${state.centered}:${shift.x.toFixed(3)},${shift.y.toFixed(3)},${shift.z.toFixed(3)}:${state.orient.join(",")}` : "";
+  // The part the fields below belong to. With nothing selected, they are still the last selected part's.
+  const held = state.plate.objects.find((obj) => obj.id === state.plate.selectedId) ?? state.plate.objects.find((obj) => obj.bytes === state.mesh?.bytes);
+  const heldPrints = prints(held);
+  const mesh = state.mesh && heldPrints ? `${state.mesh.name}:${state.mesh.bytes.byteLength}:${state.partScale}:${state.centered}:${shift.x.toFixed(3)},${shift.y.toFixed(3)},${shift.z.toFixed(3)}:${state.orient.join(",")}` : "";
   const { result: _r, slicedHash: _h, busy: _b, progress: _p, error: _e, notice: _n, engine: _g, hidden: _hid, layer: _l, rangeLow: _lo, viewMode: _v, query: _q, showTravel: _t, colorMode: _c, paBands: _pb, paGcode: _pg, flowBands: _fb, flowGcode: _fg, tempBands: _tb, tempGcode: _tg, retractBands: _rb, retractGcode: _rg, retractStart: _rs, retractEnd: _re, retractStep: _rp, retractOn: _ron, retractLength: _rl, retractSpeed: _rsp, printOrder: _printOrder, sequentialClearance: _sequentialClearance, sequentialGantry: _sequentialGantry, pricePerKg: _price, move: _mv, stage: _st, playing: _play, sourcePos: _sp, placed: _pl, pareto: _pa, help: _hp, splitCustom: _sc, poseHud: _ph, offset: _off, bedOpacity: _bo, sectionOn: _so, sectionNormal: _sn, sectionOffset: _sf, sectionHud: _sh, selectedVolumeId: _sel, modifierTool: _mt, plate: _plate, profile: _profile, ironing: _ironing, ironingFlow: _ironingFlow, ironingSpeed: _ironingSpeed, ironingSpacing: _ironingSpacing, fuzzySkin: _fuzzy, fuzzyThickness: _fuzzyThickness, fuzzyPointDistance: _fuzzyDistance, reinforcement: _reinforcement, ...rest } = state;
   // Price and density only weigh the estimate, which the UI computes from the reply.
   const { filamentDensityGCm3: _density, filamentCostPerKg: _cost, ...profile } = state.profile;
+  // Only the parts that print are in the recipe. The fields above are the held part's, so a part set to Don't print
+  // gives them up: moving it or painting it leaves the slice current.
+  const printed = printedObjects(state.plate.objects);
+  if (!heldPrints) Object.assign(rest, { orient: null, partScale: null, centered: null, stepTolerance: null, supportEdits: [], supportPaint: [], seamPaint: [] });
   // Ironing counts as it is sent, so a number changed while it is off stales nothing.
   const ironing = ironingRequest({ on: state.ironing, flow: state.ironingFlow, speed: state.ironingSpeed, spacing: state.ironingSpacing });
   // Fuzzy skin counts as it is sent, so a number changed while it is off stales nothing.
   const fuzzy = fuzzyRequest({ on: state.fuzzySkin, thickness: state.fuzzyThickness, pointDistance: state.fuzzyPointDistance });
   // Reinforcement counts as it is sent, so regions at or below the normal density stale nothing.
-  const reinforcement = state.sourcePos
+  const reinforcement = state.sourcePos && heldPrints
     ? reinforcementRequestFields(
         state.reinforcement,
         sourceFrame(state.sourcePos, state.partScale),
@@ -140,14 +147,14 @@ export function settingsHash() {
   const rules = currentRules(library);
   const retract = state.retractOn ? { retractLength: state.retractLength, retractSpeed: state.retractSpeed } : {};
   const order = orderFieldsOf(rules);
-  const objectSettings = state.plate.objects
+  const objectSettings = printed
     .filter((obj) => !settingsEmpty(obj.settings))
     .map((obj) => `${obj.id}:${JSON.stringify(obj.settings)}`)
     .join("|");
   // The printer's firmware decides whether arcs are written, so turning it over stales a slice.
   const hashed = { mesh, profile: rules.coerce(profile), firmwareArcs: rules.firmwareArcs, rest: rules.coerce(rest), ...ironing, ...fuzzy, ...reinforcement, ...retract, ...order, ...(belt ? { belt } : {}), ...(objectSettings ? { objectSettings } : {}) };
   if (state.plate.objects.length > 1) {
-    const objectReinforce = state.plate.objects
+    const objectReinforce = printed
       .map((obj) => {
         if (!obj.reinforcement?.length) return "";
         const rf = reinforcementRequestFields(
@@ -166,7 +173,7 @@ export function settingsHash() {
       .join("|");
     return JSON.stringify({
       ...hashed,
-      plate: state.plate.objects.map((obj) => `${obj.id}:${obj.partScale}:${obj.offset.x.toFixed(3)},${obj.offset.y.toFixed(3)},${obj.offset.z.toFixed(3)}:${obj.orient.join(",")}:${obj.sourcePos.length}`).join("|"),
+      plate: printed.map((obj) => `${obj.id}:${obj.partScale}:${obj.offset.x.toFixed(3)},${obj.offset.y.toFixed(3)},${obj.offset.z.toFixed(3)}:${obj.orient.join(",")}:${obj.sourcePos.length}`).join("|"),
       ...(objectReinforce ? { objectReinforce } : {}),
     });
   }
@@ -266,7 +273,7 @@ export function renderChrome() {
   const sliceBtn = document.querySelector<HTMLButtonElement>("#slice")!;
   fx.paintSliceButton(sliceBtn);
   fx.paintForceButton(document.querySelector<HTMLButtonElement>("#force")!);
-  sliceBtn.disabled = state.busy || !state.mesh;
+  sliceBtn.disabled = state.busy || !state.mesh || nothingPrints(state.plate.objects);
   document.querySelector<HTMLButtonElement>("#cancel")!.hidden = !state.busy;
   paintExport(document.querySelector("#export"), isStale);
   paintFitError(sliceBtn, document.querySelector("#export"));
@@ -725,7 +732,7 @@ function tipWithKey(id: string, tip: string): string {
 }
 
 function objectToolsHtml(): string {
-  const many = state.plate.objects.length > 1;
+  const many = printedObjects(state.plate.objects).length > 1;
   const tool = (id: string, node: IconNode, tip: string, extra = "", aria = tip) => {
     const said = tipWithKey(id, tip);
     const key = objectShortcut(id);
@@ -870,7 +877,7 @@ export function refreshObjectList() {
   setHtml(slot, html`${objectListHtml()}`);
 }
 
-const BEARING_OBJECT_NOTE = "Bearings are usually bought: hide it from the print by deleting it from the print layout.";
+const BEARING_OBJECT_NOTE = "Usually bought: set it to Don't print to leave it out of the print.";
 
 function isBearingObject(modelTreeKey: string | undefined): boolean {
   if (!modelTreeKey) return false;
@@ -893,17 +900,18 @@ function objectListHtml(): Html | "" {
   if (!state.placed) return "";
   const { rows, limit } = plateRows();
   // --- Assemblies M5. In the assembly view the bed's XY overlap test does not apply: a lifted hook is not on the bed.
-  const pairs = assemblyView.on ? [] : overlapPairs(rows.map(({ obj, part }) => ({ id: obj.id, name: obj.name, bounds: part.bounds })));
+  const pairs = assemblyView.on ? [] : overlapPairs(rows.filter(({ obj }) => prints(obj)).map(({ obj, part }) => ({ id: obj.id, name: obj.name, bounds: part.bounds })));
   const many = rows.length > 1;
   const assemblies = liveAssemblies();
   const selectedName = rows.find(({ obj }) => obj.id === state.plate.selectedId)?.obj.name ?? "";
   // Object names come from files and MCP: every value below goes in through `html`, escaped.
   const row = ({ obj, part }: (typeof rows)[number]) => {
-    const notes = limit(part.bounds);
+    const printing = prints(obj);
+    const notes = printing ? limit(part.bounds) : [];
     const marks = objectMarks(obj);
     const splitNote: string | null = fx.exportSplitNote?.(obj.id) ?? null;
     const sheetNote = obj.sheet ? SHEET_OBJECT_NOTE : null;
-    const bearingNote = isBearingObject(obj.modelTree) ? BEARING_OBJECT_NOTE : null;
+    const bearingNote = printing && isBearingObject(obj.modelTree) ? BEARING_OBJECT_NOTE : null;
     // --- Print transitions (decision 5): steps made for another pose, with Re-aim and Keep.
     const stale: { text: string } | null = fx.transitionStaleNote?.(obj.id) ?? null;
     const selected = obj.id === state.plate.selectedId;
@@ -921,20 +929,24 @@ function objectListHtml(): Html | "" {
     const eye = !many ? ""
       : selected
         ? html`<button class="btn obj-eye" type="button" data-prep-eye="${obj.id}" aria-pressed="false" aria-label="Hide ${obj.name}" data-tip="Selected, always shown. Select another part to hide this one." disabled>${EYE_OPEN}</button>`
-        : html`<button class="btn obj-eye" type="button" data-prep-eye="${obj.id}" aria-pressed="${off ? "true" : "false"}" aria-label="${off ? "Show" : "Hide"} ${obj.name}" data-tip="${off ? "Show" : "Hide"} ${obj.name} in the 3D view (Alt-click: only this one). It is still printed.">${off ? EYE_SHUT : EYE_OPEN}</button>`;
+        : html`<button class="btn obj-eye" type="button" data-prep-eye="${obj.id}" aria-pressed="${off ? "true" : "false"}" aria-label="${off ? "Show" : "Hide"} ${obj.name}" data-tip="${off ? "Show" : "Hide"} ${obj.name} in the 3D view (Alt-click: only this one).${printing ? " It is still printed." : ""}">${off ? EYE_SHUT : EYE_OPEN}</button>`;
+    // Present with one part too. A stale slice is the toggle's only effect outside this list and the faded part.
+    const printToggle = html`<button class="btn obj-print" type="button" data-dont-print="${obj.id}" aria-pressed="${printing ? "false" : "true"}" aria-label="Don't print ${obj.name}" data-tip="${printing ? `Don't print: leave ${obj.name} out of the slice and the print layout. It stays in Model and Pose.` : `${obj.name} is not printed. Click to print it again.`}">${raw(icon(printing ? Printer : PrinterX))}</button>`;
     const chainOpen = chainHead && session.chainRoot === obj.id;
     return html`
       ${chainHead ? html`<div class="obj-group" role="listitem" data-chain-head="${obj.id}" data-selected="${chainOpen ? "true" : "false"}">
         <button class="obj-select" type="button" data-chain-select="${obj.id}" aria-pressed="${chainOpen ? "true" : "false"}" data-tip="Select this chain. Move, rotate, scale, duplicate and delete then treat it as one part."><b>Chain</b><span>${chainIds.length} parts</span></button>
         <div class="obj-actions"><button class="btn obj-remove" type="button" data-chain-remove="${obj.id}" aria-label="Delete chain from ${obj.name}">Delete chain</button></div>
       </div>` : ""}
-      <div class="obj obj-row${group ? " obj-member" : ""}" role="listitem" data-plate-id="${obj.id}" data-selected="${selected ? "true" : "false"}" data-hidden="${off ? "true" : "false"}"${group ? html` data-assembly="${group.id}"` : ""}>
-        <button class="obj-select" type="button" data-plate-select="${obj.id}" aria-pressed="${selected ? "true" : "false"}" data-tip="${obj.name} · ${triangleLine(obj.sourcePos.length / 9)}${off ? " · Hidden in the view, still printed" : ""} · Double-click to rename (F2)">
+      <div class="obj obj-row${group ? " obj-member" : ""}" role="listitem" data-plate-id="${obj.id}" data-selected="${selected ? "true" : "false"}" data-hidden="${off ? "true" : "false"}" data-prints="${printing ? "true" : "false"}"${group ? html` data-assembly="${group.id}"` : ""}>
+        <button class="obj-select" type="button" data-plate-select="${obj.id}" aria-pressed="${selected ? "true" : "false"}" data-tip="${obj.name} · ${triangleLine(obj.sourcePos.length / 9)}${off ? (printing ? " · Hidden in the view, still printed" : " · Hidden in the view") : ""} · Double-click to rename (F2)">
           <b>${obj.name}</b>
           <span>${boundsSize(part.bounds)} mm</span>
+          ${printing ? "" : html`<span class="obj-not-printed">Not printed</span>`}
           ${marks ? html`<span class="obj-marks">${marks}</span>` : ""}
           ${notes.length ? html`<em class="obj-note">${notes.join("; ")}</em>` : ""}        </button>
         <div class="obj-actions">
+          ${printToggle}
           ${eye}
           ${link}
           ${unlink}
@@ -976,7 +988,7 @@ function objectListHtml(): Html | "" {
     : "";
   return html`
     <div class="object-list" id="objectList"><div role="list">${rows.length ? list : html`<div class="obj" role="listitem"><b>${state.mesh?.name ?? "part"}</b><span>${boundsSize(state.placed.bounds)} mm</span></div>`}</div></div>
-    ${many && hiddenCount() > 0 ? html`<div class="meta obj-hidden-note" id="plateHiddenNote"><span>${hiddenCount()} hidden in the 3D view. Hidden parts are still sliced and printed.</span> <button class="btn" type="button" data-prep-showall>Show all</button></div>` : ""}
+    ${many && hiddenCount() > 0 ? html`<div class="meta obj-hidden-note" id="plateHiddenNote"><span>${hiddenCount()} hidden in the 3D view. ${rows.some(({ obj }) => isHidden(obj.id) && prints(obj)) ? "Hidden parts are still sliced and printed." : ""}</span> <button class="btn" type="button" data-prep-showall>Show all</button></div>` : ""}
     ${overlap ? html`<div class="meta warn-text" id="plateOverlap">${overlap} <button class="btn" type="button" data-plate-arrange>Arrange</button></div>` : ""}
     ${clashes ? html`<div class="meta warn-text" id="assemblyInterference" data-tip="Checked at the assembled poses. It never blocks a slice: a press fit is meant to cross.">${clashes}${measure}</div>` : ""}`;
 }
@@ -1913,18 +1925,24 @@ export function touch() {
 function overBedReason(): string {
   if (!state.mesh) return "";
   const { rows, limit } = plateRows();
-  const notes = [...new Set(rows.flatMap(({ part }) => limit(part.bounds)))];
+  const notes = [...new Set(rows.filter(({ obj }) => prints(obj)).flatMap(({ part }) => limit(part.bounds)))];
   if (notes.length === 0) return "";
   return `The part is larger than the bed (${notes.join("; ")}).`;
 }
 
-/** The stripe stays only for that error. "Nothing loaded" stays a quiet disabled button. */
+/** Every part set to Don't print turns both buttons off with that reason. The stripe stays only for the bed error. "Nothing loaded" stays a quiet disabled button. */
 function paintFitError(...buttons: (HTMLButtonElement | null)[]) {
-  const reason = overBedReason();
+  const nothing = nothingPrints(state.plate.objects);
+  const reason = nothing ? "" : overBedReason();
   for (const button of buttons) {
     if (!button) continue;
     const error = reason !== "";
     button.classList.toggle("is-error", error);
+    if (nothing) {
+      button.disabled = true;
+      button.dataset.tip = NOTHING_PRINTS;
+      button.title = NOTHING_PRINTS;
+    }
     if (!error) continue;
     button.dataset.tip = reason;
     button.title = reason;
@@ -1936,6 +1954,7 @@ function paintExport(button: HTMLButtonElement | null, isStale: boolean) {
   if (!button) return;
   const current = !!state.result && !isStale;
   button.disabled = !state.mesh || state.busy;
+  button.removeAttribute("title");
   button.dataset.slice = current ? "current" : "first";
   button.dataset.tip = current ? "Export G-code" : "Slice, then save G-code";
   button.classList.toggle("primary", current && !state.busy);
@@ -1946,7 +1965,10 @@ export function markStale() {
   const forceBtn = document.querySelector<HTMLButtonElement>("#force");
   const exp = document.querySelector<HTMLButtonElement>("#export");
   const isStale = stale();
-  if (sliceBtn) fx.paintSliceButton(sliceBtn);
+  if (sliceBtn) {
+    fx.paintSliceButton(sliceBtn);
+    sliceBtn.disabled = state.busy || !state.mesh;
+  }
   if (forceBtn) fx.paintForceButton(forceBtn);
   paintExport(exp, isStale);
   paintFitError(sliceBtn ?? null, exp);

@@ -14,7 +14,7 @@ import { editRequestFields } from "../../src/support-edit-list.ts";
 import { paintRequestFields } from "../../src/support-paint.ts";
 import { seamRequestFields } from "../../src/seam-paint.ts";
 import { normalInfillDensity, reinforcementRequestFields } from "../../src/reinforcement.ts";
-import { sourceFrame, slicePlateFields, settingsEmpty, type PlateObject as SliceObject } from "../../src/plate.ts";
+import { nothingPrints, NOTHING_PRINTS, printedObjects, prints, sourceFrame, slicePlateFields, settingsEmpty, type PlateObject as SliceObject } from "../../src/plate.ts";
 import { orderFields, sequentialClearance, settingsRules, tallestLast, type PrintOrder } from "../../src/settings-rules.ts";
 import { heatFor } from "../../src/ui/machine-library.ts";
 import { exportGcode, mass } from "../export-gcode.ts";
@@ -52,7 +52,19 @@ function cachedStlBytes(session: Session, source: Float32Array, scale: number, n
   return mesh;
 }
 
-/** The selected object's fields, or every object's when `scope` is `plate`. A missing scope is the selection. */
+/** Why a slice of `scope` cannot start: the parts it would print are set to Don't print (docs/plan-dont-print.md D3, D6). */
+function dontPrintRefusal(session: Session, obj: PlateObject, scope: unknown): Record<string, unknown> | null {
+  if (nothingPrints(session.objects)) return refuse("not-printed", NOTHING_PRINTS, undefined, "Call object_place {object, dontPrint: false} for a part to print.");
+  if (scope === "plate" || prints(obj)) return null;
+  return refuse("not-printed", `${shownName(obj.name)} is set to Don't print.`, { object: obj.id }, `Call object_place {object: "${obj.id}", dontPrint: false} to print it, or slice_start {scope: "plate"} for the parts that print.`);
+}
+
+/** The parts of the plate a print leaves out, named for a reply. Empty when every part prints. */
+export function notPrintedRows(session: Session): { object: string; name: string }[] {
+  return session.objects.filter((obj) => !prints(obj)).map((obj) => ({ object: obj.id, name: shownName(obj.name) }));
+}
+
+/** The selected object's fields, or every printed object's when `scope` is `plate`. A missing scope is the selection. */
 function sliceBody(this: Session, obj: PlateObject, scope?: unknown): { body: Record<string, unknown>; mesh: Uint8Array; plate: boolean } {
   const placed = this.placed(obj);
   const name = /\.(3mf|step|stp)$/i.test(obj.fileName) ? obj.fileName.replace(/\.(3mf|step|stp)$/i, ".stl") : obj.fileName;
@@ -60,7 +72,7 @@ function sliceBody(this: Session, obj: PlateObject, scope?: unknown): { body: Re
   const plateScope = scope === "plate";
   const oneObject = !plateScope && !settingsEmpty(obj.objectSettings);
   const listed = plateScope || oneObject;
-  const rules = this.sliceRules(plateScope ? this.objects.length : 1);
+  const rules = this.sliceRules(plateScope ? printedObjects(this.objects).length : 1);
   const oneExtra = listed ? {} : this.oneObjectFields(obj);
   const plate = plateScope ? this.plateFields() : oneObject ? this.plateFields([obj]) : {};
   const body = sessionSliceRequest({
@@ -72,7 +84,7 @@ function sliceBody(this: Session, obj: PlateObject, scope?: unknown): { body: Re
     filament: this.filament(),
     nozzleMm: this.library.nozzleMm,
     actions: this.actions,
-    objects: plateScope ? this.objects.length : 1,
+    objects: plateScope ? printedObjects(this.objects).length : 1,
     bounds: placed.bounds,
     stepToleranceMm: obj.stepTolerance,
     overrides: this.overrides,
@@ -112,7 +124,7 @@ function oneObjectFields(this: Session, obj: PlateObject): Record<string, unknow
   };
 }
 
-function plateFields(this: Session, rows: PlateObject[] = this.objects): Record<string, unknown> {
+function plateFields(this: Session, rows: PlateObject[] = printedObjects(this.objects)): Record<string, unknown> {
   const specs = rows.map((obj) => {
     const placed = this.placed(obj);
     return {
@@ -182,6 +194,10 @@ async function sliceStart(
   waitS?: number,
   meta?: CallMeta,
 ): Promise<Record<string, unknown>> {
+  // Before a running slice is cancelled for this one.
+  const wanted = this.selectedObject();
+  const off = wanted && dontPrintRefusal(this, wanted, scope);
+  if (off) return off;
   if (this.running && this.running.status === "running") {
     if (!cancelRunning) {
       return refuse("slice-running", `A slice is already running (${this.running.handle}). Cancel it or pass cancelRunning.`, undefined, NEXT.slicewait);
@@ -190,13 +206,14 @@ async function sliceStart(
     this.running.status = "cancelled";
     this.running = null;
   }
-  const obj = this.selectedObject();
+  // A plate slice is named after a part that prints, so it is the same slice whichever part is selected.
+  const obj = scope === "plate" && wanted && !prints(wanted) ? printedObjects(this.objects)[0] : wanted;
   if (!obj) return refuse("no-mesh", "Load a mesh first.", undefined, NEXT.mesh);
   const committed = await this.commitObject(obj);
   if (committed) return refuse("commit-failed", committed);
   const skipped = this.notSliced();
   const built = this.sliceBody(obj, scope);
-  const sheet = openSheetRefusal(built.plate ? this.objects : [obj], "sliced");
+  const sheet = openSheetRefusal(built.plate ? printedObjects(this.objects) : [obj], "sliced");
   if (sheet) return sheet;
   built.body.partHold = true;
   // Replies stay lean: a one-object slice lists the pairs that name that object, a plate slice at most COLLISION_CAP
@@ -213,8 +230,9 @@ async function sliceStart(
     engineId: started.id,
     objectId: obj.id,
     plateScope: built.plate,
-    slicedIds: built.plate ? this.objects.map((row) => row.id) : [obj.id],
-    others: this.objects.length > 1,
+    slicedIds: built.plate ? printedObjects(this.objects).map((row) => row.id) : [obj.id],
+    notPrinted: built.plate ? notPrintedRows(this) : [],
+    others: printedObjects(this.objects).length > 1,
     scopeOmitted: scope === undefined,
     stamp: this.sliceStamp(),
     status: "running",
@@ -252,7 +270,10 @@ async function sliceStart(
 
 /** Names the meshes this job sliced. A plate job says so, and never claims it was only the selection. */
 function sliceIdentity(this: Session, job: Job): Record<string, unknown> {
-  if (job.plateScope) return { scope: "plate", sliced: job.slicedIds, note: "Sliced the whole plate." };
+  if (job.plateScope) {
+    if (job.notPrinted.length === 0) return { scope: "plate", sliced: job.slicedIds, note: "Sliced the whole plate." };
+    return { scope: "plate", sliced: job.slicedIds, notPrinted: job.notPrinted.map((row) => row.name), note: "Sliced the plate without the parts set to Don't print." };
+  }
   const named = this.find(job.objectId);
   const one = named ? { object: named.id, name: shownName(named.name) } : { object: job.objectId };
   // The ids name what was sliced. The sentence stays short: the finished summary is kept under 300 bytes.
@@ -273,7 +294,8 @@ function sliceStamp(this: Session): string {
     printOrder: this.printOrder,
     clearanceMm: this.clearanceMm,
     gantryMm: this.gantryMm,
-    objects: this.objects.map((row) => ({
+    // A part that is not printed may move or change without making the slice stale.
+    objects: printedObjects(this.objects).map((row) => ({
       id: row.id,
       orient: row.orient,
       scale: row.scale,
@@ -627,9 +649,12 @@ async function export3mf(this: Session, name: string, objectId?: string): Promis
   if (only) {
     const reason = await this.commitObject(only);
     if (reason) refused = { object: only.id, name: shownName(only.name), reason };
-  } else refused = (await this.commitAll())[0];
+  } else {
+    if (nothingPrints(this.objects)) return refuse("not-printed", NOTHING_PRINTS, undefined, "Call object_place {object, dontPrint: false}, or name one object to write it.");
+    refused = (await this.commitAll()).find((row) => prints(this.find(row.object)));
+  }
   if (refused) return refuse("commit-failed", `${refused.name} (${refused.object}): ${refused.reason}`, { object: refused.object });
-  const written = only ? [only] : this.objects;
+  const written = only ? [only] : printedObjects(this.objects);
   const sheet = openSheetRefusal(written, "exported to 3MF");
   if (sheet) return sheet;
   const bytes = encode3mf(written.map((obj) => this.placed(obj).positions));
@@ -637,10 +662,11 @@ async function export3mf(this: Session, name: string, objectId?: string): Promis
   writeFileSync(path, bytes);
   const objects = written.map((obj) => ({ object: obj.id, name: shownName(obj.name) }));
   const left = this.objects.length - written.length;
+  const off = only ? [] : notPrintedRows(this);
   const note = only
     ? `Wrote only ${objects[0]!.name} (${only.id}) as it stands on the plate; ${left === 0 ? "no other object is on the plate" : `${left} other object${left === 1 ? " is" : "s are"} not in the file`}.`
-    : `Wrote ${objects.length} object${objects.length === 1 ? "" : "s"}: ${objects.map((row) => `${row.name} (${row.object})`).join(", ")}.`;
-  return { ok: true, path, bytes: bytes.byteLength, written: objects, note };
+    : `Wrote ${objects.length} object${objects.length === 1 ? "" : "s"}: ${objects.map((row) => `${row.name} (${row.object})`).join(", ")}.${off.length ? ` Left out, set to Don't print: ${off.map((row) => row.name).join(", ")}.` : ""}`;
+  return { ok: true, path, bytes: bytes.byteLength, written: objects, ...(off.length ? { notPrinted: off.map((row) => row.name) } : {}), note };
 }
 
 function meshStats(this: Session, id: string): Record<string, unknown> {

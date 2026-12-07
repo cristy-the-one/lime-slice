@@ -78,7 +78,7 @@ export function clearPaint() {
 
 /** The selected object's tally in `result`. */
 export function tallyOf(result: SliceResponse | null, objectIndex: number): PaintTally | null {
-  if (!result) return null;
+  if (!result || objectIndex < 0) return null;
   return (result.objects ? result.objects[objectIndex]?.supportPaint : result.supportPaint) ?? null;
 }
 

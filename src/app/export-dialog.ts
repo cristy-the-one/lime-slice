@@ -23,7 +23,7 @@ import {
 } from "../export-scope.ts";
 import { exportStem } from "../modeling/partition-export.ts";
 import { IDENTITY_POSE, type Affine } from "../model-space.ts";
-import { meshSeat, meshTokenOf, modelPoseOf } from "../plate.ts";
+import { meshSeat, meshTokenOf, modelPoseOf, NOTHING_PRINTS } from "../plate.ts";
 import {
   configLabel,
   defaultMemberColor,
@@ -97,6 +97,7 @@ function scopeAllowed(scope: ExportScope): boolean {
   if (facts.objects === 0) return false;
   if (scope === "part") return !!facts.selectedId;
   if (scope === "assembly") return facts.assemblies > 0;
+  if (scope === "plate-print") return facts.printed > 0;
   return true;
 }
 
@@ -144,6 +145,11 @@ export function showExport(preset: ExportPreset = {}): void {
     opt.value = scope;
     opt.textContent = SCOPE_LABELS[scope];
     opt.disabled = !scopeAllowed(scope);
+    if (scope === "plate-print" && facts.objects > 0 && facts.printed === 0) {
+      opt.title = NOTHING_PRINTS;
+      // A closed list shows no tip, so the reason is in the entry.
+      opt.textContent = `${SCOPE_LABELS[scope]} (${NOTHING_PRINTS})`;
+    }
     scopeSelect.append(opt);
   }
   scopeSelect.value = initialScope;

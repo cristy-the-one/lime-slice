@@ -1,5 +1,5 @@
 /** Select, duplicate, remove, and arrange plate objects. Adding a file is `addMeshBytes`. Pose tools keep editing the selection. */
-import { arrangedObjects, addedCopy, freshPlateId, laidFlat, placeObject, plateUnionBounds, type PlateObject } from "../plate.ts";
+import { arrangedObjects, addedCopy, freshPlateId, laidFlat, placeObject, plateUnionBounds, printedObjects, prints, withDontPrint, type PlateObject } from "../plate.ts";
 import { selection } from "../ui/machine-library.ts";
 import { loadMachineLibrary } from "./machine-library.ts";
 import { componentIds, copyName, duplicateChain, linkedTo, refreshLinks, removedChain, removedMember, unlinked } from "../chain.ts";
@@ -12,6 +12,7 @@ import { loadModel, modelApi, withModel } from "./workspaces.ts";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync.ts";
 import { session, state } from "./state.ts";
 import { assemblyOfObject, attachTo, liveAssemblies, ungroup } from "./assemblies.ts";
+import { markProjectDirty } from "../project-dirty.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { clearSuggestedPartPercent } from "../scale-fill.ts";
 import { prepareCheckOpen, refreshModelCheck } from "../ui/model-check-panel.ts";
@@ -20,7 +21,7 @@ import { sequentialClearance } from "../settings-rules.ts";
 import type { Bounds } from "../mesh-place.ts";
 import { alignDelta, bedBox, type AlignRelation } from "../place-snap.ts";
 import { nudgePlacement } from "./files.ts";
-import { refreshObjectList, renderChrome } from "./settings.ts";
+import { markStale, refreshObjectList, renderChrome } from "./settings.ts";
 
 /** An exact copy of the selected object: same mesh, pose, paint, and overrides. In model space it sits beside the original. */
 export function duplicatePlateObject() {
@@ -202,7 +203,7 @@ export function layOutAssembly(id: string) {
   const clearance = sequentialClearance(currentRules(), { printOrder: state.printOrder, clearanceMm: state.sequentialClearance, gantryMm: state.sequentialGantry });
   // For print, a member that is clearly flat lies on its wide face: the assembly holds a gear or a plate upright, and
   // laid out as it stood it printed on its narrow edge. Its place in the assembly is not touched.
-  const lying = state.plate.objects.map((obj) => (members.has(obj.id) ? laidFlat(obj, state.profile.bedX, state.profile.bedY) : obj));
+  const lying = state.plate.objects.map((obj) => (members.has(obj.id) && prints(obj) ? laidFlat(obj, state.profile.bedX, state.profile.bedY) : obj));
   state.plate = {
     ...state.plate,
     objects: arrangedObjects(lying, state.profile.bedX, layoutLength(), clearance === null ? undefined : clearance + CLEARANCE_SLACK_MM, keep),
@@ -210,7 +211,7 @@ export function layOutAssembly(id: string) {
   applySelectedToState(state.plate);
   place();
   flushEdit();
-  const union = plateUnionBounds(state.plate.objects.filter((obj) => members.has(obj.id)), state.profile.bedX, state.profile.bedY);
+  const union = plateUnionBounds(printedObjects(state.plate.objects).filter((obj) => members.has(obj.id)), state.profile.bedX, state.profile.bedY);
   if (union) frameBounds(union);
 }
 
@@ -258,6 +259,23 @@ export function selectPlateObject(id: string) {
  * The eye in the Objects list: hide or show one object in the 3D view (`only`: show just this one, or all again). The
  * selected object is always shown. A view choice: the plate, the slice and the export are untouched.
  */
+/**
+ * "Don't print" on or off for one part: one undo step. The part stays in the project, in Model and in Pose; everything
+ * about the bed leaves it out (`printedObjects`), so the slice is stale.
+ */
+export function toggleDontPrint(id: string | null) {
+  if (!state.plate.objects.some((obj) => obj.id === id)) return;
+  // A move still settling is its own step.
+  flushEdit();
+  noteEdit();
+  syncPlateFromState();
+  state.plate = { ...state.plate, objects: state.plate.objects.map((obj) => (obj.id === id ? withDontPrint(obj, prints(obj)) : obj)) };
+  markProjectDirty();
+  flushEdit();
+  place();
+  markStale();
+}
+
 export function togglePlateHidden(id: string, only: boolean) {
   const ids = state.plate.objects.map((obj) => obj.id).filter((other) => other !== state.plate.selectedId);
   if (!ids.includes(id)) return;
@@ -311,7 +329,7 @@ function layoutLength(): number {
 }
 
 export function arrangePlate() {
-  if (state.plate.objects.length < 2) return;
+  if (printedObjects(state.plate.objects).length < 2) return;
   modelApi()?.commitModel();
   noteEdit();
   syncPlateFromState();
@@ -333,7 +351,7 @@ export function arrangePlate() {
   place();
   flushEdit();
   if (!moved) return;
-  const union = plateUnionBounds(state.plate.objects, state.profile.bedX, state.profile.bedY);
+  const union = plateUnionBounds(printedObjects(state.plate.objects), state.profile.bedX, state.profile.bedY);
   if (union) frameBounds(union);
 }
 
