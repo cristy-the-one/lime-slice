@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       LIME_REQUIRE_OCCT: "1"
-      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
       # Keep .cargo/config.toml's GCC 13 library path alongside lld (RUSTFLAGS replaces target.*.rustflags).
       RUSTFLAGS: "-L native=/usr/lib/gcc/x86_64-linux-gnu/13 -C link-arg=-fuse-ld=lld"
     steps:
@@ -193,7 +193,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       LIME_REQUIRE_OCCT: "1"
-      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
       # Keep .cargo/config.toml's GCC 13 library path alongside lld (RUSTFLAGS replaces target.*.rustflags).
       RUSTFLAGS: "-L native=/usr/lib/gcc/x86_64-linux-gnu/13 -C link-arg=-fuse-ld=lld"
     steps:
@@ -1686,7 +1686,7 @@ jobs:
     timeout-minutes: 360
     env:
       LIME_REQUIRE_OCCT: "1"
-      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
     steps:
       - uses: actions/checkout@v7
 
@@ -1751,6 +1751,58 @@ jobs:
           Get-ChildItem "$env:OCCT_ROOT/bin/*.dll", "$env:OCCT_ROOT/lib/*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $bundle
           $env:LIME_OCCT_BRIDGE = Join-Path $bundle "lime_model_occt.dll"
           cargo test -p lime-model-load --test step_import --locked -- --nocapture
+
+  c3b-occt-win-opt0:
+    name: C3b bench OCCT dynamic link (Windows, opt-level=0)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env:
+      LIME_REQUIRE_OCCT: "1"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Point at the OCCT install
+        run: Add-Content -Path $env:GITHUB_ENV -Value "OCCT_ROOT=${{ runner.temp }}\occt-${{ env.OCCT_VERSION }}"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: c3b-occt-win-opt0
+      - name: Restore the OCCT shared libraries
+        id: occt-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}
+          key: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
+          restore-keys: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-
+      - name: Test the dynamic link
+        run: |
+          $env:PATH = "$env:OCCT_ROOT\bin;$env:OCCT_ROOT\lib;" + $env:PATH
+          cargo test -p lime-model -p lime-model-occt --locked --config "profile.dev.package.lime-model-occt.opt-level=0" --config "profile.test.package.lime-model-occt.opt-level=0" -- --nocapture
+      - name: Load the bridge from the bundled layout without PATH
+        run: |
+          cargo build -p lime-model-occt --locked --config "profile.dev.package.lime-model-occt.opt-level=0" --config "profile.test.package.lime-model-occt.opt-level=0"
+          $root = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PWD "target" }
+          $dll = $null
+          foreach ($rel in @("debug\lime_model_occt.dll", "debug\deps\lime_model_occt.dll")) {
+            $candidate = Join-Path $root $rel
+            if (Test-Path -LiteralPath $candidate) { $dll = $candidate; break }
+          }
+          if (-not $dll) { throw "bridge dll missing under $root" }
+          $env:LIME_OCCT_BRIDGE_DLL = (Resolve-Path -LiteralPath $dll).Path
+          cargo test -p lime-model-load --test bundled_layout --locked --config "profile.dev.package.lime-model-occt.opt-level=0" --config "profile.test.package.lime-model-occt.opt-level=0" -- --nocapture
+      - name: STEP import regression through the loaded bridge
+        run: |
+          $bundle = Join-Path $PWD "target/step-occt"
+          New-Item -ItemType Directory -Force $bundle | Out-Null
+          Copy-Item -LiteralPath "target/debug/lime_model_occt.dll" -Destination (Join-Path $bundle "lime_model_occt.dll")
+          Get-ChildItem "$env:OCCT_ROOT/bin/*.dll", "$env:OCCT_ROOT/lib/*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $bundle
+          $env:LIME_OCCT_BRIDGE = Join-Path $bundle "lime_model_occt.dll"
+          cargo test -p lime-model-load --test step_import --locked --config "profile.dev.package.lime-model-occt.opt-level=0" --config "profile.test.package.lime-model-occt.opt-level=0" -- --nocapture
 
   occt-macos:
     name: OCCT dynamic link (macOS)
