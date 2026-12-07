@@ -20,7 +20,7 @@ export const REQUIRED_CHECKS = [
 ];
 
 /** Dependency edges matching `.github/workflows/ci.yml`'s `needs:` graph (by job display name). */
-const GATE_PARENTS = new Map([
+export const GATE_PARENTS = new Map([
   ["test, clippy, and Tauri", [
     "Rust tests",
     "MCP server against real Open CASCADE",
@@ -85,9 +85,10 @@ export function splitMixedStepFromLog(step, logText) {
   if (!logText) return { build: 0, test: total, source: "no-log" };
 
   const startMs = parseMs(step.started_at);
-  const endMs = parseMs(step.completed_at);
+  const endMs = parseMs(step.completed_at) + 999;
   const clean = stripAnsi(logText);
 
+  let inStep = false;
   let lastFinishedMs = null;
   let summarySec = null;
   let testsStarted = false;
@@ -99,10 +100,20 @@ export function splitMixedStepFromLog(step, logText) {
     if (!Number.isFinite(ts) || ts < startMs || ts > endMs) continue;
     const body = m[2];
 
+    if (body.startsWith("##[group]Run ")) {
+      if (inStep && ts >= startMs + 1000) break;
+      inStep = true;
+      lastFinishedMs = null;
+      summarySec = null;
+      testsStarted = false;
+      continue;
+    }
+    if (!inStep) continue;
+
     if (!testsStarted && (/\bFinished\s+`[^`]+`\s+profile\b/.test(body) || /\bFinished\s+(dev|test|release)\b/.test(body))) {
       lastFinishedMs = ts;
     }
-    if (/^\s*(Running unittests|Running tests|Starting \d+ tests|test result:)/.test(body)) {
+    if (/^\s*(Running unittests|Running tests|Starting \d+ tests|test result:|Doc-tests )/.test(body)) {
       testsStarted = true;
     }
     const sm = body.match(/\bSummary\s+\[\s*([\d.]+)s\]\s+\d+\s+tests?\s+run\b/);
@@ -142,6 +153,7 @@ export function summarizeJob(job, logText = "") {
   let test = 0;
   let diskCleanup = 0;
   let pkgInstall = 0;
+  let splitUnknown = false;
 
   for (const step of steps) {
     if (!step.started_at || !step.completed_at || step.conclusion === "skipped") continue;
@@ -149,6 +161,7 @@ export function summarizeJob(job, logText = "") {
     const kind = classifyStep(step.name);
     if (kind === "mixed") {
       const split = splitMixedStepFromLog(step, logText);
+      if (split.source === "no-log" || split.source === "fallback-test") splitUnknown = true;
       build += split.build;
       test += split.test;
     } else if (kind === "build") {
@@ -184,6 +197,7 @@ export function summarizeJob(job, logText = "") {
     test,
     runTotal,
     total,
+    splitUnknown,
     waste: { diskCleanup, pkgInstall },
   };
 }
@@ -247,24 +261,28 @@ export function formatTable(run, jobs, chainInfo) {
   lines.push("");
 
   const header = ["Job", "Queue", "Setup", "Build", "Test", "Run", "Total"];
-  const rows = [...jobs]
+  const visible = [...jobs]
     .filter((j) => j.conclusion !== "skipped")
-    .sort((a, b) => b.total - a.total)
-    .map((j) => [
-      j.name,
-      `${Math.round(j.queue)}s`,
-      `${Math.round(j.setup)}s`,
-      `${Math.round(j.build)}s`,
-      `${Math.round(j.test)}s`,
-      `${Math.round(j.runTotal)}s`,
-      `${Math.round(j.total)}s`,
-    ]);
+    .sort((a, b) => b.total - a.total);
+  const rows = visible.map((j) => [
+    j.name,
+    `${Math.round(j.queue)}s`,
+    `${Math.round(j.setup)}s`,
+    `${Math.round(j.build)}s${j.splitUnknown ? "?" : ""}`,
+    `${Math.round(j.test)}s${j.splitUnknown ? "?" : ""}`,
+    `${Math.round(j.runTotal)}s`,
+    `${Math.round(j.total)}s`,
+  ]);
 
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
   const fmtRow = (r) => r.map((c, i) => (i === 0 ? c.padEnd(widths[i]) : c.padStart(widths[i]))).join("  ");
   lines.push(fmtRow(header));
   lines.push(widths.map((w) => "-".repeat(w)).join("  "));
   for (const r of rows) lines.push(fmtRow(r));
+  if (visible.some((j) => j.splitUnknown)) {
+    lines.push("");
+    lines.push('Note: "?" marks jobs whose build/test split is unknown (log download failed or no Finished/Summary line found).');
+  }
 
   if (chainInfo.slowest) {
     lines.push("");
@@ -305,7 +323,9 @@ export function measureRun(runId, repo = detectRepo()) {
     if (needsLog) {
       try {
         logText = ghText(["api", `repos/${repo}/actions/jobs/${job.id}/logs`]);
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`warning: could not fetch log for "${job.name}" (job ${job.id}): ${msg}`);
         logText = "";
       }
     }
