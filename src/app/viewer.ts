@@ -36,7 +36,7 @@ import { clampPartPercent } from "../gizmo-math";
 import { freshPreviewMode, gizmoNudge, viewportPending } from "../ui/preview-ux";
 import { FLAT_PAD_CSS, fitFlatView, frameFlatView, mapFlat, panFlat, unmapFlat, wheelKind, wheelZoomFactor, zoomFlat, type FlatView, type XyBounds } from "../ui/flat-view";
 import { type AxisBounds, type SplitSync, splitOutside, nextSplitAt, roundSplit, clampSplit } from "../split-at";
-import { plateUnionBounds, printedObjects, prints, selectedObject } from "../plate";
+import { NOTHING_PRINTS, nothingPrints, plateUnionBounds, printedObjects, prints, selectedObject } from "../plate";
 import { matMul, rotX, rotY, rotZ } from "../mesh-place";
 import { contactReadout, endTurn, heldOrient, turnTo } from "./bed-rest";
 import { type Box, unionBox } from "../measure";
@@ -111,6 +111,7 @@ function statusLine(): string {
     const layer = layers[state.layer];
     return layer ? `Layer ${state.layer + 1} / ${layers.length} · Z ${layer.z.toFixed(2)} mm` : "";
   }
+  if (state.stage === "prepare" && nothingPrints(state.plate.objects)) return NOTHING_PRINTS;
   if (state.stage === "prepare" && session.askSlice) return "Slice again to include your changes";
   if (state.stage === "prepare" && state.mesh && state.placed) {
     const { min, max } = state.placed.bounds;

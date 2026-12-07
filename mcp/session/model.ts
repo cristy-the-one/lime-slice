@@ -47,7 +47,8 @@ import { featureSolidInModel } from "../../src/model-features.ts";
 import { ensureMeshes, noteTreeCall } from "./mesh-end.ts";
 import { eventLoopTurn } from "../animation-run.ts";
 import { modelMass } from "./mass.ts";
-import { setDontPrint } from "./plate.ts";
+import { usuallyBought } from "../../src/bought-part.ts";
+import { boughtReply, setDontPrint } from "./plate.ts";
 import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, resolvePartRef, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, refusePartReason, type Refusal } from "../refusals.ts";
@@ -1566,6 +1567,8 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
     reinforcement: [],
     objectSettings: {},
     platedNode: null,
+    // The switch's start value, here only: no later edit changes it (docs/plan-dont-print.md, D4).
+    ...(usuallyBought(typed) ? { dontPrint: true as const } : {}),
   };
   this.objects.push(obj);
   this.selected = obj.id;
@@ -1890,9 +1893,12 @@ export const modelHandlers: Record<string, ToolHandler> = {
       return s.fitCouponNew(input);
     }
     const made = await s.solidNew(input);
-    const obj = made.ok === true && dontPrint === true ? s.find(String(made.object)) : null;
+    const obj = made.ok === true ? s.find(String(made.object)) : null;
     if (!obj) return made;
-    const { note, ...set } = setDontPrint(obj, true);
+    if (typeof dontPrint !== "boolean") return { ...made, ...boughtReply(obj, made.note) };
+    const { note, ...set } = setDontPrint(obj, dontPrint);
+    // A new part that prints is the ordinary case: nothing to explain.
+    if (!dontPrint) return made;
     return { ...made, ...set, note: made.note ? `${String(made.note)} ${String(note)}` : note };
   },
   model_build: (s, input) => s.build(input),

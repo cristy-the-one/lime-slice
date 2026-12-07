@@ -39,7 +39,7 @@ What a person should get:
 | Pose drawing | Each part is one triangle array placed by `part.matrix` from `assembledParts(...)`: bed placement, joints, the scene shift, animation frames. `modelPoseOf(obj)` is the Model-frame pose, not where Pose draws it. | `src/app/pose.ts` (`syncPose`), `src/pose-view.ts` |
 | Clocks | One playback clock for animations (`src/pose-anim.ts`, `sampleAnimationSteps`), and `motion_run` for dynamics (`src/dynamics.ts`, `src/motion.ts`). Friction is one Coulomb coefficient at every pin, with a pin radius, plus a viscous term per hinge. | as named |
 | Couplings | Gear meshes and declared ratios turn other members when one turns. | `src/gear-train.ts`, `docs/plan-coupling-kinds.md` |
-| Don't print | Not built. The spring plan (S6) asked for it as its own plan. | `docs/plan-spring.md` §5 |
+| Don't print | Not built when this was written. Built since, for any part. | `docs/plan-dont-print.md` |
 
 ## 2. The part
 
@@ -210,9 +210,10 @@ is sound math. Here, the integrator is `src/dynamics.ts`'s, with one more torque
 
 ### Decision B8: the reference bearing is bought, not printed
 
-- A new reference bearing is created with "Don't print" on, if that option exists by then (the spring plan's S6). Until
-  then it prints like any part, and the Prepare object row says "Bearings are usually bought: hide it from the print
-  by deleting it from the print layout." Do not build a bearing-only print flag.
+- A new reference bearing is created with "Don't print" on, the switch any part has (`docs/plan-dont-print.md`, P2).
+  Its row in Prepare says "Usually bought, so it is not printed." A `variant: "print"` bearing starts printing. 7.11.0
+  shipped before the switch, with a line that told people to delete the bearing from the print layout. That also took
+  it out of its assembly, so the line is gone.
 - **Seat from bearing** in Model: the bearing as a boolean cut tool already makes a seat. Add a "Seat" option on the
   bearing's card: the cut uses the outer diameter plus the fit's clearance (`horology::hole`, running/sliding/press)
   plus the printer allowance, and a through bore for the shaft. This is the "bearing housing" row in

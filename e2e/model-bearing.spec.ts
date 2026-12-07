@@ -105,11 +105,17 @@ test("the Part card makes a 608 bearing, edits to 6202 and undoes, shows Prepare
     cage: true,
   });
 
-  // Prepare object row shows the bought-part note (§5 B8)
+  // A bought part starts with Don't print on and its row says why (docs/plan-dont-print.md, D4). Switched on, it prints,
+  // and the row points at the switch, as it does for a bearing from a project saved before the switch (D5).
   await page.locator("#tabPrepare").click();
-  await expect(page.locator("#objectList .obj-bearing")).toContainText(
-    "Usually bought: set it to Don't print to leave it out of the print.",
-  );
+  const bought = page.locator("#objectList .obj-bought");
+  const printToggle = page.locator("#objectList [data-dont-print]");
+  await expect(bought).toHaveText("Usually bought, so it is not printed.");
+  await expect(printToggle).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: path.join(shots, "row-not-printed.png") });
+  await printToggle.click();
+  await expect(printToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(bought).toHaveText("Usually bought: set it to Don't print to leave it out of the print.");
 
   // Back in Model: edit 608 → 6202, Apply, then Ctrl+Z and check 608 is back
   await page.locator("#tabModel").click();
@@ -123,6 +129,12 @@ test("the Part card makes a 608 bearing, edits to 6202 and undoes, shows Prepare
   await expect(currentRow).toContainText("Bearing 6202");
   const editedOp = tree.of("edit").at(-1)?.op as Record<string, unknown> | undefined;
   expect(editedOp).toMatchObject({ kind: "root", primitive: "part", partKind: "bearing", nominal: "6202" });
+
+  // Editing the bearing leaves the switch as the person set it.
+  await page.locator("#tabPrepare").click();
+  await expect(printToggle).toHaveAttribute("aria-pressed", "false");
+  await page.locator("#tabModel").click();
+  await expect(currentRow).toContainText("Bearing 6202");
 
   await page.keyboard.press("Control+z");
   await expect(currentRow).toContainText("Bearing 608");

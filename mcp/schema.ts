@@ -1988,7 +1988,7 @@ export const TOOLS: ToolSpec[] = [
         centre: { ...vec3, description: "Centre of the primitive's bounding box. Without it the solid stands on z = 0, centred in X and Y." },
         kind: { enum: ["nut", "socket", "hex", "washer", "spacer", "shaft", "collar", "heat-set", "plate", "bracket", "gt2", "v", "spring", "bearing"], description: "With primitive part. Same as partKind." },
         name: objectName,
-        dontPrint: { type: "boolean", description: "Start as Don't print (object_place)." },
+        dontPrint: { type: "boolean", description: "Start as Don't print (object_place). Springs and reference bearings start with it on, being usually bought; false prints them." },
         gear: { type: "object", description: "guide {kind:\"gear\"}." },
         feature: { type: "object", description: "Instead of a primitive: an extrude, a revolve, a loft, a sweep, a nurbsSurface or a sheet, as model_apply takes it. A surface is an open sheet until it is thickened or sewn." },
         coupon: {

@@ -731,10 +731,11 @@ export function addedMesh(plate: PlateState, mesh: IncomingMesh, bedX: number, b
 
 /**
  * A new solid from Model, selected: centred on the bed when the plate is empty, else in the first clear shelf slot
- * as an added file is. It carries its history tree's key and its place in model space from the start.
+ * as an added file is. It carries its history tree's key and its place in model space from the start. `dontPrint` is
+ * the switch's start value (`usuallyBought`).
  */
-export function addedSolid(plate: PlateState, mesh: IncomingMesh, id: string, modelTree: string, modelPose: Affine, bedX: number, bedY: number): PlateState {
-  const draft: PlateObject = { ...freshObject(id, mesh.name, mesh), modelTree, ...(isIdentity(modelPose) ? {} : { modelPose }) };
+export function addedSolid(plate: PlateState, mesh: IncomingMesh, id: string, modelTree: string, modelPose: Affine, bedX: number, bedY: number, dontPrint = false): PlateState {
+  const draft: PlateObject = { ...freshObject(id, mesh.name, mesh), modelTree, ...(isIdentity(modelPose) ? {} : { modelPose }), ...(dontPrint ? { dontPrint: true as const } : {}) };
   const placed = plate.objects.length === 0 ? { ...draft, centered: true } : parkClear(draft, plate.objects, bedX, bedY);
   hold(placed);
   return { objects: [...plate.objects, placed], selectedId: placed.id };

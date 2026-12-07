@@ -326,6 +326,9 @@ A spring in an engine model is usually bought, not printed. Options:
 **Recommended: A**, as its own short plan, since the owner asked for that design to be proposed before it is built.
 Until it lands, the spring ships with C. Section 10 asks this question.
 
+**Built:** A, from `docs/plan-dont-print.md` (P1 the switch on any part, P2 new springs start with it on). The row says
+"Usually bought, so it is not printed."
+
 ## 6. Force (optional in the first version)
 
 `motion_run` has no stiffness term, and it cannot drive a valve: there is no cam contact in the app, so the tappet's
@@ -522,7 +525,7 @@ section 5).
   simulated (S7). It belongs with the clock-feedback hinge stiffness.
 - Extension, torsion, conical and barrel springs, and variable pitch: only compression springs of one diameter are parts.
   The shipped lesson -35 keeps the coil-by-coil coupling for an extension or conical spring.
-- "Don't print": a spring prints like any part, with the panel's note (S6, answer 4(c)).
+- "Don't print" was not in 7.10.0. It is built since (`docs/plan-dont-print.md`), and a new spring starts with it on.
 - A glTF that compresses: an animated glb holds each spring at its now length.
 - Bowing and buckling under tilted seats (only the lean line), and stress or fatigue in the wire.
 

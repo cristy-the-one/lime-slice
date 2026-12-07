@@ -164,6 +164,10 @@ and the run is taken back). It answers the tool's reply as `Json`: the `bearing`
 `makeHinge`, a `model_place` input ready to send, when `inner` has no joint. `Session::bearing_unseat(&bearing)` takes
 the seat away.
 
+A new bearing is usually bought, so it starts as Don't print: it stands in its assembly and is left out of the slice.
+One with `.set("variant", "print")` prints, and so does any with `.set("dontPrint", false)`. A spring starts the same way.
+A rerun keeps what the person has set since.
+
 `horology::bearing(name)` reads the shared table, `crates/lime-model-occt/data/bearings.json`, as the kernel does: the
 boundary sizes, `open_width`, `rolling`, `forms` and the `form` a roller or needle name asks for, `element_count`,
 `element_diameter`, `element_length` and `cup_wall` where the row has them, `pitch_diameter` by the kernel's rule (from

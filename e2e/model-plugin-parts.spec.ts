@@ -51,9 +51,9 @@ const PARTS_FILE = [
   PARTS_BODY,
 ].join("\n");
 
-/** The Tauri runner, played in the page: the recipe makes `parts` boxes, 20 × 20 × (4 + i), named base, lid, peg…, then ends on the first. */
-async function partsRunner(page: Page) {
-  await page.addInitScript(() => {
+/** The Tauri runner, played in the page: the recipe makes `parts` boxes, 20 × 20 × (4 + i), named base, lid, peg…, then ends on the first. `bearingAt`: that part is a 608 instead. */
+async function partsRunner(page: Page, bearingAt = -1) {
+  await page.addInitScript((bearingAt) => {
     type Handler = (event: { payload: unknown }) => void;
     const handlers = new Map<string, Set<Handler>>();
     const emit = (event: string, payload: unknown) => setTimeout(() => {
@@ -68,7 +68,7 @@ async function partsRunner(page: Page) {
     const say = (line: unknown) => emit("recipe-line", { run, line: JSON.stringify(line) });
     const next = () => {
       const i = made.length;
-      if (i < parts) say({ id: i + 1, call: "solid_new", args: { primitive: "box", dx: 20, dy: 20, dz: 4 + i, name: names[i] }, at: { line: 8 } });
+      if (i < parts) say({ id: i + 1, call: "solid_new", args: i === bearingAt ? { primitive: "part", partKind: "bearing", nominal: "608", name: names[i] } : { primitive: "box", dx: 20, dy: 20, dz: 4 + i, name: names[i] }, at: { line: 8 } });
       else say({ done: { object: made[0], metrics: {} } });
     };
     (window as unknown as { __limeRecipeRunner: unknown }).__limeRecipeRunner = {
@@ -109,8 +109,30 @@ async function partsRunner(page: Page) {
         return () => set.delete(handler);
       },
     };
-  });
+  }, bearingAt);
 }
+
+test("a bearing a plugin makes starts with Don't print on, and its other parts print", async ({ page }) => {
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+  await mockModelTree(page, {
+    open: (request: Body) => boxSolid(((request.primitive as { size?: number[] } | undefined)?.size?.some((mm) => mm > 0) ? (request.primitive as { size: number[] }).size : [22, 22, 7]) as [number, number, number]),
+    apply: (_request: Body, parent) => parent,
+  });
+  await scriptedLibrary(page, false, { "parts-box.rs": PARTS_FILE });
+  await partsRunner(page, 1);
+  await page.goto("/");
+  await autoSliceOff(page);
+  await page.locator("#tabModel").click();
+  await page.locator("#modelEmptyPlugins").click();
+  await card(page).locator('.pp-pick[data-key="library:parts-box"]').click();
+  await card(page).locator("#modelPluginsLive").uncheck();
+  await page.locator("#modelApply").click();
+  await expect(objects(page)).toHaveCount(3);
+  await page.locator("#tabPrepare").click();
+  for (const [i, off] of [false, true, false].entries()) await expect(objects(page).nth(i).locator("[data-dont-print]")).toHaveAttribute("aria-pressed", String(off));
+  await expect(page.locator("#objectList .obj-bought")).toHaveText("Usually bought, so it is not printed.");
+});
 
 test("a plugin that makes several parts runs with nothing open: Preview shows them all, Apply puts each on the plate, one Undo takes them back", async ({ page }) => {
   mkdirSync(shots, { recursive: true });

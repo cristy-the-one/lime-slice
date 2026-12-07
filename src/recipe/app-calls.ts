@@ -15,6 +15,7 @@
  * {coupon}), model_place {until}, model_check {interference}, and the planners (model_probe {plan}).
  */
 import { AnchorError, hasAnchor, resolveAnchors, type Box } from "../modeling/anchors.ts";
+import { usuallyBought } from "../bought-part.ts";
 import { placementOthers } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
 import { bakeCells, isCellArray, runCombined, runComposite, runsAsComposite, storeGroup, wantsCombine, type CompositePort, type GroupPort } from "../modeling/composite-apply.ts";
@@ -133,6 +134,8 @@ export interface RunPart {
   placed: boolean;
   /** A join took it into another part (keepTool false): it leaves the plate. */
   consumed: boolean;
+  /** A made part starts with "Don't print" on: asked for, or usually bought (`src/bought-part.ts`), as `solid_new` over MCP. */
+  dontPrint?: boolean;
   /** The part and step a split or a split to print cut it off at. */
   cut?: { key: string; node: NodeId; index?: number };
 }
@@ -551,6 +554,7 @@ export class AppRecipeCalls {
       posed: false,
       placed: false,
       consumed: false,
+      dontPrint: typeof args.dontPrint === "boolean" ? args.dontPrint : usuallyBought(typed),
     });
     this.selected = named.id;
     return { ok: true, object: named.id, fingerprint: solid?.fingerprint ?? null, bounds: solid?.bounds ?? null, frame: "part" };

@@ -157,6 +157,7 @@ test("with every part switched off, Slice, Export G-code and the print layout sa
     await expect(page.locator(id)).toBeDisabled();
     await expect(page.locator(id)).toHaveAttribute("data-tip", NOTHING);
   }
+  await expect(page.locator("#statusText"), "not \"Slice again\"").toHaveText(NOTHING);
   await page.keyboard.press("Control+Enter");
   await page.keyboard.press("Control+k");
   await page.locator("#paletteInput").fill("slice");
@@ -178,6 +179,7 @@ test("with every part switched off, Slice, Export G-code and the print layout sa
   await toggle(page, "part").click();
   for (const id of ["#slice", "#export"]) await expect(page.locator(id)).toBeEnabled();
   await expect(page.locator("#export")).not.toHaveAttribute("title", NOTHING);
+  await expect(page.locator("#statusText")).not.toHaveText(NOTHING);
 });
 
 test("the command toggles the selected part, and says where it is elsewhere", async ({ page }) => {

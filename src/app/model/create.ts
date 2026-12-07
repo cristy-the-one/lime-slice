@@ -24,6 +24,7 @@ import {
 } from "../../model-tree";
 import { newSolidRequest, openRequest } from "../../model-request";
 import { closeModelTool, fieldPrimitive, panelExprs, refreshModelCheck } from "../../ui/model-chrome";
+import { usuallyBought } from "../../bought-part";
 import { addedSolid, addedSplit, freshPlateId, meshToModel, meshTokenOf, setMeshSeat } from "../../plate";
 import { livePlate, place } from "../files";
 import { flushEdit, markModelEdit, noteEdit } from "../history";
@@ -135,7 +136,7 @@ async function finishNewSolid(made: {
   shadeFromSolid(positions, parsed, chord);
   const pose = made.pose ?? newSolidPose(others, made.bounds(positions));
   const { bedX, bedY } = state.profile;
-  state.plate = addedSolid(state.plate, { name, fileName, bytes, sourcePos: positions, stepTolerance: chord }, id, key, pose, bedX, bedY);
+  state.plate = addedSolid(state.plate, { name, fileName, bytes, sourcePos: positions, stepTolerance: chord }, id, key, pose, bedX, bedY, made.root.kind === "primitive" && usuallyBought(made.root.solid));
   // --- Organic surfaces S4: a new object that is an open sheet goes on the plate like any part (so it saves, reopens
   // and thickens later), marked from the kernel's reply; Prepare shows it as a sheet, and Slice and Export stop on it.
   markSheet(id, isOpenSheet(parsed, made.root, ROOT));

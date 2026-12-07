@@ -1286,6 +1286,9 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
   this.objects.splice(at, 1, made);
   made.id = oldId;
   made.name = old.name;
+  // "Don't print" is the person's after the part is first made: a rerun never sets it again.
+  if (old.dontPrint) made.dontPrint = true;
+  else delete made.dontPrint;
   if (keepPlace) {
     made.orient = [...old.orient] as Mat3;
     made.scale = old.scale;

@@ -164,6 +164,57 @@ assert.equal(session.find(String(usual.object))?.dontPrint, undefined);
   assert.deepEqual(await read("off"), printing);
 }
 
+// --- P2 (D4). Springs and reference bearings start with it on; nothing after that changes it.
+{
+  const shop = new Session(fakeEngine());
+  const run = (name: string, args: Record<string, unknown> = {}) => shop.call(name, args) as Promise<Reply>;
+  const off = (id: unknown) => shop.find(String(id))?.dontPrint === true;
+  const part = { primitive: "part" };
+  const b608 = { ...part, partKind: "bearing", nominal: "608" };
+  const spring = { ...part, partKind: "spring", wire: 1.8, diameter: 15, coils: 5, ends: "closed-ground", freeLength: 24 };
+  for (const [name, args, bought] of [
+    ["608", b608, true],
+    ["spring", spring, true],
+    ["printed 608", { ...b608, variant: "print", clearance: 0.2 }, false],
+    ["nut", { ...part, partKind: "nut", nominal: "M5" }, false],
+    ["box", { primitive: "box", dx: 5, dy: 5, dz: 5 }, false],
+    ["608 to print", { ...b608, dontPrint: false }, false],
+  ] as const) {
+    const made = await run("solid_new", { ...args, name });
+    assert.equal(made.ok, true, `${name}: ${JSON.stringify(made)}`);
+    assert.equal(off(made.object), bought, name);
+    assert.equal(made.dontPrint === true, bought, `${name}: the reply says so`);
+    if (bought) assert.match(String(made.note), /Usually bought, so it is not printed\. object_place \{object:"obj_\d+", dontPrint:false\} prints it\.$/);
+    else assert.ok(!String(made.note ?? "").includes("Usually bought"));
+  }
+  const built = await run("model_build", { base: b608, ops: [], name: "Built 608" });
+  assert.equal(built.ok, true, JSON.stringify(built));
+  assert.ok(off(built.object) && built.dontPrint === true, JSON.stringify(built));
+
+  // Switched on by the person, then edited: it stays on. A seat cut makes no part and switches nothing.
+  const kept = String(built.object);
+  await run("object_place", { object: kept, dontPrint: false });
+  const edited = await run("model_build", { object: kept, base: b608, ops: [{ kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 30, dz: 2, origin: [0, 0, 5] }] });
+  assert.equal(edited.ok, true, JSON.stringify(edited));
+  assert.ok(edited.object === kept && !("dontPrint" in edited), JSON.stringify(edited));
+  assert.equal(off(kept), false, "an edit leaves the switch alone");
+  const housing = String((await run("solid_new", { primitive: "box", dx: 60, dy: 60, dz: 16 })).object);
+  const count = shop.objects.length;
+  const cut = await run("model_apply", { object: housing, probe: true, op: { kind: "boolean", op: "cut", ...b608, seat: "press", allowance: 0.1, origin: [0, 0, 9] } });
+  assert.equal(cut.ok, true, JSON.stringify(cut));
+  assert.ok(shop.objects.length === count && !off(housing));
+
+  // D5. A bearing saved with no flag, as every 7.11.0 project has it, opens printing.
+  const saved = await run("project_save", { name: "old-bearing" });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const opened = new Session(fakeEngine());
+  const reply = await (opened.call("project_open", { path: String(saved.path) }) as Promise<Reply>);
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  const switches = (s: Session) => s.objects.map((obj) => [obj.name, obj.dontPrint === true]);
+  assert.deepEqual(switches(opened), switches(shop));
+  assert.equal(opened.find(kept)?.dontPrint, undefined);
+}
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 if (!engineCandidates(root).some((path) => existsSync(path))) console.log("dont-print: the real engine is not built here; its G-code was not compared");
 else {

@@ -274,7 +274,7 @@ function addMadeObjects(rows: readonly MadeRow[], show: MadeRow, title: string, 
     const bytes = encodeStl(positions, fileName);
     setMeshSeat(bytes, seat);
     const mesh: PlateMesh = { name: fileName, bytes, sourcePos: positions, token: meshTokenOf(bytes), ...meshSheet(row.solid) };
-    state.plate = addedSolid(state.plate, { name: unique, fileName, bytes, sourcePos: positions, stepTolerance: state.stepTolerance }, row.part.id, row.tree.key, row.pose, bedX, bedY);
+    state.plate = addedSolid(state.plate, { name: unique, fileName, bytes, sourcePos: positions, stepTolerance: state.stepTolerance }, row.part.id, row.tree.key, row.pose, bedX, bedY, row.part.dontPrint === true);
     // A part a plugin made that is an open sheet is marked, as one made in Model is (src/model-sheet.ts).
     markSheet(row.part.id, mesh.sheet);
     modelTrees.set(row.tree.key, { ...withNode(row.tree, row.tree.current, { mesh }), committed: row.tree.current });
