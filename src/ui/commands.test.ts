@@ -128,6 +128,7 @@ eq("V cycles the preview mode only in preview", [press("V"), press("V", { stage:
 eq("Shift+1..5 pick strategies", ["Shift+1", "Shift+2", "Shift+3", "Shift+4", "Shift+5"].map((chord) => press(chord)), ["strategy-speed", "strategy-efficiency", "strategy-toughness", "strategy-layer", "strategy-region"]);
 eq("A arranges in Prepare only", [press("A"), press("A", { stage: "preview" })], ["plate-arrange", null]);
 eq("Ctrl+D duplicates in Prepare", press("Ctrl+D"), "plate-duplicate");
+eq("F2 renames an object in Prepare and Pose, and is History's in Model", [press("F2"), press("F2", { stage: "pose" }), press("F2", { stage: "model" }), press("F2", { typing: true })], ["plate-rename", "plate-rename", null, null]);
 eq("Delete and Backspace remove an object", [press("Del"), press("Backspace")], ["plate-remove", "plate-remove"]);
 eq("Delete leaves the object while a tool is on", [press("Del", { brushOn: true }), press("Del", { editingSupports: true })], [null, null]);
 eq("Delete does not remove in Preview", press("Del", { stage: "preview", hasResult: true }), null);

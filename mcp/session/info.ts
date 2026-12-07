@@ -16,6 +16,7 @@ import { NEXT, refuse } from "../refusals.ts";
 import { bridgeFeatures, bridgeHumanContext, bridgeReceipts, bridgeStatus } from "../bridge-client.ts";
 import { BRIDGE_LIVE_FEATURE } from "../../src/bridge.ts";
 import { tandemEarlier } from "../tandem-receipts.ts";
+import { cleanObjectName } from "../../src/object-name.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 
 /** Why the desktop holds parts back and what clears each, or "" when none is. Older desktops send only `conflict`. */
@@ -38,24 +39,27 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
   if (this.inflight !== 1) return refuse("tandem-busy", "Another MCP operation is still running. Wait for it before pulling.");
   if (human.gesture !== false || human.editing !== false) return refuse("tandem-busy", "Finish the active desktop edit before pulling its placements.");
   if (human.humanChangesTruncated !== false || !Array.isArray(human.humanChanges)) return refuse("tandem-unavailable", "The desktop change summary is unavailable or incomplete.");
-  const updates: Array<{ obj: NonNullable<ReturnType<Session["find"]>>; offset: { x: number; y: number; z: number }; orient: Mat3; scale: number; centered: boolean }> = [];
+  const updates: Array<{ obj: NonNullable<ReturnType<Session["find"]>>; offset: { x: number; y: number; z: number }; orient: Mat3; scale: number; centered: boolean; name: string }> = [];
   const ids = new Set<string>();
   for (const raw of human.humanChanges) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return refuse("bad-argument", "The desktop change summary is invalid.");
     const row = raw as Record<string, unknown>;
-    if (typeof row.object !== "string" || ids.has(row.object) || row.removed || row.meshChanged !== false || !row.base || typeof row.base !== "object" || Array.isArray(row.base)) return refuse("tandem-unsupported", "Tandem can currently pull placements only; removals, meshes and invalid changes need manual reconciliation.");
+    if (typeof row.object !== "string" || ids.has(row.object) || row.removed || row.meshChanged !== false || !row.base || typeof row.base !== "object" || Array.isArray(row.base)) return refuse("tandem-unsupported", "Tandem can currently pull placements and names only; removals, meshes and invalid changes need manual reconciliation.");
     ids.add(row.object);
     const obj = this.find(row.object);
     const base = row.base as Record<string, unknown>;
-    if (!obj || shownName(obj.name) !== base.name || row.name !== base.name || obj.scale * 100 !== base.scalePercent || obj.centered !== base.centered || this.meshHashOf(obj.bytes) !== base.meshHash || JSON.stringify(obj.offset) !== JSON.stringify(base.offset) || JSON.stringify(obj.orient) !== JSON.stringify(base.orient)) return refuse("tandem-conflict", `The MCP version of ${row.object} no longer matches the desktop baseline; reconcile it first.`);
+    if (!obj || shownName(obj.name) !== base.name || obj.scale * 100 !== base.scalePercent || obj.centered !== base.centered || this.meshHashOf(obj.bytes) !== base.meshHash || JSON.stringify(obj.offset) !== JSON.stringify(base.offset) || JSON.stringify(obj.orient) !== JSON.stringify(base.orient)) return refuse("tandem-conflict", `The MCP version of ${row.object} no longer matches the desktop baseline; reconcile it first.`);
+    // A rename in the window comes with the placement; a name the person left alone keeps its full length here.
+    const name = typeof row.name === "string" ? cleanObjectName(row.name) : null;
+    if (!name) return refuse("bad-argument", "The desktop change summary is invalid.");
     const offset = row.offset as Record<string, unknown> | undefined;
     const orient = row.orient;
     if (!offset || typeof offset !== "object" || ![offset.x, offset.y, offset.z, row.scalePercent].every((n) => typeof n === "number" && Number.isFinite(n)) || (row.scalePercent as number) <= 0 || typeof row.centered !== "boolean" || !Array.isArray(orient) || orient.length !== 9 || !orient.every((n) => typeof n === "number" && Number.isFinite(n))) return refuse("bad-argument", `The desktop placement for ${row.object} is invalid.`);
-    updates.push({ obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered });
+    updates.push({ obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered, name: row.name === base.name ? obj.name : name });
   }
   if (updates.length === 0) return { ok: true, changed: [] };
   this.remember("Tandem human placements");
-  for (const update of updates) Object.assign(update.obj, { offset: update.offset, orient: update.orient, scale: update.scale, centered: update.centered });
+  for (const update of updates) Object.assign(update.obj, { offset: update.offset, orient: update.orient, scale: update.scale, centered: update.centered, name: update.name });
   this.relink();
   return { ok: true, changed: updates.map((update) => update.obj.id) };
 }

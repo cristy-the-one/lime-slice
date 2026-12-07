@@ -219,4 +219,17 @@ assert.equal(imported.ok, true, JSON.stringify(imported));
 const there = readPlugin("escapement-motion", process.env.LIME_PLUGINS_DIR);
 assert.ok(there && !("reason" in there));
 if (there && !("reason" in there)) { assert.deepEqual(there.header["member-params"], ["wheel", "anchor"]); assert.deepEqual(there.header["member-optional"], ["Frame"]); }
+// A rename says which of the project's animations name the part, and keeps its joint (docs/plan-dont-print.md D7).
+{
+  const own = await clock("Mount", ["Dial", "Pointer"], 300);
+  const body = source.replace('"Escape wheel").label', '"Pointer").label').replace('"Anchor").label', '"Dial").label').replace('"Frame"', '"Mount"');
+  assert.equal((await call("pose_animate", { object: own, source: body, name: "sweep", longEdge: 32, out: { gif: "sweep.gif" } })).ok, true);
+  const dial = session.objects.find((row) => row.name === "Dial")!;
+  const joint = JSON.stringify(session.assemblies);
+  const told = await call("object_select", { object: dial.id, name: "Face" });
+  assert.equal(told.note, "The animation sweep names Dial: change it there too.", JSON.stringify(told));
+  assert.equal(JSON.stringify(session.assemblies), joint, "joints and links hold the part's id");
+  assert.equal((await call("object_select", { object: dial.id, name: "Face 2" })).note, undefined, "no animation names Face");
+}
+
 console.log("animation-keep: keep, find, members as parameters, refusals, versions, keep on a job and on a cancel, nugget save and sharing passed");

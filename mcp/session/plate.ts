@@ -25,9 +25,10 @@ import { shellGroups, takeGroups } from "../../src/mesh-shells.ts";
 import { matchShellSolids, type SolidBounds } from "../shell-solids.ts";
 import { offsetInPlace, pieceFileName, separateBy, solidNames, stepSolidHint } from "../../src/step-solids.ts";
 import { assemblyOf } from "../../src/assembly.ts";
+import { animationsNaming, animationsNamingLine, cleanObjectName } from "../../src/object-name.ts";
 import { alignedHinge } from "../../src/pose.ts";
 import { resolveReadAsync } from "../workspace.ts";
-import { type Job, ModelRunaway, NAME_LIMIT, OVERLAP, type PlateObject, type PlateSnap, STEP, type SnapObject, type ToolHandler, UNKNOWN_OBJECT, positionsFrom, shownName, xyGap } from "./shared.ts";
+import { type Job, ModelRunaway, OVERLAP, type PlateObject, type PlateSnap, STEP, type SnapObject, type ToolHandler, UNKNOWN_OBJECT, positionsFrom, shownName, xyGap } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse } from "../refusals.ts";
 
@@ -402,19 +403,22 @@ function plateList(this: Session, input: Record<string, unknown>): Record<string
 
 /** A name typed for a plate object, trimmed to the limit; undefined when none was given. */
 function givenName(this: Session, value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim().slice(0, NAME_LIMIT) : undefined;
+  return typeof value === "string" ? (cleanObjectName(value) ?? undefined) : undefined;
 }
 
 function objectSelect(this: Session, id: string, name?: unknown): Record<string, unknown> {
   const obj = this.find(id);
   if (!obj) return refuse("no-object", UNKNOWN_OBJECT, undefined, NEXT.plate);
   const renamed = this.givenName(name);
+  let note: string | null = null;
   if (renamed && renamed !== obj.name) {
+    const named = animationsNaming(Object.fromEntries(this.animations), this.liveAssemblies(), (other) => this.find(other)?.name, obj.id, renamed);
+    note = animationsNamingLine(named, shownName(obj.name));
     this.remember("Rename");
     obj.name = renamed;
   }
   this.selected = obj.id;
-  return { ok: true, object: obj.id, name: shownName(obj.name) };
+  return { ok: true, object: obj.id, name: shownName(obj.name), ...(note ? { note } : {}) };
 }
 
 /** The chain view of the plate: the app's field names on this session's rows. */
