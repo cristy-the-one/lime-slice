@@ -31,7 +31,7 @@ fn registered_mesher_is_shared_by_preview_and_load_and_never_silently_falls_back
     assert_eq!(CALLS.load(Ordering::SeqCst), 4);
     load_mesh(
         "cube.stl",
-        include_bytes!("../../../samples/calibration_cube_20mm.stl"),
+        include_bytes!("../../../../samples/calibration_cube_20mm.stl"),
     )
     .unwrap();
     assert_eq!(CALLS.load(Ordering::SeqCst), 4);

@@ -75,6 +75,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       LIME_REQUIRE_OCCT: "1"
+      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
     steps:
       - uses: actions/checkout@v7
 
@@ -168,42 +170,9 @@ jobs:
           fi
 
       - name: Test
-        env:
-          CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
-          RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
         run: |
           cargo build -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
-          cargo test --workspace --exclude lime-model-occt --lib --bins --tests --no-run --locked --timings
-          python3 - <<'PY'
-          import json, re, collections, pathlib
-          html = pathlib.Path("target/cargo-timings/cargo-timing.html").read_text(encoding="utf-8")
-          m = re.search(r"const UNIT_DATA = (\[.*?\]);", html, re.S)
-          units = json.loads(m.group(1))
-          by_crate = collections.defaultdict(lambda: {"lib_s": 0.0, "test_s": 0.0, "test_n": 0, "rmeta_s": 0.0, "post_rmeta_s": 0.0})
-          for u in units:
-              name = u["name"]
-              dur = float(u["duration"])
-              rmeta = float(u.get("rmeta_time") or 0.0)
-              tgt = u.get("target", "")
-              d = by_crate[name]
-              if "test" in tgt or u.get("mode") == "test":
-                  d["test_s"] += dur
-                  d["test_n"] += 1
-              else:
-                  d["lib_s"] += dur
-              d["rmeta_s"] += rmeta
-              d["post_rmeta_s"] += max(0.0, dur - rmeta)
-          tot_lib = sum(d["lib_s"] for d in by_crate.values())
-          tot_test = sum(d["test_s"] for d in by_crate.values())
-          tot_rmeta = sum(d["rmeta_s"] for d in by_crate.values())
-          tot_post = sum(d["post_rmeta_s"] for d in by_crate.values())
-          print(f"TIMINGS_SUMMARY_LLD units={len(units)} lib_cpu_s={tot_lib:.1f} test_cpu_s={tot_test:.1f} rmeta_cpu_s={tot_rmeta:.1f} codegen_link_cpu_s={tot_post:.1f}")
-          rows = sorted(by_crate.items(), key=lambda kv: kv[1]["lib_s"] + kv[1]["test_s"], reverse=True)
-          print("CRATE                     LIB_S   TEST_S  TEST_N  RMETA_S  CODEGEN+LINK_S")
-          for name, d in rows[:20]:
-              print(f"{name:24s} {d['lib_s']:6.1f}  {d['test_s']:7.1f}  {d['test_n']:6d}  {d['rmeta_s']:7.1f}  {d['post_rmeta_s']:14.1f}")
-          PY
           if cargo nextest --version >/dev/null 2>&1; then
             cargo nextest run --workspace --exclude lime-model-occt --locked --profile ci
           else
@@ -213,31 +182,41 @@ jobs:
       - name: Doctests
         run: cargo test --workspace --doc --locked
 
-  c3-occt-opt-bench:
-    name: C3 bench lime-model-occt (opt-level=${{ matrix.opt }})
+  # Open CASCADE kernel unit and integration tests, split from "Rust tests" so the two run side by side
+  # without duplicating GTK/WebKitGTK setup or lime-sim/lime-slice-core compilation. Together with "Rust tests"
+  # (`--workspace --exclude lime-model-occt`), every workspace crate runs in exactly one job.
+  rust-tests-occt:
+    name: Rust tests (OCCT)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        opt: [1, 2]
     env:
       LIME_REQUIRE_OCCT: "1"
       CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
       RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
     steps:
       - uses: actions/checkout@v7
+
       - name: Point at the OCCT install
         run: |
           echo "OCCT_ROOT=${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}/lib" >> "$GITHUB_ENV"
-      - name: Install lld
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld
+
+      - name: Install the C++ toolchain and lld
+        timeout-minutes: 10
+        run: |
+          command -v gcc g++ make pkg-config cmake ninja ld.lld > /dev/null && exit 0
+          { echo 'Acquire::http::Timeout "30";'; echo 'Acquire::https::Timeout "30";'; echo 'Acquire::Retries "3";'; } | sudo tee /etc/apt/apt.conf.d/99ci-timeouts > /dev/null
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake ninja-build lld
+
       - uses: dtolnay/rust-toolchain@stable
+
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: c3-occt-opt-${{ matrix.opt }}
+          shared-key: rust-tests-occt
+
       - name: Restore the OCCT shared libraries
         id: occt-cache
         uses: actions/cache/restore@v6
@@ -245,15 +224,36 @@ jobs:
           path: ${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}
           key: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
           restore-keys: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build OCCT shared libraries
+        if: steps.occt-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 180
+        run: python3 tools/occt/install.py --version ${{ env.OCCT_VERSION }} --prefix "$OCCT_ROOT"
+
+      - name: Save the OCCT shared libraries
+        if: steps.occt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}
+          key: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
+
       - name: Install cargo-nextest
         run: |
-          curl -LsSf --retry 4 --retry-delay 5 --retry-max-time 90 https://get.nexte.st/latest/linux -o "$RUNNER_TEMP/cargo-nextest.tar.gz"
-          tar zxf "$RUNNER_TEMP/cargo-nextest.tar.gz" -C "${CARGO_HOME:-$HOME/.cargo}/bin"
-      - name: Build and test lime-model-occt
+          if curl -LsSf --retry 4 --retry-delay 5 --retry-max-time 90 https://get.nexte.st/latest/linux -o "$RUNNER_TEMP/cargo-nextest.tar.gz"; then
+            tar zxf "$RUNNER_TEMP/cargo-nextest.tar.gz" -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+          else
+            echo "::warning::nextest download failed; Rust tests (OCCT) will run with cargo test."
+          fi
+
+      - name: Test
         run: |
-          cargo build -p lime-model-occt --locked --config "profile.dev.package.lime-model-occt.opt-level=${{ matrix.opt }}"
+          cargo build -p lime-model-occt --locked
           export LIME_OCCT_BRIDGE="$PWD/target/debug/liblime_model_occt.so"
-          cargo nextest run -p lime-model-occt --locked --profile ci --config "profile.test.package.lime-model-occt.opt-level=${{ matrix.opt }}"
+          if cargo nextest --version >/dev/null 2>&1; then
+            cargo nextest run -p lime-model-occt --locked --profile ci
+          else
+            cargo test -p lime-model-occt --locked --lib --bins --tests --no-fail-fast
+          fi
 
   # lust, the recipe runner and the MCP tests against real OCCT. They need the OCCT bridge and node, not GTK.
   rust-mcp-occt:
@@ -833,7 +833,7 @@ jobs:
   # a skip reports its real name, not an unexpanded matrix name (CLAUDE.md, 2026-11-05).
   rust:
     name: test, clippy, and Tauri
-    needs: [changes, rust-tests, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, rust-clippy, rust-tauri, occt-windows, occt-macos]
+    needs: [changes, rust-tests, rust-tests-occt, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, rust-clippy, rust-tauri, occt-windows, occt-macos]
     if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-24.04
     permissions:
@@ -874,7 +874,7 @@ jobs:
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e --arg rust "$RUST" --arg mcp "$MCP" --arg macos "$MACOS" --arg neverRan "$MACOS_NEVER_RAN" '[to_entries[] | select(.key != "changes")
             | .value.result == "success"
-              or ((.key == "rust-tests" or .key == "rust-clippy" or .key == "rust-tauri" or .key == "occt-windows") and $rust == "false" and .value.result == "skipped")
+              or ((.key == "rust-tests" or .key == "rust-tests-occt" or .key == "rust-clippy" or .key == "rust-tauri" or .key == "occt-windows") and $rust == "false" and .value.result == "skipped")
               or ((.key == "rust-mcp-occt" or .key == "rust-folded-occt" or .key == "rust-ribs-occt") and $mcp == "false" and .value.result == "skipped")
               or (.key == "occt-macos" and ($rust == "false" or $macos == "false") and .value.result == "skipped")
               or (.key == "occt-macos" and $neverRan == "true")]
@@ -1682,6 +1682,7 @@ jobs:
     timeout-minutes: 360
     env:
       LIME_REQUIRE_OCCT: "1"
+      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
     steps:
       - uses: actions/checkout@v7
 

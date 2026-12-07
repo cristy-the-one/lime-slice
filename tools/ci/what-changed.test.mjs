@@ -33,9 +33,9 @@ assertFlags("src/ only", classifyChanges({ files: ["src/viewer/camera.ts"] }), {
   bump: false,
 });
 ok(
-  "src/ only skips rust-tests, rust-clippy, rust-tauri, occt-windows, occt-macos, mcp-macos",
+  "src/ only skips rust-tests, rust-tests-occt, rust-clippy, rust-tauri, occt-windows, occt-macos, mcp-macos",
   skippedJobsFor(classifyChanges({ files: ["src/viewer/camera.ts"] })).join(",") ===
-    "rust-tests,rust-clippy,rust-tauri,occt-windows,occt-macos,mcp-macos",
+    "rust-tests,rust-tests-occt,rust-clippy,rust-tauri,occt-windows,occt-macos,mcp-macos",
 );
 
 // 2. mcp/ only: keeps MCP jobs, skips Rust workspace; mcp/engine.ts also enables macos
