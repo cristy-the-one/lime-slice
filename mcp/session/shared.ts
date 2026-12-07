@@ -29,6 +29,7 @@ import type { KeptIngredient } from "../ingredients.ts";
 import type { RecipeData } from "../recipe.ts";
 import type { FacePick } from "../../src/modeling/compose.ts";
 import { pickSentence } from "../../src/modeling/frames.ts";
+import { OBJECT_NAME_LIMIT } from "../../src/object-name.ts";
 import { isPlainNumber } from "../../src/modeling/params.ts";
 import type { Session } from "../session.ts";
 import { refuse, type Refusal } from "../refusals.ts";
@@ -163,7 +164,7 @@ export function changesPlate(name: string): boolean {
 /** Calls that can outlast a client's request timeout: the autosave is written before they start. */
 // A sweep that reslices is one slice and one solve per variant.
 export const LONG_CALLS = new Set(["recipe_run", "model_apply_batch", "model_build", "model_edit", "project_open", "mesh_import", "sim_sweep"]);
-export const NAME_LIMIT = 120;
+export const NAME_LIMIT = OBJECT_NAME_LIMIT;
 /** D11.3: an imported plugin's build stops after this long (a person's own save keeps the cold-slot 120 s). */
 export const IMPORT_BUILD_LIMIT_MS = 30_000;
 /** Tools whose op fields may be text expressions. */

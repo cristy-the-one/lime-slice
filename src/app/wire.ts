@@ -439,6 +439,10 @@ export function wireApp() {
       return;
     }
   });
+  document.querySelector("#left")!.addEventListener("dblclick", (ev) => {
+    const id = (ev.target as HTMLElement).closest<HTMLElement>("#objectList [data-plate-select]")?.dataset.plateSelect;
+    if (id) void import("./rename-object.ts").then(({ startRenameObject }) => startRenameObject(id));
+  });
   document.querySelector("#right")!.addEventListener("click", (ev) => {
     if ((ev.target as HTMLElement).closest("#dismissMeshWarn")) {
       dismissMeshWarning();

@@ -37,6 +37,18 @@ assert.equal((await session.call("tandem_pull", {})).ok, false, "stale baseline 
 assert.equal((await session.call("plate_undo", {})).ok, true);
 context.mirrorSeq = session.bridgePlateSeq;
 assert.equal(obj.offset.x, base.offset.x, "pull is undoable");
+// A rename in the window comes with the pull, and one Undo takes it back.
+changed.name = "  Hook ";
+const renamed = await session.call("tandem_pull", {});
+assert.equal(renamed.ok, true, JSON.stringify(renamed));
+assert.equal(obj.name, "Hook", "the window's new name is MCP's too");
+assert.equal((await session.call("plate_undo", {})).ok, true);
+assert.equal(obj.name, base.name, "a pulled rename is undoable");
+context.mirrorSeq = session.bridgePlateSeq;
+changed.name = "  ";
+assert.equal((await session.call("tandem_pull", {})).code, "bad-argument", "an empty name is refused");
+changed.name = base.name;
+context.mirrorSeq = session.bridgePlateSeq;
 context.gesture = true;
 assert.equal((await session.call("tandem_pull", {})).ok, false, "active gestures are refused");
 context.gesture = false;

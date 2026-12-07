@@ -213,6 +213,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "strategy-region", label: "Strategy: By region", group: "Strategy", keys: ["Shift+5"], when: ["prepare", "preview"], target: '[data-card="region"]', keywords: "blend split plane" },
   { id: "plate-arrange", label: "Arrange plate", group: "Plate", keys: ["A"], when: "prepare", target: "#plateArrange", keywords: "objects pack" },
   { id: "plate-duplicate", label: "Duplicate object", group: "Plate", keys: ["Ctrl+D"], when: "prepare", target: "#plateDuplicate", keywords: "copy" },
+  { id: "plate-rename", label: "Rename object", group: "Plate", keys: ["F2"], when: ["prepare", "pose"], keywords: "name part title call" },
   { id: "plate-remove", label: "Remove object", group: "Plate", keys: ["Del", "Backspace"], when: "objects", keywords: "delete" },
   { id: "add-height-range", label: "Add height range", group: "Plate", target: "#heightAdd", keywords: "modifier override z" },
   { id: "add-modifier-box", label: "Add box modifier", group: "Plate", target: "#volumeBox", keywords: "volume box" },

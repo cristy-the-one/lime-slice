@@ -1517,7 +1517,7 @@ function fillPanel(panel: HTMLElement): void {
   const listed = new Set<string>();
   const addPart = (id: string, depth: number) => {
     const part = state.plate.objects.find((object) => object.id === id); if (!part || listed.has(id)) return;
-    listed.add(id); const entry = button(tree, part.name, "select"); entry.dataset.object = id; entry.style.paddingLeft = `${8 + depth * 16}px`; entry.setAttribute("aria-pressed", String(state.plate.selectedId === id));
+    listed.add(id); const entry = button(tree, part.name, "select"); entry.dataset.object = id; entry.dataset.tip = `${part.name} · Double-click to rename (F2)`; entry.style.paddingLeft = `${8 + depth * 16}px`; entry.setAttribute("aria-pressed", String(state.plate.selectedId === id));
   };
   for (const assembly of assemblies) {
     const head = document.createElement("div"); head.className = "pose-assembly"; head.dataset.poseAssembly = assembly.id;
@@ -2890,6 +2890,8 @@ function coupleGears(start: string): void {
   writeAssembly(withFound(assembly, found.couplings));
   flushEdit();
 }
+/** The part the last click in the list selected, or null when it was selected already. */
+let listPicked: string | null = null;
 function panelClick(event: Event): void {
   const measure = (event.target as Element).closest<HTMLButtonElement>("[data-assembly-measure]");
   if (measure) {
@@ -2996,7 +2998,19 @@ function panelClick(event: Event): void {
     });
     return;
   }
-  if (action === "select" && target.dataset.object) { pick(target.dataset.object); return; }
+  if (action === "select" && target.dataset.object) {
+    const id = target.dataset.object;
+    // A double-click renames the part, and leaves its chain as it was: the second click undoes what the first one did to
+    // it. Read here and not from `dblclick`, which a list drawn again by the second click never hears.
+    if (tool === "select" && (event as MouseEvent).detail === 2) {
+      if (listPicked !== id) pick(id);
+      void import("./rename-object.ts").then(({ startRenameObject }) => startRenameObject(id));
+      return;
+    }
+    listPicked = id === state.plate.selectedId ? null : id;
+    pick(id);
+    return;
+  }
   if (action === "select-spring" && target.dataset.springId) { pick(target.dataset.springId); return; }
   if (action === "contact-back" || action === "contact-on") { void untilContact(action === "contact-on" ? 1 : -1); return; }
   if (action === "from-contact") { if (target.getAttribute("aria-disabled") === "true") return; void fromContact(); return; }

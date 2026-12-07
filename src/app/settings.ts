@@ -929,7 +929,7 @@ function objectListHtml(): Html | "" {
         <div class="obj-actions"><button class="btn obj-remove" type="button" data-chain-remove="${obj.id}" aria-label="Delete chain from ${obj.name}">Delete chain</button></div>
       </div>` : ""}
       <div class="obj obj-row${group ? " obj-member" : ""}" role="listitem" data-plate-id="${obj.id}" data-selected="${selected ? "true" : "false"}" data-hidden="${off ? "true" : "false"}"${group ? html` data-assembly="${group.id}"` : ""}>
-        <button class="obj-select" type="button" data-plate-select="${obj.id}" aria-pressed="${selected ? "true" : "false"}" data-tip="${obj.name} · ${triangleLine(obj.sourcePos.length / 9)}${off ? " · Hidden in the view, still printed" : ""}">
+        <button class="obj-select" type="button" data-plate-select="${obj.id}" aria-pressed="${selected ? "true" : "false"}" data-tip="${obj.name} · ${triangleLine(obj.sourcePos.length / 9)}${off ? " · Hidden in the view, still printed" : ""} · Double-click to rename (F2)">
           <b>${obj.name}</b>
           <span>${boundsSize(part.bounds)} mm</span>
           ${marks ? html`<span class="obj-marks">${marks}</span>` : ""}

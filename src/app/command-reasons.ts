@@ -189,6 +189,9 @@ export function actionReason(id: string): string | null {
       return state.stage === "model" ? null : "Measure is in Model.";
     case "measure-points":
       return state.stage === "prepare" ? null : "Measure between points is in Prepare.";
+    case "plate-rename":
+      if (state.stage !== "prepare" && state.stage !== "pose") return "Rename object is in Prepare and Pose.";
+      return state.plate.selectedId ? null : "Select a part first.";
     case "pose-glass":
       if (state.stage !== "pose") return "Glass is in Pose.";
       if (!state.plate.selectedId) return "Select a part.";

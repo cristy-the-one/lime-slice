@@ -482,6 +482,9 @@ export function runCommand(id: string) {
     case "layer-last":
       scrub((state.result?.layers.length ?? 1) - 1);
       return;
+    case "plate-rename":
+      void import("../app/rename-object.ts").then(({ startRenameObject }) => startRenameObject());
+      return;
     case "plate-remove":
       if (state.plate.selectedId) removePlateObject(state.plate.selectedId);
       return;
