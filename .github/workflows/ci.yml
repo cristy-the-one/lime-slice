@@ -756,11 +756,17 @@ jobs:
   rust:
     name: test, clippy, and Tauri
     needs: [changes, rust-tests, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, rust-clippy, rust-tauri, occt-windows, occt-macos]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-24.04
     permissions:
       actions: read
     steps:
+      - name: What changed succeeded
+        if: needs.changes.result != 'success'
+        run: |
+          echo "The 'what changed' job did not succeed (result: ${{ needs.changes.result }}); refusing to pass gate on empty outputs." >&2
+          exit 1
+
       # A macOS job that GitHub never gave a runner tested nothing and failed nothing: it ends "cancelled" after
       # fifteen minutes in the queue, with no runner name and no steps, and `needs` calls it "abandoned". Only that
       # case passes here, for occt-macos alone, and the run says so. A job that got a runner and failed, timed out or
@@ -790,9 +796,9 @@ jobs:
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e --arg rust "$RUST" --arg mcp "$MCP" --arg macos "$MACOS" --arg neverRan "$MACOS_NEVER_RAN" '[to_entries[] | select(.key != "changes")
             | .value.result == "success"
-              or ((.key == "rust-tests" or .key == "rust-clippy" or .key == "rust-tauri" or .key == "occt-windows") and $rust != "true" and .value.result == "skipped")
-              or ((.key == "rust-mcp-occt" or .key == "rust-folded-occt" or .key == "rust-ribs-occt") and $mcp != "true" and .value.result == "skipped")
-              or (.key == "occt-macos" and ($rust != "true" or $macos != "true") and .value.result == "skipped")
+              or ((.key == "rust-tests" or .key == "rust-clippy" or .key == "rust-tauri" or .key == "occt-windows") and $rust == "false" and .value.result == "skipped")
+              or ((.key == "rust-mcp-occt" or .key == "rust-folded-occt" or .key == "rust-ribs-occt") and $mcp == "false" and .value.result == "skipped")
+              or (.key == "occt-macos" and ($rust == "false" or $macos == "false") and .value.result == "skipped")
               or (.key == "occt-macos" and $neverRan == "true")]
             | all' > /dev/null
 
@@ -941,9 +947,15 @@ jobs:
   smoke-gate:
     name: Playwright smoke
     needs: [changes, smoke]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-24.04
     steps:
+      - name: What changed succeeded
+        if: needs.changes.result != 'success'
+        run: |
+          echo "The 'what changed' job did not succeed (result: ${{ needs.changes.result }}); refusing to pass gate on empty outputs." >&2
+          exit 1
+
       - name: All four smoke shards passed
         env:
           RESULT: ${{ needs.smoke.result }}

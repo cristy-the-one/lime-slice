@@ -50,6 +50,8 @@ function isMarkdown(p) {
 }
 
 function isDocsOnly(p) {
+  // tools/readme-media makes the README's pictures by hand (docs/readme-media.md). No job runs it and the
+  // typecheck covers src/ only, so a change there is documentation, like the pictures it writes.
   return p === "" || p.startsWith("docs/") || isMarkdown(p) || p.startsWith("tools/readme-media/");
 }
 
@@ -77,6 +79,9 @@ export function expandChangedPaths(entries) {
 }
 
 function isRunEverythingPath(p) {
+  // tools/ci/bundle-budget.json is frontend data (handled as frontend config below);
+  // every other file under tools/ci/ runs everything.
+  if (p === "tools/ci/bundle-budget.json") return false;
   return (
     p === "Cargo.toml" ||
     p === "Cargo.lock" ||
@@ -89,11 +94,13 @@ function isRunEverythingPath(p) {
     p.startsWith("tools/lust/") ||
     p.startsWith("tools/mcp/") ||
     p.startsWith("third_party/") ||
-    p === "package.json" ||
     p === "package-lock.json"
   );
 }
 
+// The plugin corpus (docs/plan-recipe-plugins.md D12, milestone 9) runs when something an old plugin builds
+// or runs against changed: lust's pin, the lime-recipe crate, the recipe host, the op JSON the session and
+// src/modeling answer with, or the corpus itself. About 15 s in the MCP jobs, which already build lust.
 function isRecipesPath(p) {
   return (
     p.startsWith("tools/lust/") ||
@@ -113,12 +120,17 @@ function isRecipesPath(p) {
   );
 }
 
+// The macOS jobs run only when something that can behave differently on macOS changed: native code,
+// the build, the engine's loading, or CI itself. macOS runners are scarce, and queued macOS jobs were
+// cancelled with no runner several times on 2026-11-02 while TypeScript-only PRs waited on them.
 function isMacosMcpPath(p) {
   return p.startsWith("mcp/native") || p.startsWith("mcp/engine") || p.startsWith("mcp/recipe");
 }
 
 function isFrontendConfigPath(p) {
   return (
+    p === "package.json" ||
+    p === "tools/ci/bundle-budget.json" ||
     p === "index.html" ||
     p === "vite.config.ts" ||
     p === "tsconfig.json" ||
@@ -250,13 +262,18 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
     };
   }
 
-  // Pushes to main and manual workflow_dispatch runs always run everything when code changed.
-  if (code && (eventName === "push" || eventName === "workflow_dispatch")) {
+  // Pushes to main run Rust and MCP for any code change, while leaving macOS and recipes
+  // to the path rules (macOS runners are scarce). Manual workflow_dispatch runs everything.
+  if (code && eventName === "push") {
+    rust = true;
+    mcp = true;
+    reasons.add("event:push");
+  } else if (code && eventName === "workflow_dispatch") {
     rust = true;
     mcp = true;
     macos = true;
     recipes = true;
-    reasons.add(`event:${eventName}`);
+    reasons.add("event:workflow_dispatch");
   }
 
   return {

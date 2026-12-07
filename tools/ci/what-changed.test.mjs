@@ -4,6 +4,9 @@
  * Run: `node tools/ci/what-changed.test.mjs`
  */
 
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, normalize, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { classifyChanges, expandChangedPaths, skippedJobsFor } from "./what-changed.mjs";
 
 let failed = 0;
@@ -107,13 +110,14 @@ for (const fixture of rustFixtures) {
   });
 }
 
-// 7. Cargo.toml, Cargo.lock, toolchain, .github/, tools/ci/ run everything
+// 7. Cargo.toml, Cargo.lock, toolchain, .github/, package-lock.json, and tools/ci/ (except bundle-budget.json) run everything
 for (const allPath of [
   "Cargo.toml",
   "Cargo.lock",
   "rust-toolchain.toml",
   ".cargo/config.toml",
   ".github/workflows/ci.yml",
+  "package-lock.json",
   "tools/ci/what-changed.mjs",
 ]) {
   assertFlags(`run-all ${allPath}`, classifyChanges({ files: [allPath] }), {
@@ -122,6 +126,17 @@ for (const allPath of [
     mcp: true,
     macos: true,
     recipes: true,
+  });
+}
+
+// 7b. package.json and tools/ci/bundle-budget.json are frontend config: code and mcp true; rust, macos, recipes false
+for (const fePath of ["package.json", "tools/ci/bundle-budget.json"]) {
+  assertFlags(`frontend-config ${fePath}`, classifyChanges({ files: [fePath] }), {
+    code: true,
+    rust: false,
+    mcp: true,
+    macos: false,
+    recipes: false,
   });
 }
 
@@ -163,8 +178,23 @@ assertFlags("failed diff", classifyChanges({ files: [], diffFailed: true }), {
   bump: false,
 });
 
-// 11. Pushes to main run everything (for any code change)
+// 11. Pushes to main run Rust and MCP for any code change, leaving macOS and recipes to the path rules;
+//     workflow_dispatch runs everything.
 assertFlags("push to main (src/ only)", classifyChanges({ files: ["src/viewer/camera.ts"], eventName: "push" }), {
+  code: true,
+  rust: true,
+  mcp: true,
+  macos: false,
+  recipes: false,
+});
+assertFlags("push to main (src/recipe/ sets recipes, not macos)", classifyChanges({ files: ["src/recipe/types.ts"], eventName: "push" }), {
+  code: true,
+  rust: true,
+  mcp: true,
+  macos: false,
+  recipes: true,
+});
+assertFlags("workflow_dispatch (src/ only) runs everything", classifyChanges({ files: ["src/viewer/camera.ts"], eventName: "workflow_dispatch" }), {
   code: true,
   rust: true,
   mcp: true,
@@ -181,6 +211,85 @@ assertFlags("version bump only", classifyChanges({ files: ["package.json", "Carg
   recipes: false,
   bump: true,
 });
+
+// 13. Keep RUST_EXTERNAL_INPUTS honest: scan crates/ and src-tauri/ .rs files for literal
+//     include_str!/include_bytes! paths and CARGO_MANIFEST_DIR paths that escape crates/ and src-tauri/,
+//     and assert every one classifies as rust=true.
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+function walkRs(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "target" || entry.name === "node_modules") continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkRs(full, out);
+    else if (entry.name.endsWith(".rs")) out.push(full);
+  }
+  return out;
+}
+
+function crateRootFor(rsFile) {
+  let cur = dirname(rsFile);
+  while (cur.startsWith(repoRoot)) {
+    try {
+      readFileSync(join(cur, "Cargo.toml"), "utf8");
+      return cur;
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  return dirname(rsFile);
+}
+
+const externalDiscovered = new Set();
+for (const rootDir of ["crates", "src-tauri"]) {
+  for (const rsFile of walkRs(join(repoRoot, rootDir))) {
+    const src = readFileSync(rsFile, "utf8");
+    const rsDir = dirname(rsFile);
+    const crateDir = crateRootFor(rsFile);
+
+    // Literal include_str!("...") / include_bytes!("...")
+    for (const m of src.matchAll(/\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"\s*\)/g)) {
+      const abs = normalize(resolve(rsDir, m[1]));
+      const rel = relative(repoRoot, abs).replace(/\\/g, "/");
+      if (!rel.startsWith("crates/") && !rel.startsWith("src-tauri/") && !rel.startsWith("..")) {
+        externalDiscovered.add(rel);
+      }
+    }
+
+    // Literal paths joined/concatenated onto env!("CARGO_MANIFEST_DIR")
+    for (const m of src.matchAll(/env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)[\s\S]{0,160}?"(\.\.[^"]*|\s*\/\.\.[^"]*)"/g)) {
+      const rawRel = m[1].trim().replace(/^\/+/, "");
+      // Skip ignored fixture-writer outputs (e2e/fixtures/{name}) — only non-template paths
+      if (rawRel.includes("{")) continue;
+      const abs = normalize(resolve(crateDir, rawRel));
+      let rel = relative(repoRoot, abs).replace(/\\/g, "/");
+      // Directory paths (e.g. "../../samples" or "../../samples/") represent files inside that directory
+      if (rel === "samples" || rel.endsWith("/")) rel = `${rel.replace(/\/+$/, "")}/probe.stl`;
+      if (rel === "" || rel === "." || rel.startsWith("crates/") || rel.startsWith("src-tauri/") || rel.startsWith("..")) {
+        continue;
+      }
+      externalDiscovered.add(rel);
+    }
+  }
+}
+
+// Dynamic/macro paths the static scan cannot resolve on its own:
+// - crates/lime-model-occt/src/text/fonts.rs: include_bytes!(concat!("../../../../public/fonts/model/", $name))
+// - crates/lime-model-occt/tests/persistent_refs.rs: format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))
+const dynamicExternalInputs = [
+  "public/fonts/model/Inter-Regular.ttf",
+  "mcp/fixtures/model-4.0.0-fillets.lime",
+  "mcp/fixtures/text-stroke-boxes-5.1.lime",
+];
+for (const p of dynamicExternalInputs) externalDiscovered.add(p);
+
+ok("scanner discovered external Rust inputs", externalDiscovered.size >= 8, `found ${externalDiscovered.size}: ${[...externalDiscovered].join(", ")}`);
+for (const extPath of [...externalDiscovered].sort()) {
+  const res = classifyChanges({ files: [extPath] });
+  ok(`discovered external Rust input classifies rust=true (${extPath})`, res.rust === true, JSON.stringify(res));
+}
 
 if (failed > 0) {
   process.exit(1);
