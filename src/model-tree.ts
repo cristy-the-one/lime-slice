@@ -387,7 +387,7 @@ export interface ProfileLoop {
 
 /**
  * One history row for a composite edit. Each step is built on the shape the one before left.
- * `source` is the composite as typed, kept so an edit can reopen it, and never built.
+ * `source` keeps the composite as typed so an edit can reopen it. Rib networks also carry their replay topology version.
  */
 export interface GroupOp {
   kind: "group";
@@ -915,7 +915,7 @@ function canonical(op: ModelOp): string {
   );
 }
 
-/** The op as `childWithOp` compares it. A group's label and `source` build nothing, as the kernel's `same_request`. */
+/** The op as `childWithOp` compares it, including the rib topology version, as the kernel's `same_request`. */
 function canonicalValue(op: ModelOp): unknown {
   // A stored reference matches a fresh index pick; an earlier step's edges match as they are.
   const index = (pick: EdgePick | FaceRef) => (typeof pick === "number" ? pick : "index" in pick ? pick.index : pick);
@@ -937,7 +937,9 @@ function canonicalValue(op: ModelOp): unknown {
   }
   if (op.kind === "group") {
     const { source: _source, label: _label, steps, ...rest } = op;
-    return { ...rest, steps: steps.map(canonicalValue) };
+    const source = _source as {kind?:unknown;ribTools?:unknown} | null | undefined;
+    const compactRibs = source?.kind === "ribNet" && source.ribTools === 1;
+    return { ...rest, steps: steps.map(canonicalValue), ...(compactRibs ? {ribTools:1} : {}) };
   }
   return op;
 }

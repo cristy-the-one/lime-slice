@@ -55,6 +55,7 @@ test("four actions: open the card, click the floor, Run, Apply; one History row,
   expect(op.kind).toBe("group");
   expect(op.combine).toBe("fuse");
   expect((op.source as Body).kind).toBe("ribNet");
+  expect((op.source as Body).ribTools, "new rib groups opt into the compacted tool build").toBe(1);
   expect(((op.source as Body).auto as Body).panel, "the row keeps the panel's request").toBeTruthy();
   await expect(page.locator("#autoRibsAppliedLine")).toHaveText(/^Added \d+(\.\d)? g \(\d+(\.\d)? % of the part\), measured on the solid: [\d,]+ mm³\.$/);
   await expect(page.locator("#autoRibsCheck li").first()).toContainText("Print check on", { timeout: 20_000 });

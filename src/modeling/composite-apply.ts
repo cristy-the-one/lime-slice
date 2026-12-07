@@ -288,6 +288,8 @@ export async function runCombined(raw: Record<string, unknown>, port: CombinedPo
   } catch {
     source = raw;
   }
+  // Version the tool build so old saved rib groups retain their face numbering on replay.
+  if (net) source = { ...(source as Record<string, unknown>), ribTools: 1 };
   const group: GroupOp = { kind: "group", label: compositeGroupLabel(raw, label), source, steps: port.linked ? port.linked(steps) : steps, ...(combine ? { combine } : {}) };
   const before = port.current();
   const prior = port.solid();

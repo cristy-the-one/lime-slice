@@ -87,6 +87,15 @@ eq("a stored edge matches a fresh pick by index", childWithOp(stored, 0, { kind:
 eq("but not a chamfer of it", childWithOp(stored, 0, { kind: "chamfer", edges: [3], size: 1 }), null);
 eq("a broken step is built again", childWithOp(withNode(branched, 1, { broken: "no" }), 0, cut), null);
 
+const ribGroup: Extract<ModelOp, {kind:"group"}> = {kind:"group", label:"Ribs", source:{kind:"ribNet"}, combine:"fuse", steps:[{...cut,op:"fuse"}]};
+const oldRibs = apply(root, ribGroup, 4100);
+const compactRibs = {...ribGroup, source:{kind:"ribNet",ribTools:1}};
+eq("a compacted rib build cannot reuse old face topology", childWithOp(oldRibs,0,compactRibs), null);
+eq("old ribs still ignore descriptive source fields", childWithOp(oldRibs,0,{...ribGroup,source:{kind:"ribNet",width:2}}),1);
+const newRibs = apply(root, compactRibs, 4100);
+eq("an old rib build cannot reuse new face topology",childWithOp(newRibs,0,ribGroup),null);
+eq("new ribs reuse the same build despite a new label",childWithOp(newRibs,0,{...compactRibs,label:"Another label"}),1);
+
 // Saved nodes, parents first, for the engine's open.
 eq(
   "the op list resends every node but the root, parents first",

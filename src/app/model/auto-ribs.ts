@@ -35,6 +35,7 @@ import { remapFaces, ribCardFor } from "../../modeling/auto-ribs.ts";
 import { beltStamp, cardsOf, selection } from "../../ui/machine-library.ts";
 import { buildStudyBody, faceTriangles, surfaceResult } from "../../sim/bridge-body.ts";
 import { solveStudy } from "../../sim/desktop-solve.ts";
+import { combineStudyBodies, studyCaseNumbers } from "../../sim/study-cases.ts";
 import { beltLayerNormal, type ObjectStudy, type StudyHold, type StudyLoad } from "../../sim/study.ts";
 import type { MaterialCard } from "../../sim/cards.ts";
 import { isTauri } from "../../platform.ts";
@@ -97,15 +98,44 @@ async function stressCheck(setup: { holds: StudyHold[]; loads: StudyLoad[]; wall
     return { before: one, after: two };
   };
   if (setup.cases && setup.cases.length >= 2) {
-    const reported: { name: string; before: StressNumbers; after: StressNumbers }[] = [];
-    const total = setup.cases.length * 2;
-    for (const [i, row] of setup.cases.entries()) {
-      const loads = row.loads.length ? row.loads : [{ kind: "pressure" as const, faces: setup.wallFaces, magnitude: CHECK_PRESSURE, direction: [0, 0, -1] as [number, number, number] }];
-      const done = await pair(loads, `Slicing and solving ${row.name}, the part as it was… (${i * 2 + 1} of ${total})`, `Slicing and solving ${row.name}, the ribbed part… (${i * 2 + 2} of ${total})`);
-      if ("reason" in done) return done;
-      reported.push({ name: row.name, before: done.before, after: done.after });
-    }
-    return { cases: reported };
+    const cases = setup.cases;
+    const separate = async () => {
+      const reported: { name: string; before: StressNumbers; after: StressNumbers }[] = [];
+      for (const row of cases) {
+        const loads = row.loads.length ? row.loads : [{ kind: "pressure" as const, faces: setup.wallFaces, magnitude: CHECK_PRESSURE, direction: [0, 0, -1] as [number, number, number] }];
+        const done = await pair(loads, `Slicing and solving ${row.name}, the part as it was…`, `Slicing and solving ${row.name}, the ribbed part…`);
+        if ("reason" in done) return done;
+        reported.push({ name: row.name, before: done.before, after: done.after });
+      }
+      return { cases: reported };
+    };
+
+    const studies: ObjectStudy[] = cases.map(row => ({
+      holds, loads: row.loads.length ? row.loads : [{ kind: "pressure", faces: setup.wallFaces, magnitude: CHECK_PRESSURE, direction: [0, 0, -1] }],
+      cardId: material.card.id, printer: true, buildAxis: belt ? beltLayerNormal(belt.angleDeg) : [0, 0, 1], gravity: false, edgeMm: CHECK_CELL_MM,
+    }));
+    const solveCases = async (mesh: ReturnType<typeof stressMesh>, which: ObjectStudy[]) => {
+      if (mesh && "reason" in mesh) return { reason: mesh.reason };
+      const request = stressSliceRequest(undefined, mesh ?? undefined);
+      if (!request) return { reason: "Load a mesh first." };
+      const bodies: string[] = [];
+      for (const study of which) {
+        const body = buildStudyBody({ request, study, card: material.card, triangles: faces => mesh?.triangles ? faceTriangles(mesh.positions, mesh.triangles, faces) : [], checkResolution: false });
+        if (typeof body !== "string") return body;
+        bodies.push(body);
+      }
+      const body = combineStudyBodies(bodies);
+      if (typeof body !== "string") return body;
+      return studyCaseNumbers(await solveStudy(body), which.length);
+    };
+    progress("Slicing and solving every load case, the part as it was… (1 of 2)");
+    const before = await solveCases(beforeApply.mesh, studies);
+    if (!Array.isArray(before)) return separate();
+    const mapped = studies.map(study => ({ ...study, holds: study.holds.map(hold => ({ ...hold, faces: again(hold.faces) })), loads: study.loads.map(load => ({ ...load, faces: again(load.faces) })) }));
+    progress("Slicing and solving every load case, the ribbed part… (2 of 2)");
+    const after = await solveCases(stressMesh(), mapped);
+    if (!Array.isArray(after)) return separate();
+    return { cases: cases.map((row, i) => ({ name: row.name, before: before[i]!, after: after[i]! })) };
   }
   const loads: StudyLoad[] = setup.loads.length ? setup.loads : [{ kind: "pressure", faces: setup.wallFaces, magnitude: CHECK_PRESSURE, direction: [0, 0, -1] }];
   return pair(loads, "Slicing and solving the part as it was… (1 of 2)", "Slicing and solving the ribbed part… (2 of 2)");
@@ -206,7 +236,8 @@ async function applyNet(raw: Record<string, unknown>): Promise<{ ok: true; befor
   const net = ribNetPlan(raw, surface);
   if ("reason" in net) return { ok: false, reason: net.reason };
   const steps = net.steps.map((one) => toSolid(one as unknown as ModelOp, pose));
-  const group: GroupOp = { kind: "group", label: AUTO_RIBS_LABEL, source: JSON.parse(JSON.stringify(raw)) as unknown, steps, combine: "fuse" };
+  const source = { ...JSON.parse(JSON.stringify(raw)) as Record<string, unknown>, ribTools: 1 };
+  const group: GroupOp = { kind: "group", label: AUTO_RIBS_LABEL, source, steps, combine: "fuse" };
   const before = solid;
   const beforeMm3 = solid.volumeMm3;
   beforeApply = { mesh: stressMesh(), positions: solid.positions, faceOf: solid.triangles };

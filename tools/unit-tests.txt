@@ -416,3 +416,5 @@ src/model-part.test.ts
 src/dont-print.test.ts
 mcp/dont-print.test.ts
 tools/ci/what-changed.test.mjs
+src/sim/study-cases.test.ts
+mcp/study-cases.test.ts
