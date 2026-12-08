@@ -28,7 +28,7 @@ import type { ForeignRecipe } from "../foreign-3mf";
 import { assemblyNotice, shellCount } from "../mesh-shells";
 import { solidsOffer, stepSolidHint } from "../step-solids";
 import { emptyOverrides } from "../overrides";
-import { isLimeProject } from "../file-drop";
+import { isLimeProject, isSkpName } from "../file-drop";
 import { addedMesh, boundEntries, emptyPlate, meshTokenOf, nothingPrints, NOTHING_PRINTS, oneObjectPlate, placeObject, plateObjectPositions, printedObjects, resetHeldGeometry, setMeshSeat, setSelectedOverride, withLivePose, type PlateObject } from "../plate";
 import { bedParts } from "../model-context";
 import { plateShading } from "../plate-shading";
@@ -48,37 +48,15 @@ export async function loadNamed(name: string) {
 
 export async function adoptBytes(name: string, bytes: ArrayBuffer) {
   if (!session.projectRestoring && !(await confirmDiscard())) return;
-  session.meshEpoch += 1;
-  session.chosenZ = null;
-  if (!session.projectRestoring) {
-    setProjectTitle(name);
-    // --- A8. A mesh that replaces the plate is not the project whose recipe was showing. ---
-    session.mcpModel = undefined;
-    session.plugins = undefined;
-    session.fonts = undefined;
-    dropProjectFonts();
-    session.parameters = {};
-    session.assemblies = [];
-    session.chainRoot = null;
-    modelApi()?.noteParametersBuilt();
+  // A SketchUp file is read into parts by its own code, loaded with the first one opened. The plate stays until they land.
+  if (isSkpName(name)) {
+    const { openSkp } = await import("./skp-import");
+    await openSkp(name, bytes);
+    return;
   }
+  session.meshEpoch += 1;
+  clearForOpen(name);
   state.mesh = { name, bytes };
-  state.error = "";
-  state.orient = ID_MATRIX;
-  state.partScale = 1;
-  state.stepTolerance = STEP_TOLERANCE_DEFAULT;
-  state.centered = true;
-  state.offset = { x: 0, y: 0, z: 0 };
-  state.supportEdits = clearEdits();
-  state.supportPaint = [];
-  state.seamPaint = [];
-  state.reinforcement = [];
-  state.overrides = emptyOverrides();
-  state.selectedVolumeId = null;
-  state.layerActions = [];
-  clearEditHistory();
-  fx.forgetModelTrees?.();
-  session.supportUi?.reset();
   const parsed = needsEngine(name) ? null : stlPositions(bytes);
   if (!needsEngine(name) && !parsed) {
     state.mesh = null;
@@ -125,6 +103,42 @@ export async function adoptBytes(name: string, bytes: ArrayBuffer) {
   if (!(session.projectRestoring && state.stage === "pose")) fx.setStage("prepare");
   // An Add that started during this read was aimed at the plate it replaced.
   session.meshEpoch += 1;
+}
+
+/**
+ * What every Open does before its mesh lands: the project becomes the new file's, and nothing of the plate it replaces
+ * (its recipe, pose, paint, history and Model trees) stays. The caller sets the mesh and the plate.
+ */
+export function clearForOpen(name: string) {
+  session.chosenZ = null;
+  if (!session.projectRestoring) {
+    setProjectTitle(name);
+    // --- A8. A mesh that replaces the plate is not the project whose recipe was showing. ---
+    session.mcpModel = undefined;
+    session.plugins = undefined;
+    session.fonts = undefined;
+    dropProjectFonts();
+    session.parameters = {};
+    session.assemblies = [];
+    session.chainRoot = null;
+    modelApi()?.noteParametersBuilt();
+  }
+  state.error = "";
+  state.orient = ID_MATRIX;
+  state.partScale = 1;
+  state.stepTolerance = STEP_TOLERANCE_DEFAULT;
+  state.centered = true;
+  state.offset = { x: 0, y: 0, z: 0 };
+  state.supportEdits = clearEdits();
+  state.supportPaint = [];
+  state.seamPaint = [];
+  state.reinforcement = [];
+  state.overrides = emptyOverrides();
+  state.selectedVolumeId = null;
+  state.layerActions = [];
+  clearEditHistory();
+  fx.forgetModelTrees?.();
+  session.supportUi?.reset();
 }
 
 /** A mesh the slicer read: its vertices on Z = 0, and how far it lowered them when the engine says. */
@@ -749,6 +763,12 @@ async function addMeshNow(name: string, bytes: ArrayBuffer, quiet: boolean) {
   if (!plateHasMesh()) return;
   if (isLimeProject(name)) {
     pushToast("Open a project from the File menu.", "info");
+    return;
+  }
+  // A SketchUp file adds one object per part, all in one undo step.
+  if (isSkpName(name)) {
+    const { addSkp } = await import("./skp-import");
+    await addSkp(name, bytes, quiet);
     return;
   }
   const stepTolerance = state.stepTolerance;

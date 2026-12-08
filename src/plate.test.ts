@@ -1,3 +1,4 @@
+import { addedParts } from "./plate-parts.ts";
 import { encode3mf, ID_MATRIX, offBed, rotX, rotY, rotZ } from "./mesh-place.ts";
 import type { Affine } from "./model-space.ts";
 import { nextSplitAt } from "./split-at.ts";
@@ -7,6 +8,7 @@ import {
   assemblePlate,
   meshSeat,
   addedMesh,
+  emptyPlate,
   addedSolid,
   addedSplit,
   objectMarks,
@@ -287,6 +289,24 @@ check("the new part keeps the tolerance it was read with", parked!.objects[1]!.s
 check("the new part's mesh is not the one already there", parked!.objects[1]!.sourcePos !== atOrigin.sourcePos);
 const revivedNew = revivePlate(snapPlate(parked!));
 check("undo keeps the new part's own mesh", revivedNew?.objects[1]?.fileName === "cube.stl" && revivedNew.objects[1].sourcePos === parked!.objects[1]!.sourcePos);
+
+// --- SketchUp milestone 2: a file's parts land at once, side by side, named as the file names them.
+{
+  const parts = addedParts({ objects: [atOrigin], selectedId: "a" }, [
+    { ...incoming("Chair", cube(20)), dontPrint: false },
+    { ...incoming("cube.stl", cube(20)), dontPrint: false },
+    { ...incoming("Rug", cube(20)), dontPrint: true },
+  ], bed, bed)!;
+  check("every part is added after the ones already there", parts.objects.length === 4 && parts.objects[0] === atOrigin);
+  check("a part keeps its own name; one the plate has is numbered", parts.objects.slice(1).map((obj) => obj.name).join("|") === "Chair|cube.stl 2|Rug");
+  check("the first part is selected", parts.selectedId === parts.objects[1]!.id);
+  check("a part that encloses nothing starts as Don't print, the others print", parts.objects[3]!.dontPrint === true && parts.objects[1]!.dontPrint === undefined && parts.objects[2]!.dontPrint === undefined);
+  const boxes = parts.objects.map((obj) => placeObject(obj, bed, bed).bounds);
+  check("no two parts overlap", boxes.every((a, i) => boxes.every((b, j) => i === j || !boxesOverlapXY(a, b))));
+  const open = addedParts(emptyPlate(), [incoming("Chair", cube(20)), incoming("Table", cube(20))], bed, bed, "part")!;
+  check("Open's first part takes the primary id, the next a fresh one", open.objects[0]!.id === "part" && open.objects[1]!.id !== "part" && open.selectedId === "part");
+  check("no parts, no plate", addedParts(emptyPlate(), [], bed, bed) === null);
+}
 
 const corner = addedMesh({ objects: [firstMesh], selectedId: "part" }, incoming("off.stl", cube(20)), bed, bed);
 const cornerBounds = placeObject(corner!.objects[1]!, bed, bed).bounds;
