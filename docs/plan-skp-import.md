@@ -3,7 +3,8 @@
 Status: approved 2026-12-08 (section 11). Written 2026-12-08 against `main` at `fff48052` (the merge of #1015).
 Milestone 1 (the engine read) is built; its results and where it departs from this plan are in section 13.
 Milestone 2 (in the window) is built; section 14 records the same for it.
-Milestone 5 (Open in Model) is built; section 15 records the same for it.
+Milestone 3 (MCP) is built; section 15 records the same for it, and corrects section 7's refusal names.
+Milestone 5 (Open in Model) is built; section 16 records the same for it.
 
 ## Why
 
@@ -30,7 +31,7 @@ This plan compares the Rust and TypeScript ports, reports a spike that read 130 
 | One file, several objects | 3MF is merged into **one** object (colours dropped). A STEP of several solids comes in as one object and a toast offers to separate it, per solid (`separateSolids`) or per shell (`replaceWithShells`). Pieces are named from the file (`solidNames`, `unusedName`). Separate is one plate undo step. | `load.rs:334`, `src/app/shell-actions.ts`, `src/step-solids.ts`, `src/plate.ts:1409` |
 | Mesh checks | `edgeReport` counts open and non-manifold edges; `closeHoles` closes cracks and fills open loops. The object panel shows "Close holes · N open edges" (skipped over 300k triangles). Nothing runs on import. The slicer welds cracks up to 1.25 mm and reports it after slicing (`#meshWarn`). **There is no check or fix for faces that point the wrong way.** | `src/mesh-check.ts`, `src/mesh-holes.ts`, `src/app/hole-count.ts`, `src/app/mesh-warning.ts` |
 | Colours | A plate object has no colour or material field. 3MF colours are dropped. Multi-material is stored only. | `src/plate.ts:149`, `docs/multi-material.md` |
-| Model | Model opens STEP solids only. A mesh object shows "This object is a mesh". OCCT has a `sew` op (used for organic sheets). Since milestone 5 the card's first button, Open in Model, sews any mesh part's flat faces into a solid or a sheet (section 15). | `src/app/model/tree.ts:61`, `crates/lime-model-occt/src/tree/k1.rs:561` |
+| Model | Model opens STEP solids only. A mesh object shows "This object is a mesh". OCCT has a `sew` op (used for organic sheets). Since milestone 5 the card's first button, Open in Model, sews any mesh part's flat faces into a solid or a sheet (section 16). | `src/app/model/tree.ts:61`, `crates/lime-model-occt/src/tree/k1.rs:561` |
 | Stage | An import lands in Prepare (`fx.setStage("prepare")`). Files are app level. | `files.ts:125`, `docs/plan-interaction-model.md` section 1 |
 | "Don't print" | A part can stay in the project, Model and Pose and be left out of the slice and print files. | `PlateObject.dontPrint`, `docs/plan-dont-print.md` |
 | Progress, cancel, limits | None for imports. A newer Open drops an older result (`meshEpoch`) but the Rust work runs to the end. Limits are file size only (256 MiB). | `files.ts`, `open_file.rs`, `mcp/workspace.ts` |
@@ -324,7 +325,7 @@ a reason that has nothing to do with printing.
 printed as they are, and open parts would come in as sheets that Slice refuses. B's cost was **not measured**: the
 kernel time for sewing a 291k-triangle file's 5 parts is the first number milestone 5 records.
 
-B as built (section 15) differs in two ways: it works on any mesh part, not only SketchUp's, and it rebuilds the flat
+B as built (section 16) differs in two ways: it works on any mesh part, not only SketchUp's, and it rebuilds the flat
 faces from the part's triangles, since the plate keeps no `.skp`. It hands the kernel faces, not a STEP file.
 
 ### Decision D10: the MCP
@@ -485,7 +486,7 @@ Out of scope, possible later:
   whose licence allows use.
 - ~~What the slicer does with a reversed face inside a closed part~~: measured in milestone 1 (section 13).
 - The 200-part cut-off: a guess, not measured against the object list.
-- ~~The time to sew a part's faces in OCCT~~: measured in milestone 5 (section 15).
+- ~~The time to sew a part's faces in OCCT~~: measured in milestone 5 (section 16).
 - OpenSKP's behaviour on hostile files beyond its own fuzz job; Lime's `catch_unwind` and the triangle limit are the
   guard. The Rust port has no `unsafe`, which was checked; that it never panics was not.
 - How fast the Rust port's results change between releases: it is one month old. The fixture tests pin our numbers so an
@@ -611,7 +612,80 @@ rustc 1.88, `CARGO_BUILD_JOBS=4`) on 2026-12-08.
   made to face one way and were left as drawn.", "3 items at the top of the file could not be read and are missing.",
   and a list longer than six cut to five and a count.
 
-## 15. Milestone 5: results and departures
+## 15. Milestone 3: results and departures
+
+Built on `claude/skp-import-m3` from `main` at `55615547` (the merge of #1019), on 2026-12-08.
+
+### What landed
+
+- **The in-process engine** (`crates/lime-mcp-engine`) exports `skpStart`, `skpPoll` and `skpCancel`, which call
+  `lime_slice_core::skp_job_start`, `_poll` and `_cancel`: the job the window's Add to plate runs. The server calls them
+  on the mesh preview's engine process (`mcp/engine.ts`), whose memory cap can end a runaway read without the slicer or
+  the modeler. An engine built before them answers "Rebuild the in-process engine. This one does not read SketchUp
+  files."
+- **The job's wire grew, compatibly.** The start body takes `pieces` (absent is true) and `hiddenTags` (absent is
+  false); the window sends neither, so its reads are unchanged. A `too-many-triangles` end also gives `placed` and
+  `limit`, a `no-faces` end `looseLines`.
+- **`mesh_import {path: "x.skp"}`** (`mcp/session/skp.ts`) lands the parts as the window does (`src/app/skp-import.ts`):
+  each part an STL object of the engine's bytes, `<part>.stl`, read through the mesh preview so its seat on Z = 0 is
+  kept for model space; named as the engine names it and made unique against the plate (`unusedName`); in the first
+  clear shelf slot (`parkClear`, which `addedParts` uses); Don't print where it encloses nothing; not grouped as an
+  assembly; the first part selected. The whole add is one plate step, "Add SketchUp file", so `plate_undo` takes every
+  part back. The note is the window's (`skpNote`), with `mesh_close_holes` where the window names Close holes
+  (`skpNote(..., "mcp")`).
+- **The job form.** `mesh_import` was already a detachable long call (`DETACHABLE`, `LONG_CALLS`): a read that outlasts
+  the reply time answers with a job and `slice_wait {job}` returns its reply. Its stage is the window's toast line
+  ("Reading x.skp…", "Building part 3 of 7…") with a fraction. A SketchUp read is also **stoppable**: `slice_cancel {job}`
+  sets the engine's cancel flag, and the call ends `cancelled` with nothing added.
+- **The window bridge.** With the live bridge on, the parts reach an open window as any STL object does, with their
+  names and Don't print on each row. `app_open {path: "x.skp"}` accepts a SketchUp file in the workspace and sends it
+  to the window, which reads it itself (milestone 2 added `skp` to `OPEN_EXTENSIONS`).
+- **The guide.** `guide {tool: "mesh_import"}` gives the full description (SketchUp files, the reply, the refusals),
+  the fields (`hiddenTags` new, `pieces` and `stepToleranceMm` described) and two `.skp` examples. A new guide topic,
+  `guide {topic: "import"}` (`lime://guide/import`), carries section 7's sentences; `guide {query: "sketchup"}` finds
+  both. The search reads "SketchUp" in a text as "sketch up" (camel case), so the query word "sketchup" now also looks
+  for "sketch" and "skp" (`QUERY_SYNONYMS` in `mcp/catalog.ts`); without it the guide topic was not found. `docs/mcp-server.md` and the served skill (`mcp/skills/lime-slice/SKILL.md`) have the same sentences.
+- **Proof.** `mcp/skp-import.test.ts`, `# os` in `tools/unit-tests.txt` (Windows' "MCP server" job runs it with the
+  release engine), and on CI's Linux "MCP server" job with `LIME_SKP_ENGINE_REQUIRED=1`, so a missing engine fails
+  there instead of skipping. It checks, against the engine's own read of the same file: the parts, their order, names,
+  triangles, open edges and Don't print, each part's STL byte for byte, and the note; a 20 mm cube is 20 mm; the
+  parts stand clear of each other; a name already on the plate takes the next number; one `plate_undo` takes six parts
+  back; `hiddenTags`, `pieces: false`; the flat plan and the chair-and-table rug set to Don't print; the nesting bomb
+  (22 levels, written in the test with OpenSKP's npm writer) refused with `placed` 8,388,608 and `limit` 5,368,707 in
+  about 60 ms through the whole MCP call; a file of lines (`no-faces`) and a file of text (`unreadable`); the wrong
+  option for the file; a 600,000-triangle read cancelled after it became a job, nothing landed; a stand-in window on
+  the bridge receiving the three chair-and-table parts with their STL and the rug's Don't print; `app_open` of a `.skp`.
+  `crates/lime-slice-core/tests/suite/skp_import.rs` gains the job's options and the refusal's numbers.
+
+### Measurements
+
+| What | Result |
+|---|---|
+| The nesting bomb through `mesh_import` | refused in 50 to 60 ms (file read, the IPC hop to the engine process, start and poll), the engine's own count well under 1 ms (section 13) |
+| `lime_mcp_engine.dll`, release, Windows | 19,966,464 bytes on the branch. The installed engine of 2026-12-07 is 18,890,240: about 1 MiB more, as section 13 predicted. Not an A/B on one base: other work also landed between them. |
+
+### Where milestone 3 departs from or corrects the plan
+
+- **Refusal names (section 7 was wrong).** The MCP had no `not-found`, `too-large` or `unsupported` codes: a missing
+  file is `file-not-found`, and a file over the cap or with an extension the server does not open is `bad-path`, as
+  for every other file. The new codes are `too-many-triangles` (with `placed` and `limit`), `no-faces` (with
+  `looseLines`) and `unreadable`; `cancelled` already existed. All are in `mcp/refusals.ts` and `docs/mcp-server.md`.
+- **`stepToleranceMm` was never refused for other files**, as section 7 says it is "now". It is refused for a SketchUp
+  file only; STL and 3MF still take it and ignore it. `hiddenTags` is refused for anything but a SketchUp file.
+- **Reply rows name the handle `object`, not `id`**, the word every MCP reply uses for a plate handle, and the reply
+  gives the first part as `object` too, as a mesh import always has. Rows also carry `bboxMm`, and `turnedFaces`,
+  `unturnablePieces` and `dontPrint` when they apply. The reply adds `partsInFile`, `joined`, `placedTriangles`,
+  `units` (when the file names one), `unreadRootEntities` (above 0) and `label`.
+- **There was no `import` guide topic**; this milestone adds it.
+- **An STL, 3MF or STEP `mesh_import` is still not a plate undo step** (it never was); only a SketchUp file's add is,
+  because section 5 says so. Making every import undoable is a separate change.
+- **The note** is the window's, word for word, apart from the Close holes sentence. Section 7's example note
+  ("2 parts from SketchUp 2017. Both have open edges…") predates milestone 2's wording.
+- **Don't print in the stand-in window** is checked on the bridge message (`bridgeDontPrint`), because `mirrorPlate`
+  leaves the switch to the window's own merge; the app's handling of the switch is milestone 2's and the Don't print
+  plan's.
+
+## 16. Milestone 5: results and departures
 
 Built on `claude/skp-import-m5` from `main` at `55615547` (the merge of #1019). Measured on this machine (Windows 11,
 Open CASCADE 8.0.2, release bridge, `CARGO_BUILD_JOBS=4`) on 2026-12-08.

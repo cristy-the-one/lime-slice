@@ -11,7 +11,7 @@ export const EXAMPLES: Record<string, Record<string, unknown>[]> = {
   project_create: [{}, { discard: true }],
   project_save: [{ name: "bracket.lime" }],
   app_open: [{}, { path: "bracket.lime" }],
-  mesh_import: [{ path: "samples/calibration_cube_20mm.stl" }, { path: "parts/housing.step", stepToleranceMm: 0.05, pieces: true }],
+  mesh_import: [{ path: "samples/calibration_cube_20mm.stl" }, { path: "parts/housing.step", stepToleranceMm: 0.05, pieces: true }, { path: "drawings/chair_and_table.skp" }, { path: "drawings/house.skp", hiddenTags: true, pieces: false }],
   plate_list: [{ limit: 20 }],
   plate_undo: [{}],
   plate_redo: [{}],

@@ -50,7 +50,7 @@ Slice, estimates, and warnings. `slice_wait` reports progress and can return whi
 
 Paint for supports and seams, reinforcement, and support prune, regrow, and grow are on the session. Calibration towers (pressure advance, flow, temperature, retract) and the Pareto blend call the public builders through the MCP addon only. The slicer crates are unchanged.
 
-Guides at `lime://guide/slice`, `lime://guide/model`, `lime://guide/paint`, and `lime://guide/calibrate` carry the worked call sequences. Transport is newline-delimited JSON on stdio. One slice runs at a time. There is no send-to-printer tool.
+Guides at `lime://guide/slice`, `lime://guide/model`, `lime://guide/paint`, `lime://guide/calibrate` and `lime://guide/import` carry the worked call sequences. Transport is newline-delimited JSON on stdio. One slice runs at a time. There is no send-to-printer tool.
 
 The golden check is separate: it sends the CLI's request through the same `sliceStart` and requires byte-identical G-code to `lime-slice slice` for the six `tools/golden.sh` configs on `samples/calibration_cube_20mm.stl`.
 
@@ -507,6 +507,9 @@ Every refusal is `{ok: false, code, reason}`. `reason` is the sentence a person 
 - `bad-path`: The path is outside the workspace or not a name the tool takes.
 - `file-not-found`: The file was not found.
 - `file-too-large`: The file or answer is over the size limit.
+- `too-many-triangles`: The SketchUp file places more triangles than an STL at the file cap can hold; placed and limit give the numbers.
+- `no-faces`: The SketchUp file has no faces to print (lines, text or images only).
+- `unreadable`: The file could not be read: damaged, or not the format its name says.
 - `project-unsaved`: Opening or creating would drop work that cannot be brought back.
 - `project-exists`: A project of that name is already in the workspace.
 - `project-changed`: The project changed on disk since it was opened.
@@ -556,7 +559,7 @@ Every refusal is `{ok: false, code, reason}`. `reason` is the sentence a person 
 | `project_create` | empty version-2 plate | `project` handle |
 | `project_save` | `serializeProject`, write under the workspace | path and byte length; `sections`, the bytes of each part of the file (`meshes`, `modelHistory`, `recipes`, `fonts`, `thumbnail`, `settings`, `other`; a part that is empty is left out; `saveSections` in `mcp/session/project.ts`); when the save replaces the file the project was opened from or last saved to, and that file is the same version, `shrank` and `note` name a section that is more than 5 % and 4 KB smaller than in the file it replaced; `warnings` and `uncommitted` name an object whose current step would not commit (its mesh does not close): it is saved as it stands, with its whole history, and the plate keeps its last committed mesh (or the kernel's mesh when it has none). In 3.1.0 one such object refused the whole save. |
 | `app_open` | `project_save` when no path is given, then the bridge's `open` message or a launch of the installed app with the file | path, `opened` (`bridge` or `launch`), and a sentence; a refusal names where the file is |
-| `mesh_import` | `POST /api/mesh`, then the plate add the UI does in `src/app/files.ts` | object handle, triangle count, bbox, `meshId`, foreign-3MF note if any |
+| `mesh_import` | `POST /api/mesh`, then the plate add the UI does in `src/app/files.ts`; a SketchUp file is the engine's SketchUp job (`skpStart`, `skpPoll`, `skpCancel`), then the window's Add to plate of its parts (`src/app/skp-import.ts`) | object handle, triangle count, bbox, `meshId`, foreign-3MF note if any; for a SketchUp file one row per part and the counts (below) |
 | `solid_new` | `open` with `primitive` (`newSolidRequest`) | object handle and fingerprint. Phase 2, because it needs the bridge |
 | `plate_list` | session | one row per object: id, name, bbox, bed centre, scale percent, off-bed notes from `src/mesh-place.ts` |
 | `object_select` | session | the current object |
@@ -566,9 +569,19 @@ Every refusal is `{ok: false, code, reason}`. `reason` is the sentence a person 
 
 `mesh_close_holes {object, maxLoopMm}` mends cracks where edges meet, removes doubled triangles and loose flaps, and fills every loop of open edges, then replaces the object's mesh. The object keeps its id, name, position and settings. Its paint, support edits, reinforcement and Model solid are dropped, because they belonged to the old triangles; `plate_undo` puts the old mesh back. Edges shared by more than two triangles are not mended; `nonManifold` counts them. `maxLoopMm` leaves a longer loop open and counts it in `skipped`. A mesh with nothing to mend is left as it is and the reply says so.
 
-`mesh_import` accepts `.stl`, `.3mf`, `.step`, and `.stp`, which is the Open dialog's list (`src/app/markup.ts`). A `.lime` is `project_open`, not an import. A foreign 3MF adds the mesh and returns the sentence from `foreign3mfMessage`; it does not import that slicer's settings.
+`mesh_import` accepts `.stl`, `.3mf`, `.step`, `.stp` and `.skp`, which is the Open dialog's list (`src/app/markup.ts`). A `.lime` is `project_open`, not an import. A foreign 3MF adds the mesh and returns the sentence from `foreign3mfMessage`; it does not import that slicer's settings.
 
 `mesh_import {path, pieces: true}` opens a STEP of several solids as one object per solid, the window's Open as N pieces. Without `pieces` the file is one object.
+
+**SketchUp files** (`docs/plan-skp-import.md`, milestone 3). `mesh_import {path: "x.skp"}` adds each top-level group or component as its own part, where SketchUp placed it, in millimetres. Hidden items, items on hidden tags, loose lines, text and images are left out and counted; `hiddenTags: true` brings tagged items in. Faces that point inward are turned. Open edges stay open: `mesh_close_holes` closes them. A part that encloses nothing is set to Don't print. `pieces: false` gives one object. Over 5,368,707 placed triangles the file is refused.
+
+- *How.* The in-process engine runs the same job the window's File > Add to plate runs (`lime_slice_core::skp_job_start`, `_poll`, `_cancel`, exported as `skpStart`, `skpPoll`, `skpCancel`), on a thread of the mesh preview's process. Each part lands as an STL object (`<part>.stl`, the engine's bytes), named as the engine names it and made unique against the plate (`unusedName`), in the first clear shelf slot (`parkClear`, as `addedParts` places them in the window), with Don't print set where it encloses nothing. So the parts, names, flags and counts are the window's. The whole add is one plate step (`Add SketchUp file`); `plate_undo` takes every part back. The parts are not grouped as an assembly, as in the window.
+- *Fields.* `path`; `pieces` (default true for a SketchUp file, false for STEP); `hiddenTags` (SketchUp files only, default false; refused for other files); `stepToleranceMm` (refused for a SketchUp file).
+- *Reply.* `object` (the first part, selected), `file`, `sketchup` (the version the file records, `{17.0.1}`), `units` when the file names one, `objects` (`[{object, name, triangles, openEdges, turnedFaces?, unturnablePieces?, dontPrint?, bboxMm}]`), `partsInFile`, `joined` (over 200 parts, or `pieces: false`), `placedTriangles`, `turnedFaces`, `dontPrint` (names), `leftOut {hidden, hiddenTags, looseLines, backSides, images, textures}`, `materials`, `unreadRootEntities` when above 0, `label`, and `note`: the window's note (`skpNote`), with `mesh_close_holes` where the window names Close holes.
+- *Refusals*, which change nothing: `too-many-triangles` with `placed` and `limit` (counted before any triangle is built, under a millisecond on a nesting bomb), `no-faces` with `looseLines`, `unreadable` (damaged, or not a SketchUp file; the sentence keeps the reader's stage), `cancelled`, `bad-argument` for the wrong option; and for every file `file-not-found` and `bad-path` (an extension the server does not open, over the 256 MiB cap).
+- *Long reads.* `mesh_import` is a detachable call already: a read that outlasts the reply time answers with a job, `slice_wait {job}` returns the reply above, and `slice_cancel {job}` sets the engine's cancel flag; the walk stops at its next definition and nothing lands. The stage (`Reading x.skp…`, `Building part 3 of 7…`) is the job's progress.
+- *The window.* With the live bridge on, the parts reach an open window as any STL object does, with their names and Don't print. `app_open {path: "x.skp"}` sends a SketchUp file in the workspace to the window, which reads it itself (milestone 2).
+- *Proof.* `mcp/skp-import.test.ts`.
 
 `object_place` takes `rotX`, `rotY`, and `rotZ` as absolute angles in degrees, and `turn {axis, degrees}` as a relative one. With `settle: true` after a turn, the part rests on the flat face with the most bed contact when one lies within 12°, as the window's Settle on the bed does, and the reply adds `rotationDeg` and `contactMm2`. `align {to, how}` lines the part up with another object, or with `"bed"`, by the same rules as the Place panel's Align to…, from `src/place-snap.ts` (`alignDelta`). `how` is `flush-left`, `flush-right`, `flush-front`, `flush-back` (the same edge on both), `left-of`, `right-of`, `front-of`, `behind` (touching), `centre-x`, `centre-y`, `centre`, or `on-top` (the base on the other's top). Front is low Y. The bed takes only the flush and centre relations. The move is exact in millimetres, and a part aligned to itself, to an unknown object, or to the bed with a touching relation is refused with a sentence. `align` runs after the other options in the same call, and the call is one undo step (`plate_undo`). `object_select {object, name}` renames the object, and `solid_new` takes `name` for the new solid. A pocket or boss takes `from: "box"` as its default anchor.
 
@@ -1573,7 +1586,9 @@ Common:
     "required": ["path"],
     "properties": {
       "path": {"type": "string", "minLength": 1},
-      "stepToleranceMm": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+      "stepToleranceMm": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+      "pieces": {"type": "boolean"},
+      "hiddenTags": {"type": "boolean"}
     }
   },
   "output": {

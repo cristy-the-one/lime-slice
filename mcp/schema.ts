@@ -1564,12 +1564,22 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "mesh_import",
-    description: "Add an .stl, .3mf, .step, or .stp mesh. A foreign 3MF does not import that slicer's settings.",
+    description: [
+      "Add an .stl, .3mf, .step, .stp or .skp file to the plate. The reply gives the handle as object. A foreign 3MF does not import that slicer's settings. Files over 256 MiB are refused.",
+      "SketchUp files (.skp, SketchUp 3 to 2026, no SketchUp needed): each top-level group or component comes in as its own part, named as in SketchUp, where SketchUp placed it, in millimetres (Pose shows them as drawn; Prepare lays them out clear of each other). Hidden items, items on hidden tags, loose lines, text and images are left out and counted; hiddenTags: true brings tagged items in. Faces that point inward are turned. Open edges stay open: mesh_close_holes closes them. A part that encloses nothing (a lone face, a floor plan) is set to Don't print. pieces: false gives one object. Over 200 parts the file comes in as one object and note says so. The whole add is one plate step: plate_undo takes every part back. A long read answers with a job; slice_wait {job} returns this reply.",
+      "SketchUp reply: object (the first part), file, sketchup (the file's version), objects [{object, name, triangles, openEdges, turnedFaces?, dontPrint?, bboxMm}], partsInFile, joined, placedTriangles, turnedFaces, dontPrint (names), leftOut {hidden, hiddenTags, looseLines, backSides, images, textures}, materials, note (what the window's note says).",
+      "SketchUp refusals, which change nothing: too-many-triangles (placed and limit: over 5,368,707 placed triangles, counted before any is built), no-faces (lines only), unreadable (damaged or not a SketchUp file), cancelled; and, for every file, file-not-found and bad-path (outside what the server reads, too large, or an extension it does not open).",
+    ].join(" "),
     inputSchema: {
       type: "object",
       additionalProperties: false,
       required: ["path"],
-      properties: { path: { type: "string", minLength: 1 }, stepToleranceMm: { type: "number", exclusiveMinimum: 0, maximum: 1 }, pieces: { type: "boolean", description: "A STEP of several solids: an object per solid." } },
+      properties: {
+        path: { type: "string", minLength: 1, description: "The file: .stl, .3mf, .step, .stp, or .skp (a SketchUp file)." },
+        stepToleranceMm: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "How closely a STEP file's curved faces are meshed. Refused for a SketchUp file." },
+        pieces: { type: "boolean", description: "A STEP of several solids: an object per solid (default false). A SketchUp file: an object per part (default true); false gives one object." },
+        hiddenTags: { type: "boolean", description: "SketchUp files only: also bring in items on hidden tags (default false)." },
+      },
     },
   },
   {

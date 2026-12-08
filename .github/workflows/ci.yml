@@ -1212,6 +1212,9 @@ jobs:
           node --experimental-strip-types mcp/batch1.test.ts
           node --experimental-strip-types mcp/batch2.test.ts
           node --experimental-strip-types mcp/slice-scope.test.ts
+          # SketchUp files over MCP (docs/plan-skp-import.md, milestone 3) against the release engine built above. The unit
+          # run on the frontend job has no engine and skips the reads; this line fails instead.
+          LIME_SKP_ENGINE_REQUIRED=1 node --experimental-strip-types mcp/skp-import.test.ts
           node --experimental-strip-types src/paint-region.test.ts
           node --experimental-strip-types mcp/batch3.test.ts
           node --experimental-strip-types mcp/batch4.test.ts

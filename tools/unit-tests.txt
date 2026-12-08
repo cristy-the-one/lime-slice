@@ -114,6 +114,7 @@ src/plate.test.ts
 src/plate-mesh-pin.test.ts
 src/file-drop.test.ts
 src/skp-note.test.ts
+mcp/skp-import.test.ts # os
 src/project-file-name.test.ts
 src/mesh-refs.test.ts
 src/estimate.test.ts

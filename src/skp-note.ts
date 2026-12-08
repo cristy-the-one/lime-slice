@@ -82,8 +82,9 @@ export function sketchupVersion(raw: string): string {
  * The note after `file`'s parts land: how many came in, which have open edges, which faces were turned, which parts
  * are set to Don't print, and what was left out. Back-side copies are not mentioned: the person did not draw them.
  * Warning level when something is open, could not be turned, could not be read, or the parts were joined.
+ * `where` is who reads it: the window points at Close holes in the part's panel, the MCP at `mesh_close_holes`.
  */
-export function skpNote(file: string, read: SkpImportReply, parts: readonly SkpNotePart[]): SkpNote {
+export function skpNote(file: string, read: SkpImportReply, parts: readonly SkpNotePart[], where: "window" | "mcp" = "window"): SkpNote {
   const lines: string[] = [];
   const triangles = parts.reduce((sum, part) => sum + part.triangles, 0);
   const tooMany = read.joined && read.partsInFile > SKP_PART_LIMIT;
@@ -95,7 +96,7 @@ export function skpNote(file: string, read: SkpImportReply, parts: readonly SkpN
   // A part set to Don't print is not printed, so its open edges are no reason to close holes.
   const printing = parts.filter((part) => !part.dontPrint);
   const open = printing.filter((part) => part.openEdges > 0);
-  if (open.length > 0) lines.push(openLine(open, printing.length));
+  if (open.length > 0) lines.push(openLine(open, printing.length, where));
   const turned = parts.filter((part) => part.turnedFaces > 0);
   if (turned.length === 1) {
     const one = turned[0]!;
@@ -119,16 +120,16 @@ export function skpNote(file: string, read: SkpImportReply, parts: readonly SkpN
   return { text: lines.join(" "), tone: warn ? "warn" : "info" };
 }
 
-function openLine(open: readonly SkpNotePart[], of: number): string {
+function openLine(open: readonly SkpNotePart[], of: number, where: "window" | "mcp"): string {
   const each = capped(open.map((part) => `${part.name} (${count(part.openEdges)})`)).join(", ");
   if (of === 1) {
     const one = open[0]!;
-    return `${one.name} has ${plural(one.openEdges, "open edge")}. Close holes is in its panel.`;
+    return `${one.name} has ${plural(one.openEdges, "open edge")}. ${where === "mcp" ? "mesh_close_holes closes them." : "Close holes is in its panel."}`;
   }
   const lead = open.length === of
     ? of === 2 ? "Both have open edges" : `All ${count(of)} have open edges`
     : `${count(open.length)} of ${count(of)} parts ${open.length === 1 ? "has" : "have"} open edges`;
-  return `${lead}: ${each}. Close holes is in each part's panel.`;
+  return `${lead}: ${each}. ${where === "mcp" ? "mesh_close_holes {object} closes them." : "Close holes is in each part's panel."}`;
 }
 
 function leftOutLine(left: SkpLeftOut): string | null {

@@ -23,6 +23,7 @@ import { stlBytes } from "../request.ts";
 import { closeHoles } from "../../src/mesh-holes.ts";
 import { shellGroups, takeGroups } from "../../src/mesh-shells.ts";
 import { matchShellSolids, type SolidBounds } from "../shell-solids.ts";
+import { skpImport } from "./skp.ts";
 import { offsetInPlace, pieceFileName, separateBy, solidNames, stepSolidHint } from "../../src/step-solids.ts";
 import { assemblyOf } from "../../src/assembly.ts";
 import { animationsNaming, animationsNamingLine, cleanObjectName } from "../../src/object-name.ts";
@@ -241,11 +242,21 @@ function plateRedo(this: Session): Record<string, unknown> {
   return { ok: true, label: snap.label };
 }
 
-async function meshImport(this: Session, path: string, tolerance: number, pieces = false): Promise<Record<string, unknown>> {
+/**
+ * `pieces`: a STEP of several solids as an object per solid (default false); a SketchUp file as an object per part
+ * (default true). `hiddenTags` is for SketchUp files only, a given `tolerance` for STEP, STL and 3MF.
+ */
+async function meshImport(this: Session, path: string, tolerance: number | undefined, pieces?: boolean, hiddenTags?: boolean): Promise<Record<string, unknown>> {
   await new Promise((resolve) => setImmediate(resolve));
   const full = await resolveReadAsync(path, "mesh");
-  const bytes = new Uint8Array(await readFile(full));
   const fileName = full.split(/[\\/]/).pop() ?? "mesh.stl";
+  if (/\.skp$/i.test(fileName)) {
+    if (tolerance !== undefined) return refuse("bad-argument", "stepToleranceMm is for STEP files. A SketchUp file is made of flat faces and needs none.");
+    return skpImport(this, fileName, new Uint8Array(await readFile(full)), { pieces, hiddenTags });
+  }
+  if (hiddenTags !== undefined) return refuse("bad-argument", "hiddenTags is for SketchUp files (.skp) only.");
+  tolerance ??= STEP;
+  const bytes = new Uint8Array(await readFile(full));
   let note: string | undefined;
   if (fileName.toLowerCase().endsWith(".3mf")) {
     const vendor = foreignSlicer3mf(bytes);
@@ -267,11 +278,11 @@ async function meshImport(this: Session, path: string, tolerance: number, pieces
     ...(note ? { note } : {}),
   });
   const solids = /\.(step|stp)$/i.test(fileName) ? stepSolidHint(bytes) : 0;
-  const split = pieces && solids >= 2 ? await this.splitSolids(obj, false) : null;
+  const split = pieces === true && solids >= 2 ? await this.splitSolids(obj, false) : null;
   if (split) return split;
   const placed = this.placed(obj);
   const overlap = this.overlaps(obj) ? OVERLAP : "";
-  const several = solids >= 2 && !pieces ? `This STEP file holds ${solids} solids. mesh_import with pieces: true opens each as an object; object_split_shells splits this one.` : "";
+  const several = solids >= 2 && pieces !== true ? `This STEP file holds ${solids} solids. mesh_import with pieces: true opens each as an object; object_split_shells splits this one.` : "";
   const combined = [note, overlap, several].filter((line) => line).join(" ");
   return {
     ok: true,
@@ -1005,7 +1016,7 @@ export const plateMethods = {
 };
 
 export const plateHandlers: Record<string, ToolHandler> = {
-  mesh_import: (s, input) => s.meshImport(String(input.path), typeof input.stepToleranceMm === "number" ? input.stepToleranceMm : STEP, input.pieces === true),
+  mesh_import: (s, input) => s.meshImport(String(input.path), typeof input.stepToleranceMm === "number" ? input.stepToleranceMm : undefined, typeof input.pieces === "boolean" ? input.pieces : undefined, typeof input.hiddenTags === "boolean" ? input.hiddenTags : undefined),
   plate_list: (s, input) => s.plateList(input),
   plate_undo: (s) => s.plateUndo(),
   plate_redo: (s) => s.plateRedo(),
