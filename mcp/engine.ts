@@ -114,6 +114,15 @@ export interface Engine {
   ribPlanStart?(body: string): string | Promise<string>;
   ribPlanPoll?(id: string): string | Promise<string>;
   ribPlanCancel?(id: string): string | Promise<string>;
+  /**
+   * SketchUp files (`lime_slice_core::skp_job_*`, docs/plan-skp-import.md milestone 3): start a read from
+   * `{filename, pieces?, hiddenTags?}` plus the file's bytes (`{id}`), poll it (`{state: "running", progress}`, then once
+   * `{state: "done", import}` or `{state: "error", code, error}`), cancel it. The same job the window runs. Absent on an
+   * engine built before them.
+   */
+  skpStart?(body: string, bytes?: Uint8Array): string | Promise<string>;
+  skpPoll?(id: string): string | Promise<string>;
+  skpCancel?(id: string): string | Promise<string>;
   /** Which library answers, and whether it is the installed app's, for session_info. */
   where?(): { path: string; installed: boolean } | Promise<{ path: string; installed: boolean }>;
   /** Drop a stuck modeler and start another. Slicing keeps its own worker. */
@@ -138,10 +147,15 @@ type NativeExports = {
   ribPlanStart?: (body: string) => string;
   ribPlanPoll?: (id: string) => string;
   ribPlanCancel?: (id: string) => string;
+  skpStart?: (body: string) => string;
+  skpPoll?: (id: string) => string;
+  skpCancel?: (id: string) => string;
 };
 
 /** What an engine built before Auto ribs answers. */
 export const NO_RIB_PLANNER = "Rebuild the in-process engine. This one has no rib planner.";
+/** What an engine built before SketchUp files answers. */
+export const NO_SKP_READER = "Rebuild the in-process engine. This one does not read SketchUp files.";
 
 export function engineLibraryName(): string {
   if (process.platform === "win32") return "lime_mcp_engine.dll";
@@ -259,6 +273,9 @@ export function loadNativeEngine(root: string, expectVersion?: string): Engine &
     ribPlanStart: (body) => native.ribPlanStart?.(body) ?? JSON.stringify({ error: NO_RIB_PLANNER }),
     ribPlanPoll: (id) => native.ribPlanPoll?.(id) ?? JSON.stringify({ error: NO_RIB_PLANNER }),
     ribPlanCancel: (id) => native.ribPlanCancel?.(id) ?? JSON.stringify({ ok: false, error: NO_RIB_PLANNER }),
+    skpStart: (body, bytes) => native.skpStart?.(withMesh(body, bytes)) ?? JSON.stringify({ state: "error", code: "engine-old", error: NO_SKP_READER }),
+    skpPoll: (id) => native.skpPoll?.(id) ?? JSON.stringify({ state: "error", code: "engine-old", error: NO_SKP_READER }),
+    skpCancel: (id) => native.skpCancel?.(id) ?? JSON.stringify({ ok: false }),
     resetModeler: () => undefined,
   };
 }
@@ -497,6 +514,11 @@ export function loadEngineWorker(root: string): Engine {
     ribPlanStart: (body) => slice.call("ribPlanStart", body) as Promise<string>,
     ribPlanPoll: (id) => slice.call("ribPlanPoll", id) as Promise<string>,
     ribPlanCancel: (id) => slice.call("ribPlanCancel", id) as Promise<string>,
+    // A SketchUp read is a job on a thread of the mesh preview's process, which a runaway read can be stopped with: its
+    // memory cap ends that process and leaves the slicer and the modeler. Start, poll and cancel each answer at once.
+    skpStart: (body, bytes) => preview.call("skpStart", body, bytes) as Promise<string>,
+    skpPoll: (id) => preview.call("skpPoll", id) as Promise<string>,
+    skpCancel: (id) => preview.call("skpCancel", id) as Promise<string>,
     resetModeler: () => model.restart(),
     resetPreview: () => preview.restart(),
   };

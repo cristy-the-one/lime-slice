@@ -174,6 +174,13 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
 
 ## 8. Render, export, slice
 
+- **SketchUp files.** `mesh_import {path: "x.skp"}` adds each top-level group or component as its own part, where
+  SketchUp placed it, in millimetres. Hidden items, items on hidden tags, loose lines, text and images are left out and
+  counted; `hiddenTags: true` brings tagged items in. Faces that point inward are turned. Open edges stay open:
+  `mesh_close_holes` closes them. A part that encloses nothing is set to Don't print. `pieces: false` gives one object.
+  Over 5,368,707 placed triangles the file is refused (`too-many-triangles`). One `plate_undo` takes the file back;
+  `guide {topic:"import"}` has the reply and the refusals.
+
 - `render_view {object, views:[{direction, up}], background, longEdge, name:"proj/renders/x.png", fit}`;
   `view:"assembly"` + `partColours` for assemblies; `colours` keys are step labels. A colour that can't apply warns;
   an unknown part name is refused with "did you mean".

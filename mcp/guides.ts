@@ -90,6 +90,22 @@ export const GUIDES: Guide[] = [
       "In the window, Calibrate is the Prepare rail button. It adds the tower to the plate.",
     ].join("\n"),
   },
+  {
+    uri: "lime://guide/import",
+    name: "Import",
+    tools: ["mesh_import", "slice_wait", "mesh_close_holes", "object_place", "plate_undo", "app_open"],
+    text: [
+      "Bring files onto the plate: STL, 3MF, STEP and SketchUp files.",
+      "1. mesh_import {path}. .stl, .3mf, .step, .stp and .skp, up to 256 MiB. The handle comes back as object. A STEP of several solids: pieces:true gives an object per solid.",
+      "SketchUp files. mesh_import {path: \"x.skp\"} adds each top-level group or component as its own part, where SketchUp placed it, in millimetres. Hidden items, items on hidden tags, loose lines, text and images are left out and counted; hiddenTags: true brings tagged items in. Faces that point inward are turned. Open edges stay open: mesh_close_holes closes them. A part that encloses nothing is set to Don't print. pieces: false gives one object. Over 5,368,707 placed triangles the file is refused.",
+      "   The reply: objects [{object, name, triangles, openEdges, turnedFaces?, dontPrint?, bboxMm}], partsInFile, joined (over 200 parts come in as one object), placedTriangles, turnedFaces, dontPrint (names), leftOut {hidden, hiddenTags, looseLines, backSides, images, textures}, materials, and note, the sentence the window shows. Names repeated in the file are numbered (\"Leg\", \"Leg 2\"); a name already on the plate gets the next number.",
+      "   Refusals change nothing: too-many-triangles (placed, limit), no-faces (the file holds only lines), unreadable (damaged, or not a SketchUp file), cancelled. stepToleranceMm is refused for a SketchUp file, hiddenTags for any other.",
+      "2. A long read answers with a job: slice_wait {job} returns the same reply. slice_cancel {job} stops it, and nothing lands.",
+      "3. mesh_close_holes {object} closes a part's open edges. object_place {object, dontPrint:false} prints a part set to Don't print; object_place {object, scalePercent} shrinks a house to fit the bed.",
+      "4. plate_undo takes the whole file back in one step.",
+      "5. app_open {path: \"x.skp\"} opens a file from the workspace in the desktop app, which reads it the same way. With the live bridge on, parts mesh_import adds show in the open window as they land.",
+    ].join("\n"),
+  },
 ];
 
 GUIDES.push(

@@ -416,6 +416,21 @@ fn rib_plan_cancel(id: usize) -> String {
     lime_sim_bridge::ribs::rib_plan_cancel(id)
 }
 
+/// SketchUp files (`docs/plan-skp-import.md`, milestone 3): `mesh_import` reads a `.skp` as a job of its own, the same
+/// job the window's `skp_import_*` commands and `serve`'s `/api/skp/*` routes run, so the MCP gets the parts, names
+/// and counts the window gets. Start answers `{ id }` at once; poll and cancel take that id.
+fn skp_start(body: String) -> String {
+    lime_slice_core::skp_job_start(body)
+}
+
+fn skp_poll(id: u64) -> String {
+    lime_slice_core::skp_job_poll(id)
+}
+
+fn skp_cancel(id: u64) -> String {
+    lime_slice_core::skp_job_cancel(id)
+}
+
 fn occt_ready() -> bool {
     let reply = model_tree_json(r#"{"call":"close","key":"lime-mcp-occt-probe"}"#);
     let missing = reply.contains("was not found") || reply.contains("Could not load the Open CASCADE bridge");
@@ -426,8 +441,8 @@ fn occt_ready() -> bool {
 mod napi_host {
     use super::{
         calibrate_json, cancel_slice, mesh_preview_json, model_tree_json, occt_ready, pareto_json, poll_slice,
-        poll_slice_wire, rib_plan_cancel, rib_plan_poll, rib_plan_start, sim_study_json, slice_field_json, slice_gcode,
-        start_slice,
+        poll_slice_wire, rib_plan_cancel, rib_plan_poll, rib_plan_start, sim_study_json, skp_cancel, skp_poll, skp_start,
+        slice_field_json, slice_gcode, start_slice,
     };
     use serde_json::json;
     #[cfg(not(windows))]
@@ -776,6 +791,27 @@ unsafe extern "C" fn rib_plan_cancel_cb(env: NapiEnv, info: NapiCallbackInfo) ->
     return_string(env, &rib_plan_cancel(body.parse::<usize>().unwrap_or(usize::MAX)))
 }
 
+unsafe extern "C" fn skp_start_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
+    let Ok(body) = arg_string(env, info) else {
+        return ptr::null_mut();
+    };
+    return_string(env, &skp_start(body))
+}
+
+unsafe extern "C" fn skp_poll_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
+    let Ok(body) = arg_string(env, info) else {
+        return ptr::null_mut();
+    };
+    return_string(env, &skp_poll(body.parse::<u64>().unwrap_or(u64::MAX)))
+}
+
+unsafe extern "C" fn skp_cancel_cb(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
+    let Ok(body) = arg_string(env, info) else {
+        return ptr::null_mut();
+    };
+    return_string(env, &skp_cancel(body.parse::<u64>().unwrap_or(u64::MAX)))
+}
+
 unsafe fn export_fn(env: NapiEnv, exports: NapiValue, name: &str, cb: NapiCallback) {
     let c_name = CString::new(name).unwrap();
     let mut func: NapiValue = ptr::null_mut();
@@ -811,6 +847,9 @@ pub unsafe extern "C" fn napi_register_module_v1(env: NapiEnv, exports: NapiValu
     export_fn(env, exports, "ribPlanStart", rib_plan_start_cb);
     export_fn(env, exports, "ribPlanPoll", rib_plan_poll_cb);
     export_fn(env, exports, "ribPlanCancel", rib_plan_cancel_cb);
+    export_fn(env, exports, "skpStart", skp_start_cb);
+    export_fn(env, exports, "skpPoll", skp_poll_cb);
+    export_fn(env, exports, "skpCancel", skp_cancel_cb);
     exports
 }
 

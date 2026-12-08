@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ProtocolError } from "./engine.ts";
 
-const MESH_EXT = new Set([".stl", ".3mf", ".step", ".stp"]);
+const MESH_EXT = new Set([".stl", ".3mf", ".step", ".stp", ".skp"]);
 
 export function meshByteLimit(): number {
   const raw = Number(process.env.LIME_MCP_MESH_MAX_BYTES);
@@ -61,7 +61,7 @@ function resolvedFile(full: string, stat: { isFile(): boolean; size: number }, k
   const allowed = kind === "mesh" ? MESH_EXT : kind === "lime" ? new Set([".lime"]) : kind === "profile" ? new Set([".limeprofile.json", ".json"]) : new Set([".limemachine.json", ".json"]);
   if (!allowed.has(ext)) {
     throw new ProtocolError(kind === "mesh"
-      ? "Open a .stl, .3mf, .step, or .stp file. A .lime project uses project_open."
+      ? "Open an STL, 3MF, STEP or SketchUp file (.stl, .3mf, .step, .stp, .skp). A .lime project uses project_open."
       : "That file is not the kind this tool reads.");
   }
   return full;
@@ -122,7 +122,7 @@ export function resolveWorkspaceFile(path: string): string {
   if (!inside(root, real)) throw new ProtocolError("app_open opens files inside LIME_MCP_WORKSPACE only.");
   if (!statSync(real).isFile()) throw new ProtocolError("That path is not a regular file.");
   const ext = extensionOf(real);
-  if (ext !== ".lime" && !MESH_EXT.has(ext)) throw new ProtocolError("That file is not a .lime, .stl, .3mf, .step, or .stp file, so the app does not open it.");
+  if (ext !== ".lime" && !MESH_EXT.has(ext)) throw new ProtocolError("That file is not a .lime, .stl, .3mf, .step, .stp or .skp file, so the app does not open it.");
   return real;
 }
 

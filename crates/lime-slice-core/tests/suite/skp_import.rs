@@ -319,6 +319,43 @@ fn a_nesting_bomb_is_refused_before_building() {
     assert!(ms < 100.0, "refused in {ms:.1} ms");
 }
 
+/// The job the window and the MCP share (milestone 3): `pieces` and `hiddenTags` reach the read, and a refusal over
+/// the limit carries its numbers for the MCP's reply.
+#[test]
+fn the_job_takes_the_mcp_options_and_gives_the_refusals_numbers() {
+    use base64::Engine;
+    use serde_json::{json, Value};
+    let run = |name: &str, bytes: &[u8], extra: Value| -> Value {
+        let mut body = json!({ "filename": name, "dataB64": base64::engine::general_purpose::STANDARD.encode(bytes) });
+        for (key, value) in extra.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        let started: Value = serde_json::from_str(&lime_slice_core::skp_job_start(body.to_string())).unwrap();
+        let id = started["id"].as_u64().unwrap();
+        let start = Instant::now();
+        loop {
+            let reply: Value = serde_json::from_str(&lime_slice_core::skp_job_poll(id)).unwrap();
+            if reply["state"] != "running" {
+                return reply;
+            }
+            assert!(start.elapsed().as_secs() < 30, "the read never ended");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let parts = fixture("parts_vff.skp");
+    let count = |reply: &Value| reply["import"]["parts"].as_array().map_or(0, Vec::len);
+    assert_eq!(count(&run("parts_vff.skp", &parts, json!({}))), 6);
+    assert_eq!(count(&run("parts_vff.skp", &parts, json!({ "hiddenTags": true }))), 7);
+    let whole = run("parts_vff.skp", &parts, json!({ "pieces": false }));
+    assert_eq!(count(&whole), 1, "{whole}");
+    assert_eq!(whole["import"]["joined"], true);
+
+    let bomb = run("chain.skp", &doubling_chain(), json!({}));
+    assert_eq!(bomb["code"], "too-many-triangles", "{bomb}");
+    assert_eq!(bomb["placed"], 8_388_608);
+    assert_eq!(bomb["limit"], SKP_TRIANGLE_LIMIT);
+}
+
 #[test]
 fn over_two_hundred_parts_come_in_as_one() {
     let mut skp = openskp::create();
