@@ -1,12 +1,14 @@
 //! A SketchUp file read off the caller's thread, for the window (`docs/plan-skp-import.md`, milestone 2).
 //!
-//! The desktop app's `skp_import_*` commands and `serve`'s `/api/skp/*` routes both call these three functions, so the
-//! window sees one wire whichever engine answers it:
+//! The desktop app's `skp_import_*` commands, `serve`'s `/api/skp/*` routes and the MCP engine's `skpStart`,
+//! `skpPoll` and `skpCancel` (`lime-mcp-engine`, milestone 3) all call these three functions, so the window and the
+//! MCP see one wire whichever engine answers:
 //!
-//! - [`skp_job_start`] takes `{ filename, dataB64 }` and answers `{ id }` at once; the read runs on a thread of its own.
+//! - [`skp_job_start`] takes `{ filename, dataB64 }`, and for the MCP's `mesh_import` the optional `pieces` (default
+//!   true) and `hiddenTags` (default false), and answers `{ id }` at once; the read runs on a thread of its own.
 //! - [`skp_job_poll`] answers `{ state: "running", progress }` until the read ends, then once
 //!   `{ state: "done", import }` (the parts with their binary STL in `stlB64`) or `{ state: "error", code, error }`,
-//!   and forgets the job.
+//!   and forgets the job. A `too-many-triangles` error also gives `placed` and `limit`, a `no-faces` one `looseLines`.
 //! - [`skp_job_cancel`] sets the job's cancel flag. OpenSKP's own parse runs to its end; the walk stops at its next
 //!   definition and the job ends `cancelled`.
 //!
@@ -31,6 +33,12 @@ pub const SKP_JOB_KEEP: usize = 4;
 struct StartBody {
     filename: String,
     data_b64: String,
+    /// One part per top-level group or component; `false` gives one part. Absent is true (D4).
+    #[serde(default)]
+    pieces: Option<bool>,
+    /// Bring in items on hidden tags too (the MCP's `hiddenTags`).
+    #[serde(default)]
+    hidden_tags: bool,
 }
 
 #[derive(Default)]
@@ -147,9 +155,10 @@ fn run(body: &str, cancel: &Arc<AtomicBool>, shared: &Arc<Mutex<Shared>>) -> Val
     drop(start.data_b64);
     let progress_to = Arc::clone(shared);
     let options = SkpOptions {
+        pieces: start.pieces.unwrap_or(true),
+        hidden_tags: start.hidden_tags,
         cancel: Some(Arc::clone(cancel)),
         progress: Some(Arc::new(move |step| lock(&progress_to).progress = Some(step))),
-        ..SkpOptions::default()
     };
     match load_skp(&start.filename, &bytes, &options) {
         Ok(import) => done(import),
@@ -158,7 +167,16 @@ fn run(body: &str, cancel: &Arc<AtomicBool>, shared: &Arc<Mutex<Shared>>) -> Val
 }
 
 fn error_reply(err: &SkpError) -> Value {
-    refusal(err.code(), &err.to_string())
+    let mut value = refusal(err.code(), &err.to_string());
+    match err {
+        SkpError::TooManyTriangles { placed, limit, .. } => {
+            value["placed"] = json!(placed);
+            value["limit"] = json!(limit);
+        }
+        SkpError::NoFaces { loose_lines } => value["looseLines"] = json!(loose_lines),
+        SkpError::Unreadable(_) | SkpError::Cancelled => {}
+    }
+    value
 }
 
 /// The import as the MCP will serialize it, each part with its STL in Base64.
