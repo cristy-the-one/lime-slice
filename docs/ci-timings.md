@@ -116,8 +116,8 @@ Mixed compile+test steps (`Test`, `Test the dynamic link`, and the three real-OC
 |---|---|---|---|---|---|
 | `47924052358` | 396s / 538s / **1,105s (18m25s)** | 109s / 227s / **403s (6m43s)** | 141s / `3.85s` / 421s / **607s (10m07s)** | 132s / 427s / **593s (9m53s)** | **1,105s (18m25s)** (`Rust tests`) |
 | `47924076091` | 429s / 381s / **986s (16m26s)** | 131s / 324s / **493s (8m13s)** | 254s / `0.27s` / 639s / **994s (16m34s)** | 113s / 386s / **529s (8m49s)** | **1,000s (16m40s)** (`Playwright 1/4`) |
-| `47924089104` | 419s / 393s / **914s (15m14s)** | 104s / 220s / **372s (6m12s)** | 166s / `0.20s` / 427s / **659s (10m59s)** | *(in progress)* | **914s (15m14s)** (`Rust tests`) |
-| **C3b median** | **419s / 393s / 986s (16m26s)** | **109s / 227s / 403s (6m43s)** | **166s / `0.27s` / 427s / 659s (10m59s)** | **122s / 406s / 561s (9m21s)** | **1,000s (16m40s)** |
+| `47924089104` | 419s / 393s / **914s (15m14s)** | 104s / 220s / **372s (6m12s)** | 166s / `0.20s` / 427s / **659s (10m59s)** | 154s / 518s / **708s (11m48s)** | **914s (15m14s)** (`Rust tests`) |
+| **C3b median** | **419s / 393s / 986s (16m26s)** | **109s / 227s / 403s (6m43s)** | **166s / `0.27s` / 427s / 659s (10m59s)** | **132s / 427s / 593s (9m53s)** | **1,000s (16m40s)** |
 
 - **Nextest counts:** `Rust tests` `1,068 run, 23 skipped` + `Rust tests (OCCT)` `448 run, 3 skipped` = **`1,516 run, 26 skipped`**, matching `main` after `#1012` (`47903082582`: `1,516 run, 26 skipped`).
 - **Windows `opt-level = 0` vs `1` A/B (run `47918247233`, both with `CARGO_PROFILE_DEV_DEBUG=line-tables-only`):** `opt-level = 1` took `408s` build (`4m16s` + `0.30s` + `2m27s` cold) + `589s` test = `1,091s (18m11s)` run; `opt-level = 0` took `261s` build (`1m47s` + `0.29s` + `2m28s` cold) + `676s` test = `1,034s (17m14s)` run (**−57s** net win).
