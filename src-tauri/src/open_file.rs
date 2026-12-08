@@ -12,7 +12,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// What the page opens: a `.lime` project, or a mesh.
-pub const OPEN_EXTENSIONS: [&str; 5] = ["lime", "stl", "3mf", "step", "stp"];
+pub const OPEN_EXTENSIONS: [&str; 6] = ["lime", "stl", "3mf", "step", "stp", "skp"];
 /// The same limit the page and the MCP server put on a mesh.
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -72,7 +72,7 @@ fn check(path: &Path) -> Result<(), String> {
     let shown = path.display();
     if !openable(path) {
         return Err(format!(
-            "Lime Slice opens .lime, .stl, .3mf, and .step files, so {shown} was not opened."
+            "Lime Slice opens .lime, .stl, .3mf, .step and .skp files, so {shown} was not opened."
         ));
     }
     let meta = std::fs::metadata(path).map_err(|_| format!("{shown} was not found."))?;
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn every_open_extension_is_openable_in_any_case() {
-        for ext in ["lime", "STL", "3mf", "Step", "stp"] {
+        for ext in ["lime", "STL", "3mf", "Step", "stp", "SKP"] {
             assert!(openable(Path::new(&format!("a.{ext}"))), "{ext}");
         }
         assert!(!openable(Path::new("a.gcode")));

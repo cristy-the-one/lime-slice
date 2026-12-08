@@ -14,12 +14,13 @@ use lime_slice_core::{
 };
 use openskp::{DefinitionOptions, FaceOptions, GroupOptions, InstanceOptions};
 
-const FIXTURES: [&str; 5] = [
+const FIXTURES: [&str; 6] = [
     "parts_classic.skp",
     "parts_vff.skp",
     "tagged_faces.skp",
     "flat_plan.skp",
     "nested.skp",
+    "chair_and_table.skp",
 ];
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -231,6 +232,32 @@ fn a_component_of_components_is_one_part() {
     assert!(whole.joined);
     assert_eq!(names(&whole), ["nested"]);
     assert_eq!(whole.parts[0].triangles, 84);
+}
+
+/// The window's screenshot file (milestone 2): a chair group of its own pieces, a table component, and a flat rug.
+#[test]
+fn chair_and_table_come_in_as_three_parts() {
+    let import = read("chair_and_table.skp", &SkpOptions::default());
+    assert_eq!(names(&import), ["Chair", "Rug", "Table"]);
+    assert_eq!(import.sketchup, "{17.0.1}");
+    let chair = part(&import, "Chair");
+    assert_eq!(chair.triangles, 72, "seat, back and four legs");
+    assert_eq!(chair.open_edges, 0);
+    assert!(!chair.encloses_nothing);
+    let table = part(&import, "Table");
+    assert_eq!(table.triangles, 60, "the top and its four legs");
+    assert_eq!(table.open_edges, 0);
+    let rug = part(&import, "Rug");
+    assert!(rug.encloses_nothing, "one face: Don't print");
+    assert_eq!(rug.triangles, 2);
+    // D5: each part where SketchUp placed it, in millimetres.
+    let (min, max) = mesh(chair).bounds().unwrap();
+    let want = ([27.0, 65.0, 0.0], [63.0, 101.0, 82.0]);
+    for i in 0..3 {
+        assert!((min[i] - want.0[i]).abs() < 1e-4 && (max[i] - want.1[i]).abs() < 1e-4, "{min:?} {max:?}");
+    }
+    let (min, _) = mesh(rug).bounds().unwrap();
+    assert!((min[0] + 20.0).abs() < 1e-4 && (min[1] + 15.0).abs() < 1e-4, "{min:?}");
 }
 
 /// OpenSKP's Rust writer: a 20 mm square face, in inches.
