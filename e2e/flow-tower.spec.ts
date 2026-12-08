@@ -43,7 +43,6 @@ test("flow 1 is omitted and a saved multiplier is sent", async ({ page }) => {
 
   await page.locator("#machineFlow").fill("1.05");
   await page.locator("#machineFlow").blur();
-  await page.waitForTimeout(400);
   await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1].flow).toBe(1.05);

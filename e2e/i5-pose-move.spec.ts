@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { settled } from "./settle";
 
 /**
  * I5 (docs/plan-interaction-model.md D4, D5). Pose's Move (M) is the design-space move: a free part and an assembly
@@ -111,7 +112,7 @@ test("M in Pose moves a free part, and one undo puts it back", async ({ page }) 
   await expect(page.locator("#placeX"), "the print layout stays").not.toHaveValue("15");
   await page.locator("#tabPose").click();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "pose-move-free.png") });
   await page.keyboard.press("Control+z");
   await expect.poll(() => field(page, "#poseMoveX")).toBe(0);
@@ -171,7 +172,7 @@ test("Shift+P in Model does nothing, and Prepare has no view chip", async ({ pag
   await expect(page.locator("#prepareBody")).toBeVisible();
   await expect(page.locator("[data-assembly-view]")).toHaveCount(0);
   await page.evaluate(() => document.querySelector("#toasts")?.replaceChildren());
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "prepare-no-chip.png") });
 
   await page.locator("#tabModel").click();
@@ -182,7 +183,7 @@ test("Shift+P in Model does nothing, and Prepare has no view chip", async ({ pag
   await expect(page.locator("#model")).toHaveAttribute("data-solid", solid);
   await expect(page.locator("#tabModel")).toHaveAttribute("aria-pressed", "true");
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "model-no-place.png") });
 });
 

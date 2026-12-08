@@ -47,7 +47,6 @@ test("a row states seam and walls, and a plain row stays one size line", async (
 
   await page.locator("#objWalls").fill("4");
   await page.locator("#objWalls").blur();
-  await page.waitForTimeout(400);
   await expect(page.locator(".obj-marks")).toHaveText("walls 4");
   await page.keyboard.press("Control+z");
   await expect(page.locator(".obj-marks")).toHaveCount(0);
@@ -55,7 +54,7 @@ test("a row states seam and walls, and a plain row stays one size line", async (
 
   await page.locator("#objWalls").fill("4");
   await page.locator("#objWalls").blur();
-  await page.waitForTimeout(400);
+  await expect(page.locator(".obj-marks")).toHaveText("walls 4");
   await page.locator("#plateDuplicate").click();
   await expect(page.locator(".obj-marks")).toHaveCount(2);
   await expect(page.locator(".obj-marks").nth(0)).toHaveText("walls 4");

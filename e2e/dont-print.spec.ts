@@ -164,6 +164,7 @@ test("with every part switched off, Slice, Export G-code and the print layout sa
   await expect(page.locator('#paletteList [data-id="slice"]')).toHaveAttribute("title", NOTHING);
   await page.keyboard.press("Escape");
   await page.locator("#autoslice").evaluate((box: HTMLInputElement) => { box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true })); });
+  // Kept: proves an absence (auto-slice sends nothing); a wrong slice needs this time to be sent.
   await page.waitForTimeout(800);
   expect(sent, "auto-slice does not start either").toEqual([]);
 

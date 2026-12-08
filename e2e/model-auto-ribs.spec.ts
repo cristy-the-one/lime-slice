@@ -89,6 +89,7 @@ test("the plan runs in the background: ribs appear as they are chosen, the bar n
   const fractions: number[] = [];
   for (let i = 0; i < 4; i += 1) {
     fractions.push((await panelRun(page)).fraction);
+    // Kept: a sampling window, the fraction read four times while the plan runs.
     await page.waitForTimeout(150);
   }
   expect(fractions.every((f, i) => i === 0 || f >= fractions[i - 1]!), `the fraction never goes back: ${fractions}`).toBe(true);

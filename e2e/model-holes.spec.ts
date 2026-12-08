@@ -186,6 +186,7 @@ test("three sketch points become one group of holes, and History Edit changes th
   const before = tree.calls.length;
   await page.locator("#modelHoleR").fill("0");
   await expect(page.locator("#modelReadout")).toContainText("Type a hole diameter above 0.");
+  // Kept: proves an absence (no probe of a size that cannot drill); a wrong probe needs this time to be sent.
   await page.waitForTimeout(500);
   expect(tree.calls.slice(before).filter((call) => call.call === "probe")).toHaveLength(0);
   await page.locator("#modelHoleR").fill("4");

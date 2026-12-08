@@ -52,6 +52,7 @@ test("price and density update the estimate without a slice, a stale mark, or a 
   const download = page.waitForEvent("download", { timeout: 10_000 });
   await page.locator("#export").click();
   expect((await download).suggestedFilename()).toMatch(/\.gcode$/);
+  // Kept: proves an absence (no request after a price or density edit); a wrong slice needs this time to be sent.
   await page.waitForTimeout(600);
   expect(jobs, "no request after a price or density edit").toHaveLength(1);
 });

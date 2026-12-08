@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
+import { settled } from "./settle";
 
 /**
  * Pose M1 (docs/plan-pose.md, section 4). A fifth stage draws every object at its assembled pose, solid in Model's
@@ -81,7 +82,7 @@ test("Pose draws every part solid at its assembled pose, tints the selection, an
   const size = await pose.evaluate((el) => [el.clientWidth, el.clientHeight]);
   expect(size[0]).toBeGreaterThan(600);
   expect(size[1]).toBeGreaterThan(500);
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "pose-selected.png") });
 
   // The list selects, and the view follows.
@@ -144,7 +145,7 @@ test("Pose draws assembled poses and tints crossing parts amber", async ({ page 
   await expect(pose).toHaveAttribute("data-looks", /part:clash/);
   const posed = boxes(await pose.getAttribute("data-posed"));
   for (const id of [ledge, "part"]) expect(posed[id]!.length).toBe(6);
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "pose-clash.png") });
 });
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 /**
  * A part of glass is drawn see-through in Pose (docs: the Glass checkbox in the selected part's card, `pose-glass`), saved
@@ -80,12 +81,12 @@ test("a Glass part is see-through in Pose, saved with the project, and one Undo 
   await expect(page.locator("#posePanel [data-pose-glass]")).toBeChecked();
 
   // The shot with the ledge selected: glass, tinted by the selection.
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "pose-glass-selected.png") });
 
   // It stays pickable, and a pick selects without moving the camera.
   const box = (await pose.boundingBox())!;
-  await page.waitForTimeout(400);
+  await settled(page);
   const camera = await pose.getAttribute("data-camera");
   expect(camera).toBeTruthy();
   let picked = "";
@@ -98,11 +99,12 @@ test("a Glass part is see-through in Pose, saved with the project, and one Undo 
   expect(picked, "a click on the glass part picks it").toBe(ledge);
   await page.locator("[data-pose-action='select'][data-object='part']").click();
   await expect(pose).toHaveAttribute("data-selected", "part");
+  // Kept: proves an absence (selecting starts no camera move); gives a wrong move time to begin.
   await page.waitForTimeout(400);
   expect(await pose.getAttribute("data-camera"), "selecting does not move the camera").toBe(camera);
 
   // The shot: the ledge as glass, the cube solid behind it.
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "pose-glass.png") });
 
   // Saved with the project, and read back from it; a file without the field reads as not glass.
@@ -174,7 +176,7 @@ test("Pose outlines the part under the pointer, and says which in data-hover-obj
   }
   expect(found, "the cube is somewhere under the pointer").not.toBeNull();
   await expect(pose).toHaveAttribute("data-hover-drawn", "true");
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "hover-pose.png") });
 
   // Not while a button is down: an orbit that passes over the cube outlines nothing.
@@ -229,7 +231,7 @@ test("Prepare outlines the grey object a Ctrl-click would select, and clears it 
   await page.mouse.move(centre.x, centre.y);
   await expect(canvas).toHaveAttribute("data-hover-object", ledge);
   await expect(canvas).toHaveAttribute("data-hover-drawn", "true");
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "hover-prepare.png") });
 
   // Over the selected part itself, nothing: it is already marked.
@@ -258,6 +260,7 @@ test("Prepare outlines the grey object a Ctrl-click would select, and clears it 
   await page.mouse.click(moved.x, moved.y);
   await page.keyboard.up("Control");
   await expect(canvas).toHaveAttribute("data-plate-selected", ledge);
+  // Kept: proves an absence (selecting starts no camera move); gives a wrong move time to begin.
   await page.waitForTimeout(400);
   expect(await canvas.getAttribute("data-cam"), "selecting does not move the camera").toBe(camera);
   await page.mouse.move(moved.x + 2, moved.y + 1);
@@ -291,7 +294,7 @@ test("glass behind an opaque part is hidden by it; glass in front of it shows", 
     await expect(page.locator("#pose")).toHaveAttribute("data-camera-preset", "front");
     const box = (await page.locator("#pose").boundingBox())!;
     await page.mouse.move(box.x + 8, box.y + box.height - 8);
-    await page.waitForTimeout(600);
+    await settled(page);
     if (glass) await page.screenshot({ path: path.join(shots, `pose-glass-${y > 0 ? "behind" : "front"}.png`) });
     // The cube's face in the 1440 x 900 view: inside it, away from its edges and from the ledge beside it.
     return page.screenshot({ clip: { x: 806, y: 450, width: 30, height: 36 } });
@@ -327,6 +330,6 @@ test("the hover outline of a part with many edges is its contour, not a cage", a
   }
   expect(found).toBe(true);
   await expect(pose).toHaveAttribute("data-hover-drawn", "true");
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "hover-pose-many-edges.png") });
 });

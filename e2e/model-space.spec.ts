@@ -3,6 +3,7 @@ import { railClick } from "./rail";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
+import { settled } from "./settle";
 
 type V = [number, number, number];
 
@@ -94,17 +95,10 @@ async function contextBoxes(page: Page): Promise<Record<string, number[]>> {
 
 /** The camera once it has stopped gliding. */
 async function restingCamera(page: Page): Promise<string> {
-  let last = "";
-  let still = 0;
-  for (let i = 0; i < 60; i += 1) {
-    await page.waitForTimeout(150);
-    const now = (await canvas(page).getAttribute("data-camera")) ?? "";
-    still = now && now === last ? still + 1 : 0;
-    // A damped orbit creeps for a while after the pointer stops; a tenth of a millimetre can hold for one sample.
-    if (still >= 4) return now;
-    last = now;
-  }
-  return last;
+  // A damped orbit creeps for a while after the pointer stops; a tenth of a millimetre can hold for a few frames.
+  // About 0.6 s of unchanged camera, as four still 150 ms samples were; bounded as the 60 samples were.
+  await settled(page, { frames: 36, timeout: 9_000 });
+  return (await canvas(page).getAttribute("data-camera")) ?? "";
 }
 
 /** Zoom in and orbit over empty space, so the view is not the one Model opened with. */
@@ -188,6 +182,7 @@ test("a STEP re-read that another selection overtook leaves the seat as it was",
   await arrived;
   await plateClick(page, "select");
   release();
+  // Kept: proves an absence (the overtaken re-read changes nothing); its late reply needs time to land.
   await page.waitForTimeout(300);
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText("Volume 24000");

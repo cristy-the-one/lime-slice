@@ -115,6 +115,7 @@ test("Apply asks no second check, undo and redo ask the engine nothing, and a ty
   await apply.click();
   await expect(readout).toContainText("Volume 2000 mm³");
   await expect(page.locator("#modelPanel"), "Apply ends the tool").toBeHidden();
+  // Kept: proves an absence (no check after Apply); outlasts the typing pause so a wrong check would be sent.
   await page.waitForTimeout(700);
   expect(calls.probes, "Apply asks nothing afterwards").toBe(1);
   await page.locator("#modelToolBoolean").click();
@@ -127,6 +128,7 @@ test("Apply asks no second check, undo and redo ask the engine nothing, and a ty
   await page.locator("#modelRedo").click();
   await expect(readout).toContainText("Volume 2000 mm³");
   await expect(apply).toBeDisabled();
+  // Kept: proves an absence (undo and redo ask no check); outlasts the typing pause so a wrong check would be sent.
   await page.waitForTimeout(700);
   expect(calls.probes, "undo and redo ask nothing").toBe(1);
   expect(calls.tree.of("goto"), "both steps were just shown, so the client draws them itself").toHaveLength(0);
@@ -134,6 +136,7 @@ test("Apply asks no second check, undo and redo ask the engine nothing, and a ty
   await page.locator("#modelDx").selectText();
   await page.keyboard.type("12.5", { delay: 120 });
   await expect(apply).toBeEnabled();
+  // Kept: proves an absence (no check per keystroke, one in all); outlasts the typing pause the test proves.
   await page.waitForTimeout(700);
   expect(calls.probes, "typing 12.5 asks once").toBe(2);
 });
@@ -149,6 +152,7 @@ test("numbers settled while a check runs ask only for the newest once it answers
     await page.locator(field).fill(value);
     await page.locator(field).press("Tab");
   }
+  // Kept: proves an absence (nothing sent while a check runs); outlasts the typing pause so a wrong check would be sent.
   await page.waitForTimeout(700);
   expect(calls.probes, "nothing more is sent while the engine still runs a check").toBe(1);
   calls.holdProbes = false;
@@ -156,6 +160,7 @@ test("numbers settled while a check runs ask only for the newest once it answers
   await expect.poll(() => calls.probes).toBe(2);
   expect((calls.asked[1] as { size: number[] }).size, "the one sent then is the newest").toEqual([11, 12, 13]);
   await expect(apply).toBeEnabled();
+  // Kept: proves an absence (the numbers in between are never asked); gives a wrong check time to be sent.
   await page.waitForTimeout(700);
   expect(calls.probes, "the numbers in between are never asked").toBe(2);
 
@@ -286,6 +291,7 @@ test("the plate gets the same mesh whether its cracks were closed ahead of leavi
     await expect(page.locator("#modelReadout")).toContainText("Volume 2000 mm³");
     if (ahead) await expect(canvas, "the worker closed the shown solid's cracks").toHaveAttribute("data-mesh-ahead", "1");
     else {
+      // Kept: proves an absence (no worker, so data-mesh-ahead never appears); gives a wrong mark time to be set.
       await page.waitForTimeout(900);
       expect(await canvas.getAttribute("data-mesh-ahead"), "no worker, so nothing was closed ahead").toBeNull();
     }
@@ -325,6 +331,7 @@ test("the list of faces a test clicks by is written under a driver, and not in a
   await openModel(page);
   expect(await page.evaluate(() => navigator.webdriver)).toBe(false);
   await overSolid();
+  // Kept: proves an absence (the face list is not written in a person's browser); gives a wrong write a frame or more.
   await page.waitForTimeout(300);
   expect(await canvas.getAttribute("data-faces"), "nothing reads the list, so it is not written").toBeNull();
 });
@@ -588,6 +595,7 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
   const moves = 90;
   for (let i = 1; i <= moves; i += 1) {
     await page.mouse.move(x + Math.sin(i / 6) * 4, y - i * 1.5);
+    // Kept: @perf measurement window, a paced drag whose frame gaps are sampled.
     await page.waitForTimeout(8);
   }
   const frames = await page.evaluate(() => {
@@ -690,6 +698,7 @@ test("@perf orbiting with the NURBS tool open on a 32 × 32 and a 64 × 64 grid 
     await page.mouse.down();
     for (let i = 1; i <= 60; i += 1) {
       await page.mouse.move(x - i * 4, y - Math.sin(i / 8) * 20);
+      // Kept: @perf measurement window, a paced orbit whose frame gaps are sampled.
       await page.waitForTimeout(8);
     }
     await page.mouse.up();

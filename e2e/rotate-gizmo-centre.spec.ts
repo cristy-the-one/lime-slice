@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
 import { placeText } from "./place";
+import { settled } from "./settle";
 
 const shots = process.env.LIME_SHOTS ? path.resolve(process.env.LIME_SHOTS) : "";
 
@@ -86,7 +87,7 @@ for (const [label, printer] of [["flat bed", null], ["IR3 V2 belt", "ideaformer-
     const box = (await page.locator("#prepare").boundingBox())!;
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6);
     await page.mouse.wheel(0, -400);
-    await page.waitForTimeout(250);
+    await settled(page);
     await ringsOnPart(page);
   });
 }

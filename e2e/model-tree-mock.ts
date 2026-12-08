@@ -326,6 +326,7 @@ export async function mockModelTree(page: Page, handlers: Handlers): Promise<Tre
         exported.set(bytes.toString(), base.solid);
         // The STEP an older app would have written for the same export opens as the same solid (`olderFile`).
         exported.set(`EDITED-STEP-${exports}`, base.solid);
+        // Kept: a spec that sets `exportMs` asks for a slow engine export; it is test data, not a wait.
         if (handlers.exportMs) await new Promise((resolve) => setTimeout(resolve, handlers.exportMs));
         return { bytesBase64: bytes.toString("base64"), byteLength: bytes.length };
       }

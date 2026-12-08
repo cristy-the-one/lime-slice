@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { settled } from "./settle";
 
 /**
  * Model's Place tool after 4.2: Settle on the bed with Prepare's rest pose and switch, angles that read back as typed,
@@ -37,6 +38,10 @@ function boxSolid(size: V, at: V = [0, 0, 0]): MockSolid {
 
 const SLAB = boxSolid([40, 30, 20]);
 
+/**
+ * Type a Move field and Tab out. The change handler writes the pose and lands its undo step (flushEdit) before the
+ * key press returns, so no wait needs to follow it.
+ */
 async function commit(page: Page, id: string, value: number) {
   await page.locator(id).fill(String(value));
   await page.locator(id).press("Tab");
@@ -116,9 +121,9 @@ test("Settle on the bed: a turn near a face rests on it, on the floor the part s
   expect([rx, rz]).toEqual(["0", "0"]);
   await page.locator("#tabModel").click();
   await expect.poll(async () => (await solidBox(page))[2]).toBeCloseTo(0, 2);
-  const settled = await solidBox(page);
-  expect(settled[5]! - settled[2]!, "standing on its 30 x 20 side, it is 40 high").toBeCloseTo(40, 2);
-  await page.waitForTimeout(300);
+  const rested = await solidBox(page);
+  expect(rested[5]! - rested[2]!, "standing on its 30 x 20 side, it is 40 high").toBeCloseTo(40, 2);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "settled.png") });
 
   // One Undo takes the settled turn back.
@@ -131,7 +136,6 @@ test("Settle on the bed: a turn near a face rests on it, on the floor the part s
   await openMove(page);
   await commit(page, "#poseMoveRy", 80);
   await expect.poll(async () => (await turns(page))[1]).toBe("80");
-  await page.waitForTimeout(500);
 
   // The switch is Prepare's: off here is off there, and a turn then keeps its angle, turning about the centre.
   await page.locator("#poseSettleOn").uncheck();
@@ -156,7 +160,6 @@ test("Move angles read back as typed, and a turn past 90 degrees keeps its own r
   // On main, Rz 30 then Ry 120 read back as 180 / 60 / -150, and Ry 90 moved Rz 30 into Rx.
   await commit(page, "#poseMoveRz", 30);
   await commit(page, "#poseMoveRy", 120);
-  await page.waitForTimeout(500);
   await page.locator("#tabModel").click();
   await page.locator("#tabPose").click();
   await page.keyboard.press("M");
@@ -167,21 +170,16 @@ test("Move angles read back as typed, and a turn past 90 degrees keeps its own r
 
   await openMove(page);
   await commit(page, "#poseMoveRy", 90);
-  await page.waitForTimeout(500);
   await page.locator("#tabModel").click();
   await openMove(page);
   expect(await turns(page), "at Ry 90 Rz keeps its 30").toEqual(["0", "90", "30"]);
   await commit(page, "#poseMoveRx", -45);
-  await page.waitForTimeout(500);
   await page.locator("#tabModel").click();
   await openMove(page);
   expect(await turns(page)).toEqual(["-45", "90", "30"]);
 
   // Every typed angle reads back, and Undo walks back through the same readings.
-  for (const [id, value] of [["#poseMoveRx", 170], ["#poseMoveRy", -135], ["#poseMoveRz", -90]] as const) {
-    await commit(page, id, value);
-    await page.waitForTimeout(450);
-  }
+  for (const [id, value] of [["#poseMoveRx", 170], ["#poseMoveRy", -135], ["#poseMoveRz", -90]] as const) await commit(page, id, value);
   await page.locator("#tabModel").click();
   await openMove(page);
   expect(await turns(page)).toEqual(["170", "-135", "-90"]);

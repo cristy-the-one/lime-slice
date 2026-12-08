@@ -185,6 +185,7 @@ test("an open tool's expression field and its dry-run follow a changed parameter
   await row.locator("[data-param-value]").selectText();
   await page.keyboard.type("12");
   await expect(width).toHaveValue("12");
+  // Kept: the quiet window the test proves (one dry-run after the typing pause, not one per keystroke).
   await page.waitForTimeout(1000);
   expect(tree.of("probe").length - probes, "one probe for two keystrokes").toBe(1);
 

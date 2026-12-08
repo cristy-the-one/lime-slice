@@ -66,6 +66,7 @@ async function prepareMove(page: Page): Promise<string> {
   await page.locator("#placeX").fill("40");
   await page.locator("#placeX").press("Tab");
   await blur(page);
+  // Kept: the move's 280 ms gesture must land as its own undo step; no app signal says a step landed.
   await page.waitForTimeout(350);
   return page.locator("#placeX").inputValue();
 }
@@ -147,6 +148,7 @@ test("Pose: Ctrl+Z undoes the design-space move and leaves the print layout", as
   await page.locator("#poseMoveX").fill("15");
   await page.locator("#poseMoveX").press("Tab");
   await blur(page);
+  // Kept: the move's 280 ms gesture must land as its own undo step; no app signal says a step landed.
   await page.waitForTimeout(350);
   await expect.poll(() => poseX(page)).toBe(15);
 
@@ -179,6 +181,7 @@ test("Prepare: Ctrl+Z undoes the print-layout move and leaves the design-space m
   await page.locator("#poseMoveX").fill("15");
   await page.locator("#poseMoveX").press("Tab");
   await blur(page);
+  // Kept: the move's 280 ms gesture must land as its own undo step; no app signal says a step landed.
   await page.waitForTimeout(350);
   await expect.poll(() => poseX(page)).toBe(15);
   const laid = await prepareMove(page);

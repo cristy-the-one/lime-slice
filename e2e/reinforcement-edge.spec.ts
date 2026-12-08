@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -50,7 +51,7 @@ async function openTop(page: Page, url = "/") {
   await expect(canvas).toHaveAttribute("data-framed", /\d/);
   const framed = (await canvas.getAttribute("data-framed"))!.split(" ").map(Number);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>("#viewPresets button")?.click());
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-tool="reinforce"]')?.click());
   await expect(page.locator("#reinforceBar")).toBeVisible();
 

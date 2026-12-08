@@ -98,7 +98,6 @@ test("Support fan % follows Fan % until set, an edit is one undo step, and the o
   await page.locator("#fanpct").fill("45");
   await expect(page.locator("#supfanpct")).toHaveAttribute("placeholder", "45");
   await page.locator("#fanpct").blur();
-  await page.waitForTimeout(400);
   await page.keyboard.press("Control+z");
   await expect(page.locator("#fanpct")).toHaveValue("20");
   expect((await sentFan(page, bodies)).fanPercent).toBe(20);

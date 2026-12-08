@@ -61,7 +61,6 @@ test("dragging Scale changes the one multiplier and re-slices", async ({ page })
 
   await page.locator("#partScale").fill("395");
   await page.locator("#partScale").blur();
-  await page.waitForTimeout(400);
   await dragScale(page, scrubTravel(20));
   await expect(page.locator("#partScale")).toHaveValue("400");
   await page.keyboard.press("Control+z");

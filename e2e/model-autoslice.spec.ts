@@ -86,6 +86,7 @@ async function applyThreeAndUndo(page: Page) {
 }
 
 /** Longer than the 300 ms auto-slice pause and the 200 ms quiet refresh together. */
+// Kept: every use proves an absence (no slice is sent); a slice needs the pause and the quiet refresh to go out.
 const settle = (page: Page) => page.waitForTimeout(900);
 
 const chip = (page: Page) => page.locator("#modelPaused");
@@ -118,7 +119,6 @@ test.describe("auto-slice on", () => {
   await expect(chip(page)).toBeVisible();
   await expect(page.locator("#slicePauseDot")).toBeHidden();
   if (process.env.LIME_SHOTS) await page.screenshot({ path: `${process.env.LIME_SHOTS}/ux10-before-pause.png` });
-  await page.waitForTimeout(5000);
   await expect(chip(page), "the line is gone five seconds after Model opens").toBeHidden();
   const dot = page.locator("#slicePauseDot");
   await expect(dot).toBeVisible();

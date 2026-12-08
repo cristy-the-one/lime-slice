@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -47,7 +48,7 @@ test("sequential is omitted until the plate prints one object at a time", async 
 
   await page.locator("#printOrder").selectOption("sequential");
   await expect(page.locator("#seqclear")).toBeVisible();
-  await page.waitForTimeout(400);
+  await expect(page.locator("#printOrder")).toHaveValue("sequential");
   await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(3);
   expect(bodies[2]?.printOrder).toBe("sequential");
@@ -57,7 +58,7 @@ test("sequential is omitted until the plate prints one object at a time", async 
 
   await page.locator("#seqclear").fill("4");
   await page.locator("#seqclear").blur();
-  await page.waitForTimeout(400);
+  await expect(page.locator("#seqclear")).toHaveValue("4");
   await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(4);
   expect(bodies[3]?.printOrder).toBe("sequential");
@@ -119,7 +120,7 @@ test.describe("sequential controls stay in the sheet", () => {
     await expect(page.locator("#seqclear")).toBeVisible();
     await page.locator("#compactTabs [data-tab=prepare]").click();
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.waitForTimeout(250);
+    await settled(page);
     const peeked = await share(page, "#prepare");
     expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
   });

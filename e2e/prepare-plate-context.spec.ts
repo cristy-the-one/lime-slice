@@ -83,7 +83,6 @@ async function strokeAcross(page: Page, centre: { x: number; y: number }) {
   await page.mouse.down();
   await page.mouse.move(centre.x + 6, centre.y, { steps: 6 });
   await page.mouse.up();
-  await page.waitForTimeout(150);
 }
 
 test("the other object is drawn as a mesh at its plate pose, and selecting swaps which one is grey", async ({ page }) => {
@@ -156,6 +155,8 @@ test("the brush paints nothing on a grey object, and a click on it selects nothi
   await page.mouse.move(centre.x, centre.y);
   await expect(canvas).toHaveAttribute("data-brush-hit", "");
   await strokeAcross(page, centre);
+  // Kept: proves an absence (the stroke on a grey object paints and selects nothing); a wrong paint needs this time to show.
+  await page.waitForTimeout(150);
   await expect(canvas).toHaveAttribute("data-seam-disks", "0");
   await expect(canvas).toHaveAttribute("data-plate-selected", ledge);
 
@@ -177,6 +178,8 @@ test("dragging over a grey object moves nothing, and dragging the selected one m
   await page.mouse.move(centre.x, centre.y);
   await expect.poll(() => canvas.evaluate((el) => (el as HTMLElement).style.cursor)).toBe("");
   await strokeAcross(page, centre);
+  // Kept: proves an absence (dragging a grey object moves nothing); a wrong move needs this time to show.
+  await page.waitForTimeout(150);
   expect(await placeText(page)).toBe(before);
   expect(await greyBoxes(page)).toEqual(greyBefore);
   await expect(canvas).toHaveAttribute("data-plate-selected", ledge);
@@ -186,7 +189,7 @@ test("dragging over a grey object moves nothing, and dragging the selected one m
   await page.mouse.move(centre.x, centre.y);
   await expect.poll(() => canvas.evaluate((el) => (el as HTMLElement).style.cursor)).toBe("grab");
   await strokeAcross(page, centre);
-  expect(await placeText(page)).not.toBe(cubeBefore);
+  await expect.poll(() => placeText(page)).not.toBe(cubeBefore);
   expectBox((await greyBoxes(page))[ledge], [136, 88, 0, 184, 112, 16]);
 });
 

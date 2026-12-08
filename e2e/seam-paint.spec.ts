@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
+import { settled } from "./settle";
 import { autoSliceOff } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -68,7 +69,7 @@ test.describe("the seam brush stays in the sheet", () => {
     await expect(page.locator('[data-tool="seam"]')).not.toHaveClass(/is-disabled/);
     await page.locator('[data-tool="seam"]').click();
     await expect(page.locator("#seamBar")).toBeVisible();
-    await page.waitForTimeout(250);
+    await settled(page);
     const box = await page.evaluate(() => {
       const el = document.querySelector("#prepare");
       if (!el) return null;

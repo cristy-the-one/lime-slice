@@ -61,7 +61,6 @@ async function ctrlClick(page: Page, at: { x: number; y: number }) {
   await page.keyboard.down("Control");
   await page.mouse.click(at.x, at.y);
   await page.keyboard.up("Control");
-  await page.waitForTimeout(150);
 }
 
 const eye = (page: Page, id: string) => page.locator(`[data-prep-eye='${id}']`);
@@ -86,6 +85,8 @@ test("a hidden part is not drawn or grabbed in Prepare, Show all brings it back,
 
   // The hidden cube cannot be grabbed: a Ctrl-click where it stands selects nothing.
   await ctrlClick(page, centre);
+  // Kept: proves an absence (the click selects nothing); a wrong selection needs this time to show.
+  await page.waitForTimeout(150);
   await expect(canvas).toHaveAttribute("data-plate-selected", ledge);
 
   // It is still on the plate and still sliced.

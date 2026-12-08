@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { settled } from "./settle";
 
 type V = [number, number, number];
 
@@ -215,7 +216,7 @@ test("the menu item opens the card on a 500 mm bar with the planner's two cuts a
   expect(tree.of("apply"), "nothing is cut until Apply").toHaveLength(0);
   expect(probedAt(tree).at(-1)).toEqual([500 / 3, 1000 / 3].map((x) => expect.closeTo(x, 4)));
   await expect(page.locator("#model")).toHaveAttribute("data-cut-pieces", "3");
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "card-proposed");
 });
 
@@ -257,7 +258,7 @@ test("typing At X moves the plane, dragging it changes the field with Ctrl snapp
   await expect(page.locator("#model")).toHaveAttribute("data-aspect-tip", /^Cut 2 At X 333\.33 mm$/);
   await expect(at(page, 2)).toHaveClass(/is-aspect/);
   await expect(at(page, 1)).not.toHaveClass(/is-aspect/);
-  await page.waitForTimeout(300);
+  await settled(page);
   await shot(page, "plane-hovered");
 
   // Drag cut 2's arrow: the field follows, the kernel waits for the release, and Ctrl snaps to whole millimetres.
@@ -304,13 +305,13 @@ test("Apply makes the row and the pieces, the pencil reopens the card filled, an
   await page.locator("#tabPrepare").click();
   await shot(page, "pieces-grouped");
   await page.locator("#tabModel").click();
-  await page.waitForTimeout(600);
+  await settled(page);
   await shot(page, "applied");
 
   // The plate takes the cut on leaving Model: a Prepare step of its own.
   await page.locator("#tabPrepare").click();
   await expect(page.locator("#objectList .obj")).toHaveCount(3);
-  await page.waitForTimeout(600);
+  await settled(page);
   await shot(page, "applied-plate");
   await page.locator("#objectList .obj").first().click();
   await page.locator("#tabModel").click();
@@ -378,7 +379,7 @@ test("an Update that sets part 2 to Joint down turns it, and one Prepare undo pu
   await apply(page).click();
   await expect(page.locator("#objectList .obj")).toHaveCount(3);
   await page.locator("#tabPrepare").click();
-  await page.waitForTimeout(500);
+  await settled(page);
   await page.screenshot({ path: "test-results/split-bed/before-keep.png" });
   const before = await save(page);
   expect(before.objects[1]!.placement.orient).toEqual(IDENTITY);
@@ -396,13 +397,13 @@ test("an Update that sets part 2 to Joint down turns it, and one Prepare undo pu
   await expect(readout(page)).toContainText("Part 2 is joint down on cut 1");
   await page.locator("#tabPrepare").click();
   await expect(page.locator("#objectList .obj")).toHaveCount(3);
-  await page.waitForTimeout(500);
+  await settled(page);
   await page.screenshot({ path: "test-results/split-bed/after-joint-down.png" });
   const turned = await save(page);
   expect(Math.abs(upOf(turned.objects[1]!.placement.orient)[0]!), "part 2 is turned").toBeCloseTo(1, 9);
   expect(turned.objects[1]!.id, "the same object").toBe(before.objects[1]!.id);
   await page.keyboard.press("Control+z");
-  await page.waitForTimeout(300);
+  await expect.poll(async () => (await save(page)).objects[1]?.placement.orient, "the undo has landed").toEqual(IDENTITY);
   const back = await save(page);
   expect(back.objects, "the undo took the Update back whole: the pieces and their orientation").toHaveLength(3);
   expect(back.objects[1]!.placement.orient, "part 2 is as it was").toEqual(IDENTITY);
@@ -462,7 +463,7 @@ test("a cut's Profile menu offers Straight, Lap and Tongue; a lap shows Depth, H
   await profileKind(page).selectOption("lap");
   await jointsOn(page).uncheck();
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "profile-lap");
   await profileKind(page).selectOption("straight");
   await expect(page.locator("#modelPartProfileFields")).toBeHidden();
@@ -524,7 +525,7 @@ test("a zig-zag shows Pitch, Depth and Angle, and a dovetail Width, Depth, Angle
   await page.locator("#modelPartProfileAngle").fill("");
   await page.locator("#modelPartProfileAngle").dispatchEvent("change");
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "profile-dovetail");
 });
 
@@ -539,13 +540,13 @@ test("a zig-zag draws its path on the part while it is edited, a straight cut it
   await page.locator("#modelPartAdd").click();
   await expect(cuts(page)).toHaveCount(1);
   await expect(page.locator("#model"), "a straight cut is its plane, with no path").not.toHaveAttribute("data-cut-traces", /./);
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "cut-path-straight");
   await profileKind(page).selectOption("zigzag");
   await expect(page.locator("#model")).toHaveAttribute("data-cut-traces", "1");
   const coarse = await cutPath(page);
   expect(coarse, "the path is traced on the part's surface").toBeGreaterThan(8);
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "cut-path-zigzag");
   // A finer pitch is more teeth: the path follows the field at once, before any kernel answer.
   await page.locator("#modelPartProfilePitch").fill("6");
@@ -558,7 +559,7 @@ test("a zig-zag draws its path on the part while it is edited, a straight cut it
   await page.locator("#modelPartProfileAngle").fill("20");
   await page.locator("#modelPartProfileAngle").dispatchEvent("change");
   await expect(page.locator("#model"), "a tooth that keeps its tip is drawn leaning").toHaveAttribute("data-cut-traces", "1");
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "cut-path-zigzag-angled");
   // Dragging the cut's arrow moves the path with it.
   const before = await cutPath(page);
@@ -571,11 +572,11 @@ test("a zig-zag draws its path on the part while it is edited, a straight cut it
   await expect(at(page, 1)).not.toHaveValue("60");
   expect(await cutPath(page)).toBeGreaterThan(0);
   expect(before).toBeGreaterThan(0);
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "cut-path-dragged");
   await profileKind(page).selectOption("lap");
   await expect(page.locator("#model"), "a lap draws its step").toHaveAttribute("data-cut-traces", "1");
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "cut-path-lap");
   await profileKind(page).selectOption("tongue");
   await expect(page.locator("#model"), "a tongue's key is local: its plane is drawn").not.toHaveAttribute("data-cut-traces", /./);
@@ -637,7 +638,8 @@ async function onSketch(page: Page, u: number, w: number): Promise<{ x: number; 
 async function settleSketch(page: Page) {
   await expect(sketchCanvas(page)).toHaveAttribute("data-sketch", "editing");
   await expect(sketchCanvas(page)).toHaveAttribute("data-sketch-profile", "1");
-  await page.waitForTimeout(500);
+  await expect(sketchCanvas(page), "the camera has finished turning onto the plane").not.toHaveAttribute("data-sketch-camera", "anim");
+  await settled(page);
   const box = (await sketchCanvas(page).boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.8, box.y + 40);
   await expect(sketchCanvas(page)).toHaveAttribute("data-sketch-frame", /\d/);
@@ -661,7 +663,7 @@ test("choosing Sketch opens the sketcher on the cut; a chain drawn across it and
   await expect(sketchCanvas(page)).toHaveAttribute("data-sketch-entities", "3");
   await expect(page.locator("#sketchProfileNote"), "the chain crosses the section, so nothing stands in its way").toBeHidden();
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: "test-results/split-print/sketch-profile.png" });
   await page.locator("[data-sketch-profile-use]").click();
 
@@ -733,7 +735,7 @@ test("Apply along a sketch, then Explode spreads its pieces", async ({ page }) =
   await page.locator("#modelExplode").check();
   await expect(page.locator("#model")).toHaveAttribute("data-explode-parts", /2:/);
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(600);
+  await settled(page);
   await page.screenshot({ path: "test-results/split-print/sketch-explode.png" });
 });
 
@@ -823,7 +825,7 @@ test("Print on lists the plate's printer first and the Form 4 last; the Form 4 f
   await expect(page.locator("#modelPartPieces li")).toHaveCount(3);
   await expect(page.locator("#modelPartLayout"), "nothing is laid out for an export target").toBeHidden();
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
-  await page.waitForTimeout(400);
+  await settled(page);
   await view(page, "card-form4");
 });
 
@@ -837,7 +839,7 @@ test("Print on the Form 4 over a long bar turns it to the volume's height: four 
   await expect(page.locator("#modelPartPieces li")).toHaveCount(4);
   await expect(page.locator("#modelPartCuts .scrub-label").first()).toHaveText("At Y");
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
-  await page.waitForTimeout(400);
+  await settled(page);
   await view(page, "card-form4-turned");
 });
 
@@ -891,7 +893,7 @@ test("Apply for the Form 4 leaves the plate as it was, Model on the split slices
   await page.locator("#modelExplode").check();
   await expect(page.locator("#model")).toHaveAttribute("data-explode-parts", "1:0,0,0 2:0,0,10 3:0,0,20");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(500);
+  await settled(page);
   await view(page, "explode-form4");
 
   await page.locator("#tabPrepare").click();
@@ -1055,7 +1057,7 @@ async function expectEveryPiece(page: Page, tree: TreeMock, name: string) {
   await page.mouse.move(box.x + box.width * 0.15, box.y + box.height * 0.85);
   await page.mouse.wheel(0, 1500);
   await page.mouse.move(box.x + 4, box.y + box.height - 4);
-  await page.waitForTimeout(800);
+  await settled(page);
   await view(page, `${name}-explode`);
   const dialog = page.locator("#splitExport");
   const seen: string[] = [];
@@ -1171,7 +1173,7 @@ test("Connectors on shows the fields with the planner's defaults and the ghost's
   await expect.poll(() => ((tree.of("probe").at(-1)?.op as { cuts: Cut[] } | undefined)?.cuts[0]?.connectors?.placed ?? []).map((row) => row.id), "the check sends the placed dowel").toEqual(["c1-1"]);
   await expect(page.locator("#modelPartPieces li").last()).toContainText("Pins · 1");
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
-  await page.waitForTimeout(500);
+  await settled(page);
   await shot(page, "connectors-on");
 
   await page.locator("#modelPartJointType").selectOption("plug");
@@ -1224,7 +1226,7 @@ test("Clearance names its source for each fit, and the XY hole compensation warn
   await jointsOn(page).check();
   await expect(fitNote(page)).toHaveText("Starting fit. 0.15 mm each side (0.3 mm on the diameter). XY hole compensation is 0.1 mm. It changes the hole again when slicing. Clearance here is the solid.");
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "fit-table-card");
 });
 
@@ -1250,7 +1252,7 @@ test("Print a fit coupon… asks the engine for the layout of the card's dowel a
   await expect(page.locator("#objectList .obj")).toHaveCount(3);
   await expect(page.locator("#objectList .obj").nth(1)).toContainText("fit-coupon-pla.step");
   await expect(page.locator("#objectList .obj").nth(2)).toContainText("fit-coupon-pla-pins.step");
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: "test-results/split-print/coupon-on-plate.png" });
 });
 
@@ -1302,7 +1304,7 @@ test("a typed count that does not fit says 2 of 4 and Use 2 writes the count", a
   await expect(use).toHaveText("Use 2");
   await expect(page.locator("#model")).toHaveAttribute("data-connectors", "2");
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
-  await page.waitForTimeout(500);
+  await settled(page);
   await shot(page, "two-of-four");
   await use.click();
   await expect(page.locator("#modelPartJointCount")).toHaveValue("2");
@@ -1452,7 +1454,7 @@ async function zoomOn(page: Page, id: string) {
   const at = await grip(page, id);
   await page.mouse.move(at.x, at.y);
   for (let i = 0; i < 4; i += 1) await page.mouse.wheel(0, -400);
-  await page.waitForTimeout(1500);
+  await settled(page);
 }
 const typedOp = (tree: TreeMock) => tree.of("probe").at(-1)?.op as { cuts: { profile?: Shaped; connectors?: { on?: boolean; types?: { place?: string; at?: [number, number][] }[]; placed?: { id: string; uvMm: [number, number]; fixed: boolean }[] } }[] } | undefined;
 const pointOf = async (page: Page, k: number) => [Number(await page.locator(`#modelPartJointAt-${k}-u`).inputValue()), Number(await page.locator(`#modelPartJointAt-${k}-v`).inputValue())];
@@ -1492,7 +1494,7 @@ test("a lap's depth knob drags along the cut's normal, writes Depth, and one Und
   const lit = await grip(page, "joint-depth");
   await page.mouse.move(lit.x, lit.y);
   await expect(page.locator("#model")).toHaveAttribute("data-aspect", "joint-depth");
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "handles-lap-depth");
 });
 
@@ -1534,7 +1536,7 @@ test("dragging a dowel across the cut places the cut's dowels by hand: their U a
   const dot = await grip(page, "joint-2");
   await page.mouse.move(dot.x, dot.y);
   await expect(page.locator("#model")).toHaveAttribute("data-aspect", "joint-2");
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "handles-dowels-by-hand");
   // Undo: the typed V, then the drag with what the heads-up field typed; Redo brings the drag back.
   await page.locator("#modelUndo").click();
@@ -1590,7 +1592,7 @@ test("a tongue takes dowels on the flats beside it, and with no room the cut say
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
   await zoomOn(page, "joint-2");
   await page.mouse.move(1300, 880);
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "tongue-dowels");
 });
 
@@ -1634,6 +1636,7 @@ test("a reopened Form 4 project cuts its pieces again in the background, once, a
   await page.locator("#modelHistoryMenu [data-act=export]").click();
   await page.locator('#splitExport [data-format="step"]').click();
   await expect(readout(page), "the export shows its busy state while it waits").toContainText("Writing the pieces");
+  // Kept: the test proves an absence (no export, no second cut) while the cut is held, so it gives them time to appear.
   await page.waitForTimeout(500);
   expect(tree.of("export").length, "no export before the cut answers").toBe(0);
   expect(partitionCuts(tree, before).length, "and no second cut").toBe(1);
@@ -1695,6 +1698,7 @@ test("an Update while the background cut runs keeps both apart: the cut fills th
   const fresh = tree.of("edit")[0]!.pieceKeys as string[];
   expect(fresh.some((key) => stale.includes(key)), "with pieces of its own").toBe(false);
   gate.open();
+  // Kept: the test proves an absence (the released cut closes none of the Update's pieces), so it gives closes time to arrive.
   await page.waitForTimeout(500);
   expect(tree.of("close").slice(closes).map((request) => request.key).some((key) => fresh.includes(String(key))), "the Update's do not").toBe(false);
   const seen: string[] = [];
@@ -1753,7 +1757,7 @@ test("a zig-zag's shift: Auto keeps the thin walls, a typed shift flattens the t
   await expect.poll(() => lastProfile(tree) as ShiftedProfile).toEqual(expect.objectContaining({ kind: "zigzag", shift: 9.6, shiftAuto: true }));
   expect((lastProfile(tree) as ShiftedProfile).chain, "Auto changes no tooth here").toBeUndefined();
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "shift-auto");
   // A typed 0 is the placement before shifts: its flank would leave 0.3 mm of wall, so that tooth is flattened, and said.
   await shiftField(page).fill("0");
@@ -1762,7 +1766,7 @@ test("a zig-zag's shift: Auto keeps the thin walls, a typed shift flattens the t
   await expect(page.locator("#modelPartProfileNote")).toContainText("1 tooth was flattened onto the cut plane so no wall is under 0.8 mm.");
   await expect.poll(() => Array.isArray((lastProfile(tree) as ShiftedProfile).chain), "the probe sends the changed teeth").toBe(true);
   expect(lastProfile(tree).u0).toBeCloseTo(-15.45, 6);
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "shift-typed-0-flattened");
   // The arrow on the teeth drags the shift along the cut; Ctrl snaps it to whole millimetres.
   const head = await grip(page, "profile-shift");
@@ -1776,7 +1780,7 @@ test("a zig-zag's shift: Auto keeps the thin walls, a typed shift flattens the t
   await expect(hud(page).locator("input").first()).toHaveAttribute("data-field", "modelPartProfileShift");
   await page.keyboard.press("Enter");
   await expect(shiftField(page), "Enter keeps the dragged shift").toHaveValue(String(dragged));
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "shift-dragged");
   // Auto takes the typed shift away and the walls choose again.
   await shiftAuto(page).click();

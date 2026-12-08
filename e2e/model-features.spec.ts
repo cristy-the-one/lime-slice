@@ -123,6 +123,7 @@ test("a texture pitch typed below its minimum, or one too small for the face, is
   await page.keyboard.type("0.02");
   await expect(page.locator("#modelNote")).toHaveText("Pitch along U is at least 0.1.");
   await expect(page.locator("#modelApply")).toBeDisabled();
+  // Kept: proves an absence (no dry-run below the minimum); a wrong probe needs this time to be sent.
   await page.waitForTimeout(500);
   expect(tree.of("probe").length, "no dry-run of a value below the field's minimum").toBe(probes);
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const out = path.resolve("artifacts/compact");
 fs.mkdirSync(out, { recursive: true });
@@ -40,7 +41,8 @@ test.describe("compact support paint", () => {
     await expect(page.locator("html")).toHaveClass(/layout-compact/);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="lime_hull.stl"]')?.click());
     await expect(page.locator("#compactFile")).toContainText("lime_hull");
-    await page.waitForTimeout(400);
+    await expect(page.locator('#toolRail [data-tool="paint"]')).not.toHaveClass(/is-disabled/);
+    await settled(page);
 
     await page.locator('#toolRail [data-tool="paint"]').tap();
     const bar = page.locator("#paintBar");

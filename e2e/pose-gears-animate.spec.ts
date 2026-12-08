@@ -49,6 +49,7 @@ test("An animation that turns the driver plays on a coupled compound train", asy
     (window as unknown as { __limeRecipeRunner: unknown }).__limeRecipeRunner = {
       invoke: async (command: string, args: Record<string, unknown> = {}) => {
         if (command === "recipe_available") return { ok: true, lust: "scripted" };
+        // Kept: test data, a slow recipe build, not a wait on the page.
         if (command === "recipe_build") await new Promise((resolve) => setTimeout(resolve, 400));
         if (command === "recipe_build") return { code: 0, stdout: "", stderr: "", exe: "/scripted/recipe", main: "/scripted/main.rs" };
         if (command === "recipe_start") { run = String(args.run); step = 0; return null; }

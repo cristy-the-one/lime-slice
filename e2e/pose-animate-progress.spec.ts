@@ -146,6 +146,7 @@ test("Without a worker the frames are prepared on the window's thread in slices:
   await expect(progress).toHaveCount(0);
   await expect(page.locator("#posePanel")).toContainText("Animation cancelled.");
   // Stopped between slices: the bar is gone and no frames arrive later.
+  // Kept: proves an absence (no frame arrives after Cancel); a late frame needs this time to show.
   await page.waitForTimeout(500);
   await expect(page.locator("[data-pose-animation-frame]")).toHaveCount(0);
 });

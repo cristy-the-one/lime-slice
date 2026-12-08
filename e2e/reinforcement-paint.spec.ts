@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
+import { settled } from "./settle";
 import { autoSliceOff } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -201,7 +202,7 @@ test.describe("the reinforce brush stays in the sheet on compact", () => {
     await expect(page.locator('[data-tool="reinforce"]')).not.toHaveClass(/is-disabled/);
     await page.locator('[data-tool="reinforce"]').click();
     await expect(page.locator("#reinforceBar")).toBeVisible();
-    await page.waitForTimeout(250);
+    await settled(page);
     const box = await page.evaluate(() => {
       const el = document.querySelector("#prepare");
       if (!el) return null;

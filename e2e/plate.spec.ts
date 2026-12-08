@@ -5,6 +5,7 @@ import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { placeText } from "./place";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -74,6 +75,7 @@ test("add, select, place, overlap, arrange, undo, and save a plate", async ({ pa
 
   await page.locator("#partScale").fill("50");
   await expect(page.locator("#partScale")).toHaveValue("50");
+  // Kept: the scale's 280 ms gesture must land, so the turn after it is its own undo step; no app signal says a step landed.
   await page.waitForTimeout(400);
   await page.locator("#rotZ").click();
   await expect(page.locator("[data-selected='true'] span")).toContainText("10 × 10 × 10 mm");
@@ -209,7 +211,7 @@ test.describe("compact plate list", () => {
 
     await page.locator("#compactTabs [data-tab=prepare]").click();
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.waitForTimeout(250);
+    await settled(page);
     const peeked = await share(page, "#prepare");
     expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
   });

@@ -9,6 +9,7 @@ async function mockEngine(page: Page) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/slice", async (route) => {
+    // Kept: test data, a slow engine, so the slice lands after the menus are open.
     await new Promise((r) => setTimeout(r, 600));
     await route.fulfill({ json: cube }).catch(() => {});
   });

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { decodePaths } from "../src/preview-wire";
 import { autoSliceOff } from "./auto-slice";
+import { previewStill, settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -13,6 +14,7 @@ async function mockEngine(page: Page, delayMs: () => number) {
   await page.route("**/api/slice", async (route) => {
     slices.push(route.request().postDataJSON());
     const delay = delayMs();
+    // Kept: the mock's configurable delay simulates a slow engine; it is test data, not a wait.
     if (delay) await new Promise((r) => setTimeout(r, delay));
     await route.fulfill({ json: cube }).catch(() => {});
   });
@@ -55,6 +57,7 @@ test("the parked G-code body is fetched once, when the G-code tab first needs it
   await page.locator("#slice").click();
   await expect(page.locator("#estimate")).toContainText("g");
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
+  // Kept: proves an absence (Preview must not fetch the parked G-code), so the fetch gets time to show up.
   await page.waitForTimeout(300);
   expect(fetches).toEqual([]);
   await page.getByRole("tab", { name: "G-code", exact: true }).click();
@@ -88,24 +91,26 @@ test("legend and Color by recolor the 3D preview without rebuilding it", async (
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   const canvas = page.locator("#view3d");
-  await page.waitForTimeout(800);
+  // The slice's geometry is on screen once the preview stamps its token ("" for a reply without one).
+  await expect(canvas).toHaveAttribute("data-preview-token", "");
+  await previewStill(page);
   const feature = await canvas.screenshot();
   await page.locator('#toolRail [data-fly="flyFeatures"]').click();
   await page.locator("#legend label", { hasText: "Outer wall" }).locator("input").uncheck();
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
+  await previewStill(page);
   const noOuter = await canvas.screenshot();
   await page.locator('#toolRail [data-fly="flyColor"]').click();
   await page.locator("#colorBy").selectOption("speed");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
+  await previewStill(page);
   const speed = await canvas.screenshot();
   await page.locator('#toolRail [data-fly="flyFeatures"]').click();
   await page.locator("#legend label", { hasText: "Outer wall" }).locator("input").check();
   await page.locator('#toolRail [data-fly="flyColor"]').click();
   await page.locator("#colorBy").selectOption("feature");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
+  await previewStill(page);
   const back = await canvas.screenshot();
   expect(noOuter.equals(feature)).toBe(false);
   expect(speed.equals(noOuter)).toBe(false);
@@ -131,12 +136,21 @@ test("the 3D view draws only while something changes", async ({ page }) => {
   await page.getByRole("button", { name: "3D", exact: true }).click();
   await page.locator("#slice").click();
   await expect(page.locator("#estimate")).toContainText("g");
-  await page.waitForTimeout(1500);
+  const canvas = page.locator("#view3d");
+  const drawsIn = async (ms: number) => {
+    const start = await draws();
+    // Kept: a measurement window; the draws counted over it are the result.
+    await page.waitForTimeout(ms);
+    return (await draws()) - start;
+  };
+  // The slice's geometry is on screen once the preview stamps its token, and the first fit has stopped drawing.
+  await expect(canvas).toHaveAttribute("data-preview-token", "");
+  await expect.poll(() => drawsIn(500), { timeout: 30_000, message: "the first fit stops drawing" }).toBe(0);
   const idle = await draws();
+  // Kept: proves an absence (an idle view draws nothing for a full second).
   await page.waitForTimeout(1000);
   expect(await draws()).toBe(idle);
 
-  const canvas = page.locator("#view3d");
   const before = await canvas.screenshot();
   const box = (await canvas.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -145,11 +159,6 @@ test("the 3D view draws only while something changes", async ({ page }) => {
   await page.mouse.up();
   expect(await draws()).toBeGreaterThan(idle);
   expect((await canvas.screenshot()).equals(before)).toBe(false);
-  const drawsIn = async (ms: number) => {
-    const start = await draws();
-    await page.waitForTimeout(ms);
-    return (await draws()) - start;
-  };
   // Damping settles in frames (about 115), and a software-GL CI runner draws about 10 a second.
   await expect.poll(() => drawsIn(500), { timeout: 30_000, message: "damping settles and drawing stops" }).toBe(0);
 });
@@ -201,6 +210,7 @@ test("playback readout does not resize the print slider", async ({ page }) => {
   await expect(play).toHaveText("Play");
   await page.mouse.click(hitX, hitY);
   await expect(play).toHaveText("Pause");
+  // Kept: proves playback holds (no flip back to Play, no slider shift) while it runs for a while.
   await page.waitForTimeout(240);
   await expect(play).toHaveText("Pause");
   const later = await box();
@@ -286,8 +296,7 @@ test("starting a slice keeps Cancel off the Slice hitbox and the action row stil
   await expect(page.locator("[data-state=slicing]")).toBeVisible();
   await expect(page.locator("#timing")).toHaveText(/^Slicing… \d+\.\d s$/);
   const timing = await page.locator("#timing").textContent();
-  await page.waitForTimeout(600);
-  expect(await page.locator("#timing").textContent()).not.toBe(timing);
+  await expect(page.locator("#timing")).not.toHaveText(timing!);
   const ticked = (await slice.boundingBox())!;
   const cancelTicked = (await cancel.boundingBox())!;
   expect(Math.abs(ticked.x - before.x)).toBeLessThan(1);
@@ -306,8 +315,7 @@ test("a running slice shows elapsed time and Cancel aborts the request", async (
   await expect(page.locator("[data-state=slicing]")).toHaveClass(/indeterminate/);
   await expect(page.locator("#timing")).toHaveText(/^Slicing… \d+\.\d s$/);
   const first = await page.locator("#timing").textContent();
-  await page.waitForTimeout(600);
-  expect(await page.locator("#timing").textContent()).not.toBe(first);
+  await expect(page.locator("#timing")).not.toHaveText(first!);
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator("#cancel")).toBeHidden();
   await expect(page.locator("#toasts .toast")).toHaveCount(0);

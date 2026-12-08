@@ -339,6 +339,7 @@ test("calls made while a reopened tree opens whole wait for it, and two jumps sh
   await row(page, "Cut box 6").click();
   const asked = probes.length;
   await page.locator("#modelToolBoolean").click();
+  // Kept: proves an absence (no check goes out while the whole open is held); one sent too early needs time to reach the route.
   await page.waitForTimeout(300);
   release();
   await expect(readout(page)).toContainText(volume(6));
@@ -515,9 +516,16 @@ test("a copy's tree is closed once no Prepare step can bring the copy back, and 
   await page.locator("#tabPrepare").click();
 
   // Undo the copy's edit and the copy itself; a new edit then clears the redo steps that held it.
+  // Each Undo is let land before the next: what it brings back shows in the object list or the placement fields.
+  const plateNow = () => page.evaluate(() => [
+    document.querySelector("#objectList")?.innerHTML ?? "",
+    document.querySelector<HTMLInputElement>("#placeX")?.value ?? "",
+    document.querySelector<HTMLInputElement>("#placeY")?.value ?? "",
+  ].join("|"));
   for (let i = 0; i < 6 && (await page.locator("#objectList .obj").count()) > 1; i += 1) {
+    const before = await plateNow();
     await page.keyboard.press("Control+z");
-    await page.waitForTimeout(100);
+    await expect.poll(plateNow).not.toBe(before);
   }
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
   await expect(page.locator("#objectList .obj").first(), "the part keeps its cut").toContainText("20 × 20 × 5");

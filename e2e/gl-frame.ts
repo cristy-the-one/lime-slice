@@ -56,11 +56,13 @@ export async function previewFrames(page: Page, ms: number, pump: boolean): Prom
   }, pump);
   if (pump) {
     await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    // Kept: a warm-up window; the frames drawn in it are thrown away below so the pump's first frame is not counted.
     await page.waitForTimeout(150);
   }
   await page.evaluate(() => {
     (window as unknown as { __previewPerf: FrameSample[] }).__previewPerf = [];
   });
+  // Kept: the measurement window itself; the caller asks for `ms` of frames.
   await page.waitForTimeout(ms);
   return page.evaluate(() => {
     const w = window as unknown as { __previewPump: boolean; __previewPerf: FrameSample[] };

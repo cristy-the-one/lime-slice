@@ -1,7 +1,7 @@
 // Run: node tools/ci/smoke-shards.test.mjs (listed in tools/unit-tests.txt).
 // Every spec in package.json's test:smoke lands in exactly one of the four shards, and a spec that
 // e2e/durations.json does not know still gets one.
-import { durationsFromReport, parseSmokeScript, readDurations, readSmoke, splitShards } from "./smoke-shards.mjs";
+import { durationsFromReport, mergeDurations, parseSmokeScript, readDurations, readSmoke, splitShards } from "./smoke-shards.mjs";
 
 let failed = 0;
 function ok(name, condition, detail = "") {
@@ -62,6 +62,11 @@ const report = {
 const read = durationsFromReport(report);
 ok("report a", read["e2e/a.spec.ts"] === 1750, JSON.stringify(read));
 ok("report b", read["e2e/b.spec.ts"] === 7, JSON.stringify(read));
+
+// Several runs' reports: each spec gets its median, so one slow run does not move it.
+const merged = mergeDurations([{ "e2e/a.spec.ts": 100, "e2e/b.spec.ts": 5 }, { "e2e/a.spec.ts": 300 }, { "e2e/a.spec.ts": 120 }]);
+ok("merge median", merged["e2e/a.spec.ts"] === 120, JSON.stringify(merged));
+ok("merge single", merged["e2e/b.spec.ts"] === 5, JSON.stringify(merged));
 
 if (failed > 0) process.exit(1);
 console.log("smoke-shards ok");

@@ -4,6 +4,7 @@ import path from "node:path";
 import { askSheet } from "./ask-sheet";
 import { autoSliceOff } from "./auto-slice";
 import { setSupports } from "./supports";
+import { settled } from "./settle";
 
 /**
  * Support thin belt edges (`supportBeltHoldThin`) and Free bridges mm (`supportBridgeMm`):
@@ -175,7 +176,7 @@ test("screenshots: the Supports panel on a belt printer and on a flat one, dark 
   await page.screenshot({ path: path.join(shots, "supports-belt.png") });
   await group.screenshot({ path: path.join(shots, "supports-belt-panel.png") });
   await page.locator("#thinedges").hover();
-  await page.waitForTimeout(700);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "supports-belt-hint.png") });
 
   await page.locator("#machineKind").selectOption("cartesian");
@@ -183,6 +184,6 @@ test("screenshots: the Supports panel on a belt printer and on a flat one, dark 
   await page.locator("#sbridge").scrollIntoViewIfNeeded();
   await group.screenshot({ path: path.join(shots, "supports-flat-panel.png") });
   await page.locator("#sbridge").hover();
-  await page.waitForTimeout(700);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "supports-flat-hint.png") });
 });

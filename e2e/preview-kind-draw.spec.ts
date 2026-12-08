@@ -1,10 +1,31 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { frameStats, previewFrames, watchGl } from "./gl-frame";
 import { serveSliceJob } from "./serve-job";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
+
+/**
+ * Waits until the preview stops drawing on its own: it renders only when something changed, and a gliding (damped)
+ * camera asks for a frame every tick until it rests. Done once no frame is drawn for `quiet` animation frames in a row.
+ */
+async function previewIdle(page: Page, quiet = 10) {
+  await page.evaluate(async (quiet) => {
+    const w = window as unknown as { __previewPerf: unknown[]; __previewPump: boolean };
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    w.__previewPump = false;
+    w.__previewPerf = [];
+    const until = performance.now() + 5_000;
+    let still = 0;
+    while (still < quiet && performance.now() < until) {
+      const drawn = w.__previewPerf.length;
+      await frame();
+      still = w.__previewPerf.length === drawn ? still + 1 : 0;
+    }
+    w.__previewPerf = [];
+  }, quiet);
+}
 
 test("hiding solid infill leaves its instances out of the preview draw", async ({ page }) => {
   await watchGl(page);
@@ -22,7 +43,7 @@ test("hiding solid infill leaves its instances out of the preview draw", async (
   await page.locator("#slice").click();
   await expect.poll(async () => page.locator("#rangeHigh").evaluate((el: HTMLInputElement) => Number(el.max))).toBeGreaterThan(10);
   await expect(page.locator('#legend input[data-kind="solid"]')).toBeAttached();
-  await page.waitForTimeout(600);
+  await previewIdle(page);
 
   const shown = frameStats(await previewFrames(page, 400, true));
   expect(shown.n).toBeGreaterThan(0);
@@ -49,7 +70,7 @@ test("hiding solid infill leaves its instances out of the preview draw", async (
   if (!view) throw new Error("preview canvas has no box");
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
   for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 150);
-  await page.waitForTimeout(300);
+  await previewIdle(page);
   const lined = frameStats(await previewFrames(page, 400, true));
   expect(lined.instances).toBeGreaterThan(0);
   // Framed beads on this slice sit in the middle band, and the wheel-out lands on lines.
@@ -57,7 +78,7 @@ test("hiding solid infill leaves its instances out of the preview draw", async (
   // draws the box and the face; this zoom does not reach it.
   expect(lined.instances).toBe(restored.instances);
   for (let i = 0; i < 12; i++) await page.mouse.wheel(0, -200);
-  await page.waitForTimeout(300);
+  await previewIdle(page);
   const boxed = frameStats(await previewFrames(page, 400, true));
   expect(boxed.instances).toBe(restored.instances);
 });

@@ -79,7 +79,6 @@ test("on an empty plate, New solid makes a 20 mm box: listed, measured, and the 
   for (const id of ["modelDx", "modelDy", "modelDz"]) await page.locator(`#${id}`).fill("20");
   await expect(page.locator("#model"), "the ghost stands at the origin, on Z 0").toHaveAttribute("data-ghost", "0.00 0.00 10.00 20.00 20.00 20.00");
   await page.locator("#modelDz").press("Tab");
-  await page.waitForTimeout(400);
   await page.locator("#modelApply").click();
 
   await expect(readout(page)).toHaveText("Box 1. Volume 8000 mm³. Pick a face or an edge.");

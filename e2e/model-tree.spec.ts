@@ -127,6 +127,7 @@ test("Undo at the root does not reach into Prepare's history", async ({ page }) 
   await expect(readout(page)).toContainText("Volume 4000 mm³");
   await expect(page.locator("#modelUndo")).toBeDisabled();
   await page.keyboard.press("Control+z");
+  // Kept: proves an absence (Undo at the root leaves Prepare's move alone); a wrong undo needs this time to show.
   await page.waitForTimeout(300);
   await page.locator("#tabPrepare").click();
   await expect(page.locator("#placeX"), "the move made before Model stays").toHaveValue(moved);

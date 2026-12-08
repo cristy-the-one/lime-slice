@@ -5,6 +5,7 @@ import { GIZMO_SCREEN_PX } from "../src/gizmo-math";
 import { boundsOf, ID_MATRIX, parseStl, transformPositions } from "../src/mesh-place";
 import { encodePaths } from "../src/preview-wire";
 import { nextSplitAt, roundSplit, splitMidpoint } from "../src/split-at";
+import { settled } from "./settle";
 
 const out = path.resolve("artifacts/region-plane");
 fs.mkdirSync(out, { recursive: true });
@@ -46,13 +47,13 @@ test("bridge By region starts inside the mesh and the plane and gizmo move it", 
   await expect(page.locator("#gizmoReadout")).toBeHidden();
   await expect(page.locator("#resolved")).toContainText("Low side");
   await expect(page.locator("#resolved")).toContainText("High side");
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: path.join(out, "prepare-region-plane.png") });
   await page.locator("#prepare").screenshot({ path: path.join(out, "prepare-canvas.png") });
 
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.getByRole("button", { name: "3D", exact: true }).click();
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.locator("#view3d").screenshot({ path: path.join(out, "preview-3d-before-slice.png") });
   await page.getByRole("tab", { name: "Prepare", exact: true }).click();
 
@@ -91,11 +92,12 @@ test("bridge By region starts inside the mesh and the plane and gizmo move it", 
   await expect(page.locator("#estimate")).toContainText("g");
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.getByRole("button", { name: "Split", exact: true }).click();
-  await page.waitForTimeout(500);
+  await settled(page);
   await page.locator(".previews").screenshot({ path: path.join(out, "split-view-plane.png") });
 
   await page.getByRole("tab", { name: "Prepare", exact: true }).click();
-  await page.waitForTimeout(200);
+  await expect(page.locator("#prepareBody")).toBeVisible();
+  await settled(page);
   const sizeBefore = await page.locator("#objectList .obj span").innerText();
   const gizmoAt = await prepareGizmoPoint(page);
   expect(gizmoAt.fx, "prepare gizmo should sit on the left of the view").toBeLessThan(0.34);
@@ -264,5 +266,6 @@ async function drag(page: Page, x0: number, y0: number, x1: number, y1: number) 
   await page.mouse.down();
   await page.mouse.move(x1, y1, { steps: 14 });
   await page.mouse.up();
-  await page.waitForTimeout(150);
+  // A drag that missed the ring orbits instead: the next one starts from a still view.
+  await settled(page);
 }

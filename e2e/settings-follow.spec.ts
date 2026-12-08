@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
 import { expectSupports, setSupports } from "./supports";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const beltLedge = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/ledge-belt-skeleton.json"), "utf8"));
@@ -100,7 +101,6 @@ test("Turn on supports in the in-air banner turns on Automatic supports and slic
   await page.locator("#slice").click();
   await expect(page.locator("#banner")).toContainText("would print in the air");
   expect(bodies[0].supports).toBe(false);
-  await page.waitForTimeout(400);
   await page.locator("#banner").getByRole("button", { name: "Turn on supports" }).click();
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1].supports).toBe(true);
@@ -120,7 +120,9 @@ test("an Enforce disk turns on Painted only supports; a Block disk changes nothi
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await loadCube(page, "lime_hull.stl");
-  await page.waitForTimeout(400);
+  // The view frames the new part before the clicks aim at its middle.
+  await expect(page.locator("#prepare")).toHaveAttribute("data-framed", /\d/);
+  await settled(page);
   await page.locator('#toolRail [data-tool="paint"]').click();
   const canvas = page.locator("#prepare");
   const box = (await canvas.boundingBox())!;
@@ -131,12 +133,11 @@ test("an Enforce disk turns on Painted only supports; a Block disk changes nothi
   await expect(canvas).toHaveAttribute("data-paint-disks", "1");
   await expectSupports(page, "off");
 
-  await page.waitForTimeout(400);
+  // A brush stroke is its own undo step (beginEdit/flushEdit), and undo lands any settling edit first: no pauses.
   await page.locator('#paintBar [data-kind="enforce"]').click();
   await page.mouse.click(at.x + 6, at.y);
   await expect(canvas).toHaveAttribute("data-paint-disks", "2");
   await expectSupports(page, "paint");
-  await page.waitForTimeout(400);
   await page.keyboard.press("Control+z");
   await expect(canvas).toHaveAttribute("data-paint-disks", "1");
   await expectSupports(page, "off");
@@ -223,7 +224,6 @@ test("one at a time: Arrange keeps the toolhead clearance, and the request print
   await page.locator("#plateDuplicate").click();
   await expect(page.locator("[data-plate-id]")).toHaveCount(2);
   await page.locator("#partScale").fill("50");
-  await page.waitForTimeout(400);
   await expect(page.locator("#plateOverlap")).toContainText("overlaps");
   await page.locator("#printOrder").selectOption("sequential");
   // The overlap warning carries its own Arrange.

@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { linkInPose, ungroupInPose } from "./link-in-pose";
+import { settled } from "./settle";
 
 /**
  * Assemblies M5 (docs/plan-assemblies.md, the owner's gaps item 20). Two objects grouped in the object list; Pose
@@ -79,7 +80,7 @@ test("group two objects, see them assembled, and a lifted part is no overlap the
   await expect(page.locator("#pose")).toHaveAttribute("data-looks", /part:clash/);
   await expect(page.locator("#posePanel #assemblyInterference")).toContainText("crosses");
   await expect(page.locator("#left #assemblyInterference")).toHaveCount(0);
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "assembly-crossing.png") });
   await page.locator("#tabPrepare").click();
   await expect(page.locator("#left #assemblyInterference")).toHaveCount(0);
@@ -112,7 +113,7 @@ test("group two objects, see them assembled, and a lifted part is no overlap the
   expect(lifted[ledge]![2]! - lifted.part![2]!, "the ledge sits 20 mm higher").toBeCloseTo(20, 1);
   await expect(page.locator("#pose"), "resting on the cube's top is a touch, not a crossing").not.toHaveAttribute("data-looks", /clash/);
   await expect(page.locator("#posePanel #assemblyInterference")).toHaveCount(0);
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "assembly-view.png") });
 
   // A parameter moves the part whose offset reads it.
@@ -142,7 +143,10 @@ test("group two objects, see them assembled, and a lifted part is no overlap the
   await page.locator("#posePanel [data-object='part']").click();
   const grouped = await assembledBoxes(page);
   for (let i = 0; i < 3; i += 1) await page.getByRole("button", { name: "Nudge Z +0.1 mm" }).click();
-  await page.waitForTimeout(200);
+  await expect.poll(async () => {
+    const boxes = await assembledBoxes(page);
+    return Math.round((boxes.part![2]! - grouped.part![2]!) * 10) / 10;
+  }, { message: "three root nudges lift the cube 0.3 mm" }).toBe(0.3);
   const after = await assembledBoxes(page);
   expect(after[ledge]![2]! - after.part![2]!, "moving the root keeps the ledge where it sits on it").toBeCloseTo(grouped[ledge]![2]! - grouped.part![2]!, 2);
 

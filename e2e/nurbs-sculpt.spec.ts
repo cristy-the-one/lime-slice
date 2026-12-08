@@ -209,6 +209,7 @@ test("a refused commit snaps back with the kernel's sentence, and Escape cancels
   await page.mouse.up();
   await expect.poll(async () => (await shownPole(page))[2]).toBe(before[2]);
   await expect(page.locator("#modelNurbsOverlay [data-cv-axis=z]"), "Escape ended the drag, not the tool").toBeVisible();
+  // Kept: proves an absence (a cancelled drag sends nothing); gives a wrong commit time to be sent.
   await page.waitForTimeout(300);
   expect(sculpt.tree.calls.length, "a cancelled drag sends nothing").toBe(sent);
 });
@@ -328,6 +329,7 @@ test("a drag released while the last commit is still building is committed after
     const body = route.request().postDataJSON() as Body;
     if (body.call === "open" && (body.feature as { kind?: string } | undefined)?.kind === "nurbsSurface" && held === 0) {
       held += 1;
+      // Kept: test data, a slow kernel (900 ms) so the second drag is released while the first commit builds.
       await new Promise((resolve) => setTimeout(resolve, 900));
     }
     await route.fallback();
@@ -342,6 +344,7 @@ test("a drag released while the last commit is still building is committed after
   expect(grid[3]![3]![2]).toBeGreaterThan(1);
   expect(grid[4]![4]![2]).toBeGreaterThan(grid[3]![3]![2]);
   await expect.poll(async () => (await shownPole(page))[2], "what is drawn is what was built").toBeCloseTo(grid[4]![4]![2], 6);
+  // Kept: proves an absence (no third commit); gives a wrong one time to be sent.
   await page.waitForTimeout(300);
   expect(sculpt.nurbsOpens().length, "nothing more is sent").toBe(opens + 2);
 });
@@ -360,6 +363,7 @@ test("a drag whose button was let go outside the window ends at the next move, a
   // Later moves no longer drag.
   await page.mouse.move(300, 50);
   await page.mouse.up();
+  // Kept: proves an absence (later moves neither drag the pole nor commit); gives a wrong drag time to show.
   await page.waitForTimeout(300);
   expect((await shownPole(page))[2]).toBeCloseTo(z, 6);
   expect(sculpt.nurbsOpens().length).toBe(opens + 1);
@@ -597,6 +601,7 @@ test("two drags of a later NURBS step, the second released while the first build
     const body = route.request().postDataJSON() as Body;
     if (body.call === "edit" && !held) {
       held = true;
+      // Kept: test data, a slow kernel (900 ms) so the second drag is released while the first edit builds.
       await new Promise((resolve) => setTimeout(resolve, 900));
     }
     await route.fallback();
@@ -640,6 +645,7 @@ test("a later-step drag released just before another object is opened is kept, a
   const file = await stepProject(page);
   await page.route("**/api/model/tree", async (route) => {
     const body = route.request().postDataJSON() as Body;
+    // Kept: test data, a slow kernel (900 ms) so the edit is still out when the other object is opened.
     if (body.call === "edit") await new Promise((resolve) => setTimeout(resolve, 900));
     await route.fallback();
   });
@@ -653,6 +659,7 @@ test("a later-step drag released just before another object is opened is kept, a
   await dragAxis(page, "z", 0, -40);
   await plateClick(page, "select", 0);
   await expect.poll(() => sculpt.tree.of("edit").length).toBe(1);
+  // Kept: proves an absence (no surface message on the box once the edit lands); gives a wrong note time to show.
   await page.waitForTimeout(1200);
   await expect(page.locator("#modelReadout"), "nothing about the surface on the box").not.toContainText(/surface|changed/i);
   await plateClick(page, "select", 1);
@@ -678,6 +685,7 @@ test("a 64 × 64 grid: handles near the selection only, one tab stop, and Insert
   const opens = sculpt.nurbsOpens().length;
   await page.locator("#modelNurbsInsertU").click();
   await expect(page.locator("#modelReadout")).toContainText("at most 64 poles in each direction");
+  // Kept: proves an absence (the refused Insert sends nothing); gives a wrong open time to be sent.
   await page.waitForTimeout(300);
   expect(sculpt.nurbsOpens().length, "nothing sent").toBe(opens);
 });

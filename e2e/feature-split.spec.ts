@@ -3,6 +3,7 @@ import { FEATURE_COLOR, featureColor, hexRgb } from "../src/colors";
 import { groupFeatures } from "../src/estimate";
 import { buildWirePreview, fillHiddenKindMask, KIND_SHIFT } from "../src/preview-geom";
 import { encodePaths } from "../src/preview-wire";
+import { settled as settledView } from "./settle";
 
 const THIN = FEATURE_COLOR["thin-wall"];
 const GAP = FEATURE_COLOR["gap-fill"];
@@ -151,14 +152,15 @@ test("legend toggles and the estimate table keep thin wall and gap fill apart", 
   });
   const settled = async (sel: string) => {
     const loc = page.locator(sel);
+    await settledView(page);
     let prev = await loc.screenshot();
-    for (let i = 0; i < 10; i++) {
-      await page.waitForTimeout(200);
+    await expect.poll(async () => {
       const next = await loc.screenshot();
-      if (next.equals(prev)) return next;
+      const same = next.equals(prev);
       prev = next;
-    }
-    throw new Error(`${sel} did not settle`);
+      return same;
+    }, { message: `${sel} settles` }).toBe(true);
+    return prev;
   };
   const both2d = await settled("#view");
   const both3d = await settled("#view3d");

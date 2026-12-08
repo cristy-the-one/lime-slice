@@ -77,12 +77,14 @@ const emit = (page: Page, payload: unknown) => page.evaluate((p) => (window as u
 const receipt = (page: Page, seq: number, settled = true) => page.waitForFunction(([s, done]) => (window as unknown as { __receipts: Receipt[] }).__receipts.filter((r) => r.seq === s && (!done || r.outcome !== "waiting")).at(-1) ?? null, [seq, settled] as const).then((handle) => handle.jsonValue() as Promise<Receipt>);
 const settledReceipt = (page: Page, seq: number) => page.evaluate((s) => (window as unknown as { __receipts: Receipt[] }).__receipts.some((r) => r.seq === s && r.outcome !== "waiting"), seq);
 async function context(page: Page): Promise<Context> {
+  // Kept: the context is published 50 ms after the last event, and only when it changed: no signal says "up to date".
   await page.waitForTimeout(250);
   return page.evaluate(() => (window as unknown as { __contexts: Context[] }).__contexts.at(-1)!);
 }
 async function centreX(page: Page, id: string): Promise<number> {
   await page.locator(`[data-plate-select="${id}"]`).click();
-  await page.waitForTimeout(150);
+  // Selecting draws the list and the Place fields from the same handler: the pressed row means X is this part's.
+  await expect(page.locator(`[data-plate-select="${id}"]`)).toHaveAttribute("aria-pressed", "true");
   return Number(await page.locator("#placeX").inputValue());
 }
 const tip = (page: Page, id: string) => page.locator(`[data-plate-select="${id}"]`).getAttribute("data-tip");
@@ -102,6 +104,7 @@ test("a committed Place field still focused does not move the part MCP adds", as
   const sphere = await centreX(page, "obj_1");
   await page.locator("#placeX").fill(String(sphere - 7));
   await page.locator("#placeX").press("Enter");
+  // Kept: the typed X lands as a step after the 280 ms edit settle; no signal tells a landed step from an open gesture.
   await page.waitForTimeout(400);
   await emit(page, { tool: "solid_new", session: "s1", seq: 2, ok: true, objectId: "obj_30", plate: [row("obj_1", "Sphere 1", -50), row("obj_3", "Box", 50), row("obj_30", "Duck", 80)], meshes });
   expect((await receipt(page, 2)).outcome).toBe("diverged");
@@ -126,6 +129,7 @@ test("a part both sides changed takes MCP's version live while the rest applies;
   const waiting = await receipt(page, 2, false);
   expect(waiting.outcome).toBe("waiting");
   expect(waiting.reason).toBe("typing");
+  // Kept: proves an absence (no outcome while the field is half-typed); gives a wrong one time to be sent.
   await page.waitForTimeout(400);
   expect(await settledReceipt(page, 2)).toBe(false);
   await page.locator("#placeX").press("Enter");

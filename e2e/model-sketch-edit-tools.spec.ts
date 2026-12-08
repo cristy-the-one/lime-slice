@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { settled } from "./settle";
 import { DEMO_DONE, DEMOS, type EditDemoKind } from "../src/sketch/demos.ts";
 
 /**
@@ -75,18 +76,19 @@ async function aside(page: Page): Promise<{ x: number; y: number }> {
 async function aimOf(page: Page): Promise<{ x: number; y: number }> {
   const canvas = page.locator("#model");
   const spot = await aside(page);
+  await settled(page);
   let last = "";
-  for (let i = 0; i < 40; i += 1) {
+  let i = 0;
+  await expect.poll(async () => {
     await page.mouse.move(spot.x - (i % 2) * 3, spot.y);
+    i += 1;
     const now = (await canvas.getAttribute("data-sketch-demo-aim")) ?? "";
-    if (now && now === last) {
-      const [x, y] = now.split(",").map(Number);
-      return { x: x!, y: y! };
-    }
+    const same = now !== "" && now === last;
     last = now;
-    await page.waitForTimeout(60);
-  }
-  throw new Error(`the demo's aim did not settle: ${last}`);
+    return same;
+  }, { message: "the demo's aim settles" }).toBe(true);
+  const [x, y] = last.split(",").map(Number);
+  return { x: x!, y: y! };
 }
 
 /** Open an Edit tool's demo from the Edit row's ?. */

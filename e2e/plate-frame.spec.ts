@@ -59,7 +59,6 @@ test("Frame shows the named solid and does not become an undo step", async ({ pa
   const beforeX = Number(await page.locator("#placeX").inputValue());
   await page.locator("#placeX").fill(String(beforeX + 30));
   await page.locator("#placeX").blur();
-  await page.waitForTimeout(400);
   await page.locator("#viewPresets button").nth(0).click();
   await page.locator("[data-plate-frame=part]").click();
   await page.locator("[data-plate-frame=part]").click();

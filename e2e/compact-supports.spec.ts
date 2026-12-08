@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share";
+import { settled } from "./settle";
 
 const out = path.resolve("artifacts/compact");
 fs.mkdirSync(out, { recursive: true });
@@ -72,17 +73,7 @@ async function dismissToasts(page: Page) {
 
 /** The sheet height animates. Measures after it has settled. */
 async function settleSheet(page: Page) {
-  await page.evaluate(() => new Promise<void>((resolve) => {
-    const root = document.documentElement;
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      resolve();
-    };
-    root.addEventListener("transitionend", finish, { once: true });
-    window.setTimeout(finish, 400);
-  }));
+  await settled(page);
 }
 
 test.describe("compact support editing", () => {
@@ -125,7 +116,7 @@ test.describe("compact support editing", () => {
       el.value = el.max;
       el.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await page.waitForTimeout(300);
+    await settled(page);
 
     const preview = await share(page, "#view3d");
     expect(preview, `preview share ${preview}`).toBeGreaterThanOrEqual(0.7);
@@ -158,7 +149,7 @@ test.describe("compact support editing", () => {
     await expect.poll(() => requests.at(-1)?.length ?? 0).toBe(1);
     expect(requests.at(-1)?.[0].kind).toBe("prune");
     await dismissToasts(page);
-    await page.waitForTimeout(200);
+    await settled(page);
     await page.screenshot({ path: path.join(out, "10-support-prune.png") });
     await page.screenshot({ path: path.join(out, "11-support-coverage.png") });
 
@@ -185,7 +176,7 @@ test.describe("compact support editing", () => {
     await expect.poll(() => requests.at(-1)?.some((edit) => edit.kind === "regrow")).toBe(true);
     await expect(page.locator("#banner")).not.toContainText("unheld");
     await dismissToasts(page);
-    await page.waitForTimeout(200);
+    await settled(page);
     await page.screenshot({ path: path.join(out, "13-support-regrow.png") });
   });
 

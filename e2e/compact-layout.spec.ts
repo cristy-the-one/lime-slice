@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const out = path.resolve("artifacts/compact");
 fs.mkdirSync(out, { recursive: true });
@@ -28,6 +29,7 @@ async function boot(page: Page, layout: string | null) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/slice", async (route) => {
+    // Kept: test data, a slow engine, so the Preview progress bar is on screen to be shot.
     await new Promise((resolve) => setTimeout(resolve, 900));
     await route.fulfill({ json: hullSlice });
   });
@@ -50,7 +52,7 @@ test.describe("iPhone 14 compact layout", () => {
     await expect(page.locator("html")).toHaveClass(/layout-compact/);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="lime_hull.stl"]')?.click());
     await expect(page.locator("#compactFile")).toContainText("lime_hull");
-    await page.waitForTimeout(400);
+    await settled(page);
 
     const prepare = await share(page, "#prepare");
     expect(prepare, `prepare viewport share ${prepare}`).toBeGreaterThanOrEqual(0.7);
@@ -63,7 +65,8 @@ test.describe("iPhone 14 compact layout", () => {
     await page.screenshot({ path: path.join(out, "02-settings-peek.png") });
 
     await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.waitForTimeout(250);
+    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "half");
+    await settled(page);
     const half = await share(page, "#prepare");
     expect(half, `half sheet share ${half}`).toBeGreaterThan(0.4);
     expect(half, `half sheet share ${half}`).toBeLessThan(0.55);
@@ -76,7 +79,7 @@ test.describe("iPhone 14 compact layout", () => {
     await expect(page.locator(".stage-tools")).toBeVisible();
     await page.screenshot({ path: path.join(out, "04-preview-progress.png") });
     await expect.poll(async () => page.locator("#rangeHigh").evaluate((el: HTMLInputElement) => Number(el.max))).toBeGreaterThan(0);
-    await page.waitForTimeout(200);
+    await settled(page);
     const preview = await share(page, "#view3d");
     expect(preview, `preview viewport share ${preview}`).toBeGreaterThanOrEqual(0.7);
     await page.screenshot({ path: path.join(out, "04-preview-scrubber.png") });

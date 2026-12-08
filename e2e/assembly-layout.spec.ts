@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { exportAssemblyFromPose, linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { settled } from "./settle";
 
 /**
  * Assemblies M9 (docs/plan-assemblies.md). Lay out on an assembly's header lays out only its parts for print, around
@@ -72,7 +73,7 @@ test("Lay out lays out one assembly's parts for print, around the others, and ke
   await expect(page.locator("#placeY")).toHaveValue(/^40(\.0+)?$/);
   expect(await assembledBoxes(page), "the assembled poses do not move").toBe(assembled);
   await page.evaluate(() => document.querySelector("#toasts")?.replaceChildren());
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "layout-after.png") });
 
   // The first Undo takes back the selection, the second the lay out.
@@ -148,7 +149,7 @@ test("STEP saves the assembly as named solids at their assembled poses", async (
   expect(asked.assembly?.parents).toEqual([-1, 0]);
   expect(asked.poses![1]!.t[2]! - asked.poses![0]!.t[2]!, "each solid goes at its assembled pose").toBeCloseTo(0.5, 3);
   await expect(page.locator("#toasts")).toContainText("Saved body.step: 2 members (2 parts) as a STEP AP242 assembly.");
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "layout-step-saved.png") });
 
   // A restarted engine holds no tree. Pose's Save pose as STEP opens both parts again and writes the file (v6.0.1 said

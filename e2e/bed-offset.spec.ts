@@ -3,6 +3,7 @@ import { encodePaths } from "../src/preview-wire";
 import { canvasShare } from "../src/ui/compact/viewport-share";
 import { placeText } from "./place";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 test("an X/Y move slides the preview, re-emits by itself, and the reply offset replaces that slide", async ({ page }) => {
   const calls: { previewBase?: string; pose?: { translation: number[] }; offset?: unknown; objects?: unknown }[] = [];
@@ -122,6 +123,7 @@ test("rotation and scale still wait for Slice when auto-slice is off", async ({ 
   await page.locator("#rotZ").click();
   await expect(page.locator("#export")).toHaveAttribute("data-tip", "Slice, then save G-code");
   await expect(page.locator("#stage")).toHaveClass(/stale/);
+  // Kept: proves an absence (auto-slice is off, so no slice is sent), so a request gets time to show up.
   await page.waitForTimeout(600);
   expect(calls).toBe(1);
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "first");
@@ -130,6 +132,7 @@ test("rotation and scale still wait for Slice when auto-slice is off", async ({ 
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
   await page.locator("#partScale").fill("150");
   await expect(page.locator("#export")).toHaveAttribute("data-tip", "Slice, then save G-code");
+  // Kept: proves an absence (auto-slice is off, so no slice is sent), so a request gets time to show up.
   await page.waitForTimeout(600);
   expect(calls).toBe(2);
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "first");
@@ -187,12 +190,14 @@ test("a Move drag sends one refresh, after the drag ends", async ({ page }) => {
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x + 50, y + 20, { steps: 8 });
+  // Kept: proves an absence (no refresh while the drag is held), so a request gets time to show up.
   await page.waitForTimeout(500);
   expect(calls).toHaveLength(1);
   await expect(page.locator("#stage")).not.toHaveClass(/stale/);
   await page.mouse.move(x + 90, y + 36, { steps: 8 });
   await page.mouse.up();
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
+  // Kept: proves an absence (one refresh, no second), so a duplicate gets time to show up.
   await page.waitForTimeout(500);
   expect(calls).toHaveLength(2);
   expect(calls[1]!.previewBase).toBe("bed-1");
@@ -206,7 +211,7 @@ test.describe("compact prepare still gives the canvas the peek", () => {
     await page.goto("/?layout=compact");
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.waitForTimeout(250);
+    await settled(page);
     const box = await page.locator("#prepare").boundingBox();
     expect(box).toBeTruthy();
     const share = canvasShare(

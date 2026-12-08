@@ -4,6 +4,7 @@ import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { autoSliceOff } from "./auto-slice";
 import { expectSupports, setSupports } from "./supports";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 // The engine's reply for the same cube on a 45° belt: layer z is the belt
@@ -115,21 +116,20 @@ test("a belt raft and supports replace each other, one undo step each", async ({
   await page.locator("#machineKind").selectOption("belt");
   await page.locator("#beltRaft").check();
   await expect(page.locator("#supportMode-auto")).toBeEnabled();
+  // Kept: settings edits within 280 ms join one undo step (noteEdit in src/app/history.ts, no DOM signal when it lands); the test proves raft and supports are one step each.
   await page.waitForTimeout(400);
   await setSupports(page, "auto");
   await expect(page.locator("#beltRaft")).not.toBeChecked();
   await expect(page.locator("#beltRaftLayers")).toHaveCount(0);
-  await page.waitForTimeout(400);
+  // Undo and redo land a settling edit first, so no pause is needed around them.
   await page.keyboard.press("Control+z");
   await expectSupports(page, "off");
   await expect(page.locator("#beltRaft")).toBeChecked();
   await page.keyboard.press("Control+Shift+Z");
   await expectSupports(page, "auto");
   await expect(page.locator("#beltRaft")).not.toBeChecked();
-  await page.waitForTimeout(400);
   await page.locator("#beltRaft").check();
   await expectSupports(page, "off");
-  await page.waitForTimeout(400);
   await page.keyboard.press("Control+z");
   await expectSupports(page, "auto");
   await expect(page.locator("#beltRaft")).not.toBeChecked();
@@ -318,7 +318,7 @@ test("a belt too short for the part offers the length that fits", async ({ page 
   await expect(toast).toBeVisible();
   await expect(toast.getByRole("button", { name: "Retry" })).toHaveCount(0);
   await expect(toast.getByRole("button", { name: "Unlimited" })).toBeVisible();
-  await page.waitForTimeout(400);
+  await settled(page);
   await toast.getByRole("button", { name: "Set max length to 57 mm" }).click();
   await expect.poll(() => bodies.length).toBe(2);
   expect((bodies[1].belt as Record<string, unknown>).maxLengthMm).toBe(57);
@@ -369,7 +369,6 @@ test("a belt edit is one undo step", async ({ page }) => {
   await expect(page.locator("#beltAngle")).toHaveValue("45");
   await page.locator("#beltAngle").fill("35");
   await page.locator("#beltAngle").blur();
-  await page.waitForTimeout(400);
   await page.keyboard.press("Control+z");
   await expect(page.locator("#beltAngle")).toHaveValue("45");
   await page.keyboard.press("Control+Shift+Z");
@@ -392,7 +391,7 @@ test.describe("belt fields stay in the sheet", () => {
     await expect(page.locator("#beltFields")).toBeVisible();
     await page.locator("#compactTabs [data-tab=prepare]").click();
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.waitForTimeout(250);
+    await settled(page);
     await expect(page.locator("#prepare")).toHaveAttribute("data-belt", "1");
     await expect(page.locator("#prepare")).toHaveAttribute("data-belt-plane", "1");
     const after = await share(page, "#prepare");

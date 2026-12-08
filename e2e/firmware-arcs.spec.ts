@@ -82,7 +82,6 @@ test("the IR3 V2 slices with arcs disallowed and Arc fit locked off, until its f
   expect(bodies[1]!.arcFit).toBe(true);
 
   // One undo step puts the box back, and Arc fit locks again.
-  await page.waitForTimeout(400);
   await page.keyboard.press("Control+z");
   await expectLocked(page);
 });

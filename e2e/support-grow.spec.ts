@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { setSupports } from "./supports";
+import { settled } from "./settle";
 
 /**
  * Grow branches on a picked tree, against a scripted engine: pick a tree, ask for three branches, see the two that
@@ -62,7 +63,7 @@ function responseFor(edits: Edit[]) {
 }
 
 async function shot(page: Page, name: string) {
-  await page.waitForTimeout(250);
+  await settled(page);
   await page.screenshot({ path: path.join(out, name) });
 }
 

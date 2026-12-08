@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { canvasShare } from "../src/ui/compact/viewport-share";
+import { settled } from "./settle";
 
 async function quietEngine(page: Page) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
@@ -204,12 +205,13 @@ test.describe("compact sticky search", () => {
     await expect(page.locator("html")).toHaveClass(/layout-compact/);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
     await expect(page.locator("#compactFile")).toContainText("calibration_cube");
-    await page.waitForTimeout(250);
+    await settled(page);
     const prepare = await share(page, "#prepare");
     expect(prepare, `prepare share ${prepare}`).toBeGreaterThanOrEqual(0.7);
 
     await page.locator("#compactTabs [data-tab=settings]").click();
-    await page.waitForTimeout(250);
+    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "half");
+    await settled(page);
     await expect(page.locator(".panel-head")).toHaveCSS("position", "sticky");
     await expect(page.locator(".panel-head")).toHaveCSS("top", "0px");
     await expect(page.locator(".profile-row")).toHaveCSS("position", "static");
@@ -227,7 +229,8 @@ test.describe("compact sticky search", () => {
     await expect(page.locator(".panel-head")).toHaveClass(/is-stuck/);
 
     await page.locator("#compactTabs [data-tab=prepare]").click();
-    await page.waitForTimeout(250);
+    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
+    await settled(page);
     const again = await share(page, "#prepare");
     expect(again, `prepare share ${again}`).toBeGreaterThanOrEqual(0.7);
   });
