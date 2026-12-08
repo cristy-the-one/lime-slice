@@ -111,7 +111,6 @@ test("dragging X moves the centre by tenths, once, and a typed tenth is one undo
   await field.click();
   await field.fill("12.5");
   await field.blur();
-  await page.waitForTimeout(400);
   await expect.poll(() => field.inputValue().then(Number)).toBeCloseTo(12.5, 1);
   await page.keyboard.press("Control+z");
   await expect.poll(() => field.inputValue().then(Number)).toBeCloseTo(before, 1);

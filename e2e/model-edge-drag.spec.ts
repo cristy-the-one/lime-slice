@@ -189,6 +189,7 @@ test("a typed size too big for the edge is refused with the largest that fits, a
   await expect(page.locator("#modelReadout")).toContainText("The fillet is too big. The largest that fits is 1 mm.");
   const box = page.locator(".interact-hud:not([hidden]) input");
   await expect(box, "the box stays open for another number").toBeVisible();
+  // Kept: proves an absence (nothing is applied at a size nobody typed); an apply needs time to reach the mock.
   await page.waitForTimeout(300);
   expect(applied, "nothing is applied at a size nobody typed").toHaveLength(0);
   await page.keyboard.type("0.8");
@@ -254,6 +255,7 @@ test("after Undo, Tab leaves the undone fillet alone", async ({ page }) => {
   await expect(page.locator("#modelReadout")).not.toContainText("Tab to edit");
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("Tab");
+  // Kept: proves an absence (Tab does not reopen the undone step); the box needs time to open if it would.
   await page.waitForTimeout(300);
   await expect(page.locator("#model"), "Tab does not reopen an undone step").not.toHaveAttribute("data-edge-drag", "edit");
   await expect(page.locator(".interact-hud:not([hidden])")).toBeHidden();
@@ -273,6 +275,7 @@ test("a typed 0 or negative size is refused in a sentence, and the box stays ope
   await page.keyboard.type("0");
   await page.keyboard.press("Enter");
   await expect(page.locator("#modelReadout")).toContainText("A fillet needs a radius of at least 0.05 mm.");
+  // Kept: proves an absence (nothing is applied for a refused size); an apply needs time to reach the mock.
   await page.waitForTimeout(300);
   expect(applied, "nothing is applied").toHaveLength(0);
   await page.keyboard.press("Control+a");

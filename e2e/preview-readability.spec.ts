@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { serveSliceJob } from "./serve-job";
+import { previewStill } from "./settle";
 
 const out = path.resolve("artifacts/preview-edges");
 fs.mkdirSync(out, { recursive: true });
@@ -24,7 +25,9 @@ test("feature-colored 3D preview keeps bead margins and the print head on the pa
   await expect(page.locator("#estimate")).toContainText("g");
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.getByRole("button", { name: "3D", exact: true }).click();
-  await page.waitForTimeout(1200);
+  // The slice geometry is in the 3D view (applyGeom sets the token, empty for this fixture), and the view has stopped.
+  await expect(page.locator("#view3d")).toHaveAttribute("data-preview-token", /^/);
+  await previewStill(page);
   const zoom = async () => {
     await page.locator("#view3d").evaluate((el) => {
       const rect = el.getBoundingClientRect();
@@ -36,9 +39,9 @@ test("feature-colored 3D preview keeps bead margins and the print head on the pa
     });
   };
   await zoom();
-  await page.waitForTimeout(800);
+  await previewStill(page);
   await zoom();
-  await page.waitForTimeout(250);
+  await previewStill(page);
   expect(logs.filter((line) => line.startsWith("pageerror:") || line.startsWith("error:"))).toEqual([]);
   await page.locator("#view3d").screenshot({ path: path.join(out, "after-feature-3d.png") });
 
@@ -49,6 +52,6 @@ test("feature-colored 3D preview keeps bead margins and the print head on the pa
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await expect(page.locator("#playReadout")).toContainText("mm/s");
-  await page.waitForTimeout(300);
+  await previewStill(page);
   await page.locator("#view3d").screenshot({ path: path.join(out, "after-playhead.png") });
 });

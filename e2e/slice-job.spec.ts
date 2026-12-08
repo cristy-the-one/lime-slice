@@ -73,6 +73,7 @@ async function mockJobs(page: Page, mode: JobMode) {
     if (method === "GET" && /\/api\/jobs\/7\/?$/.test(url.pathname)) {
       polls += 1;
       calls.push("GET /api/jobs/7");
+      // Kept: test data, a slow engine's poll answer, not a wait on the page.
       await new Promise((resolve) => setTimeout(resolve, 120));
       const body = mode === "finish" && polls >= 2 ? snapshot("emit", 1, "done") : snapshot("part", 0.4, "running");
       await route.fulfill({ json: body });

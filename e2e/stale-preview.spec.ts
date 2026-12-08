@@ -104,6 +104,7 @@ test("with auto-slice off the chip offers Re-slice and the click slices", async 
   await page.locator("#tabPreview").click();
   await expect(chip(page)).toContainText("Out of date");
   await expect(page.locator("#stage")).toHaveClass(/stale/);
+  // Kept: proves an absence (auto-slice off sends no slice); a slice needs time to be sent.
   await page.waitForTimeout(700);
   expect(slices).toHaveLength(1);
 
@@ -130,6 +131,7 @@ test("a slice that took over 20 s is not repeated by itself", async ({ page }) =
   await page.locator("#tabPrepare").click();
   await page.locator("#rotZ").click();
   await page.locator("#tabPreview").click();
+  // Kept: proves an absence (a slow slice is not repeated by itself); a repeat needs time to be sent.
   await page.waitForTimeout(900);
   expect(slices).toHaveLength(1);
   await expect(chip(page)).toContainText("Out of date");

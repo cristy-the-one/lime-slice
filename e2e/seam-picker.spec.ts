@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -111,13 +112,12 @@ test("ironing is sent only while on, without a toast, and undone", async ({ page
   await expect(page.locator("#ironing")).not.toBeChecked();
   await expect(page.locator("#ironflow")).toHaveCount(0);
   await page.locator("#seam").selectOption("rear");
-  await page.waitForTimeout(400);
+  // Undo lands a settling edit before it undoes, so no pause is needed first.
   await page.keyboard.press("Control+z");
   await expect(page.locator("#seam")).toHaveValue("blend");
   await page.keyboard.press("Control+Shift+Z");
   await expect(page.locator("#seam")).toHaveValue("rear");
   await page.locator("#seam").selectOption("blend");
-  await page.waitForTimeout(400);
 
   const first = await sliceClick(page, bodies);
   expect(first).not.toHaveProperty("seam");
@@ -144,16 +144,18 @@ test("ironing is sent only while on, without a toast, and undone", async ({ page
   await expect(page.locator("#ironflow")).toHaveValue("10");
   await expect(page.locator("#ironspeed")).toHaveValue("20");
   await expect(page.locator("#ironspace")).toHaveValue("0.1");
+  // Kept: settings edits within 280 ms join one undo step (noteEdit in src/app/history.ts, no DOM signal when it lands); the undos below prove each is its own.
   await page.waitForTimeout(400);
   await page.locator("#ironflow").fill("15");
+  // Kept: settings edits within 280 ms join one undo step (noteEdit in src/app/history.ts, no DOM signal when it lands); the undos below prove each is its own.
   await page.waitForTimeout(400);
   await page.locator("#ironspeed").fill("30");
+  // Kept: settings edits within 280 ms join one undo step (noteEdit in src/app/history.ts, no DOM signal when it lands); the undos below prove each is its own.
   await page.waitForTimeout(400);
   await page.locator("#ironspace").fill("0.2");
   await expect(page.locator("#ironflow")).toHaveValue("15");
   await expect(page.locator("#ironspeed")).toHaveValue("30");
   await expect(page.locator("#ironspace")).toHaveValue("0.2");
-  await page.waitForTimeout(400);
   const ironed = await sliceClick(page, bodies);
   expect(ironed).not.toHaveProperty("seam");
   expect(ironed).toHaveProperty("ironing", { flow: 0.15, speed: 30, spacing: 0.2 });
@@ -202,7 +204,7 @@ test.describe("compact seam position", () => {
     await expect(page.locator("#ironflow")).toBeVisible();
     await page.locator("#compactTabs [data-tab=prepare]").click();
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.waitForTimeout(250);
+    await settled(page);
     const after = await page.evaluate(() => {
       const rect = document.querySelector("#prepare")!.getBoundingClientRect();
       return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };

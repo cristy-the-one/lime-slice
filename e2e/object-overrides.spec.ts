@@ -41,10 +41,10 @@ test("an object's walls are omitted until they are set", async ({ page }) => {
 
   await page.locator("#objWalls").fill("3");
   await page.locator("#objWalls").blur();
-  await page.waitForTimeout(400);
+  await expect(page.locator(".obj-marks")).toContainText("walls 3");
   await page.locator("#objInfill").fill("80");
   await page.locator("#objInfill").blur();
-  await page.waitForTimeout(400);
+  await expect(page.locator(".obj-marks")).toContainText("infill 80");
   await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1]?.objects?.[0]?.settings).toEqual({ walls: 3, infill: 0.8 });

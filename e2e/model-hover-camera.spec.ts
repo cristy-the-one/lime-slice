@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
+import { settled } from "./settle";
 
 /**
  * Model and the camera. The grey object a Ctrl-click would select is outlined under the pointer; Ctrl-click selects it
@@ -82,16 +83,9 @@ async function modelWithGrey(page: Page): Promise<string> {
 
 /** The camera once it has stopped gliding. */
 async function restingCamera(page: Page): Promise<string> {
-  let last = "";
-  let still = 0;
-  for (let i = 0; i < 60; i += 1) {
-    await page.waitForTimeout(150);
-    const now = (await canvas(page).getAttribute("data-camera")) ?? "";
-    still = now && now === last ? still + 1 : 0;
-    if (still >= 4) return now;
-    last = now;
-  }
-  return last;
+  // About 0.6 s of unchanged camera, as four still 150 ms samples were; bounded as the 60 samples were.
+  await settled(page, { frames: 36, timeout: 9_000 });
+  return (await canvas(page).getAttribute("data-camera")) ?? "";
 }
 
 /** Where the grey objects, as one box, sit on the canvas: `[x, y, w, h]`. */
@@ -117,7 +111,7 @@ test("Model outlines the grey object under the pointer, and clears it when the p
   await page.mouse.move(centre.x, centre.y);
   await expect(canvas(page)).toHaveAttribute("data-hover-object", big);
   await expect(canvas(page)).toHaveAttribute("data-hover-drawn", "true");
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "hover-model.png") });
 
   const box = (await canvas(page).boundingBox())!;
@@ -154,6 +148,7 @@ test("Ctrl-click in Model selects the grey object and leaves the camera exactly 
   await expect.poll(() => selectedId(page)).toBe(big);
   // The open solid is now big; give the view time to swap, then compare.
   await expect(canvas(page)).toHaveAttribute("data-context-count", "1");
+  // Kept: proves an absence (the camera does not move after the selection swap); a move needs time to start.
   await page.waitForTimeout(600);
   expect(await restingCamera(page), "a Ctrl-click selects and does not move the camera").toBe(before);
 });
@@ -216,6 +211,7 @@ test("an object added to the plate that is out of view brings the camera back ju
   await page.locator("#plateAddFile").setInputFiles({ name: "third.step", mimeType: "model/step", buffer: step });
   await expect(page.locator("#objectList .obj")).toHaveCount(4);
   await expect(canvas(page)).toHaveAttribute("data-context-count", "3");
+  // Kept: proves an absence (a part already in view does not move the camera); a move needs time to start.
   await page.waitForTimeout(800);
   expect(await restingCamera(page), "a new part already in view does not move the camera").toBe(far);
   expect(inside(((await canvas(page).getAttribute("data-solid-screen")) ?? "").split(",").map(Number))).toBe(true);

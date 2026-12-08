@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -190,7 +191,7 @@ test.describe("compact Prusa Link", () => {
     await expect(page.locator("#prusaTest")).toBeVisible();
     await page.locator("#compactTabs [data-tab=prepare]").click();
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.waitForTimeout(250);
+    await settled(page);
     const peeked = await share(page, "#prepare");
     expect(peeked, `peek viewport share ${peeked}`).toBeGreaterThanOrEqual(0.7);
     await page.locator("#compactTabs [data-tab=device]").click();
@@ -198,7 +199,7 @@ test.describe("compact Prusa Link", () => {
     await expect(page.locator("#compactShare")).toBeVisible();
     await page.locator("#compactTabs [data-tab=prepare]").click();
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.waitForTimeout(250);
+    await settled(page);
     const afterDevice = await share(page, "#prepare");
     expect(afterDevice, `prepare viewport share after device ${afterDevice}`).toBeGreaterThanOrEqual(0.7);
   });

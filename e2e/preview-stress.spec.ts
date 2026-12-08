@@ -5,6 +5,7 @@ import { rampColor, SAFETY_RAMP, STRESS_RAMP } from "../src/colors.ts";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { facePoints } from "./stress-mock";
+import { settled } from "./settle";
 
 type V = [number, number, number];
 
@@ -213,7 +214,7 @@ test("the Preview colours each bead by the sliced stress under it", async ({ pag
   await colourBy(page, "stress");
   await expect(page.locator("#colorStressNote")).toHaveText("Stress in the beads, 0 to 9.00 MPa.");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: test.info().outputPath("preview-stress.png") });
   // The ramp tops out at the 9 MPa peak: the cool half sits a ninth of the way up, the hot half at the top.
   const coolColour = rampColor(STRESS_RAMP, 1 / 9);
@@ -230,7 +231,8 @@ test("the Preview colours each bead by the sliced stress under it", async ({ pag
   await colourBy(page, "safety");
   await expect(page.locator("#colorStressNote")).toContainText("Safety factor: red at 1 or under, green at 3 or over.");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
+  // The colour change redraws in its change handler; the flyout's close and the next frames are waited out.
+  await settled(page);
   const [red, green] = await countNear(page, [SAFETY_RAMP[0], SAFETY_RAMP[2]]);
   expect(red, "beads at a safety factor of 1").toBeGreaterThan(50);
   expect(green, "beads at a safety factor of 5").toBeGreaterThan(50);
@@ -238,17 +240,20 @@ test("the Preview colours each bead by the sliced stress under it", async ({ pag
   // Feature colours have none of the ramp's ends.
   await colourBy(page, "feature");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
+  await settled(page);
   const [, featureHot] = await countNear(page, [coolColour, hotColour]);
   expect(featureHot).toBeLessThan(hot / 10);
 
   // The 3D view looks the cell up per fragment; its shader compiles and draws the hot half.
   await page.locator("#toolRail").getByRole("button", { name: "3D", exact: true }).click();
-  await page.waitForTimeout(500);
+  // The 3D view has its beads, then the frames after are drawn.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __previewBeadStats?: () => unknown[] }).__previewBeadStats?.().length ?? 0)).toBeGreaterThan(0);
+  await settled(page);
   const featureRed = await hotIn3d(page);
   await colourBy(page, "stress");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(500);
+  await expect.poll(() => hotIn3d(page), { message: "the hot half in 3D" }).toBeGreaterThan(500);
+  await settled(page);
   const stressRed = await hotIn3d(page);
   await page.screenshot({ path: test.info().outputPath("preview-stress-3d.png") });
   expect(stressRed, "the hot half in 3D").toBeGreaterThan(500);

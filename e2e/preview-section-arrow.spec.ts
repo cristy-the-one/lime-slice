@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { serveSliceJob } from "./serve-job";
 import { autoSliceOff } from "./auto-slice";
+import { previewStill } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 const beltCube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-belt.json"), "utf8"));
@@ -84,11 +85,13 @@ async function openSection(page: Page, belt: boolean) {
   await expect(page.locator("#estimate")).toContainText("g");
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.getByRole("button", { name: "3D", exact: true }).click();
+  // The slice's geometry is on screen once the preview stamps its token ("" for a reply without one).
+  await expect(page.locator("#view3d")).toHaveAttribute("data-preview-token", "");
   await page.locator('#toolRail [data-tool="section"]').click();
   await expect(page.locator("#sectionOn")).toBeChecked();
   await expect(page.locator("#sectionAxis")).toHaveValue("z");
   await page.mouse.move(1430, 990);
-  await page.waitForTimeout(400);
+  await previewStill(page);
   return logs;
 }
 
@@ -104,7 +107,8 @@ for (const belt of [false, true]) {
     const grabX = box.x + (rest.ringX + rest.amberX) / 2 + (rest.amberX - rest.ringX) * 0.4;
     const grabY = box.y + (rest.ringY + rest.amberY) / 2 + (rest.amberY - rest.ringY) * 0.4;
     await page.mouse.move(grabX, grabY, { steps: 4 });
-    await page.waitForTimeout(200);
+    await expect(page.locator("#view3d")).toHaveCSS("cursor", "grab");
+    await previewStill(page);
     const hovered = await gizmo(page, `${name}-hover`);
     await page.screenshot({ path: path.join(out, `${name}-page-hover.png`) });
     expect(hovered.amber, "a hovered arrow is no longer amber").toBeLessThan(rest.amber * 0.3);
@@ -120,7 +124,7 @@ for (const belt of [false, true]) {
     await page.mouse.move(grabX - ux * 60, grabY - uy * 60, { steps: 10 });
     const during = await gizmo(page, `${name}-drag`);
     await page.mouse.up();
-    await page.waitForTimeout(200);
+    await expect.poll(() => offsetOf(page), { message: "dragging the arrow back lowers the plane" }).toBeLessThan(before - 1);
     const lowered = await offsetOf(page);
     expect(lowered, "dragging the arrow back lowers the plane").toBeLessThan(before - 1);
     expect(during.hot).toBeGreaterThan(rest.hot + 60);
@@ -130,11 +134,11 @@ for (const belt of [false, true]) {
     await page.mouse.down();
     await page.mouse.move(grabX + ux * 30, grabY + uy * 30, { steps: 10 });
     await page.mouse.up();
-    await page.waitForTimeout(200);
+    await expect.poll(() => offsetOf(page), { message: "dragging the arrow out raises the plane" }).toBeGreaterThan(lowered + 1);
     const raised = await offsetOf(page);
     expect(raised, "dragging the arrow out raises the plane").toBeGreaterThan(lowered + 1);
     await page.mouse.move(1430, 990);
-    await page.waitForTimeout(200);
+    await previewStill(page);
     const after = await gizmo(page, `${name}-after`);
     expect(after.amber).toBeGreaterThan(rest.amber * 0.6);
     await page.screenshot({ path: path.join(out, `${name}-page-after.png`) });

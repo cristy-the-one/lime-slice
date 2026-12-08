@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
+import { settled } from "./settle";
 
 /** CIE76, enough to tell an axis green from a washed-out edge. */
 function deltaE(rgb: number[], target: number[]) {
@@ -216,7 +217,8 @@ test("the dock stays put through orbit, zoom, pan, a tool change, and a number t
   const canvas = (await page.locator("#model").boundingBox())!;
   const empty = { x: canvas.x + canvas.width * 0.5, y: canvas.y + canvas.height * 0.88 };
   const still = async (step: string) => {
-    await page.waitForTimeout(600);
+    // The camera has stopped and the frame after it is drawn, so the dock's place is the one that view gives it.
+    await settled(page);
     const now = await dock(page);
     expect(Math.hypot(now.x - start.x, now.y - start.y), `${step} moves the dock`).toBeLessThanOrEqual(1);
   };
@@ -256,7 +258,7 @@ for (const [width, height] of [[1440, 900], [1280, 720], [1024, 768]] as const) 
     await openSolid(page, []);
     const canvas = (await page.locator("#model").boundingBox())!;
     const inside = async (what: string) => {
-      await page.waitForTimeout(300);
+      await settled(page);
       for (const [id, at] of Object.entries(await grips(page))) {
         const room = Math.min(at.x - canvas.x, canvas.x + canvas.width - at.x, at.y - canvas.y, canvas.y + canvas.height - at.y);
         expect(room, `${what}: ${id} is ${Math.round(room)} px from the canvas edge`).toBeGreaterThanOrEqual(16);
@@ -284,7 +286,7 @@ for (const [width, height] of [[1440, 900], [1280, 720], [1024, 768]] as const) 
     await page.mouse.move(empty.x - 140, empty.y - 60, { steps: 10 });
     await page.mouse.up();
     await page.mouse.wheel(0, -500);
-    await page.waitForTimeout(600);
+    await settled(page);
     const after = await dock(page);
     expect(Math.hypot(after.x - start.x, after.y - start.y), "the dock holds still").toBeLessThanOrEqual(1);
     await inside("after an orbit and a zoom");
@@ -312,9 +314,10 @@ test("a boolean primitive moves, resizes, and turns from the ghost, in sync with
 
   await page.locator("#modelX").fill("0");
   await page.locator("#modelX").dispatchEvent("input");
-  await page.waitForTimeout(300);
-  const after = await grip(page, "move-x");
-  expect(Math.hypot(after.x - before.x, after.y - before.y), "the arrow follows the ghost").toBeGreaterThan(8);
+  await expect.poll(async () => {
+    const after = await grip(page, "move-x");
+    return Math.hypot(after.x - before.x, after.y - before.y);
+  }, { message: "the arrow follows the ghost" }).toBeGreaterThan(8);
 
   const x0 = await value(page, "modelX");
   await drag(page, "move-x", 60, 25);
@@ -505,6 +508,7 @@ test("focusing a settings field does not sync the model aspect", async ({ page }
   const before = Number((await page.locator("#model").getAttribute("data-focus-syncs")) ?? "0");
   await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#autoslice").focus();
+  // Kept: proves an absence (focusing a settings field adds no aspect sync); gives a wrong sync time to run.
   await page.waitForTimeout(50);
   expect(Number(await page.locator("#model").getAttribute("data-focus-syncs"))).toBe(before);
   await expect(page.locator("#model")).not.toHaveAttribute("data-aspect", /.+/);

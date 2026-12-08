@@ -304,6 +304,7 @@ test("while Pattern is open, History rows are chosen by a click or Space, and th
   // Up moves to the root without showing it; Down and Space choose the cut again.
   await page.keyboard.press("ArrowUp");
   await expect(rows.nth(0)).toBeFocused();
+  // Kept: proves an absence (Up shows no step); a wrong jump to the root needs this time to show.
   await page.waitForTimeout(400);
   await expect(rows.nth(1)).toHaveAttribute("data-state", "current");
   await page.keyboard.press("ArrowDown");

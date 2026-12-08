@@ -143,6 +143,7 @@ test("Open as one object keeps one, and Separate then splits it by its solids", 
 test("a STEP of one solid shows no choice", async ({ page }) => {
   const asked = await mockEngine(page);
   await open(page, "single.step", stepText(1, "solid"));
+  // Kept: proves an absence (no solids choice, no kernel call); the toast and the call need time to appear.
   await page.waitForTimeout(500);
   await expect(page.locator("#toasts").getByText("solids")).toHaveCount(0);
   await expect(page.locator("#separateShells")).toBeDisabled();
@@ -159,6 +160,7 @@ test("the import makes no kernel call; one drawing-only call follows when idle, 
   for (let i = 0; i < 19; i += 1) await page.keyboard.press("Control+d");
   await expect(page.locator("[data-plate-id]")).toHaveCount(20);
   await expect(page.locator("body")).toHaveAttribute("data-plate-shading-asked", "1", { timeout: 15_000 });
+  // Kept: proves an absence (no second drawing call); a second call needs time to be asked.
   await page.waitForTimeout(3000);
   expect(drawing.get(asked), "twenty copies of one solid: one call").toHaveLength(1);
   expect(drawing.get(asked)![0]!, "after the import was done").toBeGreaterThan(imported);
@@ -172,6 +174,7 @@ test("a solid past the drawing budget is never sent to the kernel for its normal
 `)]);
   await open(page, "big.step", big);
   await expect(page.locator("body")).toHaveAttribute("data-plate-shading-skipped", "1", { timeout: 15_000 });
+  // Kept: proves an absence (no drawing call for a solid past the budget); a call needs time to be asked.
   await page.waitForTimeout(3500);
   expect(drawing.get(asked), "no drawing call").toHaveLength(0);
   expect(asked).toEqual([]);

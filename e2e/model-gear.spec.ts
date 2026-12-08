@@ -92,6 +92,7 @@ test("5 teeth is refused on the card, and Apply waits", async ({ page }) => {
   await expect(page.locator("#modelNote")).toHaveClass(/is-bad/);
   await expect(apply(page)).toBeDisabled();
   await page.locator("#modelGearTeeth").press("Enter");
+  // Kept: proves an absence (Enter on a refused count sends nothing); a wrong open needs this time to be sent.
   await page.waitForTimeout(300);
   expect(tree.of("open"), "nothing is sent").toHaveLength(0);
   await page.locator("#modelGearTeeth").fill("6");

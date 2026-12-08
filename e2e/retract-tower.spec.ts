@@ -58,7 +58,7 @@ test("custom retraction is omitted until it is set", async ({ page }) => {
   await page.locator("#retractset").check();
   await page.locator("#retractlen").fill("1.2");
   await page.locator("#retractlen").blur();
-  await page.waitForTimeout(400);
+  await expect(page.locator("#retractlen")).toHaveValue("1.2");
   await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1].retractLength).toBe(1.2);
@@ -72,7 +72,7 @@ test("custom retraction is omitted until it is set", async ({ page }) => {
   await expect(page.locator("#calibrate")).toContainText("band 1: 0.800 mm");
   await page.locator("#retractchosen").fill("0.8");
   await page.locator("#retractchosen").blur();
-  await page.waitForTimeout(400);
+  await expect(page.locator("#retractchosen")).toHaveValue("0.8");
   await page.locator("#retractapply").click();
   await page.locator("#calibrateClose").click();
   await page.locator("#slice").click();

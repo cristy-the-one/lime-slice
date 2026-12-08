@@ -119,12 +119,14 @@ test("a tooltip leaves on a press and does not cover the popover it opened", asy
   await page.locator("#printerChip > summary").click();
   await expect(page.locator("#printerChip")).toHaveAttribute("open", "");
   await expect(tip).toHaveCount(0);
+  // Kept: proves an absence (no tip comes back while the chip is open); a tip needs its hover delay to appear.
   await page.waitForTimeout(600);
   await expect(tip, "the open chip keeps no tip").toHaveCount(0);
   await page.locator("#printerChip > summary").click();
   await page.locator("#tabPrepare").hover();
   await expect(tip).toBeVisible();
   await page.locator("#tabPrepare").click();
+  // Kept: proves an absence (no tip comes back on a clicked tab); a tip needs its hover delay to appear.
   await page.waitForTimeout(600);
   await expect(tip, "a clicked tab keeps no tip").toHaveCount(0);
 });

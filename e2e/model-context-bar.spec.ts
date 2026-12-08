@@ -253,6 +253,7 @@ test("an edge offers Fillet and Chamfer, and the bar fades until the pointer ret
   await page.mouse.click(top.x, top.y);
   await expect(bar).toHaveAttribute("data-kind", "flat-face");
   await expect(bar).toHaveAttribute("data-faded", "0");
+  // Kept: proves an absence (a selection's bar does not fade); the fade timer has to run out first.
   await page.waitForTimeout(3200);
   await expect(bar, "a selection does not fade").toHaveAttribute("data-faded", "0");
   await expect(bar.locator("#contextBarRestore")).toBeVisible();
@@ -321,6 +322,7 @@ test("the bar is one Tab stop, stays while it has the focus, and hands the focus
   await page.keyboard.press("ArrowRight");
   await expect(bar.locator("[data-action='hole']")).toHaveAttribute("tabindex", "0");
   await expect(bar.locator("[data-action='push-pull']")).toHaveAttribute("tabindex", "-1");
+  // Kept: proves an absence (a focused bar does not fade); the fade timer has to run out first.
   await page.waitForTimeout(3400);
   await expect(bar, "a focused bar does not fade").toHaveAttribute("data-faded", "0");
   await page.keyboard.press("ArrowLeft");

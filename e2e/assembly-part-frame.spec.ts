@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { settled } from "./settle";
 
 /**
  * Assemblies M10 (docs/plan-assemblies.md, D12). A part-frame member that stands turned in its assembly opens in Model in
@@ -119,13 +120,13 @@ test("a turned member opens in its own frame: typed numbers, Place and Ctrl-drag
   await expect.poll(() => contextBox(page)).toBe("0.00,-50.00,0.00,30.00,-10.00,20.00");
   expect(await solidBox(page), "the hook is drawn unturned").toBe("0.00,0.00,0.00,20.00,20.00,10.00");
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "part-frame-place.png") });
   const view = (await canvas(page).boundingBox())!;
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
   for (let i = 0; i < 4; i += 1) await page.mouse.wheel(0, 400);
   await page.mouse.move(view.x + view.width - 120, view.y + 260);
-  await page.waitForTimeout(600);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "part-frame-context.png") });
 
   // A hole typed at X = 10, Y = 5 is drilled at the hook's own (10, 5), exactly as typed.
@@ -161,7 +162,6 @@ test("a turned member opens in its own frame: typed numbers, Place and Ctrl-drag
   await commit(page, "#poseMoveZ", 4);
   await page.locator("#tabModel").click();
   await expect.poll(() => contextBox(page)).toMatch(/,-4\.00,[^,]+,[^,]+,16\.00$/);
-  await page.waitForTimeout(500);
   await openMove(page);
   await page.keyboard.press("Control+z");
   await expect.poll(() => field(page, "#poseMoveZ")).toBe(0);

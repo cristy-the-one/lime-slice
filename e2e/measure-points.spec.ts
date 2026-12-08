@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const shots = path.resolve("test-results/measure-points");
 fs.mkdirSync(shots, { recursive: true });
@@ -31,11 +32,11 @@ async function twoCubes(page: Page) {
   await commit(page, "#placeX", 150);
   await commit(page, "#placeY", 100);
   await page.locator("#viewPresets button").nth(0).click();
-  await page.waitForTimeout(1200);
+  await settled(page);
   const box = (await page.locator("#prepare").boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, 300);
-  await page.waitForTimeout(800);
+  await settled(page);
 }
 
 type Rect = { x: number; y: number; w: number; h: number };

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { serveSliceJob } from "./serve-job";
 import { autoSliceOff } from "./auto-slice";
+import { previewStill } from "./settle";
 import {
   aimSection,
   clipDistance,
@@ -78,6 +79,7 @@ test("polyline clip and layer line follow the same plane", () => {
 });
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
+
 const out = path.resolve("artifacts/preview-section");
 
 test("section controls are Preview chrome, and bed opacity is a rail flyout", async ({ page }) => {
@@ -107,6 +109,8 @@ test("section controls are Preview chrome, and bed opacity is a rail flyout", as
   await expect(page.locator("#slice")).toHaveAttribute("data-slice-action", "current");
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.getByRole("button", { name: "3D", exact: true }).click();
+  // The slice's geometry is on screen once the preview stamps its token ("" for a reply without one).
+  await expect(page.locator("#view3d")).toHaveAttribute("data-preview-token", "");
   await page.locator('#toolRail [data-tool="section"]').click();
   await expect(page.locator("#sectionOn")).toBeChecked();
   await expect(page.locator("#sectionOffset")).toBeVisible();
@@ -119,12 +123,12 @@ test("section controls are Preview chrome, and bed opacity is a rail flyout", as
   });
   await expect.poll(async () => Math.abs(await sectionOffsetOf(page))).toBeLessThan(0.05);
   await expect(page.locator("#sectionReadout")).toBeHidden();
-  await page.waitForTimeout(400);
+  await previewStill(page);
   fs.mkdirSync(out, { recursive: true });
   await page.locator("#view3d").screenshot({ path: path.join(out, "section-plus-z.png") });
   await page.locator('#toolRail [data-tool="section"]').click();
   await expect(page.locator("#sectionOn")).not.toBeChecked();
-  await page.waitForTimeout(200);
+  await previewStill(page);
   await page.locator("#view3d").screenshot({ path: path.join(out, "section-off.png") });
   await page.locator('#toolRail [data-tool="section"]').click();
   await page.locator("#sectionFlip").click();
@@ -134,7 +138,7 @@ test("section controls are Preview chrome, and bed opacity is a rail flyout", as
     input.value = "0";
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await page.waitForTimeout(200);
+  await previewStill(page);
   await page.locator("#view3d").screenshot({ path: path.join(out, "bed-hidden.png") });
   await page.getByRole("tab", { name: "Prepare", exact: true }).click();
   await expect(page.locator("#sectionChip")).toBeHidden();
@@ -205,7 +209,7 @@ async function zoomPart(page: Page) {
       el.dispatchEvent(new WheelEvent("wheel", { deltaY: -350, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
     }
   });
-  await page.waitForTimeout(400);
+  await previewStill(page);
 }
 
 async function sectionOffsetOf(page: Page) {
@@ -248,7 +252,7 @@ async function setOffset(page: Page, value: string) {
     input.value = next === "min" ? input.min : next === "max" ? input.max : next;
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }, value);
-  await page.waitForTimeout(250);
+  await previewStill(page);
 }
 
 test("section plane clips 3D beads, travels, and the solid ghost", async ({ page }) => {
@@ -267,7 +271,7 @@ test("section plane clips 3D beads, travels, and the solid ghost", async ({ page
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.getByRole("button", { name: "3D", exact: true }).click();
-  await page.waitForTimeout(400);
+  await previewStill(page);
   const ghostFull = await colorBuckets(page, "ghost-full");
   await page.locator('#toolRail [data-tool="section"]').click();
   await setOffset(page, "0");
@@ -280,7 +284,8 @@ test("section plane clips 3D beads, travels, and the solid ghost", async ({ page
   await page.mouse.down();
   await page.mouse.move(x, y + 48, { steps: 8 });
   await page.mouse.up();
-  await page.waitForTimeout(200);
+  // The drag orbits the view; once its glide stops, any move of the plane would have landed.
+  await previewStill(page);
   const afterDrag = await sectionOffsetOf(page);
   await setOffset(page, "min");
   const ghostCut = await colorBuckets(page, "ghost-cut");
@@ -290,17 +295,19 @@ test("section plane clips 3D beads, travels, and the solid ghost", async ({ page
   await expect(page.locator("#estimate")).toContainText("g");
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.getByRole("button", { name: "3D", exact: true }).click();
+  // The slice's geometry is on screen once the preview stamps its token ("" for a reply without one).
+  await expect(page.locator("#view3d")).toHaveAttribute("data-preview-token", "");
   await zoomPart(page);
   let beadsFull = await colorBuckets(page);
   for (let i = 0; i < 20 && beadsFull.pigment < 4000; i++) {
-    await page.waitForTimeout(250);
+    await previewStill(page);
     beadsFull = await colorBuckets(page);
   }
   await colorBuckets(page, "beads-full");
   await page.locator('#toolRail [data-fly="flyFeatures"]').click();
   await page.locator("#legend label", { hasText: "Travel" }).click();
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(300);
+  await previewStill(page);
   const travelOn = await colorBuckets(page, "travels-on");
   await page.locator('#toolRail [data-tool="section"]').click();
   await setOffset(page, "0");

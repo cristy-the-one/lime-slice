@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -32,9 +33,11 @@ test("an idle page schedules no repeating timers, and playback still advances", 
     window.requestAnimationFrame = ((cb: FrameRequestCallback) => (w.__timers.raf++, raf(cb))) as typeof requestAnimationFrame;
   });
   await openSlicedCube(page);
-  await page.waitForTimeout(500);
+  // The Preview's opening draws and transitions are over before the idle window starts.
+  await settled(page);
   const read = () => page.evaluate(() => (window as unknown as { __timers: Record<string, number> }).__timers);
   const before = await read();
+  // Kept: measurement window, the timers an idle page schedules in 2 s are counted.
   await page.waitForTimeout(2000);
   const after = await read();
   // Nothing may poll while idle: a 100 ms tick would add about 20 intervals' worth of callbacks, a loop 120 frames.
@@ -50,6 +53,7 @@ test("an idle page schedules no repeating timers, and playback still advances", 
   const t0 = Date.now();
   await play.click();
   await expect(play).toHaveText("Pause");
+  // Kept: measurement window, playback's pace is read over 1 s of real time.
   await page.waitForTimeout(1000);
   const moved = (await readMove()) - start;
   const elapsed = Date.now() - t0;
@@ -59,6 +63,7 @@ test("an idle page schedules no repeating timers, and playback still advances", 
   // One move per 40 ms of real time; on a loaded runner the wait runs long, so the ceiling follows the clock.
   expect(moved).toBeLessThanOrEqual(Math.ceil(elapsed / 40) + 3);
   const stopped = await read();
+  // Kept: proves an absence (no frames requested after Pause); a loop left running would add about 30.
   await page.waitForTimeout(500);
   expect((await read()).raf - stopped.raf).toBeLessThanOrEqual(4);
 });

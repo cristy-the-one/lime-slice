@@ -2,6 +2,7 @@ import { inflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { settled } from "./settle";
 
 type V = [number, number, number];
 
@@ -113,7 +114,7 @@ async function show(page: Page, solid: MockSolid): Promise<string[]> {
   // Top view: the strip lies left to right across the canvas, the seam in the middle.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("t");
-  await page.waitForTimeout(500);
+  await settled(page);
   return errors;
 }
 

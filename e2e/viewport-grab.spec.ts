@@ -226,6 +226,7 @@ test("one grab is one undo step, even when the pointer rests mid-drag", async ({
   await page.mouse.move(centre.x, centre.y);
   await page.mouse.down();
   await page.mouse.move(centre.x + 40, centre.y, { steps: 5 });
+  // Kept: the test proves a rest longer than the 280 ms gesture window still leaves one grab as one step.
   await page.waitForTimeout(450);
   await page.mouse.move(centre.x + 80, centre.y + 20, { steps: 5 });
   await page.mouse.up();
@@ -280,6 +281,7 @@ test("the first Ctrl over an object says what a drag does, and only the first ti
 
   await page.keyboard.down("Control");
   await page.mouse.move(centre.x, centre.y);
+  // Kept: proves an absence (the hint does not show a second time); it needs time to appear if it would.
   await page.waitForTimeout(150);
   await expect(hint).toBeHidden();
   await page.keyboard.up("Control");

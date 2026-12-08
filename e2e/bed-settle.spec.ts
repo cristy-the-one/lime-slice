@@ -134,6 +134,7 @@ test("one undo takes back a rotate and settle", async ({ page }) => {
   await field(page, "placeRx").press("Tab");
   await expect.poll(async () => (await rotation(page)).x).toBeCloseTo(5, 1);
   // A typed edit closes its undo step 280 ms after the last change; the drag is a step of its own.
+  // Kept: the app publishes no signal when a typed edit's undo step closes (the settle timer in app/history.ts).
   await page.waitForTimeout(450);
   await page.locator("#settleOn").check();
   await holdRing(page, "x", -1);

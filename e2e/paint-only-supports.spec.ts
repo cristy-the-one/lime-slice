@@ -4,6 +4,7 @@ import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
 import { DEFAULT_PRESET } from "../src/presets.ts";
 import { expectSupports, setSupports } from "./supports";
+import { settled } from "./settle";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
 
@@ -87,6 +88,7 @@ test("Supports is one control with Off, Automatic and Painted only, and Painted 
   await expect(group(page).locator("#sangle")).toHaveValue("45");
   await expect.poll(() => bodies.length).toBe(before + 1);
   await expect(page.locator("#slice")).toBeEnabled();
+  // Kept: proves an absence (no duplicate refresh), so a second request gets time to show up.
   await page.waitForTimeout(500);
   expect(bodies.length, "one refresh, no duplicate").toBe(before + 1);
   const again = bodies[before] as Record<string, unknown>;
@@ -126,7 +128,9 @@ test("an Enforce stroke while Supports is Off switches to Painted only, and one 
   await page.goto("/");
   await autoSliceOff(page);
   await loadSample(page, "lime_hull.stl");
-  await page.waitForTimeout(400);
+  // The view frames the new part before the clicks aim at its middle.
+  await expect(page.locator("#prepare")).toHaveAttribute("data-framed", /\d/);
+  await settled(page);
   await expectSupports(page, "off");
   await page.locator('#toolRail [data-tool="paint"]').click();
   const canvas = page.locator("#prepare");
@@ -138,7 +142,7 @@ test("an Enforce stroke while Supports is Off switches to Painted only, and one 
   await page.mouse.click(at.x, at.y);
   await expect(canvas).toHaveAttribute("data-paint-disks", "1");
   await expectSupports(page, "off");
-  await page.waitForTimeout(400);
+  // A brush stroke is its own undo step (beginEdit/flushEdit), and undo lands any settling edit first: no pauses.
 
   await page.locator('#paintBar [data-kind="enforce"]').click();
   await page.mouse.click(at.x + 6, at.y);
@@ -149,7 +153,6 @@ test("an Enforce stroke while Supports is Off switches to Painted only, and one 
   expect(sent).toMatchObject({ supports: true, supportSource: "paint" });
   expect(sent.supportPaint).toHaveLength(2);
 
-  await page.waitForTimeout(400);
   await page.keyboard.press("Control+z");
   await expect(canvas).toHaveAttribute("data-paint-disks", "1");
   await expectSupports(page, "off");
@@ -157,11 +160,11 @@ test("an Enforce stroke while Supports is Off switches to Painted only, and one 
 
   // Enforce paint with Automatic already on changes nothing.
   await setSupports(page, "auto");
-  await page.waitForTimeout(400);
   await page.getByRole("tab", { name: "Prepare", exact: true }).click();
   if (await page.locator("#paintBar").isHidden()) await page.locator('#toolRail [data-tool="paint"]').click();
   await page.locator('#paintBar [data-kind="enforce"]').click();
   // Opening results after the slice resizes the stage, so the earlier canvas point is stale.
+  await settled(page);
   const again = (await canvas.boundingBox())!;
   await page.mouse.click(again.x + again.width / 2 - 6, again.y + again.height * 0.45);
   await expect(canvas).toHaveAttribute("data-paint-disks", "2");

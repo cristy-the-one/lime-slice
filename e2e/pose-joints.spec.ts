@@ -6,6 +6,7 @@ import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import { memberPose, type Member } from "../src/assembly.ts";
 import { applyPose, type Affine } from "../src/model-space.ts";
+import { settled } from "./settle";
 
 interface TestObject { id: string; name: string; modelPose?: Affine; placement: unknown; [key: string]: unknown }
 interface TestDocument { objects: TestObject[]; assemblies: { members: Member[] }[]; [key: string]: unknown }
@@ -276,6 +277,7 @@ test("Joint reads a cylindrical hole from a solid and keeps its print placement"
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions, seatMm: 0 } }));
   await mockModelTree(page, { open: () => solid });
   await page.route("**/api/model/tree", async (route) => {
+    // Kept: test data, a slow engine's answer to open, not a wait on the page.
     if (route.request().postDataJSON()?.call === "open") await new Promise((resolve) => setTimeout(resolve, 350));
     await route.fallback();
   });
@@ -342,7 +344,7 @@ test("each Pose tool has its own icon and key, and the panel saves the pose as o
   await expect(save).toBeVisible();
   await save.click();
   await expect(page.locator("#toasts")).toContainText("a STEP assembly holds solids only");
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "pose-tools-step.png") });
 });
 

@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { settled } from "./settle";
 
 /**
  * Assemblies M11 (docs/plan-assemblies.md, section 4): the Place tool's "Part frame | Model frame" switch. It shows for
@@ -117,7 +118,7 @@ test("the Place tool's frame switch: members only, one Undo step, and Model draw
   await expect.poll(() => contextBox(page)).toBe("0.00,-50.00,0.00,30.00,-10.00,20.00");
   expect(await solidBox(page)).toBe("0.00,0.00,0.00,20.00,20.00,10.00");
   await expect(page.locator("#modelPositionOpen")).toHaveAttribute("aria-label", "Position: X 30 · Turn Z 90°. Its Model numbers are in its own frame. Opens Move.");
-  await page.waitForTimeout(500);
+  await settled(page);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.screenshot({ path: path.join(shots, "frame-switch-part.png") });
 
@@ -130,7 +131,7 @@ test("the Place tool's frame switch: members only, one Undo step, and Model draw
   await expect.poll(() => solidBox(page)).toBe("30.00,0.00,0.00,50.00,20.00,10.00");
   expect(await contextBox(page)).toBe("60.00,0.00,0.00,100.00,30.00,20.00");
   await expect(page.locator("#modelPositionOpen")).toHaveAttribute("aria-label", "Position: X 30 · Turn Z 90°. Its Model numbers are in model space. Opens Move.");
-  await page.waitForTimeout(500);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "frame-switch-model.png") });
 
   // The saved file holds what model_place {frame: "model"} writes: no frame key.
@@ -160,7 +161,6 @@ test("the Place tool's frame switch: members only, one Undo step, and Model draw
   await commit(page, "#poseMoveZ", 4);
   await page.locator("#tabModel").click();
   await expect.poll(() => solidBox(page)).toBe("30.00,0.00,4.00,50.00,20.00,14.00");
-  await page.waitForTimeout(500);
   await openMove(page);
   await page.keyboard.press("Control+z");
   await expect(pressed(page, "model")).toHaveAttribute("aria-pressed", "true");

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
+import { settled } from "./settle";
 
 type V = [number, number, number];
 
@@ -178,7 +179,7 @@ test("Enter coupon results… saves PETG Snug as measured, and the card reads Me
   await expect(page.locator("#modelPartResult-snug"), "reopening shows what was saved").toHaveValue("0.15");
   if ((await page.locator("#modelPartHowOpen").getAttribute("aria-expanded")) === "true") await page.locator("#modelPartHowOpen").click();
   await page.locator("#modelPartResultsSave").scrollIntoViewIfNeeded();
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "enter-results");
 });
 

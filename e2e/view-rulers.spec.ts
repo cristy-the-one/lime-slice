@@ -124,6 +124,7 @@ test("Measure turns it all off, a reload keeps that, and Shift+M brings it back"
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabPrepare").click();
+  // Kept: proves an absence (no callouts after the reload); the callouts would need this time to be drawn.
   await page.waitForTimeout(800);
   await expect(page.locator(".measure svg")).toHaveCount(0);
 

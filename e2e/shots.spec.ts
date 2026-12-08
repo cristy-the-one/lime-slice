@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { decodePaths, type PathColumns } from "../src/preview-wire";
 import { autoSliceOff } from "./auto-slice";
+import { previewStill, settled } from "./settle";
 
 function withLayerGcode(src: { gcode?: string; layers: { index: number; z: number; height: number; paths: PathColumns }[] }) {
   const body = structuredClone(src);
@@ -52,6 +53,7 @@ test("ui states from real slice fixtures", async ({ page }) => {
   );
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/slice", async (route) => {
+    // Kept: the mock's configurable delay simulates a slow engine; it is test data, not a wait.
     if (delay) await new Promise((r) => setTimeout(r, delay));
     const name = route.request().postDataJSON()?.filename as string;
     const src = name?.includes("hull") ? hull : cube;
@@ -69,7 +71,7 @@ test("ui states from real slice fixtures", async ({ page }) => {
   await page.getByRole("button", { name: "20 mm cube" }).click();
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await expect(page.locator("#prepareBody")).toBeVisible();
-  await page.waitForTimeout(400);
+  await settled(page);
   await shot(page, "p1-prepare.png");
   await page.locator("#left").screenshot({ path: path.join(out, "p1-profiles.png") });
   await page.keyboard.press("?");
@@ -116,7 +118,7 @@ test("ui states from real slice fixtures", async ({ page }) => {
   await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#theme").selectOption("light");
   await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = false; });
-  await page.waitForTimeout(150);
+  await settled(page);
   await shot(page, "p2-light-theme.png");
   await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#theme").selectOption("dark");
@@ -138,7 +140,7 @@ test("ui states from real slice fixtures", async ({ page }) => {
   await page.locator("#at").fill("10");
   await page.locator("#at").dispatchEvent("change");
   await page.getByRole("button", { name: "3D", exact: true }).click();
-  await page.waitForTimeout(400);
+  await previewStill(page);
   await page.locator("#view3d").screenshot({ path: path.join(out, "v3-07-region-blend-plane.png") });
 
   await page.getByRole("button", { name: /^Speed/ }).click();
@@ -147,7 +149,8 @@ test("ui states from real slice fixtures", async ({ page }) => {
   await acceptSheets(page);
   await page.getByRole("button", { name: "60 mm hull" }).click();
   // Loading a sample sends the app back to Prepare; under load that lands after a fast Preview click.
-  await page.waitForTimeout(1500);
+  await expect(page.locator("#objectList")).toContainText("lime_hull");
+  await expect(page.getByRole("tab", { name: "Prepare", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Preview", exact: true }).click();
   delay = 2500;
   await page.locator("#slice").click();
@@ -170,13 +173,13 @@ test("ui states from real slice fixtures", async ({ page }) => {
   await page.locator("#legend label", { hasText: "Travel" }).locator("input").check();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "2D", exact: true }).click();
-  await page.waitForTimeout(200);
+  await settled(page);
   await page.locator("#view").screenshot({ path: path.join(out, "v3-12-preview-2d.png") });
   await page.getByRole("button", { name: "Split", exact: true }).click();
-  await page.waitForTimeout(300);
+  await previewStill(page);
   await page.locator(".previews").screenshot({ path: path.join(out, "v3-17-split.png") });
   await page.getByRole("button", { name: "3D", exact: true }).click();
-  await page.waitForTimeout(400);
+  await previewStill(page);
   await page.locator("#view3d").screenshot({ path: path.join(out, "v3-13-preview-3d.png") });
 
   await page.locator('#toolRail [data-fly="flyFeatures"]').click();
@@ -190,7 +193,7 @@ test("ui states from real slice fixtures", async ({ page }) => {
   await page.locator("#timing").click();
 
   await page.setViewportSize({ width: 960, height: 800 });
-  await page.waitForTimeout(250);
+  await settled(page);
   await shot(page, "v3-16-narrow-960.png");
   await page.setViewportSize({ width: 1440, height: 900 });
 

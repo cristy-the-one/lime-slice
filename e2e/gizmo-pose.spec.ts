@@ -7,6 +7,7 @@ import { applyRigidPose, boundsOf, centeringShift, ID_MATRIX, placeMesh, rotX, r
 import { encodePaths } from "../src/preview-wire";
 import { placeText } from "./place";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const out = path.resolve("artifacts/gizmo-pose");
 fs.mkdirSync(out, { recursive: true });
@@ -127,7 +128,7 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
 
   const prepare = page.locator("#prepare");
   await prepare.hover();
-  await page.waitForTimeout(200);
+  await settled(page);
   const fit = await shotBox(page, "zoom-fit.png");
   expect(fit.gizmo, JSON.stringify(fit)).toBeGreaterThan(80);
   expect(fit.mesh).toBeGreaterThan(fit.gizmo);
@@ -161,7 +162,7 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
   const turn = box.height / 726.5;
   await page.mouse.move(box.x + box.width / 2 + 140 * turn, box.y + box.height / 2 - 30 * turn, { steps: 12 });
   await page.mouse.up();
-  await page.waitForTimeout(450);
+  await settled(page);
   const orbited = await shotBox(page, "orbit.png");
   expect(await placeText(page)).toBe(poseBeforeOrbit);
   expect(Math.abs(orbited.midX - zoomedOut.midX)).toBeLessThan(36);
@@ -217,7 +218,7 @@ async function wheel(page: Page, deltaY: number, times: number) {
   const box = (await page.locator("#prepare").boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   for (let i = 0; i < times; i++) await page.mouse.wheel(0, deltaY);
-  await page.waitForTimeout(280);
+  await settled(page);
 }
 
 async function drag(page: Page, x0: number, y0: number, x1: number, y1: number) {
@@ -225,7 +226,7 @@ async function drag(page: Page, x0: number, y0: number, x1: number, y1: number) 
   await page.mouse.down();
   await page.mouse.move(x1, y1, { steps: 18 });
   await page.mouse.up();
-  await page.waitForTimeout(180);
+  await settled(page);
 }
 
 async function shotBox(page: Page, name: string) {

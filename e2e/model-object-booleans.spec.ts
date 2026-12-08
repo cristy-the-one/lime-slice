@@ -4,6 +4,7 @@ import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type Built, type MockSolid, type TreeMock } from "./model-tree-mock";
 import { primitiveMesh, type PrimitiveSpec } from "../src/model-primitive";
 import { plateClick } from "./plate-rows";
+import { settled } from "./settle";
 
 type V = [number, number, number];
 
@@ -103,7 +104,7 @@ test("Boolean on an object: the other solid is picked by a click in the view, dr
   // E3. Reset view is in the rail's View menu.
   await page.locator("#modelLookOpen").click();
   await page.locator("#modelResetView").click({ modifiers: ["Shift"] });
-  await page.waitForTimeout(300);
+  await settled(page);
   const [gx, gy, gw, gh] = ((await canvas(page).getAttribute("data-context-screen")) ?? "").split(",").map(Number);
   const box = (await canvas(page).boundingBox())!;
   await page.mouse.click(box.x + gx! + gw! / 2, box.y + gy! + gh! / 2);
@@ -126,6 +127,7 @@ test("Boolean on an object: the other solid is picked by a click in the view, dr
   await page.locator("#modelKeepTool").check();
   await expect(readout(page)).toHaveText("Cut plate.step from Box 1; plate.step stays on the plate.");
   const asked = tree.of("probe").length;
+  // Kept: proves an absence (Keep asks the engine nothing); a probe needs time to be sent.
   await page.waitForTimeout(400);
   expect(tree.of("probe").length, "Keep changes no solid, so it asks the engine nothing").toBe(asked);
 

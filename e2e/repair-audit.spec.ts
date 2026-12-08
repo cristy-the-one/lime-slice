@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
+import { settled } from "./settle";
 import { autoSliceOff } from "./auto-slice";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -60,7 +61,7 @@ test.describe("compact repair line", () => {
     await expect(page.locator("#right")).toContainText("Repaired layers 1 Dropped chains 0");
     await page.locator("#compactTabs [data-tab=prepare]").click();
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    await page.waitForTimeout(250);
+    await settled(page);
     const box = await page.evaluate(() => {
       const rect = document.querySelector("#prepare")!.getBoundingClientRect();
       return { width: rect.width, height: rect.height, viewW: window.innerWidth, viewH: window.innerHeight };

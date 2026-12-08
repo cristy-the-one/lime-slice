@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 
 const shots = path.resolve("test-results/place-snap");
 fs.mkdirSync(shots, { recursive: true });
@@ -61,11 +62,11 @@ const snapOf = (page: Page) => page.locator("#prepare").getAttribute("data-snap"
 /** Select the cube and arm Move; the cube's body is the thing to drag. Returns where its middle is on the page. */
 async function armCube(page: Page): Promise<{ x: number; y: number }> {
   await page.locator("#viewPresets button").nth(0).click();
-  await page.waitForTimeout(1200);
+  await settled(page);
   const canvasBox = (await page.locator("#prepare").boundingBox())!;
   await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2);
   for (let i = 0; i < 4; i += 1) await page.mouse.wheel(0, 200);
-  await page.waitForTimeout(800);
+  await settled(page);
   const at = await greyCentre(page, "part");
   await page.locator("[data-plate-select='part']").click();
   await expect(page.locator("#prepare")).toHaveAttribute("data-plate-selected", "part");
@@ -135,6 +136,7 @@ test("Align to... centres on the other part, and one Undo puts it back", async (
   await expect(page.locator("#prepare")).toHaveAttribute("data-plate-selected", "part");
   const before = { x: await field(page, "#placeX"), y: await field(page, "#placeY") };
   await commit(page, "#placeY", 130);
+  // Kept: noteEdit's 280 ms gesture must land, or Align joins it and one Undo takes both back; no app signal says a step landed.
   await page.waitForTimeout(700);
   const lifted = { x: await field(page, "#placeX"), y: await field(page, "#placeY") };
 

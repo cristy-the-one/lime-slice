@@ -280,6 +280,7 @@ test("a typed distance replaces the live one, with Ctrl held through the drag, a
   await expect(hud, "Esc closes the box with Ctrl still down").toBeHidden();
   await page.mouse.up();
   await page.keyboard.up("Control");
+  // Kept: proves an absence (no apply after a cancelled drag); gives a wrong apply time to be sent.
   await page.waitForTimeout(300);
   expect(applied, "a cancelled drag applies nothing").toHaveLength(count);
 });
@@ -324,6 +325,7 @@ test("a pointer the system cancels mid-drag applies nothing", async ({ page }) =
   await page.mouse.up();
   await page.keyboard.up("Control");
   await expect(page.locator(".interact-hud input").first()).toBeHidden();
+  // Kept: proves an absence (the cancelled push is never applied); gives a wrong apply time to be sent.
   await page.waitForTimeout(400);
   expect(applied, "the cancelled push is not applied").toHaveLength(0);
   await expect(page.locator("#modelHistoryTree")).not.toContainText("Pull face");
@@ -339,12 +341,14 @@ test("after Undo, Tab and a double-click leave the undone pull alone", async ({ 
   await expect.poll(async () => height(page)).toBeCloseTo(20, 0);
   await page.locator("#model").hover({ position: { x: 4, y: 4 } });
   await page.keyboard.press("Tab");
+  // Kept: proves an absence (Tab neither reopens nor rebuilds the undone step); gives the box time to appear.
   await page.waitForTimeout(300);
   await expect(hud, "Tab does not reopen an undone step").toBeHidden();
   expect(tree.of("edit"), "the undone step is not rebuilt").toHaveLength(0);
 
   const again = await facePoint(page, (normal) => normal[2]! > 0.5);
   await page.mouse.dblclick(again.x, again.y);
+  // Kept: proves an absence (a double-click after Undo applies nothing); gives a wrong apply time to be sent.
   await page.waitForTimeout(400);
   expect(applied, "a double-click after Undo repeats nothing").toHaveLength(1);
   expect(await height(page)).toBeCloseTo(20, 0);
@@ -426,6 +430,7 @@ test("a push as deep as the part is refused in its own words, and nothing is app
   await page.mouse.up();
   await page.keyboard.up("Control");
   await expect(page.locator("#modelReadout")).toContainText("That push goes through the part: it is 20 mm deep there.");
+  // Kept: proves an absence (the refused push is not applied); gives a wrong apply time to be sent.
   await page.waitForTimeout(300);
   expect(applied, "the push through the part is not applied").toHaveLength(0);
   expect(await height(page)).toBeCloseTo(20, 0);
@@ -444,6 +449,7 @@ test("a drag that rests three times waits for each dry-run before it sends the n
       sent += 1;
       running += 1;
       most = Math.max(most, running);
+      // Kept: test data, a slow mocked dry-run (900 ms), so a second one sent too early would overlap it.
       await new Promise((resolve) => setTimeout(resolve, 900));
       running -= 1;
       return { ok: true };
@@ -459,8 +465,10 @@ test("a drag that rests three times waits for each dry-run before it sends the n
   await pressAndPull(page, top, 24);
   for (const px of [12, 24, 36]) {
     await page.mouse.move(top.x, top.y - 24 - px);
+    // Kept: each rest is shorter than one 900 ms dry-run; that overlap is what the test provokes.
     await page.waitForTimeout(400);
   }
+  // Kept: proves an absence (never two dry-runs at once); lets every queued dry-run run out first.
   await page.waitForTimeout(2000);
   await page.keyboard.press("Escape");
   await page.mouse.up();
@@ -501,6 +509,7 @@ test("with a section on, the half it hides is neither hovered nor picked", async
   await page.locator("#modelLookOpen").click();
   await page.mouse.move(top.x, top.y);
   await page.mouse.move(top.x + 1, top.y);
+  // Kept: proves an absence (no arrow on the hidden top); gives a wrong hover time to be drawn.
   await page.waitForTimeout(200);
   expect(await canvas.getAttribute("data-handles") ?? "", "no arrow on the hidden top").not.toContain("pull:");
   await page.mouse.click(top.x + 1, top.y);
@@ -581,6 +590,7 @@ test("while History edits a push, a face drag adds no step", async ({ page }) =>
   await page.mouse.down();
   for (let step = 8; step <= 80; step += 8) await page.mouse.move(side.x + step, side.y);
   await page.mouse.up();
+  // Kept: proves an absence (the drag during the edit applies nothing); gives a wrong apply time to be sent.
   await page.waitForTimeout(400);
   expect(applied, "the drag during the edit applied nothing").toHaveLength(count);
   await expect(page.locator("#modelEditHead")).toBeVisible();

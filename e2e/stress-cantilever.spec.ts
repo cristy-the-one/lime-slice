@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { facePoints, openStress, openStressModel } from "./stress-mock";
+import { settled } from "./settle";
 
 const SHOTS = "test-results/stress-heatmap";
 const CANTILEVER = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "sim-cantilever.json"), "utf8");
@@ -71,7 +72,7 @@ test("the cantilever example is painted on the part: red at the held end, blue a
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 460, box.y + 80, { steps: 12 });
   await page.mouse.up();
-  await page.waitForTimeout(2500);
+  await settled(page);
   faces = await facePoints(page);
   const left = faces.get(4);
   if (!left) throw new Error(`faces on screen: ${[...faces.keys()].join(" ")}`);
@@ -96,7 +97,7 @@ test("the cantilever example is painted on the part: red at the held end, blue a
   expect(Math.abs(peak / SIGMA - 1), `legend "${text}" against P L c / I = ${SIGMA} MPa`).toBeLessThanOrEqual(0.05);
   await expect(page.locator("#stressDeform"), "the deformed shape is opt-in").not.toBeChecked();
 
-  await page.waitForTimeout(500);
+  await settled(page);
   const png = await page.screenshot({ path: `${SHOTS}/cantilever.png` });
   faces = await facePoints(page);
   const top = [...faces.values()].find((at) => at.normal[2]! > 0.5)!;
@@ -160,6 +161,6 @@ test("a load the bed takes is not drawn as a shape: the panel says what is missi
   await expect(page.locator("#model"), "the part stays as it is, with its hold and load").toHaveAttribute("data-stress-solid", "shown");
   await expect(page.locator("#stressLegend")).toBeHidden();
   await expect(page.locator("#stressField")).toBeHidden();
-  await page.waitForTimeout(500);
+  await settled(page);
   await page.screenshot({ path: `${SHOTS}/nothing-to-show.png` });
 });

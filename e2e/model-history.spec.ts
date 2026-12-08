@@ -61,6 +61,7 @@ async function slowGoto(page: Page, node: number, ms = 900) {
     const body = route.request().postDataJSON() as Body;
     if (body.call !== "goto" || body.node !== node) return route.fallback();
     seen.asked += 1;
+    // Kept: test data, a slow engine's answer to the jump, not a wait on the page.
     await new Promise((resolve) => setTimeout(resolve, ms));
     await route.fallback();
     seen.answered += 1;

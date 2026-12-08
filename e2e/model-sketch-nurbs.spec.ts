@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree } from "./model-tree-mock";
+import { settled } from "./settle";
 import { evalNurbsCurve2D } from "../src/modeling/nurbs-eval.ts";
 import { nurbsSegmentCurve } from "../src/sketch/nurbs-seg.ts";
 
@@ -68,20 +69,19 @@ type Frame = { o: Screen; u: Screen; v: Screen };
 /** Where the plane's origin and 10 mm along its X and Y are on screen, once the view has settled. */
 async function sketchFrame(page: Page): Promise<Frame> {
   const canvas = page.locator("#model");
+  await settled(page);
   let last = "";
-  for (let i = 0; i < 60; i += 1) {
+  await expect.poll(async () => {
     const now = (await canvas.getAttribute("data-sketch-frame")) ?? "";
-    if (now && now === last) {
-      const [o, u, v] = now.split(" ").map((pair) => {
-        const [x, y] = pair.split(",").map(Number);
-        return { x: x!, y: y! };
-      });
-      return { o: o!, u: u!, v: v! };
-    }
+    const same = now !== "" && now === last;
     last = now;
-    await page.waitForTimeout(80);
-  }
-  throw new Error(`the plane frame did not settle: ${last}`);
+    return same;
+  }, { message: "the plane frame settles" }).toBe(true);
+  const [o, u, v] = last.split(" ").map((pair) => {
+    const [x, y] = pair.split(",").map(Number);
+    return { x: x!, y: y! };
+  });
+  return { o: o!, u: u!, v: v! };
 }
 
 const spot = (frame: Frame, u: number, v: number): Screen => ({

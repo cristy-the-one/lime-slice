@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+import { settled } from "./settle";
 
 /**
  * Assemblies M7 (docs/plan-assemblies.md, section 6, D5 and D11). Two solids assembled on one spot share volume by the mesh;
@@ -79,7 +80,7 @@ test("Measure gives a crossing pair its common volume, and a sliver reads as a t
   expect(asked.some((op) => op.kind === "join" && op.op === "common" && op.keepTool === true), "the kernel was asked for a join common, nothing applied").toBe(true);
   expect(tree.of("apply"), "Measure applies nothing").toHaveLength(0);
   await page.evaluate(() => document.querySelector("#toasts")?.replaceChildren());
-  await page.waitForTimeout(300);
+  await settled(page);
   await page.screenshot({ path: path.join(shots, "assembly-measured.png") });
 
   // Moved by 0.1 mm the pair is measured afresh; the kernel now finds a sliver, so it is a touch.

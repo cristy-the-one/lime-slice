@@ -57,7 +57,6 @@ test("a saved band writes the filament nozzle temperature", async ({ page }) => 
 
   await page.locator("#tempchosen").fill("215");
   await page.locator("#tempchosen").blur();
-  await page.waitForTimeout(400);
   await page.locator("#tempapply").click();
   await page.locator("#calibrateClose").click();
   await expect(page.locator("#machineTemps")).toHaveText("Nozzle 215 °C · bed 60 °C");

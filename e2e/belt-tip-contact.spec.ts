@@ -7,6 +7,7 @@ import { lipBoxStl, tipContacts } from "./belt-lipbox";
 import { serveSliceJob } from "./serve-job";
 import { setSupports } from "./supports";
 import type { Vec3 } from "../src/preview-geom";
+import { previewStill } from "./settle";
 
 /**
  * On a 45° belt the layers lean, so the preview hangs each bead along the tilted layer normal.
@@ -57,9 +58,9 @@ async function shootFromBelow(page: Page, name: string) {
   await page.mouse.down();
   await page.mouse.move(cx + 150, cy - 420, { steps: 25 });
   await page.mouse.up();
-  await page.waitForTimeout(2000);
+  await previewStill(page);
   for (let i = 0; i < 22; i++) await page.mouse.wheel(0, -300);
-  await page.waitForTimeout(2500);
+  await previewStill(page);
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 

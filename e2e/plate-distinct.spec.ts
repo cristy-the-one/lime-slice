@@ -368,6 +368,7 @@ test("Shift+drop reads STEP at the chord on screen, and a late preview after rep
   const replied = page.waitForResponse((response) => response.url().includes("/api/mesh") && response.request().postDataJSON()?.filename === "late.step");
   releaseMesh();
   await replied;
+  // Kept: proves an absence (the late reply adds no object); a wrong add needs this time to show.
   await page.waitForTimeout(100);
   await expect(page.locator("[data-plate-id]")).toHaveCount(1);
   await expect(page.locator("#objectList")).toContainText("bridge_span.stl");

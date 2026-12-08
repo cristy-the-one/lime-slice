@@ -8,6 +8,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
+import { settled } from "./settle";
 import { solveAssembly, type Member } from "../src/assembly.ts";
 import type { Affine } from "../src/model-space.ts";
 
@@ -149,7 +150,7 @@ test("hole snap and a coaxial pin close both can-press loops, and the lever drag
     }, { point: `${id}:${at.join(",")}`, look: echoed });
     await expect(canvas).toHaveAttribute("data-camera-from", echoed);
     // The orbit control eases onto the new view. Read the point again once it has stopped, or the click lands on whatever drifted under the pixel.
-    await page.waitForTimeout(700);
+    await settled(page);
     await canvas.evaluate((el, point) => { delete el.dataset.projected; el.dataset.projectLocal = point; }, `${id}:${at.join(",")}`);
     await expect(canvas).toHaveAttribute("data-projected", new RegExp(`(?:^| )${id}:`));
     const row = (await canvas.getAttribute("data-projected"))!.split(" ").find((part) => part.startsWith(`${id}:`))!;

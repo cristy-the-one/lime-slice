@@ -228,6 +228,7 @@ test("a slow Move drag, with the pointer resting mid-way, is still one step", as
   await page.mouse.down();
   const k = solid.w / 20;
   await page.mouse.move(solid.cx + 6 * k, solid.cy, { steps: 4 });
+  // Kept: the rest mid-drag is what the test proves; it outlasts the 280 ms window that closes an undo step.
   await page.waitForTimeout(500);
   await page.mouse.move(solid.cx + 12 * k, solid.cy - 3 * k, { steps: 4 });
   await page.mouse.up();

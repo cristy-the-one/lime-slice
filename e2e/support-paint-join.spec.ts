@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
+import { settled } from "./settle";
 import { expectSupports, setSupports } from "./supports";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
@@ -34,7 +35,7 @@ test("fill between paint dabs shows with supports, is on by default, and is sent
   await page.locator("#levelPick").selectOption("advanced");
   await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="lime_hull.stl"]')?.click());
   await expect(page.locator("#slice")).toBeEnabled();
-  await page.waitForTimeout(400);
+  await settled(page);
 
   const box = page.locator("#paintjoin");
   await expectSupports(page, "off");
@@ -52,7 +53,6 @@ test("fill between paint dabs shows with supports, is on by default, and is sent
   await page.locator('#paintBar [data-kind="enforce"]').click();
   await page.mouse.click(at.x + at.width / 2, at.y + at.height * 0.45);
   await expect(canvas).toHaveAttribute("data-paint-disks", "1");
-  await page.waitForTimeout(400);
   const painted = await sliceOnce(page, bodies);
   expect(painted).toMatchObject({ supports: true, supportPaintJoin: true });
   expect(painted.supportPaint).toHaveLength(1);
