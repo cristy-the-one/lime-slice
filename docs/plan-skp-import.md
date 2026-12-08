@@ -1,7 +1,7 @@
 # Plan: open SketchUp files
 
-Status: plan, for review. Written 2026-12-08 against `main` at `fff48052` (the merge of #1015). Docs only: no code,
-no tests and no version bump with this plan.
+Status: approved 2026-12-08 (section 11). Written 2026-12-08 against `main` at `fff48052` (the merge of #1015).
+Milestone 1 (the engine read) is built; its results and where it departs from this plan are in section 13.
 
 ## Why
 
@@ -478,10 +478,75 @@ Out of scope, possible later:
 - Which port is right where they disagree (`Untitled.skp`: 10 % of triangles, 3 % of area). Needs SketchUp.
 - Any `.skp` larger than 14.8 MB, and any real architectural file of tens or hundreds of megabytes. The spike had none
   whose licence allows use.
-- What the slicer does with a reversed face inside a closed part (milestone 1 measures it).
+- ~~What the slicer does with a reversed face inside a closed part~~: measured in milestone 1 (section 13).
 - The 200-part cut-off: a guess, not measured against the object list.
 - The time to sew a part's faces in OCCT (milestone 5).
 - OpenSKP's behaviour on hostile files beyond its own fuzz job; Lime's `catch_unwind` and the triangle limit are the
   guard. The Rust port has no `unsafe`, which was checked; that it never panics was not.
 - How fast the Rust port's results change between releases: it is one month old. The fixture tests pin our numbers so an
   upgrade that changes them is seen.
+
+## 13. Milestone 1: results and departures
+
+Built on `claude/skp-import-m1` from `main` at `ce3b7e3b`. Measured on this machine (Windows 11, rustc 1.88,
+`CARGO_BUILD_JOBS=4`) on 2026-12-08.
+
+### What landed
+
+- `openskp` as a git dependency of `lime-slice-core`, pinned to `fe47a096` (`v1.8.0`), in `Cargo.lock`. It is the
+  workspace's first git dependency. CI fetches it from GitHub like a crates.io crate (no job builds `--offline`), and
+  `Swatinem/rust-cache` keeps `~/.cargo/git` with the registry. The licence gate (`cargo tree -p lime-mcp-engine`)
+  reads it as `MIT`.
+- `lime_slice_core::load_skp(filename, bytes, &SkpOptions) -> Result<SkpImport, SkpError>`
+  (`crates/lime-slice-core/src/skp.rs`). Options: `pieces` (default true), `hidden_tags`, a `cancel` flag
+  (`Arc<AtomicBool>`) and a `progress` callback (OpenSKP's stages, then "part n of m"). Each `SkpPart` carries its
+  binary STL bytes (millimetres, SketchUp's frame, Z up), `triangles`, `open_edges`, `turned_faces`,
+  `unturnable_pieces` and `encloses_nothing`. The import carries `sketchup`, `units`, `parts_in_file`, `joined`,
+  `placed_triangles`, `turned_faces`, `left_out` (`hidden`, `hidden_tags`, `loose_lines`, `back_sides`, `images`,
+  `textures`), `materials` and `unread_root_entities`. `SkpError` is `TooManyTriangles`, `NoFaces`, `Unreadable` or
+  `Cancelled`, each with its sentence and a `code()` for the MCP (`too-many-triangles`, ...). The whole call runs inside
+  `catch_unwind`. The STL bytes are not serialized (`#[serde(skip)]`): milestone 2 picks how they reach the window.
+- `third_party/openskp/LICENSE` and `NOTICE.md`. `src-tauri/tauri.conf.json` bundles the folder as
+  `licenses/openskp/`, so every installer carries it (the release builds merge `tauri.occt.json` and the others into
+  that base config), and `release.yml`'s `.deb` check looks for both files.
+- Five fixtures in `crates/lime-slice-core/tests/fixtures/skp/`, 44 kB together, written by
+  `tools/gen_skp_fixtures.mjs` with `openskp@1.8.0` (an exact devDependency, never shipped): `parts_classic.skp`
+  (SketchUp 2017 format), `parts_vff.skp` (2021+ format), `tagged_faces.skp`, `flat_plan.skp`, `nested.skp`.
+- The tests (`tests/suite/skp_import.rs`, 13, and 4 unit tests in `skp.rs`): every item of section 9's Rust list,
+  plus hidden tags brought in, 201 groups joined into one part, a file of lines refused, the cancel flag, progress, and
+  the back-side count against `build_scene`'s.
+
+### Measurements
+
+| What | Result |
+|---|---|
+| Reversed face, sliced (`parts_vff.skp`'s box with its +X face inward; Speed, 0.2 mm, 0.45 mm line) | As drawn: 100 layers, **every one repaired** by the slicer's contour mending, and the "mesh-repair" warning. Toolpaths the same as the turned box: 1,867 extrusion moves, E 803.806 mm. Turned: no repair, no warning, identical to a plain 20 mm cube at the same place. So turning on import changes no toolpath on a closed box; it removes a repair on every layer and the warning the person would see. |
+| The nesting bomb (22 levels, 2^23 placed triangles) | Refused before building, with the exact count 8,388,608: **0.4 to 0.6 ms** (release) for the 23 kB classic file the test writes with OpenSKP's Rust writer; **0.6 to 1.0 ms** for a 7.9 kB 2021+ file from the npm writer (not committed); 3.8 ms in the test profile, where OpenSKP is unoptimised. |
+| The fixtures | 0.5 to 1.0 ms each, release. |
+| One part of 1,000,000 triangles (a 10,000-face grid placed 50 times in one group, 2.4 MB) | 0.9 s, parse (0.15 to 0.27 s) included. The first version took 2.8 s; triangulating each face once per definition and matching edges by sorting brought it down. |
+| Build time, `cargo build --release -p lime-slice-core --lib` after `cargo clean -p` | Wall clock 73 s before, 69 s after: within noise. OpenSKP compiles in 26 s on a parallel job while `lime-slice-core` (65 to 73 s) is the critical path. |
+| Binary growth | A release program that reads STL only is 2,341,888 bytes; the same program also calling `load_skp` is 3,420,672: **+1.03 MiB** (Windows, thin LTO). This is what milestone 2 adds to the app and milestone 3 to the MCP engine. Nothing calls `load_skp` yet, so this milestone's installers do not grow. |
+| Agreement with OpenSKP's scene builder | Every fixture, hidden tags brought in: the same front-side triangle count, the same area (within 1e-4), the same count before building, and Lime's `back_sides` equal to the scene's back copies. |
+
+### Where milestone 1 departs from or adds to the plan
+
+- **Names are made unique within the file** ("Leg", "Leg 2") in the engine, so the MCP and the window get the same
+  names; the window's `unusedName` then only has to clear names already on the plate.
+- **"Encloses nothing" means every connected piece lies in one plane** (within 1 µm). A lone face, a floor plan and a
+  set of flat sheets are caught. A bent open sheet (an L of two faces, a terrain) is not: it comes in as an ordinary
+  part with open edges, and Close holes or Don't print is the person's call.
+- **A loose line** is one edge with no face, and an arc or a circle drawn as lines counts once (OpenSKP's
+  `loose_edge_runs`). The plan's "1 loose line" fixture is a single segment.
+- **Hidden and hidden-tag counts are per placed occurrence**: a hidden face inside a component placed four times counts
+  four.
+- **An open piece is turned the way most of its area already faced**; a closed piece outward. A piece whose faces cannot
+  agree is left as drawn and counted in `unturnable_pieces`.
+- **The bomb file in the test is 23 kB, not 7 kB**: the Rust writer writes classic files only (section 2). The 7.9 kB
+  2021+ version was measured separately (above).
+- **A parse error's sentence keeps OpenSKP's own message** after the stage and record: "SketchUp file could not be
+  read at tlv_walk, record 1,203 of 5,881 (…)." A component that holds itself, or nesting over 256 deep, is refused as
+  unreadable.
+- **The placed-triangle count** takes `n + 2h - 2` triangles for a face of `n` corners and `h` holes, without
+  triangulating. It equalled OpenSKP's triangulation on every fixture.
+- **Corners are welded at 1 µm** before open edges are counted and faces turned, as `edgeReport` does; triangles that
+  weld to a line are dropped.

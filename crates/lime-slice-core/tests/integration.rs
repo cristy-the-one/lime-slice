@@ -73,6 +73,8 @@ mod seam;
 mod seam_paint;
 #[path = "suite/short_bridges.rs"]
 mod short_bridges;
+#[path = "suite/skp_import.rs"]
+mod skp_import;
 #[path = "suite/slice_beads.rs"]
 mod slice_beads;
 #[path = "suite/slice_cache.rs"]

@@ -21,6 +21,7 @@ mod progress;
 mod reinforcement;
 mod slice;
 mod reply_parts;
+mod skp;
 mod slice_cache;
 mod step;
 mod strategy;
@@ -64,6 +65,10 @@ pub use slice::{
     SurfacePattern, VelocityCap, VolumeKind,
 };
 pub use reply_parts::{take_reply_part, PART_BYTES};
+pub use skp::{
+    load_skp, SkpError, SkpImport, SkpLeftOut, SkpOptions, SkpPart, SkpProgress, SKP_PART_LIMIT,
+    SKP_TRIANGLE_LIMIT,
+};
 pub use slice_cache::{slice_payload, slice_payload_watched, SliceCache};
 pub use step::{
     load_step, load_step_timed, resolve_step_tolerance, set_step_mesher, StepMesher, StepTimings, STEP_TOLERANCE_DEFAULT_MM,
