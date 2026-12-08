@@ -1,0 +1,35 @@
+name: Platforms
+
+# Every Windows and macOS job of ci.yml with every test in it: "OCCT dynamic link" (Windows, macOS) and
+# "MCP server" (Windows, macOS). A pull request runs only what its change can affect on those platforms
+# (tools/ci/what-changed.mjs); this workflow runs the rest every night on main, so nothing taken off pull requests
+# goes untested for more than a day, and the runners' new compilers and SDKs are met within a day.
+#
+# The jobs are ci.yml's own (called with `platforms: true`), not a copy. A failure turns this run red; how the owner
+# is told of a red night is the owner's choice (docs/ci-timings.md section 5).
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  # A pull request that changes this file or what decides the split runs it once before merging (a schedule and a
+  # manual run use the default branch's copy).
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/platforms.yml
+      - tools/ci/what-changed.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  platforms:
+    name: Platforms
+    uses: ./.github/workflows/ci.yml
+    with:
+      platforms: true
+    # ci.yml's gate job reads its own run's jobs (actions: read); it is skipped here, but a called workflow may not
+    # ask for more than its caller grants.
+    permissions:
+      contents: read
+      actions: read

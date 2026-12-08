@@ -11,12 +11,24 @@
  *   - `macos`:   macOS-relevant native/engine/build changes (`occt-macos`, `mcp-macos`)
  *   - `recipes`: plugin corpus + zig `--opt` checks
  *   - `bump`:    version-bump-only change (handled externally via `tools/ci/bump-only.mjs`)
+ * and, for the Windows and macOS jobs (CI C4, docs/ci-timings.md section 5):
+ *   - `occt_windows` / `occt_macos`: the OCCT dynamic-link jobs. They run, in full, only when something they
+ *     compile or read changed: a workspace crate in the dependency graph of the packages they test (from
+ *     `cargo metadata`, see `occtCrateDirs`), a file those crates read from outside their folders, or the
+ *     build setup. Otherwise nothing they test can have changed, and they are skipped.
+ *   - `mcp_windows` / `mcp_macos`: the MCP server jobs on Windows and macOS.
+ *   - `mcp_full`: those jobs also run lust's heavy `--opt` checks (recipe-opt, the `--opt` plugin corpus) and
+ *     stage the Intel macOS lust package. Implies `recipes`.
+ *   - `full`: the Platforms workflow (`--full`): only the Windows and macOS jobs, every test in them.
  *
  * Safety rule: if in doubt, run. Unknown paths, failed diffs, Cargo/toolchain/CI/tools-ci
- * edits, and pushes to `main` (for any code change) run everything.
+ * edits, and pushes to `main` (for any code change) run everything. If `cargo metadata` fails,
+ * the OCCT jobs run whenever the Rust jobs do.
  *
  * Usage:
  *   node tools/ci/what-changed.mjs --base <sha> --head <sha> [--event pull_request|push|workflow_dispatch] [--github-output <path>] [--json]
+ *   node tools/ci/what-changed.mjs --files "<path> <path>..." [--event pull_request]   classify these paths as a PR would
+ *   node tools/ci/what-changed.mjs --full                                               the Platforms workflow
  */
 
 import { execFileSync } from "node:child_process";
@@ -40,6 +52,115 @@ export const RUST_EXTERNAL_INPUTS = [
   { match: (p) => p === "e2e/fixtures/sim-study-box.json", macos: false, recipes: false },
   { match: (p) => p.startsWith("samples/") && !isMarkdown(p), macos: true, recipes: false },
 ];
+
+/**
+ * The packages each OCCT dynamic-link job tests (`cargo test -p ...` in `.github/workflows/ci.yml`).
+ * Windows also runs `lime-model-load`'s `bundled_layout` and `step_import` tests through the loaded bridge.
+ */
+export const OCCT_TESTED_PACKAGES = {
+  windows: ["lime-model", "lime-model-occt", "lime-model-load"],
+  macos: ["lime-model", "lime-model-occt"],
+};
+
+/**
+ * Files outside those crates' folders that their code or tests read (include_bytes!, CARGO_MANIFEST_DIR joins).
+ * Audited 2026-12-08; what-changed.test.mjs re-scans the crates and fails on a new one that is missing here.
+ */
+export const OCCT_EXTERNAL_INPUTS = [
+  (p) => p.startsWith("public/fonts/model/"),
+  (p) => p.startsWith("samples/") && !isMarkdown(p),
+  (p) => p === "src/mesh-check.ts",
+  (p) => p === "mcp/fixtures/model-4.0.0-fillets.lime",
+  (p) => p === "mcp/fixtures/text-stroke-boxes-5.1.lime",
+  (p) => p.startsWith("crates/lime-slice-core/tests/fixtures/"),
+];
+
+/** Changes that can change any build or test on Windows and macOS: the toolchain, the OCCT build, CI itself. */
+function isPlatformBuildPath(p) {
+  return (
+    p === "Cargo.toml" ||
+    p === "Cargo.lock" ||
+    p.startsWith("rust-toolchain") ||
+    p.startsWith(".cargo/") ||
+    p.startsWith("tools/occt/") ||
+    p.startsWith("third_party/") ||
+    p === ".github/workflows/ci.yml" ||
+    p === ".github/workflows/platforms.yml" ||
+    p === "tools/ci/what-changed.mjs"
+  );
+}
+
+/**
+ * What lust's heavy checks on Windows and macOS (recipe-opt, the `--opt` plugin corpus, the Intel macOS
+ * package) build or run against: lust's and zig's pins, the engine and the native addon, the recipe runners,
+ * the recipe crate that recipes compile against, the corpus itself, and the release workflow that stages lust.
+ */
+function isMcpFullPath(p) {
+  return (
+    p.startsWith("tools/lust/") ||
+    p.startsWith("mcp/engine") ||
+    p.startsWith("mcp/native") ||
+    p === "mcp/recipe.ts" ||
+    p.startsWith("mcp/recipe-opt") ||
+    p.startsWith("mcp/plugin-corpus") ||
+    p.startsWith("mcp/fixtures/plugins/") ||
+    p.startsWith("crates/lime-mcp-engine/") ||
+    p.startsWith("crates/lime-recipe-runner/") ||
+    p.startsWith("crates/lime-recipe/") ||
+    p === ".github/workflows/release.yml" ||
+    p === ".github/workflows/ci.yml" ||
+    p === ".github/workflows/platforms.yml" ||
+    p === "tools/ci/what-changed.mjs"
+  );
+}
+
+/**
+ * The workspace folders (repo-relative, each ending in "/") of every crate a job compiles when it runs
+ * `cargo test -p <packages>`: each package, what it depends on (normal and build, transitively), and its
+ * dev-dependencies with what they depend on. A dependency's own dev-dependencies are not built, so they are
+ * not followed. `metadata` is `cargo metadata --no-deps --format-version 1`, where path dependencies carry
+ * `path`. Returns null when the metadata cannot be read; the OCCT jobs then run (fail closed).
+ */
+export function occtCrateDirs(metadata, packages) {
+  try {
+    const root = normPath(metadata.workspace_root).replace(/\/+$/, "");
+    const lowerRoot = root.toLowerCase();
+    const byName = new Map(metadata.packages.map((pkg) => [pkg.name, pkg]));
+    const dirs = new Set();
+    const rel = (abs) => {
+      const n = normPath(abs).replace(/\/+$/, "");
+      if (!n.toLowerCase().startsWith(`${lowerRoot}/`)) {
+        throw new Error(`${abs} is outside the repository`);
+      }
+      return `${n.slice(root.length + 1)}/`;
+    };
+    const seen = new Set();
+    const visit = (pkg) => {
+      if (seen.has(pkg.name)) return;
+      seen.add(pkg.name);
+      dirs.add(rel(normPath(pkg.manifest_path).replace(/\/Cargo\.toml$/, "")));
+      for (const dep of pkg.dependencies ?? []) {
+        if (dep.path && dep.kind !== "dev") follow(dep);
+      }
+    };
+    const follow = (dep) => {
+      const pkg = byName.get(dep.name);
+      if (pkg) visit(pkg);
+      else dirs.add(rel(dep.path)); // a path dependency outside the workspace members still counts
+    };
+    for (const name of packages) {
+      const pkg = byName.get(name);
+      if (!pkg) throw new Error(`package ${name} is not in the workspace`);
+      visit(pkg);
+      for (const dep of pkg.dependencies ?? []) {
+        if (dep.path && dep.kind === "dev") follow(dep);
+      }
+    }
+    return [...dirs].sort();
+  } catch {
+    return null;
+  }
+}
 
 function normPath(raw) {
   return String(raw ?? "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
@@ -149,7 +270,32 @@ function isFrontendConfigPath(p) {
  * @param {boolean} [opts.diffFailed] - True when `git diff` failed or `BASE` commit is missing.
  * @param {boolean} [opts.bumpOnly] - True when `tools/ci/bump-only.mjs` confirmed a version-bump-only diff.
  */
-export function classifyChanges({ files = [], eventName = "pull_request", diffFailed = false, bumpOnly = false } = {}) {
+export function classifyChanges({
+  files = [],
+  eventName = "pull_request",
+  diffFailed = false,
+  bumpOnly = false,
+  occtDirs = null,
+  full = false,
+} = {}) {
+  if (full) {
+    // The Platforms workflow: every Windows and macOS job with every test in it, and no Linux job.
+    return {
+      code: false,
+      rust: false,
+      mcp: false,
+      macos: false,
+      recipes: true,
+      bump: false,
+      occt_windows: true,
+      occt_macos: true,
+      mcp_windows: true,
+      mcp_macos: true,
+      mcp_full: true,
+      full: true,
+      reasons: ["full"],
+    };
+  }
   if (diffFailed || !Array.isArray(files)) {
     return {
       code: true,
@@ -158,6 +304,12 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
       macos: true,
       recipes: true,
       bump: false,
+      occt_windows: true,
+      occt_macos: true,
+      mcp_windows: true,
+      mcp_macos: true,
+      mcp_full: true,
+      full: false,
       reasons: ["diff-failed-or-missing-base"],
     };
   }
@@ -167,6 +319,10 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
   let mcp = false;
   let macos = false;
   let recipes = false;
+  let mcpFull = false;
+  // The OCCT dynamic-link jobs' crate folders; null (no graph) runs them whenever the Rust jobs run.
+  const occtWin = { changed: false, dirs: occtDirs?.windows ?? null };
+  const occtMac = { changed: false, dirs: occtDirs?.macos ?? null };
   const reasons = new Set();
 
   const paths = expandChangedPaths(files);
@@ -176,6 +332,20 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
 
     code = true;
     if (isRecipesPath(p)) recipes = true;
+    if (isMcpFullPath(p)) {
+      mcpFull = true;
+      reasons.add(`mcp-full:${p}`);
+    }
+    for (const [os, occt] of [["windows", occtWin], ["macos", occtMac]]) {
+      if (
+        isPlatformBuildPath(p) ||
+        OCCT_EXTERNAL_INPUTS.some((match) => match(p)) ||
+        (occt.dirs !== null && occt.dirs.some((dir) => p.startsWith(dir)))
+      ) {
+        occt.changed = true;
+        reasons.add(`occt-${os}:${p}`);
+      }
+    }
 
     // 1. Always-run-everything paths (Cargo, toolchain, CI, tools/ci, package manifests, etc.)
     if (isRunEverythingPath(p)) {
@@ -245,6 +415,9 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
     mcp = true;
     macos = true;
     recipes = true;
+    mcpFull = true;
+    occtWin.changed = true;
+    occtMac.changed = true;
     reasons.add(`unknown:${p}`);
   }
 
@@ -258,6 +431,12 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
       macos: false,
       recipes: false,
       bump: true,
+      occt_windows: false,
+      occt_macos: false,
+      mcp_windows: false,
+      mcp_macos: false,
+      mcp_full: false,
+      full: false,
       reasons: ["bump-only"],
     };
   }
@@ -273,8 +452,16 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
     mcp = true;
     macos = true;
     recipes = true;
+    mcpFull = true;
+    occtWin.changed = true;
+    occtMac.changed = true;
     reasons.add("event:workflow_dispatch");
   }
+
+  // The lust --opt checks run in the step that `recipes` turns on.
+  if (mcpFull) recipes = true;
+
+  const occtRuns = (occt) => occt.dirs === null || occt.changed;
 
   return {
     code,
@@ -283,6 +470,12 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
     macos,
     recipes,
     bump,
+    occt_windows: rust && occtRuns(occtWin),
+    occt_macos: rust && macos && occtRuns(occtMac),
+    mcp_windows: mcp,
+    mcp_macos: mcp && macos,
+    mcp_full: mcp && mcpFull,
+    full: false,
     reasons: [...reasons],
   };
 }
@@ -293,7 +486,7 @@ export function classifyChanges({ files = [], eventName = "pull_request", diffFa
  */
 export function skippedJobsFor(result) {
   const skipped = [];
-  if (!result.code) {
+  if (!result.code && !result.full) {
     return [
       "rust-tests",
       "rust-tests-occt",
@@ -312,17 +505,40 @@ export function skippedJobsFor(result) {
       "bench",
     ];
   }
-  if (!result.rust) {
-    skipped.push("rust-tests", "rust-tests-occt", "rust-clippy", "rust-tauri", "occt-windows", "occt-macos");
-  } else if (!result.macos) {
-    skipped.push("occt-macos");
-  }
-  if (!result.mcp) {
-    skipped.push("rust-mcp-occt", "rust-folded-occt", "rust-ribs-occt", "mcp", "mcp-windows", "mcp-macos");
-  } else if (!result.macos) {
-    skipped.push("mcp-macos");
-  }
+  // A result from before C4 has no platform flags: the platform jobs then ran with the Rust and MCP jobs.
+  const occtWindows = result.occt_windows ?? result.rust;
+  const occtMacos = result.occt_macos ?? (result.rust && result.macos);
+  const mcpWindows = result.mcp_windows ?? result.mcp;
+  const mcpMacos = result.mcp_macos ?? (result.mcp && result.macos);
+  if (!result.rust) skipped.push("rust-tests", "rust-tests-occt", "rust-clippy", "rust-tauri");
+  if (!occtWindows) skipped.push("occt-windows");
+  if (!occtMacos) skipped.push("occt-macos");
+  if (!result.mcp) skipped.push("rust-mcp-occt", "rust-folded-occt", "rust-ribs-occt", "mcp");
+  if (!mcpWindows) skipped.push("mcp-windows");
+  if (!mcpMacos) skipped.push("mcp-macos");
+  if (!result.code) skipped.push("ui", "smoke", "bench"); // the Platforms workflow
   return skipped;
+}
+
+/** The OCCT jobs' crate folders from `cargo metadata`, or null if cargo cannot say (they then run). */
+function readOcctDirs() {
+  let metadata;
+  try {
+    metadata = JSON.parse(
+      execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "inherit"],
+      }),
+    );
+  } catch (err) {
+    process.stderr.write(`what-changed: cargo metadata failed (${err.message}); the OCCT jobs run whenever Rust does\n`);
+    return null;
+  }
+  return {
+    windows: occtCrateDirs(metadata, OCCT_TESTED_PACKAGES.windows),
+    macos: occtCrateDirs(metadata, OCCT_TESTED_PACKAGES.macos),
+  };
 }
 
 function runCli() {
@@ -332,6 +548,8 @@ function runCli() {
   let eventName = process.env.GITHUB_EVENT_NAME || "pull_request";
   let githubOutput = "";
   let asJson = false;
+  let full = false;
+  let given = null;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -340,13 +558,21 @@ function runCli() {
     else if (a === "--event") eventName = args[++i] ?? eventName;
     else if (a === "--github-output") githubOutput = args[++i] ?? "";
     else if (a === "--json") asJson = true;
+    else if (a === "--full") full = true;
+    else if (a === "--files") given = (args[++i] ?? "").split(/\s+/).filter(Boolean);
   }
 
   let diffFailed = false;
   let files = [];
   let bumpOnly = false;
 
-  if (!base) {
+  if (full) {
+    // The Platforms workflow: no diff to read.
+  } else if (given) {
+    // Paths given by hand (a manual CI run's `changed` input): classified as they are, never a bump.
+    files = given;
+    diffFailed = files.length === 0;
+  } else if (!base) {
     diffFailed = true;
   } else {
     try {
@@ -362,7 +588,7 @@ function runCli() {
     }
   }
 
-  if (!diffFailed) {
+  if (!full && !given && !diffFailed) {
     const prelim = classifyChanges({ files, eventName: "pull_request", diffFailed: false, bumpOnly: false });
     if (prelim.code) {
       try {
@@ -376,7 +602,8 @@ function runCli() {
     }
   }
 
-  const result = classifyChanges({ files, eventName, diffFailed, bumpOnly });
+  const occtDirs = full || diffFailed ? null : readOcctDirs();
+  const result = classifyChanges({ files, eventName, diffFailed, bumpOnly, occtDirs, full });
 
   if (githubOutput) {
     const lines = [
@@ -386,15 +613,24 @@ function runCli() {
       `macos=${result.macos}`,
       `recipes=${result.recipes}`,
       `bump=${result.bump}`,
+      `occt_windows=${result.occt_windows}`,
+      `occt_macos=${result.occt_macos}`,
+      `mcp_windows=${result.mcp_windows}`,
+      `mcp_macos=${result.mcp_macos}`,
+      `mcp_full=${result.mcp_full}`,
+      `full=${result.full}`,
     ];
     appendFileSync(githubOutput, `${lines.join("\n")}\n`, "utf8");
   }
 
   if (asJson) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ ...result, occtDirs }, null, 2)}\n`);
   } else {
     process.stdout.write(
-      `Code changed: ${result.code}, Rust: ${result.rust}, MCP: ${result.mcp}, macOS-relevant: ${result.macos}, version bump only: ${result.bump}, plugin corpus: ${result.recipes}\n`,
+      `Code changed: ${result.code}, Rust: ${result.rust}, MCP: ${result.mcp}, macOS-relevant: ${result.macos}, version bump only: ${result.bump}, plugin corpus: ${result.recipes}\n` +
+        `Windows and macOS: OCCT link Windows ${result.occt_windows}, OCCT link macOS ${result.occt_macos}, MCP Windows ${result.mcp_windows}, MCP macOS ${result.mcp_macos}, lust --opt and Intel lust ${result.mcp_full}, full (Platforms) ${result.full}\n` +
+        `OCCT crate folders: Windows ${occtDirs?.windows?.join(" ") ?? "(unknown)"}; macOS ${occtDirs?.macos?.join(" ") ?? "(unknown)"}\n` +
+        `Reasons: ${result.reasons.join(" ") || "(none)"}\n`,
     );
   }
 }
