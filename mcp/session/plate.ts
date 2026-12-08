@@ -187,6 +187,11 @@ function install(this: Session, snap: PlateSnap): void {
       kept.objectSettings = { ...row.objectSettings };
       kept.platedNode = row.platedNode;
       kept.brep = row.brep;
+      // Open in Model gave this mesh part its solid; a step from before that has none, so its history goes too.
+      if (kept.sewnFromMesh && !row.brep && kept.tree) {
+        void this.closeTree(kept);
+        kept.solid = null;
+      }
       kept.sim = row.sim ? cloneStudy(row.sim) : undefined;
       next.push(kept);
     } else {

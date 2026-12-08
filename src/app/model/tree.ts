@@ -37,6 +37,7 @@ import { noteHeld, post, treeCall } from "./engine";
 import { exportSolid, putStep, stepFileName } from "./export";
 import { newObjectStep } from "./history";
 import { lookFor } from "./lifecycle";
+import { openMeshStep, takeOpenedNote } from "./open-mesh";
 import { noteParametersBuilt } from "./parameters";
 import { about, readout } from "./pick";
 import { swapStep } from "./plugins";
@@ -171,7 +172,9 @@ export async function openTree(mine: number, objectId: string, label: string, fr
   if (mine !== S.ticket || state.stage !== "model") return;
   S.open = { objectId, key: started.key, solid: started.parsed };
   lookFor(objectId);
-  present(started.parsed, `${about(started.parsed)} Pick a face or an edge.`);
+  // Open in Model says what the mesh became before the usual prompt.
+  const note = takeOpenedNote(objectId);
+  present(started.parsed, `${note ?? about(started.parsed)} Pick a face or an edge.`);
 }
 
 /**
@@ -274,7 +277,7 @@ export async function step(way: "undo" | "redo") {
     await S.sculptHistory.step(way);
     return;
   }
-  if (!S.busy && !S.jumping && !S.editing && !S.sketchRootEdit && (swapStep(way) || newObjectStep(way))) return;
+  if (!S.busy && !S.jumping && !S.editing && !S.sketchRootEdit && (swapStep(way) || newObjectStep(way) || openMeshStep(way))) return;
   const at = S.open;
   const tree = treeOf(at);
   const node = tree ? (way === "undo" ? undoNode(tree) : redoNode(tree)) : null;

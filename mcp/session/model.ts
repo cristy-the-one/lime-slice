@@ -47,6 +47,7 @@ import { featureSolidInModel } from "../../src/model-features.ts";
 import { ensureMeshes, noteTreeCall } from "./mesh-end.ts";
 import { eventLoopTurn } from "../animation-run.ts";
 import { modelMass } from "./mass.ts";
+import { openMesh } from "./open-mesh.ts";
 import { usuallyBought } from "../../src/bought-part.ts";
 import { boughtReply, setDontPrint } from "./plate.ts";
 import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, resolvePartRef, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName } from "./shared.ts";
@@ -93,6 +94,7 @@ const MODEL_TOOLS: Record<string, ObjectToolHandler> = {
   model_edit: (s, obj, input) => s.edit(obj, s.nodeOf(obj, input.node), input.op, input.probe === true),
   model_drop: (s, obj, input) => s.drop(obj, s.nodeOf(obj, input.node)),
   model_rename: (s, obj, input) => s.rename(obj, s.nodeOf(obj, input.node), String(input.label ?? "")),
+  model_open_mesh: (s, obj) => openMesh(s, obj),
   model_commit: (s, obj) => s.commit(obj),
   model_export_step: (s, obj, input) => {
     if (input.pieces === true && input.assembly === true) return refuse("conflicting-arguments", "Export the pieces or the assembly, not both.");

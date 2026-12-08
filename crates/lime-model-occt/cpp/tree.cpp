@@ -3765,6 +3765,56 @@ LimeShape* lime_tree_sew(
     }
 }
 
+/// Open in Model: a mesh's flat faces sewn as drawn (`build_sewn_flat_faces`). `report` takes 13 numbers: faces built,
+/// faces refused, faces sewn, shells, free edges, closed free loops, open free chains, solids, whether a closed result
+/// was not a valid solid, volume, and the build, sew and solid milliseconds.
+LimeShape* lime_tree_sew_flat_faces(
+    const double* points,
+    int point_count,
+    const int* loop_points,
+    const int* loop_sizes,
+    int loop_count,
+    const int* face_loops,
+    const double* normals,
+    int face_count,
+    double tolerance,
+    double* report,
+    char** error) {
+    try {
+        LIME_CATCH_FAULTS;
+        FlatFacesInput in;
+        in.points = points;
+        in.point_count = point_count;
+        in.loop_points = loop_points;
+        in.loop_sizes = loop_sizes;
+        in.loop_count = loop_count;
+        in.face_loops = face_loops;
+        in.normals = normals;
+        in.face_count = face_count;
+        SewnFacesReport made;
+        std::string message;
+        const TopoDS_Shape shape = build_sewn_flat_faces(in, tolerance, made, message);
+        if (report != nullptr) {
+            const double values[13] = {
+                double(made.faces_built), double(made.faces_refused), double(made.faces), double(made.shells),
+                double(made.free_edges), double(made.free_loops), double(made.free_chains), double(made.solids),
+                double(made.invalid_solid), made.volume, made.build_ms, made.sew_ms, made.solid_ms};
+            std::memcpy(report, values, sizeof(values));
+        }
+        if (shape.IsNull()) {
+            set_error(error, message.empty() ? "Open CASCADE could not sew these faces." : message);
+            return nullptr;
+        }
+        return hold(shape, made.volume).release();
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
 LimeShape* lime_tree_thicken(
     const LimeShape* from,
     double thickness,

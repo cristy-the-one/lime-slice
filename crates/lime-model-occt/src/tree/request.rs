@@ -27,6 +27,13 @@ pub(super) enum Request {
         data_b64: String,
         chord_mm: f64,
     },
+    /// Stateless, as `meshStep`: Open in Model. A mesh part's triangles (`positionsB64`, little-endian `f32`, nine a
+    /// triangle) grouped into flat faces and sewn as drawn: the engine's binary solid, a solid or a sheet, and its counts.
+    SewMesh {
+        positions_b64: String,
+        #[serde(default)]
+        tolerance_mm: Option<f64>,
+    },
     Capabilities,
     /// Stateless: a split to print's fit coupon, the plate and its pins each as a STEP file, which the app adds as it adds
     /// any STEP file. Owns no history.

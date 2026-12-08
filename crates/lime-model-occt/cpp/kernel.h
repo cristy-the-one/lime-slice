@@ -1094,6 +1094,44 @@ TopoDS_Shape build_sew(
     int& naked_after,
     std::string& error);
 
+/// Open in Model: a mesh's flat faces (`src/mesh_faces.rs`): every corner once, each loop as indices into them, each
+/// face's loop count (the outside first, then its holes) and unit normal.
+struct FlatFacesInput {
+    const double* points = nullptr;
+    int point_count = 0;
+    const int* loop_points = nullptr;
+    const int* loop_sizes = nullptr;
+    int loop_count = 0;
+    const int* face_loops = nullptr;
+    const double* normals = nullptr;
+    int face_count = 0;
+};
+
+/// What sewing a mesh's flat faces made, and how long each stage took.
+struct SewnFacesReport {
+    int faces_built = 0;
+    int faces_refused = 0;
+    int faces = 0;
+    int shells = 0;
+    int free_edges = 0;
+    int free_loops = 0;
+    int free_chains = 0;
+    int solids = 0;
+    int invalid_solid = 0;
+    double volume = 0.0;
+    double build_ms = 0.0;
+    double sew_ms = 0.0;
+    double solid_ms = 0.0;
+};
+
+/// Open in Model: build each flat face as a plane in its straight-edged loops and sew them within `tolerance`. A closed
+/// result is a solid per shell; one with free edges stays the sewn faces (a sheet). Nothing is filled.
+TopoDS_Shape build_sewn_flat_faces(
+    const FlatFacesInput& in,
+    double tolerance,
+    SewnFacesReport& report,
+    std::string& error);
+
 /// S4: Thicken an open surface/shell into a watertight solid (`direction`: 0 = normal, 1 = reverse, 2 = both).
 TopoDS_Shape build_thicken(
     const TopoDS_Shape& current,

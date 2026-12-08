@@ -292,6 +292,11 @@ export interface PlateObject {
    * The slicer never reads it: a Model solid's plate mesh is the kernel's mesh, not a re-read of a file.
    */
   brep?: Uint8Array;
+  /**
+   * model_open_mesh gave this mesh part its solid. Not part of an undo step: a plate_undo back to a step without `brep`
+   * closes the history opened from it, so the part is a mesh again.
+   */
+  sewnFromMesh?: true;
   /** Source-frame pivot. Absent for the bounds centre. */
   pivot?: Vec3;
   /** Parent link through pivots. Absent when the part is free. */

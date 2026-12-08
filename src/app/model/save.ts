@@ -261,13 +261,21 @@ export function releaseModelTrees() {
   if (S.open) refs.push({ id: S.open.objectId, key: S.open.key });
   const keep = reachableTrees(modelTrees, refs);
   const gone = closeOrder(modelTrees, [...modelTrees.keys()].filter((key) => !keep.has(key)));
-  for (const key of gone) {
-    modelTrees.delete(key);
-    seeds.delete(key);
-    unopened.delete(key);
-    seedNotes.delete(key);
-    engineHeld.delete(key);
-    forgetShown(key);
-  }
+  for (const key of gone) dropTree(key);
   void closeInEngine(gone);
+}
+
+function dropTree(key: string) {
+  modelTrees.delete(key);
+  seeds.delete(key);
+  unopened.delete(key);
+  seedNotes.delete(key);
+  engineHeld.delete(key);
+  forgetShown(key);
+}
+
+/** One tree no step needs any more (Open in Model undone): it goes here and in the engine. */
+export function forgetTree(key: string) {
+  dropTree(key);
+  void closeInEngine([key]);
 }

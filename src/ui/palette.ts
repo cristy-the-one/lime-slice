@@ -555,6 +555,11 @@ export function runCommand(id: string) {
     case "model-split-print":
       withModel((model) => model.openSplitPrint());
       return;
+    case "model-open-mesh":
+      // From any stage: Model shows the part, then sews it.
+      if (state.stage !== "model") setStage("model");
+      withModel((model) => void model.openMeshInModel());
+      return;
     case "model-transition":
       withModel((model) => model.openTransitionCard());
       return;

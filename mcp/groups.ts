@@ -14,7 +14,7 @@ export const TOOL_GROUPS: Record<string, { holds: string; tools: string[] }> = {
     tools: [
       "solid_new", "model_describe", "faces_find", "edges_find", "workplane_set", "workplane_print_up", "assembly_merge", "model_probe",
       "surface_at", "section", "model_check", "model_apply", "model_apply_batch", "model_build", "recipe_run", "nugget", "model_define", "model_anchors", "model_params",
-      "model_history", "model_goto", "model_undo", "model_redo", "model_edit", "model_rename", "model_drop", "model_commit",
+      "model_history", "model_goto", "model_undo", "model_redo", "model_edit", "model_rename", "model_drop", "model_open_mesh", "model_commit",
       "measure", "model_mass",
     ],
   },

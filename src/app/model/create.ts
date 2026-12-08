@@ -38,6 +38,7 @@ import { commitModel } from "./commit";
 import { post } from "./engine";
 import { stlName } from "./geometry";
 import { noteMadeObject } from "./history";
+import { syncOpenMeshButton } from "./open-mesh";
 import { about, readout } from "./pick";
 import { forgetPlaceSteps } from "./place";
 import type { Opened } from "./shared";
@@ -196,8 +197,12 @@ export function showEmpty(mesh: boolean, meshStep = false) {
   const title = document.querySelector("#modelEmptyTitle");
   const text = document.querySelector("#modelEmptyText");
   if (title) title.textContent = mesh ? "This object is a mesh" : "No solid open";
-  if (text && meshStep) text.textContent = "This STEP file holds a mesh with open edges, not a solid. Model edits solids. Start a new solid from a primitive, or add a STEP file of a solid.";
-  else if (text) text.textContent = mesh ? "Model edits STEP solids. Start a new solid from a primitive, or add a STEP file." : "Start a solid from a primitive, or open a STEP file.";
+  if (text && meshStep) text.textContent = "This STEP file holds a mesh with open edges, not a solid. Open in Model sews its flat faces as drawn: a sheet where it is open. Or start a new solid from a primitive.";
+  else if (text) text.textContent = mesh ? "Model edits solids. Open in Model sews this mesh's flat faces as drawn: a solid where it closes, a sheet where it is open. Or start a new solid from a primitive." : "Start a solid from a primitive, or open a STEP file.";
+  // On a mesh, Open in Model is the card's first action; with nothing selected, New solid is.
+  document.querySelector("#modelEmptyOpenMesh")?.classList.toggle("primary", mesh);
+  document.querySelector("#modelEmptyNew")?.classList.toggle("primary", !mesh);
+  syncOpenMeshButton();
   const fileButton = document.querySelector("#modelEmptyOpen");
   if (fileButton) fileButton.textContent = state.plate.objects.length > 0 ? "Add a file" : "Open a file";
   if (card) card.hidden = false;

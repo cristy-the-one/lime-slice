@@ -752,6 +752,21 @@ extern "C" {
         out_naked: *mut c_int,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
+    /// Open in Model: `report` has room for 13 numbers (`cpp/tree.cpp`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lime_tree_sew_flat_faces(
+        points: *const f64,
+        point_count: c_int,
+        loop_points: *const c_int,
+        loop_sizes: *const c_int,
+        loop_count: c_int,
+        face_loops: *const c_int,
+        normals: *const f64,
+        face_count: c_int,
+        tolerance: f64,
+        report: *mut f64,
+        error: *mut *mut c_char,
+    ) -> *mut RawShape;
     pub(super) fn lime_tree_thicken(
         from: *const RawShape,
         thickness: f64,

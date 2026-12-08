@@ -798,6 +798,8 @@ const BODY = `
               <p class="model-empty-title" id="modelEmptyTitle">No solid open</p>
               <p class="model-empty-text" id="modelEmptyText">Start a solid from a primitive, or open a STEP file.</p>
               <div class="model-empty-actions">
+                <!-- --- Open in Model (docs/plan-skp-import.md, milestone 5): its one home. Disabled with the reason when the selection is not a mesh part. --- -->
+                <button class="btn" id="modelEmptyOpenMesh" type="button" data-command="model-open-mesh">Open in Model</button>
                 <button class="btn primary" id="modelEmptyNew" type="button">New solid</button>
                 <button class="btn" id="modelEmptyOpen" type="button">Open a file</button>
                 <!-- --- S2 sketch --- an empty plate sketches on the bed. -->

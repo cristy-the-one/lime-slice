@@ -341,6 +341,8 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   "#measureField": ["prepare", "preview", "gcode"],
   "#modelToolMeasure": ["model"],
   "#modelToolNew": ["model"],
+  // Open in Model: the mesh card's first button, shown while Model has no solid open.
+  "#modelEmptyOpenMesh": ["model"],
   "#modelPickFace": ["model"],
   "#modelPickEdge": ["model"],
   "#modelToolBoolean": ["model"],
