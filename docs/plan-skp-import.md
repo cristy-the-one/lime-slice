@@ -1,0 +1,485 @@
+# Plan: open SketchUp files
+
+Status: plan, for review. Written 2026-12-08 against `main` at `fff48052` (the merge of #1015). Docs only: no code,
+no tests and no version bump with this plan.
+
+## Why
+
+People who print what they drew in SketchUp have to export an STL from SketchUp first, and SketchUp's free web
+version cannot write STL without an extension. Lime Slice should open a `.skp` file the way it opens STL, 3MF and STEP.
+
+OpenSKP (https://github.com/iamahsanmehmood/openskp, MIT, by Ahsan Mehmood) reads `.skp` files without SketchUp or its
+SDK. It ships six separate ports of the same reader: Python, TypeScript, .NET, Dart, C++ and Rust. The owner found it
+through IngeTrazo, a GPL-3.0 modeler that uses it. Lime may use OpenSKP's code under its MIT licence, with its notice.
+**Nothing is taken from IngeTrazo**: not code, not file layouts, not wording. This plan was written from OpenSKP's
+repository and Lime's own code only.
+
+This plan compares the Rust and TypeScript ports, reports a spike that read 130 files with both, and settles how a
+`.skp` becomes plate objects. It answers the six questions in `CLAUDE.md` ("Where a feature goes").
+
+## 1. What exists today (read on `fff48052`)
+
+| Area | What the code does | Where |
+|---|---|---|
+| Opening files | Open replaces the plate (`adoptBytes`); Add to plate adds one object per file (`addMeshBytes`), one undo step each. STL is parsed in TypeScript; 3MF and STEP go to the Rust engine (`needsEngine`: `/\.(3mf\|step\|stp)$/`). | `src/app/files.ts`, `src/app/settings.ts:852` |
+| The engine read | Tauri `preview_mesh` runs `mesh_preview_tol` off the UI thread; the browser posts to `/api/mesh`. `load_noted` picks the reader and otherwise says "unsupported mesh: use STL, 3MF, or STEP". The reply carries one mesh and an optional `note`, shown as a warning toast. | `src-tauri/src/lib.rs:386`, `crates/lime-slice-core/src/load.rs` |
+| Commands | `open` "Open mesh or project", File, Ctrl+O; `add-to-plate` "Add to plate", File, Ctrl+Shift+O. Keywords name stl, 3mf and step. | `src/ui/commands.ts:79-80` |
+| File pickers | Hidden inputs accept `.stl,.3mf,.step,.stp` (and `.lime` for Open). Tauri's `OPEN_EXTENSIONS` covers the command line, a second launch and the MCP bridge, with a 256 MiB cap. Drag and drop goes through `planFileDrop`. | `src/app/markup.ts:53-54`, `src-tauri/src/open_file.rs`, `src/file-drop.ts` |
+| One file, several objects | 3MF is merged into **one** object (colours dropped). A STEP of several solids comes in as one object and a toast offers to separate it, per solid (`separateSolids`) or per shell (`replaceWithShells`). Pieces are named from the file (`solidNames`, `unusedName`). Separate is one plate undo step. | `load.rs:334`, `src/app/shell-actions.ts`, `src/step-solids.ts`, `src/plate.ts:1409` |
+| Mesh checks | `edgeReport` counts open and non-manifold edges; `closeHoles` closes cracks and fills open loops. The object panel shows "Close holes · N open edges" (skipped over 300k triangles). Nothing runs on import. The slicer welds cracks up to 1.25 mm and reports it after slicing (`#meshWarn`). **There is no check or fix for faces that point the wrong way.** | `src/mesh-check.ts`, `src/mesh-holes.ts`, `src/app/hole-count.ts`, `src/app/mesh-warning.ts` |
+| Colours | A plate object has no colour or material field. 3MF colours are dropped. Multi-material is stored only. | `src/plate.ts:149`, `docs/multi-material.md` |
+| Model | Model opens STEP solids only. A mesh object shows "This object is a mesh". OCCT has a `sew` op (used for organic sheets). | `src/app/model/tree.ts:61`, `crates/lime-model-occt/src/tree/k1.rs:561` |
+| Stage | An import lands in Prepare (`fx.setStage("prepare")`). Files are app level. | `files.ts:125`, `docs/plan-interaction-model.md` section 1 |
+| "Don't print" | A part can stay in the project, Model and Pose and be left out of the slice and print files. | `PlateObject.dontPrint`, `docs/plan-dont-print.md` |
+| Progress, cancel, limits | None for imports. A newer Open drops an older result (`meshEpoch`) but the Rust work runs to the end. Limits are file size only (256 MiB). | `files.ts`, `open_file.rs`, `mcp/workspace.ts` |
+| MCP | `mesh_import {path, stepToleranceMm, pieces}` adds STL, 3MF and STEP through the in-process engine (`lime-mcp-engine`, which calls the same `mesh_preview_tol`). | `mcp/schema.ts:1566`, `mcp/session/plate.ts:239` |
+| Notices | `third_party/occt/` and `third_party/fonts/` hold notices. There is no About screen and no combined third-party list. | `third_party/`, `tools/occt/stage_bundle.py` |
+| Licence gate | CI's "New engine dependencies stay MIT or Apache-2.0" greps `cargo tree -p lime-mcp-engine` for GPL. `lime-slice-core` is inside that tree. It does not cover npm packages. | `.github/workflows/ci.yml:1130` |
+| Bundle budget | The first chunk may grow 5 % over 1,487,717 bytes (about 74 kB). A dynamic `import()` gets its own chunk and stays out. `--update` is never run to pass a PR. | `tools/ci/bundle-budget.mjs`, `bundle-budget.json` |
+
+## 2. OpenSKP: the Rust port and the TypeScript port
+
+Read from the repository at `97afe5db` (2026-12-08) and the npm package `openskp@1.8.0`.
+
+| | Rust (`packages/rust`) | TypeScript (npm `openskp`) |
+|---|---|---|
+| Version | 1.8.0, by git tag `v1.8.0` (`fe47a096`). **Not on crates.io.** | 1.8.0 on npm (2026-12-04). |
+| Reads SketchUp 2021+ files (the zip container) | yes | yes |
+| Reads classic files (SketchUp 3 to 2020) | yes, every version in the parity table | yes; one wild SketchUp 5 file fails, and SketchUp 3 to 5 samples come in empty (upstream issue #831) |
+| Components, groups, nesting, instance transforms | yes | yes |
+| Tags (layers), their colour and visibility | yes; the scene builder reports visibility but does not apply it | same |
+| Hidden faces and placements | left out of the scene by default | same |
+| Materials and textures | colours, texture average colour, PNG textures built in | same |
+| Units | geometry is always inches inside the file; scenes come out in metres; the file's display unit is reported | same |
+| A "front side only" option (no reversed back copies) | **no**; back copies are listed per primitive (`back_triangles`) | yes (`frontSideOnly`) |
+| Progress | a progress callback; **no cancel** | same |
+| Writer | classic SketchUp 2017 files only; the 2021+ writer is not ported (upstream issue #862) | classic and 2021+ |
+| Dependencies | **none**: DEFLATE, ZIP and FlatBuffers are in the crate | `earcut` (ISC), `fflate` (MIT, Lime already ships it), `flatbuffers` (Apache-2.0) |
+| Licence | MIT | MIT, and its dependencies are ISC, MIT and Apache-2.0 |
+| Size | 37,500 lines; `unsafe` used 0 times; a release build takes 32 s on 4 jobs; the spike's whole executable is 1.5 MB | `dist` is 1 MB; a minified bundle of `buildScene` alone is 181 kB (66 kB gzipped), of `parseSkp` alone 137 kB (48 kB) |
+| Toolchain | needs Rust 1.88, the same as Lime's workspace `rust-version` | Node 22.12 or later |
+| Known large-file limit | none written; see the spike | "a 113 MB file needs 8 to 16 GB of Node heap"; a browser tab may not read files over about 150 to 200 MB (its README) |
+| Tests | 796 `#[test]` functions, 118 fixture files; CI runs `cargo test --release --locked` and a byte-for-byte writer check against the C++ port | about 785 tests, 109 fixture files |
+| Age | the port started 2026-11-07 (92 commits) | started 2026-06-18 (300 commits) |
+
+Maintenance of the project as a whole: first commit 2026-06-18, 1,059 commits, one main author (819 commits) and about
+ten other contributors, 223 stars. Releases every one to three weeks (1.4.0 on 2026-10-27 to 1.8.0 on 2026-12-04, all
+ports together). 27 open issues, 2 open pull requests. A "Fuzz Readers" CI job feeds mutated fixtures to every reader.
+The repository and every port carry the line that the project is "not affiliated with or endorsed by Trimble Inc. or
+SketchUp".
+
+### Decision D1: which port
+
+- **A. Rust**, inside `lime-slice-core`, next to the STEP and 3MF readers.
+- **B. TypeScript**, in `src/`, loaded with a dynamic `import()` when a `.skp` is picked; the MCP would add the npm
+  package too.
+- **C. Both**: TypeScript in the window, Rust for the MCP.
+
+| | A. Rust | B. TypeScript | C. Both |
+|---|---|---|---|
+| One reader for the window, the browser build and the MCP | yes: Tauri, `/api/mesh` and `lime-mcp-engine` all call `lime-slice-core` | no: the MCP would need its own copy in `mcp/` | no |
+| Speed and memory (section 3) | 2 to 7 times faster on every file; a quarter of the memory on the dense sphere | slower; ran out of memory on the doubling chain | |
+| First-chunk budget | no change | none if lazy; 181 kB in its own chunk, more than twice the 74 kB headroom if it ever slipped into the first chunk | |
+| Licence gate | covered by the existing `cargo tree` check | not covered: the gate does not read npm | |
+| New dependencies | one crate, zero of its own | three packages | four |
+| Risk | the youngest port (one month); a git dependency, the first in the workspace | the most used port; a known heap ceiling | twice the upkeep, and two readers that disagree (section 3) |
+
+**Recommended: A, Rust.** The window, the browser build and the MCP already share `lime-slice-core`, so one reader serves
+all three and cannot drift. It has no dependencies, needs the toolchain Lime already pins, and was faster and leaner on
+every file. Its youth is the risk: the plan pins one commit (D2), and the tests in section 9 read every fixture we commit
+on every CI run, so an upgrade that changes geometry fails loudly.
+
+### Decision D2: how Lime depends on it
+
+- **A. A git dependency pinned to a commit:** `openskp = { git = "https://github.com/iamahsanmehmood/openskp", rev =
+  "fe47a09662e7847621a5752e514fe03f1b692d8a" }` (tag `v1.8.0`). `Cargo.lock` records it; `--locked` builds keep working.
+- **B. A vendored copy** in `third_party/openskp/` (37,500 lines), updated by hand.
+- **C. Wait for crates.io.**
+
+**Recommended: A.** It is the form OpenSKP's own README gives. Upgrades are one line and one `Cargo.lock` change, read in
+review. B puts 37,500 lines of someone else's code in Lime's reviews. C has no date. If GitHub is unreachable, CI fails
+the same way it does for crates.io today. It is the workspace's first git dependency, so the PR says so.
+
+## 3. The spike
+
+Built and run on this machine on 2026-12-08, in a scratch folder outside the repository. Nothing from it is committed.
+
+- Rust: `openskp` at `97afe5db` (35 commits after `v1.8.0`, 13 of them in the Rust or TypeScript ports), release build,
+  `CARGO_BUILD_JOBS=4`, rustc 1.88. One process per file; memory is the process's peak private bytes.
+- TypeScript: `openskp@1.8.0` from npm, Node 24.16. One process per file; memory is peak resident size, which includes
+  Node's own 60 MB or so.
+- Each file was read twice: once to the model (`parse`), once to the triangulated scene (`build_scene`). Positions were
+  turned from the scene's metres, Y up, into Lime's millimetres, Z up: `(x, y, z) -> (1000x, -1000z, 1000y)`.
+- Open edges were counted the way `edgeReport` does: corners welded at 1 µm, per object (per placement path), back-side
+  copies left out.
+
+### Files
+
+| Set | Files | Where from |
+|---|---|---|
+| OpenSKP's samples | `modern_house.skp`, `chair_and_table.skp`, both written by OpenSKP's own writer (version `{17.0.1}`) | `examples/web-viewer/samples/` (MIT repository) |
+| OpenSKP's Rust fixtures | all 118 `.skp` files, SketchUp 3 to 2027, synthetic and SketchUp-saved | `packages/rust/tests/fixtures/` |
+| One more sample | `garden_studio_su2017.skp`, also `{17.0.1}` | `packages/cpp/tests/fixtures/` |
+| Written with OpenSKP's writers | `parts_classic.skp`, `parts_vff.skp`: a 20 mm cube component placed four times (plain, painted blue, hidden, on a hidden tag), a red group, an open box, a box with one face reversed, a loose polyline. `tagface_*.skp`: faces on a hidden tag, at the root and inside a group. `balls200_classic`, `balls1000_classic`, `balls1000_vff`: a 3,968-triangle sphere component placed 200 or 1,000 times. `groups5000_vff`: 5,000 box groups. `sphere_dense_vff`: one sphere of 516,960 triangles. | a scratch script using the npm package's `create()` and `createVff()` |
+
+No public sample files from other sites were used: none found had a licence that clearly allows test use.
+
+### Every fixture, both ports
+
+121 files (118 fixtures, 2 samples, the garden studio):
+
+| | Count |
+|---|---|
+| Read by both | 120 |
+| Read by Rust only | 1: `vff_doubling_chain.skp` (below). The TypeScript process aborted (exit 134) at Node's default heap. |
+| Same triangle count | 115 of 120 |
+| Same surface area (within 0.01 %) | 116 of 120 |
+| Same bounding box (within 0.05 mm) | 118 of 120 |
+| Total time for the 120 | Rust 1.7 s, TypeScript 8.8 s |
+
+Where the ports disagree:
+
+| File | Rust | TypeScript |
+|---|---|---|
+| `Untitled.skp` (saved by SketchUp 2025) | 16,883 triangles, 89.73 m² | 18,636 triangles, 92.79 m²: 10 % more triangles and 3 % more area, spread over the root and many window components |
+| `coedge_orientation_regression.skp` (SketchUp 2026) | 291,561 triangles | 292,812 (0.4 % more), area 0.07 % more |
+| `modern_house.skp` | 511 | 512, same area |
+| `legacy_v4_image.skp`, `legacy_v8_image.skp` (image entities) | 6 triangles each | 0 and 2 |
+
+Which port is right on `Untitled.skp` was **not established**: that needs SketchUp itself. It is one more reason for one
+reader (D1), and for tests that pin our own fixtures' numbers.
+
+### Real and large files
+
+| File | Size | Version | Rust parse + scene | TypeScript parse + scene | Rust memory | TS memory | Triangles | Size (mm) | Open edges |
+|---|---|---|---|---|---|---|---|---|---|
+| `modern_house` | 52 kB | OpenSKP writer | 3 + 2 ms | 18 + 19 ms | 3.5 MB | 67 MB | 511 | 18,034 × 14,732 × 4,064 | 67 |
+| `chair_and_table` | 31 kB | OpenSKP writer | 1 + 1 ms | 17 + 15 ms | 2.1 MB | 63 MB | 704 (352 are back copies) | 1,245 × 508 × 864 | 128 |
+| `garden_studio_su2017` | 781 kB | OpenSKP writer | 3 + 10 ms | 26 + 34 ms | 6.3 MB | 70 MB | 2,632 | 80,000 × 70,000 × 5,061 | 24 |
+| `gondola_v20` | 773 kB | SketchUp 2020 | 55 + 116 ms | 89 + 424 ms | 39 MB | 208 MB | 57,505 | 3,820 × 4,817 × 3,140 | 10,095 |
+| `Untitled` | 416 kB | SketchUp 2025, mm | 42 + 64 ms | 214 + 232 ms | 12 MB | 158 MB | 16,883 / 18,636 | 13,417 × 7,247 × 2,820 | 3,713 |
+| `coedge_orientation_regression` | 5.5 MB | SketchUp 2026 | 406 + 886 ms | 1,256 + 4,685 ms | 129 MB | 785 MB | 291,561 | 3,539 × 1,442 × 1,346 | 51,275 |
+| `groups5000_vff` | 2.1 MB | written | 207 + 297 ms | 629 + 741 ms | 76 MB | 453 MB | 60,000 | 10,600 × 10,600 × 600 | 0 |
+| `balls1000_vff` | 154 kB | written | 21 ms + 4.3 s | 103 ms + 13.4 s | 892 MB | 941 MB | 3,968,000 | 795 × 795 × 20 | 0 |
+| `sphere_dense_vff` | 14.8 MB | written | 2.8 + 4.6 s | 6.4 + 9.8 s | 1.09 GB | 4.62 GB | 516,960 | 100 × 100 × 100 | 0 |
+| `vff_doubling_chain` | **7 kB** | 2025 format, synthetic | 1 ms + **94 s** | out of memory | **33 GB** | — | 8,388,608 | 5,690 × 102 × 0 | — |
+
+What the numbers say:
+
+- **Units are exact.** A cube written as 20 mm (20/25.4 inches) reads as 20.00 mm in both ports, classic and 2021+. The
+  file's display unit ("Inches", "Millimeter", or empty in classic files) does not change the geometry.
+- **Real SketchUp models are not watertight.** Of the five files in the spike that SketchUp itself saved
+  (`gondola_v20`, `Untitled`, `SU_File`, `capilla_quiroz_v17`, `coedge_orientation_regression`), four have open edges,
+  from 101 to 51,275. Even the writer-made samples have some (24 to 128). Architectural models are also large: the
+  garden studio sample is 80 × 70 m, the house 18 × 15 m; neither fits a bed without scaling.
+- **Back copies would double the walls.** Where a face is painted on one side only, the scene adds a reversed copy for
+  the other side: half the triangles of `chair_and_table`, 40 % of `coedge_orientation_regression`. A printable mesh
+  must leave them out.
+- **Tag visibility is not applied.** In both ports, a cube placed on a hidden tag and faces on a hidden tag come into the
+  scene. A hidden placement and hidden faces are left out.
+- **File size says nothing about the work.** `vff_doubling_chain.skp` is 7 kB: 22 levels of components, each placing the
+  one below twice, make 8.4 million placements. Rust took 94 s and 33 GB to bake it; TypeScript died. Counting the
+  placed triangles from the parsed model, before baking anything, took **under 1 ms** and gave the exact number
+  (8,388,608). On `balls1000_vff` the same count gave the exact 3,968,000 in 0.05 ms. That count is the limit's
+  measure (D7).
+- The reversed face in `parts_*.skp` is invisible to an edge count: the box has no open edge. Lime needs a direction
+  check (D6).
+
+## 4. Where it goes
+
+Opening a file is **app level** (interaction model section 1): Open and Add to plate in the File menu, drag and drop,
+the command line and the MCP. A `.skp` is one more format of the same two commands; it gets no menu entry of its own.
+Its parts land in **Prepare**, as every import does, laid out on the plate. Because they keep where SketchUp put them
+(D5), **Pose** shows the model assembled as it was drawn.
+
+### Decision D3: who turns the file into triangles
+
+- **A. Lime's own walk over the parsed model.** OpenSKP reads the file (`parse_skp`); Lime walks the definitions and
+  placements itself and triangulates each face with OpenSKP's public `triangulate_face_3d`.
+- **B. OpenSKP's scene builder** (`build_scene`), then Lime filters the result: drop back copies through
+  `back_triangles`, drop placements on hidden tags through each mesh's `layer`.
+
+| | A. Own walk | B. Scene builder |
+|---|---|---|
+| Faces on a hidden tag | left out | cannot be: the scene does not keep a face's tag |
+| Back copies | never made | made, then dropped |
+| The limit (D7) | checked before any triangle is made | needs the same count first, then a second parse |
+| Cancel | checked between definitions | not possible inside `build_scene` |
+| What becomes one object (D4) | Lime's rule | rebuilt from path strings |
+| Code | about 400 to 600 lines in `lime-slice-core` | about 150 |
+| Drift from upstream's colour rules | Lime owns the colour rule (face material, else the nearest painted placement above it, else none) | none |
+
+**Recommended: A.** Hidden tags, the limit and cancel all need it. The test in milestone 1 keeps it honest: on every
+committed fixture without hidden tags, Lime's triangles match `build_scene`'s front-side triangles in count and area.
+
+### Decision D4: what becomes one object
+
+- **A. One object per top-level group or component.** Anything nested inside it is part of it. Faces drawn loose at the
+  model's root become one more object, named after the file.
+- **B. One object per innermost placement** (every nested component on its own).
+- **C. One object for the whole file**, with the toast offering to separate it, as a STEP assembly does.
+
+What A gives on the spike files: `chair_and_table` 2 parts (Chair, Table); `modern_house` 7 (Deck, Front door, Living
+block, Living roof, Site, Studio, Studio roof); `gondola_v20` 23; `coedge_orientation_regression` 5; `garden_studio` 99,
+because every fence post, deck board and stepping stone is its own group at the top; `groups5000_vff` 5,000, over the
+cut-off below. B would split the chair into its backrest cushion, backrest frame, seat and each leg.
+
+**Recommended: A.** In SketchUp a part is a group or a component at the top; nesting is how people build a part from
+pieces. The owner's rule for MCP assemblies is one object per part (memory: separate model objects). B breaks a door
+into its hinges; C hides the parts behind a second step. **Above 200 objects** the file comes in as one object instead,
+with a note giving the count ("garden_studio.skp has 1,240 parts; it came in as one object. Hide tags in SketchUp, or
+group parts, to bring it in part by part"). 200 is a guess at what the object list stays usable with; question 4.
+
+Names: the placement's name, else its component's name, else `<file>-<n>`; repeats get " 2", " 3" through
+`unusedName`. Names that only number an unnamed item (SketchUp's own "Group#3", or OpenSKP's stand-in "Component_5") are skipped
+for the next choice.
+
+### Decision D5: where each object sits
+
+- **A. As placed in SketchUp.** Each object's mesh is in the model's frame: its placement transforms are applied, a
+  mirrored placement has its triangles turned back the right way, `modelPose` stays absent. Pose shows the model as
+  drawn; Prepare lays the parts out (Arrange) for the bed.
+- **B. In its component's own frame**, with the placement stored as `modelPose`.
+
+**Recommended: A.** It is what a STEP assembly's pieces do today, it needs nothing new, and Prepare's Lay flat and Rotate
+work the same either way. B only pays off for repeated components, and Lime has no shared meshes to pay it into.
+
+Size: parts come in at the size drawn, in millimetres. A house does not fit a bed; the bed warning says so, and
+Prepare's Scale (S) shrinks it. Nothing is scaled without a click.
+
+### Decision D6: what is left out, and what is fixed
+
+Left out, and counted in the import note:
+
+| What | Why |
+|---|---|
+| Faces and placements hidden in SketchUp | SketchUp does not draw them. |
+| Placements and faces on hidden tags | The same; the MCP can ask for them (`hiddenTags: true`). |
+| Edges with no face (lines, arcs, circles drawn as lines) | Nothing to print. Counted: "41 loose lines were left out." |
+| Back-side copies | One surface is one surface. Counted in the MCP reply only: the person did not draw them. |
+| Text, dimensions, guides, section planes, images, scenes, cameras | Not geometry. |
+| Textures | Not printable. A textured material counts as its average colour where colour is kept (D8). |
+
+Kept as they are, **never invented**:
+
+- Open edges stay open. After the import, each part with open edges shows the existing "Close holes · N open edges"
+  button, and the import note names them: "3 of 7 parts have open edges: Roof, Wall west, Window. Close holes is in each
+  part's panel." Nothing is closed without a click.
+- A part that encloses no volume (a lone face, a flat plan, a sheet) comes in with **Don't print** set, so it stays
+  visible in Pose and is left out of the slice. The note says so: "Floor plan encloses nothing, so it is set to Don't
+  print." The person can untick it.
+
+Faces that point the wrong way (SketchUp's "reversed faces", common in drawn models):
+
+- **A. Turn them on import.** Within each connected piece, faces are turned to agree with their neighbours across shared
+  edges; a closed piece is then turned outward (positive volume). No point moves and no triangle is added. The note
+  gives the count: "12 faces of Bracket faced inward and were turned."
+- **B. Only report them**, with a new "Fix face directions" button beside Close holes.
+- **C. Leave them.**
+
+**Recommended: A.** In SketchUp the front and back of a face are a matter of colour, not of solid and empty, so turning
+them changes no shape the person drew. Lime has no direction check today, so the slicer's handling of a reversed face
+(it unions loops with the non-zero rule, `crates/lime-slice-core/src/poly.rs`) was not measured; milestone 1 slices the
+`parts` fixture both ways and records it. A piece that is open and cannot be made to agree (a Möbius-like strip) is left
+as it is and named in the note.
+
+### Decision D7: big files
+
+- **The limit is placed triangles, not bytes.** Before any triangle is made, Lime counts the placed triangles from the
+  parsed model (under 1 ms on every spike file). Over the limit, the import stops and changes nothing: "house.skp places
+  8,388,608 triangles; 5,368,707 is the most. Hide tags in SketchUp, or export the parts you want to print." The limit
+  is **5,368,707**, the most triangles a 256 MiB binary STL (Lime's file cap) can hold, so a `.skp` can never bring in
+  more than an STL can.
+- **Progress.** Reading reports OpenSKP's stages, then "Building part 37 of 120". The window shows it in the existing
+  toast line, as STEP separation does ("Reading the 12 solids of …").
+- **Cancel.** The toast has a Cancel button. Lime's walk checks a cancel flag between definitions (the crate already has
+  `cancel.rs` for slicing). OpenSKP's own parse cannot be stopped; it was under 3 s on the 14.8 MB file, and its result is
+  dropped. The MCP's existing job form (`LONG_CALLS`) covers the same call.
+- The file cap stays 256 MiB.
+
+### Decision D8: colours
+
+- **A. Dropped.** The note lists the materials used. The same as 3MF today.
+- **B. One display colour per object:** the material covering most of its area (a textured material counts as its
+  average colour). A new optional `PlateObject.color`, saved in `.lime`, drawn in Prepare and Pose, never read by the
+  slicer. Later 3MF imports could fill it too.
+- **C. Split each part by material**, one object per colour.
+
+**Recommended: A in milestones 1 to 3, B as milestone 4.** Import should land without a new plate field; a display colour
+is a separate, small change that also helps 3MF and assemblies in Pose, and wants its own review. C breaks parts apart for
+a reason that has nothing to do with printing.
+
+### Decision D9: mesh only, or into Model
+
+- **A. Mesh only.** Parts are meshes: they print, Pose moves and joins them, and Model shows its "This object is a mesh"
+  card.
+- **B. Also "Open in Model"**, later. A SketchUp face is already a flat polygon with holes, so a part can become an Open
+  CASCADE solid face for face: write each part as a STEP of its flat polygons (not triangles) and sew it with the existing
+  `sew` op (`makeSolid`). A closed part becomes a solid with the faces the person drew; an open one becomes a sheet.
+- **C. Sew every part on import.**
+
+**Recommended: A now, B as milestone 5, never C.** Sewing costs kernel time on every part of a big model, most parts are
+printed as they are, and open parts would come in as sheets that Slice refuses. B's cost was **not measured**: the
+kernel time for sewing a 291k-triangle file's 5 parts is the first number milestone 5 records.
+
+### Decision D10: the MCP
+
+- **A. `mesh_import` takes `.skp` too.** `pieces` (already "an object per STEP solid") becomes "an object per part":
+  default **true** for `.skp` (D4), `false` gives one object. One new field, `hiddenTags` (boolean, default false).
+- **B. A new tool `skp_import`.**
+
+**Recommended: A.** Opening a file is one idea with one tool (rule R7). A new tool would repeat `path`, the size cap, the
+job form and the reply.
+
+## 5. The six questions
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Which stage? | **App level** (files). Parts land in Prepare, laid out on the plate; Pose shows them as drawn. |
+| 2 | Its one home? | **File → Open** (replace the plate) and **File → Add to plate**. Drag and drop, the command line, a second launch and the MCP bridge all go through the same read. No new menu entry, sheet or rail tool. |
+| 3 | Its command? | The existing `open` ("Open mesh or project", File, Ctrl+O) and `add-to-plate` ("Add to plate", File, Ctrl+Shift+O). Their keywords gain "skp sketchup". No new command or key. |
+| 4 | When can it not run? | The commands are never disabled by it. A file that cannot be read is refused in the error toast with Retry, as today: over 256 MiB; over 5,368,707 placed triangles (D7); "This SketchUp file has no faces to print (it holds 41 lines)."; a parse error, with OpenSKP's stage ("SketchUp file could not be read at tlv_walk, record 1,203 of 5,881."). A classic file whose root walk stopped early (`unread_root_entities` above 0) comes in with a warning naming the count. |
+| 5 | Its word? | **SketchUp file**, extension `.skp`. Picker filter "SketchUp file (.skp)"; MCP description "Add an .stl, .3mf, .step, .stp or .skp file"; guide section "SketchUp files". A part of it is a **part** (the plate's word); SketchUp's own words (group, component, tag) appear only in the note, where they say what was in the file. |
+| 6 | How is it undone? | As Open and Add are today. An Add of a `.skp` is **one** plate undo step that removes all its parts (`noteEdit` … `flushEdit`, as Separate does); Ctrl+Z in Prepare, `plate_undo` over MCP. |
+
+## 6. What the person sees
+
+With OpenSKP's `chair_and_table.skp` (the numbers are the spike's):
+
+1. They pick it with Add to plate (or drop it with Shift).
+2. The toast reads "Reading chair_and_table.skp…", then "Building part 1 of 2…", with Cancel.
+3. Two parts appear on the plate, arranged clear of each other, named as in SketchUp: "Chair" (188 triangles) and
+   "Table" (164).
+4. One note toast, at warning level because something is open:
+   "chair_and_table.skp: 2 parts from SketchUp 2017, 352 triangles. Both have open edges: Chair (64), Table (64). Close
+   holes is in each part's panel."
+   Back-side copies (352 triangles in this file) are left out without a mention: they are not something the person drew.
+5. Pose shows the chair beside the table, as drawn.
+6. Ctrl+Z removes both.
+
+With `modern_house.skp`, seven parts come in, and four of them have open edges (Front door 4, Living block 43, Site 4,
+Studio 16).
+
+## 7. MCP
+
+```json
+{ "tool": "mesh_import", "args": { "path": "chair_and_table.skp" } }
+```
+
+Fields: `path` (required), `pieces` (`.skp` default true), `hiddenTags` (`.skp` only, default false),
+`stepToleranceMm` (STEP only; refused for other files, as now).
+
+Reply:
+
+```json
+{ "ok": true, "file": "chair_and_table.skp", "sketchup": "{17.0.1}",
+  "objects": [ { "id": "obj_4", "name": "Chair", "triangles": 188, "openEdges": 64 },
+               { "id": "obj_5", "name": "Table", "triangles": 164, "openEdges": 64 } ],
+  "turnedFaces": 0, "dontPrint": [],
+  "leftOut": { "hidden": 0, "hiddenTags": 0, "looseLines": 0, "backSides": 352, "images": 0, "textures": 0 },
+  "materials": ["…"],
+  "note": "2 parts from SketchUp 2017. Both have open edges: Chair (64), Table (64); mesh_close_holes closes them." }
+```
+
+Refusals (the call changes nothing): the existing `not-found`, `too-large` and `unsupported`; new
+`too-many-triangles` with the count and the limit. Over 200 parts the call succeeds with one object and says so in
+`note`.
+
+Guide text (`guide {topic: "import"}`, found by `guide {query: "sketchup"}`):
+
+> **SketchUp files.** `mesh_import {path: "x.skp"}` adds each top-level group or component as its own part, where
+> SketchUp placed it, in millimetres. Hidden items, items on hidden tags, loose lines, text and images are left out and
+> counted; `hiddenTags: true` brings tagged items in. Faces that point inward are turned. Open edges stay open:
+> `mesh_close_holes` closes them. A part that encloses nothing is set to Don't print. `pieces: false` gives one object.
+> Over 5,368,707 placed triangles the file is refused.
+
+`docs/mcp-server.md` and the `/lime-slice` skill get the same sentences.
+
+## 8. Notices and licence
+
+- Add `third_party/openskp/LICENSE` (OpenSKP's MIT text, "Copyright (c) 2024-2026 Ahsan Mehmood") and
+  `third_party/openskp/NOTICE.md`: what Lime uses (the Rust port, its commit), that the format was reverse-engineered by
+  the OpenSKP project, and: "Lime Slice and OpenSKP are not affiliated with or endorsed by Trimble Inc. or SketchUp.
+  SketchUp is a trademark of Trimble Inc."
+- The MIT notice must travel with the binaries. Today only OCCT's notices are bundled (`tools/occt/stage_bundle.py`), and
+  only with the OCCT bundle. Milestone 1 adds `third_party/openskp/` to the resources every installer carries, and the
+  release check that already looks for licence files in the Linux package (`release.yml:408`) looks for this one too.
+- The CI licence gate already reads `lime-slice-core`'s tree; OpenSKP's `MIT` passes it.
+- No IngeTrazo code, text or file is used. The fixtures are generated (section 9).
+- The note's wording and the picker never say "SketchUp import by Trimble" or use SketchUp's logo.
+
+## 9. Tests
+
+- **Fixtures, generated and committed with their script.** `tools/gen_skp_fixtures.mjs` writes, with OpenSKP's npm
+  writer (`openskp` as a pinned devDependency, never shipped):
+  - `parts_classic.skp` and `parts_vff.skp` (the spike's parts file, plus a mirrored placement), about 10 kB each;
+  - `tagged_faces.skp` (faces on a hidden tag, at the root and in a group);
+  - `flat_plan.skp` (one face, no volume);
+  - `nested.skp` (a component of components, to prove D4).
+  They go in `crates/lime-slice-core/tests/fixtures/skp/`. Under 60 kB together. The guard's file is not committed: the
+  test builds a 22-level doubling chain in memory with the Rust writer (`openskp::create`). **Never company files**, and
+  none of OpenSKP's SketchUp-saved fixtures, whose origin is not ours to vouch for.
+- **Rust (`lime-slice-core`).** The parts file: 6 objects with their names, a 20 mm cube is 20.000 mm, the hidden
+  placement and the hidden-tag placement left out, 1 loose line counted, the open box has 4 open edges, the reversed face
+  turned (1 face), the mirrored placement has positive volume. Tagged faces left out at both levels. The flat plan set to
+  Don't print. The doubling chain refused in under 100 ms with the exact count. Lime's walk against `build_scene`'s
+  front-side triangles on every fixture without hidden tags: same count and area. A truncated and a corrupted file give
+  an error, never a panic (the call runs inside `catch_unwind`).
+- **Unit (`tools/unit-tests.txt`).** `src/skp-note.test.ts`: the note text for each case above. `mcp/skp-import.test.ts
+  # os`: `mesh_import` of the parts file, `pieces: false`, `hiddenTags: true`, the refusal, `plate_undo` removing all
+  parts.
+- **e2e (`test:smoke` in `package.json`).** `e2e/skp-import.spec.ts`: Add to plate with the parts file (the engine reply
+  mocked as `step-solids.spec.ts` does), the parts appear with their names, the note shows, Ctrl+Z removes them all.
+
+## 10. Milestones
+
+Each is its own PR into `main`, with this plan as its spec.
+
+| # | What | Proof | Size |
+|---|---|---|---|
+| 1 | **Read SketchUp files in the engine.** The `openskp` dependency (D2), the notices (section 8), Lime's walk (D3) with the object rule (D4), frames (D5), what is left out and turned (D6), the limit and cancel flag (D7). A new engine call returns the parts as binary STL bytes plus the counts. The fixtures and their script. | The Rust tests of section 9. The reversed-face slice measured with and without turning, recorded here. The licence gate green. Build time and binary growth of `lime-slice-core` recorded. | medium |
+| 2 | **In the window.** `.skp` in both pickers, drag and drop, `OPEN_EXTENSIONS`, the keywords, progress and Cancel in the toast, the note, one undo step, Don't print on flat parts. | `e2e/skp-import.spec.ts` in `test:smoke`; the note unit test. Screenshot in the owner's dark 1440×1000 view with `chair_and_table.skp` in Prepare and Pose. | medium |
+| 3 | **MCP.** `mesh_import` for `.skp` (D10), `too-many-triangles`, the reply, the guide section, `docs/mcp-server.md`, the skill. | `mcp/skp-import.test.ts`. | small |
+| 4 | **Display colour per part** (D8 B), if the owner wants it. `PlateObject.color`, saved in `.lime`, drawn in Prepare and Pose; filled from the material with the most area. | Unit test of the area rule; save and reopen keeps it; a slice request is byte-identical with and without it. | small |
+| 5 | **Open in Model** (D9 B), if the owner wants it. A part written as a STEP of its flat faces and sewn into a solid or a sheet. | Kernel test: the parts file's cube becomes a 6-face solid; the open box becomes a sheet. Sewing time recorded for the five parts of `coedge_orientation_regression`. | medium |
+
+Out of scope, possible later:
+
+- **Writing `.skp`.** OpenSKP writes SketchUp files too (the Rust port classic 2017 only; 2021+ in TypeScript, Python
+  and .NET). An "Export → SketchUp file" for a posed assembly would be a milestone of `docs/plan-export-and-linking.md`.
+- Keeping SketchUp's scenes, cameras, or Dynamic Component attributes.
+- Textures, and per-face colours.
+- Choosing tags in a dialog before the import.
+
+## 11. Questions for the owner
+
+1. **Which port (D1).** (a) Rust in `lime-slice-core`; (b) TypeScript in `src/`, loaded on demand; (c) both.
+   **Recommended: (a).** One reader for the window, the browser build and the MCP; no dependencies; faster and leaner on
+   every spike file; no bundle cost.
+2. **How to depend on it (D2).** (a) git dependency pinned to `fe47a096` (`v1.8.0`); (b) a vendored copy; (c) wait for
+   crates.io. **Recommended: (a)**, the workspace's first git dependency.
+3. **Who makes the triangles (D3).** (a) Lime's own walk with OpenSKP's face triangulator; (b) OpenSKP's scene builder,
+   filtered. **Recommended: (a)**: faces on hidden tags, the limit before any work, and Cancel all need it.
+4. **What is one object (D4).** (a) each top-level group or component, one object over 200; (b) each innermost
+   placement; (c) one object with the Separate offer. **Recommended: (a)**, and tell me if 200 is the wrong number.
+5. **Reversed faces (D6).** (a) turned on import and counted; (b) reported, with a new fix button; (c) left alone.
+   **Recommended: (a).** No point moves and nothing is added.
+6. **Flat parts (D6).** (a) imported with Don't print set; (b) imported as ordinary parts. **Recommended: (a).**
+7. **Colours (D8).** (a) dropped; (b) one display colour per part, milestone 4; (c) one object per colour.
+   **Recommended: (a) now, (b) later.**
+8. **Model (D9).** (a) mesh only; (b) "Open in Model" later, sewing the drawn faces; (c) sew on import.
+   **Recommended: (a) now, (b) as milestone 5.**
+9. **MCP (D10).** (a) `mesh_import` takes `.skp`; (b) a new tool. **Recommended: (a).**
+
+## 12. Not verified
+
+- Which port is right where they disagree (`Untitled.skp`: 10 % of triangles, 3 % of area). Needs SketchUp.
+- Any `.skp` larger than 14.8 MB, and any real architectural file of tens or hundreds of megabytes. The spike had none
+  whose licence allows use.
+- What the slicer does with a reversed face inside a closed part (milestone 1 measures it).
+- The 200-part cut-off: a guess, not measured against the object list.
+- The time to sew a part's faces in OCCT (milestone 5).
+- OpenSKP's behaviour on hostile files beyond its own fuzz job; Lime's `catch_unwind` and the triangle limit are the
+  guard. The Rust port has no `unsafe`, which was checked; that it never panics was not.
+- How fast the Rust port's results change between releases: it is one month old. The fixture tests pin our numbers so an
+  upgrade that changes them is seen.
