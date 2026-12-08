@@ -122,3 +122,74 @@ Mixed compile+test steps (`Test`, `Test the dynamic link`, and the three real-OC
 - **Nextest counts:** `Rust tests` `1,068 run, 23 skipped` + `Rust tests (OCCT)` `448 run, 3 skipped` = **`1,516 run, 26 skipped`**, matching `main` after `#1012` (`47903082582`: `1,516 run, 26 skipped`).
 - **Windows `opt-level = 0` vs `1` A/B (run `47918247233`, both with `CARGO_PROFILE_DEV_DEBUG=line-tables-only`):** `opt-level = 1` took `408s` build (`4m16s` + `0.30s` + `2m27s` cold) + `589s` test = `1,091s (18m11s)` run; `opt-level = 0` took `261s` build (`1m47s` + `0.29s` + `2m28s` cold) + `676s` test = `1,034s (17m14s)` run (**−57s** net win).
 - **`OCCT dynamic link (macOS)`:** stays at `opt-level = 1` (`529s–767s` run vs `790s` C0 median — clear net win on macOS).
+
+---
+
+## 5. C4: Windows and macOS run what a change can affect; the rest runs nightly
+
+The rule (owner): core behaviour that cannot change by being compiled on another OS is not tested again on Windows and macOS for every pull request. Interactions with the OS, and anything in doubt, still are. Nothing leaves pull requests without running in the nightly **Platforms** workflow ([`.github/workflows/platforms.yml`](../.github/workflows/platforms.yml)), which calls `ci.yml` with `platforms: true`: the same four job definitions (no copy to drift), every test in them, and no Linux job. [`tools/ci/what-changed.mjs`](../tools/ci/what-changed.mjs) decides the split and prints its reasons in the `what changed` log; if it fails, everything runs.
+
+### Corrections to the step-1 proposal (#1014)
+
+- "0 OS-only failures in 80 runs" was wrong. Over the last 200 runs: macOS-only `crates/lime-model-occt/tests/spring.rs:534` (0.0122 against a 0.01 mm tolerance; job `142705568659`, run `46660774986`), macOS-only `tests/tree.rs:248` timing (job `142530879447`, main), Windows-only `npm run test:unit` (an EBUSY unlink in `mcp/recipe-find.test.ts`; run `46875280994`, job `143439839465`), and a macOS-only `mcp/recipe.test.ts` in `release.yml` (2026-11-29). Geometry results do differ by compiler and OS, so no "pure geometry" part of the OCCT suites was cut.
+- OS-gated tests (`mesh_angle.rs:142` compares the mesh hash only under `cfg!(windows)`; `kernel.rs` and `locale.rs` have OS branches) run on every pull request that can change them: the OCCT jobs now run whole or not at all.
+- `npm run test:unit` is not pure TypeScript: 115 of its files start processes, open sockets, write files or branch on the platform. Those stay on Windows pull requests.
+- There is no "7-binary" smoke set any more, so its miscount does not matter.
+- The `mcp/` plugin, ingredient, nugget, walker and query steps all spawn lust and write files; they stay on PRs.
+- No automatic GitHub issue from the nightly run (see the TODO below).
+
+### What a pull request runs on Windows and macOS
+
+| Job | Runs on a PR when | What runs then | Nightly adds |
+|---|---|---|---|
+| `OCCT dynamic link (Windows)` | `occt_windows`: a crate in the graph of `lime-model`, `lime-model-occt`, `lime-model-load` changed (from `cargo metadata --no-deps`: each package, its normal and build dependencies transitively, and its own dev-dependencies; today `lime-model`, `lime-model-occt`, `lime-model-load`, `lime-recipe`, `lime-slice-core`); a file they read from outside their folders (`public/fonts/model/`, `samples/`, `src/mesh-check.ts`, `mcp/fixtures/model-4.0.0-fillets.lime`, `mcp/fixtures/text-stroke-boxes-5.1.lime`, `crates/lime-slice-core/tests/fixtures/`); `Cargo.lock`, `Cargo.toml`, `rust-toolchain*`, `.cargo/**`, `tools/occt/**`, `third_party/**`, `ci.yml`, `platforms.yml`, `tools/ci/what-changed.mjs`; or an unknown path | the whole job, unchanged: `cargo test -p lime-model -p lime-model-occt --locked` (with the opt-level 0 configs), `cargo test -p lime-model-load --test bundled_layout`, `cargo test -p lime-model-load --test step_import` | the whole job |
+| `OCCT dynamic link (macOS)` | `occt_macos`: the same over the graph of `lime-model`, `lime-model-occt` (macOS does not test `lime-model-load`, so its dev-dependency `lime-slice-core` is never built there) | the whole job: `cargo build -p lime-model -p lime-model-occt --locked`, the Open CASCADE warning check, `cargo test -p lime-model -p lime-model-occt --locked` | the whole job |
+| `MCP server (Windows)` | as before (`mcp`) | as before, except: unit tests are `node tools/run-unit.mjs --only os` (the files tagged `# os` in `tools/unit-tests.txt`); under `recipes`, `LIME_LUST_OPT=now` runs `recipe-floatmath` and `recipe-native-bytes`, and `recipe-opt.test.ts` and the `--opt` `plugin-corpus.test.ts` only under `mcp_full` | `npm run test:unit` (all 419 files), `recipe-opt`, `--opt` `plugin-corpus` |
+| `MCP server (macOS)` | as before (`mcp` and `macos`) | as before, except: "Stage the Intel macOS lust package" only under `mcp_full` (its `lust-intel` and `zig-intel` downloads are now cached); under `recipes`, `lust --opt=bg: recipe-opt` and `lust --opt: plugin-corpus` only under `mcp_full` (tcc `recipe-floatmath`, `recipe-native-bytes`, `plugin-corpus` and `--opt` `recipe-floatmath`, `recipe-native-bytes` always) | Intel staging, `recipe-opt`, `--opt` `plugin-corpus` |
+
+`mcp_full` (lust's heavy checks) is on when `tools/lust/**`, `mcp/engine*`, `mcp/native*`, `mcp/recipe.ts`, `mcp/recipe-opt*`, `mcp/plugin-corpus*`, `mcp/fixtures/plugins/**`, `crates/lime-mcp-engine/**`, `crates/lime-recipe-runner/**`, `crates/lime-recipe/**`, `release.yml`, `ci.yml`, `platforms.yml` or `tools/ci/what-changed.mjs` changed, or on an unknown path. It implies `recipes`.
+
+Kept on every PR that runs the job, by rule: every lust-against-rustc float and bytes check (`recipe-floatmath`, `recipe-geom2d`, `recipe-native-bytes`, `ingredient`, the first two also under `--opt`), every process, Job Object and cancel test (`recipe-cancel`, `recipe-checkpoint`, `cargo test -p lime-recipe-runner`), the Explorer thumbnail handler, and the addon, scenario and stdio tests on macOS.
+
+**The `# os` tag.** [`tools/ci/unit-os.test.mjs`](../tools/ci/unit-os.test.mjs), itself in the unit list (Linux runs it on every PR), fails when a listed file that uses a process, a socket, a temporary folder, a file write, rename or delete, or a platform branch lacks `# os`, or when a tagged file uses none. Exempt, with reasons in the file: `tools/ci/*` (CI scripts that run only on the Linux runner) and `src/modeling/index.test.ts` (names `child_process` only in a banned-import pattern). Tagged without a marker: `src/windows-quiet.test.ts`. A new OS-touching test cannot quietly drop off Windows PRs. `escapement.test.ts` (188 s), the largest file, is plain TypeScript and moved to nightly.
+
+**Pushes to main** follow the same path rules for the Windows and macOS jobs (the Linux jobs still run in full on any code change); the night covers the rest. A manual CI run with no input runs everything. `gh workflow run ci.yml --ref <branch> -f changed="<paths>"` runs what a pull request changing those paths would run.
+
+### C4 measurements
+
+Run time per job (`node tools/ci/timings.mjs <run-id>`, the "Run" column: start to end, queue excluded; GitHub machines vary about 1.5×). Before: two full `main` runs. After: the PR's own run (full, because it changes `ci.yml`), three runs of a typical Rust + MCP + frontend change (`gh workflow run ci.yml --ref claude/ci-c4 -f changed="crates/lime-sim/src/lib.rs mcp/session.ts src/main.ts"`: Rust, MCP, macOS and recipes on; no OCCT graph or lust path), and one change to an OCCT crate (`-f changed="crates/lime-model-occt/src/lib.rs"`). The four dispatch runs were started together, so their queue times (up to 23 minutes) are contention, not CI.
+
+| Job | main `47989796100` | main `47917551015` | PR full `48012162016` | typical `48015160502` | typical `48015176404` | typical `48015192958` | OCCT crate `48015210226` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| OCCT dynamic link (Windows) | 1007s | 1249s | 715s | skipped | skipped | skipped | 732s |
+| OCCT dynamic link (macOS) | 634s | 700s | 575s | skipped | skipped | skipped | 770s |
+| MCP server (Windows) | 914s | 922s | 1010s | **503s** | **770s** | **493s** | 643s |
+| MCP server (macOS) | 553s | 735s | 642s | **396s** | **519s** | **437s** | 340s |
+| Rust tests | 1038s | 1040s | 855s | 960s | 1051s | 1069s | 788s |
+| MCP server against real Open CASCADE | 1018s | 1043s | 713s | 1005s | 705s | 721s | 1017s |
+| Playwright smoke (shard 1/4) | 758s | 775s | 966s | 717s | 758s | 762s | 779s |
+| Playwright smoke (shard 2/4) | 1104s | 873s | 994s | 897s | 813s | 775s | 900s |
+| Playwright smoke (shard 3/4) | 984s | 749s | 731s | 718s | 744s | 750s | 732s |
+| Playwright smoke (shard 4/4) | 1088s | 881s | 994s | 810s | 1085s | 839s | 851s |
+| release bench smoke | 622s | 664s | 615s | 583s | 597s | 695s | 587s |
+| MCP server | 484s | 492s | 531s | 588s | 486s | 639s | 430s |
+| Rust tests (OCCT) | 532s | 451s | 490s | 376s | 467s | 381s | 335s |
+| Folded shell against real Open CASCADE | 323s | 297s | 286s | 373s | 303s | 304s | 306s |
+| Auto ribs against real Open CASCADE | 321s | 264s | 315s | 200s | 314s | 262s | 242s |
+| typecheck and frontend build | 288s | 315s | 316s | 319s | 302s | 323s | 275s |
+| Tauri build | 179s | 208s | 194s | 187s | 176s | 185s | 181s |
+| clippy and GPU stress test | 142s | 195s | 160s | 157s | 164s | 178s | 153s |
+| what changed | 10s | 18s | 16s | 14s | 11s | 19s | 8s |
+| test, clippy, and Tauri (gate) | 4s | 3s | 5s | 4s | 5s | 2s | 5s |
+| Playwright smoke (gate) | 5s | 4s | 5s | 5s | 4s | 4s | 6s |
+| **Windows + macOS runner time** | **3108s** | **3606s** | 2942s | **899s** | **1289s** | **930s** | 2485s |
+| **Longest job** | 1104s | 1249s | 1010s | 1005s | 1085s | 1069s | 1017s |
+
+- A typical PR now spends about **930 s** of Windows and macOS runner time instead of **3,100 to 3,600 s** (about −37 minutes a PR, and two fewer scarce macOS jobs), and the OCCT link jobs no longer set the critical path (main `47917551015`: 1,249 s on `OCCT dynamic link (Windows)`). The longest job is now `Rust tests` or a Playwright shard, as on Linux before.
+- `MCP server (Windows)`: unit tests `--only os` took **90 to 134 s** for 115 files (main: 239 s for 418), and the `--opt` step dropped `recipe-opt` and the `--opt` corpus (about 290 s). `MCP server (macOS)`: no Intel staging (about 134 s) and no `recipe-opt` or `--opt` corpus (about 150 s).
+- An OCCT crate change runs both OCCT jobs in full (732 s, 770 s) and nothing heavier on MCP than before.
+- Linux jobs are unchanged; their differences are machine noise.
+
+**Nightly coverage.** The Platforms run `48012162233` (from this PR's `pull_request` trigger, green) ran, against main's full run `47989796100`: `OCCT dynamic link (Windows)` 454 cargo tests (451 ok, 3 ignored) against 454 (451, 3), the same 454 test names; `OCCT dynamic link (macOS)` 452 (449 ok, 3 ignored) against 452 (449, 3), the same names; `MCP server (Windows)` 31 cargo tests against 31 and 419 unit files passed against 418 (the new `unit-os.test.mjs`), every main file present; `MCP server (macOS)` the same steps, with "lipo -archs: x86_64", `lust --opt=bg: recipe-opt passed`, `tcc: plugin-corpus passed` and `lust --opt: plugin-corpus passed` in both. Every normalized output line of main's four jobs that is missing from the nightly is checkout, runner, timing or script-echo text.
+
+**How the owner hears of a red night.** A failed Platforms run shows red in the Actions tab and on the workflow's badge, and GitHub sends its own failed-run notice for scheduled runs. TODO (owner's choice): whether to add any other notice. No issue, comment or post is made automatically.
