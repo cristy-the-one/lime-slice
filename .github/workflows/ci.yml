@@ -6,7 +6,23 @@ on:
   pull_request:
     branches: [main]
   # A manual run is a normal CI run. Open CASCADE 8.0.2 is the kernel every OCCT job builds.
+  # With `changed`, it runs what a pull request changing those paths would run (for measuring the split).
   workflow_dispatch:
+    inputs:
+      changed:
+        description: "Run what a pull request changing these paths (space-separated) would run. Empty: run everything."
+        required: false
+        type: string
+        default: ""
+  # The Platforms workflow (platforms.yml) calls this file with `platforms: true`: only the Windows and macOS jobs
+  # run, each with every test, so the jobs are defined once (docs/ci-timings.md section 5).
+  workflow_call:
+    inputs:
+      platforms:
+        description: "Run only the Windows and macOS jobs, with every test in them."
+        required: false
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -31,6 +47,14 @@ jobs:
       macos: ${{ steps.diff.outputs.macos }}
       bump: ${{ steps.diff.outputs.bump }}
       recipes: ${{ steps.diff.outputs.recipes }}
+      # The Windows and macOS jobs (C4). A pull request runs only what its change can affect there; the Platforms
+      # workflow runs all of it every night. tools/ci/what-changed.mjs says which, and why, in this job's log.
+      occt_windows: ${{ steps.diff.outputs.occt_windows }}
+      occt_macos: ${{ steps.diff.outputs.occt_macos }}
+      mcp_windows: ${{ steps.diff.outputs.mcp_windows }}
+      mcp_macos: ${{ steps.diff.outputs.mcp_macos }}
+      mcp_full: ${{ steps.diff.outputs.mcp_full }}
+      full: ${{ steps.diff.outputs.full }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,8 +64,19 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          CHANGED: ${{ inputs.changed }}
+          PLATFORMS: ${{ inputs.platforms }}
+          # `cargo metadata` gives the OCCT jobs' crate graph. The image's stable cargo reads the manifests without
+          # installing rust-toolchain.toml's toolchain first; if it fails, the OCCT jobs run (what-changed.mjs).
+          RUSTUP_TOOLCHAIN: stable
         run: |
-          node tools/ci/what-changed.mjs --base "$BASE" --head "$HEAD" --event "${{ github.event_name }}" --github-output "$GITHUB_OUTPUT"
+          if [ "$PLATFORMS" = "true" ]; then
+            node tools/ci/what-changed.mjs --full --github-output "$GITHUB_OUTPUT"
+          elif [ -n "$CHANGED" ]; then
+            node tools/ci/what-changed.mjs --files "$CHANGED" --event pull_request --github-output "$GITHUB_OUTPUT"
+          else
+            node tools/ci/what-changed.mjs --base "$BASE" --head "$HEAD" --event "${{ github.event_name }}" --github-output "$GITHUB_OUTPUT"
+          fi
 
   # The one check a bump-only change runs. It builds nothing; it makes sure the bump is complete: every version
   # agrees, and Cargo.lock is current (--locked fails if Cargo.toml would change the lock).
@@ -838,11 +873,19 @@ jobs:
   rust:
     name: test, clippy, and Tauri
     needs: [changes, rust-tests, rust-tests-occt, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, rust-clippy, rust-tauri, occt-windows, occt-macos]
-    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true' || (inputs.changed || '') != '')
     runs-on: ubuntu-24.04
     permissions:
       actions: read
     steps:
+      # A manual run with `changed` measures the split. It posts this check's name on the commit too, and GitHub
+      # counts the latest check of a name, so it must never pass: a narrow `changed` list would skip real tests.
+      - name: Not a measurement run
+        if: (inputs.changed || '') != ''
+        run: |
+          echo "This run used the 'changed' input to measure the split; it is not a merge check." >&2
+          exit 1
+
       - name: What changed succeeded
         if: needs.changes.result != 'success'
         run: |
@@ -872,15 +915,17 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           RUST: ${{ needs.changes.outputs.rust }}
           MCP: ${{ needs.changes.outputs.mcp }}
-          MACOS: ${{ needs.changes.outputs.macos }}
+          OCCT_WINDOWS: ${{ needs.changes.outputs.occt_windows }}
+          OCCT_MACOS: ${{ needs.changes.outputs.occt_macos }}
           MACOS_NEVER_RAN: ${{ steps.macos-runner.outputs.never-ran }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e --arg rust "$RUST" --arg mcp "$MCP" --arg macos "$MACOS" --arg neverRan "$MACOS_NEVER_RAN" '[to_entries[] | select(.key != "changes")
+          echo "$RESULTS" | jq -e --arg rust "$RUST" --arg mcp "$MCP" --arg occtWindows "$OCCT_WINDOWS" --arg occtMacos "$OCCT_MACOS" --arg neverRan "$MACOS_NEVER_RAN" '[to_entries[] | select(.key != "changes")
             | .value.result == "success"
-              or ((.key == "rust-tests" or .key == "rust-tests-occt" or .key == "rust-clippy" or .key == "rust-tauri" or .key == "occt-windows") and $rust == "false" and .value.result == "skipped")
+              or ((.key == "rust-tests" or .key == "rust-tests-occt" or .key == "rust-clippy" or .key == "rust-tauri") and $rust == "false" and .value.result == "skipped")
               or ((.key == "rust-mcp-occt" or .key == "rust-folded-occt" or .key == "rust-ribs-occt") and $mcp == "false" and .value.result == "skipped")
-              or (.key == "occt-macos" and ($rust == "false" or $macos == "false") and .value.result == "skipped")
+              or (.key == "occt-windows" and $occtWindows == "false" and .value.result == "skipped")
+              or (.key == "occt-macos" and $occtMacos == "false" and .value.result == "skipped")
               or (.key == "occt-macos" and $neverRan == "true")]
             | all' > /dev/null
 
@@ -1039,9 +1084,17 @@ jobs:
   smoke-gate:
     name: Playwright smoke
     needs: [changes, smoke]
-    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true' || (inputs.changed || '') != '')
     runs-on: ubuntu-24.04
     steps:
+      # A manual run with `changed` measures the split. It posts this check's name on the commit too, and GitHub
+      # counts the latest check of a name, so it must never pass: a narrow `changed` list would skip real tests.
+      - name: Not a measurement run
+        if: (inputs.changed || '') != ''
+        run: |
+          echo "This run used the 'changed' input to measure the split; it is not a merge check." >&2
+          exit 1
+
       - name: What changed succeeded
         if: needs.changes.result != 'success'
         run: |
@@ -1236,7 +1289,7 @@ jobs:
   mcp-windows:
     name: MCP server (Windows)
     needs: changes
-    if: needs.changes.outputs.mcp == 'true'
+    if: needs.changes.outputs.mcp_windows == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -1263,8 +1316,15 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      # A pull request runs the files tagged `# os` in tools/unit-tests.txt: they start processes, open sockets,
+      # write, rename or delete files, or branch on the platform (tools/ci/unit-os.test.mjs keeps the tags honest).
+      # The rest is TypeScript that behaves the same on every OS, and "typecheck and frontend build" runs the full
+      # list on Linux. The Platforms workflow runs the full list here every night.
       - name: Unit tests
-        run: npm run test:unit
+        env:
+          FULL: ${{ needs.changes.outputs.full }}
+        run: |
+          if ($env:FULL -eq "true") { node tools/run-unit.mjs } else { node tools/run-unit.mjs --only os }
 
       - name: Cache lust
         uses: actions/cache@v6
@@ -1389,6 +1449,9 @@ jobs:
           path: ${{ runner.temp }}/zig
           key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lust/ZIG_VERSION', 'tools/lust/ZIG_SHA256') }}
 
+      # The float maths and native bytes under --opt run on every pull request that runs this step. recipe-opt and
+      # the --opt plugin corpus (about 5 minutes) run when lust, zig, the engine, the recipe runners or the corpus
+      # changed (mcp_full, tools/ci/what-changed.mjs), and every night in the Platforms workflow.
       - name: Recipes with lust --opt (zig cc)
         if: needs.changes.outputs.recipes == 'true'
         timeout-minutes: 25
@@ -1396,20 +1459,27 @@ jobs:
         env:
           LIME_RECIPE_REQUIRED: "1"
           LIME_LUST_OPT_CACHE: ${{ runner.temp }}/lime-opt-cache
+          MCP_FULL: ${{ needs.changes.outputs.mcp_full }}
         run: |
           set -euo pipefail
           export LIME_ZIG="$(bash tools/lust/zig.sh "$RUNNER_TEMP/zig" | tail -n 1)/zig.exe"
           test -f "$LIME_ZIG"
-          node --experimental-strip-types mcp/recipe-opt.test.ts
+          if [ "$MCP_FULL" = "true" ]; then
+            node --experimental-strip-types mcp/recipe-opt.test.ts
+          else
+            echo "recipe-opt and the --opt plugin corpus: nothing they build or run against changed; the Platforms workflow runs them nightly"
+          fi
           export LIME_LUST_OPT=now
           node --experimental-strip-types mcp/recipe-floatmath.test.ts
           node --experimental-strip-types mcp/recipe-native-bytes.test.ts
-          node --experimental-strip-types mcp/plugin-corpus.test.ts
+          if [ "$MCP_FULL" = "true" ]; then
+            node --experimental-strip-types mcp/plugin-corpus.test.ts
+          fi
 
   mcp-macos:
     name: MCP server (macOS)
     needs: changes
-    if: needs.changes.outputs.mcp == 'true' && needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.mcp_macos == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -1449,7 +1519,25 @@ jobs:
 
       # The Intel dmg stages this package on the arm64 release runner (release.yml, LUST_TARGET). No installer is built.
       # lipo and file must say x86_64, and the staged binary must print the version tools/lust/LUST_VERSION pins.
+      # Only lust's and zig's pins, the scripts that fetch and stage them and release.yml can change the result, so a
+      # pull request runs it when one of those changed (mcp_full); the Platforms workflow runs it every night.
+      # install.sh and zig.sh keep a checked download, so the caches below save fetching it again.
+      - name: Cache the Intel macOS lust package
+        if: needs.changes.outputs.mcp_full == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/lust-intel
+          key: lust-intel-${{ runner.os }}-x86_64-${{ hashFiles('tools/lust/LUST_VERSION', 'tools/lust/LUST_SHA256', 'tools/lust/install.sh') }}
+
+      - name: Cache the Intel macOS zig
+        if: needs.changes.outputs.mcp_full == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/zig-intel
+          key: zig-intel-${{ runner.os }}-x86_64-${{ hashFiles('tools/lust/ZIG_VERSION', 'tools/lust/ZIG_SHA256', 'tools/lust/zig.sh') }}
+
       - name: Stage the Intel macOS lust package
+        if: needs.changes.outputs.mcp_full == 'true'
         timeout-minutes: 15
         run: |
           set -euo pipefail
@@ -1505,12 +1593,14 @@ jobs:
           path: ${{ runner.temp }}/zig
           key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/lust/ZIG_VERSION', 'tools/lust/ZIG_SHA256') }}
 
+      # recipe-opt and the --opt plugin corpus run on lust's paths (mcp_full) and nightly, as on Windows.
       - name: Recipes with lust --opt (zig cc)
         if: needs.changes.outputs.recipes == 'true'
         timeout-minutes: 25
         env:
           LIME_RECIPE_REQUIRED: "1"
           LIME_LUST_OPT_CACHE: ${{ runner.temp }}/lime-opt-cache
+          MCP_FULL: ${{ needs.changes.outputs.mcp_full }}
         run: |
           failed=0
           run() {
@@ -1527,9 +1617,15 @@ jobs:
           for t in recipe-floatmath recipe-native-bytes plugin-corpus; do run "tcc" "$t"; done
           export LIME_ZIG="$(bash tools/lust/zig.sh "$RUNNER_TEMP/zig" | tail -n 1)/zig"
           test -x "$LIME_ZIG"
-          run "lust --opt=bg" recipe-opt
+          if [ "$MCP_FULL" = "true" ]; then
+            run "lust --opt=bg" recipe-opt
+            opt_tests="recipe-floatmath recipe-native-bytes plugin-corpus"
+          else
+            echo "recipe-opt and the --opt plugin corpus: nothing they build or run against changed; the Platforms workflow runs them nightly"
+            opt_tests="recipe-floatmath recipe-native-bytes"
+          fi
           export LIME_LUST_OPT=now
-          for t in recipe-floatmath recipe-native-bytes plugin-corpus; do run "lust --opt" "$t"; done
+          for t in $opt_tests; do run "lust --opt" "$t"; done
           exit "$failed"
 
   bench:
@@ -1688,10 +1784,14 @@ jobs:
           curl -sf http://127.0.0.1:43218/api/model/tree -H 'content-type: application/json' -d '{"call":"close","key":"ci-probe"}' > /dev/null
           LIME_EDIT_API=http://127.0.0.1:43218 npm run test:engine
 
+  # The OCCT dynamic-link jobs run every test of the packages they build, or nothing. They run when a crate those
+  # packages compile changed (the cargo metadata graph), a file those crates read, or the build setup
+  # (tools/ci/what-changed.mjs, occt_windows and occt_macos); otherwise nothing they test can have changed.
+  # The Platforms workflow runs both every night against the runners' current compilers and SDKs.
   occt-windows:
     name: OCCT dynamic link (Windows)
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.occt_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 360
     env:
@@ -1768,7 +1868,7 @@ jobs:
   occt-macos:
     name: OCCT dynamic link (macOS)
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.occt_macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 360
     env:

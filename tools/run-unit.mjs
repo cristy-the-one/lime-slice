@@ -9,6 +9,9 @@
  * Stdout and stderr are held and written as one block when that file ends, with
  * its name and time, so two files never mix. Every file runs. The process then
  * lists any that failed, with their exit codes, and exits non-zero if one did.
+ *
+ * `--only <tag>` runs only the lines that carry `# <tag>`. CI's "MCP server (Windows)" runs `--only os` on a pull
+ * request: the files that touch the operating system (tools/ci/unit-os.test.mjs says which must carry it).
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -29,13 +32,26 @@ function workerCount() {
   return Number(raw);
 }
 
+/** `--only <tag>`: run only the lines tagged `# <tag>`. Null runs every line. */
+function onlyTag() {
+  const i = process.argv.indexOf("--only");
+  if (i < 0) return null;
+  const tag = process.argv[i + 1] ?? "";
+  if (!/^[a-z][a-z0-9-]*$/.test(tag)) {
+    console.error(`--only takes a tag such as os (got ${JSON.stringify(tag)})`);
+    process.exit(1);
+  }
+  return new RegExp(`\\B#\\s*${tag}\\b`);
+}
+
 /** The list, split into the pool and the files that run alone afterwards. */
-function readList(text) {
+function readList(text, only) {
   const parallel = [];
   const serial = [];
   for (const raw of text.split(/\r?\n/)) {
     const file = raw.replace(/#.*$/, "").trim();
     if (!file) continue;
+    if (only && !only.test(raw)) continue;
     (/\B#\s*serial\b/.test(raw) ? serial : parallel).push(file);
   }
   return { parallel, serial };
@@ -123,17 +139,19 @@ async function runSet(files, n) {
   return results;
 }
 
-const { parallel, serial } = readList(readFileSync(join(root, "tools/unit-tests.txt"), "utf8"));
+const only = onlyTag();
+const { parallel, serial } = readList(readFileSync(join(root, "tools/unit-tests.txt"), "utf8"), only);
 if (parallel.length + serial.length === 0) {
-  console.error("tools/unit-tests.txt has no tests");
+  console.error(only ? `tools/unit-tests.txt has no tests tagged # ${process.argv[process.argv.indexOf("--only") + 1]}` : "tools/unit-tests.txt has no tests");
   process.exit(1);
 }
 
 const jobs = workerCount();
 const started = performance.now();
+const tagged = only ? ` tagged # ${process.argv[process.argv.indexOf("--only") + 1]}` : "";
 const where = serial.length === 0
-  ? `${parallel.length} files, ${jobs} at a time`
-  : `${parallel.length} files, ${jobs} at a time, then ${serial.length} serial`;
+  ? `${parallel.length} files${tagged}, ${jobs} at a time`
+  : `${parallel.length} files${tagged}, ${jobs} at a time, then ${serial.length} serial`;
 await write(process.stdout, `unit tests: ${where}\n`);
 
 const results = [

@@ -1,6 +1,8 @@
 # Unit tests for `npm run test:unit`, one file per line. tools/run-unit.mjs starts them in this order, several at once.
 # The list lives here because one npm script of every file is longer than Windows allows (8191).
 # A trailing `# serial` runs that file alone, after the others, when it cannot share the machine.
+# `# os` marks a file that touches the operating system (processes, sockets, files it writes, platform branches).
+# "MCP server (Windows)" runs only those on a pull request; tools/ci/unit-os.test.mjs says which must carry it.
 src/slice-action.test.ts
 src/ui/commands.test.ts
 src/prefs.test.ts
@@ -54,7 +56,7 @@ src/pose-spring-moves.test.ts
 src/model-bearing.test.ts
 src/pose-bearings.test.ts
 src/bearing-rig.test.ts
-mcp/bearing.test.ts
+mcp/bearing.test.ts # os
 src/pose-loop-paths.test.ts
 src/pose-loop-rank.test.ts
 src/pose-plant.test.ts
@@ -67,33 +69,33 @@ src/pose-playback.test.ts
 src/pose-export.test.ts
 src/export-scope.test.ts
 src/recipe/animation-run.test.ts
-mcp/assembly-bulk.test.ts
-mcp/assembly-link.test.ts
-mcp/pose.test.ts
-mcp/assembly-dowels.test.ts
-mcp/pose-loops.test.ts
-mcp/springs.test.ts
-mcp/bearings-seat.test.ts
-mcp/bearings-spin.test.ts
-mcp/bearings-friction.test.ts
-mcp/bearings-print.test.ts
-mcp/spool-holder.test.ts
-mcp/render-unnamed.test.ts
-mcp/slice-collisions.test.ts
-mcp/autosave-projects.test.ts
-mcp/autosave-cleanup.test.ts
-mcp/gear-train.test.ts
-mcp/couplings.test.ts
+mcp/assembly-bulk.test.ts # os
+mcp/assembly-link.test.ts # os
+mcp/pose.test.ts # os
+mcp/assembly-dowels.test.ts # os
+mcp/pose-loops.test.ts # os
+mcp/springs.test.ts # os
+mcp/bearings-seat.test.ts # os
+mcp/bearings-spin.test.ts # os
+mcp/bearings-friction.test.ts # os
+mcp/bearings-print.test.ts # os
+mcp/spool-holder.test.ts # os
+mcp/render-unnamed.test.ts # os
+mcp/slice-collisions.test.ts # os
+mcp/autosave-projects.test.ts # os
+mcp/autosave-cleanup.test.ts # os
+mcp/gear-train.test.ts # os
+mcp/couplings.test.ts # os
 src/mass.test.ts
 src/mesh-holes.test.ts
 src/dynamics.test.ts
 src/loop-dynamics.test.ts
 src/escapement.test.ts
-mcp/mass.test.ts
-mcp/contact.test.ts
-mcp/motion.test.ts
-mcp/assembly-friction.test.ts
-mcp/assembly-reroot.test.ts
+mcp/mass.test.ts # os
+mcp/contact.test.ts # os
+mcp/motion.test.ts # os
+mcp/assembly-friction.test.ts # os
+mcp/assembly-reroot.test.ts # os
 src/interference.test.ts
 src/contact.test.ts
 src/pose-from-contact.test.ts
@@ -144,7 +146,7 @@ src/model-select.test.ts
 src/model-blend.test.ts
 src/model-plane.test.ts
 src/engine-wording.test.ts
-src/windows-quiet.test.ts
+src/windows-quiet.test.ts # os
 src/model-feasibility.test.ts
 src/ui/panel-budget.test.ts
 src/viewport-chrome.test.ts
@@ -190,42 +192,42 @@ src/modeling/tail-cap.test.ts
 src/cut-trace.test.ts
 src/fan.test.ts
 src/bridge.test.ts
-mcp/bridge-context.test.ts
-mcp/bridge-port-change.test.ts
-mcp/tandem-receipt.test.ts
-mcp/tandem-pull.test.ts
-mcp/tandem-live.test.ts
-mcp/tandem-mirror.test.ts
-mcp/tandem-fixture.test.ts
-mcp/tandem-park.test.ts
-mcp/beta-identity.test.ts
-mcp/recipe-followups.test.ts
+mcp/bridge-context.test.ts # os
+mcp/bridge-port-change.test.ts # os
+mcp/tandem-receipt.test.ts # os
+mcp/tandem-pull.test.ts # os
+mcp/tandem-live.test.ts # os
+mcp/tandem-mirror.test.ts # os
+mcp/tandem-fixture.test.ts # os
+mcp/tandem-park.test.ts # os
+mcp/beta-identity.test.ts # os
+mcp/recipe-followups.test.ts # os
 mcp/schema.test.ts
 mcp/guide-sections.test.ts
-mcp/recipe-api.test.ts
-mcp/lean.test.ts
-mcp/batch-forms.test.ts
-mcp/slice-wait.test.ts
+mcp/recipe-api.test.ts # os
+mcp/lean.test.ts # os
+mcp/batch-forms.test.ts # os
+mcp/slice-wait.test.ts # os
 mcp/settings-rows.test.ts
-mcp/support-settings.test.ts
-mcp/scenario.test.ts
-mcp/export.test.ts
-mcp/golden.test.ts
-mcp/model.test.ts
-mcp/partition.test.ts
-mcp/transition.test.ts
+mcp/support-settings.test.ts # os
+mcp/scenario.test.ts # os
+mcp/export.test.ts # os
+mcp/golden.test.ts # os
+mcp/model.test.ts # os
+mcp/partition.test.ts # os
+mcp/transition.test.ts # os
 mcp/request.test.ts
-mcp/recipe-find.test.ts
-mcp/plugins-file.test.ts
-mcp/ingredients-file.test.ts
-mcp/nuggets-file.test.ts
+mcp/recipe-find.test.ts # os
+mcp/plugins-file.test.ts # os
+mcp/ingredients-file.test.ts # os
+mcp/nuggets-file.test.ts # os
 mcp/plugin-hints.test.ts
-mcp/recipe-root.test.ts
-mcp/recipe-query.test.ts
-mcp/recipe-horology.test.ts
-mcp/graham-port.test.ts
-mcp/clock-parts.test.ts
-mcp/clock-couple.test.ts
+mcp/recipe-root.test.ts # os
+mcp/recipe-query.test.ts # os
+mcp/recipe-horology.test.ts # os
+mcp/graham-port.test.ts # os
+mcp/clock-parts.test.ts # os
+mcp/clock-couple.test.ts # os
 mcp/mesh-section.test.ts # serial — 200k triangles x 45 planes must finish under 2000 ms, and that misses when other files share the cores
 mcp/sections.test.ts
 src/sim/recipe.test.ts
@@ -237,41 +239,41 @@ src/sim/stress-cells.test.ts
 src/sim/paint-mesh.test.ts
 mcp/load-place.test.ts
 mcp/ribs-load-request.test.ts
-mcp/numbers.test.ts
-mcp/render.test.ts
-mcp/native-load.test.ts
-mcp/stdio.test.ts # serial — each new server's first reply must come within 4 s, and that missed once with 8 files on the cores
-mcp/protocol-2026.test.ts # serial — stdio server startup, same reason as stdio.test.ts
-mcp/protocol-tasks.test.ts # serial — stdio server startup, same reason as stdio.test.ts
-mcp/skills.test.ts # serial — stdio server startup, same reason as stdio.test.ts
-mcp/part-a.test.ts
-mcp/project-v4.test.ts
-mcp/batch1.test.ts
-mcp/batch2.test.ts
-mcp/mesh-close-holes.test.ts
+mcp/numbers.test.ts # os
+mcp/render.test.ts # os
+mcp/native-load.test.ts # os
+mcp/stdio.test.ts # os # serial — each new server's first reply must come within 4 s, and that missed once with 8 files on the cores
+mcp/protocol-2026.test.ts # os # serial — stdio server startup, same reason as stdio.test.ts
+mcp/protocol-tasks.test.ts # os # serial — stdio server startup, same reason as stdio.test.ts
+mcp/skills.test.ts # os # serial — stdio server startup, same reason as stdio.test.ts
+mcp/part-a.test.ts # os
+mcp/project-v4.test.ts # os
+mcp/batch1.test.ts # os
+mcp/batch2.test.ts # os
+mcp/mesh-close-holes.test.ts # os
 mcp/shell-solids.test.ts
-mcp/slice-scope.test.ts
-mcp/orient.test.ts
+mcp/slice-scope.test.ts # os
+mcp/orient.test.ts # os
 src/paint-region.test.ts
-mcp/batch3.test.ts
-mcp/session-review.test.ts
-mcp/thumb.test.ts
-mcp/batch4.test.ts
-mcp/compose.test.ts
-mcp/walker-fixes.test.ts
-mcp/build-resume.test.ts
-mcp/anchors.test.ts
-mcp/looks.test.ts
-mcp/organic.test.ts
-mcp/plate-mesh.test.ts
-mcp/seeing.test.ts
-mcp/app-open.test.ts
-mcp/engine-load.test.ts
-mcp/back-cover.test.ts
-mcp/step-guard-damage.test.ts
-mcp/rebuild-3-1.test.ts
-mcp/gaps-quick.test.ts
-mcp/long-call.test.ts
+mcp/batch3.test.ts # os
+mcp/session-review.test.ts # os
+mcp/thumb.test.ts # os
+mcp/batch4.test.ts # os
+mcp/compose.test.ts # os
+mcp/walker-fixes.test.ts # os
+mcp/build-resume.test.ts # os
+mcp/anchors.test.ts # os
+mcp/looks.test.ts # os
+mcp/organic.test.ts # os
+mcp/plate-mesh.test.ts # os
+mcp/seeing.test.ts # os
+mcp/app-open.test.ts # os
+mcp/engine-load.test.ts # os
+mcp/back-cover.test.ts # os
+mcp/step-guard-damage.test.ts # os
+mcp/rebuild-3-1.test.ts # os
+mcp/gaps-quick.test.ts # os
+mcp/long-call.test.ts # os
 src/model-edge-step.test.ts
 src/model-sketch.test.ts
 src/sketch/model.test.ts
@@ -302,8 +304,8 @@ src/modeling/mesh-step.test.ts
 src/modeling/rib-net.test.ts
 src/modeling/rib-wall.test.ts
 src/modeling/rib-wall-features.test.ts
-src/modeling/rib-wall-folded.test.ts
-src/modeling/auto-ribs.test.ts
+src/modeling/rib-wall-folded.test.ts # os
+src/modeling/auto-ribs.test.ts # os
 src/modeling/moulding.test.ts
 src/modeling/vents.test.ts
 src/modeling/step-guard.test.ts
@@ -322,9 +324,9 @@ src/model-repeat.test.ts
 src/model-look.test.ts
 src/section-cap.test.ts
 src/modeling/params.test.ts
-mcp/params.test.ts
+mcp/params.test.ts # os
 src/modeling/links.test.ts
-mcp/vars-links.test.ts
+mcp/vars-links.test.ts # os
 src/param-rebuild.test.ts
 src/ui/diameter-expr.test.ts
 src/ui/dock-panes.test.ts
@@ -332,30 +334,30 @@ src/modeling/partition.test.ts
 src/modeling/partition-export.test.ts
 src/modeling/joint-down.test.ts
 src/modeling/sketch-profile.test.ts
-src/modeling/fit-coupon.test.ts
+src/modeling/fit-coupon.test.ts # os
 src/place-snap.test.ts
-mcp/align.test.ts
-mcp/feedback.test.ts
+mcp/align.test.ts # os
+mcp/feedback.test.ts # os
 src/measure-snap.test.ts
 src/bed-rest.test.ts
 src/model-settle.test.ts
 src/trackpad-orbit.test.ts
-mcp/settle.test.ts
-mcp/place-frame.test.ts
-mcp/nothing-silent.test.ts
-mcp/one-vocabulary.test.ts
-mcp/e3-speed.test.ts
-mcp/pipe-caps.test.ts
+mcp/settle.test.ts # os
+mcp/place-frame.test.ts # os
+mcp/nothing-silent.test.ts # os
+mcp/one-vocabulary.test.ts # os
+mcp/e3-speed.test.ts # os
+mcp/pipe-caps.test.ts # os
 src/viewport-grab.test.ts
 src/model-grab.test.ts
 src/measure-points.test.ts
 src/measure-feature.test.ts
 src/orbit-glide.test.ts
 src/modeling/measured-fits.test.ts
-mcp/measured-fits.test.ts
+mcp/measured-fits.test.ts # os
 src/modeling/profile-shift.test.ts
-mcp/kernel-stop.test.ts
-mcp/refusals.test.ts
+mcp/kernel-stop.test.ts # os
+mcp/refusals.test.ts # os
 src/modeling/face-pick.test.ts
 src/recipe/host.test.ts
 src/recipe/tauri.test.ts
@@ -378,9 +380,9 @@ src/ui/html-sinks.test.ts
 tools/ci/e2e-coverage.test.mjs
 tools/ci/lust-coverage.test.mjs
 tools/ci/release-target.test.mjs
-tools/lust/pin.test.mjs
-mcp/edit-patch.test.ts
-mcp/plugin-extra.test.ts
+tools/lust/pin.test.mjs # os
+mcp/edit-patch.test.ts # os
+mcp/plugin-extra.test.ts # os
 src/model-view/smooth.test.ts
 src/model-view/analytic-normals.test.ts
 src/model-view/curvature-hover.test.ts
@@ -389,8 +391,8 @@ src/model-view/solid-ray.test.ts
 src/model-view/face-colours.test.ts
 src/model-view/edge-screen.test.ts
 src/closed-ahead.test.ts
-mcp/speed-ux.test.ts
-mcp/surface-inspect.test.ts
+mcp/speed-ux.test.ts # os
+mcp/surface-inspect.test.ts # os
 src/modeling/nurbs-eval.test.ts
 src/modeling/nurbs-surface-eval.test.ts
 src/modeling/nurbs-bake.test.ts
@@ -407,15 +409,16 @@ src/model-tree-renumber.test.ts
 src/app/model/names-topology.test.ts
 src/app/model/plugin-sheet.test.ts
 src/app/model/surface-cache.test.ts
-mcp/nurbs-sweep.test.ts
-mcp/loft-fillet-v2.test.ts
-mcp/open-sheets.test.ts
-mcp/patch-blend.test.ts
-mcp/nurbs-surface.test.ts
+mcp/nurbs-sweep.test.ts # os
+mcp/loft-fillet-v2.test.ts # os
+mcp/open-sheets.test.ts # os
+mcp/patch-blend.test.ts # os
+mcp/nurbs-surface.test.ts # os
 src/model-part.test.ts
 src/dont-print.test.ts
-mcp/dont-print.test.ts
+mcp/dont-print.test.ts # os
 tools/ci/what-changed.test.mjs
+tools/ci/unit-os.test.mjs
 tools/ci/slice-suite.test.mjs
 src/sim/study-cases.test.ts
 mcp/study-cases.test.ts
