@@ -873,11 +873,19 @@ jobs:
   rust:
     name: test, clippy, and Tauri
     needs: [changes, rust-tests, rust-tests-occt, rust-mcp-occt, rust-folded-occt, rust-ribs-occt, rust-clippy, rust-tauri, occt-windows, occt-macos]
-    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true' || (inputs.changed || '') != '')
     runs-on: ubuntu-24.04
     permissions:
       actions: read
     steps:
+      # A manual run with `changed` measures the split. It posts this check's name on the commit too, and GitHub
+      # counts the latest check of a name, so it must never pass: a narrow `changed` list would skip real tests.
+      - name: Not a measurement run
+        if: (inputs.changed || '') != ''
+        run: |
+          echo "This run used the 'changed' input to measure the split; it is not a merge check." >&2
+          exit 1
+
       - name: What changed succeeded
         if: needs.changes.result != 'success'
         run: |
@@ -1066,9 +1074,17 @@ jobs:
   smoke-gate:
     name: Playwright smoke
     needs: [changes, smoke]
-    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true')
+    if: always() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true' || (inputs.changed || '') != '')
     runs-on: ubuntu-24.04
     steps:
+      # A manual run with `changed` measures the split. It posts this check's name on the commit too, and GitHub
+      # counts the latest check of a name, so it must never pass: a narrow `changed` list would skip real tests.
+      - name: Not a measurement run
+        if: (inputs.changed || '') != ''
+        run: |
+          echo "This run used the 'changed' input to measure the split; it is not a merge check." >&2
+          exit 1
+
       - name: What changed succeeded
         if: needs.changes.result != 'success'
         run: |
