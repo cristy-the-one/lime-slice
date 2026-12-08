@@ -118,6 +118,15 @@ process.on("message", (msg: { id: number; method: string; arg: string; bytes?: U
       case "ribPlanCancel":
         result = engine.ribPlanCancel!(msg.arg) as string;
         break;
+      case "skpStart":
+        result = engine.skpStart!(mesh) as string;
+        break;
+      case "skpPoll":
+        result = engine.skpPoll!(msg.arg) as string;
+        break;
+      case "skpCancel":
+        result = engine.skpCancel!(msg.arg) as string;
+        break;
       default:
         throw new Error("That engine call is not on this worker.");
     }

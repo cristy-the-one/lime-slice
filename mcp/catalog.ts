@@ -122,6 +122,9 @@ const QUERY_SYNONYMS: Record<string, readonly string[]> = {
   copi: ["duplicat"],
   copy: ["duplicat"],
   clon: ["duplicat"],
+  // "SketchUp" is written as one word in a query; the catalogue reads it as "sketch up" (camel case), files as .skp.
+  sketchup: ["sketch", "skp"],
+  skp: ["sketch"],
 };
 
 function expandQuery(asked: readonly string[]): { word: string; weight: number; direct: boolean }[] {

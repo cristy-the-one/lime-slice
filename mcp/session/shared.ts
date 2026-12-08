@@ -567,7 +567,7 @@ export function domainRefusal(message: string): { ok: false; reason: string; nex
   if (message.startsWith("That file was not found")) {
     return refuse("file-not-found", message, undefined, "Check the path, then call the tool again.");
   }
-  if (message.startsWith("This mesh did not finish") || message.includes("LIME_MCP_WORKSPACE") || message.startsWith("Writes stay") || message.startsWith("That path is not") || message.startsWith("That name cannot") || message.startsWith("Open a .stl") || message.startsWith("That file is")) {
+  if (message.startsWith("This mesh did not finish") || message.includes("LIME_MCP_WORKSPACE") || message.startsWith("Writes stay") || message.startsWith("That path is not") || message.startsWith("That name cannot") || message.startsWith("Open an STL") || message.startsWith("That file is")) {
     return refuse("bad-path", message);
   }
   return null;
