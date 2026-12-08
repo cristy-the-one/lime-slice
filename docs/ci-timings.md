@@ -97,14 +97,28 @@ Mixed compile+test steps (`Test`, `Test the dynamic link`, and the three real-OC
   - `opt-level = 2`: cold `test` build `2m22s` (`+46 s`), `patch_blend` `101.4 s`, all 445 tests `229.2 s` (`445 passed, 3 skipped`).
 - **`OCCT dynamic link (Windows)` second compile:** `"Test the dynamic link"` compiles `lime-model` + `lime-model-occt` (`1m19s`), then `"Load the bridge from the bundled layout without PATH"` runs `cargo test -p lime-model-load --test bundled_layout`, which compiles `lime-model-load`'s `[dev-dependencies]` crate `lime-slice-core` at `opt-level = 2` for the first time in that job (`1m19s`).
 
-### Three-run measurement on final C3 (`bb4ea778`)
+### Three-run measurement on C3 (`bb4ea778` / `2050f6a3`) and C3b (`8a0ab724`)
 
-| Run | `Rust tests` (Setup / Build / Test / **Run**) | `rib_profiles` (runner ref) | `Rust tests (OCCT)` (Setup / Build / Test / **Run**) | `patch_blend` | Combined machine-min | Max wait (ex-queue) |
-|---|---|---|---|---|---:|---:|
-| `47903538006` | 91s / 393s / 325s / **809s (13m29s)** | 163.8s | 73s / 163s / 219s / **455s (7m35s)** | **92.8s** | 21.1m | **13m29s** |
-| `47907787871` | 130s / 484s / 457s / **1,071s (17m51s)** | 237.1s | 58s / 161s / 230s / **449s (7m29s)** | **101.3s** | 25.3m | **17m51s** |
-| `47907804898` | 152s / 446s / 386s / **984s (16m24s)** | 203.4s | 71s / 210s / 331s / **612s (10m12s)** | **125.7s** | 26.6m | **16m24s** |
-| **C3 median** | **130s / 446s / 386s / 984s (16m24s)** | **203.4s** | **71s / 163s / 230s / 455s (7m35s)** | **101.3s** | **25.3m** | **16m24s** |
-| **C0 baseline** | 106s / 552s / 674s / **1,341s (22m21s)** | 212.8s (normal) / 330.6s (slow) | *(in `Rust tests`)* | 277.4s – 369.0s | **22.3m** | **22m21s** |
+*Note: "Max wait (ex-queue)" below is the **longest required job** in the run (including `OCCT dynamic link (Windows)` and Playwright shards), not only the two Rust test jobs. C3 inadvertently slowed `OCCT dynamic link (Windows)` by setting `CARGO_PROFILE_TEST_DEBUG=line-tables-only` (causing `cargo build -p lime-model-occt` in the `dev` profile to recompile for ~2m) and compiling `lime-model-occt` at `opt-level = 1` under MSVC; C3b fixed both by switching to `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (inherited by `test`) across `Rust tests`, `Rust tests (OCCT)`, and `OCCT dynamic link (Windows)`, and passing `opt-level = 0` for `lime-model-occt` to all 4 cargo commands in `OCCT dynamic link (Windows)`.*
 
-- **Nextest counts (all 3 runs):** `Rust tests` `1,068 run, 23 skipped` + `Rust tests (OCCT)` `448 run, 3 skipped` = **`1,516 run, 26 skipped`**, matching `main` after `#1012` (`47903082582`: `1,516 run, 26 skipped`).
+#### Before C3b (3 runs on C3)
+
+| Run | `Rust tests` (Build / Test / **Run**) | `Rust tests (OCCT)` (Build / Test / **Run**) | `OCCT dynamic link (Windows)` (Build / `cargo build` / Test / **Run**) | `OCCT dynamic link (macOS)` (Build / Test / **Run**) | Longest required job (ex-queue) |
+|---|---|---|---|---|---|
+| `47903538006` | 393s / 325s / **809s (13m29s)** | 163s / 219s / **455s (7m35s)** | 359s / `1m35s` / 460s / **878s (14m38s)** | 166s / 520s / **727s (12m07s)** | **878s (14m38s)** (`OCCT Windows`) |
+| `47907787871` | 484s / 457s / **1,071s (17m51s)** | 161s / 230s / **449s (7m29s)** | 521s / `2m08s` / 602s / **1,218s (20m18s)** | 174s / 548s / **767s (12m47s)** | **1,218s (20m18s)** (`OCCT Windows`) |
+| `47912779351` | 414s / 586s / **1,076s (17m56s)** | 161s / 230s / **453s (7m33s)** | 445s / `2m03s` / 617s / **1,118s (18m38s)** | 155s / 420s / **612s (10m12s)** | **1,152s (19m12s)** (`Playwright 2/4`) |
+| **C3 median** | **414s / 457s / 1,071s (17m51s)** | **161s / 230s / 453s (7m33s)** | **445s / `2m03s` / 602s / 1,118s (18m38s)** | **166s / 520s / 727s (12m07s)** | **1,152s (19m12s)** |
+
+#### After C3b (3 runs on `8a0ab724`)
+
+| Run | `Rust tests` (Build / Test / **Run**) | `Rust tests (OCCT)` (Build / Test / **Run**) | `OCCT dynamic link (Windows)` (Build / `cargo build` / Test / **Run**) | `OCCT dynamic link (macOS)` (Build / Test / **Run**) | Longest required job (ex-queue) |
+|---|---|---|---|---|---|
+| `47924052358` | 396s / 538s / **1,105s (18m25s)** | 109s / 227s / **403s (6m43s)** | 141s / `3.85s` / 421s / **607s (10m07s)** | 132s / 427s / **593s (9m53s)** | **1,105s (18m25s)** (`Rust tests`) |
+| `47924076091` | 429s / 381s / **986s (16m26s)** | 131s / 324s / **493s (8m13s)** | 254s / `0.27s` / 639s / **994s (16m34s)** | 113s / 386s / **529s (8m49s)** | **1,000s (16m40s)** (`Playwright 1/4`) |
+| `47924089104` | 419s / 393s / **914s (15m14s)** | 104s / 220s / **372s (6m12s)** | 166s / `0.20s` / 427s / **659s (10m59s)** | *(in progress)* | **914s (15m14s)** (`Rust tests`) |
+| **C3b median** | **419s / 393s / 986s (16m26s)** | **109s / 227s / 403s (6m43s)** | **166s / `0.27s` / 427s / 659s (10m59s)** | **122s / 406s / 561s (9m21s)** | **1,000s (16m40s)** |
+
+- **Nextest counts:** `Rust tests` `1,068 run, 23 skipped` + `Rust tests (OCCT)` `448 run, 3 skipped` = **`1,516 run, 26 skipped`**, matching `main` after `#1012` (`47903082582`: `1,516 run, 26 skipped`).
+- **Windows `opt-level = 0` vs `1` A/B (run `47918247233`, both with `CARGO_PROFILE_DEV_DEBUG=line-tables-only`):** `opt-level = 1` took `408s` build (`4m16s` + `0.30s` + `2m27s` cold) + `589s` test = `1,091s (18m11s)` run; `opt-level = 0` took `261s` build (`1m47s` + `0.29s` + `2m28s` cold) + `676s` test = `1,034s (17m14s)` run (**−57s** net win).
+- **`OCCT dynamic link (macOS)`:** stays at `opt-level = 1` (`529s–767s` run vs `790s` C0 median — clear net win on macOS).

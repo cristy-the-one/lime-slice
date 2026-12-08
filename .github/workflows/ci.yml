@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       LIME_REQUIRE_OCCT: "1"
-      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
       # Keep .cargo/config.toml's GCC 13 library path alongside lld (RUSTFLAGS replaces target.*.rustflags).
       RUSTFLAGS: "-L native=/usr/lib/gcc/x86_64-linux-gnu/13 -C link-arg=-fuse-ld=lld"
     steps:
@@ -193,7 +193,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       LIME_REQUIRE_OCCT: "1"
-      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
       # Keep .cargo/config.toml's GCC 13 library path alongside lld (RUSTFLAGS replaces target.*.rustflags).
       RUSTFLAGS: "-L native=/usr/lib/gcc/x86_64-linux-gnu/13 -C link-arg=-fuse-ld=lld"
     steps:
@@ -1686,7 +1686,7 @@ jobs:
     timeout-minutes: 360
     env:
       LIME_REQUIRE_OCCT: "1"
-      CARGO_PROFILE_TEST_DEBUG: "line-tables-only"
+      CARGO_PROFILE_DEV_DEBUG: "line-tables-only"
     steps:
       - uses: actions/checkout@v7
 
@@ -1721,10 +1721,13 @@ jobs:
           path: ${{ runner.temp }}/occt-${{ env.OCCT_VERSION }}
           key: occt-${{ env.OCCT_VERSION }}-model-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/occt/install.py') }}
 
+      # MSVC compiles lime-model-occt + 84 test binaries ~2m30s faster at opt-level 0 than 1 while tests
+      # take ~1m27s longer, for a ~1 min net total win (measured in C3b). Pass the same --config to every
+      # cargo command in this job so `cargo build` reuses the `cargo test` output (~0.3s instead of ~2m).
       - name: Test the dynamic link
         run: |
           $env:PATH = "$env:OCCT_ROOT\bin;$env:OCCT_ROOT\lib;" + $env:PATH
-          cargo test -p lime-model -p lime-model-occt --locked -- --nocapture
+          cargo test -p lime-model -p lime-model-occt --locked --config "profile.dev.package.lime-model-occt.opt-level=0" --config "profile.test.package.lime-model-occt.opt-level=0" -- --nocapture
 
       # The step above puts the Open CASCADE DLLs on PATH, which is why a
       # LoadLibrary that ignores the bridge's own folder still passed. This
@@ -1732,7 +1735,7 @@ jobs:
       # layout and strips PATH itself before loading.
       - name: Load the bridge from the bundled layout without PATH
         run: |
-          cargo build -p lime-model-occt --locked
+          cargo build -p lime-model-occt --locked --config "profile.dev.package.lime-model-occt.opt-level=0" --config "profile.test.package.lime-model-occt.opt-level=0"
           $root = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $PWD "target" }
           $dll = $null
           foreach ($rel in @("debug\lime_model_occt.dll", "debug\deps\lime_model_occt.dll")) {
@@ -1741,7 +1744,7 @@ jobs:
           }
           if (-not $dll) { throw "bridge dll missing under $root" }
           $env:LIME_OCCT_BRIDGE_DLL = (Resolve-Path -LiteralPath $dll).Path
-          cargo test -p lime-model-load --test bundled_layout --locked -- --nocapture
+          cargo test -p lime-model-load --test bundled_layout --locked --config "profile.dev.package.lime-model-occt.opt-level=0" --config "profile.test.package.lime-model-occt.opt-level=0" -- --nocapture
 
       - name: STEP import regression through the loaded bridge
         run: |
@@ -1750,7 +1753,7 @@ jobs:
           Copy-Item -LiteralPath "target/debug/lime_model_occt.dll" -Destination (Join-Path $bundle "lime_model_occt.dll")
           Get-ChildItem "$env:OCCT_ROOT/bin/*.dll", "$env:OCCT_ROOT/lib/*.dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $bundle
           $env:LIME_OCCT_BRIDGE = Join-Path $bundle "lime_model_occt.dll"
-          cargo test -p lime-model-load --test step_import --locked -- --nocapture
+          cargo test -p lime-model-load --test step_import --locked --config "profile.dev.package.lime-model-occt.opt-level=0" --config "profile.test.package.lime-model-occt.opt-level=0" -- --nocapture
 
   occt-macos:
     name: OCCT dynamic link (macOS)
