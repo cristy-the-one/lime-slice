@@ -520,6 +520,8 @@ struct Walk<'a> {
     progress: Option<Arc<dyn Fn(SkpProgress) + Send + Sync>>,
     counts: HashMap<EntityId, u64>,
     loose: HashMap<EntityId, usize>,
+    /// Each face's triangles in its definition's frame, by (definition, face).
+    local: HashMap<(EntityId, EntityId), Vec<[[f64; 3]; 3]>, Fast>,
     left: SkpLeftOut,
     /// Indexes into `model.materials` of the materials on faces brought in.
     materials: BTreeSet<usize>,
@@ -545,6 +547,7 @@ impl<'a> Walk<'a> {
             progress: options.progress.clone(),
             counts: HashMap::new(),
             loose: HashMap::new(),
+            local: HashMap::default(),
             left: SkpLeftOut::default(),
             materials: BTreeSet::new(),
             next_face: 0,
@@ -751,9 +754,40 @@ impl<'a> Walk<'a> {
             if self.skip_face(f).is_some() {
                 continue;
             }
+            let Some(local) = self.local_triangles(def, f) else {
+                continue;
+            };
+            let count = local.len();
+            let front = self.material(f.material_id).or(inherited);
+            let back = self.material(f.back_material_id).or(inherited);
+            if !self.same_sides(f, front, back) {
+                self.left.back_sides += count;
+            }
+            self.materials.extend(front);
+            self.materials.extend(back);
+            let key = self.next_face;
+            self.next_face = self.next_face.wrapping_add(1);
+            for p in &self.local[&(def.id, f.id)] {
+                let mut placed = p.map(|q| xf.apply(q).map(|v| v * INCH_MM));
+                if mirrored {
+                    placed.swap(1, 2);
+                }
+                if placed.iter().flatten().all(|v| v.is_finite()) {
+                    soup.tris.push(placed);
+                    soup.faces.push(key);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A face's triangles in its definition's frame, front side wound outward, made once however often the
+    /// definition is placed. `None` when the face makes none.
+    fn local_triangles(&mut self, def: &Definition, f: &Face) -> Option<&[[[f64; 3]; 3]]> {
+        let tris = self.local.entry((def.id, f.id)).or_insert_with(|| {
             let loops = face_loops(def, f);
             if loops.is_empty() || loops[0].len() < 3 {
-                continue;
+                return Vec::new();
             }
             let Some(normal) = f
                 .normal
@@ -766,48 +800,29 @@ impl<'a> Walk<'a> {
                     openskp::compute_face_normal(&pts)
                 })
             else {
-                continue;
+                return Vec::new();
             };
-            let tris = openskp::triangulate_face_3d(&def.vertices, &loops, normal);
-            if tris.is_empty() {
-                continue;
-            }
-            let front = self.material(f.material_id).or(inherited);
-            let back = self.material(f.back_material_id).or(inherited);
-            if !self.same_sides(f, front, back) {
-                self.left.back_sides += tris.len();
-            }
-            self.materials.extend(front);
-            self.materials.extend(back);
-            let key = self.next_face;
-            self.next_face = self.next_face.wrapping_add(1);
-            for t in tris {
-                let mut p = [[0.0; 3]; 3];
-                let mut ok = true;
-                for (slot, id) in p.iter_mut().zip(t) {
-                    match def.vertices.get(&id) {
-                        Some(v) => *slot = [v.x, v.y, v.z],
-                        None => ok = false,
+            openskp::triangulate_face_3d(&def.vertices, &loops, normal)
+                .into_iter()
+                .filter_map(|t| {
+                    let mut p = [[0.0; 3]; 3];
+                    for (slot, id) in p.iter_mut().zip(t) {
+                        let v = def.vertices.get(&id)?;
+                        *slot = [v.x, v.y, v.z];
                     }
-                }
-                if !ok {
-                    continue;
-                }
-                // The front is the side the face's normal points to.
-                if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), normal) < 0.0 {
-                    p.swap(1, 2);
-                }
-                let mut placed = p.map(|q| xf.apply(q).map(|v| v * INCH_MM));
-                if mirrored {
-                    placed.swap(1, 2);
-                }
-                if placed.iter().flatten().all(|v| v.is_finite()) {
-                    soup.tris.push(placed);
-                    soup.faces.push(key);
-                }
-            }
+                    // The front is the side the face's normal points to.
+                    if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), normal) < 0.0 {
+                        p.swap(1, 2);
+                    }
+                    Some(p)
+                })
+                .collect()
+        });
+        if tris.is_empty() {
+            None
+        } else {
+            Some(tris)
         }
-        Ok(())
     }
 
     /// Whether OpenSKP's scene builder would draw this face once (its two sides resolve alike), not as a front and a
@@ -887,28 +902,86 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// A small multiplicative hasher for the walk's integer keys (ids, grid cells, edge keys). The standard SipHash was
+/// most of the time on a million-triangle part; resisting crafted collisions buys nothing when the triangle limit
+/// bounds the work.
+#[derive(Clone, Copy, Default)]
+struct Fast;
+
+impl std::hash::BuildHasher for Fast {
+    type Hasher = FastHasher;
+    fn build_hasher(&self) -> FastHasher {
+        FastHasher(0)
+    }
+}
+
+struct FastHasher(u64);
+
+impl FastHasher {
+    fn add(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl std::hash::Hasher for FastHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.add(u64::from(b));
+        }
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.add(u64::from(v));
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.add(v);
+    }
+    fn write_i64(&mut self, v: i64) {
+        self.add(v as u64);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.add(v as u64);
+    }
+}
+
 /// Corners within [`WELD_MM`] become one point, whichever side of a grid line they fall (`weld` in
 /// `src/mesh-check.ts`).
 struct Welder {
-    cells: HashMap<[i64; 3], Vec<u32>>,
+    /// The first point in each grid cell; `next` chains the rest.
+    cells: HashMap<[i64; 3], u32, Fast>,
+    next: Vec<u32>,
     points: Vec<[f64; 3]>,
 }
 
 impl Welder {
     fn new(capacity: usize) -> Self {
         Welder {
-            cells: HashMap::with_capacity(capacity),
+            cells: HashMap::with_capacity_and_hasher(capacity, Fast),
+            next: Vec::with_capacity(capacity),
             points: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn find(&self, cell: [i64; 3], p: [f64; 3]) -> Option<u32> {
+        let mut id = *self.cells.get(&cell)?;
+        loop {
+            let q = self.points[id as usize];
+            if (0..3).all(|k| (q[k] - p[k]).abs() <= WELD_MM) {
+                return Some(id);
+            }
+            id = self.next[id as usize];
+            if id == u32::MAX {
+                return None;
+            }
         }
     }
 
     fn id(&mut self, p: [f64; 3]) -> u32 {
         let cell = p.map(|v| (v / WELD_MM).floor() as i64);
-        let near = |q: &[f64; 3]| (0..3).all(|k| (q[k] - p[k]).abs() <= WELD_MM);
-        if let Some(own) = self.cells.get(&cell) {
-            if let Some(&id) = own.iter().find(|&&id| near(&self.points[id as usize])) {
-                return id;
-            }
+        if let Some(id) = self.find(cell, p) {
+            return id;
         }
         for di in -1..=1 {
             for dj in -1..=1 {
@@ -916,18 +989,17 @@ impl Welder {
                     if di == 0 && dj == 0 && dk == 0 {
                         continue;
                     }
-                    let key = [cell[0] + di, cell[1] + dj, cell[2] + dk];
-                    if let Some(row) = self.cells.get(&key) {
-                        if let Some(&id) = row.iter().find(|&&id| near(&self.points[id as usize])) {
-                            return id;
-                        }
+                    if let Some(id) = self.find([cell[0] + di, cell[1] + dj, cell[2] + dk], p) {
+                        return id;
                     }
                 }
             }
         }
         let id = self.points.len() as u32;
         self.points.push(p);
-        self.cells.entry(cell).or_default().push(id);
+        let head = self.cells.entry(cell).or_insert(u32::MAX);
+        self.next.push(*head);
+        *head = id;
         id
     }
 }
@@ -936,7 +1008,7 @@ impl Welder {
 /// counted, flat parts found; then written as binary STL.
 fn finish_part(name: String, soup: Soup) -> SkpPart {
     let Soup { mut tris, faces } = soup;
-    let mut welder = Welder::new(tris.len() * 2);
+    let mut welder = Welder::new(tris.len());
     let mut corners: Vec<[u32; 3]> = Vec::with_capacity(tris.len());
     let mut kept: Vec<usize> = Vec::with_capacity(tris.len());
     for (i, t) in tris.iter().enumerate() {
@@ -947,69 +1019,77 @@ fn finish_part(name: String, soup: Soup) -> SkpPart {
         }
     }
     let points = welder.points;
+    let n = corners.len();
 
-    // Each undirected edge with the triangles on it, and whether each runs it low to high.
-    let mut edges: HashMap<(u32, u32), Vec<(u32, bool)>> =
-        HashMap::with_capacity(corners.len() * 2);
-    for (t, c) in corners.iter().enumerate() {
-        for k in 0..3 {
-            let (a, b) = (c[k], c[(k + 1) % 3]);
-            edges
-                .entry((a.min(b), a.max(b)))
-                .or_default()
-                .push((t as u32, a < b));
+    // Half-edges (triangle * 3 + side) sorted by their undirected edge, so the triangles on one edge are a run.
+    let edge_key = |h: usize| {
+        let c = corners[h / 3];
+        let (a, b) = (c[h % 3], c[(h + 1) % 3]);
+        (u64::from(a.min(b)) << 32) | u64::from(a.max(b))
+    };
+    let forward = |h: usize| {
+        let c = corners[h / 3];
+        c[h % 3] < c[(h + 1) % 3]
+    };
+    let mut half: Vec<(u64, u32)> = (0..n * 3).map(|h| (edge_key(h), h as u32)).collect();
+    half.sort_unstable();
+    // For each half-edge, the start and length of its edge's run in `half`.
+    let mut run = vec![(0u32, 0u32); n * 3];
+    let mut open_edges = 0;
+    let mut i = 0;
+    while i < half.len() {
+        let mut j = i + 1;
+        while j < half.len() && half[j].0 == half[i].0 {
+            j += 1;
         }
+        if j - i == 1 {
+            open_edges += 1;
+        }
+        for &(_, h) in &half[i..j] {
+            run[h as usize] = (i as u32, (j - i) as u32);
+        }
+        i = j;
     }
-    let open_edges = edges.values().filter(|e| e.len() == 1).count();
 
     // Pieces: triangles joined across edges with exactly two triangles. `flip[t]` makes neighbours run their shared
     // edge in opposite directions.
-    let n = corners.len();
-    let mut piece = vec![u32::MAX; n];
+    let mut piece = vec![false; n];
     let mut flip = vec![false; n];
     let mut turned = vec![false; n];
     let mut unturnable_pieces = 0;
     let mut all_flat = true;
     let mut queue = VecDeque::new();
-    let neighbours = |t: usize| {
-        let c = corners[t];
-        (0..3).map(move |k| {
-            let (a, b) = (c[k], c[(k + 1) % 3]);
-            ((a.min(b), a.max(b)), a < b)
-        })
-    };
-    let mut next_piece = 0u32;
     for seed in 0..n {
-        if piece[seed] != u32::MAX {
+        if piece[seed] {
             continue;
         }
-        let id = next_piece;
-        next_piece += 1;
-        piece[seed] = id;
+        piece[seed] = true;
         let mut members = vec![seed];
         let mut agrees = true;
         let mut closed = true;
         queue.push_back(seed);
         while let Some(t) = queue.pop_front() {
-            for (key, forward) in neighbours(t) {
-                let on = &edges[&key];
-                if on.len() != 2 {
+            for side in 0..3 {
+                let h = t * 3 + side;
+                let (start, len) = run[h];
+                if len != 2 {
                     closed = false;
                     continue;
                 }
-                let (other, other_forward) = if on[0].0 as usize == t && on[1].0 as usize != t {
-                    on[1]
-                } else if on[1].0 as usize == t && on[0].0 as usize != t {
-                    on[0]
-                } else {
+                let (a, b) = (
+                    half[start as usize].1 as usize,
+                    half[start as usize + 1].1 as usize,
+                );
+                let other_h = if a == h { b } else { a };
+                let other = other_h / 3;
+                if other == t {
                     closed = false;
                     continue;
-                };
-                let other = other as usize;
+                }
                 // As stored, the two agree when they run the edge in opposite directions.
-                let want = flip[t] ^ (forward == other_forward);
-                if piece[other] == u32::MAX {
-                    piece[other] = id;
+                let want = flip[t] ^ (forward(h) == forward(other_h));
+                if !piece[other] {
+                    piece[other] = true;
                     flip[other] = want;
                     members.push(other);
                     queue.push_back(other);
