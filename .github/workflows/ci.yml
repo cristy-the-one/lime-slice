@@ -1059,6 +1059,10 @@ jobs:
           sudo dpkg --configure -a || true
           timeout 300 npx playwright install chromium
 
+      # The runners' CPUs differ, and a shard's time follows its machine as much as its specs: name it in the log.
+      - name: Runner CPU
+        run: echo "$(nproc) cores, $(lscpu | sed -n 's/^Model name: *//p')"
+
       # test:smoke leaves out the @perf specs, which run in perf.yml. The shards are balanced by time, not by file
       # count: tools/ci/smoke-shards.mjs splits the test:smoke list with the spec times in e2e/durations.json.
       # Each shard writes a JSON report; to refresh the times, download the four artifacts of several recent main runs
