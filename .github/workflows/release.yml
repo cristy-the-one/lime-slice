@@ -407,4 +407,7 @@ jobs:
           grep -q "mcp/lust/COPYING-tinycc" <<< "$listing" || { echo "tinycc's licence is missing in $deb"; exit 1; }
           grep -q "mcp/lust/LICENSE-zig" <<< "$listing" || { echo "zig's licence is missing in $deb"; exit 1; }
           grep -q "mcp/lust/zig/lib/libc/glibc/LICENSES" <<< "$listing" || { echo "glibc's licences are missing in $deb"; exit 1; }
+          # OpenSKP (the SketchUp reader in the engine) is MIT: its notice travels with every installer (tauri.conf.json).
+          grep -q "licenses/openskp/LICENSE" <<< "$listing" || { echo "OpenSKP's licence is missing in $deb"; exit 1; }
+          grep -q "licenses/openskp/NOTICE.md" <<< "$listing" || { echo "OpenSKP's notice is missing in $deb"; exit 1; }
           grep -q libc6-dev <<< "$(dpkg-deb -f "$deb" Depends)" || { echo "$deb does not depend on libc6-dev"; exit 1; }

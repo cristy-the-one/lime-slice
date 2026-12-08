@@ -28,6 +28,9 @@
   "bundle": {
     "active": true,
     "targets": ["deb"],
+    "resources": {
+      "../third_party/openskp/": "licenses/openskp/"
+    },
     "fileAssociations": [
       {
         "ext": ["lime"],

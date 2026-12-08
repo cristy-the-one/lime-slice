@@ -2902,6 +2902,7 @@ dependencies = [
  "clipper2",
  "earcutr",
  "libm",
+ "openskp",
  "quick-xml 0.37.5",
  "rayon",
  "serde",
@@ -3552,6 +3553,11 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+
+[[package]]
+name = "openskp"
+version = "1.8.0"
+source = "git+https://github.com/iamahsanmehmood/openskp?rev=fe47a09662e7847621a5752e514fe03f1b692d8a#fe47a09662e7847621a5752e514fe03f1b692d8a"
 
 [[package]]
 name = "option-ext"
