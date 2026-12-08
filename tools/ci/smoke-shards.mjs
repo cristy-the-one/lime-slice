@@ -4,7 +4,8 @@
 //       Runs shard N of 4 (npm run test:smoke:1 ... test:smoke:4). With --list it prints the shard's specs
 //       and runs nothing.
 //   node tools/ci/smoke-shards.mjs --update <playwright-json-report>...
-//       Rewrites e2e/durations.json from Playwright JSON reports (the smoke jobs upload one each).
+//       Rewrites e2e/durations.json from Playwright JSON reports (the smoke jobs upload one each, as the artifact
+//       smoke-times-<n>). Give it the four reports of several recent main runs: each spec gets its median time.
 //
 // The spec list is the one in package.json's "test:smoke", so a new spec goes there and lands in a shard by
 // itself. e2e/durations.json holds each spec's measured time in ms. A spec it does not list gets the median of
@@ -88,10 +89,21 @@ export function durationsFromReport(report) {
   return out;
 }
 
+/**
+ * One time per spec from several reports: the median of every report that ran it. The four shard reports of one run
+ * name each spec once; the reports of several runs name it once per run, and GitHub's runners vary about 1.5x, so one
+ * slow run must not move a spec to another shard by itself.
+ */
+export function mergeDurations(reports) {
+  const seen = {};
+  for (const report of reports) for (const [spec, ms] of Object.entries(report)) (seen[spec] ??= []).push(ms);
+  return Object.fromEntries(Object.entries(seen).map(([spec, list]) => [spec, median(list)]));
+}
+
 function main(argv) {
   if (argv[0] === "--update") {
-    const merged = {};
-    for (const file of argv.slice(1)) Object.assign(merged, durationsFromReport(JSON.parse(readFileSync(file, "utf8"))));
+    const reports = argv.slice(1).map((file) => durationsFromReport(JSON.parse(readFileSync(file, "utf8"))));
+    const merged = mergeDurations(reports);
     const specs = Object.fromEntries(Object.entries(merged).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, Math.round(v)]));
     writeFileSync(DURATIONS, `${JSON.stringify({ unit: "ms of test time per spec file", specs }, null, 2)}\n`);
     console.log(`wrote ${Object.keys(specs).length} specs to e2e/durations.json`);

@@ -967,7 +967,17 @@ jobs:
           node-version: "22"
           cache: npm
 
+      # npm ci took 35-45 s in each of the four shards. node_modules for the same lockfile, OS and Node comes back
+      # from the cache instead; a new lockfile misses it and installs as before.
+      - name: Cache node_modules
+        id: node-modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: smoke-node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+
       - name: Install npm dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
       - name: Frontend build
@@ -1006,8 +1016,8 @@ jobs:
 
       # test:smoke leaves out the @perf specs, which run in perf.yml. The shards are balanced by time, not by file
       # count: tools/ci/smoke-shards.mjs splits the test:smoke list with the spec times in e2e/durations.json.
-      # Each shard writes a JSON report; to refresh the times, download the four artifacts and run
-      # `node tools/ci/smoke-shards.mjs --update smoke-1.json smoke-2.json smoke-3.json smoke-4.json`.
+      # Each shard writes a JSON report; to refresh the times, download the four artifacts of several recent main runs
+      # and run `node tools/ci/smoke-shards.mjs --update <every smoke-N.json>` (each spec gets its median).
       - name: Playwright smoke
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/smoke-${{ matrix.shard }}.json
