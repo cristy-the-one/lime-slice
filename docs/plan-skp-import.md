@@ -4,6 +4,7 @@ Status: approved 2026-12-08 (section 11). Written 2026-12-08 against `main` at `
 Milestone 1 (the engine read) is built; its results and where it departs from this plan are in section 13.
 Milestone 2 (in the window) is built; section 14 records the same for it.
 Milestone 3 (MCP) is built; section 15 records the same for it, and corrects section 7's refusal names.
+Milestone 5 (Open in Model) is built; section 16 records the same for it.
 
 ## Why
 
@@ -30,7 +31,7 @@ This plan compares the Rust and TypeScript ports, reports a spike that read 130 
 | One file, several objects | 3MF is merged into **one** object (colours dropped). A STEP of several solids comes in as one object and a toast offers to separate it, per solid (`separateSolids`) or per shell (`replaceWithShells`). Pieces are named from the file (`solidNames`, `unusedName`). Separate is one plate undo step. | `load.rs:334`, `src/app/shell-actions.ts`, `src/step-solids.ts`, `src/plate.ts:1409` |
 | Mesh checks | `edgeReport` counts open and non-manifold edges; `closeHoles` closes cracks and fills open loops. The object panel shows "Close holes · N open edges" (skipped over 300k triangles). Nothing runs on import. The slicer welds cracks up to 1.25 mm and reports it after slicing (`#meshWarn`). **There is no check or fix for faces that point the wrong way.** | `src/mesh-check.ts`, `src/mesh-holes.ts`, `src/app/hole-count.ts`, `src/app/mesh-warning.ts` |
 | Colours | A plate object has no colour or material field. 3MF colours are dropped. Multi-material is stored only. | `src/plate.ts:149`, `docs/multi-material.md` |
-| Model | Model opens STEP solids only. A mesh object shows "This object is a mesh". OCCT has a `sew` op (used for organic sheets). | `src/app/model/tree.ts:61`, `crates/lime-model-occt/src/tree/k1.rs:561` |
+| Model | Model opens STEP solids only. A mesh object shows "This object is a mesh". OCCT has a `sew` op (used for organic sheets). Since milestone 5 the card's first button, Open in Model, sews any mesh part's flat faces into a solid or a sheet (section 16). | `src/app/model/tree.ts:61`, `crates/lime-model-occt/src/tree/k1.rs:561` |
 | Stage | An import lands in Prepare (`fx.setStage("prepare")`). Files are app level. | `files.ts:125`, `docs/plan-interaction-model.md` section 1 |
 | "Don't print" | A part can stay in the project, Model and Pose and be left out of the slice and print files. | `PlateObject.dontPrint`, `docs/plan-dont-print.md` |
 | Progress, cancel, limits | None for imports. A newer Open drops an older result (`meshEpoch`) but the Rust work runs to the end. Limits are file size only (256 MiB). | `files.ts`, `open_file.rs`, `mcp/workspace.ts` |
@@ -324,6 +325,9 @@ a reason that has nothing to do with printing.
 printed as they are, and open parts would come in as sheets that Slice refuses. B's cost was **not measured**: the
 kernel time for sewing a 291k-triangle file's 5 parts is the first number milestone 5 records.
 
+B as built (section 16) differs in two ways: it works on any mesh part, not only SketchUp's, and it rebuilds the flat
+faces from the part's triangles, since the plate keeps no `.skp`. It hands the kernel faces, not a STEP file.
+
 ### Decision D10: the MCP
 
 - **A. `mesh_import` takes `.skp` too.** `pieces` (already "an object per STEP solid") becomes "an object per part":
@@ -482,7 +486,7 @@ Out of scope, possible later:
   whose licence allows use.
 - ~~What the slicer does with a reversed face inside a closed part~~: measured in milestone 1 (section 13).
 - The 200-part cut-off: a guess, not measured against the object list.
-- The time to sew a part's faces in OCCT (milestone 5).
+- ~~The time to sew a part's faces in OCCT~~: measured in milestone 5 (section 16).
 - OpenSKP's behaviour on hostile files beyond its own fuzz job; Lime's `catch_unwind` and the triangle limit are the
   guard. The Rust port has no `unsafe`, which was checked; that it never panics was not.
 - How fast the Rust port's results change between releases: it is one month old. The fixture tests pin our numbers so an
@@ -680,3 +684,83 @@ Built on `claude/skp-import-m3` from `main` at `55615547` (the merge of #1019), 
 - **Don't print in the stand-in window** is checked on the bridge message (`bridgeDontPrint`), because `mirrorPlate`
   leaves the switch to the window's own merge; the app's handling of the switch is milestone 2's and the Don't print
   plan's.
+
+## 16. Milestone 5: results and departures
+
+Built on `claude/skp-import-m5` from `main` at `55615547` (the merge of #1019). Measured on this machine (Windows 11,
+Open CASCADE 8.0.2, release bridge, `CARGO_BUILD_JOBS=4`) on 2026-12-08.
+
+### What landed
+
+- **The kernel call `sewMesh`** (`lime-model-occt/src/tree/sew_mesh.rs`, `docs/step-modeler.md`). It takes a mesh's
+  triangles (float32 XYZ, base64) and answers the sewn shape in the engine's own format (`brepB64`) with what it found.
+  - **Flat faces from triangles** (`src/mesh_faces.rs`, pure Rust): corners welded by their exact bits; degenerate
+    triangles and slivers dropped and counted; neighbours across manifold edges grown into regions whose normals agree
+    within 1e-4 rad and whose corners lie on the seed's plane; each region's boundary chained into loops, outer loops
+    counterclockwise and holes clockwise, each hole given to the smallest outer loop around it. A region whose loops'
+    area does not match its triangles' area stays one face per triangle (`keptAsTriangles`).
+  - **Sewing** (`build_sewn_flat_faces` in `cpp/kernel.cpp`): one planar face per region, an edge shared by two faces
+    built once when the mesh is manifold there, then `BRepBuilderAPI_Sewing` (non-manifold mode off). No free edge: each
+    shell becomes a solid, turned outward, checked by `BRepCheck_Analyzer`; several solids are a compound. Otherwise the
+    sewn sheet is answered with its free edges counted (`freeEdges`, `freeLoops`, `freeChains`). Nothing is filled.
+  - **The limit:** 100,000 triangles (`SEW_MESH_MAX_TRIANGLES`), refused with "This mesh has N triangles; Open in Model
+    sews at most 100,000."
+- **The window:** the mesh card's first button, **Open in Model** (`src/app/model/open-mesh.ts`), the palette command
+  `model-open-mesh`, the reasons in its tip, and Model's Undo and Redo for it.
+- **MCP:** `model_open_mesh {object}` (`mcp/session/open-mesh.ts`), one plate step that `plate_undo` takes back, with
+  its guide sentence, example and row in `docs/mcp-server.md`.
+
+### The six questions
+
+| # | Question | Answer |
+|---|---|---|
+| 1 | Which stage? | **Model.** It gives a part a solid for Model to shape; the plate mesh, and so Prepare, does not change. |
+| 2 | Its one home? | The **"This object is a mesh" card** in Model, whose first button it now is. The palette runs the same function, switching to Model first. |
+| 3 | Its command? | `model-open-mesh`, "Open in Model", group Model, target `#modelEmptyOpenMesh`. No key: it runs once per part. |
+| 4 | When can it not run? | Shown disabled with the reason in its tip: "Select a mesh part to open in Model.", "X already opens in Model.", "X has no triangles.", "X has N triangles; Open in Model sews at most 100,000.", "Open in Model is sewing X.", and Model's own busy reason. |
+| 5 | Its word? | **Open in Model**: the button, the command, the readout ("Sewing the N triangles of X…", "X is a solid of 6 faces, sewn from 12 triangles."), `model_open_mesh` and its guide line. |
+| 6 | How is it undone? | **Ctrl+Z in Model** while the history is still at its root: the part is a mesh again ("Open in Model undone: X is a mesh again."), and Ctrl+Shift+Z sews it back without asking the engine. Over MCP, `plate_undo`. |
+
+### Measurements
+
+The five parts of `coedge_orientation_regression.skp` (291,561 triangles in the spike's count, section 3; 173,813 in the five
+parts the engine makes), each through `sewMesh` (`crates/lime-model-load/tests/skp_open_in_model.rs`, the ignored timing test with
+`LIME_SKP_SEW_FILE`). Every part is open in the file, so each comes back as a sheet; nothing was refused or kept as
+triangles. Times in ms; wall is the whole call, base64 both ways included.
+
+| Part | Triangles | Flat faces | Free edges (loops) | Merge | Build | Sew | Close | Write | Wall | Brep |
+|---|---|---|---|---|---|---|---|---|---|---|
+| FIAT 850 DEL 1964 | 78,513 | 44,769 | 12,691 (500) | 79 | 1,088 | 2,783 | 862 | 512 | 5.73 s | 20.9 MB |
+| part 2 | 23,825 | 20,253 | 9,579 (299) | 21 | 480 | 548 | 390 | 190 | 1.78 s | 8.5 MB |
+| part 3 | 23,825 | 20,331 | 9,579 (299) | 19 | 451 | 578 | 365 | 223 | 1.81 s | 8.6 MB |
+| part 4 | 23,825 | 20,288 | 9,579 (298) | 18 | 445 | 552 | 339 | 181 | 1.67 s | 8.6 MB |
+| part 5 | 23,825 | 20,332 | 9,579 (300) | 16 | 458 | 639 | 396 | 192 | 1.85 s | 8.6 MB |
+| **All five** | **173,813** | | | | | | | | **12.8 s** | |
+
+- **Shared edges at construction.** The first build made every face's edges its own and left all the joining to
+  `BRepBuilderAPI_Sewing`: the large part took **13.35 s** to sew alone. Building one edge for each manifold edge of the
+  mesh, used by both faces, leaves Sewing only the real gaps: **2.8 s**, with the same 12,691 free edges.
+- **The limit.** Sewing grows faster than the triangle count (3.2 s for 24k triangles and 13.4 s for 78.5k before the
+  change), so 100,000 triangles, not the plan's import limit, is where one part stops: an estimated 8 s at the most on this
+  machine by that growth (not measured at 100,000), on a part as broken up as this one.
+- **The tests.** `cargo test -p lime-model-occt --test sew_mesh` (cube 6 faces and 8,000 mm³, filleted; open box 5
+  faces, 4 free edges; a 20 × 20 grid one face; two cubes two solids; the refusals) and `skp_open_in_model` (every
+  closed part of `parts_classic.skp` and `parts_vff.skp` a 6-face solid of 8,000 mm³, the open box a sheet of 5 faces
+  with 4 free edges in one opening, `flat_plan.skp` one face) pass in debug and release.
+
+### Where milestone 5 departs from or adds to the plan
+
+- **Any mesh part, not only SketchUp's.** The plate keeps a SketchUp part as `<part>.stl` (section 14), so there is no
+  `.skp` face to go back to; the flat faces are rebuilt from the triangles, which works the same for an STL, a 3MF or a
+  mesh-only STEP. The card's text says so for every mesh.
+- **No STEP in between.** D9 B named "a STEP of its flat polygons" and the `sew` op. The engine builds the faces in
+  Open CASCADE directly and answers its own binary format, which Model already opens exactly and fast; a mesh STEP
+  without a solid sends the STEP reader into slow healing.
+- **Coplanar triangles are merged by the kernel's caller**, with the tolerances above. A SketchUp face split into
+  triangles comes back as one face, holes included; a curved surface drawn as facets stays one face per facet.
+- **Undo is Model's**, not Prepare's: the plate mesh is untouched, so there is nothing for Prepare's history to take
+  back. The window's Ctrl+Z works while the new history is at its root; after a step on it, Undo takes that step first.
+- **No Cancel.** The slowest sewing under the limit measured in seconds (above), shown as the busy readout; the window
+  stays usable and a part changed meanwhile drops the answer. A Cancel is a follow-up if the limit is raised.
+- **The MCP word is a tool, `model_open_mesh`**, beside `model_commit`, not an op of `model_apply`: it makes a history
+  rather than adding a step to one.

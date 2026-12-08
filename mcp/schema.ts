@@ -2504,6 +2504,11 @@ export const TOOLS: ToolSpec[] = [
     inputSchema: { type: "object", additionalProperties: false, required: ["node"], properties: { object: handle, node: step } },
   },
   {
+    name: "model_open_mesh",
+    description: "Open in Model: sew a mesh part's flat faces as drawn, so Model can edit it (an STL, a SketchUp part, any mesh). Triangles in one plane that share edges become one face; a closed part becomes a solid of those faces, an open one a sheet whose free edges stay open (freeEdges, openings). Nothing is filled or moved, and the plate mesh does not change. Over 100,000 triangles is refused. Then model_describe. plate_undo takes it back.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { object: handle } },
+  },
+  {
     name: "model_commit",
     description: "Put a solid's current step on the plate, after model_apply, and write its STEP. The desktop reloads that file. Then slice_start.",
     inputSchema: { type: "object", additionalProperties: false, properties: { object: handle } },

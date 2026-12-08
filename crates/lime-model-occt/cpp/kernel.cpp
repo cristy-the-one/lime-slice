@@ -13543,6 +13543,197 @@ TopoDS_Shape build_sew(
     }
 }
 
+/// Open in Model (docs/plan-skp-import.md, milestone 5): a mesh's flat faces, as `mesh_faces.rs` read them, sewn as
+/// drawn. Each face is a plane bounded by straight edges through the mesh's own corners; nothing is filled or moved.
+/// Every shell closed makes a solid (one per shell); any free edge leaves the sewn faces a sheet.
+TopoDS_Shape build_sewn_flat_faces(
+    const FlatFacesInput& in,
+    double tolerance,
+    SewnFacesReport& report,
+    std::string& error) {
+    report = SewnFacesReport{};
+    using Clock = std::chrono::steady_clock;
+    const auto ms_since = [](Clock::time_point from) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+    };
+    const double tol = std::clamp(tolerance > 0.0 ? tolerance : 1e-3, 1e-6, 1.0);
+    try {
+        const auto built = Clock::now();
+        std::vector<TopoDS_Vertex> vertices(static_cast<size_t>(std::max(in.point_count, 0)));
+        const auto vertex = [&](int index) -> const TopoDS_Vertex& {
+            TopoDS_Vertex& v = vertices[static_cast<size_t>(index)];
+            if (v.IsNull()) {
+                const double* p = in.points + 3 * static_cast<size_t>(index);
+                v = BRepBuilderAPI_MakeVertex(gp_Pnt(p[0], p[1], p[2])).Vertex();
+            }
+            return v;
+        };
+        // Two faces that meet along a mesh edge, running it opposite ways, share one edge from the start, so sewing is
+        // left only the rest: the mesh's free edges, edges three faces meet or two run the same way, and corners that
+        // are near but not equal. Sewing every edge took five times as long (docs/plan-skp-import.md section 15).
+        const auto key_of = [](int a, int b) {
+            return (uint64_t(uint32_t(std::min(a, b))) << 32) | uint32_t(std::max(a, b));
+        };
+        std::unordered_map<uint64_t, std::array<int, 2>> runs;
+        for (int l = 0, at = 0; l < in.loop_count; at += std::max(in.loop_sizes[l], 0), ++l) {
+            const int size = in.loop_sizes[l];
+            for (int k = 0; k < size; ++k) {
+                const int a = in.loop_points[at + k];
+                const int b = in.loop_points[at + (k + 1) % size];
+                runs[key_of(a, b)][a < b ? 0 : 1] += 1;
+            }
+        }
+        std::unordered_map<uint64_t, TopoDS_Edge> edges;
+        const auto edge_of = [&](int a, int b, TopoDS_Edge& out) -> bool {
+            const uint64_t key = key_of(a, b);
+            const std::array<int, 2>& run = runs[key];
+            const bool shared = run[0] == 1 && run[1] == 1;
+            auto found = shared ? edges.find(key) : edges.end();
+            if (found == edges.end()) {
+                BRepBuilderAPI_MakeEdge make(vertex(std::min(a, b)), vertex(std::max(a, b)));
+                if (!make.IsDone()) return false;
+                if (!shared) {
+                    out = a < b ? make.Edge() : TopoDS::Edge(make.Edge().Reversed());
+                    return true;
+                }
+                found = edges.emplace(key, make.Edge()).first;
+            }
+            out = a < b ? found->second : TopoDS::Edge(found->second.Reversed());
+            return true;
+        };
+        const auto wire_of = [&](int loop, int start, TopoDS_Wire& out) -> bool {
+            const int size = in.loop_sizes[loop];
+            if (size < 3) return false;
+            BRep_Builder builder;
+            TopoDS_Wire wire;
+            builder.MakeWire(wire);
+            for (int k = 0; k < size; ++k) {
+                const int a = in.loop_points[start + k];
+                const int b = in.loop_points[start + (k + 1) % size];
+                if (a < 0 || a >= in.point_count || b < 0 || b >= in.point_count || a == b) return false;
+                TopoDS_Edge edge;
+                if (!edge_of(a, b, edge)) return false;
+                builder.Add(wire, edge);
+            }
+            wire.Closed(true);
+            out = wire;
+            return true;
+        };
+        BRepBuilderAPI_Sewing sew(tol);
+        sew.SetNonManifoldMode(false);
+        int loop = 0;
+        int start = 0;
+        for (int f = 0; f < in.face_count; ++f) {
+            const int loops = in.face_loops[f];
+            bool ok = loops >= 1 && loop + loops <= in.loop_count;
+            TopoDS_Face face;
+            if (ok) {
+                const double* n = in.normals + 3 * static_cast<size_t>(f);
+                const double* p = in.points + 3 * static_cast<size_t>(in.loop_points[start]);
+                TopoDS_Wire outer;
+                ok = wire_of(loop, start, outer);
+                if (ok) {
+                    const gp_Pln plane(gp_Pnt(p[0], p[1], p[2]), gp_Dir(n[0], n[1], n[2]));
+                    BRepBuilderAPI_MakeFace make(plane, outer, true);
+                    int at = start + in.loop_sizes[loop];
+                    for (int h = 1; ok && h < loops && make.IsDone(); ++h) {
+                        TopoDS_Wire hole;
+                        ok = wire_of(loop + h, at, hole);
+                        if (ok) make.Add(hole);
+                        at += in.loop_sizes[loop + h];
+                    }
+                    ok = ok && make.IsDone();
+                    if (ok) face = make.Face();
+                }
+            }
+            for (int h = 0; h < loops && loop + h < in.loop_count; ++h) start += in.loop_sizes[loop + h];
+            loop += std::max(loops, 0);
+            if (!ok || face.IsNull()) {
+                ++report.faces_refused;
+                continue;
+            }
+            sew.Add(face);
+            ++report.faces_built;
+        }
+        report.build_ms = ms_since(built);
+        if (report.faces_built == 0) {
+            error = "No face of this mesh could be built.";
+            return {};
+        }
+        const auto sewing = Clock::now();
+        sew.Perform();
+        TopoDS_Shape sewn = sew.SewedShape();
+        report.sew_ms = ms_since(sewing);
+        if (sewn.IsNull() || count_of(sewn, TopAbs_FACE) == 0) {
+            error = "Sewing gave no faces.";
+            return {};
+        }
+        const auto closing = Clock::now();
+        report.faces = count_of(sewn, TopAbs_FACE);
+        report.shells = count_of(sewn, TopAbs_SHELL);
+        report.free_edges = count_naked_edges(sewn);
+        if (report.free_edges > 0) {
+            ShapeAnalysis_FreeBounds bounds(sewn, tol, false, false);
+            report.free_loops = count_of(bounds.GetClosedWires(), TopAbs_WIRE);
+            report.free_chains = count_of(bounds.GetOpenWires(), TopAbs_WIRE);
+            report.solid_ms = ms_since(closing);
+            return sewn;
+        }
+        // Closed: one solid per shell, each turned outward. A shell that does not make a valid solid leaves a sheet.
+        std::vector<TopoDS_Solid> solids;
+        double volume = 0.0;
+        for (TopExp_Explorer ex(sewn, TopAbs_SHELL); ex.More(); ex.Next()) {
+            TopoDS_Shell shell = TopoDS::Shell(ex.Current());
+            shell.Closed(true);
+            BRepBuilderAPI_MakeSolid make(shell);
+            if (!make.IsDone() || make.Solid().IsNull()) {
+                solids.clear();
+                break;
+            }
+            TopoDS_Solid solid = make.Solid();
+            BRepLib::OrientClosedSolid(solid);
+            GProp_GProps props;
+            integrate(solid, props);
+            if (props.Mass() < 0.0) {
+                solid.Reverse();
+                integrate(solid, props);
+            }
+            if (!(props.Mass() > 0.0)) {
+                solids.clear();
+                break;
+            }
+            volume += props.Mass();
+            solids.push_back(solid);
+        }
+        if (solids.empty()) {
+            report.solid_ms = ms_since(closing);
+            return sewn;
+        }
+        TopoDS_Shape result;
+        if (solids.size() == 1) {
+            result = solids.front();
+        } else {
+            TopoDS_Compound compound;
+            BRep_Builder builder;
+            builder.MakeCompound(compound);
+            for (const TopoDS_Solid& solid : solids) builder.Add(compound, solid);
+            result = compound;
+        }
+        if (!BRepCheck_Analyzer(result).IsValid()) {
+            report.invalid_solid = 1;
+            report.solid_ms = ms_since(closing);
+            return sewn;
+        }
+        report.solids = static_cast<int>(solids.size());
+        report.volume = volume;
+        report.solid_ms = ms_since(closing);
+        return result;
+    } catch (const Standard_Failure& f) {
+        error = f.what() ? f.what() : "Open CASCADE could not sew these faces.";
+        return {};
+    }
+}
+
 TopoDS_Shape build_thicken(
     const TopoDS_Shape& current,
     double thickness,

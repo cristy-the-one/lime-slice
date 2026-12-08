@@ -42,6 +42,7 @@ mod shape;
 mod shape_edges;
 mod shape_feature;
 mod shape_io;
+mod sew_mesh;
 mod step_solids;
 mod store;
 mod store_apply;
@@ -174,6 +175,7 @@ fn dispatch(request: &str) -> Result<Answer, Failure> {
     let transient = matches!(
         &request,
         Request::MeshStep { .. }
+            | Request::SewMesh { .. }
             | Request::ToolBox { .. }
             | Request::Capabilities
             | Request::StepSolids { .. }

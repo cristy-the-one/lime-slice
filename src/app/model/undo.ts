@@ -17,6 +17,7 @@ import { treeOf } from "./edges";
 import { canRemake, canUnmake } from "./history";
 import { syncPosition } from "./place";
 import { canSwapBack, syncPluginEnv } from "./plugins";
+import { canOpenMeshBack, openMeshStepName, syncOpenMeshButton } from "./open-mesh";
 import { staleView } from "./transition";
 import { redoNode, undoNode } from "./tree";
 
@@ -87,8 +88,8 @@ export function syncUndo() {
   const show = modelActionsShownBusy();
   // While a step is edited, Cancel is the way back. A build shows as disabled only after it has lasted.
   const held = show || !tree || !!S.editing;
-  const unmake = modelActionsEnabled() && !S.editing && (canUnmake() || canSwapBack("undo") || S.sculptHistory?.can("undo") === true);
-  const remake = modelActionsEnabled() && !S.editing && (canRemake() || canSwapBack("redo") || S.sculptHistory?.can("redo") === true);
+  const unmake = modelActionsEnabled() && !S.editing && (canUnmake() || canSwapBack("undo") || canOpenMeshBack("undo") || S.sculptHistory?.can("undo") === true);
+  const remake = modelActionsEnabled() && !S.editing && (canRemake() || canSwapBack("redo") || canOpenMeshBack("redo") || S.sculptHistory?.can("redo") === true);
   // --- S2: Undo and Redo step the sketch while one is open. ---
   const sketchHist = sketchHistoryButtons();
   const stressHist = stressOpen() && !openModelTool() ? stressUndoState() : { undo: false, redo: false };
@@ -140,6 +141,7 @@ export function syncUndo() {
   syncPluginEnv();
   refreshPluginsPanel();
   paintLatchedActions();
+  syncOpenMeshButton();
 }
 
 bindModelActionRepaint(syncUndo);
@@ -155,6 +157,8 @@ export function modelHistoryName(way: "undo" | "redo"): string | null {
   const sketch = sketchHistoryButtons();
   if (sketch) return sketch[way] ? "sketch" : null;
   if (canSwapBack(way)) return nextPlateStepName(way);
+  const openMesh = openMeshStepName(way);
+  if (openMesh) return openMesh;
   if (splitPrintHistory()) return null;
   if (stressOpen() && !openModelTool() && (stressUndoState().undo || stressUndoState().redo)) return null;
   if (openModelTool() === "place" || openModelTool() === "workplane") return null;

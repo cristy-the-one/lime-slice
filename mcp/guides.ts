@@ -236,6 +236,7 @@ GUIDES.push(
       "A call that runs past about 45 s answers with a job: slice_wait {job} returns its result. One call makes at most 400 steps.",
       "A client that speaks tasks gets a task for that call: tasks/get returns the same result, and tasks/cancel takes it back.",
       "A plain op needs model_probe first, or model_apply {op, probe:true}; model_edit {node, op, probe:true} likewise. Then model_history to read the steps, and model_commit to put the solid on the plate.",
+      "A mesh part (an STL, or a SketchUp part) has no solid to edit: model_open_mesh {object} sews its flat faces as drawn into a solid where the mesh closes, a sheet where it is open, at most 100,000 triangles. Nothing is filled or invented; the reply counts freeEdges and openings. plate_undo takes it back.",
     ].join("\n"),
   },
   {

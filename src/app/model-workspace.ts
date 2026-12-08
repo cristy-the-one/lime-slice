@@ -55,6 +55,7 @@ export { toggleParameters } from "../ui/parameters";
 export { openSplitPrint } from "../ui/split-print";
 export { openTransitionCard } from "../ui/transition-card";
 export { openAutoRibsCard } from "../ui/auto-ribs-card";
+export { openMeshInModel } from "./model/open-mesh";
 export { toggleCurvature, toggleIsoparms, toggleZebra } from "../ui/model-look";
 
 let mounted = false;

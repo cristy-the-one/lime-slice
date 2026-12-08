@@ -50,6 +50,7 @@ import { selectedEdges } from "../../model-blend";
 import { syncEdgeBadges } from "./surface-tools";
 import { setMode, step } from "./tree";
 import { syncUndo } from "./undo";
+import { openMeshInModel } from "./open-mesh";
 import { treeCall } from "./engine";
 import { boxOf, frameModel, ghostId, inView, objectPose, openBox, openPose, pivotOf, present, refreshModelContext, viewFrame, viewed } from "./view";
 import { endWorkplane, faceWorkplane, plateObjectOpen, printWUp, sameMat, workplaneMoved, workplaneOfOpen, workplaneStep } from "./workplane";
@@ -137,6 +138,7 @@ export function bindToolbar() {
     document.querySelector<HTMLButtonElement>('#modelPrim [aria-checked="true"]')?.focus();
   });
   document.querySelector("#modelEmptyOpen")?.addEventListener("click", () => (state.plate.objects.length > 0 ? pickAddedMesh() : openMeshPicker()));
+  document.querySelector("#modelEmptyOpenMesh")?.addEventListener("click", () => void openMeshInModel());
 }
 
 export function bindChrome() {

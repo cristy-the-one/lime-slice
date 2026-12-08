@@ -17,6 +17,10 @@ mod text;
 mod flat_mesh;
 pub use flat_mesh::{check as flat_triangulation_check, flat_face_mesh, flat_triangulate};
 
+// Open in Model: a mesh's triangles grouped into the flat faces they draw, before Open CASCADE sews them. No kernel.
+mod mesh_faces;
+pub use mesh_faces::{flat_faces, FlatFace, FlatFaces};
+
 #[cfg(not(lime_occt))]
 const MISSING: &str = "{\"error\":\"OCCT_ROOT is not set, so Open CASCADE is not linked\"}";
 

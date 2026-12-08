@@ -85,6 +85,7 @@ export const EXAMPLES: Record<string, Record<string, unknown>[]> = {
   model_edit: [{ object: "obj_1", node: "bore", patch: { radius: 4 }, probe: true }, { object: "obj_1", patches: [{ node: "bore", patch: { radius: 4 } }] }],
   model_rename: [{ object: "obj_1", node: "node_2", label: "mount holes" }],
   model_drop: [{ object: "obj_1", node: "node_3" }],
+  model_open_mesh: [{ object: "obj_1" }],
   model_commit: [{ object: "obj_1" }],
   model_export_step: [{ object: "obj_1", name: "bracket.step" }, { object: "obj_2", name: "lamp.step", assembly: true }, { object: "obj_2", name: "lamp-flat.step", assembly: true, flat: true }],
   pose_export: [

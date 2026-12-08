@@ -41,6 +41,9 @@ impl Store {
                 super::ab::note_bounds(mesh_bounds);
                 Ok(Answer::Object(made))
             }
+            Request::SewMesh { positions_b64, tolerance_mm } => Ok(Answer::Plain(
+                super::sew_mesh::sew_mesh_reply(&positions_b64, tolerance_mm).map_err(Failure::Message)?,
+            )),
             Request::TextFonts => Ok(Answer::Plain(lettering::fonts_reply())),
             Request::TextFontAdd { data_b64, face } => Ok(Answer::Plain(
                 crate::text::user::add_reply(&data_b64, face).map_err(Failure::Message)?,

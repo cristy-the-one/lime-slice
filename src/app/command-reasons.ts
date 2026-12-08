@@ -155,6 +155,16 @@ function plateModifierReason(offStage: string, simple: string): string | null {
   return null;
 }
 
+/**
+ * Why Open in Model cannot run on the selected part. Model registers the whole rule (`src/app/model/open-mesh.ts`); until
+ * it loads, only an empty selection is a reason, and the command loads Model and asks again.
+ */
+let openMeshReason = (): string | null => (state.plate.selectedId ? null : "Select a mesh part to open in Model.");
+
+export function bindOpenMeshReason(read: () => string | null): void {
+  openMeshReason = read;
+}
+
 /** Model registers this. Until then a build is not a reason, and the modeler stays out of the first chunk. */
 let modelBuildingReason: (id: string) => string | null = () => null;
 
@@ -177,6 +187,8 @@ export function actionReason(id: string): string | null {
       return null;
     case "model-view":
       return state.stage === "model" ? null : "View is in Model.";
+    case "model-open-mesh":
+      return openMeshReason();
     case "calibrate":
       return state.stage === "prepare" ? null : "Calibrate is in Prepare.";
     case "model-check": {
