@@ -453,6 +453,8 @@ Out of scope, possible later:
 
 ## 11. Questions for the owner
 
+**Approved 2026-12-08: all nine as recommended** (D1 a, D2 a, D3 a, D4 a with 200, D6 a and a, D8 a now and b later, D9 a now and b as milestone 5, D10 a).
+
 1. **Which port (D1).** (a) Rust in `lime-slice-core`; (b) TypeScript in `src/`, loaded on demand; (c) both.
    **Recommended: (a).** One reader for the window, the browser build and the MCP; no dependencies; faster and leaner on
    every spike file; no bundle cost.
