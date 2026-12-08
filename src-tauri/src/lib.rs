@@ -152,6 +152,24 @@ fn rib_plan_cancel(id: usize) -> String {
     lime_sim_bridge::ribs::rib_plan_cancel(id)
 }
 
+/// A SketchUp file from the window (docs/plan-skp-import.md, milestone 2): the same jobs and replies as `serve`'s
+/// `/api/skp/*` (`lime_slice_core::skp_job_*`). Start returns `{ "id" }` at once and the read runs on a thread of its
+/// own; poll gives the step, then the parts once. Async, so a large file's copy and reply stay off the window's thread.
+#[tauri::command]
+async fn skp_import_start(payload: String) -> String {
+    lime_slice_core::skp_job_start(payload)
+}
+
+#[tauri::command]
+async fn skp_import_poll(id: u64) -> String {
+    lime_slice_core::skp_job_poll(id)
+}
+
+#[tauri::command]
+async fn skp_import_cancel(id: u64) -> String {
+    lime_slice_core::skp_job_cancel(id)
+}
+
 #[tauri::command]
 async fn slice_model(app: AppHandle, payload: String) -> Result<String, String> {
     let job = Job::start();
@@ -536,6 +554,9 @@ pub fn run() {
             save_files_to_folder,
             pareto_model,
             preview_mesh,
+            skp_import_start,
+            skp_import_poll,
+            skp_import_cancel,
             model_tree,
             prusa_link_http,
             bridge::bridge_ready,

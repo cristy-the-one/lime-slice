@@ -21,3 +21,8 @@ export function planFileDrop(shiftKey: boolean, plateHasMesh: boolean, names: re
   if (shiftKey && plateHasMesh) return { kind: "add", indexes: names.map((_, index) => index) };
   return { kind: "replace", index: 0 };
 }
+
+/** A SketchUp file: read by the engine into one object per part (docs/plan-skp-import.md). */
+export function isSkpName(name: string): boolean {
+  return /\.skp$/i.test(name);
+}

@@ -2,6 +2,7 @@
 
 Status: approved 2026-12-08 (section 11). Written 2026-12-08 against `main` at `fff48052` (the merge of #1015).
 Milestone 1 (the engine read) is built; its results and where it departs from this plan are in section 13.
+Milestone 2 (in the window) is built; section 14 records the same for it.
 
 ## Why
 
@@ -550,3 +551,58 @@ Built on `claude/skp-import-m1` from `main` at `ce3b7e3b`. Measured on this mach
   triangulating. It equalled OpenSKP's triangulation on every fixture.
 - **Corners are welded at 1 µm** before open edges are counted and faces turned, as `edgeReport` does; triangles that
   weld to a line are dropped.
+
+## 14. Milestone 2: results and departures
+
+Built on `claude/skp-import-m2` from `main` at `458fd406` (the merge of #1018). Measured on this machine (Windows 11,
+rustc 1.88, `CARGO_BUILD_JOBS=4`) on 2026-12-08.
+
+### What landed
+
+- **Where the reader runs.** There is no WebAssembly build: the browser build reaches the engine over `serve`'s HTTP
+  routes, the desktop app over Tauri commands, and both are native Rust. The read is a job on a thread of its own
+  (`lime_slice_core::skp_job_start`, `skp_job_poll`, `skp_job_cancel`, in `src/skp_job.rs`), called by the desktop's
+  `skp_import_start`, `skp_import_poll` and `skp_import_cancel` commands and by `serve`'s `POST /api/skp/start`,
+  `/api/skp/poll` and `/api/skp/cancel`. A reader panic is caught inside `load_skp` and again around the job's thread, so
+  a damaged file ends its own job as a refusal ("unreadable") and never reaches the window or the engine's other work.
+  Poll gives the last step while the job runs, then its end once (`{state: "done", import}` with each part's binary STL
+  in `stlB64`, or `{state: "error", code, error}`), and forgets the job. At most 4 jobs are kept.
+- **The window** (`src/app/skp-import.ts`, loaded with the first `.skp` opened): Open and Add to plate, both pickers,
+  drag and drop (plain and Shift), and the command line, a second launch and the MCP bridge (`OPEN_EXTENSIONS` gains
+  `skp`). The commands `open` and `add-to-plate` gain the keywords "skp sketchup". A toast line shows "Reading x.skp…",
+  then "Building part n of m…", with Cancel. The parts land in Prepare, each in the first clear shelf slot
+  (`src/plate-parts.ts`), named as the engine names them, a part that encloses nothing with Don't print set. One note
+  follows (`src/skp-note.ts`). An Add is one undo step; an Open clears the history as every Open does.
+- **Pose** shows each part where SketchUp placed it with no new field: a part's STL is read as an STL file is, so its
+  points keep X and Y and its seat on Z = 0 is kept for model space (D5).
+- `chair_and_table.skp`, a doll's-house chair and table at 1:12 on a flat rug, drawn by `tools/gen_skp_fixtures.mjs`
+  (which now takes file names, so the other fixtures keep their bytes). Three parts: Chair (72 triangles), Rug (2, Don't
+  print), Table (60).
+
+### Measurements
+
+| What | Result |
+|---|---|
+| Desktop program (`lime-slice-desktop.exe`, release, no OCCT) | 33,728,512 bytes on `main`, 34,830,848 on the branch: **+1,102,336 (+1.05 MiB)**, as milestone 1 predicted. |
+| NSIS installer (`npx tauri build`, no OCCT) | 11,426,853 bytes on `main`, 11,732,263 on the branch: **+305,410 (+298 KiB)**. |
+| WebAssembly | none exists. |
+| First chunk (`bundle-budget.mjs`, not `--update`) | 1,497,644 bytes on `main`, 1,497,778 on the branch: **+134 bytes**, the two hooks that load the reader, the pickers' `.skp` and the keywords. The reader's window code is its own 7 kB chunk. |
+
+### Where milestone 2 departs from or adds to the plan
+
+- **The wire is a job, not `/api/mesh`.** Section 1 names `preview_mesh` and `/api/mesh`; a read with progress and
+  Cancel needed start, poll and cancel calls, as the auto-ribs jobs have.
+- **A refusal or Cancel leaves the plate as it was**, for Open too. An STL that cannot be read empties the plate today;
+  a SketchUp file is read before anything is cleared.
+- **Cancel answers at once in the window**; the engine's parse runs to its end (D7) and its result is dropped.
+- **No picker filter name.** Both pickers are HTML file inputs, in the desktop app too, and an `accept` list has no
+  label, so "SketchUp file (.skp)" (section 5, question 5) cannot be shown; the dialog lists `.skp` with the others.
+  "SketchUp file" is the word in every message the window writes.
+- **The note does not list materials or textures** (D8 A said it would list the materials). Section 6's note does not,
+  colours are not kept, and the counts stay in the engine's reply for the MCP (milestone 3).
+- **Each part is an STL object**, file name `<part>.stl`: a saved project carries the parts' meshes, never the `.skp`.
+- **The parts are not grouped as an assembly**, unlike a STEP file's solids after Separate. Pose shows them where they
+  were drawn without one; grouping them is a follow-up if the owner wants it.
+- The note's wording for cases section 6 does not show: "1 of 7 parts has open edges", "Some faces of X could not be
+  made to face one way and were left as drawn.", "3 items at the top of the file could not be read and are missing.",
+  and a list longer than six cut to five and a count.

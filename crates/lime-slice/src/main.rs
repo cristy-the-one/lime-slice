@@ -1687,6 +1687,25 @@ fn handle(mut request: tiny_http::Request, token: Option<&str>) {
                 },
                 _ => (404, err_json("not found")),
             }
+        } else if method == "POST" && path.starts_with("/api/skp/") {
+            // A SketchUp file from a browser: the desktop's skp_import_start/poll/cancel commands, over the same jobs.
+            let id = || {
+                serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v["id"].as_u64())
+            };
+            match path.trim_start_matches("/api/skp/") {
+                "start" => (200, lime_slice_core::skp_job_start(body.clone())),
+                "poll" => match id() {
+                    Some(id) => (200, lime_slice_core::skp_job_poll(id)),
+                    None => (400, err_json("poll needs {id}")),
+                },
+                "cancel" => match id() {
+                    Some(id) => (200, lime_slice_core::skp_job_cancel(id)),
+                    None => (400, err_json("cancel needs {id}")),
+                },
+                _ => (404, err_json("not found")),
+            }
         } else if method == "POST" && path.starts_with("/api/mesh") {
             match serde_json::from_str::<SliceRequest>(&body) {
                 Ok(req) => match decode_mesh(&req) {

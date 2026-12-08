@@ -2,7 +2,7 @@
 // package `openskp`, a pinned devDependency that never ships). docs/plan-skp-import.md section 9 lists what each file
 // proves; crates/lime-slice-core/tests/skp_import.rs reads them.
 //
-//   node tools/gen_skp_fixtures.mjs
+//   node tools/gen_skp_fixtures.mjs [file.skp ...]
 //
 // Every file is drawn here, in millimetres turned into SketchUp's inches. No file comes from SketchUp, a company or
 // the web. Classic files are SketchUp 2017 (`create`), the others the 2021+ zip format (`createVff`). Re-running it
@@ -104,16 +104,45 @@ function nested(skp) {
   }, { translation: pt(150, 0, 0) });
 }
 
+/**
+ * A doll's-house chair and table at 1:12, and a rug under them: what the window's screenshot and the plan's section 6
+ * show. The chair is a group of a seat, a back and four placements of one leg component; the table a component with
+ * its own legs; the rug one face, which encloses nothing. Three parts come in, the rug with Don't print set.
+ */
+function chairAndTable(skp) {
+  const wood = skp.addMaterial("Oak", [176, 132, 84, 255]);
+  const cloth = skp.addMaterial("Wool", [150, 40, 40, 255]);
+  const chairLeg = skp.addComponentDefinition("Chair leg", (def) => addBox(def, 0, 0, 0, 3, 3, 38));
+  const tableLeg = skp.addComponentDefinition("Table leg", (def) => addBox(def, 0, 0, 0, 5, 5, 62));
+  const table = skp.addComponentDefinition("Table", (def) => {
+    addBox(def, 0, 0, 62, 90, 60, 4);
+    for (const [x, y] of [[2, 2], [83, 2], [2, 53], [83, 53]]) def.addInstance(tableLeg, { translation: pt(x, y, 0) });
+  });
+  skp.addGroup((chair) => {
+    addBox(chair, 0, 0, 38, 36, 36, 4);
+    addBox(chair, 0, 32, 42, 36, 4, 40);
+    for (const [x, y] of [[1, 1], [32, 1], [1, 32], [32, 32]]) chair.addInstance(chairLeg, { translation: pt(x, y, 0) });
+  }, { name: "Chair", translation: pt(27, 65, 0), material: wood });
+  skp.addGroup((rug) => {
+    rug.addFace([pt(0, 0, 0), pt(130, 0, 0), pt(130, 120, 0), pt(0, 120, 0)]);
+  }, { name: "Rug", translation: pt(-20, -15, 0), material: cloth });
+  skp.addInstance(table, { name: "Table", translation: pt(0, 0, 0), material: wood });
+}
+
 const files = [
   ["parts_classic.skp", () => { const s = create(); parts(s, false); return s; }],
   ["parts_vff.skp", () => { const s = createVff(); parts(s, true); return s; }],
   ["tagged_faces.skp", () => { const s = createVff(); taggedFaces(s); return s; }],
   ["flat_plan.skp", () => { const s = create(); flatPlan(s); return s; }],
   ["nested.skp", () => { const s = createVff(); nested(s); return s; }],
+  ["chair_and_table.skp", () => { const s = create(); chairAndTable(s); return s; }],
 ];
 
+// Names on the command line write only those files, so the others keep their bytes.
+const only = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 for (const [name, build] of files) {
+  if (only.length > 0 && !only.includes(name)) continue;
   const bytes = build().toBytes();
   writeFileSync(join(out, name), bytes);
   console.log(`${name}: ${bytes.length} bytes`);

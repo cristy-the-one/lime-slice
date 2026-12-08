@@ -757,7 +757,7 @@ export function bridgedObject(id: string, name: string, mesh: IncomingMesh): Pla
 }
 
 /** An object as a mesh arrives: unturned, unscaled, unpainted. */
-function freshObject(id: string, name: string, mesh: IncomingMesh): PlateObject {
+export function freshObject(id: string, name: string, mesh: IncomingMesh): PlateObject {
   return {
     id,
     name,
@@ -1510,7 +1510,7 @@ export function replaceWithSolids(plate: PlateState, id: string, pieces: readonl
   };
 }
 
-function unusedName(taken: Set<string>, stem: string, start: number): string {
+export function unusedName(taken: Set<string>, stem: string, start: number): string {
   let n = start;
   let candidate = `${stem} ${n}`;
   while (taken.has(candidate)) {
@@ -1520,7 +1520,8 @@ function unusedName(taken: Set<string>, stem: string, start: number): string {
   return candidate;
 }
 
-function hold(obj: PlateObject) {
+/** Keep `obj`'s mesh for undo, as every new object is. */
+export function hold(obj: PlateObject) {
   held.set(obj.id, { fileName: obj.fileName, bytes: obj.bytes, sourcePos: obj.sourcePos });
 }
 

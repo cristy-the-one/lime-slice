@@ -22,6 +22,7 @@ mod reinforcement;
 mod slice;
 mod reply_parts;
 mod skp;
+mod skp_job;
 mod slice_cache;
 mod step;
 mod strategy;
@@ -69,6 +70,7 @@ pub use skp::{
     load_skp, SkpError, SkpImport, SkpLeftOut, SkpOptions, SkpPart, SkpProgress, SKP_PART_LIMIT,
     SKP_TRIANGLE_LIMIT,
 };
+pub use skp_job::{skp_job_cancel, skp_job_poll, skp_job_start, SKP_JOB_KEEP};
 pub use slice_cache::{slice_payload, slice_payload_watched, SliceCache};
 pub use step::{
     load_step, load_step_timed, resolve_step_tolerance, set_step_mesher, StepMesher, StepTimings, STEP_TOLERANCE_DEFAULT_MM,
