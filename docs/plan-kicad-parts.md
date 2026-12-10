@@ -913,7 +913,7 @@ a fillet refusal carried `maxMm` only, a sliver note named no step and a profile
    alone the sentence says they limit each other where they meet. A set picked by a `fromNode` filter (which the kernel
    expands) is not split. MCP only: the window's fillet card keeps its own refusal.
 2. **5.2, the ellipsoid.** The schema's `primitive` says "Ellipsoid: dx, dy, dz are full widths (diameters), placed by
-   centre." and `dx`, `dy`, `dz` say an ellipsoid's full width. `radii` is refused with "An ellipsoid takes dx, dy and
+   centre." (`dx`, `dy`, `dz` keep "Box X." and the like, which `mcp/back-cover.test.ts` pins). `radii` is refused with "An ellipsoid takes dx, dy and
    dz, its full widths." on a boolean and on `solid_new` alike (a tool's own field gets that hint too, not the field list).
 3. **5.3, the rerun.** The "still on the plate" sentence leads `warnings`; the reply's `earlier` field is gone (one
    test read it, and now reads `warnings[0]`).

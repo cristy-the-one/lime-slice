@@ -116,9 +116,9 @@ const PLACEMENT_ORIGINS = "a box's or a wedge's min corner; the base centre of a
 /** The fields every primitive takes, as solid_new names them. */
 const primitiveFields = {
   primitive: primitiveKind,
-  dx: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Box X; an ellipsoid's full width in X." },
-  dy: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Box Y; an ellipsoid's full width in Y." },
-  dz: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Box Z; an ellipsoid's full width in Z." },
+  dx: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Box X." },
+  dy: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Box Y." },
+  dz: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Box Z." },
   radius: { type: "number", minimum: 0, maximum: 500, description: "Round kinds, more than 0. A cone's base: 0 is a point there, when topRadius is not 0 too." },
   height: { type: "number", exclusiveMinimum: 0, maximum: 1000, description: "Along local Z." },
   topRadius: { type: "number", minimum: 0, maximum: 500, description: "Cone top. It may be wider than radius (the base): the cone widens upward." },
