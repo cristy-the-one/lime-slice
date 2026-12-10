@@ -2,12 +2,13 @@
 import { base64ToBytes } from "../../base64";
 import { saveBytes, saveBytesToFolder } from "../save-bytes";
 import { encode3mf, encodeStl } from "../../mesh-place";
-import { type Affine } from "../../model-space";
+import { posedBounds, seatLift, type Affine } from "../../model-space";
+import { exportFacts, exportFactsSaid } from "../../export-facts.ts";
 import { ROOT, nodeWithMesh, pathTo, withNode, type NodeId } from "../../model-tree";
 import { exportRequest, isBrep, type StepAssemblyExport } from "../../model-request";
 import { heldPiece } from "../model-explode";
 import { type RowKey } from "../../model-history";
-import { meshTokenOf, withBrepFor, type PlateObject } from "../../plate";
+import { meshSeat, meshTokenOf, withBrepFor, type PlateObject } from "../../plate";
 import { patchEditBrep } from "../history";
 import { modelTrees } from "../model-trees";
 import { state } from "../state";
@@ -245,5 +246,8 @@ export async function exportOneSolid(obj: PlateObject, fileName: string): Promis
   const bytes = obj.color ? await exportSolid(at.key, at.node, "step", [], [partStem(obj.name) || "Part"], [], undefined, [obj.color]) : await exportSolid(at.key, at.node, "step");
   if (typeof bytes === "string") return { ok: false, message: bytes };
   await saveStepFile(bytes, fileName);
-  return { ok: true, message: `Saved ${fileName}.` };
+  // The done line says what the file holds (docs/plan-kicad-parts.md, section 4): the part in its own frame.
+  const box = posedBounds(obj.sourcePos, seatLift(meshSeat(obj.bytes) ?? 0));
+  const said = exportFactsSaid(exportFacts([{ object: obj.id, name: obj.name, ...(obj.color ? { colour: obj.color } : {}), bboxMm: box }], "mm"));
+  return { ok: true, message: `Saved ${fileName}: ${said}.` };
 }

@@ -116,7 +116,7 @@ const bedBefore = before.map((r) => r.bboxMm);
 
 // 1. STEP AP242 assembly tree via pose_export (4 members, 3 distinct parts)
 const stepTree = await call("pose_export", { assembly: "Robot Arm", format: "step" });
-check("pose_export step writes AP242 assembly with 4 members and 3 distinct parts", stepTree.ok === true && stepTree.members === 4 && stepTree.parts === 3 && stepTree.step === "tree" && String(stepTree.path).endsWith("robot-arm-pose.step"), show(stepTree));
+check("pose_export step writes AP242 assembly with 4 members and 3 distinct parts", stepTree.ok === true && stepTree.members === 4 && stepTree.distinctParts === 3 && stepTree.step === "tree" && String(stepTree.path).endsWith("robot-arm-pose.step"), show(stepTree));
 const stepText = readFileSync(String(stepTree.path), "utf8");
 const schemaMatch = /FILE_SCHEMA\s*\([^;]*\)/.exec(stepText);
 check("STEP tree FILE_SCHEMA header is AP242", !!schemaMatch && schemaMatch[0].includes("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING"), schemaMatch?.[0] ?? stepText.slice(0, 400));
@@ -129,14 +129,14 @@ check("model_export_step {assembly:true, flat:true} succeeds", modStepFlat.ok ==
 
 // 3. GLB
 const glbRes = await call("pose_export", { assembly: "Robot Arm", format: "glb" });
-check("pose_export glb writes 4 members and 3 distinct parts", glbRes.ok === true && glbRes.members === 4 && glbRes.parts === 3 && String(glbRes.path).endsWith("robot-arm-pose.glb"), show(glbRes));
+check("pose_export glb writes 4 members and 3 distinct parts", glbRes.ok === true && glbRes.members === 4 && glbRes.distinctParts === 3 && String(glbRes.path).endsWith("robot-arm-pose.glb"), show(glbRes));
 const glbBytes = readFileSync(String(glbRes.path));
 const gltfJson = JSON.parse(glbBytes.subarray(20, 20 + glbBytes.readUInt32LE(12)).toString("utf8"));
 check("GLB has root mm->m Y-up node plus 4 member nodes", gltfJson.nodes.length === 5 && gltfJson.nodes[0].scale[0] === 0.001, show(gltfJson.nodes));
 
 // 4. 3MF assembly
 const tmfRes = await call("pose_export", { assembly: "Robot Arm", format: "3mf" });
-check("pose_export 3mf writes 4 members and 3 distinct parts", tmfRes.ok === true && tmfRes.members === 4 && tmfRes.parts === 3 && String(tmfRes.path).endsWith("robot-arm-pose.3mf"), show(tmfRes));
+check("pose_export 3mf writes 4 members and 3 distinct parts", tmfRes.ok === true && tmfRes.members === 4 && tmfRes.distinctParts === 3 && String(tmfRes.path).endsWith("robot-arm-pose.3mf"), show(tmfRes));
 const tmfFiles = unzipSync(readFileSync(String(tmfRes.path)));
 const tmfModel = new TextDecoder().decode(tmfFiles["3D/3dmodel.model"]!);
 const itemCount = (tmfModel.match(/<item\b/g) ?? []).length;
@@ -248,7 +248,7 @@ check("Print layout did not move", show((await plate()).map((r) => r.bboxMm)) ==
   check("single-part STEP stays at its 24 mm print length", partBack.added.ok === true && Math.abs(tall(partBack.rows[0]?.bboxMm) - 24) < 0.05, show(partBack.rows[0]?.bboxMm));
 
   const asmStep = await sCall("pose_export", { assembly: "SpringRig", format: "step", path: "spring-rig.step" });
-  check("assembly STEP with two spring lengths has 4 distinct parts (Block, Retainer, 21 mm, 16 mm)", asmStep.ok === true && asmStep.parts === 4, show(asmStep));
+  check("assembly STEP with two spring lengths has 4 distinct parts (Block, Retainer, 21 mm, 16 mm)", asmStep.ok === true && asmStep.distinctParts === 4, show(asmStep));
   const asmBack = await reimport(String(asmStep.path));
   check("re-imported assembly STEP: Spring A is 21 mm tall", asmBack.added.ok === true && Math.abs(tall(springRow(asmBack.rows, "Spring A")?.bboxMm) - 21) < 0.05, show(asmBack.rows));
   check("re-imported assembly STEP: Spring B is 16 mm tall", Math.abs(tall(springRow(asmBack.rows, "Spring B")?.bboxMm) - 16) < 0.05, show(asmBack.rows));

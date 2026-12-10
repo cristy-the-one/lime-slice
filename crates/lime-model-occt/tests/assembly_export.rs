@@ -76,6 +76,102 @@ fn posed_box(bounds: [f64; 6], m: [f64; 9], t: [f64; 3]) -> [f64; 6] {
     out
 }
 
+/// The reader's tree with names only: `{name, children?}`.
+fn names_of(tree: &Value) -> Value {
+    Value::Array(
+        tree.as_array()
+            .unwrap_or_else(|| panic!("a tree in {tree}"))
+            .iter()
+            .map(|node| match node.get("children") {
+                Some(children) => json!({ "name": node["name"], "children": names_of(children) }),
+                None => json!({ "name": node["name"] }),
+            })
+            .collect(),
+    )
+}
+
+/// No product name appears twice in the file: the simple products and the assemblies of its tree.
+fn no_product_name_twice(read: &Value) {
+    let mut names: Vec<String> = read["products"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap().to_string())
+        .collect();
+    fn groups(tree: &Value, out: &mut Vec<String>) {
+        for node in tree.as_array().unwrap() {
+            if let Some(children) = node.get("children") {
+                out.push(node["product"].as_str().unwrap().to_string());
+                groups(children, out);
+            }
+        }
+    }
+    groups(&read["tree"], &mut names);
+    let mut sorted = names.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), names.len(), "a product name twice: {names:?}");
+}
+
+/// The file's text: `solids` MANIFOLD_SOLID_BREPs, each the item of exactly one STYLED_ITEM whose style chain ends in
+/// a COLOUR_RGB, and no OVER_RIDING_STYLED_ITEM (docs/plan-kicad-parts.md, rule R11).
+fn every_solid_styled_once(text: &str, solids: usize) {
+    let text = text.replace('\r', "");
+    let data = &text[text.find("DATA;").expect("a DATA section")..];
+    let mut entities = std::collections::HashMap::new();
+    for chunk in data.split(";\n") {
+        let chunk = chunk.trim();
+        let Some(rest) = chunk.strip_prefix('#') else { continue };
+        let Some((id, body)) = rest.split_once('=') else { continue };
+        entities.insert(format!("#{}", id.trim()), body.trim().replace('\n', ""));
+    }
+    let refs = |body: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        let bytes = body.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes[at] == b'#' {
+                let end = (at + 1..bytes.len()).find(|&k| !bytes[k].is_ascii_digit()).unwrap_or(bytes.len());
+                out.push(body[at..end].to_string());
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+        out
+    };
+    let breps: Vec<&String> = entities
+        .iter()
+        .filter(|(_, body)| body.starts_with("MANIFOLD_SOLID_BREP"))
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(breps.len(), solids, "solids in the file");
+    assert!(!text.contains("OVER_RIDING_STYLED_ITEM"), "an over-riding style in the file");
+    for brep in breps {
+        let styled: Vec<&String> = entities
+            .values()
+            .filter(|body| body.starts_with("STYLED_ITEM") && refs(body).last() == Some(brep))
+            .collect();
+        assert_eq!(styled.len(), 1, "{brep} is the item of {} STYLED_ITEMs", styled.len());
+        let mut stack = refs(styled[0]);
+        stack.pop();
+        let mut seen = std::collections::HashSet::new();
+        let mut colour = false;
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let Some(body) = entities.get(&id) else { continue };
+            if body.starts_with("COLOUR_RGB") {
+                colour = true;
+                break;
+            }
+            stack.extend(refs(body));
+        }
+        assert!(colour, "{brep}'s STYLED_ITEM chain ends in no COLOUR_RGB");
+    }
+}
+
 fn same_box(actual: [f64; 6], expected: [f64; 6]) {
     for (got, want) in actual.iter().zip(expected) {
         within(*got, want, 1e-3);
@@ -255,8 +351,20 @@ fn an_assembly_exports_as_named_solids_at_their_poses() {
         "clip and clip-2 must share the same productId: {asm_read}"
     );
     assert_ne!(instances[0]["productId"], instances[1]["productId"]);
-    // Assert joint-tree nesting: body under root assembly, hook under body, both clips under hook.
-    let expected_parents = ["LED cover", "body", "hook", "hook"];
+    // docs/plan-kicad-parts.md D6: the root (body) sits directly under the assembly with its child (hook); the hook has
+    // children, so it is a "hook group" holding the hook itself and both clips. The hinge chain still nests.
+    let expected_parents = ["LED cover", "hook group", "hook group", "hook group"];
+    assert_eq!(
+        names_of(&asm_read["tree"]),
+        json!([{ "name": "LED cover", "children": [
+            { "name": "body" },
+            { "name": "hook group", "children": [{ "name": "hook" }, { "name": "clip" }, { "name": "clip-2" }] }
+        ] }]),
+        "{asm_read}"
+    );
+    no_product_name_twice(&asm_read);
+    // The two clips share one product (one colour), so the file declares three solids.
+    every_solid_styled_once(&step_text, 3);
     for (idx, ((m, t), expected_name)) in tree_poses.iter().zip(tree_names.iter()).enumerate() {
         let inst = &instances[idx];
         assert_eq!(inst["name"].as_str(), Some(*expected_name), "{inst}");
@@ -283,6 +391,64 @@ fn an_assembly_exports_as_named_solids_at_their_poses() {
     );
     same_box(tree_solids[2].2, posed_box(own[2].2, tree_poses[2].0, tree_poses[2].1));
     same_box(tree_solids[3].2, posed_box(own[2].2, tree_poses[3].0, tree_poses[3].1));
+
+    // --- D6, the common case: a root with three children reads back as one assembly product with four direct
+    // children, no product name twice, each at its world placement, and every solid still carries its own STYLED_ITEM
+    // colour, with no over-riding style (milestone 1's rule survives the root going up a level). The two clips are in
+    // two colours, so the second is a product of its own.
+    let flat_poses = [
+        (about_z, [3.0, 1.0, 0.5]),
+        (identity, [10.0, 0.0, 0.0]),
+        (about_x, [-10.0, 4.0, 2.0]),
+        (identity, [0.0, 12.0, 0.0]),
+    ];
+    let switch = ok(json!({
+        "call": "export", "key": "body", "node": 0, "format": "step", "pieces": tree_pieces,
+        "names": ["Base", "Lead 1", "Lead 2", "Lead 3"],
+        "poses": flat_poses.iter().map(|(m, t)| json!({ "m": m, "t": t })).collect::<Vec<_>>(),
+        "assembly": {
+            "name": "Switch",
+            "parents": [-1, 0, 0, 0],
+            "partIds": [0, 1, 2, 2],
+            "partNames": ["Base", "Lead 1", "Lead 2"],
+            "colors": ["#1c1c1e", "#c0c0c0", "#c0c0c0", "#b87333"]
+        }
+    }));
+    assert_eq!(switch["pieceSolids"], json!([1, 1, 1, 1]), "{switch}");
+    let switch_read = ok(json!({ "call": "stepAssembly", "dataB64": switch["bytesBase64"] }));
+    assert_eq!(
+        names_of(&switch_read["tree"]),
+        json!([{ "name": "Switch", "children": [
+            { "name": "Base" }, { "name": "Lead 1" }, { "name": "Lead 2" }, { "name": "Lead 3" }
+        ] }]),
+        "{switch_read}"
+    );
+    no_product_name_twice(&switch_read);
+    let switch_instances = switch_read["instances"].as_array().expect("instances");
+    for (inst, (m, t)) in switch_instances.iter().zip(flat_poses.iter()) {
+        assert_eq!(inst["parent"].as_str(), Some("Switch"), "{inst}");
+        assert_eq!(inst["colorOn"].as_str(), Some("solid"), "{inst}");
+        for (k, want) in m.iter().enumerate() {
+            within(inst["pose"]["m"][k].as_f64().unwrap(), *want, 1e-6);
+        }
+        for (k, want) in t.iter().enumerate() {
+            within(inst["pose"]["t"][k].as_f64().unwrap(), *want, 1e-6);
+        }
+    }
+    assert_ne!(switch_instances[2]["productId"], switch_instances[3]["productId"], "two colours are two products");
+    let switch_bytes = base64::engine::general_purpose::STANDARD
+        .decode(switch["bytesBase64"].as_str().unwrap())
+        .unwrap();
+    every_solid_styled_once(&String::from_utf8_lossy(&switch_bytes), 4);
+    // stepSolids reads each solid's colour from the file, as an import fills a part's colour.
+    let switch_solids = ok(json!({ "call": "stepSolids", "dataB64": switch["bytesBase64"] }));
+    let colours: Vec<&str> = switch_solids["solids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["colour"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(colours, ["#1c1c1e", "#c0c0c0", "#c0c0c0", "#b87333"], "{switch_solids}");
 
     for key in ["body", "hook", "clip"] {
         ok(json!({ "call": "close", "key": key }));

@@ -4,6 +4,8 @@
  */
 import { readFile } from "node:fs/promises";
 import { base64ToBytes, bytesToBase64 } from "../../src/base64.ts";
+import { readPartColour } from "../../src/part-colour.ts";
+import { stepColoursOfText } from "../../src/step-text.ts";
 import { foreign3mfMessage, foreignSlicer3mf } from "../../src/foreign-3mf.ts";
 import { ID_MATRIX, offBed, placeMesh, type Bounds, type Mat3 } from "../../src/mesh-place.ts";
 import type { Vec3 } from "../../src/pivot.ts";
@@ -281,8 +283,11 @@ async function meshImport(this: Session, path: string, tolerance: number | undef
     ...(note ? { note } : {}),
   });
   const solids = /\.(step|stp)$/i.test(fileName) ? stepSolidHint(bytes) : 0;
-  const split = pieces === true && solids >= 2 ? await this.splitSolids(obj, false) : null;
+  const split = pieces === true && solids >= 2 ? await this.splitSolids(obj, false, true) : null;
   if (split) return split;
+  // docs/plan-kicad-parts.md D10: a STEP file's colour fills the part's, as SketchUp's materials do.
+  const fileColour = /\.(step|stp)$/i.test(fileName) ? await stepImportColour(this, bytes) : undefined;
+  if (fileColour) obj.color = fileColour;
   const placed = this.placed(obj);
   const overlap = this.overlaps(obj) ? OVERLAP : "";
   const several = solids >= 2 && pieces !== true ? `This STEP file holds ${solids} solids. mesh_import with pieces: true opens each as an object; object_split_shells splits this one.` : "";
@@ -294,15 +299,40 @@ async function meshImport(this: Session, path: string, tolerance: number | undef
     triangles: obj.triangles,
     bboxMm: { min: placed.bounds.min, max: placed.bounds.max },
     ...(several ? { solids } : {}),
+    ...(fileColour ? { colour: fileColour, colourFrom: "file" } : {}),
     ...(combined ? { note: combined } : {}),
   };
+}
+
+/**
+ * The colour a STEP file gives the one part it is imported as: its only colour, or, when its solids carry several,
+ * the colour of the most volume (as a SketchUp import takes the material with the most area). Undefined when the
+ * file has none. The file's text says first whether there is anything to read, so an uncoloured file costs nothing.
+ */
+async function stepImportColour(session: Session, bytes: Uint8Array): Promise<string | undefined> {
+  const named = stepColoursOfText(new TextDecoder("latin1").decode(bytes));
+  if (named.length <= 1) return named[0];
+  let read: { solids?: { volumeMm3?: number; colour?: string }[]; error?: string };
+  try {
+    read = JSON.parse(await session.ask(session.engine.modelTree(JSON.stringify({ call: "stepSolids", dataB64: bytesToBase64(bytes) })))) as typeof read;
+  } catch {
+    return undefined;
+  }
+  const byColour = new Map<string, number>();
+  for (const row of read.solids ?? []) {
+    const colour = readPartColour(row.colour);
+    if (colour) byColour.set(colour, (byColour.get(colour) ?? 0) + Math.abs(row.volumeMm3 ?? 0));
+  }
+  let best: string | undefined;
+  for (const [colour, volume] of byColour) if (best === undefined || volume > byColour.get(best)!) best = colour;
+  return best;
 }
 
 /**
  * One object per solid of `obj`'s STEP file, named from the file, each where it sat in `obj` and a solid Model edits.
  * Null when the kernel reads one solid or none, so the caller goes on as for a mesh.
  */
-async function splitSolids(this: Session, obj: PlateObject, undoable: boolean): Promise<Record<string, unknown> | null> {
+async function splitSolids(this: Session, obj: PlateObject, undoable: boolean, fileColours = false): Promise<Record<string, unknown> | null> {
   let written: Record<string, unknown>;
   try {
     written = JSON.parse(await this.ask(this.engine.modelTree(JSON.stringify({ call: "stepSolids", dataB64: bytesToBase64(obj.bytes), files: true })))) as Record<string, unknown>;
@@ -310,7 +340,7 @@ async function splitSolids(this: Session, obj: PlateObject, undoable: boolean): 
     written = { error: err instanceof Error ? err.message : String(err) };
   }
   if (typeof written.error === "string") return refuse("kernel-refused", written.error);
-  const rows = Array.isArray(written.solids) ? (written.solids as { name?: unknown; bytesBase64?: unknown }[]) : [];
+  const rows = Array.isArray(written.solids) ? (written.solids as { name?: unknown; bytesBase64?: unknown; colour?: unknown }[]) : [];
   if (rows.length < 2) return null;
   const files = rows.map((row) => (typeof row.bytesBase64 === "string" ? base64ToBytes(row.bytesBase64) : null));
   if (files.some((file) => !file)) return refuse("export-failed", "The kernel did not write the solids of this STEP file.");
@@ -346,6 +376,8 @@ async function splitSolids(this: Session, obj: PlateObject, undoable: boolean): 
     seamPaint: [],
     reinforcement: [],
     objectSettings: { ...obj.objectSettings },
+    // On import each piece takes its solid's colour from the file (D10); Separate keeps the part's own (milestone 1).
+    ...(fileColours && readPartColour(rows[index]!.colour) ? { color: readPartColour(rows[index]!.colour)! } : {}),
   }));
   this.objects.splice(at, 1, ...made);
   this.selected = made[0]!.id;
