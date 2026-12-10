@@ -14,7 +14,7 @@ import { FOOTPRINT_MAX_BYTES, readFootprint, typedPads, type FootprintKind, type
 import { IDENTITY_POSE, seatLift, thenPose } from "../../src/model-space.ts";
 import { partColourOf } from "../../src/part-colour.ts";
 import { ProtocolError } from "../engine.ts";
-import { refuse } from "../refusals.ts";
+import { REFUSAL_CODES, refuse, type RefusalCode } from "../refusals.ts";
 import { resolveReadAsync } from "../workspace.ts";
 import { ensureMeshes } from "./mesh-end.ts";
 import { posedPositions, shownName, type PlateObject } from "./shared.ts";
@@ -124,9 +124,9 @@ function isPlainPose(pose: { m: readonly number[]; t: readonly number[] }): bool
 async function recipeKicad(this: Session, source: string, object: string | undefined, made: readonly string[], params: Record<string, unknown>): Promise<Record<string, unknown> | null> {
   const header = kicadHeader(source);
   if (!header) return null;
-  if ("reason" in header) return { ok: false, reason: header.reason };
+  if ("reason" in header) return refuse("bad-argument", header.reason);
   const obj = object ? this.find(object) : undefined;
-  if (!obj) return { ok: false, reason: "The run built no part to check." };
+  if (!obj) return refuse("no-object", "The run built no part to check.");
   const spec: Record<string, unknown> = { kind: header.kind };
   if (header.footprint) spec.footprint = header.footprint;
   else if (params.pads !== undefined) {
@@ -135,7 +135,7 @@ async function recipeKicad(this: Session, source: string, object: string | undef
       try {
         pads = JSON.parse(pads);
       } catch {
-        return { ok: false, reason: "The param pads is not a list of pads: [{number, x, y, w, h}], in the footprint's own numbers." };
+        return refuse("bad-argument", "The param pads is not a list of pads: [{number, x, y, w, h}], in the footprint's own numbers.");
       }
     }
     spec.pads = pads;
@@ -143,7 +143,11 @@ async function recipeKicad(this: Session, source: string, object: string | undef
   const inAssembly = !!assemblyOf(this.liveAssemblies(), obj.id);
   const madeParts = made.map((id) => this.find(id)).filter((part): part is PlateObject => !!part);
   const checked = await kicadModelCheck.call(this, obj, spec, inAssembly || madeParts.length <= 1 ? undefined : madeParts);
-  if (checked.ok === false) return { ok: false, reason: String(checked.reason ?? "The KiCad check could not run.") };
+  if (checked.ok === false) {
+    // The check's own refusal, code and all: a footprint that cannot be read is said in the run's reply.
+    const code = typeof checked.code === "string" && Object.hasOwn(REFUSAL_CODES, checked.code) ? (checked.code as RefusalCode) : "bad-argument";
+    return refuse(code, String(checked.reason ?? "The KiCad check could not run."));
+  }
   const { ok: _ok, ...rest } = checked;
   return rest;
 }
