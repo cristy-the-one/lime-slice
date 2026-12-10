@@ -60,7 +60,7 @@ fn rod(radius: f64, z0: f64, z1: f64) -> Json {
 
 /// A cut or fuse of a cylinder on the Z axis from `z0` to `z1`.
 fn rod_op(op: &str, radius: f64, z0: f64, z1: f64) -> Json {
-    ops::boolean(op, ops::cylinder(radius, z1 - z0), [0.0, 0.0, z0])
+    ops::boolean_centre(op, ops::cylinder(radius, z1 - z0), [0.0, 0.0, 0.5 * (z0 + z1)])
 }
 
 fn main() {

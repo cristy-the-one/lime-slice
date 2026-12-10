@@ -162,7 +162,7 @@ async function filletedShell(): Promise<string> {
 }
 async function cylinderPanel(): Promise<string> {
   const object = String((await call("solid_new", { primitive: "tube", radius: 80, innerRadius: 78, height: 60 })).object);
-  await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "common", primitive: "box", origin: [0, -40, -1], dx: 100, dy: 80, dz: 62 } });
+  await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "common", primitive: "box", corner: [0, -40, -1], dx: 100, dy: 80, dz: 62 } });
   return object;
 }
 async function loftedCover(): Promise<string> {

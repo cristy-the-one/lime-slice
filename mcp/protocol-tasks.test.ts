@@ -164,7 +164,7 @@ async function tool(io: Raw, name: string, args: Record<string, unknown>, reques
 }
 
 const bosses = (count: number) => Array.from({ length: count }, (_, i) => ({
-  kind: "boolean", op: "fuse", primitive: "box", origin: [-9 + i * 2, -2, 19], dx: 2, dy: 2, dz: 3,
+  kind: "boolean", op: "fuse", primitive: "box", corner: [-9 + i * 2, -2, 19], dx: 2, dy: 2, dz: 3,
 }));
 
 /** Job ids and the wall-clock seconds field. Everything else is the reply. */

@@ -37,6 +37,7 @@ import { FEATURE_CHOICE_DEFAULTS, featureName, isFeatureTool, panelChoices, type
 import { dropPathPoint, isRepeatTool, panelRepeatChoices, pathPointCount, pushPathPoint, repeatModeNow, repeatSourceIds, resetRepeatDraft, setLastPathPoint, setRepeatDraft, unlockMirrorFace, type RepeatChoices } from "../model-repeat";
 import { paintRepeatSources } from "./model-history";
 import type { Piece, RoundSurface } from "../modeling/compose";
+import { centreOf, cornerOf, originFromCentre, originFromCorner } from "../modeling/placement";
 import { defaultPenGap, fontById, isHersheyFont, isOutlineFont, isUserFont, styleHasFile, styleOf, styleRefusal, userFontView } from "../modeling/text-fonts";
 import { missingFontSentence, restrictedNote, userStyleRefusal } from "../modeling/user-fonts";
 import { addFontFile, ensureLibrary, listedFonts, onUserFontsChange, removeUserFont } from "../app/user-fonts";
@@ -546,6 +547,18 @@ export function mountModelChrome(next: ModelChromeHooks) {
       return;
     }
     // --- end A4 ---
+    // --- docs/plan-kicad-parts.md D8. Corner or Centre: X, Y, Z change to the new point, so the tool stays where it is.
+    const placeMode = target?.closest<HTMLButtonElement>("#modelPlaceBy [data-place-by]");
+    if (placeMode) {
+      if (placeMode.getAttribute("aria-pressed") === "true") return;
+      const origin = fieldPrimitive().origin;
+      paintModeGroup(placeMode);
+      writePlaceFrom(origin);
+      syncFields();
+      refreshGhost();
+      hooks?.paramsChanged();
+      return;
+    }
     const featureMode = target?.closest<HTMLButtonElement>("#modelFeatShape [data-shape], #modelFeatFrom [data-from], #modelTexPattern [data-pattern], #modelArrCell [data-cell], #modelArrFit [data-fit], #modelRibAlong [data-along], #modelFeatOp [data-op], #modelTextAlign [data-align], #modelTextWay [data-way], #modelTextDir [data-dir], #modelTextWrap [data-wrap], #modelTextOp [data-op], #modelTextFont [data-font], #modelTextStyle [data-style], #modelChamferForm [data-chamfer-form], #modelFilletProfile [data-fillet-profile], #modelBlendContinuity [data-blend-continuity]");
     if (featureMode) {
       // --- Text with real fonts: a style the font cannot make says why, and changes nothing.
@@ -1293,6 +1306,12 @@ function fillEdit() {
     const input = document.querySelector<HTMLInputElement>(`#${id}`);
     if (input) exact.set(id, { text: input.value, value });
   }
+  // --- docs/plan-kicad-parts.md D8. A Boolean step opens with its stored origin shown as the panel's corner or centre.
+  if (panel.tool === "boolean" && panel.fields.modelX !== undefined && panel.fields.modelY !== undefined && panel.fields.modelZ !== undefined) {
+    const mode = document.querySelector<HTMLButtonElement>(`#modelPlaceBy [data-place-by="${editPlaceBy(panel.primitive, panel.exprs)}"]`);
+    if (mode) paintModeGroup(mode);
+    writePlaceFrom([panel.fields.modelX, panel.fields.modelY, panel.fields.modelZ]);
+  }
   syncSplitField();
   const head = document.querySelector<HTMLElement>("#modelEditHead");
   if (head) {
@@ -1837,8 +1856,49 @@ function acrossFlats(): boolean {
   return document.querySelector("#modelFlats")?.getAttribute("aria-pressed") === "true";
 }
 
-/** The primitive the panel describes, in model space: its kind, its sizes, and Boolean's origin and turn. */
+/**
+ * --- docs/plan-kicad-parts.md D8. What Boolean's X, Y, Z name: the min corner of the tool's box before its turn
+ * (`corner`, the default) or the point it turns about (`centre`). The stored op keeps its origin either way.
+ */
+export function placeBy(): "corner" | "centre" {
+  return document.querySelector<HTMLButtonElement>('#modelPlaceBy [aria-pressed="true"]')?.dataset.placeBy === "centre" ? "centre" : "corner";
+}
+
+/**
+ * X, Y, Z for a tool whose stored origin is `origin`, in the Place by the panel shows. An axis whose field already
+ * holds that number keeps its field as it is (an expression stays linked); the others are written, exactly.
+ */
+function writePlaceFrom(origin: [number, number, number]): void {
+  const spec = { ...fieldPrimitive(), origin };
+  const at = placeBy() === "centre" ? centreOf(spec) : cornerOf(spec);
+  (["modelX", "modelY", "modelZ"] as const).forEach((id, i) => {
+    if (at[i] === num(`#${id}`)) return;
+    writeFields([id], [at[i]!]);
+    const input = document.querySelector<HTMLInputElement>(`#${id}`);
+    if (input) exact.set(id, { text: input.value, value: at[i]! });
+  });
+}
+
+/**
+ * The Place by a stored Boolean step opens in: the one that reads its origin unchanged where there is one (a box's
+ * corner, a sphere's centre), else for a kind on an axis Centre (X and Y unchanged), or Corner when only Z is linked
+ * to an expression (Z unchanged), so a linked number stays linked.
+ */
+function editPlaceBy(kind: PrimitiveKind | undefined, exprs: Record<string, string> | undefined): "corner" | "centre" {
+  if (kind === "box" || kind === "wedge" || kind === undefined) return "corner";
+  if (kind === "sphere" || kind === "ellipsoid" || kind === "torus") return "centre";
+  return exprs?.modelZ && !exprs.modelX && !exprs.modelY ? "corner" : "centre";
+}
+
+/** The primitive the panel describes, in model space: its kind, its sizes, and Boolean's place (corner or centre) and turn. */
 export function fieldPrimitive(): PrimitiveSpec {
+  const spec = fieldPrimitiveAt();
+  const typed: [number, number, number] = [num("#modelX"), num("#modelY"), num("#modelZ")];
+  return { ...spec, origin: placeBy() === "centre" ? originFromCentre(spec, typed) : originFromCorner(spec, typed) };
+}
+
+/** The panel's primitive with its origin at 0, 0, 0. */
+function fieldPrimitiveAt(): PrimitiveSpec {
   return primitiveSpec(
     primitiveKind(),
     {
@@ -1855,7 +1915,7 @@ export function fieldPrimitive(): PrimitiveSpec {
       ...(primitiveKind() === "gear" ? { gear: gearFields() } : {}),
       ...(primitiveKind() === "part" ? { part: partFields() } : {}),
     },
-    [num("#modelX"), num("#modelY"), num("#modelZ")],
+    [0, 0, 0],
     [num("#modelRx"), num("#modelRy"), num("#modelRz")],
   );
 }

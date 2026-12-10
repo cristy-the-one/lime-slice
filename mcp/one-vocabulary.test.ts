@@ -176,7 +176,7 @@ function opOf(session: Session, object: unknown, node: unknown): R | undefined {
   const call = callOf(session);
   const arm = await call("solid_new", { primitive: "box", dx: 20, dy: 12, dz: 30, name: "Arm" });
   const body = await call("solid_new", { primitive: "box", dx: 16, dy: 16, dz: 16, name: "Body" });
-  await call("model_apply", { object: arm.object, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-2, -2, 28], dx: 4, dy: 4, dz: 4, label: "boss" }, probe: true });
+  await call("model_apply", { object: arm.object, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-2, -2, 28], dx: 4, dy: 4, dz: 4, label: "boss" }, probe: true });
   await call("model_place", { object: body.object, to: arm.object, x: 40 });
   const legendOf = (reply: R) => (reply.colours as { label?: string }[] | undefined)?.map((row) => row.label);
   const warnOf = (reply: R) => ((reply.warnings ?? []) as { reason?: string }[]).map((row) => row.reason ?? "").join(" ");

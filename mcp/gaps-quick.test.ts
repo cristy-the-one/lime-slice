@@ -78,7 +78,7 @@ check("a boss applied through the server is saved with from: box", source?.from 
 // Item 9. The ops guide says where a turned boolean pivots.
 const guided = await new Session(fakeEngine()).call("guide", { topic: "ops", full: true });
 const guideText = String(guided.text ?? "");
-check("the ops guide says a turn pivots about the primitive's own centre and origin is the min corner before it", /turn pivots about the primitive's own centre, not about origin: origin is the min corner/.test(guideText));
+check("the ops guide says a turn pivots about the primitive's own centre and corner is the min corner before it", /turn pivots about the primitive's own centre, not about corner: corner is the min corner of its box before the turn/.test(guideText));
 check("the ops guide describes from: box", guideText.includes('from:"box"'));
 
 // Item 10. A root op takes a label like the other ops, and the step shows it.
@@ -100,8 +100,8 @@ check("a root op may carry a label", validateTool("model_apply", { op: { kind: "
     name: "peg",
     params: { h: 6 },
     ops: [
-      { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 2, height: "h", origin: [0, 0, 10] },
-      { kind: "boolean", op: "fuse", primitive: "box", dx: 8, dy: 2, dz: 3, origin: [-4, -1, 8], label: "bar" },
+      { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 2, height: "h", corner: [-2, -2, 10] },
+      { kind: "boolean", op: "fuse", primitive: "box", dx: 8, dy: 2, dz: 3, corner: [-4, -1, 8], label: "bar" },
     ],
   });
   check("a part with an unlabelled op and a labelled one is stored", defined.ok === true, JSON.stringify(defined));

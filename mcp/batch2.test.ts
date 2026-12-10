@@ -129,7 +129,7 @@ check(
   screw.ok === true && screwTyped.diameterMm === 3.4 && screwTyped.counterboreDiameterMm === 6.5 && screwTyped.counterboreDepth === 3.4 && screwTyped.through === true,
   JSON.stringify(screw.typed),
 );
-const cone = await model("model_probe", { object, op: { kind: "boolean", op: "cut", primitive: "cone", dx: 4, dz: 6, topRadius: 1, origin: [0, 0, 0] } });
+const cone = await model("model_probe", { object, op: { kind: "boolean", op: "cut", primitive: "cone", dx: 4, dz: 6, topRadius: 1, centre: [0, 0, 3] } });
 check("a cone keeps its top radius", cone.ok === true && (cone.stored as { topRadius?: number }).topRadius === 1, JSON.stringify(cone.stored));
 const root = await model("model_probe", { object, op: { kind: "root", primitive: "box", dx: 30, dy: 30, dz: 10 } });
 const edited = await model("model_edit", { object, node: "node_0", op: { kind: "root", primitive: "box", dx: 30, dy: 30, dz: 10 } });

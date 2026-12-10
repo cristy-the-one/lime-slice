@@ -79,7 +79,9 @@ test("the Part card makes a plate, scrubs Hole for, saves, and cuts with an L-br
   if ((await page.locator("#modelCut").getAttribute("aria-pressed")) !== "true") await page.locator("#modelCut").click();
   await page.locator('#modelPrim [data-kind="part"]').click();
   await page.locator("#modelPartKind").selectOption("bracket");
-  await page.locator("#modelX").fill("0");
+  // X, Y, Z are the bracket's corner (Place by Corner, the default): its 40 x 30 box centred on X = Y = 0.
+  await page.locator("#modelX").fill("-20");
+  await page.locator("#modelY").fill("-15");
   await expect(page.locator("#model")).toHaveAttribute("data-ghost", "0.00 0.00 20.00 40.00 30.00 40.00");
   await apply(page).click();
   await expect(rows(page).last()).toContainText("Cut L-bracket");

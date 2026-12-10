@@ -48,10 +48,10 @@
      "allowance": 0.15,
      "kind": "boolean",
      "op": "cut",
-     "origin": [
+     "centre": [
       0,
       42.5,
-      3
+      6.5
      ]
     },
     "probe": true
@@ -79,10 +79,10 @@
      "allowance": 0.15,
      "kind": "boolean",
      "op": "cut",
-     "origin": [
+     "centre": [
       0,
       42.5,
-      3
+      6.5
      ]
     },
     "probe": true
@@ -134,10 +134,10 @@
      "height": 78,
      "kind": "boolean",
      "op": "cut",
-     "origin": [
+     "centre": [
       0,
       0,
-      -1
+      38
      ]
     },
     "probe": true

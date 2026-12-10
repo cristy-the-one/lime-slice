@@ -68,7 +68,7 @@ const gearOnArbor = (rev: number) => [
   '    let name = s.text("name", "wheel").get();',
   '    let gear = Json::obj().set("teeth", teeth).set("module", module).set("thickness", thickness).set("bore", 0.0).set("phaseDeg", phase);',
   '    let part = s.solid_new(Json::obj().set("gear", gear).set("name", name.as_str())).unwrap();',
-  `    s.apply(&part, ops::boolean("fuse", ops::cylinder(1.5, thickness + 6.0), [0.0, 0.0, -3.0])).unwrap();`,
+  `    s.apply(&part, ops::boolean_centre("fuse", ops::cylinder(1.5, thickness + 6.0), [0.0, 0.0, 0.5 * thickness])).unwrap();`,
   `    s.done_with(&part, Json::obj().set("teeth", teeth).set("pitchRadius", gears::pitch_radius(teeth, module)).set("rev", ${rev}));`,
   "}",
   "",

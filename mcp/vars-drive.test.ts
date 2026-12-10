@@ -77,7 +77,7 @@ const recipe = {
   base: { primitive: "box", dx: "w - 2*r", dy: "h - 2*r", dz: "t" },
   ops: [
     { kind: "extrude", op: "fuse", loops: [loop], depth: "t", origin: [0, 0, 0], turn: [0, 0, 0], label: "plate" },
-    { kind: "mirror", plane: "x", op: { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 3, height: 5, origin: ["u", 0, "t"] }, label: "bosses" },
+    { kind: "mirror", plane: "x", op: { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 3, height: 5, centre: ["u", 0, "t + 2.5"] }, label: "bosses" },
     { kind: "boolean", op: "cut", primitive: "box", dx: 6, dy: 6, dz: 2, centre: ["px", -8, "t - 1"], label: "pocket" },
     { kind: "use", part: "peg", with: { pr: "d/2" }, label: "peg" },
   ],
@@ -88,7 +88,7 @@ const sameBox = (got: { min?: number[]; max?: number[] } | null | undefined, wan
   !!got?.min && !!got.max && want.min.every((n, i) => near(got.min![i], n)) && want.max.every((n, i) => near(got.max![i], n));
 
 await call("model_params", { set: { ...start } });
-const peg = await call("model_define", { name: "peg", params: { pr: 2 }, ops: [{ kind: "boolean", op: "fuse", primitive: "cylinder", radius: "pr", height: 4, origin: [0, "h/2 - 6", "t"] }] });
+const peg = await call("model_define", { name: "peg", params: { pr: 2 }, ops: [{ kind: "boolean", op: "fuse", primitive: "cylinder", radius: "pr", height: 4, centre: [0, "h/2 - 6", "t + 2"] }] });
 check("the peg part is defined", peg.ok === true, JSON.stringify(peg));
 const built = await call("model_build", { ...recipe, name: "cover" });
 const object = String(built.object);
@@ -154,7 +154,7 @@ check("a rerun uses the project's w", followed.ok === true && sameBox(followed.b
 // model_edit of a new solid's root keeps the steps under it: a goto to one builds it on the new root (#448's report).
 {
   const box = await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 10 });
-  const cut = await call("model_apply", { object: box.object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, origin: [-2, -2, 6] } });
+  const cut = await call("model_apply", { object: box.object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, corner: [-2, -2, 6] } });
   const op = { kind: "root", primitive: "box", dx: 30, dy: 20, dz: 10 };
   await call("model_probe", { object: box.object, node: "node_0", op });
   const edited = await call("model_edit", { object: box.object, node: "node_0", op });

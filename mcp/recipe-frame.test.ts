@@ -76,7 +76,7 @@ const crater = [
   "    let (mn, mx) = s.bounds(&p).unwrap();",
   "    let top = [(mn[0] + mx[0]) / 2.0, (mn[1] + mx[1]) / 2.0, mx[2]];",
   "    let before = s.volume(&p).unwrap();",
-  '    let cut = s.apply(&p, ops::boolean("cut", Json::obj().set("primitive", "sphere").set("radius", 3.0), top));',
+  '    let cut = s.apply(&p, ops::boolean_centre("cut", Json::obj().set("primitive", "sphere").set("radius", 3.0), top));',
   "    let after = s.volume(&p).unwrap();",
   '    s.log(&format!("centre {:.3} {:.3} {:.3}", c[0], c[1], c[2]));',
   '    s.log(&format!("top {:.3} {:.3} {:.3}", top[0], top[1], top[2]));',
@@ -136,9 +136,9 @@ for (const c of cases) {
   check(`${c.name}: MCP faces_find's sphere centre is where ops are typed`, near(vec(sphere.axisPoint), centre, 1e-3), { sphere, centre });
   const hit = await call("surface_at", { object: ball, point: [centre[0], centre[1], centre[2] + 3 * R], direction: [0, 0, -1] });
   check(`${c.name}: MCP surface_at hits the top where ops are typed`, hit.hit === true && near(vec(hit.point), top, 0.2), { hit, top });
-  const probe = await call("model_probe", { object: ball, op: { kind: "boolean", op: "cut", primitive: "sphere", radius: 3, origin: vec(hit.point) ?? top } });
+  const probe = await call("model_probe", { object: ball, op: { kind: "boolean", op: "cut", primitive: "sphere", radius: 3, centre: vec(hit.point) ?? top } });
   check(`${c.name}: MCP model_probe of a crater at surface_at's point fits`, probe.ok === true, probe);
-  const missed = await call("model_probe", { object: ball, op: { kind: "boolean", op: "cut", primitive: "sphere", radius: 0.5, origin: [centre[0] - R - 5, centre[1] - R - 5, centre[2] - R - 5] } });
+  const missed = await call("model_probe", { object: ball, op: { kind: "boolean", op: "cut", primitive: "sphere", radius: 0.5, centre: [centre[0] - R - 5, centre[1] - R - 5, centre[2] - R - 5] } });
   check(`${c.name}: a cut beside the part is refused as a miss`, missed.ok === false && missed.missed === true, missed);
   check(`${c.name}: the refusal no longer says "sits at ("`, !String(missed.reason).includes("sits at ("), missed.reason);
   if (c.place && !c.place.frame) check(`${c.name}: the refusal names model space and the pose`, /model space/.test(String(missed.reason)) && /moved by \(200, 0, 0\)|turned \(90°, 0°, 0°\)/.test(String(missed.reason)), missed.reason);
@@ -168,7 +168,7 @@ for (const c of cases) {
   check(`${c.name}: app faces_find's sphere centre matches`, near(vec(appSphere?.axisPoint), centre, 1e-3), appSphere);
   const appHit = await ask("surface_at", { point: [centre[0], centre[1], centre[2] + 3 * R], direction: [0, 0, -1] });
   check(`${c.name}: app surface_at hits the top where ops are typed`, appHit.hit === true && near(vec(appHit.point), top, 0.2), appHit);
-  const appMissed = await ask("model_probe", { op: { kind: "boolean", op: "cut", primitive: "sphere", radius: 0.5, origin: [centre[0] - R - 5, centre[1] - R - 5, centre[2] - R - 5] } });
+  const appMissed = await ask("model_probe", { op: { kind: "boolean", op: "cut", primitive: "sphere", radius: 0.5, centre: [centre[0] - R - 5, centre[1] - R - 5, centre[2] - R - 5] } });
   check(`${c.name}: the app's refusal of a miss says what the MCP's says`, appMissed.ok === false && appMissed.reason === missed.reason, { app: appMissed.reason, mcp: missed.reason });
   (refusals[c.name] as Row).appProbeRefusal = appMissed.reason;
 

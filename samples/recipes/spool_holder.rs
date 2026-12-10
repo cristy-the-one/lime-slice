@@ -94,7 +94,8 @@ fn main() {
     for name in ["Left upright", "Right upright"] {
         let upright = s.solid_new(ops::cuboid(UPRIGHT_W, upright_h, UPRIGHT_T).set("name", name));
         let upright = or_refuse(upright, &s);
-        let seat = s.apply(&upright, ops::boolean("cut", seat_tool.clone(), [0.0, pocket_y, UPRIGHT_T - width]));
+        // Placed by its centre (API 1.24), halfway up its width: the pocket starts `width` below the top face.
+        let seat = s.apply(&upright, ops::boolean_centre("cut", seat_tool.clone(), [0.0, pocket_y, UPRIGHT_T - 0.5 * width]));
         or_refuse(seat, &s);
         uprights.push(upright);
     }
@@ -106,7 +107,7 @@ fn main() {
     // The shaft, standing on its end, and the hub with its bore.
     let shaft = or_refuse(s.solid_new(ops::cylinder(0.5 * shaft_d, shaft_l).set("name", "Shaft")), &s);
     let hub = or_refuse(s.solid_new(ops::cylinder(0.5 * hub_d, hub_l).set("name", "Hub")), &s);
-    let bore = s.apply(&hub, ops::boolean("cut", ops::cylinder(0.5 * shaft_d + HUB_CLEARANCE, hub_l + 2.0 * CUT_PAST), [0.0, 0.0, -CUT_PAST]));
+    let bore = s.apply(&hub, ops::boolean_centre("cut", ops::cylinder(0.5 * shaft_d + HUB_CLEARANCE, hub_l + 2.0 * CUT_PAST), [0.0, 0.0, 0.5 * hub_l]));
     or_refuse(bore, &s);
 
     // The assembly. Each upright stands on the base's top, its inner face `span / 2` from the middle; each bearing

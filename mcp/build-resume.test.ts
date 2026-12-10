@@ -121,7 +121,7 @@ check("object rebuilds an earlier build in place, reusing its ops", rebuilt.ok =
 const otherBase = await call("model_build", { object: second.object, base: { primitive: "box", dx: 9, dy: 9, dz: 9 }, ops: [] });
 check("a rebuild with another base is refused", otherBase.ok === false && String(otherBase.reason).includes("base"), JSON.stringify(otherBase));
 
-const vents = { kind: "pattern", label: "vents", linear: { step: [3, 0, 0], count: 4 }, op: { kind: "boolean", op: "cut", primitive: "box", origin: [-8, -8, 18], dx: 1, dy: 1, dz: 1 } };
+const vents = { kind: "pattern", label: "vents", linear: { step: [3, 0, 0], count: 4 }, op: { kind: "boolean", op: "cut", primitive: "box", corner: [-8, -8, 18], dx: 1, dy: 1, dz: 1 } };
 const vented = await call("model_build", { name: "vented", base, ops: [vents, wide] });
 check("a refused build after a composite keeps the group", vented.ok === false && (vented.failed as { index?: number; failedStep?: number })?.index === 1, JSON.stringify(vented));
 const ventedAgain = await call("model_build", { name: "vented", base, ops: [vents, narrow] });

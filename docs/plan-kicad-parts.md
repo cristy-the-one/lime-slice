@@ -314,6 +314,30 @@ The schema's `origin`, `centre` and `corner` descriptions, the ops guide and `do
 kind, what `centre` is, what `corner` is, and what a stored `origin` meant. The same table fixes today's wrong schema
 line for sphere, ellipsoid and torus.
 
+### As built (milestone 4)
+
+Where the build differs from the text above, or says what the text left open:
+
+- **`centre` is the turn point, not always the middle of the box.** For a box, a wedge and every round kind but a gear
+  and a part the two are the same. A gear's centre is halfway up its thickness, a hub not counted; a part's is the
+  point it turns about on its axis (`partCentreZ`). The table says so per kind.
+- **The gear op keeps `origin`.** `{kind: "gear"}` and `ops::gear(op, gear, thickness, origin)` place a gear by its base
+  centre, its one meaning, and take `centre` and `corner` too. Only `{kind: "boolean"}` refuses a new `origin`;
+  refusing the gear op would have broken every new recipe that uses `ops::gear`, with no builder in its place.
+- **The refusal also covers** `model_define` ops, `model_edit {op}` and `render_view {op}`: each is an op typed new.
+  `model_edit {patch}` and a `model_build {object, params}` rerun change stored ops and keep `origin`.
+- **Recipe API 1.24.** Part colour (milestone 1) merged first and took 1.23, so this milestone is 1.24 and
+  `docs/plan-rig.md` moves to 1.25. A recipe of 1.23 or earlier keeps `origin`. A rerun of a saved run's source keeps
+  `origin` unless its text declares `//! api: 1.24` or later;
+  a stamped run keeps the API its stamp records.
+- **The miss sentence** is the reply's `note`, beside the `reason` the probe already gave ("The tool does not touch the
+  part."), with both boxes in the frame the op was typed in.
+- **`toolMm` of a box with rounded corners** is its unrounded box turned, a little larger than the tool when turned off
+  the axes; a gear's and a part's come from the engine's `toolBox` as planned.
+- **The Boolean card** shows Corner (the default) and Centre. A stored step opens in the place that reads its origin
+  unchanged (a box by Corner, a sphere by Centre, a round kind by Centre, or by Corner when only its Z holds an
+  expression), so a linked number stays linked.
+
 ## 6. Workplane axes in the schema, and named planes (B: item 1.3)
 
 The reply already echoes `u` and `v` (section 1). What is missing is W, the schema's words, and a way to name a plane.
@@ -679,7 +703,8 @@ Milestone 1 met the code and kept to sections 3 and 13, with these departures an
 10. **Tandem.** A colour set over MCP reaches the window as glass does (`BridgePlateRow.color`, `""` for none) and every
     kept undo step takes it. A colour set in the window does not travel to MCP by `tandem_pull`, as glass does not.
 11. **Recipes.** `s.colour(&part, hex)` is recipe API 1.23. Milestone 4 adds recipe builders too; whichever of the two
-    merges second takes 1.24 (`docs/plan-rig.md` moved to 1.24 here). `solid_new {colour}` of a fit coupon is refused:
+    merges second takes 1.24 (`docs/plan-rig.md` moved to 1.24 here). Milestone 4 merged second and took 1.24;
+    `docs/plan-rig.md` moved again, to 1.25. `solid_new {colour}` of a fit coupon is refused:
     a coupon is two parts.
 12. **Where the test runs.** The real-OCCT proof (`mcp/part-colour-occt.test.ts`) runs in CI's "MCP server against real
     Open CASCADE" step with the other kernel tests, not in `tools/unit-tests.txt`, whose chain has no kernel.

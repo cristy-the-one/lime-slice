@@ -65,7 +65,7 @@ const tray = [
   "    let n = ribs_for(w);",
   "    for i in 0..n {",
   "        let x = -w / 2.0 + w * (i as f64 + 0.5) / n as f64;",
-  "        s.apply(&p, ops::boolean(\"fuse\", ops::cuboid(1.0, depth, 2.0), [x, 0.0, 3.0])).unwrap();",
+  "        s.apply(&p, ops::boolean_corner(\"fuse\", ops::cuboid(1.0, depth, 2.0), [x, 0.0, 3.0])).unwrap();",
   "    }",
   '    s.done_with(&p, Json::obj().set("ribs", n));',
   "}",

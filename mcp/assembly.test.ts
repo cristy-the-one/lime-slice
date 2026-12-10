@@ -133,7 +133,7 @@ const once = await call("model_place", { object: lid, x: "rimL * 2" });
 check("a free part's expression is read once", once.ok === true && near(once.x, 120) && String(once.note).includes("read once"), JSON.stringify(once));
 
 // --- The part frame keeps a typed step stable when the assembly moves, and refusals name the frame.
-const onHook = { kind: "boolean", op: "fuse", primitive: "box", dx: 2, dy: 2, dz: 2, origin: [0, 0, 7] };
+const onHook = { kind: "boolean", op: "fuse", primitive: "box", dx: 2, dy: 2, dz: 2, corner: [0, 0, 7] };
 const firstProbe = await call("model_probe", { object: hookB, op: onHook });
 check("a step typed in hook B's own frame probes", firstProbe.ok === true, JSON.stringify(firstProbe));
 await call("model_params", { set: { rimL: 90 } });
@@ -141,9 +141,9 @@ const again = await call("model_probe", { object: hookB, op: onHook });
 check("the same numbers probe after rimL moved the hook", again.ok === true, JSON.stringify(again));
 const described = await call("model_describe", { object: hookB, limit: 1 });
 check("model_describe says the frame", described.frame === "part", String(described.frame));
-const far = await call("model_probe", { object: hookB, op: { ...onHook, origin: [200, 0, 0] } });
+const far = await call("model_probe", { object: hookB, op: { ...onHook, corner: [200, 0, 0] } });
 check("a refusal of a member names the part frame and where the part sits", far.ok === false && far.frame === "part" && String(far.reason).includes("in the part's own frame") && String(far.reason).includes("in the assembly the part is moved by ("), JSON.stringify(far));
-const farModel = await call("model_probe", { object: lid, op: { ...onHook, origin: [0, 0, 200] } });
+const farModel = await call("model_probe", { object: lid, op: { ...onHook, corner: [0, 0, 200] } });
 check("a refusal of a moved model-frame part names model space", farModel.ok === false && farModel.frame === "model" && String(farModel.reason).includes("model space"), JSON.stringify(farModel));
 
 // --- Lay out one assembly around the others.

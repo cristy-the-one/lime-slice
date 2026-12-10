@@ -23,7 +23,7 @@ import { bakeCells, isCellArray, runCombined, runComposite, runsAsComposite, sto
 import { cleanOp, expand, featureCopies, isComposite, MAX_PIECES, primitiveFrom, TOUCH_TRIM, type Piece } from "../modeling/compose.ts";
 import { surfaceAt } from "../modeling/inspect.ts";
 import { exactFrom } from "../model-reply.ts";
-import { appliedReply, boundsOf, describeReply, disjointRefusal, edgesReply, facesReply, nodeHandle, parseNode, partExpandContext, probeEcho, probeVerdict, solidSections, solidView, stepGuard, storedOp, typedPlaneOf, typedPointIn, type SolidView } from "../modeling/model-calls.ts";
+import { appliedReply, boundsOf, describeReply, disjointRefusal, edgesReply, engineToolOp, facesReply, withEngineToolMm, nodeHandle, parseNode, partExpandContext, probeEcho, probeVerdict, solidSections, solidView, stepGuard, storedOp, typedPlaneOf, typedPointIn, type SolidView } from "../modeling/model-calls.ts";
 import { clampPieces } from "../modeling/partition.ts";
 import { checkReply, historyReply, keptSide, labelBox, measureReply, splitCheck, splitKeep, type StepGroup } from "../modeling/part-reads.ts";
 import { assembledBox, frameWhere, placeOnPlate, placedBounds, type PlatePlace } from "../modeling/placing.ts";
@@ -46,6 +46,7 @@ import { dropped, jumped, newTree, opLabel, pathTo, rechained, reserveId, withCh
 import { runEndingAt } from "../plugin-step.ts";
 import { GLOBAL_WORKPLANE, type Workplane } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
+import { newOriginRefusal, ORIGIN_REFUSAL_RECIPE } from "../modeling/placement.ts";
 import type { RecipeCall, RecipeCallSite, RecipeReply } from "./host.ts";
 import { answerPick, sketchOutline, type PickReads } from "./picks.ts";
 import { answerTextOutline } from "./text-outline.ts";
@@ -95,6 +96,11 @@ export interface AppRunEnv {
   carried?: KeptData;
   /** The project's parameters, for numbers typed as expressions (model_place). */
   params?: Record<string, number>;
+  /**
+   * --- docs/plan-kicad-parts.md D8. Whether the run's code keeps a boolean placed by `origin`: a plugin of an
+   * API before 1.24 does; false refuses one with a sentence. Absent keeps it.
+   */
+  keepOrigin?: boolean;
   /** The plate's printer: model_check, a print transition, object_place. */
   printer?: { id: string; name: string; bedMm: [number, number, number]; nozzleMm: number; belt: BeltSettings | null };
   /** The support angle of the settings: a print transition's least angle. */
@@ -243,7 +249,11 @@ export class AppRecipeCalls {
   }
 
   /** The handler the shared host calls (`runRecipe`): through the run's queue once `useQueue` set one. */
-  readonly call: RecipeCall = async (site) => (this.queue ? this.queue.call(site, (s) => this.answer(s)) : this.answer(site));
+  readonly call: RecipeCall = async (site) => {
+    const why = this.env.keepOrigin === false ? newOriginRefusal(site.tool, site.args, ORIGIN_REFUSAL_RECIPE) : null;
+    if (why) return { ok: false, error: why };
+    return this.queue ? this.queue.call(site, (s) => this.answer(s)) : this.answer(site);
+  };
 
   /** --- docs/plan-native-recipes.md 7.1. The run's queue of booleans, as the MCP session keeps one. */
   queue: RecipeQueue | null = null;
@@ -770,8 +780,8 @@ export class AppRecipeCalls {
       return answer(note.bad ? { ok: false, reason: note.text } : { ok: true, reason: note.text });
     }
     if (op.kind === "partition") return answer(await this.probePartition(p, op, baked.notes ?? []));
-    const missed = p.solid ? disjointRefusal(p.solid.bounds, op) : null;
-    if (missed) return answer({ ok: false, reason: `${missed.reason}${frameWhere(p.modelPose, p.frame)}`, missed: true, frame: p.frame ?? "model", ...(missed.gapMm > 0 ? { gapMm: missed.gapMm } : {}) });
+    const missed = p.solid ? disjointRefusal(p.solid.bounds, op, this.typed(p)) : null;
+    if (missed) return answer({ ok: false, reason: `${missed.reason}${frameWhere(p.modelPose, p.frame)}`, note: missed.note, missed: true, frame: p.frame ?? "model", ...(missed.gapMm > 0 ? { gapMm: missed.gapMm } : {}) });
     const blend = (op.kind === "fillet" || op.kind === "chamfer" || op.kind === "transition") && op.edges.length > 1;
     const preview = measure || blend ? this.env.chordMm : undefined;
     const reply = await this.engine.tree(p.tree.key, p.tree.current, probeRequest(p.tree.key, p.tree.current, op, preview));
@@ -812,7 +822,18 @@ export class AppRecipeCalls {
     if (isComposite(raw.kind)) return { ok: false, reason: "model_probe checks one step. Apply a pattern, mirror, pocket, boss, or texture with model_apply; it checks each step as it goes." };
     const baked = this.bake(p, raw);
     if ("reason" in baked) return { ok: false, reason: baked.reason };
-    return this.probeBaked(p, baked, measure);
+    return this.engineToolMm(await this.probeBaked(p, baked, measure), baked.typed);
+  }
+
+  /** --- docs/plan-kicad-parts.md D8. A gear's or a part's `toolMm` from the engine's own box of the tool, as the session's. */
+  private async engineToolMm(reply: Body, typed: Body): Promise<Body> {
+    const op = "toolMm" in reply ? engineToolOp(typed) : null;
+    if (!op) return reply;
+    try {
+      return withEngineToolMm(reply, await this.engine.open({ call: "toolBox", op }));
+    } catch {
+      return reply;
+    }
   }
 
   /** A new step id on `p`, the first one the run took noted. */
@@ -978,7 +999,7 @@ export class AppRecipeCalls {
   private async apply(p: RunPart, raw: Body): Promise<Body> {
     const baked = this.bake(p, raw);
     if ("reason" in baked) return { ok: false, reason: baked.reason };
-    const done = await this.applyBaked(p, baked, raw);
+    const done = await this.engineToolMm(await this.applyBaked(p, baked, raw), baked.typed);
     const label = typeof raw.label === "string" ? raw.label.trim() : "";
     if (done.ok === true && label) {
       const node = parseNode(done.node);

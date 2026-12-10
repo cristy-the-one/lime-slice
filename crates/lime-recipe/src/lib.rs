@@ -482,7 +482,13 @@ pub struct Part {
 /// 1.23: part colour (docs/plan-kicad-parts.md, milestone 1). `Session::colour` sends `model_place {object, colour}`: a
 /// part this run made gets its display colour, `#rrggbb`, which Pose, renders, frames and every export use. A rerun
 /// that replaces the part keeps the colour the recipe sets; a part the recipe does not colour keeps the one it had.
-pub const API: (u32, u32) = (1, 23);
+/// 1.24: one placement rule (docs/plan-kicad-parts.md D8). `ops::boolean_centre` places a boolean's tool by
+/// its centre (the point it turns about: a box's middle, halfway up a round kind's axis, a sphere's centre) and
+/// `ops::boolean_corner` by the min corner of its own box before the turn, the same for every kind. A recipe of this
+/// API, or one that declares none, is refused a boolean placed by `origin`, which means a box's corner but a sphere's
+/// centre; `ops::boolean` stays, the old form, and keeps that meaning in a recipe of an earlier API. `ops::gear` keeps
+/// its origin, the gear's base centre.
+pub const API: (u32, u32) = (1, 24);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1960,14 +1966,37 @@ pub mod ops {
             .set("spine", spine)
     }
 
-    /// A boolean with a primitive placed at `origin`: `op` is "fuse", "cut" or "common".
+    /// The old form: a boolean with a primitive placed at `origin`, which is the min corner of a box or a wedge, the base
+    /// centre of a cylinder, cone, tube, polygon or gear, and the centre of a sphere, an ellipsoid or a torus. `op` is
+    /// "fuse", "cut" or "common". It keeps that meaning in a recipe of an API before 1.24; from 1.24 the host refuses
+    /// it: use `boolean_centre` or `boolean_corner`, which mean the same point for every kind.
     pub fn boolean(op: &str, primitive: Json, origin: [f64; 3]) -> Json {
+        placed(op, primitive, "origin", origin)
+    }
+
+    /// A boolean whose tool's centre is at `centre` (API 1.24): the point it turns about, which is a box's middle,
+    /// halfway up a round kind's axis, and a sphere's, an ellipsoid's or a torus's centre. `op` is "fuse", "cut" or
+    /// "common".
+    pub fn boolean_centre(op: &str, primitive: Json, centre: [f64; 3]) -> Json {
+        placed(op, primitive, "centre", centre)
+    }
+
+    /// A boolean whose tool's own box, before its turn, has its min corner at `corner` (API 1.24), for every kind:
+    /// a cylinder of radius 3 at corner `[0, 0, 0]` stands on its axis at `[3, 3, 0]`. `op` is "fuse", "cut" or
+    /// "common".
+    pub fn boolean_corner(op: &str, primitive: Json, corner: [f64; 3]) -> Json {
+        placed(op, primitive, "corner", corner)
+    }
+
+    /// The primitive as a boolean placed by one of `origin`, `centre` or `corner`. `centre` and `corner` drop any other
+    /// place it carried; `origin` drops only an origin, byte for byte as `ops::boolean` always has.
+    fn placed(op: &str, primitive: Json, key: &str, at: [f64; 3]) -> Json {
         let mut fields = match primitive {
             Json::Obj(fields) => fields,
             _ => Vec::new(),
         };
-        fields.retain(|(k, _)| k != "origin");
-        Json::Obj(fields).set("kind", "boolean").set("op", op).set("origin", origin)
+        fields.retain(|(k, _)| k != key && (key == "origin" || (k != "origin" && k != "centre" && k != "corner")));
+        Json::Obj(fields).set("kind", "boolean").set("op", op).set(key, at)
     }
 
     /// A fillet of `size` mm on the edges `edges` (as the MCP tool spells an edge list).
@@ -7508,6 +7537,31 @@ pub fn native_geometry_request(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// API 1.24 (docs/plan-kicad-parts.md D8): a boolean placed by its centre or its corner sends that one place and
+    /// no other, and `ops::boolean` still sends `origin`, byte for byte as before.
+    #[test]
+    fn ops_boolean_places_by_centre_corner_or_the_old_origin() {
+        let peg = || ops::cylinder(2.0, 6.0);
+        assert_eq!(
+            ops::boolean_centre("fuse", peg(), [1.0, 2.0, 3.0]).to_string(),
+            r#"{"primitive":"cylinder","radius":2,"height":6,"kind":"boolean","op":"fuse","centre":[1,2,3]}"#
+        );
+        assert_eq!(
+            ops::boolean_corner("cut", peg(), [-1.0, 0.0, 0.5]).to_string(),
+            r#"{"primitive":"cylinder","radius":2,"height":6,"kind":"boolean","op":"cut","corner":[-1,0,0.5]}"#
+        );
+        assert_eq!(
+            ops::boolean("cut", peg(), [0.0, 0.0, 3.0]).to_string(),
+            r#"{"primitive":"cylinder","radius":2,"height":6,"kind":"boolean","op":"cut","origin":[0,0,3]}"#
+        );
+        // A primitive that already carried a place has it replaced, not doubled.
+        let placed = peg().set("origin", [9.0, 9.0, 9.0]).set("centre", [8.0, 8.0, 8.0]);
+        assert_eq!(
+            ops::boolean_corner("cut", placed, [0.0, 0.0, 0.0]).to_string(),
+            r#"{"primitive":"cylinder","radius":2,"height":6,"kind":"boolean","op":"cut","corner":[0,0,0]}"#
+        );
+    }
+
     #[test]
     fn writes_and_reads_back() {
         let v = Json::obj()
@@ -7582,7 +7636,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 23));
+        assert_eq!(API, (1, 24));
     }
 
     #[test]

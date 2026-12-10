@@ -17,6 +17,7 @@ import { markedRun, stampValue } from "../plugin-step.ts";
 import { AppRecipeCalls, runSteps, type AppEngine, type AppRecipePart, type AppRunEnv, type RunPart } from "./app-calls.ts";
 import { DEFAULT_LIMITS, MAX_APP_RECIPE_PARTS, unreadKeys, type RecipeLimits } from "./host.ts";
 import { carriedEnv, splitPluginData } from "./plugin-data.ts";
+import { keepsOrigin } from "../modeling/placement.ts";
 import type { RecipeRunner } from "./rebuild.ts";
 import { strictQueueFailure } from "./strict.ts";
 
@@ -115,7 +116,7 @@ async function runFreshOnce(input: PluginRunInput, silent: boolean): Promise<Plu
   // The host builds the code; the data a kept plugin carries answers `data {name}` after the step's own.
   const split = splitPluginData(input.body);
   if (split.problem) return { ok: false, reason: split.problem, notes: [] };
-  const env = carriedEnv(input.env, input.plugin.version, split.data);
+  const env = { ...carriedEnv(input.env, input.plugin.version, split.data), keepOrigin: keepsOrigin(input.plugin.api) };
   const built = await input.recipes.build(input.plugin.id, split.code, false, input.suffix ?? "");
   if (!built.ok || !built.exe) {
     const first = built.diagnostics[0];

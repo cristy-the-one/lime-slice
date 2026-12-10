@@ -295,9 +295,13 @@ const DOCK = `
                     <label data-part-kind="spring" data-snap="0.5" data-tip="Optional rate in N/mm. 0 uses spring steel (79.3 GPa)."><span class="scrub-label" data-scrub>Rate</span><input id="modelPartRate" type="number" step="0.1" min="0" value="0" aria-label="Spring rate, N/mm; 0 for spring steel"></label>
                   </div>
                 </details>
-                <label data-for="boolean hole" data-hole="single" data-with="primitive" data-snap="1"><span class="scrub-label" data-scrub>X</span><input id="modelX" type="number" step="0.1" value="10" aria-label="Origin x"></label>
-                <label data-for="boolean hole" data-hole="single" data-with="primitive" data-snap="1"><span class="scrub-label" data-scrub>Y</span><input id="modelY" type="number" step="0.1" value="0" aria-label="Origin y"></label>
-                <label data-for="boolean hole" data-hole="single" data-with="primitive" data-snap="1"><span class="scrub-label" data-scrub>Z</span><input id="modelZ" type="number" step="0.1" value="0" aria-label="Origin z"></label>
+                <div class="modes model-place-by" id="modelPlaceBy" data-for="boolean" data-with="primitive" role="group" aria-label="Place X, Y, Z at">
+                  <button class="btn mode on" type="button" data-place-by="corner" aria-pressed="true" data-tip="X, Y, Z are the min corner of the tool's box before its turn, the same for every kind">Corner</button>
+                  <button class="btn mode" type="button" data-place-by="centre" aria-pressed="false" data-tip="X, Y, Z are the point the tool turns about: a box's middle, halfway up an axis, a sphere's centre">Centre</button>
+                </div>
+                <label data-for="boolean hole" data-hole="single" data-with="primitive" data-snap="1"><span class="scrub-label" data-scrub>X</span><input id="modelX" type="number" step="0.1" value="10" aria-label="Place x"></label>
+                <label data-for="boolean hole" data-hole="single" data-with="primitive" data-snap="1"><span class="scrub-label" data-scrub>Y</span><input id="modelY" type="number" step="0.1" value="0" aria-label="Place y"></label>
+                <label data-for="boolean hole" data-hole="single" data-with="primitive" data-snap="1"><span class="scrub-label" data-scrub>Z</span><input id="modelZ" type="number" step="0.1" value="0" aria-label="Place z"></label>
                 <label data-for="boolean" data-with="primitive" data-prim="box ellipsoid cylinder cone torus wedge polygon tube gear part" data-snap="15"><span class="scrub-label" data-scrub>Turn X</span><input id="modelRx" type="number" step="1" value="0" aria-label="Turn about x, degrees"></label>
                 <label data-for="boolean" data-with="primitive" data-prim="box ellipsoid cylinder cone torus wedge polygon tube gear part" data-snap="15"><span class="scrub-label" data-scrub>Turn Y</span><input id="modelRy" type="number" step="1" value="0" aria-label="Turn about y, degrees"></label>
                 <label data-for="boolean" data-with="primitive" data-prim="box ellipsoid cylinder cone torus wedge polygon tube gear part" data-snap="15"><span class="scrub-label" data-scrub>Turn Z</span><input id="modelRz" type="number" step="1" value="0" aria-label="Turn about z, degrees"></label>

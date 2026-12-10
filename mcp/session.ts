@@ -39,6 +39,7 @@ import { rewritePartRefs } from "./part-ref.ts";
 import { annotationsFor, EXPRESSION_TOOLS, OP_WORDS, toolByName, validateTool } from "./schema.ts";
 import { autosavePath, readIdentity, sameProject, shelveAutosave, takePreviousAutosave, writeAutosave, type AutosaveIdentity, type PlanRecovery, type PreviousAutosave } from "./autosave.ts";
 import { withBoxAnchor, isComposite } from "../src/modeling/compose.ts";
+import { newOriginRefusal } from "../src/modeling/placement.ts";
 import { expressionMentions, isPlainNumber } from "../src/modeling/params.ts";
 import type { Assembly } from "../src/assembly.ts";
 import type { BearingUnwrapState } from "../src/pose-bearings.ts";
@@ -365,6 +366,13 @@ export class Session {
   }
 
   runOpenCall(name: string, args: unknown, meta: CallMeta | undefined, inPlan: boolean, nested = false): Promise<Record<string, unknown>> {
+    // --- docs/plan-kicad-parts.md D8. A boolean typed new is placed by centre or corner; origin, which means a box's
+    // corner but a sphere's centre, is refused here and kept wherever it is stored (a build's own ops, a patch, a recipe
+    // run, which judges its own by the API it declares).
+    if (this.recipeDepth === 0 && !nested) {
+      const why = newOriginRefusal(name, args);
+      if (why) return Promise.resolve(refuse("bad-argument", why));
+    }
     // model_edit {node: label, patch}: the step's fields change in the build's own ops and the build runs again from there.
     // patches does the same for several steps, with insert and remove, in one rebuild.
     const patching = name === "model_edit" && args && typeof args === "object";

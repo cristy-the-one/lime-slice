@@ -23,6 +23,7 @@ import { expandContextFromSolid, nearPick, ON_FACE_MM, pickSentence, type FrameF
 import { edgesMatching, facesMatching } from "./selectors.ts";
 import { edgeGeometry, faceRows } from "./solid-geometry.ts";
 import { typedView } from "./typed-view.ts";
+import { roundedBox, toolBox, toolBoxExact, toolMmOf, type ToolBox } from "./placement.ts";
 
 /** A solid as the Model calls read it: its fingerprint, mesh, face and edge rows, edge polylines and box. */
 export type SolidView = NonNullable<ReturnType<typeof solidView>>;
@@ -101,11 +102,36 @@ export function turnEcho(typed: Record<string, unknown>): Record<string, unknown
   const at = (p: readonly number[]) => p.map((value) => Math.round(value * 1000) / 1000 + 0);
   const base = at(axis.base);
   const origin = typed.origin as number[];
-  const moved = typed.centre === undefined && Math.hypot(base[0]! - origin[0]!, base[1]! - origin[1]!, base[2]! - origin[2]!) > 1e-3;
+  const moved = typed.centre === undefined && typed.corner === undefined && Math.hypot(base[0]! - origin[0]!, base[1]! - origin[1]!, base[2]! - origin[2]!) > 1e-3;
   return {
     axis: { base, top: at(axis.top) },
     ...(moved ? { turnNote: `It turns about the middle of its axis, so its base centre is at [${base.join(", ")}], not at origin. Give centre to place a turned shape by its middle.` } : {}),
   };
+}
+
+/**
+ * --- docs/plan-kicad-parts.md D8. A boolean's placed tool, as its world box after the turn (`toolMm`), in the frame the
+ * op was typed in, as the reply's other numbers are. Exact for every kind but a gear and a part, whose box a host reads
+ * from the engine (`engineToolOp`, `withEngineToolMm`).
+ */
+export function toolEcho(typed: Record<string, unknown>): { toolMm?: ToolBox } {
+  if (typed.kind !== "boolean" || !isPrimitiveKind(typed.primitive) || !Array.isArray(typed.origin) || !Array.isArray(typed.turn)) return {};
+  return { toolMm: toolMmOf(typed as unknown as PrimitiveSpec) };
+}
+
+/** The op to ask the engine's `toolBox` with, for a boolean whose box is not exact here (a gear, a part), else null. */
+export function engineToolOp(typed: Record<string, unknown>): Record<string, unknown> | null {
+  if (typed.kind !== "boolean" || !isPrimitiveKind(typed.primitive) || !Array.isArray(typed.origin) || !Array.isArray(typed.turn)) return null;
+  if (toolBoxExact(typed as unknown as PrimitiveSpec)) return null;
+  // The engine builds the tool of a fuse or a cut alone; its place and shape are the same for any op.
+  return { ...cleanOp(typed), op: typed.op === "fuse" ? "fuse" : "cut" };
+}
+
+/** `reply` with its `toolMm` from the engine's own box of the tool, when the engine answered one. */
+export function withEngineToolMm<T extends Record<string, unknown>>(reply: T, box: unknown): T {
+  const b = box as { min?: unknown; max?: unknown } | null;
+  if (!("toolMm" in reply) || !b || !Array.isArray(b.min) || !Array.isArray(b.max) || b.min.length !== 3 || b.max.length !== 3) return reply;
+  return { ...reply, toolMm: roundedBox({ min: b.min as number[], max: b.max as number[] }) };
 }
 
 const roundAxis = (v: readonly number[]) => v.map((value) => Math.round(value * 1e6) / 1e6 + 0) as [number, number, number];
@@ -257,17 +283,36 @@ export function parseNode(handle: unknown): number | null {
 /** A probe's reply: the body, then the edges a blend picked, and the op as stored and as typed. */
 export function probeEcho(baked: { op: ModelOp; typed: Record<string, unknown> }, body: Record<string, unknown>): Record<string, unknown> {
   const picked = baked.op.kind === "fillet" || baked.op.kind === "chamfer" || baked.op.kind === "transition" ? { edges: baked.typed.edges } : {};
-  return { ...body, ...picked, stored: cleanOp(baked.op as unknown as Record<string, unknown>), typed: cleanOp(baked.typed), ...turnEcho(baked.typed), ...planeAxesEcho(baked.typed) };
+  return { ...body, ...picked, stored: cleanOp(baked.op as unknown as Record<string, unknown>), typed: cleanOp(baked.typed), ...turnEcho(baked.typed), ...toolEcho(baked.typed), ...planeAxesEcho(baked.typed) };
 }
 
 /** A Boolean whose tool misses the part, found from the boxes before the kernel is asked, with the gap in mm. */
-export function disjointRefusal(bounds: { min: [number, number, number]; max: [number, number, number] }, op: ModelOp): { reason: string; gapMm: number } | null {
+export function disjointRefusal(bounds: { min: [number, number, number]; max: [number, number, number] }, op: ModelOp, pose: Affine = IDENTITY_POSE): { reason: string; gapMm: number; note: string } | null {
   if (op.kind !== "boolean") return null;
   const missed = disjointBoolean(bounds, op, op.op);
   if (!missed) return null;
   // In the solid's frame both boxes; the gap is a lower bound on how far the tool must move.
   const gap = Math.round(boxGap(bounds, primitiveBox(op)) * 100) / 100;
-  return { reason: op.op === "fuse" && gap > 0 ? `${missed} It is at least ${gap} mm clear of the part's bounding box.` : missed, gapMm: gap };
+  // --- docs/plan-kicad-parts.md D8. Both boxes, in the frame the op was typed in, before the kernel is asked.
+  const shown = (box: { min: readonly number[]; max: readonly number[] }) => {
+    const placed = posedBox(box, pose);
+    const at = (p: readonly number[]) => `[${p.map((v) => Math.round(v * 100) / 100 + 0).join(", ")}]`;
+    return `${at(placed.min)} to ${at(placed.max)}`;
+  };
+  const note = `The tool's box (${shown(toolBox(op))}) does not reach the part (${shown(bounds)}).`;
+  return { reason: op.op === "fuse" && gap > 0 ? `${missed} It is at least ${gap} mm clear of the part's bounding box.` : missed, gapMm: gap, note };
+}
+
+/** A box's eight corners through `pose`, and the box round them. */
+function posedBox(box: { min: readonly number[]; max: readonly number[] }, pose: Affine): { min: number[]; max: number[] } {
+  if (isIdentity(pose)) return { min: [...box.min], max: [...box.max] };
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (const x of [box.min[0]!, box.max[0]!]) for (const y of [box.min[1]!, box.max[1]!]) for (const z of [box.min[2]!, box.max[2]!]) {
+    const p = applyPose(pose, [x, y, z]);
+    for (let i = 0; i < 3; i += 1) { min[i] = Math.min(min[i]!, p[i]!); max[i] = Math.max(max[i]!, p[i]!); }
+  }
+  return { min, max };
 }
 
 /**
@@ -336,7 +381,7 @@ export function stepGuard(op: ModelOp, prior: SolidView | null, after: SolidView
 export function appliedReply(node: number, baked: { op: ModelOp; typed: Record<string, unknown> }, reply: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
   // --- I19–I20: what a combined group or an extrude of cells did, as the kernel counted it.
   const counted = { ...(reply.cells ? { cells: reply.cells } : {}), ...(reply.combined ? { combined: reply.combined } : {}) };
-  return { ok: true, node: nodeHandle(node), ...extra, stored: compactEcho(cleanOp(baked.op as unknown as Record<string, unknown>)), typed: compactEcho(cleanOp(baked.typed)), ...turnEcho(baked.typed), ...planeAxesEcho(baked.typed), ...counted };
+  return { ok: true, node: nodeHandle(node), ...extra, stored: compactEcho(cleanOp(baked.op as unknown as Record<string, unknown>)), typed: compactEcho(cleanOp(baked.typed)), ...turnEcho(baked.typed), ...toolEcho(baked.typed), ...planeAxesEcho(baked.typed), ...counted };
 }
 
 /**

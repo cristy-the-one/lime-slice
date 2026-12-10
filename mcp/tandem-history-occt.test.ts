@@ -76,7 +76,7 @@ const savedTree = session.savedModelTree(session.find(object)!);
 assert.ok(savedTree);
 assert.equal(bridgeHistoryRelation(shapeOf(savedTree as never), shapeOf(firstTree)), "same");
 
-const slot = { kind: "boolean", op: "cut", primitive: "box", dx: 8, dy: 30, dz: 4, origin: [11, -5, 7] };
+const slot = { kind: "boolean", op: "cut", primitive: "box", dx: 8, dy: 30, dz: 4, corner: [11, -5, 7] };
 const cut = await call("model_apply", { object, op: slot, probe: true });
 assert.equal(cut.ok, true, JSON.stringify(cut));
 const second = await call("model_commit", { object });

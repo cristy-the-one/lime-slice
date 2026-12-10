@@ -12,6 +12,7 @@ import { planePrimitive } from "../model-solid-op.ts";
 import { ribNetPlan, type RibSurfaceInput } from "./rib-net.ts";
 import { pathSamples } from "./sweep.ts";
 import { textStrokes } from "./text.ts";
+import { originFromCentre, originFromCorner } from "./placement.ts";
 import { fontById, isOutlineFont, isPenFont, isUserFont, MAX_OUTLINE_CHARS, penFontOf, penVersionedId, STROKE_FONT, styleOf, styleRefusal, versionedId, type PenFont } from "./text-fonts.ts";
 
 type Vec3 = [number, number, number];
@@ -77,9 +78,10 @@ export function readVec3(value: unknown, fallback: Vec3): Vec3 {
 }
 
 /**
- * A primitive from tool fields: dx, dy, dz, radius, height and the newer kinds' fields, placed by `origin` (its
- * corner for a box or wedge, its base centre for a round kind) or by `centre` (the point it turns about: a box's
- * middle, halfway up a round kind's axis, a sphere's centre). `rootSpec` and `planePrimitive` place it.
+ * A primitive from tool fields: dx, dy, dz, radius, height and the newer kinds' fields, placed by `corner` (the min corner
+ * of its own box before the turn, for every kind) or by `centre` (the point it turns about: a box's middle, halfway up
+ * a round kind's axis, a sphere's centre), or by a stored `origin` (a box's or a wedge's corner, a round kind's base
+ * centre, a sphere's, an ellipsoid's or a torus's centre), which only stored steps and old recipes still carry. `rootSpec` and `planePrimitive` place it.
  */
 export function primitiveFrom(input: Record<string, unknown>, fallback: PrimitiveKind = "box"): PrimitiveSpec | { reason: string } {
   const kind = isPrimitiveKind(input.primitive) ? input.primitive : fallback;
@@ -115,12 +117,13 @@ export function primitiveFrom(input: Record<string, unknown>, fallback: Primitiv
   if (kind !== "cone" && ROUND_KINDS.has(kind) && !(fields.radius > 0)) return { reason: `A ${kind}'s radius must be more than 0.` };
   // A cone may widen upward: `radius` is its base and `topRadius` its top, either the wider, as the window's card and
   // the kernel take them (docs/step-modeler.md). Only both 0 is no cone, and the kernel says so.
-  if (input.origin !== undefined && input.centre !== undefined) return { reason: "Give origin or centre, not both." };
+  // --- docs/plan-kicad-parts.md D8. One place each: centre, corner, or a stored origin (whose meaning is the kind's).
+  const places = [input.origin, input.centre, input.corner].filter((value) => value !== undefined).length;
+  if (places > 1) return { reason: input.origin !== undefined && input.corner === undefined ? "Give origin or centre, not both." : "Give centre or corner, not both." };
   const spec = primitiveSpec(kind, fields, readVec3(input.origin, [0, 0, 0]), readVec3(input.turn, [0, 0, 0]));
+  if (input.corner !== undefined) return { ...spec, origin: originFromCorner(spec, readVec3(input.corner, [0, 0, 0])) };
   if (input.centre === undefined) return spec;
-  const centre = readVec3(input.centre, [0, 0, 0]);
-  const mid = turnCentre(spec);
-  return { ...spec, origin: [centre[0] - mid[0], centre[1] - mid[1], centre[2] - mid[2]] };
+  return { ...spec, origin: originFromCentre(spec, readVec3(input.centre, [0, 0, 0])) };
 }
 
 /** A gear's numbers as typed: teeth and module, and the optional ones only when given. */

@@ -90,7 +90,7 @@ fn main() {
     let mut s = Session::start();
     let p = s.solid_new(ops::cuboid(60.0, 20.0, 10.0)).unwrap();
     for i in 0..5 {
-        s.apply(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [-24.0 + 12.0 * i as f64, 0.0, -5.0])).unwrap();
+        s.apply(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [-24.0 + 12.0 * i as f64, 0.0, -5.0])).unwrap();
     }
     s.done_with(&p, Json::obj());
 }
@@ -134,10 +134,10 @@ fn main() {
     let p = s.solid_new(ops::cuboid(60.0, 20.0, 10.0)).unwrap();
     let mut nodes = 0.0;
     for i in 0..4 {
-        let r = s.apply(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [-24.0 + 12.0 * i as f64, 0.0, -5.0])).unwrap();
+        let r = s.apply(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [-24.0 + 12.0 * i as f64, 0.0, -5.0])).unwrap();
         if r.get("node").is_some() { nodes += 1.0; }
     }
-    s.apply(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [24.0, 0.0, -5.0])).unwrap();
+    s.apply(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [24.0, 0.0, -5.0])).unwrap();
     let v = s.volume(&p).unwrap();
     s.done_with(&p, Json::obj().set("nodes", nodes).set("volume", v));
 }
@@ -159,17 +159,17 @@ const MARKS = `use lime_recipe::{ops, Json, Part, Session};
 
 fn apply(s: &mut Session, p: &Part, x: f64) {
 \ts
-\t\t.apply(p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [x, 0.0, -5.0]))
+\t\t.apply(p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [x, 0.0, -5.0]))
 \t\t.unwrap();
 }
 
 fn main() {
     let mut s = Session::start();
     let p = s.solid_new(ops::cuboid(60.0, 20.0, 10.0)).unwrap();
-    s.apply(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [-24.0, 0.0, -5.0])).unwrap(); let r = s.apply(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [-12.0, 0.0, -5.0])).unwrap();
+    s.apply(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [-24.0, 0.0, -5.0])).unwrap(); let r = s.apply(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [-12.0, 0.0, -5.0])).unwrap();
     apply(&mut s, &p, 0.0);
     apply(&mut s, &p, 12.0);
-    s.log("é 日本"); s.apply(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [24.0, 0.0, -5.0])).unwrap();
+    s.log("é 日本"); s.apply(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [24.0, 0.0, -5.0])).unwrap();
     s.done_with(&p, Json::obj().set("read", r.get("node").is_some()));
 }
 `;
@@ -212,11 +212,11 @@ const EXPLICIT = `use lime_recipe::{ops, Json, Session};
 fn main() {
     let mut s = Session::start();
     let p = s.solid_new(ops::cuboid(60.0, 20.0, 10.0)).unwrap();
-    s.apply_later(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [-24.0, 0.0, -5.0])).unwrap();
+    s.apply_later(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [-24.0, 0.0, -5.0])).unwrap();
     s.apply_later(&p, Json::obj().set("kind", "hole").set("origin", [0.0, 0.0, 10.0]).set("axis", [0.0, 0.0, -1.0]).set("diameterMm", 20.0).set("depth", 4.0)).unwrap();
-    s.apply_later(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [24.0, 0.0, -5.0])).unwrap();
+    s.apply_later(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [24.0, 0.0, -5.0])).unwrap();
     let c = s.flush(&p).unwrap();
-    let r = s.apply_now(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [12.0, 0.0, -5.0])).unwrap();
+    let r = s.apply_now(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [12.0, 0.0, -5.0])).unwrap();
     let at = c.failures.first().map(|f| f.0 as f64).unwrap_or(-1.0);
     let line = c.lines().first().copied().unwrap_or(0) as f64;
     s.done_with(&p, Json::obj().set("applied", c.applied as f64).set("at", at).set("line", line).set("now", r.get("node").is_some()));
@@ -234,7 +234,7 @@ fn main() {
 const LATE = `use lime_recipe::{ops, Json, Session};
 
 fn cut(s: &mut Session, p: &lime_recipe::Part, x: f64) -> bool {
-    match s.apply(p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [x, 0.0, -5.0])) { Ok(_) => true, Err(e) => { s.log(&e.reason); false } }
+    match s.apply(p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [x, 0.0, -5.0])) { Ok(_) => true, Err(e) => { s.log(&e.reason); false } }
 }
 
 fn main() {
@@ -267,7 +267,7 @@ fn main() {
 fn main() {
     let mut s = Session::start();
     let p = s.solid_new(ops::cuboid(10.0, 10.0, 2.0)).unwrap();
-    for _ in 0..10 { s.apply(&p, ops::boolean("fuse", ops::cuboid(1.0, 1.0, 1.0), [0.0, 0.0, 2.0])).unwrap(); }
+    for _ in 0..10 { s.apply(&p, ops::boolean_corner("fuse", ops::cuboid(1.0, 1.0, 1.0), [0.0, 0.0, 2.0])).unwrap(); }
     s.done(&p);
 }
 `;
@@ -310,9 +310,9 @@ fn main() {
     for i in 0..4 {
         let x = if i % 2 == 0 { -10.0 } else { 10.0 };
         let y = if i < 2 { -10.0 } else { 10.0 };
-        s.apply(&p, ops::boolean("fuse", ops::cylinder(4.0, 25.0), [x, y, 40.0])).unwrap();
-        s.apply(&p, ops::boolean("fuse", ops::cylinder(2.5, 4.0), [x, y, 64.0])).unwrap();
-        s.apply(&p, ops::boolean("cut", ops::cylinder(1.0, 10.0), [x, y, 60.0])).unwrap();
+        s.apply(&p, ops::boolean_centre("fuse", ops::cylinder(4.0, 25.0), [x, y, 52.5])).unwrap();
+        s.apply(&p, ops::boolean_centre("fuse", ops::cylinder(2.5, 4.0), [x, y, 66.0])).unwrap();
+        s.apply(&p, ops::boolean_centre("cut", ops::cylinder(1.0, 10.0), [x, y, 65.0])).unwrap();
     }
     s.done_with(&p, Json::obj());
 }
@@ -336,7 +336,7 @@ fn main() {
     let p = s.object().expect("a sphere");
     for c in [[-12.0, -12.0], [12.0, -12.0], [-12.0, 12.0], [12.0, 12.0]] {
         s.apply(&p, Json::obj().set("kind", "extrude").set("op", "fuse").set("origin", [c[0], c[1], 50.0]).set("profile", Json::arr(vec![[-4.0, -4.0], [4.0, -4.0], [4.0, 4.0], [-4.0, 4.0]])).set("depth", 12.0)).unwrap();
-        s.apply(&p, ops::boolean("cut", ops::cylinder(1.5, 8.0), [c[0], c[1], 56.0])).unwrap();
+        s.apply(&p, ops::boolean_centre("cut", ops::cylinder(1.5, 8.0), [c[0], c[1], 60.0])).unwrap();
     }
     s.done_with(&p, Json::obj());
 }
@@ -378,7 +378,7 @@ fn main() {
     for c in [[-2.0, -2.0], [2.0, 2.0]] {
         s.apply(&p, Json::obj().set("kind", "extrude").set("op", "fuse").set("origin", [c[0], c[1], 8.0]).set("profile", Json::arr(vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]])).set("depth", 6.0)).unwrap();
     }
-    s.apply(&p, ops::boolean("cut", ops::cylinder(1.2, 8.0), [-1.6, -1.6, 10.0])).unwrap();
+    s.apply(&p, ops::boolean_centre("cut", ops::cylinder(1.2, 8.0), [-1.6, -1.6, 14.0])).unwrap();
     s.done_with(&p, Json::obj());
 }
 `;

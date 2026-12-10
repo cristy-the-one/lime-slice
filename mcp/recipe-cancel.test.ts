@@ -19,7 +19,7 @@ const source = `use lime_recipe::{ops, Session};
 fn main() {
     let mut s = Session::start();
     let p = s.solid_new(ops::cuboid(10.0, 10.0, 2.0)).unwrap();
-    for _ in 0..10 { s.apply(&p, ops::boolean("fuse", ops::cuboid(1.0, 1.0, 1.0), [0.0, 0.0, 2.0])).unwrap(); }
+    for _ in 0..10 { s.apply(&p, ops::boolean_corner("fuse", ops::cuboid(1.0, 1.0, 1.0), [0.0, 0.0, 2.0])).unwrap(); }
     s.done(&p);
 }
 `;

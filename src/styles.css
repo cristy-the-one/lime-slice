@@ -779,6 +779,8 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
   font-size: var(--fs-1);
 }
 .model-fields label[data-wide] { grid-column: 1 / -1; }
+/* docs/plan-kicad-parts.md D8: Boolean's Corner | Centre, a row of its own over the X, Y, Z it names. */
+.model-fields .model-place-by { grid-column: 1 / -1; }
 .model-fields label[hidden], .model-panel .modes[hidden], .model-note[hidden] { display: none !important; }
 .model-fields input, .model-fields select {
   width: 100%;

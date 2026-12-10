@@ -79,7 +79,7 @@ const box = String((await call("solid_new", { primitive: "box", dx: 60, dy: 40, 
   const first = (outline.sections as Row[] | undefined)?.[0] ?? {};
   check("section gives a face's outline inset 5 mm", outline.ok === true && near(first.areaMm2, 50 * 30, 0.01) && (first.loops as unknown[]).length === 1, outline);
   check("the outline names its frame and the extrude turn", near((first.frame as { w: number[] }).w[2], 1, 1e-9) && Array.isArray(first.turn) && Array.isArray(first.regions), first);
-  await call("model_apply", { object: box, probe: true, op: { kind: "boolean", op: "cut", primitive: "cylinder", origin: [10, 0, -1], radius: 4, height: 30 } });
+  await call("model_apply", { object: box, probe: true, op: { kind: "boolean", op: "cut", primitive: "cylinder", centre: [10, 0, 14], radius: 4, height: 30 } });
   const cut = await call("section", { object: box, planes: [{ origin: [0, 0, 10], normal: [0, 0, 1] }] });
   const level = (cut.sections as Row[] | undefined)?.[0] ?? {};
   check("a level cut through the hole: the box less the hole", cut.ok === true && near(level.areaMm2, 60 * 40 - Math.PI * 16, 0.01), cut);
@@ -111,8 +111,8 @@ const box = String((await call("solid_new", { primitive: "box", dx: 60, dy: 40, 
 {
   const plate = String((await call("solid_new", { primitive: "box", dx: 100, dy: 100, dz: 10 })).object);
   const ops: Row[] = [];
-  for (let i = 0; i < 6; i += 1) for (let j = 0; j < 6; j += 1) ops.push({ kind: "boolean", op: "cut", primitive: "cylinder", origin: [-40 + 16 * i, -40 + 16 * j, -1], radius: 3, height: 12 });
-  ops.splice(2, 0, { kind: "boolean", op: "fuse", primitive: "box", origin: [0, 0, 10], dx: 5, dy: 5, dz: 5 });
+  for (let i = 0; i < 6; i += 1) for (let j = 0; j < 6; j += 1) ops.push({ kind: "boolean", op: "cut", primitive: "cylinder", centre: [-40 + 16 * i, -40 + 16 * j, 5], radius: 3, height: 12 });
+  ops.splice(2, 0, { kind: "boolean", op: "fuse", primitive: "box", corner: [0, 0, 10], dx: 5, dy: 5, dz: 5 });
   ops.splice(5, 0, { kind: "fillet", edges: [0], size: 1 });
   const before = await volume(plate);
   const history = await steps(plate);
@@ -175,7 +175,7 @@ fn main() {
         .set("openFaces", vec![Json::obj().set("normal", vec![0.0, 0.0, 1.0]).set("nearPoint", vec![0.0, 0.0, h])])).unwrap();
     let (ix, iy) = (lx / 2.0 - wall, ly / 2.0 - wall);
     s.apply(&part, Json::obj().set("kind", "boolean").set("op", "fuse").set("primitive", "box")
-        .set("origin", vec![-ix - 1.0, -iy - 1.0, wall]).set("dx", 2.0 * ix + 2.0).set("dy", 2.0 * iy + 2.0).set("dz", rib_h)).unwrap();
+        .set("corner", vec![-ix - 1.0, -iy - 1.0, wall]).set("dx", 2.0 * ix + 2.0).set("dy", 2.0 * iy + 2.0).set("dz", rib_h)).unwrap();
     let floor = s.call("section", Json::obj().set("object", part.object.as_str())
         .set("face", Json::obj().set("normal", vec![0.0, 0.0, 1.0]).set("nearPoint", vec![0.0, 0.0, wall + rib_h])).set("insetMm", 3.0)).unwrap();
     let a = side - rib_t / 3f64.sqrt();
