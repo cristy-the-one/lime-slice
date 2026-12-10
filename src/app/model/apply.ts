@@ -351,6 +351,7 @@ function appliedMessage(op: ModelOp, solid: ParsedSolid) {
   if (op.kind === "hole") return `Hole. ${volume}${notes}`;
   if (op.kind === "shell") return `Shell. ${volume}${notes}`;
   if (op.kind === "draft") return `Draft. ${volume}${notes}`;
+  if (op.kind === "setOrigin") return `Origin set: the part moved and turned in its own frame, and its shape stayed. ${volume}${notes}`;
   if (op.kind === "join") return `${opLabel(op)}. ${volume}${op.keepTool ? "" : ` ${op.tool.name} left the plate.`}${notes}`;
   return `${volume}${notes}`;
 }

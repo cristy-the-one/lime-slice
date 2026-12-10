@@ -354,7 +354,7 @@ The reply already echoes `u` and `v` (section 1). What is missing is W, the sche
 |---|---|---|---|---|
 | `XY` | +X | +Y | +Z | `turn:[0,0,0]` |
 | `XZ` | +X | +Z | −Y | `turn:[90,0,0]` (the lesson at `mcp/nuggets.ts:180`) |
-| `YZ` | +Y | +Z | +X | the turn the implementer finds with `planeAxes` and pins in a test |
+| `YZ` | +Y | +Z | +X | `turn:[90,0,90]` (found and pinned by milestone 5, `src/named-planes.test.ts`) |
 
 `flip: true` turns the plane half round its V axis: W and U reverse, V stays up, so a drawing seen from the other side
 still reads upright. `plane` with `turn` is refused ("Give plane or turn, not both."). The word `plane` is also
@@ -569,7 +569,7 @@ Each is checked against the code in section 1.
 | Corner and centre | **Model** | Boolean card (exists) | `model-boolean`, G (exists) | As today; `origin` typed new is refused with its sentence | **centre**, **corner** | One Model step (exists) |
 | Named planes | **Model** | Sketch and Workplane cards (exist): a plane picker XY / XZ / YZ and Flip | `model-sketch` S, `model-workplane` Shift+U (exist) | As today | **plane**, **flip** | As the op (exists) |
 | File inspect | **App level** | MCP only; in the window, Add to plate and Pose show a file where it put it | none (MCP only) | A file that is not STEP: "file_inspect reads STEP files for now." | **inspect** (`file_inspect`) | Changes nothing |
-| KiCad check | **Model** (Check) | Model → Check, a **KiCad model** section (in the Check list, which Model's Check opens in Prepare; section 17): a Footprint… file picker, SMD/THT (filled from the file), and a pads table when there is no file | `model-check`, Shift+K (exists) | The section is disabled with "Select a part or an assembly."; a footprint that cannot be read is refused with its sentence | **KiCad model** (`model_check {kicad}`, `//! kicad:`) | Changes nothing |
+| KiCad check | **Model** (Check) | Model → Check, a **KiCad model** section (in the Check list, which Model's Check opens in Prepare; section 18): a Footprint… file picker, SMD/THT (filled from the file), and a pads table when there is no file | `model-check`, Shift+K (exists) | The section is disabled with "Select a part or an assembly."; a footprint that cannot be read is refused with its sentence | **KiCad model** (`model_check {kicad}`, `//! kicad:`) | Changes nothing |
 | Provenance | **Model** | Plugins panel fields; Parameters panel for project variables | `model-plugins`, `model-parameters` (exist) | As today | **source**, **tolerance**, **estimated** | As editing a param (exists) |
 | Render dimensions | MCP only (renders) | `render_view {dims}`; the window's Measure (exists) | none | `dims` in a turntable is refused: "dims needs one view." | **dims** | Changes nothing |
 
@@ -584,7 +584,7 @@ Each is checked against the code in section 1.
   `STEPCAFControl`, which was not read either: whether it takes a colour from an over-riding style on an instance is
   unknown, which is why milestone 1 puts every colour on a solid. Transparency was not checked. Before M7 merges, one
   model exported by Lime is opened on a real footprint in desktop KiCad and a screenshot goes in the PR: the feet on the
-  pads, the colours, nothing turned. **Done in milestone 7 (section 17)** with KiCad 10.0: R1, R7, R8 and R11 hold for a
+  pads, the colours, nothing turned. **Done in milestone 7 (section 18)** with KiCad 10.0: R1, R7, R8 and R11 hold for a
   Lime STEP, rendered by `kicad-cli pcb render` and read back from KiCad's own board STEP.
 - **The KLC rules R2 to R5, R9 and R12 were read** from the conventions' source (commit `6e8cbad9`, F4.2, F6.2, F7.2,
   F9.3); klc.kicad.org itself refused an automated read. Two points first given from memory are **not** what the text
@@ -592,11 +592,11 @@ Each is checked against the code in section 1.
   the same; and F9.3 says nothing on colours by material or on one body against an assembly (R13, unverified). Diode
   cathode placement was not found in F4.2.
 - **The sign of a pad's angle** in a `.kicad_mod` against the screen (**pinned in milestone 7**: counter-clockwise on
-  KiCad's screen, by `kicad-cli fp export svg`; section 17). It does not matter for pads at 0°, 90°, 180° or
+  KiCad's screen, by `kicad-cli fp export svg`; section 18). It does not matter for pads at 0°, 90°, 180° or
   270° (a turned rectangle is the same rectangle), which covers nearly every part; M7 pins any other angle with one
   hand-made footprint compared in KiCad.
 - **THT lead depth**: "about −3 mm on a 1.6 mm board" is WebKiCad's figure; the check only asks for below 0.
-- **The turn for the `YZ` plane**, and that `flip` keeps the plane right-handed. M5 pins both in a test.
+- ~~**The turn for the `YZ` plane**, and that `flip` keeps the plane right-handed.~~ Answered by milestone 5: `YZ` is `turn:[90,0,90]`, and every flipped plane is right-handed (U × V = W), pinned in `src/named-planes.test.ts` and against the kernel in `mcp/set-origin-occt.test.ts` (section 17).
 - **Whether the kernel can name the step that made a face** (5.4).
 - **The cost of naming the limiting fillet edges** (5.1) on a large set; capped at 32 probes, measured in M8.
 - **The window's Pose default colours**: not read. M1 lists every palette in `src/` and `mcp/` and keeps one.
@@ -769,7 +769,61 @@ be merged. They keep to sections 4, 7 and 13, with these departures and findings
     Separate keeps the part's own colour (milestone 1), not the file's. The window's Add to plate does not fill colours
     yet: it reads a STEP through another path (`src/app/step-solids.ts`), left for the milestone that brings 3MF colours.
 
-## 17. Milestone 7 as built (2026-12-10)
+## 17. Milestones 3 and 5 as built (2026-12-10)
+
+The owner asked for the two small milestones as one PR: Set origin (D7) and workplane axes (D9). They kept to sections 4,
+6, 11 and 13, with these findings and departures. Each says why.
+
+### What section 12 left open
+
+- **The `YZ` plane is `turn:[90,0,90]`.** Under the turn every profile takes (about X, then Y, then Z; `eulerOrient` in the
+  app, `frame_of` in the kernel), it gives U = +Y, V = +Z, W = +X. Flip is a half turn round V, so the flipped turns are
+  `XY` `[0,180,0]`, `XZ` `[90,0,180]` and `YZ` `[90,0,-90]`, and every one of the six is right-handed (U × V = W).
+  `src/named-planes.test.ts` holds the table, flip and right-handedness; `mcp/set-origin-occt.test.ts` extrudes a
+  10 × 4 profile 2 mm on each of the six and reads the kernel's own box along the table's U, V and W. Section 6's table
+  now names the turn.
+
+### Departures
+
+1. **Set origin's numbers are always the part's own frame.** Section 4 says the point becomes "the new 0, 0, 0" without
+   saying in which frame it is typed. A part with a design pose would read a model-space point differently from its
+   file, and the step exists for the file's frame, so `point` and `turn` are in the part's own frame over MCP, in a
+   recipe and on the card, and `toSolidOp` leaves the op as it is.
+2. **The print layout does not move.** Section 4 is silent on Prepare. The plate mesh is the solid in its own frame, so a
+   set origin with a turn would have turned the part on the bed (a turn about X stands it on another face). When the
+   plate takes a solid that Set origin steps turned, its orient takes the turn back (`originTurnBetween`,
+   `orientAfterOrigin` in `src/model-set-origin.ts`; app commit and `model_commit` alike, and back again when a commit
+   goes up past the step). The part lies on the bed as before; Prepare's turn fields show the turn taken back. The
+   design-space place of a free part does move with its frame, as D7 B decided.
+3. **Refused on the root too.** Section 4 says "on an assembly member"; the root is a member, and turning it in Pose is
+   the sentence's own advice, so it is refused with the same sentence.
+4. **Checked from numbers, as Scale is.** The step cannot fail to fit: its probe answers "This origin fits: the part
+   moves and turns in its own frame, and its shape stays." without the kernel, and `model_probe` gives the new box in its
+   metrics. A step that changes nothing (0, 0, 0 with no turn) is refused in the app, over MCP and in the kernel.
+5. **Faces keep their step.** The kernel moves the shape with `BRepBuilderAPI_Transform` and records each face as modified
+   into its moved copy, so face and edge numbers and each face's step (colour by step) stay; the Rust test checks the
+   numbers, the areas in order and `stepFaces`.
+6. **The card.** Set origin is the Frame group's second tool, after Workplane, not beside Scale solid: Workplane and Set
+   origin are the two frame tools, and the tip and the card's note carry the sentence that tells them apart. Its six
+   numbers drag like every Model number: a dot that drops the new origin on the solid, and three docked turn rings.
+   "Open a solid first." is not needed as a tip: the Frame group is not shown without a solid, as for Workplane.
+7. **Named planes in the window.** The Sketch chooser already offers XY, XZ and YZ with exactly these axes
+   (`originFrame`, held to the table by the unit test). Flip is not added there, because a sketch stores its plane by
+   name (`{kind: "plane", name}`) and a flipped one would need a new stored form; the Workplane card gets XY, XZ, YZ and
+   Flip, and a sketch on a flipped plane is Sketch on Workplane after it. A named plane in the card keeps the frame's
+   origin.
+8. **The field rules.** `plane` without `origin` is through 0, 0, 0; `plane` with `turn`, `plane` with a face and `flip`
+   without `plane` are each refused with a sentence. The stored op keeps the turn the name stands for, so no file and no
+   kernel call changes. `w` is echoed wherever `u` and `v` were, sweeps included, and the sweep section's `turn` has the
+   same words.
+9. **Recipes.** `ops::set_origin(point, turn)` is recipe API 1.25 (`docs/plan-rig.md` moves to 1.26); named planes need
+   no builder, so a recipe of any level sends `plane` and `flip` with `.set`. The corpus plugin is
+   `mcp/fixtures/plugins/api-1.25-set-origin.rs`; re-recording the corpus changed none of the 1.0 to 1.24 records.
+10. **Left for later.** A part's stored workplane is in its own frame and does not follow a Set origin step: a frame set
+    on a face before the step is left where the face was. Moving it with the step belongs with the step's undo, and was
+    not built here.
+
+## 18. Milestone 7 as built (2026-12-10)
 
 Milestone 7 (the KiCad model check) kept to section 8, D11 and D14: the check reports and never moves anything, the
 footprint is read and nothing is imported, and R8's y negation is made once, in the reader's output
@@ -819,7 +873,7 @@ footprint is read and nothing is imported, and R8's y negation is made once, in 
    the model stands), `fixTurnZDeg` and `fixMoveMm` (the change), `fix` (the call's fields) and `call` (its text).
 8. **A free part** is checked at its model pose, where `export {scope: "assembly" | "plate-assembled"}` writes it; when
    that pose is not the identity the note says that `scope: "part"` writes the part in its own frame instead. Set
-   origin (milestone 3) is the fix there once it lands.
+   origin (milestone 3, section 17) is the fix there, and the note names it.
 9. **The standoff** is null, with a sentence, when the body and its leads are one part: it cannot be told from them.
    Separate parts read their real gap (a body flush on the board reads 0).
 10. **(f) reads every vertex seen from above** against the courtyard, instead of the box and then a section per part:

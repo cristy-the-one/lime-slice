@@ -106,7 +106,7 @@ async function kicadModelCheck(this: Session, obj: PlateObject, spec: unknown, p
     placeTarget: root ? { name: shownName(root.name), pose: root.modelPose ?? IDENTITY_POSE } : null,
   });
   const notes: string[] = [];
-  if (!assembly && held.length === 1 && root && root.modelPose && !isPlainPose(root.modelPose)) notes.push("This part is checked where it stands in design space (its model pose), as export {scope:\"assembly\"} and plate-assembled write it; export {scope:\"part\"} writes it in its own frame instead.");
+  if (!assembly && held.length === 1 && root && root.modelPose && !isPlainPose(root.modelPose)) notes.push("This part is checked where it stands in design space (its model pose), as export {scope:\"assembly\"} and plate-assembled write it; export {scope:\"part\"} writes it in its own frame instead, which a setOrigin step moves.");
   if (assembly) notes.push(`Checked: the assembly ${assembly.name}, every member at its assembled pose, the frame its STEP is written in.`);
   notes.push("The check reports; nothing was moved.");
   return { ok: true, object: obj.id, ...(assembly ? { assembly: assembly.name } : {}), ...(parts && parts.length > 1 ? { parts: parts.map((part) => part.id) } : {}), ...reply, note: [typeof reply.note === "string" ? reply.note : "", ...notes].filter(Boolean).join(" ") };

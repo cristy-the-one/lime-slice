@@ -159,6 +159,7 @@ src/ui/panel-budget.test.ts
 src/viewport-chrome.test.ts
 src/gizmo-math.test.ts
 src/workplane.test.ts
+src/named-planes.test.ts
 src/push-pull.test.ts
 src/context-bar.test.ts
 src/model-drag.test.ts
@@ -281,6 +282,7 @@ mcp/step-guard-damage.test.ts # os
 mcp/rebuild-3-1.test.ts # os
 mcp/gaps-quick.test.ts # os
 mcp/placement-rule.test.ts # os
+mcp/set-origin.test.ts # os
 mcp/long-call.test.ts # os
 src/model-edge-step.test.ts
 src/model-sketch.test.ts

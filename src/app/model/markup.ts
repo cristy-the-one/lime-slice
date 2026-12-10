@@ -94,6 +94,8 @@ const RAIL = `
           <span class="rail-caption" aria-hidden="true" title="Frame">Frame</span>
           <div class="rail-tools">
             <button class="model-tool" id="modelToolWorkplane" type="button" data-tool="workplane" aria-pressed="false" data-tip="Workplane: the U, V, W frame Hole, Boolean, and Split are typed in. Move in design space is Pose's Move." data-cap="W.plane">Workplane</button>
+            <!-- --- docs/plan-kicad-parts.md D7. Set origin: a Model step that moves the part's own frame. Workplane only sets where numbers are typed. --- -->
+            <button class="model-tool" id="modelToolOrigin" type="button" data-tool="origin" data-command="model-set-origin" aria-pressed="false" data-tip="Set origin: move and turn this part's own frame, the one a part export is written in. The solid moves; its shape does not. Workplane sets where you type numbers; Set origin moves the solid." data-cap="Origin">Set origin</button>
           </div>
         </div>
         <!-- The phone's History sheet. The desktop shows History in the Model dock. -->
@@ -178,6 +180,13 @@ const DOCK = `
                 <button class="btn mode on" id="modelWpGlobal" type="button" data-wp="global" aria-pressed="true" data-tip="Model space: U is X, V is Y, W is Z">Global</button>
                 <button class="btn mode" id="modelWpBed" type="button" data-wp="bed" aria-pressed="false" data-tip="Under the middle of the part, W up">Bed</button>
                 <button class="btn mode" id="modelWpFace" type="button" data-wp="face" aria-pressed="false" data-tip="On a picked flat face, W out of it">Face</button>
+              </div>
+              <!-- --- docs/plan-kicad-parts.md D9. A named plane through the frame's origin, as plane and flip name it over MCP. --- -->
+              <div class="modes model-plane-modes" id="modelWpPlanes" data-for="workplane" role="group" aria-label="Named plane">
+                <button class="btn mode" type="button" data-wp-plane="XY" aria-pressed="false" data-tip="XY: U is +X, V is +Y, W is +Z">XY</button>
+                <button class="btn mode" type="button" data-wp-plane="XZ" aria-pressed="false" data-tip="XZ: U is +X, V is +Z, W is −Y">XZ</button>
+                <button class="btn mode" type="button" data-wp-plane="YZ" aria-pressed="false" data-tip="YZ: U is +Y, V is +Z, W is +X">YZ</button>
+                <button class="btn mode" id="modelWpFlip" type="button" aria-pressed="false" data-tip="Flip: the plane turns half round V, so U and W reverse and V stays up">Flip</button>
               </div>
               <!-- A5: edges a step made. Picked is today's fillet; A step takes every edge that history row made. -->
               <div class="modes" id="modelEdgeModes" data-for="fillet chamfer" role="group" aria-label="Edges">
@@ -363,6 +372,13 @@ const DOCK = `
                 <label data-for="draft" data-snap="0.1"><span class="scrub-label" data-scrub>Pull Y</span><input id="modelDraftPullY" type="number" step="0.1" value="0" aria-label="Pull Y"></label>
                 <label data-for="draft" data-snap="0.1"><span class="scrub-label" data-scrub>Pull Z</span><input id="modelDraftPullZ" type="number" step="0.1" value="1" aria-label="Pull Z"></label>
                 <label data-for="scale" data-snap="0.5"><span class="scrub-label" data-scrub>Factor</span><input id="modelFactor" type="number" step="0.1" min="0.1" max="20" value="2" aria-label="Uniform scale"></label>
+                <!-- --- docs/plan-kicad-parts.md D7. Set origin, in the part's own frame: this point becomes 0, 0, 0, then the part turns about it. --- -->
+                <label data-for="origin" data-snap="1" data-tip="In the part's own frame: this point becomes 0, 0, 0."><span class="scrub-label" data-scrub>X</span><input id="modelOriginX" type="number" step="0.1" value="0" aria-label="New origin, part x"></label>
+                <label data-for="origin" data-snap="1" data-tip="In the part's own frame: this point becomes 0, 0, 0."><span class="scrub-label" data-scrub>Y</span><input id="modelOriginY" type="number" step="0.1" value="0" aria-label="New origin, part y"></label>
+                <label data-for="origin" data-snap="1" data-tip="In the part's own frame: this point becomes 0, 0, 0."><span class="scrub-label" data-scrub>Z</span><input id="modelOriginZ" type="number" step="0.1" value="0" aria-label="New origin, part z"></label>
+                <label data-for="origin" data-snap="15" data-tip="Then the part turns about the new origin: X first, then Y, then Z."><span class="scrub-label" data-scrub>Turn X</span><input id="modelOriginRx" type="number" step="1" value="0" aria-label="Turn the part about x, degrees"></label>
+                <label data-for="origin" data-snap="15" data-tip="Then the part turns about the new origin: X first, then Y, then Z."><span class="scrub-label" data-scrub>Turn Y</span><input id="modelOriginRy" type="number" step="1" value="0" aria-label="Turn the part about y, degrees"></label>
+                <label data-for="origin" data-snap="15" data-tip="Then the part turns about the new origin: X first, then Y, then Z."><span class="scrub-label" data-scrub>Turn Z</span><input id="modelOriginRz" type="number" step="1" value="0" aria-label="Turn the part about z, degrees"></label>
                 <label data-for="measure" data-snap="1"><span class="scrub-label" data-scrub>A X</span><input id="modelAx" type="number" step="0.1" value="0" aria-label="Point A x"></label>
                 <label data-for="measure" data-snap="1"><span class="scrub-label" data-scrub>A Y</span><input id="modelAy" type="number" step="0.1" value="0" aria-label="Point A y"></label>
                 <label data-for="measure" data-snap="1"><span class="scrub-label" data-scrub>A Z</span><input id="modelAz" type="number" step="0.1" value="0" aria-label="Point A z"></label>

@@ -20,6 +20,7 @@ use super::ffi::{
     lime_tree_move_faces,
     lime_tree_revolve,
     lime_tree_scale,
+    lime_tree_set_origin,
     lime_tree_shell,
     lime_tree_split,
     lime_tree_unify,
@@ -441,6 +442,10 @@ pub(super) fn build(
         }
         Op::Scale { factor } => {
             Shape::made(|error| unsafe { lime_tree_scale(from.raw(), *factor, error) })
+        }
+        Op::SetOrigin { point, turn } => {
+            let p = [point[0], point[1], point[2], turn[0], turn[1], turn[2]];
+            Shape::made(|error| unsafe { lime_tree_set_origin(from.raw(), p.as_ptr(), error) })
         }
         Op::Unify => Shape::made(|error| unsafe { lime_tree_unify(from.raw(), error) }),
         Op::Root { solid } => {

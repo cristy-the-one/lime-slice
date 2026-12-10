@@ -395,6 +395,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   "#modelToolDraft": ["model"],
   "#modelToolScale": ["model"],
   "#modelToolWorkplane": ["model"],
+  "#modelToolOrigin": ["model"],
   "#modelToolCheck": ["model"],
   "#modelResetView": ["model"],
   "#modelHistoryOpen": ["model"],

@@ -785,6 +785,14 @@ pub enum Op {
     Scale {
         factor: f64,
     },
+    /// Set origin (docs/plan-kicad-parts.md D7): the solid moves and turns inside its own frame. `point` becomes the new
+    /// 0, 0, 0, then the solid turns by `turn` (degrees about X, then Y, then Z, about that new origin). The shape does
+    /// not change, so its volume, its faces and their numbers stay.
+    SetOrigin {
+        point: [f64; 3],
+        #[serde(default)]
+        turn: [f64; 3],
+    },
     /// Faces and edges on one surface or curve, left apart by earlier steps, become one, so a fillet or chamfer can
     /// cross the old seam. Nothing is added or removed.
     Unify,

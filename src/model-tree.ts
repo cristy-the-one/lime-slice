@@ -97,6 +97,11 @@ type ModelOpBase =
    */
   | { kind: "chamfer"; edges: EdgePick[]; size: number; size2?: number; angleDeg?: number; flip?: true }
   | { kind: "scale"; factor: number }
+  /**
+   * --- docs/plan-kicad-parts.md D7. Set origin: `point`, in the solid's own frame, becomes 0, 0, 0, then the solid turns
+   * by `turn` (degrees about X, then Y, then Z) about it. The shape, its volume and its face numbers stay.
+   */
+  | { kind: "setOrigin"; point: Vec3; turn: Vec3 }
   /** Faces and edges earlier steps left on one surface or curve become one, so a fillet or chamfer can cross the old seam. */
   | { kind: "unify" }
   /** Another object's solid at `tool`, placed by `relative`: its pose in this solid's own frame, worked out once at Apply. */
@@ -1259,6 +1264,10 @@ export function opLabel(op: ModelOp, parts?: number): string {
     }
     case "scale":
       return `Scale ${n(op.factor * 100)} %`;
+    case "setOrigin": {
+      const turned = op.turn.some((value) => value !== 0) ? `, turn ${op.turn.map(n).join(", ")}°` : "";
+      return `Set origin to ${op.point.map(n).join(", ")}${turned}`;
+    }
     case "unify":
       return "Merge flush faces";
     case "join":

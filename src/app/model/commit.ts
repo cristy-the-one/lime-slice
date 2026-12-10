@@ -1,5 +1,6 @@
 /** Commit the open solid to the plate. */
 import { encodeStl, settleBy } from "../../mesh-place";
+import { orientAfterOrigin, originTurnBetween } from "../../model-set-origin";
 import { type ParsedSolid } from "../../model-reply";
 import { pathTo, visitStep, withNode, type PlateMesh, type PrepareKeep } from "../../model-tree";
 import { meshTokenOf, setMeshSeat } from "../../plate";
@@ -55,6 +56,8 @@ export function commitModel() {
   state.reinforcement = keep ? structuredClone(keep.reinforcement) as typeof state.reinforcement : [];
   if (keep) state.partScale = keep.partScale;
   else if (plan.resetScale) state.partScale = 1;
+  // --- docs/plan-kicad-parts.md D7. Set origin turns the part's own frame, not the print: the orient takes the turn back.
+  state.orient = orientAfterOrigin(state.orient, originTurnBetween(tree, plan.from, plan.to));
   setBrep(at.objectId, mesh.step);
   modelTrees.set(at.key, { ...withNode(tree, plan.to, { mesh }), committed: plan.to });
   // A Prepare undo can have taken off the piece of a split this commit crosses on its way down: the

@@ -600,6 +600,11 @@ struct FitCouponResult {
 bool build_fit_coupon(const FitCoupon& coupon, FitCouponResult& made, std::string& error);
 /// A uniform scale about the centre. The result's volume is the original's times `factor` cubed.
 TopoDS_Shape build_scale(const TopoDS_Shape& current, double factor, std::string& error);
+/// Set origin (docs/plan-kicad-parts.md D7): `point` becomes 0, 0, 0, then the solid turns by `turn` (degrees about X,
+/// then Y, then Z) about that new origin. A rigid move: the volume and the faces stay. When `history` is given, each face
+/// is recorded as modified into its moved copy, so the faces keep their lineage.
+TopoDS_Shape build_set_origin(const TopoDS_Shape& current, const double point[3], const double turn[3], std::string& error,
+                              const Handle(BRepTools_History)& history = Handle(BRepTools_History)());
 
 /// A closed outline on a plane. `origin` and `turn` (degrees about X, then Y, then Z) are the plane's frame, as a
 /// workplane's: the turn's columns are U, V, and W. `points` is u, v pairs in that plane.

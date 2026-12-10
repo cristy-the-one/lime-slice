@@ -6,6 +6,7 @@ import { writeFileSync } from "node:fs";
 import { meshKeyHex } from "../../src/slice-action.ts";
 import { plainModelError } from "../../src/app/model-error.ts";
 import { settleBy } from "../../src/mesh-place.ts";
+import { orientAfterOrigin, originTurnBetween } from "../../src/model-set-origin.ts";
 import { probeFromBody, probeKey, probeNote, type ProbedTool } from "../../src/model-feasibility.ts";
 import { builtBranch, crossEdit, editRefusal, forked, replayChain, type ForkStep, type ToolLink } from "../../src/model-edit.ts";
 import { exportedCommit, exportsPieces } from "../partition.ts";
@@ -22,7 +23,7 @@ import { readBroken, readBuilt, nodeHandle, parseNode } from "../../src/modeling
 import { markSheet, showsSheet, solidView } from "./sheet.ts";
 import { historyReply, measureReply } from "../../src/modeling/part-reads.ts";
 import { IDENTITY_POSE, typedPoseOf } from "../../src/model-space.ts";
-import { dropped, jumped, pathTo, redoTarget, reserveId, rootLabel, undoTarget, type PartitionModelOp, type Fingerprint, type ModelOp, type ModelTree, type NodeId } from "../../src/model-tree.ts";
+import { dropped, jumped, pathTo, redoTarget, reserveId, ROOT, rootLabel, undoTarget, type PartitionModelOp, type Fingerprint, type ModelOp, type ModelTree, type NodeId } from "../../src/model-tree.ts";
 import { runEndingAt, runRedoFrom } from "../../src/plugin-step.ts";
 import { meshRecord, type LimeProject } from "../../src/project.ts";
 import { ProtocolError } from "../engine.ts";
@@ -277,7 +278,7 @@ async function edit(this: Session, obj: PlateObject, node: number | null, raw: u
   } else if (baked.op.kind === "partition") {
     const checked = await this.treeCall(probeRequest(tree.key, parent, baked.op));
     if (checked.ok !== true) return refuse("kernel-refused", plainModelError(typeof checked.error === "string" ? checked.error : "This does not fit."));
-  } else if (baked.op.kind !== "scale") {
+  } else if (baked.op.kind !== "scale" && baked.op.kind !== "setOrigin") {
     const tool = (baked.op.kind === "join" ? "boolean" : baked.op.kind) as ProbedTool;
     const checked = await this.treeCall(probeRequest(tree.key, parent, baked.op));
     const view = probeFromBody(checked);
@@ -513,6 +514,8 @@ async function commitObject(this: Session, obj: PlateObject): Promise<string | n
   obj.bytes = stlBytes(copy, obj.fileName);
   obj.brep = step;
   if (this.scaleSince(tree, from, tree.current)) obj.scale = 1;
+  // --- docs/plan-kicad-parts.md D7. A Set origin turns the part's own frame, not the print: the orient takes the turn back.
+  obj.orient = orientAfterOrigin(obj.orient, originTurnBetween(tree, from ?? ROOT, tree.current));
   obj.platedNode = tree.current;
   obj.tree = { ...obj.tree!, committed: tree.current };
   markSheet(obj, sheet);

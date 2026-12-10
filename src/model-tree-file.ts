@@ -428,6 +428,12 @@ function readOpBody(value: unknown): SavedOp | undefined {
     }
     case "scale":
       return finite(value.factor) ? { kind: "scale", factor: value.factor } : undefined;
+    // --- docs/plan-kicad-parts.md D7. Set origin: the part's own frame moved and turned; an absent turn is none.
+    case "setOrigin": {
+      const point = vec(value.point);
+      const turn = value.turn === undefined ? [0, 0, 0] as Vec3 : vec(value.turn);
+      return point && turn ? { kind: "setOrigin", point, turn } : undefined;
+    }
     case "unify":
       return { kind: "unify" };
     case "join": {

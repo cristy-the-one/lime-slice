@@ -517,6 +517,12 @@ function panelForEdit(op: ModelOp, pose: Affine, center: Vec3): EditPanel {
       };
     case "scale":
       return { tool: "scale", fields: { modelFactor: op.factor } };
+    // --- docs/plan-kicad-parts.md D7. Set origin's numbers are in the part's own frame, as stored.
+    case "setOrigin":
+      return {
+        tool: "origin",
+        fields: { modelOriginX: op.point[0], modelOriginY: op.point[1], modelOriginZ: op.point[2], modelOriginRx: op.turn[0], modelOriginRy: op.turn[1], modelOriginRz: op.turn[2] },
+      };
     case "unify":
       // Nothing to type: the step has no numbers. The check panel is the one with no fields.
       return { tool: "check", fields: {} };

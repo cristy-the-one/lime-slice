@@ -410,6 +410,18 @@ const op = {
         label,
       },
     },
+    // --- docs/plan-kicad-parts.md D7. Set origin: the part's own frame, which a part export is written in, moved and turned.
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind", "point"],
+      properties: {
+        kind: { const: "setOrigin" },
+        point: { ...vec3, description: "In the part's own frame: this point becomes 0, 0, 0." },
+        turn: { ...vec3, description: "Then the part turns about the new origin, degrees about X, then Y, then Z. Default none." },
+        label,
+      },
+    },
     { type: "object", additionalProperties: false, required: ["kind"], properties: { kind: { const: "unify" }, label } },
     booleanOp,
     {
@@ -483,12 +495,22 @@ function checkOp(value: unknown, path: string, plain: boolean, depth = 0, textOk
   return nurbsSurfaceProblem(value, path);
 }
 
+/**
+ * --- docs/plan-kicad-parts.md D9. A plane turn's axes, and a plane named outright: the same words on every field that
+ * takes a plane (an extrude, a revolve, a loft section, workplane_set).
+ */
+const PLANE_TURN = "Plane turn, degrees about X, then Y, then Z. Unturned: U = +X, V = +Y, W = +Z. The reply's u, v and w give the axes it made.";
+const namedPlane = {
+  plane: { enum: ["XY", "XZ", "YZ"], description: "A named plane, in place of turn: XY is U +X, V +Y, W +Z; XZ is U +X, V +Z, W -Y; YZ is U +Y, V +Z, W +X. Not mirror's plane, which names a normal axis." },
+  flip: { type: "boolean", description: "With plane: turn it half round V, so U and W reverse and V stays up." },
+};
 const profilePlace = {
   faceIndex,
   face: faceSelector,
   from: { enum: ["box", "centre", "corner", "bottom", "top"], description: "Where U, V = 0." },
   origin: { ...vec3, description: "Plane origin, in place of a face." },
-  turn: { ...vec3, description: "Plane turn, degrees X, Y, Z." },
+  turn: { ...vec3, description: PLANE_TURN },
+  ...namedPlane,
 };
 const profile = { type: "array", minItems: 3, maxItems: 1000, items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } }, description: "Closed outline, [u, v] points, mm." };
 const point2 = { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } };
@@ -615,7 +637,7 @@ const sweepSectionItem = {
   required: ["origin"],
   properties: {
     origin: { ...vec3, description: "Plane origin; a circle's centre." },
-    turn: { ...vec3, description: "Plane turn, degrees X, Y, Z; W is the plane's normal." },
+    turn: { ...vec3, description: PLANE_TURN },
     radius: { type: "number", exclusiveMinimum: 0, maximum: 500, description: "Circle, or ellipse along U." },
     radiusV: { type: "number", exclusiveMinimum: 0, maximum: 500, description: "Ellipse along V." },
     profile,
@@ -732,7 +754,8 @@ const sketchOps = [
           additionalProperties: false,
           properties: {
             origin: { ...vec3, description: "Plane origin; a circle's centre." },
-            turn: { ...vec3, description: "Plane turn, degrees X, Y, Z; W is the plane's normal." },
+            turn: { ...vec3, description: PLANE_TURN },
+            ...namedPlane,
             radius: { type: "number", exclusiveMinimum: 0, maximum: 500, description: "Circle, or ellipse along U." },
             radiusV: { type: "number", exclusiveMinimum: 0, maximum: 500, description: "Ellipse along V." },
             profile,
@@ -1326,10 +1349,11 @@ export const OP_SUMMARY: Record<string, string> = {
   split: "split {origin, normal, keep}: cut in two.",
   partition: "partition {cuts:[{origin, normal, connectors}]}: split to print; model_probe plan:true proposes the cuts.",
   scale: "scale {factor}.",
+  setOrigin: "setOrigin {point, turn}: move and turn the part inside its own frame (the frame a part export is written in); the shape stays. Not on an assembly member: turn the assembly's root in Pose.",
   unify: "unify: merge faces left on one surface so a fillet can cross the seam.",
-  extrude: "extrude {op, profile | loops, depth}: a sketch on the workplane or a face.",
+  extrude: "extrude {op, profile | loops, depth}: a sketch on the workplane, a face, or a plane by origin and turn or plane XY|XZ|YZ with flip.",
   revolve: "revolve {op, profile, axisOrigin, axisDir, angleDeg}: a sketch about an in-plane axis.",
-  loft: "loft {op, sections:[{origin, turn, radius | profile}]}: through cross-sections.",
+  loft: "loft {op, sections:[{origin, turn | plane, radius | profile}]}: through cross-sections.",
   sweep: "sweep {op, path:[[x, y, z], ...], radius}: a tube along a curve.",
   shell: "shell {thickness, openFaces}: hollow the solid, a box or a case.",
   faceExtrude: "faceExtrude {face, distance}: a prism on a face.",
@@ -2096,7 +2120,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "workplane_set",
-    description: "Set the workplane on a flat face (faceIndex from faces_find), so ops place in its u and v. A curved face is refused. Then model_probe a hole.",
+    description: "Set the workplane on a flat face (faceIndex from faces_find), or by origin and turn or a named plane, so ops place in its u and v. A curved face is refused. The reply gives u, v and w. Then model_probe a hole.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2105,7 +2129,8 @@ export const TOOLS: ToolSpec[] = [
         source: { enum: ["global", "bed", "face"], description: "global, bed, or face." },
         faceIndex: { type: "integer", minimum: 0 },
         origin: vec3,
-        turn: vec3,
+        turn: { ...vec3, description: PLANE_TURN },
+        ...namedPlane,
       },
     },
   },

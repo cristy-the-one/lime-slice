@@ -169,6 +169,13 @@ function fieldOp(tool: string | null | undefined): ModelOp | null {
     }
     case "scale":
       return { kind: "scale", factor: num("#modelFactor") };
+    // --- docs/plan-kicad-parts.md D7. In the part's own frame; toSolidOp leaves it as it is.
+    case "origin": {
+      const point: Vec3 = [num("#modelOriginX"), num("#modelOriginY"), num("#modelOriginZ")];
+      const turn: Vec3 = [num("#modelOriginRx"), num("#modelOriginRy"), num("#modelOriginRz")];
+      if (![...point, ...turn].every(Number.isFinite) || [...point, ...turn].every((value) => value === 0)) return null;
+      return { kind: "setOrigin", point, turn };
+    }
     // --- P1: the panel always moves the selected faces. Alt is the drag, not this field. ---
     case "pushpull": {
       const faces = S.picks.filter((pick) => pick.kind === "face");
