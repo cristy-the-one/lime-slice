@@ -46,7 +46,7 @@ function extensionOf(path: string): string {
   return dot < 0 ? "" : lower.slice(dot);
 }
 
-type ReadKind = "mesh" | "lime" | "profile" | "machine";
+type ReadKind = "mesh" | "lime" | "profile" | "machine" | "footprint";
 
 function resolveInput(path: string): string {
   if (!path || path.includes("\0")) throw new ProtocolError("That path is not a file this server can read.");
@@ -58,10 +58,12 @@ function resolvedFile(full: string, stat: { isFile(): boolean; size: number }, k
   if (!stat.isFile()) throw new ProtocolError("That path is not a regular file.");
   if (stat.size > meshByteLimit()) throw new ProtocolError("That file is larger than the mesh limit.");
   const ext = extensionOf(full);
-  const allowed = kind === "mesh" ? MESH_EXT : kind === "lime" ? new Set([".lime"]) : kind === "profile" ? new Set([".limeprofile.json", ".json"]) : new Set([".limemachine.json", ".json"]);
+  const allowed = kind === "mesh" ? MESH_EXT : kind === "lime" ? new Set([".lime"]) : kind === "profile" ? new Set([".limeprofile.json", ".json"]) : kind === "footprint" ? new Set([".kicad_mod"]) : new Set([".limemachine.json", ".json"]);
   if (!allowed.has(ext)) {
     throw new ProtocolError(kind === "mesh"
       ? "Open an STL, 3MF, STEP or SketchUp file (.stl, .3mf, .step, .stp, .skp). A .lime project uses project_open."
+      : kind === "footprint"
+      ? "A footprint is a KiCad .kicad_mod file (one footprint from a .pretty library folder)."
       : "That file is not the kind this tool reads.");
   }
   return full;
