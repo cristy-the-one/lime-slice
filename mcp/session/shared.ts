@@ -275,6 +275,12 @@ export interface PlateObject {
   sheet?: true;
   /** A part of glass: Pose draws it see-through (`PlateObject.glass` in the app). `model_place {glass}` sets it; saved with the project. */
   glass?: true;
+  /**
+   * The part's display colour, `#rrggbb` (`PlateObject.color` in the app, docs/plan-kicad-parts.md D1): renders, frames
+   * and every export use it unless the call or a kept animation colours the part itself. `model_place {colour}` and
+   * `solid_new {colour}` set it; saved with the project. Absent takes the palette (`src/part-colour.ts`).
+   */
+  color?: string;
   /** "Don't print" (`PlateObject.dontPrint` in the app): left out of the plate's slice and print files. `object_place {dontPrint}` sets it. Read it through `printedObjects`. */
   dontPrint?: true;
   solid: SolidView | null;
@@ -515,6 +521,7 @@ export interface SnapObject {
   frame?: ObjectFrame;
   workplane: Workplane;
   glass?: true;
+  color?: string;
   dontPrint?: true;
   supportEdits: EditEntry[];
   supportPaint: PaintDisk[];

@@ -111,6 +111,7 @@ function snapObject(this: Session, obj: PlateObject): SnapObject {
     ...(obj.note ? { note: obj.note } : {}),
     ...(obj.frame ? { frame: obj.frame } : {}),
     ...(obj.glass ? { glass: true as const } : {}),
+    ...(obj.color ? { color: obj.color } : {}),
     ...(obj.dontPrint ? { dontPrint: true as const } : {}),
     modelPose: { m: [...obj.modelPose.m] as Affine["m"], t: [...obj.modelPose.t] as Affine["t"] },
     workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] },
@@ -173,6 +174,8 @@ function install(this: Session, snap: PlateSnap): void {
       kept.frame = row.frame;
       if (row.glass) kept.glass = true;
       else delete kept.glass;
+      if (row.color) kept.color = row.color;
+      else delete kept.color;
       if (row.dontPrint) kept.dontPrint = true;
       else delete kept.dontPrint;
       kept.scale = row.scale;
@@ -414,6 +417,7 @@ function plateList(this: Session, input: Record<string, unknown>): Record<string
       ...((group?.springs ?? []).some((s) => s.spring === obj.id) ? { springs: (group?.springs ?? []).filter((s) => s.spring === obj.id).map(({ basis: _basis, ...seat }) => structuredClone(seat)) } : {}),
       scalePercent: obj.scale * 100,
       ...(obj.glass ? { glass: true } : {}),
+      ...(obj.color ? { colour: obj.color } : {}),
       ...(obj.dontPrint ? { dontPrint: true } : {}),
       ...(obj.sheet ? { sheet: true, sheetNote: "Open sheet: not printed. Thicken it or sew it shut to make a solid." } : {}),
       notes: this.plateNotes(obj, placed.bounds),
@@ -710,6 +714,7 @@ function objectDuplicate(this: Session, input: Record<string, unknown>): Record<
       ...(source.sim ? { sim: cloneStudy(source.sim) } : {}),
       ...(source.pivot ? { pivot: [...source.pivot] as Vec3 } : {}),
       ...(source.glass ? { glass: true as const } : {}),
+      ...(source.color ? { color: source.color } : {}),
       ...(source.dontPrint ? { dontPrint: true as const } : {}),
       ...(source.jointLimits ? { jointLimits: structuredClone(source.jointLimits) } : {}),
     };

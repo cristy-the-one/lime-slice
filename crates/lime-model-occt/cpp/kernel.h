@@ -225,11 +225,18 @@ bool measure_distance(
 
 TopoDS_Shape read_step(const char* path, std::string& error);
 bool write_step(const TopoDS_Shape& shape, const char* path, std::string& error);
+/// A display colour, sRGB from 0 to 1 (docs/plan-kicad-parts.md, section 3). `set` false: none.
+struct StepColor {
+    bool set = false;
+    double rgb[3] = {0, 0, 0};
+};
 /// `solids` as one STEP file of free shapes in this order, each a product named by `names` (the XCAF document writer).
-/// The lists have the same length; the schema, units and p-curve mode are `write_step`'s.
+/// The lists have the same length; the schema, units and p-curve mode are `write_step`'s. `colors` is empty, or one a
+/// solid: each set colour goes on that solid's own shape, so the file holds a `STYLED_ITEM` for it.
 bool write_step_named(
     const std::vector<TopoDS_Shape>& solids,
     const std::vector<std::string>& names,
+    const std::vector<StepColor>& colors,
     const char* path,
     std::string& error);
 /// One member of a STEP AP242 assembly export (docs/plan-pose-export.md E1).
@@ -241,8 +248,9 @@ struct StepAssemblyMember {
     bool has_color = false;
     double color[3] = {0, 0, 0};
 };
-/// Writes a STEP AP242 assembly tree via XCAF: one product per distinct part, nested sub-assemblies following the
-/// joint tree, located instances with names and optional sRGB colours.
+/// Writes a STEP AP242 assembly tree via XCAF: one product per distinct part and colour, nested sub-assemblies following
+/// the joint tree, located instances with names, and optional sRGB colours, each on a product's shape, never on an
+/// instance.
 bool write_step_assembly(
     const std::string& assembly_name,
     const std::vector<TopoDS_Shape>& parts,

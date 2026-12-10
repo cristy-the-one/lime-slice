@@ -98,6 +98,8 @@ export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"]
         else delete moved.frame;
         if (next.row.glass) moved.glass = true;
         else delete moved.glass;
+        if (next.row.color) moved.color = next.row.color;
+        else delete moved.color;
         return moved;
       }),
       ...[...set].filter(([id]) => !have.has(id)).map(([, { row }]) => copy(row)),

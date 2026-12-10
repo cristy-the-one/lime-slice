@@ -111,7 +111,7 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
     );
     // A seated spring is drawn at each frame's length (docs/plan-spring.md §4): the sampler solves it from its numbers.
     const spring = springParamsOfTree(part.tree);
-    drawn.push({ object: part.id, name: part.name, positions: solid ? part.solid!.positions : posedPositions(part.source, seatLift(part.seatMm)), ...(spring ? { spring } : {}) });
+    drawn.push({ object: part.id, name: part.name, positions: solid ? part.solid!.positions : posedPositions(part.source, seatLift(part.seatMm)), ...(spring ? { spring } : {}), ...(part.color ? { colour: part.color } : {}) });
   }
   const nameOf = (id: string) => shownName(this.find(id)?.name ?? id);
   const prepared = prepareMotion(assembly, parts, spec, nameOf);
@@ -162,7 +162,8 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
   const background = asked && "rgb" in asked ? asked.rgb : BACKGROUND;
   const written = await this.writeAnimationFrames(sampled, drawn, { out, camera: input.camera, longEdge: input.longEdge, background, ...looks }, meta);
   if ("ok" in written) return written;
-  return { ...reply, frames: { count: sampled.frames.length, fps: sampled.fps, durationS: sampled.durationS, times: "from sampleAnimation, as pose_animate gives them" }, files: written.files };
+  const { warnings: lookWarnings } = looks;
+  return { ...reply, frames: { count: sampled.frames.length, fps: sampled.fps, durationS: sampled.durationS, times: "from sampleAnimation, as pose_animate gives them" }, files: written.files, ...(lookWarnings?.length ? { warnings: [...(Array.isArray(reply.warnings) ? reply.warnings : []), ...lookWarnings] } : {}) };
 }
 
 export const motionMethods = { motionRun };

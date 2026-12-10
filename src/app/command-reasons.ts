@@ -216,6 +216,10 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "pose") return "Glass is in Pose.";
       if (!state.plate.selectedId) return "Select a part.";
       return null;
+    case "pose-colour":
+      if (state.stage !== "pose") return "Colour is in Pose.";
+      if (!state.plate.selectedId) return "Select a part.";
+      return null;
     case "pose-plant":
       if (state.stage !== "pose") return "Plant is in Pose.";
       if (!plantFacts.reachTool) return null;

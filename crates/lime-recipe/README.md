@@ -146,6 +146,16 @@ end)` returns exactly those times (before 1.17 it returned the old `round(end * 
 `k as f64 / fps as f64` is the same number, so a script that keys every `1/fps` puts each key on a frame. A plugin of an
 earlier level built against this crate gets the new times too: they are the host's. See `docs/plan-pose-animation.md`.
 
+## Part colour (API 1.23)
+
+`Session::colour(&part, "#1c1c1e")` sends `model_place {object: part, colour: "#1c1c1e"}`: a part this run made gets
+its display colour (docs/plan-kicad-parts.md, milestone 1). Pose draws it, and every render, animation frame and export
+(STEP tree and flat, glb, 3MF, OBJ) uses it, unless the call or a kept animation colours the part itself; the slice
+never reads it. A STEP file carries it on the part's solid, which is where KiCad reads a colour. A rerun that replaces
+the part keeps the colour the recipe sets; a part the recipe does not colour keeps the one the person gave it. A part
+the run did not make, or a colour that is not `#rrggbb`, is refused with the tool's sentence. `ops::...` builders take
+`.set("colour", "#1c1c1e")` to colour a part as `solid_new` makes it.
+
 ## Bearings (API 1.22)
 
 `ops::bearing(nominal)` is the `solid_new` of a bearing part (`partKind: "bearing"`) of a row of the shared table: a

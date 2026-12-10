@@ -170,6 +170,7 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
 - A reach stops at `from`, or at a joint keyed in that frame; with neither, it climbs to the first fixed part.
 - A reach can plant: `model_place {reach:{at, to, plant:[{object, at}]}}` holds each point where it stands, then reaches; leave plant out, or send [], and the reply is unchanged.
 - From 7.7.0 `model_place {glass:true}` draws a part see-through in Pose (saved with the project; drawing only).
+- Part colour: `model_place {object, colour:"#1c1c1e"}` (or `solid_new {colour}`, or `s.colour(&part, "#1c1c1e")` in a recipe, API 1.23) is the part's colour in Pose, renders, frames and every STEP, glb, 3MF and OBJ. A STEP carries it on each solid, as KiCad reads it. An export's reply lists `colours` with `colourFrom`; parts with none are written in palette colours and named in a warning. `partColours` takes patterns like `"Lead *"`.
 - MP4: `ffmpeg -framerate 20 -i frames/frame-%03d.png -c:v libx264 -pix_fmt yuv420p out.mp4` (ffmpeg via winget).
 
 ## 8. Render, export, slice

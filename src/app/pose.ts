@@ -7,7 +7,9 @@ import { modelTrees } from "./model-trees.ts";
 import { warmShadingLater } from "./files.ts";
 import { boundsOf } from "../mesh-place.ts";
 import { applyPose, inversePose, isIdentity, poseScale, seatLift, thenPose, turnDir, type Affine } from "../model-space.ts";
-import { meshSeat, meshToModel, modelPoseOf } from "../plate.ts";
+import { meshSeat, meshToModel, modelPoseOf, withColor } from "../plate.ts";
+import { readPartColour } from "../part-colour.ts";
+import { themeColors } from "../theme.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
 import { poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
 import { solvePlanted, type Plant } from "../pose-plant.ts";
@@ -1362,6 +1364,8 @@ export function syncPose(): void {
     return { ...part, matrix: thenPose(seated, sceneShift!) };
   }) : placed.parts;
   const glass = new Set(state.plate.objects.filter((item) => item.glass).map((item) => item.id));
+  // Each part's own colour (docs/plan-kicad-parts.md D4): drawn here, under an animation frame's colours.
+  const partColors = new Map(state.plate.objects.filter((item) => item.color).map((item) => [item.id, item.color!] as const));
   const poseBearings: PoseBearingDraw[] = [];
   const debugBearings: Record<string, { id: string; seatId: string; bearing: string; inner: string; innerAngleDeg: number; cageAngleDeg: number; ballSpinDeg: number; elementCount: number; elementDiameter: number; rolling: string }> = {};
   if (frame && animation) {
@@ -1393,7 +1397,7 @@ export function syncPose(): void {
     }
   }
   (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
-  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, clashing: frame ? new Set() : clashing, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, clashing: frame ? new Set() : clashing, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();
@@ -1541,6 +1545,7 @@ function fillPanel(panel: HTMLElement): void {
     for (const part of free) addPart(part.id, 0);
   }
   glassCard(panel);
+  colourCard(panel);
   if (tool === "move") appendMoveCard(panel);
   if (tool === "reach") plantSection(panel);
   const clashRows = assemblyClashes();
@@ -2902,6 +2907,10 @@ function panelClick(event: Event): void {
   }
   const target = (event.target as Element).closest<HTMLButtonElement>("[data-pose-action]");
   if (!target) return;
+  if (target.dataset.poseAction === "colour-clear") {
+    if (target.dataset.poseColourOf) setColour(target.dataset.poseColourOf, null);
+    return;
+  }
   if (target.dataset.poseAction === "move-frame") {
     const frame = target.dataset.placeFrame;
     if (frame === "part" || frame === "model") setMoveFrame(frame);
@@ -3144,6 +3153,39 @@ function glassCard(panel: HTMLElement): void {
   label.dataset.tip = "Draw this part see-through here, as a part of glass looks. Its outline stays. The print is not changed.";
   label.append(input); panel.append(label);
 }
+/**
+ * The selected part's colour (docs/plan-kicad-parts.md D1, D4): a swatch and Clear. Pose, renders, animation frames and
+ * every export use it; the print does not. With nothing selected it is shown disabled, with the reason in its tip.
+ */
+function colourCard(panel: HTMLElement): void {
+  const part = state.plate.objects.find((item) => item.id === state.plate.selectedId);
+  const row = document.createElement("div"); row.className = "pose-field pose-colour";
+  addText(row, "span", "Colour");
+  const controls = document.createElement("div"); controls.className = "pose-colour-controls";
+  const input = document.createElement("input"); input.type = "color"; input.dataset.poseColour = part?.id ?? "";
+  input.value = part?.color ?? themeColors().context;
+  input.disabled = !part;
+  input.setAttribute("aria-label", part ? `Colour: ${part.name}` : "Colour");
+  if (part && !part.color) input.dataset.poseColourNone = "true";
+  const clear = button(controls, "Clear", "colour-clear");
+  clear.dataset.poseColourOf = part?.id ?? "";
+  clear.disabled = !part?.color;
+  clear.setAttribute("aria-label", part ? `Clear the colour of ${part.name}` : "Clear the colour");
+  clear.dataset.tip = !part ? "Select a part." : part.color ? "Take the colour away: the part takes the palette in renders and files, and Pose's own look here." : "This part has no colour of its own.";
+  controls.prepend(input);
+  row.dataset.tip = !part ? "Select a part." : "The part's colour: drawn here, in renders and animation frames, and written into every STEP, glb, 3MF and OBJ. The print is not changed.";
+  row.append(controls); panel.append(row);
+}
+/** One Undo step: the part's colour, `#rrggbb`, or none. */
+function setColour(id: string, color: string | null): void {
+  const part = state.plate.objects.find((item) => item.id === id);
+  if (!part || (part.color ?? null) === color) return;
+  noteEdit();
+  state.plate = withColor(state.plate, [id], color);
+  markProjectDirty();
+  flushEdit();
+  syncPose();
+}
 /** One Undo step: the part's glass flag, on or off. */
 function setGlass(id: string, on: boolean): void {
   const part = state.plate.objects.find((item) => item.id === id);
@@ -3162,6 +3204,11 @@ function panelChange(event: Event): void {
   const input = event.target as HTMLInputElement | HTMLSelectElement;
   if (input.dataset.poseGlass && input instanceof HTMLInputElement) {
     setGlass(input.dataset.poseGlass, input.checked);
+    return;
+  }
+  if (input.dataset.poseColour && input instanceof HTMLInputElement) {
+    const color = readPartColour(input.value);
+    if (color) setColour(input.dataset.poseColour, color);
     return;
   }
   if (input.id.startsWith("poseMove") && input instanceof HTMLInputElement && input.type === "number") {

@@ -14,10 +14,11 @@ import { replyOffset } from "../../src/bed-offset.ts";
 import { renderMesh, readBackground, readCamera, type Camera, type CameraSpec, type RenderOptions } from "../render.ts";
 import { pngImage, withImages, type InlineImage } from "../inline.ts";
 import { readVec3 } from "../../src/modeling/compose.ts";
+import { colourRgb, isPartPattern, partsMatching, patternMissWarning, patternsFirst } from "../../src/part-colour.ts";
 import { typedPoint } from "../../src/modeling/typed-view.ts";
 import { assemblyOf } from "../../src/assembly.ts";
 import { resolveWrite } from "../workspace.ts";
-import { type Ghost, LAYER_ROWS, type PlateObject, STRESS_LAYER_NEEDS, type ToolHandler, joinedPositions, posedPositions } from "./shared.ts";
+import { type Ghost, LAYER_ROWS, type PlateObject, STRESS_LAYER_NEEDS, type ToolHandler, joinedPositions, posedPositions, shownName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { springsAtLength } from "./model.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
@@ -90,6 +91,8 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   const warnings = [...looks.warnings];
   const rows = multi ? viewRows(this, obj, input.view as "assembly" | "print") : [obj];
   const chosen = new Map<string, [number, number, number]>();
+  // What each partColours pattern matched, for the reply: a pattern names parts the caller did not list.
+  const patternRows: { pattern: string; parts: string[] }[] = [];
   if (multi && input.colours !== undefined) {
     if (!input.colours || typeof input.colours !== "object" || Array.isArray(input.colours)) return refuse("bad-view", "colours maps step labels to colours.");
     for (const [label, raw] of Object.entries(input.colours as Record<string, unknown>)) {
@@ -106,9 +109,17 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   }
   if (input.partColours !== undefined) {
     if (!input.partColours || typeof input.partColours !== "object" || Array.isArray(input.partColours)) return refuse("bad-view", "partColours maps part names or handles to colours.");
-    for (const [name, raw] of Object.entries(input.partColours as Record<string, unknown>)) {
+    for (const [name, raw] of patternsFirst(input.partColours as Record<string, unknown>)) {
       const rgb = readHex(raw, `partColours.${name}`);
       if ("reason" in rgb) return refuse("bad-view", rgb.reason);
+      // A pattern ("Lead *") colours every part in this view whose name it matches; one that matches nothing is a warning.
+      if (isPartPattern(name)) {
+        const hits = partsMatching(rows.map((row) => ({ id: row.id, name: shownName(row.name) })), name);
+        if (!hits.length) warnings.push({ reason: patternMissWarning("partColours", name) });
+        else patternRows.push({ pattern: name, parts: hits.map((hit) => hit.name) });
+        for (const hit of hits) chosen.set(hit.id, rgb);
+        continue;
+      }
       const matches = rows.filter((row) => row.id === name || row.name === name);
       if (matches.length !== 1) {
         if (matches.length > 1) return refuse("bad-view", `Part name "${name}" is ambiguous; use its handle.`);
@@ -118,12 +129,17 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
       chosen.set(matches[0]!.id, rgb);
     }
   }
-  if (chosen.size > 0) {
+  // docs/plan-kicad-parts.md D3: the call's colours first, then each part's own colour (PlateObject.color), which yields
+  // to a label's colour or a highlight on its faces. A part with neither keeps the render's own look.
+  const own = new Map(rows.filter((row) => row.color && !chosen.has(row.id)).map((row) => [row.id, colourRgb(row.color!)] as const));
+  if (chosen.size > 0 || own.size > 0) {
     looks.options.partTints = [];
     // Each part's span in the joined mesh as it was joined: a seated spring's at its length, not its print solid's.
     for (const span of spans ?? [{ id: obj.id, start: 0, end: mesh.length / 9, spring: false }]) {
       const rgb = chosen.get(span.id);
       if (rgb) looks.options.partTints.push({ start: span.start, end: span.end, rgb });
+      const mine = own.get(span.id);
+      if (mine) looks.options.partTints.push({ start: span.start, end: span.end, rgb: mine, under: true });
     }
   }
   // A single solid is normally drawn in its own frame; fixed boxes are in model space.
@@ -151,7 +167,7 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   const slivers = tiny.length
     ? { slivers: { count: tiny.length, frame: obj.frame ?? "model", at: tiny.slice(0, 3).map((face) => typedPoint(typedPoseOf(obj), face.centre).map((v) => Math.round(v * 100) / 100)), note: `${tiny.length} face${tiny.length === 1 ? " is" : "s are"} under 0.1 mm², drawn as specks: the solid has them, often where a step breaks through a thin wall. faces_find {nearPoint} at one names it.` } }
     : {};
-  const note = { ...(ghost ? { ghost: { colour: "orange", touchesSolid: ghost.touches } } : {}), ...(looks.legend.length ? { colours: looks.legend } : {}), ...slivers };
+  const note = { ...(ghost ? { ghost: { colour: "orange", touchesSolid: ghost.touches } } : {}), ...(looks.legend.length ? { colours: looks.legend } : {}), ...(patternRows.length ? { patterns: patternRows } : {}), ...slivers };
   const body = many ? { ok: true, views, ...note, ...(warnings.length ? { warnings } : {}) } : { ok: true, ...views[0]!, ...note, ...(warnings.length ? { warnings } : {}) };
   return input.inline === false ? body : withImages(body, pictures);
 }

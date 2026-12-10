@@ -479,7 +479,10 @@ pub struct Part {
 /// part; `Session::bearing_seat` seats it on its inner member (`model_place {bearing}`) and `Session::bearing_unseat`
 /// takes that seat away; `horology::bearing` reads the shared table (`crates/lime-model-occt/data/bearings.json`): the
 /// ball, cylindrical roller and needle rows with their element counts and diameters, pitch diameters and sources.
-pub const API: (u32, u32) = (1, 22);
+/// 1.23: part colour (docs/plan-kicad-parts.md, milestone 1). `Session::colour` sends `model_place {object, colour}`: a
+/// part this run made gets its display colour, `#rrggbb`, which Pose, renders, frames and every export use. A rerun
+/// that replaces the part keeps the colour the recipe sets; a part the recipe does not colour keeps the one it had.
+pub const API: (u32, u32) = (1, 23);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1654,6 +1657,15 @@ impl Session {
     pub fn bearing_unseat(&mut self, bearing: &Part) -> Result<Json, Refusal> {
         let seat = Json::obj().set("bearing", bearing.object.as_str()).set("remove", true);
         self.call("model_place", Json::obj().set("object", bearing.object.as_str()).set("bearing", seat))
+    }
+
+    /// Gives `part` its display colour, `#rrggbb` (API 1.23): `model_place {object: part, colour}`. Pose, renders,
+    /// animation frames and every export (STEP, glb, 3MF, OBJ) use it, unless a call or a kept animation colours the part
+    /// itself; the slice never reads it. Only a part this run made, as for `attach`; anything that is not `#rrggbb` is
+    /// refused with the tool's sentence. A rerun that replaces the part keeps the colour set here.
+    #[track_caller]
+    pub fn colour(&mut self, part: &Part, hex: &str) -> Result<Json, Refusal> {
+        self.call("model_place", Json::obj().set("object", part.object.as_str()).set("colour", hex))
     }
 
     /// Couples the gears of `part`'s assembly that mesh (API 1.16): `model_place {object, gears: "couple"}`, with the
@@ -7570,7 +7582,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 22));
+        assert_eq!(API, (1, 23));
     }
 
     #[test]

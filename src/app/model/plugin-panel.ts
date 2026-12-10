@@ -37,7 +37,7 @@ import {
 } from "../../plugins/library";
 import { setModelCardPreview } from "../../ui/model-chrome";
 import { readRow, type RowKey } from "../../model-history";
-import { addedSolid, meshTokenOf, modelPoseOf, setMeshSeat, withFrame } from "../../plate";
+import { addedSolid, meshTokenOf, modelPoseOf, setMeshSeat, withColor, withFrame } from "../../plate";
 import type { Assembly } from "../../assembly";
 import { addBuiltAssemblies, syncAssemblyView } from "../assemblies";
 import { refreshObjectList } from "../settings";
@@ -281,6 +281,8 @@ function addMadeObjects(rows: readonly MadeRow[], show: MadeRow, title: string, 
     keepSolid(row.tree.key, row.tree.current, state.stepTolerance, row.solid);
     // A member of an assembly the run built reads its Model numbers in its own frame, as the run set it.
     if (row.part.frame === "part") state.plate = withFrame(state.plate, row.part.id, "part");
+    // Its colour, as the run set it (s.colour, model_place {colour}).
+    if (row.part.color) state.plate = withColor(state.plate, [row.part.id], row.part.color);
   }
   // --- docs/plan-plugin-recipes.md, section 6. The run's assemblies join the project in this same step, solved.
   if (assemblies.length) addBuiltAssemblies(assemblies);

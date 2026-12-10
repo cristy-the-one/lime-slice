@@ -130,6 +130,7 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
         jointLimits: obj.jointLimits,
         sheet: obj.sheet,
         glass: obj.glass,
+        color: obj.color,
         dontPrint: obj.dontPrint,
       }))
     : [{
@@ -155,6 +156,7 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
         jointLimits: undefined,
         sheet: undefined as true | undefined,
         glass: undefined as true | undefined,
+        color: undefined as string | undefined,
         dontPrint: undefined as true | undefined,
       }];
   const objects: { object: string; name: string }[] = [];
@@ -192,6 +194,8 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
     if (row.sheet === true) obj.sheet = true;
     // The app's glass mark (`PlateObject.glass`): Pose draws the part see-through.
     if (row.glass === true) obj.glass = true;
+    // The part's display colour (`PlateObject.color`), as src/project-envelope.ts reads it.
+    if (row.color) obj.color = row.color;
     if (row.dontPrint === true) obj.dontPrint = true;
     objects.push({ object: obj.id, name: shownName(obj.name) });
   }
@@ -359,6 +363,7 @@ function fileObject(this: Session, obj: PlateObject): NonNullable<LimeProject["o
   // --- Organic surfaces S4. As the app writes it (src/app/project-io.ts); the file is then version 5.
   if (obj.sheet) row.sheet = true;
   if (obj.glass) row.glass = true;
+  if (obj.color) row.color = obj.color;
   if (obj.dontPrint) row.dontPrint = true;
   return row;
 }

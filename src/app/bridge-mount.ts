@@ -324,6 +324,10 @@ function apply(raw: BridgeMessage): void {
   const glassChanged = glassMoved.length > 0 || result.plate.some((row) => !row.extra && glassOf.get(row.id) === true);
   // A glass flag the person set here, which MCP's now changes: the same, one undo step and named.
   const glassSwaps = glassMoved.filter((id) => lastGlass.has(id) && lastGlass.get(id) !== (result.plate.find((row) => row.id === id)?.extra?.glass === true));
+  // A part's colour (model_place {colour}): MCP's word when it sends one, as glass is; "" is none.
+  const colorOf = new Map(fresh ? (message.plate ?? []).filter((row) => typeof row.color === "string").map((row) => [row.object, row.color || null]) : []);
+  const colorMoved = result.plate.filter((row) => row.extra && colorOf.has(row.id) && (row.extra.color ?? null) !== colorOf.get(row.id)).map((row) => row.id);
+  const colorChanged = colorMoved.length > 0 || result.plate.some((row) => !row.extra && !!colorOf.get(row.id));
   // Don't print (object_place {dontPrint}): taken where MCP changed it, so there is never a person's choice to replace.
   const dontPrintOf = fresh ? bridgeDontPrint(message, current, sameServer ? baseline : null) : new Map<string, boolean>();
   const placeSwaps = [...new Set([...posedSwaps, ...glassSwaps])];
@@ -373,7 +377,7 @@ function apply(raw: BridgeMessage): void {
   };
   // The window as it stands, for the undo step a swap makes: taken before anything below changes it.
   const before = result.applied && (swaps.length || placeSwaps.length || assembliesSwapped) ? captureEdit() : null;
-  const plateChanged = result.plate.length !== current.length || posed.size > 0 || assembliesChanged || glassChanged || dontPrintOf.size > 0 || result.plate.some((obj, at) => obj.mesh || obj.extra !== current[at]?.extra || !samePose(obj, current[at]));
+  const plateChanged = result.plate.length !== current.length || posed.size > 0 || assembliesChanged || glassChanged || colorChanged || dontPrintOf.size > 0 || result.plate.some((obj, at) => obj.mesh || obj.extra !== current[at]?.extra || !samePose(obj, current[at]));
   if (!plateChanged) {
     if (settings || leftOut.length) {
       markStale();
@@ -387,10 +391,19 @@ function apply(raw: BridgeMessage): void {
     const off = dontPrintOf.get(row.id);
     const object = off === undefined ? taken : withDontPrint(taken, off);
     const glass = glassOf.get(row.id);
-    if (glass === undefined || (object.glass === true) === glass) return object;
+    const color = colorOf.get(row.id);
+    const glassSame = glass === undefined || (object.glass === true) === glass;
+    const colorSame = color === undefined || (object.color ?? null) === color;
+    if (glassSame && colorSame) return object;
     const next = { ...object };
-    if (glass) next.glass = true;
-    else delete next.glass;
+    if (!glassSame) {
+      if (glass) next.glass = true;
+      else delete next.glass;
+    }
+    if (!colorSame) {
+      if (color) next.color = color;
+      else delete next.color;
+    }
     return next;
   });
   // A history comes with a new part and with every new shape of a part: MCP's shape and MCP's history together, over the
@@ -451,7 +464,7 @@ function apply(raw: BridgeMessage): void {
   const stepAssemblies = incoming && assembliesChanged && !assembliesSwapped
     ? (old: unknown[]) => bridgeMergeAssemblies(readAssemblies(old, parts), incoming, previousAssemblies, result.owned).assemblies
     : undefined;
-  rebaseOnto(current, kept, new Set([...posed, ...glassMoved].filter((id) => !kept.has(id))), stepAssemblies, new Set(dontPrintOf.keys()));
+  rebaseOnto(current, kept, new Set([...posed, ...glassMoved, ...colorMoved].filter((id) => !kept.has(id))), stepAssemblies, new Set(dontPrintOf.keys()));
   renderChrome();
   accept();
   if (label) sayReplaced(label, replaced);

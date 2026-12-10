@@ -11,7 +11,8 @@ import { modelTrees } from "../model-trees";
 import { state } from "../state";
 import { exportParts, type Assembly } from "../../assembly";
 import { exportStem, partStem } from "../../modeling/partition-export.ts";
-import { defaultMemberColor, SPRING_EXPORT_LINE, springExportLines, springExportRows, type SpringExportRow } from "../../pose-export.ts";
+import { partColourOf } from "../../part-colour.ts";
+import { SPRING_EXPORT_LINE, springExportLines, springExportRows, type SpringExportRow } from "../../pose-export.ts";
 import { solveSprings, springLaterSteps, springParamsOfTree } from "../../pose-springs.ts";
 import { bearingParamsOfTree, solveBearings } from "../../pose-bearings.ts";
 import type { BearingParams } from "../../model-bearing.ts";
@@ -222,7 +223,11 @@ async function writeAssemblyStep(
   const memberById = new Map(assembly.members.map((m) => [m.object, m]));
   const parts = exportParts(assembly, (id) => partStem(byId.get(id)?.name ?? ""));
   const held: { object: string; key: string; node: NodeId; name: string; pose: Affine; partKey: string; color: string }[] = [];
-  for (const [index, row] of parts.entries()) {
+  // docs/plan-kicad-parts.md D3: the caller's colour (an exported frame's), else the part's own, else the palette by the
+  // member's place in the assembly, as a render draws it.
+  const memberAt = new Map(assembly.members.map((member, at) => [member.object, at]));
+  const colourOf = (id: string) => options.colors?.get(id) ?? partColourOf({ part: byId.get(id)?.color, index: memberAt.get(id) ?? 0 }).colour;
+  for (const row of parts) {
     const obj = byId.get(row.object);
     if (!obj) continue;
     // A seated spring is the solid at its length here, built from its numbers the same way at every length.
@@ -235,7 +240,7 @@ async function writeAssemblyStep(
         key = built.key;
         springKeys.set(spring.key, key);
       }
-      held.push({ object: row.object, key, node: 0, name: row.name, pose: spring.solved.worldPose, partKey: spring.key, color: options.colors?.get(row.object) ?? defaultMemberColor(index) });
+      held.push({ object: row.object, key, node: 0, name: row.name, pose: spring.solved.worldPose, partKey: spring.key, color: colourOf(row.object) });
       continue;
     }
     const brg = bearingMap.get(row.object);
@@ -278,7 +283,7 @@ async function writeAssemblyStep(
         name: row.name,
         pose: options.poses?.get(row.object) ?? modelPoseOf(obj),
         partKey: `bearing:${row.object}:${brg.phase.toFixed(3)}`,
-        color: options.colors?.get(row.object) ?? defaultMemberColor(index),
+        color: colourOf(row.object),
       });
       continue;
     }
@@ -293,7 +298,7 @@ async function writeAssemblyStep(
       name: row.name,
       pose: options.poses?.get(row.object) ?? modelPoseOf(obj),
       partKey,
-      color: options.colors?.get(row.object) ?? defaultMemberColor(index),
+      color: colourOf(row.object),
     });
   }
   const [first, ...rest] = held;
@@ -342,6 +347,8 @@ async function writeAssemblyStep(
     held.map((row) => row.name),
     held.map((row) => row.pose),
     assemblySpec,
+    // The flat file carries the same colours, one a solid.
+    options.flat ? held.map((row) => row.color) : undefined,
   );
   if (typeof bytes === "string") return { ok: false, message: bytes };
   const file = options.fileName || `${exportStem(assembly.name)}.step`;

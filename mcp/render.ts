@@ -2,6 +2,7 @@ import { deflateSync } from "node:zlib";
 import { applyPose, type Affine } from "../src/model-space.ts";
 import { BACKGROUND_REFUSAL, isBackground } from "../src/pose-anim.ts";
 import { SPRING_CREASE_DEG } from "../src/model-spring.ts";
+import { colourRgb, paletteColour } from "../src/part-colour.ts";
 
 /** A small PNG of the mesh. The tool result is the file path, and the same pixels inline. */
 
@@ -110,7 +111,7 @@ export interface RenderOptions {
    */
   smoothSpans?: { start: number; end: number }[];
   /** Triangle ranges in the joined mesh; unlike tint boxes these do not bleed between overlapping parts. */
-  partTints?: { start: number; end: number; rgb: Vec }[];
+  partTints?: { start: number; end: number; rgb: Vec; under?: boolean }[];
   /** Each triangle's face, as the solid's reply numbers them: a tint then takes whole faces, mostly inside its box. */
   faces?: ArrayLike<number>;
   /** Only the side of the plane the normal points away from is drawn; the inside shows where it is cut, in red. */
@@ -136,16 +137,11 @@ export function readBackground(raw: unknown): { rgb: Vec } | { reason: string } 
 }
 
 /**
- * Parts drawn together with no colour of their own take these, by their place in the assembly: an animation's frames
- * tell the parts apart. Ten muted hues that stay apart under the shading and through a GIF's 3/3/2 palette; an
- * eleventh part takes the first again.
+ * The palette colour of the part at `index` (0-based) of the parts drawn: parts drawn together with no colour of their
+ * own take it, by their place in the assembly. The one palette every view and export reads (`PART_PALETTE`,
+ * src/part-colour.ts), so an uncoloured part is the same colour in a frame and in the file.
  */
-export const PART_PALETTE: readonly Vec[] = [
-  [78, 121, 167], [242, 142, 43], [89, 161, 79], [225, 87, 89], [118, 183, 178],
-  [237, 201, 72], [176, 122, 161], [255, 157, 167], [156, 117, 95], [186, 176, 172],
-];
-/** The palette colour of the part at `index` (0-based) of the parts drawn. */
-export const partPaletteColour = (index: number): Vec => PART_PALETTE[index % PART_PALETTE.length]!;
+export const partPaletteColour = (index: number): Vec => colourRgb(paletteColour(index));
 
 /** The colour the inside of a part shows where a section cuts it. */
 const CUT: Vec = [205, 70, 60];
@@ -357,8 +353,10 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
       }
     }
     if (partTints.length) {
+      // A part's own colour (`under`) yields to a label's colour or a highlight on its faces; a call's partColours do not.
       for (let p = 0; p < partTints.length; p += 1) {
-        if (t >= partTints[p]!.start && t < partTints[p]!.end) { tint = tints.length + p + 1; break; }
+        const span = partTints[p]!;
+        if (t >= span.start && t < span.end && !(span.under && tint !== 0)) { tint = tints.length + p + 1; break; }
       }
     }
     let sd0 = 0, sd1 = 0, sd2 = 0;

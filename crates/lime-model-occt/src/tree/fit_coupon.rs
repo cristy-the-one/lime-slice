@@ -124,7 +124,7 @@ pub(super) fn fit_coupon_reply(spec: &CouponSpec, files: bool, surfaces: bool) -
             one["surfaces"] = serde_json::from_str(&text).map_err(|err| err.to_string())?;
         }
         if files {
-            let bytes = Shape::step_bytes_of(&[shape.raw()], &[name.to_string()], &[])?;
+            let bytes = Shape::step_bytes_of(&[shape.raw()], &[name.to_string()], &[], &[])?;
             one["stepB64"] = json!(base64::engine::general_purpose::STANDARD.encode(&bytes));
         }
         Ok(one)

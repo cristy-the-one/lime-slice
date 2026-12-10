@@ -35,6 +35,12 @@ export interface PoseScene extends PoseLooks {
   glass?: ReadonlySet<string>;
   /** Per-part colours for animation frames; no selection tint while playing. */
   colors?: ReadonlyMap<string, string>;
+  /**
+   * Each part's own display colour (`PlateObject.color`, docs/plan-kicad-parts.md D4), `#rrggbb`. A part with one is
+   * drawn in it, under a frame's colour; selected or in the chain it keeps its colour, tinted toward that look. A clash
+   * is drawn as a clash.
+   */
+  partColors?: ReadonlyMap<string, string>;
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
   background?: string;
   gizmo?: { pivot: [number, number, number]; axes: [number, number, number][]; radius: number; slide?: boolean };
@@ -161,6 +167,30 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   };
   const animationMaterials = new Map<string, THREE.MeshStandardMaterial>();
   const animationGlass = new Map<string, THREE.MeshStandardMaterial>();
+  /** A part's own colour in a look: plain, or tinted toward the selection or the chain so the look still reads. */
+  const OWN_TINT: Record<Exclude<PoseLook, "clash">, { mix: number; emissive: number }> = { part: { mix: 0, emissive: 0 }, selected: { mix: 0.3, emissive: 0.12 }, chain: { mix: 0.18, emissive: 0.06 } };
+  const ownMaterials = new Map<string, { material: THREE.MeshStandardMaterial; color: string; look: Exclude<PoseLook, "clash">; glass: boolean }>();
+  const paintOwn = (entry: { material: THREE.MeshStandardMaterial; color: string; look: Exclude<PoseLook, "clash">; glass: boolean }) => {
+    const toward = entry.look === "selected" ? colors.pose : entry.look === "chain" ? colors.poseChain : entry.color;
+    const tinted = new THREE.Color(hexToThree(entry.color)).lerp(new THREE.Color(hexToThree(toward)), OWN_TINT[entry.look].mix);
+    const hex = `#${tinted.getHexString()}`;
+    if (entry.glass) paintGlass(entry.material, hex);
+    else {
+      entry.material.color.copy(tinted);
+      entry.material.emissive.copy(tinted);
+    }
+    entry.material.emissiveIntensity = OWN_TINT[entry.look].emissive;
+  };
+  const ownMaterial = (color: string, look: Exclude<PoseLook, "clash">, glass: boolean): THREE.MeshStandardMaterial => {
+    const key = `${color}|${look}|${glass ? "g" : "o"}`;
+    let entry = ownMaterials.get(key);
+    if (!entry) {
+      entry = { material: glass ? glassOf(color) : solid(color), color, look, glass };
+      paintOwn(entry);
+      ownMaterials.set(key, entry);
+    }
+    return entry.material;
+  };
   const edgeMaterial = new THREE.LineBasicMaterial({ color: IDLE_EDGE });
 
   const group = new THREE.Group();
@@ -345,6 +375,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     const colorsInFrame = new Set(next.colors?.values() ?? []);
     for (const [color, material] of animationMaterials) if (!colorsInFrame.has(color)) { material.dispose(); animationMaterials.delete(color); }
     for (const [color, material] of animationGlass) if (!colorsInFrame.has(color)) { material.dispose(); animationGlass.delete(color); }
+    const ownInScene = new Set(next.partColors?.values() ?? []);
+    for (const [key, entry] of ownMaterials) if (!ownInScene.has(entry.color)) { entry.material.dispose(); ownMaterials.delete(key); }
+    const drawnOwn: string[] = [];
     const glassIds: string[] = [];
     const published: string[] = [];
     const looks: string[] = [];
@@ -368,11 +401,15 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const color = next.colors?.get(part.id);
       const glass = next.glass?.has(part.id) === true;
       let material = glass ? glassMaterials[look] : materials[look];
+      const own = color ? undefined : next.partColors?.get(part.id);
       if (color) {
         const held = glass ? animationGlass : animationMaterials;
         let custom = held.get(color);
         if (!custom) { custom = glass ? glassOf(color) : solid(color); held.set(color, custom); }
         material = custom;
+      } else if (own && look !== "clash") {
+        material = ownMaterial(own, look, glass);
+        drawnOwn.push(`${part.id}:${own}`);
       }
       const bDraw = bearingById.get(part.id);
       if (bDraw) {
@@ -562,6 +599,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     sceneParts = next.parts;
     if (next.colors?.size) canvas.dataset.animationColors = [...next.colors].map(([id, color]) => `${id}:${color}`).join(" ");
     else delete canvas.dataset.animationColors;
+    // For a test: the parts drawn in their own colour (PlateObject.color).
+    if (drawnOwn.length) canvas.dataset.partColors = drawnOwn.join(" ");
+    else delete canvas.dataset.partColors;
     canvas.dataset.opaque = String(glassIds.length === 0 && Object.values(materials).every((material) => !material.transparent && material.opacity === 1 && material.depthWrite));
     if (glassIds.length) canvas.dataset.glass = glassIds.join(" ");
     else delete canvas.dataset.glass;
@@ -1066,6 +1106,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     paintGlass(glassMaterials.selected, colors.pose);
     paintGlass(glassMaterials.chain, colors.poseChain);
     paintGlass(glassMaterials.clash, colors.amber);
+    for (const entry of ownMaterials.values()) paintOwn(entry);
     outline.recolor();
     ringMaterial.color.setHex(hexToThree(colors.pose));
     slideMaterial.color.setHex(hexToThree(slideHot ? colors.gizmoHot : colors.pose));
