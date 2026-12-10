@@ -68,14 +68,14 @@ async function fuse(object: string, op: Reply) {
 async function cover(): Promise<string> {
   const object = String((await call("solid_new", { primitive: "box", dx: 80, dy: 48, dz: 2 })).object);
   const blocks = [
-    { primitive: "box", origin: [-40, -24, 2], dx: 2, dy: 48, dz: 12 },
-    { primitive: "box", origin: [38, -24, 2], dx: 2, dy: 48, dz: 12 },
-    { primitive: "box", origin: [-38, -24, 2], dx: 76, dy: 2, dz: 12 },
-    { primitive: "box", origin: [-38, 22, 2], dx: 76, dy: 2, dz: 12 },
-    { primitive: "box", origin: [-46, -30, 12], dx: 6, dy: 60, dz: 2 },
-    { primitive: "box", origin: [40, -30, 12], dx: 6, dy: 60, dz: 2 },
-    { primitive: "box", origin: [-40, -30, 12], dx: 80, dy: 6, dz: 2 },
-    { primitive: "box", origin: [-40, 24, 12], dx: 80, dy: 6, dz: 2 },
+    { primitive: "box", corner: [-40, -24, 2], dx: 2, dy: 48, dz: 12 },
+    { primitive: "box", corner: [38, -24, 2], dx: 2, dy: 48, dz: 12 },
+    { primitive: "box", corner: [-38, -24, 2], dx: 76, dy: 2, dz: 12 },
+    { primitive: "box", corner: [-38, 22, 2], dx: 76, dy: 2, dz: 12 },
+    { primitive: "box", corner: [-46, -30, 12], dx: 6, dy: 60, dz: 2 },
+    { primitive: "box", corner: [40, -30, 12], dx: 6, dy: 60, dz: 2 },
+    { primitive: "box", corner: [-40, -30, 12], dx: 80, dy: 6, dz: 2 },
+    { primitive: "box", corner: [-40, 24, 12], dx: 80, dy: 6, dz: 2 },
   ];
   for (const op of blocks) await fuse(object, op);
   return object;
@@ -271,7 +271,7 @@ try {
 
   {
     const object = await cover();
-    await fuse(object, { primitive: "cylinder", origin: [0, 0, -6], radius: 8, height: 6.05 });
+    await fuse(object, { primitive: "cylinder", centre: [0, 0, -2.975], radius: 8, height: 6.05 });
     const floor = faceAt(object, [0, 0, 2], [0, 0, 1]);
     const tops = facesWhere(object, (n, g) => n[2] > 0.9 && g[2] > 12);
     let folded = await plan(object, floor, tops, true, false);
