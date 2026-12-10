@@ -708,3 +708,61 @@ Milestone 1 met the code and kept to sections 3 and 13, with these departures an
     a coupon is two parts.
 12. **Where the test runs.** The real-OCCT proof (`mcp/part-colour-occt.test.ts`) runs in CI's "MCP server against real
     Open CASCADE" step with the other kernel tests, not in `tools/unit-tests.txt`, whose chain has no kernel.
+
+## 16. Milestones 2 and 6 as built (2026-12-10)
+
+Milestones 2 (the frame of an export) and 6 (file inspect) landed as one PR, as the owner asked for small milestones to
+be merged. They keep to sections 4, 7 and 13, with these departures and findings. Each says why.
+
+### What section 12 left open
+
+- **An imported STEP keeps the file's coordinates in design space.** Verified in `mcp/step-frame-occt.test.ts`: the
+  pieces of `mesh_import {pieces: true}` stand at `assembledMm` equal to the file's boxes, and a file whose lowest point
+  is at z = 5 imports on the bed (its print layout) with `assembledMm` at z = 5. So `plate_list.assembledMm` after an
+  import is already a read-back of where the file put the part; `file_inspect` reads it without adding anything.
+
+### Departures
+
+1. **`parts` is one row a member, not a row a distinct part.** Section 4 says "each distinct part's box", but two
+   members of one part stand in two places, so each has its own box and may have its own colour. A row is
+   `{object, name, colour, colourFrom, solids, bboxMm}` per member, as milestone 1's `colours` rows were. The old count of
+   distinct parts moves to `distinctParts` in every `export` and `pose_export` reply; the five test lines that read the
+   count read it there now, with the same numbers. `model_export_step {assembly}` already had `parts` rows: they keep
+   `assembledMm` (the part at its own model pose) and gain `bboxMm` (at the pose written), `solids` and the colour.
+2. **`colours` is the per-solid verdict:** `"per solid"`, `"some solids"` or `"none"`, with `uncolouredSolids` (a count)
+   and `overridingStyles` when there are any. It is the one fact read from the file itself: the written STEP's text, by
+   the same rule as milestone 1's proof (`src/step-text.ts`), so the verdict is the file's, not a promise. Everything else
+   comes from the poses and boxes the export holds, as section 4 says.
+3. **The seating plane** is `minZMm` and `onMinZ` (the names of the parts whose lowest point is within 0.01 mm of it).
+4. **Several roots.** D6 lifts the one root of an assembly. A plate written assembled has one root per assembly and per
+   free part; lifting them all would merge every assembly's first level into one. There, each root with children stays a
+   `<root> group`. The group's instance is named `<member> group` as well as its product, so no name appears twice in
+   the tree either.
+5. **The reader says the file's structure.** `stepAssembly` now gives `tree` (instances as nested), each product's
+   `solids`, `colouredSolids` and `color`, and each instance's `colorOn` (`solid`, or `instance` for an over-riding
+   style). An instance's `parent` is now the node that holds it in the file (the assembly or a group), not its joint
+   parent: the file has no joints, and with D6 the two differ.
+6. **Boxes are the kernel mesh's**, the same mesh `plate_list.assembledMm` reads, so a curved part's box can sit inside
+   the exact one by up to its chord (0.05 mm by default). The proofs compare boxes and a cylinder, which agree to
+   0.01 mm with the read-back; a part whose extreme falls between mesh vertices may not.
+7. **Formats.** STEP (tree, flat and part) and glb, 3MF, OBJ and STL carry `units`, `bboxMm`, `parts`, `minZMm` and
+   `onMinZ`. STEP and glb add `tree` (a glb's is its node tree, the joints as written); a part export has no tree. A glb
+   says `units: "m"` as written, but its boxes are millimetres with Z up, and its `axes` sentence says the root node
+   scales and turns them. STL rows have no colour, and the pose sheet gives `distinctParts` only.
+8. **A part written as more than one solid** is named in `warnings`; `solids` comes from the engine's export reply
+   (`pieceSolids`), counted on the shapes written.
+9. **The window's done line.** The STEP toast keeps its first sentence, which an e2e spec reads ("Saved body.step:
+   2 members (2 parts) as a STEP AP242 assembly."), and adds "Box 0 … 10.0 × 0 … 10.0 × 0 … 10.5 mm, 2 colours." A
+   seated spring is left out of that box: the window holds its print-length mesh, not the length written. A part's own
+   STEP says "Saved base.step: 1 part, 1 colour, box … mm."
+10. **`file_inspect`** answers `units` (the file's own; every number is millimetres, as Open CASCADE converts them),
+    `assembly`, `tree`, `products`, `instances` (`matrix` 4 × 4, `turnDeg` read as `model_place` reads a turn,
+    `moveMm`, `colour`, `colourOn`), `solids` (name, volume, box, colour), `bboxMm`, `minZMm`, `onMinZ`, `colours`,
+    `uncoloured` (the solids with none) and a note. It may run as a background job like `mesh_import`. A file that is not
+    STEP is refused with code `bad-argument` and the plan's sentence.
+11. **STEP colours on import.** `mesh_import {pieces: true}` gives each piece its solid's colour (`stepSolids` now
+    returns `colour` per solid: on its instance, its product or the solid). One object takes the file's only colour,
+    or, when its solids carry several, the colour on the most volume, as the SketchUp read takes the material with the
+    most area; the reply says `colour` and `colourFrom: "file"`. A file with no `COLOUR_RGB` costs no extra read.
+    Separate keeps the part's own colour (milestone 1), not the file's. The window's Add to plate does not fill colours
+    yet: it reads a STEP through another path (`src/app/step-solids.ts`), left for the milestone that brings 3MF colours.

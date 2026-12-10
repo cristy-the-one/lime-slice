@@ -8,7 +8,8 @@
 import { writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
-import { IDENTITY_POSE, seatLift, type Affine } from "../../src/model-space.ts";
+import { IDENTITY_POSE, posedBounds, seatLift, type Affine } from "../../src/model-space.ts";
+import { exportFacts, nodeTreeOf } from "../../src/export-facts.ts";
 import { gotoRequest } from "../../src/model-request.ts";
 import { solidView } from "../../src/modeling/model-calls.ts";
 import { animationRig, type AnimationPart, type AnimationResult, type FrameBearing } from "../../src/pose-anim.ts";
@@ -261,13 +262,16 @@ export async function writePoseAssembly(
     colors.set(member.object, chosen.colour);
     colourFrom.set(member.object, chosen.from);
   }
-  // Each part's colour in the file and where it came from, and the parts on the palette, named once (section 3).
-  const colourReply = {
-    colours: exportAssembly.members.map((member) => ({ object: member.object, name: shownName(this.find(member.object)?.name ?? member.object), colour: colors.get(member.object)!, colourFrom: colourFrom.get(member.object)! })),
-  };
-  const onPalette = input.scope === "part" ? [] : colourReply.colours.filter((row) => row.colourFrom === "palette").map((row) => row.name);
+  // The parts on the palette, named once (section 3). Each part's colour and where it came from is in its `parts` row.
+  const onPalette = input.scope === "part"
+    ? []
+    : exportAssembly.members.filter((member) => colourFrom.get(member.object) === "palette").map((member) => shownName(this.find(member.object)?.name ?? member.object));
   const colourWarning = paletteWarning(onPalette);
-  const colourWarnings = colourWarning ? { warnings: [{ reason: colourWarning }] } : {};
+  const colourWarnings = colourWarning ? [{ reason: colourWarning }] : [];
+  const withWarnings = (reply: Record<string, unknown>) => {
+    const all = [...colourWarnings, ...(Array.isArray(reply.warnings) ? (reply.warnings as { reason: string }[]) : [])];
+    return all.length ? { ...reply, warnings: all } : reply;
+  };
 
   // --- Organic surfaces S4. A mesh export of an assembly with an open sheet stops on it, as the app's pose export does
   // (its MESH_FORMATS); STEP and the pose file carry the sheet as it is.
@@ -302,7 +306,11 @@ export async function writePoseAssembly(
     const distinctParts = typeof res.distinctParts === "number" ? res.distinctParts : exportAssembly.members.length;
     const membersCount = typeof res.solids === "number" ? res.solids : exportAssembly.members.length;
     const bytes = Number(res.bytes ?? 0);
-    return {
+    // Each part as written; a part export (one part in its own frame) shows no tree.
+    const stepParts = (res.parts as Record<string, unknown>[]).map(({ object, name, colour, colourFrom: from, solids, bboxMm, lengthMm }) => ({
+      object, name, colour, colourFrom: from, ...(solids !== undefined ? { solids } : {}), bboxMm, ...(lengthMm !== undefined ? { lengthMm } : {}),
+    }));
+    return withWarnings({
       ok: true,
       path: res.path,
       format: "step",
@@ -312,13 +320,21 @@ export async function writePoseAssembly(
       configuration: label,
       ...frameReply,
       members: membersCount,
-      parts: distinctParts,
+      distinctParts,
+      units: res.units,
+      bboxMm: res.bboxMm,
+      minZMm: res.minZMm,
+      onMinZ: res.onMinZ,
+      parts: stepParts,
+      ...(input.scope === "part" ? {} : { tree: res.tree }),
+      colours: res.colours,
+      ...(res.uncolouredSolids !== undefined ? { uncolouredSolids: res.uncolouredSolids } : {}),
+      ...(res.overridingStyles !== undefined ? { overridingStyles: res.overridingStyles } : {}),
+      ...(Array.isArray(res.warnings) ? { warnings: res.warnings } : {}),
       ...(Array.isArray(res.springs) ? { springs: res.springs } : {}),
       ...(Array.isArray(res.bearings) ? { bearings: res.bearings } : {}),
-      ...colourReply,
-      ...colourWarnings,
       note: `Wrote ${assembly.name} (${label}) as STEP (${stepMode === "flat" ? "flat" : "AP242 assembly tree"}): ${membersCount} members, ${distinctParts} ${distinctParts === 1 ? "part" : "parts"} (${bytes} bytes).${Array.isArray(res.springs) ? springExportNote(this, springExportRowsOf(this, exportAssembly, (id) => poses.get(id))) : ""}`,
-    };
+    });
   }
 
   const outPath = resolveWrite(targetName, ext);
@@ -335,10 +351,10 @@ export async function writePoseAssembly(
   const springs = new SpringSolids(this, new Map());
   try {
     const written = await writePoseFile.call(this, {
-      assembly, exportAssembly, input, meta, format, stlMode, chordMm, config, label, frameReply, outPath, poses, colors, sampledCache, springRows, springs, frameBearings,
+      assembly, exportAssembly, input, meta, format, stlMode, chordMm, config, label, frameReply, outPath, poses, colors, colourFrom, sampledCache, springRows, springs, frameBearings,
     });
-    // The formats that carry colour (glb, 3mf, obj) say which; stl and the pose sheet hold none.
-    return written.ok === true && (format === "glb" || format === "3mf" || format === "obj") ? { ...written, ...colourReply, ...colourWarnings } : written;
+    // The formats that carry colour (glb, 3mf, obj) name the parts on the palette; stl and the pose sheet hold none.
+    return written.ok === true && (format === "glb" || format === "3mf" || format === "obj") ? withWarnings(written) : written;
   } finally {
     await springs.close();
   }
@@ -358,6 +374,7 @@ interface PoseFileJob {
   outPath: string;
   poses: Map<string, Affine>;
   colors: Map<string, string>;
+  colourFrom: Map<string, ColourFrom>;
   sampledCache: { name: string; sampled: AnimationResult; title: string } | null;
   springRows: ReadonlyMap<string, SpringExportRow>;
   springs: SpringSolids;
@@ -439,6 +456,29 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
   const poseProblem = orderedPoseProblem(ordered);
   if (poseProblem) return refuse("bad-placement", poseProblem);
 
+  // What the mesh file holds (docs/plan-kicad-parts.md, section 4): each member's box from the triangles written, at
+  // its pose, in millimetres with Z up (a glb's root node then scales to metres and turns to Y up), and its colour
+  // where the format carries one. A part export is one part in its own frame: no tree to show.
+  const colouredFormat = format === "glb" || format === "3mf" || format === "obj";
+  const facts = exportFacts(ordered.members.map((row) => {
+    const box = posedBounds(ordered.parts[row.partIndex]?.positions ?? new Float32Array(0), row.pose);
+    return {
+      object: row.object,
+      name: row.name,
+      ...(colouredFormat && row.color ? { colour: row.color, colourFrom: job.colourFrom.get(row.object) ?? ("call" as const) } : {}),
+      bboxMm: box ? { min: [...box.min] as [number, number, number], max: [...box.max] as [number, number, number] } : null,
+    };
+  }), format === "glb" ? "m" : "mm");
+  const factsReply = {
+    units: facts.units,
+    bboxMm: facts.bboxMm,
+    minZMm: facts.minZMm,
+    onMinZ: facts.onMinZ,
+    parts: facts.parts,
+    ...(format === "glb" && input.scope !== "part" ? { tree: nodeTreeOf(ordered.assemblyName, ordered.members) } : {}),
+    ...(format === "glb" ? { axes: "The numbers are millimetres with Z up; the file's root node scales them to metres and turns Z up to Y up." } : {}),
+  };
+
   if (format === "pose") {
     const sheetSprings = springRows.size ? poseSheetSprings(springRows.values(), names) : undefined;
     const bytes = encodePoseSheet(ordered, config, sheetSprings, springExportLines(springRows.values(), names));
@@ -452,7 +492,7 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
       configuration: label,
       ...frameReply,
       members: ordered.members.length,
-      parts: ordered.parts.length,
+      distinctParts: ordered.parts.length,
       ...springReply,
       ...bearingReply,
       note: `Wrote ${assembly.name} (${label}) pose sheet: ${ordered.members.length} members (${bytes.byteLength} bytes).${springNote}${springRows.size ? ` ${SPRING_FORCE_NOTE}` : ""}`,
@@ -492,7 +532,8 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
       configuration: label,
       ...frameReply,
       members: ordered.members.length,
-      parts: ordered.parts.length,
+      distinctParts: ordered.parts.length,
+      ...factsReply,
       ...(animInfo ? { animation: animInfo } : {}),
       ...springReply,
       ...bearingReply,
@@ -512,7 +553,8 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
       configuration: label,
       ...frameReply,
       members: ordered.members.length,
-      parts: ordered.parts.length,
+      distinctParts: ordered.parts.length,
+      ...factsReply,
       ...springReply,
       ...bearingReply,
       note: `Wrote ${assembly.name} (${label}) as 3MF assembly: ${ordered.members.length} members, ${ordered.parts.length} ${ordered.parts.length === 1 ? "part" : "parts"} (${bytes.byteLength} bytes).${springNote}`,
@@ -533,7 +575,8 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
       configuration: label,
       ...frameReply,
       members: ordered.members.length,
-      parts: ordered.parts.length,
+      distinctParts: ordered.parts.length,
+      ...factsReply,
       triangles,
       ...springReply,
       ...bearingReply,
@@ -558,7 +601,8 @@ async function writePoseFile(this: Session, job: PoseFileJob): Promise<Record<st
     configuration: label,
     ...frameReply,
     members: ordered.members.length,
-    parts: ordered.parts.length,
+    distinctParts: ordered.parts.length,
+    ...factsReply,
     triangles: out.triangles,
     ...springReply,
     note: `Wrote ${assembly.name} (${label}) as OBJ + MTL: ${ordered.members.length} members, ${out.triangles} triangles (${totalBytes} bytes).${springNote}`,

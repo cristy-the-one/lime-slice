@@ -87,9 +87,13 @@ interface ReadPart {
 async function readSkp(name: string, bytes: ArrayBuffer, wanted: () => boolean, retry: () => void): Promise<{ read: SkpImportReply; parts: ReadPart[] } | null> {
   let cancelled = false;
   let id: number | undefined;
+  let cancelSent = false;
+  // Cancel's click and the poll loop both call this: the engine is asked to cancel the job once, not once each.
   const stop = () => {
     cancelled = true;
-    if (id !== undefined) void engine("cancel", JSON.stringify({ id })).catch(() => undefined);
+    if (id === undefined || cancelSent) return;
+    cancelSent = true;
+    void engine("cancel", JSON.stringify({ id })).catch(() => undefined);
   };
   const toast = pushProgressToast(skpProgressText(name, null), stop);
   try {
