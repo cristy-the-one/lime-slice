@@ -599,6 +599,8 @@ Order: A items first (1, 2, 3, 4), then the B items that cause the A ones (5), t
 
 ## 14. Questions for the owner
 
+**Approved 2026-12-10: all fourteen as recommended** (D1 b, D2 a, D3 the order given, D4 a, D5 b, D6 b, D7 b, D8 c, D9 b, D10 c, D11 b, D12 a, D13 b, D14 b), after the KiCad conventions from the WebKiCad session were folded in.
+
 1. **Colour (D1).** (a) per call only; (b) one stored colour per part; (c) a material library.
    **Recommended: (b)**, and the SketchUp plan's milestone 4 becomes "fill it from the material with the most area".
 2. **Spelling (D2).** (a) `color` in code and file, **colour** in every word read; (b) `colour` everywhere.
