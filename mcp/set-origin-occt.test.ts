@@ -140,7 +140,7 @@ for (const [plane, [u, v, w]] of Object.entries(axes)) {
   for (const row of doc.objects) delete row.brep;
   writeFileSync(String(saved.path), JSON.stringify(doc));
   const firstObj = session.objects.find((row) => row.id === part)!;
-  const ops = (tree: typeof firstObj.tree) => JSON.stringify([...(tree?.nodes.values() ?? [])].map((node) => [node.id, node.op, node.fingerprint]));
+  const ops = (tree: typeof firstObj.tree | undefined) => JSON.stringify([...(tree?.nodes.values() ?? [])].map((node) => [node.id, node.op, node.fingerprint]));
   const second = new Session(loadEngineWorker(root));
   let opened = await second.call("project_open", { path: "set-origin.lime" });
   for (let round = 0; opened.status === "running" && round < 20; round += 1) opened = await second.call("slice_wait", { job: opened.job, timeoutS: 30 });
