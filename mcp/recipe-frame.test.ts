@@ -76,7 +76,7 @@ const crater = [
   "    let (mn, mx) = s.bounds(&p).unwrap();",
   "    let top = [(mn[0] + mx[0]) / 2.0, (mn[1] + mx[1]) / 2.0, mx[2]];",
   "    let before = s.volume(&p).unwrap();",
-  '    let cut = s.apply(&p, ops::boolean("cut", Json::obj().set("primitive", "sphere").set("radius", 3.0), top));',
+  '    let cut = s.apply(&p, ops::boolean_centre("cut", Json::obj().set("primitive", "sphere").set("radius", 3.0), top));',
   "    let after = s.volume(&p).unwrap();",
   '    s.log(&format!("centre {:.3} {:.3} {:.3}", c[0], c[1], c[2]));',
   '    s.log(&format!("top {:.3} {:.3} {:.3}", top[0], top[1], top[2]));',

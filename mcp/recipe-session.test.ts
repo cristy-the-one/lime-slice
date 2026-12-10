@@ -153,7 +153,7 @@ let bar = "";
     "fn main() {",
     "    let mut s = Session::start();",
     "    let p = s.solid_new(ops::cuboid(40.0, 40.0, 10.0)).unwrap();",
-    "    s.apply(&p, ops::boolean(\"cut\", ops::cuboid(10.0, 10.0, 5.0), [-5.0, -5.0, 7.0])).unwrap();",
+    "    s.apply(&p, ops::boolean_corner(\"cut\", ops::cuboid(10.0, 10.0, 5.0), [-5.0, -5.0, 7.0])).unwrap();",
     "    let top = Json::obj().set(\"normal\", [0.0, 0.0, 1.0]).set(\"nearPoint\", [0.0, 0.0, 10.0]);",
     "    let edges = Json::obj().set(\"select\", Json::obj().set(\"onFace\", top).set(\"convex\", true));",
     "    if let Err(e) = s.apply(&p, ops::fillet(edges, 0.5)) {",
