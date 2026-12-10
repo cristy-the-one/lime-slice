@@ -194,13 +194,13 @@ assert.equal(session.find(String(usual.object))?.dontPrint, undefined);
   // Switched on by the person, then edited: it stays on. A seat cut makes no part and switches nothing.
   const kept = String(built.object);
   await run("object_place", { object: kept, dontPrint: false });
-  const edited = await run("model_build", { object: kept, base: b608, ops: [{ kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 30, dz: 2, origin: [0, 0, 5] }] });
+  const edited = await run("model_build", { object: kept, base: b608, ops: [{ kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 30, dz: 2, corner: [0, 0, 5] }] });
   assert.equal(edited.ok, true, JSON.stringify(edited));
   assert.ok(edited.object === kept && !("dontPrint" in edited), JSON.stringify(edited));
   assert.equal(off(kept), false, "an edit leaves the switch alone");
   const housing = String((await run("solid_new", { primitive: "box", dx: 60, dy: 60, dz: 16 })).object);
   const count = shop.objects.length;
-  const cut = await run("model_apply", { object: housing, probe: true, op: { kind: "boolean", op: "cut", ...b608, seat: "press", allowance: 0.1, origin: [0, 0, 9] } });
+  const cut = await run("model_apply", { object: housing, probe: true, op: { kind: "boolean", op: "cut", ...b608, seat: "press", allowance: 0.1, corner: [-11, -11, 9] } });
   assert.equal(cut.ok, true, JSON.stringify(cut));
   assert.ok(shop.objects.length === count && !off(housing));
 

@@ -45,10 +45,10 @@
      "height": 5,
      "kind": "boolean",
      "op": "fuse",
-     "origin": [
+     "centre": [
       0,
       0,
-      11.5
+      14
      ]
     },
     "probe": true
@@ -64,10 +64,10 @@
      "height": 18.5,
      "kind": "boolean",
      "op": "cut",
-     "origin": [
+     "centre": [
       0,
       0,
-      -1
+      8.25
      ]
     },
     "probe": true
@@ -97,10 +97,10 @@
      "height": 2,
      "kind": "boolean",
      "op": "fuse",
-     "origin": [
+     "centre": [
       0,
       0,
-      -2.5
+      -1.5
      ]
     },
     "probe": true
@@ -130,10 +130,10 @@
      "height": 5,
      "kind": "boolean",
      "op": "cut",
-     "origin": [
+     "centre": [
       0,
       0,
-      32
+      34.5
      ]
     },
     "probe": true

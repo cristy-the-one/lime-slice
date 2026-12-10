@@ -65,7 +65,7 @@ const base = await volume();
 
 // Box cuts over the floor's ribs (Z 1.5 to 4, half a millimetre into the floor) that end at the -Y wall.
 for (const [name, y0] of [["on the wall face", -38], ["3 µm into the wall", -38.003], ["6 µm into the wall", -38.006], ["0.3 mm into the wall", -38.3], ["0.3 mm short of the wall", -37.7]] as const) {
-  const op = { kind: "boolean", op: "cut", primitive: "box", origin: [-40, y0, 1.5], dx: 30, dy: 40 - (y0 + 38), dz: 2.5 };
+  const op = { kind: "boolean", op: "cut", primitive: "box", corner: [-40, y0, 1.5], dx: 30, dy: 40 - (y0 + 38), dz: 2.5 };
   const probe = await call("model_probe", { object, op });
   const apply = await call("model_apply", { object, probe: true, op });
   const edges = apply.ok === true ? ((await call("model_check", { object })).edges as Record<string, number> | undefined) : undefined;
@@ -88,9 +88,9 @@ for (const [name, y0] of [["on the wall face", -38], ["3 µm into the wall", -38
 
 // Two blocks on the floor that meet only along a vertical edge: model_probe says what model_apply says.
 {
-  const first = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [20.5, 10.5, 1], dx: 3, dy: 3, dz: 6 } });
+  const first = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [20.5, 10.5, 1], dx: 3, dy: 3, dz: 6 } });
   check("a block stands on the floor", first.ok === true, JSON.stringify(first));
-  const op = { kind: "boolean", op: "fuse", primitive: "box", origin: [23.5, 13.5, 1], dx: 3, dy: 3, dz: 6 };
+  const op = { kind: "boolean", op: "fuse", primitive: "box", corner: [23.5, 13.5, 1], dx: 3, dy: 3, dz: 6 };
   const probe = await call("model_probe", { object, op });
   const apply = await call("model_apply", { object, probe: true, op });
   check("model_probe refuses a block that meets another only along an edge", probe.ok === false && probe.code === "step-guard", JSON.stringify(probe).slice(0, 400));

@@ -91,7 +91,7 @@ const mark = [
   "    let pf = s.pick_face(&p, &f).unwrap();",
   "    let n = pf.normal;",
   "    let at = pf.point;",
-  '    s.apply(&p, ops::boolean("cut", ops::cylinder(1.0, 2.0 * d), [at[0], at[1], at[2] - d])).unwrap();',
+  '    s.apply(&p, ops::boolean_centre("cut", ops::cylinder(1.0, 2.0 * d), [at[0], at[1], at[2]])).unwrap();',
   '    s.done_with(&p, Json::obj().set("face", pf.index).set("normal", n).set("point", at).set("area", pf.outline.area));',
   "}",
   "",
@@ -123,7 +123,7 @@ let stamp = await stampOf(block, "face-mark");
 check("a rule is the default, so the stamp keeps no face", !!stamp && stamp.params.face === undefined, stamp);
 const got = await call("nugget", { action: "get", kind: "plugin", id: "face-mark" });
 const gotFace = ((got.params ?? []) as { name: string; kind: string; default: unknown }[]).find((p) => p.name === "face");
-check("nugget get shows the face parameter and its rule", gotFace?.kind === "face" && JSON.stringify(gotFace.default) === '{"rule":"largest_up"}' && got.api === "1.22", got);
+check("nugget get shows the face parameter and its rule", gotFace?.kind === "face" && JSON.stringify(gotFace.default) === '{"rule":"largest_up"}' && got.api === "1.23", got);
 const found = await call("nugget", { action: "find", query: "face mark" });
 check("nugget find sums it up as a face with its rule", JSON.stringify(found).includes("face face [largest up]"), found);
 

@@ -332,8 +332,8 @@ const BODY = (span: number) => `${USE}fn main() {
   const source = `${USE}fn main() {
     let mut s = Session::start();
     let p = s.solid_new(ops::cuboid(60.0, 20.0, 10.0)).unwrap();
-    let _ = s.apply(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [-12.0, 0.0, -5.0]));
-    let _ = s.apply(&p, ops::boolean("cut", ops::cuboid(4.0, 4.0, 20.0), [12.0, 0.0, -5.0]));
+    let _ = s.apply(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [-12.0, 0.0, -5.0]));
+    let _ = s.apply(&p, ops::boolean_corner("cut", ops::cuboid(4.0, 4.0, 20.0), [12.0, 0.0, -5.0]));
     s.done(&p);
 }
 `;
@@ -351,15 +351,15 @@ const BODY = (span: number) => `${USE}fn main() {
   const source = `${USE}fn main() {
     let mut s = Session::start();
     let p = s.solid_new(ops::cuboid(20.0, 20.0, 10.0)).unwrap();
-    let _ = s.apply(&p, ops::boolean("fuse", ops::cylinder(3.0, 10.0), [0.0, 0.0, 60.0]));
-    let _ = s.apply(&p, ops::boolean("fuse", ops::cuboid(4.0, 4.0, 4.0), [8.0, 8.0, 8.0]));
+    let _ = s.apply(&p, ops::boolean_centre("fuse", ops::cylinder(3.0, 10.0), [0.0, 0.0, 65.0]));
+    let _ = s.apply(&p, ops::boolean_corner("fuse", ops::cuboid(4.0, 4.0, 4.0), [8.0, 8.0, 8.0]));
     s.done_with(&p, Json::obj());
 }
 `;
   const session = new Session(fakeEngine());
   process.env.LIME_MCP_FAKE_OPEN = "1";
   const reply = await callOf(session)("recipe_run", { source, name: "apart-fuse", timeoutS: 120 }).finally(() => { delete process.env.LIME_MCP_FAKE_OPEN; });
-  const at = lineOf(source, "[0.0, 0.0, 60.0]");
+  const at = lineOf(source, "[0.0, 0.0, 65.0]");
   const reason = String(reply.reason ?? "");
   const named = reply.ok === false && reply.code === "recipe-commit"
     && reason.startsWith(`This step was refused earlier on ${String(reply.object)}, so its piece is not in it: line ${at} model_apply (This would add a separate body`)
@@ -376,9 +376,9 @@ const BODY = (span: number) => `${USE}fn main() {
   const source = `${USE}fn main() {
     let mut s = Session::start();
     let p = s.solid_new(ops::cuboid(20.0, 20.0, 10.0)).unwrap();
-    match s.apply(&p, ops::boolean("cut", ops::cuboid(3.0, 3.0, 3.0), [0.0, 0.0, 60.0])) {
+    match s.apply(&p, ops::boolean_corner("cut", ops::cuboid(3.0, 3.0, 3.0), [0.0, 0.0, 60.0])) {
         Ok(_) => {}
-        Err(_) => { s.apply(&p, ops::boolean("cut", ops::cuboid(3.0, 3.0, 3.0), [0.0, 0.0, 9.0])).unwrap(); }
+        Err(_) => { s.apply(&p, ops::boolean_corner("cut", ops::cuboid(3.0, 3.0, 3.0), [0.0, 0.0, 9.0])).unwrap(); }
     }
     s.done_with(&p, Json::obj());
 }

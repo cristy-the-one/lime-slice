@@ -101,13 +101,13 @@ check("and the number patches one of them", third.ok === true, JSON.stringify(th
 
 // probe: true on model_edit {op}: the check and the edit in one call.
 const part = (await call("solid_new", { primitive: "box", dx: 30, dy: 30, dz: 10 })).object as string;
-const holeOp = (d: number) => ({ kind: "boolean", op: "cut", primitive: "cylinder", radius: d / 2, height: 12, origin: [0, 0, -1] });
+const holeOp = (d: number) => ({ kind: "boolean", op: "cut", primitive: "cylinder", radius: d / 2, height: 12, centre: [0, 0, 5] });
 const holed = await call("model_apply", { object: part, op: holeOp(4), probe: true });
 const unprobed = await call("model_edit", { object: part, node: holed.node, op: holeOp(6) });
 check("an edit that was not probed says probe: true", unprobed.ok === false && unprobed.code === "not-probed" && String(unprobed.reason).includes("probe: true"), JSON.stringify(unprobed));
 const editedOp = await call("model_edit", { object: part, node: holed.node, op: holeOp(6), probe: true });
 check("probe: true checks and edits in one call", editedOp.ok === true && typeof editedOp.node === "string", JSON.stringify(editedOp));
-const missed = await call("model_edit", { object: part, node: editedOp.node, op: { ...holeOp(6), origin: [200, 0, -1] }, probe: true });
+const missed = await call("model_edit", { object: part, node: editedOp.node, op: { ...holeOp(6), centre: [200, 0, 5] }, probe: true });
 check("a probe that fails is the refusal, and nothing is edited", missed.ok === false && missed.applied === false && missed.code !== "not-probed", JSON.stringify(missed));
 
 if (failed > 0) {

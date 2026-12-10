@@ -314,6 +314,28 @@ The schema's `origin`, `centre` and `corner` descriptions, the ops guide and `do
 kind, what `centre` is, what `corner` is, and what a stored `origin` meant. The same table fixes today's wrong schema
 line for sphere, ellipsoid and torus.
 
+### As built (milestone 4)
+
+Where the build differs from the text above, or says what the text left open:
+
+- **`centre` is the turn point, not always the middle of the box.** For a box, a wedge and every round kind but a gear
+  and a part the two are the same. A gear's centre is halfway up its thickness, a hub not counted; a part's is the
+  point it turns about on its axis (`partCentreZ`). The table says so per kind.
+- **The gear op keeps `origin`.** `{kind: "gear"}` and `ops::gear(op, gear, thickness, origin)` place a gear by its base
+  centre, its one meaning, and take `centre` and `corner` too. Only `{kind: "boolean"}` refuses a new `origin`;
+  refusing the gear op would have broken every new recipe that uses `ops::gear`, with no builder in its place.
+- **The refusal also covers** `model_define` ops, `model_edit {op}` and `render_view {op}`: each is an op typed new.
+  `model_edit {patch}` and a `model_build {object, params}` rerun change stored ops and keep `origin`.
+- **Recipe API 1.23.** A rerun of a saved run's source keeps `origin` unless its text declares `//! api: 1.23` or later;
+  a stamped run keeps the API its stamp records.
+- **The miss sentence** is the reply's `note`, beside the `reason` the probe already gave ("The tool does not touch the
+  part."), with both boxes in the frame the op was typed in.
+- **`toolMm` of a box with rounded corners** is its unrounded box turned, a little larger than the tool when turned off
+  the axes; a gear's and a part's come from the engine's `toolBox` as planned.
+- **The Boolean card** shows Corner (the default) and Centre. A stored step opens in the place that reads its origin
+  unchanged (a box by Corner, a sphere by Centre, a round kind by Centre, or by Corner when only its Z holds an
+  expression), so a linked number stays linked.
+
 ## 6. Workplane axes in the schema, and named planes (B: item 1.3)
 
 The reply already echoes `u` and `v` (section 1). What is missing is W, the schema's words, and a way to name a plane.

@@ -73,7 +73,7 @@ async function connect(extra: Record<string, string> = {}): Promise<{ client: Cl
   return { client, call };
 }
 
-const bosses = (count: number) => Array.from({ length: count }, (_, i) => ({ kind: "boolean", op: "fuse", primitive: "box", origin: [-9 + i * 2, -2, 19], dx: 2, dy: 2, dz: 3 }));
+const bosses = (count: number) => Array.from({ length: count }, (_, i) => ({ kind: "boolean", op: "fuse", primitive: "box", corner: [-9 + i * 2, -2, 19], dx: 2, dy: 2, dz: 3 }));
 
 const first = await connect();
 const box = await first.call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 });

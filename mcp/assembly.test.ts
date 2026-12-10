@@ -133,7 +133,7 @@ const once = await call("model_place", { object: lid, x: "rimL * 2" });
 check("a free part's expression is read once", once.ok === true && near(once.x, 120) && String(once.note).includes("read once"), JSON.stringify(once));
 
 // --- The part frame keeps a typed step stable when the assembly moves, and refusals name the frame.
-const onHook = { kind: "boolean", op: "fuse", primitive: "box", dx: 2, dy: 2, dz: 2, origin: [0, 0, 7] };
+const onHook = { kind: "boolean", op: "fuse", primitive: "box", dx: 2, dy: 2, dz: 2, corner: [0, 0, 7] };
 const firstProbe = await call("model_probe", { object: hookB, op: onHook });
 check("a step typed in hook B's own frame probes", firstProbe.ok === true, JSON.stringify(firstProbe));
 await call("model_params", { set: { rimL: 90 } });

@@ -24,6 +24,7 @@ import { fontById, isPenFont, isUserFont } from "../../src/modeling/text-fonts.t
 import { apiLevel, bodyHash, isSlug, olderVersions, parsePlugin, pluginsDir, readExtra, readPlugin, type PluginFile, type PluginParam, type PluginTarget } from "../plugins.ts";
 import { splitPluginData } from "../../src/recipe/plugin-data.ts";
 import { apiVerdict, type ApiLevel, type ApiRefusalCode } from "../../src/recipe/api-level.ts";
+import { declaredApi, keepsOrigin, newOriginRefusal, ORIGIN_REFUSAL_RECIPE, ORIGIN_RETIRED_AT } from "../../src/modeling/placement.ts";
 import { fixedReply } from "../line-diff.ts";
 import { lineMap, lineText, locate, resolveIngredients, type KeptIngredient } from "../ingredients.ts";
 import { presetProblem, readPreset } from "../nuggets.ts";
@@ -707,7 +708,14 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     },
     applyOne: (site) => call(site),
   }, unreadKeys(built.unread), { silent: !replaying && maxSteps === undefined && process.env.LIME_RECIPE_QUEUE !== "0", timeLimitS: limits.timeoutS, selected: () => this.selected, signal: meta?.signal });
-  const queued = (site: RecipeCallSite) => queue.call(site, call);
+  // --- docs/plan-kicad-parts.md D8. A boolean placed by origin keeps that meaning in a recipe of an API before
+  // 1.23 (a kept plugin, a stamped run, a saved run's source): such a run is never refused it. A recipe of 1.23 or
+  // later, or a new one that declares no API, gives centre or corner (ops::boolean_centre, ops::boolean_corner).
+  const keepOrigin = keepsOrigin(plugin?.api ?? rebuild?.stamp.api ?? declaredApi(source) ?? (rerun ? `${ORIGIN_RETIRED_AT[0]}.${ORIGIN_RETIRED_AT[1] - 1}` : null));
+  const queued = (site: RecipeCallSite): Promise<RecipeReply> => {
+    const why = keepOrigin ? null : newOriginRefusal(site.tool, site.args, ORIGIN_REFUSAL_RECIPE);
+    return why ? Promise.resolve({ ok: false, error: why }) : queue.call(site, call);
+  };
   const timings = new Map<string, { line: number; tool: string; calls: number; ms: number; sink: KernelSink }>();
   /** The kernel's timing for this run's tree calls (mesh-end.ts); the calls that follow the recipe's end are kept apart. */
   const tap = input.profile === true ? newTap() : null;

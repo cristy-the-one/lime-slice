@@ -58,7 +58,7 @@ check("it says how to cut it instead", /at most 4 sections each/.test(String(sto
 check("it says the histories are built again", stopped.treeLost === true && /The modeler stopped/.test(String(stopped.treeNote)), stopped);
 const after = await call("model_describe", { object: id });
 check("the part is at its step", after.ok === true && Number(after.volumeMm3) === before, { before, after: after.volumeMm3 });
-const next = await call("model_apply", { object: id, op: { kind: "boolean", op: "cut", primitive: "cylinder", radius: 3, height: 60, origin: [10, 10, -10] }, probe: true });
+const next = await call("model_apply", { object: id, op: { kind: "boolean", op: "cut", primitive: "cylinder", radius: 3, height: 60, centre: [10, 10, 20] }, probe: true });
 check("the next edit applies", next.ok === true, next);
 const short = await call("model_apply", { object: id, op: { kind: "loft", op: "cut", sections: [2, 6, 10, 14].map(section) }, probe: true });
 check("a loft of four sections applies", short.ok === true, short);

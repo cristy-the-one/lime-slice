@@ -61,7 +61,7 @@ const ids = (value: Record<string, unknown>) => ((value.objects ?? []) as { obje
   await call("model_commit", { object: good });
   const rings = String((await call("solid_new", { primitive: "box", dx: 10, dy: 10, dz: 10 })).object);
   process.env.LIME_MCP_FAKE_OPEN = "1";
-  const opened = await call("model_apply", { object: rings, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [0, 0, 9], dx: 2, dy: 2, dz: 2 } });
+  const opened = await call("model_apply", { object: rings, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [0, 0, 9], dx: 2, dy: 2, dz: 2 } });
   delete process.env.LIME_MCP_FAKE_OPEN;
   const refused = await call("model_commit", { object: rings });
   check("the open object itself still refuses a commit", opened.ok === true && refused.ok === false && String(refused.reason).includes("open edge"), JSON.stringify(refused));
@@ -78,7 +78,7 @@ const ids = (value: Record<string, unknown>) => ((value.objects ?? []) as { obje
   const session = new Session(fakeEngine());
   const call = (name: string, args: unknown = {}) => session.call(name, args);
   const part = String((await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 })).object);
-  for (const x of [-8, 0, 8]) await call("model_apply", { object: part, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [x, -1, 19], dx: 2, dy: 2, dz: 3 } });
+  for (const x of [-8, 0, 8]) await call("model_apply", { object: part, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [x, -1, 19], dx: 2, dy: 2, dz: 3 } });
   const before = await call("model_history", { object: part, limit: 10 });
   const last = ((before.nodes ?? []) as { id: string; current: boolean }[]).find((row) => row.current)?.id;
   session.flushAutosave();
@@ -103,7 +103,7 @@ const ids = (value: Record<string, unknown>) => ((value.objects ?? []) as { obje
     const call = (name: string, args: unknown = {}) => session.call(name, args);
     const part = String((await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 })).object);
     engine.calls.length = 0;
-    const studs = await call("model_apply", { object: part, op: { kind: "pattern", linear: { step: [4, 0, 0], count: 4 }, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-8, -1, 19], dx: 2, dy: 2, dz: 3 } } });
+    const studs = await call("model_apply", { object: part, op: { kind: "pattern", linear: { step: [4, 0, 0], count: 4 }, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-8, -1, 19], dx: 2, dy: 2, dz: 3 } } });
     const history = await call("model_history", { object: part, limit: 20 });
     const rows = (history.nodes ?? []) as { id: string; label: string; current: boolean }[];
     const groupProbes = engine.calls.filter((name) => name === "probe").length;
@@ -138,13 +138,20 @@ const ids = (value: Record<string, unknown>) => ((value.objects ?? []) as { obje
   const call = (name: string, args: unknown = {}) => session.call(name, args);
   const part = String((await call("solid_new", { primitive: "box", dx: 40, dy: 40, dz: 20 })).object);
   const lying = { kind: "boolean", op: "cut", primitive: "cylinder", radius: 2, height: 10, turn: [0, 90, 0] };
-  const byOrigin = await call("model_probe", { object: part, op: { ...lying, origin: [0, 0, 0] } });
+  // A newly typed origin is refused (docs/plan-kicad-parts.md D8); one an old recipe sends still gets the note, which
+  // turnEcho words for any host.
+  const { turnEcho } = await import("../src/modeling/model-calls.ts");
+  const { primitiveFrom } = await import("../src/modeling/compose.ts");
+  const typedByOrigin = { kind: "boolean", op: "cut", ...(primitiveFrom({ ...lying, origin: [0, 0, 0] }) as object) } as Record<string, unknown>;
+  const byOrigin = turnEcho(typedByOrigin);
   const axis = byOrigin.axis as { base?: number[]; top?: number[] } | undefined;
   check("a turned cylinder by origin echoes its axis from [-5, 0, 5] to [5, 0, 5]", JSON.stringify(axis) === JSON.stringify({ base: [-5, 0, 5], top: [5, 0, 5] }), JSON.stringify(byOrigin));
   check("and says its base is not at origin", String(byOrigin.turnNote).includes("base centre is at [-5, 0, 5]"), JSON.stringify(byOrigin.turnNote));
   const byCentre = await call("model_probe", { object: part, op: { ...lying, centre: [0, 0, 5] } });
   check("the same tool placed by centre has the same axis and no note", JSON.stringify(byCentre.axis) === JSON.stringify(axis) && byCentre.turnNote === undefined && !("centre" in (byCentre.typed as Record<string, unknown>)), JSON.stringify(byCentre));
-  const upright = await call("model_probe", { object: part, op: { ...lying, turn: [0, 0, 0], origin: [0, 0, 0] } });
+  const byCorner = await call("model_probe", { object: part, op: { ...lying, corner: [-2, -2, 0] } });
+  check("and placed by corner too", JSON.stringify(byCorner.axis) === JSON.stringify(axis) && byCorner.turnNote === undefined && !("corner" in (byCorner.typed as Record<string, unknown>)), JSON.stringify(byCorner));
+  const upright = await call("model_probe", { object: part, op: { ...lying, turn: [0, 0, 0], corner: [-2, -2, 0] } });
   check("an unturned tool has no axis echo", upright.axis === undefined && upright.turnNote === undefined, JSON.stringify(upright));
 }
 
@@ -243,7 +250,7 @@ const ids = (value: Record<string, unknown>) => ((value.objects ?? []) as { obje
   const model = info.model as { maxStepsPerCall?: number; stepLimit?: string; maxSteps?: number };
   check("session_info names the limit per call, in a sentence", model.maxStepsPerCall === 400 && String(model.stepLimit).includes("A history has no limit") && model.maxSteps === undefined, JSON.stringify(model));
   const part = String((await call("solid_new", { primitive: "box", dx: 200, dy: 200, dz: 10 })).object);
-  const dot = (y: number) => ({ kind: "pattern", linear: { step: [1, 0, 0], count: 200, step2: [0, 1, 0], count2: 1 }, op: { kind: "boolean", op: "cut", primitive: "box", origin: [-100, y, 9], dx: 0.5, dy: 0.5, dz: 2 } });
+  const dot = (y: number) => ({ kind: "pattern", linear: { step: [1, 0, 0], count: 200, step2: [0, 1, 0], count2: 1 }, op: { kind: "boolean", op: "cut", primitive: "box", corner: [-100, y, 9], dx: 0.5, dy: 0.5, dz: 2 } });
   engine.calls.length = 0;
   const over = await call("model_apply_batch", { object: part, ops: [dot(0), dot(5), dot(10)] });
   check("a batch past 400 steps is refused at the op that passes it", over.ok === false && String((over.failed as { reason?: string } | undefined)?.reason).includes("more than 400 steps") && (over.failed as { index?: number }).index === 2, JSON.stringify(over).slice(0, 300));
@@ -265,7 +272,7 @@ const ids = (value: Record<string, unknown>) => ((value.objects ?? []) as { obje
   const session = new Session(fakeEngine());
   const call = (name: string, args: unknown = {}) => session.call(name, args);
   const part = String((await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 })).object);
-  await call("model_apply", { object: part, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-2, -2, 19], dx: 4, dy: 4, dz: 3, label: "boss" } });
+  await call("model_apply", { object: part, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-2, -2, 19], dx: 4, dy: 4, dz: 3, label: "boss" } });
   const listed = await call("model_apply_batch", { object: part, ops: [{ kind: "fillet", size: 0.5, edges: [{ fromNode: "boss", filter: "convex" }] }] });
   check("edges: [{fromNode, filter}] is taken as the pick", listed.ok === true && listed.applied === 1, JSON.stringify(listed));
   const several = await call("model_probe", { object: part, op: { kind: "fillet", size: 0.5, edges: [{ fromNode: "boss" }, { fromNode: "node_0" }] } });
@@ -310,7 +317,7 @@ const ids = (value: Record<string, unknown>) => ((value.objects ?? []) as { obje
   const session = new Session(fakeEngine());
   const call = (name: string, args: unknown = {}) => session.call(name, args);
   const part = String((await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 })).object);
-  const image = await call("model_apply", { object: part, op: { kind: "mirror", plane: "x", keepOriginal: false, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [6, -1, 19], dx: 2, dy: 2, dz: 3 } } });
+  const image = await call("model_apply", { object: part, op: { kind: "mirror", plane: "x", keepOriginal: false, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [6, -1, 19], dx: 2, dy: 2, dz: 3 } } });
   const obj = session.objects.find((row) => row.id === part)!;
   const steps = (obj.tree?.nodes.get(obj.tree.current)?.op as { steps?: { origin?: number[] }[] } | undefined)?.steps ?? [];
   check("keepOriginal:false applies only the mirror image", image.ok === true && steps.length === 1 && steps[0]?.origin?.[0] === -8, JSON.stringify(steps));
@@ -321,7 +328,7 @@ const ids = (value: Record<string, unknown>) => ((value.objects ?? []) as { obje
   // instead of outrunning the client.
   const first = new Session(fakeEngine());
   const part = String((await first.call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 })).object);
-  for (const x of [-8, 0, 8]) await first.call("model_apply", { object: part, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [x, -1, 19], dx: 2, dy: 2, dz: 3 } });
+  for (const x of [-8, 0, 8]) await first.call("model_apply", { object: part, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [x, -1, 19], dx: 2, dy: 2, dz: 3 } });
   await first.call("model_commit", { object: part });
   const saved = await first.call("project_save", { name: "replays.lime" });
   // As a project saved before version 3: no solid in the engine's own format to start from.

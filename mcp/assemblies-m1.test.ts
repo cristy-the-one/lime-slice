@@ -56,7 +56,7 @@ async function bodyWithHook(): Promise<string> {
   await call("project_create", {});
   const made = await call("solid_new", { primitive: "box", dx: 70, dy: 40, dz: 10 });
   const object = String(made.object);
-  const hook = { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, origin: [10, 5, 5] };
+  const hook = { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, corner: [10, 5, 5] };
   const probed = await call("model_probe", { object, op: hook });
   const applied = await call("model_apply", { object, op: hook });
   check("the hook fuses onto the body", probed.ok === true && applied.ok === true && near(await volume(object), 28108, 0.5), JSON.stringify({ probed, applied }));
@@ -75,9 +75,9 @@ check("the schema no longer says the bed moves at model_commit", !schemaText.inc
   check("model_place names the pose it set", placed.ok === true && placed.pose === "assembled" && placed.frame === "model", JSON.stringify(placed));
   check("and says the print layout is unchanged", String(placed.note).includes("The print layout is unchanged."), String(placed.note));
   check("and gives the part's box in model space", near(placed.assembledMm?.min?.[0], 165) && near(placed.assembledMm?.max?.[0], 235) && near(placed.assembledMm?.max?.[2], 13), JSON.stringify(placed.assembledMm));
-  const refused = await call("model_probe", { object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, origin: [10, 5, 5] } });
+  const refused = await call("model_probe", { object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, corner: [10, 5, 5] } });
   check("in the default frame the same hook is refused after the part moved", refused.ok === false && String(refused.reason).includes("separate body") && Number(refused.gapMm) > 100, JSON.stringify(refused));
-  const typedInModel = await call("model_probe", { object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, origin: [210, 5, 5] } });
+  const typedInModel = await call("model_probe", { object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, corner: [210, 5, 5] } });
   check("and the model-space number is accepted", typedInModel.ok === true, JSON.stringify(typedInModel));
 }
 
@@ -94,13 +94,13 @@ check("the schema no longer says the bed moves at model_commit", !schemaText.inc
   check("plate_list reports the assembled box, turned and moved", near(row.assembledMm?.min[0], 180) && near(row.assembledMm?.max[0], 220) && near(row.assembledMm?.min[1], -5) && near(row.assembledMm?.max[1], 65), JSON.stringify(row.assembledMm));
   check("and the frame", row.frame === "part");
 
-  const wider = { kind: "boolean", op: "fuse", primitive: "box", dx: 8, dy: 6, dz: 8, origin: [10, 5, 5] };
+  const wider = { kind: "boolean", op: "fuse", primitive: "box", dx: 8, dy: 6, dz: 8, corner: [10, 5, 5] };
   const probed = await call("model_probe", { object, op: wider });
   check("the part-frame hook still probes after the move", probed.ok === true, JSON.stringify(probed));
   const edited = await call("model_edit", { object, node: "node_1", op: wider });
   check("model_edit accepts it", edited.ok === true, JSON.stringify(edited));
   check("the edit changed the solid: 8 mm wide hook", near(await volume(object), 28144, 0.5), String(await volume(object)));
-  const second = { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, origin: [-20, 5, 5] };
+  const second = { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, corner: [-20, 5, 5] };
   await call("model_probe", { object, op: second });
   const added = await call("model_apply", { object, op: second });
   check("a second hook applies in the part frame", added.ok === true, JSON.stringify(added));
@@ -110,7 +110,7 @@ check("the schema no longer says the bed moves at model_commit", !schemaText.inc
   // Back to model space: the same numbers are refused again, so the switch is real in both directions.
   const back = await call("model_place", { object, frame: "model" });
   check("frame model switches back and keeps the pose", back.frame === "model" && near(back.x, 200) && near(back.turnZ, 90), JSON.stringify(back));
-  const refused = await call("model_probe", { object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, origin: [30, 5, 5] } });
+  const refused = await call("model_probe", { object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, corner: [30, 5, 5] } });
   check("in model space a number typed from the drawing is refused again", refused.ok === false && String(refused.reason).includes("separate body"), JSON.stringify(refused));
 }
 
@@ -153,7 +153,7 @@ check("the schema no longer says the bed moves at model_commit", !schemaText.inc
   check("the project opens", opened.ok === true, JSON.stringify(opened));
   const back = (await rows())[0]!;
   check("the frame survives the round trip", back.frame === "part" && near(back.assembledMm?.min[0], 85), JSON.stringify(back));
-  const probe = await call("model_probe", { object: back.object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, origin: [10, 5, 5] } });
+  const probe = await call("model_probe", { object: back.object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 6, dy: 6, dz: 8, corner: [10, 5, 5] } });
   check("and a part-frame number still probes on the reopened part", probe.ok === true, JSON.stringify(probe));
   await call("model_place", { object: back.object, frame: "model" });
   await call("project_save", { name: "frame-model.lime" });

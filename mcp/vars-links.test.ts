@@ -81,7 +81,7 @@ const square = [[0, 0], ["w", 0], ["w", "h"], [0, "h"]];
   check("a sweep whose path turns with u keeps u unlinked and says so", !Object.values(bent.op?.exprs ?? {}).some((text) => text.includes("u")) && json(bent.result.notLinked?.map((row: { text: string }) => row.text)) === '["u"]', json([bent.op?.exprs, bent.result.notLinked]));
 }
 {
-  const { op } = await applied({ kind: "boolean", op: "cut", primitive: "box", dx: "w / 4", dy: 6, dz: 6, origin: ["px", "-h / 4", 16] });
+  const { op } = await applied({ kind: "boolean", op: "cut", primitive: "box", dx: "w / 4", dy: 6, dz: 6, corner: ["px", "-h / 4", 16] });
   check("a boolean links its position and size by the panel's fields", json(op?.exprs) === json({ modelX: "px", modelY: "-h / 4", modelDx: "w / 4" }), json(op?.exprs));
   const centred = await applied({ kind: "boolean", op: "cut", primitive: "box", dx: "w / 4", dy: 6, dz: 6, centre: ["px", 0, 18] });
   check("a boolean placed by its centre keeps its links, the corner following the size", json(centred.op?.exprs) === json({ "@origin.0": "-0.5 * (w / 4) + (px)", modelDx: "w / 4" }), json(centred.op?.exprs));
@@ -89,11 +89,11 @@ const square = [[0, 0], ["w", 0], ["w", "h"], [0, "h"]];
   check("whose numbers are in date", at[0] === -11 && !stepOutOfDate(centred.op!, params));
 }
 {
-  const { op } = await applied({ kind: "mirror", plane: "x", op: { kind: "boolean", op: "cut", primitive: "cylinder", radius: "r / 2", height: 5, origin: ["u", 0, 15] } });
+  const { op } = await applied({ kind: "mirror", plane: "x", op: { kind: "boolean", op: "cut", primitive: "cylinder", radius: "r / 2", height: 5, centre: ["u", 0, 17.5] } });
   const steps = op?.kind === "group" ? op.steps : [];
   check("a mirror's copies link one by one", steps.length === 2 && json(steps.map((step) => step.exprs)) === json([{ modelX: "u", modelRadius: "r / 2" }, { "@origin.0": "-(u)", modelRadius: "r / 2" }]), json(steps.map((step) => step.exprs)));
   check("the mirror counts once for u", usedByCount("u", [op!]) === 1);
-  const pattern = await applied({ kind: "pattern", op: { kind: "boolean", op: "cut", primitive: "box", dx: 2, dy: 2, dz: 4, origin: [-30, 0, 16] }, linear: { count: 3, step: ["L", 0, 0] } });
+  const pattern = await applied({ kind: "pattern", op: { kind: "boolean", op: "cut", primitive: "box", dx: 2, dy: 2, dz: 4, corner: [-30, 0, 16] }, linear: { count: 3, step: ["L", 0, 0] } });
   const copies = pattern.op?.kind === "group" ? pattern.op.steps : [];
   check("a pattern's copies follow its step", copies.length === 3 && json(copies.map((step) => step.exprs ?? null)) === json([null, { "@origin.0": "-30 + (L)" }, { "@origin.0": "-30 + 2 * (L)" }]),json(copies.map((step) => step.exprs ?? null)));
 }
@@ -117,21 +117,21 @@ const square = [[0, 0], ["w", 0], ["w", "h"], [0, "h"]];
   const made = await call("solid_new", { primitive: "box", dx: 40, dy: 40, dz: 10 });
   const plane = await call("workplane_set", { object: made.object, source: "global", origin: [0, 0, "t * 2"], turn: [0, 0, 0] });
   check("workplane_set takes an expression", plane.ok === true && json(plane.origin) === "[0,0,6]", json(plane));
-  await call("model_apply", { object: made.object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, origin: ["u", 0, 0] } });
+  await call("model_apply", { object: made.object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, corner: ["u", 0, 0] } });
   const { ops } = await stored(String(made.object));
   check("an op typed on it links to the workplane's expression too", json(ops.at(-1)?.exprs) === json({ modelX: "u", modelZ: "t * 2" }), json(ops.at(-1)?.exprs));
   await call("model_params", { set: { t: 4 } });
-  const probed = await call("model_probe", { object: made.object, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, origin: [0, 0, 0] } });
+  const probed = await call("model_probe", { object: made.object, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, corner: [0, 0, 0] } });
   check("a parameter set moves the workplane: an op typed on it now lands at 8", json((probed.stored as { origin?: number[] } | undefined)?.origin) === "[0,0,8]", json(probed).slice(0, 400));
   await call("model_params", { set: { t: 3 } });
 }
 
 // Item 2: a batch with a `use` keeps every op's links, including those the part made.
-await call("model_define", { name: "peg", params: { pr: 2 }, ops: [{ kind: "boolean", op: "fuse", primitive: "cylinder", radius: "pr", height: 4, origin: [0, "h / 2", 20] }] });
+await call("model_define", { name: "peg", params: { pr: 2 }, ops: [{ kind: "boolean", op: "fuse", primitive: "cylinder", radius: "pr", height: 4, centre: [0, "h / 2", 22] }] });
 {
   const made = await call("solid_new", { primitive: "box", dx: 60, dy: 60, dz: 20 });
   const batch = await call("model_apply_batch", { object: made.object, ops: [
-    { kind: "boolean", op: "cut", primitive: "box", dx: "d", dy: 5, dz: 5, origin: [0, 0, 17] },
+    { kind: "boolean", op: "cut", primitive: "box", dx: "d", dy: 5, dz: 5, corner: [0, 0, 17] },
     { kind: "use", part: "peg", with: { pr: "d / 2" } },
   ] });
   const { ops } = await stored(String(made.object));
@@ -141,12 +141,12 @@ await call("model_define", { name: "peg", params: { pr: 2 }, ops: [{ kind: "bool
 
 // Item 1: model_build links the root and every op.
 {
-  await call("model_define", { name: "stud", params: { pr: 2 }, ops: [{ kind: "boolean", op: "fuse", primitive: "cylinder", radius: "pr", height: 4, origin: [0, "h / 4", "t"] }] });
-  const built = await call("model_build", { base: { primitive: "box", dx: "w", dy: "h", dz: "t" }, ops: [{ kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, origin: ["px", 0, 0] }, { kind: "use", part: "stud", with: { pr: "r / 2" } }] });
+  await call("model_define", { name: "stud", params: { pr: 2 }, ops: [{ kind: "boolean", op: "fuse", primitive: "cylinder", radius: "pr", height: 4, centre: [0, "h / 4", "t + 2"] }] });
+  const built = await call("model_build", { base: { primitive: "box", dx: "w", dy: "h", dz: "t" }, ops: [{ kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, corner: ["px", 0, 0] }, { kind: "use", part: "stud", with: { pr: "r / 2" } }] });
   const { ops, root } = await stored(String(built.object));
   check("model_build builds", built.ok === true, json(built));
   check("its root keeps its base's links", json(root) === json({ "@origin.0": "-0.5 * (w)", "@origin.1": "-0.5 * (h)", modelDx: "w", modelDy: "h", modelDz: "t" }), json(root));
-  check("and each op its own", json(ops.map((op) => op.exprs)) === json([{ modelX: "px" }, { modelY: "h / 4", modelZ: "t", modelRadius: "r / 2" }]), json(ops.map((op) => op.exprs)));
+  check("and each op its own", json(ops.map((op) => op.exprs)) === json([{ modelX: "px" }, { modelY: "h / 4", "@origin.2": "-2 + (t + 2)", modelRadius: "r / 2" }]), json(ops.map((op) => op.exprs)));
   // Item 4: call-level params for project names are for the call only; the others stay with the recipe.
   const once = await call("model_build", { base: { primitive: "box", dx: "w", dy: "q", dz: 5 }, params: { w: 20, q: 8 } });
   check("a call-level w is reported as for this call only", json(once.oneOff) === '["w"]' && typeof once.oneOffNote === "string", json(once));

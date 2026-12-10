@@ -7,7 +7,7 @@ import { probeFromBody, probeKey } from "../../src/model-feasibility.ts";
 import { plateUp, readPartition, storedPartition } from "../partition.ts";
 import { formatMm } from "../../src/model-plane.ts";
 import { gotoRequest, joinOp, probeRequest } from "../../src/model-request.ts";
-import { disjointRefusal, probeEcho, probeVerdict, solidView } from "../../src/modeling/model-calls.ts";
+import { disjointRefusal, engineToolOp, probeEcho, probeVerdict, solidView, withEngineToolMm } from "../../src/modeling/model-calls.ts";
 import { bakeOp, bakeTransition, type BakeContext, type Baked } from "../../src/modeling/bake.ts";
 import { thinWalls } from "../../src/modeling/thin.ts";
 import { splitCheck } from "../../src/modeling/part-reads.ts";
@@ -152,7 +152,21 @@ async function probe(this: Session, obj: PlateObject, raw: unknown, nodeHandleVa
 async function bakeAndProbe(this: Session, obj: PlateObject, tree: ModelTree, at: number, raw: unknown, measure: boolean): Promise<Record<string, unknown>> {
   const baked = this.bake(obj, raw);
   if ("reason" in baked) return refusePartReason(baked.reason, "bad-op");
-  return this.probeBaked(obj, tree, at, baked, measure);
+  return engineToolMm(this, await this.probeBaked(obj, tree, at, baked, measure), baked.typed);
+}
+
+/**
+ * --- docs/plan-kicad-parts.md D8. A gear's or a part's `toolMm` from the engine's own box of the tool (`toolBox`), which
+ * the host cannot compute exactly. A reply without `toolMm`, or an engine that cannot say, keeps what it has.
+ */
+export async function engineToolMm(session: Session, reply: Record<string, unknown>, typed: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const op = "toolMm" in reply ? engineToolOp(typed) : null;
+  if (!op) return reply;
+  try {
+    return withEngineToolMm(reply, await session.treeCall({ call: "toolBox", op }, "boolean"));
+  } catch {
+    return reply;
+  }
 }
 
 /**
@@ -211,8 +225,8 @@ async function probeBaked(this: Session, obj: PlateObject, tree: ModelTree, at: 
     return answer({ ok: true, reason: note.text });
   }
   if (baked.op.kind === "partition") return answer(await this.probePartition(obj, tree, at, baked.op, budgetMs, baked.notes ?? []));
-  const missed = obj.solid ? disjointRefusal(obj.solid.bounds, baked.op) : null;
-  if (missed) return answer({ ok: false, code: "does-not-fit", reason: `${missed.reason}${this.frameWhere(obj)}`, missed: true, frame: obj.frame ?? "model", ...(missed.gapMm > 0 ? { gapMm: missed.gapMm } : {}) });
+  const missed = obj.solid ? disjointRefusal(obj.solid.bounds, baked.op, typedPoseOf(obj)) : null;
+  if (missed) return answer({ ok: false, code: "does-not-fit", reason: `${missed.reason}${this.frameWhere(obj)}`, note: missed.note, missed: true, frame: obj.frame ?? "model", ...(missed.gapMm > 0 ? { gapMm: missed.gapMm } : {}) });
   const blend = (baked.op.kind === "fillet" || baked.op.kind === "chamfer" || baked.op.kind === "transition") && baked.op.edges.length > 1;
   const preview = measure || blend ? (obj.stepTolerance || CHORD) : undefined;
   let reply: Record<string, unknown>;

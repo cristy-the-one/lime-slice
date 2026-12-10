@@ -62,8 +62,8 @@ const unnumbered = (object: string) => {
 };
 
 const plate = { primitive: "box", dx: 120, dy: 80, dz: 8 };
-const hole = { kind: "boolean", op: "cut", primitive: "cylinder", radius: 2, height: 12, origin: [-50, -30, -2] };
-const boss = { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 3, height: 5, origin: [-50, -30, 7] };
+const hole = { kind: "boolean", op: "cut", primitive: "cylinder", radius: 2, height: 12, centre: [-50, -30, 4] };
+const boss = { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 3, height: 5, centre: [-50, -30, 9.5] };
 const slot = { kind: "extrude", op: "cut", origin: [-52, -30, 8], profile: [[0, 0], [6, 0], [7, 4], [6, 8], [0, 8], [-1, 4]], depth: -3 };
 const pocket = { kind: "pocket", face: { normal: [0, 0, 1] }, shape: "rect", from: "centre", at: { u: -45, v: -25 }, width: 10, height: 8, cornerRadius: 2, depth: 3 };
 
@@ -123,13 +123,13 @@ await refused("bosses that stand clear of the part", plate, { kind: "pattern", c
 await refused(
   "slots that cut the plate in two",
   plate,
-  { kind: "pattern", combine: true, op: { kind: "boolean", op: "cut", primitive: "box", origin: [-2, -45, -1], dx: 4, dy: 30, dz: 10 }, linear: { step: [0, 30, 0], count: 3 } },
+  { kind: "pattern", combine: true, op: { kind: "boolean", op: "cut", primitive: "box", corner: [-2, -45, -1], dx: 4, dy: 30, dz: 10 }, linear: { step: [0, 30, 0], count: 3 } },
   (reason) => reason.includes("cut off"),
 );
 await refused(
   "boxes that meet the part only along an edge",
   { primitive: "box", dx: 20, dy: 20, dz: 20 },
-  { kind: "pattern", combine: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-8, -8, 19], dx: 4, dy: 4, dz: 4 }, linear: { step: [4, 4, 0], count: 3 } },
+  { kind: "pattern", combine: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-8, -8, 19], dx: 4, dy: 4, dz: 4 }, linear: { step: [4, 4, 0], count: 3 } },
   (reason) => reason.includes("meet only along an edge"),
 );
 await refused(
@@ -141,7 +141,7 @@ await refused(
 await refused(
   "copies that keep only the overlap",
   plate,
-  { kind: "pattern", combine: true, op: { kind: "boolean", op: "common", primitive: "box", origin: [-55, -35, -1], dx: 100, dy: 60, dz: 10 }, linear: { step: [2, 0, 0], count: 2 } },
+  { kind: "pattern", combine: true, op: { kind: "boolean", op: "common", primitive: "box", corner: [-55, -35, -1], dx: 100, dy: 60, dz: 10 }, linear: { step: [2, 0, 0], count: 2 } },
   (reason) => reason === COMBINE_KIND,
 );
 

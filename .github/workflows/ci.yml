@@ -590,6 +590,9 @@ jobs:
           node --experimental-strip-types mcp/fuse-volume-occt.test.ts
           # Open in Model: a mesh part's flat faces sewn into a solid or a sheet, then edited, undone and refused.
           node --experimental-strip-types mcp/open-mesh-occt.test.ts
+          # One placement rule (docs/plan-kicad-parts.md D8): corner and centre land where the table says for every kind,
+          # toolMm equals the kernel's box of the tool, and a project with origin steps replays byte-identical.
+          node --experimental-strip-types mcp/placement-occt.test.ts
 
   # Auto ribs plans that solve many times (load cases, and later the frequency goal and resin vents), on their own
   # so neither the shared Open CASCADE job nor the folded-shell job runs near its 25 minutes. Same setup as those jobs.

@@ -109,6 +109,10 @@ const primitiveKind = { enum: ["box", "cylinder", "sphere", "ellipsoid", "cone",
 const booleanKind = { enum: ["fuse", "cut", "common"], description: "cut, fuse, common." };
 const BOOLEAN_ALIAS: Record<string, string> = { union: "fuse", subtract: "cut", difference: "cut", intersect: "common", intersection: "common" };
 
+/** --- docs/plan-kicad-parts.md D8. The placement table, per kind: what centre is, and what a stored origin meant. */
+const PLACEMENT_CENTRES = "a box's or a wedge's middle; halfway up the axis of a cylinder, cone, tube, polygon, gear (its thickness, a hub not counted) or part; the centre of a sphere, an ellipsoid or a torus";
+const PLACEMENT_ORIGINS = "a box's or a wedge's min corner; the base centre of a cylinder, cone, tube, polygon, gear or part; the centre of a sphere, an ellipsoid or a torus";
+
 /** The fields every primitive takes, as solid_new names them. */
 const primitiveFields = {
   primitive: primitiveKind,
@@ -163,14 +167,15 @@ const primitiveFields = {
   holeFor: { enum: ["M3", "M4", "M5", "M6", "M8", "M10", "M12", "M16", "M20", "M24", "free"], description: "Plate or L-bracket hole. Default M4. guide {topic:\"ops\", section:\"part\"}." },
   holes: { type: "number", minimum: 0, maximum: 12, description: "Plate holes, or per leg." },
   pitchCircle: { type: "number", minimum: 0, maximum: 200, description: "Plate pitch circle, mm. 0 is the inset rectangle." },
-  origin: { ...vec3, description: "Box min corner, or round base centre, before the turn." },
-  centre: { ...vec3, description: "Turn point: box middle, mid-axis." },
-  turn: { ...vec3, description: "Degrees X, then Y, then Z." },
+  centre: { ...vec3, description: `The tool's centre, the point it turns about: ${PLACEMENT_CENTRES}. Give centre or corner.` },
+  corner: { ...vec3, description: "The min corner of the tool's own box before the turn, the same for every kind: a cylinder of radius 3 at corner [0, 0, 0] stands on its axis at [3, 3, 0]. Give centre or corner." },
+  origin: { ...vec3, description: `Stored steps only: refused when typed new. Its meaning was the kind's: ${PLACEMENT_ORIGINS}. Give centre or corner.` },
+  turn: { ...vec3, description: "Degrees X, then Y, then Z, about centre. The reply's toolMm is the placed tool's world box after the turn." },
 };
 
 /** What solid_new and model_build's base take: a primitive's kind and sizes, stood centred on Z = 0. */
 const solidFields = (() => {
-  const { origin: _origin, centre: _centre, seat: _seat, ...rest } = primitiveFields;
+  const { origin: _origin, centre: _centre, corner: _corner, seat: _seat, ...rest } = primitiveFields;
   return rest;
 })();
 
@@ -1299,9 +1304,10 @@ const gearOp = {
     kind: { const: "gear" },
     op: booleanKind,
     ...gearFields,
+    centre: { ...vec3, description: "Halfway up its thickness on its axis (a hub not counted): the turn point." },
+    corner: { ...vec3, description: "The min corner of its own box (round its tips and hub) before the turn." },
     origin: { ...vec3, description: "Base centre, before the turn." },
-    centre: { ...vec3, description: "Mid-axis: the turn point." },
-    turn: { ...vec3, description: "Degrees X, then Y, then Z." },
+    turn: { ...vec3, description: "Degrees X, then Y, then Z, about centre." },
     label,
   },
 };
@@ -1338,7 +1344,7 @@ export const OP_SUMMARY: Record<string, string> = {
   patch: "patch {boundaries:[{edges|curve, continuity}], guides, points}: fill an opening with a sheet.",
   blendSurface: "blendSurface {a, b, continuity, tensionA, tensionB}: bridge two open edges with a sheet.",
   nurbsSurface: "nurbsSurface {poles, weights, degreeU, degreeV, knots}: an M by N NURBS sheet.",
-  boolean: "boolean {op:cut|fuse|common, primitive, dx, dy, dz | radius, height, origin | centre, turn}.",
+  boolean: "boolean {op:cut|fuse|common, primitive, dx, dy, dz | radius, height, centre | corner, turn}: the reply's toolMm is the placed tool's box.",
   root: "root {primitive, sizes}: a new base solid.",
   join: "join {toolObject, op}: another object's solid as the tool.",
   pocket: "pocket {face | faceIndex, shape, at, width, height, cornerRadius | diameter, depth}: a recess.",
@@ -1411,8 +1417,8 @@ export const FIELD_HINTS: Record<string, string> = {
   length: "Use dx, dy, or dz.",
   depthMm: "Use depth.",
   center: "Use centre.",
-  position: "Use origin (corner or base centre) or centre.",
-  pos: "Use origin or centre.",
+  position: "Use centre (the point it turns about) or corner (the min corner of its box before the turn).",
+  pos: "Use centre or corner.",
   rotation: "Use turn: degrees about X, then Y, then Z.",
   rotate: "Use turn: degrees about X, then Y, then Z.",
   angle: "Use turn: degrees about X, then Y, then Z.",

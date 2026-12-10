@@ -250,7 +250,7 @@ const rolled = await call("model_apply_batch", {
   label: "doomed",
   ops: [
     { kind: "pocket", faceIndex: 5, at: { u: 0, v: -8 }, width: 10, height: 18, depth: 1.5 },
-    { kind: "boolean", op: "cut", primitive: "box", origin: [500, 500, 500], dx: 1, dy: 1, dz: 1 },
+    { kind: "boolean", op: "cut", primitive: "box", corner: [500, 500, 500], dx: 1, dy: 1, dz: 1 },
   ],
 });
 check("a refusal rolls the batch back", rolled.ok === false && rolled.rolledBack === true && (rolled.failed as { index: number }).index === 1 && rolled.node === windows.node, JSON.stringify(rolled));
@@ -259,7 +259,7 @@ const kept = await call("model_apply_batch", {
   onError: "stop",
   ops: [
     { kind: "pocket", faceIndex: 5, at: { u: 0, v: -8 }, width: 10, height: 18, depth: 1.5 },
-    { kind: "boolean", op: "cut", primitive: "box", origin: [500, 500, 500], dx: 1, dy: 1, dz: 1 },
+    { kind: "boolean", op: "cut", primitive: "box", corner: [500, 500, 500], dx: 1, dy: 1, dz: 1 },
   ],
 });
 check("onError stop keeps what applied", kept.ok === false && kept.applied === 1 && kept.rolledBack === undefined, JSON.stringify(kept));
@@ -293,7 +293,7 @@ check("model_params evaluates in order", (params.params as Record<string, number
 const badParam = await call("model_params", { set: { "2bad": 1 } });
 check("a bad parameter name is refused", badParam.ok === false);
 // model_goto restores the step's solid. This cut is typed with parameters; the check is the numbers, not the mesh.
-const exprApply = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", origin: ["half - 25", 1, 1], dx: "wallW / 10", dy: 2, dz: 1 } });
+const exprApply = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", corner: ["half - 25", 1, 1], dx: "wallW / 10", dy: 2, dz: 1 } });
 check("op numbers may be expressions", exprApply.ok === true && JSON.stringify(exprApply.typed).includes("[5,1,1]") && JSON.stringify(exprApply.typed).includes("[6,2,1]"), JSON.stringify(exprApply));
 const badExpr = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", dx: "nope * 2" } });
 check("an unknown name in an op is a refusal", badExpr.ok === false && String(badExpr.reason).includes("nope"), JSON.stringify(badExpr));
@@ -314,7 +314,7 @@ const fountainOps = Array.from({ length: 24 }, (_, i) => ({
   kind: "pattern",
   label: `band ${i + 1}`,
   linear: { step: [0.4, 0, 0], count: i < 13 ? 14 : 13 },
-  op: { kind: "boolean", op: "cut", primitive: "box", origin: [-8, -8, 18], dx: 0.3, dy: 0.3, dz: 0.3 },
+  op: { kind: "boolean", op: "cut", primitive: "box", corner: [-8, -8, 18], dx: 0.3, dy: 0.3, dz: 0.3 },
 }));
 const fountain = await call("model_build", { name: "fountain", base: { primitive: "box", dx: 40, dy: 40, dz: 20 }, ops: fountainOps });
 const fountainHistory = ((await call("model_history", { object: fountain.object, limit: 100 })).nodes as { label: string }[]) ?? [];
@@ -396,7 +396,7 @@ check("a box on a moved part's face workplane is stored as on the part where it 
 {
   const own = new Session(fakeEngine());
   const made = await own.call("solid_new", { primitive: "box", dx: 60, dy: 40, dz: 35 });
-  const away = await own.call("model_apply", { object: made.object, op: { kind: "pattern", op: { kind: "boolean", op: "cut", primitive: "box", origin: [500, 0, 0], dx: 2, dy: 2, dz: 2 }, linear: { step: [10, 0, 0], count: 3 } } });
+  const away = await own.call("model_apply", { object: made.object, op: { kind: "pattern", op: { kind: "boolean", op: "cut", primitive: "box", corner: [500, 0, 0], dx: 2, dy: 2, dz: 2 }, linear: { step: [10, 0, 0], count: 3 } } });
   check("a pattern that misses everywhere is refused", away.ok === false && JSON.stringify(away).includes("None of its 3 steps changes the part."), JSON.stringify(away));
 }
 
@@ -416,7 +416,7 @@ check("a box on a moved part's face workplane is stored as on the part where it 
 {
   const own = new Session(fakeEngine());
   const made = await own.call("solid_new", { primitive: "box", dx: 60, dy: 40, dz: 35 });
-  const cut = { kind: "boolean", op: "cut", primitive: "box", origin: [-25, -15, 30], dx: 2, dy: 2, dz: 6 };
+  const cut = { kind: "boolean", op: "cut", primitive: "box", corner: [-25, -15, 30], dx: 2, dy: 2, dz: 6 };
   const row = await own.call("model_apply", { object: made.object, op: { kind: "pattern", op: cut, linear: { step: [5, 0, 0], count: 3 } } });
   const mirrored = await own.call("model_apply", { object: made.object, op: { kind: "mirror", plane: "x", op: cut } });
   const labels = ((await own.call("model_history", { object: made.object })).nodes as { label: string }[]).map((node) => node.label);

@@ -213,7 +213,7 @@ const h = 6;
 // ===== A cylinder-segment panel: a tube R 80, 2 mm wall, 60 tall, kept for x > 0 and |y| < 40; ribs on its inside. =====
 {
   const object = String((await call("solid_new", { primitive: "tube", radius: 80, innerRadius: 78, height: 60 })).object);
-  const kept = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "common", primitive: "box", origin: [0, -40, -1], dx: 100, dy: 80, dz: 62 } });
+  const kept = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "common", primitive: "box", corner: [0, -40, -1], dx: 100, dy: 80, dz: 62 } });
   check("the cylinder panel is made", kept.ok === true, JSON.stringify(kept).slice(0, 300));
   const R = 78;
   const arc: V3[] = [];
@@ -250,7 +250,7 @@ const h = 6;
 // ===== The room in front of the wall: a lid over half the box, 22 mm over the floor, and a block hanging from it. =====
 {
   const object = await shellBox(120, 80, 30);
-  const lid = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-60, -40, 24], dx: 60, dy: 80, dz: 6 } });
+  const lid = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-60, -40, 24], dx: 60, dy: 80, dz: 6 } });
   check("the lid is fused", lid.ok === true, JSON.stringify(lid).slice(0, 300));
   const H = 25;
   const done = await network("a path too close to a facing wall (the lid)", object, { width: w, height: H, paths: [{ points: [[-58, 0, 2], [58, 0, 2]] }] }, w * (21.5 * 58 + H * 58), 0.01, ["under", "y"]);
@@ -259,8 +259,8 @@ const h = 6;
 }
 {
   const object = await shellBox(120, 80, 30);
-  await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-60, -40, 24], dx: 60, dy: 80, dz: 6 } });
-  const hang = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-30, -5, 3.5], dx: 10, dy: 10, dz: 21 } });
+  await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-60, -40, 24], dx: 60, dy: 80, dz: 6 } });
+  const hang = await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-30, -5, 3.5], dx: 10, dy: 10, dz: 21 } });
   check("a block hangs from the lid 1.5 mm over the floor", hang.ok === true, JSON.stringify(hang).slice(0, 300));
   const done = await network("a stretch with no room is left out (the hanging block)", object, { width: w, height: 25, paths: [{ points: [[-58, 0, 2], [58, 0, 2]] }] }, null, 0, ["under", "y"]);
   const report = (done.ribNet ?? {}) as Reply;
@@ -362,7 +362,7 @@ for (const kind of ["drafted", "tee"] as const) {
   {
     // The cylinder panel, R 78 inside: an arc rib round it and an upright rib up it, square ends (taper 0).
     const object = String((await call("solid_new", { primitive: "tube", radius: 80, innerRadius: 78, height: 60 })).object);
-    await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "common", primitive: "box", origin: [0, -40, -1], dx: 100, dy: 80, dz: 62 } });
+    await call("model_apply", { object, probe: true, op: { kind: "boolean", op: "common", primitive: "box", corner: [0, -40, -1], dx: 100, dy: 80, dz: 62 } });
     const R = 78;
     const arcPts: V3[] = [];
     for (let deg = -25; deg <= 25; deg += 5) arcPts.push([R * Math.cos((deg * Math.PI) / 180), R * Math.sin((deg * Math.PI) / 180), 30]);

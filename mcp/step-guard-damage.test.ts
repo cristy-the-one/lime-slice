@@ -24,7 +24,7 @@ function check(name: string, ok: boolean, detail = "") {
 
 const session = new Session(fakeEngine());
 const extrudeCut = { kind: "extrude", op: "cut", origin: [0, 0, 20], turn: [0, 0, 0], profile: [[-4, -4], [4, -4], [4, 4], [-4, 4]], depth: -2 };
-const boxCut = { kind: "boolean", op: "cut", primitive: "box", origin: [-4, -4, 18], dx: 8, dy: 8, dz: 2 };
+const boxCut = { kind: "boolean", op: "cut", primitive: "box", corner: [-4, -4, 18], dx: 8, dy: 8, dz: 2 };
 const damaged = /^Open CASCADE returned a damaged solid for this step: 5 new edges where pieces meet only along a line, the first at \(/;
 
 {

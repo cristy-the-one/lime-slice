@@ -294,7 +294,7 @@ if (lustFeatures(lust).rewrites) {
     "    let p = s.object().unwrap();",
     "    for i in 0..3 {",
     "        let x = -6.0 + 4.0 * i as f64;",
-    "        s.apply(&p, ops::boolean(\"fuse\", ops::cylinder(1.0, 3.0), [x, 0.0, 10.0])).unwrap();",
+    "        s.apply(&p, ops::boolean_centre(\"fuse\", ops::cylinder(1.0, 3.0), [x, 0.0, 11.5])).unwrap();",
     "    }",
     "    s.done(&p);",
   ]);
@@ -306,7 +306,7 @@ if (lustFeatures(lust).rewrites) {
   const after = (await call("model_history", { object: id })) as Record<string, unknown>;
   check("session: the history is back at its step", JSON.stringify(after.current) === JSON.stringify(before.current), { before: before.current, after: after.current });
 
-  const regret = await call("recipe_run", { source: src(["    let p = s.object().unwrap();", "    let _built = s.apply(&p, ops::boolean(\"fuse\", ops::cylinder(1.0, 3.0), [0.0, 0.0, 10.0])).unwrap();", '    panic!("changed my mind");']), name: "regret", object: id });
+  const regret = await call("recipe_run", { source: src(["    let p = s.object().unwrap();", "    let _built = s.apply(&p, ops::boolean_centre(\"fuse\", ops::cylinder(1.0, 3.0), [0.0, 0.0, 11.5])).unwrap();", '    panic!("changed my mind");']), name: "regret", object: id });
   const back = (await call("model_history", { object: id })) as Record<string, unknown>;
   check("session: a panic after an edit sends the part back", regret.ok === false && regret.line === 6 && (regret.rolledBack as { restored: string[] }).restored[0] === id && JSON.stringify(back.current) === JSON.stringify(before.current), { regret, back: back.current });
 
