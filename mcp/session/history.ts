@@ -37,6 +37,8 @@ import { CHORD, ModelRunaway, type PlateObject, joined, modelSteps, numberNotes,
 import type { Session } from "../session.ts";
 import { NEXT, refuse, refusePartReason } from "../refusals.ts";
 import { partColourOf, type ColourFrom } from "../../src/part-colour.ts";
+import { exportFacts, flatTreeOf, stepTreeOf } from "../../src/export-facts.ts";
+import { stepColourVerdict, stepLengthUnit, stepSolidStyles } from "../../src/step-text.ts";
 
 /** The whole table, in order. The first bad row refuses the set and changes nothing. */
 /** A history step from a handle (node_3), its label, or a composite edit's label (its last step). */
@@ -751,12 +753,12 @@ async function writeAssemblyStep(
   });
   let assemblySpec: import("../../src/model-request.ts").StepAssemblyExport | undefined;
   let distinctParts = held.length;
+  const indexByObject = new Map(held.map((row, idx) => [row.part.id, idx]));
+  const parents = held.map((row) => {
+    const parentId = memberById.get(row.part.id)?.parent ?? null;
+    return parentId !== null ? (indexByObject.get(parentId) ?? -1) : -1;
+  });
   if (!flat) {
-    const indexByObject = new Map(held.map((row, idx) => [row.part.id, idx]));
-    const parents = held.map((row) => {
-      const parentId = memberById.get(row.part.id)?.parent ?? null;
-      return parentId !== null ? (indexByObject.get(parentId) ?? -1) : -1;
-    });
     const partIdByKey = new Map<string, number>();
     const partNames: string[] = [];
     const partIds: number[] = [];
@@ -793,6 +795,19 @@ async function writeAssemblyStep(
   if (!step) return refuse("kernel-refused", typeof reply.error === "string" ? plainModelError(reply.error) : "The assembly was not exported.");
   const path = resolveWrite(name, ".step");
   writeFileSync(path, step);
+  // What the file holds (docs/plan-kicad-parts.md, section 4): each part's box at the pose it was written at, its
+  // solids and its colour; the tree as written; the units and the colour verdict from the file's own text.
+  const pieceSolids = Array.isArray(reply.pieceSolids) ? (reply.pieceSolids as unknown[]) : [];
+  const facts = exportFacts(held.map((row, at) => ({
+    object: row.part.id,
+    name: row.name,
+    colour: colours[at]!.colour,
+    colourFrom: colours[at]!.from,
+    ...(typeof pieceSolids[at] === "number" ? { solids: pieceSolids[at] as number } : {}),
+    bboxMm: this.assembledBox(row.part, poses[at]!, row.spring ? row.spring.length : null),
+  })), "mm");
+  const text = new TextDecoder("latin1").decode(step);
+  const styles = stepSolidStyles(text);
   return {
     ok: true,
     path,
@@ -801,13 +816,22 @@ async function writeAssemblyStep(
     solids: held.length,
     distinctParts,
     step: flat ? "flat" : "tree",
-    parts: held.map((row) => {
+    units: stepLengthUnit(text) ?? facts.units,
+    bboxMm: facts.bboxMm,
+    minZMm: facts.minZMm,
+    onMinZ: facts.onMinZ,
+    parts: facts.parts.map((row, at) => {
+      const own = held[at]!;
       // A seated spring is written at its length here, not as its print-length solid: its length, not that solid's numbers.
-      if (row.spring) return { object: row.part.id, name: row.name, lengthMm: Math.round(row.spring.length * 100) / 100 };
-      const box = this.assembledBox(row.part);
-      return { object: row.part.id, name: row.name, ...(row.part.solid ? { volumeMm3: row.part.solid.volumeMm3 } : {}), ...(box ? { assembledMm: box } : {}) };
+      if (own.spring) return { ...row, lengthMm: Math.round(own.spring.length * 100) / 100 };
+      const box = this.assembledBox(own.part);
+      return { ...row, ...(own.part.solid ? { volumeMm3: own.part.solid.volumeMm3 } : {}), ...(box ? { assembledMm: box } : {}) };
     }),
-    colours: held.map((row, at) => ({ object: row.part.id, name: row.name, colour: colours[at]!.colour, colourFrom: colours[at]!.from })),
+    tree: flat ? flatTreeOf(held) : stepTreeOf(assembly.name, held.map((row, at) => ({ name: row.name, parentIndex: parents[at]! }))),
+    colours: stepColourVerdict(styles),
+    ...(styles.styled < styles.solids ? { uncolouredSolids: styles.solids - styles.styled } : {}),
+    ...(styles.overriding ? { overridingStyles: styles.overriding } : {}),
+    ...(facts.warnings.length ? { warnings: facts.warnings } : {}),
     ...springExportReply(this, springRows),
     ...(bearingMap.size ? { bearings: [...bearingMap].map(([object, b]) => ({ object, name: shownName(this.find(object)?.name ?? object), phase: Math.round(b.phase * 1000) / 1000, cageAngleDeg: Math.round(b.cageAngleDeg * 1000) / 1000 })) } : {}),
     note: (flat
@@ -854,7 +878,31 @@ async function exportStep(this: Session, obj: PlateObject, name: string): Promis
   if (!step) return refuse("kernel-refused", typeof reply.error === "string" ? plainModelError(reply.error) : "The solid was not exported.");
   const path = resolveWrite(name, ".step");
   writeFileSync(path, step);
-  return { ok: true, path, bytes: step.byteLength, ...(obj.color ? { colour: obj.color, colourFrom: "part" } : {}) };
+  // The part in its own frame, as written (docs/plan-kicad-parts.md, section 4).
+  const pieceSolids = Array.isArray(reply.pieceSolids) ? (reply.pieceSolids as unknown[]) : [];
+  const facts = exportFacts([{
+    object: obj.id,
+    name: partStem(obj.name) || "Part",
+    ...(obj.color ? { colour: obj.color, colourFrom: "part" as const } : {}),
+    ...(typeof pieceSolids[0] === "number" ? { solids: pieceSolids[0] as number } : {}),
+    bboxMm: this.assembledBox(obj, IDENTITY_POSE),
+  }], "mm");
+  const text = new TextDecoder("latin1").decode(step);
+  const styles = stepSolidStyles(text);
+  return {
+    ok: true,
+    path,
+    bytes: step.byteLength,
+    ...(obj.color ? { colour: obj.color, colourFrom: "part" } : {}),
+    units: stepLengthUnit(text) ?? facts.units,
+    bboxMm: facts.bboxMm,
+    minZMm: facts.minZMm,
+    onMinZ: facts.onMinZ,
+    parts: facts.parts,
+    colours: stepColourVerdict(styles),
+    ...(styles.styled < styles.solids ? { uncolouredSolids: styles.solids - styles.styled } : {}),
+    ...(facts.warnings.length ? { warnings: facts.warnings } : {}),
+  };
 }
 
 async function measure(this: Session, obj: PlateObject, input: Record<string, unknown>): Promise<Record<string, unknown>> {

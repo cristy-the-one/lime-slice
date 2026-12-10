@@ -91,7 +91,7 @@ await call("model_place", { object: lead, to: body, x: -2.5, y: 0, z: 0, assembl
 await call("model_place", { object: lead2, to: body, x: 2.5, y: 0, z: 0 });
 await call("model_place", { object: cap, to: body, x: 0, y: 0, z: 3.5 });
 const sameColour = await call("export", { scope: "assembly", format: "step", assembly: "Switch", name: "one-colour.step" });
-check("before the second colour, the two leads are one part", sameColour.ok === true && sameColour.members === 4 && sameColour.parts === 3, sameColour);
+check("before the second colour, the two leads are one part", sameColour.ok === true && sameColour.members === 4 && sameColour.distinctParts === 3, sameColour);
 await call("model_place", { object: lead2, colour: "#b87333" });
 
 const members = (await call("plate_list", { limit: 100 })).objects as (Row & { assembly?: string })[];
@@ -102,10 +102,10 @@ check("the cap's palette colour is the one a pose_animate frame draws it in", JS
 const tree = await call("export", { scope: "assembly", format: "step", assembly: "Switch", name: "switch-tree.step" });
 const flat = await call("export", { scope: "assembly", format: "step", assembly: "Switch", step: "flat", name: "switch-flat.step" });
 type ColourRow = { object: string; name: string; colour: string; colourFrom: string };
-const fromOf = (reply: Record<string, unknown>) => Object.fromEntries(((reply.colours ?? []) as ColourRow[]).map((row) => [row.name, [row.colour, row.colourFrom]]));
+const fromOf = (reply: Record<string, unknown>) => Object.fromEntries(((reply.parts ?? []) as ColourRow[]).map((row) => [row.name, [row.colour, row.colourFrom]]));
 const wantFrom = { Body: [want.Body, "part"], "Lead 1": [want["Lead 1"], "part"], "Lead 2": [want["Lead 2"], "part"], Cap: [want.Cap, "palette"] };
 check("the tree export writes 4 members", tree.ok === true && tree.members === 4, tree);
-check("its reply lists each part's colour and where it came from", JSON.stringify(fromOf(tree)) === JSON.stringify(wantFrom), tree.colours);
+check("its reply lists each part's colour and where it came from", JSON.stringify(fromOf(tree)) === JSON.stringify(wantFrom), tree.parts);
 check("and names the part on the palette in a warning", JSON.stringify(tree.warnings ?? []).includes("1 part has no colour and was written in palette colours: Cap."), tree.warnings);
 check("the flat export's reply says the same", flat.ok === true && JSON.stringify(fromOf(flat)) === JSON.stringify(wantFrom), flat);
 

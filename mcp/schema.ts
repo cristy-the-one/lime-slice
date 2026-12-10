@@ -1463,6 +1463,7 @@ export interface ToolSpec {
 
 const READ_ONLY = new Set([
   "guide",
+  "file_inspect",
   "sim_run",
   "sim_field",
   "sim_cancel",
@@ -1595,7 +1596,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "mesh_import",
     description: [
-      "Add an .stl, .3mf, .step, .stp or .skp file to the plate. The reply gives the handle as object. A foreign 3MF does not import that slicer's settings. Files over 256 MiB are refused.",
+      "Add an .stl, .3mf, .step, .stp or .skp file to the plate. The reply gives the handle as object. A foreign 3MF does not import that slicer's settings. Files over 256 MiB are refused. A STEP file's colours fill the parts' colours (model_place {colour}): with pieces each solid's own, as one object its colour (several: the one on the most volume); the reply says colour. To read a file without adding it, file_inspect.",
       "SketchUp files (.skp, SketchUp 3 to 2026, no SketchUp needed): each top-level group or component comes in as its own part, named as in SketchUp, where SketchUp placed it, in millimetres (Pose shows them as drawn; Prepare lays them out clear of each other). Hidden items, items on hidden tags, loose lines, text and images are left out and counted; hiddenTags: true brings tagged items in. Faces that point inward are turned. Open edges stay open: mesh_close_holes closes them. A part that encloses nothing (a lone face, a floor plan) is set to Don't print. pieces: false gives one object. Over 200 parts the file comes in as one object and note says so. The whole add is one plate step: plate_undo takes every part back. A long read answers with a job; slice_wait {job} returns this reply.",
       "SketchUp reply: object (the first part), file, sketchup (the file's version), objects [{object, name, triangles, openEdges, turnedFaces?, dontPrint?, bboxMm}], partsInFile, joined, placedTriangles, turnedFaces, dontPrint (names), leftOut {hidden, hiddenTags, looseLines, backSides, images, textures}, materials, note (what the window's note says).",
       "SketchUp refusals, which change nothing: too-many-triangles (placed and limit: over 5,368,707 placed triangles, counted before any is built), no-faces (lines only), unreadable (damaged or not a SketchUp file), cancelled; and, for every file, file-not-found and bad-path (outside what the server reads, too large, or an extension it does not open).",
@@ -1609,6 +1610,18 @@ export const TOOLS: ToolSpec[] = [
         stepToleranceMm: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "How closely a STEP file's curved faces are meshed. Refused for a SketchUp file." },
         pieces: { type: "boolean", description: "A STEP of several solids: an object per solid (default false). A SketchUp file: an object per part (default true); false gives one object." },
         hiddenTags: { type: "boolean", description: "SketchUp files only: also bring in items on hidden tags (default false)." },
+      },
+    },
+  },
+  {
+    name: "file_inspect",
+    description: "Read what a STEP file holds, in its own coordinates, without adding it to the plate. The reply gives units, assembly, tree (as nested in the file), products [{name, solids, colour}], instances [{name, product, parent, matrix (4 x 4, mm), turnDeg [x, y, z], moveMm, colour, colourOn}], solids [{name, volumeMm3, bboxMm, colour}], bboxMm, minZMm and onMinZ (the seating plane), and colours: \"per solid\" when every solid carries its own STYLED_ITEM colour (what KiCad reads; a solid without one is drawn grey), else \"some solids\" or \"none\", with uncoloured, the solids that have none. colourOn instance means a colour tied to an assembly path (an over-riding style). Every number is in millimetres in the file's own frame, whatever its units. Changes nothing. Other formats are refused: \"file_inspect reads STEP files for now.\"",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["path"],
+      properties: {
+        path: { type: "string", minLength: 1, description: "The .step or .stp file, as mesh_import takes a path." },
       },
     },
   },
@@ -1979,7 +1992,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "export",
-    description: "Write a part, an assembly, or the plate to a file in the workspace. scope is part (the object's own frame), assembly (the current pose, or frame), plate-assembled (every object at its model pose; free parts are top-level members) or plate-print (as the parts lie on the bed). format is step, stl, 3mf, obj, glb or pose, and the scope decides which of those it accepts. A seated spring takes the length its seats give it in scope assembly and plate-assembled (STEP builds the spring at each length; stl, 3mf, obj and glb use the kernel mesh of that build; a glb with an animation holds each spring at its now length in every frame; one closed past its stop is written at its stop and the reply says so; built from its spring numbers, so Model steps after the spring, such as a cut, are left out there with a line), and its print length (free unless typed), with those steps, in scope part and plate-print. The reply lists springs {object, name, lengthMm, stopMm, forceN, blocked}. Overwrites the same name.",
+    description: "Write a part, an assembly, or the plate to a file in the workspace. scope is part (the object's own frame), assembly (the current pose, or frame), plate-assembled (every object at its model pose; free parts are top-level members) or plate-print (as the parts lie on the bed). format is step, stl, 3mf, obj, glb or pose, and the scope decides which of those it accepts. A seated spring takes the length its seats give it in scope assembly and plate-assembled (STEP builds the spring at each length; stl, 3mf, obj and glb use the kernel mesh of that build; a glb with an animation holds each spring at its now length in every frame; one closed past its stop is written at its stop and the reply says so; built from its spring numbers, so Model steps after the spring, such as a cut, are left out there with a line), and its print length (free unless typed), with those steps, in scope part and plate-print. The reply lists springs {object, name, lengthMm, stopMm, forceN, blocked}. Every reply but plate-print says what the file holds, in its own coordinates (design space: turn an assembly by its root in Pose to turn the file): units, bboxMm, parts [{object, name, colour, colourFrom, solids, bboxMm}] (one row a member; colourFrom part, animation, call or palette), distinctParts, minZMm (the seating plane) and onMinZ (the parts standing on it), and for STEP and glb the tree as nested in the file. A STEP tree puts the root and its children directly under the assembly; a member with children deeper down is a \"<member> group\". STEP also says colours: \"per solid\" when every solid carries its own colour (what KiCad reads), else \"some solids\" or \"none\". file_inspect reads a written file back. Overwrites the same name.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

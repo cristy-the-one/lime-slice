@@ -4105,8 +4105,34 @@ gp_Trsf rigid_trsf_from(const double* p, double& out_scale) {
     return trsf;
 }
 
+/// "\x1f#rrggbb" for the first colour found on `first`, then `second`, then the shape's own solids (sRGB), or "" for
+/// none: what `read_step_named` appends to a name, so an import can fill a part's colour (docs/plan-kicad-parts.md D10).
+std::string color_suffix(
+    const Handle(XCAFDoc_ColorTool)& colors,
+    const TDF_Label& first,
+    const TDF_Label& second,
+    const TopoDS_Shape& shape) {
+    Quantity_Color qc;
+    bool found = colors->GetColor(first, XCAFDoc_ColorSurf, qc) || colors->GetColor(first, XCAFDoc_ColorGen, qc) ||
+                 colors->GetColor(second, XCAFDoc_ColorSurf, qc) || colors->GetColor(second, XCAFDoc_ColorGen, qc);
+    for (TopExp_Explorer solid(shape, TopAbs_SOLID); !found && solid.More(); solid.Next()) {
+        found = colors->GetColor(solid.Current(), XCAFDoc_ColorSurf, qc) ||
+                colors->GetColor(solid.Current(), XCAFDoc_ColorGen, qc);
+    }
+    if (!found) return {};
+    double rgb[3] = {0, 0, 0};
+    qc.Values(rgb[0], rgb[1], rgb[2], Quantity_TOC_sRGB);
+    char text[9];
+    std::snprintf(text, sizeof(text), "#%02x%02x%02x",
+                  static_cast<int>(std::lround(std::clamp(rgb[0], 0.0, 1.0) * 255.0)),
+                  static_cast<int>(std::lround(std::clamp(rgb[1], 0.0, 1.0) * 255.0)),
+                  static_cast<int>(std::lround(std::clamp(rgb[2], 0.0, 1.0) * 255.0)));
+    return std::string("\x1f") + text;
+}
+
 void collect_named_assembly_solids(
     const Handle(XCAFDoc_ShapeTool)& shapes,
+    const Handle(XCAFDoc_ColorTool)& colors,
     const TDF_Label& label,
     const TopLoc_Location& parent_loc,
     std::vector<std::pair<std::string, TopoDS_Shape>>& out) {
@@ -4120,17 +4146,18 @@ void collect_named_assembly_solids(
             ref = comp;
         }
         if (shapes->IsAssembly(ref)) {
-            collect_named_assembly_solids(shapes, ref, loc, out);
+            collect_named_assembly_solids(shapes, colors, ref, loc, out);
         } else {
             std::string name = label_name_of(comp);
             if (name.empty()) {
                 name = label_name_of(ref);
             }
             TopoDS_Shape solid = XCAFDoc_ShapeTool::GetShape(ref);
+            const std::string color = color_suffix(colors, comp, ref, solid);
             if (!loc.IsIdentity()) {
                 solid = solid.Moved(loc);
             }
-            out.emplace_back("S" + name, solid);
+            out.emplace_back("S" + name + color, solid);
         }
     }
 }
@@ -4255,6 +4282,11 @@ bool write_step_assembly(
     const TDF_Label root_asm = shapes->NewShape();
     TDataStd_Name::Set(root_asm, TCollection_ExtendedString(assembly_name.c_str(), true));
 
+    // docs/plan-kicad-parts.md D6: a member with children is a sub-assembly product named "<member> group" that holds
+    // an instance of the member itself and its children, so no product name appears twice. The one root of an
+    // assembly is not wrapped: it and its children are direct children of the assembly product, each at its world
+    // placement (the root has no joint, so nothing is lost). Deeper joint chains still nest. With several roots (a
+    // plate written assembled), each root that has children stays a group of its own.
     std::function<void(int, const TDF_Label&, const gp_Trsf&)> add_node =
         [&](int idx, const TDF_Label& parent_asm, const gp_Trsf& parent_world) {
             const gp_Trsf local_trsf = parent_world.Inverted() * worlds[idx];
@@ -4263,21 +4295,31 @@ bool write_step_assembly(
                 const TDF_Label inst = shapes->AddComponent(parent_asm, proto_for_member[idx], local_loc);
                 TDataStd_Name::Set(inst, TCollection_ExtendedString(members[idx].name.c_str(), true));
             } else {
+                const std::string group = members[idx].name + " group";
                 const TDF_Label sub_asm = shapes->NewShape();
-                TDataStd_Name::Set(sub_asm, TCollection_ExtendedString(members[idx].name.c_str(), true));
+                TDataStd_Name::Set(sub_asm, TCollection_ExtendedString(group.c_str(), true));
                 const TDF_Label self_inst = shapes->AddComponent(sub_asm, proto_for_member[idx], TopLoc_Location());
                 TDataStd_Name::Set(self_inst, TCollection_ExtendedString(members[idx].name.c_str(), true));
                 for (int child : children[idx]) {
                     add_node(child, sub_asm, worlds[idx]);
                 }
                 const TDF_Label sub_comp = shapes->AddComponent(parent_asm, sub_asm, local_loc);
-                TDataStd_Name::Set(sub_comp, TCollection_ExtendedString(members[idx].name.c_str(), true));
+                TDataStd_Name::Set(sub_comp, TCollection_ExtendedString(group.c_str(), true));
             }
         };
 
     const gp_Trsf identity;
-    for (int root : roots) {
-        add_node(root, root_asm, identity);
+    if (roots.size() == 1) {
+        const int root = roots.front();
+        const TDF_Label inst = shapes->AddComponent(root_asm, proto_for_member[root], TopLoc_Location(worlds[root]));
+        TDataStd_Name::Set(inst, TCollection_ExtendedString(members[root].name.c_str(), true));
+        for (int child : children[root]) {
+            add_node(child, root_asm, identity);
+        }
+    } else {
+        for (int root : roots) {
+            add_node(root, root_asm, identity);
+        }
     }
     shapes->UpdateAssemblies();
 
@@ -4324,89 +4366,132 @@ std::string read_step_assembly_json(const char* path, std::string& error) {
     const Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(held.document->Main());
     const Handle(XCAFDoc_ColorTool) colors = XCAFDoc_DocumentTool::ColorTool(held.document->Main());
 
-    struct ProductInfo { std::string id; std::string name; };
+    // The file as written: each simple product (a leaf, with its solids and its colour), each placed instance of one
+    // with its world placement, the node that holds it, and where its colour sits (on the product's shape, which a
+    // STEP file writes as a STYLED_ITEM on the solid, or on the instance, an over-riding style), and the tree of
+    // instances as nested in the file. docs/plan-kicad-parts.md D10.
+    struct ProductInfo {
+        std::string id;
+        std::string name;
+        int solids = 0;
+        int colored_solids = 0;
+        bool has_color = false;
+        double color[3] = {0, 0, 0};
+    };
     struct InstanceInfo {
         std::string name;
         std::string parent;
         std::string product_id;
         double pose[12];
         bool has_color = false;
+        bool color_on_instance = false;
         double color[3] = {0, 0, 0};
     };
     std::map<std::string, size_t> product_map;
     std::vector<ProductInfo> products;
     std::vector<InstanceInfo> instances;
+    std::ostringstream tree;
+    tree.imbue(std::locale::classic());
 
     auto entry_of = [](const TDF_Label& label) -> std::string {
         TCollection_AsciiString entry;
         TDF_Tool::Entry(label, entry);
         return entry.ToCString();
     };
-    auto find_color = [&](const TDF_Label& inst, const TDF_Label& ref, double out_rgb[3]) -> bool {
+    auto srgb_of = [](const Quantity_Color& qc, double out_rgb[3]) {
+        double r = 0, g = 0, b = 0;
+        qc.Values(r, g, b, Quantity_TOC_sRGB);
+        out_rgb[0] = r;
+        out_rgb[1] = g;
+        out_rgb[2] = b;
+    };
+    auto label_color = [&](const TDF_Label& label, double out_rgb[3]) -> bool {
         Quantity_Color qc;
-        if (colors->GetColor(inst, XCAFDoc_ColorSurf, qc) ||
-            colors->GetColor(inst, XCAFDoc_ColorGen, qc) ||
-            colors->GetColor(ref, XCAFDoc_ColorSurf, qc) ||
-            colors->GetColor(ref, XCAFDoc_ColorGen, qc)) {
-            double r = 0, g = 0, b = 0;
-            qc.Values(r, g, b, Quantity_TOC_sRGB);
-            out_rgb[0] = r;
-            out_rgb[1] = g;
-            out_rgb[2] = b;
+        if (colors->GetColor(label, XCAFDoc_ColorSurf, qc) || colors->GetColor(label, XCAFDoc_ColorGen, qc)) {
+            srgb_of(qc, out_rgb);
             return true;
         }
         return false;
     };
+    auto shape_color = [&](const TopoDS_Shape& shape, double out_rgb[3]) -> bool {
+        Quantity_Color qc;
+        if (colors->GetColor(shape, XCAFDoc_ColorSurf, qc) || colors->GetColor(shape, XCAFDoc_ColorGen, qc)) {
+            srgb_of(qc, out_rgb);
+            return true;
+        }
+        return false;
+    };
+    // A product read once: its solids, and its colour, on its own shape or on each of its solids.
+    auto product_of = [&](const TDF_Label& ref) -> std::string {
+        const std::string pid = entry_of(ref);
+        if (product_map.find(pid) != product_map.end()) return pid;
+        ProductInfo info;
+        info.id = pid;
+        info.name = label_name_of(ref);
+        info.has_color = label_color(ref, info.color);
+        const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(ref);
+        for (TopExp_Explorer solid(shape, TopAbs_SOLID); solid.More(); solid.Next()) {
+            info.solids += 1;
+            double rgb[3] = {0, 0, 0};
+            if (info.has_color) {
+                info.colored_solids += 1;
+            } else if (shape_color(solid.Current(), rgb)) {
+                info.colored_solids += 1;
+                if (info.colored_solids == 1) std::memcpy(info.color, rgb, sizeof(rgb));
+            }
+        }
+        if (!info.has_color && info.colored_solids > 0) info.has_color = true;
+        product_map[pid] = products.size();
+        products.push_back(info);
+        return pid;
+    };
+    auto add_instance = [&](const std::string& name, const std::string& parent, const TDF_Label& comp,
+                            const TDF_Label& ref, const TopLoc_Location& loc, bool is_component) {
+        InstanceInfo info;
+        info.name = name;
+        info.parent = parent;
+        info.product_id = product_of(ref);
+        const gp_Trsf trsf = loc.Transformation();
+        for (int row = 1; row <= 3; ++row) {
+            for (int col = 1; col <= 3; ++col) {
+                info.pose[(row - 1) * 3 + (col - 1)] = trsf.Value(row, col);
+            }
+        }
+        const gp_XYZ t = trsf.TranslationPart();
+        info.pose[9] = t.X();
+        info.pose[10] = t.Y();
+        info.pose[11] = t.Z();
+        if (is_component && label_color(comp, info.color)) {
+            info.has_color = true;
+            info.color_on_instance = true;
+        } else {
+            const ProductInfo& product = products[product_map[info.product_id]];
+            info.has_color = product.has_color;
+            std::memcpy(info.color, product.color, sizeof(info.color));
+        }
+        instances.push_back(info);
+    };
 
-    std::function<void(const TDF_Label&, const TopLoc_Location&, const std::string&, const std::string&)> walk =
-        [&](const TDF_Label& asm_label, const TopLoc_Location& parent_loc, const std::string& asm_name, const std::string& asm_parent) {
+    std::function<void(const TDF_Label&, const TopLoc_Location&, const std::string&)> walk =
+        [&](const TDF_Label& asm_label, const TopLoc_Location& parent_loc, const std::string& asm_name) {
             NCollection_Sequence<TDF_Label> comps;
             shapes->GetComponents(asm_label, comps);
             for (int i = 1; i <= comps.Length(); ++i) {
                 const TDF_Label comp = comps.Value(i);
-                const TopLoc_Location rel_loc = shapes->GetLocation(comp);
-                const TopLoc_Location loc = parent_loc * rel_loc;
+                const TopLoc_Location loc = parent_loc * shapes->GetLocation(comp);
                 TDF_Label ref;
                 if (!shapes->GetReferredShape(comp, ref)) ref = comp;
                 std::string comp_name = label_name_of(comp);
                 if (comp_name.empty()) comp_name = label_name_of(ref);
+                if (i > 1) tree << ',';
+                tree << "{\"name\":" << escape_json_str(comp_name) << ",\"product\":" << escape_json_str(label_name_of(ref));
                 if (shapes->IsAssembly(ref)) {
-                    walk(ref, loc, comp_name, asm_name);
+                    tree << ",\"children\":[";
+                    walk(ref, loc, comp_name);
+                    tree << "]}";
                 } else {
-                    const std::string pid = entry_of(ref);
-                    if (product_map.find(pid) == product_map.end()) {
-                        product_map[pid] = products.size();
-                        products.push_back({pid, label_name_of(ref)});
-                    }
-                    const gp_Trsf trsf = loc.Transformation();
-                    InstanceInfo info;
-                    info.name = comp_name;
-                    const gp_Trsf rel_trsf = rel_loc.Transformation();
-                    auto is_identity_trsf = [](const gp_Trsf& tr) {
-                        if (tr.Form() == gp_Identity) return true;
-                        if (tr.TranslationPart().Modulus() > 1e-6) return false;
-                        for (int r = 1; r <= 3; ++r) {
-                            for (int c = 1; c <= 3; ++c) {
-                                if (std::abs(tr.Value(r, c) - (r == c ? 1.0 : 0.0)) > 1e-6) return false;
-                            }
-                        }
-                        return true;
-                    };
-                    // A member with children is wrapped in a sub-assembly of the same name holding its own solid
-                    // at identity; report its enclosing assembly/member as its parent in the joint tree.
-                    info.parent = (!asm_parent.empty() && comp_name == asm_name && is_identity_trsf(rel_trsf)) ? asm_parent : asm_name;
-                    info.product_id = pid;
-                    for (int row = 1; row <= 3; ++row) {
-                        for (int col = 1; col <= 3; ++col) {
-                            info.pose[(row - 1) * 3 + (col - 1)] = trsf.Value(row, col);
-                        }
-                    }
-                    const gp_XYZ t = trsf.TranslationPart();
-                    info.pose[9] = t.X();
-                    info.pose[10] = t.Y();
-                    info.pose[11] = t.Z();
-                    info.has_color = find_color(comp, ref, info.color);
-                    instances.push_back(std::move(info));
+                    tree << ",\"instance\":" << instances.size() << '}';
+                    add_instance(comp_name, asm_name, comp, ref, loc, true);
                 }
             }
         };
@@ -4414,35 +4499,41 @@ std::string read_step_assembly_json(const char* path, std::string& error) {
     NCollection_Sequence<TDF_Label> free;
     shapes->GetFreeShapes(free);
     std::string root_name;
+    tree << '[';
     for (int i = 1; i <= free.Length(); ++i) {
         const TDF_Label label = free.Value(i);
+        if (i > 1) tree << ',';
+        const std::string name = label_name_of(label);
+        tree << "{\"name\":" << escape_json_str(name) << ",\"product\":" << escape_json_str(name);
         if (shapes->IsAssembly(label)) {
-            if (root_name.empty()) root_name = label_name_of(label);
-            walk(label, TopLoc_Location(), label_name_of(label), "");
+            if (root_name.empty()) root_name = name;
+            tree << ",\"children\":[";
+            walk(label, TopLoc_Location(), name);
+            tree << "]}";
         } else {
-            const std::string pid = entry_of(label);
-            if (product_map.find(pid) == product_map.end()) {
-                product_map[pid] = products.size();
-                products.push_back({pid, label_name_of(label)});
-            }
-            InstanceInfo info;
-            info.name = label_name_of(label);
-            info.parent = "";
-            info.product_id = pid;
-            double id[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
-            std::memcpy(info.pose, id, sizeof(id));
-            info.has_color = find_color(label, label, info.color);
-            instances.push_back(std::move(info));
+            tree << ",\"instance\":" << instances.size() << '}';
+            add_instance(name, "", label, label, TopLoc_Location(), false);
         }
     }
+    tree << ']';
 
     std::ostringstream js;
     js.imbue(std::locale::classic());
     js.precision(12);
+    auto rgb_json = [&](const double rgb[3]) {
+        js << "[" << rgb[0] << ',' << rgb[1] << ',' << rgb[2] << ']';
+    };
     js << "{\"assemblyName\":" << escape_json_str(root_name) << ",\"products\":[";
     for (size_t i = 0; i < products.size(); ++i) {
         if (i > 0) js << ',';
-        js << "{\"id\":" << escape_json_str(products[i].id) << ",\"name\":" << escape_json_str(products[i].name) << '}';
+        const auto& product = products[i];
+        js << "{\"id\":" << escape_json_str(product.id) << ",\"name\":" << escape_json_str(product.name)
+           << ",\"solids\":" << product.solids << ",\"colouredSolids\":" << product.colored_solids;
+        if (product.has_color) {
+            js << ",\"color\":";
+            rgb_json(product.color);
+        }
+        js << '}';
     }
     js << "],\"instances\":[";
     for (size_t i = 0; i < instances.size(); ++i) {
@@ -4457,11 +4548,13 @@ std::string read_step_assembly_json(const char* path, std::string& error) {
            << inst.pose[6] << ',' << inst.pose[7] << ',' << inst.pose[8]
            << "],\"t\":[" << inst.pose[9] << ',' << inst.pose[10] << ',' << inst.pose[11] << "]}";
         if (inst.has_color) {
-            js << ",\"color\":[" << inst.color[0] << ',' << inst.color[1] << ',' << inst.color[2] << ']';
+            js << ",\"color\":";
+            rgb_json(inst.color);
+            js << ",\"colorOn\":\"" << (inst.color_on_instance ? "instance" : "solid") << '"';
         }
         js << '}';
     }
-    js << "]}";
+    js << "],\"tree\":" << tree.str() << '}';
     return js.str();
 #endif
 }
@@ -4485,20 +4578,23 @@ bool read_step_named(
     XcafDocument held;
     STEPCAFControl_Reader reader;
     reader.SetNameMode(true);
+    reader.SetColorMode(true);
     if (held.document.IsNull() || reader.ReadFile(path) != IFSelect_RetDone ||
         !reader.Transfer(held.document)) {
         error = "Open CASCADE could not read this STEP file";
         return false;
     }
     const Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(held.document->Main());
+    const Handle(XCAFDoc_ColorTool) colors = XCAFDoc_DocumentTool::ColorTool(held.document->Main());
     NCollection_Sequence<TDF_Label> free;
     shapes->GetFreeShapes(free);
     for (int index = 1; index <= free.Length(); ++index) {
         const TDF_Label label = free.Value(index);
         if (shapes->IsAssembly(label)) {
-            collect_named_assembly_solids(shapes, label, TopLoc_Location(), out);
+            collect_named_assembly_solids(shapes, colors, label, TopLoc_Location(), out);
         } else {
-            out.emplace_back("S" + label_name_of(label), XCAFDoc_ShapeTool::GetShape(label));
+            const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(label);
+            out.emplace_back("S" + label_name_of(label) + color_suffix(colors, label, label, shape), shape);
         }
     }
     return true;

@@ -1,11 +1,12 @@
 /** Assembly tools: the common volume of two parts, STEP export of an assembly, and custom-chord tessellation. */
-import { type Affine } from "../../model-space";
+import { posedBounds, seatLift, thenPose, type Affine } from "../../model-space";
+import { boxAndColoursSaid, exportFacts } from "../../export-facts.ts";
 import { decodeSolid } from "../../model-reply";
 import { type NodeId } from "../../model-tree";
 import { gotoRequest, joinOp, newSolidRequest, probeRequest, type StepAssemblyExport } from "../../model-request";
 import { springRootAt, type SpringParams } from "../../model-spring";
 import type { PrimitiveSpec } from "../../model-primitive";
-import { meshTokenOf, modelPoseOf, type PlateObject } from "../../plate";
+import { meshSeat, meshTokenOf, modelPoseOf, type PlateObject } from "../../plate";
 import { livePlate } from "../files";
 import { modelTrees } from "../model-trees";
 import { state } from "../state";
@@ -360,7 +361,16 @@ async function writeAssemblyStep(
   const springText = springRows.size
     ? [` ${SPRING_EXPORT_LINE}`, ...springExportLines(springRows.values(), names).map((line) => ` ${line}`)].join("")
     : "";
-  return { ok: true, message: `Saved ${file}: ${kindText}${springText}`, bytes, fileName: file, members: held.length, parts: distinctParts };
+  // The done line says what the file holds (docs/plan-kicad-parts.md, section 4): its parts, colours and box in the
+  // file's own coordinates, from the plate meshes at the poses written. A seated spring's plate mesh is its print
+  // length, not the length written, so it is left out of the box.
+  const facts = exportFacts(held.map((row) => {
+    const obj = byId.get(row.object);
+    const box = obj && !springRows.has(row.object) ? posedBounds(obj.sourcePos, thenPose(seatLift(meshSeat(obj.bytes) ?? 0), row.pose)) : null;
+    return { object: row.object, name: row.name, colour: row.color, bboxMm: box };
+  }), "mm");
+  const said = boxAndColoursSaid(facts);
+  return { ok: true, message: `Saved ${file}: ${kindText}${said ? ` ${said}` : ""}${springText}`, bytes, fileName: file, members: held.length, parts: distinctParts };
 }
 
 /**

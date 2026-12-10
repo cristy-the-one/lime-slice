@@ -151,8 +151,12 @@ impl Store {
                     .map_err(|err| Failure::Message(err.to_string()))?;
                 let solids = named_solids_of(&bytes).map_err(Failure::Message)?;
                 let mut rows = Vec::with_capacity(solids.len());
-                for (name, solid) in &solids {
+                for read in &solids {
+                    let (name, solid) = (&read.name, &read.shape);
                     let mut row = json!({ "name": name, "volumeMm3": solid.check().volume_mm3, "bounds": solid.bounds() });
+                    if let Some(colour) = &read.colour {
+                        row["colour"] = json!(colour);
+                    }
                     if files {
                         let piece =
                             Shape::step_bytes_of(&[solid.raw()], std::slice::from_ref(name), &[], &[])
@@ -590,8 +594,12 @@ impl Store {
                     self.ensure(key, *node)?;
                 }
                 let mut raw = Vec::with_capacity(all.len());
+                // How many solids each piece writes, for the reply's rows (docs/plan-kicad-parts.md, section 4).
+                let mut piece_solids = Vec::with_capacity(all.len());
                 for (key, node) in &all {
-                    raw.push(doc_in(&mut self.docs, key)?.shape(*node).raw());
+                    let shape = doc_in(&mut self.docs, key)?.shape(*node);
+                    piece_solids.push(shape.counts().0);
+                    raw.push(shape.raw());
                 }
                 let (bytes, part_count) = if let Some(asm) = assembly {
                     if poses.len() != all.len() {
@@ -653,9 +661,10 @@ impl Store {
                 };
                 let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
                 Ok(Answer::Plain(format!(
-                    "{{\"bytesBase64\":\"{encoded}\",\"byteLength\":{},\"format\":\"step\",\"solids\":{},\"parts\":{part_count}}}",
+                    "{{\"bytesBase64\":\"{encoded}\",\"byteLength\":{},\"format\":\"step\",\"solids\":{},\"parts\":{part_count},\"pieceSolids\":{}}}",
                     bytes.len(),
-                    raw.len()
+                    raw.len(),
+                    json!(piece_solids)
                 )))
             }
             Request::Export {
@@ -674,8 +683,9 @@ impl Store {
                     ExportFormat::Brep => "brep",
                 };
                 Ok(Answer::Plain(format!(
-                    "{{\"bytesBase64\":\"{encoded}\",\"byteLength\":{},\"format\":\"{format}\"}}",
-                    bytes.len()
+                    "{{\"bytesBase64\":\"{encoded}\",\"byteLength\":{},\"format\":\"{format}\",\"pieceSolids\":[{}]}}",
+                    bytes.len(),
+                    shape.counts().0
                 )))
             }
         }

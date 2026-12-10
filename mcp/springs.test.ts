@@ -472,7 +472,7 @@ const springExportOpens = (from: number) => engineSeen.opens.slice(from).filter(
   const opensDiff = engineSeen.opens.length;
   const stepDiff = await call("pose_export", { assembly: "Valve train", format: "step", path: join(work, "two-diff.step") });
   assert.equal(stepDiff.ok, true, JSON.stringify(stepDiff));
-  assert.equal(Number(stepDiff.parts), Number(stepSame.parts) + 1, `two spring lengths are two AP242 products (same ${stepSame.parts}, different ${stepDiff.parts})`);
+  assert.equal(Number(stepDiff.distinctParts), Number(stepSame.distinctParts) + 1, `two spring lengths are two AP242 products (same ${stepSame.distinctParts}, different ${stepDiff.distinctParts})`);
   assert.deepEqual(springExportOpens(opensDiff).map((body) => (body.primitive as { printLength?: number }).printLength).sort((a, b) => a! - b!), [16, 21]);
 
   const poseTwo = await call("pose_export", { assembly: "Valve train", format: "pose", path: join(work, "two-pose.json") });
