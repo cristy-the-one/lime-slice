@@ -158,6 +158,20 @@ revolve or a loft section put the profile on that plane (`XY`: U = +X, V = +Y, W
 `YZ`: U = +Y, V = +Z, W = +X; `flip` turns the plane half round V, so U and W reverse). The corpus plugin is
 `mcp/fixtures/plugins/api-1.25-set-origin.rs`.
 
+## Provenance (API 1.26)
+
+A number param can say where its value came from, its tolerance, or that it was guessed (docs/plan-kicad-parts.md D12):
+`s.number("baseH", 3.5).unit("mm").source("catalogue p2").tolerance(-0.6, 0.0).get()` (the tolerance is below, then
+above the value, in the param's unit), or `s.number("standoff", 0.1).estimated().get()`. A param with a source that is
+also marked estimated, or a tolerance whose first number is above its second, ends the run at its `get` with a
+refusal, in describe mode too, so such a plugin is never kept. The plugin header keeps the three fields, the Plugins
+panel marks an estimated field and gives the source and tolerance in its tip, `nugget get` lists them, and
+`recipe_run`'s reply lists every number param the run read with its value and provenance (`params`) whenever one has
+any, and counts the estimated ones in `notes` ("2 of 5 values are estimated: standoff, leadT."). A run tells the host
+each number param it reads on a line that takes no reply; nothing changes in the calls. Project variables take the
+same fields: `model_params {about: {baseH: {source, tolerance, estimated}}}`. The corpus plugin is
+`mcp/fixtures/plugins/api-1.26-provenance.rs`.
+
 ## Part colour (API 1.23)
 
 `Session::colour(&part, "#1c1c1e")` sends `model_place {object: part, colour: "#1c1c1e"}`: a part this run made gets

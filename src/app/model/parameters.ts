@@ -157,5 +157,6 @@ export function bindParameters() {
       void rebuildFromParameters();
     },
     projectId: () => session.projectTitle?.trim() || "",
+    about: (name) => (Object.hasOwn(session.parameterProvenance, name) ? session.parameterProvenance[name]! : null),
   });
 }

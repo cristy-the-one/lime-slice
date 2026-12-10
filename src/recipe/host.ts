@@ -181,6 +181,11 @@ export interface RunOutcome {
   /** Parameters declared after the first call, with their lines: a form drawn before the run could not show them. */
   lateParams?: { name: string; line: number }[];
   /**
+   * The number parameters the run read (recipe API 1.26), each once in the order first read: its declaration, its
+   * provenance (`source`, `tolerance`, `estimated`) and the `value` used (docs/plan-kicad-parts.md D12).
+   */
+  readParams?: Record<string, unknown>[];
+  /**
    * Describe mode (`start.describe`): the parameters in declared order, whether the recipe read its object, and the
    * line of the first call, where describe mode ended.
    */
@@ -318,6 +323,7 @@ export function runRecipe(spawn: RecipeSpawn, start: Record<string, unknown>, ca
   let done: RunOutcome["done"];
   const notes: string[] = [];
   const lateParams: { name: string; line: number }[] = [];
+  const readParams = new Map<string, Record<string, unknown>>();
   const described: NonNullable<RunOutcome["described"]> | undefined = start.describe === true ? { params: [], readObject: false, ended: false } : undefined;
   let queue: Promise<void> = Promise.resolve();
   let child: RecipeProcess | null = null;
@@ -332,7 +338,7 @@ export function runRecipe(spawn: RecipeSpawn, start: Record<string, unknown>, ca
       const lastRefused = refused[refused.length - 1];
       let reason = failure?.reason ?? halted?.reason;
       let line = failure?.line ?? halted?.line;
-      const extra = { ...(notes.length ? { notes } : {}), ...(lateParams.length ? { lateParams } : {}), ...(described ? { described } : {}) };
+      const extra = { ...(notes.length ? { notes } : {}), ...(lateParams.length ? { lateParams } : {}), ...(readParams.size ? { readParams: [...readParams.values()] } : {}), ...(described ? { described } : {}) };
       // Describe mode ends at the first call or at done; a panic after the recipe read its object means it needs one.
       if (described && !failure && (described.ended || (described.readObject && panic))) {
         resolve({ ok: true, calls, refused, exitCode: code, stderr: stderr.slice(-4000), ms: Date.now() - started, ...extra });
@@ -416,6 +422,13 @@ export function runRecipe(spawn: RecipeSpawn, start: Record<string, unknown>, ca
       }
       if (typeof msg.note === "string") {
         if (notes.length < 200) notes.push(msg.note.slice(0, 400));
+        return;
+      }
+      // --- API 1.26. A number param as the run read it, with its provenance; a line that takes no reply.
+      if (msg.param && typeof msg.param === "object" && !Array.isArray(msg.param)) {
+        const row = msg.param as Record<string, unknown>;
+        const name = typeof row.name === "string" ? row.name : "";
+        if (name && (readParams.has(name) || readParams.size < 200)) readParams.set(name, row);
         return;
       }
       if (msg.late_param && typeof msg.late_param === "object") {

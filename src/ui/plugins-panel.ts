@@ -21,6 +21,7 @@ import { askSheet, confirmSheet } from "./ask-sheet";
 import { blockedTip } from "../sketch/reasons";
 import type { PluginFileInfo, PluginParamInfo } from "../plugin-file";
 import { dataSize, elideData } from "../recipe/plugin-data";
+import { provenanceOf, provenanceTip } from "../recipe/provenance";
 import {
   EMPTY_LIBRARY,
   KIND_TITLE,
@@ -672,8 +673,18 @@ function field(param: PluginParamInfo, editable: boolean): HTMLElement {
     });
   }
   const row = el("label", "mh-plugin-field");
-  if (param.help) row.dataset.tip = param.help;
+  // --- docs/plan-kicad-parts.md D12 (recipe API 1.26): an estimated value is marked; the tip says the source and
+  // the tolerance.
+  const about = provenanceTip(provenanceOf(param as unknown as Record<string, unknown>), param.unit);
+  const tip = [param.help ?? "", about].filter(Boolean).join(" ");
+  if (tip) row.dataset.tip = tip;
   const name = Object.assign(el("span", "mh-plugin-name"), { textContent: paramLabel(param) });
+  if (param.estimated === true) {
+    const mark = Object.assign(el("span", "mh-plugin-estimated"), { textContent: "est." });
+    mark.setAttribute("aria-label", "estimated");
+    name.append(" ", mark);
+    row.dataset.estimated = "";
+  } else if (param.source || param.tolerance) row.dataset.sourced = "";
   const value = values.has(param.name) ? values.get(param.name)! : param.default;
   const tail = el("span", "mh-plugin-unit");
   let control: HTMLInputElement | HTMLSelectElement;

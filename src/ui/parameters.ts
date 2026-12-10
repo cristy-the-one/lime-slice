@@ -7,6 +7,7 @@ import { PARAM_NAME } from "../modeling/expr.ts";
 import { appParamMessage, evaluateTable, expressionMentions, isPlainNumber, type ParamTable } from "../modeling/params.ts";
 import { openDock } from "./dock-reveal.ts";
 import { prefs, type Prefs } from "../prefs.ts";
+import { provenanceTip, type Provenance } from "../recipe/provenance.ts";
 
 export interface ParameterHooks {
   table(): ParamTable;
@@ -18,6 +19,8 @@ export interface ParameterHooks {
   rebuild(): void;
   /** Remembers the open state for this project. Empty uses one shared key. */
   projectId?(): string;
+  /** docs/plan-kicad-parts.md D12. Where a parameter's value came from, its tolerance, or that it was guessed. */
+  about?(name: string): Provenance | null;
 }
 
 let hooks: ParameterHooks | null = null;
@@ -290,6 +293,21 @@ function rowView(row: { name: string; text: string }, index: number, count: numb
   actions.append(iconButton("data-param-up", "Move up", index === 0), iconButton("data-param-down", "Move down", index === count - 1), iconButton("data-param-delete", "Delete", false));
   const nameCell = document.createElement("td");
   nameCell.append(name);
+  // --- docs/plan-kicad-parts.md D12. A value set as estimated (model_params {about}) is marked; the row's tip says
+  // the source and the tolerance.
+  const about = row.name ? hooks?.about?.(row.name) ?? null : null;
+  if (about) {
+    const tip = provenanceTip(about);
+    if (tip) tr.dataset.tip = tip;
+    if (about.estimated) {
+      const mark = document.createElement("span");
+      mark.className = "model-param-estimated";
+      mark.textContent = "est.";
+      mark.setAttribute("aria-label", "estimated");
+      nameCell.append(mark);
+      tr.dataset.estimated = "";
+    } else tr.dataset.sourced = "";
+  }
   const valueCell = document.createElement("td");
   valueCell.append(value);
   const error = document.createElement("p");
