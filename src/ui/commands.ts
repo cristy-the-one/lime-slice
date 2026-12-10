@@ -138,7 +138,9 @@ export const COMMANDS: CommandSpec[] = [
   { id: "model-draft", label: "Draft", group: "Model", when: "model", target: "#modelToolDraft", keywords: "taper tilt wall angle mould mold release pull" },
   // --- D2: Shift+S. Inside a sketch Shift+S stays Slot, and X is free in Model. Shift+P is free: design-space move is Pose's M. ---
   { id: "model-scale", label: "Scale solid", group: "Model", keys: ["Shift+S"], when: "model", target: "#modelToolScale", keywords: "factor" },
-  { id: "model-workplane", label: "Workplane", group: "Model", keys: ["Shift+U"], when: "model", target: "#modelToolWorkplane", keywords: "uvw local frame datum face bed origin sketch plane" },
+  { id: "model-workplane", label: "Workplane", group: "Model", keys: ["Shift+U"], when: "model", target: "#modelToolWorkplane", keywords: "uvw local frame datum face bed origin sketch plane xy xz yz flip" },
+  // --- docs/plan-kicad-parts.md D7. No key: a rare act, and every letter near it is taken.
+  { id: "model-set-origin", label: "Set origin", group: "Model", when: "model", target: "#modelToolOrigin", keywords: "origin frame zero datum move turn part frame kicad step export axes" },
   // Check's list is in Prepare. Shift+K opens it from Model and from Prepare. K in Prepare stays Paint seam.
   { id: "model-check", label: "Check", group: "Tools", keys: ["Shift+K"], when: "model-prepare", keywords: "overhang ceiling island thin wall fit printability" },
   { id: "model-view", label: "View", group: "Model", when: "model", target: "#modelLookOpen", keywords: "section colour color bed look" },

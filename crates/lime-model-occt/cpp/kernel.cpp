@@ -6093,6 +6093,53 @@ TopoDS_Shape build_scale(const TopoDS_Shape& current, double factor, std::string
     return builder.Shape();
 }
 
+TopoDS_Shape build_set_origin(const TopoDS_Shape& current, const double point[3], const double turn[3], std::string& error,
+                              const Handle(BRepTools_History)& history) {
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(point[i]) || !std::isfinite(turn[i])) {
+            error = "Set origin takes a point and a turn in numbers";
+            return {};
+        }
+    }
+    const bool moves = std::abs(point[0]) > 1e-12 || std::abs(point[1]) > 1e-12 || std::abs(point[2]) > 1e-12;
+    const bool turns = std::abs(turn[0]) > 1e-12 || std::abs(turn[1]) > 1e-12 || std::abs(turn[2]) > 1e-12;
+    if (!moves && !turns) {
+        error = "Set origin needs a new origin or a turn: 0, 0, 0 with no turn changes nothing";
+        return {};
+    }
+    const double rad = kPi / 180.0;
+    gp_Trsf tx;
+    gp_Trsf ty;
+    gp_Trsf tz;
+    tx.SetRotation(gp::OX(), turn[0] * rad);
+    ty.SetRotation(gp::OY(), turn[1] * rad);
+    tz.SetRotation(gp::OZ(), turn[2] * rad);
+    gp_Trsf shift;
+    shift.SetTranslation(gp_Vec(-point[0], -point[1], -point[2]));
+    // Applied right to left: the move to the new origin first, then the turn about X, Y and Z, as every turn reads.
+    gp_Trsf total = tz;
+    total.Multiply(ty);
+    total.Multiply(tx);
+    total.Multiply(shift);
+    BRepBuilderAPI_Transform builder(current, total, true, false);
+    builder.Build();
+    if (!builder.IsDone() || builder.Shape().IsNull()) {
+        error = "Open CASCADE did not move this solid";
+        return {};
+    }
+    if (!history.IsNull()) {
+        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
+        TopExp::MapShapes(current, TopAbs_FACE, faces);
+        for (int index = 1; index <= faces.Extent(); ++index) {
+            const TopoDS_Shape moved = builder.ModifiedShape(faces(index));
+            if (!moved.IsNull()) {
+                history->AddModified(faces(index), moved);
+            }
+        }
+    }
+    return builder.Shape();
+}
+
 int count_of(const TopoDS_Shape& shape, TopAbs_ShapeEnum kind) {
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> found;
     TopExp::MapShapes(shape, kind, found);

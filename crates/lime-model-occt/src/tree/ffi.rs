@@ -325,6 +325,12 @@ extern "C" {
         factor: f64,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
+    /// Set origin: `p` is the new origin x, y, z, then the turn about X, Y and Z in degrees.
+    pub(super) fn lime_tree_set_origin(
+        from: *const RawShape,
+        p: *const f64,
+        error: *mut *mut c_char,
+    ) -> *mut RawShape;
     pub(super) fn lime_tree_unify(from: *const RawShape, error: *mut *mut c_char) -> *mut RawShape;
     pub(super) fn lime_tree_extrude(
         from: *const RawShape,

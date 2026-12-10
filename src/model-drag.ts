@@ -12,10 +12,10 @@ import { axesOf, framePose, isIdentityFrame, planePoint, workplaneOnFace, type W
 
 export type Vec3 = [number, number, number];
 
-export type ModelTool = "create" | "boolean" | "split" | "fillet" | "chamfer" | "hole" | "shell" | "scale" | "measure" | "place" | "workplane" | "check" | "pushpull" | "pocket" | "boss" | "texture" | "array" | "ribs" | "text" | "pattern" | "mirror" | "draft" | "patch" | "blend" | "sculpt";
+export type ModelTool = "create" | "boolean" | "split" | "fillet" | "chamfer" | "hole" | "shell" | "scale" | "origin" | "measure" | "place" | "workplane" | "check" | "pushpull" | "pocket" | "boss" | "texture" | "array" | "ribs" | "text" | "pattern" | "mirror" | "draft" | "patch" | "blend" | "sculpt";
 
 /** Every tool on the Model toolbar. A tool that is not here has no drag, and the checklist test fails. Place is not one of them: design-space move is Pose's Move, and its dock handles stay behind `handlesFor("place")`. */
-export const MODEL_TOOLS: readonly ModelTool[] = ["create", "boolean", "split", "fillet", "chamfer", "hole", "shell", "scale", "measure", "workplane", "check", "pushpull", "pocket", "boss", "texture", "array", "ribs", "text", "pattern", "mirror", "draft", "patch", "blend", "sculpt"];
+export const MODEL_TOOLS: readonly ModelTool[] = ["create", "boolean", "split", "fillet", "chamfer", "hole", "shell", "scale", "measure", "workplane", "origin", "check", "pushpull", "pocket", "boss", "texture", "array", "ribs", "text", "pattern", "mirror", "draft", "patch", "blend", "sculpt"];
 
 // --- A3 composite features: one drag entry per feature, behind the single Features button. ---
 const FEATURE_DRAG: readonly ModelTool[] = ["pocket", "boss", "texture", "array", "ribs", "text"];
@@ -39,6 +39,8 @@ export const DRAG_FIELDS: Record<ModelTool, readonly string[]> = {
   // --- A2 shell ---
   shell: ["modelShell"],
   scale: ["modelFactor"],
+  // --- docs/plan-kicad-parts.md D7. Set origin: the new origin, in the part's own frame, and the turn about it.
+  origin: ["modelOriginX", "modelOriginY", "modelOriginZ", "modelOriginRx", "modelOriginRy", "modelOriginRz"],
   measure: ["modelAx", "modelAy", "modelAz", "modelBx", "modelBy", "modelBz"],
   place: ["modelPlaceX", "modelPlaceY", "modelPlaceZ", "modelPlaceRx", "modelPlaceRy", "modelPlaceRz"],
   workplane: ["modelWpX", "modelWpY", "modelWpZ", "modelWpRx", "modelWpRy", "modelWpRz"],
@@ -204,6 +206,7 @@ function specsFor(tool: ModelTool | null, ctx: DragContext): Spec[] {
   // --- A2 shell ---
   if (tool === "shell") return shellHandles(ctx);
   if (tool === "scale") return scaleHandles(ctx);
+  if (tool === "origin") return originHandles(ctx);
   if (tool === "measure") return measureHandles(ctx);
   if (tool === "place") return placeHandles(ctx);
   if (tool === "workplane") return workplaneHandles(ctx);
@@ -830,6 +833,19 @@ function scaleHandles(ctx: DragContext): Spec[] {
   const dir = normalize([1, -1, 1]);
   return [
     { id: "factor", kind: "axis", look: "knob", fields: ["modelFactor"], seat: KNOB, dir, rate: 1 / reach, step: 0.1, min: 0.1, max: 20, color: "accent", label: "Factor", unit: "×" },
+  ];
+}
+
+/**
+ * --- docs/plan-kicad-parts.md D7. Set origin: a dot that drops the new origin on the solid under the pointer, and the
+ * three docked rings of its turn. The numbers are the part's own frame.
+ */
+function originHandles(ctx: DragContext): Spec[] {
+  const r = ctx.read;
+  const at: Vec3 = [r("modelOriginX"), r("modelOriginY"), r("modelOriginZ")];
+  return [
+    { id: "origin-point", kind: "surface", look: "dot", fields: ["modelOriginX", "modelOriginY", "modelOriginZ"], seat: onFeature(at), dir: Z, rate: 1, step: 1, color: "accent", label: "New origin", unit: "mm" },
+    ...turnRings(["modelOriginRx", "modelOriginRy", "modelOriginRz"], [r("modelOriginRx"), r("modelOriginRy"), r("modelOriginRz")]),
   ];
 }
 

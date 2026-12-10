@@ -171,3 +171,62 @@ function vec3(value: unknown): Vec3 | null {
   if (!Array.isArray(value) || value.length !== 3 || !value.every((entry) => typeof entry === "number" && Number.isFinite(entry))) return null;
   return [value[0], value[1], value[2]];
 }
+
+/**
+ * --- docs/plan-kicad-parts.md D9. The three named planes, as the plane turn every profile already takes (about X, then
+ * Y, then Z; the turn's columns are U, V and W). `flip` turns the plane half round its V axis: U and W reverse and V stays
+ * up, so a drawing seen from the other side still reads upright, and the frame stays right-handed.
+ *
+ * | plane | U  | V  | W (depth) | turn        | flipped: U, V, W | flipped turn  |
+ * |-------|----|----|-----------|-------------|------------------|---------------|
+ * | XY    | +X | +Y | +Z        | [0, 0, 0]   | −X, +Y, −Z       | [0, 180, 0]   |
+ * | XZ    | +X | +Z | −Y        | [90, 0, 0]  | −X, +Z, +Y       | [90, 0, 180]  |
+ * | YZ    | +Y | +Z | +X        | [90, 0, 90] | −Y, +Z, −X       | [90, 0, −90]  |
+ *
+ * The same axes as the sketch's origin planes (`originFrame` in src/sketch/frame.ts); src/workplane.test.ts holds both to
+ * this table.
+ */
+export type PlaneName = "XY" | "XZ" | "YZ";
+
+export const PLANE_NAMES: readonly PlaneName[] = ["XY", "XZ", "YZ"];
+
+const NAMED_TURNS: Readonly<Record<PlaneName, { turn: Vec3; flipped: Vec3 }>> = {
+  XY: { turn: [0, 0, 0], flipped: [0, 180, 0] },
+  XZ: { turn: [90, 0, 0], flipped: [90, 0, 180] },
+  YZ: { turn: [90, 0, 90], flipped: [90, 0, -90] },
+};
+
+export function isPlaneName(value: unknown): value is PlaneName {
+  return value === "XY" || value === "XZ" || value === "YZ";
+}
+
+/** The plane turn of a named plane, flipped or not. */
+export function namedPlaneTurn(name: PlaneName, flip = false): Vec3 {
+  const row = NAMED_TURNS[name];
+  return [...(flip ? row.flipped : row.turn)];
+}
+
+/** Which named plane a turn is, and whether flipped; null for any other turn. */
+export function planeNameOf(turn: readonly number[]): { plane: PlaneName; flip: boolean } | null {
+  for (const plane of PLANE_NAMES) {
+    for (const flip of [false, true]) {
+      if (namedPlaneTurn(plane, flip).every((value, i) => Math.abs(value - Number(turn[i])) < 1e-9)) return { plane, flip };
+    }
+  }
+  return null;
+}
+
+/**
+ * A plane typed by name: `plane`, with `flip`, in place of `turn`. Undefined when the spec names no plane, else the turn
+ * it stands for, or why it cannot be read: one sentence, and nothing changes.
+ */
+export function readNamedPlane(spec: Record<string, unknown>): { turn: Vec3 } | { reason: string } | undefined {
+  if (spec.plane === undefined) {
+    if (spec.flip !== undefined) return { reason: "flip turns a named plane over: give plane (XY, XZ or YZ) too." };
+    return undefined;
+  }
+  if (!isPlaneName(spec.plane)) return { reason: "plane is XY, XZ or YZ." };
+  if (spec.turn !== undefined) return { reason: "Give plane or turn, not both." };
+  if (spec.flip !== undefined && typeof spec.flip !== "boolean") return { reason: "flip is true or false." };
+  return { turn: namedPlaneTurn(spec.plane, spec.flip === true) };
+}

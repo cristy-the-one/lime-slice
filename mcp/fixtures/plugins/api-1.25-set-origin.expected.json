@@ -1,0 +1,101 @@
+{
+  "run": {},
+  "api": "1.25",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 20,
+        "dy": 10,
+        "dz": 6
+      }
+    },
+    {
+      "tool": "model_apply",
+      "args": {
+        "object": "obj_1",
+        "op": {
+          "kind": "setOrigin",
+          "point": [
+            0,
+            -5,
+            0
+          ],
+          "turn": [
+            0,
+            0,
+            90
+          ]
+        },
+        "probe": true
+      }
+    },
+    {
+      "tool": "model_apply",
+      "args": {
+        "object": "obj_1",
+        "op": {
+          "kind": "extrude",
+          "op": "fuse",
+          "origin": [
+            -2,
+            0,
+            0
+          ],
+          "plane": "XZ",
+          "flip": true,
+          "profile": [
+            [
+              -2,
+              0
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              2,
+              3
+            ],
+            [
+              -2,
+              3
+            ]
+          ],
+          "depth": 1.5
+        },
+        "probe": true
+      }
+    },
+    {
+      "tool": "model_describe",
+      "args": {
+        "object": "obj_1"
+      }
+    },
+    {
+      "tool": "log",
+      "args": {
+        "text": "origin set, tab on XZ flipped"
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-10,-5,0],\"size\":[20,10,6],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null",
+    "{\"kind\":\"setOrigin\",\"point\":[0,-5,0],\"turn\":[0,0,90]}",
+    "{\"kind\":\"extrude\",\"op\":\"fuse\",\"origin\":[-2,0,0],\"turn\":[90,0,180],\"profile\":[[-2,0],[2,0],[2,3],[-2,3]],\"depth\":1.5}"
+  ],
+  "fingerprint": {
+    "volumeMm3": 1200,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "volume": 1200
+  },
+  "log": [
+    "line 20: origin set, tab on XZ flipped"
+  ]
+}

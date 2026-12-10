@@ -136,23 +136,25 @@ export function withEngineToolMm<T extends Record<string, unknown>>(reply: T, bo
 
 const roundAxis = (v: readonly number[]) => v.map((value) => Math.round(value * 1e6) / 1e6 + 0) as [number, number, number];
 
-/** U and V of a plane turn, in the frame the turn was typed in (model space for a reply). */
-export function planeAxes(origin: readonly number[] | undefined, turn: unknown): { u: [number, number, number]; v: [number, number, number] } | null {
+type Axis3 = [number, number, number];
+
+/** U, V and W of a plane turn, in the frame the turn was typed in (model space for a reply). W is the plane's normal, the way a depth runs. */
+export function planeAxes(origin: readonly number[] | undefined, turn: unknown): { u: Axis3; v: Axis3; w: Axis3 } | null {
   if (!Array.isArray(turn) || turn.length < 3 || !turn.slice(0, 3).every((value) => typeof value === "number" && Number.isFinite(value))) return null;
   const at: [number, number, number] = Array.isArray(origin) && origin.length >= 3 && origin.slice(0, 3).every((value) => typeof value === "number" && Number.isFinite(value))
     ? [Number(origin[0]), Number(origin[1]), Number(origin[2])]
     : [0, 0, 0];
   const plane: Workplane = { source: "face", origin: at, turn: [Number(turn[0]), Number(turn[1]), Number(turn[2])] };
-  const [u, v] = axesOf(plane);
-  return { u: roundAxis(u), v: roundAxis(v) };
+  const [u, v, w] = axesOf(plane);
+  return { u: roundAxis(u), v: roundAxis(v), w: roundAxis(w) };
 }
 
 /**
- * The U and V axes of every plane turn an op carries, in model space. One plane is `u` and `v`. Several sections are
- * `planes`, in section order, and only the sections that named a turn.
+ * The U, V and W axes of every plane turn an op carries, in model space. One plane is `u`, `v` and `w`. Several
+ * sections are `planes`, in section order, and only the sections that named a turn.
  */
 export function planeAxesEcho(typed: Record<string, unknown>): Record<string, unknown> {
-  const planes: { u: [number, number, number]; v: [number, number, number] }[] = [];
+  const planes: { u: Axis3; v: Axis3; w: Axis3 }[] = [];
   if (typed.kind === "extrude" || typed.kind === "revolve") {
     const row = planeAxes(typed.origin as number[] | undefined, typed.turn);
     if (row) planes.push(row);
@@ -169,7 +171,7 @@ export function planeAxesEcho(typed: Record<string, unknown>): Record<string, un
     if (row) planes.push(row);
   }
   if (planes.length === 0) return {};
-  if (planes.length === 1) return { u: planes[0]!.u, v: planes[0]!.v };
+  if (planes.length === 1) return { u: planes[0]!.u, v: planes[0]!.v, w: planes[0]!.w };
   return { planes };
 }
 

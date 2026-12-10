@@ -2191,6 +2191,28 @@ LimeShape* lime_tree_scale(const LimeShape* from, double factor, char** error) {
     }
 }
 
+/// Set origin (docs/plan-kicad-parts.md D7): `p` is the new origin x, y, z and the turn about X, Y and Z in degrees. The
+/// shape is moved, not changed: its volume is the parent's, and each face keeps its parent's lineage.
+LimeShape* lime_tree_set_origin(const LimeShape* from, const double* p, char** error) {
+    try {
+        LIME_CATCH_FAULTS;
+        std::string message;
+        Handle(BRepTools_History) history = new BRepTools_History();
+        const TopoDS_Shape moved = build_set_origin(from->held.shape, p, p + 3, message, history);
+        if (moved.IsNull()) {
+            set_error(error, message);
+            return nullptr;
+        }
+        return adopt(moved, from->held.volume, "Open CASCADE did not move this solid", error, from, history).release();
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
 /// Faces and edges the earlier steps left on one surface or curve become one (ShapeUpgrade_UnifySameDomain), so a fillet or
 /// chamfer can cross the old seam. The face history runs through it: a merged face keeps the first parent face's node.
 LimeShape* lime_tree_unify(const LimeShape* from, char** error) {

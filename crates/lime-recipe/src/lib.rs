@@ -488,7 +488,12 @@ pub struct Part {
 /// API, or one that declares none, is refused a boolean placed by `origin`, which means a box's corner but a sphere's
 /// centre; `ops::boolean` stays, the old form, and keeps that meaning in a recipe of an earlier API. `ops::gear` keeps
 /// its origin, the gear's base centre.
-pub const API: (u32, u32) = (1, 24);
+/// 1.25: set origin (docs/plan-kicad-parts.md D7). `ops::set_origin(point, turn)` is the Model step that moves and
+/// turns a part inside its own frame: `point` becomes 0, 0, 0, then the part turns by `turn` (degrees about X, then Y,
+/// then Z). The shape does not change. It is refused on a member of an assembly, so a recipe sets a part's origin
+/// before it attaches the part. Named planes (`plane: "XY" | "XZ" | "YZ"`, `flip`) on extrude, revolve and loft
+/// sections are host fields, sent with `.set`, and need no new builder.
+pub const API: (u32, u32) = (1, 25);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1882,6 +1887,13 @@ pub mod ops {
             Some(row) if row.rolling != "ball" => part.set("rolling", row.rolling.as_str()),
             _ => part,
         }
+    }
+
+    /// Set origin (API 1.25): the part moves and turns inside its own frame. `point` (part frame) becomes 0, 0, 0, then
+    /// the part turns by `turn`, degrees about X, then Y, then Z, about that new origin. Its shape, volume and face
+    /// numbers stay. Refused on a member of an assembly: set the origin before the part is attached.
+    pub fn set_origin(point: [f64; 3], turn: [f64; 3]) -> Json {
+        Json::obj().set("kind", "setOrigin").set("point", point).set("turn", turn)
     }
 
     /// A through hole of `diameter` mm from `origin` along `axis` (part frame).
@@ -7562,6 +7574,15 @@ mod tests {
         );
     }
 
+    /// API 1.25 (docs/plan-kicad-parts.md D7): set origin sends its point and its turn, as the host's op spells them.
+    #[test]
+    fn ops_set_origin_sends_point_and_turn() {
+        assert_eq!(
+            ops::set_origin([10.0, 5.0, 0.0], [0.0, 0.0, 90.0]).to_string(),
+            r#"{"kind":"setOrigin","point":[10,5,0],"turn":[0,0,90]}"#
+        );
+    }
+
     #[test]
     fn writes_and_reads_back() {
         let v = Json::obj()
@@ -7636,7 +7657,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 24));
+        assert_eq!(API, (1, 25));
     }
 
     #[test]

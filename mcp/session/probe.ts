@@ -8,11 +8,12 @@ import { plateUp, readPartition, storedPartition } from "../partition.ts";
 import { formatMm } from "../../src/model-plane.ts";
 import { gotoRequest, joinOp, probeRequest } from "../../src/model-request.ts";
 import { disjointRefusal, engineToolOp, probeEcho, probeVerdict, solidView, withEngineToolMm } from "../../src/modeling/model-calls.ts";
-import { bakeOp, bakeTransition, type BakeContext, type Baked } from "../../src/modeling/bake.ts";
+import { bakeOp, bakeTransition, SET_ORIGIN_FITS, type BakeContext, type Baked } from "../../src/modeling/bake.ts";
 import { thinWalls } from "../../src/modeling/thin.ts";
 import { splitCheck } from "../../src/modeling/part-reads.ts";
 import { applyPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
 import { toSolidOp } from "../../src/model-solid-op.ts";
+import { assemblyOf } from "../../src/assembly.ts";
 import type { ModelOp, ModelTree } from "../../src/model-tree.ts";
 import { readTransitionRows, transitionSentence, transitionSkinWarns, TRANSITION_SKIN_NOTE } from "../../src/model-transition.ts";
 import { cleanOp, expand, isComposite } from "../../src/modeling/compose.ts";
@@ -33,6 +34,8 @@ function bakeContext(this: Session, obj: PlateObject): BakeContext {
     expand: () => this.expandContext(obj),
     nodeOf: (value) => this.nodeOf(obj, value),
     hasNode: (id) => !!obj.tree?.nodes.has(id),
+    // --- docs/plan-kicad-parts.md D7. Set origin is refused on a member of an assembly.
+    member: !!assemblyOf(this.liveAssemblies(), obj.id),
     // --- Split to print. Defaults are filled from the plate's printer and settings now, as at Apply (D11).
     partition: (spec) => {
       const typed = readPartition(spec, (id) => this.partitionTarget(id));
@@ -213,6 +216,10 @@ async function probeBaked(this: Session, obj: PlateObject, tree: ModelTree, at: 
   if (baked.op.kind === "scale") {
     obj.probes.set(probeKey(String(at), baked.op), true);
     return answer({ ok: true, reason: "This scale fits." });
+  }
+  if (baked.op.kind === "setOrigin") {
+    obj.probes.set(probeKey(String(at), baked.op), true);
+    return answer({ ok: true, reason: SET_ORIGIN_FITS });
   }
   if (baked.op.kind === "root") {
     obj.probes.set(probeKey(String(at), baked.op), true);

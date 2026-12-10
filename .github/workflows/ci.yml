@@ -595,6 +595,9 @@ jobs:
           # One placement rule (docs/plan-kicad-parts.md D8): corner and centre land where the table says for every kind,
           # toolMm equals the kernel's box of the tool, and a project with origin steps replays byte-identical.
           node --experimental-strip-types mcp/placement-occt.test.ts
+          # Set origin and named planes (docs/plan-kicad-parts.md D7, D9): the shape stays and undo restores it; each
+          # named plane, flipped or not, lands along the table's U, V and W in the kernel's own box.
+          node --experimental-strip-types mcp/set-origin-occt.test.ts
 
   # Auto ribs plans that solve many times (load cases, and later the frequency goal and resin vents), on their own
   # so neither the shared Open CASCADE job nor the folded-shell job runs near its 25 minutes. Same setup as those jobs.
