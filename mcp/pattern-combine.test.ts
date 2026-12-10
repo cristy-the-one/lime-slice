@@ -72,8 +72,8 @@ const kinds: [string, Record<string, unknown>, Record<string, unknown>, boolean]
   ["a row of holes", plate, { op: hole, linear: { step: [11, 0, 0], count: 10 } }, true],
   ["a grid of holes", plate, { op: hole, linear: { step: [11, 0, 0], count: 10, step2: [0, 15, 0], count2: 5 } }, true],
   ["a grid of bosses", plate, { op: boss, linear: { step: [14, 0, 0], count: 8, step2: [0, 20, 0], count2: 4 } }, true],
-  ["holes round an axis", { primitive: "cylinder", radius: 40, height: 8 }, { op: { ...hole, origin: [30, 0, -2] }, polar: { count: 12 } }, true],
-  ["bosses along a path", plate, { op: { ...boss, origin: [-50, -30, 7] }, path: { points: [[-50, -30, 7], [0, 20, 7], [50, -30, 7]], count: 9 } }, true],
+  ["holes round an axis", { primitive: "cylinder", radius: 40, height: 8 }, { op: { ...hole, centre: [30, 0, 4] }, polar: { count: 12 } }, true],
+  ["bosses along a path", plate, { op: { ...boss, centre: [-50, -30, 9.5] }, path: { points: [[-50, -30, 7], [0, 20, 7], [50, -30, 7]], count: 9 } }, true],
   ["a grid of extruded slots", plate, { op: slot, linear: { step: [12, 0, 0], count: 9, step2: [0, 30, 0], count2: 2 } }, false],
   ["a grid of rounded pockets", plate, { op: pocket, linear: { step: [18, 0, 0], count: 6, step2: [0, 25, 0], count2: 3 } }, false],
 ];
@@ -118,8 +118,8 @@ async function refused(title: string, base: Record<string, unknown>, op: Record<
   await call("object_remove", { object });
 }
 
-await refused("every copy off the plate", plate, { kind: "pattern", combine: true, op: { ...hole, origin: [500, 0, -2] }, linear: { step: [10, 0, 0], count: 3 } }, (reason) => reason.includes("None of its 3 steps changes the part") || reason.includes("misses"));
-await refused("bosses that stand clear of the part", plate, { kind: "pattern", combine: true, op: { ...boss, origin: [-50, -30, 7] }, linear: { step: [0, 0, 20], count: 2 } }, (reason) => reason.includes("separate"));
+await refused("every copy off the plate", plate, { kind: "pattern", combine: true, op: { ...hole, centre: [500, 0, 4] }, linear: { step: [10, 0, 0], count: 3 } }, (reason) => reason.includes("None of its 3 steps changes the part") || reason.includes("misses"));
+await refused("bosses that stand clear of the part", plate, { kind: "pattern", combine: true, op: { ...boss, centre: [-50, -30, 9.5] }, linear: { step: [0, 0, 20], count: 2 } }, (reason) => reason.includes("separate"));
 await refused(
   "slots that cut the plate in two",
   plate,

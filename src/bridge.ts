@@ -48,6 +48,11 @@ export interface BridgePlateRow {
   /** Whether Pose draws the part see-through (`model_place {glass}`). A server since the live mirror always sends it; an
    * older one sends none, and the window keeps what it has. */
   glass?: boolean;
+  /**
+   * The part's display colour (`model_place {colour}`), `#rrggbb`, or `""` for none. A server since part colours always
+   * sends it; an older one sends none, and the window keeps what it has.
+   */
+  color?: string;
   /** "Don't print" (`object_place {dontPrint}`). Always sent by a server that knows it; from an older one the window keeps its own. */
   dontPrint?: boolean;
   /**

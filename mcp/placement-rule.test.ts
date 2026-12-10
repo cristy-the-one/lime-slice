@@ -12,7 +12,7 @@
  * 5. Stored `origin` keeps its meaning: a model_build saved with origin ops reruns (model_build {object, params}),
  *    is patched (model_edit {patch}), and a saved project whose history holds origin steps reopens and rebuilds with
  *    the same stored ops and solids.
- * 6. Recipe levels: `keepsOrigin` keeps origin below API 1.23 and refuses it at 1.23, or with no API declared.
+ * 6. Recipe levels: `keepsOrigin` keeps origin below API 1.24 and refuses it at 1.24, or with no API declared.
  */
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -223,8 +223,8 @@ check("a patch on a stored origin step keeps its place", patched.ok === true && 
 }
 
 // --- 6. Recipe levels.
-check("a plugin of API 1.22 keeps origin", keepsOrigin("1.22") && keepsOrigin("1.0"));
-check("API 1.23 and a recipe with none refuse it", !keepsOrigin("1.23") && !keepsOrigin("2.0") && !keepsOrigin(null) && !keepsOrigin(undefined));
+check("a plugin of API 1.23 (part colour) keeps origin, and 1.22 and 1.0", keepsOrigin("1.23") && keepsOrigin("1.22") && keepsOrigin("1.0"));
+check("API 1.24 and a recipe with none refuse it", !keepsOrigin("1.24") && !keepsOrigin("2.0") && !keepsOrigin(null) && !keepsOrigin(undefined));
 check("a recipe's //! api: is read", declaredApi("//! ---\n//! api: 1.22\n//! ---\nfn main() {}") === "1.22" && declaredApi("fn main() {}") === null);
 
 if (failed) {

@@ -443,6 +443,8 @@ jobs:
           node --experimental-strip-types mcp/contact-occt.test.ts
           node --experimental-strip-types mcp/assembly-friction-occt.test.ts
           node --experimental-strip-types mcp/assembly-export.test.ts
+          # Part colour (docs/plan-kicad-parts.md milestone 1): STEP tree and flat read back by XCAF and as text, one STYLED_ITEM colour a solid.
+          node --experimental-strip-types mcp/part-colour-occt.test.ts
           # The frame section calls findLust. This job already fetches lust, and the rest of the test needs real OCCT, so the flag stays on this line instead of the Linux lust list.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/pose-export.test.ts
           # Spring milestone 6 (docs/plan-spring.md): the valve-spring sample under lust and rustc sends the fixture's calls, O8 on seats, and the fixture's animation on real OCCT has no crossing and keeps the spring above its minimum working length.

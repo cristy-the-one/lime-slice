@@ -1,6 +1,6 @@
 {
   "run": {},
-  "api": "1.23",
+  "api": "1.24",
   "calls": [
     {
       "tool": "solid_new",

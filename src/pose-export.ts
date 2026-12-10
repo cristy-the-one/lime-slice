@@ -61,21 +61,8 @@ const DEFAULT_COLOR = "#b8c0cc";
 const GLASS_ALPHA = 0.28;
 const GLASS_ALPHA_HEX = Math.round(GLASS_ALPHA * 255).toString(16).padStart(2, "0").toUpperCase();
 
-const MEMBER_PALETTE = [
-  "#78a0d8",
-  "#d88a68",
-  "#78b88a",
-  "#c898d8",
-  "#d8be68",
-  "#68b8c8",
-  "#d87898",
-  "#a0b868",
-] as const;
-
-/** Default distinguishable sRGB `#rrggbb` colour for member `index` when no animation swatch/colour is active. */
-export function defaultMemberColor(index: number): string {
-  return MEMBER_PALETTE[((index % MEMBER_PALETTE.length) + MEMBER_PALETTE.length) % MEMBER_PALETTE.length]!;
-}
+// A member's colour is chosen by the caller in the order of docs/plan-kicad-parts.md D3 (`partColourOf`,
+// src/part-colour.ts), whose palette is the one every view and export reads.
 
 /** Human-readable description of the exported configuration (D1). */
 export function configLabel(config: PoseExportConfig): string {

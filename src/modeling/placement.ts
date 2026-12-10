@@ -239,7 +239,7 @@ export function newOriginRefusal(tool: string, args: unknown, sentence: string =
 }
 
 /** The recipe API that retired a newly typed `origin` (`ops::boolean_centre` and `ops::boolean_corner` came with it). */
-export const ORIGIN_RETIRED_AT: readonly [number, number] = [1, 23];
+export const ORIGIN_RETIRED_AT: readonly [number, number] = [1, 24];
 
 /** The `//! api:` a recipe's text declares, or null. */
 export function declaredApi(source: string): string | null {

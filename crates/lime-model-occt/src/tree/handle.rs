@@ -155,7 +155,7 @@ impl Store {
                     let mut row = json!({ "name": name, "volumeMm3": solid.check().volume_mm3, "bounds": solid.bounds() });
                     if files {
                         let piece =
-                            Shape::step_bytes_of(&[solid.raw()], std::slice::from_ref(name), &[])
+                            Shape::step_bytes_of(&[solid.raw()], std::slice::from_ref(name), &[], &[])
                                 .map_err(Failure::Message)?;
                         row["bytesBase64"] =
                             json!(base64::engine::general_purpose::STANDARD.encode(&piece));
@@ -546,7 +546,8 @@ impl Store {
                 names,
                 poses,
                 assembly,
-            } if !pieces.is_empty() || !poses.is_empty() || assembly.is_some() => {
+                colors,
+            } if !pieces.is_empty() || !poses.is_empty() || assembly.is_some() || !colors.is_empty() => {
                 if format != ExportFormat::Step {
                     return Err(Failure::Message(
                         "A split to print's pieces export as STEP".into(),
@@ -622,18 +623,8 @@ impl Store {
                     if part_raw.iter().any(|p| p.is_null()) {
                         return Err(Failure::Message("Every distinct part needs at least one member.".into()));
                     }
-                    let parse_hex = |s: &str| -> Option<[f64; 3]> {
-                        let hex = s.trim().strip_prefix('#')?;
-                        if hex.len() != 6 {
-                            return None;
-                        }
-                        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-                        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-                        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-                        Some([f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0])
-                    };
                     let parsed_colors: Vec<Option<[f64; 3]>> = (0..all.len())
-                        .map(|i| asm.colors.get(i).and_then(|s| parse_hex(s)))
+                        .map(|i| asm.colors.get(i).and_then(|s| srgb_of_hex(s)))
                         .collect();
                     let bytes = Shape::step_assembly_bytes_of(
                         &asm.name,
@@ -648,7 +639,15 @@ impl Store {
                     .map_err(Failure::Message)?;
                     (bytes, num_parts)
                 } else {
-                    let bytes = Shape::step_bytes_of(&raw, &names, &places)
+                    if !colors.is_empty() && colors.len() != all.len() {
+                        return Err(Failure::Message(format!(
+                            "A STEP file of {} solids needs a colour for each, or none, and {} came.",
+                            all.len(),
+                            colors.len()
+                        )));
+                    }
+                    let parsed: Vec<Option<[f64; 3]>> = colors.iter().map(|s| srgb_of_hex(s)).collect();
+                    let bytes = Shape::step_bytes_of(&raw, &names, &places, &parsed)
                         .map_err(Failure::Message)?;
                     (bytes, raw.len())
                 };
@@ -681,4 +680,16 @@ impl Store {
             }
         }
     }
+}
+
+/// `#rrggbb` as sRGB from 0 to 1, or none for anything else ("" included): the colour of a STEP export's solid.
+fn srgb_of_hex(text: &str) -> Option<[f64; 3]> {
+    let hex = text.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some([f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0])
 }

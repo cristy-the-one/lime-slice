@@ -326,7 +326,9 @@ Where the build differs from the text above, or says what the text left open:
   refusing the gear op would have broken every new recipe that uses `ops::gear`, with no builder in its place.
 - **The refusal also covers** `model_define` ops, `model_edit {op}` and `render_view {op}`: each is an op typed new.
   `model_edit {patch}` and a `model_build {object, params}` rerun change stored ops and keep `origin`.
-- **Recipe API 1.23.** A rerun of a saved run's source keeps `origin` unless its text declares `//! api: 1.23` or later;
+- **Recipe API 1.24.** Part colour (milestone 1) merged first and took 1.23, so this milestone is 1.24 and
+  `docs/plan-rig.md` moves to 1.25. A recipe of 1.23 or earlier keeps `origin`. A rerun of a saved run's source keeps
+  `origin` unless its text declares `//! api: 1.24` or later;
   a stamped run keeps the API its stamp records.
 - **The miss sentence** is the reply's `note`, beside the `reason` the probe already gave ("The tool does not touch the
   part."), with both boxes in the frame the op was typed in.
@@ -646,3 +648,63 @@ Order: A items first (1, 2, 3, 4), then the B items that cause the A ones (5), t
 13. **Render dimensions (D13).** (a) the box; (b) the box and point pairs; (c) not now. **Recommended: (b).**
 14. **Footprint pads (D14).** (a) typed pads only; (b) read pads, courtyard and the model entry from the `.kicad_mod`, typed pads as
     the fallback; (c) import the footprint as a part. **Recommended: (b).**
+
+## 15. Milestone 1 as built (2026-12-10)
+
+Milestone 1 met the code and kept to sections 3 and 13, with these departures and findings. Each says why.
+
+### What section 12 left open
+
+- **Palettes.** There were three: `mcp/render.ts` `PART_PALETTE` (ten hues chosen to survive a GIF's palette, used by
+  `pose_animate` and `motion_run` frames), `src/pose-export.ts` `defaultMemberColor` (eight, used by every export in the
+  window and over MCP) and an inline copy of those eight in `mcp/session/history.ts`. Pose itself draws every part in
+  one theme colour (`colors.context`) and has no palette. The ten hues are the one palette now, in `src/part-colour.ts`;
+  the other two are gone. An uncoloured part in an exported file therefore changes from the old eight-colour palette to
+  the ten-colour one, so it matches a frame.
+- **Where KiCad looks.** Verified on the files Lime writes: with every colour on a product's shape label, Open CASCADE
+  8.0.2 writes one `STYLED_ITEM('color', (…), #solid)` per `MANIFOLD_SOLID_BREP`, its chain
+  `PRESENTATION_STYLE_ASSIGNMENT` → `SURFACE_STYLE_USAGE` → `SURFACE_SIDE_STYLE` → `SURFACE_STYLE_FILL_AREA` →
+  `FILL_AREA_STYLE` → `FILL_AREA_STYLE_COLOUR` → `COLOUR_RGB` with the sRGB values (28/255 is written 0.1098), and no
+  `OVER_RIDING_STYLED_ITEM`, in the tree and the flat form alike (`mcp/part-colour-occt.test.ts`).
+
+### Departures
+
+1. **The reply's field is `colours`, not rows of `parts`.** Section 3 and section 4 put each part's colour in `parts`
+   rows, but `parts` is a count in every export reply today and tests and clients read it as one. Milestone 1 adds
+   `colours: [{object, name, colour, colourFrom}]` beside it, one row a member. Milestone 2, which turns `parts` into
+   rows, should fold these in and free the name `colours` for its `"per solid"` verdict.
+2. **Which replies carry it.** STEP (tree and flat), glb, 3MF and OBJ replies of scope assembly and plate-assembled
+   carry `colours` and the palette warning; scope part carries `colours` without the warning (one part, no assembly).
+   STL and the pose sheet hold no colour, so their replies say none. `export {scope: "part", format: "step"}` and
+   `model_export_step` of a part with a colour write it on the part's solid and answer `colour` and `colourFrom`; a part
+   with none is written exactly as before (no palette colour), so its file stays byte-identical.
+3. **A member in a second colour.** Section 3 said it becomes its own product "as a scaled member already does". It is
+   named after the member, and its shape is a copy of the part's (`BRepBuilderAPI_Copy`), so the file holds it as a
+   solid of its own; the first colour keeps the part's name and shape.
+4. **The flat file's colours** follow the same order (D3) as the tree's, one a solid, through a new `colors` field of
+   the engine's `export` request and a colour argument of `lime_tree_write_step_many` / `write_step_named`
+   (`StepColor`). A flat file with no colour (Split to print's pieces, a fit coupon) is written as before.
+5. **render_view and the palette.** D3's last step is the palette. In `render_view` an uncoloured part keeps the render's
+   own look, as today, so every existing render is unchanged; a coloured part is drawn in its colour in both views, and
+   that colour yields to a step label's `colours` or a `highlight` on its faces (a call's `partColours` does not). The
+   palette applies in animation frames and exports, as before. The milestone's proof "a third part has the palette
+   colour of a render" is therefore checked against a `pose_animate` frame's palette colour.
+6. **The window's animation swatches.** D3 says "its key colours, then its swatches". The window already put the Save
+   dialog's "Use member colours" swatches first, because they are the person's choice over the script's keys; that
+   order is kept, and both stand above the part's colour.
+7. **Pose's looks.** A coloured part keeps its colour when selected or in the chain, tinted toward that look (30 % and
+   18 %), so the selection still reads; a clash is drawn as a clash. The canvas says which parts are drawn in their own
+   colour in `data-part-colors`.
+8. **The Colour field** is always in Pose's part panel, disabled with "Select a part." in its tip when nothing is
+   selected (rule 4 of "Where a feature goes"). Glass, beside it, is still hidden then; that predates this plan.
+9. **`render_view {partColours}` patterns** say what they matched: the reply's `patterns: [{pattern, parts}]`. A
+   pattern that matches nothing is a warning in `render_view`, `pose_animate` and `motion_run`. Patterns are applied
+   before names, so a part named on its own keeps its own colour.
+10. **Tandem.** A colour set over MCP reaches the window as glass does (`BridgePlateRow.color`, `""` for none) and every
+    kept undo step takes it. A colour set in the window does not travel to MCP by `tandem_pull`, as glass does not.
+11. **Recipes.** `s.colour(&part, hex)` is recipe API 1.23. Milestone 4 adds recipe builders too; whichever of the two
+    merges second takes 1.24 (`docs/plan-rig.md` moved to 1.24 here). Milestone 4 merged second and took 1.24;
+    `docs/plan-rig.md` moved again, to 1.25. `solid_new {colour}` of a fit coupon is refused:
+    a coupon is two parts.
+12. **Where the test runs.** The real-OCCT proof (`mcp/part-colour-occt.test.ts`) runs in CI's "MCP server against real
+    Open CASCADE" step with the other kernel tests, not in `tools/unit-tests.txt`, whose chain has no kernel.

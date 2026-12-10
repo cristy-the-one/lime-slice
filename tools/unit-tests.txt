@@ -67,6 +67,7 @@ src/object-name.test.ts
 src/animation-gif.test.ts
 src/pose-playback.test.ts
 src/pose-export.test.ts
+src/part-colour.test.ts
 src/export-scope.test.ts
 src/recipe/animation-run.test.ts
 mcp/assembly-bulk.test.ts # os

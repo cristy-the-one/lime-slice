@@ -4533,11 +4533,24 @@ int lime_tree_write_step(const LimeShape* shape, const char* path, char** error)
 /// matching entry of `names` (UTF-8), through the XCAF document writer.
 /// --- Assemblies M9. With `places`, twelve numbers a solid (a turn row by row, times one uniform scale, then a move),
 /// each solid is written where its numbers put it: a copy of its geometry, moved.
-int lime_tree_write_step_many(const LimeShape* const* shapes, const char* const* names, const double* places, int count, const char* path, char** error) {
+/// --- Part colour (docs/plan-kicad-parts.md, section 3). With `has_colors` and `colors`, three numbers a solid (sRGB,
+/// 0 to 1), a solid whose `has_colors` entry is non-zero is written in that colour.
+int lime_tree_write_step_many(const LimeShape* const* shapes, const char* const* names, const double* places, const int* has_colors, const double* colors, int count, const char* path, char** error) {
     try {
         LIME_CATCH_FAULTS;
         std::vector<TopoDS_Shape> solids;
         std::vector<std::string> product_names;
+        std::vector<StepColor> solid_colors;
+        if (has_colors != nullptr && colors != nullptr) {
+            solid_colors.resize(static_cast<size_t>(count));
+            for (int index = 0; index < count; ++index) {
+                if (has_colors[index] == 0) continue;
+                solid_colors[index].set = true;
+                solid_colors[index].rgb[0] = colors[3 * index];
+                solid_colors[index].rgb[1] = colors[3 * index + 1];
+                solid_colors[index].rgb[2] = colors[3 * index + 2];
+            }
+        }
         for (int index = 0; index < count; ++index) {
             TopoDS_Shape solid = shapes[index]->held.shape;
             if (places != nullptr) {
@@ -4562,7 +4575,7 @@ int lime_tree_write_step_many(const LimeShape* const* shapes, const char* const*
             product_names.emplace_back(names[index]);
         }
         std::string message;
-        if (!write_step_named(solids, product_names, path, message)) {
+        if (!write_step_named(solids, product_names, solid_colors, path, message)) {
             set_error(error, message);
             return 0;
         }

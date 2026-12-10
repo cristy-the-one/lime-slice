@@ -175,7 +175,7 @@ fn main() {
         .set("openFaces", vec![Json::obj().set("normal", vec![0.0, 0.0, 1.0]).set("nearPoint", vec![0.0, 0.0, h])])).unwrap();
     let (ix, iy) = (lx / 2.0 - wall, ly / 2.0 - wall);
     s.apply(&part, Json::obj().set("kind", "boolean").set("op", "fuse").set("primitive", "box")
-        .set("origin", vec![-ix - 1.0, -iy - 1.0, wall]).set("dx", 2.0 * ix + 2.0).set("dy", 2.0 * iy + 2.0).set("dz", rib_h)).unwrap();
+        .set("corner", vec![-ix - 1.0, -iy - 1.0, wall]).set("dx", 2.0 * ix + 2.0).set("dy", 2.0 * iy + 2.0).set("dz", rib_h)).unwrap();
     let floor = s.call("section", Json::obj().set("object", part.object.as_str())
         .set("face", Json::obj().set("normal", vec![0.0, 0.0, 1.0]).set("nearPoint", vec![0.0, 0.0, wall + rib_h])).set("insetMm", 3.0)).unwrap();
     let a = side - rib_t / 3f64.sqrt();

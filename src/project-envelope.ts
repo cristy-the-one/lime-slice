@@ -42,6 +42,7 @@ import { parseOverrides, type OverrideDocument } from "./overrides.ts";
 import { readChain, readJointLimits, readPivot } from "./chain.ts";
 import { plateFileIsVersion2, readPlateSettings, settingsEmpty, type PlateFileObject } from "./plate.ts";
 import { readStudy } from "./sim/study-data.ts";
+import { readPartColour } from "./part-colour.ts";
 import { isGlobalFrame, readWorkplane } from "./workplane.ts";
 import { dropEmptyReinforce, readReinforcement } from "./reinforcement.ts";
 import { GROW_MAX, type EditEntry } from "./support-edit-list.ts";
@@ -810,6 +811,10 @@ function readPlateObject(value: unknown): PlateFileObject | string {
   if (row.sheet === true) object.sheet = true;
   // A glass part: drawn see-through in Pose. An older file has no field and reads as opaque. The version stays.
   if (row.glass === true) object.glass = true;
+  // A part's display colour (docs/plan-kicad-parts.md D1). An older file has none and takes the palette; one that is not
+  // #rrggbb is left out, as a damaged study is. The version stays.
+  const color = readPartColour(row.color);
+  if (color) object.color = color;
   // "Don't print". An older file has no field and prints every part. The version stays.
   if (row.dontPrint === true) object.dontPrint = true;
   if (row.brep !== undefined && row.brep !== null) {

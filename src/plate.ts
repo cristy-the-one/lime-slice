@@ -141,6 +141,8 @@ export interface PlateFileObject {
   sheet?: true;
   /** A part of glass, drawn see-through in Pose (`PlateObject.glass`). Omitted otherwise; an older app ignores it and drops it on the next save. */
   glass?: true;
+  /** The part's display colour, `#rrggbb` (`PlateObject.color`). Omitted when it has none; an older app ignores it and drops it on the next save. */
+  color?: string;
   /** "Don't print" (`PlateObject.dontPrint`). Omitted when the part prints; an older app ignores it and prints the part. */
   dontPrint?: true;
 }
@@ -192,6 +194,12 @@ export interface PlateObject {
   /** This part is glass: Pose draws it see-through. Drawing only, the slice never reads it. Absent is opaque. Saved with the project. */
   glass?: true;
   /**
+   * The part's display colour, `#rrggbb` sRGB (docs/plan-kicad-parts.md D1, D2): Pose, renders, animation frames and every
+   * export draw or write it, unless a call or a kept animation colours the part itself (D3). Drawing only, the slice
+   * never reads it. Absent takes the palette (`src/part-colour.ts`). Saved with the project.
+   */
+  color?: string;
+  /**
    * "Don't print": the part stays in the project, in Model and in Pose, and is left out of the slice, the print-layout
    * files, the bed checks and Arrange. Absent prints. Read it through `printedObjects`, never by itself.
    */
@@ -229,6 +237,7 @@ export interface PlateSnapObject {
   jointLimits?: JointLimits;
   sheet?: true;
   glass?: true;
+  color?: string;
   dontPrint?: true;
 }
 
@@ -461,6 +470,7 @@ export function plateFileIsVersion2(objects: {
   sim?: unknown;
   sheet?: true;
   glass?: true;
+  color?: string;
   dontPrint?: true;
 }[]): boolean {
   if (objects.length !== 1) return objects.length > 1;
@@ -480,6 +490,7 @@ export function plateFileIsVersion2(objects: {
     // --- Organic surfaces S4: a lone object marked an open sheet keeps the mark (a version 1 file has no object row).
     one?.sheet === true ||
     one?.glass === true ||
+    typeof one?.color === "string" ||
     one?.dontPrint === true
   );
 }
@@ -694,6 +705,7 @@ export function addedCopy(plate: PlateState): PlateState | null {
     modelPose: duplicatePose(modelPoseOf(source), boxUnder(boundsOf(source.sourcePos), meshToModel(source))),
     ...(source.pivot ? { pivot: [...source.pivot] as [number, number, number] } : {}),
     ...(source.glass ? { glass: true as const } : {}),
+    ...(source.color ? { color: source.color } : {}),
     ...(source.dontPrint ? { dontPrint: true as const } : {}),
     ...(source.jointLimits ? { jointLimits: copyLimits(source.jointLimits) } : {}),
     ...(source.frame ? { frame: source.frame } : {}),
@@ -783,6 +795,21 @@ export function freshObject(id: string, name: string, mesh: IncomingMesh): Plate
  * Selection stays on the piece that was already on the plate.
  */
 /**
+ * The parts `ids` with the display colour `color` (`#rrggbb`), or none when it is null (docs/plan-kicad-parts.md D1).
+ * The same plate when nothing changes.
+ */
+export function withColor(plate: PlateState, ids: readonly string[], color: string | null): PlateState {
+  const wanted = new Set(ids);
+  if (!plate.objects.some((item) => wanted.has(item.id) && (item.color ?? null) !== color)) return plate;
+  const objects = plate.objects.map((item) => {
+    if (!wanted.has(item.id) || (item.color ?? null) === color) return item;
+    const { color: _was, ...rest } = item;
+    return color ? { ...rest, color } : rest;
+  });
+  return { ...plate, objects };
+}
+
+/**
  * Object `id` with the sheet verdict of the mesh Model just put on it: true marks it, false clears it, undefined (a mesh
  * whose verdict is unknown, such as a part's own imported file) leaves the mark as it was.
  */
@@ -822,6 +849,8 @@ export function addedSplit(plate: PlateState, mesh: IncomingMesh): PlateState | 
     ...(parent.frame ? { frame: parent.frame } : {}),
     ...(parent.workplane ? { workplane: copyWorkplane(parent.workplane) } : {}),
     ...(parent.dontPrint ? { dontPrint: true as const } : {}),
+    // A piece of a coloured part is the same colour (docs/plan-kicad-parts.md, section 3).
+    ...(parent.color ? { color: parent.color } : {}),
   };
   hold(draft);
   return { objects: [...plate.objects, draft], selectedId: parent.id };
@@ -968,6 +997,7 @@ export function snapPlate(plate: PlateState): PlateSnap {
       ...(obj.jointLimits ? { jointLimits: { ...(obj.jointLimits.x ? { x: [...obj.jointLimits.x] as [number, number] } : {}), ...(obj.jointLimits.y ? { y: [...obj.jointLimits.y] as [number, number] } : {}), ...(obj.jointLimits.z ? { z: [...obj.jointLimits.z] as [number, number] } : {}) } } : {}),
       ...(obj.sheet ? { sheet: true as const } : {}),
       ...(obj.glass ? { glass: true as const } : {}),
+      ...(obj.color ? { color: obj.color } : {}),
       ...(obj.dontPrint ? { dontPrint: true as const } : {}),
     })),
   };
@@ -1006,6 +1036,7 @@ export function revivePlate(snap: PlateSnap): PlateState | null {
       ...(row.jointLimits ? { jointLimits: copyLimits(row.jointLimits) } : {}),
       ...(row.sheet ? { sheet: true as const } : {}),
       ...(row.glass ? { glass: true as const } : {}),
+      ...(row.color ? { color: row.color } : {}),
       ...(row.dontPrint ? { dontPrint: true as const } : {}),
     });
   }
@@ -1042,6 +1073,7 @@ export function assemblePlate(rows: Array<PlateFileObject & { bytes: ArrayBuffer
       ...(row.jointLimits ? { jointLimits: copyLimits(row.jointLimits) } : {}),
       ...(row.sheet ? { sheet: true as const } : {}),
       ...(row.glass ? { glass: true as const } : {}),
+      ...(row.color ? { color: row.color } : {}),
       ...(row.dontPrint ? { dontPrint: true as const } : {}),
     };
     if (row.meshSeatMm !== undefined) setMeshSeat(row.bytes, row.meshSeatMm);

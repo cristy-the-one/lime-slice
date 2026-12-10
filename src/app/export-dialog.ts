@@ -22,11 +22,11 @@ import {
   type ExportScope,
 } from "../export-scope.ts";
 import { exportStem } from "../modeling/partition-export.ts";
+import { partColourOf } from "../part-colour.ts";
 import { IDENTITY_POSE, type Affine } from "../model-space.ts";
 import { meshSeat, meshTokenOf, modelPoseOf, NOTHING_PRINTS } from "../plate.ts";
 import {
   configLabel,
-  defaultMemberColor,
   encodePose3mf,
   encodePoseGlb,
   encodePoseObjMtl,
@@ -474,7 +474,7 @@ export function showExport(preset: ExportPreset = {}): void {
             members: [{ object: obj.id, parent: null, offset: [0, 0, 0], turn: [0, 0, 0] }],
           };
           poses.set(obj.id, IDENTITY_POSE);
-          colors.set(obj.id, defaultMemberColor(0));
+          colors.set(obj.id, partColourOf({ part: obj.color, index: 0 }).colour);
         } else if (scope === "plate-assembled") {
           const built = plateAssembled(objects.map((obj) => ({ id: obj.id, modelPose: modelPoseOf(obj) })), liveAssemblies());
           if (!built.assembly.members.length) {
@@ -483,7 +483,7 @@ export function showExport(preset: ExportPreset = {}): void {
           }
           exportAssembly = built.assembly;
           for (const [id, pose] of built.poses) poses.set(id, pose);
-          built.assembly.members.forEach((member, index) => colors.set(member.object, defaultMemberColor(index)));
+          built.assembly.members.forEach((member, index) => colors.set(member.object, partColourOf({ part: byId.get(member.object)?.color, index }).colour));
         } else {
           const asm = activeAssembly();
           if (!asm) {
@@ -507,7 +507,9 @@ export function showExport(preset: ExportPreset = {}): void {
             const obj = byId.get(member.object);
             poses.set(member.object, frame?.poses.get(member.object) ?? (obj ? modelPoseOf(obj) : IDENTITY_POSE));
             const index = memberIndex.get(member.object) ?? 0;
-            colors.set(member.object, matched?.anim.swatches?.get(member.object) ?? frame?.colors.get(member.object) ?? defaultMemberColor(index));
+            // docs/plan-kicad-parts.md D3: the animation's colour at this frame (its swatches, then its keys), then the
+            // part's own, then the palette.
+            colors.set(member.object, partColourOf({ animation: matched?.anim.swatches?.get(member.object) ?? frame?.colors.get(member.object), part: obj?.color, index }).colour);
           }
         }
 

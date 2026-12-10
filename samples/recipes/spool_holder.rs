@@ -94,7 +94,7 @@ fn main() {
     for name in ["Left upright", "Right upright"] {
         let upright = s.solid_new(ops::cuboid(UPRIGHT_W, upright_h, UPRIGHT_T).set("name", name));
         let upright = or_refuse(upright, &s);
-        // Placed by its centre (API 1.23), halfway up its width: the pocket starts `width` below the top face.
+        // Placed by its centre (API 1.24), halfway up its width: the pocket starts `width` below the top face.
         let seat = s.apply(&upright, ops::boolean_centre("cut", seat_tool.clone(), [0.0, pocket_y, UPRIGHT_T - 0.5 * width]));
         or_refuse(seat, &s);
         uprights.push(upright);

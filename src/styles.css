@@ -2110,6 +2110,11 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
 .pose-panel .pose-field { display: grid; grid-template-columns: 1fr minmax(65px, 100px); align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
 /* A member parameter: its label above, the select across the row, so a member's whole name shows. */
 .pose-panel .pose-field.pose-field-stacked { grid-template-columns: 1fr; gap: 4px; }
+/* A part's colour: the swatch and its Clear, in the field's control column. */
+.pose-panel .pose-colour-controls { display: flex; gap: 4px; align-items: center; min-width: 0; }
+.pose-panel .pose-colour-controls input[type="color"] { flex: 1; height: 24px; padding: 0 2px; cursor: pointer; }
+.pose-panel .pose-colour-controls input[type="color"][data-pose-colour-none] { opacity: 0.55; }
+.pose-panel .pose-colour-controls .btn { width: auto; margin: 0; padding: 2px 6px; }
 .pose-panel input, .pose-panel select { width: 100%; min-width: 0; }
 .pose-panel .pose-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .pose-panel .pose-error { color: var(--danger); }

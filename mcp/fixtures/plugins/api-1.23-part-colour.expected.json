@@ -1,0 +1,71 @@
+{
+  "run": {},
+  "api": "1.23",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 6,
+        "dy": 6,
+        "dz": 3.5,
+        "name": "Body"
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 1,
+        "dy": 0.7,
+        "dz": 0.2,
+        "name": "Lead 1"
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 1,
+        "dy": 0.7,
+        "dz": 0.2,
+        "name": "Lead 2",
+        "colour": "#c0c0c0"
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_1",
+        "colour": "#1c1c1e"
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "colour": "#c0c0c0"
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_3",
+        "colour": "#b87333"
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-3,-3,0],\"size\":[6,6,3.5],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null"
+  ],
+  "fingerprint": {
+    "volumeMm3": 126,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "colourAnswered": 1
+  },
+  "log": []
+}

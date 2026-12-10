@@ -3998,11 +3998,13 @@ struct XcafDocument {
 bool write_step_named(
     const std::vector<TopoDS_Shape>& solids,
     const std::vector<std::string>& names,
+    const std::vector<StepColor>& colors,
     const char* path,
     std::string& error) {
 #ifndef LIME_OCCT_STEP
     (void)solids;
     (void)names;
+    (void)colors;
     (void)path;
     error = "STEP writer is not linked";
     return false;
@@ -4016,6 +4018,10 @@ bool write_step_named(
         error = "Each solid needs a name";
         return false;
     }
+    if (!colors.empty() && colors.size() != solids.size()) {
+        error = "Each solid needs a colour, or none of them";
+        return false;
+    }
     std::lock_guard<std::mutex> step_lock(step_mutex());
     XcafDocument held;
     if (held.document.IsNull()) {
@@ -4023,13 +4029,25 @@ bool write_step_named(
         return false;
     }
     const Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(held.document->Main());
+    const Handle(XCAFDoc_ColorTool) color_tool = XCAFDoc_DocumentTool::ColorTool(held.document->Main());
+    bool any_color = false;
     for (size_t index = 0; index < solids.size(); ++index) {
         const TDF_Label label = shapes->AddShape(solids[index], false);
         TDataStd_Name::Set(label, TCollection_ExtendedString(names[index].c_str(), true));
+        // A colour on the solid's own shape: the writer makes it the item of one STYLED_ITEM (docs/plan-kicad-parts.md).
+        if (!colors.empty() && colors[index].set) {
+            const double* c = colors[index].rgb;
+            color_tool->SetColor(label, Quantity_Color(c[0], c[1], c[2], Quantity_TOC_sRGB), XCAFDoc_ColorSurf);
+            any_color = true;
+        }
     }
     Interface_Static::SetCVal("write.step.schema", "AP214IS");
     STEPCAFControl_Writer writer;
     writer.SetNameMode(true);
+    // A file with no colour is written as before, byte for byte.
+    if (any_color) {
+        writer.SetColorMode(true);
+    }
     Interface_Static::SetIVal("write.surfacecurve.mode", 0);
     writer.ChangeWriter().Model()->InternalParameters.WriteSurfaceCurMode = false;
     if (!writer.Transfer(held.document, STEPControl_ManifoldSolidBrep) ||
@@ -4154,40 +4172,47 @@ bool write_step_assembly(
     const Handle(XCAFDoc_ShapeTool) shapes = XCAFDoc_DocumentTool::ShapeTool(held.document->Main());
     const Handle(XCAFDoc_ColorTool) colors = XCAFDoc_DocumentTool::ColorTool(held.document->Main());
 
-    // Add each distinct part once (D3: two members of one part share one product).
-    std::vector<TDF_Label> part_labels(parts.size());
-    std::vector<bool> part_colored(parts.size(), false);
-    std::vector<std::array<double, 3>> part_color(parts.size(), {0.0, 0.0, 0.0});
-    for (size_t p = 0; p < parts.size(); ++p) {
-        part_labels[p] = shapes->AddShape(parts[p], false);
-        TDataStd_Name::Set(part_labels[p], TCollection_ExtendedString(part_names[p].c_str(), true));
-    }
-
-    // Check whether all members of a part share one colour; if so, colour the product directly.
-    for (size_t p = 0; p < parts.size(); ++p) {
-        bool any = false;
-        bool same = true;
-        std::array<double, 3> c = {0.0, 0.0, 0.0};
-        for (const auto& m : members) {
-            if (m.part_index != static_cast<int>(p)) continue;
-            if (!m.has_color) {
-                same = false;
-                break;
-            }
-            if (!any) {
-                c = {m.color[0], m.color[1], m.color[2]};
-                any = true;
-            } else if (std::abs(c[0] - m.color[0]) > 1e-4 || std::abs(c[1] - m.color[1]) > 1e-4 || std::abs(c[2] - m.color[2]) > 1e-4) {
-                same = false;
-                break;
-            }
+    // One product per distinct part and colour (pose-export D3: two members of one part in one colour share one
+    // product). Every colour goes on a product's shape, never on an instance (docs/plan-kicad-parts.md, section 3):
+    // KiCad reads a colour per solid from the solid's STYLED_ITEM, and a colour on an instance is written as an
+    // over-riding style tied to an assembly path. A member in another colour than its part's first is a product of its
+    // own, named after the member, on a copy of the part's shape so the file holds it as a solid of its own, as a
+    // scaled member already is.
+    struct ColoredPart {
+        int part = 0;
+        bool has_color = false;
+        std::array<double, 3> color = {0.0, 0.0, 0.0};
+        TDF_Label label;
+    };
+    std::vector<ColoredPart> colored_parts;
+    auto same_color = [](const std::array<double, 3>& a, const double* b) {
+        return std::abs(a[0] - b[0]) <= 1e-4 && std::abs(a[1] - b[1]) <= 1e-4 && std::abs(a[2] - b[2]) <= 1e-4;
+    };
+    auto product_of = [&](const StepAssemblyMember& m) -> TDF_Label {
+        bool first = true;
+        for (const auto& row : colored_parts) {
+            if (row.part != m.part_index) continue;
+            first = false;
+            if (row.has_color == m.has_color && (!m.has_color || same_color(row.color, m.color))) return row.label;
         }
-        if (any && same) {
-            part_colored[p] = true;
-            part_color[p] = c;
-            colors->SetColor(part_labels[p], Quantity_Color(c[0], c[1], c[2], Quantity_TOC_sRGB), XCAFDoc_ColorSurf);
+        TopoDS_Shape shape = parts[m.part_index];
+        if (!first) {
+            BRepBuilderAPI_Copy copy(shape, true, false);
+            shape = copy.Shape();
         }
-    }
+        ColoredPart row;
+        row.part = m.part_index;
+        row.has_color = m.has_color;
+        row.color = {m.color[0], m.color[1], m.color[2]};
+        row.label = shapes->AddShape(shape, false);
+        const std::string& name = first ? part_names[m.part_index] : m.name;
+        TDataStd_Name::Set(row.label, TCollection_ExtendedString(name.c_str(), true));
+        if (m.has_color) {
+            colors->SetColor(row.label, Quantity_Color(m.color[0], m.color[1], m.color[2], Quantity_TOC_sRGB), XCAFDoc_ColorSurf);
+        }
+        colored_parts.push_back(row);
+        return row.label;
+    };
 
     const size_t n = members.size();
     std::vector<gp_Trsf> worlds(n);
@@ -4218,7 +4243,7 @@ bool write_step_assembly(
             }
             proto_for_member[i] = scaled_label;
         } else {
-            proto_for_member[i] = part_labels[m.part_index];
+            proto_for_member[i] = product_of(m);
         }
         if (m.parent >= 0 && static_cast<size_t>(m.parent) < n && m.parent != static_cast<int>(i)) {
             children[m.parent].push_back(static_cast<int>(i));
@@ -4230,13 +4255,6 @@ bool write_step_assembly(
     const TDF_Label root_asm = shapes->NewShape();
     TDataStd_Name::Set(root_asm, TCollection_ExtendedString(assembly_name.c_str(), true));
 
-    auto color_instance = [&](const TDF_Label& inst, size_t i) {
-        const auto& m = members[i];
-        if (!m.has_color) return;
-        if (proto_for_member[i] == part_labels[m.part_index] && part_colored[m.part_index]) return;
-        colors->SetColor(inst, Quantity_Color(m.color[0], m.color[1], m.color[2], Quantity_TOC_sRGB), XCAFDoc_ColorSurf);
-    };
-
     std::function<void(int, const TDF_Label&, const gp_Trsf&)> add_node =
         [&](int idx, const TDF_Label& parent_asm, const gp_Trsf& parent_world) {
             const gp_Trsf local_trsf = parent_world.Inverted() * worlds[idx];
@@ -4244,13 +4262,11 @@ bool write_step_assembly(
             if (children[idx].empty()) {
                 const TDF_Label inst = shapes->AddComponent(parent_asm, proto_for_member[idx], local_loc);
                 TDataStd_Name::Set(inst, TCollection_ExtendedString(members[idx].name.c_str(), true));
-                color_instance(inst, static_cast<size_t>(idx));
             } else {
                 const TDF_Label sub_asm = shapes->NewShape();
                 TDataStd_Name::Set(sub_asm, TCollection_ExtendedString(members[idx].name.c_str(), true));
                 const TDF_Label self_inst = shapes->AddComponent(sub_asm, proto_for_member[idx], TopLoc_Location());
                 TDataStd_Name::Set(self_inst, TCollection_ExtendedString(members[idx].name.c_str(), true));
-                color_instance(self_inst, static_cast<size_t>(idx));
                 for (int child : children[idx]) {
                     add_node(child, sub_asm, worlds[idx]);
                 }

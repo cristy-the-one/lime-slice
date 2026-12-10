@@ -641,13 +641,16 @@ export function exportRequest(
   names?: readonly string[],
   poses?: readonly Affine[],
   assembly?: StepAssemblyExport,
+  colors?: readonly string[],
 ): TreeRequest {
   return {
     call: "export",
     key,
     node,
     format,
-    ...(pieces?.length || poses?.length ? { pieces: (pieces ?? []).map((piece) => ({ key: piece.key, node: piece.node })), names: [...(names ?? [])] } : {}),
+    ...(pieces?.length || poses?.length || colors?.length ? { pieces: (pieces ?? []).map((piece) => ({ key: piece.key, node: piece.node })), names: [...(names ?? [])] } : {}),
+    // A flat file's colour per solid, `#rrggbb` ("" for none), in the order of its solids (docs/plan-kicad-parts.md).
+    ...(colors?.length && !assembly ? { colors: [...colors] } : {}),
     ...(poses?.length ? { poses: poses.map((pose) => ({ m: [...pose.m], t: [...pose.t] })) } : {}),
     ...(assembly ? {
       assembly: {

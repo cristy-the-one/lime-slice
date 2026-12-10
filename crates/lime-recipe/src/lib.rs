@@ -479,13 +479,16 @@ pub struct Part {
 /// part; `Session::bearing_seat` seats it on its inner member (`model_place {bearing}`) and `Session::bearing_unseat`
 /// takes that seat away; `horology::bearing` reads the shared table (`crates/lime-model-occt/data/bearings.json`): the
 /// ball, cylindrical roller and needle rows with their element counts and diameters, pitch diameters and sources.
-/// 1.23: one placement rule (docs/plan-kicad-parts.md D8). `ops::boolean_centre` places a boolean's tool by
+/// 1.23: part colour (docs/plan-kicad-parts.md, milestone 1). `Session::colour` sends `model_place {object, colour}`: a
+/// part this run made gets its display colour, `#rrggbb`, which Pose, renders, frames and every export use. A rerun
+/// that replaces the part keeps the colour the recipe sets; a part the recipe does not colour keeps the one it had.
+/// 1.24: one placement rule (docs/plan-kicad-parts.md D8). `ops::boolean_centre` places a boolean's tool by
 /// its centre (the point it turns about: a box's middle, halfway up a round kind's axis, a sphere's centre) and
 /// `ops::boolean_corner` by the min corner of its own box before the turn, the same for every kind. A recipe of this
 /// API, or one that declares none, is refused a boolean placed by `origin`, which means a box's corner but a sphere's
 /// centre; `ops::boolean` stays, the old form, and keeps that meaning in a recipe of an earlier API. `ops::gear` keeps
 /// its origin, the gear's base centre.
-pub const API: (u32, u32) = (1, 23);
+pub const API: (u32, u32) = (1, 24);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1662,6 +1665,15 @@ impl Session {
         self.call("model_place", Json::obj().set("object", bearing.object.as_str()).set("bearing", seat))
     }
 
+    /// Gives `part` its display colour, `#rrggbb` (API 1.23): `model_place {object: part, colour}`. Pose, renders,
+    /// animation frames and every export (STEP, glb, 3MF, OBJ) use it, unless a call or a kept animation colours the part
+    /// itself; the slice never reads it. Only a part this run made, as for `attach`; anything that is not `#rrggbb` is
+    /// refused with the tool's sentence. A rerun that replaces the part keeps the colour set here.
+    #[track_caller]
+    pub fn colour(&mut self, part: &Part, hex: &str) -> Result<Json, Refusal> {
+        self.call("model_place", Json::obj().set("object", part.object.as_str()).set("colour", hex))
+    }
+
     /// Couples the gears of `part`'s assembly that mesh (API 1.16): `model_place {object, gears: "couple"}`, with the
     /// same checks and refusals as the tool. Gears in no assembly get a hinge and an assembly of their own. The reply
     /// lists the `couplings`, and any pair `notCoupled` or `locked` with the reason.
@@ -1956,20 +1968,20 @@ pub mod ops {
 
     /// The old form: a boolean with a primitive placed at `origin`, which is the min corner of a box or a wedge, the base
     /// centre of a cylinder, cone, tube, polygon or gear, and the centre of a sphere, an ellipsoid or a torus. `op` is
-    /// "fuse", "cut" or "common". It keeps that meaning in a recipe of an API before 1.23; from 1.23 the host refuses
+    /// "fuse", "cut" or "common". It keeps that meaning in a recipe of an API before 1.24; from 1.24 the host refuses
     /// it: use `boolean_centre` or `boolean_corner`, which mean the same point for every kind.
     pub fn boolean(op: &str, primitive: Json, origin: [f64; 3]) -> Json {
         placed(op, primitive, "origin", origin)
     }
 
-    /// A boolean whose tool's centre is at `centre` (API 1.23): the point it turns about, which is a box's middle,
+    /// A boolean whose tool's centre is at `centre` (API 1.24): the point it turns about, which is a box's middle,
     /// halfway up a round kind's axis, and a sphere's, an ellipsoid's or a torus's centre. `op` is "fuse", "cut" or
     /// "common".
     pub fn boolean_centre(op: &str, primitive: Json, centre: [f64; 3]) -> Json {
         placed(op, primitive, "centre", centre)
     }
 
-    /// A boolean whose tool's own box, before its turn, has its min corner at `corner` (API 1.23), for every kind:
+    /// A boolean whose tool's own box, before its turn, has its min corner at `corner` (API 1.24), for every kind:
     /// a cylinder of radius 3 at corner `[0, 0, 0]` stands on its axis at `[3, 3, 0]`. `op` is "fuse", "cut" or
     /// "common".
     pub fn boolean_corner(op: &str, primitive: Json, corner: [f64; 3]) -> Json {
@@ -7525,7 +7537,7 @@ pub fn native_geometry_request(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// API 1.23 (docs/plan-kicad-parts.md D8): a boolean placed by its centre or its corner sends that one place and
+    /// API 1.24 (docs/plan-kicad-parts.md D8): a boolean placed by its centre or its corner sends that one place and
     /// no other, and `ops::boolean` still sends `origin`, byte for byte as before.
     #[test]
     fn ops_boolean_places_by_centre_corner_or_the_old_origin() {
@@ -7624,7 +7636,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 22));
+        assert_eq!(API, (1, 24));
     }
 
     #[test]

@@ -24,14 +24,22 @@ impl Shape {
     /// --- Split to print (D12). These solids as one STEP file, each a product of its own named by the same place in
     /// `names`. Every shape in `raw` is held by a node until this returns.
     /// --- Assemblies M9: `places`, empty or twelve numbers a solid (`Affine::placement`), is where each is written.
+    /// --- Part colour (docs/plan-kicad-parts.md, section 3): `colors`, empty or one a solid, sRGB from 0 to 1; each
+    /// colour goes on its solid's own shape. A file with no colour is written as before.
     pub(super) fn step_bytes_of(
         raw: &[*const RawShape],
         names: &[String],
         places: &[f64],
+        colors: &[Option<[f64; 3]>],
     ) -> Result<Vec<u8>, String> {
         if !places.is_empty() && places.len() != 12 * raw.len() {
             return Err("Each solid needs a pose".into());
         }
+        if !colors.is_empty() && colors.len() != raw.len() {
+            return Err("Each solid needs a colour, or none of them".into());
+        }
+        let has_colors: Vec<c_int> = colors.iter().map(|c| c_int::from(c.is_some())).collect();
+        let color_vals: Vec<f64> = colors.iter().flat_map(|c| c.unwrap_or([0.0; 3])).collect();
         let path = temp_step("export");
         let c = c_path(&path)?;
         let count = c_int::try_from(raw.len()).map_err(|_| "Too many solids".to_string())?;
@@ -52,6 +60,16 @@ impl Shape {
                     std::ptr::null()
                 } else {
                     places.as_ptr()
+                },
+                if colors.is_empty() {
+                    std::ptr::null()
+                } else {
+                    has_colors.as_ptr()
+                },
+                if colors.is_empty() {
+                    std::ptr::null()
+                } else {
+                    color_vals.as_ptr()
                 },
                 count,
                 c.as_ptr(),

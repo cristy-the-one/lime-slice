@@ -1,18 +1,18 @@
 //! ---
-//! plugin: corpus-placement-api-1-23
-//! title: Corpus placement (API 1.23)
+//! plugin: corpus-placement-api-1-24
+//! title: Corpus placement (API 1.24)
 //! version: 1
 //! description: Place booleans by centre and by corner (ops::boolean_centre, ops::boolean_corner) on a box, a cylinder, a sphere and a turned cylinder.
 //! author: Lime Slice corpus
-//! api: 1.23
-//! source-sha256: 7ec3090d5cb0846da8e78a2500c156616494f2d251a9c01adf98ac81ccd96268
+//! api: 1.24
+//! source-sha256: 656d49a6424ebe36aee4af08f624bf239aef41921312bc677dd9cd5438802b7c
 //! created: 2026-12-10
 //! target: new
 //! params: []
 //! ---
 use lime_recipe::{ops, Json, Session};
 
-// Recipe API 1.23: one placement rule. centre is the point a tool turns about, corner the min corner of its own box
+// Recipe API 1.24: one placement rule. centre is the point a tool turns about, corner the min corner of its own box
 // before the turn, the same for every kind; each apply's reply carries toolMm, the placed tool's world box.
 fn main() {
     let mut s = Session::start();

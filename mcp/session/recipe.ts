@@ -709,7 +709,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     applyOne: (site) => call(site),
   }, unreadKeys(built.unread), { silent: !replaying && maxSteps === undefined && process.env.LIME_RECIPE_QUEUE !== "0", timeLimitS: limits.timeoutS, selected: () => this.selected, signal: meta?.signal });
   // --- docs/plan-kicad-parts.md D8. A boolean placed by origin keeps that meaning in a recipe of an API before
-  // 1.23 (a kept plugin, a stamped run, a saved run's source): such a run is never refused it. A recipe of 1.23 or
+  // 1.24 (a kept plugin, a stamped run, a saved run's source): such a run is never refused it. A recipe of 1.24 or
   // later, or a new one that declares no API, gives centre or corner (ops::boolean_centre, ops::boolean_corner).
   const keepOrigin = keepsOrigin(plugin?.api ?? rebuild?.stamp.api ?? declaredApi(source) ?? (rerun ? `${ORIGIN_RETIRED_AT[0]}.${ORIGIN_RETIRED_AT[1] - 1}` : null));
   const queued = (site: RecipeCallSite): Promise<RecipeReply> => {
@@ -1297,6 +1297,9 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
   // "Don't print" is the person's after the part is first made: a rerun never sets it again.
   if (old.dontPrint) made.dontPrint = true;
   else delete made.dontPrint;
+  // A colour the run set (s.colour) is the recipe's and stands; a part the recipe does not colour keeps the one it had,
+  // set by hand or by an earlier run (docs/plan-kicad-parts.md, section 3).
+  if (!made.color && old.color) made.color = old.color;
   if (keepPlace) {
     made.orient = [...old.orient] as Mat3;
     made.scale = old.scale;

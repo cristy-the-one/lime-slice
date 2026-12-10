@@ -21,6 +21,7 @@ import { bearingParamsOfTree } from "../../src/pose-bearings.ts";
 import { bearingGhostMesh } from "../../src/model-bearing.ts";
 import { buildSpinAnimation, resolveSpinTarget, spinFollowers } from "../../src/pose-spin.ts";
 import { springMeshAt } from "./model.ts";
+import { isPartPattern, partsMatching, patternMissWarning, patternsFirst } from "../../src/part-colour.ts";
 import type { Session } from "../session.ts";
 
 async function poseAnimate(this: Session, input: Record<string, unknown>, meta?: CallMeta): Promise<Record<string, unknown>> {
@@ -78,7 +79,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     const solid = row.solid && row.solid.positions.length >= 9;
     const spring = springParamsOfTree(row.tree);
     const bearing = bearingParamsOfTree(row.tree);
-    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}) });
+    parts.push({ object: row.id, name: row.name, positions: solid ? row.solid!.positions : posedPositions(row.source, seatLift(row.seatMm)), ...(solid ? { chordMm: Math.max(CHORD, row.stepTolerance || CHORD) } : {}), ...(spring ? { spring } : {}), ...(bearing ? { bearing } : {}), ...(row.color ? { colour: row.color } : {}) });
   }
   // Member names kept with the project's animation are for the assembly it played on; another assembly starts from the defaults.
   const keptOn = typeof input.plugin === "string" ? this.animations.get(input.plugin)?.assembly : undefined;
@@ -236,7 +237,8 @@ export function framePieces(parts: readonly AnimationPart[], frame: AnimationFra
     const positions = spring ?? bearingMesh ?? part.positions!, pose = frame.poses.get(part.object);
     const mesh = pose ? posedPositions(positions, pose) : positions;
     const end = start + mesh.length / 9;
-    const color = frame.colors.get(part.object);
+    // docs/plan-kicad-parts.md D3: the call's partColours, the script's colour at this frame, the part's own, the palette.
+    const color = frame.colors.get(part.object) ?? part.colour;
     tints.push({ start, end, rgb: partColours?.get(part.object) ?? (color ? hexRgb(color) : partPaletteColour(at)) });
     if (spring) smoothSpans.push({ start, end });
     start = end;
@@ -249,7 +251,7 @@ export function framePieces(parts: readonly AnimationPart[], frame: AnimationFra
  * How frames are drawn, beyond the camera: `partColours` by member handle, over the script's colours and the palette;
  * `fit` a model-space box, or the handles of the parts whose box over every frame the picture frames.
  */
-export interface FrameLooks { partColours?: Map<string, [number, number, number]>; fit?: Bounds | string[] }
+export interface FrameLooks { partColours?: Map<string, [number, number, number]>; fit?: Bounds | string[]; warnings?: { reason: string }[] }
 
 /**
  * pose_animate's and motion_run's partColours and fit, as render_view reads them (a part by handle or unique name, a
@@ -277,9 +279,17 @@ function poseColourPlan(this: Session, parts: readonly AnimationPart[], input: R
   if (hasParts && (!input.partColours || typeof input.partColours !== "object" || Array.isArray(input.partColours))) return { reason: "partColours maps part names or handles to colours." };
   const asked: [string, [number, number, number]][] = [];
   if (hasParts) {
-    for (const [name, raw] of Object.entries(input.partColours as Record<string, unknown>)) {
+    // A pattern ("Lead *") colours every part whose name it matches, as rig.group does; one that matches nothing is a
+    // warning. Patterns go first, so a part named on its own takes its own colour.
+    for (const [name, raw] of patternsFirst(input.partColours as Record<string, unknown>)) {
       const rgb = read(raw, `partColours.${name}`);
       if ("reason" in rgb) return rgb;
+      if (isPartPattern(name)) {
+        const hits = partsMatching(parts, name);
+        if (!hits.length) warnings.push({ reason: patternMissWarning("partColours", name) });
+        for (const hit of hits) asked.push([hit.object, rgb]);
+        continue;
+      }
       const byHandle = parts.find((row) => row.object === name);
       const byName = parts.filter((row) => row.name === name);
       const id = byHandle?.object ?? (byName.length === 1 ? byName[0]!.object : undefined);
@@ -330,11 +340,18 @@ export function readFrameLooks(parts: readonly AnimationPart[], rig: readonly Ri
   if (input.partColours !== undefined) {
     if (!input.partColours || typeof input.partColours !== "object" || Array.isArray(input.partColours)) return { reason: "partColours maps part names or handles to colours." };
     looks.partColours = new Map();
-    for (const [name, raw] of Object.entries(input.partColours as Record<string, unknown>)) {
-      const id = part(name, "partColours");
-      if (typeof id !== "string") return id;
+    for (const [name, raw] of patternsFirst(input.partColours as Record<string, unknown>)) {
       const colour = typeof raw === "string" ? /^#?([0-9a-f]{6})$/i.exec(raw) : null;
       if (!colour) return { reason: `partColours.${name} is a colour like "#c86450".` };
+      // A pattern ("Lead *") colours every part whose name it matches; one that matches nothing is a warning.
+      if (isPartPattern(name)) {
+        const hits = partsMatching(rig, name);
+        if (!hits.length) (looks.warnings ??= []).push({ reason: patternMissWarning("partColours", name) });
+        for (const hit of hits) looks.partColours.set(hit.object, hexRgb(colour[1]!));
+        continue;
+      }
+      const id = part(name, "partColours");
+      if (typeof id !== "string") return id;
       looks.partColours.set(id, hexRgb(colour[1]!));
     }
   }
