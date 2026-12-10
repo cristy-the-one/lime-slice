@@ -16,6 +16,7 @@ import { readBroken, readBuilt, solidView, type SolidView } from "../modeling/mo
 import { markedRun, sameFingerprint, sameValues, stampValue, type StampedRun } from "../plugin-step.ts";
 import { AppRecipeCalls, runSteps, type AppEngine, type AppRecipePart, type AppRunEnv, type RunPart } from "./app-calls.ts";
 import { carriedEnv, splitPluginData } from "./plugin-data.ts";
+import { keepsOrigin } from "../modeling/placement.ts";
 import { runNestedInApp, topNested, type AppPluginSources } from "./app-nested.ts";
 import { pinsOf, type PluginCode } from "./nested.ts";
 import { DEFAULT_LIMITS, MAX_APP_RECIPE_PARTS, unreadKeys, type BuildResult, type RecipeCall, type RecipeLimits, type RunOutcome } from "./host.ts";
@@ -157,7 +158,7 @@ async function rebuildOnce(input: RebuildInput, silent: boolean): Promise<Rebuil
   // The host builds the code; the data a kept plugin carries answers `data {name}` after the step's own.
   const split = splitPluginData(input.body);
   if (split.problem) return { ok: false, reason: split.problem, notes: [] };
-  const env = carriedEnv(input.env, run.stamp.version, split.data);
+  const env = { ...carriedEnv(input.env, run.stamp.version, split.data), keepOrigin: keepsOrigin(run.stamp.api) };
   const built = await input.recipes.build(run.stamp.plugin, split.code, false, input.suffix ?? "");
   if (!built.ok || !built.exe) {
     const first = built.diagnostics[0];

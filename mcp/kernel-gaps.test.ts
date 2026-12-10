@@ -121,7 +121,7 @@ async function cover(): Promise<string> {
 {
   const made = await call("solid_new", { primitive: "box", dx: 40, dy: 20, dz: 10 });
   const object = String(made.object);
-  const fused = await apply(object, { kind: "boolean", op: "fuse", primitive: "box", origin: [-20, 10, 0], dx: 40, dy: 20, dz: 10 });
+  const fused = await apply(object, { kind: "boolean", op: "fuse", primitive: "box", corner: [-20, 10, 0], dx: 40, dy: 20, dz: 10 });
   check("a flush fuse applies", fused.ok === true, JSON.stringify(fused));
   const ups = await call("faces_find", { object, normal: [0, 0, 1], limit: 10 });
   check("its top is one face", (ups.faces as Row[]).length === 1 && near((ups.faces as Row[])[0]!.areaMm2, 1600), JSON.stringify(ups.faces));
@@ -165,7 +165,7 @@ async function cover(): Promise<string> {
 {
   const made = await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 10 });
   const object = String(made.object);
-  const longer = (dx: number) => ({ kind: "boolean", op: "fuse", primitive: "box", origin: [5, -10, 0], dx, dy: 20, dz: 10 });
+  const longer = (dx: number) => ({ kind: "boolean", op: "fuse", primitive: "box", corner: [5, -10, 0], dx, dy: 20, dz: 10 });
   await apply(object, longer(15));
   const upright = await call("edges_find", { object, direction: [0, 0, 1], limit: 10, full: true });
   const corner = (upright.edges as Row[]).find((edge) => edge.mid[0] === 20 && edge.mid[1] === -10)!;

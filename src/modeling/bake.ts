@@ -1129,7 +1129,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     if (why) return { reason: why };
     const solid = planePrimitive(local, ctx.plane);
     const op = toSolidOp({ kind: "boolean", op: gearOp, ...solid }, ctx.pose);
-    return { op, typed: { kind: "boolean", op: gearOp, ...solid, ...(spec.centre !== undefined ? { centre: spec.centre } : {}) } };
+    return { op, typed: { kind: "boolean", op: gearOp, ...solid, ...placedBy(spec) } };
   }
   if (kind === "boolean") {
     const booleanOp = spec.op === "fuse" || spec.op === "common" ? spec.op : "cut";
@@ -1138,8 +1138,8 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     if (booleanOp !== "cut" && local.seat) return { reason: "A bearing seat is a cut: use Boolean → Cut." };
     const solid = planePrimitive(local, ctx.plane);
     const op = toSolidOp({ kind: "boolean", op: booleanOp, ...solid, merge: true }, ctx.pose);
-    // A tool placed by centre already says where its middle goes: turnEcho has no note for it. cleanOp drops the mark.
-    return { op, typed: { kind: "boolean", op: booleanOp, ...solid, ...(spec.centre !== undefined ? { centre: spec.centre } : {}) } };
+    // A tool placed by centre or corner already says where it goes: turnEcho has no note for it. cleanOp drops the mark.
+    return { op, typed: { kind: "boolean", op: booleanOp, ...solid, ...placedBy(spec) } };
   }
   if (kind === "root") {
     const local = primitiveFrom(spec, "box");
@@ -1210,4 +1210,11 @@ export function bakeTransition(spec: Record<string, unknown>, ctx: BakeContext, 
     printer: env.printer.id,
   };
   return { op: toSolidOp(made as ModelOp, pose), typed: { ...made } };
+}
+
+/** The place a tool was typed by, kept on the typed echo as a mark (`cleanOp` drops it): centre or corner. */
+function placedBy(spec: Record<string, unknown>): Record<string, unknown> {
+  if (spec.centre !== undefined) return { centre: spec.centre };
+  if (spec.corner !== undefined) return { corner: spec.corner };
+  return {};
 }

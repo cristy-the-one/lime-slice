@@ -164,9 +164,9 @@ needle bearing (`"HK0810"`, `"NA4900"`, `"RNA4900"`), or `"custom"` with its siz
 `rolling` too; chain `.set("shields", "both")`, `.set("cage", false)`, `.set("form", "nj")` and the other `solid_new`
 fields as needed, and the kernel refuses what it does not build, with its sentence. The same arguments with
 `.set("seat", "press" | "sliding" | "running")` and `.set("allowance", mm)` are the housing's cut tool, for a Boolean
-→ Cut only: `ops::boolean("cut", ops::bearing("608").set("seat", "sliding").set("allowance", 0.1), origin)` cuts a
+→ Cut only: `ops::boolean_corner("cut", ops::bearing("608").set("seat", "sliding").set("allowance", 0.1), corner)` cuts a
 pocket of the outer diameter plus the fit's ISO 286 clearance plus the allowance, as deep as the bearing is wide, from
-`origin` along +Z, with a through bore that clears the inner ring. `Session::bearing_seat(&bearing, &inner)` sends
+`corner`'s Z along +Z (its axis in the middle of the tool's box in X and Y), with a through bore that clears the inner ring. `Session::bearing_seat(&bearing, &inner)` sends
 `model_place {object: bearing, bearing: {bearing, inner}}`: the bearing sits in its housing with no joint, `inner` (the
 shaft or gear on its bore) is in the same assembly, and both are parts this run made (rule O8; anything else is refused
 and the run is taken back). It answers the tool's reply as `Json`: the `bearing` row (`size`, `pitchDiameter`,

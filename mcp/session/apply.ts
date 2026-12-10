@@ -6,6 +6,7 @@ import { plainModelError } from "../../src/app/model-error.ts";
 import { probeKey } from "../../src/model-feasibility.ts";
 import { rootSpec } from "../../src/model-primitive.ts";
 import { applyRequest, gotoRequest } from "../../src/model-request.ts";
+import { engineToolMm } from "./probe.ts";
 import { appliedReply, partExpandContext, typedPlaneOf, typedPointIn, stepGuard, storedOp, nodeHandle, parseNode, type SolidView } from "../../src/modeling/model-calls.ts";
 import { solidView } from "./sheet.ts";
 import { profilePlane } from "../../src/modeling/bake.ts";
@@ -135,7 +136,7 @@ async function apply(this: Session, obj: PlateObject, raw: unknown): Promise<Rec
   if ("reason" in tree) return refuse("model-unavailable", tree.reason);
   const baked = this.bake(obj, raw);
   if ("reason" in baked) return refusePartReason(baked.reason, "bad-op");
-  const done = await this.applyBaked(obj, tree, baked, raw);
+  const done = await engineToolMm(this, await this.applyBaked(obj, tree, baked, raw), baked.typed);
   const label = raw && typeof raw === "object" ? (raw as { label?: unknown }).label : undefined;
   if (done.ok === true && typeof label === "string" && label.trim()) {
     const node = parseNode(done.node);

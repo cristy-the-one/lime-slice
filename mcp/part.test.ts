@@ -190,7 +190,7 @@ const holed = await call("solid_new", { primitive: "part", kind: "plate", holeFo
 const nutOn = await call("model_apply", {
   object: holed.object,
   probe: true,
-  op: { kind: "boolean", op: "fuse", primitive: "part", partKind: "nut", nominal: "M4", origin: [32, 22, 2] },
+  op: { kind: "boolean", op: "fuse", primitive: "part", partKind: "nut", nominal: "M4", centre: [32, 22, 3.6] },
 });
 const nutCheck = await call("model_check", { object: holed.object });
 console.log(`M4 nut fused onto the default plate: ${show({ ok: nutOn.ok, edges: nutCheck.edges, volume: nutCheck.volumeMm3 })}`);

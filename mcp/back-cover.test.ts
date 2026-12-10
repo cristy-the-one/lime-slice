@@ -83,7 +83,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   const session = new Session(fakeEngine());
   const box = await session.call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 });
   process.env.LIME_MCP_FAKE_LOSE_FUSE = "1";
-  const lost = await session.call("model_apply", { object: box.object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [5, -2, 18], dx: 4, dy: 4, dz: 4 } });
+  const lost = await session.call("model_apply", { object: box.object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [5, -2, 18], dx: 4, dy: 4, dz: 4 } });
   delete process.env.LIME_MCP_FAKE_LOSE_FUSE;
   check(
     "a fuse that returns only its tool is refused",
@@ -98,7 +98,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   const fresh = await session.call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 });
   const second = await session.call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 });
   process.env.LIME_MCP_FAKE_TOUCH = "1";
-  const touching = await session.call("model_apply", { object: fresh.object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [8, 8, 18], dx: 4, dy: 4, dz: 4 } });
+  const touching = await session.call("model_apply", { object: fresh.object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [8, 8, 18], dx: 4, dy: 4, dz: 4 } });
   const boss = await session.call("model_apply", { object: second.object, op: { kind: "boss", faceIndex: 0, at: { u: -8, v: -8 }, width: 4, height: 4, depth: 2 } });
   delete process.env.LIME_MCP_FAKE_TOUCH;
   check(
@@ -128,7 +128,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   const box = await session.call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 });
   const other = await session.call("solid_new", { primitive: "box", dx: 10, dy: 10, dz: 10 });
   const tool = await session.call("solid_new", { primitive: "box", dx: 4, dy: 4, dz: 4 });
-  await session.call("model_apply", { object: box.object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-2, -2, 19], dx: 4, dy: 4, dz: 3 } });
+  await session.call("model_apply", { object: box.object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-2, -2, 19], dx: 4, dy: 4, dz: 3 } });
   await session.call("model_apply", { object: tool.object, probe: true, op: { kind: "scale", factor: 2 } });
   const joined = await session.call("model_apply", { object: other.object, probe: true, op: { kind: "join", op: "fuse", toolObject: tool.object, keepTool: true } });
   process.env.LIME_MCP_HANG_MODEL = "1";
@@ -141,7 +141,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   check("a runaway step is refused and the modeler restarted", joined.ok === true && hung.ok === false && engine.resets === 1, JSON.stringify({ joined, hung }));
   check("every object keeps its history", (mine.nodes as unknown[]).length === 2 && (theirs.nodes as unknown[]).length === 2, JSON.stringify({ mine, theirs }));
   const opens = engine.opens.length;
-  const again = await session.call("model_apply", { object: box.object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-2, -2, 19], dx: 2, dy: 2, dz: 3 } });
+  const again = await session.call("model_apply", { object: box.object, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-2, -2, 19], dx: 2, dy: 2, dz: 3 } });
   const after = await session.call("model_history", { object: box.object });
   const rebuilt = engine.opens.slice(opens);
   check("the next edit rebuilds that history whole, then lands after its steps", again.ok === true && (after.nodes as unknown[]).length === 3 && rebuilt.length === 1 && Array.isArray(rebuilt[0]!.nodes) && (rebuilt[0]!.nodes as unknown[]).length === 1, JSON.stringify({ again, after, rebuilt: rebuilt.map((row) => ({ key: row.key, nodes: row.nodes })) }));

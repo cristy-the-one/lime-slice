@@ -52,7 +52,7 @@ const bar = String((await call("solid_new", { primitive: "box", dx: 40, dy: 10, 
 const cut = await call("model_apply", {
   object: bar,
   probe: true,
-  op: { kind: "boolean", op: "cut", primitive: "box", origin: [-2, -6, -1], dx: 4, dy: 12, dz: 12 },
+  op: { kind: "boolean", op: "cut", primitive: "box", corner: [-2, -6, -1], dx: 4, dy: 12, dz: 12 },
 });
 const compound = await call("model_describe", { object: bar, limit: 1 });
 const committed = await call("model_commit", { object: bar });

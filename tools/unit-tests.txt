@@ -278,6 +278,7 @@ mcp/back-cover.test.ts # os
 mcp/step-guard-damage.test.ts # os
 mcp/rebuild-3-1.test.ts # os
 mcp/gaps-quick.test.ts # os
+mcp/placement-rule.test.ts # os
 mcp/long-call.test.ts # os
 src/model-edge-step.test.ts
 src/model-sketch.test.ts

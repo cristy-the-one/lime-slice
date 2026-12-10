@@ -62,8 +62,8 @@ const unnumbered = (object: string) => {
 };
 
 const plate = { primitive: "box", dx: 120, dy: 80, dz: 8 };
-const hole = { kind: "boolean", op: "cut", primitive: "cylinder", radius: 2, height: 12, origin: [-50, -30, -2] };
-const boss = { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 3, height: 5, origin: [-50, -30, 7] };
+const hole = { kind: "boolean", op: "cut", primitive: "cylinder", radius: 2, height: 12, centre: [-50, -30, 4] };
+const boss = { kind: "boolean", op: "fuse", primitive: "cylinder", radius: 3, height: 5, centre: [-50, -30, 9.5] };
 const slot = { kind: "extrude", op: "cut", origin: [-52, -30, 8], profile: [[0, 0], [6, 0], [7, 4], [6, 8], [0, 8], [-1, 4]], depth: -3 };
 const pocket = { kind: "pocket", face: { normal: [0, 0, 1] }, shape: "rect", from: "centre", at: { u: -45, v: -25 }, width: 10, height: 8, cornerRadius: 2, depth: 3 };
 
@@ -72,8 +72,8 @@ const kinds: [string, Record<string, unknown>, Record<string, unknown>, boolean]
   ["a row of holes", plate, { op: hole, linear: { step: [11, 0, 0], count: 10 } }, true],
   ["a grid of holes", plate, { op: hole, linear: { step: [11, 0, 0], count: 10, step2: [0, 15, 0], count2: 5 } }, true],
   ["a grid of bosses", plate, { op: boss, linear: { step: [14, 0, 0], count: 8, step2: [0, 20, 0], count2: 4 } }, true],
-  ["holes round an axis", { primitive: "cylinder", radius: 40, height: 8 }, { op: { ...hole, origin: [30, 0, -2] }, polar: { count: 12 } }, true],
-  ["bosses along a path", plate, { op: { ...boss, origin: [-50, -30, 7] }, path: { points: [[-50, -30, 7], [0, 20, 7], [50, -30, 7]], count: 9 } }, true],
+  ["holes round an axis", { primitive: "cylinder", radius: 40, height: 8 }, { op: { ...hole, centre: [30, 0, 4] }, polar: { count: 12 } }, true],
+  ["bosses along a path", plate, { op: { ...boss, centre: [-50, -30, 9.5] }, path: { points: [[-50, -30, 7], [0, 20, 7], [50, -30, 7]], count: 9 } }, true],
   ["a grid of extruded slots", plate, { op: slot, linear: { step: [12, 0, 0], count: 9, step2: [0, 30, 0], count2: 2 } }, false],
   ["a grid of rounded pockets", plate, { op: pocket, linear: { step: [18, 0, 0], count: 6, step2: [0, 25, 0], count2: 3 } }, false],
 ];
@@ -118,18 +118,18 @@ async function refused(title: string, base: Record<string, unknown>, op: Record<
   await call("object_remove", { object });
 }
 
-await refused("every copy off the plate", plate, { kind: "pattern", combine: true, op: { ...hole, origin: [500, 0, -2] }, linear: { step: [10, 0, 0], count: 3 } }, (reason) => reason.includes("None of its 3 steps changes the part") || reason.includes("misses"));
-await refused("bosses that stand clear of the part", plate, { kind: "pattern", combine: true, op: { ...boss, origin: [-50, -30, 7] }, linear: { step: [0, 0, 20], count: 2 } }, (reason) => reason.includes("separate"));
+await refused("every copy off the plate", plate, { kind: "pattern", combine: true, op: { ...hole, centre: [500, 0, 4] }, linear: { step: [10, 0, 0], count: 3 } }, (reason) => reason.includes("None of its 3 steps changes the part") || reason.includes("misses"));
+await refused("bosses that stand clear of the part", plate, { kind: "pattern", combine: true, op: { ...boss, centre: [-50, -30, 9.5] }, linear: { step: [0, 0, 20], count: 2 } }, (reason) => reason.includes("separate"));
 await refused(
   "slots that cut the plate in two",
   plate,
-  { kind: "pattern", combine: true, op: { kind: "boolean", op: "cut", primitive: "box", origin: [-2, -45, -1], dx: 4, dy: 30, dz: 10 }, linear: { step: [0, 30, 0], count: 3 } },
+  { kind: "pattern", combine: true, op: { kind: "boolean", op: "cut", primitive: "box", corner: [-2, -45, -1], dx: 4, dy: 30, dz: 10 }, linear: { step: [0, 30, 0], count: 3 } },
   (reason) => reason.includes("cut off"),
 );
 await refused(
   "boxes that meet the part only along an edge",
   { primitive: "box", dx: 20, dy: 20, dz: 20 },
-  { kind: "pattern", combine: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [-8, -8, 19], dx: 4, dy: 4, dz: 4 }, linear: { step: [4, 4, 0], count: 3 } },
+  { kind: "pattern", combine: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [-8, -8, 19], dx: 4, dy: 4, dz: 4 }, linear: { step: [4, 4, 0], count: 3 } },
   (reason) => reason.includes("meet only along an edge"),
 );
 await refused(
@@ -141,7 +141,7 @@ await refused(
 await refused(
   "copies that keep only the overlap",
   plate,
-  { kind: "pattern", combine: true, op: { kind: "boolean", op: "common", primitive: "box", origin: [-55, -35, -1], dx: 100, dy: 60, dz: 10 }, linear: { step: [2, 0, 0], count: 2 } },
+  { kind: "pattern", combine: true, op: { kind: "boolean", op: "common", primitive: "box", corner: [-55, -35, -1], dx: 100, dy: 60, dz: 10 }, linear: { step: [2, 0, 0], count: 2 } },
   (reason) => reason === COMBINE_KIND,
 );
 

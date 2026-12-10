@@ -7,6 +7,7 @@
  * project's copies and the library the window read, and a plugin that needs its first run approved never runs hidden.
  */
 import { RECIPE_API } from "../plugin-step.ts";
+import { keepsOrigin } from "../modeling/placement.ts";
 import { readPluginFile, type PluginFileInfo } from "../plugin-file.ts";
 import type { PluginPins } from "../model-tree.ts";
 import { apiVerdict } from "./api-level.ts";
@@ -73,9 +74,9 @@ export async function runNestedInApp(args: Record<string, unknown>, parent: AppR
   }
   // Its own data only: the outer run's kept data and the data its plugin carries are not this plugin's.
   const { data: _data, carried: _carried, ...env } = run.env;
-  const child = new AppRecipeCalls(null, run.engine, { ...env, carried: split.data });
+  const child = new AppRecipeCalls(null, run.engine, { ...env, carried: split.data, keepOrigin: keepsOrigin(file.api) });
   child.params = ask.params;
-  const deeper: AppNestedRun = { ...run, env: { ...env, carried: split.data }, stack: [...run.stack, ask.id], limits };
+  const deeper: AppNestedRun = { ...run, env: { ...env, carried: split.data, keepOrigin: keepsOrigin(file.api) }, stack: [...run.stack, ask.id], limits };
   child.onPluginRun = (inner) => runNestedInApp(inner, child, deeper);
   const queue = child.useQueue(unreadKeys(built.unread), true, limits.timeoutS, run.signal);
   const start = { params: ask.params, context: { units: "mm", host: "app", nativeGeometry: true, limits: { maxParts: MAX_APP_RECIPE_PARTS, canAssemble: true, canCheckpoint: false, timeLimitS: limits.timeoutS }, bedMm: run.context.bedMm, nozzleMm: run.context.nozzleMm } };

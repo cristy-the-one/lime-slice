@@ -73,9 +73,9 @@ const tiltedIn = await call("model_probe", { object: box, op: { kind: "split", o
 check("a tilted plane outside the cube is refused", tiltedOut.ok === false && String(tiltedOut.reason).includes("-5.77") && String(tiltedOut.reason).includes("11.55"), JSON.stringify(tiltedOut));
 check("a tilted plane through the cube uses the true normal", tiltedIn.ok === true && tiltedIn.reason === "From -5.77 to 11.55 mm. The middle is 2.89.", JSON.stringify(tiltedIn));
 
-const farCut = await call("model_probe", { object: box, op: { kind: "boolean", op: "cut", primitive: "box", dx: 2, dy: 2, dz: 2, origin: [300, 300, 300] } });
-const farFuse = await call("model_probe", { object: box, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 2, dy: 2, dz: 2, origin: [300, 300, 300] } });
-const touching = await call("model_probe", { object: box, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, origin: [3, -2, 2] } });
+const farCut = await call("model_probe", { object: box, op: { kind: "boolean", op: "cut", primitive: "box", dx: 2, dy: 2, dz: 2, corner: [300, 300, 300] } });
+const farFuse = await call("model_probe", { object: box, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 2, dy: 2, dz: 2, corner: [300, 300, 300] } });
+const touching = await call("model_probe", { object: box, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 4, dz: 4, corner: [3, -2, 2] } });
 check("a cut that misses the part is refused", farCut.ok === false && farCut.reason === "The tool does not touch the part.", JSON.stringify(farCut));
 check("a fuse that misses the part is refused", farFuse.ok === false && String(farFuse.reason).startsWith("This would add a separate body; place it touching the part. It is at least "), JSON.stringify(farFuse));
 check("a tool that overlaps one face is still accepted", touching.ok === true, JSON.stringify(touching));

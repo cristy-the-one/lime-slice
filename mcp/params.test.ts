@@ -89,10 +89,10 @@ check("project_create clears the defined parts", JSON.stringify(parts.parts) ===
   const own = new Session(engine);
   await own.call("model_params", { set: { w: 12 } });
   const made = await own.call("solid_new", { primitive: "box", dx: 60, dy: 40, dz: 30 });
-  const first = await own.call("model_apply", { object: made.object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", origin: [0, 0, 25], dx: "w", dy: 10, dz: "w / 2" } });
-  const second = await own.call("model_apply", { object: made.object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", origin: [-20, -10, 25], dx: "w", dy: 6, dz: 10 } });
+  const first = await own.call("model_apply", { object: made.object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", corner: [0, 0, 25], dx: "w", dy: 10, dz: "w / 2" } });
+  const second = await own.call("model_apply", { object: made.object, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", corner: [-20, -10, 25], dx: "w", dy: 6, dz: 10 } });
   check("both expression ops apply", first.ok === true && second.ok === true, JSON.stringify([first, second]));
-  const wider = { kind: "boolean", op: "cut", primitive: "box", origin: [0, 0, 25], dx: "w + 1", dy: 10, dz: 6 };
+  const wider = { kind: "boolean", op: "cut", primitive: "box", corner: [0, 0, 25], dx: "w + 1", dy: 10, dz: 6 };
   await own.call("model_probe", { object: made.object, op: wider });
   const edited = await own.call("model_edit", { object: made.object, node: first.node, op: wider });
   check("the first op is edited", edited.ok === true, JSON.stringify(edited));

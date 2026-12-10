@@ -149,7 +149,7 @@ check("a bad view is a sentence", badView.ok === false && /camera is one of/.tes
 
 // The ghost preview changes nothing.
 const callsBefore = engine.calls.filter((c) => c === "apply").length;
-const cutOp = { kind: "boolean", op: "cut", primitive: "cylinder", radius: 3, height: 30, origin: [0, 0, -5] };
+const cutOp = { kind: "boolean", op: "cut", primitive: "cylinder", radius: 3, height: 30, centre: [0, 0, 10] };
 const ghostShot = await rpc("render_view", { object, camera: "iso", op: cutOp, name: "ghost.png", longEdge: 96 });
 const ghostText = JSON.parse(ghostShot.content[0]!.text!) as { ok: boolean; ghost?: { colour: string; touchesSolid: boolean } };
 const ghostPixels = pixels(Buffer.from(ghostShot.content[1]!.data!, "base64"), 96);
@@ -159,7 +159,7 @@ const described = await call("model_describe", { object, limit: 1 });
 check("the solid is as it was", described.ok === true);
 const holeGhost = await call("render_view", { object, op: { kind: "hole", diameterMm: 4, through: true } });
 check("a preview of a hole is refused in a sentence", holeGhost.ok === false && holeGhost.reason === "A preview needs a boolean op.", JSON.stringify(holeGhost));
-const apart = await call("render_view", { object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 5, dy: 5, dz: 5, origin: [100, 100, 100] }, name: "apart.png", longEdge: 64 });
+const apart = await call("render_view", { object, op: { kind: "boolean", op: "fuse", primitive: "box", dx: 5, dy: 5, dz: 5, corner: [100, 100, 100] }, name: "apart.png", longEdge: 64 });
 check("a tool apart from the part says so", apart.ok === true && (apart.ghost as { touchesSolid: boolean }).touchesSolid === false, JSON.stringify(apart));
 
 // layer_image is inline too.
@@ -197,7 +197,7 @@ const holed = await call("model_probe", { object, op: { kind: "hole", diameterMm
 const holeMetrics = holed.metrics as { after: { volumeMm3: number }; delta: { volumeMm3: number; shellCount: number }; unavailable?: string[] };
 check("a hole probe returns the volume it takes", holed.ok === true && holeMetrics.delta.volumeMm3 < 0 && holeMetrics.delta.shellCount === 0 && !holeMetrics.unavailable, JSON.stringify(holed));
 check("a probe that keeps one piece does not warn", !String(holed.reason).includes("separate"), String(holed.reason));
-const slab = await call("model_probe", { object, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 40, dz: 40, origin: [-2, -20, -10] } });
+const slab = await call("model_probe", { object, op: { kind: "boolean", op: "cut", primitive: "box", dx: 4, dy: 40, dz: 40, corner: [-2, -20, -10] } });
 const slabMetrics = slab.metrics as { after?: { shellCount: number } };
 check("a cut that splits the part warns", slab.ok === true && slabMetrics.after?.shellCount === 2 && String(slab.reason).endsWith("This leaves 2 separate pieces."), JSON.stringify(slab));
 check("the warning is its own field", slab.warning === "This leaves 2 separate pieces.");

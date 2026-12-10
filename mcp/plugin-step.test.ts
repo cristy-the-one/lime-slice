@@ -70,7 +70,7 @@ const studs = [
   '    let r = s.number("radius", 1.0).range(0.5, 3.0).unit("mm").get();',
   "    let p = s.object().unwrap();",
   "    for i in 0..n {",
-  '        s.apply(&p, ops::boolean("fuse", ops::cylinder(r, 3.0), [-10.0 + 4.0 * i as f64, 0.0, 10.0])).unwrap();',
+  '        s.apply(&p, ops::boolean_centre("fuse", ops::cylinder(r, 3.0), [-10.0 + 4.0 * i as f64, 0.0, 11.5])).unwrap();',
   "    }",
   "    s.done(&p);",
   "}",
@@ -88,8 +88,8 @@ const stamped = path.filter((row) => row.plugin);
 check("the run's first step carries the stamp: the plugin, its version, its values", stamped.length === 1 && stamped[0]!.plugin!.id === "stud-row" && stamped[0]!.plugin!.version === 1 && stamped[0]!.plugin!.params.studs === undefined, stamped);
 const runRows = path.filter((row) => row.run);
 check("every step of the run carries the run id, 1/3 to 3/3", runRows.length === 3 && runRows.every((row, i) => row.run === `${runRows[0]!.run!.split(" ")[0]} ${i + 1}/3`), runRows.map((row) => row.run));
-const lump = await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [12, -4, 10], dx: 6, dy: 8, dz: 2 } });
-const bore = await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "cut", primitive: "cylinder", radius: 2, height: 30, origin: [-15, 0, -5] } });
+const lump = await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [12, -4, 10], dx: 6, dy: 8, dz: 2 } });
+const bore = await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "cut", primitive: "cylinder", radius: 2, height: 30, centre: [-15, 0, 10] } });
 check("two steps of the person's own apply", lump.ok === true && bore.ok === true, { lump, bore });
 rows = await history(block);
 path = shownPath(rows);
@@ -181,7 +181,7 @@ const plate = [
   "    let mut s = Session::start();",
   '    let w = s.number("width", 30.0).range(10.0, 80.0).unit("mm").get();',
   "    let p = s.solid_new(ops::cuboid(w, 20.0, 4.0)).unwrap();",
-  '    s.apply(&p, ops::boolean("fuse", ops::cylinder(2.0, 3.0), [0.0, 0.0, 4.0])).unwrap();',
+  '    s.apply(&p, ops::boolean_centre("fuse", ops::cylinder(2.0, 3.0), [0.0, 0.0, 5.5])).unwrap();',
   "    s.done(&p);",
   "}",
   "",
@@ -190,7 +190,7 @@ const made = await call("recipe_run", { source: plate, name: "tab-plate", keep: 
 const part = String(made.object);
 rows = await history(part);
 check("a part the plugin made has the stamp on its root", made.ok === true && rows.find((row) => row.parent === null)?.plugin?.id === "tab-plate", rows);
-await call("model_apply", { object: part, probe: true, op: { kind: "boolean", op: "cut", primitive: "cylinder", radius: 1, height: 20, origin: [8, 0, -5] } });
+await call("model_apply", { object: part, probe: true, op: { kind: "boolean", op: "cut", primitive: "cylinder", radius: 1, height: 20, centre: [8, 0, 5] } });
 const madeBefore = await volume(part);
 const wider = await call("recipe_run", { plugin: "tab-plate", object: part, params: { width: 50 } });
 rows = await history(part);

@@ -218,12 +218,12 @@ async function solidBox(object: string): Promise<{ min: number[]; max: number[] 
 {
   const block = String((await call("solid_new", { primitive: "box", dx: 40, dy: 40, dz: 20 })).object);
   // 13: a cylinder's radius and axis are the kernel's.
-  await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "cut", primitive: "cylinder", origin: [5, 5, -1], radius: 3, height: 30 } });
+  await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "cut", primitive: "cylinder", centre: [5, 5, 14], radius: 3, height: 30 } });
   const round = await call("faces_find", { object: block, kind: "cylinder" });
   const bore = ((round.faces ?? []) as { radiusMm?: number; axis?: number[]; axisPoint?: number[] }[])[0];
   check("faces_find reads a bore's radius and axis from the kernel", near(bore?.radiusMm, 3, 1e-6) && Math.abs(Math.abs(bore?.axis?.[2] ?? 0) - 1) < 1e-9 && near(bore?.axisPoint?.[0], 5, 1e-6), JSON.stringify(round));
   // 8: a turned cylinder by origin lies where its axis echo says.
-  const lying = await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "fuse", primitive: "cylinder", origin: [0, -10, 16], radius: 2, height: 10, turn: [0, 90, 0] } });
+  const lying = await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "fuse", primitive: "cylinder", centre: [0, -10, 21], radius: 2, height: 10, turn: [0, 90, 0] } });
   const lyingBox = await solidBox(block);
   check("a turned cylinder's axis echo matches the kernel's solid", lying.ok === true && JSON.stringify(lying.axis) === JSON.stringify({ base: [-5, -10, 21], top: [5, -10, 21] }) && near(lyingBox.max[2], 23, 0.05), JSON.stringify({ lying, lyingBox }));
   // 15: a mirrored extrude lands across the plane, with the same volume as the original.
@@ -245,7 +245,7 @@ async function solidBox(object: string): Promise<{ min: number[]; max: number[] 
   const wheelBox = await solidBox(wheel);
   check("a mirrored quarter revolve is the original's image", quarter.ok === true && single > 1 && near(both, 2 * single, 0.05) && near(wheelBox.min[0], -wheelBox.max[0], 0.01), JSON.stringify({ quarter, single, both, wheelBox }));
   // 5: a sliver the solid really has is named by render_view.
-  await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", origin: [19.9, 10, 10], dx: 0.2, dy: 0.25, dz: 0.25 } });
+  await call("model_apply", { object: block, probe: true, op: { kind: "boolean", op: "fuse", primitive: "box", corner: [19.9, 10, 10], dx: 0.2, dy: 0.25, dz: 0.25 } });
   const drawn = await call("render_view", { object: block, camera: "iso", inline: false, longEdge: 128, name: "slivers.png" });
   check("render_view names faces too small to see", (drawn.slivers as { count?: number } | undefined)?.count! > 0, JSON.stringify(drawn.slivers));
   // 10: a shell too thick for a thin plate says where and the thickest that fits.
@@ -613,7 +613,7 @@ async function solidBox(object: string): Promise<{ min: number[]; max: number[] 
   const stepped = String(made.object);
   const count = async (convex?: boolean) => ((await call("edges_find", { object: stepped, ...(convex === undefined ? {} : { convex }), limit: 100 })).edges as unknown[] | undefined)?.length;
   check("a box has 12 edges, all convex", (await count()) === 12 && (await count(true)) === 12 && (await count(false)) === 0, JSON.stringify([await count(), await count(true), await count(false)]));
-  const cut = { kind: "boolean", op: "cut", primitive: "box", origin: [0, -20, 5], dx: 30, dy: 40, dz: 20 };
+  const cut = { kind: "boolean", op: "cut", primitive: "box", corner: [0, -20, 5], dx: 30, dy: 40, dz: 20 };
   const probed = await call("model_probe", { object: stepped, op: cut });
   const applied = await call("model_apply", { object: stepped, op: cut });
   check("a step is cut from the box", probed.ok === true && applied.ok === true, JSON.stringify({ probed, applied }).slice(0, 300));
@@ -708,7 +708,7 @@ async function solidBox(object: string): Promise<{ min: number[]; max: number[] 
 // cut across X at 0 with a 10 mm zig-zag. At shift 0 a flank lies 0.3 mm inside a wall; the planner flattens that tooth.
 {
   const tube = String((await call("solid_new", { primitive: "box", dx: 120, dy: 30.9, dz: 20 })).object);
-  const hollowed = await call("model_apply", { object: tube, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", origin: [-61, -14.25, 1.2], dx: 122, dy: 28.5, dz: 17.6 } });
+  const hollowed = await call("model_apply", { object: tube, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", corner: [-61, -14.25, 1.2], dx: 122, dy: 28.5, dz: 17.6 } });
   check("the box is hollowed along X", hollowed.ok === true, JSON.stringify(hollowed).slice(0, 400));
   const whole = 120 * 30.9 * 20 - 120 * 28.5 * 17.6;
   const zigOp = (shift?: number | "auto") => ({ kind: "partition", labels: { on: false }, cuts: [{ origin: [0, 0, 10], normal: [1, 0, 0], u: [0, 1, 0], profile: { kind: "zigzag", pitch: 10, depth: 3, angle: 0, ...(shift !== undefined ? { shift } : {}) } }] });
