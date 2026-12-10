@@ -117,6 +117,34 @@ export function stepColoursOfText(text: string): string[] {
   return out;
 }
 
+/**
+ * docs/plan-kicad-parts.md D10. The colour a STEP file gives the one part it is imported as, from its solids as the
+ * kernel's `stepSolids` reads them: the colour on the most volume, as a SketchUp import takes the material with the most
+ * area. Undefined when no solid has one. Both the MCP's `mesh_import` and the window's Add to plate take it.
+ */
+export function colourOfMostVolume(solids: readonly { volumeMm3?: unknown; colour?: unknown }[]): string | undefined {
+  const byColour = new Map<string, number>();
+  for (const row of solids) {
+    const colour = typeof row.colour === "string" && /^#[0-9a-f]{6}$/i.test(row.colour) ? row.colour.toLowerCase() : null;
+    const volume = typeof row.volumeMm3 === "number" && Number.isFinite(row.volumeMm3) ? Math.abs(row.volumeMm3) : 0;
+    if (colour) byColour.set(colour, (byColour.get(colour) ?? 0) + volume);
+  }
+  let best: string | undefined;
+  for (const [colour, volume] of byColour) if (best === undefined || volume > byColour.get(best)!) best = colour;
+  return best;
+}
+
+/**
+ * The colour of an imported STEP file: none without a `COLOUR_RGB` (read from the text, so an uncoloured file costs
+ * no kernel read), its only colour, or, when its solids carry several, `colourOfMostVolume` of what `readSolids` gives.
+ */
+export async function stepImportColour(bytes: Uint8Array, readSolids: () => Promise<readonly { volumeMm3?: unknown; colour?: unknown }[] | null>): Promise<string | undefined> {
+  const named = stepColoursOfText(new TextDecoder("latin1").decode(bytes));
+  if (named.length <= 1) return named[0];
+  const solids = await readSolids().catch(() => null);
+  return solids ? colourOfMostVolume(solids) : undefined;
+}
+
 const SI_PREFIX: Record<string, string> = { "": "m", MILLI: "mm", CENTI: "cm", DECI: "dm", KILO: "km", MICRO: "um" };
 
 /**

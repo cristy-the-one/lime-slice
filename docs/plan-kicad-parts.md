@@ -595,8 +595,11 @@ Each is checked against the code in section 1.
   hand-made footprint compared in KiCad.
 - **THT lead depth**: "about −3 mm on a 1.6 mm board" is WebKiCad's figure; the check only asks for below 0.
 - ~~**The turn for the `YZ` plane**, and that `flip` keeps the plane right-handed.~~ Answered by milestone 5: `YZ` is `turn:[90,0,90]`, and every flipped plane is right-handed (U × V = W), pinned in `src/named-planes.test.ts` and against the kernel in `mcp/set-origin-occt.test.ts` (section 17).
-- **Whether the kernel can name the step that made a face** (5.4).
-- **The cost of naming the limiting fillet edges** (5.1) on a large set; capped at 32 probes, measured in M8.
+- ~~**Whether the kernel can name the step that made a face** (5.4).~~ It can: every tree reply carries `stepFaces`, the
+  node that made each face (A10, the window's colour by step). Milestone 8 names the step (section 19).
+- ~~**The cost of naming the limiting fillet edges** (5.1) on a large set; capped at 32 probes, measured in M8.~~ About
+  26 ms a probe on the test part (two edges named in 53 ms, `mcp/kicad-fixes-occt.test.ts`), so the cap of 32 costs
+  under a second, and only after a refusal (section 19).
 - **The window's Pose default colours**: not read. M1 lists every palette in `src/` and `mcp/` and keeps one.
 - The memory note on clean API over compatibility, which the brief named, does not exist on this machine; D8 follows
   the owner's preference as the brief stated it.
@@ -764,8 +767,9 @@ be merged. They keep to sections 4, 7 and 13, with these departures and findings
     returns `colour` per solid: on its instance, its product or the solid). One object takes the file's only colour,
     or, when its solids carry several, the colour on the most volume, as the SketchUp read takes the material with the
     most area; the reply says `colour` and `colourFrom: "file"`. A file with no `COLOUR_RGB` costs no extra read.
-    Separate keeps the part's own colour (milestone 1), not the file's. The window's Add to plate does not fill colours
-    yet: it reads a STEP through another path (`src/app/step-solids.ts`), left for the milestone that brings 3MF colours.
+    Separate keeps the part's own colour (milestone 1), not the file's. ~~The window's Add to plate does not fill colours
+    yet.~~ Built with milestones 8 to 10 (section 19): Add to plate and the import's "open as pieces" offer take the
+    file's colours by the same rule, from `src/step-text.ts`.
 
 ## 17. Milestones 3 and 5 as built (2026-12-10)
 
@@ -817,6 +821,93 @@ The owner asked for the two small milestones as one PR: Set origin (D7) and work
 9. **Recipes.** `ops::set_origin(point, turn)` is recipe API 1.25 (`docs/plan-rig.md` moves to 1.26); named planes need
    no builder, so a recipe of any level sends `plane` and `flip` with `.set`. The corpus plugin is
    `mcp/fixtures/plugins/api-1.25-set-origin.rs`; re-recording the corpus changed none of the 1.0 to 1.24 records.
-10. **Left for later.** A part's stored workplane is in its own frame and does not follow a Set origin step: a frame set
-    on a face before the step is left where the face was. Moving it with the step belongs with the step's undo, and was
-    not built here.
+10. ~~**Left for later.** A part's stored workplane is in its own frame and does not follow a Set origin step.~~ Built with
+    milestones 8 to 10 (section 19): the workplane follows the solid through the step, and Undo takes it back.
+
+## 19. Milestones 8, 9 and 10 as built (2026-12-10)
+
+The last PR of the round: the small fixes (section 9), provenance (D12) and render dimensions (D13), with the two
+leftovers of sections 16 and 17. They keep to sections 9, 11 and 13, with these findings and departures. Each says why.
+
+### What the code held
+
+Every row of section 9's table was checked against `main` after #1023 to #1026 first; none had been fixed by them
+(the ellipsoid's fields still said "Box X.", the earlier-run sentence was still `earlier` in the reply body, queue hints
+fired at any run time, the instructions still said only "runs several calls in one", the overlap note was the old one,
+a fillet refusal carried `maxMm` only, a sliver note named no step and a profile point took two numbers).
+
+### Small fixes (milestone 8)
+
+1. **5.1, the edge that limits a fillet.** On a refused fillet or chamfer of two or more edges with `maxMm`, the host
+   probes each edge alone at the asked size (at most 32, only after a refusal) and answers `limitedBy: [{edge, maxMm}]`
+   and a sentence: "The fillet did not fit these edges. The largest that fits is 1.97 mm. Alone, this edge does not
+   fit: edge 16 (1.97 mm); the others do. Leave it out, or fillet it smaller in a step of its own." When every edge fits
+   alone the sentence says they limit each other where they meet. A set picked by a `fromNode` filter (which the kernel
+   expands) is not split. MCP only: the window's fillet card keeps its own refusal.
+2. **5.2, the ellipsoid.** The schema's `primitive` says "Ellipsoid: dx, dy, dz are full widths (diameters), placed by
+   centre." and `dx`, `dy`, `dz` say an ellipsoid's full width. `radii` is refused with "An ellipsoid takes dx, dy and
+   dz, its full widths." on a boolean and on `solid_new` alike (a tool's own field gets that hint too, not the field list).
+3. **5.3, the rerun.** The "still on the plate" sentence leads `warnings`; the reply's `earlier` field is gone (one
+   test read it, and now reads `warnings[0]`).
+4. **5.4, slivers.** Section 12 asked whether the kernel can name the step that made a face: it can (`stepFaces`), so the
+   item is built, not dropped. The MCP keeps `stepFaces` on its solid, and the note says "5 made by \"speck\"", with
+   `slivers.steps: [{step, node, faces}]`, a step's own name first, then its label.
+5. **5.5, queue hints** come only when the run took more than 2 s (`QUEUE_HINT_MS`); the `queued` count stays.
+   `mcp/recipe-queue.test.ts` keeps its hint check on a run slowed past 2 s and adds a fast run that gets none.
+6. **5.6, plan_run.** The instructions say `plan_run {steps:[{tool, args}]}`; the skill says steps.
+7. **5.7, corner radii.** A profile point `[u, v, r]` rounds that corner on extrude, revolve, loft and sweep sections
+   (`src/modeling/profile-corners.ts`, the MCP's calls and the window's recipe calls alike). The host sends the op as
+   one loop of lines and arcs; the stored op holds the loop, so no file and no kernel call changes, and the reply's
+   `roundedProfile` echoes it. A radius that does not fit its sides is refused with how much fits: "profile[0]: the
+   corner radius does not fit the side from point 0 to point 1 (8 mm). At most 3 mm fits there, with the corner at its
+   other end as it is." A radius with `smooth`, on a straight run, or below 0 is refused. A sweep's own `profile` takes
+   no loops, so it keeps `[u, v]` points; its sections take radii.
+8. **3.3, the overlap note** names the tools as well as the words: "These parts overlap on the bed. Arrange
+   (plate_arrange) separates them for printing; model_check {interference:true} checks the assembly. A part that is a
+   model only can be set to Don't print (object_place {dontPrint:true})."
+
+### Provenance (milestone 9, recipe API 1.26)
+
+9. **The crate.** `Number::source`, `Number::tolerance(below, above)` and `Number::estimated()`; the tolerance is in the
+   param's unit, not always mm. `get()` refuses a param with a source that is also estimated, and a tolerance whose
+   first number is above its second, in describe mode too, so such a plugin is never kept. A run tells the host each
+   number param it reads (`{"param": …}`, a line that takes no reply), so the calls a recipe sends do not change: the
+   corpus plugin `mcp/fixtures/plugins/api-1.26-provenance.rs` records the values alone, and re-recording the corpus
+   changed none of the 1.0 to 1.25 records. `docs/plan-rig.md` moves to 1.27.
+10. **recipe_run** lists every number param the run read in `params: [{name, value, unit, source, tolerance,
+    estimated}]` only when one of them has any provenance, so other replies are unchanged, and the count goes in
+    `notes`: "2 of 4 values are estimated: standoff, leadT."
+11. **nugget get** lists them in the header's `params`, as describe mode writes them; a find row says "estimated" or
+    `from "<source>"` after a param.
+12. **Project variables.** `model_params {about: {name: {source, tolerance, estimated}}}`; `{}` forgets one, a name not
+    set is refused, the reply's `about` lists them and its `note` counts the estimated. Saved as the project's
+    top-level `parameterProvenance`, beside `parameters`, so an older app ignores it. The window's Parameters panel shows
+    them (an estimated row is marked, the tip gives source and tolerance) but does not edit them: they are set over MCP
+    or by a file, and a row renamed in the panel leaves its provenance behind on save.
+13. **The marks.** The Plugins panel marks an estimated field "est." in the warning colour, and every field's tip gives
+    its source and tolerance after its help.
+
+### Render dimensions (milestone 10)
+
+14. **`render_view {dims}`.** `true` draws the box extents seen from that camera, an axis seen end on left out, each a
+    dimension line outside the drawing with its number to 0.01 mm, and a scale bar of a round length; a list of `{from,
+    to, label}` draws the box and each point pair. Points are typed in the frame ops are typed in (model space in
+    `view: "assembly"`) and refused on a mesh part and in the print view, which have no part frame. The picture keeps
+    twice the margin for the lines. The reply's `dims` lists what was drawn and `dimsFrame` the box's frame. A small
+    5 × 7 font draws the numbers and labels (capitals, digits, `.`, `-`, `:`; anything else a space). Nothing is drawn
+    in the window, as D13 says.
+
+### The leftovers of sections 16 and 17
+
+15. **Set origin and the stored workplane.** A workplane set before a Set origin step now follows the solid through it:
+    the frame moves by the step's own move and turn (`workplaneThroughOrigin` in `src/model-set-origin.ts`, over every
+    Set origin step between the two steps, undone up the tree and done down it), so a frame set on a face stays on that
+    face, and Undo, Redo, a jump or an edit of the step moves it back or by the difference. Over MCP the session checks
+    each part's step before and after every call; in the window the tree store tells its listeners when a tree moves to
+    another step, and the open part's workplane steps move with it. The global frame never moves. A workplane typed
+    with expressions keeps its numbers and drops its links, since the text was typed in the old frame.
+16. **Window import colours.** Add to plate gives a STEP file's part its colour as `mesh_import` does (its only colour,
+    or the colour on the most volume, `stepImportColour` in `src/step-text.ts`, which both now call), read before the
+    edit so part and colour are one undo step. The import's offer to open the file's solids as pieces gives each piece
+    its solid's colour, as `mesh_import {pieces}` does. Found on the way: the window's Separate of a STEP file's solids
+    dropped the part's colour (milestone 1 said it carries it); it keeps it now.

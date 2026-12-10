@@ -7,6 +7,8 @@ import { type FacePlane } from "../../model-plane";
 import { syncWorkplaneFields, type PlacePhase } from "../../ui/model-chrome";
 import { withWorkplane, type PlateObject } from "../../plate";
 import { place } from "../files";
+import { onTreeMoved } from "../model-trees";
+import { workplaneThroughOrigin } from "../../model-set-origin";
 import { beginEdit, flushEdit, markModelEdit } from "../history";
 import { state } from "../state";
 import {
@@ -154,3 +156,28 @@ export function forgetWorkplaneSteps() {
   S.wpUndo = [];
   S.wpRedo = [];
 }
+
+/**
+ * --- docs/plan-kicad-parts.md section 17. A part's stored workplane follows its solid through Set origin steps: when its
+ * history moves (an apply, Undo, Redo, a jump, a rebuild) past one, the frame moves with the solid, so a frame set on a
+ * face stays on that face, and Undo past the step takes it back. The open part's workplane steps move too, so a
+ * workplane Undo after it lands where it was on the solid.
+ */
+onTreeMoved((key, before, after) => {
+  if (!after.nodes.has(before.current)) return;
+  for (const obj of state.plate.objects) {
+    if (obj.modelTree !== key) continue;
+    if (obj.workplane) {
+      const moved = workplaneThroughOrigin(obj.workplane, after, before.current, after.current);
+      if (moved !== obj.workplane) state.plate = withWorkplane(state.plate, obj.id, moved);
+    }
+    if (S.open?.objectId === obj.id) {
+      const follow = (step: WorkplaneStep): WorkplaneStep => (step.plane ? { ...step, plane: workplaneThroughOrigin(step.plane, after, before.current, after.current) } : step);
+      S.wpUndo = S.wpUndo.map(follow);
+      S.wpRedo = S.wpRedo.map(follow);
+      if (S.wpBefore) S.wpBefore = follow(S.wpBefore);
+      // The Workplane card's numbers follow once the step that moved the tree has settled.
+      queueMicrotask(() => syncWorkplaneFields(true));
+    }
+  }
+});

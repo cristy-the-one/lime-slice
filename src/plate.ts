@@ -1493,6 +1493,8 @@ export interface SolidPiece {
   bytes: ArrayBuffer;
   sourcePos: Float32Array;
   seatMm: number;
+  /** The file's colour for this solid, when the pieces are opened from an import (docs/plan-kicad-parts.md D10). */
+  color?: string;
 }
 
 /**
@@ -1531,6 +1533,8 @@ export function replaceWithSolids(plate: PlateState, id: string, pieces: readonl
       ...(parent.modelPose ? { modelPose: parent.modelPose } : {}),
       ...(parent.frame ? { frame: parent.frame } : {}),
       ...(parent.dontPrint ? { dontPrint: true as const } : {}),
+      // A piece opened from an import takes its solid's colour; Separate keeps the part's own (milestone 1).
+      ...(piece.color ?? parent.color ? { color: piece.color ?? parent.color } : {}),
     };
     setMeshSeat(piece.bytes, piece.seatMm);
     hold(draft);
