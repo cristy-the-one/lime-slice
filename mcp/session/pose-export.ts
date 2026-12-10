@@ -14,7 +14,6 @@ import { solidView } from "../../src/modeling/model-calls.ts";
 import { animationRig, type AnimationPart, type AnimationResult, type FrameBearing } from "../../src/pose-anim.ts";
 import {
   configLabel,
-  defaultMemberColor,
   encodePose3mf,
   encodePoseGlb,
   encodePoseObjMtl,
@@ -46,6 +45,7 @@ import { openSheetRefusal } from "./sheet.ts";
 import { SESSION_URL } from "../session-url.ts";
 import { resolveWrite } from "../workspace.ts";
 import { CHORD, posedPositions, shownName, type CallMeta, type PlateObject, type ToolHandler } from "./shared.ts";
+import { paletteWarning, partColourOf, type ColourFrom } from "../../src/part-colour.ts";
 import type { Session } from "../session.ts";
 
 const VALID_FORMATS = new Set<PoseExportFormat>(["step", "glb", "3mf", "stl", "obj", "pose"]);
@@ -250,13 +250,24 @@ export async function writePoseAssembly(
 
   const poses = new Map<string, Affine>();
   const colors = new Map<string, string>();
+  const colourFrom = new Map<string, ColourFrom>();
   for (let i = 0; i < exportAssembly.members.length; i += 1) {
     const member = exportAssembly.members[i]!;
     const part = this.find(member.object);
     if (!part) return refuse("bad-assembly", `Assembly member ${member.object} is missing.`);
     poses.set(member.object, poseOverride?.get(member.object) ?? poseMap?.get(member.object) ?? part.modelPose ?? IDENTITY_POSE);
-    colors.set(member.object, colorMap?.get(member.object) ?? defaultMemberColor(i));
+    // docs/plan-kicad-parts.md D3: the exported frame's colour, then the part's own, then the palette by its place.
+    const chosen = partColourOf({ animation: colorMap?.get(member.object), part: part.color, index: i });
+    colors.set(member.object, chosen.colour);
+    colourFrom.set(member.object, chosen.from);
   }
+  // Each part's colour in the file and where it came from, and the parts on the palette, named once (section 3).
+  const colourReply = {
+    colours: exportAssembly.members.map((member) => ({ object: member.object, name: shownName(this.find(member.object)?.name ?? member.object), colour: colors.get(member.object)!, colourFrom: colourFrom.get(member.object)! })),
+  };
+  const onPalette = input.scope === "part" ? [] : colourReply.colours.filter((row) => row.colourFrom === "palette").map((row) => row.name);
+  const colourWarning = paletteWarning(onPalette);
+  const colourWarnings = colourWarning ? { warnings: [{ reason: colourWarning }] } : {};
 
   // --- Organic surfaces S4. A mesh export of an assembly with an open sheet stops on it, as the app's pose export does
   // (its MESH_FORMATS); STEP and the pose file carry the sheet as it is.
@@ -284,6 +295,7 @@ export async function writePoseAssembly(
       assembly: exportAssembly,
       poses,
       colors,
+      colourFrom,
       ...(frameBearings ? { bearings: frameBearings } : {}),
     });
     if (res.ok !== true) return res;
@@ -303,6 +315,8 @@ export async function writePoseAssembly(
       parts: distinctParts,
       ...(Array.isArray(res.springs) ? { springs: res.springs } : {}),
       ...(Array.isArray(res.bearings) ? { bearings: res.bearings } : {}),
+      ...colourReply,
+      ...colourWarnings,
       note: `Wrote ${assembly.name} (${label}) as STEP (${stepMode === "flat" ? "flat" : "AP242 assembly tree"}): ${membersCount} members, ${distinctParts} ${distinctParts === 1 ? "part" : "parts"} (${bytes} bytes).${Array.isArray(res.springs) ? springExportNote(this, springExportRowsOf(this, exportAssembly, (id) => poses.get(id))) : ""}`,
     };
   }
@@ -320,9 +334,11 @@ export async function writePoseAssembly(
   }
   const springs = new SpringSolids(this, new Map());
   try {
-    return await writePoseFile.call(this, {
+    const written = await writePoseFile.call(this, {
       assembly, exportAssembly, input, meta, format, stlMode, chordMm, config, label, frameReply, outPath, poses, colors, sampledCache, springRows, springs, frameBearings,
     });
+    // The formats that carry colour (glb, 3mf, obj) say which; stl and the pose sheet hold none.
+    return written.ok === true && (format === "glb" || format === "3mf" || format === "obj") ? { ...written, ...colourReply, ...colourWarnings } : written;
   } finally {
     await springs.close();
   }

@@ -1999,6 +1999,7 @@ export const TOOLS: ToolSpec[] = [
         kind: { enum: ["nut", "socket", "hex", "washer", "spacer", "shaft", "collar", "heat-set", "plate", "bracket", "gt2", "v", "spring", "bearing"], description: "With primitive part. Same as partKind." },
         name: objectName,
         dontPrint: { type: "boolean", description: "Start as Don't print (object_place). Springs and reference bearings start with it on, being usually bought; false prints them." },
+        colour: { type: "string", description: "Display colour #rrggbb, as model_place {colour}." },
         gear: { type: "object", description: "guide {kind:\"gear\"}." },
         feature: { type: "object", description: "Instead of a primitive: an extrude, a revolve, a loft, a sweep, a nurbsSurface or a sheet, as model_apply takes it. A surface is an open sheet until it is thickened or sewn." },
         coupon: {
@@ -2114,6 +2115,7 @@ export const TOOLS: ToolSpec[] = [
         joint: { oneOf: [{ type: "object" }, { enum: [null] }], description: "Joint or null. guide {kind:\"pose\"}." },
         angle: { type: "number", description: "Hinge angle in degrees." },
         glass: { type: "boolean", description: "A part of glass: Pose draws it see-through. false: opaque. Drawing only." },
+        colour: { oneOf: [{ type: "string" }, { enum: [null] }], description: "The part's display colour #rrggbb: Pose, renders, frames and every export use it. null: none (the palette). Drawing only." },
         travel: { type: "number", description: "A slide's travel in mm (a rack's joint, docs/plan-gear-kinds.md): a rack and pinion move together." },
         reach: {
           type: "object",

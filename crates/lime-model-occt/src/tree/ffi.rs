@@ -277,10 +277,13 @@ extern "C" {
         engraved: *mut f64,
         error: *mut *mut c_char,
     ) -> c_int;
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn lime_tree_write_step_many(
         shapes: *const *const RawShape,
         names: *const *const c_char,
         places: *const f64,
+        has_colors: *const c_int,
+        colors: *const f64,
         count: c_int,
         path: *const c_char,
         error: *mut *mut c_char,

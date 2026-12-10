@@ -13,7 +13,7 @@ import { modelTrees } from "../model-trees";
 import { state } from "../state";
 import { askPieceExport, pieceFiles } from "../../ui/split-export.ts";
 import { exportsPieces } from "../../split-print.ts";
-import { SUPPORT_NOTE, exportStem, pieceNames } from "../../modeling/partition-export.ts";
+import { SUPPORT_NOTE, exportStem, partStem, pieceNames } from "../../modeling/partition-export.ts";
 import { meshKeyHex } from "../../slice-action";
 import { S } from "./shared";
 import { treeOf } from "./edges";
@@ -184,8 +184,9 @@ export async function exportSolid(
   names?: readonly string[],
   poses?: readonly Affine[],
   assembly?: StepAssemblyExport,
+  colors?: readonly string[],
 ): Promise<ArrayBuffer | string> {
-  const body = await treeCall(key, node, exportRequest(key, node, format, pieces, names, poses, assembly));
+  const body = await treeCall(key, node, exportRequest(key, node, format, pieces, names, poses, assembly, colors));
   const problem = text(body.error);
   if (problem) return problem;
   if (typeof body.bytesBase64 !== "string") return "Open CASCADE did not write this solid.";
@@ -240,7 +241,8 @@ export async function exportOneSolid(obj: PlateObject, fileName: string): Promis
   const { toolTreeOf } = await import("./join.ts");
   const at = await toolTreeOf(obj);
   if (typeof at === "string") return { ok: false, message: `${obj.name} has no closed solid, and a STEP file holds solids only.` };
-  const bytes = await exportSolid(at.key, at.node, "step");
+  // A coloured part is written with its colour on its solid (docs/plan-kicad-parts.md, section 3); one with none as before.
+  const bytes = obj.color ? await exportSolid(at.key, at.node, "step", [], [partStem(obj.name) || "Part"], [], undefined, [obj.color]) : await exportSolid(at.key, at.node, "step");
   if (typeof bytes === "string") return { ok: false, message: bytes };
   await saveStepFile(bytes, fileName);
   return { ok: true, message: `Saved ${fileName}.` };

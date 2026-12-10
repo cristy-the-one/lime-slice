@@ -471,6 +471,10 @@ pub(super) enum Request {
         /// nested sub-assemblies following `parents`, located instances, names and optional `#rrggbb` colours).
         #[serde(default)]
         assembly: Option<AssemblyStepSpec>,
+        /// --- Part colour (docs/plan-kicad-parts.md, section 3): without `assembly`, each solid's `#rrggbb` colour, this
+        /// one first and then `pieces` ("" for none). Empty writes no colour, as before.
+        #[serde(default)]
+        colors: Vec<String>,
     },
 }
 

@@ -49,6 +49,7 @@ import { eventLoopTurn } from "../animation-run.ts";
 import { modelMass } from "./mass.ts";
 import { openMesh } from "./open-mesh.ts";
 import { usuallyBought } from "../../src/bought-part.ts";
+import { COLOUR_REFUSAL, readPartColour } from "../../src/part-colour.ts";
 import { boughtReply, setDontPrint } from "./plate.ts";
 import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, resolvePartRef, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName } from "./shared.ts";
 import type { Session } from "../session.ts";
@@ -68,10 +69,10 @@ const MODEL_TOOLS: Record<string, ObjectToolHandler> = {
     };
     // Contact in poses (docs/plan-contact-poses.md): drive the joint until it touches. It may ask the kernel, so it waits.
     if (input.until !== undefined) {
-      if (input.glass !== undefined) return refuse("conflicting-arguments", "Give until on its own: it drives the part's joint and sets nothing else.");
+      if (input.glass !== undefined || input.colour !== undefined) return refuse("conflicting-arguments", "Give until on its own: it drives the part's joint and sets nothing else.");
       return s.placeUntil(obj, input).then(compacted);
     }
-    if (input.glass !== undefined) return compacted(placeGlass(s, obj, input));
+    if (input.glass !== undefined || input.colour !== undefined) return compacted(placeLooks(s, obj, input));
     return compacted(s.modelPlace(obj, input));
   },
   model_probe: (s, obj, input) => {
@@ -106,22 +107,33 @@ const MODEL_TOOLS: Record<string, ObjectToolHandler> = {
 };
 
 /**
- * `model_place {glass}`: the part is drawn see-through in Pose (or opaque again). Alone it is one Undo step; with the
- * pose's own numbers the pose is placed first, and its step takes the glass back too.
+ * `model_place {glass}` and `{colour}`, the part's looks: drawn see-through in Pose (or opaque again), and its display
+ * colour (`#rrggbb`, or null for none; docs/plan-kicad-parts.md D1). Alone they are one Undo step; with the pose's own
+ * numbers the pose is placed first, and its step takes the looks back too. Neither is read by the slice.
  */
-function placeGlass(s: Session, obj: PlateObject, input: Record<string, unknown>): Record<string, unknown> {
-  if (typeof input.glass !== "boolean") return refuse("bad-argument", "glass is true or false.");
-  const { glass, ...rest } = input;
+function placeLooks(s: Session, obj: PlateObject, input: Record<string, unknown>): Record<string, unknown> {
+  if (input.glass !== undefined && typeof input.glass !== "boolean") return refuse("bad-argument", "glass is true or false.");
+  const colour = input.colour === undefined ? undefined : input.colour === null ? null : readPartColour(input.colour);
+  if (input.colour !== undefined && input.colour !== null && !colour) return refuse("bad-argument", COLOUR_REFUSAL);
+  const { glass, colour: _colour, ...rest } = input;
   const others = Object.keys(rest).filter((key) => key !== "object" && key !== "reply" && key !== "compact" && rest[key] !== undefined);
   let reply: Record<string, unknown> = { ok: true, object: obj.id };
+  const glassChanges = typeof glass === "boolean" && (obj.glass === true) !== glass;
+  const colourChanges = colour !== undefined && (obj.color ?? null) !== colour;
   if (others.length > 0) {
     reply = s.modelPlace(obj, rest);
     if (reply.ok !== true) return reply;
-  } else if ((obj.glass === true) !== glass) s.remember("Glass");
-  if (glass) obj.glass = true;
-  else delete obj.glass;
+  } else if (glassChanges || colourChanges) s.remember(colourChanges ? "Colour" : "Glass");
+  if (glass === true) obj.glass = true;
+  else if (glass === false) delete obj.glass;
+  if (colour) obj.color = colour;
+  else if (colour === null) delete obj.color;
   s.autosaveDirty = true;
-  return { ...reply, glass, ...(others.length === 0 ? { note: glass ? "Drawn see-through in Pose. Printing is not changed." : "Drawn opaque in Pose." } : {}) };
+  const notes: string[] = [];
+  if (typeof glass === "boolean") notes.push(glass ? "Drawn see-through in Pose." : "Drawn opaque in Pose.");
+  if (colour !== undefined) notes.push(colour ? `Drawn ${colour} in Pose, renders and frames, and written so in every export.` : "No colour of its own: it takes the palette.");
+  notes.push("Printing is not changed.");
+  return { ...reply, ...(typeof glass === "boolean" ? { glass } : {}), ...(colour !== undefined ? { colour } : {}), ...(others.length === 0 ? { note: notes.join(" ") } : {}) };
 }
 
 /**
@@ -1888,15 +1900,23 @@ export const modelMethods = {
 export const modelHandlers: Record<string, ToolHandler> = {
   assembly_link: (s, input) => s.assemblyLink(input),
   assembly_merge: (s, input) => s.assemblyMerge(input),
-  solid_new: async (s, { dontPrint, ...input }) => {
+  solid_new: async (s, { dontPrint, colour, ...input }) => {
+    // A part's colour at birth (docs/plan-kicad-parts.md D1), refused before anything is made.
+    const color = colour === undefined ? null : readPartColour(colour);
+    if (colour !== undefined && !color) return refuse("bad-argument", COLOUR_REFUSAL);
     if (input.coupon !== undefined && input.feature === undefined) {
       if (input.centre !== undefined) return refuse("bad-argument", "solid_new's centre places a primitive; a coupon has its own place.");
       if (dontPrint !== undefined) return refuse("bad-argument", "A fit coupon is made to be printed: leave dontPrint out.");
+      if (colour !== undefined) return refuse("bad-argument", "A fit coupon makes two parts: colour each with model_place {object, colour}.");
       return s.fitCouponNew(input);
     }
     const made = await s.solidNew(input);
     const obj = made.ok === true ? s.find(String(made.object)) : null;
     if (!obj) return made;
+    if (color) {
+      obj.color = color;
+      made.colour = color;
+    }
     if (typeof dontPrint !== "boolean") return { ...made, ...boughtReply(obj, made.note) };
     const { note, ...set } = setDontPrint(obj, dontPrint);
     // A new part that prints is the ordinary case: nothing to explain.

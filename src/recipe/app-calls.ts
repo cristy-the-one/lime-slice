@@ -16,6 +16,7 @@
  */
 import { AnchorError, hasAnchor, resolveAnchors, type Box } from "../modeling/anchors.ts";
 import { usuallyBought } from "../bought-part.ts";
+import { COLOUR_REFUSAL, readPartColour } from "../part-colour.ts";
 import { placementOthers } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
 import { bakeCells, isCellArray, runCombined, runComposite, runsAsComposite, storeGroup, wantsCombine, type CompositePort, type GroupPort } from "../modeling/composite-apply.ts";
@@ -136,6 +137,8 @@ export interface RunPart {
   consumed: boolean;
   /** A made part starts with "Don't print" on: asked for, or usually bought (`src/bought-part.ts`), as `solid_new` over MCP. */
   dontPrint?: boolean;
+  /** A made part's display colour, `#rrggbb` (`model_place {colour}`, `s.colour`); the window stores it on the plate object. */
+  color?: string;
   /** The part and step a split or a split to print cut it off at. */
   cut?: { key: string; node: NodeId; index?: number };
 }
@@ -518,6 +521,7 @@ export class AppRecipeCalls {
 
   private async solidNew(args: Body): Promise<Body> {
     if (args.coupon !== undefined) return { ok: false, reason: "A fit coupon makes its plate and pins as parts of their own, which a plugin run in the app cannot place yet. Run it over MCP." };
+    if (args.colour !== undefined && !readPartColour(args.colour)) return { ok: false, reason: COLOUR_REFUSAL };
     // A gear: the gear op's fields, its base on Z = 0, centred on its axis, as the MCP session makes one. Before 6.8.0
     // the window read the gear's fields as a box's.
     const gear = args.gear && typeof args.gear === "object" ? (args.gear as Body) : null;
@@ -555,6 +559,7 @@ export class AppRecipeCalls {
       placed: false,
       consumed: false,
       dontPrint: typeof args.dontPrint === "boolean" ? args.dontPrint : usuallyBought(typed),
+      ...(readPartColour(args.colour) ? { color: readPartColour(args.colour)! } : {}),
     });
     this.selected = named.id;
     return { ok: true, object: named.id, fingerprint: solid?.fingerprint ?? null, bounds: solid?.bounds ?? null, frame: "part" };
@@ -567,6 +572,18 @@ export class AppRecipeCalls {
    */
   private modelPlace(p: RunPart, input: Body): Body {
     if (input.until !== undefined) return { ok: false, reason: "until asks the kernel where parts touch, which a plugin run in the app does not do yet. Give the angle or travel, or run the plugin over MCP." };
+    // A made part's display colour (docs/plan-kicad-parts.md D1), as MCP's model_place {colour} sets it. Alone it moves nothing.
+    if (input.colour !== undefined) {
+      const color = input.colour === null ? null : readPartColour(input.colour);
+      if (color === null && input.colour !== null) return { ok: false, reason: COLOUR_REFUSAL };
+      if (color) p.color = color;
+      else delete p.color;
+      const { colour: _colour, ...rest } = input;
+      const others = Object.keys(rest).filter((key) => key !== "object" && key !== "reply" && key !== "compact" && rest[key] !== undefined);
+      if (others.length === 0) return { ok: true, object: p.id, colour: color };
+      const placed = this.written(placeEdit(this.assemblyWorld(), { id: p.id, name: p.name, modelPose: p.modelPose, ...(p.frame ? { frame: p.frame } : {}), tree: p.tree }, rest));
+      return placed.ok === false ? placed : { ...placed, colour: color };
+    }
     return this.written(placeEdit(this.assemblyWorld(), { id: p.id, name: p.name, modelPose: p.modelPose, ...(p.frame ? { frame: p.frame } : {}), tree: p.tree }, input));
   }
 

@@ -241,6 +241,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "pose-spin", label: "Spin", group: "Tools", when: ["pose"], target: '[data-pose-action="spin"]', layouts: ["desktop"], keywords: "pose spin rpm hinge turn bearing shaft" },
   { id: "pose-link", label: "Link", group: "Tools", keys: ["L"], when: ["pose"], target: '#toolRail [data-pose-tool="link"]', layouts: ["desktop"], keywords: "pose parent child chain assembly" },
   { id: "pose-glass", label: "Glass", group: "Pose", target: "[data-pose-glass]", keywords: "glass transparent see-through clear window pose look" },
+  { id: "pose-colour", label: "Colour", group: "Pose", target: "[data-pose-colour]", keywords: "colour color paint tint swatch part look kicad step" },
   { id: "ungroup-assembly", label: "Ungroup assembly", group: "Pose", keywords: "ungroup detach assembly pose" },
   { id: "edit-in-pose", label: "Edit in Pose", group: "Pose", keywords: "assembly pose link joints" },
   { id: "pose-animation-play", label: "Play", group: "Pose", target: '[data-pose-action="animation-play"]', keywords: "animation pause" },

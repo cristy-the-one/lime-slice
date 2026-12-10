@@ -35,6 +35,7 @@ import { resolveWrite } from "../workspace.ts";
 import { CHORD, ModelRunaway, type PlateObject, joined, modelSteps, numberNotes, numbered, shownName, stlFileName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, refusePartReason } from "../refusals.ts";
+import { partColourOf, type ColourFrom } from "../../src/part-colour.ts";
 
 /** The whole table, in order. The first bad row refuses the set and changes nothing. */
 /** A history step from a handle (node_3), its label, or a composite edit's label (its last step). */
@@ -543,6 +544,8 @@ async function syncLinked(this: Session, obj: PlateObject): Promise<void> {
     else delete copy.sheet;
     if (obj.glass) copy.glass = true;
     else delete copy.glass;
+    if (obj.color) copy.color = obj.color;
+    else delete copy.color;
     if (obj.dontPrint) copy.dontPrint = true;
     else delete copy.dontPrint;
     if (obj.brep) copy.brep = obj.brep;
@@ -619,6 +622,7 @@ async function exportAssemblyStep(
     assembly?: import("../../src/assembly.ts").Assembly;
     poses?: ReadonlyMap<string, import("../../src/model-space.ts").Affine>;
     colors?: ReadonlyMap<string, string>;
+    colourFrom?: ReadonlyMap<string, ColourFrom>;
     bearings?: ReadonlyMap<string, FrameBearing>;
   },
 ): Promise<Record<string, unknown>> {
@@ -667,7 +671,7 @@ async function writeAssemblyStep(
   assembly: import("../../src/assembly.ts").Assembly,
   name: string,
   flat: boolean,
-  overrides: { poses?: ReadonlyMap<string, import("../../src/model-space.ts").Affine>; colors?: ReadonlyMap<string, string> } | undefined,
+  overrides: { poses?: ReadonlyMap<string, import("../../src/model-space.ts").Affine>; colors?: ReadonlyMap<string, string>; colourFrom?: ReadonlyMap<string, ColourFrom> } | undefined,
   springRows: ReadonlyMap<string, SpringExportRow>,
   springs: SpringSolids,
   bearingMap: ReadonlyMap<string, { params: BearingParams; phase: number; cageAngleDeg: number }>,
@@ -734,6 +738,14 @@ async function writeAssemblyStep(
   const [first, ...rest] = held;
   if (!first) return refuse("no-assembly", "This assembly has no part on the plate.", undefined, NEXT.assembly);
   const poses = held.map((row) => row.spring?.solved.worldPose ?? overrides?.poses?.get(row.part.id) ?? row.part.modelPose ?? IDENTITY_POSE);
+  // docs/plan-kicad-parts.md D3: the caller's colour (an exported frame's, already in that order), else the part's own,
+  // else the palette by the member's place in the assembly, as a render draws it. Tree and flat files both carry them.
+  const memberAt = new Map(assembly.members.map((member, at) => [member.object, at]));
+  const colours = held.map((row) => {
+    const given = overrides?.colors?.get(row.part.id);
+    if (given) return { colour: given, from: overrides?.colourFrom?.get(row.part.id) ?? ("call" as ColourFrom) };
+    return partColourOf({ part: row.part.color, index: memberAt.get(row.part.id) ?? 0 });
+  });
   let assemblySpec: import("../../src/model-request.ts").StepAssemblyExport | undefined;
   let distinctParts = held.length;
   if (!flat) {
@@ -755,19 +767,18 @@ async function writeAssemblyStep(
       partIds.push(pid);
     }
     distinctParts = partNames.length;
-    const palette = ["#78a0d8", "#d88a68", "#78b88a", "#c898d8", "#d8be68", "#68b8c8", "#d87898", "#a0b868"];
     assemblySpec = {
       name: assembly.name,
       parents,
       partIds,
       partNames,
-      colors: held.map((row, idx) => overrides?.colors?.get(row.part.id) ?? palette[idx % palette.length]!),
+      colors: colours.map((row) => row.colour),
     };
   }
   let reply: Record<string, unknown>;
   try {
     reply = await this.treeCall(
-      exportRequest(first.key, first.node, "step", rest, held.map((row) => row.name), poses, assemblySpec),
+      exportRequest(first.key, first.node, "step", rest, held.map((row) => row.name), poses, assemblySpec, flat ? colours.map((row) => row.colour) : undefined),
       "export",
     );
   } catch (err) {
@@ -793,6 +804,7 @@ async function writeAssemblyStep(
       const box = this.assembledBox(row.part);
       return { object: row.part.id, name: row.name, ...(row.part.solid ? { volumeMm3: row.part.solid.volumeMm3 } : {}), ...(box ? { assembledMm: box } : {}) };
     }),
+    colours: held.map((row, at) => ({ object: row.part.id, name: row.name, colour: colours[at]!.colour, colourFrom: colours[at]!.from })),
     ...springExportReply(this, springRows),
     ...(bearingMap.size ? { bearings: [...bearingMap].map(([object, b]) => ({ object, name: shownName(this.find(object)?.name ?? object), phase: Math.round(b.phase * 1000) / 1000, cageAngleDeg: Math.round(b.cageAngleDeg * 1000) / 1000 })) } : {}),
     note: (flat
@@ -828,7 +840,8 @@ async function exportStep(this: Session, obj: PlateObject, name: string): Promis
   if ("reason" in tree) return refuse("model-unavailable", tree.reason);
   let reply: Record<string, unknown>;
   try {
-    reply = await this.treeCall(exportRequest(tree.key, tree.current, "step"), "export");
+    // A coloured part is written with its colour on its solid (docs/plan-kicad-parts.md, section 3); one with none as before.
+    reply = await this.treeCall(obj.color ? exportRequest(tree.key, tree.current, "step", [], [partStem(obj.name) || "Part"], [], undefined, [obj.color]) : exportRequest(tree.key, tree.current, "step"), "export");
   } catch (err) {
     const lost = this.lostReply(err);
     if (lost) return lost;
@@ -838,7 +851,7 @@ async function exportStep(this: Session, obj: PlateObject, name: string): Promis
   if (!step) return refuse("kernel-refused", typeof reply.error === "string" ? plainModelError(reply.error) : "The solid was not exported.");
   const path = resolveWrite(name, ".step");
   writeFileSync(path, step);
-  return { ok: true, path, bytes: step.byteLength };
+  return { ok: true, path, bytes: step.byteLength, ...(obj.color ? { colour: obj.color, colourFrom: "part" } : {}) };
 }
 
 async function measure(this: Session, obj: PlateObject, input: Record<string, unknown>): Promise<Record<string, unknown>> {
