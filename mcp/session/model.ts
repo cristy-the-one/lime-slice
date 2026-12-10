@@ -17,6 +17,7 @@ import { springExportRoot, springExportRows, type SpringExportRow } from "../../
 import { isBrep, joinOp, newSolidRequest, openRequest, probeRequest, wholeTreeRequest } from "../../src/model-request.ts";
 import { decodeSurfaceInspect, exactFrom } from "../../src/model-reply.ts";
 import { listedContinuity, organicFirstProblem, organicProblem } from "../organic-checks.ts";
+import { setOriginPositions } from "../../src/model-set-origin.ts";
 import { boundsOf, planeAxes, planeAxesEcho, probeVerdict, solidSections, describeReply, edgesReply, facesReply, nodeHandle, stepGuard } from "../../src/modeling/model-calls.ts";
 import { solidView } from "./sheet.ts";
 import { bakeOp, onFaceIndex } from "../../src/modeling/bake.ts";
@@ -28,7 +29,7 @@ import { OP_SCHEMA, validate } from "../schema.ts";
 import { nurbsSurfaceProblem } from "../nurbs-surface-checks.ts";
 import { sketchOutline, type PickReads } from "../../src/recipe/picks.ts";
 import { transitionStaleBy } from "../../src/model-transition.ts";
-import { CURVED_FACE, GLOBAL_WORKPLANE, workplaneOwn, isGlobalFrame, workplaneOnBed, workplaneOnFace } from "../../src/workplane.ts";
+import { CURVED_FACE, GLOBAL_WORKPLANE, workplaneOwn, isGlobalFrame, workplaneOnBed, workplaneOnFace, readNamedPlane } from "../../src/workplane.ts";
 import { cutPlanes, MAX_SECTION_POINTS, meshSection, pointsIn } from "../sections.ts";
 import { eulerOrient } from "../../src/mesh-place.ts";
 import { EngineStopped, occtHint, ProtocolError } from "../engine.ts";
@@ -1167,6 +1168,10 @@ async function probeMeasured(this: Session, obj: PlateObject, input: Record<stri
     const f = op.factor;
     const box = obj.solid.bounds;
     after = { volumeMm3: before.volumeMm3 * f ** 3, bbox: { min: box.min.map((v) => v * f) as [number, number, number], max: box.max.map((v) => v * f) as [number, number, number] }, shellCount: before.shellCount };
+  } else if (op?.kind === "setOrigin") {
+    // --- docs/plan-kicad-parts.md D7. The same shape, moved and turned: its mesh through the step gives the new box.
+    const moved = boundsOf(setOriginPositions(obj.solid.positions, op.point, op.turn));
+    after = { volumeMm3: before.volumeMm3, bbox: { min: moved.min, max: moved.max }, shellCount: before.shellCount };
   } else if (lastPreview) {
     after = solidMetrics(lastPreview);
   }
@@ -1807,9 +1812,13 @@ function onFaceIndexMethod(this: Session, obj: PlateObject, filter: Record<strin
  * it, so it moves with the part when model_place moves the part.
  */
 async function workplaneSet(this: Session, obj: PlateObject, input: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const source = input.source === "global" || input.source === "bed" || input.source === "face" ? input.source : "face";
-  const origin = Array.isArray(input.origin) && input.origin.length >= 3 ? input.origin.slice(0, 3) as [number, number, number] : null;
-  const turn = Array.isArray(input.turn) && input.turn.length >= 3 ? input.turn.slice(0, 3) as [number, number, number] : null;
+  const source = input.source === "global" || input.source === "bed" || input.source === "face" ? input.source : input.plane !== undefined ? "global" : "face";
+  // --- docs/plan-kicad-parts.md D9. A named plane is its turn, through origin or 0, 0, 0.
+  const named = readNamedPlane(input);
+  if (named && "reason" in named) return refuse("bad-argument", named.reason);
+  if (named && input.faceIndex !== undefined) return refuse("bad-argument", "Give plane or faceIndex, not both.");
+  const origin = Array.isArray(input.origin) && input.origin.length >= 3 ? input.origin.slice(0, 3) as [number, number, number] : named ? [0, 0, 0] as [number, number, number] : null;
+  const turn = named ? named.turn : Array.isArray(input.turn) && input.turn.length >= 3 ? input.turn.slice(0, 3) as [number, number, number] : null;
   const answer = () => {
     const plane = this.typedPlane(obj);
     const axes = planeAxes(plane.origin, plane.turn);

@@ -196,7 +196,7 @@ check("measure has two surface points", handlesFor("measure", context("box")).ev
 
 // Every docked handle sits on the dock; only handles that edit a picked feature stay on the solid.
 const everyTool = MODEL_TOOLS.flatMap((tool) => handlesFor(tool, context("box")));
-eq("the origin dot, the blend knob, the split plane, the measure dots, the pull arrow, the feature dots and the mirror point stay on the feature", everyTool.filter((handle) => handle.seat.at === "feature").map((handle) => handle.id), ["plane", "blend", "blend", "hole-origin", "measure-a", "measure-b", "pull", "feat-at", "feat-at", "feat-at", "mir-origin"]);
+eq("the origin dot, the blend knob, the split plane, the measure dots, the new origin's dot, the pull arrow, the feature dots and the mirror point stay on the feature", everyTool.filter((handle) => handle.seat.at === "feature").map((handle) => handle.id), ["plane", "blend", "blend", "hole-origin", "measure-a", "measure-b", "origin-point", "pull", "feat-at", "feat-at", "feat-at", "mir-origin"]);
 check("boolean and new solid sit on the ghost, and Place stays on the dock", box.every(ghosted) && handlesFor("create", context("box")).every(ghosted) && handlesFor("place", context("box")).every(docked));
 const pocket = handlesFor("pocket", context("box"));
 eq("a pocket's position stays on the face and its depth knob points into it", [pocket.find((handle) => handle.id === "feat-at")!.seat.at, pocket.find((handle) => handle.id === "feat-depth")!.dir], ["feature", [0, 0, -1]]);

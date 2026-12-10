@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { encodePaths } from "../src/preview-wire.ts";
 import { primitiveBox } from "../src/model-feasibility.ts";
+import { setOriginBox, setOriginPositions } from "../src/model-set-origin.ts";
 import type { PrimitiveSpec } from "../src/model-primitive.ts";
 import { SOLVER_STAND_IN } from "./sim.ts";
 import { appVersion } from "./version.ts";
@@ -702,7 +703,7 @@ function partitioned(prior: KeptSolid, op: { cuts?: { origin?: number[]; normal?
 }
 
 /** What the stand-in makes of an op: a scale, a hole's mark, a box cut that cleaves the part in two, or a group's steps in order. */
-function applied(prior: KeptSolid, op: { kind?: string; factor?: number; op?: string; primitive?: string; origin?: number[]; size?: number[]; steps?: unknown[] } | undefined): KeptSolid {
+function applied(prior: KeptSolid, op: { kind?: string; factor?: number; op?: string; primitive?: string; origin?: number[]; size?: number[]; steps?: unknown[]; point?: number[]; turn?: number[] } | undefined): KeptSolid {
   // --- A9. A group is the steps that landed, walked from the shape before them. Touch and lost-fuse checks stay on the outer op. ---
   if (op?.kind === "group" && Array.isArray(op.steps)) {
     let solid = prior;
@@ -718,6 +719,12 @@ function applied(prior: KeptSolid, op: { kind?: string; factor?: number; op?: st
     next.min = next.min.map((value) => value * factor);
     next.max = next.max.map((value) => value * factor);
     next.volume *= factor ** 3;
+  } else if (op?.kind === "setOrigin" && Array.isArray(op.point)) {
+    // --- docs/plan-kicad-parts.md D7. The same solid moved and turned in its own frame, as the kernel does it.
+    next.positions = setOriginPositions(prior.positions, op.point, Array.isArray(op.turn) ? op.turn : [0, 0, 0]);
+    const box = setOriginBox(prior, op.point, Array.isArray(op.turn) ? op.turn : [0, 0, 0]);
+    next.min = box.min;
+    next.max = box.max;
   } else if (op?.kind === "hole") {
     next.volume = Math.max(1, next.volume - 100);
     const z = (next.max[2] ?? 0) + 0.2;

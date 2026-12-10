@@ -23,8 +23,11 @@ import { formatMm } from "../model-plane.ts";
 import { transitionAngleLimit, transitionBuild, transitionFloorMm, TRANSITION_MAX_DEG, TRANSITION_SIZE_MM } from "../model-transition.ts";
 import type { BeltSettings } from "../belt.ts";
 import type { Curve3D, Curve3DSegment, DraftNeutral, EdgePick, FilletContinuity, LoftBoundary, LoftSection, ModelOp, ProfileLoop, ProfileSegment, SheetSpec, SurfaceBoundary, SurfaceContinuity, SweepMode, SweepTransition, ThickenDirection, TrimKeep, Vec2, Vec3 } from "../model-tree.ts";
-import { drillDown, isGlobalFrame, planePoint, type Workplane } from "../workplane.ts";
+import { drillDown, isGlobalFrame, planePoint, readNamedPlane, type Workplane } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
+import { SET_ORIGIN_MEMBER, SET_ORIGIN_NOTHING } from "../model-set-origin.ts";
+
+export { SET_ORIGIN_FITS, SET_ORIGIN_MEMBER, SET_ORIGIN_NOTHING } from "../model-set-origin.ts";
 
 /** A baked op: as stored, as typed with its defaults filled, and any notes. */
 export interface Baked {
@@ -52,6 +55,8 @@ export interface BakeContext {
   /** A step named by a handle (`node_4`) or a label; null when there is none. */
   nodeOf(value: unknown): number | null;
   hasNode(id: number): boolean;
+  /** --- docs/plan-kicad-parts.md D7. The part is a member of an assembly, so Set origin is refused. */
+  member?: boolean;
   join?(spec: Record<string, unknown>): Baked | { reason: string };
   partition?(spec: Record<string, unknown>): Baked | { reason: string };
   transition?(spec: Record<string, unknown>): Baked | { reason: string };
@@ -124,6 +129,13 @@ export function bakedFace(pick: unknown, ctx: BakeContext): number | { reason: s
  * U, V = 0 at the face's min corner), else the object's workplane.
  */
 export function profilePlane(spec: Record<string, unknown>, ctx: BakeContext): { origin: [number, number, number]; turn: [number, number, number] } | { reason: string } {
+  // --- docs/plan-kicad-parts.md D9. A named plane, XY, XZ or YZ (flipped or not), is its turn, through origin or 0, 0, 0.
+  const named = readNamedPlane(spec);
+  if (named && "reason" in named) return named;
+  if (named) {
+    if (spec.face !== undefined || spec.faceIndex !== undefined) return { reason: "Give plane or a face, not both." };
+    return { origin: readVec3(spec.origin, [0, 0, 0]), turn: named.turn };
+  }
   if (spec.origin !== undefined || spec.turn !== undefined) return { origin: readVec3(spec.origin, [0, 0, 0]), turn: readVec3(spec.turn, [0, 0, 0]) };
   if (spec.face === undefined && spec.faceIndex === undefined) {
     const plane = ctx.plane;
@@ -501,7 +513,10 @@ export function readSection(value: unknown): LoftSection | { reason: string } {
   }
   const origin = readVec3(spec.origin, [NaN, NaN, NaN]);
   if (origin.some((n) => !Number.isFinite(n))) return { reason: "A section needs an origin [x, y, z]." };
-  const turn = readVec3(spec.turn, [0, 0, 0]);
+  // --- docs/plan-kicad-parts.md D9. A section on a named plane takes that plane's turn.
+  const named = readNamedPlane(spec);
+  if (named && "reason" in named) return named;
+  const turn = named ? named.turn : readVec3(spec.turn, [0, 0, 0]);
   const loops = readLoopsField(spec.loops);
   if ("reason" in loops) return loops;
   if (loops.loops) {
@@ -542,6 +557,17 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     const factor = spec.factor;
     if (typeof factor !== "number" || !Number.isFinite(factor) || factor < 0.1 || factor > 20) return { reason: "Scale is a factor from 0.1 to 20." };
     return { op: toSolidOp({ kind: "scale", factor }, ctx.pose), typed: { kind: "scale", factor } };
+  }
+  // --- docs/plan-kicad-parts.md D7. Set origin moves and turns the solid inside its own frame, so its numbers are in that
+  // frame, whatever frame the call's other numbers are typed in; toSolidOp leaves them as they are.
+  if (kind === "setOrigin") {
+    if (ctx.member) return { reason: SET_ORIGIN_MEMBER };
+    const point = vec3Of(spec.point);
+    const turn = spec.turn === undefined ? [0, 0, 0] as Vec3 : vec3Of(spec.turn);
+    if (!point || !turn) return { reason: "Set origin takes point [x, y, z], in the part's own frame, and turn [x, y, z] in degrees." };
+    if (point.every((value) => value === 0) && turn.every((value) => value === 0)) return { reason: SET_ORIGIN_NOTHING };
+    const op: ModelOp = { kind: "setOrigin", point: [...point], turn: [...turn] };
+    return { op, typed: { kind: "setOrigin", point: [...point], turn: [...turn] } };
   }
   if (kind === "unify") return { op: toSolidOp({ kind: "unify" }, ctx.pose), typed: { kind: "unify" } };
   // --- Split to print. Defaults are filled from the plate's printer and settings now, as at Apply (D11).

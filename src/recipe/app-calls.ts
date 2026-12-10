@@ -18,7 +18,7 @@ import { AnchorError, hasAnchor, resolveAnchors, type Box } from "../modeling/an
 import { usuallyBought } from "../bought-part.ts";
 import { COLOUR_REFUSAL, readPartColour } from "../part-colour.ts";
 import { placementOthers } from "./place-scope.ts";
-import { bakeOp, bakeTransition, onFaceIndex, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
+import { bakeOp, bakeTransition, onFaceIndex, SET_ORIGIN_FITS, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
 import { bakeCells, isCellArray, runCombined, runComposite, runsAsComposite, storeGroup, wantsCombine, type CompositePort, type GroupPort } from "../modeling/composite-apply.ts";
 import { cleanOp, expand, featureCopies, isComposite, MAX_PIECES, primitiveFrom, TOUCH_TRIM, type Piece } from "../modeling/compose.ts";
 import { surfaceAt } from "../modeling/inspect.ts";
@@ -711,6 +711,8 @@ export class AppRecipeCalls {
       expand: () => this.expand(p),
       nodeOf: (value) => this.nodeOf(p, value),
       hasNode: (id) => p.tree.nodes.has(id),
+      // --- docs/plan-kicad-parts.md D7. Set origin is refused on a part this run has put in an assembly, as over MCP.
+      member: this.assemblies.some((row) => row.members.some((member) => member.object === p.id)),
       join: (spec) => {
         const id = String(spec.toolObject ?? "");
         const tool = this.addressable(id);
@@ -774,6 +776,7 @@ export class AppRecipeCalls {
     const answer = (body: Body) => probeEcho(baked, body);
     const op = baked.op;
     if (op.kind === "scale") return answer({ ok: true, reason: "This scale fits." });
+    if (op.kind === "setOrigin") return answer({ ok: true, reason: SET_ORIGIN_FITS });
     if (op.kind === "root") return answer({ ok: true, reason: "This solid can be rebuilt from these sizes." });
     if (op.kind === "split") {
       const note = splitCheck(p.solid, op);

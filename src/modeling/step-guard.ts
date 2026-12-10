@@ -161,7 +161,7 @@ export function damagedReason(count: number, at: Vec3 | null): string {
 }
 
 /** Kinds that move or rebuild the whole part, so every touching edge it had is somewhere new: not judged by edges. */
-const MOVES_ALL = new Set(["scale", "root", "sheet", "sew", "thicken", "trimSplit", "patch", "blendSurface", "nurbsSurface"]);
+const MOVES_ALL = new Set(["scale", "setOrigin", "root", "sheet", "sew", "thicken", "trimSplit", "patch", "blendSurface", "nurbsSurface"]);
 
 /**
  * What a step's result says about the step, by the meshes before and after: null, or the refusal with `touching` when

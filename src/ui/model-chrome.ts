@@ -2,7 +2,7 @@
  * Model mode's toolbar, the tool that is open, and the ghost that follows its numbers.
  * Apply still lives in `app/model.ts`. This file only decides what is on screen.
  */
-import { Axis3d, Box, Boxes, ChevronRight, CircleDot, Cog, Cone, Copy, Cylinder, Disc, Download, Egg, Eye, FlipHorizontal2, Focus, Globe, Grid2x2, Grid3x3, Hash, Hexagon, Layers, ListChecks, Move3d, MoveVertical, Plus, Radius, Redo2, Rows3, Ruler, Scaling, SquareArrowUp, SquareSplitHorizontal, SquareSquare, SquaresUnite, Torus, Triangle, TriangleRight, Type, Undo2, createElement, type IconNode } from "lucide";
+import { Axis3d, Box, Boxes, ChevronRight, CircleDot, Cog, Cone, Copy, Cylinder, Disc, Download, Egg, Eye, FlipHorizontal2, Focus, Globe, Grid2x2, Grid3x3, Hash, Hexagon, Layers, ListChecks, LocateFixed, Move3d, MoveVertical, Plus, Radius, Redo2, Rows3, Ruler, Scaling, SquareArrowUp, SquareSplitHorizontal, SquareSquare, SquaresUnite, Torus, Triangle, TriangleRight, Type, Undo2, createElement, type IconNode } from "lucide";
 import type { HandleDrag, ModelGhost, ModelGrabHooks, ModelSolid } from "../model-view";
 import type { ContextPart } from "../model-context";
 import { edgeAnchor, fieldText, handlesFor, measureNote, type DragContext, type DragHandle, type ModelTool, type Vec3 } from "../model-drag";
@@ -20,7 +20,7 @@ import { isProbed, probeAllowsApply, probeNote, toolAvailable, toolBlockedTip, t
 import { pushToast } from "./toasts";
 import type { ChamferChoice, EditPanel, FilletChoice } from "../model-edit";
 import { clampTilt, splitNote, type PlaneMode, type SplitPlan, type SplitState } from "../model-plane";
-import { CURVED_FACE, GLOBAL_WORKPLANE, isGlobalFrame, isIdentityFrame, localPoint, planePoint, workplaneNote, workplaneOnBed, type Workplane, type WorkplaneSource } from "../workplane";
+import { CURVED_FACE, GLOBAL_WORKPLANE, isGlobalFrame, isIdentityFrame, isPlaneName, localPoint, namedPlaneTurn, planeNameOf, planePoint, workplaneNote, workplaneOnBed, type PlaneName, type Workplane, type WorkplaneSource } from "../workplane";
 import { planePrimitive } from "../model-solid-op";
 import { lastFace, selectedEdges, selectedFaces } from "../model-blend";
 import { edgeOfText, isEdgeFilter, type EdgeSource } from "../model-edge-step";
@@ -60,6 +60,7 @@ import { revealDock } from "./dock-reveal.ts";
 import { diameterExpr, radiusExpr } from "./diameter-expr.ts";
 import "./model-dock.css";
 import { prefs } from "../prefs.ts";
+import { SET_ORIGIN_MEMBER } from "../model-set-origin.ts";
 
 export type { ModelTool } from "../model-drag";
 
@@ -220,6 +221,8 @@ const TOOLS: { id: ModelTool; icon: IconNode; label: string }[] = [
   { id: "measure", icon: Ruler, label: "Measure" },
   { id: "place", icon: Move3d, label: "Place" },
   { id: "workplane", icon: Axis3d, label: "Workplane" },
+  // --- docs/plan-kicad-parts.md D7. The id is modelToolOrigin, from this label; the button reads Set origin.
+  { id: "origin", icon: LocateFixed, label: "Origin" },
   // --- A7 model check ---
   { id: "check", icon: ListChecks, label: "Check" },
   // --- P1: the button reads Push/Pull; the id is modelToolPull, from this label. ---
@@ -240,6 +243,7 @@ const TOOL_TITLES: Partial<Record<ModelTool, string>> = {
   measure: "Measure",
   place: "Place",
   workplane: "Workplane",
+  origin: "Set origin",
   check: "Check",
   pattern: "Pattern",
   mirror: "Mirror",
@@ -626,6 +630,10 @@ export function mountModelChrome(next: ModelChromeHooks) {
     if (plane) setPlaneMode(plane.dataset.plane as PlaneMode);
     const wp = target?.closest<HTMLButtonElement>("#modelWpModes [data-wp]")?.dataset.wp;
     if (wp === "global" || wp === "bed" || wp === "face") setWpSource(wp);
+    // --- docs/plan-kicad-parts.md D9. A named plane, or Flip, through the frame's origin.
+    const named = target?.closest<HTMLButtonElement>("#modelWpPlanes [data-wp-plane]")?.dataset.wpPlane;
+    if (isPlaneName(named)) setWpPlane(named, document.querySelector("#modelWpFlip")?.getAttribute("aria-pressed") === "true");
+    if (target?.closest("#modelWpFlip")) flipWpPlane();
     const frame = target?.closest<HTMLButtonElement>("#modelPlaceFrame [data-place-frame]")?.dataset.placeFrame;
     if (frame === "part" || frame === "model") {
       hooks?.setPlaceFrame(frame);
@@ -2864,6 +2872,14 @@ function syncSplitField() {
   input.max = String(Math.floor(range.max * 100) / 100);
 }
 
+/** --- docs/plan-kicad-parts.md D7. Set origin's six numbers: the new origin, then the turn about it. */
+const ORIGIN_FIELDS = ["modelOriginX", "modelOriginY", "modelOriginZ", "modelOriginRx", "modelOriginRy", "modelOriginRz"] as const;
+
+/** Why Set origin cannot run on the open part, or "": a member of an assembly is turned by its assembly in Pose. */
+function originBlocked(): string {
+  return hooks?.placeFrame() != null ? SET_ORIGIN_MEMBER : "";
+}
+
 function refreshTools() {
   const legal = hooks?.splitLegal() ?? false;
   document.querySelectorAll<HTMLButtonElement>(".model-tool[data-tool]").forEach((button) => {
@@ -2883,8 +2899,10 @@ function refreshTools() {
     button.dataset.tipIdle ??= button.dataset.tip ?? "";
     const held = locked != null && id !== "create" && id !== "check";
     const viewOnly = !editable && !KEEPS_SOLID.has(id) && !(sheetMode && SHEET_TOOLS.has(id));
-    const blocked = held ? locked : viewOnly ? VIEW_ONLY_TIP : toolBlockedTip(id, picks, legal);
-    const off = held || viewOnly || !toolAvailable(id, picks, legal);
+    // --- docs/plan-kicad-parts.md D7. Set origin is off on a member of an assembly, with the reason in its tip.
+    const member = id === "origin" ? originBlocked() : "";
+    const blocked = held ? locked : viewOnly ? VIEW_ONLY_TIP : member || toolBlockedTip(id, picks, legal);
+    const off = held || viewOnly || member !== "" || !toolAvailable(id, picks, legal);
     // aria-disabled stays in the tab order, so a keyboard user can land on the button and read why.
     button.disabled = false;
     button.setAttribute("aria-disabled", off ? "true" : "false");
@@ -2936,6 +2954,13 @@ function refreshApply() {
     paintApplyBuilding(button);
     return;
   }
+  // --- docs/plan-kicad-parts.md D7. Set origin is ready once it names a new origin or a turn, on a part in no assembly.
+  if (tool === "origin") {
+    const moves = ORIGIN_FIELDS.some((id) => num(`#${id}`) !== 0);
+    button.disabled = busyLook || !moves || originBlocked() !== "" || (!!edit && !!hooks?.editUnchanged());
+    paintApplyBuilding(button);
+    return;
+  }
   if (tool === "draft") {
     const angle = num("#modelDraft");
     const face = picks.some((pick) => pick.kind === "face");
@@ -2973,6 +2998,11 @@ function refreshNote() {
     text = tool === "fillet" || tool === "chamfer" ? "Change the size or the edges to update this step." : tool === "shell" ? "Change the thickness or the open faces to update this step." : "Change a number to update this step.";
   } else if (edit && tool === "create") {
     text = "The steps after it are built again on the new solid.";
+  } else if (tool === "origin") {
+    // --- docs/plan-kicad-parts.md D7.
+    const why = originBlocked();
+    text = why || "This point becomes 0, 0, 0 of the part's own frame, then the part turns about it. Its shape stays. Workplane sets where you type numbers; Set origin moves the solid.";
+    bad = why !== "";
   } else if (tool === "split") {
     const split = hooks?.split();
     if (split) ({ text, bad } = splitNote(split));
@@ -3461,6 +3491,7 @@ function workplaneChanged(fields: readonly string[], values: readonly number[], 
   wpExact = next;
   hooks?.workplaneMoved(next, phase);
   paintWpMode(next.source);
+  paintWpPlanes(next);
   refreshNote();
   refreshGhost();
   refreshWpPrint();
@@ -3487,9 +3518,46 @@ export function syncWorkplaneFields(all = false) {
     wpProblem = null;
   }
   paintWpMode(wpAwaitsFace ? "face" : plane.source);
+  paintWpPlanes(plane);
   refreshWpPrint();
   refreshNote();
   refreshGhost();
+}
+
+/** --- docs/plan-kicad-parts.md D9. The frame goes on a named plane through its own origin, flipped or not: one step. */
+function setWpPlane(name: PlaneName, flip: boolean) {
+  wpProblem = null;
+  wpAwaitsFace = false;
+  const origin = openPlane().origin;
+  putPlane({ source: "global", origin: [origin[0], origin[1], origin[2]], turn: namedPlaneTurn(name, flip) });
+}
+
+/** Flip turns a named plane over; on any other frame it only says how the next named plane is put. */
+function flipWpPlane() {
+  const named = planeNameOf(openPlane().turn);
+  if (named) {
+    setWpPlane(named.plane, !named.flip);
+    return;
+  }
+  const button = document.querySelector<HTMLButtonElement>("#modelWpFlip");
+  const on = button?.getAttribute("aria-pressed") !== "true";
+  button?.setAttribute("aria-pressed", on ? "true" : "false");
+  button?.classList.toggle("on", on);
+}
+
+/** XY, XZ or YZ is pressed when the frame is that plane; Flip when it is flipped. Another frame presses none. */
+function paintWpPlanes(plane: Workplane) {
+  const named = planeNameOf(plane.turn);
+  document.querySelectorAll<HTMLButtonElement>("#modelWpPlanes [data-wp-plane]").forEach((button) => {
+    const on = named?.plane === button.dataset.wpPlane;
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    button.classList.toggle("on", on);
+  });
+  const flip = document.querySelector<HTMLButtonElement>("#modelWpFlip");
+  if (flip && named) {
+    flip.setAttribute("aria-pressed", named.flip ? "true" : "false");
+    flip.classList.toggle("on", named.flip);
+  }
 }
 
 function refreshWpPrint() {

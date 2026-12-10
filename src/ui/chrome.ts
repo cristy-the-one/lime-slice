@@ -340,10 +340,21 @@ export function paintRailStage(stage: Stage) {
     rovingReset(rail);
     (twin ?? rail.querySelector<HTMLButtonElement>("button[tabindex='0']"))?.focus();
     fitRail();
+    refitRailLater();
     return;
   }
   rovingReset(rail);
   fitRail();
+  refitRailLater();
+}
+
+/**
+ * A stage change fits the rail while the stage that left may still stand in it for a frame (its dock, its labelled drawer
+ * toggle), and a group folded for that frame stayed folded, though nothing else would fit it again. Once the new stage
+ * has laid out, the rail is fitted once more, so a fold only stays where the room is really short.
+ */
+function refitRailLater() {
+  requestAnimationFrame(() => requestAnimationFrame(() => fitRail()));
 }
 
 /**

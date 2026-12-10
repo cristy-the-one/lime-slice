@@ -146,6 +146,18 @@ end)` returns exactly those times (before 1.17 it returned the old `round(end * 
 `k as f64 / fps as f64` is the same number, so a script that keys every `1/fps` puts each key on a frame. A plugin of an
 earlier level built against this crate gets the new times too: they are the host's. See `docs/plan-pose-animation.md`.
 
+## Set origin (API 1.25)
+
+`ops::set_origin(point, turn)` is the Model step that moves and turns a part inside its own frame (docs/plan-kicad-parts.md
+D7): `point`, in the part's frame, becomes 0, 0, 0, then the part turns by `turn`, degrees about X, then Y, then Z,
+about that new origin. The shape does not change: its volume, its faces and their numbers stay. Use it when a part was
+built in the wrong axes and its own frame is what a file is written in (`export {scope: "part"}`, a KiCad model). It is
+refused on a member of an assembly, so set a part's origin before the run attaches it; an assembly is turned by its
+root in Pose instead. Named planes need no builder: `.set("plane", "XZ")` and `.set("flip", true)` on an extrude, a
+revolve or a loft section put the profile on that plane (`XY`: U = +X, V = +Y, W = +Z; `XZ`: U = +X, V = +Z, W = -Y;
+`YZ`: U = +Y, V = +Z, W = +X; `flip` turns the plane half round V, so U and W reverse). The corpus plugin is
+`mcp/fixtures/plugins/api-1.25-set-origin.rs`.
+
 ## Part colour (API 1.23)
 
 `Session::colour(&part, "#1c1c1e")` sends `model_place {object: part, colour: "#1c1c1e"}`: a part this run made gets
