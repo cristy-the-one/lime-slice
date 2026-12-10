@@ -34,7 +34,11 @@ import { isPlainNumber } from "../../src/modeling/params.ts";
 import type { Session } from "../session.ts";
 import { refuse, type Refusal } from "../refusals.ts";
 
-export const OVERLAP = "These parts overlap. Move one before slicing.";
+/**
+ * docs/plan-kicad-parts.md section 9 (3.3): an overlap on the bed is about the print layout, and the parts of an assembly
+ * overlap there by design; the note says what separates them and where the assembly is checked.
+ */
+export const OVERLAP = "These parts overlap on the bed. Arrange (plate_arrange) separates them for printing; model_check {interference:true} checks the assembly. A part that is a model only can be set to Don't print (object_place {dontPrint:true}).";
 export const CHORD = 0.05;
 export const STEP = 0.05;
 export const SLICE_WAIT_DEFAULT_S = 20;
@@ -266,6 +270,11 @@ export interface PlateObject {
   workplane: Workplane;
   /** --- Gaps A3. A workplane typed with expressions: its numbers and text, so ops typed on it link to them and a parameter set moves it. */
   workplaneTyped?: TypedWorkplane;
+  /**
+   * docs/plan-kicad-parts.md section 17: the step the stored workplane was last read at. When the history moves past a
+   * Set origin step the workplane moves with the solid (`followOrigins`). Not saved: a part opened starts at its step.
+   */
+  workplaneAt?: number;
   tree: ModelTree | null;
   /** The modeler was restarted under this tree: it is rebuilt from its root and ops at its current step on next use. */
   treeStale?: boolean;

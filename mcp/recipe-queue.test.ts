@@ -142,8 +142,19 @@ fn main() {
     s.done_with(&p, Json::obj().set("nodes", nodes).set("volume", v));
 }
 `;
+// Each apply takes 500 ms here, so the run is past the 2 s a queue hint waits for (docs/plan-kicad-parts.md section 9).
+const slow = () => {
+  const engine = fakeEngine();
+  const inner = engine.modelTree.bind(engine);
+  engine.modelTree = (body: string) => (body.includes('"call":"apply"') ? new Promise<string>((done) => setTimeout(() => done(inner(body) as string), 500)) : inner(body));
+  const session = new Session(engine);
+  session.clientName = "recipe-queue-test";
+  return session;
+};
 {
-  const { on, off } = await runBoth(fake, READS);
+  const quick = (await fake().call("recipe_run", { source: READS, name: "queued", timeoutS: 120 })) as R;
+  check("a run under 2 s gets no queue hint", quick.ok === true && Number(quick.runMs) <= 2000 && quick.queueHints === undefined, quick);
+  const { on, off } = await runBoth(slow, READS);
   check("a line that reads its reply gets its own answer", (on.reply.metrics as R | undefined)?.nodes === 4, on.reply);
   check("so its applies were built one by one, and the reply says so", (on.reply.queueHints as string[] | undefined)?.some((h) => h.startsWith("line 8 reads its apply's reply, so its 4 applies were built one by one")) === true, on.reply.queueHints);
   check("the unread apply at line 11 queued, and the volume read at line 12 saw it built", (on.reply.queued as R | undefined)?.applies === 1 && JSON.stringify(on.reply.metrics) === JSON.stringify(off.reply.metrics), { on: on.reply.metrics, off: off.reply.metrics });

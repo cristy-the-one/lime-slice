@@ -29,6 +29,7 @@ import { fixedReply } from "../line-diff.ts";
 import { lineMap, lineText, locate, resolveIngredients, type KeptIngredient } from "../ingredients.ts";
 import { presetProblem, readPreset } from "../nuggets.ts";
 import { queueSummary, RecipeQueue, type QueuedOp } from "../../src/recipe/queue.ts";
+import { anyProvenance, estimatedSentence, paramRows } from "../../src/recipe/provenance.ts";
 import { hasStrictFalse, STRICT_FALSE_REMOVED_NOTE, unreadQueuedReason } from "../../src/recipe/strict.ts";
 import type { Resolved } from "../../src/recipe/ingredients.ts";
 import { builtText, unreadKeys } from "../../src/recipe/host.ts";
@@ -864,7 +865,13 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   } : undefined;
   const savedCheckpoint = this.recipeCheckpoints.get(name);
   if (mode === "dry" && handEdits.length) warnings.push(`Would drop ${handEdits.length} hand-made ${handEdits.length === 1 ? "step or branch" : "steps or branches"}.`);
-  const report = { calls: out.calls, ...queueSummary(queue.report, (line) => locate(map, line).line), ...(replayedAt !== undefined ? { replayed: { line: replayedAt } } : {}), ...(checkpoint ? { resumed: true, replayedCalls: replay } : {}), ...(!out.ok && savedCheckpoint ? { checkpoint: { name, objects: savedCheckpoint.objects.map((row) => row.id), resume: { name } } } : {}), ...(profile ? { profile } : {}), ...(refused.length ? { refused } : {}), ...(usedIngredients.length ? { ingredients: usedIngredients.map((row) => `${row.id} v${row.version}`) } : {}), ...(notes.length ? { notes } : {}), ...(warnings.length ? { warnings } : {}), ...(mode === "dry" && handEdits.length ? { handEdits } : {}), ...(out.lateParams?.length ? { lateParams: out.lateParams } : {}), ...(diagnostics.length ? { diagnostics } : {}), ...fixed, buildMs: built.ms, runMs: out.ms, ...(plugin ? { plugin: { id: plugin.id, version: plugin.version } } : {}) };
+  // --- docs/plan-kicad-parts.md D12 (API 1.26). When any number param says where it came from, its tolerance or that
+  // it was guessed, the reply lists every number param with its value and provenance, and counts the estimated ones.
+  const paramList = paramRows(out.readParams);
+  const sourced = anyProvenance(paramList);
+  const guessed = sourced ? estimatedSentence(paramList) : null;
+  if (guessed) notes.push(guessed);
+  const report = { calls: out.calls, ...(sourced ? { params: paramList } : {}), ...queueSummary(queue.report, (line) => locate(map, line).line, out.ms), ...(replayedAt !== undefined ? { replayed: { line: replayedAt } } : {}), ...(checkpoint ? { resumed: true, replayedCalls: replay } : {}), ...(!out.ok && savedCheckpoint ? { checkpoint: { name, objects: savedCheckpoint.objects.map((row) => row.id), resume: { name } } } : {}), ...(profile ? { profile } : {}), ...(refused.length ? { refused } : {}), ...(usedIngredients.length ? { ingredients: usedIngredients.map((row) => `${row.id} v${row.version}`) } : {}), ...(notes.length ? { notes } : {}), ...(warnings.length ? { warnings } : {}), ...(mode === "dry" && handEdits.length ? { handEdits } : {}), ...(out.lateParams?.length ? { lateParams: out.lateParams } : {}), ...(diagnostics.length ? { diagnostics } : {}), ...fixed, buildMs: built.ms, runMs: out.ms, ...(plugin ? { plugin: { id: plugin.id, version: plugin.version } } : {}) };
   // --- I23. What the parts measured when a partial run stopped, before it is taken back.
   if (out.halted) {
     const sofar = Object.fromEntries([...created, ...touched.keys()].flatMap((id) => {
@@ -1107,13 +1114,14 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     ...(removed.length ? { removed } : {}),
     ...(removedNames.length ? { removedNames } : {}),
     ...(data ? { data: Object.fromEntries([...dataUsed].map(([key, row]) => [key, { sha256: row.sha256, bytes: row.bytes }])) } : {}),
-    ...(earlier ? { earlier } : {}),
     recipe: key,
     ...(stamped ? { step: { run: stamped.id, steps: stamped.ids.length } } : {}),
     ...(rebuilt ? { rebuilt } : {}),
     ...report,
     ...(removedNames.length ? { notes: [...(report.notes ?? []), removedNames.length === 1 ? `${removedNames[0]} is no longer in the recipe.` : `${removedNames.join(", ")} are no longer in the recipe.`] } : {}),
-    ...(loopWarnings.length ? { warnings: [...(report.warnings ?? []), ...loopWarnings] } : {}),
+    // docs/plan-kicad-parts.md section 9 (5.3): the earlier run's parts left on the plate lead the warnings, where a
+    // client looks, not a field of the reply's body.
+    ...(earlier || loopWarnings.length ? { warnings: [...(earlier ? [earlier] : []), ...(report.warnings ?? []), ...loopWarnings] } : {}),
     ...(nuggets.length && input.keep === undefined ? { nuggets } : {}),
     ...(await this.keepRun(input.keep, entryKey, built.source, name, objectArg, resolved.used, objectArg !== undefined ? touched.get(objectArg) ?? null : null, data, proof)),
   };
