@@ -77,8 +77,8 @@ reading), **covered** (it exists; the agent did not find it), **wrong** (the ite
 
 | # | Item | Verdict | Where it goes |
 |---|---|---|---|
-| 6.1 | `//! frame: kicad` header | **true** | M7, as `//! kicad:` (the word "frame" is taken twice, section 7). Nothing is moved by it. |
-| 6.2 | A pads list, or `.kicad_mod` import, checked against the lead feet | **true** | M7: a pads list. `.kicad_mod` import is not recommended now (section 10). |
+| 6.1 | `//! frame: kicad` header | **true** | M7, as `//! kicad:` (the word "frame" is taken twice, section 8). Nothing is moved by it. |
+| 6.2 | A pads list, or `.kicad_mod` import, checked against the lead feet | **true** | M7: the check reads the footprint's pads, anchor and courtyard from its `.kicad_mod` (read only, nothing is imported to the plate), with a typed pads list as the fallback. |
 | 6.3 | Part colours stored and written to STEP | **true** | M1. |
 | 6.4 | `export {profile:"kicad"}` | **true** as a gap, **not recommended** as a feature | M2 fixes the tree and the reply for every export; a profile would only bundle options that already exist (section 10). |
 | 6.5 | `step_inspect` | **partly** | M6, on the engine readers that exist. |
@@ -105,7 +105,8 @@ A person or an agent can:
 - No change to the geometry of any stored step, kept plugin or saved project. Section 5 says how old `origin` calls keep
   their meaning.
 - No new stage, no new rail tool. Every feature lands in a home that exists.
-- No KiCad file reading or writing beyond a pads list typed as numbers. Lime does not become an ECAD tool.
+- No KiCad file writing, and no KiCad reading beyond a footprint's pads, anchor and courtyard, for a check that changes
+  nothing. Lime does not become an ECAD tool.
 - No project version change. Every new field is optional, and an older app ignores it, as `glass` and `dontPrint` do.
 
 ## 3. Part colour (A: items 2.1, 2.2; `docs/plan-skp-import.md` milestone 4)
@@ -179,8 +180,21 @@ the owner wants Prepare too, it is a small addition, and it changes nothing else
   the recipe sets; a colour set by hand on a part the recipe does not colour survives the rerun.
 - **Patterns in `partColours`.** `"Lead *"` matches as `rig.group("Lead *")` does, using the same matcher; a pattern
   that matches nothing is a warning, not a refusal.
-- **Exports.** STEP tree and flat, glb, 3MF assembly and OBJ take the colour by the order of D3. The STEP writer is
-  unchanged: it already writes what it is given.
+- **Exports.** STEP tree and flat, glb, 3MF assembly and OBJ take the colour by the order of D3.
+- **How STEP carries it: on each solid.** KiCad reads a colour per solid (and per face, when a file has one) from a
+  `STYLED_ITEM` whose style chain ends in a `COLOUR_RGB`, not from product names (WebKiCad's port of the 3D viewer,
+  section 12). The writer today does that only in one case. It colours a part's own shape label when every member of
+  that part has the same colour (`crates/lime-model-occt/cpp/kernel.cpp:4185`), which Open CASCADE writes as a
+  `STYLED_ITEM` on the solid. Otherwise it colours each instance (`kernel.cpp:4233`), which becomes an over-riding
+  style tied to an assembly path, a form a reader that looks at solids can miss. The flat form writes no colour at all
+  (`write_step_named`, `kernel.cpp:3998`, has no colour mode). Milestone 1 changes both:
+  - every colour goes on a shape label, never on an instance: two members of one part in two colours become two
+    products, as a scaled member already does (`kernel.cpp:4214`);
+  - the flat form turns colour mode on and colours each named solid;
+  - colours are written as surface colours (`XCAFDoc_ColorSurf`, as today) in sRGB, so each `MANIFOLD_SOLID_BREP` is
+    the item of exactly one `STYLED_ITEM` → `PRESENTATION_STYLE_ASSIGNMENT` → `SURFACE_STYLE_USAGE` → … → `COLOUR_RGB`;
+  - the file is in millimetres (it already is, `kernel.cpp:4274`).
+  The proof reads the STEP text itself, not only Lime's own reader (milestone 1 in section 13).
 - **The reply.** Every assembly or plate-assembled export lists each part's colour and where it came from: `part`,
   `animation`, `call` or `palette`. A part on the palette is named in a warning when the scope is assembly: "3 parts
   have no colour and were written in palette colours: Lead 1, Lead 2, Lead 3."
@@ -227,7 +241,12 @@ Every `export` of scope assembly or plate-assembled, and `scope:"part"`, replies
 - `parts: [{name, object, colour, colourFrom, solids, bboxMm}]`: each distinct part's box in file coordinates, its
   colour and the number of solids written for it (a part with two solids is named in a warning);
 - `tree`: the products as written, nested as in the file (`{name, children}`), for STEP and glb;
-- the seating plane: `minZMm` of the whole file, and the parts whose lowest point lies on it within 0.01 mm.
+- the seating plane: `minZMm` of the whole file, and the parts whose lowest point lies on it within 0.01 mm;
+- for STEP, `colours: "per solid"` when every solid carries its own `STYLED_ITEM` colour (milestone 1 makes that
+  always true), and the solids written uncoloured, if any (KiCad draws those grey).
+
+Milestone 2 also checks the tree change keeps milestone 1's rule: lifting the root's children must not move any colour
+from a shape onto an instance.
 
 The numbers come from the poses and boxes the export already holds (`assembledBox`), not from reading the file back;
 M6 proves they match a read-back in its tests. The window's Export dialog shows the same facts in its done line: "Wrote
@@ -349,10 +368,35 @@ lists STEP and SketchUp, and a rename breaks every client and plan file for a wo
 
 ## 8. The KiCad model (B: items 1.4, 4.3; note section 6)
 
-KiCad's library conventions for a footprint's 3D model, as this plan reads them: millimetres; Z up with z = 0 at the
-board surface, the seating plane; the X/Y origin at the footprint's anchor, which is the centre of the pads for a
-surface-mount part and pin 1 for a through-hole part; pin 1 where the footprint puts it. (These conventions and the sign
-of Y between a footprint and its 3D model are to be checked against KiCad before milestone 7 merges; section 12.)
+### The rules a KiCad model must meet
+
+Three sources, marked on each rule:
+
+- **[KiCad]**: KiCad 10's 3D viewer, read from WebKiCad's line-by-line port of it (`component3d.ts`, `modelMatrix`), some
+  of it seen on a real board. Desktop KiCad reads STEP through Open CASCADE's `STEPCAFControl`; that C++ was not read.
+- **[KLC]**: KiCad's library conventions, read from their source on 2026-12-10 (the `klc` repository, commit `6e8cbad9`
+  of 2026-10-04; the klc.kicad.org pages refused an automated read). Rule numbers are KLC's.
+- **[unverified]**: from memory, not found in the sections read.
+
+| # | Rule | Source |
+|---|---|---|
+| R1 | The model's origin lands on the **footprint anchor**. KiCad then applies the footprint's own 3D offset, rotation and scale; it has no other convention. | [KiCad] |
+| R2 | That offset is 0, the rotation 0 and the scale 1:1:1: "The model must be aligned correctly to the footprint within the 3d modeling software." So the model's own 0, 0, 0 **is** the anchor. | [KLC] F9.3 |
+| R3 | The anchor is the footprint's 0, 0: "the footprint anchor is _always located at the origin_ (0, 0)", so every pad in a `.kicad_mod` is already given relative to it. | [KLC] F6.2 |
+| R4 | Surface-mount: the anchor "should generally be located on the centroid of the component body", with exceptions taken from the datasheet (non-symmetrical parts, some connectors). | [KLC] F6.2 |
+| R5 | Through-hole: "the footprint anchor should be placed at the location of pin 1", so a THT model's origin is the centre of pin 1's hole. | [KLC] F7.2 |
+| R6 | Because of R4's exceptions, a check must take the anchor from the footprint, never assume it. | follows from R3–R5 |
+| R7 | z = 0 is the top of the board's copper. A surface-mount part's lowest points (its lead feet) are at z = 0. A through-hole part's leads go below 0 (about −3 mm on a 1.6 mm board). | [KiCad] |
+| R8 | **Y is negated, nothing is mirrored.** A pad at footprint (x, y) sits under model point (x, −y, 0). The model is right-handed with Z up. The footprint's 3D rotation, when it is not 0, is applied as rotZ(−rz) · rotY(−ry) · rotX(−rx), then the offset in mm, then the scale. | [KiCad] |
+| R9 | Pin 1 at the top left (IPC-7351), or in the top-left quadrant when it cannot be the top-left pin; two-terminal and in-line footprints with pin 1 on the left; pin 1 in the middle of a side goes to the top. "Top" in the footprint is −y there, so +Y in the model (R8). | [KLC] F4.2 |
+| R10 | Units: KiCad converts a STEP's units to mm, but write mm. Placements inside a STEP assembly are applied. | [KiCad], seen |
+| R11 | Colour is read per solid, and per face when the file has one, from `STYLED_ITEM` → … → `COLOUR_RGB`, never from product names. A solid with no colour is drawn grey. Transparency was not checked. | [KiCad], seen |
+| R12 | The file is `.step`, named as the footprint (`SOIC-8.kicad_mod` → `SOIC-8.step`), in a folder named as the footprint library with `.3dshapes` (`Capacitor_SMD.pretty` → `Capacitor_SMD.3dshapes`), referenced through `${KICAD9_3DMODEL_DIR}/`. | [KLC] F9.3 |
+| R13 | Colours by material (black plastic, tin leads). One solid against an assembly: no rule known. | [unverified] |
+
+What R8 means in practice: a footprint's pad list read as it is, without negating y, puts every pad of an asymmetric
+part on the wrong side, and a part built with its long side along the wrong axis matches no pad at all. That second
+case is exactly the tactile switch's version 2: the geometry was right and turned 90°.
 
 ### Decision D11: enforce or check
 
@@ -360,28 +404,71 @@ of Y between a footprint and its 3D model are to be checked against KiCad before
 - **B. Check and report**, nothing moves by itself.
 
 **Recommended: B.** A model that Lime moves silently is a model whose numbers nobody typed; the agent needs to know its
-frame was wrong, not to have it fixed behind its back. With D5 and D7 the fix is one call the agent makes.
+frame was wrong, not to have it fixed behind its back. With D5 and D7 the fix is one call the agent makes, and the check
+says which call (below).
 
-### What it does
+### Decision D14: where the pads come from
 
-- **The check:** `model_check {object, kicad:{kind:"smd"|"tht", pads?:[{x, y, w, h, turn?}], pin1?: [x, y]}}`, on a part
-  or an assembly (all its members at their assembled poses, as `interference` reads them). It reports:
-  - the seating plane: the lowest point, which should be z = 0, and its distance from it;
-  - the parts that touch it (within 0.01 mm), and the **standoff**: the gap between the plane and the lowest point of
-    every part that does not touch it, so a body flush with its leads shows `standoffMm: 0`;
-  - the origin: for `smd`, the centre of the pads when pads are given, else the centre of the X/Y box, against 0, 0;
-    for `tht`, `pin1` against 0, 0;
-  - with pads: each **foot** (a face of a part lying on the seating plane, read as its section 0.01 mm above it)
-    against the pads, with the pad it lands on and its overhang in mm, and any foot on no pad, and any pad with no foot;
-  - a verdict line: "KiCad model: seating plane at z = 0, origin 0.02 mm off the pad centre, 4 feet on 4 pads, the
-    largest overhang 0.15 mm (Lead 3), standoff 0 mm."
-  Pads are typed in the footprint's own numbers, as KiCad shows them; the check turns them into the model's frame by
-  the rule section 12 asks to confirm.
-- **The header:** `//! kicad: smd` (or `tht`) in a recipe makes `recipe_run` end with this check on what it built, and
-  puts the result in its reply as `kicad`. Pads come from a recipe param named `pads`, when it has one. The header
-  changes no geometry. The word is `kicad`: `frame` is taken twice and `target` is already a plugin header key.
-- **The export:** nothing KiCad-specific. M1 and M2 make every STEP right for it: colours, the tree, millimetres, and a
-  reply that says the box and the seating plane.
+- **A. A typed pads list** only.
+- **B. The footprint file**: `model_check {kicad:{footprint:"path.kicad_mod"}}` reads its pads, its anchor, its courtyard
+  and its 3D model entry; a typed pads list stays as the fallback when there is no file.
+- **C. A footprint import**: the footprint drawn on the plate as a part.
+
+**Recommended: B.** The first draft of this plan dropped `.kicad_mod` import as ECAD work; that was too broad. Reading
+only what the check needs is small: a `.kicad_mod` is an s-expression, and the check needs a handful of its forms. It is
+what makes checks (c), (d) and (f) below possible without retyping pads by hand, which is itself a place to get R8 wrong.
+C is ECAD work and stays out (section 10).
+
+What the reader takes, and nothing else:
+
+- `(attr smd)` or `(attr through_hole)`: the part's kind (KLC F6.1 and F7.1 require it set). A typed `kind` wins.
+- every `(pad "<number>" smd|thru_hole|np_thru_hole <shape> (at x y [angle]) (size w h) [(drill …)] (layers …))` on a
+  front copper layer: number, centre, size, angle, shape (`rect`, `roundrect`, `circle`, `oval`; `custom` is taken as
+  its `size` box and named in a warning), and the drill for a hole;
+- the courtyard: `fp_line`, `fp_rect`, `fp_poly`, `fp_circle` and `fp_arc` on `F.CrtYd`, joined into one outline;
+- the `(model …)` entry: its path, and its `offset`, `scale` and `rotate`, which R2 wants at 0, 1 and 0.
+
+The anchor is the file's 0, 0 (R3), so nothing is read for it. A pad only on the back, a footprint with no front pads,
+a file over 1 MiB, or one outside the paths the server reads is refused with a sentence. The reader is a few hundred
+lines of TypeScript (`src/kicad-footprint.ts`), no dependency. Its test fixtures are written by hand for this plan, not
+copied from KiCad's libraries.
+
+### What the check does
+
+`model_check {object, kicad:{footprint?: "path.kicad_mod", kind?: "smd"|"tht", pads?: [{number?, x, y, w, h, angle?,
+drill?}]}}`, on a part or an assembly (all its members at their assembled poses, as `interference` reads them). Typed
+pads are in the footprint's own numbers, as KiCad shows them, exactly as a footprint file holds them; the check does R8
+itself. Every footprint point (x, y) is compared at model point (x, −y). A pad's outline is turned by its angle in the
+footprint's numbers first and its corners are then mapped through (x, y) → (x, −y), so no separate rule for the sign of
+the angle is needed in the model's frame.
+
+| Check | What it reads | Needs the footprint |
+|---|---|---|
+| (a) **units are mm** | Lime's model is always mm; for a written file, the export reply and `file_inspect` give the file's units. | no |
+| (b) **the seating plane** | SMD: the lowest point of the lead solids is z = 0 (within 0.01 mm). THT: the leads go below 0, and nothing but leads does. With a footprint, the lead solids are the ones over a pad; without one, the whole model's lowest point. | no |
+| (c) **a lead on every pad** | SMD: every pad at (x, y) has a lead foot overlapping (x, −y) at z = 0 (the section 0.01 mm above the plane), with its overhang past the pad in mm. THT: a lead crosses z = 0 inside each plated hole's circle. Also listed: feet on no pad, pads with no foot. This is the check that catches a 90° turn. | yes, or typed pads |
+| (d) **the origin is the anchor** | Follows from (c), since pads are given relative to the anchor. When (c) fails, the check tries the model moved by the mean offset of feet to pads, and turned by 90°, 180° and 270° about Z; when one of those matches, it says which call fixes it: "The model matches the pads turned 90° about Z: model_place {object:\"Base\", turnZ:-90} on the assembly's root." Without a footprint, SMD reports the X/Y box centre against 0, 0 as a hint only (R4 allows exceptions). | yes, for a verdict |
+| (e) **every solid has a real colour** | In Lime: every part has a stored colour, not the palette (D3). For a written file: every solid has its own `STYLED_ITEM` colour (R11). | no |
+| (f) **the body fits the courtyard** | The model's outline seen from above (its X/Y box, then its section at each part's widest level), with y negated, inside the `F.CrtYd` outline; how far out, and where. | yes |
+| (g) **the model entry** | The footprint's `(model …)`: offset 0, rotation 0, scale 1 (R2), and a file name that matches the footprint's (R12). Warnings, not failures. | yes |
+| standoff | The gap between z = 0 and the lowest point of every part that is not a lead, so a body flush with its leads reads `standoffMm: 0`. Reported, never judged: a datasheet decides it. | no |
+| pin 1 | When a part is named after a pad (`Pin 1`, `Lead 1`), it is checked to lie over that pad. Otherwise pin 1 is the footprint's business (R9), not the model's. | yes |
+
+Without a footprint and without typed pads, only (a), (b), (e) and the standoff are checked, and the reply says so.
+
+The reply ends in a verdict line: "KiCad model (SMD, footprint SW_Tactile.kicad_mod): seating plane at z = 0; 4 feet on
+4 pads, largest overhang 0.15 mm (Lead 3); origin at the anchor; every part coloured; inside the courtyard by 0.21 mm;
+standoff 0 mm."
+
+### The header and the export
+
+- **The header:** `//! kicad: smd` (or `tht`) in a recipe makes `recipe_run` end with this check on what it built and
+  put the result in its reply as `kicad`. `//! footprint: <workspace path>` names the footprint; without it, pads come
+  from a recipe param named `pads`, when there is one. The header changes no geometry. The word is `kicad`: `frame` is
+  taken twice and `target` is already a plugin header key.
+- **The export:** nothing KiCad-specific. M1 and M2 make every STEP right for it: millimetres (R10), one `STYLED_ITEM`
+  colour per solid (R11), the tree, and a reply that says the box and the seating plane. The file name and folder of
+  R12 are the agent's choice of `name`; the guide's KiCad section says them.
 
 ## 9. The rest
 
@@ -441,7 +528,7 @@ Each is checked against the code in section 1.
 | Changing what `origin` means (1.2) | Kept plugins and saved recipes would change shape without a word (D8). |
 | `mesh_import {keepOrigin}` (3.2) | A second import mode; `file_inspect` reads without importing (D10). |
 | Renaming `mesh_import` (3.2) | Breaks clients and plan files for a word. |
-| `.kicad_mod` import (6.2) | A pads list in numbers is enough for the check; a footprint parser is ECAD work. |
+| A footprint import (6.2) | Drawing a footprint on the plate as a part is ECAD work. Reading its pads, courtyard and model entry for the check is recommended (D14). |
 | STEP properties or a sidecar for provenance (4.1) | No reader yet (D12). |
 | `radii` and `calls` aliases (5.2, 5.6) | Two words for one idea; a clearer refusal does the job. |
 | A `convex` filter that separates bend edges from tip edges (5.1) | Both are convex; naming the limiting edges is the real fix. |
@@ -458,7 +545,7 @@ Each is checked against the code in section 1.
 | Corner and centre | **Model** | Boolean card (exists) | `model-boolean`, G (exists) | As today; `origin` typed new is refused with its sentence | **centre**, **corner** | One Model step (exists) |
 | Named planes | **Model** | Sketch and Workplane cards (exist): a plane picker XY / XZ / YZ and Flip | `model-sketch` S, `model-workplane` Shift+U (exist) | As today | **plane**, **flip** | As the op (exists) |
 | File inspect | **App level** | MCP only; in the window, Add to plate and Pose show a file where it put it | none (MCP only) | A file that is not STEP: "file_inspect reads STEP files for now." | **inspect** (`file_inspect`) | Changes nothing |
-| KiCad check | **Model** (Check) | Model → Check, a **KiCad model** section with SMD/THT and a pads table | `model-check`, Shift+K (exists) | The section is disabled with "Select a part or an assembly." | **KiCad model** (`model_check {kicad}`, `//! kicad:`) | Changes nothing |
+| KiCad check | **Model** (Check) | Model → Check, a **KiCad model** section: a Footprint… file picker, SMD/THT (filled from the file), and a pads table when there is no file | `model-check`, Shift+K (exists) | The section is disabled with "Select a part or an assembly."; a footprint that cannot be read is refused with its sentence | **KiCad model** (`model_check {kicad}`, `//! kicad:`) | Changes nothing |
 | Provenance | **Model** | Plugins panel fields; Parameters panel for project variables | `model-plugins`, `model-parameters` (exist) | As today | **source**, **tolerance**, **estimated** | As editing a param (exists) |
 | Render dimensions | MCP only (renders) | `render_view {dims}`; the window's Measure (exists) | none | `dims` in a turntable is refused: "dims needs one view." | **dims** | Changes nothing |
 
@@ -468,8 +555,21 @@ Each is checked against the code in section 1.
   "where its file put it" (`src/plate.ts:172`), but the engine lowers a mesh onto z = 0 on reading and records it as
   `seatMm` (`mcp/session/plate.ts:93`). If design space keeps the file's coordinates, `plate_list.assembledMm` after
   `mesh_import` is already a read-back of the origin. M6 checks this first and records it here.
-- **KiCad's conventions** (SMD origin at the pad centre, THT at pin 1, z = 0 at the board) and **the sign of Y** between a
-  footprint's pads and its 3D model. Confirm with one real footprint in KiCad before M7 merges.
+- **KiCad's 3D placement rules R1, R7, R8, R10 and R11** (section 8) come from WebKiCad's port of KiCad 10's 3D viewer,
+  some seen on a real board; this plan did not read KiCad's code. Desktop KiCad reads STEP through Open CASCADE's
+  `STEPCAFControl`, which was not read either: whether it takes a colour from an over-riding style on an instance is
+  unknown, which is why milestone 1 puts every colour on a solid. Transparency was not checked. Before M7 merges, one
+  model exported by Lime is opened on a real footprint in desktop KiCad and a screenshot goes in the PR: the feet on the
+  pads, the colours, nothing turned.
+- **The KLC rules R2 to R5, R9 and R12 were read** from the conventions' source (commit `6e8cbad9`, F4.2, F6.2, F7.2,
+  F9.3); klc.kicad.org itself refused an automated read. Two points first given from memory are **not** what the text
+  says: the SMD anchor is the centroid of the body (F6.2), not the centre of the pad pattern, though the two are usually
+  the same; and F9.3 says nothing on colours by material or on one body against an assembly (R13, unverified). Diode
+  cathode placement was not found in F4.2.
+- **The sign of a pad's angle** in a `.kicad_mod` against the screen. It does not matter for pads at 0°, 90°, 180° or
+  270° (a turned rectangle is the same rectangle), which covers nearly every part; M7 pins any other angle with one
+  hand-made footprint compared in KiCad.
+- **THT lead depth**: "about −3 mm on a 1.6 mm board" is WebKiCad's figure; the check only asks for below 0.
 - **The turn for the `YZ` plane**, and that `flip` keeps the plane right-handed. M5 pins both in a test.
 - **Whether the kernel can name the step that made a face** (5.4).
 - **The cost of naming the limiting fillet edges** (5.1) on a large set; capped at 32 probes, measured in M8.
@@ -483,13 +583,13 @@ Each is its own PR into `main`, with this plan as its spec. Each PR's body lists
 
 | # | What | Proof | Size |
 |---|---|---|---|
-| 1 | **Part colour** (D1–D4). `PlateObject.color`, the undo snap, `.lime` save and read, Duplicate and Split carry it. Pose draws it; the Colour swatch and `pose-colour`. `model_place {colour}`, `solid_new {colour}`, `plate_list`, `s.colour` (recipe API bump). One palette. D3's order in render, animation frames and every export (STEP, glb, 3MF, OBJ), app and MCP. `partColours` patterns. The export reply's `colour` and `colourFrom` per part, and the palette warning. | Unit: save and reopen keeps it; an older file reads without it; a slice request is byte-identical with and without a colour. MCP test: colour two parts, export STEP, read it back with `stepAssembly`: each product's `COLOUR_RGB` is the part's; a third part has the palette colour of a render; `partColours {"Lead *"}` paints four parts. e2e: set a colour in Pose, undo, redo; screenshot in the owner's dark 1440 × 1000 view. | medium |
-| 2 | **The frame of an export** (D5, D6). The STEP tree with the root one level up and `<member> group` sub-assemblies. The export reply: units, `bboxMm` whole and per part, solids per part, the tree, `minZMm` and the parts on it. The dialog's done line. The guide's sentence on turning an assembly by its root. | Rust test (`crates/lime-model-occt/tests/assembly_export.rs`): a root with three children reads back as one product with four direct children, no name twice; a hinge chain still nests. MCP test: turn a root 90° about Z, export, read back: the boxes in the reply equal the read-back within 0.01 mm. | small |
+| 1 | **Part colour** (D1–D4). `PlateObject.color`, the undo snap, `.lime` save and read, Duplicate and Split carry it. Pose draws it; the Colour swatch and `pose-colour`. `model_place {colour}`, `solid_new {colour}`, `plate_list`, `s.colour` (recipe API bump). One palette. D3's order in render, animation frames and every export (STEP, glb, 3MF, OBJ), app and MCP. `partColours` patterns. The export reply's `colour` and `colourFrom` per part, and the palette warning. In the STEP writer, every colour on a shape label, never an instance (a member in another colour becomes its own product), and colours in the flat form (section 3). | Unit: save and reopen keeps it; an older file reads without it; a slice request is byte-identical with and without a colour. MCP test: colour two parts, one of them with two members in two colours, export STEP tree and flat, read them back with `stepAssembly`: each part's colour is its own. A text test on the same files: every `MANIFOLD_SOLID_BREP` is the item of exactly one `STYLED_ITEM` whose chain ends in a `COLOUR_RGB` with the part's values (to 1/255), and the file has no `OVER_RIDING_STYLED_ITEM`; a third part has the palette colour of a render; `partColours {"Lead *"}` paints four parts. e2e: set a colour in Pose, undo, redo; screenshot in the owner's dark 1440 × 1000 view. | medium |
+| 2 | **The frame of an export** (D5, D6). The STEP tree with the root one level up and `<member> group` sub-assemblies. The export reply: units, `bboxMm` whole and per part, solids per part, the tree, `minZMm` and the parts on it. The dialog's done line. The guide's sentence on turning an assembly by its root. | Rust test (`crates/lime-model-occt/tests/assembly_export.rs`): a root with three children reads back as one product with four direct children, no name twice; a hinge chain still nests; every solid still carries its own `STYLED_ITEM` colour and there is no over-riding style. MCP test: turn a root 90° about Z, export, read back: the boxes in the reply equal the read-back within 0.01 mm. | small |
 | 3 | **Set origin** (D7). The `setOrigin` op in the kernel and the tree, its card, the command, `ops::set_origin`. | Rust test: volume and face count unchanged, box moved and turned as asked. MCP test: refused on an assembly member with its sentence; Ctrl+Z restores. | small |
 | 4 | **One placement rule** (D8). `corner` on every kind; `origin` refused on new calls with its sentence, kept for stored steps, saved recipes, old-API plugins and `ops::boolean`; `ops::boolean_centre`, `ops::boolean_corner`; `toolMm` on every boolean reply; the table in the schema, the guide and `docs/mcp-server.md`; the Boolean card's Centre and Corner. | `mcp/plugin-corpus.test.ts` passes unchanged (every old plugin builds the same volumes). New test: for each primitive kind, `corner` and `centre` land where the table says, and `toolMm` equals the kernel's box of the tool. A saved project with `origin` steps reopens and rebuilds byte-identical. | medium |
 | 5 | **Workplane axes** (D9). Schema text, `w` in the echo, `plane` and `flip` on extrude, revolve, loft sections and `workplane_set`. | Unit: each named plane, flipped and not, gives the table's U, V, W, right-handed. MCP test: an extrude on `XZ` and on `turn:[90,0,0]` give the same solid. | small |
-| 6 | **File inspect** (D10). `file_inspect {path}` on the engine readers, STEP only. `mesh_import` fills part colours from a STEP. Section 12's first question answered here. | MCP test: inspect an exported assembly: tree, placements, colours and box equal M2's reply. Import a coloured STEP: each part has its colour. | small |
-| 7 | **The KiCad model** (D11). `model_check {kicad}`, the Check panel's section, `//! kicad:` in recipes. Section 12's KiCad questions answered first. | MCP test on a synthetic four-lead SMD part: seating plane, standoff, origin, each foot on its pad with its overhang; a part moved 0.3 mm is reported 0.3 mm off; a part lifted 0.1 mm is reported. e2e: the Check section on the same part; screenshot. | medium |
+| 6 | **File inspect** (D10). `file_inspect {path}` on the engine readers, STEP only, including which solids carry their own colour and which none (R11). `mesh_import` fills part colours from a STEP. Section 12's first question answered here. | MCP test: inspect an exported assembly: tree, placements, colours and box equal M2's reply. Import a coloured STEP: each part has its colour. | small |
+| 7 | **The KiCad model** (D11, D14). The `.kicad_mod` reader (`src/kicad-footprint.ts`: attr, front pads, `F.CrtYd`, the model entry). `model_check {kicad:{footprint | pads, kind}}` with checks (a) to (g), the standoff and pin 1 by name, R8's y negation done once in the reader's output, and the turn-and-move suggestion of (d). The Check panel's section with its file picker. `//! kicad:` and `//! footprint:` in recipes. The guide's KiCad section (R1 to R12, the file name and folder of R12). | Unit, on hand-made footprints: an SMD four-pad footprint and a THT two-pin one parse to the right pads, holes, kind, courtyard and model entry; a back-only footprint and a 2 MiB file are refused. MCP test on a synthetic four-lead SMD part whose pads are asymmetric in y: right as built, every check passes; with y not negated (the reader bypassed) (c) fails, which proves the negation is done; moved 0.3 mm, (c) and (d) say 0.3 mm and the call that fixes it; turned 90° about Z, (c) fails and (d) says "turned 90°" with `turnZ:-90`; lifted 0.1 mm, (b) says so; a part left on the palette fails (e); a body 0.5 mm past the courtyard fails (f) with where. Without a footprint, the reply lists only (a), (b), (e) and the standoff. Section 12's KiCad check: one Lime STEP on a real footprint in desktop KiCad, screenshot in the PR. e2e: the Check section on the same part; screenshot. | medium |
 | 8 | **Small fixes** (section 9's table). | One check per row in the PR body: each refusal or note quoted from a real call. | medium |
 | 9 | **Provenance** (D12). `.source`, `.tolerance`, `.estimated` (recipe API bump), the panel marks, `recipe_run` and `nugget get`, `model_params` fields. | Recipe test: the three fields round-trip; both sourced and estimated is refused. e2e: the mark and its tip. | small |
 | 10 | **Render dimensions** (D13). `render_view {dims}`. | Render test: a 20 × 10 × 5 box seen from the top shows 20.00 and 10.00; a point-pair dimension reads its distance. | small |
@@ -520,3 +620,5 @@ Order: A items first (1, 2, 3, 4), then the B items that cause the A ones (5), t
 12. **Provenance (D12).** (a) in params and replies; (b) also STEP properties; (c) also a sidecar file.
     **Recommended: (a) now.**
 13. **Render dimensions (D13).** (a) the box; (b) the box and point pairs; (c) not now. **Recommended: (b).**
+14. **Footprint pads (D14).** (a) typed pads only; (b) read pads, courtyard and the model entry from the `.kicad_mod`, typed pads as
+    the fallback; (c) import the footprint as a part. **Recommended: (b).**
