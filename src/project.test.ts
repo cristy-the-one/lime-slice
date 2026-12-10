@@ -393,6 +393,12 @@ eq("a plate with an assembly writes it at version 4", [assembledWire.version, as
 const assembledOpened = parseProject(assembledText);
 eq("the assembly round-trips", assembledOpened.ok ? assembledOpened.project.assemblies : null, assembled.assemblies);
 eq("and is written again identically", assembledOpened.ok ? serializeProject(assembledOpened.project) : null, assembledText);
+// docs/plan-kicad-parts.md D12: each parameter's provenance is an optional top-level key beside `parameters`.
+const sourced: LimeProject = { ...assembled, parameterProvenance: { rimL: { source: "catalogue p2", tolerance: [-0.1, 0.1] } } };
+const sourcedText = serializeProject(sourced);
+const sourcedOpened = parseProject(sourcedText);
+eq("parameter provenance round-trips", sourcedOpened.ok ? sourcedOpened.project.parameterProvenance : null, { rimL: { source: "catalogue p2", tolerance: [-0.1, 0.1] } });
+eq("a project without it writes no key", [sourcedText.includes("parameterProvenance"), assembledText.includes("parameterProvenance")], [true, false]);
 // M2: joint definitions travel with the assembly, while damaged joints leave the member fixed.
 const jointProject: LimeProject = { ...assembled,
   objects: [...assembled.objects!, { ...assembled.objects![1]!, id: "tip", name: "tip.stl" }],

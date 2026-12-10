@@ -5,7 +5,7 @@
 import { readFile } from "node:fs/promises";
 import { base64ToBytes, bytesToBase64 } from "../../src/base64.ts";
 import { readPartColour } from "../../src/part-colour.ts";
-import { stepColoursOfText } from "../../src/step-text.ts";
+import { stepImportColour } from "../../src/step-text.ts";
 import { foreign3mfMessage, foreignSlicer3mf } from "../../src/foreign-3mf.ts";
 import { ID_MATRIX, offBed, placeMesh, type Bounds, type Mat3 } from "../../src/mesh-place.ts";
 import type { Vec3 } from "../../src/pivot.ts";
@@ -286,7 +286,7 @@ async function meshImport(this: Session, path: string, tolerance: number | undef
   const split = pieces === true && solids >= 2 ? await this.splitSolids(obj, false, true) : null;
   if (split) return split;
   // docs/plan-kicad-parts.md D10: a STEP file's colour fills the part's, as SketchUp's materials do.
-  const fileColour = /\.(step|stp)$/i.test(fileName) ? await stepImportColour(this, bytes) : undefined;
+  const fileColour = /\.(step|stp)$/i.test(fileName) ? await stepColourOf(this, bytes) : undefined;
   if (fileColour) obj.color = fileColour;
   const placed = this.placed(obj);
   const overlap = this.overlaps(obj) ? OVERLAP : "";
@@ -304,28 +304,12 @@ async function meshImport(this: Session, path: string, tolerance: number | undef
   };
 }
 
-/**
- * The colour a STEP file gives the one part it is imported as: its only colour, or, when its solids carry several,
- * the colour of the most volume (as a SketchUp import takes the material with the most area). Undefined when the
- * file has none. The file's text says first whether there is anything to read, so an uncoloured file costs nothing.
- */
-async function stepImportColour(session: Session, bytes: Uint8Array): Promise<string | undefined> {
-  const named = stepColoursOfText(new TextDecoder("latin1").decode(bytes));
-  if (named.length <= 1) return named[0];
-  let read: { solids?: { volumeMm3?: number; colour?: string }[]; error?: string };
-  try {
-    read = JSON.parse(await session.ask(session.engine.modelTree(JSON.stringify({ call: "stepSolids", dataB64: bytesToBase64(bytes) })))) as typeof read;
-  } catch {
-    return undefined;
-  }
-  const byColour = new Map<string, number>();
-  for (const row of read.solids ?? []) {
-    const colour = readPartColour(row.colour);
-    if (colour) byColour.set(colour, (byColour.get(colour) ?? 0) + Math.abs(row.volumeMm3 ?? 0));
-  }
-  let best: string | undefined;
-  for (const [colour, volume] of byColour) if (best === undefined || volume > byColour.get(best)!) best = colour;
-  return best;
+/** The colour a STEP file gives the one part it is imported as (`stepImportColour`, shared with the window's Add to plate). */
+function stepColourOf(session: Session, bytes: Uint8Array): Promise<string | undefined> {
+  return stepImportColour(bytes, async () => {
+    const read = JSON.parse(await session.ask(session.engine.modelTree(JSON.stringify({ call: "stepSolids", dataB64: bytesToBase64(bytes) })))) as { solids?: { volumeMm3?: number; colour?: string }[] };
+    return read.solids ?? null;
+  });
 }
 
 /**

@@ -1,0 +1,63 @@
+{
+  "run": {},
+  "api": "1.26",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 6,
+        "dy": 6,
+        "dz": 3.5
+      }
+    },
+    {
+      "tool": "model_apply",
+      "args": {
+        "object": "obj_1",
+        "op": {
+          "primitive": "box",
+          "dx": 1,
+          "dy": 1,
+          "dz": 0.6,
+          "kind": "boolean",
+          "op": "fuse",
+          "corner": [
+            -3,
+            -3,
+            -0.1
+          ]
+        },
+        "probe": true
+      }
+    },
+    {
+      "tool": "model_describe",
+      "args": {
+        "object": "obj_1"
+      }
+    },
+    {
+      "tool": "log",
+      "args": {
+        "text": "a body on one foot, its standoff estimated"
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-3,-3,0],\"size\":[6,6,3.5],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null",
+    "{\"kind\":\"boolean\",\"op\":\"fuse\",\"primitive\":\"box\",\"origin\":[-3,-3,-0.1],\"size\":[1,1,0.6],\"radius\":0.5,\"height\":0.6,\"turn\":[0,0,0],\"merge\":true}"
+  ],
+  "fingerprint": {
+    "volumeMm3": 126,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "volume": 126
+  },
+  "log": [
+    "line 14: a body on one foot, its standoff estimated"
+  ]
+}

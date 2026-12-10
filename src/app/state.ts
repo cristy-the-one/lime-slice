@@ -17,6 +17,7 @@ import type { PaintDisk, PaintTally } from "../support-paint";
 import { loadAutoSlice } from "../auto-slice-pref";
 import type { LayerAction } from "../layer-actions";
 import type { Assembly } from "../assembly";
+import type { Provenance } from "../recipe/provenance";
 import type { SliceHold } from "../model-transition";
 
 export type { CoverageGap, EditOutcome, SupportSkeleton };
@@ -434,6 +435,8 @@ export const session = {
    * Empty when the project has none. File > New and a mesh that replaces the plate clear it.
    */
   parameters: {} as Record<string, string | number>,
+  /** docs/plan-kicad-parts.md D12. Each parameter's provenance, as `model_params {about}` set it. Cleared with `parameters`. */
+  parameterProvenance: {} as Record<string, Provenance>,
   /** Plate objects held at poses relative to each other (`src/assembly.ts`), as the project file keeps them. Cleared with `parameters`. */
   assemblies: [] as Assembly[],
   /** The chain whose header is selected, so move, rotate, scale, duplicate and delete treat it as one. Not saved. */

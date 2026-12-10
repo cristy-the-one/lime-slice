@@ -481,6 +481,9 @@ jobs:
           # Queued booleans (docs/plan-native-recipes.md 7.1): the same solid and History rows with queuing on and off, a
           # read builds the queue first, a refusal inside a queued boolean is replayed to its own line.
           LIME_RECIPE_REQUIRED=1 LIME_QUEUE_OCCT=1 node --experimental-strip-types mcp/recipe-queue.test.ts
+          # Provenance on recipe params (docs/plan-kicad-parts.md D12, API 1.26): listed with their values, the estimated
+          # counted, a param both sourced and estimated refused at run, and nugget get lists them.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-fixes.test.ts
 
       # The can press (docs/plan-pose-loops.md L3): a real build, then every frame of the stroke. Its own step so the
       # 25-minute Open CASCADE list keeps its time. The engine and lust are already on this job.
@@ -602,6 +605,9 @@ jobs:
           # Set origin and named planes (docs/plan-kicad-parts.md D7, D9): the shape stays and undo restores it; each
           # named plane, flipped or not, lands along the table's U, V and W in the kernel's own box.
           node --experimental-strip-types mcp/set-origin-occt.test.ts
+          # The last KiCad parts milestones (docs/plan-kicad-parts.md section 9, 17): the edge that limits a fillet, the
+          # step that made a sliver, corner radii on a profile, and a workplane that follows a Set origin step.
+          node --experimental-strip-types mcp/kicad-fixes-occt.test.ts
 
   # Auto ribs plans that solve many times (load cases, and later the frequency goal and resin vents), on their own
   # so neither the shared Open CASCADE job nor the folded-shell job runs near its 25 minutes. Same setup as those jobs.

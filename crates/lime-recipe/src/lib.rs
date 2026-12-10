@@ -493,7 +493,13 @@ pub struct Part {
 /// then Z). The shape does not change. It is refused on a member of an assembly, so a recipe sets a part's origin
 /// before it attaches the part. Named planes (`plane: "XY" | "XZ" | "YZ"`, `flip`) on extrude, revolve and loft
 /// sections are host fields, sent with `.set`, and need no new builder.
-pub const API: (u32, u32) = (1, 25);
+/// 1.26: provenance on number parameters (docs/plan-kicad-parts.md D12). `Number::source("catalogue p2")` says where a
+/// value came from, `Number::tolerance(below, above)` its tolerance in the param's unit (`.tolerance(-0.6, 0.0)`: up to
+/// 0.6 under the value, none over), and `Number::estimated()` that it was guessed. A param cannot be both sourced and
+/// estimated: the run is refused at its `get`. The plugin header keeps them, the Plugins panel marks an estimated field
+/// and shows the source and tolerance in its tip, and `recipe_run` lists each number param with them and counts the
+/// estimated ones. A run tells the host each number param it reads (`{"param": …}`, a line that takes no reply).
+pub const API: (u32, u32) = (1, 26);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -569,11 +575,17 @@ pub struct ParamSpec {
     pub max_len: Option<u32>,
     /// A face parameter that takes a curved face too (API 1.3).
     pub curved: bool,
+    /// Where a number came from, such as "catalogue p2" (API 1.26).
+    pub source: Option<String>,
+    /// Its tolerance, below and above the value, in the param's unit (API 1.26).
+    pub tolerance: Option<(f64, f64)>,
+    /// The number was guessed, not read from a source (API 1.26).
+    pub estimated: bool,
 }
 
 impl ParamSpec {
     fn new(name: &str, kind: &str, default: Json) -> ParamSpec {
-        ParamSpec { name: name.to_string(), kind: kind.to_string(), default, min: None, max: None, step: None, unit: None, label: None, help: None, options: Vec::new(), max_len: None, curved: false }
+        ParamSpec { name: name.to_string(), kind: kind.to_string(), default, min: None, max: None, step: None, unit: None, label: None, help: None, options: Vec::new(), max_len: None, curved: false, source: None, tolerance: None, estimated: false }
     }
 
     /// The JSON the host keeps in a plugin's header: only the settings that were given.
@@ -605,6 +617,15 @@ impl ParamSpec {
         }
         if self.curved {
             j = j.set("curved", true);
+        }
+        if let Some(v) = &self.source {
+            j = j.set("source", v.as_str());
+        }
+        if let Some((below, above)) = self.tolerance {
+            j = j.set("tolerance", [below, above]);
+        }
+        if self.estimated {
+            j = j.set("estimated", true);
         }
         j
     }
@@ -639,13 +660,32 @@ impl Reader {
         }
     }
 
+    /// Ends the run with the recipe's own sentence, as `Session::refuse` does: in describe mode too, so a plugin whose
+    /// declaration cannot stand is never kept.
+    fn refuse(&self, sentence: &str, line: u32) -> ! {
+        tell(Json::obj().set("refuse", Json::obj().set("reason", sentence).set("line", line)));
+        if !self.describe {
+            while !read_line().is_empty() {}
+        }
+        panic!("{}", sentence);
+    }
+
+    /// A number param as the run read it (API 1.26): its declaration, provenance included, and the value used. A line
+    /// that takes no reply; the host lists the params in its reply. Not sent in describe mode, which declares instead.
+    fn tell_read(&self, spec: &ParamSpec, value: f64, line: u32) {
+        if !self.describe {
+            tell(Json::obj().set("param", spec.to_json().set("value", value)).set("line", line));
+        }
+    }
+
     fn note_held(&self, name: &str, given: f64, held: f64) {
         let side = if given < held { "below its minimum" } else { "above its maximum" };
         self.note(&format!("{name} {given} is {side}; the run used {held}."));
     }
 }
 
-/// `s.number(name, default)`: a length, angle or ratio. Then `range`, `step`, `unit`, `label`, `help`, and `get()`.
+/// `s.number(name, default)`: a length, angle or ratio. Then `range`, `step`, `unit`, `label`, `help`, the provenance
+/// (`source`, `tolerance`, `estimated`; API 1.26), and `get()`.
 pub struct Number {
     r: Reader,
     spec: ParamSpec,
@@ -698,10 +738,35 @@ impl Number {
         self.spec.help = Some(help.to_string());
         self
     }
-    /// The value the host passed, held inside the range, or the default.
+    /// Where the value came from: a datasheet page, a drawing, a measurement (API 1.26).
+    pub fn source(mut self, source: &str) -> Number {
+        self.spec.source = Some(source.to_string());
+        self
+    }
+    /// The value's tolerance, below and above it, in the param's unit: `.tolerance(-0.6, 0.0)` is up to 0.6 under the
+    /// value and none over (API 1.26).
+    pub fn tolerance(mut self, below: f64, above: f64) -> Number {
+        self.spec.tolerance = Some((below, above));
+        self
+    }
+    /// The value was guessed, not read from a source (API 1.26).
+    pub fn estimated(mut self) -> Number {
+        self.spec.estimated = true;
+        self
+    }
+    /// The value the host passed, held inside the range, or the default. A param with a source that is also marked
+    /// estimated, or a tolerance whose lower side is above its upper, ends the run with a refusal (API 1.26).
     #[track_caller]
     pub fn get(self) -> f64 {
         let line = std::panic::Location::caller().line();
+        if self.spec.estimated && self.spec.source.is_some() {
+            self.r.refuse(&format!("{} has a source and is marked estimated; a value is one or the other. Drop .source or .estimated.", self.spec.name), line);
+        }
+        if let Some((below, above)) = self.spec.tolerance {
+            if !below.is_finite() || !above.is_finite() || below > above {
+                self.r.refuse(&format!("{}'s tolerance is below, then above the value: .tolerance(-0.1, 0.1), the first no greater than the second.", self.spec.name), line);
+            }
+        }
         let default = self.spec.default.as_f64().unwrap_or(0.0);
         let given = self.r.declare(&self.spec, line).and_then(|j| j.as_f64());
         let v = given.unwrap_or(default);
@@ -709,6 +774,7 @@ impl Number {
         if held != v {
             self.r.note_held(&self.spec.name, v, held);
         }
+        self.r.tell_read(&self.spec, held, line);
         held
     }
 }
@@ -7657,7 +7723,17 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 25));
+        assert_eq!(API, (1, 26));
+    }
+
+    /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.
+    #[test]
+    fn a_number_param_declares_its_provenance() {
+        let s = Session { params: Json::obj(), context: Json::obj(), next_id: 0, describe: true };
+        let n = s.number("baseH", 3.5).unit("mm").source("catalogue p2").tolerance(-0.6, 0.0);
+        assert_eq!(n.spec.to_json().to_string(), r#"{"name":"baseH","kind":"number","default":3.5,"unit":"mm","source":"catalogue p2","tolerance":[-0.6,0]}"#);
+        let e = s.number("standoff", 0.1).estimated();
+        assert_eq!(e.spec.to_json().to_string(), r#"{"name":"standoff","kind":"number","default":0.1,"estimated":true}"#);
     }
 
     #[test]

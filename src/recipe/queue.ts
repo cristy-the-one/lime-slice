@@ -215,13 +215,17 @@ export interface QueueReport {
   readLines: Map<number, number>;
 }
 
+/** A run quicker than this gets no queue hints: the time they could save is not worth the words (docs/plan-kicad-parts.md section 9, 5.5). */
+export const QUEUE_HINT_MS = 2000;
+
 /**
  * What a run's reply says of its queue: how many applies were built through it in how many booleans, and up to three
  * hints from its own numbers (a read that kept building the queue, a line whose reply is read in a loop). `at` maps a
- * built line to the recipe's own.
+ * built line to the recipe's own. The hints come only when the run took more than `QUEUE_HINT_MS` (`runMs`).
  */
-export function queueSummary(report: QueueReport, at: (line: number) => number = (line) => line): { queued?: { applies: number; booleans: number }; queueHints?: string[] } {
+export function queueSummary(report: QueueReport, at: (line: number) => number = (line) => line, runMs = Infinity): { queued?: { applies: number; booleans: number }; queueHints?: string[] } {
   const hints: string[] = [];
+  if (!(runMs > QUEUE_HINT_MS)) return report.queued > 0 ? { queued: { applies: report.queued, booleans: report.booleans } } : {};
   for (const row of [...report.flushedBy.values()].filter((r) => r.times >= 2).sort((a, b) => b.times - a.times).slice(0, 2)) {
     hints.push(`${row.tool} at line ${at(row.line)} built the queue ${row.times} times (${row.ops} applies); read before the loop of applies so they build together.`);
   }

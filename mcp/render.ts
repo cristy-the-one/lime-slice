@@ -3,6 +3,7 @@ import { applyPose, type Affine } from "../src/model-space.ts";
 import { BACKGROUND_REFUSAL, isBackground } from "../src/pose-anim.ts";
 import { SPRING_CREASE_DEG } from "../src/model-spring.ts";
 import { colourRgb, paletteColour } from "../src/part-colour.ts";
+import { DIM_INK, drawDims, type DimRow, type DimSpec } from "./render-dims.ts";
 
 /** A small PNG of the mesh. The tool result is the file path, and the same pixels inline. */
 
@@ -124,6 +125,11 @@ export interface RenderOptions {
   background?: Vec;
   /** Size the picture to what is drawn, the long side `longEdge`, in place of a square. Not with `fit`. */
   crop?: boolean;
+  /**
+   * docs/plan-kicad-parts.md D13: the mesh's box extents seen from the camera and measured point pairs (in the mesh's
+   * frame), drawn as dimension lines with their numbers, and a scale bar. The picture keeps a wider margin for them.
+   */
+  dims?: DimSpec;
 }
 
 /** Empty pixels unless a caller chooses: the pale paper every preview has always had. */
@@ -148,7 +154,7 @@ const CUT: Vec = [205, 70, 60];
 /** Facets that meet at less than this many degrees share their shading. */
 const SMOOTH_DEG = 35;
 
-export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec, longEdge = 768, ghost?: Float32Array, options: RenderOptions = {}): { png: Uint8Array; width: number; height: number; rgb?: Uint8Array } {
+export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec, longEdge = 768, ghost?: Float32Array, options: RenderOptions = {}): { png: Uint8Array; width: number; height: number; rgb?: Uint8Array; dims?: DimRow[] } {
   const basis = cameraBasis(camera);
   if ("reason" in basis) throw new Error(basis.reason);
   const { eye, right, up } = basis;
@@ -178,7 +184,8 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
   }
   const spanX = Math.max(maxX - minX, 1e-6);
   const spanY = Math.max(maxY - minY, 1e-6);
-  const margin = edge * 0.08;
+  // Dimensions stand outside the drawing, so the picture keeps twice the paper round it for them.
+  const margin = edge * (options.dims ? 0.16 : 0.08);
   // Cropped, the long side of what is drawn takes the long edge and the short side takes what it needs: a plate
   // seen from the front is a strip, not a square that is nine tenths paper. The scale is the square picture's.
   const scale = (edge - margin * 2) / Math.max(spanX, spanY);
@@ -384,6 +391,25 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
     }
   }
   const ink = edgeInk(positions, topo, triCount, r0, r1, r2, u0, u1, u2, e0, e1, e2, midX, midY, fit, halfW, halfH, owner, depth, options.faces ?? null, width, height, section, smoothTri);
+  let dimMask: Uint8Array | null = null;
+  let dimRows: DimRow[] | undefined;
+  if (options.dims) {
+    let box: { min: Vec; max: Vec } | null = null;
+    if (positions.length >= 9) {
+      const min: Vec = [Infinity, Infinity, Infinity];
+      const max: Vec = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i + 2 < positions.length; i += 3) for (let a = 0; a < 3; a += 1) {
+        const v = positions[i + a]!;
+        if (v < min[a]!) min[a] = v;
+        if (v > max[a]!) max[a] = v;
+      }
+      box = { min, max };
+    }
+    const project = (p: Vec): [number, number] => [(p[0] * r0 + p[1] * r1 + p[2] * r2 - midX) * fit + halfW, halfH - (p[0] * u0 + p[1] * u1 + p[2] * u2 - midY) * fit];
+    const drawn = drawDims(options.dims, box, project, width, height, fit);
+    dimMask = drawn.mask;
+    dimRows = drawn.rows;
+  }
   const transparent = options.transparent === true;
   const background = options.background ?? BACKGROUND;
   const bg0 = background[0], bg1 = background[1], bg2 = background[2];
@@ -399,7 +425,8 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
       const pixel = rowBase + x;
       const shade = color[pixel]!;
       const gTint = ghostShade ? ghostShade[pixel]! : 0;
-      if (transparent && shade === 0 && gTint === 0) continue;
+      const dim = dimMask ? dimMask[pixel]! : 0;
+      if (transparent && shade === 0 && gTint === 0 && dim === 0) continue;
       const dark = 1 - 0.78 * ink[pixel]! / 255;
       let rVal: number, gVal: number, bVal: number;
       const tinted = shade ? tintAt[pixel]! : 0;
@@ -428,6 +455,16 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
         gVal = Math.round(gVal * invAlpha + GHOST[1] * litAlpha);
         bVal = Math.round(bVal * invAlpha + GHOST[2] * litAlpha);
       }
+      if (dim === 2) {
+        rVal = DIM_INK[0];
+        gVal = DIM_INK[1];
+        bVal = DIM_INK[2];
+      } else if (dim === 1) {
+        // The paper halo behind a dimension, so its number reads over the part.
+        rVal = Math.round(rVal * 0.25 + bg0 * 0.75);
+        gVal = Math.round(gVal * 0.25 + bg1 * 0.75);
+        bVal = Math.round(bVal * 0.25 + bg2 * 0.75);
+      }
       raw[at] = rVal;
       raw[at + 1] = gVal;
       raw[at + 2] = bVal;
@@ -454,7 +491,7 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
     png.set(part, offset);
     offset += part.length;
   }
-  return { png, width, height, ...(rgbPixels ? { rgb: rgbPixels } : {}) };
+  return { png, width, height, ...(rgbPixels ? { rgb: rgbPixels } : {}), ...(dimRows ? { dims: dimRows } : {}) };
 }
 
 /** Shared welded vertex topology and facet normals for smooth shading and CAD edge extraction. */

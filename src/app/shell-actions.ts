@@ -12,12 +12,16 @@ import { stepSolidFiles } from "./step-solids.ts";
 import { groupAsBuilt } from "./assemblies.ts";
 
 /** Split `id`, or the selection. False when that object is one solid. A STEP file of several solids splits by them. */
-export function separateShells(id?: string | null): boolean {
+/**
+ * Separate `id`, or the selection. `fileColours`: the pieces of a STEP file take each solid's colour from the file, as
+ * when they are opened from an import's offer; Separate itself keeps the part's own colour.
+ */
+export function separateShells(id?: string | null, fileColours = false): boolean {
   fx.commitModel?.();
   const target = id ?? state.plate.selectedId;
   const found = state.plate.objects.find((item) => item.id === target);
   if (found && separateBy(found.fileName, stepSolidHint(found.bytes)) === "solids") {
-    void separateSolids(found);
+    void separateSolids(found, fileColours);
     return true;
   }
   return separateByShells(target);
@@ -43,11 +47,11 @@ function separateByShells(target: string | null): boolean {
 }
 
 /** One object per solid of `obj`'s STEP file, each read as a STEP file of its own, named from the file. */
-async function separateSolids(obj: PlateObject) {
+async function separateSolids(obj: PlateObject, fileColours: boolean) {
   if (reading.has(obj.bytes)) return;
   reading.add(obj.bytes);
   try {
-    await readAndSeparate(obj);
+    await readAndSeparate(obj, fileColours);
   } finally {
     reading.delete(obj.bytes);
   }
@@ -55,7 +59,7 @@ async function separateSolids(obj: PlateObject) {
 
 const reading = new WeakSet<ArrayBuffer>();
 
-async function readAndSeparate(obj: PlateObject) {
+async function readAndSeparate(obj: PlateObject, fileColours: boolean) {
   const epoch = session.meshEpoch;
   pushToast(`Reading the ${stepSolidHint(obj.bytes)} solids of ${obj.name}…`, "info");
   const files = await stepSolidFiles(obj.bytes);
@@ -70,14 +74,14 @@ async function readAndSeparate(obj: PlateObject) {
   }
   const names = solidNames(obj.fileName, files);
   const pieces: SolidPiece[] = [];
-  for (const [index, { bytes }] of files.entries()) {
+  for (const [index, { bytes, colour }] of files.entries()) {
     const fileName = pieceFileName(names[index]!);
     const read = await previewRemote(fileName, bytes, obj.stepTolerance);
     if (!read) {
       pushToast(state.error || `Could not read ${fileName}.`, "error");
       return;
     }
-    pieces.push({ name: names[index]!, fileName, bytes, sourcePos: read.positions, seatMm: read.seatMm ?? 0 });
+    pieces.push({ name: names[index]!, fileName, bytes, sourcePos: read.positions, seatMm: read.seatMm ?? 0, ...(fileColours && colour ? { color: colour } : {}) });
   }
   if (session.meshEpoch !== epoch || !state.plate.objects.some((item) => item.id === obj.id && item.bytes === obj.bytes)) return;
   fx.commitModel?.();

@@ -4,7 +4,8 @@
  * every turn uses (`eulerOrient`, and the kernel's `build_set_origin`). The shape does not change.
  */
 import { eulerOrient, matMul, type Mat3 } from "./mesh-place.ts";
-import { applyPose, type Affine } from "./model-space.ts";
+import { applyPose, inversePose, thenPose, type Affine } from "./model-space.ts";
+import { isGlobalFrame, workplaneIn, type Workplane } from "./workplane.ts";
 import { pathTo, type ModelTree, type NodeId } from "./model-tree.ts";
 
 type Vec3 = [number, number, number];
@@ -74,6 +75,46 @@ export function originTurnBetween(tree: ModelTree, a: NodeId, b: NodeId): Mat3 |
     if (turn) total = total ? matMul(turn, total) : turn;
   }
   return total;
+}
+
+/**
+ * The whole move the Set origin steps between node `a` and node `b` put on the solid's frame, turn and move: a point of
+ * `a`'s solid is at `applyPose(pose, p)` in `b`'s. Up from `a` each step is undone, down to `b` each is done, as
+ * `originTurnBetween` walks them. Null when no Set origin step lies between them.
+ */
+export function originPoseBetween(tree: ModelTree, a: NodeId, b: NodeId): Affine | null {
+  if (a === b) return null;
+  const up = pathTo(tree, a);
+  const down = pathTo(tree, b);
+  const common = new Set(up);
+  const meet = [...down].reverse().find((id) => common.has(id));
+  const below = (path: NodeId[]) => (meet === undefined ? path : path.slice(path.indexOf(meet) + 1));
+  const poseOf = (id: NodeId): Affine | null => {
+    const op = tree.nodes.get(id)?.op;
+    return op?.kind === "setOrigin" ? setOriginPose(op.point, op.turn) : null;
+  };
+  let total: Affine | null = null;
+  for (const id of below(up).reverse()) {
+    const pose = poseOf(id);
+    if (pose) total = total ? thenPose(total, inversePose(pose)) : inversePose(pose);
+  }
+  for (const id of below(down)) {
+    const pose = poseOf(id);
+    if (pose) total = total ? thenPose(total, pose) : pose;
+  }
+  return total;
+}
+
+/**
+ * --- docs/plan-kicad-parts.md D7, section 17. A part's stored workplane after its solid moved from step `a` to step `b`:
+ * a frame set before a Set origin step stays on the faces it was set on, so it moves with the solid; Undo past the
+ * step takes it back. The global frame (none stored) is model space and does not move. The plane as it was when no Set
+ * origin step lies between the two.
+ */
+export function workplaneThroughOrigin(plane: Workplane, tree: ModelTree, a: NodeId, b: NodeId): Workplane {
+  if (isGlobalFrame(plane)) return plane;
+  const pose = originPoseBetween(tree, a, b);
+  return pose ? workplaneIn(plane, pose) : plane;
 }
 
 /**

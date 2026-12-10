@@ -27,9 +27,10 @@ import { clearEditHistory, flushEdit, noteEdit } from "./history";
 import type { ForeignRecipe } from "../foreign-3mf";
 import { assemblyNotice, shellCount } from "../mesh-shells";
 import { solidsOffer, stepSolidHint } from "../step-solids";
+import { stepFileColour } from "./step-solids";
 import { emptyOverrides } from "../overrides";
 import { isLimeProject, isSkpName } from "../file-drop";
-import { addedMesh, boundEntries, emptyPlate, meshTokenOf, nothingPrints, NOTHING_PRINTS, oneObjectPlate, placeObject, plateObjectPositions, printedObjects, resetHeldGeometry, setMeshSeat, setSelectedOverride, withLivePose, type PlateObject } from "../plate";
+import { addedMesh, boundEntries, emptyPlate, meshTokenOf, nothingPrints, NOTHING_PRINTS, oneObjectPlate, placeObject, plateObjectPositions, printedObjects, resetHeldGeometry, setMeshSeat, setSelectedOverride, withColor, withLivePose, type PlateObject } from "../plate";
 import { bedParts } from "../model-context";
 import { plateShading } from "../plate-shading";
 import { isHidden, pruneHidden, visibleParts } from "../model-hidden";
@@ -72,6 +73,9 @@ export async function adoptBytes(name: string, bytes: ArrayBuffer) {
   const read = parsed ? null : await previewRemote(name, bytes);
   // A newer Open took over while the slicer read this file: that one owns the plate now.
   if (session.meshEpoch !== epoch) return;
+  // --- docs/plan-kicad-parts.md section 16, item 7: the file's colour, as Add to plate and mesh_import take it.
+  const fileColour = isStepName(name) && !session.projectRestoring ? await stepFileColour(bytes) : undefined;
+  if (session.meshEpoch !== epoch) return;
   state.sourcePos = parsed ?? seatedPositions(bytes, read);
   if (!state.sourcePos) {
     state.plate = emptyPlate();
@@ -95,6 +99,7 @@ export async function adoptBytes(name: string, bytes: ArrayBuffer) {
     seamPaint: state.seamPaint,
     reinforcement: state.reinforcement,
   });
+  if (fileColour && state.plate.selectedId) state.plate = withColor(state.plate, [state.plate.selectedId], fileColour);
   offerAssemblySplit(name, bytes, state.sourcePos, state.plate.selectedId);
   place("load");
   await offerForeignRecipe(name, bytes);
@@ -119,6 +124,7 @@ export function clearForOpen(name: string) {
     session.fonts = undefined;
     dropProjectFonts();
     session.parameters = {};
+    session.parameterProvenance = {};
     session.assemblies = [];
     session.chainRoot = null;
     modelApi()?.noteParametersBuilt();
@@ -782,6 +788,10 @@ async function addMeshNow(name: string, bytes: ArrayBuffer, quiet: boolean) {
     renderChrome();
     return;
   }
+  // --- docs/plan-kicad-parts.md section 16, item 7. A STEP file's colour fills the part's, as mesh_import does: read
+  // before the edit starts, so the part and its colour are one undo step.
+  const fileColour = isStepName(name) && !session.projectRestoring ? await stepFileColour(bytes) : undefined;
+  if (session.meshEpoch !== epoch || !state.mesh || state.plate.objects.length === 0) return;
   // Close anything still open so this add is its own undo step.
   fx.commitModel?.();
   flushEdit();
@@ -794,7 +804,8 @@ async function addMeshNow(name: string, bytes: ArrayBuffer, quiet: boolean) {
     return;
   }
   state.error = "";
-  state.plate = quiet && kept ? { ...next, selectedId: kept } : next;
+  const coloured = fileColour ? withColor(next, [next.selectedId!], fileColour) : next;
+  state.plate = quiet && kept ? { ...coloured, selectedId: kept } : coloured;
   applySelectedToState(state.plate);
   offerAssemblySplit(name, bytes, sourcePos, quiet ? null : state.plate.selectedId);
   place();
@@ -842,7 +853,8 @@ function offerAssemblySplit(name: string, bytes: ArrayBuffer, positions: Float32
   const offer = isStepName(name) ? solidsOffer(stepSolidHint(bytes)) : null;
   if (offer) {
     pushToast(offer.message, "info", [
-      { label: offer.pieces, run: () => { fx.separateShells?.(id); } },
+      // Pieces opened from the file take each solid's own colour, as mesh_import {pieces} does (section 16, item 7).
+      { label: offer.pieces, run: () => { fx.separateShells?.(id, true); } },
       { label: offer.whole, run: () => {} },
     ]);
     return;

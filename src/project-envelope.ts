@@ -52,6 +52,7 @@ import { readPaint } from "./support-paint.ts";
 import type { SiteSpec } from "./support-edits.ts";
 import { readSummary, readThumbnail, summaryForWire, thumbnailForWire, type ProjectSummary, type ProjectThumbnail } from "./project-thumb.ts";
 import { PARAM_NAME } from "./modeling/expr.ts";
+import { provenanceOf, type Provenance } from "./recipe/provenance.ts";
 import type { NodeId } from "./model-tree.ts";
 import { readAssemblies, type Assembly } from "./assembly.ts";
 
@@ -221,6 +222,11 @@ export interface LimeProject {
    * still reads that, and writes this field.
    */
   parameters?: Record<string, string | number>;
+  /**
+   * docs/plan-kicad-parts.md D12. Where a named parameter's value came from, its tolerance, or that it was guessed, by
+   * name. Omitted when none says, so an older file stays as it was; an older app ignores it.
+   */
+  parameterProvenance?: Record<string, Provenance>;
   /** Read only: the names of objects whose Model history was damaged and left out. */
   unreadHistory?: string[];
   /**
@@ -285,6 +291,7 @@ export interface PlateExtras {
   plugins?: Record<string, string>;
   fonts?: Record<string, ProjectMesh>;
   parameters?: Record<string, string | number>;
+  parameterProvenance?: Record<string, Provenance>;
   overrides?: OverrideDocument;
   layerActions: LayerAction[];
   printOrder?: "sequential";
@@ -370,6 +377,8 @@ export function projectWire(project: LimeProject): Record<string, unknown> {
   if (project.fonts && Object.keys(project.fonts).length > 0) wire.fonts = project.fonts;
   const parameters = parametersForWire(project.parameters);
   if (parameters) wire.parameters = parameters;
+  const provenance = readParameterProvenance(project.parameterProvenance);
+  if (provenance) wire.parameterProvenance = provenance;
   if (project.overrides) wire.overrides = project.overrides;
   if (project.layerActions?.length) wire.layerActions = project.layerActions;
   if (plate && project.printOrder === "sequential") {
@@ -583,6 +592,8 @@ function readVersion1(doc: Record<string, unknown>): ProjectResult {
   if (actions.length > 0) project.layerActions = actions;
   const parameters = readParameters(doc.parameters);
   if (parameters) project.parameters = parameters;
+  const provenance = readParameterProvenance(doc.parameterProvenance);
+  if (provenance) project.parameterProvenance = provenance;
   takePreview(doc, project);
   return { ok: true, project };
 }
@@ -636,6 +647,8 @@ function readPlateExtras(doc: Record<string, unknown>): PlateExtras | string {
   if (fonts) extras.fonts = fonts;
   const parameters = readParameters(doc.parameters);
   if (parameters) extras.parameters = parameters;
+  const provenance = readParameterProvenance(doc.parameterProvenance);
+  if (provenance) extras.parameterProvenance = provenance;
   if (doc.overrides !== undefined) {
     const overrides = parseOverrides(doc.overrides);
     if (!overrides.ok) return overrides.message;
@@ -692,6 +705,7 @@ export function assemblePlate(sections: ModelSections, reader: ModelSectionReade
   if (extras.plugins) project.plugins = extras.plugins;
   if (extras.fonts) project.fonts = extras.fonts;
   if (extras.parameters) project.parameters = extras.parameters;
+  if (extras.parameterProvenance) project.parameterProvenance = extras.parameterProvenance;
   if (extras.overrides) project.overrides = extras.overrides;
   if (extras.layerActions.length > 0) project.layerActions = extras.layerActions;
   if (project.version === 2 && extras.printOrder === "sequential") {
@@ -721,6 +735,19 @@ export function readParameters(value: unknown): Record<string, string | number> 
     if (!PARAM_NAME.test(key)) continue;
     if (typeof raw === "number" && Number.isFinite(raw)) out[key] = raw;
     else if (typeof raw === "string" && raw.trim()) out[key] = raw;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** The provenance table as the file keeps it: each name's readable fields; a bad name or an empty row is left out. */
+export function readParameterProvenance(value: unknown): Record<string, Provenance> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: Record<string, Provenance> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!PARAM_NAME.test(key) || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const row = provenanceOf(raw as Record<string, unknown>);
+    // A source and estimated at once cannot stand; the file keeps the source.
+    if (row) out[key] = row.source && row.estimated ? { source: row.source, ...(row.tolerance ? { tolerance: row.tolerance } : {}) } : row;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

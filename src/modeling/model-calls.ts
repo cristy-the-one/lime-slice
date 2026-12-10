@@ -45,6 +45,8 @@ export function solidView(body: Record<string, unknown>) {
     /** --- Print transitions, step 6b. Each edge's polyline in the solid's frame, for the check against a slice. */
     lines: solid.edges.map((edge) => ({ edge: edge.id, points: Float32Array.from(edge.points) })),
     bounds: boundsOf(solid.positions),
+    /** The step that made each face, when the kernel says (A10): a sliver note names it (docs/plan-kicad-parts.md 5.4). */
+    ...(solid.stepFaces ? { stepFaces: solid.stepFaces } : {}),
   };
 }
 

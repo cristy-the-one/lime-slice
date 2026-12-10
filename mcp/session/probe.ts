@@ -253,7 +253,10 @@ async function probeBaked(this: Session, obj: PlateObject, tree: ModelTree, at: 
     if (advice.lost) return answer(advice.lost);
     return answer({ ok: false, code: "does-not-fit", reason: `${verdict.tooThick} ${advice.text}`, ...(advice.maxMm !== undefined ? { maxMm: advice.maxMm } : {}), ...(advice.where ? { where: advice.where } : {}) });
   }
-  if (verdict.ok === false) return answer(verdict.body);
+  if (verdict.ok === false) {
+    const limits = typeof verdict.body.maxMm === "number" ? await this.limitingEdges(tree, at, baked.op, budgetMs) : null;
+    return answer(limits ? { ...verdict.body, reason: `${String(verdict.body.reason)} ${limits.text}`, limitedBy: limits.rows, ...(limits.checked < limits.of ? { limitChecked: limits.checked } : {}) } : verdict.body);
+  }
   obj.probes.set(probeKey(String(at), baked.op), true);
   if (verdict.firstFaces) return answer({ ok: true, reason: verdict.text, firstFaces: verdict.firstFaces });
   // --- Text milestone 5: what the letters are, from the engine's own report and layout.
@@ -325,8 +328,42 @@ async function shellAdvice(this: Session, obj: PlateObject, tree: ModelTree, at:
   return { text: parts.join(" "), ...(fits > 0 ? { maxMm: fits } : {}), ...(where ? { where } : {}) };
 }
 
+/** At most this many edges of a refused blend are probed one at a time (docs/plan-kicad-parts.md section 9, 5.1). */
+export const LIMIT_PROBES = 32;
+
+/**
+ * --- docs/plan-kicad-parts.md section 9 (5.1). A fillet or chamfer of several edges was refused with the largest size
+ * that fits: which edges limit it. Each edge of the set is probed alone at the asked size, at most `LIMIT_PROBES`, only
+ * after a refusal; those that fail alone are listed with their own largest size. Null when the set has one edge, picks
+ * the kernel expands (a fromNode filter), or no edge fails alone (the edges limit each other where they meet).
+ */
+async function limitingEdges(this: Session, tree: ModelTree, at: number, op: ModelOp, budgetMs?: number): Promise<{ text: string; rows: { edge: number; maxMm?: number }[]; checked: number; of: number } | null> {
+  if ((op.kind !== "fillet" && op.kind !== "chamfer") || op.edges.length < 2) return null;
+  if (op.edges.some((edge) => typeof edge === "object" && "fromNode" in edge)) return null;
+  const indexOf = (edge: (typeof op.edges)[number]) => (typeof edge === "number" ? edge : (edge as { index: number }).index);
+  const edges = op.edges.slice(0, LIMIT_PROBES);
+  const rows: { edge: number; maxMm?: number }[] = [];
+  for (const edge of edges) {
+    let reply: Record<string, unknown>;
+    try {
+      reply = await this.treeCall(probeRequest(tree.key, at, { ...op, edges: [edge] } as ModelOp), op.kind, budgetMs);
+    } catch {
+      // A probe that cannot finish names nothing; the refusal stands as it was.
+      return null;
+    }
+    const view = probeFromBody(reply);
+    if (view?.phase === "done" && view.ok === false) rows.push({ edge: indexOf(edge), ...(view.maxMm !== undefined ? { maxMm: Math.round(view.maxMm * 1000) / 1000 } : {}) });
+  }
+  if (!rows.length) return { text: `Each of the ${edges.length} edges fits alone, so they limit each other where they meet.`, rows, checked: edges.length, of: op.edges.length };
+  rows.sort((a, b) => (a.maxMm ?? 0) - (b.maxMm ?? 0));
+  const listed = rows.map((row) => `edge ${row.edge}${row.maxMm !== undefined ? ` (${formatMm(row.maxMm)} mm)` : ""}`).join(", ");
+  const more = edges.length < op.edges.length ? ` Only the first ${edges.length} of ${op.edges.length} edges were checked.` : "";
+  return { text: `Alone, ${rows.length === 1 ? "this edge does not fit" : "these edges do not fit"}: ${listed}; the others do. Leave ${rows.length === 1 ? "it" : "them"} out, or ${op.kind} ${rows.length === 1 ? "it" : "them"} smaller in a step of ${rows.length === 1 ? "its" : "their"} own.${more}`, rows, checked: edges.length, of: op.edges.length };
+}
+
 /** The methods this module adds to Session. */
 export const probeMethods = {
+  limitingEdges,
   bake,
   bakeContext,
   bakeTransition: bakeTransitionMethod,

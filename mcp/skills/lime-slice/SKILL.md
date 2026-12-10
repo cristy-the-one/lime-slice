@@ -6,8 +6,8 @@ description: How to model, assemble, animate, export STEP and slice with the lim
 # lime-slice
 
 Lime Slice is a filament slicer **and** an Open CASCADE solid modeler behind one MCP server. You drive it with four
-tools: `guide` (find/read docs), `call` (run any tool by name), `plan_run` (up to 250 calls in one round trip),
-`session_info`. Everything else (≈100 tools) is reached through `call`.
+tools: `guide` (find/read docs), `call` (run any tool by name), `plan_run {steps:[{tool, args}]}` (up to 250 steps in
+one round trip), `session_info`. Everything else (≈100 tools) is reached through `call`.
 
 The user's standing preferences (also in project memory) — follow them unless told otherwise:
 - Build models as **lust recipes** (`.rs`, a Rust subset) run with `recipe_run`, never Python.

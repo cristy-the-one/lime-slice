@@ -40,6 +40,9 @@ import { annotationsFor, EXPRESSION_TOOLS, OP_WORDS, toolByName, validateTool } 
 import { autosavePath, readIdentity, sameProject, shelveAutosave, takePreviousAutosave, writeAutosave, type AutosaveIdentity, type PlanRecovery, type PreviousAutosave } from "./autosave.ts";
 import { withBoxAnchor, isComposite } from "../src/modeling/compose.ts";
 import { newOriginRefusal } from "../src/modeling/placement.ts";
+import { roundedCornersAsLoops } from "../src/modeling/profile-corners.ts";
+import type { Provenance } from "../src/recipe/provenance.ts";
+import { workplaneThroughOrigin } from "../src/model-set-origin.ts";
 import { expressionMentions, isPlainNumber } from "../src/modeling/params.ts";
 import type { Assembly } from "../src/assembly.ts";
 import type { BearingUnwrapState } from "../src/pose-bearings.ts";
@@ -207,6 +210,8 @@ export class Session {
    * `params` is this table evaluated, which is what ops and `model_params` return.
    */
   paramText: Record<string, string | number> = {};
+  /** docs/plan-kicad-parts.md D12. Where each parameter's value came from, its tolerance, or that it was guessed. */
+  paramAbout: Record<string, Provenance> = {};
   /** Plate objects held at poses relative to each other, as the project file keeps them (`src/assembly.ts`). */
   assemblies: Assembly[] = [];
   /** Session-local unwrap angles for seated bearings (seat id -> last inner angle deg). Never saved to file. */
@@ -353,6 +358,31 @@ export class Session {
   }
 
   /**
+   * --- docs/plan-kicad-parts.md section 17. Each part whose history moved since its workplane was last read: the
+   * workplane moves with the solid through the Set origin steps between (`workplaneThroughOrigin`), so a frame set on a
+   * face stays on it, and Undo past the step takes it back. A workplane typed with expressions keeps its numbers and
+   * drops the links, since the text was typed in the old frame.
+   */
+  followOrigins(): void {
+    for (const obj of this.objects) {
+      const tree = obj.tree;
+      if (!tree) {
+        delete obj.workplaneAt;
+        continue;
+      }
+      const at = obj.workplaneAt;
+      if (at !== undefined && at !== tree.current && tree.nodes.has(at)) {
+        const moved = workplaneThroughOrigin(obj.workplane, tree, at, tree.current);
+        if (moved !== obj.workplane) {
+          obj.workplane = moved;
+          delete obj.workplaneTyped;
+        }
+      }
+      obj.workplaneAt = tree.current;
+    }
+  }
+
+  /**
    * One tool call: numbers, validation, the autosave, the bridge mirror. A step of a plan runs here too, with inPlan:
    * it never detaches on its own (the plan does, as a whole) and is not refused for the plan's own background job.
    */
@@ -393,6 +423,10 @@ export class Session {
     const picked = edgePicksAsTyped(numbered.args);
     if ("reason" in picked) return Promise.resolve(refuse("bad-argument", picked.reason));
     args = picked.args;
+    // docs/plan-kicad-parts.md section 9 (5.7): a profile point [u, v, r] rounds its corner; it is sent as loops.
+    const rounded = roundedCornersAsLoops(name, args);
+    if ("reason" in rounded) return Promise.resolve(refuse("bad-argument", rounded.reason));
+    args = rounded.args;
     const problem = validateTool(name, args ?? {});
     if (problem) throw new ProtocolError(problem);
     const named = rewritePartRefs(name, args ?? {}, this.objects);
@@ -400,7 +434,7 @@ export class Session {
     args = named.args;
     const input = (args ?? {}) as Record<string, unknown>;
     // model_params changes the plate when it sets names (an assembly that reads them moves) or rebuilds; a bare read does not.
-    const changes = !annotationsFor(name).readOnlyHint && (changesPlate(name) || (name === "model_params" && (input.rebuild === true || input.set !== undefined || input.clear === true)));
+    const changes = !annotationsFor(name).readOnlyHint && (changesPlate(name) || (name === "model_params" && (input.rebuild === true || input.set !== undefined || input.about !== undefined || input.clear === true)));
     const activity = changes && !this.isolated ? crypto.randomUUID() : null;
     if (activity) void mirror({ activity: { id: activity, phase: "start", tool: name, ...(typeof input.object === "string" ? { object: input.object } : {}) } });
     // The plate as it stood before a call that can run long is on disk before it starts; others rely on the save after.
@@ -415,6 +449,8 @@ export class Session {
     let result: ReturnType<Session["dispatch"]>;
     const picks: PickRow[] = [];
     try {
+      // A workplane set before a Set origin step stays on its faces as the history moves (docs/plan-kicad-parts.md 17).
+      this.followOrigins();
       result = this.callContext.run(ctx, () => this.pickLog.run(picks, () => this.dispatch(name, input, ctx)));
     } catch (err) {
       this.inflight -= 1;
@@ -422,6 +458,7 @@ export class Session {
       throw err;
     }
     const work = Promise.resolve(result).then(async (value) => {
+      this.followOrigins();
       let receipt: Record<string, unknown> | undefined;
       let earlier: Record<string, unknown>[] = [];
       if (!this.isolated) {
@@ -441,6 +478,7 @@ export class Session {
         }
       }
       const answer = withPicks(withCode(this.withAutosaveHint(value)), picks);
+      if (rounded.made.length && answer.roundedProfile === undefined) answer.roundedProfile = rounded.made;
       if (receipt) answer.tandemReceipt = receipt;
       if (earlier.length) answer.tandemEarlier = earlier;
       return answer;

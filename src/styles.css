@@ -968,6 +968,8 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
 }
 .model-params-table input { width: 100%; min-width: 0; }
 .model-param-error { color: var(--danger); margin: 2px 0 0; font-size: 11px; }
+/* docs/plan-kicad-parts.md D12: a parameter set as estimated. */
+.model-param-estimated { display: inline-block; margin-left: 4px; color: var(--warn); font: 600 9px / 1 var(--font-mono); text-transform: uppercase; }
 .model-params-actions { white-space: nowrap; }
 .sketch-dim .expr-mark, .interact-hud .expr-mark { margin-left: 3px; }
 /* No solid to show: a plain card in the middle of the view. An open tool, New solid's included, takes its place. */
@@ -1416,6 +1418,8 @@ input.mh-plugin-control[readonly], select.mh-plugin-control:disabled {
   opacity: 1;
 }
 .mh-plugin-unit { color: var(--text-faint); font: 500 10px / 1 var(--font-mono); white-space: nowrap; }
+/* docs/plan-kicad-parts.md D12: a value the recipe marks estimated. */
+.mh-plugin-estimated { color: var(--warn); font: 600 9px / 1 var(--font-mono); letter-spacing: 0.02em; text-transform: uppercase; }
 .mh-plugin-empty { grid-column: 1 / -1; margin: 0; color: var(--text-dim); }
 .mh-plugin-hint { margin: 6px 0 0; color: var(--text-dim); line-height: 1.35; }
 .mh-plugin-hint.is-problem { color: var(--warn); }

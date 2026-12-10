@@ -85,6 +85,9 @@ const inner = (seen: Seen[]) => async (s: RecipeCallSite): Promise<RecipeReply> 
   const summary = queueSummary(q.report);
   eq("the reply counts what queued and how many booleans it took", summary.queued, { applies: 6, booleans: 4 });
   eq("a read that kept building the queue is a hint", summary.queueHints?.[0], "faces_find at line 21 built the queue 2 times (3 applies); read before the loop of applies so they build together.");
+  // docs/plan-kicad-parts.md section 9 (5.5): a run of 2 s or less gets no hints; the count stays.
+  eq("a run of 2 s gets the count and no hint", queueSummary(q.report, (line) => line, 2000), { queued: { applies: 6, booleans: 4 } });
+  eq("a run just over 2 s gets the hint", queueSummary(q.report, (line) => line, 2001).queueHints?.[0], summary.queueHints?.[0]);
 }
 
 {

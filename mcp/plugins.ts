@@ -46,6 +46,12 @@ export interface PluginParam {
   maxLen?: number;
   /** A face parameter that takes a curved face too (recipe API 1.3). */
   curved?: boolean;
+  /** Provenance of a number (recipe API 1.26, docs/plan-kicad-parts.md D12): where it came from. */
+  source?: string;
+  /** Its tolerance below and above the value, in its unit. */
+  tolerance?: [number, number];
+  /** The value was guessed. */
+  estimated?: boolean;
 }
 
 export type PluginTarget = "new" | "object" | "either";
@@ -251,7 +257,9 @@ export function paramSummary(params: PluginParam[]): string {
     // --- API 1.2. `face [largest up]`, `outline [none]`: a value the person picks, with its default.
     if (p.kind === "face" || p.kind === "outline") return `${p.name} ${p.kind} [${p.default === null || p.default === undefined ? "pick" : pickText(p.default)}]`;
     const value = typeof p.default === "string" ? JSON.stringify(p.default) : String(p.default);
-    return `${p.name}${unit} ${value}${range}${options}`;
+    // --- API 1.26: an estimated value says so; a sourced one names its source.
+    const from = p.estimated === true ? " estimated" : typeof p.source === "string" ? ` from ${JSON.stringify(p.source)}` : "";
+    return `${p.name}${unit} ${value}${range}${options}${from}`;
   }).join(", ");
 }
 

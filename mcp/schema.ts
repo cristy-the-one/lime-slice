@@ -105,7 +105,7 @@ const label = { type: "string", maxLength: 80, description: "Step name." };
 const objectName = { type: "string", minLength: 1, maxLength: 120, description: "Name in the app's object list." };
 /** A study region, spelled as the paint regions are. A sphere or a box does not renumber after a Model edit. */
 const simRegion = { type: "object", description: "{faces}, {sphere}, or {box}." };
-const primitiveKind = { enum: ["box", "cylinder", "sphere", "ellipsoid", "cone", "torus", "wedge", "polygon", "tube", "part"], description: "Primitive." };
+const primitiveKind = { enum: ["box", "cylinder", "sphere", "ellipsoid", "cone", "torus", "wedge", "polygon", "tube", "part"], description: "Primitive. Ellipsoid: dx, dy, dz are full widths (diameters), placed by centre." };
 const booleanKind = { enum: ["fuse", "cut", "common"], description: "cut, fuse, common." };
 const BOOLEAN_ALIAS: Record<string, string> = { union: "fuse", subtract: "cut", difference: "cut", intersect: "common", intersection: "common" };
 
@@ -512,7 +512,10 @@ const profilePlace = {
   turn: { ...vec3, description: PLANE_TURN },
   ...namedPlane,
 };
-const profile = { type: "array", minItems: 3, maxItems: 1000, items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } }, description: "Closed outline, [u, v] points, mm." };
+/** A sweep's own section: [u, v] points only, since it takes no loops. */
+const pointProfile = { type: "array", minItems: 3, maxItems: 1000, items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } }, description: "Closed outline, [u, v] points, mm." };
+/** docs/plan-kicad-parts.md section 9 (5.7): [u, v, r] rounds that corner; the host sends it as loops with arcs. */
+const profile = { ...pointProfile, items: { type: "array", minItems: 2, maxItems: 3, items: { type: "number" } }, description: "Closed outline, [u, v] points, mm; [u, v, r] rounds that corner, radius r (the reply's roundedProfile gives the loop)." };
 const point2 = { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } };
 /** K1: loops in place of a point profile. I18: up to 1,000; a loop inside another is its hole, one inside a hole an island. */
 const loopsField = {
@@ -790,7 +793,7 @@ const sketchOps = [
       twistDeg: { type: "number", minimum: -3600, maximum: 3600, description: "Smooth twist along the spine, degrees." },
       radius: perPoint("Circle radius, mm"),
       radiusV: perPoint("Ellipse radius toward up, mm"),
-      profile: { ...profile, description: "Section outline instead of a circle, [u, v] mm about the path; V toward up." },
+      profile: { ...pointProfile, description: "Section outline instead of a circle, [u, v] mm about the path; V toward up." },
       scale: { description: "Profile size factor: number, per-point list, or [[u, factor], ...] stations for kernel spine sweep." },
       ...profileShape,
       up: { ...vec3, description: "Where V points at the start. Default +Z." },
@@ -1448,12 +1451,16 @@ export const FIELD_HINTS: Record<string, string> = {
   angle: "Use turn: degrees about X, then Y, then Z.",
   diameter: "Use diameterMm on a hole, or radius on a primitive.",
   r: "Use radius.",
+  radii: "An ellipsoid takes dx, dy and dz, its full widths.",
   h: "Use height.",
   type: "Use kind for the edit and primitive for the shape.",
   shape: "Use primitive on a boolean.",
   operation: "Use op: cut, fuse, or common.",
   name: "Use label.",
 };
+
+/** Hints about a primitive's own sizes, given on a tool's fields too (solid_new takes the sizes there). */
+const SHAPE_HINTS = new Set(["radii"]);
 
 export interface ToolSpec {
   name: string;
@@ -2510,6 +2517,7 @@ export const TOOLS: ToolSpec[] = [
       additionalProperties: false,
       properties: {
         set: { type: "object", description: "Name to number or expression; later names may use earlier ones." },
+        about: { type: "object", description: "Name to {source, tolerance:[below, above], estimated}: where its value came from, its tolerance, or that it was guessed, never a source and estimated together; {} forgets it. The reply's about lists them." },
         clear: { type: "boolean", description: "Forget every name first." },
         rebuild: { type: "boolean", description: "Then rebuild each part that uses them, as the app's Rebuild does, and check it." },
       },
@@ -2767,6 +2775,13 @@ export const TOOLS: ToolSpec[] = [
         up: { ...vec3, description: "Picture up. Default Z." },
         views: { type: "array", minItems: 1, maxItems: 6, description: "Names or {direction, up}.", items: {} },
         turntable: { type: "integer", minimum: 2, maximum: 12, description: "That many views all round, not views." },
+        dims: {
+          description: "Dimensions, one view only: true draws the box extents seen from the camera with their numbers (0.01 mm) and a scale bar; a list of {from, to, label} adds each point pair (in the frame ops are typed in, or model space in view assembly) as a dimension line. The reply's dims lists what was drawn.",
+          oneOf: [
+            { type: "boolean" },
+            { type: "array", minItems: 1, maxItems: 20, items: { type: "object", additionalProperties: false, required: ["from", "to"], properties: { from: vec3, to: vec3, label: { type: "string", maxLength: 24, description: "Drawn before the number." } } } },
+          ],
+        },
         op: { type: "object", description: "Boolean op. Drawn only." },
         highlight: { description: "A label, or a list: those steps in orange." },
         colours: { type: "object", description: "Label to colour, e.g. {\"fish\": \"#b08040\"}." },
@@ -3624,7 +3639,7 @@ export function validate(schema: Record<string, unknown>, value: unknown, path =
           // The hints are written for an op's fields. On a tool's own fields they named a field the tool may not
           // have ("Use label." where the tool takes id), which cost the caller a second refusal: name the tool's.
           const names = Object.keys(properties);
-          const hint = path === "input"
+          const hint = path === "input" && !SHAPE_HINTS.has(key)
             ? (names.length > 0 ? `It takes ${names.slice(0, 16).join(", ")}${names.length > 16 ? ", ..." : ""}.` : undefined)
             : (path.endsWith(".cell") ? CELL_HINTS[key] : undefined) ?? FIELD_HINTS[key];
           return `${path}.${key} is not a field of this tool.${hint ? ` ${hint}` : ""}`;

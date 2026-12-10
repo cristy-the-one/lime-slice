@@ -12,10 +12,12 @@ import { ProtocolError } from "../engine.ts";
 import { layerPaths, pathsPng, type LayerStress, pathsSvg } from "../layer-out.ts";
 import { replyOffset } from "../../src/bed-offset.ts";
 import { renderMesh, readBackground, readCamera, type Camera, type CameraSpec, type RenderOptions } from "../render.ts";
+import type { DimSpec } from "../render-dims.ts";
 import { pngImage, withImages, type InlineImage } from "../inline.ts";
 import { readVec3 } from "../../src/modeling/compose.ts";
 import { colourRgb, isPartPattern, partsMatching, patternMissWarning, patternsFirst } from "../../src/part-colour.ts";
 import { typedPoint } from "../../src/modeling/typed-view.ts";
+import { nodeHandle } from "../../src/modeling/model-calls.ts";
 import { assemblyOf } from "../../src/assembly.ts";
 import { resolveWrite } from "../workspace.ts";
 import { type Ghost, LAYER_ROWS, type PlateObject, STRESS_LAYER_NEEDS, type ToolHandler, joinedPositions, posedPositions, shownName } from "./shared.ts";
@@ -48,6 +50,9 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   }
   const turntable = typeof input.turntable === "number" ? Math.round(input.turntable) : 0;
   const many = Array.isArray(input.views) || turntable > 1;
+  // --- docs/plan-kicad-parts.md D13: dimensions are drawn in one camera's plane.
+  const dimsAsked = input.dims !== undefined && input.dims !== false;
+  if (dimsAsked && many) return refuse("bad-view", "dims needs one view.");
   // A turntable: views all round the part, a little from above, the first from the front.
   const around = Array.from({ length: turntable }, (_, k) => {
     const a = (k / turntable) * 2 * Math.PI;
@@ -148,12 +153,33 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
     if (looks.options.tints?.length) looks.options.tintFrame = inversePose(obj.modelPose);
     if (ghost) ghost = { ...ghost, mesh: posedPositions(ghost.mesh, obj.modelPose) };
   }
+  // --- docs/plan-kicad-parts.md D13. Point pairs are typed in the frame ops are typed in (model space in view
+  // assembly) and drawn in the mesh's own frame: the solid's, or model space when fit or a view joins parts.
+  let dimSpec: DimSpec | undefined;
+  const typedPairs = Array.isArray(input.dims) ? (input.dims as { from: [number, number, number]; to: [number, number, number]; label?: string }[]) : [];
+  if (dimsAsked) {
+    let toMesh: ((p: [number, number, number]) => [number, number, number]) | null = null;
+    if (input.view === "assembly") toMesh = (p) => p;
+    else if (!parts && solidMesh) {
+      const back = inversePose(typedPoseOf(obj));
+      toMesh = fit ? (p) => applyPose(obj.modelPose, applyPose(back, p)) as [number, number, number] : (p) => applyPose(back, p) as [number, number, number];
+    }
+    if (typedPairs.length && !toMesh) return refuse("bad-view", "dims points need a solid part, or view \"assembly\": the print layout and a mesh part have no frame to read them in. dims: true draws the box extents.");
+    dimSpec = { box: true, pairs: typedPairs.map((pair) => ({ from: toMesh!(pair.from), to: toMesh!(pair.to), ...(pair.label ? { label: pair.label } : {}) })) };
+    looks.options.dims = dimSpec;
+  }
   const stem = typeof input.name === "string" ? input.name.replace(/\.png$/i, "") : obj.name;
   const edge = typeof input.longEdge === "number" ? input.longEdge : 768;
   const views: { camera: string; path: string; width: number; height: number }[] = [];
   const pictures: InlineImage[] = [];
+  let dimRows: Record<string, unknown>[] | undefined;
   cameras.forEach(({ label, camera }, index) => {
     const drawn = renderMesh(mesh, camera, edge, ghost?.mesh, { ...looks.options, ...(fit ? { fit } : { crop: true }), ...(background ? { background: background.rgb } : {}) });
+    // The reply gives each pair as it was typed, with its distance.
+    if (drawn.dims) {
+      let pair = 0;
+      dimRows = drawn.dims.map((row) => (row.kind === "distance" ? { ...row, from: typedPairs[pair]!.from, to: typedPairs[pair++]!.to } : row));
+    }
     const file = many ? `${stem}-${label}${cameras.filter((row) => row.label === label).length > 1 ? `-${index + 1}` : ""}.png` : typeof input.name === "string" ? input.name : `${obj.name}-${label}.png`;
     // No name: the file goes to renders/ and never replaces an earlier one. A name is the caller's: it goes where it says.
     const path = typeof input.name === "string" ? resolveWrite(file, ".png") : freshRenderPath(file);
@@ -164,12 +190,33 @@ async function renderView(this: Session, input: Record<string, unknown>): Promis
   // --- 3.1 F5. Faces too small to see draw their edges as specks. They are the solid's own: a back cover's lattice
   // ribs broke through its rounded outer edge by 0.2 mm at every rib end, which read as a drawing fault.
   const tiny = solidMesh ? obj.solid!.faces.filter((face) => face.areaMm2 < 0.1) : [];
+  // docs/plan-kicad-parts.md section 9 (5.4): the kernel names the step that made each face (stepFaces), so the note
+  // names the steps that made the specks, the most first.
+  const made = tiny.length ? sliverSteps(obj, tiny.map((face) => face.index)) : [];
+  const madeBy = made.length ? ` ${made.map((row) => `${row.faces} made by "${row.step}"`).join(", ")}.` : "";
   const slivers = tiny.length
-    ? { slivers: { count: tiny.length, frame: obj.frame ?? "model", at: tiny.slice(0, 3).map((face) => typedPoint(typedPoseOf(obj), face.centre).map((v) => Math.round(v * 100) / 100)), note: `${tiny.length} face${tiny.length === 1 ? " is" : "s are"} under 0.1 mm², drawn as specks: the solid has them, often where a step breaks through a thin wall. faces_find {nearPoint} at one names it.` } }
+    ? { slivers: { count: tiny.length, frame: obj.frame ?? "model", at: tiny.slice(0, 3).map((face) => typedPoint(typedPoseOf(obj), face.centre).map((v) => Math.round(v * 100) / 100)), ...(made.length ? { steps: made } : {}), note: `${tiny.length} face${tiny.length === 1 ? " is" : "s are"} under 0.1 mm², drawn as specks: the solid has them, often where a step breaks through a thin wall.${madeBy} faces_find {nearPoint} at one names it.` } }
     : {};
-  const note = { ...(ghost ? { ghost: { colour: "orange", touchesSolid: ghost.touches } } : {}), ...(looks.legend.length ? { colours: looks.legend } : {}), ...(patternRows.length ? { patterns: patternRows } : {}), ...slivers };
+  const dimsFrame = input.view === "assembly" || input.view === "print" ? input.view : fit ? "model" : solidMesh ? "part" : "print";
+  const note = { ...(dimRows ? { dims: dimRows, dimsFrame } : {}), ...(ghost ? { ghost: { colour: "orange", touchesSolid: ghost.touches } } : {}), ...(looks.legend.length ? { colours: looks.legend } : {}), ...(patternRows.length ? { patterns: patternRows } : {}), ...slivers };
   const body = many ? { ok: true, views, ...note, ...(warnings.length ? { warnings } : {}) } : { ok: true, ...views[0]!, ...note, ...(warnings.length ? { warnings } : {}) };
   return input.inline === false ? body : withImages(body, pictures);
+}
+
+/**
+ * The steps that made faces `faces` of `obj`'s solid, as the kernel's `stepFaces` names them: each step's label and
+ * handle, and how many of the faces it made, the most first. Empty when the kernel did not say (a mesh, an older reply).
+ */
+function sliverSteps(obj: PlateObject, faces: readonly number[]): { step: string; node: string; faces: number }[] {
+  const owners = (obj.solid as { stepFaces?: readonly (number | null)[] } | null)?.stepFaces;
+  const tree = obj.tree;
+  if (!owners || !tree) return [];
+  const counts = new Map<number, number>();
+  for (const face of faces) {
+    const id = owners[face];
+    if (id != null && tree.nodes.has(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ step: tree.nodes.get(id)!.name || tree.nodes.get(id)!.label || nodeHandle(id), node: nodeHandle(id), faces: n }));
 }
 
 /**

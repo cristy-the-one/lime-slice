@@ -11,6 +11,8 @@ import { anchorRow } from "../../src/modeling/anchors.ts";
 import { expandOps, type PartDef } from "../../src/modeling/macro.ts";
 import { renumberedSteps } from "../../src/model-tree.ts";
 import { readParameters } from "../../src/project.ts";
+import { readParameterProvenance } from "../../src/project-envelope.ts";
+import { estimatedSentence, readProvenance, type Provenance } from "../../src/recipe/provenance.ts";
 import { workplaneOwn } from "../../src/workplane.ts";
 import { keptIngredient } from "../ingredients.ts";
 import { readPins } from "../../src/model-tree-file.ts";
@@ -170,6 +172,20 @@ function paramsTool(this: Session, input: Record<string, unknown>): Record<strin
     if (!PARAM_NAME.test(name)) return refuse("bad-name", `"${name}" is not a parameter name. Use letters, digits, and underscores.`);
     next[name] = typeof value === "number" && Number.isFinite(value) ? value : String(value);
   }
+  // --- docs/plan-kicad-parts.md D12. about {name: {source, tolerance, estimated}}: where a value came from, its
+  // tolerance, or that it was guessed; {} forgets it. Each is checked before anything changes.
+  const aboutNext: Record<string, Provenance> = input.clear === true ? {} : { ...this.paramAbout };
+  if (input.about !== undefined) {
+    if (!input.about || typeof input.about !== "object" || Array.isArray(input.about)) return refuse("bad-argument", "about maps parameter names to {source, tolerance, estimated}.");
+    for (const [name, raw] of Object.entries(input.about as Record<string, unknown>)) {
+      if (!Object.hasOwn(next, name)) return refuse("bad-name", `about.${name} names no parameter. Set it first, in set or an earlier call.`);
+      const read = readProvenance(name, raw);
+      if ("reason" in read) return refuse("bad-argument", read.reason);
+      if (Object.keys(read).length) aboutNext[name] = read;
+      else delete aboutNext[name];
+    }
+  }
+  for (const name of Object.keys(aboutNext)) if (!Object.hasOwn(next, name)) delete aboutNext[name];
   // --- D22. A row this call sets must evaluate; a bad row it does not touch stays, as the app's panel keeps it.
   const table = evaluateTable(next);
   const bad = table.rows.filter((row) => row.error);
@@ -177,11 +193,14 @@ function paramsTool(this: Session, input: Record<string, unknown>): Record<strin
   if (refused) return refuse("bad-expression", `${refused.name}: ${refused.error}`);
   const before = this.params;
   this.paramText = next;
+  this.paramAbout = aboutNext;
   this.params = { ...table.values };
   const moved = this.followAssemblies(before);
   this.followWorkplanes();
   const errors = bad.length > 0 ? { errors: Object.fromEntries(bad.map((row) => [row.name, row.error])) } : {};
-  return { ok: true, params: { ...this.params }, ...errors, ...moved };
+  const about = Object.keys(aboutNext).length ? { about: structuredClone(aboutNext) } : {};
+  const guessed = estimatedSentence(Object.keys(this.params).map((name) => ({ name, ...(aboutNext[name] ?? {}) })));
+  return { ok: true, params: { ...this.params }, ...about, ...(guessed ? { note: guessed } : {}), ...errors, ...moved };
 }
 
 /**
@@ -358,9 +377,10 @@ async function rebuildFromParameters(this: Session, obj: PlateObject): Promise<R
  * The project's parameter table. `parameters` wins. An older file's `mcpModel.params` is the
  * fallback, and those values are numbers.
  */
-function adoptParameters(this: Session, project: { parameters?: Record<string, string | number>; mcpModel?: Record<string, unknown> }): void {
+function adoptParameters(this: Session, project: { parameters?: Record<string, string | number>; parameterProvenance?: Record<string, Provenance>; mcpModel?: Record<string, unknown> }): void {
   this.params = {};
   this.paramText = {};
+  this.paramAbout = readParameterProvenance(project.parameterProvenance) ?? {};
   const top = project.parameters;
   if (top && typeof top === "object" && !Array.isArray(top)) {
     this.paramText = readParameters(top) ?? {};

@@ -15,6 +15,7 @@ import type { Affine } from "../../src/model-space.ts";
 import { jumped, type PluginStamp } from "../../src/model-tree.ts";
 import { DEFAULT_PRESET } from "../../src/presets.ts";
 import { meshRecord, readParameters, type LimeProject, type ProjectPlacement, type ProjectProfile } from "../../src/project.ts";
+import { readParameterProvenance } from "../../src/project-envelope.ts";
 import { decodeProject, encodeProject } from "../../src/project-codec.ts";
 import { geometryHash, projectSummary, thumbnailFromPng } from "../../src/project-thumb.ts";
 import { savedTree, loadedTree, toolFirst, withSavedNames } from "../../src/model-tree-file.ts";
@@ -671,6 +672,9 @@ function saveDocument(this: Session): LimeProject {
   const parameters = readParameters(this.paramText);
   if (parameters) doc.parameters = parameters;
   else delete doc.parameters;
+  const provenance = readParameterProvenance(this.paramAbout);
+  if (provenance) doc.parameterProvenance = provenance;
+  else delete doc.parameterProvenance;
   const assemblies = readAssemblies(this.assemblies, this.objects);
   if (assemblies.length > 0) doc.assemblies = assemblies;
   else delete doc.assemblies;

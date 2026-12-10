@@ -92,6 +92,9 @@ export async function saveCurrentProject() {
   const fonts = await shelf.recordsFor(project, session.fonts);
   if (fonts) project.fonts = fonts;
   if (Object.keys(session.parameters).length > 0) project.parameters = { ...session.parameters };
+  // Only the names the table still holds: a row renamed or deleted in the panel leaves its provenance behind.
+  const about = Object.fromEntries(Object.entries(session.parameterProvenance).filter(([name]) => Object.hasOwn(session.parameters, name)));
+  if (Object.keys(about).length > 0) project.parameterProvenance = about;
   if (project.version === 2 && session.assemblies.length > 0) project.assemblies = structuredClone(session.assemblies);
   if (project.version === 2 && state.printOrder === "sequential") {
     project.printOrder = "sequential";
@@ -212,6 +215,7 @@ async function restoreProject(project: LimeProject): Promise<boolean> {
   const { shelf } = await import("./user-fonts.ts");
   const fontNotes = await shelf.adopt(project.fonts);
   session.parameters = project.parameters ? { ...project.parameters } : {};
+  session.parameterProvenance = project.parameterProvenance ? structuredClone(project.parameterProvenance) : {};
   session.assemblies = project.assemblies ? structuredClone(project.assemblies) : [];
   const unread = [...(project.unreadHistory ?? [])];
   const doc = session.docEpoch;

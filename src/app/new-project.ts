@@ -78,6 +78,7 @@ export function blankProject() {
   session.fonts = undefined;
   dropProjectFonts();
   session.parameters = {};
+  session.parameterProvenance = {};
   session.assemblies = [];
   session.chainRoot = null;
   modelApi()?.noteParametersBuilt();

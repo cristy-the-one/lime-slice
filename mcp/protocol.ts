@@ -86,7 +86,7 @@ const GROUPS_NOTE = `Only the core tools are listed. tools_enable {groups} adds 
  * bounds it with the list.
  */
 export const DISCOVERY_INSTRUCTIONS = [
-  "Lime Slice is a filament slicer and a solid modeler. Four tools are listed: guide finds and explains every tool, call runs any tool by name, plan_run runs several calls in one, session_info shows the server and plate.",
+  "Lime Slice is a filament slicer and a solid modeler. Four tools are listed: guide finds and explains every tool, call runs any tool by name, plan_run {steps:[{tool, args}]} runs several calls in one, session_info shows the server and plate.",
   "Find: guide {query:\"a few words of the task\"} lists matching tools, fields, Model op kinds and guide sections. guide {tool:\"mesh_import\"} gives one tool's full description, fields and an example; guide {kind:\"fillet\"} one Model op; guide {topic:\"slice\"} a worked sequence; guide {} the map.",
   "Call: call {tool:\"mesh_import\", args:{path:\"part.stl\"}}. A tool in your list may be called directly. A wrong field is refused with the fields the tool takes; a refusal changes nothing.",
   `Areas, for guide {group}: ${AREA_NAMES.map((area) => `${area}: ${AREAS[area]}`).join("; ")}.`,

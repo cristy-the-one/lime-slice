@@ -399,7 +399,7 @@ if (lustFeatures(lust).rewrites) {
   check("session: object_place on rerun changes only the print pose", printAgain.ok === true && printAfter[assembledId]?.x === 80 && printAfter[assembledId]?.y === 90 && keptPose.x === 25, { printAgain, printAfter, keptPose });
   // The same name without object makes another part, and says how to replace the earlier one instead.
   const second = await reopened.call("recipe_run", { source: cubeSrc(8), name: "cube" });
-  check("session: the same name without object says the earlier part is still there", second.ok === true && second.object !== cube && String(second.earlier).includes(`${cube} from an earlier run of cube is still on the plate`), second);
+  check("session: the same name without object says the earlier part is still there, first in warnings", second.ok === true && second.object !== cube && second.earlier === undefined && String((second.warnings as unknown[] | undefined)?.[0]).includes(`${cube} from an earlier run of cube is still on the plate`), second);
   const firstAgain = await reopened.call("recipe_run", { object: cube });
   const both = await sizes(reopened);
   check("session: the earlier part keeps its own recipe", firstAgain.ok === true && firstAgain.object === cube && both[cube]?.dx === 12 && both[String(second.object)]?.dx === 8, { firstAgain, both });

@@ -47,6 +47,7 @@ import { runEndingAt } from "../plugin-step.ts";
 import { GLOBAL_WORKPLANE, type Workplane } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
 import { newOriginRefusal, ORIGIN_REFUSAL_RECIPE } from "../modeling/placement.ts";
+import { roundedCornersAsLoops } from "../modeling/profile-corners.ts";
 import type { RecipeCall, RecipeCallSite, RecipeReply } from "./host.ts";
 import { answerPick, sketchOutline, type PickReads } from "./picks.ts";
 import { answerTextOutline } from "./text-outline.ts";
@@ -252,6 +253,10 @@ export class AppRecipeCalls {
   readonly call: RecipeCall = async (site) => {
     const why = this.env.keepOrigin === false ? newOriginRefusal(site.tool, site.args, ORIGIN_REFUSAL_RECIPE) : null;
     if (why) return { ok: false, error: why };
+    // docs/plan-kicad-parts.md section 9 (5.7): a profile point [u, v, r] rounds its corner, sent as loops.
+    const rounded = roundedCornersAsLoops(site.tool, site.args);
+    if ("reason" in rounded) return { ok: false, error: rounded.reason };
+    if (rounded.made.length) site = { ...site, args: rounded.args as typeof site.args };
     return this.queue ? this.queue.call(site, (s) => this.answer(s)) : this.answer(site);
   };
 

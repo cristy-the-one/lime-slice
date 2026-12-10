@@ -283,6 +283,11 @@ mcp/rebuild-3-1.test.ts # os
 mcp/gaps-quick.test.ts # os
 mcp/placement-rule.test.ts # os
 mcp/set-origin.test.ts # os
+src/model-set-origin.test.ts
+src/modeling/profile-corners.test.ts
+src/recipe/provenance.test.ts
+mcp/render-dims.test.ts
+mcp/kicad-fixes.test.ts # os
 mcp/long-call.test.ts # os
 src/model-edge-step.test.ts
 src/model-sketch.test.ts
