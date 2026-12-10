@@ -1,0 +1,522 @@
+# Plan: KiCad parts (colours, frames, and proof of what was exported)
+
+Status: plan, for review. Written 2026-12-10 against `main` at `e2e2cfd0` (app 7.13.0). Docs only: no code changes with
+this plan. It is the spec the milestones follow, and it answers the six questions in `CLAUDE.md` ("Where a feature goes").
+
+## Why
+
+On 2026-12-10 an agent used Lime Slice (server 7.12.0) to make the KiCad 3D model of a catalogue SMD tactile switch: model
+it from a photo, fit it to the datasheet, and deliver a STEP that drops onto its KiCad footprint with no turn, the right
+origin and real colours. It took three versions. The geometry was right in version 2; everything that was still wrong
+was the frame, the colours, or the lack of a way to prove either. The agent fixed the file outside Lime with its own
+script, so Lime's project stayed in the wrong frame with the wrong colours.
+
+The owner's gap note (outside the repo, never commit it) lists 25 items in six areas, graded A (a wrong deliverable),
+B (a rebuild or a guess) and C (friction). Nothing between 7.12.0 and 7.13.0 touched these areas (the 7.13.0 commits are
+SketchUp import and CI), so every verdict below holds for both.
+
+This plan checks each item against the code, says which are already there, and groups the rest by value: the A items
+first. It also folds in milestone 4 of `docs/plan-skp-import.md` (a display colour per part), so Lime gets one colour
+model, not two.
+
+## 1. What each item says, and what the code does
+
+Verdicts: **true** (the gap is real), **partly** (some of it exists, or the item mixes a real gap with a wrong
+reading), **covered** (it exists; the agent did not find it), **wrong** (the item misreads the code).
+
+### Frames, origins and orientation
+
+| # | Item | Verdict | What the code does |
+|---|---|---|---|
+| 1.1a | No transform or turn op on a part | **true** | The Model op kinds have no move or turn of the whole solid: `mcp/schema.ts:1316` (`OP_SUMMARY`), `crates/lime-model-occt/src/tree/ops.rs:725`. `scale` is the only whole-solid change. |
+| 1.1b | The assembly root cannot be turned | **wrong** | `model_place {object:<root>, turnX/Y/Z, x/y/z}` sets the root's pose and every member follows: `src/assembly-edit.ts:1063` (`placeFreeMember`, "The assembly moves with its root"), `src/modeling/placing.ts:80` (reads `turnX`…`turnZ`). The STEP writer writes each member at its world pose (`mcp/session/history.ts:736`), so a turned root comes out turned. Tested for a move at `mcp/assembly.test.ts:94`; no test turns it. Not said in the guide. |
+| 1.1c | `export` has no turn, move or frame option | **true** | `mcp/schema.ts:1951`. Note: `export.frame` already exists and means "sample a kept animation at time t" (`mcp/schema.ts:1966`), and `model_place.frame` means `part`/`model`. A third meaning of "frame" would collide. |
+| 1.2 | Primitive placement rules differ and are not written down | **partly** | The rules are real and differ by kind. `origin` is the min corner of a box and a wedge (`crates/lime-model-occt/cpp/kernel.cpp:2106`, `:2191`), the base centre of a cylinder, cone, tube, polygon, gear and part (`:2114`, `:2162`), and the **centre** of a sphere, ellipsoid and torus (`:2122`, `:2131`, `:2178`). `centre` is the turn point, the middle of the box or halfway up the axis, for every kind (`src/model-solid-op.ts:188`, `src/modeling/compose.ts:118`). `solid_new` has a third rule: centred in X and Y, standing on z = 0. The schema says only "Box min corner, or round base centre" (`mcp/schema.ts:166`), which is **wrong for sphere, ellipsoid and torus**. The ops guide gives box, the round kinds and ellipsoid, not sphere, torus or wedge (`mcp/guides.ts:122`). No reply echoes a placed tool's world box; a turned round tool echoes `axis {base, top}` and a `turnNote` (`src/modeling/model-calls.ts:96`). |
+| 1.2 cite | LED-cover gap list item 9 "still open" | **wrong** | Item 9 of that list (outside the repo) was that a boolean `turn` pivots about the primitive's centre while `origin` is the min corner before the turn. It landed in 4.0.0 as a guide line (`mcp/guides.ts:128`), a lesson (`mcp/nuggets.ts:146`) and its test (`mcp/gaps-quick.test.ts:81`), and the turn echo above. The confusion the note describes is a different one: three placement rules for `origin`. |
+| 1.3 | Workplane axes are learned from lessons, not the schema | **partly** | The schema says only "Plane turn, degrees X, Y, Z." (`mcp/schema.ts:486`), and the U = X, V = Z, depth along −Y fact for `turn:[90,0,0]` lives in a lesson (`mcp/nuggets.ts:180`). But every extrude, revolve, loft and sweep reply **already echoes `u` and `v`** for its plane (`src/modeling/model-calls.ts:128`, applied at `:260` for a probe and `:339` for an apply, and `mcp/session/model.ts:1494` for `solid_new {feature}`). W (the depth direction) is not echoed. There are no named planes; `mirror` has `plane: x|y|z`, meaning the normal axis (`mcp/schema.ts:311`). |
+| 1.4 | No way to record or check a drawing's axes or a KiCad frame | **true** | No header, field or check knows a target frame. Recipe header keys today: `plugin`, `title`, `version`, `api`, `params`, `target` (already taken: `new`, `either`), `description`, `author`, `budget` (`src/plugins/library.ts:176`, `docs/plan-recipe-plugins.md:218`). |
+| 1.5 | The STEP tree nests everything under the first part, which appears twice | **true** | A member with children is written as a sub-assembly named after it, holding an instance of itself and its children (`crates/lime-model-occt/cpp/kernel.cpp:4248`). The root member always has children, so the file is `assembly > Base (sub-assembly) > [Base, Lead 1, …]`. The neutral assembly product exists (`:4230`); the root is simply written one level too deep. The note's "this is why the root can't be turned" is wrong (1.1b). |
+
+### Colours
+
+| # | Item | Verdict | What the code does |
+|---|---|---|---|
+| 2.1 | STEP gets palette colours, not the part's | **true** | The MCP fills each member's colour from an eight-colour palette (`mcp/session/history.ts:758`, `:764`; `src/pose-export.ts:64`, `defaultMemberColor`), unless an animation frame is exported, whose key colours win (`mcp/session/pose-export.ts:258`). The agent's 0.41/0.72/0.78 is palette entry `#68b8c8`. The renders used a **different** palette (`mcp/render.ts:143`, `PART_PALETTE`), so render and file disagree even when nobody sets a colour. The writer itself is fine: it writes per-part sRGB `COLOUR_RGB` through XCAF (`kernel.cpp:4166`), glb a material per colour (`src/pose-export.ts:603`) and 3MF `basematerials` (`src/pose-export.ts:805`). Only the source of the colour is missing. |
+| 2.2 | A part's colour cannot be stored | **true** | `PlateObject` has no colour field (`src/plate.ts:149`; `glass` at `:193` is the nearest precedent). Colours exist only per call (`render_view {colours, partColours}`, `mcp/session/layers.ts:107`; `pose_animate`, `motion_run`, `mcp/session/animation.ts:264`) and per kept animation (recipe `Animation::colour` and `Pose::colour`, `crates/lime-recipe/src/lib.rs:8522`, `:8565`; the window's "Use member colours" swatches, `src/app/pose-animation-save.ts:41`). The window's Export dialog uses the animation swatch when a frame is exported, else the palette (`src/app/export-dialog.ts:510`). |
+| 2.2b | `partColours` refuses patterns like `"Lead *"` | **true** | Exact handle or unique name only (`mcp/session/animation.ts:283`, `mcp/session/layers.ts:109`). Recipe groups take patterns (`crates/lime-recipe/src/lib.rs:8501`). |
+
+### Verifying an export
+
+| # | Item | Verdict | What the code does |
+|---|---|---|---|
+| 3.1 | The export reply does not describe what it wrote | **partly** | `export {scope:"assembly", format:"step"}` replies with path, bytes, assembly, configuration, member and part counts, springs, bearings and a note (`mcp/session/pose-export.ts:292`). The older `model_export_step {assembly:true}` also gives each part's `assembledMm`, its box in model space (`mcp/session/history.ts:782`), which **is** its box in the file, since the file is written in model space (`docs/plan-pose-export.md` D2). `export` drops it. No reply gives the whole file's box, the tree, colours or solids per part. |
+| 3.2 | Re-importing a STEP loses its origin; no read-only reader | **partly** | `mesh_import` lays the part out on the bed (print layout), so its bed box says nothing about the file. But the engine **already reads** a STEP's tree, placements, names and colours (`stepAssembly`: `crates/lime-model-occt/src/tree/handle.rs:167`, `kernel.cpp:4287`) and its named solids with volumes and posed boxes (`stepSolids`), used only by Rust tests (`crates/lime-model-occt/tests/assembly_export.rs:247`). No MCP tool calls them. Whether an imported STEP keeps the file's coordinates in design space was not verified (section 12). |
+| 3.3 | Every member is tagged "These parts overlap. Move one before slicing." | **partly** | The note is about the print layout (`mcp/session/shared.ts:37`, `mcp/session/plate.ts:284`), and a part set to Don't print never gets it (`mcp/session/plate.ts:376`). The wanted check exists: `model_check {interference:true, exact:true}` separates touch from crossing and measures the common volume (`mcp/schema.ts:2281`). What is missing is a note that points at it. |
+
+### Datasheet to model
+
+| # | Item | Verdict | What the code does |
+|---|---|---|---|
+| 4.1 | No place for a dimension's source, tolerance or "estimated" | **true** | Recipe number params take `range`, `step`, `unit`, `label`, `help` (`crates/lime-recipe/src/lib.rs:664`). `help` is free text; nothing is structured. |
+| 4.2 | No orthographic view with dimensions | **partly** | `render_view` is already orthographic (`mcp/render.ts:73`), with named cameras. It draws no dimensions (`mcp/schema.ts:2702`). |
+| 4.3 | No standoff or seating-plane check | **true** | `model_check` reads one solid against the bed; nothing reads a set of parts against a seating plane. |
+
+### Modelling friction
+
+| # | Item | Verdict | What the code does |
+|---|---|---|---|
+| 5.1 | A fillet refusal gives the largest size but not which edge limits it | **partly** | The reply carries `maxMm` only (`crates/lime-model-occt/src/tree/store_apply.rs:601`, `src/model-feasibility.ts:173`). Edge selectors take `direction`, `onFace`, `lengthMinMm` and `convex` (`src/modeling/selectors.ts:222`, `edges_find` at `mcp/schema.ts:2059`). An exclude list is already possible: `edges_find`, then pass the indexes. `convex` cannot separate a lead's bend edges from its foot-tip edges: both are convex. |
+| 5.2 | `ellipsoid` sizes: radii or diameters? | **partly** | `dx`, `dy`, `dz` are full widths, centred (`kernel.cpp:2125`), and the ops guide says so (`mcp/guides.ts:123`). The schema says "Box X." (`mcp/schema.ts:115`). `radii` is refused with the generic field list. |
+| 5.3 | A rerun without `object` left the previous parts as duplicates | **partly** | The reply already says so and how to replace them: "… from an earlier run of … are still on the plate. To replace them instead, pass object …" (`mcp/session/recipe.ts:1028`). It sits in the reply body, not in `warnings`, so a client can miss it. |
+| 5.4 | Sliver faces are reported without the step that made them | **true** | `render_view` reports faces under 0.1 mm² with their place and a hint (`mcp/session/layers.ts:148`), not their step. |
+| 5.5 | `queueHints` on every ~1 s build | **true** | A hint fires at two or more flushes, whatever the time (`src/recipe/queue.ts:223`). |
+| 5.6 | `plan_run` takes `steps`; the skill said `calls` | **true** | `mcp/schema.ts:2951`. The server's instructions say "runs several calls in one" without the field (`mcp/protocol.ts:89`), and the skill says "up to 250 calls" (`mcp/skills/lime-slice/SKILL.md:9`). |
+| 5.7 | Profile points cannot carry a corner radius | **partly** | MCP profiles are `[u, v]` points (`mcp/schema.ts:488`) with `smooth` and `corners` (`:602`); arcs need `loops`. Recipes already round corners (`Poly::round_corners`, `crates/lime-recipe/src/lib.rs:2582`), every corner at one radius. |
+
+### A "KiCad part" path (section 6 of the note)
+
+| # | Item | Verdict | Where it goes |
+|---|---|---|---|
+| 6.1 | `//! frame: kicad` header | **true** | M7, as `//! kicad:` (the word "frame" is taken twice, section 7). Nothing is moved by it. |
+| 6.2 | A pads list, or `.kicad_mod` import, checked against the lead feet | **true** | M7: a pads list. `.kicad_mod` import is not recommended now (section 10). |
+| 6.3 | Part colours stored and written to STEP | **true** | M1. |
+| 6.4 | `export {profile:"kicad"}` | **true** as a gap, **not recommended** as a feature | M2 fixes the tree and the reply for every export; a profile would only bundle options that already exist (section 10). |
+| 6.5 | `step_inspect` | **partly** | M6, on the engine readers that exist. |
+| 6.6 | Provenance on params, carried into the export | **true** | M9, without the file form for now. |
+
+## 2. Goal
+
+A person or an agent can:
+
+1. Give a part a colour once, see it in Pose, in every render and every animation, and find it in every STEP, glb, 3MF
+   and OBJ the app writes.
+2. Know the frame of an exported file before writing it: it is design space, and the assembly or the part can be put
+   where the target wants it inside Lime, so the project and the file agree.
+3. Place every boolean tool by one rule they can read in the schema, and see where it landed in the reply.
+4. Predict U, V and W of a sketch plane from the schema, or name the plane outright.
+5. Prove what a file holds (tree, placements, colours, solids, box in file coordinates) without changing the plate.
+6. Check a model against KiCad's frame and its footprint's pads, and read the standoff.
+7. Say where each dimension came from, its tolerance, and which ones were guessed.
+
+### Non-goals
+
+- No change to the slicer, the print layout or any slice cache key. A colour is never read by the slicer: a slice request
+  is byte-identical with and without one.
+- No change to the geometry of any stored step, kept plugin or saved project. Section 5 says how old `origin` calls keep
+  their meaning.
+- No new stage, no new rail tool. Every feature lands in a home that exists.
+- No KiCad file reading or writing beyond a pads list typed as numbers. Lime does not become an ECAD tool.
+- No project version change. Every new field is optional, and an older app ignores it, as `glass` and `dontPrint` do.
+
+## 3. Part colour (A: items 2.1, 2.2; `docs/plan-skp-import.md` milestone 4)
+
+### Decision D1: what a colour is
+
+- **A. Per call only**, as today.
+- **B. One display colour per part**, stored on the plate object, saved in `.lime`, read by every view and every export.
+  Parts without one take the palette, as today.
+- **C. A material library**: named materials (colour, later finish) that parts point to.
+
+**Recommended: B.** It is what both plans need: the KiCad file needs one colour per part, and the SketchUp plan's
+milestone 4 needs a place to put "the material with the most area". C is a bigger product (a library, its window, its
+undo) for a need nobody has yet; B leaves room for it, since a material would only fill the same field.
+
+How the two plans merge: this plan's milestone 1 builds the field, the drawing, saving, undo, the MCP and recipe
+words, and every export. The SketchUp plan's milestone 4 shrinks to one rule in the SketchUp read: fill the field from
+the material with the most area (its proofs stay: the area rule's unit test, save and reopen, the byte-identical slice).
+STEP import fills it the same way from the file's colours (milestone 6), and later 3MF import from its base materials.
+Every import writes the same field; nothing else reads a material.
+
+### Decision D2: the stored key and the word
+
+The SketchUp plan wrote `PlateObject.color`. The code says `color` in its data (`row.color`, `frame.colors`,
+`StepAssemblyExport.colors`) and **colour** in every word a person or an agent reads (`render_view {colours}`,
+`partColours`, `Animation::colour`, the guide).
+
+- **A.** `color` in TypeScript and in the `.lime` file; **colour** in the label, the MCP field, the recipe call and the guide.
+- **B.** `colour` everywhere, file included.
+
+**Recommended: A.** It matches the code around it and the SketchUp plan; rule R7 is about the words people and agents
+read, and those all say colour. The value is `"#rrggbb"`, sRGB, as every colour field takes today.
+
+### Decision D3: which colour wins
+
+From strongest to weakest:
+
+1. a call's own `partColours` or `colours` (a render, an animation's frames);
+2. a kept animation's colour at the frame shown or exported (its key colours, then its swatches);
+3. **the part's colour**;
+4. the palette.
+
+**Recommended: this order.** A per-call or per-animation colour is a deliberate override for that picture or that
+moment; the part's colour is the default everywhere else. Today's rule is the same with step 3 missing.
+
+One palette: `mcp/render.ts:143`, `src/pose-export.ts:64` and the copy at `mcp/session/history.ts:758` become one list in
+`src/`, so an uncoloured part has the same colour in a render, in Pose and in the file.
+
+### Decision D4: where the colour is drawn
+
+- **A.** Pose (the design-space view), `render_view` in both views, `pose_animate` and `motion_run` frames, and every
+  export. Prepare and Model keep their look.
+- **B.** Also Prepare.
+- **C.** Also Model.
+
+**Recommended: A.** Pose is where parts are seen as the thing being designed, and it already draws `glass` the same way.
+Prepare's job is the print, and the print is the filament's colour, not the part's. Model shows one part and has its
+own looks (zebra, curvature, sections) that a tint would fight. The SketchUp plan said "drawn in Prepare and Pose"; if
+the owner wants Prepare too, it is a small addition, and it changes nothing else here.
+
+### What it does
+
+- **Stored.** `PlateObject.color?: string`, omitted when absent, in the undo snap and the `.lime` file beside `glass`.
+  Duplicate copies it; Split shells and Separate copy it to each piece.
+- **Set by a person.** Pose's part panel gets a **Colour** swatch beside **Glass**, with a Clear button. It acts on the
+  selected parts.
+- **Set over MCP.** `model_place {object, colour:"#1c1c1e"}` (`null` clears), where `glass` already is; and
+  `solid_new {colour}` at birth. `plate_list` shows each part's `colour`. Anything that is not `#rrggbb` is refused:
+  "colour is a hex colour like \"#1c1c1e\"."
+- **Set by a recipe.** `s.colour(&part, "#1c1c1e")` (recipe API bump). A rerun that replaces a part keeps the colour
+  the recipe sets; a colour set by hand on a part the recipe does not colour survives the rerun.
+- **Patterns in `partColours`.** `"Lead *"` matches as `rig.group("Lead *")` does, using the same matcher; a pattern
+  that matches nothing is a warning, not a refusal.
+- **Exports.** STEP tree and flat, glb, 3MF assembly and OBJ take the colour by the order of D3. The STEP writer is
+  unchanged: it already writes what it is given.
+- **The reply.** Every assembly or plate-assembled export lists each part's colour and where it came from: `part`,
+  `animation`, `call` or `palette`. A part on the palette is named in a warning when the scope is assembly: "3 parts
+  have no colour and were written in palette colours: Lead 1, Lead 2, Lead 3."
+
+## 4. A frame for the export (A: items 1.1, 1.5; B: 3.1)
+
+### Decision D5: what frame a file is written in
+
+- **A. A transform on export**: `export {turn, move}` applied only to the file.
+- **B. Design space is the file's frame**, as `docs/plan-pose-export.md` D2 already says for every assembly format. To put
+  an assembly where the target wants it, place its root in Pose (this already works, 1.1b). To put a single part's own
+  frame where the target wants it, a Model step sets its origin (D7).
+- **C. Both.**
+
+**Recommended: B.** A turn that lives only in the export is exactly the gap the note complains about: the project and the
+file disagree, the next export needs the same numbers again, and no check inside Lime can see the file's frame. With B
+the frame is a fact of the project: `plate_list`, `model_check`, renders and the KiCad check (M7) all read the same
+numbers the file will have. B needs one sentence in the guide's assembly section, which today does not say a root can
+be turned, and a test that turns one.
+
+### Decision D6: the shape of the STEP tree
+
+Today the root member is written as a sub-assembly that holds itself and every other part (1.5).
+
+- **A. As today.**
+- **B. The root goes up one level.** The assembly product (named after the assembly) holds the root part and the root's
+  children as direct children, each at its world placement. Deeper joint chains still nest, as the pose-export plan
+  chose, and a member that has children is written as a sub-assembly product named `<member> group`, so no product
+  name appears twice.
+- **C. Always one level.** Every member a direct child of the assembly product; no nesting.
+
+**Recommended: B.** It is what KiCad and the note want for the common case (every part sits on one base), and it keeps
+the nesting that MCAD tools use to move a hinged sub-assembly. Nothing is lost: the root has no joint, so its children's
+placements relative to it are the same numbers relative to the assembly. C throws away the joint tree that
+`docs/plan-pose-export.md` decided to keep. glb keeps its node tree as it is; its root node already carries the
+Y-up turn.
+
+### The export reply (3.1)
+
+Every `export` of scope assembly or plate-assembled, and `scope:"part"`, replies with what it wrote:
+
+- `units: "mm"` (glb: `"m"`, as written);
+- `bboxMm {min, max}` of the whole file, in the file's own coordinates;
+- `parts: [{name, object, colour, colourFrom, solids, bboxMm}]`: each distinct part's box in file coordinates, its
+  colour and the number of solids written for it (a part with two solids is named in a warning);
+- `tree`: the products as written, nested as in the file (`{name, children}`), for STEP and glb;
+- the seating plane: `minZMm` of the whole file, and the parts whose lowest point lies on it within 0.01 mm.
+
+The numbers come from the poses and boxes the export already holds (`assembledBox`), not from reading the file back;
+M6 proves they match a read-back in its tests. The window's Export dialog shows the same facts in its done line: "Wrote
+tact_switch.step: 8 parts, 7 colours, box −3.0 … 3.0 × −3.05 … 3.05 × 0 … 3.5 mm."
+
+### Decision D7: Set origin, a Model step for one part's own frame
+
+A single part exported with `scope:"part"` is written in its own frame. When it was built in the wrong axes (the
+tactile switch's base was built with X along the long side), today the only fix is a rebuild.
+
+- **A. No new step**: rebuild in the right axes.
+- **B. Set origin**, a Model history step that moves and turns the solid inside its own frame: `{kind:"setOrigin",
+  point:[x,y,z], turn:[x,y,z]}`. `point` becomes the new 0, 0, 0; then the solid turns by `turn` (degrees about X, then
+  Y, then Z, as every `turn`). Face and edge numbers do not change, since the shape does not.
+- **C. Set origin with pose compensation**: B, and a part in an assembly keeps its place in design space because its pose
+  takes the opposite move.
+
+**Recommended: B, on a part outside any assembly.** On an assembly member it is disabled with the reason ("Set origin
+moves a part's own frame; in an assembly, turn the assembly in Pose instead."), because C would make one Model step
+also change Pose's data, with two undo stacks for one act. A recipe calls `ops::set_origin(point, turn)` before it
+attaches the part. Its word is **origin**, which the Workplane tool also uses for its own local frame; the guide line
+for both says the difference in one sentence: "Workplane sets where you type numbers; Set origin moves the solid."
+
+## 5. One placement rule for primitives (A: item 1.2)
+
+### Decision D8: the rule, and the old `origin`
+
+Today `origin` means three different points (section 1, item 1.2), and `centre` already means the same point for every
+kind: the middle of its box, which is halfway up the axis for a round kind and the centre of a sphere.
+
+- **A. Write it down only**: a per-kind table in the schema and the guide, and the world box in every reply.
+- **B. Change `origin` to the base centre for every kind**, as the note proposes.
+- **C. Two new words beside `centre`, and `origin` retired for new calls.** `corner: [x, y, z]` is the min corner of the
+  tool's own box before the turn, for every kind. `centre` stays as it is. `origin` keeps today's meaning wherever it is
+  stored, and is refused where a caller types it new.
+
+**Recommended: C, with A's table and echo.** B would silently move every box and wedge in every kept plugin and saved
+`model_build` recipe that uses `origin`; the plugin corpus (`mcp/fixtures/plugins/api-1.*.rs`) calls `ops::boolean(op,
+primitive, origin)` in eight files. The owner prefers a clean API over compatibility, but a plugin in use must never
+change shape without a word. C gives the clean API and keeps every stored meaning:
+
+- **Where `origin` keeps its meaning, forever:** history steps, saved `model_build` recipes, kept plugins and any recipe
+  whose `//! api:` is below the bump, and `ops::boolean` (which stays, documented as the old form).
+- **Where it is refused, with a sentence:** `model_apply`, `model_probe`, `model_apply_batch`, `plan_run` steps and a new
+  `model_build` call, and a recipe that declares the new API or none. The refusal changes nothing and says how to say
+  it: "origin means a box's corner but a sphere's centre, so it is no longer taken here. Give centre (the middle of the
+  tool's box) or corner (the min corner of its box before the turn)."
+- **New recipe builders:** `ops::boolean_centre(op, primitive, centre)` and `ops::boolean_corner(op, primitive, corner)`.
+- **The window's Boolean card** shows Centre and Corner; its stored op is unchanged.
+
+Why not `base` as a third word: a base centre is `centre` minus half the height along the axis, and a turned round tool
+already echoes its axis's two ends. One more word would be one more rule to learn.
+
+### The echo
+
+Every reply of a boolean, probe or apply, gets `toolMm {min, max}`: the placed tool's world box, after the turn, in the
+same frame as the reply's other numbers. It is computed in TypeScript from the kind, sizes, place and turn (exact for
+every kind but `part` and `gear`, which read the engine's existing `toolBox` call, `crates/lime-model-occt/src/tree/handle.rs:259`).
+No engine round trip for the common kinds, so no cost. When the tool's box misses the part's box, the reply says so
+before the kernel does: "The tool's box (…) does not reach the part (…)."
+
+### The table
+
+The schema's `origin`, `centre` and `corner` descriptions, the ops guide and `docs/mcp-server.md` carry one table: each
+kind, what `centre` is, what `corner` is, and what a stored `origin` meant. The same table fixes today's wrong schema
+line for sphere, ellipsoid and torus.
+
+## 6. Workplane axes in the schema, and named planes (B: item 1.3)
+
+The reply already echoes `u` and `v` (section 1). What is missing is W, the schema's words, and a way to name a plane.
+
+### Decision D9: named planes
+
+- **A. Write the axes in the schema only.**
+- **B. Also `plane: "XY" | "XZ" | "YZ"`** on extrude, revolve and a loft section, in place of `turn`, with `flip: true`
+  to look from the other side.
+
+**Recommended: B.** The axes of each named plane, from the plane turn convention the code already uses:
+
+| plane | U | V | W (depth) | the same as |
+|---|---|---|---|---|
+| `XY` | +X | +Y | +Z | `turn:[0,0,0]` |
+| `XZ` | +X | +Z | −Y | `turn:[90,0,0]` (the lesson at `mcp/nuggets.ts:180`) |
+| `YZ` | +Y | +Z | +X | the turn the implementer finds with `planeAxes` and pins in a test |
+
+`flip: true` turns the plane half round its V axis: W and U reverse, V stays up, so a drawing seen from the other side
+still reads upright. `plane` with `turn` is refused ("Give plane or turn, not both."). The word `plane` is also
+`mirror`'s field, where `"x"` names the normal; the two spellings cannot be confused (one letter against two) and the
+guide line for each says which it is.
+
+Everything else here is text and one field:
+
+- The schema's `turn` says: "Plane turn, degrees about X, then Y, then Z. Unturned: U = +X, V = +Y, W = +Z. The reply's
+  u, v and w give the axes it made."
+- Replies echo `w` beside `u` and `v`.
+- `workplane_set` takes `plane` too.
+
+## 7. Proving what a file holds (B: items 3.2, 3.1)
+
+### Decision D10: how to read a file without adding it
+
+- **A. `mesh_import {keepOrigin:true}`**: import it where the file put it.
+- **B. `mesh_import {inspect:true}`**: the same tool, nothing added.
+- **C. A new read-only tool, `file_inspect {path}`.**
+
+**Recommended: C.** Reading a file and adding it to the plate are two ideas: one changes the project and is undone, the
+other changes nothing. A is a second way to import with a different frame, and it still changes the plate. C is small,
+because the engine readers exist (`stepAssembly`, `stepSolids`). For a STEP it answers: units, products and the tree,
+each instance's placement (a 4 × 4 matrix and, readably, its turn and move), each product's colour, solids per product,
+each solid's volume and box, and the whole file's box, all in the file's own coordinates. Other formats come later
+(3MF and glb have names, colours and transforms too); the first version refuses them with a sentence. It is listed in
+`CHANGES_NOTHING` (`mcp/session/shared.ts:192`).
+
+In the same milestone, `mesh_import` of a STEP that has colours fills each part's colour (D1), as the SketchUp read
+does from its materials.
+
+The note also asks to rename `mesh_import`, since it reads B-rep STEP. Not recommended: the tool's description already
+lists STEP and SketchUp, and a rename breaks every client and plan file for a word.
+
+## 8. The KiCad model (B: items 1.4, 4.3; note section 6)
+
+KiCad's library conventions for a footprint's 3D model, as this plan reads them: millimetres; Z up with z = 0 at the
+board surface, the seating plane; the X/Y origin at the footprint's anchor, which is the centre of the pads for a
+surface-mount part and pin 1 for a through-hole part; pin 1 where the footprint puts it. (These conventions and the sign
+of Y between a footprint and its 3D model are to be checked against KiCad before milestone 7 merges; section 12.)
+
+### Decision D11: enforce or check
+
+- **A. Enforce**: a recipe header makes Lime move the model so the rules hold.
+- **B. Check and report**, nothing moves by itself.
+
+**Recommended: B.** A model that Lime moves silently is a model whose numbers nobody typed; the agent needs to know its
+frame was wrong, not to have it fixed behind its back. With D5 and D7 the fix is one call the agent makes.
+
+### What it does
+
+- **The check:** `model_check {object, kicad:{kind:"smd"|"tht", pads?:[{x, y, w, h, turn?}], pin1?: [x, y]}}`, on a part
+  or an assembly (all its members at their assembled poses, as `interference` reads them). It reports:
+  - the seating plane: the lowest point, which should be z = 0, and its distance from it;
+  - the parts that touch it (within 0.01 mm), and the **standoff**: the gap between the plane and the lowest point of
+    every part that does not touch it, so a body flush with its leads shows `standoffMm: 0`;
+  - the origin: for `smd`, the centre of the pads when pads are given, else the centre of the X/Y box, against 0, 0;
+    for `tht`, `pin1` against 0, 0;
+  - with pads: each **foot** (a face of a part lying on the seating plane, read as its section 0.01 mm above it)
+    against the pads, with the pad it lands on and its overhang in mm, and any foot on no pad, and any pad with no foot;
+  - a verdict line: "KiCad model: seating plane at z = 0, origin 0.02 mm off the pad centre, 4 feet on 4 pads, the
+    largest overhang 0.15 mm (Lead 3), standoff 0 mm."
+  Pads are typed in the footprint's own numbers, as KiCad shows them; the check turns them into the model's frame by
+  the rule section 12 asks to confirm.
+- **The header:** `//! kicad: smd` (or `tht`) in a recipe makes `recipe_run` end with this check on what it built, and
+  puts the result in its reply as `kicad`. Pads come from a recipe param named `pads`, when it has one. The header
+  changes no geometry. The word is `kicad`: `frame` is taken twice and `target` is already a plugin header key.
+- **The export:** nothing KiCad-specific. M1 and M2 make every STEP right for it: colours, the tree, millimetres, and a
+  reply that says the box and the seating plane.
+
+## 9. The rest
+
+### Datasheet provenance on params (B: item 4.1)
+
+#### Decision D12: where provenance is kept
+
+- **A.** In the recipe's params only, shown and echoed; no file form yet.
+- **B.** Also written to the STEP as product properties.
+- **C.** Also a sidecar JSON next to every export.
+
+**Recommended: A now.** The note's reader is a KiCad library reviewer. KiCad does not show STEP properties, and a
+sidecar is a second file to keep in step with the first. Until a reviewer asks for a file, the facts live where the
+agent and the person read them:
+
+- Recipe number params get `.source("catalogue p2")`, `.tolerance(-0.6, 0.0)` (below and above the value, mm) and
+  `.estimated()`. A param cannot be both sourced and estimated (refused at run).
+- The plugin panel's field shows a small mark for estimated, and the source and tolerance in its tip.
+- `recipe_run` and `nugget get` list each param with them; `recipe_run`'s reply adds a count: "6 of 14 values are
+  estimated: baseH, standoff, …".
+- Project variables (`model_params`) take the same three fields, so a value typed by hand can say where it came from.
+
+### Ortho render with dimensions (B: item 4.2)
+
+#### Decision D13: dimensions on `render_view`
+
+- **A.** `dims: true` draws the overall box extents seen from that camera, with numbers, and a scale bar.
+- **B.** A, and `dims: [{from:[x,y,z], to:[x,y,z], label?}]`: any measured distance drawn as a dimension line.
+- **C.** Not now.
+
+**Recommended: B.** The renderer is already orthographic; a dimension is a line, two ticks and a number in the camera's
+plane. The numbers are the model's, to 0.01 mm, so comparing with the drawing becomes reading numbers. A point pair
+from `measure` gives pitch and lead span. Nothing is drawn in the window; its Measure tool already does this live.
+
+### Small fixes (C items, and the cheap B ones)
+
+Each is checked against the code in section 1.
+
+| Item | Fix | Not |
+|---|---|---|
+| 5.1 fillet limit | On a refused fillet or chamfer with `maxMm`, name the edges that limit it: probe each edge of the set alone at the asked size, at most 32 edges, only after a refusal, and list those that fail with their `maxMm`. | No new `convex` rule (both edge sets are convex) and no `exclude` (indexes from `edges_find` already do it). |
+| 5.2 ellipsoid | Schema: "Ellipsoid: dx, dy, dz are full widths (diameters), placed by centre." A call with `radii` gets: "An ellipsoid takes dx, dy and dz, its full widths." | No `radii` alias: two words for one idea (R7). |
+| 5.3 rerun | The "earlier run is still on the plate" sentence moves to `warnings`, first. | No replace-by-default: a person may run a recipe twice on purpose. |
+| 5.4 slivers | If the kernel's history can say which step made a face, the sliver note names the step. If it cannot, drop this item. | No guessed attribution. |
+| 5.5 queue hints | Only when the run took more than 2 s. | |
+| 5.6 plan_run | The server instructions say `plan_run {steps:[{tool, args}]}`; the skill says steps. | No `calls` alias (R7). |
+| 5.7 corner radius | A profile point may be `[u, v, r]`: r rounds that corner. The host turns it into a loop with arcs, as the recipe's `round_corners` does, and the echo shows the loop. | |
+| 3.3 overlap note | "These parts overlap on the bed. Arrange separates them for printing; model_check {interference:true} checks the assembly. A part that is a model only can be set to Don't print." | No new `assembly_check` tool: `model_check {interference, exact}` is it. |
+
+## 10. Not recommended
+
+| Item | Why not |
+|---|---|
+| `export {frame:{turn, origin}}` or `{turn, move}` (1.1) | The file and the project would disagree, and no check in Lime could read the file's frame (D5). `frame` already means an animation sample on `export`. |
+| `export {profile:"kicad"}` (6.4) | A bundle of options that M1 and M2 make right for every export; the KiCad check (M7) is where the rules live. |
+| Lime moving a model to satisfy a frame header (6.1) | Silent moves (D11). |
+| Changing what `origin` means (1.2) | Kept plugins and saved recipes would change shape without a word (D8). |
+| `mesh_import {keepOrigin}` (3.2) | A second import mode; `file_inspect` reads without importing (D10). |
+| Renaming `mesh_import` (3.2) | Breaks clients and plan files for a word. |
+| `.kicad_mod` import (6.2) | A pads list in numbers is enough for the check; a footprint parser is ECAD work. |
+| STEP properties or a sidecar for provenance (4.1) | No reader yet (D12). |
+| `radii` and `calls` aliases (5.2, 5.6) | Two words for one idea; a clearer refusal does the job. |
+| A `convex` filter that separates bend edges from tip edges (5.1) | Both are convex; naming the limiting edges is the real fix. |
+| `assembly_check {interference}` (3.3) | `model_check {interference, exact}` exists. |
+
+## 11. The six questions
+
+| Feature | 1. Stage | 2. One home | 3. Command | 4. When it cannot run | 5. Word | 6. Undo |
+|---|---|---|---|---|---|---|
+| Part colour | **Pose** (how a part looks in design space, as Glass) | Pose part panel, **Colour** swatch beside Glass | `pose-colour`, "Colour", group Pose, no key | Disabled with "Select a part." when nothing is selected | **colour** (label, `model_place {colour}`, `solid_new {colour}`, `s.colour`, guide) | One Pose step: Ctrl+Z in Pose, `plate_undo` |
+| Export reply and tree | **App level** (export) | File → Export… (the dialog's done line) | `export-model` (exists) | As today | **export** | Changes nothing |
+| Turning an assembly | **Pose** | Pose's Move on the root (exists) | `pose-move`, M (exists) | As today | **turn** (`turnX/Y/Z`) | One Pose step (exists) |
+| Set origin | **Model** (it changes the solid's coordinates) | Model rail, beside Workplane and Scale solid | `model-set-origin`, "Set origin", group Model, no key | Disabled with "Set origin moves a part's own frame; in an assembly, turn the assembly in Pose instead." on a member, and "Open a solid first." with none | **origin** (`setOrigin`, `ops::set_origin`) | One Model history step: Ctrl+Z in Model |
+| Corner and centre | **Model** | Boolean card (exists) | `model-boolean`, G (exists) | As today; `origin` typed new is refused with its sentence | **centre**, **corner** | One Model step (exists) |
+| Named planes | **Model** | Sketch and Workplane cards (exist): a plane picker XY / XZ / YZ and Flip | `model-sketch` S, `model-workplane` Shift+U (exist) | As today | **plane**, **flip** | As the op (exists) |
+| File inspect | **App level** | MCP only; in the window, Add to plate and Pose show a file where it put it | none (MCP only) | A file that is not STEP: "file_inspect reads STEP files for now." | **inspect** (`file_inspect`) | Changes nothing |
+| KiCad check | **Model** (Check) | Model → Check, a **KiCad model** section with SMD/THT and a pads table | `model-check`, Shift+K (exists) | The section is disabled with "Select a part or an assembly." | **KiCad model** (`model_check {kicad}`, `//! kicad:`) | Changes nothing |
+| Provenance | **Model** | Plugins panel fields; Parameters panel for project variables | `model-plugins`, `model-parameters` (exist) | As today | **source**, **tolerance**, **estimated** | As editing a param (exists) |
+| Render dimensions | MCP only (renders) | `render_view {dims}`; the window's Measure (exists) | none | `dims` in a turntable is refused: "dims needs one view." | **dims** | Changes nothing |
+
+## 12. Not verified
+
+- **Whether an imported STEP keeps the file's coordinates in design space.** A new part's `modelPose` is the identity,
+  "where its file put it" (`src/plate.ts:172`), but the engine lowers a mesh onto z = 0 on reading and records it as
+  `seatMm` (`mcp/session/plate.ts:93`). If design space keeps the file's coordinates, `plate_list.assembledMm` after
+  `mesh_import` is already a read-back of the origin. M6 checks this first and records it here.
+- **KiCad's conventions** (SMD origin at the pad centre, THT at pin 1, z = 0 at the board) and **the sign of Y** between a
+  footprint's pads and its 3D model. Confirm with one real footprint in KiCad before M7 merges.
+- **The turn for the `YZ` plane**, and that `flip` keeps the plane right-handed. M5 pins both in a test.
+- **Whether the kernel can name the step that made a face** (5.4).
+- **The cost of naming the limiting fillet edges** (5.1) on a large set; capped at 32 probes, measured in M8.
+- **The window's Pose default colours**: not read. M1 lists every palette in `src/` and `mcp/` and keeps one.
+- The memory note on clean API over compatibility, which the brief named, does not exist on this machine; D8 follows
+  the owner's preference as the brief stated it.
+
+## 13. Milestones
+
+Each is its own PR into `main`, with this plan as its spec. Each PR's body lists the proofs it ran, with their output.
+
+| # | What | Proof | Size |
+|---|---|---|---|
+| 1 | **Part colour** (D1–D4). `PlateObject.color`, the undo snap, `.lime` save and read, Duplicate and Split carry it. Pose draws it; the Colour swatch and `pose-colour`. `model_place {colour}`, `solid_new {colour}`, `plate_list`, `s.colour` (recipe API bump). One palette. D3's order in render, animation frames and every export (STEP, glb, 3MF, OBJ), app and MCP. `partColours` patterns. The export reply's `colour` and `colourFrom` per part, and the palette warning. | Unit: save and reopen keeps it; an older file reads without it; a slice request is byte-identical with and without a colour. MCP test: colour two parts, export STEP, read it back with `stepAssembly`: each product's `COLOUR_RGB` is the part's; a third part has the palette colour of a render; `partColours {"Lead *"}` paints four parts. e2e: set a colour in Pose, undo, redo; screenshot in the owner's dark 1440 × 1000 view. | medium |
+| 2 | **The frame of an export** (D5, D6). The STEP tree with the root one level up and `<member> group` sub-assemblies. The export reply: units, `bboxMm` whole and per part, solids per part, the tree, `minZMm` and the parts on it. The dialog's done line. The guide's sentence on turning an assembly by its root. | Rust test (`crates/lime-model-occt/tests/assembly_export.rs`): a root with three children reads back as one product with four direct children, no name twice; a hinge chain still nests. MCP test: turn a root 90° about Z, export, read back: the boxes in the reply equal the read-back within 0.01 mm. | small |
+| 3 | **Set origin** (D7). The `setOrigin` op in the kernel and the tree, its card, the command, `ops::set_origin`. | Rust test: volume and face count unchanged, box moved and turned as asked. MCP test: refused on an assembly member with its sentence; Ctrl+Z restores. | small |
+| 4 | **One placement rule** (D8). `corner` on every kind; `origin` refused on new calls with its sentence, kept for stored steps, saved recipes, old-API plugins and `ops::boolean`; `ops::boolean_centre`, `ops::boolean_corner`; `toolMm` on every boolean reply; the table in the schema, the guide and `docs/mcp-server.md`; the Boolean card's Centre and Corner. | `mcp/plugin-corpus.test.ts` passes unchanged (every old plugin builds the same volumes). New test: for each primitive kind, `corner` and `centre` land where the table says, and `toolMm` equals the kernel's box of the tool. A saved project with `origin` steps reopens and rebuilds byte-identical. | medium |
+| 5 | **Workplane axes** (D9). Schema text, `w` in the echo, `plane` and `flip` on extrude, revolve, loft sections and `workplane_set`. | Unit: each named plane, flipped and not, gives the table's U, V, W, right-handed. MCP test: an extrude on `XZ` and on `turn:[90,0,0]` give the same solid. | small |
+| 6 | **File inspect** (D10). `file_inspect {path}` on the engine readers, STEP only. `mesh_import` fills part colours from a STEP. Section 12's first question answered here. | MCP test: inspect an exported assembly: tree, placements, colours and box equal M2's reply. Import a coloured STEP: each part has its colour. | small |
+| 7 | **The KiCad model** (D11). `model_check {kicad}`, the Check panel's section, `//! kicad:` in recipes. Section 12's KiCad questions answered first. | MCP test on a synthetic four-lead SMD part: seating plane, standoff, origin, each foot on its pad with its overhang; a part moved 0.3 mm is reported 0.3 mm off; a part lifted 0.1 mm is reported. e2e: the Check section on the same part; screenshot. | medium |
+| 8 | **Small fixes** (section 9's table). | One check per row in the PR body: each refusal or note quoted from a real call. | medium |
+| 9 | **Provenance** (D12). `.source`, `.tolerance`, `.estimated` (recipe API bump), the panel marks, `recipe_run` and `nugget get`, `model_params` fields. | Recipe test: the three fields round-trip; both sourced and estimated is refused. e2e: the mark and its tip. | small |
+| 10 | **Render dimensions** (D13). `render_view {dims}`. | Render test: a 20 × 10 × 5 box seen from the top shows 20.00 and 10.00; a point-pair dimension reads its distance. | small |
+
+Order: A items first (1, 2, 3, 4), then the B items that cause the A ones (5), then proof (6, 7), then the rest. 1, 2 and
+4 do not depend on each other and may run in parallel; 6 reads what 1 and 2 write; 7 uses 2's seating-plane numbers.
+
+## 14. Questions for the owner
+
+1. **Colour (D1).** (a) per call only; (b) one stored colour per part; (c) a material library.
+   **Recommended: (b)**, and the SketchUp plan's milestone 4 becomes "fill it from the material with the most area".
+2. **Spelling (D2).** (a) `color` in code and file, **colour** in every word read; (b) `colour` everywhere.
+   **Recommended: (a).**
+3. **Which colour wins (D3).** Call, then animation, then part, then palette. **Recommended: this order.**
+4. **Where it is drawn (D4).** (a) Pose, renders, frames and exports; (b) also Prepare; (c) also Model.
+   **Recommended: (a).**
+5. **Export frame (D5).** (a) a transform on export; (b) design space is the file's frame, turn the root in Pose;
+   (c) both. **Recommended: (b).**
+6. **STEP tree (D6).** (a) as today; (b) the root one level up, deeper chains nest; (c) always one level.
+   **Recommended: (b).**
+7. **Set origin (D7).** (a) none; (b) on free parts; (c) with pose compensation. **Recommended: (b).**
+8. **Placement (D8).** (a) document only; (b) change `origin`; (c) `corner` and `centre`, `origin` refused for new
+   calls and kept where stored. **Recommended: (c)**, with the table and `toolMm`.
+9. **Named planes (D9).** (a) schema text only; (b) also `plane` and `flip`. **Recommended: (b).**
+10. **Reading a file (D10).** (a) `mesh_import {keepOrigin}`; (b) `mesh_import {inspect}`; (c) `file_inspect`.
+    **Recommended: (c).**
+11. **KiCad (D11).** (a) enforce; (b) check and report. **Recommended: (b).**
+12. **Provenance (D12).** (a) in params and replies; (b) also STEP properties; (c) also a sidecar file.
+    **Recommended: (a) now.**
+13. **Render dimensions (D13).** (a) the box; (b) the box and point pairs; (c) not now. **Recommended: (b).**
