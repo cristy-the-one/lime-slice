@@ -1104,6 +1104,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     this.redoStack = [];
   }
   this.recipeRemembered = false;
+  // docs/plan-kicad-parts.md section 8: `//! kicad: smd|tht` ends the run with the KiCad model check on what it built.
+  const kicad = await this.recipeKicad(built.source, object, created, { ...params, ...picked });
   const nuggets = rerun || rebuild ? [] : this.harvest(key, built.source, refused, refusedArgs, plugin, input.params && typeof input.params === "object" ? (input.params as Record<string, unknown>) : undefined, typeof input.preset === "string" ? input.preset : undefined);
   return {
     ok: true,
@@ -1123,6 +1125,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     // client looks, not a field of the reply's body.
     ...(earlier || loopWarnings.length ? { warnings: [...(earlier ? [earlier] : []), ...(report.warnings ?? []), ...loopWarnings] } : {}),
     ...(nuggets.length && input.keep === undefined ? { nuggets } : {}),
+    ...(kicad ? { kicad } : {}),
     ...(await this.keepRun(input.keep, entryKey, built.source, name, objectArg, resolved.used, objectArg !== undefined ? touched.get(objectArg) ?? null : null, data, proof)),
   };
 }

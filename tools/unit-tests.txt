@@ -69,6 +69,8 @@ src/pose-playback.test.ts
 src/pose-export.test.ts
 src/part-colour.test.ts
 src/export-facts.test.ts
+src/kicad-footprint.test.ts
+src/kicad-check.test.ts
 src/export-scope.test.ts
 src/recipe/animation-run.test.ts
 mcp/assembly-bulk.test.ts # os

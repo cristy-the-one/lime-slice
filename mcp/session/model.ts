@@ -1105,7 +1105,7 @@ function gearPairs(objects: readonly PlateObject[], objectId: string) {
 async function modelCheck(this: Session, obj: PlateObject, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const reply = await modelCheckBody.call(this, obj, input);
   // A sweep answers about its hinge; the gear pairs ride only on the other checks' replies.
-  if (reply.ok !== true || input.sweep !== undefined) return reply;
+  if (reply.ok !== true || input.sweep !== undefined || input.kicad !== undefined) return reply;
   const gears = gearPairs(this.objects, obj.id);
   return gears.length > 0 ? { ...reply, gears } : reply;
 }
@@ -1113,9 +1113,15 @@ async function modelCheck(this: Session, obj: PlateObject, input: Record<string,
 async function modelCheckBody(this: Session, obj: PlateObject, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (input.sweep !== undefined) {
     if (input.interference === true) return refuse("conflicting-arguments", "Sweep a joint or check interference, not both.");
+    if (input.kicad !== undefined) return refuse("conflicting-arguments", "Sweep a joint or check against KiCad, not both.");
     const spec = input.sweep as Record<string, unknown>;
     if (!spec || typeof spec !== "object" || Array.isArray(spec)) return refuse("bad-argument", "sweep is {from, to, step}, angles in degrees.");
     return this.jointSweep(obj, spec);
+  }
+  if (input.kicad !== undefined) {
+    if (input.interference === true) return refuse("conflicting-arguments", "Check against KiCad or check interference, not both.");
+    // docs/plan-kicad-parts.md section 8: the KiCad model check replaces the print checks; it reads design space.
+    return this.kicadModelCheck(obj, input.kicad);
   }
   if (input.interference === true) return this.interferenceCheck(obj, input.exact === true, input.crossingsOnly === true);
   const tree = await this.opened(obj);

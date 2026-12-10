@@ -104,6 +104,8 @@ export function mountPrepareCheck() {
     <p class="prepare-check-note" id="prepareCheckNote" role="status"></p>
     <div class="model-check-list" id="prepareCheckList" role="list" aria-label="Check"></div>`;
   host.append(root);
+  // docs/plan-kicad-parts.md section 8: the KiCad model section, loaded with the list, not with the app.
+  void import("./kicad-section.ts").then(({ mountKicadSection }) => mountKicadSection(root));
   root.querySelector("#prepareCheckClose")?.addEventListener("click", () => closeModelCheck());
   root.querySelector("#prepareThin")?.addEventListener("input", () => queueModelCheck(true));
   root.querySelector("#prepareThin")?.addEventListener("change", () => queueModelCheck(false));
@@ -266,6 +268,7 @@ const THIN_MAX = 20;
 
 function runCheck() {
   if (!open) return;
+  void import("./kicad-section.ts").then(({ kicadSelectionChanged }) => kicadSelectionChanged());
   const id = ++serial;
   fx.prepare?.setCheckBox(null);
   const input = document.querySelector<HTMLInputElement>("#prepareThin");
