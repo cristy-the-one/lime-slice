@@ -5,6 +5,9 @@
  * an 0805 inductor on a hand-made land of the same fillet rules as the fixtures, and one refusal (no MLCC at 2010).
  * The no-lead family is the first speed test: QFN-16 on QFN_Lime_16_3x3_EP and the 56-pin QFN on
  * TQFN_Lime_56_8x8_EP, each warm, plus a DFN-8 and one refusal (the exposed pad inside the 0.15 mm floor).
+ * The gull-wing family builds SOIC-8 on SOIC_Lime_8 and HTSSOP-16 on HTSSOP_Lime_16_EP, plus TSSOP-8,
+ * TSSOP-16, VSSOP-8 and HVSSOP-8 on hand-made lands of the same fillet rules, and two refusals (an exposed
+ * pad in the footprint while D2 is 0, and a foot that does not clear the gauge plane).
  * LIME_KICAD_SWEEP=1 also builds every EIA size. That sweep is not what pull requests run; the nightly Platforms
  * job runs the lust sweep in mcp/kicad-parts-sweep.test.ts.
  *
@@ -18,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
-import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS } from "../src/plugins/kicad-parts.ts";
+import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS, SOIC_SPECS, SOIC_TSOP, type SoicSpec } from "../src/plugins/kicad-parts.ts";
 
 const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -45,7 +48,7 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-kicad-chip-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
-for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod", "TQFN_Lime_56_8x8_EP.kicad_mod"]) {
+for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod", "TQFN_Lime_56_8x8_EP.kicad_mod", "SOIC_Lime_8.kicad_mod", "HTSSOP_Lime_16_EP.kicad_mod"]) {
   copyFileSync(join(root, "mcp", "fixtures", "kicad", name), join(workspace, name));
 }
 
@@ -259,6 +262,101 @@ check("DFN-8: standoff is 0.02 mm", dfnReport.standoffMm === dfn.a1, dfnReport.s
 
 const tooClose = await call("recipe_run", { plugin: QFN_DFN, params: { size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0.02, A3: 0.2, D2: 1.96, E2: 1.96, K: 0.05, footprint: "QFN_Lime_16_3x3_EP.kicad_mod" } });
 check("an exposed pad inside the 0.15 mm floor is refused even when K is 0.05", tooClose.ok === false && String(tooClose.reason).includes("0.15 mm is needed (K)"), tooClose.reason);
+
+/**
+ * A hand-made gull-wing land, the same fillet goals as mcp/fixtures/kicad/generate.mjs: toe 0.40 past the tip,
+ * heel 0.20 past the inner end of the flat foot, side 0.05. The foot is JEDEC L at the 0.25 mm gauge with R1 0.10.
+ * Not from a library.
+ */
+function writeGull(row: SoicSpec): string {
+  const gauge = 0.25;
+  const ro = 0.1 + row.c;
+  const dg = gauge < ro ? Math.sqrt(ro * ro - (ro - gauge) ** 2) : ro;
+  const foot = row.l - dg;
+  const tip = row.e / 2;
+  const footInner = tip - foot;
+  const padOuter = tip + 0.4;
+  const padInner = footInner - 0.2;
+  const length = Math.round((padOuter - padInner) * 1000) / 1000;
+  const center = Math.round(((padOuter + padInner) / 2) * 1000) / 1000;
+  const width = Math.round((row.b + 0.1) * 1000) / 1000;
+  const n = row.pins / 2;
+  const at = Array.from({ length: n }, (_, i) => Math.round((i - (n - 1) / 2) * row.pitch * 1000) / 1000);
+  const pads: { n: string; x: number; y: number; w: number; h: number; rect?: boolean }[] = [];
+  for (let i = 0; i < n; i += 1) pads.push({ n: String(i + 1), x: -center, y: at[i]!, w: length, h: width });
+  for (let i = 0; i < n; i += 1) pads.push({ n: String(n + i + 1), x: center, y: at[n - 1 - i]!, w: length, h: width });
+  if (row.d2 > 0 && row.e2 > 0) pads.push({ n: String(row.pins + 1), x: 0, y: 0, w: row.e2, h: row.d2, rect: true });
+  const fmt = (value: number) => {
+    const rounded = Math.round(Math.round(value * 1e9) / 1e9 * 1000) / 1000;
+    if (Object.is(rounded, -0) || rounded === 0) return "0";
+    return String(rounded);
+  };
+  let maxX = row.e1 / 2;
+  let maxY = row.d / 2;
+  for (const pad of pads) {
+    maxX = Math.max(maxX, Math.abs(pad.x) + pad.w / 2);
+    maxY = Math.max(maxY, Math.abs(pad.y) + pad.h / 2);
+  }
+  const ceil01 = (value: number) => Math.ceil(value * 100 - 1e-9) / 100;
+  const cyX = fmt(ceil01(maxX + 0.25));
+  const cyY = fmt(ceil01(maxY + 0.25));
+  const name = `Gull_Lime_${row.size}`;
+  const lines = [
+    `(footprint "${name}"`,
+    `\t(version 20241229)`,
+    `\t(generator "hand")`,
+    `\t(layer "F.Cu")`,
+    `\t(descr "Hand-made test footprint for Lime Slice's gull-wing family: ${row.size}. Not from KiCad's libraries.")`,
+    `\t(attr smd)`,
+    `\t(fp_line (start -${cyX} -${cyY}) (end ${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} -${cyY}) (end ${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} ${cyY}) (end -${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start -${cyX} ${cyY}) (end -${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_rect (start -${fmt(row.e1 / 2)} -${fmt(row.d / 2)}) (end ${fmt(row.e1 / 2)} ${fmt(row.d / 2)}) (stroke (width 0.1) (type solid)) (fill none) (layer "F.Fab"))`,
+  ];
+  for (const pad of pads) {
+    const shape = pad.rect ? "rect" : "roundrect";
+    const ratio = pad.rect ? "" : " (roundrect_rratio 0.25)";
+    lines.push(`\t(pad "${pad.n}" smd ${shape} (at ${fmt(pad.x)} ${fmt(pad.y)}) (size ${fmt(pad.w)} ${fmt(pad.h)}) (layers "F.Cu" "F.Paste" "F.Mask")${ratio})`);
+  }
+  lines.push(`\t(model "\${KICAD9_3DMODEL_DIR}/Lime_Test.3dshapes/${name}.step"`);
+  lines.push(`\t\t(offset (xyz 0 0 0))`);
+  lines.push(`\t\t(scale (xyz 1 1 1))`);
+  lines.push(`\t\t(rotate (xyz 0 0 0))`);
+  lines.push(`\t)`);
+  lines.push(`)`);
+  writeFileSync(join(workspace, `${name}.kicad_mod`), `${lines.join("\n")}\n`);
+  return `${name}.kicad_mod`;
+}
+
+async function gull(label: string, row: SoicSpec, file: string) {
+  const ran = await call("recipe_run", { plugin: SOIC_TSOP, params: { size: row.size, footprint: file } });
+  const report = (ran.kicad ?? {}) as Report;
+  const metrics = ran.metrics as Record<string, unknown> | undefined;
+  console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
+  const parts = row.pins + 2 + (row.d2 > 0 ? 1 : 0);
+  check(`${label}: the KiCad check passes`, ran.ok === true && report.passed === true, ran.ok === true ? report : ran);
+  check(`${label}: ${parts} parts and the outline`, metrics?.parts === parts && metrics?.family === "soic_tsop" && metrics?.dims === "mixed" && metrics?.pins === row.pins, metrics);
+  const exported = await call("export", { scope: "assembly", format: "step", assembly: ran.object, name: `${label}.step` });
+  const box = extent(exported.bboxMm as Box | undefined);
+  check(`${label}: the box is E × D × A within 0.1 mm`, within(box, [row.e, row.d, row.a]), { box: exported.bboxMm, size: box, want: [row.e, row.d, row.a] });
+  const stand = report.standoffMm;
+  check(`${label}: standoff is within 0.01 mm of A1`, typeof stand === "number" && Math.abs(stand - row.a1) <= 0.01, { stand, want: row.a1 });
+}
+
+const soic8 = SOIC_SPECS.find((row) => row.size === "soic-8")!;
+const htssop = SOIC_SPECS.find((row) => row.size === "htssop-16")!;
+await gull("SOIC-8", soic8, "SOIC_Lime_8.kicad_mod");
+await gull("HTSSOP-16", htssop, "HTSSOP_Lime_16_EP.kicad_mod");
+for (const size of ["tssop-8", "tssop-16", "vssop-8", "hvssop-8"]) {
+  const row = SOIC_SPECS.find((item) => item.size === size)!;
+  await gull(size, row, writeGull(row));
+}
+
+const padOnPlain = await call("recipe_run", { plugin: SOIC_TSOP, params: { size: "custom", pins: 16, D: 5, E: 6.4, E1: 4.4, e: 0.65, b: 0.245, c: 0.15, L: 0.625, A1: 0.1, A2: 1, A: 1.1, D2: 0, E2: 0, footprint: "HTSSOP_Lime_16_EP.kicad_mod" } });
+check("an exposed pad in the footprint is refused when D2 is 0", padOnPlain.ok === false && String(padOnPlain.reason).includes("The footprint has an exposed pad (pad 17) but D2 is 0"), padOnPlain.reason);
+const shortFoot = await call("recipe_run", { plugin: SOIC_TSOP, params: { size: "custom", L: 0.2, footprint: "SOIC_Lime_8.kicad_mod" } });
+check("a foot that does not clear the gauge plane is refused", shortFoot.ok === false && String(shortFoot.reason).includes("leaves no flat foot"), shortFoot.reason);
 
 if (process.env.LIME_KICAD_SWEEP === "1") {
   for (const row of CHIP_RC_SPECS) {
