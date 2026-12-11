@@ -290,6 +290,7 @@ GUIDES.push(
       "After the export: the reply's bboxMm, minZMm and onMinZ are the file's box and seating plane, and colours says \"per solid\" when every solid carries its own colour; file_inspect {path} reads the STEP back without adding it.",
       "The window: Prepare's Check list (Model's Check opens it) has a KiCad model section with a Footprint... picker; it runs the same check.",
       "Shipped family: recipe_run {plugin:\"kicad-chip-rc\"} (Plugins panel, Built in) builds a chip resistor, capacitor or inductor, EIA 0201 to 2512, on the footprint param. Kind picks the body. Size custom reads L, W, T and the terminal band. 2010 and 2512 capacitors are refused: there is no standard MLCC thickness, so use size custom with T from the datasheet.",
+      "Shipped family: recipe_run {plugin:\"kicad-qfn-dfn\"} builds a no-lead IC (QFN, DFN, TQFN, WSON, SOT-583) on the footprint param. size qfn-16, tqfn-56, dfn-8 or sot-583 uses that outline; custom reads D, E, the pitch, the terminals and the exposed pad. D2 and E2 of 0 is no exposed pad. The exposed pad stays at least 0.15 mm from a terminal. The body is a box: the mold draft and a corner chamfer are not modelled.",
     ].join("\n"),
   },
   {

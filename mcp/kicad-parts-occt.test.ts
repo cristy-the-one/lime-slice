@@ -3,6 +3,8 @@
  *
  * Pull requests run the representative set: a 0603 resistor on R_Lime_0603, a 1206 capacitor on C_Lime_1206,
  * an 0805 inductor on a hand-made land of the same fillet rules as the fixtures, and one refusal (no MLCC at 2010).
+ * The no-lead family is the first speed test: QFN-16 on QFN_Lime_16_3x3_EP and the 56-pin QFN on
+ * TQFN_Lime_56_8x8_EP, each warm, plus a DFN-8 and one refusal (the exposed pad inside the 0.15 mm floor).
  * LIME_KICAD_SWEEP=1 also builds every EIA size. That sweep is not what pull requests run; the nightly Platforms
  * job runs the lust sweep in mcp/kicad-parts-sweep.test.ts.
  *
@@ -16,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
-import { CHIP_RC, CHIP_RC_SPECS } from "../src/plugins/kicad-parts.ts";
+import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS } from "../src/plugins/kicad-parts.ts";
 
 const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -43,7 +45,7 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-kicad-chip-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
-for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod"]) {
+for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod", "TQFN_Lime_56_8x8_EP.kicad_mod"]) {
   copyFileSync(join(root, "mcp", "fixtures", "kicad", name), join(workspace, name));
 }
 
@@ -149,6 +151,114 @@ await built("0603 resistor", { kind: "resistor", size: "0603", footprint: "R_Lim
 await built("1206 capacitor", { kind: "capacitor", size: "1206", footprint: "C_Lime_1206.kicad_mod" }, [3.2, 1.6, 1.6], 3);
 const inductor = writeChip("L_Lime_0805", 2, 1.25, 0.5);
 await built("0805 inductor", { kind: "inductor", size: "0805", footprint: inductor }, [2, 1.25, 0.5], 3);
+
+/** A hand-made 8-lead DFN, the same fillet goals as mcp/fixtures/kicad/generate.mjs. Body 3 mm across by 2 mm along the rows. Not from a library. */
+function writeDfn(): string {
+  const bodyX = 3;
+  const bodyY = 2;
+  const half = bodyX / 2;
+  const padOuter = half + 0.3;
+  const padInner = half - 0.4 - 0.05;
+  const length = Math.round((padOuter - padInner) * 1000) / 1000;
+  const center = Math.round(((padOuter + padInner) / 2) * 1000) / 1000;
+  const width = 0.25;
+  const n = 4;
+  const pitch = 0.5;
+  const at = Array.from({ length: n }, (_, i) => Math.round((i - (n - 1) / 2) * pitch * 1000) / 1000);
+  const pads: { n: string; x: number; y: number; w: number; h: number; rect?: boolean }[] = [];
+  for (let i = 0; i < n; i += 1) pads.push({ n: String(i + 1), x: -center, y: at[i]!, w: length, h: width });
+  for (let i = 0; i < n; i += 1) pads.push({ n: String(n + i + 1), x: center, y: at[n - 1 - i]!, w: length, h: width });
+  pads.push({ n: "9", x: 0, y: 0, w: 1.7, h: 1.5, rect: true });
+  const fmt = (value: number) => {
+    const rounded = Math.round(Math.round(value * 1e9) / 1e9 * 1000) / 1000;
+    if (Object.is(rounded, -0) || rounded === 0) return "0";
+    return String(rounded);
+  };
+  let maxX = bodyX / 2;
+  let maxY = bodyY / 2;
+  for (const pad of pads) {
+    maxX = Math.max(maxX, Math.abs(pad.x) + pad.w / 2);
+    maxY = Math.max(maxY, Math.abs(pad.y) + pad.h / 2);
+  }
+  const ceil01 = (value: number) => Math.ceil(value * 100 - 1e-9) / 100;
+  const cyX = fmt(ceil01(maxX + 0.25));
+  const cyY = fmt(ceil01(maxY + 0.25));
+  const name = "DFN_Lime_8_2x3_EP";
+  const lines = [
+    `(footprint "${name}"`,
+    `\t(version 20241229)`,
+    `\t(generator "hand")`,
+    `\t(layer "F.Cu")`,
+    `\t(descr "Hand-made test footprint for Lime Slice's DFN family: 8-lead 2 by 3 mm. Not from KiCad's libraries.")`,
+    `\t(attr smd)`,
+    `\t(fp_line (start -${cyX} -${cyY}) (end ${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} -${cyY}) (end ${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} ${cyY}) (end -${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start -${cyX} ${cyY}) (end -${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_rect (start -${fmt(bodyX / 2)} -${fmt(bodyY / 2)}) (end ${fmt(bodyX / 2)} ${fmt(bodyY / 2)}) (stroke (width 0.1) (type solid)) (fill none) (layer "F.Fab"))`,
+  ];
+  for (const pad of pads) {
+    const shape = pad.rect ? "rect" : "roundrect";
+    const ratio = pad.rect ? "" : " (roundrect_rratio 0.25)";
+    lines.push(`\t(pad "${pad.n}" smd ${shape} (at ${fmt(pad.x)} ${fmt(pad.y)}) (size ${fmt(pad.w)} ${fmt(pad.h)}) (layers "F.Cu" "F.Paste" "F.Mask")${ratio})`);
+  }
+  lines.push(`\t(model "\${KICAD9_3DMODEL_DIR}/Lime_Test.3dshapes/${name}.step"`);
+  lines.push(`\t\t(offset (xyz 0 0 0))`);
+  lines.push(`\t\t(scale (xyz 1 1 1))`);
+  lines.push(`\t\t(rotate (xyz 0 0 0))`);
+  lines.push(`\t)`);
+  lines.push(`)`);
+  writeFileSync(join(workspace, `${name}.kicad_mod`), `${lines.join("\n")}\n`);
+  return `${name}.kicad_mod`;
+}
+
+const MCP_LIMIT_MS = 10_000;
+const APP_LIMIT_MS = 30_000;
+
+/** Three runs. The first pays for the build; the warm time is the quicker of the next two. */
+async function timed(label: string, params: Record<string, unknown>, wantBox: [number, number, number], parts: number, calls: number, standoff: number) {
+  const runs: { calls: number; buildMs: number; runMs: number }[] = [];
+  let last: Record<string, unknown> = {};
+  for (let i = 0; i < 3; i += 1) {
+    const ran = await call("recipe_run", { plugin: QFN_DFN, params });
+    last = ran;
+    runs.push({ calls: Number(ran.calls), buildMs: Number(ran.buildMs), runMs: Number(ran.runMs) });
+  }
+  const report = (last.kicad ?? {}) as Report;
+  const metrics = last.metrics as Record<string, unknown> | undefined;
+  const warm = Math.min(runs[1]!.runMs, runs[2]!.runMs);
+  const line = `SPEED ${label}: calls ${runs[2]!.calls}, buildMs ${runs.map((run) => run.buildMs).join("/")}, runMs ${runs.map((run) => run.runMs).join("/")}, warm runMs ${warm} (limits ${MCP_LIMIT_MS} ms MCP, ${APP_LIMIT_MS} ms app)`;
+  console.log(line);
+  check(`${label}: the KiCad check passes`, last.ok === true && report.passed === true, last.ok === true ? report : last);
+  check(`${label}: ${parts} parts and the cited outline`, metrics?.parts === parts && metrics?.family === "qfn_dfn" && metrics?.dims === "cited", metrics);
+  check(`${label}: ${calls} calls`, runs.every((run) => run.calls === calls), runs);
+  check(`${label}: warm build is under the 10 s MCP limit and the 30 s app limit`, warm < MCP_LIMIT_MS && warm < APP_LIMIT_MS, line);
+  const exported = await call("export", { scope: "assembly", format: "step", assembly: last.object, name: `${label}.step` });
+  const box = extent(exported.bboxMm as Box | undefined);
+  check(`${label}: the box is within 0.1 mm`, within(box, wantBox), { box: exported.bboxMm, size: box, want: wantBox });
+  const stand = report.standoffMm;
+  check(`${label}: standoff is ${standoff} mm`, stand === standoff, stand);
+}
+
+const qfn16 = QFN_SPECS.find((row) => row.size === "qfn-16")!;
+const tqfn = QFN_SPECS.find((row) => row.size === "tqfn-56")!;
+const dfn = QFN_SPECS.find((row) => row.size === "dfn-8")!;
+await timed("QFN-16", { size: "qfn-16", footprint: "QFN_Lime_16_3x3_EP.kicad_mod" }, [qfn16.e, qfn16.d, qfn16.a], qfn16.pins + 3, 7 + 2 * qfn16.pins + 2, qfn16.a1);
+await timed("TQFN-56", { size: "tqfn-56", footprint: "TQFN_Lime_56_8x8_EP.kicad_mod" }, [tqfn.e, tqfn.d, tqfn.a], tqfn.pins + 3, 7 + 2 * tqfn.pins + 2, tqfn.a1);
+
+const dfnFile = writeDfn();
+const dfnRun = await call("recipe_run", { plugin: QFN_DFN, params: { size: "dfn-8", footprint: dfnFile } });
+const dfnReport = (dfnRun.kicad ?? {}) as Report;
+const dfnMetrics = dfnRun.metrics as Record<string, unknown> | undefined;
+console.log(`DFN-8: ${JSON.stringify(dfnRun.ok === true ? dfnReport.verdict : dfnRun.reason ?? dfnRun)}`);
+check("DFN-8: the KiCad check passes", dfnRun.ok === true && dfnReport.passed === true, dfnRun.ok === true ? dfnReport : dfnRun);
+check("DFN-8: 11 parts, a dual outline", dfnMetrics?.parts === dfn.pins + 3 && dfnMetrics?.pattern === "dual" && dfnMetrics?.dims === "cited", dfnMetrics);
+const dfnExport = await call("export", { scope: "assembly", format: "step", assembly: dfnRun.object, name: "DFN-8.step" });
+check("DFN-8: the box is 3 by 2 by A within 0.1 mm", within(extent(dfnExport.bboxMm as Box | undefined), [dfn.e, dfn.d, dfn.a]), { box: dfnExport.bboxMm, want: [dfn.e, dfn.d, dfn.a] });
+check("DFN-8: standoff is 0.02 mm", dfnReport.standoffMm === dfn.a1, dfnReport.standoffMm);
+
+const tooClose = await call("recipe_run", { plugin: QFN_DFN, params: { size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0.02, A3: 0.2, D2: 1.96, E2: 1.96, K: 0.05, footprint: "QFN_Lime_16_3x3_EP.kicad_mod" } });
+check("an exposed pad inside the 0.15 mm floor is refused even when K is 0.05", tooClose.ok === false && String(tooClose.reason).includes("0.15 mm is needed (K)"), tooClose.reason);
 
 if (process.env.LIME_KICAD_SWEEP === "1") {
   for (const row of CHIP_RC_SPECS) {
