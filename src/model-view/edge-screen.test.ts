@@ -139,5 +139,21 @@ for (const [label, position, near, section] of [
   }
 }
 
+// Mixed buckets: a long edge, a short edge at a negative cell boundary and a wrapped cell.
+// The first input wins ties even when it is visited last. Reprojection must discard all old links.
+{
+  const edges = Array.from({ length: 2100 }, (_, id) => ({ id, points: [2048, 0, 0, 2050, 0, 0] }));
+  edges[0]!.points = [-32, 0, 0, 0, 0, 0];
+  edges[1]!.points = [-500, 0, 0, 500, 0, 0];
+  edges[2]!.points = edges[0]!.points;
+  const project = (p: ArrayLike<number>, at: number, out: Float64Array) => out.set([p[at]!, p[at + 1]!, 0]);
+  const held = projectEdges(edges, null, project, null);
+  for (let i = 0; i < 3; i++) check("boundary tie respects input order", nearestEdge(held, -32, 8, 8) === 0);
+  check("long segment away from midpoint", nearestEdge(held, 450, 0, 0) === 1);
+  check("wrapped bucket retains first edge", nearestEdge(held, 2048, 0, 0) === 3);
+  projectEdges(edges, new Set([0, 1, 2]), project, null, held);
+  for (let i = 0; i < 2; i++) check("seams gone after reuse", nearestEdge(held, -32, 0, 8) === null);
+}
+
 if (failed) process.exit(1);
 console.log("edge-screen tests passed");

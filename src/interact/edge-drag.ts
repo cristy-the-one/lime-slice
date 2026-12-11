@@ -6,6 +6,7 @@
  * The kernel's `maxMm` clamps the radius. No new kernel op: the drag builds a fillet or a chamfer.
  */
 
+import { boxCandidates, type RayTree } from "../model-view/ray-tree.ts";
 import { dragAxis, type Ray } from "./drag-axis.ts";
 import type { Vec3 } from "../model-blend.ts";
 import { faceTable } from "./face-table.ts";
@@ -135,7 +136,7 @@ export function edgeIsSmooth(positions: ArrayLike<number>, triangles: ArrayLike<
  * point where the faces meet flat is left out: the blend has no corner there. Read once per edge, when its ghost is
  * first drawn, so the drag only rebuilds the strip.
  */
-export function edgeSides(positions: ArrayLike<number>, triangles: ArrayLike<number>, points: ArrayLike<number>): BlendSide[] {
+export function edgeSides(positions: ArrayLike<number>, triangles: ArrayLike<number>, points: ArrayLike<number>, tree?: RayTree): BlendSide[] {
   const samples: Vec3[] = [];
   for (let i = 0; i + 2 < points.length; i += 3) {
     const point: Vec3 = [points[i]!, points[i + 1]!, points[i + 2]!];
@@ -157,7 +158,11 @@ export function edgeSides(positions: ArrayLike<number>, triangles: ArrayLike<num
   }
   const touching: { normal: Vec3; centre: Vec3 }[][] = samples.map(() => []);
   const count = Math.min(triangles.length, Math.floor(positions.length / 9));
-  for (let tri = 0; tri < count; tri += 1) {
+  const candidates = tree ? boxCandidates(tree, lo, hi) : null;
+  const limit = candidates?.length ?? count;
+  for (let i = 0; i < limit; i++) {
+    const tri = candidates ? candidates[i]! : i;
+    if (tri >= count) break;
     const base = tri * 9;
     const a: Vec3 = [positions[base]!, positions[base + 1]!, positions[base + 2]!];
     const b: Vec3 = [positions[base + 3]!, positions[base + 4]!, positions[base + 5]!];

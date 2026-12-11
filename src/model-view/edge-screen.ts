@@ -72,7 +72,30 @@ export function projectEdges(
     }
   }
   held.count = count;
+  grids.delete(held);
   return held;
+}
+
+// A short segment belongs to the cell of its midpoint. A hit can be at most half a cell
+// away from that midpoint on either axis, plus the pick radius. Long lines go in a separate
+// list. Wrap the grid so zooming far into a part never allocates a viewport-sized table.
+// Collisions only add candidates: every candidate still gets the original distance test.
+const CELL = 32, SIDE = 64, LONG = SIDE * SIDE;
+const bucket = (x: number, y: number) => (y & (SIDE - 1)) * SIDE + (x & (SIDE - 1));
+interface Grid { heads: Int32Array; next: Int32Array }
+const grids = new WeakMap<ScreenEdges, Grid | null>();
+
+function indexEdges({ count, xy }: ScreenEdges): Grid {
+  const heads = new Int32Array(LONG + 1).fill(-1), next = new Int32Array(count);
+  for (let s = 0; s < count; s++) {
+    const at = s * 4;
+    const ax = xy[at]!, ay = xy[at + 1]!, bx = xy[at + 2]!, by = xy[at + 3]!;
+    const cell = Math.abs(ax - bx) <= CELL && Math.abs(ay - by) <= CELL
+      ? bucket(Math.floor((ax + bx) / (2 * CELL)), Math.floor((ay + by) / (2 * CELL))) : LONG;
+    next[s] = heads[cell]!;
+    heads[cell] = s;
+  }
+  return { heads, next };
 }
 
 /** The edge of the segment nearest the pointer within `reach` pixels, the first listed of equals; null when none is. */
@@ -82,15 +105,39 @@ export function nearestEdge(held: ScreenEdges, px: number, py: number, reach: nu
   const far = reach + 1;
   let best = -1;
   let bestDistance = Infinity;
-  for (let s = 0; s < count; s += 1) {
+  const test = (s: number) => {
     const at = s * 4;
     const ax = xy[at]!, ay = xy[at + 1]!, bx = xy[at + 2]!, by = xy[at + 3]!;
-    if (ax < bx ? px < ax - far || px > bx + far : px < bx - far || px > ax + far) continue;
-    if (ay < by ? py < ay - far || py > by + far : py < by - far || py > ay + far) continue;
+    if (ax < bx ? px < ax - far || px > bx + far : px < bx - far || px > ax + far) return;
+    if (ay < by ? py < ay - far || py > by + far : py < by - far || py > ay + far) return;
     const distance = segmentDistance(px, py, ax, ay, bx, by);
-    if (distance <= reach && distance < bestDistance) {
+    if (distance <= reach && (distance < bestDistance || (distance === bestDistance && s < best))) {
       best = s;
       bestDistance = distance;
+    }
+  };
+  // During an orbit each projection may be queried just once. Build only on its second use.
+  let grid: Grid | null | undefined;
+  if (count >= 2048 && reach >= 0 && reach <= CELL && Number.isFinite(px) && Number.isFinite(py)) {
+    grid = grids.get(held);
+    if (grid === undefined) grids.set(held, null);
+    else if (grid === null) {
+      grid = indexEdges(held);
+      grids.set(held, grid);
+    }
+  }
+  if (!grid) {
+    for (let s = 0; s < count; s++) test(s);
+  } else {
+    const { heads, next } = grid;
+    const visit = (cell: number) => {
+      for (let s = heads[cell]!; s >= 0; s = next[s]!) test(s);
+    };
+    visit(LONG);
+    const x = Math.floor(px / CELL), y = Math.floor(py / CELL);
+    const radius = Math.ceil((far + CELL / 2) / CELL);
+    for (let j = -radius; j <= radius; j++) {
+      for (let i = -radius; i <= radius; i++) visit(bucket(x + i, y + j));
     }
   }
   return best < 0 ? null : edge[best]!;

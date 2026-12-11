@@ -26,6 +26,11 @@ const LEAF = 8;
 
 const trees = new WeakMap<Float32Array, RayTree>();
 
+/** Single-edge previews can use a tree left by face picking without paying to build one. */
+export function cachedRayTree(positions: Float32Array): RayTree | undefined {
+  return trees.get(positions);
+}
+
 /** The tree of `positions` (nine numbers a triangle), built on first use. */
 export function rayTreeOf(positions: Float32Array): RayTree {
   const known = trees.get(positions);
@@ -190,4 +195,24 @@ export function rayCandidates(tree: RayTree, ox: number, oy: number, oz: number,
     for (let i = start[node]!; i < end[node]!; i += 1) out.push(order[i]!);
   }
   return out.sort((p, q) => p - q);
+}
+
+/** Reuse the picking tree for local blend previews. Return null for wide queries where
+ * a linear pass is cheaper than sorting candidates back into the mesh's original order. */
+export function boxCandidates(tree: RayTree, lo: readonly number[], hi: readonly number[]): number[] | null {
+  if (!tree.nodes) return [];
+  const { boxes, left, right, order, start, end } = tree;
+  const todo = [0], out: number[] = [];
+  while (todo.length) {
+    const node = todo.pop()!, b = node * 6;
+    if (boxes[b]! > hi[0]! || boxes[b + 3]! < lo[0]!
+      || boxes[b + 1]! > hi[1]! || boxes[b + 4]! < lo[1]!
+      || boxes[b + 2]! > hi[2]! || boxes[b + 5]! < lo[2]!) continue;
+    if (left[node]! >= 0) todo.push(left[node]!, right[node]!);
+    else {
+      for (let i = start[node]!; i < end[node]!; i++) out.push(order[i]!);
+      if (out.length * 4 > order.length) return null;
+    }
+  }
+  return out.sort((a, b) => a - b);
 }

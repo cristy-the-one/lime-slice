@@ -1,4 +1,5 @@
 /** Ghost previews: dry-run shapes, primitive and edge-blend ghosts, and their materials. */
+import { cachedRayTree, rayTreeOf, type RayTree } from "./ray-tree.ts";
 import * as THREE from "three";
 import { type BlendSide, blendGhost } from "../interact/ghosts";
 import type { ModelGhost, ModelSolid } from "./types";
@@ -86,13 +87,13 @@ export function installGhost(ctx: ViewCtx): void {
   /** Each edge's points with their two faces, read once per solid: the drag only rebuilds the strip. */
   const blendSides = new WeakMap<object, Map<number, BlendSide[]>>();
 
-  function sidesOf(shape: ModelSolid, edgeId: number): BlendSide[] {
+  function sidesOf(shape: ModelSolid, edgeId: number, tree?: RayTree): BlendSide[] {
     let known = blendSides.get(shape);
     if (!known) blendSides.set(shape, (known = new Map()));
     let sides = known.get(edgeId);
     if (!sides) {
-      const edge = shape.edges.find((item) => item.id === edgeId);
-      sides = edge ? edgeSides(shape.positions, shape.triangles, edge.points) : [];
+      const edge = shape.edges[edgeId]?.id === edgeId ? shape.edges[edgeId] : shape.edges.find((item) => item.id === edgeId);
+      sides = edge ? edgeSides(shape.positions, shape.triangles, edge.points, tree) : [];
       known.set(edgeId, sides);
     }
     return sides;
@@ -518,8 +519,11 @@ export function installGhost(ctx: ViewCtx): void {
     }
     if (current.kind === "blend") {
       if (!(current.radius > 0)) return;
+      // A cold tree costs several linear scans. Build it only for a batch, or reuse a warm one.
+      const tree = current.edges.length >= 8 && ctx.solid.triangles.length >= 2048
+        ? rayTreeOf(ctx.solid.positions) : cachedRayTree(ctx.solid.positions);
       for (const edgeId of current.edges) {
-        const soup = blendGhost(sidesOf(ctx.solid, edgeId), current.radius, current.chamfer === true);
+        const soup = blendGhost(sidesOf(ctx.solid, edgeId, tree), current.radius, current.chamfer === true);
         if (soup.length < 9) continue;
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.BufferAttribute(soup, 3));
