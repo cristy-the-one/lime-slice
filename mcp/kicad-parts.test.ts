@@ -349,7 +349,7 @@ if (!record) {
   const shipped = parsePlugin(SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${QFN_DFN}`))!);
   check("kicad-qfn-dfn declares the parameters its header lists, before its first call", qfnDescribed.ok && qfnDescribed.described?.readObject === false && !("reason" in shipped) && JSON.stringify(shipped.header.params) === JSON.stringify(qfnParams), { describe: qfnParams, header: "reason" in shipped ? shipped.reason : shipped.header.params });
   const byName = Object.fromEntries(qfnParams.map((param) => [String(param.name), param]));
-  const num = (name: string) => byName[name] as { kind?: string; default?: number; min?: number; source?: string; tolerance?: number[]; estimated?: boolean; help?: string };
+  const num = (name: string) => byName[name] as { kind?: string; default?: number; source?: string; tolerance?: number[]; estimated?: boolean; help?: string; min?: number; max?: number };
   const has = (value: string | undefined, token: string) => value?.includes(token) === true;
   check("D and E cite the QFN-16 nominal", num("D").default === 3 && num("E").default === 3 && has(num("D").source, "Microchip C04-142A") && JSON.stringify(num("D").tolerance) === JSON.stringify([-0.1, 0.1]));
   check("L is TI's midpoint 0.40 and b is the printed 0.25", num("L").default === 0.4 && has(num("L").source, "mid of 0.30–0.50") && has(num("L").source, "TI RGT0016C") && JSON.stringify(num("L").tolerance) === JSON.stringify([-0.1, 0.1]) && num("b").default === 0.25 && JSON.stringify(num("b").tolerance) === JSON.stringify([-0.07, 0.05]));

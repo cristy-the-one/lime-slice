@@ -469,7 +469,7 @@ the angle is needed in the model's frame.
 | Check | What it reads | Needs the footprint |
 |---|---|---|
 | (a) **units are mm** | Lime's model is always mm; for a written file, the export reply and `file_inspect` give the file's units. | no |
-| (b) **the seating plane** | SMD: the lowest point of the lead solids is z = 0 (within 0.01 mm). THT: the leads go below 0, and nothing but leads does. With a footprint, the lead solids are the ones over a pad; without one, the whole model's lowest point. | no |
+| (b) **the seating plane** | SMD: the lowest point of the lead solids is z = 0 (within 0.01 mm). THT: the leads go below 0, and nothing but leads does. The lead solids are the parts named after a pad (`Pin N`, `Lead N`, `Pad N`) when those names cover every numbered lead pad; otherwise, with a footprint, the ones over a pad, and without one, the whole model's lowest point. A part that is no lead may touch z = 0 (a body flush with its terminals) but never go below it. | no |
 | (c) **a lead on every pad** | SMD: every pad at (x, y) has a lead foot overlapping (x, −y) at z = 0 (the section 0.01 mm above the plane), with its overhang past the pad in mm. THT: a lead crosses z = 0 inside each plated hole's circle. Also listed: feet on no pad, pads with no foot. This is the check that catches a 90° turn. | yes, or typed pads |
 | (d) **the origin is the anchor** | Follows from (c), since pads are given relative to the anchor. When (c) fails, the check tries the model moved by the mean offset of feet to pads, and turned by 90°, 180° and 270° about Z; when one of those matches, it says which call fixes it: "The model matches the pads turned 90° about Z: model_place {object:\"Base\", turnZ:-90} on the assembly's root." Without a footprint, SMD reports the X/Y box centre against 0, 0 as a hint only (R4 allows exceptions). | yes, for a verdict |
 | (e) **every solid has a real colour** | In Lime: every part has a stored colour, not the palette (D3). For a written file: every solid has its own `STYLED_ITEM` colour (R11). | no |
@@ -479,6 +479,14 @@ the angle is needed in the model's frame.
 | pin 1 | When a part is named after a pad (`Pin 1`, `Lead 1`), it is checked to lie over that pad. Otherwise pin 1 is the footprint's business (R9), not the model's. | yes |
 
 Without a footprint and without typed pads, only (a), (b), (e) and the standoff are checked, and the reply says so.
+
+2026-12-11, **leads by name**: when the parts named after pads (`Pin N`, `Lead N`, `Pad N`, the rule the pin rows use)
+cover every numbered SMD or plated pad of the footprint or typed pads, the exposed pad included, those parts are the leads and no other part is, even one on the seating plane; the feet of (c) are cut from them
+only. A leadless package (QFN, DFN) whose body is flush with its terminals (A1 = 0) then passes, with standoff 0 mm.
+Otherwise (no part so named, only some pads named, or no pads at all) the leads are found by height as before, so a
+model that names only `Pin 1` is judged as it was. The verdict ends with which way: "leads by name: 17 parts named
+after pads", "leads by height", or "leads by height (1 of 17 pads has a part named after it)"; `seating.leadsFrom` is
+`name` or `height`, and `seating.leadsFromWhy` gives that reason.
 
 The reply ends in a verdict line: "KiCad model (SMD, footprint SW_Tactile.kicad_mod): seating plane at z = 0; 4 feet on
 4 pads, largest overhang 0.15 mm (Lead 3); origin at the anchor; every part coloured; inside the courtyard by 0.21 mm;
