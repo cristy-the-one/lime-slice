@@ -11,6 +11,9 @@
  * The SOT-23 family builds SOT-23-5 on SOT23_Lime_5, plus SOT-23-3 and SOT-23-6 on hand-made lands of the
  * same fillet rules, and one refusal (the 5-pin footprint read as SOT-23-3). SOT-23-5 and SOT-23-3 also
  * build on lands 0.3 mm in from the lead tips; the same lands shifted 0.05 mm are refused (R4).
+ * The quad gull-wing family is the last speed test: LQFP-64 on LQFP_Lime_64_10x10, warm, against the 10 s
+ * MCP limit and the 30 s app limit, with the solid top at A1 + A2 and no solid overlap of the body. LQFP-48
+ * and LQFP-100 are built on hand-made lands, plus an exposed pad and the refusals.
  * LIME_KICAD_SWEEP=1 also builds every EIA size. That sweep is not what pull requests run; the nightly Platforms
  * job runs the lust sweep in mcp/kicad-parts-sweep.test.ts.
  *
@@ -24,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
-import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
+import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, type QfpSpec, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
 
 const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -51,7 +54,7 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-kicad-chip-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
-for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod", "TQFN_Lime_56_8x8_EP.kicad_mod", "SOIC_Lime_8.kicad_mod", "HTSSOP_Lime_16_EP.kicad_mod", "SOT23_Lime_5.kicad_mod"]) {
+for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod", "TQFN_Lime_56_8x8_EP.kicad_mod", "SOIC_Lime_8.kicad_mod", "HTSSOP_Lime_16_EP.kicad_mod", "SOT23_Lime_5.kicad_mod", "LQFP_Lime_64_10x10.kicad_mod"]) {
   copyFileSync(join(root, "mcp", "fixtures", "kicad", name), join(workspace, name));
 }
 
@@ -597,6 +600,172 @@ for (const size of ["sot-23-5", "sot-23-3"]) {
 
 const wrongVariant = await call("recipe_run", { plugin: SOT23, params: { size: "sot-23-3", footprint: "SOT23_Lime_5.kicad_mod" } });
 check("a 5-pin footprint read as SOT-23-3 is refused", wrongVariant.ok === false && String(wrongVariant.reason).includes("SOT-23-3 pad 2 is at the left") && String(wrongVariant.reason).includes("Check the variant."), wrongVariant.reason);
+
+/**
+ * A hand-made quad gull-wing land. The foot is JEDEC L at the 0.25 mm gauge with the family's R1 of 0.08.
+ * Toe 0.40 past the tip, heel 0.20 past the inner end of the flat foot, side 0.04 on a 0.50 mm pitch.
+ * Not from a library.
+ */
+function writeQuad(row: QfpSpec, ep?: { d2: number; e2: number }): string {
+  const gauge = 0.25;
+  const ro = 0.08 + row.c;
+  const dg = gauge < ro ? Math.sqrt(ro * ro - (ro - gauge) ** 2) : ro;
+  const foot = row.l - dg;
+  const side = 0.04;
+  const width = Math.round((row.b + 2 * side) * 1000) / 1000;
+  const per = row.pins / 4;
+  const off = (i: number) => Math.round((i - (per - 1) / 2) * row.pitch * 1000) / 1000;
+  const land = (span: number) => {
+    const tip = span / 2;
+    const padOuter = tip + 0.4;
+    const padInner = tip - foot - 0.2;
+    return {
+      length: Math.round((padOuter - padInner) * 1000) / 1000,
+      center: Math.round(((padOuter + padInner) / 2) * 1000) / 1000,
+    };
+  };
+  const alongX = land(row.e);
+  const alongY = land(row.d);
+  const pads: { n: string; x: number; y: number; w: number; h: number; rect?: boolean }[] = [];
+  let count = 0;
+  const push = (x: number, y: number, w: number, h: number, rect = false) => pads.push({ n: String(++count), x, y, w, h, rect });
+  for (let i = 0; i < per; i += 1) push(-alongX.center, off(i), alongX.length, width);
+  for (let i = 0; i < per; i += 1) push(off(i), alongY.center, width, alongY.length);
+  for (let i = 0; i < per; i += 1) push(alongX.center, -off(i), alongX.length, width);
+  for (let i = 0; i < per; i += 1) push(-off(i), -alongY.center, width, alongY.length);
+  if (ep) push(0, 0, ep.e2, ep.d2, true);
+  const fmt = (value: number) => {
+    const rounded = Math.round(Math.round(value * 1e9) / 1e9 * 1000) / 1000;
+    if (Object.is(rounded, -0) || rounded === 0) return "0";
+    return String(rounded);
+  };
+  let maxX = row.e1 / 2;
+  let maxY = row.d1 / 2;
+  for (const pad of pads) {
+    maxX = Math.max(maxX, Math.abs(pad.x) + pad.w / 2);
+    maxY = Math.max(maxY, Math.abs(pad.y) + pad.h / 2);
+  }
+  const ceil01 = (value: number) => Math.ceil(value * 100 - 1e-9) / 100;
+  const cyX = fmt(ceil01(maxX + 0.25));
+  const cyY = fmt(ceil01(maxY + 0.25));
+  const name = ep ? `Qfp_Lime_${row.size}_EP` : `Qfp_Lime_${row.size}`;
+  const lines = [
+    `(footprint "${name}"`,
+    `\t(version 20241229)`,
+    `\t(generator "hand")`,
+    `\t(layer "F.Cu")`,
+    `\t(descr "Hand-made test footprint for Lime Slice's LQFP family: ${row.size}. Not from KiCad's libraries.")`,
+    `\t(attr smd)`,
+    `\t(fp_line (start -${cyX} -${cyY}) (end ${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} -${cyY}) (end ${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} ${cyY}) (end -${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start -${cyX} ${cyY}) (end -${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_rect (start -${fmt(row.e1 / 2)} -${fmt(row.d1 / 2)}) (end ${fmt(row.e1 / 2)} ${fmt(row.d1 / 2)}) (stroke (width 0.1) (type solid)) (fill none) (layer "F.Fab"))`,
+  ];
+  for (const pad of pads) {
+    const shape = pad.rect ? "rect" : "roundrect";
+    const ratio = pad.rect ? "" : " (roundrect_rratio 0.25)";
+    lines.push(`\t(pad "${pad.n}" smd ${shape} (at ${fmt(pad.x)} ${fmt(pad.y)}) (size ${fmt(pad.w)} ${fmt(pad.h)}) (layers "F.Cu" "F.Paste" "F.Mask")${ratio})`);
+  }
+  lines.push(`\t(model "\${KICAD9_3DMODEL_DIR}/Lime_Test.3dshapes/${name}.step"`);
+  lines.push(`\t\t(offset (xyz 0 0 0))`);
+  lines.push(`\t\t(scale (xyz 1 1 1))`);
+  lines.push(`\t\t(rotate (xyz 0 0 0))`);
+  lines.push(`\t)`);
+  lines.push(`)`);
+  writeFileSync(join(workspace, `${name}.kicad_mod`), `${lines.join("\n")}\n`);
+  return `${name}.kicad_mod`;
+}
+
+/** Three runs. The first pays for the build; the warm time is the quicker of the next two. */
+async function timedQfp(label: string, params: Record<string, unknown>, row: QfpSpec, calls: number) {
+  const runs: { calls: number; buildMs: number; runMs: number }[] = [];
+  let last: Record<string, unknown> = {};
+  for (let i = 0; i < 3; i += 1) {
+    const ran = await call("recipe_run", { plugin: QFP, params });
+    last = ran;
+    runs.push({ calls: Number(ran.calls), buildMs: Number(ran.buildMs), runMs: Number(ran.runMs) });
+  }
+  const report = (last.kicad ?? {}) as Report;
+  const metrics = last.metrics as Record<string, unknown> | undefined;
+  const warm = Math.min(runs[1]!.runMs, runs[2]!.runMs);
+  const line = `SPEED ${label}: calls ${runs[2]!.calls}, buildMs ${runs.map((run) => run.buildMs).join("/")}, runMs ${runs.map((run) => run.runMs).join("/")}, warm runMs ${warm} (limits ${MCP_LIMIT_MS} ms MCP, ${APP_LIMIT_MS} ms app)`;
+  console.log(line);
+  const parts = row.pins + 2;
+  check(`${label}: the KiCad check passes`, last.ok === true && report.passed === true, last.ok === true ? report : last);
+  check(`${label}: ${parts} parts and the outline`, metrics?.parts === parts && metrics?.family === "qfp" && metrics?.dims === "mixed" && metrics?.pins === row.pins, metrics);
+  check(`${label}: ${calls} calls`, runs.every((run) => run.calls === calls), runs);
+  check(`${label}: warm build is under the 10 s MCP limit and the 30 s app limit`, warm < MCP_LIMIT_MS && warm < APP_LIMIT_MS, line);
+  const exported = await call("export", { scope: "assembly", format: "step", assembly: last.object, name: `${label}.step` });
+  const box = extent(exported.bboxMm as Box | undefined);
+  check(`${label}: the box is E × D × A within 0.1 mm`, within(box, [row.e, row.d, row.a]), { box: exported.bboxMm, size: box, want: [row.e, row.d, row.a] });
+  const stand = report.standoffMm;
+  check(`${label}: standoff is within 0.01 mm of A1`, typeof stand === "number" && Math.abs(stand - row.a1) <= 0.01, { stand, want: row.a1 });
+  const saved = await call("project_save", { name: `${label}.lime` });
+  const project = saved.ok === true ? JSON.parse(readFileSync(join(workspace, `${label}.lime`), "utf8")) as { objects?: { id?: string; frame?: string; modelPose?: { t?: number[] } }[] } : {};
+  const poseOf = new Map((project.objects ?? []).map((obj) => [obj.id, obj]));
+  const written = (Array.isArray(exported.parts) ? exported.parts : []) as { object?: string; name?: string }[];
+  let top = Number.NEGATIVE_INFINITY;
+  for (const part of written) {
+    if ((part.name !== "Body" && part.name !== "Pin 1 mark") || !part.object) continue;
+    const described = await call("model_describe", { object: part.object, limit: 0 });
+    const local = (described.bounds as { max?: number[] } | undefined)?.max?.[2];
+    if (typeof local !== "number") { top = Number.NaN; break; }
+    const pose = poseOf.get(part.object);
+    const lifted = described.frame === "part" ? (pose?.modelPose?.t?.[2] ?? 0) + local : local;
+    top = Math.max(top, lifted);
+  }
+  const wantTop = row.a1 + row.a2;
+  check(`${label}: the box top is A1 + A2 within 0.001 mm`, Number.isFinite(top) && Math.abs(top - wantTop) <= 0.001, { top, wantTop, export: exported.bboxMm });
+  const overlap = await call("model_check", { object: last.object, interference: true, exact: true });
+  const pairs = (overlap.pairs ?? []) as { names?: string[]; verdict?: string; nested?: boolean; volumeMm3?: number }[];
+  const intoBody = pairs.filter((pair) => (pair.names ?? []).includes("Body") && (pair.verdict === "crossing" || pair.nested === true));
+  check(`${label}: no solid overlaps the body`, overlap.ok === true && intoBody.length === 0, { reason: overlap.reason, intoBody });
+  return { warm, calls: runs[2]!.calls, line };
+}
+
+const lqfp64 = QFP_SPECS.find((row) => row.size === "lqfp-64")!;
+const lqfpSpeed = await timedQfp("LQFP-64", { size: "lqfp-64", footprint: "LQFP_Lime_64_10x10.kicad_mod" }, lqfp64, 7 + 3 * lqfp64.pins);
+console.log(`LQFP-64 warm MCP calls ${lqfpSpeed.calls}, warm wall time ${lqfpSpeed.warm} ms`);
+
+async function qfpOutline(label: string, row: QfpSpec, file: string, extra: Record<string, unknown> = {}) {
+  const ran = await call("recipe_run", { plugin: QFP, params: { size: row.size, footprint: file, ...extra } });
+  const report = (ran.kicad ?? {}) as Report;
+  const metrics = ran.metrics as Record<string, unknown> | undefined;
+  console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
+  const ep = Number(extra.D2 ?? row.d2) > 0 ? 1 : 0;
+  const parts = row.pins + 2 + ep;
+  check(`${label}: the KiCad check passes`, ran.ok === true && report.passed === true, ran.ok === true ? report : ran);
+  check(`${label}: ${parts} parts and the outline`, metrics?.parts === parts && metrics?.family === "qfp" && metrics?.pins === row.pins, metrics);
+  const exported = await call("export", { scope: "assembly", format: "step", assembly: ran.object, name: `${label}.step` });
+  const box = extent(exported.bboxMm as Box | undefined);
+  const spanE = Number(extra.E ?? row.e);
+  const spanD = Number(extra.D ?? row.d);
+  const height = Number(extra.A ?? row.a);
+  check(`${label}: the box is E × D × A within 0.1 mm`, within(box, [spanE, spanD, height]), { box: exported.bboxMm, size: box, want: [spanE, spanD, height] });
+}
+
+for (const size of ["lqfp-48", "lqfp-100"]) {
+  const row = QFP_SPECS.find((item) => item.size === size)!;
+  await qfpOutline(size, row, writeQuad(row));
+}
+
+const epFile = writeQuad(lqfp64, { d2: 4, e2: 4 });
+await qfpOutline("LQFP-64 exposed pad", lqfp64, epFile, { size: "custom", pins: 64, npx: 16, npy: 16, D: 12, E: 12, D1: 10, E1: 10, e: 0.5, b: 0.22, c: 0.127, L: 0.6, A1: 0.1, A2: 1.4, A: 1.5, D2: 4, E2: 4 });
+
+const qfpPadOnPlain = await call("recipe_run", { plugin: QFP, params: { size: "lqfp-64", footprint: epFile } });
+check("an exposed pad in the footprint is refused when D2 is 0", qfpPadOnPlain.ok === false && String(qfpPadOnPlain.reason).includes("but D2 is 0"), qfpPadOnPlain.reason);
+const qfpShort = await call("recipe_run", { plugin: QFP, params: { size: "custom", L: 0.2, footprint: "LQFP_Lime_64_10x10.kicad_mod" } });
+check("a quad foot that does not clear the gauge plane is refused", qfpShort.ok === false && String(qfpShort.reason).includes("leaves no flat foot"), qfpShort.reason);
+const qfpUneven = await call("recipe_run", { plugin: QFP, params: { size: "custom", pins: 64, npx: 17, npy: 15, footprint: "LQFP_Lime_64_10x10.kicad_mod" } });
+check("uneven LQFP sides are refused", qfpUneven.ok === false && String(qfpUneven.reason).includes("same number of leads on every side"), qfpUneven.reason);
+const qfpHeight = await call("recipe_run", { plugin: QFP, params: { size: "custom", A: 2, footprint: "LQFP_Lime_64_10x10.kicad_mod" } });
+check("LQFP heights that do not add are refused", qfpHeight.ok === false && String(qfpHeight.reason).includes("is not A1 + A2"), qfpHeight.reason);
+const qfpDot = await call("recipe_run", { plugin: QFP, params: { size: "custom", mark_dia: 0.8, mark_inset: 0.2, footprint: "LQFP_Lime_64_10x10.kicad_mod" } });
+check("a pin-1 dot that hangs off the edge is refused", qfpDot.ok === false && String(qfpDot.reason).includes("hangs off the body's top edge"), qfpDot.reason);
+const qfpMismatch = await call("recipe_run", { plugin: QFP, params: { size: "lqfp-64", footprint: writeQuad(QFP_SPECS.find((row) => row.size === "lqfp-48")!) } });
+check("a 48-pad footprint is refused for LQFP-64", qfpMismatch.ok === false && String(qfpMismatch.reason).includes("has no pad"), qfpMismatch.reason);
+
 
 if (process.env.LIME_KICAD_SWEEP === "1") {
   for (const row of CHIP_RC_SPECS) {

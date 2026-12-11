@@ -8,10 +8,10 @@
  *    (0603 resistor, 1206 capacitor, 0805 inductor, plus the defaults) send the same calls and the table's dimensions.
  *    Refusals come back as the run's own sentence. Skips without lust; LIME_RECIPE_REQUIRED=1 makes that a failure.
  *
- * The full 0201–2512 × R/C/L run, the extra QFN/DFN outlines, the gull-wing outlines and the SOT-23 outlines are
- * `mcp/kicad-parts-sweep.test.ts` (LIME_KICAD_SWEEP=1, the nightly Platforms job). Real Open CASCADE checks of the
- * representative footprints, including QFN-16, the 56-pin QFN, SOIC-8, HTSSOP-16 and SOT-23-5, are
- * `mcp/kicad-parts-occt.test.ts`.
+ * The full 0201–2512 × R/C/L run, the extra QFN/DFN outlines, the gull-wing outlines, the SOT-23 outlines and the LQFP
+ * outlines are `mcp/kicad-parts-sweep.test.ts` (LIME_KICAD_SWEEP=1, the nightly Platforms job). Real Open CASCADE
+ * checks of the representative footprints, including QFN-16, the 56-pin QFN, SOIC-8, HTSSOP-16, SOT-23-5 and LQFP-64,
+ * are `mcp/kicad-parts-occt.test.ts`.
  *
  * To record after changing the body: LIME_KICAD_RECORD=1 with LIME_LUST set writes `kicad-parts.json` again.
  */
@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 
 import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedIdTaken, writePlugin } from "./plugins.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
-import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, qfnSpecLine, soicSpecLine, sotSpecLine, type ChipSpec, type QfnSpec, type ShippedRecord, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
+import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, qfnSpecLine, qfpSpecLine, soicSpecLine, sotSpecLine, type ChipSpec, type QfnSpec, type QfpSpec, type ShippedRecord, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -145,6 +145,30 @@ function sotFoot(row: SotSpec): number {
   check("the SOT-23 drawings are named", ["onsemi CASE 318", "Nexperia SOT23", "TI DBV0005A", "TI DBV0006A", "JEDEC MO-178"].every((token) => SOT_SPECS.some((row) => row.note.includes(token))));
 }
 
+const qfpSpec = (size: string): QfpSpec => {
+  const row = QFP_SPECS.find((item) => item.size === size);
+  if (!row) throw new Error(`no qfp spec ${size}`);
+  return row;
+};
+/** The flat foot JEDEC L leaves once the gauge crossing is taken off, for the family's 0.08 mm R1 and 0.25 mm gauge. */
+function qfpFoot(row: QfpSpec): number {
+  const ro = 0.08 + row.c;
+  const gauge = 0.25;
+  const dg = gauge < ro ? Math.sqrt(ro * ro - (ro - gauge) ** 2) : ro;
+  return row.l - dg;
+}
+{
+  const lqfp48 = qfpSpec("lqfp-48");
+  check("LQFP-48 is the 7 mm body on a 9 mm span, c the printed 0.145", lqfp48.pins === 48 && lqfp48.d === 9 && lqfp48.e === 9 && lqfp48.d1 === 7 && lqfp48.e1 === 7 && lqfp48.pitch === 0.5 && lqfp48.b === 0.22 && lqfp48.c === 0.145 && lqfp48.l === 0.6 && lqfp48.a1 === 0.1 && lqfp48.a2 === 1.4 && lqfp48.a === 1.5 && lqfp48.d2 === 0 && lqfp48.flag === "mixed" && lqfp48.note.includes("Q48.7x7A") && lqfp48.note.includes("0.145"));
+  const lqfp64 = qfpSpec("lqfp-64");
+  check("LQFP-64 is the 10 mm body on a 12 mm span, c the estimated 0.127", lqfp64.pins === 64 && lqfp64.d === 12 && lqfp64.e === 12 && lqfp64.d1 === 10 && lqfp64.e1 === 10 && lqfp64.pitch === 0.5 && lqfp64.b === 0.22 && lqfp64.c === 0.127 && lqfp64.l === 0.6 && lqfp64.a === 1.5 && lqfp64.d2 === 0 && lqfp64.note.includes("Q64.10x10A") && lqfp64.note.includes("estimated") && lqfp64.note.includes("0.127"));
+  const lqfp100 = qfpSpec("lqfp-100");
+  check("LQFP-100 is the 14 mm body on a 16 mm span, c the printed 0.15", lqfp100.pins === 100 && lqfp100.d === 16 && lqfp100.e === 16 && lqfp100.d1 === 14 && lqfp100.e1 === 14 && lqfp100.pitch === 0.5 && lqfp100.b === 0.22 && lqfp100.c === 0.15 && lqfp100.a2 === 1.4 && lqfp100.d2 === 0 && lqfp100.note.includes("ST-100-1") && lqfp100.note.includes("C04-21007"));
+  check("every LQFP outline is square, four equal sides, A1 + A2, and the flat foot is long enough to land", QFP_SPECS.every((row) => row.pins % 4 === 0 && row.d === row.e && row.d1 === row.e1 && row.a === row.a1 + row.a2 && row.d2 === 0 && row.e2 === 0 && qfpFoot(row) > 0.2));
+  check("the LQFP drawings are named", ["Renesas Q48.7x7A", "Renesas PLQP0048KF-A", "Renesas Q64.10x10A", "ADI ST-64-2", "ADI ST-100-1", "NXP SOT407-1", "Microchip C04-21007"].every((token) => QFP_SPECS.some((row) => row.note.includes(token))));
+}
+
+
 const sha = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
 const src = KICAD_SOURCES[0]!;
 if (!record) {
@@ -175,7 +199,14 @@ if (!record) {
   for (const row of SOT_SPECS) check(`${row.size}: the recipe quotes its row`, sot.body.includes(sotSpecLine(row)), sotSpecLine(row));
   check("the SOT-23 gauge and the bend radii are quoted as estimated", sot.body.includes("// sot23 gauge 0.25") && sot.body.includes(`// sot23 R ${SOT_BEND} estimated`) && sot.body.includes(`// sot23 R1 ${SOT_BEND} estimated`) && sot.body.includes("// sot23 z_exit estimated"));
   check("no cited drawing prints a minimum lead bend above 0.06, so the shoulder is not shortened", sot.body.includes("No cited drawing prints a minimum lead bend above 0.06") && sot.body.includes("CASE 318 issue AV has no R") && sot.body.includes("Nexperia SOT23 has no R") && sot.body.includes("TI DBV (R0.05) is the land corner") && sot.body.includes("The shoulder is not shortened"));
+  const qfp = KICAD_SOURCES.find((row) => row.id === QFP)!;
+  const qfpText = SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${QFP}`))!;
+  const qfpFile = parsePlugin(qfpText);
+  check("kicad-qfp reads as a plugin, its hash its body's, api 1.28, kicad smd", !("reason" in qfpFile) && qfpFile.matches && qfpFile.header.plugin === QFP && qfpFile.header.api === KICAD_API && qfpFile.header.target === "new" && qfpFile.body.startsWith("//! kicad: smd") && qfpFile.header.params.length > 0, "reason" in qfpFile ? qfpFile.reason : { want: sha(qfp.body), header: qfpFile.header["source-sha256"] });
+  for (const row of QFP_SPECS) check(`${row.size}: the recipe quotes its row`, qfp.body.includes(qfpSpecLine(row)), qfpSpecLine(row));
+  check("the LQFP gauge, the bend radii, the lead exit and the pin-1 dot are quoted as estimated", qfp.body.includes("// qfp gauge 0.25") && qfp.body.includes("// qfp R 0.08 estimated") && qfp.body.includes("// qfp R1 0.08 estimated") && qfp.body.includes("// qfp z_exit estimated") && qfp.body.includes("// qfp mark_dia 0 estimated") && qfp.body.includes("// qfp mark_inset 0 estimated"));
 }
+
 
 // A shipped plugin wins its id.
 {
@@ -687,6 +718,140 @@ for (const size of ["sot-23-5", "sot-23-3"]) {
   const shiftA = await host.run(sotBuilt.exe!, { params: { size }, context: { units: "mm" } }, sotStub([]));
   const shiftB = await host.run(sotExe, { params: { size }, context: { units: "mm" } }, sotStub([]));
   check(`${size} lands shifted 0.05 mm are refused with the R4 sentence, the same under both`, !shiftA.ok && !shiftB.ok && shiftA.reason === shiftB.reason && shiftA.reason === r4, { lust: shiftA.reason, rustc: shiftB.reason });
+}
+
+const qfp = KICAD_SOURCES.find((row) => row.id === QFP)!;
+const qfpBuilt = await host.build(qfp.id, qfp.body, false);
+check("kicad-qfp: lust builds it (sandbox)", qfpBuilt.ok, qfpBuilt.diagnostics.length ? qfpBuilt.diagnostics : qfpBuilt.reason);
+const qfpRust = join(dir, "kicad_qfp.rs");
+writeFileSync(qfpRust, qfp.body);
+const qfpExe = join(dir, `kicad_qfp${exe}`);
+const qfpRustc = spawnSync("rustc", ["--edition", "2024", "-O", qfpRust, "--extern", `lime_recipe=${rlib}`, "-o", qfpExe], { encoding: "utf8" });
+check("kicad-qfp: rustc builds it", qfpRustc.status === 0, qfpRustc.stderr);
+if (!qfpBuilt.ok || qfpRustc.status !== 0 || !qfpBuilt.exe) finish();
+
+/** Pads on the lead tips, plus the exposed pad when asked. Centres match the family's sites along each side; each pad is wide enough that the flat foot overlaps it. */
+function qfpFootprint(row: QfpSpec, opts: { extraEp?: boolean; dropEp?: boolean; d2?: number; e2?: number; hole?: boolean } = {}) {
+  const per = row.pins / 4;
+  const off = (i: number) => (i - 0.5 * (per - 1)) * row.pitch;
+  const pads: { number: string; x: number; y: number; w: number; h: number; type?: string }[] = [];
+  const push = (x: number, y: number, w: number, h: number) => pads.push({ number: String(pads.length + 1), x, y, w, h });
+  for (let i = 0; i < per; i += 1) push(-row.e / 2, -off(i), 2, 1.2);
+  for (let i = 0; i < per; i += 1) push(off(i), -row.d / 2, 1.2, 2);
+  for (let i = 0; i < per; i += 1) push(row.e / 2, off(i), 2, 1.2);
+  for (let i = 0; i < per; i += 1) push(-off(i), row.d / 2, 1.2, 2);
+  const epW = opts.e2 ?? (row.e2 > 0 ? row.e2 : 1);
+  const epH = opts.d2 ?? (row.d2 > 0 ? row.d2 : 1);
+  if (!opts.dropEp && (opts.extraEp || (row.d2 > 0 && row.e2 > 0) || (opts.d2 && opts.e2))) pads.push({ number: String(row.pins + 1), x: 0, y: 0, w: epW, h: epH });
+  if (opts.hole && pads[0]) pads[0].type = "thru_hole";
+  const box = (pad: { number: string; x: number; y: number; w: number; h: number; type?: string }) => ({
+    number: pad.number, type: pad.type ?? "smd", shape: "rect", at: [pad.x, pad.y], fp: [pad.x, -pad.y], size: [pad.w, pad.h], angle: 0,
+    corners: [[pad.x - pad.w / 2, pad.y + pad.h / 2], [pad.x + pad.w / 2, pad.y + pad.h / 2], [pad.x + pad.w / 2, pad.y - pad.h / 2], [pad.x - pad.w / 2, pad.y - pad.h / 2]],
+  });
+  return { name: row.size, file: `${row.size}.kicad_mod`, sha256: "abc", bytes: 10, attr: "smd", kind: "smd", pads: pads.map(box), courtyard: null, models: [], warnings: [] };
+}
+/** mesh, footprint, the body (new, origin, and one pocket batch: the pin-1 seat, plus the exposed pad when there is one), three per lead (stock, profile, attach), two for an exposed pad, two for the pin-1 mark. */
+function qfpCalls(row: QfpSpec, ep = row.d2 > 0 && row.e2 > 0) {
+  return 7 + 3 * row.pins + (ep ? 2 : 0);
+}
+let qfpPads = qfpFootprint(qfpSpec("lqfp-64"));
+function qfpStub(log: string[]) {
+  let n = 0;
+  return async (site: RecipeCallSite): Promise<RecipeReply> => {
+    log.push(JSON.stringify([site.tool, site.args]));
+    if (site.tool === "footprint") return { ok: true, result: qfpPads };
+    if (site.tool === "solid_new") return { ok: true, result: { ok: true, object: `obj_${(n += 1)}` } };
+    return { ok: true, result: { ok: true } };
+  };
+}
+
+const qfpDescribed = await host.run(qfpBuilt.exe, { describe: true, params: {}, context: { units: "mm" } }, async () => ({ ok: false, error: "Describe mode makes no calls." }));
+const qfpParams = (qfpDescribed.described?.params ?? []).map(({ line: _line, ...param }) => param);
+recorded[qfp.id] = { sha256: sha(qfp.body), params: qfpParams };
+if (!record) {
+  const shipped = parsePlugin(SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${QFP}`))!);
+  check("kicad-qfp declares the parameters its header lists, before its first call", qfpDescribed.ok && qfpDescribed.described?.readObject === false && !("reason" in shipped) && JSON.stringify(shipped.header.params) === JSON.stringify(qfpParams), { describe: qfpParams, header: "reason" in shipped ? shipped.reason : shipped.header.params });
+  const byName = Object.fromEntries(qfpParams.map((param) => [String(param.name), param]));
+  const num = (name: string) => byName[name] as { kind?: string; default?: number; source?: string; tolerance?: number[]; estimated?: boolean; help?: string };
+  const has = (value: string | undefined, token: string) => value?.includes(token) === true;
+  check("D, E, D1 and E1 cite the LQFP-64 nominals", num("D").default === 12 && num("E").default === 12 && num("D1").default === 10 && num("E1").default === 10 && has(num("D").source, "Renesas Q64.10x10A") && has(num("E").source, "ADI ST-64-2") && JSON.stringify(num("D").tolerance) === JSON.stringify([-0.2, 0.2]) && JSON.stringify(num("D1").tolerance) === JSON.stringify([-0.2, 0.2]));
+  check("L is the printed 0.60 and b is the printed 0.22", num("L").default === 0.6 && has(num("L").source, "Renesas Q64.10x10A") && JSON.stringify(num("L").tolerance) === JSON.stringify([-0.15, 0.15]) && num("b").default === 0.22 && JSON.stringify(num("b").tolerance) === JSON.stringify([-0.05, 0.05]));
+  check("A1 is the midpoint 0.10, A2 is the printed 1.40, and A is estimated at 1.50", num("A1").default === 0.1 && has(num("A1").source, "mid of 0.05–0.15") && num("A2").default === 1.4 && has(num("A2").source, "Renesas Q64.10x10A") && num("A2").estimated !== true && num("A").estimated === true && num("A").default === 1.5 && num("A").source === undefined && has(num("A").help, "1.60"));
+  check("c, R, R1, z_exit and the pin-1 dot are estimated", num("c").estimated === true && num("c").default === 0.127 && num("c").source === undefined && has(num("c").help, "5 mil") && num("R").estimated === true && num("R").default === 0.08 && num("R1").estimated === true && num("R1").default === 0.08 && num("z_exit").estimated === true && num("z_exit").default === 0.8 && num("mark_dia").estimated === true && num("mark_dia").default === 0 && num("mark_inset").estimated === true && num("mark_inset").default === 0);
+  check("D2 and E2 default to no exposed pad and are estimated", num("D2").default === 0 && num("E2").default === 0 && num("D2").estimated === true && num("E2").estimated === true && has(num("D2").help, "no exposed pad"));
+  const numbers = qfpParams.filter((param) => param.kind === "number");
+  check("every LQFP number is sourced with a tolerance, or estimated, and never both", numbers.every((param) => {
+    const sourced = typeof param.source === "string" && Array.isArray(param.tolerance);
+    const estimated = param.estimated === true && param.source === undefined && param.tolerance === undefined;
+    return sourced !== estimated && (sourced || estimated);
+  }), numbers);
+  check("size defaults to lqfp-64, the foot is measured at the gauge, and plating is tin", byName.size?.default === "lqfp-64" && byName.l_ref?.default === "gauge" && byName.pins?.default === 64 && byName.npx?.default === 16 && byName.npy?.default === 16 && byName.plating?.default === "tin");
+}
+
+for (const row of QFP_SPECS) {
+  qfpPads = qfpFootprint(row);
+  const viaLust: string[] = [];
+  const viaRustc: string[] = [];
+  const paramsOf = { size: row.size };
+  const a = await host.run(qfpBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, qfpStub(viaLust));
+  const b = await host.run(qfpExe, { params: paramsOf, context: { units: "mm" } }, qfpStub(viaRustc));
+  const metrics = a.done?.metrics as Record<string, unknown> | undefined;
+  const parts = row.pins + 2;
+  const calls = qfpCalls(row);
+  check(`${row.size}: done, ${calls} calls, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === calls && metrics?.family === "qfp" && metrics?.pins === row.pins && metrics?.parts === parts && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.D1), row.d1) && near(Number(metrics?.E1), row.e1) && near(Number(metrics?.e), row.pitch) && near(Number(metrics?.b), row.b) && near(Number(metrics?.c), row.c) && near(Number(metrics?.L), row.l) && near(Number(metrics?.A), row.a) && near(Number(metrics?.A1), row.a1) && near(Number(metrics?.A2), row.a2) && near(Number(metrics?.z_exit), row.a1 + row.a2 / 2) && near(Number(metrics?.R), 0.08) && near(Number(metrics?.R1), 0.08) && near(Number(metrics?.D2), 0) && metrics?.l_ref === "gauge" && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, calls: viaLust.length, want: calls, metrics });
+  console.log(`calls ${row.size}: ${viaLust.length}`);
+}
+
+qfpPads = qfpFootprint(qfpSpec("lqfp-64"));
+const qfpGoldLust: string[] = [];
+const qfpGoldRust: string[] = [];
+const qfpGoldA = await host.run(qfpBuilt.exe!, { params: { plating: "gold" }, context: { units: "mm" } }, qfpStub(qfpGoldLust));
+const qfpGoldB = await host.run(qfpExe, { params: { plating: "gold" }, context: { units: "mm" } }, qfpStub(qfpGoldRust));
+check("LQFP gold plating is the lead-gold colour, and the two builds agree", qfpGoldA.ok && qfpGoldB.ok && JSON.stringify(qfpGoldLust) === JSON.stringify(qfpGoldRust) && qfpGoldLust.some((line) => line.includes("#d4af37")) && (qfpGoldA.done?.metrics as { plating?: string } | undefined)?.plating === "gold", { lust: qfpGoldA.reason, rustc: qfpGoldB.reason });
+
+const lqfp64 = qfpSpec("lqfp-64");
+const epRow = { ...lqfp64, d2: 4, e2: 4 };
+qfpPads = qfpFootprint(epRow);
+const epLust: string[] = [];
+const epRust: string[] = [];
+const epParams = { size: "custom", pins: 64, npx: 16, npy: 16, D: 12, E: 12, D1: 10, E1: 10, e: 0.5, b: 0.22, c: 0.127, L: 0.6, A1: 0.1, A2: 1.4, A: 1.5, D2: 4, E2: 4 };
+const epA = await host.run(qfpBuilt.exe!, { params: epParams, context: { units: "mm" } }, qfpStub(epLust));
+const epB = await host.run(qfpExe, { params: epParams, context: { units: "mm" } }, qfpStub(epRust));
+type QfpCall = [string, { ops?: { kind?: string; op?: string; dz?: number; corner?: number[] }[]; z?: number }];
+const epCalls = epLust.map((line) => JSON.parse(line) as QfpCall);
+const epBatches = epCalls.filter(([tool]) => tool === "model_apply_batch");
+const epCuts = epBatches.flatMap(([, args]) => (args.ops ?? []).filter((op) => op.kind === "boolean" && op.op === "cut"));
+check("a custom exposed pad is cut in the same batch as the pin-1 seat, and lust and rustc agree", epA.ok && epB.ok && JSON.stringify(epLust) === JSON.stringify(epRust) && epLust.length === qfpCalls(lqfp64, true) && epBatches.length === 1 && epCuts.length === 2 && (epA.done?.metrics as { parts?: number; D2?: number } | undefined)?.parts === 67 && (epA.done?.metrics as { D2?: number } | undefined)?.D2 === 4, { lust: epA.reason, rustc: epB.reason, calls: epLust.length, batches: epBatches.length, cuts: epCuts.length });
+
+qfpPads = qfpFootprint(lqfp64);
+const seatLust: string[] = [];
+const seatA = await host.run(qfpBuilt.exe!, { params: { size: "lqfp-64" }, context: { units: "mm" } }, qfpStub(seatLust));
+const seatCalls = seatLust.map((line) => JSON.parse(line) as QfpCall);
+const seatBatches = seatCalls.filter(([tool]) => tool === "model_apply_batch");
+const qfpDotSeatZ = 1.5 - 0.01;
+const qfpDotCut = seatBatches.some(([, args]) => (args.ops ?? []).some((op) => op.kind === "boolean" && op.op === "cut" && Array.isArray(op.corner) && Math.abs((op.corner?.[2] ?? NaN) - qfpDotSeatZ) < 1e-6 && typeof op.dz === "number" && Math.abs(op.dz - 0.06) < 1e-6));
+const qfpDotSeat = seatCalls.some(([tool, args]) => tool === "model_place" && typeof args.z === "number" && Math.abs(args.z - qfpDotSeatZ) < 1e-6);
+check("LQFP-64 cuts only the pin-1 seat, and the dot sits flush with the body top", seatA.ok && seatBatches.length === 1 && (seatBatches[0]?.[1].ops ?? []).filter((op) => op.op === "cut").length === 1 && qfpDotCut && qfpDotSeat, { batches: seatBatches.length, dotCut: qfpDotCut, dotSeat: qfpDotSeat, reason: seatA.reason });
+
+const qfpRefusals: [Record<string, unknown>, string, { extraEp?: boolean; dropEp?: boolean; hole?: boolean; d2?: number; e2?: number }, string][] = [
+  [{ size: "custom", pins: 63, npx: 16, npy: 16 }, "2 × (16 + 16) = 64", {}, "lqfp-64"],
+  [{ size: "custom", pins: 64, npx: 17, npy: 15 }, "same number of leads on every side", {}, "lqfp-64"],
+  [{ size: "custom", pins: 64, npx: 16, npy: 16, D1: 4, e: 0.5, b: 0.22 }, "at least 0.1 mm", {}, "lqfp-64"],
+  [{ size: "custom", A: 2 }, "is not A1 + A2", {}, "lqfp-64"],
+  [{ size: "custom", L: 0.2 }, "leaves no flat foot", {}, "lqfp-64"],
+  [{ size: "custom", D2: 9.95, E2: 9.95 }, "leaves under 0.05 mm", {}, "lqfp-64"],
+  [{ size: "custom", D2: 4, E2: 0 }, "Set both D2 and E2", {}, "lqfp-64"],
+  [{ size: "custom", mark_dia: 0.8, mark_inset: 0.2 }, "hangs off the body's top edge", {}, "lqfp-64"],
+  [{ size: "lqfp-64" }, "but D2 is 0", { extraEp: true, d2: 4, e2: 4 }, "lqfp-64"],
+  [{ size: "custom", D2: 4, E2: 4 }, "footprint has none", { dropEp: true }, "lqfp-64"],
+  [{ size: "lqfp-64" }, "plated hole", { hole: true }, "lqfp-64"],
+  [{ size: "lqfp-64" }, "has no pad", {}, "lqfp-48"],
+];
+for (const [paramsOf, words, opts, outline] of qfpRefusals) {
+  qfpPads = qfpFootprint(qfpSpec(outline), opts);
+  const a = await host.run(qfpBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, qfpStub([]));
+  const b = await host.run(qfpExe, { params: paramsOf, context: { units: "mm" } }, qfpStub([]));
+  check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
 }
 
 if (record) {

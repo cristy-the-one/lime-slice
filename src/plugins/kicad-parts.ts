@@ -6,8 +6,9 @@
  * `kicad-chip-rc` is a two-terminal chip, EIA 0201 to 2512. `kicad-qfn-dfn` is a no-lead package: QFN (quad), DFN
  * (dual), and the same geometry under the names TQFN, WSON and SOT-583. `kicad-soic-tsop` is a gull-wing dual-row
  * package: SOIC, TSSOP, HTSSOP, VSSOP and HVSSOP, with or without an exposed pad. `kicad-sot23` is a SOT-23
- * gull-wing, 3 pins (TO-236), 5 pins (MO-178, the default) or 6 pins (MO-178), with no exposed pad. An exposed pad
- * is optional on the no-lead and SOIC families. The body is built first, its pockets and the pin-1 seat cut in one
+ * gull-wing, 3 pins (TO-236), 5 pins (MO-178, the default) or 6 pins (MO-178), with no exposed pad. `kicad-qfp` is a
+ * gull-wing quad package: LQFP, with or without an exposed pad. An exposed pad is optional on the no-lead, SOIC and
+ * LQFP families. The body is built first, its pockets and the pin-1 seat cut in one
  * batch, and the leads, the exposed pad and the pin-1 mark are attached to it. The dot's top is the body's top.
  * A1 of 0 sits a no-lead body on the board.
  *
@@ -15,11 +16,12 @@
  * table against a describe run under lust and rustc). Change the body and its hash, and raise the version: a
  * project keeps the code its parts were made with.
  *
- * Defaults are the cited drawings in CHIP_RC_SPECS, QFN_SPECS, SOIC_SPECS and SOT_SPECS. A `.source()` value is a
+ * Defaults are the cited drawings in CHIP_RC_SPECS, QFN_SPECS, SOIC_SPECS, SOT_SPECS and QFP_SPECS. A `.source()` value is a
  * printed nominal, or the middle of a printed min–max when the drawing gives no nominal. A modelling choice is
  * `.estimated()`, including when it sits inside a cited range. A named size uses the table and ignores the editable
- * numbers; those numbers are the default size (the 0603 capacitor, QFN-16, SOIC-8, and SOT-23-5). The bend radii
- * and the lead exit apply to every outline: no drawing prints a nominal for them.
+ * numbers; those numbers are the default size (the 0603 capacitor, QFN-16, SOIC-8, SOT-23-5, and LQFP-64). The bend radii
+ * and the lead exit apply to every outline: no drawing prints a nominal for them. The LQFP pin-1 dot's diameter and
+ * inset do too.
  */
 import KICAD_RECORD from "./kicad-parts.json" with { type: "json" };
 
@@ -27,6 +29,7 @@ export const CHIP_RC = "kicad-chip-rc";
 export const QFN_DFN = "kicad-qfn-dfn";
 export const SOIC_TSOP = "kicad-soic-tsop";
 export const SOT23 = "kicad-sot23";
+export const QFP = "kicad-qfp";
 
 /**
  * Inside bend radius on every SOT-23 outline. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span (and the
@@ -1235,6 +1238,341 @@ fn main() {
 }
 `;
 
+/**
+ * One cited or estimated quad gull-wing outline. D and E are the lead tip-to-tip spans (Y and X). D1 and E1 are the
+ * body. D2 and E2 are 0 when the outline has no exposed pad. A is the modelled overall height, A1 + A2, which the
+ * drawing's A maximum sits above. Every row is mixed: that overall height is the sum, and the 64-pin lead thickness
+ * is a modelling choice.
+ */
+export interface QfpSpec {
+  size: string;
+  pins: number;
+  d: number;
+  e: number;
+  d1: number;
+  e1: number;
+  pitch: number;
+  b: number;
+  c: number;
+  l: number;
+  a1: number;
+  a2: number;
+  a: number;
+  d2: number;
+  e2: number;
+  flag: "cited" | "mixed" | "estimated";
+  note: string;
+}
+
+/**
+ * The LQFP outlines the family names. The editable numbers below are the lqfp-64 row, except the bend radii, the
+ * lead exit and the pin-1 dot, which are estimated and apply to every outline. The body is a box: the mold draft is
+ * not modelled. JEDEC MS-026 square outlines have the same lead count on every side and no exposed pad.
+ */
+export const QFP_SPECS: readonly QfpSpec[] = [
+  {
+    size: "lqfp-48",
+    pins: 48,
+    d: 9,
+    e: 9,
+    d1: 7,
+    e1: 7,
+    pitch: 0.5,
+    b: 0.22,
+    c: 0.145,
+    l: 0.6,
+    a1: 0.1,
+    a2: 1.4,
+    a: 1.5,
+    d2: 0,
+    e2: 0,
+    flag: "mixed",
+    note: "mixed: D and E 9.00 BSC, D1 and E1 7.00 BSC, e 0.50 BSC, b 0.22, L 0.60, A1 0.10 and A2 1.40 are Renesas Q48.7x7A (MS-026 BBC) nominals; c 0.145 is the printed nominal of Renesas PLQP0048KF-A (Q48.7x7A prints 0.09–0.20 with plating and no nominal); A 1.50 is A1 + A2, under the printed A maximum 1.60; gauge plane 0.25; no exposed pad",
+  },
+  {
+    size: "lqfp-64",
+    pins: 64,
+    d: 12,
+    e: 12,
+    d1: 10,
+    e1: 10,
+    pitch: 0.5,
+    b: 0.22,
+    c: 0.127,
+    l: 0.6,
+    a1: 0.1,
+    a2: 1.4,
+    a: 1.5,
+    d2: 0,
+    e2: 0,
+    flag: "mixed",
+    note: "mixed: D and E 12.00, D1 and E1 10.00, e 0.50 BSC, b 0.22, L 0.60 and A2 1.40 are Renesas Q64.10x10A (MS-026 ACD) nominals, and ADI ST-64-2 (MS-026 BCD) agrees on the 12.00 mm span and the 10.00 mm body; A1 0.10 is the midpoint of Renesas's 0.05–0.15; c 0.127 is estimated, the 5 mil leadframe, inside the printed base-metal range 0.09–0.16; A 1.50 is A1 + A2, under the printed A maximum 1.60; gauge plane 0.25; no exposed pad",
+  },
+  {
+    size: "lqfp-100",
+    pins: 100,
+    d: 16,
+    e: 16,
+    d1: 14,
+    e1: 14,
+    pitch: 0.5,
+    b: 0.22,
+    c: 0.15,
+    l: 0.6,
+    a1: 0.1,
+    a2: 1.4,
+    a: 1.5,
+    d2: 0,
+    e2: 0,
+    flag: "mixed",
+    note: "mixed: D and E 16.00, D1 and E1 14.00, e 0.50 BSC, b 0.22, L 0.60 and A2 1.40 are ADI ST-100-1 (MS-026 BED) nominals, and NXP SOT407-1 and Microchip C04-21007 agree; A1 0.10 is the midpoint of 0.05–0.15; c 0.15 is Microchip C04-21007's printed nominal; A 1.50 is A1 + A2, under the printed A maximum 1.60; gauge plane 0.25; no exposed pad",
+  },
+];
+
+/** A length as the recipe writes it: 12 is 12.0, 0.127 stays 0.127. */
+const qfpNum = (value: number) => (Number.isInteger(value) ? `${value}.0` : String(value));
+
+/** The comment the recipe quotes for one outline, so a test can see the row was copied whole. */
+export function qfpSpecLine(row: QfpSpec): string {
+  return `// qfp ${row.size} ${row.pins} ${qfpNum(row.d)} ${qfpNum(row.e)} ${qfpNum(row.d1)} ${qfpNum(row.e1)} ${qfpNum(row.pitch)} ${qfpNum(row.b)} ${qfpNum(row.c)} ${qfpNum(row.l)} ${qfpNum(row.a1)} ${qfpNum(row.a2)} ${qfpNum(row.a)} ${qfpNum(row.d2)} ${qfpNum(row.e2)} ${row.flag} ${row.note}`;
+}
+
+const QFP_COMMENT = QFP_SPECS.map((row) => qfpSpecLine(row)).join("\n");
+const QFP_DIMS = QFP_SPECS.map((row) => `    if size == "${row.size}" {\n        return Some(Outline { pins: ${row.pins}, d: ${qfpNum(row.d)}, e: ${qfpNum(row.e)}, d1: ${qfpNum(row.d1)}, e1: ${qfpNum(row.e1)}, pitch: ${qfpNum(row.pitch)}, b: ${qfpNum(row.b)}, c: ${qfpNum(row.c)}, l: ${qfpNum(row.l)}, a1: ${qfpNum(row.a1)}, a2: ${qfpNum(row.a2)}, a: ${qfpNum(row.a)}, d2: ${qfpNum(row.d2)}, e2: ${qfpNum(row.e2)} });\n    }`).join("\n");
+const QFP_SOURCE = QFP_SPECS.map((row) => `    if size == "${row.size}" {\n        return Some((${rustQuote(row.flag)}, ${rustQuote(row.note)}));\n    }`).join("\n");
+
+const QFP_BODY = String.raw`//! kicad: smd
+use lime_recipe::kicad::{self, BodyBox, ExposedPad, GullWing, LRef, Lead, MouldedBody, Package, Pin1Mark, Role};
+use lime_recipe::{Json, Session};
+
+// Outlines (mm). Each line is one QFP_SPECS row. A cited value is a printed nominal or the middle of a printed
+// range. A is A1 + A2 on every row: the drawings print an overall maximum and no nominal for that sum. The body is a box.
+${QFP_COMMENT}
+// qfp gauge 0.25 the JEDEC gauge plane, printed on the LQFP side views
+// qfp R 0.08 estimated: Renesas prints R 0.08 minimum and no nominal; 0.08 is that minimum
+// qfp R1 0.08 estimated: the lower bend, the same choice as R; Microchip C04-21007 prints R1 0.08 minimum
+// qfp z_exit estimated: A1 + A2/2; no drawing prints where the lead leaves the body
+// qfp mark_dia 0 estimated: 0 uses a quarter of the smaller body side, held between 0.20 and 1.00 mm
+// qfp mark_inset 0 estimated: 0 places the centre one diameter in from the top-left corner
+// qfp mould draft unmodelled; the body is a box of height A2 standing on the standoff A1
+// qfp theta 0: phase 1 builds a flat foot; the drawings allow a foot angle up to 7 degrees
+
+/// One named outline. D and E are tip-to-tip along Y and X. D1 and E1 are the body.
+struct Outline {
+    pins: u32,
+    d: f64,
+    e: f64,
+    d1: f64,
+    e1: f64,
+    pitch: f64,
+    b: f64,
+    c: f64,
+    l: f64,
+    a1: f64,
+    a2: f64,
+    a: f64,
+    d2: f64,
+    e2: f64,
+}
+
+/// The outline for a named size, or none when the size is custom or unknown.
+fn qfp_dims(size: &str) -> Option<Outline> {
+${QFP_DIMS}
+    None
+}
+
+/// The row's provenance: cited, mixed or estimated, and the note that says why.
+fn qfp_source(size: &str) -> Option<(&'static str, &'static str)> {
+${QFP_SOURCE}
+    None
+}
+
+fn main() {
+    let mut s = Session::start();
+    let _footprint = s.text("footprint", "").label("Footprint").help("A .kicad_mod in the workspace, or give pads. Pin 1 is the top left.").get();
+    let size = s.choice("size", &["lqfp-48", "lqfp-64", "lqfp-100", "custom"], "lqfp-64").label("Size").help("lqfp-64 is the 10 mm body on a 12 mm span, 64 leads at 0.50 mm. lqfp-48 is the 7 mm body, 48 leads. lqfp-100 is the 14 mm body, 100 leads. custom reads the numbers below. Each side has the same number of leads.").get();
+    let pins_in = s.count("pins", 64).range(4, 256).label("Pins").help("Signal pins, a multiple of 4 from 4 to 256, the same count on every side. The exposed pad is not counted. Ignored unless size is custom.").get();
+    let npx_in = s.count("npx", 16).range(1, 64).label("Pins on top and bottom").help("Ignored unless size is custom. Leads on each of the top and bottom sides. An LQFP uses the same count as the left and right.").get();
+    let npy_in = s.count("npy", 16).range(1, 64).label("Pins on left and right").help("Ignored unless size is custom. Leads on each of the left and right sides.").get();
+    let d_in = s.number("D", 12.0).range(4.0, 40.0).step(0.01).unit("mm").label("Span D").help("Ignored unless size is custom. Lead tip to lead tip along Y. The default is the LQFP-64 nominal, 12.00 mm. ADI ST-64-2's range is 11.80–12.20 mm.").source("nominal, Renesas Q64.10x10A (MS-026 ACD); the ±0.20 is ADI ST-64-2 (MS-026 BCD)").tolerance(-0.20, 0.20).get();
+    let e_in = s.number("E", 12.0).range(4.0, 40.0).step(0.01).unit("mm").label("Span E").help("Ignored unless size is custom. Lead tip to lead tip along X. The default is the LQFP-64 nominal, 12.00 mm.").source("nominal, Renesas Q64.10x10A (MS-026 ACD); the ±0.20 is ADI ST-64-2 (MS-026 BCD)").tolerance(-0.20, 0.20).get();
+    let d1_in = s.number("D1", 10.0).range(2.0, 36.0).step(0.01).unit("mm").label("Body length D1").help("Ignored unless size is custom. Moulded body along Y, inside the lead span. The default is the LQFP-64 nominal, 10.00 mm.").source("nominal, Renesas Q64.10x10A (MS-026 ACD); the ±0.20 is ADI ST-64-2 (MS-026 BCD)").tolerance(-0.20, 0.20).get();
+    let e1_in = s.number("E1", 10.0).range(2.0, 36.0).step(0.01).unit("mm").label("Body width E1").help("Ignored unless size is custom. Moulded body along X, inside the lead span. The default is the LQFP-64 nominal, 10.00 mm.").source("nominal, Renesas Q64.10x10A (MS-026 ACD); the ±0.20 is ADI ST-64-2 (MS-026 BCD)").tolerance(-0.20, 0.20).get();
+    let pitch_in = s.number("e", 0.5).range(0.3, 1.0).step(0.01).unit("mm").label("Pitch e").help("Ignored unless size is custom. The LQFP-64 pitch is basic.").source("BSC, Renesas Q64.10x10A (MS-026 ACD)").tolerance(0.0, 0.0).get();
+    let b_in = s.number("b", 0.22).range(0.1, 0.8).step(0.005).unit("mm").label("Lead width b").help("Ignored unless size is custom. The LQFP-64 nominal.").source("nominal, Renesas Q64.10x10A (MS-026 ACD)").tolerance(-0.05, 0.05).get();
+    let c_in = s.number("c", 0.127).range(0.08, 0.35).step(0.001).unit("mm").label("Lead thickness c").help("Ignored unless size is custom. The 5 mil leadframe, 0.127 mm, inside Renesas Q64.10x10A's base-metal range 0.09–0.16. The drawing prints no nominal. LQFP-100 uses Microchip's printed 0.15 mm.").estimated().get();
+    let l_in = s.number("L", 0.6).range(0.2, 1.5).step(0.005).unit("mm").label("Foot length L").help("Ignored unless size is custom. Measured as l_ref says. The default is the LQFP-64 nominal, 0.60 mm, at the gauge plane.").source("nominal, Renesas Q64.10x10A (MS-026 ACD), at the 0.25 mm gauge plane").tolerance(-0.15, 0.15).get();
+    let l_ref = s.choice("l_ref", &["gauge", "flat"], "gauge").label("Foot length L measured at").help("gauge measures L from the tip back to the 0.25 mm JEDEC gauge plane, which is how these drawings print L. flat is the length of the foot on the board.").get();
+    let a1_in = s.number("A1", 0.1).range(0.0, 0.25).step(0.005).unit("mm").label("Standoff A1").help("Ignored unless size is custom. The body bottom above the board. The default is the middle of the LQFP-64 range, 0.05–0.15 mm.").source("mid of 0.05–0.15, Renesas Q64.10x10A (MS-026 ACD)").tolerance(-0.05, 0.05).get();
+    let a2_in = s.number("A2", 1.4).range(0.4, 2.0).step(0.01).unit("mm").label("Body height A2").help("Ignored unless size is custom. Moulded body thickness. The LQFP-64 nominal is 1.40 mm.").source("nominal, Renesas Q64.10x10A (MS-026 ACD)").tolerance(-0.05, 0.05).get();
+    let a_in = s.number("A", 1.5).range(0.5, 2.5).step(0.005).unit("mm").label("Overall height A").help("Ignored unless size is custom. It must be A1 + A2 within 0.05 mm. The LQFP-64 drawing's maximum is 1.60 mm; this default is A1 0.10 plus A2 1.40, which is 1.50 and under that maximum.").estimated().get();
+    let r = s.number("R", 0.08).range(0.0, 0.5).step(0.01).unit("mm").label("Upper bend R").help("Inside radius of the bend where the lead leaves the body. Renesas prints 0.08 mm minimum and no nominal. 0.08 mm is that minimum. A modelling choice, and it applies to every outline.").estimated().get();
+    let r1 = s.number("R1", 0.08).range(0.0, 0.5).step(0.01).unit("mm").label("Lower bend R1").help("Inside radius of the bend into the foot. The same modelling choice as R, 0.08 mm, on every outline. Microchip C04-21007 prints R1 0.08 mm minimum.").estimated().get();
+    let z_in = s.number("z_exit", 0.8).range(0.0, 2.0).step(0.005).unit("mm").label("Lead exit z_exit").help("Ignored unless size is custom. The lead's centreline height where it leaves the body. 0 uses A1 + A2/2. The default, 0.80 mm, is that height on the LQFP-64. No drawing prints it.").estimated().get();
+    let d2_in = s.number("D2", 0.0).range(0.0, 32.0).step(0.01).unit("mm").label("Exposed pad D2").help("Ignored unless size is custom. Exposed pad along Y. 0, with E2, is no exposed pad. The MS-026 outlines here have none.").estimated().get();
+    let e2_in = s.number("E2", 0.0).range(0.0, 32.0).step(0.01).unit("mm").label("Exposed pad E2").help("Ignored unless size is custom. Exposed pad along X. 0, with D2, is no exposed pad.").estimated().get();
+    let mark_dia = s.number("mark_dia", 0.0).range(0.0, 1.5).step(0.01).unit("mm").label("Pin-1 dot").help("Diameter of the pin-1 dot. 0 uses a quarter of the smaller body side, held between 0.20 and 1.00 mm. The drawings show a dot and print no diameter. A modelling choice, on every outline.").estimated().get();
+    let mark_inset = s.number("mark_inset", 0.0).range(0.0, 5.0).step(0.01).unit("mm").label("Pin-1 inset").help("How far the pin-1 dot's centre sits in from the top-left corner. 0 places it one diameter in. A smaller inset hangs the dot off the edge. A modelling choice, on every outline.").estimated().get();
+    let plating = s.choice("plating", &["tin", "gold"], "tin").label("Plating").help("Tin or gold leads and exposed pad. A finish colour, not a dimension on the drawings.").get();
+
+    let mut pins = pins_in;
+    let mut npx = npx_in;
+    let mut npy = npy_in;
+    let mut span_d = d_in;
+    let mut span_e = e_in;
+    let mut d1 = d1_in;
+    let mut e1 = e1_in;
+    let mut pitch = pitch_in;
+    let mut b = b_in;
+    let mut c = c_in;
+    let mut l = l_in;
+    let mut a1 = a1_in;
+    let mut a2 = a2_in;
+    let mut a = a_in;
+    let mut d2 = d2_in;
+    let mut e2 = e2_in;
+    let mut z_exit = z_in;
+    // A named size's numbers are the table's, so the run says whether that row is cited. Custom keeps "custom":
+    // the number params already carry their own source. R, R1, l_ref and the pin-1 dot stay the params on every outline.
+    let mut dims_flag = "custom";
+    let mut dims_note = "custom";
+    if size != "custom" {
+        match qfp_dims(&size) {
+            Some(o) => {
+                pins = o.pins;
+                npx = o.pins / 4;
+                npy = o.pins / 4;
+                span_d = o.d;
+                span_e = o.e;
+                d1 = o.d1;
+                e1 = o.e1;
+                pitch = o.pitch;
+                b = o.b;
+                c = o.c;
+                l = o.l;
+                a1 = o.a1;
+                a2 = o.a2;
+                a = o.a;
+                d2 = o.d2;
+                e2 = o.e2;
+                z_exit = o.a1 + 0.5 * o.a2;
+            }
+            None => s.refuse(&format!("No LQFP size {}.", size)),
+        }
+        match qfp_source(&size) {
+            Some((flag, note)) => {
+                dims_flag = flag;
+                dims_note = note;
+            }
+            None => s.refuse(&format!("No source for a {}.", size)),
+        }
+    }
+    if z_exit <= 0.0 {
+        z_exit = a1 + 0.5 * a2;
+    }
+    if npx != npy {
+        s.refuse(&format!("{npx} leads on the top and bottom and {npy} on the left and right: an LQFP has the same number of leads on every side."));
+    }
+    if let Err(why) = kicad::check_quad_counts(pins, npx, npy) {
+        s.refuse(&why);
+    }
+    if let Err(why) = kicad::check_row(npy, pitch, b, d1, 0.1, "leads") {
+        s.refuse(&why);
+    }
+    if let Err(why) = kicad::check_row(npx, pitch, b, e1, 0.1, "leads") {
+        s.refuse(&why);
+    }
+    if let Err(why) = kicad::check_heights(a, a1, a2) {
+        s.refuse(&why);
+    }
+    if (d2 > 0.0) != (e2 > 0.0) {
+        s.refuse(&format!("The exposed pad is {} by {} mm. Set both D2 and E2, or set both to 0 for no exposed pad.", kicad::mm(e2), kicad::mm(d2)));
+    }
+    if d2 > 0.0 {
+        if let Err(why) = kicad::check_exposed_pad_gull(d2, e2, d1, e1) {
+            s.refuse(&why);
+        }
+    }
+    let role = if plating == "gold" { Role::LeadGold } else { Role::LeadTin };
+    let measured = if l_ref == "flat" { LRef::Flat } else { LRef::Gauge };
+    let wing = GullWing {
+        b,
+        c,
+        l,
+        l_ref: measured,
+        gauge: 0.25,
+        r,
+        r1,
+        z_exit,
+        theta: 0.0,
+        role,
+    };
+    if let Err(why) = kicad::check_gull_wing(&wing, span_e, e1, a1, a2, pitch) {
+        s.refuse(&why);
+    }
+    if let Err(why) = kicad::check_gull_wing(&wing, span_d, d1, a1, a2, pitch) {
+        s.refuse(&why);
+    }
+    let mut mark = Pin1Mark::new();
+    if mark_dia > 0.0 {
+        mark.dia = mark_dia;
+    }
+    if mark_inset > 0.0 {
+        mark.inset = mark_inset;
+    }
+
+    // Declarations and the outline checks end here. The body is the root. A gull-wing lead does not pocket the
+    // body. The exposed pad does, when there is one, and the pin-1 seat does: both are known before the body exists,
+    // and they are cut in one batch. With no exposed pad the batch is the pin-1 seat alone.
+    s.mesh_at_end();
+    let fp = s.footprint().unwrap();
+    let body_box = BodyBox { dx: e1, dy: d1 };
+    let sites = kicad::quad(npx, npy, pitch, pitch, 0.5 * e1, 0.5 * d1);
+    let fit = match kicad::match_pads(&fp, &body_box, &sites, pitch) {
+        Ok(v) => v,
+        Err(why) => s.refuse(&why),
+    };
+    if d2 <= 0.0 {
+        if let Some(pad) = fit.ep.as_ref() {
+            s.refuse(&format!("The footprint has an exposed pad (pad {}) but D2 is 0.", pad.number));
+        }
+    }
+    // The pad stands on the board and enters the body by the lead thickness. The drawings do not print that depth.
+    let ep_params = if d2 <= 0.0 {
+        None
+    } else {
+        match fit.ep.as_ref() {
+            Some(pad) => Some(ExposedPad { d2, e2, h: a1 + c, at: pad.at, number: pad.number.clone(), role }),
+            None => s.refuse("This package has an exposed pad but the footprint has none."),
+        }
+    };
+    let lead = Lead::GullWing(wing);
+    let mut pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, ep_params.as_ref()) {
+        Ok(v) => v,
+        Err(why) => s.refuse(&why),
+    };
+    match kicad::pin1_pocket(&mark, d1, e1, a1 + a2) {
+        Ok(Some(pocket)) => pockets.push(pocket),
+        Ok(None) => {}
+        Err(why) => s.refuse(&why),
+    }
+    let body = kicad::moulded_body(&mut s, &MouldedBody {
+        d: d1, e1, a1, a2, a, pockets, role: Role::EpoxyBlack,
+    }).unwrap();
+    let package = Package { body: body_box, span: [span_e, span_d], a1, a2, pitch };
+    let leads = kicad::fit_to_footprint(&mut s, &fp, &body, &sites, &package, &lead, ep_params.as_ref()).unwrap();
+    let mut parts = 1.0 + leads.len() as f64;
+    match kicad::pin1_mark(&mut s, &mark, d1, e1, a1 + a2).unwrap() {
+        Some((dot, at)) => {
+            kicad::attach(&mut s, &dot, "centre", &body.part, &at).unwrap();
+            parts += 1.0;
+        }
+        None => {}
+    }
+    s.done_with(&body.part, Json::obj().set("family", "qfp").set("size", size.as_str()).set("pins", pins as f64).set("parts", parts).set("D", span_d).set("E", span_e).set("D1", d1).set("E1", e1).set("e", pitch).set("b", b).set("c", c).set("L", l).set("l_ref", l_ref.as_str()).set("A", a).set("A1", a1).set("A2", a2).set("R", r).set("R1", r1).set("z_exit", z_exit).set("D2", d2).set("E2", e2).set("mark_dia", mark_dia).set("mark_inset", mark_inset).set("plating", plating.as_str()).set("dims", dims_flag).set("source", dims_note));
+}
+`;
+
 export interface ShippedSource {
   id: string;
   title: string;
@@ -1274,6 +1612,13 @@ export const KICAD_SOURCES: readonly ShippedSource[] = [
     version: 2,
     body: SOT_BODY,
     description: "A SOT-23 on its footprint: 3, 5 or 6 gull-wing leads, pin 1 at the top left, and a pin-1 dot.",
+  },
+  {
+    id: QFP,
+    title: "Gull-wing quad IC (LQFP)",
+    version: 1,
+    body: QFP_BODY,
+    description: "A gull-wing quad IC on its footprint: LQFP, with or without an exposed pad, and a pin-1 dot.",
   },
 ];
 
