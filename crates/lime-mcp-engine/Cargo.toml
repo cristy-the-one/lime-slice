@@ -2,7 +2,6 @@
 name = "lime-mcp-engine"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 description = "In-process slicer engine for the Lime Slice MCP server"
