@@ -20,7 +20,7 @@ export function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function chunk(type: string, data: Uint8Array): Uint8Array {
+export function chunk(type: string, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(12 + data.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, data.length);
@@ -80,7 +80,7 @@ export async function encodeRgbaPng(rgba: Uint8Array, width: number, height: num
   return png;
 }
 
-async function zlibDeflate(raw: Uint8Array): Promise<Uint8Array | null> {
+export async function zlibDeflate(raw: Uint8Array): Promise<Uint8Array | null> {
   const Stream = globalThis.CompressionStream;
   if (!Stream) return null;
   try {

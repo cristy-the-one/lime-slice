@@ -7,8 +7,8 @@ import { boundsOf, type Bounds } from "../../src/mesh-place.ts";
 import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationFrame, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
 import { eventLoopTurn, runAnimation } from "../animation-run.ts";
-import { GIF_END, gifFrame, gifHead } from "../animation-gif.ts";
-import { BACKGROUND, partPaletteColour, readBackground, readCamera, renderMesh } from "../render.ts";
+import { GIF_END, gifFrames, gifHead } from "../animation-gif.ts";
+import { BACKGROUND, partPaletteColour, readBackground, readCamera, renderMesh, renderRgb } from "../render.ts";
 import { listExtra, parsePlugin, pluginsDir, readPlugin, slugOf, type PluginHeader } from "../plugins.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
 import { RecipeHost, recipeCrateDir, recipeSourceFile } from "../recipe.ts";
@@ -187,6 +187,7 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
   // A GIF loops: a last frame that shows the first one's poses and colours is left out of it, so the loop does not
   // hold that pose twice (endsWhereItStarts). The PNG frames keep every frame.
   const gifCount = gifPath && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;
+  const encodeGif = gifFrames(edge, edge);
   const drawCount = files.length ? sampled.frames.length : gifCount;
   const written: string[] = [];
   let gif: number | undefined;
@@ -202,10 +203,19 @@ async function writeAnimationFrames(this: Session, sampled: AnimationResult, par
       if (meta?.signal?.aborted) { clean(); return refuse("cancelled", `The animation was cancelled at frame ${i + 1} of ${drawCount}; no file was written.`); }
       const { meshes, tints, smoothSpans } = framePieces(parts, sampled.frames[i]!, options.partColours);
       const inGif = gif !== undefined && i < gifCount;
-      const drawn = renderMesh(joinedPositions(meshes), read.camera, edge, undefined, { fit, partTints: tints, pixels: inGif, background, ...(smoothSpans.length ? { smoothSpans } : {}) });
-      if (files[i]) { writeFileSync(partial(files[i]!), drawn.png); written.push(partial(files[i]!)); }
+      const positions = joinedPositions(meshes);
+      const renderOptions = { fit, partTints: tints, background, ...(smoothSpans.length ? { smoothSpans } : {}) };
+      let rgb: Uint8Array | undefined;
+      if (files[i]) {
+        const drawn = renderMesh(positions, read.camera, edge, undefined, { ...renderOptions, pixels: inGif });
+        writeFileSync(partial(files[i]!), drawn.png);
+        written.push(partial(files[i]!));
+        rgb = drawn.rgb;
+      } else {
+        rgb = renderRgb(positions, read.camera, edge, renderOptions);
+      }
       // Frame i shows from i/fps to (i+1)/fps, in the GIF's whole hundredths: the delays add up to the frames' times.
-      if (inGif) writeSync(gif!, gifFrame(edge, edge, { rgb: drawn.rgb!, delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
+      if (inGif) writeSync(gif!, encodeGif({ rgb: rgb!, delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
       this.noteStage(`Rendering frame ${i + 1}/${drawCount}`, (i + 1) / drawCount);
     }
     if (gif !== undefined) { writeSync(gif, GIF_END); closeSync(gif); gif = undefined; }

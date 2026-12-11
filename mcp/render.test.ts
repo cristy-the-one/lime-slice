@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { fakeEngine } from "./engine.ts";
-import { renderMesh } from "./render.ts";
+import { renderMesh, renderRgb } from "./render.ts";
 import { resolveSpring, springMesh, type SpringParams } from "../src/model-spring.ts";
 import { Session } from "./session.ts";
 import { framePieces } from "./session/animation.ts";
@@ -74,6 +74,8 @@ function shades(png: Uint8Array, width: number, height: number): number[] {
 
 const ledge = box([10, -4, 0], [40, 16, 8]);
 for (const camera of ["top", "front", "iso"] as const) {
+  const combined = renderMesh(ledge, camera, 96, undefined, { pixels: true });
+  check(`GIF-only pixels match PNG + GIF for ${camera}`, Buffer.from(renderRgb(ledge, camera, 96, {})).equals(combined.rgb!));
   const drawn = renderMesh(ledge, camera, 96);
   let decoded: number[] = [];
   try {

@@ -155,6 +155,30 @@ const CUT: Vec = [205, 70, 60];
 const SMOOTH_DEG = 35;
 
 export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec, longEdge = 768, ghost?: Float32Array, options: RenderOptions = {}): { png: Uint8Array; width: number; height: number; rgb?: Uint8Array; dims?: DimRow[] } {
+  const { raw, width, height, transparent, rgbPixels, dimRows } = rasterize(positions, camera, longEdge, ghost, options, false);
+  const ihdr = new Uint8Array(13);
+  const view = new DataView(ihdr.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  ihdr[8] = 8;
+  ihdr[9] = transparent ? 6 : 2;
+  const signature = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const parts = [signature, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())];
+  const png = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    png.set(part, offset);
+    offset += part.length;
+  }
+  return { png, width, height, ...(rgbPixels ? { rgb: rgbPixels } : {}), ...(dimRows ? { dims: dimRows } : {}) };
+}
+
+/** Opaque frames for GIF-only exports. Avoid a second pixel buffer and deflating a throwaway PNG. */
+export function renderRgb(positions: Float32Array, camera: Camera | CameraSpec, longEdge: number, options: RenderOptions): Uint8Array {
+  return rasterize(positions, camera, longEdge, undefined, options, true).raw;
+}
+
+function rasterize(positions: Float32Array, camera: Camera | CameraSpec, longEdge: number, ghost: Float32Array | undefined, options: RenderOptions, rgbOnly: boolean) {
   const basis = cameraBasis(camera);
   if ("reason" in basis) throw new Error(basis.reason);
   const { eye, right, up } = basis;
@@ -410,18 +434,19 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
     dimMask = drawn.mask;
     dimRows = drawn.rows;
   }
-  const transparent = options.transparent === true;
+  const transparent = !rgbOnly && options.transparent === true;
   const background = options.background ?? BACKGROUND;
   const bg0 = background[0], bg1 = background[1], bg2 = background[2];
   const channels = transparent ? 4 : 3;
-  const raw = new Uint8Array((width * channels + 1) * height);
-  const rgbPixels = options.pixels ? new Uint8Array(pixels * 3) : undefined;
+  // Only PNG needs a filter byte at the start of each row.
+  const prefix = rgbOnly ? 0 : 1;
+  const raw = new Uint8Array((width * channels + prefix) * height);
+  const rgbPixels = !rgbOnly && options.pixels ? new Uint8Array(pixels * 3) : undefined;
   for (let y = 0; y < height; y += 1) {
-    const row = y * (width * channels + 1);
-    raw[row] = 0;
+    const row = y * (width * channels + prefix) + prefix;
     const rowBase = y * width;
     for (let x = 0; x < width; x += 1) {
-      const at = row + 1 + x * channels;
+      const at = row + x * channels;
       const pixel = rowBase + x;
       const shade = color[pixel]!;
       const gTint = ghostShade ? ghostShade[pixel]! : 0;
@@ -477,21 +502,7 @@ export function renderMesh(positions: Float32Array, camera: Camera | CameraSpec,
       if (transparent) raw[at + 3] = 255;
     }
   }
-  const ihdr = new Uint8Array(13);
-  const view = new DataView(ihdr.buffer);
-  view.setUint32(0, width);
-  view.setUint32(4, height);
-  ihdr[8] = 8;
-  ihdr[9] = transparent ? 6 : 2;
-  const signature = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const parts = [signature, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())];
-  const png = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let offset = 0;
-  for (const part of parts) {
-    png.set(part, offset);
-    offset += part.length;
-  }
-  return { png, width, height, ...(rgbPixels ? { rgb: rgbPixels } : {}), ...(dimRows ? { dims: dimRows } : {}) };
+  return { raw, width, height, transparent, rgbPixels, dimRows };
 }
 
 /** Shared welded vertex topology and facet normals for smooth shading and CAD edge extraction. */

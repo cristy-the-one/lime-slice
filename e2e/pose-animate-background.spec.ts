@@ -109,6 +109,16 @@ test("Save animation's background defaults to the script's, follows the swatch i
   await expect(pose).toHaveAttribute("data-animation-background", "#12ab56");
   await expect.poll(async () => firstPixel(page, await pose.screenshot())).toEqual(rgb("#12ab56"));
 
+  // Full-colour looping PNG, also readable as a still by ordinary PNG readers.
+  await page.locator("[data-pose-action='animation-save']").click();
+  await dialog.getByLabel("Animation format").selectOption("apng");
+  await dialog.getByLabel("Animation size").fill("320");
+  const [animation] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Save", exact: true }).click()]);
+  expect(animation.suggestedFilename()).toBe("animation.png");
+  const animated = readFileSync((await animation.path())!);
+  expect(animated.readUInt32BE(animated.indexOf("acTL") + 4)).toBe(5);
+  expect(await firstPixel(page, animated)).toEqual(rgb("#12ab56"));
+
   // PNG frames take the same colour.
   await page.locator("[data-pose-action='animation-save']").click();
   await expect(dialog.getByLabel("Animation background")).toHaveValue("#12ab56");
@@ -150,4 +160,25 @@ test("Save animation's background defaults to the script's, follows the swatch i
   await page.locator("[data-pose-action='animation-play']").click();
   await expect(page.locator("#posePanel")).toContainText("#rrggbb");
   await expect(page.locator("[data-pose-animation-frame]")).toHaveCount(0);
+});
+
+test("a large GIF starts rendering and can be cancelled before download", async ({ page }) => {
+  await scriptedAnimation(page);
+  await page.locator("[data-pose-action='animation-play']").click();
+  await page.locator("#pluginTrust [data-choice='run']").click();
+  await expect(page.locator("[data-pose-animation-frame]")).toBeVisible();
+  await page.locator("[data-pose-action='animation-save']").click();
+  const dialog = page.locator(".pose-animation-save");
+  // 31 raw frames at 1800 px exceed the old 256 MiB admission limit.
+  await dialog.getByLabel("Animation size").fill("1800");
+  await dialog.getByLabel("Animation FPS").fill("30");
+  const downloads: string[] = [];
+  page.on("download", file => downloads.push(file.suggestedFilename()));
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog.getByRole("status")).toContainText("Rendering frame");
+  await expect(dialog.getByLabel("Animation format")).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("[data-pose-animation-frame]")).toHaveAttribute("max", "4");
+  expect(downloads).toEqual([]);
 });

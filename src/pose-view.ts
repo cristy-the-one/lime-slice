@@ -81,7 +81,7 @@ export interface PoseView {
   frameAll(): void;
   resize(): void;
   /** Off-screen renderer with a camera fixed for the whole export. */
-  beginCapture(size: number, preset?: { bounds: Bounds; direction: [number, number, number]; up?: [number, number, number] }): { frame(png?: boolean): Promise<{ png?: Uint8Array; rgb: Uint8Array }>; dispose(): void };
+  beginCapture(size: number, preset?: { bounds: Bounds; direction: [number, number, number]; up?: [number, number, number] }): { frame(format: "png" | "rgb"): Promise<Uint8Array>; dispose(): void };
   /** A click (not a drag) on a part, or on empty space (`null`). */
   onPick(cb: ((id: string | null, hit?: PoseHit) => void) | null): void;
   onTurn(cb: ((event: TurnEvent) => void) | null): void;
@@ -1151,16 +1151,18 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const context = pixels.getContext("2d", { willReadFrequently: true });
       if (!context) { offscreen.dispose(); throw new Error("Could not create an animation canvas."); }
       return {
-        async frame(png = true) {
+        async frame(format) {
           offscreen.setClearColor(clearColor(), 1);
           offscreen.render(scene, fixedCamera);
           context.drawImage(offscreen.domElement, 0, 0);
+          if (format === "png") {
+            const blob = await new Promise<Blob | null>((resolve) => pixels.toBlob(resolve, "image/png"));
+            if (!blob) throw new Error("Could not encode an animation frame.");
+            return new Uint8Array(await blob.arrayBuffer());
+          }
           const rgba = context.getImageData(0, 0, size, size).data, rgb = new Uint8Array(size * size * 3);
           for (let i = 0; i < size * size; i++) { rgb[i * 3] = rgba[i * 4]!; rgb[i * 3 + 1] = rgba[i * 4 + 1]!; rgb[i * 3 + 2] = rgba[i * 4 + 2]!; }
-          if (!png) return { rgb };
-          const blob = await new Promise<Blob | null>((resolve) => pixels.toBlob(resolve, "image/png"));
-          if (!blob) throw new Error("Could not encode an animation frame.");
-          return { png: new Uint8Array(await blob.arrayBuffer()), rgb };
+          return rgb;
         },
         dispose() { offscreen.dispose(); offscreen.forceContextLoss(); },
       };
