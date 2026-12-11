@@ -418,7 +418,9 @@ fn main() {
     let b_in = s.number("b", 0.25).range(0.1, 1.5).step(0.01).unit("mm").label("Terminal width b").help("Ignored unless size is custom. The QFN-16 nominal.").source("nominal, Microchip C04-142A p.2").tolerance(-0.07, 0.05).get();
     let l_in = s.number("L", 0.4).range(0.1, 2.0).step(0.01).unit("mm").label("Terminal length L").help("Ignored unless size is custom. How far the terminal runs in from the body edge. The default is the middle of TI RGT0016C's 0.30–0.50 mm. Microchip's QFN-16 nominal is 0.35 mm.").source("mid of 0.30–0.50, TI RGT0016C p.1").tolerance(-0.10, 0.10).get();
     let a_in = s.number("A", 0.85).range(0.3, 1.2).step(0.01).unit("mm").label("Height A").help("Ignored unless size is custom. Overall height. The body is one box this tall; the mold draft and a corner chamfer are not modelled. The default is the QFN-16 nominal, 0.85 mm.").source("nominal, Microchip C04-142A p.2").tolerance(-0.05, 0.05).get();
-    let a1_in = s.number("A1", 0.02).range(0.0, 0.05).step(0.005).unit("mm").label("Standoff A1").help("Ignored unless size is custom. The body bottom above the board. The default is the QFN-16 nominal.").source("nominal, Microchip C04-142A p.2").tolerance(-0.02, 0.03).get();
+    // The minimum stays 0, not 0.02. A minimum of 0.02 would hold a lower request up to 0.02 with a note, and the
+    // run would build that standoff instead of refusing it. The refusal below is what stops a flush body.
+    let a1_in = s.number("A1", 0.02).range(0.0, 0.05).step(0.005).unit("mm").label("Standoff A1").help("Ignored unless size is custom. The body bottom above the board. Below 0.02 mm the body sits on the board plane and the KiCad check reads it as one lead over every pad, so the run is refused. The default is the QFN-16 nominal, 0.02 mm.").source("nominal, Microchip C04-142A p.2").tolerance(-0.02, 0.03).get();
     let a3_in = s.number("A3", 0.2).range(0.1, 0.25).step(0.01).unit("mm").label("Lead frame A3").help("Ignored unless size is custom. Lead-frame thickness, a reference dimension. A terminal's height is A1 + A3.").source("REF, Microchip C04-142A p.2").tolerance(0.0, 0.0).get();
     let d2_in = s.number("D2", 1.68).range(0.0, 13.0).step(0.01).unit("mm").label("Exposed pad D2").help("Ignored unless size is custom. Exposed pad along Y. 0, with E2, is no exposed pad. Set per part, not a MO-220 constant: this default is TI RGT0016C's 1.68 mm.").source("nominal, TI RGT0016C p.1").tolerance(-0.07, 0.07).get();
     let e2_in = s.number("E2", 1.68).range(0.0, 13.0).step(0.01).unit("mm").label("Exposed pad E2").help("Ignored unless size is custom. Exposed pad along X. 0, with D2, is no exposed pad.").source("nominal, TI RGT0016C p.1").tolerance(-0.07, 0.07).get();
@@ -493,6 +495,11 @@ fn main() {
         if let Err(why) = kicad::check_row(npx, pitch, b, e, 0.1, "terminals") {
             s.refuse(&why);
         }
+    }
+    // A body bottom at or under 0.01 mm lies inside the KiCad check's seating section, so the body is read as one
+    // foot over every pad. 0.02 mm is the lowest standoff that stays clear of that section. A named size is checked too.
+    if a1 < 0.02 - 1e-9 {
+        s.refuse(&format!("A1 {} mm puts the body on the board plane, and the KiCad check would read it as one lead over every pad; Lime's check cannot judge a flush leadless body yet, so use A1 0.02 mm or more.", kicad::mm(a1)));
     }
     let a2 = a - a1;
     if let Err(why) = kicad::check_heights(a, a1, a2) {

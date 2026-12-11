@@ -131,7 +131,7 @@
     ]
   },
   "kicad-qfn-dfn": {
-    "sha256": "971eb653858d4bb868cd77eddc93cb01eb27041b736487c39dd925813a80e64c",
+    "sha256": "79ff2ac32ee1a92aaabffc9ad8a67291bfcec98fcd410793e4d55775ab82f90e",
     "params": [
       {
         "name": "footprint",
@@ -297,7 +297,7 @@
         "step": 0.005,
         "unit": "mm",
         "label": "Standoff A1",
-        "help": "Ignored unless size is custom. The body bottom above the board. The default is the QFN-16 nominal.",
+        "help": "Ignored unless size is custom. The body bottom above the board. Below 0.02 mm the body sits on the board plane and the KiCad check reads it as one lead over every pad, so the run is refused. The default is the QFN-16 nominal, 0.02 mm.",
         "source": "nominal, Microchip C04-142A p.2",
         "tolerance": [
           -0.02,

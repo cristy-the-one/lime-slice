@@ -320,6 +320,7 @@ if (!record) {
   check("L is TI's midpoint 0.40 and b is the printed 0.25", num("L").default === 0.4 && has(num("L").source, "mid of 0.30–0.50") && has(num("L").source, "TI RGT0016C") && JSON.stringify(num("L").tolerance) === JSON.stringify([-0.1, 0.1]) && num("b").default === 0.25 && JSON.stringify(num("b").tolerance) === JSON.stringify([-0.07, 0.05]));
   check("A is the printed 0.85, not the draft 0.90", num("A").default === 0.85 && has(num("A").source, "Microchip C04-142A") && JSON.stringify(num("A").tolerance) === JSON.stringify([-0.05, 0.05]) && has(num("A").help, "draft"));
   check("the exposed pad is TI RGT0016C's 1.68, and the help says it is set per part", num("D2").default === 1.68 && num("E2").default === 1.68 && has(num("D2").source, "TI RGT0016C") && JSON.stringify(num("D2").tolerance) === JSON.stringify([-0.07, 0.07]) && has(num("D2").help, "per part"));
+  check("A1 defaults to 0.02 and its help says a lower standoff is refused", num("A1").default === 0.02 && num("A1").min === 0 && has(num("A1").help, "Below 0.02 mm") && has(num("A1").help, "refused"));
   check("K, pullback and overhang are estimated, and K's floor is 0.15", num("K").estimated === true && num("K").default === 0.15 && num("K").source === undefined && has(num("K").help, "0.15") && num("pullback").estimated === true && num("overhang").estimated === true);
   const numbers = qfnParams.filter((param) => param.kind === "number");
   check("every QFN number is sourced with a tolerance, or estimated, and never both", numbers.every((param) => {
@@ -356,6 +357,8 @@ const qfnRefusals: [Record<string, unknown>, string, boolean][] = [
   [{ size: "custom", pattern: "dual", pins: 8, npx: 2, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.9, A1: 0.02, A3: 0.2, D2: 0, E2: 0 }, "pins on the ends", false],
   [{ size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0.02, A3: 0.2, D2: 1.96, E2: 1.96, K: 0.05 }, "0.15 mm is needed (K)", false],
   [{ size: "qfn-16" }, "footprint has none", true],
+  [{ size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0.01, A3: 0.2, D2: 1.68, E2: 1.68 }, "A1 0.01 mm puts the body on the board plane", false],
+  [{ size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0, A3: 0.2, D2: 1.68, E2: 1.68 }, "A1 0 mm puts the body on the board plane", false],
 ];
 for (const [paramsOf, words, dropEp] of qfnRefusals) {
   qfnPads = qfnFootprint(qfnSpec("qfn-16"), dropEp);
