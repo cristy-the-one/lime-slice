@@ -1,4 +1,5 @@
 /** The Undo and Redo buttons' state, and the edits overlay. */
+import { parallelReason, parallelStep } from "./parallels";
 import { closeModelTool, openModelTool, setModelWaiting } from "../../ui/model-chrome";
 import { syncModelHistory, syncModelRecipe, syncTransitionStale } from "../../ui/model-history";
 import { refreshPluginsPanel } from "../../ui/plugins-panel";
@@ -94,6 +95,7 @@ export function syncUndo() {
   const sketchHist = sketchHistoryButtons();
   const stressHist = stressOpen() && !openModelTool() ? stressUndoState() : { undo: false, redo: false };
   const cardHist = splitPrintHistory();
+  const expansion = parallelStep();
   if (undo) {
     if (sketchHist) {
       undo.disabled = !sketchHist.undo;
@@ -101,6 +103,9 @@ export function syncUndo() {
     } else if (cardHist) {
       undo.disabled = !cardHist.undo;
       paintBusyTip(undo, "Undo the last change to the cuts", false);
+    } else if (expansion?.undo) {
+      undo.disabled = !modelActionsEnabled();
+      paintBusyTip(undo, "Undo Add matching parallels", show);
     } else if (stressHist.undo || stressHist.redo) {
       undo.disabled = !stressHist.undo;
       paintBusyTip(undo, "Undo the last hold or load", false);
@@ -116,6 +121,9 @@ export function syncUndo() {
     } else if (cardHist) {
       redo.disabled = !cardHist.redo;
       paintBusyTip(redo, "Redo the last change to the cuts", false);
+    } else if (expansion) {
+      redo.disabled = !expansion.redo || !modelActionsEnabled();
+      paintBusyTip(redo, "Redo Add matching parallels", show);
     } else if (stressHist.undo || stressHist.redo) {
       redo.disabled = !stressHist.redo;
       paintBusyTip(redo, "Redo the last hold or load", false);
@@ -147,7 +155,7 @@ export function syncUndo() {
 bindModelActionRepaint(syncUndo);
 bindModelHistoryLocal(() => !!(sketchHistoryButtons() || (stressOpen() && !openModelTool()) || splitPrintHistory()));
 bindParameterActions(modelActionsEnabled);
-bindModelActionReason(modelActionReason);
+bindModelActionReason(id => id === "model-parallels" ? parallelReason() : modelActionReason(id));
 
 /**
  * The name of the step Model's Undo or Redo would take, when that name is known.
@@ -156,6 +164,7 @@ bindModelActionReason(modelActionReason);
 export function modelHistoryName(way: "undo" | "redo"): string | null {
   const sketch = sketchHistoryButtons();
   if (sketch) return sketch[way] ? "sketch" : null;
+  if (parallelStep()?.[way]) return "Add matching parallels";
   if (canSwapBack(way)) return nextPlateStepName(way);
   const openMesh = openMeshStepName(way);
   if (openMesh) return openMesh;

@@ -111,12 +111,14 @@ check("findStart is a field", validateTool("motion_run", { object: wheel, escape
 
 // --- Keys and frames.
 {
-  const r = await wait(await call("motion_run", { object: wheel, escapement, drive: { member: wheel, torque: 0.25 }, seconds: 2, push: 3.5, sweep: false, keys: true, fps: 5, out: { gif: "run.gif", frames: "run-frames" }, longEdge: 96 }));
+  const r = await wait(await call("motion_run", { object: wheel, escapement, drive: { member: wheel, torque: 0.25 }, seconds: 2, push: 3.5, sweep: false, keys: true, fps: 5, out: { gif: "run.gif", apng: "run.png", frames: "run-frames" }, longEdge: 96 }));
   const animation = r.animation as { fps: number; keys: { t: number; set: Record<string, number> }[] };
   check(`keys: ${animation?.keys.length} at multiples of 1/5 s from 0 to 2`, animation?.fps === 5 && animation.keys.length === 11 && animation.keys.every((key, k) => Math.abs(key.t - k / 5) < 1e-9), animation?.keys.map((key) => key.t));
   check("each key sets the wheel and the anchor", animation?.keys.every((key) => Object.keys(key.set).length === 2), animation?.keys[0]);
   const frames = r.frames as { count: number };
-  const files = r.files as { gif: string; frames: string; count: number };
+  const files = r.files as { gif: string; apng: string; apngFrames: number; frames: string; count: number };
+  const animationBytes = readFileSync(files.apng);
+  check("Animated PNG advertises the encoded frame count", animationBytes.indexOf("acTL") === 37 && animationBytes.readUInt32BE(41) === files.apngFrames && files.apngFrames > 1);
   const pngs = readdirSync(join(process.env.LIME_MCP_WORKSPACE!, "run-frames")).filter((name) => name.endsWith(".png"));
   check(`out writes the GIF and ${pngs.length} PNG frames, as many as the sampler made (${frames?.count}), no .partial left`, existsSync(files?.gif) && pngs.length === frames.count && files.count === frames.count && !readdirSync(process.env.LIME_MCP_WORKSPACE!).some((name) => name.endsWith(".partial")), { files, frames, pngs: pngs.length });
 }

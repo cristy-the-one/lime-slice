@@ -83,6 +83,34 @@ interface Tree {
 const LEAF = 4;
 const trees = new WeakMap<Float32Array, Tree>();
 
+/** Sort in place using one scratch array for the whole tree. Equal centres keep the previous
+ * axis's order: contact and interference can report the first of several equally good hits. */
+function sortCentres(order: Int32Array, scratch: Int32Array, centre: Float64Array, axis: number, from: number, to: number): void {
+  if (to - from <= 16) {
+    for (let i = from + 1; i < to; i++) {
+      const t = order[i]!, key = centre[t * 3 + axis]!;
+      let j = i;
+      while (j > from && centre[order[j - 1]! * 3 + axis]! > key) {
+        order[j] = order[j - 1]!;
+        j--;
+      }
+      order[j] = t;
+    }
+    return;
+  }
+  const mid = (from + to) >> 1;
+  sortCentres(order, scratch, centre, axis, from, mid);
+  sortCentres(order, scratch, centre, axis, mid, to);
+  if (centre[order[mid - 1]! * 3 + axis]! <= centre[order[mid]! * 3 + axis]!) return;
+  // Only the left run needs a copy. The unread right run cannot be overwritten.
+  for (let i = from; i < mid; i++) scratch[i] = order[i]!;
+  let left = from, right = mid;
+  for (let i = from; left < mid; i++) {
+    order[i] = right < to && centre[order[right]! * 3 + axis]! < centre[scratch[left]! * 3 + axis]!
+      ? order[right++]! : scratch[left++]!;
+  }
+}
+
 /** The box tree over a triangle soup's own triangles, built once per array. */
 export function treeOf(positions: Float32Array): Tree {
   const known = trees.get(positions);
@@ -94,7 +122,12 @@ export function treeOf(positions: Float32Array): Tree {
     order[t] = t;
     for (let a = 0; a < 3; a += 1) centre[t * 3 + a] = (positions[t * 9 + a]! + positions[t * 9 + 3 + a]! + positions[t * 9 + 6 + a]!) / 3;
   }
-  const most = Math.max(1, 2 * count);
+  // Median splits give a full level of equal-sized runs (within one triangle). Only
+  // the runs with LEAF + 1 or more triangles split once more. Each split adds two nodes.
+  const runs = 2 ** Math.floor(Math.log2(Math.max(1, count / LEAF)));
+  const extra = Math.min(runs, Math.max(0, count - runs * LEAF));
+  const most = 2 * (runs + extra) - 1;
+  const scratch = new Int32Array(count);
   const boxes = new Float64Array(most * 6);
   const left = new Int32Array(most).fill(-1);
   const right = new Int32Array(most).fill(-1);
@@ -117,13 +150,14 @@ export function treeOf(positions: Float32Array): Tree {
         if (z > z1) z1 = z;
       }
     }
-    boxes.set([x0, y0, z0, x1, y1, z1], node * 6);
+    const at = node * 6;
+    boxes[at] = x0; boxes[at + 1] = y0; boxes[at + 2] = z0;
+    boxes[at + 3] = x1; boxes[at + 4] = y1; boxes[at + 5] = z1;
     start[node] = from;
     end[node] = to;
     if (to - from <= LEAF) return node;
     const axis = x1 - x0 >= y1 - y0 && x1 - x0 >= z1 - z0 ? 0 : y1 - y0 >= z1 - z0 ? 1 : 2;
-    const slice = Array.from(order.subarray(from, to)).sort((a, b) => centre[a * 3 + axis]! - centre[b * 3 + axis]!);
-    order.set(slice, from);
+    sortCentres(order, scratch, centre, axis, from, to);
     const mid = (from + to) >> 1;
     left[node] = build(from, mid);
     right[node] = build(mid, to);

@@ -34,7 +34,7 @@ import { typedView } from "../modeling/typed-view.ts";
 import { cutPlanes, MAX_SECTION_POINTS, pointsIn } from "../modeling/sections.ts";
 import { plainModelError } from "../app/model-error.ts";
 import { dataMissingInApp } from "./plugin-data.ts";
-import { FOOTPRINT_FILE_IN_APP, FOOTPRINT_NONE, footprintSource, padsFootprint } from "./footprint.ts";
+import { FOOTPRINT_FILE_IN_APP, FOOTPRINT_NONE, embeddedFootprint, footprintSource, padsFootprint } from "./footprint.ts";
 import { probeKey } from "../model-feasibility.ts";
 import type { BeltSettings } from "../belt.ts";
 import { isFeatureTool } from "../model-features.ts";
@@ -429,8 +429,8 @@ export class AppRecipeCalls {
     if (site.tool === "footprint") {
       const from = footprintSource(this.source, this.params, args.path);
       if (from.from === "none") return { ok: false, error: FOOTPRINT_NONE };
-      if (from.from !== "pads") return { ok: false, error: FOOTPRINT_FILE_IN_APP };
-      const pads = padsFootprint(from.pads, from.kind);
+      if (from.from !== "pads" && from.from !== "embedded") return { ok: false, error: FOOTPRINT_FILE_IN_APP };
+      const pads = from.from === "embedded" ? await embeddedFootprint(from.text) : padsFootprint(from.pads, from.kind);
       return "reason" in pads ? { ok: false, error: pads.reason } : { ok: true, result: pads };
     }
     let value: Body;

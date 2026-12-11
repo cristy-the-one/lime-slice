@@ -24,10 +24,10 @@ export function showAnimationSave(context: SaveContext): void {
   const title = document.createElement("h2"); title.textContent = "Save animation"; dialog.append(title);
   const field = (label: string, control: HTMLElement) => { const wrap = document.createElement("label"); wrap.textContent = label; wrap.append(control); dialog.append(wrap); };
   const format = document.createElement("select"); format.setAttribute("aria-label", "Animation format");
-  for (const [value, text] of [["gif", "GIF"], ["png", "PNG frames"]]) { const option = document.createElement("option"); option.value = value!; option.textContent = text!; format.append(option); }
+  for (const [value, text] of [["gif", "GIF"], ["apng", "Animated PNG (lossless)"], ["png", "PNG frames"]]) { const option = document.createElement("option"); option.value = value!; option.textContent = text!; format.append(option); }
   field("Format", format);
   const size = document.createElement("input"); size.type = "number"; size.min = "320"; size.max = "1920"; size.step = "1"; size.value = "640"; size.setAttribute("aria-label", "Animation size"); field("Long edge (px)", size);
-  const fps = document.createElement("input"); fps.type = "number"; fps.min = "1"; fps.max = "60"; fps.step = "1"; fps.value = String(current.result.fps); fps.setAttribute("aria-label", "Animation FPS"); field("Frames per second", fps);
+  const fps = document.createElement("input"); fps.type = "number"; fps.min = "4"; fps.max = "30"; fps.step = "1"; fps.value = String(current.result.fps); fps.setAttribute("aria-label", "Animation FPS"); field("Frames per second", fps);
   const camera = document.createElement("select"); camera.setAttribute("aria-label", "Animation camera");
   for (const [value, text] of [["view", "This view"], ["script", "Script camera"]]) { const option = document.createElement("option"); option.value = value!; option.textContent = text!; option.disabled = value === "script" && !current.camera; camera.append(option); }
   camera.value = current.camera ? "script" : "view"; field("Camera", camera);
@@ -54,9 +54,12 @@ export function showAnimationSave(context: SaveContext): void {
   save.addEventListener("click", () => {
     void (async () => {
       const px = Number(size.value), rate = Number(fps.value);
-      if (!Number.isInteger(px) || px < 320 || px > 1920 || !Number.isInteger(rate) || rate < 1 || rate > 60) { status.textContent = "Choose a size from 320 to 1920 and an FPS from 1 to 60."; return; }
+      if (!Number.isInteger(px) || px < 320 || px > 1920 || !Number.isInteger(rate) || rate < 4 || rate > 30) { status.textContent = "Choose a size from 320 to 1920 and an FPS from 4 to 30."; return; }
       if (context.active() !== current || !view || !sceneShift) { status.textContent = "The animation is no longer active."; return; }
-      save.disabled = true; background.disabled = true; cancelled = false;
+      const kind = format.value;
+      const controls = [save, background, format, size, fps, camera, swatchesOn, ...swatches.values()];
+      for (const control of controls) control.disabled = true;
+      cancelled = false;
       const oldResult = current.result, oldClock = current.clock, oldSwatches = current.swatches;
       let capture: ReturnType<PoseView["beginCapture"]> | null = null;
       try {
@@ -66,7 +69,6 @@ export function showAnimationSave(context: SaveContext): void {
         const again = rate === oldResult.fps ? oldResult : sampleAnimation({ ...current.spec, fps: rate }, current.original, (id) => current.poses.get(id), current.parts, { interference: false });
         const sampled = "issues" in again || again === oldResult ? again : { ...again, warnings: oldResult.warnings, interferenceChecked: oldResult.interferenceChecked };
         if ("issues" in sampled) throw new Error(sampled.issues.map((issue) => `${issue.line ? `line ${issue.line}: ` : ""}${issue.reason}`).join("; "));
-        if (sampled.frames.length * px * px * 3 > 256 * 1024 * 1024) throw new Error("This export is too large. Lower its size, duration or FPS.");
         current.result = sampled; current.clock = new PosePlayback(sampled.frames.length, sampled.fps);
         current.swatches = swatchesOn.checked ? new Map([...swatches].map(([id, input]) => [id, input.value])) : undefined;
         const raw = current.camera as { direction?: unknown; up?: unknown } | undefined;
@@ -77,25 +79,55 @@ export function showAnimationSave(context: SaveContext): void {
           preset = { bounds: { min: applyPose(sceneShift, sampled.bounds.min), max: applyPose(sceneShift, sampled.bounds.max) }, direction: raw.direction, ...(raw.up ? { up: raw.up as [number, number, number] } : {}) };
         }
         capture = view.beginCapture(px, preset);
-        const gifFrames: { rgb: Uint8Array; delayCs: number }[] = [];
         const pngFrames: { name: string; bytes: Uint8Array }[] = [];
-        // A GIF loops: a last frame that shows the first one's poses and colours is left out of it, so the loop does not
-        // hold that pose twice (endsWhereItStarts). PNG frames keep every frame.
-        const count = format.value === "gif" && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;
-        for (let i = 0; i < count; i++) {
-          if (cancelled || context.active() !== current || !context.isPose()) throw new Error("Animation export cancelled.");
-          current.clock.seek(i); context.sync();
-          const frame = await capture.frame(format.value === "png");
-          if (format.value === "gif") gifFrames.push({ rgb: frame.rgb, delayCs: Math.round((i + 1) * 100 / rate) - Math.round(i * 100 / rate) });
-          else pngFrames.push({ name: `frame-${String(i + 1).padStart(3, "0")}.png`, bytes: frame.png! });
-          status.textContent = `Rendering frame ${i + 1} / ${count}`;
-        }
-        if (cancelled) throw new Error("Animation export cancelled.");
-        const { saveBytes, saveBytesToFolder } = await import("./save-bytes.ts");
-        if (format.value === "gif") {
-          const { animatedGif } = await import("../animation-gif.ts");
+        const chunks: Uint8Array[] = [];
+        // Cap retained encoded bytes, independent of the number of raw captures.
+        let bytes = 0;
+        const retain = (data: Uint8Array) => {
+          bytes += data.length;
+          if (bytes > 256 * 1024 * 1024) throw new Error("This export exceeds 256 MiB. Lower its size, duration or FPS.");
+          if (kind !== "png") chunks.push(data);
+        };
+        const count = kind !== "png" && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;
+        const gif = kind === "gif" ? await import("../animation-gif.ts") : null;
+        const encodeGif = gif?.gifFrames(px, px);
+        if (gif) {
           const n = hexToThree(background.value);
-          await saveBytes(animatedGif(px, px, gifFrames, [(n >> 16) & 255, (n >> 8) & 255, n & 255]), "animation.gif", "gif", "image/gif");
+          retain(gif.gifHead(px, px, [(n >> 16) & 255, (n >> 8) & 255, n & 255]));
+        }
+        const encodePng = kind === "apng" ? (await import("../animation-png.ts")).apngFrames(px, px, count, rate) : null;
+        const checkActive = () => {
+          if (cancelled || context.active() !== current || !context.isPose()) throw new Error("Animation export cancelled.");
+        };
+        let lastYield = performance.now();
+        for (let i = 0; i < count; i++) {
+          checkActive();
+          current.clock.seek(i); context.sync();
+          const frame = await capture.frame(kind === "png" ? "png" : "rgb");
+          if (encodeGif) retain(encodeGif({ rgb: frame, delayCs: Math.round((i + 1) * 100 / rate) - Math.round(i * 100 / rate) }));
+          else if (encodePng) {
+            for (const part of await encodePng(frame)) retain(part);
+          } else {
+            retain(frame);
+            pngFrames.push({ name: `frame-${String(i + 1).padStart(3, "0")}.png`, bytes: frame });
+          }
+          status.textContent = `Rendering frame ${i + 1} / ${count} · ${(bytes / 1048576).toFixed(1)} MiB`;
+          // GIF capture resolves synchronously. Let the browser paint progress and deliver Cancel.
+          if (performance.now() - lastYield >= 32) {
+            await new Promise(resolve => setTimeout(resolve, 0));
+            lastYield = performance.now();
+          }
+        }
+        const { saveBytes, saveBytesToFolder } = await import("./save-bytes.ts");
+        checkActive();
+        if (kind !== "png") {
+          if (gif) retain(gif.GIF_END);
+          const data = new Uint8Array(bytes);
+          let offset = 0;
+          for (const part of chunks) { data.set(part, offset); offset += part.length; }
+          chunks.length = 0;
+          const extension = gif ? "gif" : "png";
+          await saveBytes(data, `animation.${extension}`, extension, gif ? "image/gif" : "image/apng");
         } else if ((await import("../platform.ts")).isDesktopShell()) {
           await saveBytesToFolder(pngFrames, "image/png");
         } else {
@@ -107,7 +139,7 @@ export function showAnimationSave(context: SaveContext): void {
       finally {
         capture?.dispose(); current.result = oldResult; current.clock = oldClock; current.swatches = oldSwatches;
         if (context.active() === current && context.isPose()) { context.sync(); context.render(); }
-        save.disabled = false; background.disabled = false;
+        for (const control of controls) control.disabled = false;
         if (cancelled && dialog.open) dialog.close();
       }
     })();

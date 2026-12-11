@@ -7,8 +7,9 @@ import { boundsOf, type Bounds } from "../../src/mesh-place.ts";
 import { animationRig, endsWhereItStarts, frameTiming, readIgnore, type AnimationFrame, type AnimationPart, type AnimationResult, type RigMember } from "../../src/pose-anim.ts";
 import { apiVerdict } from "../../src/recipe/api-level.ts";
 import { eventLoopTurn, runAnimation } from "../animation-run.ts";
-import { GIF_END, gifFrame, gifHead } from "../animation-gif.ts";
-import { BACKGROUND, partPaletteColour, readBackground, readCamera, renderMesh } from "../render.ts";
+import { apngFrames } from "../../src/animation-png.ts";
+import { GIF_END, gifFrames, gifHead } from "../animation-gif.ts";
+import { BACKGROUND, partPaletteColour, readBackground, readCamera, renderMesh, renderRgb } from "../render.ts";
 import { listExtra, parsePlugin, pluginsDir, readPlugin, slugOf, type PluginHeader } from "../plugins.ts";
 import { explainNoMember, missingMember } from "../../src/anim-members.ts";
 import { RecipeHost, recipeCrateDir, recipeSourceFile } from "../recipe.ts";
@@ -110,7 +111,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   const seen = new Set<string>();
   const warnings = [...planned.warnings, ...result.skipped.map((reason) => ({ reason })), ...sampled.warnings].filter((warning) => !seen.has(warning.reason) && !!seen.add(warning.reason));
   const timing = frameTiming(sampled);
-  const out = input.out as { gif?: string; frames?: string } | undefined;
+  const out = input.out as { gif?: string; apng?: string; frames?: string } | undefined;
   // Checked already: the tool's by readBackground above, the script's by sampleAnimation.
   const scripted = result.background ? readBackground(result.background) : undefined;
   const background = asked && "rgb" in asked ? asked.rgb : scripted && "rgb" in scripted ? scripted.rgb : BACKGROUND;
@@ -166,55 +167,75 @@ export function animationSummary(full: Record<string, unknown>, slip?: unknown):
  * turn of the event loop before each frame so slice_cancel is heard, and every file removed on a cancel or a failure.
  * Shared by pose_animate and motion_run.
  */
-async function writeAnimationFrames(this: Session, sampled: AnimationResult, parts: readonly AnimationPart[], options: { out: { gif?: string; frames?: string }; camera?: unknown; longEdge?: unknown; background: [number, number, number] } & FrameLooks, meta?: CallMeta): Promise<{ files: Record<string, unknown> } | Record<string, unknown>> {
+async function writeAnimationFrames(this: Session, sampled: AnimationResult, parts: readonly AnimationPart[], options: { out: { gif?: string; apng?: string; frames?: string }; camera?: unknown; longEdge?: unknown; background: [number, number, number] } & FrameLooks, meta?: CallMeta): Promise<{ files: Record<string, unknown> } | Record<string, unknown>> {
   const out = options.out;
   const background = options.background;
-  if (!out.gif && !out.frames) return refuse("missing-argument", "out needs gif or frames.");
+  if (!out.gif && !out.apng && !out.frames) return refuse("missing-argument", "out needs gif, apng or frames.");
   if (!sampled.bounds) return refuse("no-mesh", "The assembly has no renderable geometry.");
   const read = readCamera(options.camera ?? "iso");
   if ("reason" in read) return refuse("bad-view", read.reason);
   const edge = typeof options.longEdge === "number" ? options.longEdge : 640;
   const fit = Array.isArray(options.fit) ? partsBox(sampled, parts, options.fit) : options.fit ?? sampled.bounds;
   if (!fit) return refuse("no-mesh", "The parts fit names have no renderable geometry.");
+  const apngPath = out.apng ? resolveWrite(out.apng, out.apng.toLowerCase().endsWith(".apng") ? ".apng" : ".png") : undefined;
   const gifPath = out.gif ? resolveWrite(out.gif, ".gif") : undefined;
   const files: string[] = [];
   if (out.frames) for (let i = 0; i < sampled.frames.length; i++) files.push(resolveWrite(join(out.frames, `frame-${String(i + 1).padStart(3, "0")}.png`), ".png"));
+  if (apngPath && files.includes(apngPath)) return refuse("bad-argument", "Choose an Animated PNG path distinct from the numbered frames.");
   // Every file is written under a .partial name and takes its own name only when the last frame is done: a cancel, a
   // failure or a restart part way leaves no half-written GIF or a short run of frames under the names asked for. One
   // frame is held at a time: the GIF's palette is fixed (3/3/2 with the background exact), so each frame is encoded and
   // written as it is drawn, and memory does not grow with the frame count.
   const partial = (path: string) => `${path}.partial`;
-  // A GIF loops: a last frame that shows the first one's poses and colours is left out of it, so the loop does not
+  // GIF and Animated PNG loop: a last frame that shows the first one's poses and colours is left out of it, so the loop does not
   // hold that pose twice (endsWhereItStarts). The PNG frames keep every frame.
-  const gifCount = gifPath && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;
-  const drawCount = files.length ? sampled.frames.length : gifCount;
+  const loopCount = (gifPath || apngPath) && endsWhereItStarts(sampled.frames) ? sampled.frames.length - 1 : sampled.frames.length;
+  const encodePng = apngPath ? apngFrames(edge, edge, loopCount, sampled.fps) : undefined;
+  const encodeGif = gifFrames(edge, edge);
+  const drawCount = files.length ? sampled.frames.length : loopCount;
   const written: string[] = [];
+  let apng: number | undefined;
   let gif: number | undefined;
   const clean = () => {
+    if (apng !== undefined) { try { closeSync(apng); } catch { /* already closed */ } apng = undefined; }
     if (gif !== undefined) { try { closeSync(gif); } catch { /* already closed */ } gif = undefined; }
     for (const path of written) rmSync(path, { force: true });
   };
   try {
+    if (apngPath) { apng = openSync(partial(apngPath), "w"); written.push(partial(apngPath)); }
     if (gifPath) { gif = openSync(partial(gifPath), "w"); written.push(partial(gifPath)); writeSync(gif, gifHead(edge, edge, background)); }
     for (let i = 0; i < drawCount; i++) {
       // A turn of the event loop before each frame: the server answers other calls and hears slice_cancel meanwhile.
       await eventLoopTurn();
       if (meta?.signal?.aborted) { clean(); return refuse("cancelled", `The animation was cancelled at frame ${i + 1} of ${drawCount}; no file was written.`); }
       const { meshes, tints, smoothSpans } = framePieces(parts, sampled.frames[i]!, options.partColours);
-      const inGif = gif !== undefined && i < gifCount;
-      const drawn = renderMesh(joinedPositions(meshes), read.camera, edge, undefined, { fit, partTints: tints, pixels: inGif, background, ...(smoothSpans.length ? { smoothSpans } : {}) });
-      if (files[i]) { writeFileSync(partial(files[i]!), drawn.png); written.push(partial(files[i]!)); }
+      const inGif = gif !== undefined && i < loopCount;
+      const inPng = apng !== undefined && i < loopCount;
+      const positions = joinedPositions(meshes);
+      const renderOptions = { fit, partTints: tints, background, ...(smoothSpans.length ? { smoothSpans } : {}) };
+      let rgb: Uint8Array | undefined;
+      if (files[i]) {
+        const drawn = renderMesh(positions, read.camera, edge, undefined, { ...renderOptions, pixels: inGif || inPng });
+        writeFileSync(partial(files[i]!), drawn.png);
+        written.push(partial(files[i]!));
+        rgb = drawn.rgb;
+      } else {
+        rgb = renderRgb(positions, read.camera, edge, renderOptions);
+      }
       // Frame i shows from i/fps to (i+1)/fps, in the GIF's whole hundredths: the delays add up to the frames' times.
-      if (inGif) writeSync(gif!, gifFrame(edge, edge, { rgb: drawn.rgb!, delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
+      if (inGif) writeSync(gif!, encodeGif({ rgb: rgb!, delayCs: Math.round((i + 1) * 100 / sampled.fps) - Math.round(i * 100 / sampled.fps) }));
+      if (inPng && encodePng) for (const chunk of await encodePng(rgb!)) writeSync(apng!, chunk);
       this.noteStage(`Rendering frame ${i + 1}/${drawCount}`, (i + 1) / drawCount);
     }
+    if (meta?.signal?.aborted) { clean(); return refuse("cancelled", "The animation was cancelled. No file was written."); }
+    if (apng !== undefined) { closeSync(apng); apng = undefined; }
     if (gif !== undefined) { writeSync(gif, GIF_END); closeSync(gif); gif = undefined; }
     for (const path of written) renameSync(path, path.slice(0, -".partial".length));
   } catch (err) {
     clean();
     throw err;
   }
-  return { files: { ...(gifPath ? { gif: gifPath } : {}), ...(gifPath && gifCount !== sampled.frames.length ? { gifFrames: gifCount } : {}), ...(out.frames ? { frames: out.frames, count: files.length } : {}) } };
+  return { files: { ...(gifPath ? { gif: gifPath } : {}), ...(gifPath && loopCount !== sampled.frames.length ? { gifFrames: loopCount } : {}), ...(apngPath ? { apng: apngPath, apngFrames: loopCount } : {}), ...(out.frames ? { frames: out.frames, count: files.length } : {}) } };
 }
 const hexRgb = (hex: string): [number, number, number] => { const n = parseInt(hex.replace(/^#/, ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 
@@ -327,7 +348,7 @@ function poseColourPlan(this: Session, parts: readonly AnimationPart[], input: R
 export function readFrameLooks(parts: readonly AnimationPart[], rig: readonly RigMember[], input: Record<string, unknown>, drawing: boolean): FrameLooks | { reason: string } {
   const looks: FrameLooks = {};
   if (input.partColours === undefined && input.fit === undefined) return looks;
-  if (!drawing) return { reason: "partColours and fit say how frames are drawn: give out {gif} or {frames} with them." };
+  if (!drawing) return { reason: "partColours and fit say how frames are drawn: give out {gif}, {apng} or {frames} with them." };
   const part = (name: string, field: string): string | { reason: string } => {
     const byHandle = parts.find((row) => row.object === name);
     if (byHandle) return byHandle.object;

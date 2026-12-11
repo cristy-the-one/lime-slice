@@ -125,6 +125,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "model-pushpull", label: "Push/Pull", group: "Model", keys: ["P"], when: "model", target: "#modelToolPull", keywords: "push pull face extrude offset move faces" },
   // --- S2 sketch --- S in Model is Sketch. S in Prepare is still Scale. ---
   { id: "model-sketch", label: "Sketch", group: "Model", keys: ["S"], when: "model", target: "#modelToolSketch", keywords: "line rectangle circle arc polygon slot spline trim offset fillet construction use plane draw" },
+  { id: "model-parallels", label: "Add matching parallels", group: "Model", keys: ["Shift+W"], when: "model", target: "#modelEdgesParallel", keywords: "fillet chamfer equal length straight edges" },
   { id: "model-fillet", label: "Fillet", group: "Model", keys: ["L"], when: "model", target: "#modelToolFillet", keywords: "round edge" },
   { id: "model-chamfer", label: "Chamfer", group: "Model", keys: ["Shift+L"], when: "model", target: "#modelToolChamfer", keywords: "bevel edge" },
   { id: "model-hole", label: "Hole", group: "Model", keys: ["H"], when: "model", target: "#modelToolHole", keywords: "drill" },
@@ -249,7 +250,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "pose-animation-play", label: "Play", group: "Pose", target: '[data-pose-action="animation-play"]', keywords: "animation pause" },
   { id: "pose-animation-stop", label: "Stop", group: "Pose", target: '[data-pose-action="animation-stop"]', keywords: "animation" },
   { id: "pose-animation-keep", label: "Keep this frame", group: "Pose", target: '[data-pose-action="animation-keep"]', keywords: "animation frame" },
-  { id: "pose-animation-save", label: "Save animation…", group: "Pose", target: '[data-pose-action="animation-save"]', keywords: "animation gif png" },
+  { id: "pose-animation-save", label: "Save animation…", group: "Pose", target: '[data-pose-action="animation-save"]', keywords: "animation gif animated png apng" },
   { id: "pose-animation-library", label: "Keep in library…", group: "Pose", target: '[data-pose-action="animation-library"]', keywords: "animation plugin" },
   { id: "tool-section", label: "Section", group: "Tools", keys: ["C"], when: ["prepare", "preview", "gcode"], target: '#toolRail [data-tool="section"]', keywords: "clip cut" },
   { id: "edit-supports", label: "Edit supports", group: "Tools", keys: ["E"], when: ["preview", "gcode"], target: '#toolRail [data-tool="supports"]', keywords: "tree branch delete prune regrow grow" },

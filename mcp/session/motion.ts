@@ -84,12 +84,13 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
   }
   if (input.sweep === false) spec.sweep = false;
   else if (Array.isArray(input.sweep)) spec.sweep = (input.sweep as unknown[]).filter((x): x is number => typeof x === "number");
-  const out = input.out as { gif?: string; frames?: string } | undefined;
+  const out = input.out as { gif?: string; apng?: string; frames?: string } | undefined;
   const fps = num(input.fps) ?? (out || input.keys === true ? 10 : 0);
   if (fps) spec.fps = fps;
   // What a run of minutes would end on is checked before it starts: where the files go, and the view.
   if (out) {
-    if (!out.gif && !out.frames) return refuse("missing-argument", "out needs gif or frames.");
+    if (!out.gif && !out.apng && !out.frames) return refuse("missing-argument", "out needs gif, apng or frames.");
+    if (out.apng) resolveWrite(out.apng, out.apng.toLowerCase().endsWith(".apng") ? ".apng" : ".png");
     if (out.gif) resolveWrite(out.gif, ".gif");
     if (out.frames) resolveWrite(join(out.frames, "frame-001.png"), ".png");
     const view = readCamera(input.camera ?? "iso");
@@ -142,7 +143,7 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
   const reply: Record<string, unknown> = { ...answer, ...(springNotes ? { notes: springNotes } : {}), ...(input.keys === true && animation ? { animation } : {}) };
   if (!out) return reply;
   if (!animation) return refuse("motion-refused", "The run has no hinge to key, so it has no frames to draw.");
-  if (!out.gif && !out.frames) return refuse("missing-argument", "out needs gif or frames.");
+  if (!out.gif && !out.apng && !out.frames) return refuse("missing-argument", "out needs gif, apng or frames.");
   // The keys sampled as any animation is (sampleAnimation), frame times as it gives them, then pose_animate's writer.
   const steps = sampleAnimationSteps(animation, assembly, (id) => this.find(id)?.modelPose, drawn, { interference: false });
   let sampled: AnimationResult | undefined;

@@ -1408,6 +1408,8 @@ html:not(.layout-compact) .model-history[data-collapsed="1"] .mh-position { bord
 .mh-pick-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .mh-plugin-name { min-width: 0; color: var(--text); line-height: 1.25; overflow-wrap: anywhere; }
 .mh-plugin-control { justify-self: stretch; min-width: 0; height: 22px; font: inherit; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.mh-footprint-file { width: 100%; color: transparent; }
+.mh-footprint-file::file-selector-button { width: 100%; height: 100%; cursor: pointer; font: inherit; color: var(--text); background: transparent; border: 1px solid var(--accent); border-radius: 4px; }
 input[type="checkbox"].mh-plugin-control { justify-self: start; width: 14px; height: 14px; margin: 0; }
 input.mh-plugin-control[readonly], select.mh-plugin-control:disabled {
   padding: 0 6px;

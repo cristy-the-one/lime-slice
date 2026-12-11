@@ -22,7 +22,9 @@ import { fileURLToPath } from "node:url";
 import { fakeEngine } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
-import { FOOTPRINT_FILE_IN_APP, FOOTPRINT_NONE, footprintSource, padsFootprint } from "../src/recipe/footprint.ts";
+import { KICAD_SOURCES } from "../src/plugins/kicad-parts.ts";
+import { recipeFootprint } from "./session/kicad.ts";
+import { EMBEDDED_FOOTPRINT, FOOTPRINT_FILE_IN_APP, FOOTPRINT_NONE, footprintSource, padsFootprint } from "../src/recipe/footprint.ts";
 import { RECIPE_TOOLS } from "../src/recipe/host.ts";
 import { AppRecipeCalls } from "../src/recipe/app-calls.ts";
 
@@ -65,6 +67,18 @@ check("typed pads (a JSON text param) answer with R8 applied, no file and no cou
     app.params = params;
     return app.call({ id: 1, tool: "footprint", args, line: 1 });
   };
+  const text = readFileSync(join(workspace, "SW_Lime_4Lead.kicad_mod"), "utf8").replace(/\r\n?/g, "\n");
+  const saved = JSON.parse(JSON.stringify({ footprint: EMBEDDED_FOOTPRINT + text })) as R;
+  for (const { id, body } of KICAD_SOURCES) {
+    const app = await ask(body, saved);
+    const mcp = await recipeFootprint(body, saved);
+    check(id + " reads the saved footprint in both hosts", app.ok === true && "pads" in mcp &&
+      mcp.pads.pads.length === 4 && mcp.pads.courtyard !== null && JSON.stringify(mcp.pads) === JSON.stringify(app.result), app);
+  }
+  const bad = await ask("", { footprint: EMBEDDED_FOOTPRINT + "invalid" });
+  check("invalid embedded footprint refused", bad.ok === false);
+  const explicit = await ask("", saved, { path: "other.kicad_mod" });
+  check("explicit path still takes priority", explicit.ok === false && explicit.error === FOOTPRINT_FILE_IN_APP);
   const appPads = await ask("//! kicad: smd", { pads: [{ number: 1, x: -3, y: -2, w: 1.4, h: 1 }] });
   check("the Plugins panel answers typed pads", appPads.ok === true && JSON.stringify(((appPads.result as R).pads as R[])[0]!.at) === "[-3,2]", appPads);
   const appFile = await ask("//! footprint: SW_Lime_4Lead.kicad_mod", { pads: [{ number: 1, x: -3, y: -2, w: 1.4, h: 1 }] });

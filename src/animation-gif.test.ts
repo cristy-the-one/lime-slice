@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readGif } from "../tools/gif-read.ts";
-import { animatedGif } from "./animation-gif.ts";
+import { animatedGif, gifFrames } from "./animation-gif.ts";
 
 const size = 64, count = size * size;
 const fill = (rgb: [number, number, number]) => { const out = new Uint8Array(count * 3); for (let i = 0; i < count; i++) out.set(rgb, i * 3); return out; };
@@ -37,3 +37,23 @@ for (const edge of [[0, 0, 0], [255, 255, 255], [248, 248, 255], [0x0b, 0x0d, 0x
   assert.deepEqual(pixel(decoded.frames[0]!), edge, "exact after the LZW table resets");
 }
 console.log("animation-gif: exact background in one shared palette passed");
+
+// A moving part uncovers its old location. Holds still have a delay, and even a bottom-right edit survives.
+const next = gifFrames(size, size);
+const moving = [0, 0, 35, count - 1, count - 1, 0].map((at) => {
+  const rgb = fill(background);
+  rgb.set([255, 0, 0], at * 3);
+  return { rgb, delayCs: 17 };
+});
+const replay = readGif(animatedGif(size, size, moving, background));
+for (const [i, frame] of moving.entries()) {
+  assert.deepEqual(replay.frames[i], frame.rgb);
+  const bytes = next(frame);
+  assert.equal(bytes[4], 17);
+  if (i === 1 || i === 4) assert.ok(bytes.length < 30, "an unchanged frame only repaints one pixel");
+}
+
+// At 255 distinct indices, reading the final phrase makes the decoder expect a ten-bit stop code.
+const ramp = new Uint8Array(255 * 3);
+for (let i = 0; i < 255; i++) ramp.set([i & 224, (i & 28) << 3, (i & 3) << 6], i * 3);
+assert.equal(readGif(animatedGif(255, 1, [{ rgb: ramp, delayCs: 1 }])).frames.length, 1);

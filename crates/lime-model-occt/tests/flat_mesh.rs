@@ -168,3 +168,14 @@ fn what_is_not_a_face_is_refused_not_meshed() {
     let with_seam = flat_face_mesh(&square, &ring(0, 4), &[[0, 2]]).expect("a square with a seam");
     near(area(&square, &with_seam), 1.0, "the square");
 }
+
+#[test]
+fn inner_constraints_keep_both_sides_and_reversed_boundaries_are_duplicates() {
+    let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let mut boundary = ring(0, 4);
+    let mesh = flat_face_mesh(&square, &boundary, &[[1, 3]]).expect("interior diagonal");
+    assert_eq!(mesh.len(), 2);
+    assert!(mesh.iter().all(|face| face.contains(&1) && face.contains(&3)));
+    boundary.push([1, 0]);
+    assert!(flat_face_mesh(&square, &boundary, &[]).is_err());
+}

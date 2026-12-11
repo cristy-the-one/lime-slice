@@ -1,4 +1,4 @@
-import { exactVerdict, interference, MESH_TOLERANCE_MM, trianglesCross } from "./interference.ts";
+import { treeOf, exactVerdict, interference, MESH_TOLERANCE_MM, trianglesCross } from "./interference.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 
@@ -11,6 +11,24 @@ function check(name: string, ok: boolean, detail = ""): void {
 function eq(name: string, actual: unknown, expected: unknown): void {
   const same = JSON.stringify(actual) === JSON.stringify(expected);
   check(name, same, same ? "" : `got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
+}
+
+// Partly filled last levels and repeated centres must preserve the stable triangle order.
+for (let count = 1; count <= 257; count++) {
+  const mesh = new Float32Array(count * 9);
+  for (let i = 0; i < count; i++) mesh[i * 9] = (i * 13) % 17;
+  const tree = treeOf(mesh);
+  const expected = Array.from({ length: count }, (_, i) => i);
+  const split = (from: number, to: number): number => {
+    if (to - from <= 4) return 1;
+    const run = expected.slice(from, to).sort((a, b) => mesh[a * 9]! - mesh[b * 9]!);
+    expected.splice(from, run.length, ...run);
+    const mid = (from + to) >> 1;
+    return 1 + split(from, mid) + split(mid, to);
+  };
+  const nodes = split(0, count);
+  check(`tree capacity for ${count} triangles`, tree.nodes === nodes && tree.left.length === nodes);
+  eq(`stable order for ${count} triangles`, [...tree.order], expected);
 }
 
 /** A closed box from (0, 0, 0) to (dx, dy, dz), two triangles a face, wound outward. */

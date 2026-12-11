@@ -1,3 +1,5 @@
+import { changedRect } from "./animation-rect.ts";
+
 /** Animated GIF with one fixed RGB palette shared by every frame; one entry can hold an exact background colour. */
 export interface GifFrame { rgb: Uint8Array; delayCs: number }
 
@@ -25,7 +27,10 @@ function compress(indices: Uint8Array): number[] {
     }
     current = byte;
   }
-  emit(current); emit(stop);
+  emit(current);
+  // Reading the final phrase can also grow the decoder's table across a width boundary.
+  if (next === (1 << width) && width < 12) width++;
+  emit(stop);
   if (count) bytes.push(bits & 255);
   return bytes;
 }
@@ -54,14 +59,37 @@ export function gifHead(width: number, height: number, background?: readonly [nu
 
 /** One frame of a GIF that `gifHead` began: its delay, its image, and its LZW data in blocks of 255. */
 export function gifFrame(width: number, height: number, frame: GifFrame): Uint8Array {
-  if (frame.rgb.length !== width * height * 3 || !Number.isFinite(frame.delayCs) || frame.delayCs < 0 || frame.delayCs > 65535) throw new Error("GIF frame dimensions or delay are invalid.");
-  const indices = new Uint8Array(width * height);
-  for (let i = 0; i < indices.length; i++) indices[i] = paletteIndex(frame.rgb[3 * i]!, frame.rgb[3 * i + 1]!, frame.rgb[3 * i + 2]!);
-  const compressed = compress(indices);
+  return gifFrames(width, height)(frame);
+}
+
+/** Keep the last palette indices. Disposal 1 retains the canvas outside the next opaque rectangle. */
+export function gifFrames(width: number, height: number) {
+  let previous: Uint8Array | undefined;
+  return (frame: GifFrame): Uint8Array => {
+    if (frame.rgb.length !== width * height * 3 || !Number.isFinite(frame.delayCs) || frame.delayCs < 0 || frame.delayCs > 65535) throw new Error("GIF frame dimensions or delay are invalid.");
+    const indices = new Uint8Array(width * height);
+    for (let i = 0; i < indices.length; i++) indices[i] = paletteIndex(frame.rgb[3 * i]!, frame.rgb[3 * i + 1]!, frame.rgb[3 * i + 2]!);
+    const rect = changedRect(indices, previous, width, height, 1);
+    previous = indices;
+    return imageBlock(indices, width, rect, Math.round(frame.delayCs));
+  };
+}
+
+function imageBlock(indices: Uint8Array, stride: number, rect: ReturnType<typeof changedRect>, delay: number): Uint8Array {
+  const { x, y, width, height } = rect;
+  let pixels = indices;
+  if (width === stride) pixels = indices.subarray(y * stride, (y + height) * stride);
+  else {
+    pixels = new Uint8Array(width * height);
+    for (let row = 0; row < height; row++) {
+      const start = (y + row) * stride + x;
+      pixels.set(indices.subarray(start, start + width), row * width);
+    }
+  }
+  const compressed = compress(pixels);
   const blocks = Math.ceil(compressed.length / 255);
   const out = new Uint8Array(8 + 10 + 1 + compressed.length + blocks + 1);
-  const delay = Math.round(frame.delayCs);
-  out.set([0x21, 0xf9, 4, 4, delay & 255, (delay >>> 8) & 255, 0, 0, 0x2c, 0, 0, 0, 0, width & 255, (width >>> 8) & 255, height & 255, (height >>> 8) & 255, 0, 8]);
+  out.set([0x21, 0xf9, 4, 4, delay & 255, (delay >>> 8) & 255, 0, 0, 0x2c, x & 255, x >>> 8, y & 255, y >>> 8, width & 255, (width >>> 8) & 255, height & 255, (height >>> 8) & 255, 0, 8]);
   let at = 19;
   for (let from = 0; from < compressed.length; from += 255) {
     const part = compressed.slice(from, from + 255);
@@ -79,11 +107,11 @@ export const GIF_END = Uint8Array.of(0x3b);
 /**
  * Encode opaque RGB frames using a consistent 3/3/2-bit colour palette. With `background`, the palette entry that colour
  * falls in becomes exactly that colour, so background pixels decode unchanged. Other pixels in the same entry take it
- * too: they are already within one quantisation step of it. The same bytes as `gifHead`, each `gifFrame` and `GIF_END`.
+ * too: they are already within one quantisation step of it. The same bytes as `gifHead`, a `gifFrames` stream and `GIF_END`.
  */
 export function animatedGif(width: number, height: number, frames: readonly GifFrame[], background?: readonly [number, number, number]): Uint8Array {
   if (!frames.length) throw new Error("GIF needs a nonempty set of frames with valid dimensions.");
-  const parts = [gifHead(width, height, background), ...frames.map((frame) => gifFrame(width, height, frame)), GIF_END];
+  const parts = [gifHead(width, height, background), ...frames.map(gifFrames(width, height)), GIF_END];
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
   for (const part of parts) { out.set(part, at); at += part.length; }

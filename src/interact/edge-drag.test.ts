@@ -2,6 +2,7 @@
  * The edge drag's geometry and wording, without WebGL: which faces an edge belongs to, which way
  * the knob points, which edges move together, and how a probe's largest size clamps the radius.
  */
+import { buildRayTree, boxCandidates } from "../model-view/ray-tree.ts";
 import { blendDirection, blendRadius, edgeAppliedNote, edgeDragEdges, edgeDragKind, edgeDragNote, edgeDragOp, edgeDragRefusal, edgeFrame, edgeHoverHint, edgeIsSmooth, edgeSides, edgeSizeRefusal, facesOnEdge, knobAt, tabStillOpen, EDGE_EDIT_MS } from "./edge-drag.ts";
 import type { Vec3 } from "../model-drag.ts";
 
@@ -103,6 +104,17 @@ eq("a typed 2 is taken", edgeSizeRefusal("fillet", 2), null);
   ];
   const faces = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
   const sides = edgeSides(cube, faces, [0, 0, 10, 5, 0, 10, 10, 0, 10]);
+  const copies = Float32Array.from(Array.from({ length: 256 }, (_, k) =>
+    Array.from(cube, (v, i) => v + (i % 3 === 0 ? 20 * k : 0))).flat());
+  const ids = new Uint32Array(copies.length / 9);
+  const tree = buildRayTree(copies);
+  const points = [0, 0, 10, 5, 0, 10, 10, 0, 10];
+  const local = boxCandidates(tree, [-1, -1, 9], [11, 1, 11]);
+  if (!local?.length || local.length > 32) throw new Error("local edge query did not prune distant solids");
+  if (boxCandidates(tree, [-1, -1, -1], [6000, 20, 20]) !== null) throw new Error("wide query should fall back");
+  if (JSON.stringify(edgeSides(copies, ids, points, tree)) !== JSON.stringify(edgeSides(copies, ids, points))) {
+    throw new Error("indexed blend changed the preview");
+  }
   const round = (v: readonly number[]) => v.map((n) => Math.round(n * 1e6) / 1e6 + 0);
   eq("three edge points, each with its two faces", sides.length, 3);
   eq("the faces are the top and the front, not the end face at a corner", sides.map((side) => [round(side.n1), round(side.n2)].sort().join(" ")), Array(3).fill("0,-1,0 0,0,1"));

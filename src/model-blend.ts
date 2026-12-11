@@ -9,20 +9,16 @@ export const HOLE_DOWN: Vec3 = [0, 0, -1];
 
 /** Every selected edge, once, in the order it was picked. */
 export function selectedEdges(picks: readonly ModelPickRef[]): number[] {
-  const edges: number[] = [];
-  for (const pick of picks) {
-    if (pick.kind === "edge" && !edges.includes(pick.index)) edges.push(pick.index);
-  }
-  return edges;
+  const edges = new Set<number>();
+  for (const pick of picks) if (pick.kind === "edge") edges.add(pick.index);
+  return [...edges];
 }
 
 /** Every selected face, once, in the order it was picked. A shell opens these. */
 export function selectedFaces(picks: readonly ModelPickRef[]): number[] {
-  const faces: number[] = [];
-  for (const pick of picks) {
-    if (pick.kind === "face" && !faces.includes(pick.index)) faces.push(pick.index);
-  }
-  return faces;
+  const faces = new Set<number>();
+  for (const pick of picks) if (pick.kind === "face") faces.add(pick.index);
+  return [...faces];
 }
 
 
