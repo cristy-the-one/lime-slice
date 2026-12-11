@@ -340,6 +340,49 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   assert.match(String(n.pads.text), /^16 of 17 pads have a foot; no foot on pad 17/, String(n.pads.text));
 }
 
+// --- A part named after pad N is over it when it lies over any lead pad of N's net, not one picked at random: an
+// HTSSOP whose exposed pad 17 has four plated thermal vias outside it, at y = ±2.4, all numbered 17 and listed before it.
+{
+  const base = fixture("HTSSOP_Lime_16_EP.kicad_mod");
+  const vias = [[-1.12, -2.4], [1.12, -2.4], [-1.12, 2.4], [1.12, 2.4]].map(([x, y]) => `\t(pad "17" thru_hole circle (at ${x} ${y}) (size 0.5 0.5) (drill 0.25) (layers "*.Cu"))`).join("\n");
+  const ht = readFootprint(base.replace("\t(pad \"17\" ", `${vias}\n\t(pad "17" `)) as KicadFootprint;
+  assert.equal(ht.pads.filter((pad) => pad.number === "17").length, 5, "the exposed pad and four vias");
+  const model = (opts: { epAway?: number } = {}): KicadMember[] => {
+    const member = (i: number, name: string, tri: number[], colour: string): KicadMember => {
+      const positions = new Float32Array(tri);
+      return { object: `obj_${i}`, name, positions, bboxMm: posedBounds(positions, IDENTITY_POSE), colour, colourFrom: "part" };
+    };
+    const terminals = Array.from({ length: 17 }, (_, i) => i + 1).map((n) => {
+      // Pin 17 is the exposed pad's own foot (the biggest pad of its net), not any via.
+      const pad = ht.pads.filter((row) => row.number === String(n)).reduce((best, row) => (row.size[0] * row.size[1] > best.size[0] * best.size[1] ? row : best));
+      const xs = pad.corners.map((c) => c[0]);
+      const ys = pad.corners.map((c) => c[1]);
+      const dy = n === 17 ? (opts.epAway ?? 0) : 0;
+      return member(n, `Pin ${n}`, box([Math.min(...xs) + 0.03, Math.min(...ys) + 0.03 + dy, 0], [Math.max(...xs) - 0.03, Math.max(...ys) - 0.03 + dy, 0.2]), "#c0c0c0");
+    });
+    return [member(0, "Body", box([-2, -2, 0.1], [2, 2, 1.1]), "#1c1c1e"), ...terminals];
+  };
+  const runHt = (members: KicadMember[]) => kicadCheck({ members, kind: null, footprint: ht, footprintFile: "HTSSOP_Lime_16_EP_vias.kicad_mod", placeTarget: { name: "Body", pose: IDENTITY_POSE } });
+
+  // (a) Built right: Pin 17 over the exposed pad passes, with its Pin 17 row ok.
+  const right = runHt(model());
+  const r = right.reply as Reply & { pins: { part: string; pad: string; ok: boolean; text: string }[] };
+  const row17 = r.pins.find((row) => row.part === "Pin 17")!;
+  assert.ok(row17.ok, JSON.stringify(row17));
+  assert.equal(row17.text, "Pin 17 is over pad 17.");
+  assert.ok(right.passed, JSON.stringify(right.reply, null, 1));
+
+  // (b) Pin 17 moved 8 mm off the exposed pad and clear of every via: it fails, and names the exposed pad's place
+  // (0, 0), never a via's.
+  const off = runHt(model({ epAway: 8 }));
+  const o = off.reply as typeof r;
+  assert.ok(!off.passed);
+  const bad = o.pins.find((row) => row.part === "Pin 17")!;
+  assert.equal(bad.ok, false, JSON.stringify(bad));
+  assert.match(bad.text, /^Pin 17 is named after pad 17 but is not over it \(pad 17 is at \(0, 0\) in the footprint's numbers\)\.$/, bad.text);
+  assert.ok(!/2\.4/.test(bad.text), bad.text);
+}
+
 // --- The call composes with the pose the part has.
 const call = placeCall({ name: "Root", pose: { m: eulerOrient(0, 0, 90) as Affine["m"], t: [1, 2, 0] } }, -90, [0.5, 0], 0);
 assert.deepEqual(call.args, { object: "Root", turnZ: 0, x: 2.5, y: -1 }, JSON.stringify(call.args));
