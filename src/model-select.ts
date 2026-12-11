@@ -49,6 +49,47 @@ export function lastEdge(picks: readonly ModelPickRef[]): number | null {
   return null;
 }
 
+interface EdgeGeometry { id: number; lengthMm: number; points: ArrayLike<number> }
+
+/** A picked straight edge can stand for a set of matching rails or corners. Compare the
+ * kernel length with the chord and check intermediate samples too, so arcs are excluded.
+ * The display polyline is float32. Allow 0.0001 mm or one part per million for rounding. */
+function straightDirection(edge: EdgeGeometry): [number, number, number] | null {
+  const { points: p, lengthMm } = edge;
+  if (p.length < 6 || p.length % 3 || !Number.isFinite(lengthMm) || lengthMm <= 1e-4) return null;
+  const end = p.length - 3;
+  const x = p[end]! - p[0]!, y = p[end + 1]! - p[1]!, z = p[end + 2]! - p[2]!;
+  const chord = Math.hypot(x, y, z);
+  const tolerance = Math.max(1e-4, lengthMm * 1e-6);
+  if (!Number.isFinite(chord) || chord <= tolerance || Math.abs(chord - lengthMm) > tolerance) return null;
+  const dx = x / chord, dy = y / chord, dz = z / chord;
+  for (let i = 3; i < end; i += 3) {
+    const a = p[i]! - p[0]!, b = p[i + 1]! - p[1]!, c = p[i + 2]! - p[2]!;
+    const t = a * dx + b * dy + c * dz;
+    if (!(Math.hypot(a - t * dx, b - t * dy, c - t * dz) <= tolerance)) return null;
+  }
+  return [dx, dy, dz];
+}
+
+/** New picks only, in solid order. Opposite directions match. Never include a seam or a pole. */
+export function matchingParallels(edges: readonly EdgeGeometry[], seams: readonly number[] | undefined, picks: readonly ModelPickRef[]): number[] | null {
+  const id = lastEdge(picks);
+  const seed = edges.find(edge => edge.id === id);
+  if (!seed || seams?.includes(seed.id)) return null;
+  const axis = straightDirection(seed);
+  if (!axis) return null;
+  const skip = new Set(seams);
+  for (const pick of picks) if (pick.kind === "edge") skip.add(pick.index);
+  const tolerance = Math.max(1e-4, seed.lengthMm * 1e-6);
+  const matches: number[] = [];
+  for (const edge of edges) {
+    if (skip.has(edge.id) || Math.abs(edge.lengthMm - seed.lengthMm) > tolerance) continue;
+    const d = straightDirection(edge);
+    if (d && Math.abs(d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]) >= 1 - 1e-10) matches.push(edge.id);
+  }
+  return matches;
+}
+
 export function modelApplyReady(
   tool: string,
   picks: readonly ModelPickRef[],

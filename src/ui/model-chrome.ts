@@ -2971,6 +2971,8 @@ function refreshApply() {
   }
   // --- A5. A step's edges need no pick: Apply waits on that step and the dry-run. ---
   const current = tool;
+  const parallel = document.querySelector<HTMLButtonElement>("#modelEdgesParallel");
+  if (parallel) parallel.disabled = busyLook || lastEdge(picks) == null;
   const stepBlend = (current === "fillet" || current === "chamfer") && edgeSource === "step";
   const ready = !current
     ? false

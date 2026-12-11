@@ -175,3 +175,18 @@ test("a step number that is not on the solid is said once, and the list shows no
   await expect(page.locator("#modelEdgeStep"), "the list leaves the step it showed").toHaveValue("");
   await expect(page.locator("#modelApply")).toBeDisabled();
 });
+
+test("one picked box edge expands to four matching parallels in a single fillet", async ({ page }) => {
+  const tree = await openModel(page);
+  await pickEdge(page);
+  await page.locator("#modelToolFillet").click();
+  const match = page.getByRole("button", { name: "Add matching parallels" });
+  await match.click();
+  await expect(page.locator("#modelReadout")).toContainText("4 edges selected");
+  await match.click();
+  await expect(page.locator("#modelReadout")).toContainText("No more parallel edges");
+  await page.locator("#modelApply").click();
+  await expect.poll(() => tree.of("apply").length).toBe(1);
+  const op = tree.of("apply")[0]!.op as { edges: number[] };
+  expect([[0, 2, 4, 6], [1, 3, 5, 7], [8, 9, 10, 11]]).toContainEqual(op.edges.slice().sort((a, b) => a - b));
+});

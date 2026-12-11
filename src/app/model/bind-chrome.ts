@@ -13,7 +13,8 @@ import { LetteringOp, ROOT } from "../../model-tree";
 import { ModelPick } from "../../model-view";
 import { meshToModel, meshTokenOf, modelPoseOf } from "../../plate";
 import { holeMarks, holeSizeRefusal, holesInModel } from "../../sketch/holes.ts";
-import { mountModelChrome, onModelSelection, openModelTool, syncModelChrome } from "../../ui/model-chrome";
+import { matchingParallels } from "../../model-select";
+import { edgeMode, mountModelChrome, onModelSelection, openModelTool, syncModelChrome } from "../../ui/model-chrome";
 import { paintRepeatSources } from "../../ui/model-history";
 import { splitPrintHistory, splitPrintStep } from "../../ui/split-print.ts";
 import { endStressPick, stressOpen, stressUndoState, takeStressRedo, takeStressUndo } from "../../ui/stress.ts";
@@ -61,6 +62,22 @@ let holeRefused = false;
 export function bindToolbar() {
   // --- P3 context bar ---
   mountContextBar({ project: (at) => fx.model?.projectPoint(at) ?? null });
+  document.querySelector("#modelEdgesParallel")?.addEventListener("click", () => {
+    const solid = viewed(), tool = openModelTool();
+    if (!solid || !modelActionsEnabled() || (S.lens && !S.editing) || edgeMode() !== "picked" || (tool !== "fillet" && tool !== "chamfer")) return;
+    const matches = matchingParallels(solid.edges, solid.seams, S.picks);
+    if (!matches?.length) {
+      readout(matches ? "No more parallel edges of the same length." : "Pick a straight edge to match.");
+      return;
+    }
+    // Keep the handle on the original pick and invalidate any pending two-pick measurement.
+    S.measureSeq++;
+    S.picks = [...matches.map(index => ({ kind: "edge" as const, index })), ...S.picks];
+    paintBlendHighlight();
+    syncModelChrome(S.picks);
+    S.edgeDrag?.picksChanged();
+    readout(`Added ${matches.length} parallel ${matches.length === 1 ? "edge" : "edges"}. ${selectedEdges(S.picks).length} edges selected.`);
+  });
   onModelSelection(() => paintContextBar());
   fx.model?.onPick((pick: ModelPick | null, shift: boolean, at: { x: number; y: number }) => void onPick(pick, shift, at));
   document.querySelector("#modelPickFace")?.addEventListener("click", () => setMode("face"));

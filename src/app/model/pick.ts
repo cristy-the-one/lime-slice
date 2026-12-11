@@ -244,7 +244,7 @@ function contextAnchor(solid: ParsedSolid): Vec3 | null {
       const centre = faceCentre(solid.positions, solid.triangles, pick.index);
       if (centre) points.push(place(centre));
     } else {
-      const edge = solid.edges.find((item) => item.id === pick.index);
+      const edge = solid.edges[pick.index];
       const mid = polylineMid(edge?.points);
       if (mid) points.push(place(mid));
     }

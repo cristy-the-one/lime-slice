@@ -1,4 +1,4 @@
-import { faceBoundarySegments, faceOutlines, lastEdge, modelApplyReady, nextModelPicks, selectionChipLabel, selectionCountLabel, shellFacesLabel } from "./model-select.ts";
+import { matchingParallels, faceBoundarySegments, faceOutlines, lastEdge, modelApplyReady, nextModelPicks, selectionChipLabel, selectionCountLabel, shellFacesLabel } from "./model-select.ts";
 
 let failed = 0;
 function eq(name: string, got: unknown, want: unknown) {
@@ -84,6 +84,19 @@ eq("the diagonal is dropped", (outline.get(7)?.length ?? 0) / 6, 4);
   eq("a face with no triangle has no outline", lazy.get(4), undefined);
   check("the same mesh gives the same outlines back", faceOutlines(mesh, owner) === lazy);
   check("another face list of the same points is read afresh", faceOutlines(mesh, [...owner]) !== lazy);
+}
+
+{
+  const edges = [
+    [0, 0, 0, 3, 4, 0], [4, 5, 1, 1, 1, 1], [0, 0, 0, 4, 3, 0],
+    [0, 0, 0, 1, 1, 0, 3, 4, 0], [0, 0, 0, 3, 4, 0], [0, 0, 0, 6, 8, 0],
+    [1, 1, 1, 2.5, 3, 1, 4, 5, 1], [0, 0, 0, 0, 0, 0],
+  ].map((points, id) => ({ id, lengthMm: id === 5 ? 10 : 5, points }));
+  const edge = (index: number) => ({ kind: "edge" as const, index });
+  eq("reversed and subdivided matches, excluding seams and curves", matchingParallels(edges, [4], [edge(0)]), [1, 6]);
+  eq("retain existing picks", matchingParallels(edges, [4], [edge(1), edge(0)]), [6]);
+  eq("closed seed", matchingParallels(edges, [], [edge(7)]), null);
+  eq("curved seed", matchingParallels(edges, [], [edge(3)]), null);
 }
 
 if (failed) {
