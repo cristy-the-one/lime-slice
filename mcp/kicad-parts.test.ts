@@ -8,8 +8,9 @@
  *    (0603 resistor, 1206 capacitor, 0805 inductor, plus the defaults) send the same calls and the table's dimensions.
  *    Refusals come back as the run's own sentence. Skips without lust; LIME_RECIPE_REQUIRED=1 makes that a failure.
  *
- * The full 0201–2512 × R/C/L run is `mcp/kicad-parts-sweep.test.ts` (LIME_KICAD_SWEEP=1, the nightly Platforms job).
- * Real Open CASCADE checks of the three representative footprints are `mcp/kicad-parts-occt.test.ts`.
+ * The full 0201–2512 × R/C/L run, and the extra QFN/DFN outlines, are `mcp/kicad-parts-sweep.test.ts`
+ * (LIME_KICAD_SWEEP=1, the nightly Platforms job). Real Open CASCADE checks of the representative footprints, including
+ * QFN-16 and the 56-pin QFN with their call counts and build times, are `mcp/kicad-parts-occt.test.ts`.
  *
  * To record after changing the body: LIME_KICAD_RECORD=1 with LIME_LUST set writes `kicad-parts.json` again.
  */
@@ -22,7 +23,7 @@ import { fileURLToPath } from "node:url";
 
 import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedIdTaken, writePlugin } from "./plugins.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
-import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, SHIPPED_PLUGINS, type ChipSpec, type ShippedRecord } from "../src/plugins/kicad-parts.ts";
+import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SHIPPED_PLUGINS, qfnSpecLine, type ChipSpec, type QfnSpec, type ShippedRecord } from "../src/plugins/kicad-parts.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -74,6 +75,23 @@ check("capacitors stop at 1812", sizes.filter((size) => size !== "2010" && size 
   check("the drawings are named", ["Yageo RC_L V.14 p.4", "Yageo CC NP0 V.18 p.3", "Yageo CC mid-voltage V.25 p.3", "Vishay CRCW e3 doc 20035 p.11", "Murata catalogue C02E"].every((token) => CHIP_RC_SPECS.some((row) => row.note.includes(token))));
 }
 
+const qfnSpec = (size: string): QfnSpec => {
+  const row = QFN_SPECS.find((item) => item.size === size);
+  if (!row) throw new Error(`no qfn spec ${size}`);
+  return row;
+};
+{
+  const qfn16 = qfnSpec("qfn-16");
+  check("QFN-16 is 3 by 3, L 0.40, exposed pad 1.68, height 0.85", qfn16.pattern === "quad" && qfn16.pins === 16 && qfn16.npx === 4 && qfn16.npy === 4 && qfn16.d === 3 && qfn16.e === 3 && qfn16.pitch === 0.5 && qfn16.b === 0.25 && qfn16.l === 0.4 && qfn16.a === 0.85 && qfn16.a1 === 0.02 && qfn16.a3 === 0.2 && qfn16.d2 === 1.68 && qfn16.e2 === 1.68 && qfn16.flag === "cited" && qfn16.note.includes("TI RGT0016C") && qfn16.note.includes("1.68"));
+  const tqfn = qfnSpec("tqfn-56");
+  check("TQFN-56 is 8 by 8 with a 5.10 mm exposed pad and A 0.85", tqfn.pins === 56 && tqfn.npx === 14 && tqfn.npy === 14 && tqfn.d === 8 && tqfn.e === 8 && tqfn.a === 0.85 && tqfn.a1 === 0.02 && tqfn.a3 === 0.2 && tqfn.b === 0.23 && tqfn.l === 0.4 && tqfn.d2 === 5.1 && tqfn.e2 === 5.1 && tqfn.flag === "cited" && tqfn.note.includes("C04-224A") && tqfn.note.includes("5.10") && tqfn.note.includes("CP-56-5") && tqfn.note.includes("unmodelled"));
+  const dfn = qfnSpec("dfn-8");
+  check("DFN-8 is 2 by 3, dual, with the midpoint exposed pad", dfn.pattern === "dual" && dfn.pins === 8 && dfn.npx === 0 && dfn.npy === 4 && dfn.d === 2 && dfn.e === 3 && dfn.a === 0.9 && dfn.d2 === 1.425 && dfn.e2 === 1.625 && dfn.flag === "cited" && dfn.note.includes("C04-123"));
+  const sot = qfnSpec("sot-583");
+  check("SOT-583 overhang is 0.20 and it has no exposed pad", sot.pattern === "dual" && sot.pins === 8 && sot.overhang === 0.2 && sot.d2 === 0 && sot.e2 === 0 && sot.d === 2.1 && sot.e === 1.2 && sot.flag === "mixed" && sot.note.includes("DRL0008A") && sot.note.includes("estimated"));
+  check("the no-lead drawings are named", ["Microchip C04-142A", "TI RGT0016C", "Microchip C04-224A", "ADI CP-56-5", "TI RTQ0056C", "Microchip C04-123", "TI DRL0008A"].every((token) => QFN_SPECS.some((row) => row.note.includes(token))));
+}
+
 const sha = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
 const src = KICAD_SOURCES[0]!;
 if (!record) {
@@ -85,6 +103,12 @@ if (!record) {
     check(`${row.size} ${row.kind}: the recipe quotes its row`, src.body.includes(line), line);
   }
   check("inset and top coat are quoted as estimated", src.body.includes(`// chip inset ${CHIP_INSET} estimated`) && src.body.includes(`// chip top_coat ${CHIP_TOP_COAT} estimated`));
+  const qfn = KICAD_SOURCES.find((row) => row.id === QFN_DFN)!;
+  const qfnText = SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${QFN_DFN}`))!;
+  const qfnFile = parsePlugin(qfnText);
+  check("kicad-qfn-dfn reads as a plugin, its hash its body's, api 1.28, kicad smd", !("reason" in qfnFile) && qfnFile.matches && qfnFile.header.plugin === QFN_DFN && qfnFile.header.api === KICAD_API && qfnFile.header.target === "new" && qfnFile.body.startsWith("//! kicad: smd") && qfnFile.header.params.length > 0, "reason" in qfnFile ? qfnFile.reason : { want: sha(qfn.body), header: qfnFile.header["source-sha256"] });
+  for (const row of QFN_SPECS) check(`${row.size}: the recipe quotes its row`, qfn.body.includes(qfnSpecLine(row)), qfnSpecLine(row));
+  check("K, pullback and the unmodelled draft are quoted", qfn.body.includes("// qfn K 0.15 estimated") && qfn.body.includes("// qfn pullback 0 estimated") && qfn.body.includes("corner chamfer"));
 }
 
 // A shipped plugin wins its id.
@@ -233,6 +257,111 @@ for (const [paramsOf, words, mode] of refusals) {
   const a = await host.run(built.exe!, { params: paramsOf, context: { units: "mm" } }, stub([]));
   const b = await host.run(rustcExe, { params: paramsOf, context: { units: "mm" } }, stub([]));
   check(`${JSON.stringify(paramsOf)} (${mode}): refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
+}
+
+const qfn = KICAD_SOURCES.find((row) => row.id === QFN_DFN)!;
+const qfnBuilt = await host.build(qfn.id, qfn.body, false);
+check("kicad-qfn-dfn: lust builds it (sandbox)", qfnBuilt.ok, qfnBuilt.diagnostics.length ? qfnBuilt.diagnostics : qfnBuilt.reason);
+const qfnRust = join(dir, "kicad_qfn_dfn.rs");
+writeFileSync(qfnRust, qfn.body);
+const qfnExe = join(dir, `kicad_qfn_dfn${exe}`);
+const qfnRustc = spawnSync("rustc", ["--edition", "2024", "-O", qfnRust, "--extern", `lime_recipe=${rlib}`, "-o", qfnExe], { encoding: "utf8" });
+check("kicad-qfn-dfn: rustc builds it", qfnRustc.status === 0, qfnRustc.stderr);
+if (!qfnBuilt.ok || qfnRustc.status !== 0 || !qfnBuilt.exe) finish();
+
+/** Pads on the outline's sites, plus the exposed pad when the outline has one. Centres match the family's sites, so the lateral check passes; the pads are large enough that a terminal overlaps its pad. */
+function qfnFootprint(row: QfnSpec, dropEp = false) {
+  const off = (i: number, n: number) => (i - 0.5 * (n - 1)) * row.pitch;
+  const pads: { number: string; x: number; y: number }[] = [];
+  let n = 0;
+  const push = (x: number, y: number) => pads.push({ number: String(++n), x, y });
+  if (row.pattern === "quad") {
+    for (let i = 0; i < row.npy; i += 1) push(-row.e / 2, -off(i, row.npy));
+    for (let i = 0; i < row.npx; i += 1) push(off(i, row.npx), -row.d / 2);
+    for (let i = 0; i < row.npy; i += 1) push(row.e / 2, off(i, row.npy));
+    for (let i = 0; i < row.npx; i += 1) push(-off(i, row.npx), row.d / 2);
+  } else {
+    for (let i = 0; i < row.npy; i += 1) push(-row.e / 2, -off(i, row.npy));
+    for (let i = 0; i < row.npy; i += 1) push(row.e / 2, off(i, row.npy));
+  }
+  const box = (number: string, x: number, y: number, w: number, h: number) => ({
+    number, type: "smd", shape: "rect", at: [x, y], fp: [x, -y], size: [w, h], angle: 0,
+    corners: [[x - w / 2, y + h / 2], [x + w / 2, y + h / 2], [x + w / 2, y - h / 2], [x - w / 2, y - h / 2]],
+  });
+  const smd = pads.map((pad) => box(pad.number, pad.x, pad.y, 1.2, 1.2));
+  if (!dropEp && row.d2 > 0 && row.e2 > 0) smd.push(box(String(row.pins + 1), 0, 0, row.e2, row.d2));
+  return { name: row.size, file: `${row.size}.kicad_mod`, sha256: "abc", bytes: 10, attr: "smd", kind: "smd", pads: smd, courtyard: null, models: [], warnings: [] };
+}
+/** Session calls for one outline: mesh, footprint, the body (new, origin, one pocket batch), two per terminal, two for an exposed pad, two for the pin-1 mark. */
+function qfnCalls(row: QfnSpec) {
+  return 7 + 2 * row.pins + (row.d2 > 0 && row.e2 > 0 ? 2 : 0);
+}
+let qfnPads = qfnFootprint(qfnSpec("qfn-16"));
+function qfnStub(log: string[]) {
+  let n = 0;
+  return async (site: RecipeCallSite): Promise<RecipeReply> => {
+    log.push(JSON.stringify([site.tool, site.args]));
+    if (site.tool === "footprint") return { ok: true, result: qfnPads };
+    if (site.tool === "solid_new") return { ok: true, result: { ok: true, object: `obj_${(n += 1)}` } };
+    return { ok: true, result: { ok: true } };
+  };
+}
+
+const qfnDescribed = await host.run(qfnBuilt.exe, { describe: true, params: {}, context: { units: "mm" } }, async () => ({ ok: false, error: "Describe mode makes no calls." }));
+const qfnParams = (qfnDescribed.described?.params ?? []).map(({ line: _line, ...param }) => param);
+recorded[qfn.id] = { sha256: sha(qfn.body), params: qfnParams };
+if (!record) {
+  const shipped = parsePlugin(SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${QFN_DFN}`))!);
+  check("kicad-qfn-dfn declares the parameters its header lists, before its first call", qfnDescribed.ok && qfnDescribed.described?.readObject === false && !("reason" in shipped) && JSON.stringify(shipped.header.params) === JSON.stringify(qfnParams), { describe: qfnParams, header: "reason" in shipped ? shipped.reason : shipped.header.params });
+  const byName = Object.fromEntries(qfnParams.map((param) => [String(param.name), param]));
+  const num = (name: string) => byName[name] as { kind?: string; default?: number; source?: string; tolerance?: number[]; estimated?: boolean; help?: string };
+  const has = (value: string | undefined, token: string) => value?.includes(token) === true;
+  check("D and E cite the QFN-16 nominal", num("D").default === 3 && num("E").default === 3 && has(num("D").source, "Microchip C04-142A") && JSON.stringify(num("D").tolerance) === JSON.stringify([-0.1, 0.1]));
+  check("L is TI's midpoint 0.40 and b is the printed 0.25", num("L").default === 0.4 && has(num("L").source, "mid of 0.30–0.50") && has(num("L").source, "TI RGT0016C") && JSON.stringify(num("L").tolerance) === JSON.stringify([-0.1, 0.1]) && num("b").default === 0.25 && JSON.stringify(num("b").tolerance) === JSON.stringify([-0.07, 0.05]));
+  check("A is the printed 0.85, not the draft 0.90", num("A").default === 0.85 && has(num("A").source, "Microchip C04-142A") && JSON.stringify(num("A").tolerance) === JSON.stringify([-0.05, 0.05]) && has(num("A").help, "draft"));
+  check("the exposed pad is TI RGT0016C's 1.68, and the help says it is set per part", num("D2").default === 1.68 && num("E2").default === 1.68 && has(num("D2").source, "TI RGT0016C") && JSON.stringify(num("D2").tolerance) === JSON.stringify([-0.07, 0.07]) && has(num("D2").help, "per part"));
+  check("K, pullback and overhang are estimated, and K's floor is 0.15", num("K").estimated === true && num("K").default === 0.15 && num("K").source === undefined && has(num("K").help, "0.15") && num("pullback").estimated === true && num("overhang").estimated === true);
+  const numbers = qfnParams.filter((param) => param.kind === "number");
+  check("every QFN number is sourced with a tolerance, or estimated, and never both", numbers.every((param) => {
+    const sourced = typeof param.source === "string" && Array.isArray(param.tolerance);
+    const estimated = param.estimated === true && param.source === undefined && param.tolerance === undefined;
+    return sourced !== estimated && (sourced || estimated);
+  }), numbers);
+  check("size defaults to qfn-16 and pattern to quad", byName.size?.default === "qfn-16" && byName.pattern?.default === "quad" && byName.pins?.default === 16 && byName.plating?.default === "tin");
+}
+
+for (const row of QFN_SPECS) {
+  qfnPads = qfnFootprint(row);
+  const viaLust: string[] = [];
+  const viaRustc: string[] = [];
+  const paramsOf = { size: row.size };
+  const a = await host.run(qfnBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, qfnStub(viaLust));
+  const b = await host.run(qfnExe, { params: paramsOf, context: { units: "mm" } }, qfnStub(viaRustc));
+  const metrics = a.done?.metrics as Record<string, unknown> | undefined;
+  const parts = row.pins + 2 + (row.d2 > 0 ? 1 : 0);
+  const calls = qfnCalls(row);
+  check(`${row.size}: done, ${calls} calls, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === calls && metrics?.family === "qfn_dfn" && metrics?.pattern === row.pattern && metrics?.pins === row.pins && metrics?.parts === parts && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.A), row.a) && near(Number(metrics?.A1), row.a1) && near(Number(metrics?.A2), row.a - row.a1) && near(Number(metrics?.D2), row.d2) && near(Number(metrics?.E2), row.e2) && near(Number(metrics?.L), row.l) && near(Number(metrics?.overhang), row.overhang) && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, calls: viaLust.length, want: calls, metrics });
+  console.log(`calls ${row.size}: ${viaLust.length}`);
+}
+
+qfnPads = qfnFootprint(qfnSpec("qfn-16"));
+const goldLust: string[] = [];
+const goldRust: string[] = [];
+const goldA = await host.run(qfnBuilt.exe!, { params: { plating: "gold" }, context: { units: "mm" } }, qfnStub(goldLust));
+const goldB = await host.run(qfnExe, { params: { plating: "gold" }, context: { units: "mm" } }, qfnStub(goldRust));
+check("gold plating is the lead-gold colour, and the two builds agree", goldA.ok && goldB.ok && JSON.stringify(goldLust) === JSON.stringify(goldRust) && goldLust.some((line) => line.includes("#d4af37")) && (goldA.done?.metrics as { plating?: string } | undefined)?.plating === "gold", { lust: goldA.reason, rustc: goldB.reason });
+
+const qfnRefusals: [Record<string, unknown>, string, boolean][] = [
+  [{ size: "custom", pattern: "quad", pins: 16, npx: 5, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0.02, A3: 0.2, D2: 1.68, E2: 1.68 }, "2 × (5 + 4) = 18", false],
+  [{ size: "custom", pattern: "dual", pins: 8, npx: 2, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.9, A1: 0.02, A3: 0.2, D2: 0, E2: 0 }, "pins on the ends", false],
+  [{ size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0.02, A3: 0.2, D2: 1.96, E2: 1.96, K: 0.05 }, "0.15 mm is needed (K)", false],
+  [{ size: "qfn-16" }, "footprint has none", true],
+];
+for (const [paramsOf, words, dropEp] of qfnRefusals) {
+  qfnPads = qfnFootprint(qfnSpec("qfn-16"), dropEp);
+  const a = await host.run(qfnBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, qfnStub([]));
+  const b = await host.run(qfnExe, { params: paramsOf, context: { units: "mm" } }, qfnStub([]));
+  check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
 }
 
 if (record) {

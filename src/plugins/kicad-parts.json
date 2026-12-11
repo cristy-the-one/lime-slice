@@ -129,5 +129,276 @@
         "estimated": true
       }
     ]
+  },
+  "kicad-qfn-dfn": {
+    "sha256": "971eb653858d4bb868cd77eddc93cb01eb27041b736487c39dd925813a80e64c",
+    "params": [
+      {
+        "name": "footprint",
+        "kind": "text",
+        "default": "",
+        "label": "Footprint",
+        "help": "A .kicad_mod in the workspace, or give pads. Pin 1 is the top left."
+      },
+      {
+        "name": "size",
+        "kind": "choice",
+        "default": "qfn-16",
+        "label": "Size",
+        "help": "qfn-16 is 3 by 3 mm with a 1.68 mm exposed pad. tqfn-56 is 8 by 8 mm with a 5.10 mm exposed pad. dfn-8 is 2 by 3 mm. sot-583 is an 8-lead flat package with a 0.20 mm overhang and no exposed pad. custom reads the numbers below.",
+        "options": [
+          "qfn-16",
+          "tqfn-56",
+          "dfn-8",
+          "sot-583",
+          "custom"
+        ]
+      },
+      {
+        "name": "pattern",
+        "kind": "choice",
+        "default": "quad",
+        "label": "Pattern",
+        "help": "Ignored unless size is custom. quad is a QFN, pads on four sides. dual is a DFN, WSON or SOT-583, pads on the left and right only.",
+        "options": [
+          "quad",
+          "dual"
+        ]
+      },
+      {
+        "name": "pins",
+        "kind": "count",
+        "default": 16,
+        "min": 2,
+        "max": 120,
+        "label": "Pins",
+        "help": "Signal pins. The exposed pad is not counted. Ignored unless size is custom."
+      },
+      {
+        "name": "npx",
+        "kind": "count",
+        "default": 4,
+        "min": 0,
+        "max": 40,
+        "label": "Pins on top and bottom",
+        "help": "Pins on each of the top and bottom sides. A dual-row package needs 0. Ignored unless size is custom."
+      },
+      {
+        "name": "npy",
+        "kind": "count",
+        "default": 4,
+        "min": 0,
+        "max": 40,
+        "label": "Pins on left and right",
+        "help": "Pins on each of the left and right sides. Ignored unless size is custom."
+      },
+      {
+        "name": "D",
+        "kind": "number",
+        "default": 3,
+        "min": 0.8,
+        "max": 15,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body length D",
+        "help": "Ignored unless size is custom. Body length along Y, the pin rows of a dual package. The default is the QFN-16 nominal.",
+        "source": "nominal BSC, Microchip C04-142A p.2",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "E",
+        "kind": "number",
+        "default": 3,
+        "min": 0.8,
+        "max": 15,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body width E",
+        "help": "Ignored unless size is custom. Body width along X, across the rows of a dual package. The default is the QFN-16 nominal.",
+        "source": "nominal BSC, Microchip C04-142A p.2",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "e",
+        "kind": "number",
+        "default": 0.5,
+        "min": 0.3,
+        "max": 1.27,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Pitch e",
+        "help": "Ignored unless size is custom. The QFN-16 pitch is basic.",
+        "source": "BSC, Microchip C04-142A p.2",
+        "tolerance": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "number",
+        "default": 0.25,
+        "min": 0.1,
+        "max": 1.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Terminal width b",
+        "help": "Ignored unless size is custom. The QFN-16 nominal.",
+        "source": "nominal, Microchip C04-142A p.2",
+        "tolerance": [
+          -0.07,
+          0.05
+        ]
+      },
+      {
+        "name": "L",
+        "kind": "number",
+        "default": 0.4,
+        "min": 0.1,
+        "max": 2,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Terminal length L",
+        "help": "Ignored unless size is custom. How far the terminal runs in from the body edge. The default is the middle of TI RGT0016C's 0.30–0.50 mm. Microchip's QFN-16 nominal is 0.35 mm.",
+        "source": "mid of 0.30–0.50, TI RGT0016C p.1",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "A",
+        "kind": "number",
+        "default": 0.85,
+        "min": 0.3,
+        "max": 1.2,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Height A",
+        "help": "Ignored unless size is custom. Overall height. The body is one box this tall; the mold draft and a corner chamfer are not modelled. The default is the QFN-16 nominal, 0.85 mm.",
+        "source": "nominal, Microchip C04-142A p.2",
+        "tolerance": [
+          -0.05,
+          0.05
+        ]
+      },
+      {
+        "name": "A1",
+        "kind": "number",
+        "default": 0.02,
+        "min": 0,
+        "max": 0.05,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Standoff A1",
+        "help": "Ignored unless size is custom. The body bottom above the board. The default is the QFN-16 nominal.",
+        "source": "nominal, Microchip C04-142A p.2",
+        "tolerance": [
+          -0.02,
+          0.03
+        ]
+      },
+      {
+        "name": "A3",
+        "kind": "number",
+        "default": 0.2,
+        "min": 0.1,
+        "max": 0.25,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Lead frame A3",
+        "help": "Ignored unless size is custom. Lead-frame thickness, a reference dimension. A terminal's height is A1 + A3.",
+        "source": "REF, Microchip C04-142A p.2",
+        "tolerance": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "D2",
+        "kind": "number",
+        "default": 1.68,
+        "min": 0,
+        "max": 13,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Exposed pad D2",
+        "help": "Ignored unless size is custom. Exposed pad along Y. 0, with E2, is no exposed pad. Set per part, not a MO-220 constant: this default is TI RGT0016C's 1.68 mm.",
+        "source": "nominal, TI RGT0016C p.1",
+        "tolerance": [
+          -0.07,
+          0.07
+        ]
+      },
+      {
+        "name": "E2",
+        "kind": "number",
+        "default": 1.68,
+        "min": 0,
+        "max": 13,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Exposed pad E2",
+        "help": "Ignored unless size is custom. Exposed pad along X. 0, with D2, is no exposed pad.",
+        "source": "nominal, TI RGT0016C p.1",
+        "tolerance": [
+          -0.07,
+          0.07
+        ]
+      },
+      {
+        "name": "K",
+        "kind": "number",
+        "default": 0.15,
+        "min": 0.05,
+        "max": 0.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Gap floor K",
+        "help": "The smallest gap kept between the exposed pad and a terminal. A geometry floor of 0.15 mm, not a datasheet value. Drawings that print K 0.20 minimum pass it. A lower value is still held at 0.15.",
+        "estimated": true
+      },
+      {
+        "name": "pullback",
+        "kind": "number",
+        "default": 0,
+        "min": 0,
+        "max": 0.2,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Pullback",
+        "help": "Ignored unless size is custom. How far the terminal's outer face sits in from the body edge. 0 is flush. The QFN drawings show the terminals at the edge and print no pullback.",
+        "estimated": true
+      },
+      {
+        "name": "overhang",
+        "kind": "number",
+        "default": 0,
+        "min": 0,
+        "max": 0.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Overhang",
+        "help": "Ignored unless size is custom. How far a flat lead extends past the body. 0 on a QFN or DFN. SOT-583 is 0.20 mm, half of TI DRL0008A's 1.60 mm span minus its 1.20 mm body.",
+        "estimated": true
+      },
+      {
+        "name": "plating",
+        "kind": "choice",
+        "default": "tin",
+        "label": "Plating",
+        "help": "Tin or gold terminals and exposed pad. A finish colour, not a dimension on the drawings.",
+        "options": [
+          "tin",
+          "gold"
+        ]
+      }
+    ]
   }
 }
