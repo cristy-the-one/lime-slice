@@ -568,13 +568,16 @@ const sotRustc = spawnSync("rustc", ["--edition", "2024", "-O", sotRust, "--exte
 check("kicad-sot23: rustc builds it", sotRustc.status === 0, sotRustc.stderr);
 if (!sotBuilt.ok || sotRustc.status !== 0 || !sotBuilt.exe) finish();
 
-/** Pads on the lead tips, in the variant's own order. `swap45` exchanges pins 4 and 5, the MO-178 mistake. */
-function sotFootprint(row: SotSpec, swap45 = false) {
-  const rowX = row.e / 2;
+/**
+ * Pads in the variant's own order. `swap45` exchanges pins 4 and 5, the MO-178 mistake.
+ * `inset` pulls each land in from ±E/2 (0 is the lead tip). `nudge` shifts every land in x.
+ */
+function sotFootprint(row: SotSpec, swap45 = false, inset = 0, nudge = 0) {
+  const land = row.e / 2 - inset;
   const offset = (i: number) => (i - 1) * row.pitch;
   const all: { number: string; x: number; y: number }[] = [];
-  for (let i = 0; i < 3; i += 1) all.push({ number: String(i + 1), x: -rowX, y: -offset(i) });
-  for (let i = 0; i < 3; i += 1) all.push({ number: String(3 + i + 1), x: rowX, y: offset(i) });
+  for (let i = 0; i < 3; i += 1) all.push({ number: String(i + 1), x: -land + nudge, y: -offset(i) });
+  for (let i = 0; i < 3; i += 1) all.push({ number: String(3 + i + 1), x: land + nudge, y: offset(i) });
   const pick = row.variant === 3 ? [0, 2, 4] : row.variant === 5 ? [0, 1, 2, 3, 5] : [0, 1, 2, 3, 4, 5];
   const pads = pick.map((index, n) => ({ ...all[index]!, number: String(n + 1) }));
   if (swap45) {
@@ -669,6 +672,21 @@ for (const [paramsOf, words, outline, swap45] of sotRefusals) {
   const a = await host.run(sotBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, sotStub([]));
   const b = await host.run(sotExe, { params: paramsOf, context: { units: "mm" } }, sotStub([]));
   check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
+}
+
+const r4 = "The pads are centred at (0.05, 0.00) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre.";
+for (const size of ["sot-23-5", "sot-23-3"]) {
+  const row = sotSpec(size);
+  sotPads = sotFootprint(row, false, 0.3, 0);
+  const viaLust: string[] = [];
+  const viaRustc: string[] = [];
+  const builtA = await host.run(sotBuilt.exe!, { params: { size }, context: { units: "mm" } }, sotStub(viaLust));
+  const builtB = await host.run(sotExe, { params: { size }, context: { units: "mm" } }, sotStub(viaRustc));
+  check(`${size} lands 0.3 mm in from the tips centre at (0, 0) and build, lust and rustc agree`, builtA.ok && builtB.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === sotCalls(row) && (builtA.done?.metrics as { variant?: number } | undefined)?.variant === row.variant, { lust: builtA.reason ?? builtA.stderr, rustc: builtB.reason ?? builtB.stderr, calls: viaLust.length });
+  sotPads = sotFootprint(row, false, 0.3, 0.05);
+  const shiftA = await host.run(sotBuilt.exe!, { params: { size }, context: { units: "mm" } }, sotStub([]));
+  const shiftB = await host.run(sotExe, { params: { size }, context: { units: "mm" } }, sotStub([]));
+  check(`${size} lands shifted 0.05 mm are refused with the R4 sentence, the same under both`, !shiftA.ok && !shiftB.ok && shiftA.reason === shiftB.reason && shiftA.reason === r4, { lust: shiftA.reason, rustc: shiftB.reason });
 }
 
 if (record) {

@@ -9757,6 +9757,155 @@ pub mod kicad {
         names.join(", ")
     }
 
+    /// One side's matched pads, for the anchor (rule M2). `lo` and `hi` are the extreme pads along the row
+    /// (Y on a left or right row, X on a top or bottom row) and the sites of those same pads.
+    struct SideRow {
+        n: u32,
+        sum_x: f64,
+        sum_y: f64,
+        lo: f64,
+        hi: f64,
+        lo_site: f64,
+        hi_site: f64,
+        seen: bool,
+    }
+
+    fn side_row() -> SideRow {
+        SideRow {
+            n: 0,
+            sum_x: 0.0,
+            sum_y: 0.0,
+            lo: 0.0,
+            hi: 0.0,
+            lo_site: 0.0,
+            hi_site: 0.0,
+            seen: false,
+        }
+    }
+
+    fn row_slot(side: Side) -> Option<usize> {
+        match side {
+            Side::W => Some(0),
+            Side::S => Some(1),
+            Side::E => Some(2),
+            Side::N => Some(3),
+            Side::Under => None,
+        }
+    }
+
+    /// Both sides absent, or both present with the same count. One side on its own is not a pair.
+    fn pair_matches(a: &SideRow, b: &SideRow) -> bool {
+        if !a.seen && !b.seen {
+            true
+        } else {
+            a.seen && b.seen && a.n == b.n
+        }
+    }
+
+    fn axis_mean(row: &SideRow, x: bool) -> Option<f64> {
+        if row.n == 0 {
+            None
+        } else if x {
+            Some(row.sum_x / row.n as f64)
+        } else {
+            Some(row.sum_y / row.n as f64)
+        }
+    }
+
+    /// The midpoint of this row's extreme pads, as (pad − site) along the row.
+    fn extreme_shift(row: &SideRow) -> Option<f64> {
+        if row.seen {
+            Some(0.5 * (row.lo + row.hi) - 0.5 * (row.lo_site + row.hi_site))
+        } else {
+            None
+        }
+    }
+
+    fn mid_of(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+        match (a, b) {
+            (Some(p), Some(q)) => Some(0.5 * (p + q)),
+            (Some(p), None) => Some(p),
+            (None, Some(q)) => Some(q),
+            (None, None) => None,
+        }
+    }
+
+    /// Where the matched pads sit relative to the anchor (rule M2), model frame.
+    ///
+    /// Equal pins on every opposite pair is the mean of (pad − site). That is the shift SOIC, QFN, SOT-23-6 and a
+    /// chip already report, including a family whose sites are not symmetric about the origin: the pads pass when
+    /// they sit on those sites. An asymmetric footprint (SOT-23-5 is 3+2, SOT-23-3 is 2+1) groups the pads by side.
+    /// The outward centre is the midpoint of the two sides' means, so lands that sit the same distance in from both
+    /// rows (inward of ±E/2) stay on the anchor. The short row no longer outweighs the long one in a single mean.
+    /// Along a two-row part the other axis is the midpoint of each row's extreme pads, then the midpoint of the two
+    /// rows, so an uneven run of pins does not pull the centre toward the denser end.
+    fn anchor_shift(sites: &[Site], pads: &[Pad]) -> [f64; 2] {
+        let mut sum = [0.0, 0.0];
+        let mut n = 0.0;
+        let mut rows = [side_row(), side_row(), side_row(), side_row()];
+        for (s, p) in sites.iter().zip(pads.iter()) {
+            let dx = p.at[0] - s.at[0];
+            let dy = p.at[1] - s.at[1];
+            sum[0] += dx;
+            sum[1] += dy;
+            n += 1.0;
+            let slot = match row_slot(s.side) {
+                Some(i) => i,
+                None => continue,
+            };
+            let vertical = slot == 0 || slot == 2;
+            let along = if vertical { p.at[1] } else { p.at[0] };
+            let along_site = if vertical { s.at[1] } else { s.at[0] };
+            let row = &mut rows[slot];
+            if !row.seen || along < row.lo {
+                row.lo = along;
+                row.lo_site = along_site;
+            }
+            if !row.seen || along > row.hi {
+                row.hi = along;
+                row.hi_site = along_site;
+            }
+            row.seen = true;
+            row.n += 1;
+            row.sum_x += dx;
+            row.sum_y += dy;
+        }
+        let mean = if n > 0.0 {
+            [sum[0] / n, sum[1] / n]
+        } else {
+            [0.0, 0.0]
+        };
+        if pair_matches(&rows[0], &rows[2]) && pair_matches(&rows[1], &rows[3]) {
+            return mean;
+        }
+        let two_vertical = rows[0].seen && rows[2].seen;
+        let two_horizontal = rows[1].seen && rows[3].seen;
+        let x = if two_vertical {
+            mid_of(axis_mean(&rows[0], true), axis_mean(&rows[2], true))
+        } else if two_horizontal {
+            mid_of(extreme_shift(&rows[1]), extreme_shift(&rows[3]))
+        } else {
+            None
+        };
+        let y = if two_horizontal {
+            mid_of(axis_mean(&rows[1], false), axis_mean(&rows[3], false))
+        } else if two_vertical {
+            mid_of(extreme_shift(&rows[0]), extreme_shift(&rows[2]))
+        } else {
+            None
+        };
+        [
+            match x {
+                Some(v) => v,
+                None => mean[0],
+            },
+            match y {
+                Some(v) => v,
+                None => mean[1],
+            },
+        ]
+    }
+
     /// Classifies and checks a footprint's pads against a package (spec section 5.5, rules M1–M7) and answers the
     /// sentence of the first rule that fails. `sites` is the family's computed site table (its numbers, sides and
     /// lateral positions; the outward position of a footprint's land is its own); `pitch` 0 skips the pitch check.
@@ -9770,8 +9919,11 @@ pub mod kicad {
     ///   this pad (a ground pad numbered as that pin). One per footprint; more is a split pad, refused in Phase 1.
     /// - M5: each site has one pad and each signal pad a site; only the exposed pad may share a number.
     /// - M4: each signal pad is on its site's side (`Side::Under` sites are not side-checked).
-    /// - M2: the mean of (pad − site) on each axis, including the outward one, is within `PAD_TOL` of the anchor
-    ///   (R4). A family whose sites are not symmetric still passes when the pads sit on those sites.
+    /// - M2: the centre is within `PAD_TOL` of the anchor (R4). See `anchor_shift`: opposite rows meet at
+    ///   the midpoint of each row's mean (pad − site) on the outward axis, so lands set in from both tips of an
+    ///   asymmetric footprint (SOT-23-3, SOT-23-5) stay on the anchor. Along a two-row part the other axis is the
+    ///   midpoint of each row's extreme pads, so a denser end does not pull it. Equal pins on every opposite pair
+    ///   (SOIC, QFN, SOT-23-6, a chip) is the mean of (pad − site), the same number as before.
     /// - M7: neighbours along a side are a whole number of pitches apart, within `PAD_TOL`.
     /// - Then each pad's lateral coordinate (both, under the body) is its site's within `PAD_TOL`.
     pub fn match_pads(
@@ -9933,15 +10085,8 @@ pub mod kicad {
                 ));
             }
         }
-        // M2: centred on the anchor (R4). Each axis is the mean of (pad − site), the outward axis included, so a
-        // family whose sites are not symmetric about the origin still passes when the pads sit on those sites.
-        let mut off = [0.0, 0.0];
-        for (s, p) in sites.iter().zip(pads.iter()) {
-            off[0] += p.at[0] - s.at[0];
-            off[1] += p.at[1] - s.at[1];
-        }
-        let n = sites.len() as f64;
-        let shift = if n > 0.0 { [off[0] / n, off[1] / n] } else { [0.0, 0.0] };
+        // M2: centred on the anchor (R4).
+        let shift = anchor_shift(sites, &pads);
         if shift[0].abs() > PAD_TOL || shift[1].abs() > PAD_TOL {
             return Err(format!(
                 "The pads are centred at ({}, {}) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre.",

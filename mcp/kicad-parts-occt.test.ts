@@ -9,7 +9,8 @@
  * TSSOP-16, VSSOP-8 and HVSSOP-8 on hand-made lands of the same fillet rules, and two refusals (an exposed
  * pad in the footprint while D2 is 0, and a foot that does not clear the gauge plane).
  * The SOT-23 family builds SOT-23-5 on SOT23_Lime_5, plus SOT-23-3 and SOT-23-6 on hand-made lands of the
- * same fillet rules, and one refusal (the 5-pin footprint read as SOT-23-3).
+ * same fillet rules, and one refusal (the 5-pin footprint read as SOT-23-3). SOT-23-5 and SOT-23-3 also
+ * build on lands 0.3 mm in from the lead tips; the same lands shifted 0.05 mm are refused (R4).
  * LIME_KICAD_SWEEP=1 also builds every EIA size. That sweep is not what pull requests run; the nightly Platforms
  * job runs the lust sweep in mcp/kicad-parts-sweep.test.ts.
  *
@@ -471,20 +472,21 @@ check("a foot that does not clear the gauge plane is refused", shortFoot.ok === 
 
 /**
  * A hand-made SOT-23 land. Pads are centred on the lead tips, so an asymmetric variant still matches its sites.
- * The foot is JEDEC L at the 0.25 mm gauge with the family's bend. Not from a library.
+ * `inset` pulls each land in from ±E/2, and `nudge` shifts every land in x. The foot is JEDEC L at the 0.25 mm
+ * gauge with the family's bend. Not from a library.
  */
-function writeSot(row: SotSpec): string {
+function writeSot(row: SotSpec, inset = 0, nudge = 0): string {
   const gauge = 0.25;
   const ro = SOT_BEND + row.c;
   const dg = gauge < ro ? Math.sqrt(ro * ro - (ro - gauge) ** 2) : ro;
   const foot = row.l - dg;
-  const tip = row.e / 2;
+  const tip = row.e / 2 - inset;
   const length = Math.round((foot + 0.6) * 1000) / 1000;
   const width = Math.round((row.b + 0.1) * 1000) / 1000;
   const offset = (i: number) => (i - 1) * row.pitch;
   const all: { n: string; x: number; y: number }[] = [];
-  for (let i = 0; i < 3; i += 1) all.push({ n: String(i + 1), x: -tip, y: offset(i) });
-  for (let i = 0; i < 3; i += 1) all.push({ n: String(3 + i + 1), x: tip, y: -offset(i) });
+  for (let i = 0; i < 3; i += 1) all.push({ n: String(i + 1), x: -tip + nudge, y: offset(i) });
+  for (let i = 0; i < 3; i += 1) all.push({ n: String(3 + i + 1), x: tip + nudge, y: -offset(i) });
   const pick = row.variant === 3 ? [0, 2, 4] : row.variant === 5 ? [0, 1, 2, 3, 5] : [0, 1, 2, 3, 4, 5];
   const pads = pick.map((index, n) => ({ ...all[index]!, n: String(n + 1), w: length, h: width }));
   const fmt = (value: number) => {
@@ -501,7 +503,7 @@ function writeSot(row: SotSpec): string {
   const ceil01 = (value: number) => Math.ceil(value * 100 - 1e-9) / 100;
   const cyX = fmt(ceil01(maxX + 0.25));
   const cyY = fmt(ceil01(maxY + 0.25));
-  const name = `SOT_Lime_${row.size}`;
+  const name = inset === 0 && nudge === 0 ? `SOT_Lime_${row.size}` : `SOT_Lime_${row.size}_i${inset}_n${nudge}`;
   const lines = [
     `(footprint "${name}"`,
     `\t(version 20241229)`,
@@ -572,6 +574,25 @@ await sot("SOT-23-5", sot5, "SOT23_Lime_5.kicad_mod");
 for (const size of ["sot-23-3", "sot-23-6"]) {
   const row = SOT_SPECS.find((item) => item.size === size)!;
   await sot(size, row, writeSot(row));
+}
+
+const r4 = "The pads are centred at (0.05, 0.00) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre.";
+for (const size of ["sot-23-5", "sot-23-3"]) {
+  const row = SOT_SPECS.find((item) => item.size === size)!;
+  const label = `${size} inward 0.3 mm`;
+  const ran = await call("recipe_run", { plugin: SOT23, params: { size, footprint: writeSot(row, 0.3) } });
+  const report = (ran.kicad ?? {}) as Report;
+  const metrics = ran.metrics as Record<string, unknown> | undefined;
+  console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
+  check(`${label}: builds with no R4 refusal`, ran.ok === true, ran.ok === true ? report.verdict : ran.reason);
+  check(`${label}: ${row.variant + 2} parts`, metrics?.parts === row.variant + 2 && metrics?.family === "sot23" && metrics?.variant === row.variant, metrics);
+  if (ran.ok === true) {
+    const exported = await call("export", { scope: "assembly", format: "step", assembly: ran.object, name: `${label}.step` });
+    const box = extent(exported.bboxMm as Box | undefined);
+    check(`${label}: the box is E × D × A within 0.1 mm`, within(box, [row.e, row.d, row.a]), { box: exported.bboxMm, size: box, want: [row.e, row.d, row.a] });
+  }
+  const shifted = await call("recipe_run", { plugin: SOT23, params: { size, footprint: writeSot(row, 0.3, 0.05) } });
+  check(`${size} inward lands shifted 0.05 mm are refused (R4)`, shifted.ok === false && shifted.reason === r4, shifted.reason);
 }
 
 const wrongVariant = await call("recipe_run", { plugin: SOT23, params: { size: "sot-23-3", footprint: "SOT23_Lime_5.kicad_mod" } });
