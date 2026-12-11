@@ -47,6 +47,8 @@ import { checkpointJson, checkpointSignature, CHECKPOINT_MAX_BYTES, type Checkpo
 import { autosavePath } from "../autosave.ts";
 import { readFile } from "node:fs/promises";
 import { environmentOf, proofData, proofText, startContext, type RunProof } from "./run-proof.ts";
+import { recipeFootprint, type RunFootprint } from "./kicad.ts";
+import { footprintChanged, type FootprintsRead } from "../../src/recipe/footprint.ts";
 import { addSink, ensureMeshes, kernelRow, newSink, newTap, skipsMesh, splitOf, type KernelSink } from "./mesh-end.ts";
 
 /**
@@ -433,6 +435,14 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     }
     return libraryCarried[wanted];
   };
+  /**
+   * --- API 1.27. The footprint files the run read, by the path it named (`footprint`), with their hash and size: listed
+   * in the reply and kept with the run and its stamp. A rerun or a rebuild warns when one changed since it was kept.
+   * The first footprint the run read is the one its `//! kicad:` check checks.
+   */
+  const footprintsUsed: FootprintsRead = {};
+  const footprintsKept: FootprintsRead | undefined = replacing?.stored.footprints ?? rebuild?.stamp.footprints;
+  let ranFootprint: RunFootprint | undefined;
   /** The arguments of each refused call, by call id: what a harvested lesson is about (I13). */
   const refusedArgs = new Map<number, Record<string, unknown>>();
   /** The part each refused call named, by call id: a commit that fails names the steps the run went past on it. */
@@ -477,7 +487,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     const deferring = meshAtEnd && skipsMesh(site.tool, site.args);
     // surface_at on a solid reads the B-rep. Meshing it first is the flush an agent pays for on every ray.
     const exactRay = site.tool === "surface_at";
-    if (meshAtEnd && !deferring && !exactRay && this.meshPending.size > 0 && site.tool !== "native_geometry" && site.tool !== "log" && site.tool !== "data" && site.tool !== "text_outline") {
+    if (meshAtEnd && !deferring && !exactRay && this.meshPending.size > 0 && site.tool !== "native_geometry" && site.tool !== "log" && site.tool !== "data" && site.tool !== "footprint" && site.tool !== "text_outline") {
       const why = await ensureMeshes(this);
       if (why) return { ok: false, error: why };
     }
@@ -520,6 +530,17 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
       if (!found) return { ok: false, error: refused ?? recipeDataMissing(wanted) };
       dataUsed.set(wanted, found);
       return { ok: true, result: found.value };
+    }
+    // --- API 1.27. The footprint the run is for: the reader model_check {kicad} uses, in the order of src/recipe/footprint.ts.
+    if (site.tool === "footprint") {
+      const read = await recipeFootprint(built.source, params, site.args.path);
+      if ("reason" in read) return { ok: false, error: read.reason };
+      ranFootprint ??= read;
+      if ("pads" in read) return { ok: true, result: read.pads };
+      const before = footprintsKept?.[read.path];
+      if (before && before.sha256 !== read.reply.sha256 && !footprintsUsed[read.path]) warnings.push(footprintChanged(read.reply.file, before.sha256, read.reply.sha256));
+      footprintsUsed[read.path] = { sha256: read.reply.sha256, bytes: read.reply.bytes };
+      return { ok: true, result: read.reply };
     }
     // Placing changes no history step, so a run could not take it back on a part it did not make.
     if (site.tool === "model_place" || site.tool === "object_place") {
@@ -911,6 +932,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     params: Object.fromEntries(Object.entries({ ...params, ...picked }).filter(([, v]) => stampValue(v))) as PluginStamp["params"],
     context: { bedMm: [printer.bedX, printer.bedY, printer.bedZ], nozzleMm: this.library.nozzleMm },
     ...(usedPins ? { uses: usedPins } : {}),
+    ...(Object.keys(footprintsUsed).length ? { footprints: { ...footprintsUsed } } : {}),
   };
   const only = parts.length === 1 && name !== "plugin_check" ? this.find(parts[0]!) : undefined;
   const stamped = only ? this.stampRun(only, touched.get(only.id) ?? null, created.includes(only.id), stampFields) : null;
@@ -1054,12 +1076,13 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     }
   }
   const data = dataUsed.size ? Object.fromEntries(dataUsed) : undefined;
+  const footprints = Object.keys(footprintsUsed).length ? footprintsUsed : undefined;
   // --- D1. Every apply that reached done is a draft: kept under its name with its source's hash and order, and the
   // parts it changed. One that made parts is the entry those parts name; one that only changed parts is kept beside
   // an entry whose parts are still on the plate, as `<name>@<part>`.
   const sha256 = bodyHash(built.source);
   const changed = [...touched].filter(([id, before]) => (this.find(id)?.tree?.current ?? null) !== before).map(([id]) => id);
-  const entry: RustRecipe = { source: built.source, params, objects: [...created], ...(data ? { data } : {}), ...(file ? { path: file.path } : {}), sha256, at: (this.recipeSeq += 1), ...(changed.length ? { changed } : {}), ...(plugin ? { plugin: { id: plugin.id, version: plugin.version, sha256: plugin.sha256 } } : {}), ...(usedIngredients.length ? { ingredients: resolved.used } : {}), ...(usedPins ? { uses: usedPins } : {}) };
+  const entry: RustRecipe = { source: built.source, params, objects: [...created], ...(data ? { data } : {}), ...(footprints ? { footprints } : {}), ...(file ? { path: file.path } : {}), sha256, at: (this.recipeSeq += 1), ...(changed.length ? { changed } : {}), ...(plugin ? { plugin: { id: plugin.id, version: plugin.version, sha256: plugin.sha256 } } : {}), ...(usedIngredients.length ? { ingredients: resolved.used } : {}), ...(usedPins ? { uses: usedPins } : {}) };
   this.recipePreviewHashes.delete(name);
   this.recipePreviewSources.delete(name);
   let entryKey: string | null = null;
@@ -1105,7 +1128,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   }
   this.recipeRemembered = false;
   // docs/plan-kicad-parts.md section 8: `//! kicad: smd|tht` ends the run with the KiCad model check on what it built.
-  const kicad = await this.recipeKicad(built.source, object, created, { ...params, ...picked });
+  const kicad = await this.recipeKicad(built.source, object, created, { ...params, ...picked }, ranFootprint);
   const nuggets = rerun || rebuild ? [] : this.harvest(key, built.source, refused, refusedArgs, plugin, input.params && typeof input.params === "object" ? (input.params as Record<string, unknown>) : undefined, typeof input.preset === "string" ? input.preset : undefined);
   return {
     ok: true,
@@ -1116,6 +1139,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     ...(removed.length ? { removed } : {}),
     ...(removedNames.length ? { removedNames } : {}),
     ...(data ? { data: Object.fromEntries([...dataUsed].map(([key, row]) => [key, { sha256: row.sha256, bytes: row.bytes }])) } : {}),
+    ...(footprints ? { footprints } : {}),
     recipe: key,
     ...(stamped ? { step: { run: stamped.id, steps: stamped.ids.length } } : {}),
     ...(rebuilt ? { rebuilt } : {}),

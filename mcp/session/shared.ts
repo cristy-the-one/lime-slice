@@ -377,6 +377,8 @@ export interface RustRecipe {
   ingredients?: Record<string, KeptIngredient>;
   /** --- API 1.16. The plugins the run ran from inside it, pinned (docs/plan-plugin-recipes.md): a rerun runs the same code. */
   uses?: PluginPins;
+  /** --- API 1.27. The footprint files the last apply read, by path: their hash and size, so a rerun says when one changed. */
+  footprints?: Record<string, { sha256: string; bytes: number }>;
 }
 
 /** --- Plugin steps (D8). A recipe_run that rebuilds a stamped run: the part, the run, and where the part stood. */

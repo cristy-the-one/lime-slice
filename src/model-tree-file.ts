@@ -16,6 +16,7 @@ import { jumped, opLabel, partsOf, rootLabel, type PartitionModelOp, type Boolea
 
 // A project file reads and writes a tree's body without loading the readers here (./saved-tree-body.ts).
 import { savedToolObjects, treeBody } from "./saved-tree-body.ts";
+import { readFootprintsRead } from "./recipe/footprint.ts";
 export { savedToolObjects, treeBody };
 
 type JoinOp = Extract<ModelOp, { kind: "join" }>;
@@ -267,7 +268,8 @@ export function readStamp(value: unknown): PluginStamp | undefined {
   if (fingerprint === undefined) return undefined;
   const exprs = readExprs(value.exprs);
   const uses = readPins(value.uses);
-  return { plugin: value.plugin, version: value.version, sha256: value.sha256, api: value.api, params, ...(exprs ? { exprs } : {}), context: { bedMm: bed, nozzleMm: value.context.nozzleMm as number }, fingerprint, ...(uses ? { uses } : {}) };
+  const footprints = readFootprintsRead(value.footprints);
+  return { plugin: value.plugin, version: value.version, sha256: value.sha256, api: value.api, params, ...(exprs ? { exprs } : {}), context: { bedMm: bed, nozzleMm: value.context.nozzleMm as number }, fingerprint, ...(uses ? { uses } : {}), ...(footprints ? { footprints } : {}) };
 }
 
 /** --- API 1.16. The plugins a run ran from inside it, pinned; undefined when absent or damaged (the stamp keeps the rest). */

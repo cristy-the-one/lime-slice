@@ -499,7 +499,13 @@ pub struct Part {
 /// estimated: the run is refused at its `get`. The plugin header keeps them, the Plugins panel marks an estimated field
 /// and shows the source and tolerance in its tip, and `recipe_run` lists each number param with them and counts the
 /// estimated ones. A run tells the host each number param it reads (`{"param": …}`, a line that takes no reply).
-pub const API: (u32, u32) = (1, 26);
+/// 1.27: the footprint a recipe is for (docs/plan-kicad-parts.md, section 8). `Session::footprint` reads it as
+/// `model_check {kicad}` reads it, through the host's one reader: pads, holes and courtyard in the model's frame (R8,
+/// y negated once, by the host), the kind, the `(model …)` entries, the reader's warnings, and the file's `sha256` and
+/// `bytes`, as a `kicad::Footprint`. The footprint is the first of: the path given to `Session::footprint_file`, a
+/// non-empty text param `footprint`, the `//! footprint:` header line, the typed pads of a param named `pads`. The
+/// `//! kicad:` check at the end of the run checks the footprint the run read. A recipe reads no file itself.
+pub const API: (u32, u32) = (1, 27);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1502,6 +1508,21 @@ impl Session {
         let line = std::panic::Location::caller().line();
         let d = self.data(name)?;
         d.as_points2().ok_or(Refusal { reason: format!("The data {name} is not a list of [x, y] points."), line })
+    }
+
+    /// `footprint {}` (API 1.27): the footprint the run is for, as `model_check {kicad}` reads it. The first of the text
+    /// param `footprint`, the `//! footprint:` header line, the param `pads`; refused with the reader's sentence.
+    #[track_caller]
+    pub fn footprint(&mut self) -> Result<kicad::Footprint, Refusal> {
+        let r = self.call("footprint", Json::obj())?;
+        Ok(kicad::Footprint::from_json(&r))
+    }
+
+    /// `footprint {path}` (API 1.27): the `.kicad_mod` file at a workspace path, read the same way.
+    #[track_caller]
+    pub fn footprint_file(&mut self, path: &str) -> Result<kicad::Footprint, Refusal> {
+        let r = self.call("footprint", Json::obj().set("path", path))?;
+        Ok(kicad::Footprint::from_json(&r))
     }
 
     /// `section {object, face, insetMm}`: a flat face's outline, inset by `inset` mm (0 for the edge itself).
@@ -7723,7 +7744,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 26));
+        assert_eq!(API, (1, 27));
     }
 
     /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.
@@ -8478,6 +8499,307 @@ D {:?}", sampled_area(&d, [0.0, 0.0], [12.0, 12.0], 240), d.area(), a, b, d);
         assert!(lattice::hex(10.0, lattice::Orient::Pointy).cells(&Region::empty(), 0.0).is_empty());
         let few = lattice::rect(10.0, 10.0).cells(&Region::from_poly(&rect(10.5, 10.5)), 3.0);
         assert_eq!(few.len(), 1);
+    }
+}
+
+/// A KiCad footprint as the host reads it (recipe API 1.27, docs/plan-kicad-parts.md section 8): `Session::footprint`
+/// and `Session::footprint_file` answer one. The fields mirror `src/kicad-footprint.ts`. Every point is in the model's
+/// frame: R8 (footprint y down, model y up) was applied once, by the host's reader; `fp` keeps a pad's footprint
+/// numbers for the sentences a person reads.
+pub mod kicad {
+    use super::Json;
+
+    /// A point in mm.
+    pub type XY = [f64; 2];
+
+    /// A pad's kind: plated SMD copper, a plated hole a lead goes through, or a hole with no copper.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum PadType {
+        Smd,
+        ThruHole,
+        NpThruHole,
+    }
+
+    /// A front-copper pad (paste-only and back-only pads are left out by the reader).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Pad {
+        /// The pad's number as the footprint gives it: "1", "A2", or "" for an unnumbered pad.
+        pub number: String,
+        /// `type` on the wire.
+        pub pad_type: PadType,
+        /// rect, roundrect, circle, oval, trapezoid or custom.
+        pub shape: String,
+        /// Its centre in the model's frame.
+        pub at: XY,
+        /// Its centre in the footprint's own numbers, as KiCad shows them.
+        pub fp: XY,
+        /// Width and height before the turn, mm.
+        pub size: XY,
+        /// Degrees, in the footprint's numbers (counter-clockwise on KiCad's screen).
+        pub angle: f64,
+        /// The outline's four corners in the model's frame; empty for a circle, which has `radius`.
+        pub corners: Vec<XY>,
+        pub radius: Option<f64>,
+        /// The hole's diameter (the smaller width of an oval hole) and its centre in the model's frame.
+        pub drill: Option<f64>,
+        pub hole: Option<XY>,
+    }
+
+    /// A `(model …)` entry: the 3D file and its offset, scale and turn.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ModelEntry {
+        pub path: String,
+        pub offset: [f64; 3],
+        pub scale: [f64; 3],
+        pub rotate: [f64; 3],
+        pub hidden: bool,
+    }
+
+    /// A footprint's kind: surface mount or through hole.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum Kind {
+        Smd,
+        Tht,
+    }
+
+    /// The footprint a run is for.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Footprint {
+        /// The footprint's name, as its first form gives it ("" for typed pads).
+        pub name: String,
+        /// The file's name ("" for typed pads).
+        pub file: String,
+        /// The SHA-256 of the file's bytes ("" for typed pads).
+        pub sha256: String,
+        pub bytes: u64,
+        /// `(attr smd)` or `(attr through_hole)`; None when the file sets neither.
+        pub attr: Option<Kind>,
+        /// `attr`, else read from the pads (a plated hole makes it THT); for typed pads, the `//! kicad:` line's.
+        pub kind: Kind,
+        pub pads: Vec<Pad>,
+        /// The largest closed `F.CrtYd` outline, in the model's frame.
+        pub courtyard: Option<Vec<XY>>,
+        pub models: Vec<ModelEntry>,
+        /// What the reader read but did not fully understand, in its words.
+        pub warnings: Vec<String>,
+    }
+
+    fn xy(j: Option<&Json>) -> Option<XY> {
+        let v = j?.as_array()?;
+        if v.len() < 2 {
+            return None;
+        }
+        Some([v[0].as_f64()?, v[1].as_f64()?])
+    }
+
+    fn xyz(j: Option<&Json>, or: [f64; 3]) -> [f64; 3] {
+        let v = match j.and_then(Json::as_array) {
+            Some(v) => v,
+            None => return or,
+        };
+        if v.len() < 3 {
+            return or;
+        }
+        [v[0].as_f64().unwrap_or(or[0]), v[1].as_f64().unwrap_or(or[1]), v[2].as_f64().unwrap_or(or[2])]
+    }
+
+    fn points(j: Option<&Json>) -> Vec<XY> {
+        let mut out = Vec::new();
+        if let Some(rows) = j.and_then(Json::as_array) {
+            for row in rows.iter() {
+                if let Some(p) = xy(Some(row)) {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    fn grow(lo: &mut XY, hi: &mut XY, q: XY) {
+        lo[0] = lo[0].min(q[0]);
+        lo[1] = lo[1].min(q[1]);
+        hi[0] = hi[0].max(q[0]);
+        hi[1] = hi[1].max(q[1]);
+    }
+
+    fn text(j: &Json, key: &str) -> String {
+        j.get(key).and_then(Json::as_str).unwrap_or("").to_string()
+    }
+
+    fn kind_of(word: Option<&str>) -> Option<Kind> {
+        match word {
+            Some("smd") => Some(Kind::Smd),
+            Some("tht") => Some(Kind::Tht),
+            _ => None,
+        }
+    }
+
+    impl Pad {
+        /// One pad of the host's reply.
+        pub fn from_json(j: &Json) -> Pad {
+            let pad_type = match j.get("type").and_then(Json::as_str) {
+                Some("thru_hole") => PadType::ThruHole,
+                Some("np_thru_hole") => PadType::NpThruHole,
+                _ => PadType::Smd,
+            };
+            Pad {
+                number: text(j, "number"),
+                pad_type,
+                shape: text(j, "shape"),
+                at: xy(j.get("at")).unwrap_or([0.0, 0.0]),
+                fp: xy(j.get("fp")).unwrap_or([0.0, 0.0]),
+                size: xy(j.get("size")).unwrap_or([0.0, 0.0]),
+                angle: j.get("angle").and_then(Json::as_f64).unwrap_or(0.0),
+                corners: points(j.get("corners")),
+                radius: j.get("radius").and_then(Json::as_f64),
+                drill: j.get("drill").and_then(Json::as_f64),
+                hole: xy(j.get("hole")),
+            }
+        }
+    }
+
+    impl Footprint {
+        /// The host's `footprint` reply (the reader's JSON with `file`, `sha256` and `bytes`). A field it lacks is
+        /// empty: no name, no pads, no courtyard.
+        pub fn from_json(j: &Json) -> Footprint {
+            let mut pads = Vec::new();
+            if let Some(rows) = j.get("pads").and_then(Json::as_array) {
+                for row in rows.iter() {
+                    pads.push(Pad::from_json(row));
+                }
+            }
+            let mut models = Vec::new();
+            if let Some(rows) = j.get("models").and_then(Json::as_array) {
+                for row in rows.iter() {
+                    models.push(ModelEntry {
+                        path: text(row, "path"),
+                        offset: xyz(row.get("offset"), [0.0, 0.0, 0.0]),
+                        scale: xyz(row.get("scale"), [1.0, 1.0, 1.0]),
+                        rotate: xyz(row.get("rotate"), [0.0, 0.0, 0.0]),
+                        hidden: row.get("hidden").and_then(Json::as_bool) == Some(true),
+                    });
+                }
+            }
+            let mut warnings = Vec::new();
+            if let Some(rows) = j.get("warnings").and_then(Json::as_array) {
+                for row in rows.iter() {
+                    if let Some(w) = row.as_str() {
+                        warnings.push(w.to_string());
+                    }
+                }
+            }
+            let courtyard = match j.get("courtyard") {
+                Some(Json::Arr(_)) => Some(points(j.get("courtyard"))),
+                _ => None,
+            };
+            let attr = kind_of(j.get("attr").and_then(Json::as_str));
+            let kind = kind_of(j.get("kind").and_then(Json::as_str)).or(attr).unwrap_or(Kind::Smd);
+            let bytes = j.get("bytes").and_then(Json::as_f64).unwrap_or(0.0);
+            Footprint {
+                name: text(j, "name"),
+                file: text(j, "file"),
+                sha256: text(j, "sha256"),
+                bytes: if bytes > 0.0 { bytes as u64 } else { 0 },
+                attr,
+                kind,
+                pads,
+                courtyard,
+                models,
+                warnings,
+            }
+        }
+
+        /// The pad with this number, the first when several share it (a pad split in two keeps one number).
+        pub fn pad(&self, number: &str) -> Option<&Pad> {
+            self.pads.iter().find(|p| p.number == number)
+        }
+
+        /// The SMD pads, in the footprint's order.
+        pub fn smd_pads(&self) -> Vec<&Pad> {
+            self.pads.iter().filter(|p| p.pad_type == PadType::Smd).collect()
+        }
+
+        /// The box round every pad's outline (a circle's by its radius), model frame: (min, max). Zero with no pads.
+        pub fn box_of_pads(&self) -> (XY, XY) {
+            let mut lo = [f64::INFINITY, f64::INFINITY];
+            let mut hi = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+            for p in self.pads.iter() {
+                if p.corners.is_empty() {
+                    let r = p.radius.unwrap_or(0.5 * p.size[0].min(p.size[1]));
+                    grow(&mut lo, &mut hi, [p.at[0] - r, p.at[1] - r]);
+                    grow(&mut lo, &mut hi, [p.at[0] + r, p.at[1] + r]);
+                } else {
+                    for c in p.corners.iter() {
+                        grow(&mut lo, &mut hi, *c);
+                    }
+                }
+            }
+            if lo[0] > hi[0] {
+                return ([0.0, 0.0], [0.0, 0.0]);
+            }
+            (lo, hi)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A `footprint` reply as the host gives it for `mcp/fixtures/kicad/THT_Lime_2Pin.kicad_mod`, cut to the
+        /// fields that differ between kinds: a rect pad with its drill, a turned oval-drilled circle, an NPTH hole.
+        const REPLY: &str = r#"{"name":"THT_Lime_2Pin","attr":"tht","kind":"tht","pads":[{"number":"1","type":"thru_hole","shape":"rect","at":[0,0],"fp":[0,0],"size":[1.6,1.6],"angle":0,"corners":[[-0.8,0.8],[0.8,0.8],[0.8,-0.8],[-0.8,-0.8]],"drill":0.8,"hole":[0,0]},{"number":"2","type":"thru_hole","shape":"circle","at":[2.54,0],"fp":[2.54,0],"size":[1.6,1.6],"angle":90,"corners":[],"radius":0.8,"drill":0.8,"hole":[2.54,0]},{"number":"","type":"np_thru_hole","shape":"circle","at":[1.27,1],"fp":[1.27,-1],"size":[0.5,0.5],"angle":0,"corners":[],"radius":0.25,"drill":0.5,"hole":[1.27,1]},{"number":"3","type":"smd","shape":"roundrect","at":[-3,2],"fp":[-3,-2],"size":[1.4,1],"angle":0,"corners":[[-3.7,2.5],[-2.3,2.5],[-2.3,1.5],[-3.7,1.5]]}],"courtyard":[[-1.3,1.3],[3.84,1.3],[3.84,-1.3],[-1.3,-1.3]],"models":[{"path":"${KICAD9_3DMODEL_DIR}/Lime_Test.3dshapes/THT_Lime_2Pin.wrl","offset":[0,0,0.5],"scale":[1,1,1],"rotate":[0,0,90],"hidden":true}],"warnings":["a warning"],"file":"THT_Lime_2Pin.kicad_mod","sha256":"ab12","bytes":1234}"#;
+
+        #[test]
+        fn a_footprint_reply_reads_field_for_field() {
+            let f = Footprint::from_json(&Json::parse(REPLY).unwrap());
+            assert_eq!(f.name, "THT_Lime_2Pin");
+            assert_eq!(f.file, "THT_Lime_2Pin.kicad_mod");
+            assert_eq!(f.sha256, "ab12");
+            assert_eq!(f.bytes, 1234);
+            assert_eq!(f.attr, Some(Kind::Tht));
+            assert_eq!(f.kind, Kind::Tht);
+            assert_eq!(f.pads.len(), 4);
+            let one = f.pad("1").unwrap();
+            assert_eq!(one.pad_type, PadType::ThruHole);
+            assert_eq!(one.shape, "rect");
+            assert_eq!(one.corners.len(), 4);
+            assert_eq!(one.drill, Some(0.8));
+            assert_eq!(one.hole, Some([0.0, 0.0]));
+            assert_eq!(one.radius, None);
+            let two = f.pad("2").unwrap();
+            assert_eq!(two.angle, 90.0);
+            assert_eq!(two.radius, Some(0.8));
+            assert!(two.corners.is_empty());
+            let npth = f.pad("").unwrap();
+            assert_eq!(npth.pad_type, PadType::NpThruHole);
+            assert_eq!(npth.at, [1.27, 1.0]);
+            assert_eq!(npth.fp, [1.27, -1.0]);
+            assert_eq!(f.pad("9"), None);
+            assert_eq!(f.smd_pads().len(), 1);
+            assert_eq!(f.smd_pads()[0].number, "3");
+            assert_eq!(f.courtyard.as_ref().map(|c| c.len()), Some(4));
+            assert_eq!(f.models.len(), 1);
+            assert_eq!(f.models[0].offset, [0.0, 0.0, 0.5]);
+            assert_eq!(f.models[0].rotate, [0.0, 0.0, 90.0]);
+            assert_eq!(f.models[0].scale, [1.0, 1.0, 1.0]);
+            assert!(f.models[0].hidden);
+            assert_eq!(f.warnings, vec!["a warning".to_string()]);
+            // The SMD pad's corners reach x -3.7 and y 2.5; pad 2's circle reaches x 3.34.
+            let (lo, hi) = f.box_of_pads();
+            assert_eq!(lo, [-3.7, -0.8]);
+            assert!((hi[0] - 3.34).abs() < 1e-12 && hi[1] == 2.5, "{hi:?}");
+        }
+
+        #[test]
+        fn typed_pads_read_with_no_file_and_no_courtyard() {
+            let f = Footprint::from_json(&Json::parse(r#"{"name":"","attr":null,"kind":"smd","pads":[],"courtyard":null,"models":[],"warnings":[],"file":"","sha256":"","bytes":0}"#).unwrap());
+            assert_eq!(f.attr, None);
+            assert_eq!(f.kind, Kind::Smd);
+            assert_eq!(f.courtyard, None);
+            assert_eq!(f.box_of_pads(), ([0.0, 0.0], [0.0, 0.0]));
+            assert_eq!(f.file, "");
+            assert_eq!(f.bytes, 0);
+        }
     }
 }
 

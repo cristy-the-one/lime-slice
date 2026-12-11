@@ -1,0 +1,87 @@
+{
+  "run": {
+    "workspace": [
+      "kicad/SW_Lime_4Lead.kicad_mod",
+      "kicad/THT_Lime_2Pin.kicad_mod"
+    ]
+  },
+  "api": "1.27",
+  "calls": [
+    {
+      "tool": "footprint",
+      "args": {}
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 7.4,
+        "dy": 4.5,
+        "dz": 1
+      }
+    },
+    {
+      "tool": "model_apply",
+      "args": {
+        "object": "obj_1",
+        "op": {
+          "primitive": "box",
+          "dx": 1.4,
+          "dy": 1,
+          "dz": 2,
+          "kind": "boolean",
+          "op": "fuse",
+          "centre": [
+            -3,
+            2,
+            1
+          ]
+        },
+        "probe": true
+      }
+    },
+    {
+      "tool": "footprint",
+      "args": {
+        "path": "THT_Lime_2Pin.kicad_mod"
+      }
+    },
+    {
+      "tool": "log",
+      "args": {
+        "text": "SW_Lime_4Lead: 4 pads, pad 1 at -3, 2 (footprint -3, -2), 4 SMD"
+      }
+    },
+    {
+      "tool": "log",
+      "args": {
+        "text": "THT_Lime_2Pin: THT, 3 holes, first model ${KICAD9_3DMODEL_DIR}/Lime_Test.3dshapes/THT_Lime_2Pin.wrl"
+      }
+    },
+    {
+      "tool": "model_describe",
+      "args": {
+        "object": "obj_1"
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-3.7,-2.25,0],\"size\":[7.4,4.5,1],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null",
+    "{\"kind\":\"boolean\",\"op\":\"fuse\",\"primitive\":\"box\",\"origin\":[-3.7,1.5,0],\"size\":[1.4,1,2],\"radius\":0.7,\"height\":2,\"turn\":[0,0,0],\"merge\":true}"
+  ],
+  "fingerprint": {
+    "volumeMm3": 33.300000000000004,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "volume": 33.300000000000004,
+    "pads": 4,
+    "holes": 3
+  },
+  "log": [
+    "line 17: SW_Lime_4Lead: 4 pads, pad 1 at -3, 2 (footprint -3, -2), 4 SMD",
+    "line 19: THT_Lime_2Pin: THT, 3 holes, first model ${KICAD9_3DMODEL_DIR}/Lime_Test.3dshapes/THT_Lime_2Pin.wrl"
+  ]
+}

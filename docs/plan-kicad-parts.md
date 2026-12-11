@@ -489,7 +489,8 @@ standoff 0 mm."
 - **The header:** `//! kicad: smd` (or `tht`) in a recipe makes `recipe_run` end with this check on what it built and
   put the result in its reply as `kicad`. `//! footprint: <workspace path>` names the footprint; without it, pads come
   from a recipe param named `pads`, when there is one. The header changes no geometry. The word is `kicad`: `frame` is
-  taken twice and `target` is already a plugin header key.
+  taken twice and `target` is already a plugin header key. Since recipe API 1.27 the recipe can read its footprint too
+  (`s.footprint()`, section 20), and the check then checks the file the run read.
 - **The export:** nothing KiCad-specific. M1 and M2 make every STEP right for it: millimetres (R10), one `STYLED_ITEM`
   colour per solid (R11), the tree, and a reply that says the box and the seating plane. The file name and folder of
   R12 are the agent's choice of `name`; the guide's KiCad section says them.
@@ -979,3 +980,29 @@ a fillet refusal carried `maxMm` only, a sliver note named no step and a profile
     edit so part and colour are one undo step. The import's offer to open the file's solids as pieces gives each piece
     its solid's colour, as `mesh_import {pieces}` does. Found on the way: the window's Separate of a STEP file's solids
     dropped the part's colour (milestone 1 said it carries it); it keeps it now.
+
+## 20. A recipe reads its footprint (recipe API 1.27, 2026-12-11)
+
+The host change of the KiCad building blocks plan (Phase 1, section 4 of its spec, as the coordinator's review
+approved it). A recipe asks for the footprint it is built for instead of taking pads as numbers.
+
+1. **The calls.** `s.footprint()` and `s.footprint_file(path)` send the recipe call `footprint {}` or
+   `footprint {path}`. The host reads the file with the reader `model_check {kicad}` uses (`footprintFile` in
+   `mcp/session/kicad.ts`, `readFootprint` in `src/kicad-footprint.ts`): R8 applied once, the 2 MiB cap and the same
+   refusal sentences. The reply is the reader's JSON with `file`, `sha256` and `bytes`; the crate reads it as
+   `lime_recipe::kicad::Footprint` (`Pad`, `PadType`, `ModelEntry`, `Kind`, `XY`; `pad`, `smd_pads`,
+   `box_of_pads`). It is not an MCP tool, so the schema budgets are unchanged.
+2. **Which footprint.** The first of: the path `footprint_file` gives, a non-empty text param `footprint`, the
+   `//! footprint:` line, a `pads` param (typed pads: no file, no courtyard, the kind from `//! kicad:`). With none,
+   the call is refused: "This recipe names no footprint: add //! footprint: <path>, a text param footprint, or a pads
+   param [{number, x, y, w, h}] in the footprint's own numbers." The order is `footprintSource` in
+   `src/recipe/footprint.ts`, shared by both hosts.
+3. **The check.** The `//! kicad:` check at the end of the run checks the first footprint the run read, as read (not
+   read again). A run that read none follows the same order, so a `footprint` param counts there too.
+4. **Reproducibility.** The run's reply lists the files read as `footprints: {path: {sha256, bytes}}`. They are kept
+   with the run (its row in the project's `rustRecipes`) and in the plugin stamp on its parts, which `recipe_run {keep}`
+   promotes to the kept plugin; the plugin file itself carries no footprint, since the file is read again each run. A rerun or a rebuild that reads a changed file stands, with a warning that names both hashes.
+5. **The Plugins panel.** It reads no workspace file, as for `data`: `footprint` answers a `pads` param and refuses a
+   file with "The Plugins panel cannot read a footprint file yet: run this recipe over MCP (recipe_run), where the
+   workspace's .kicad_mod is read, or give it a pads param." A footprint picker for the panel, reusing the Prepare
+   KiCad section's "Footprint…" button, is the follow-up that completes the app's home.
