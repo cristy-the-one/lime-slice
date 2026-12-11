@@ -18,11 +18,12 @@
  * plugin: put the file and a `<name>.expected.json` holding `{"run": {...}}` in the folder, then run this with
  * LIME_CORPUS_RECORD=1 and LIME_LUST set. Never re-record an old level: its record is the contract. A plugin that runs
  * other plugins (API 1.16) names them in `run.library`; their files are in `companions/`, and its record holds the
- * nested runs' calls in the order they were made.
+ * nested runs' calls in the order they were made. A plugin that reads workspace files (API 1.27, a footprint) names them
+ * in `run.workspace`, as paths under `mcp/fixtures/`; each is copied into the workspace by its file name before the run.
  */
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parsePlugin } from "./plugins.ts";
@@ -117,7 +118,7 @@ if (!lust) {
 // --- 2. The corpus: one plugin per level, each the same calls, ops, solid and metrics as recorded.
 interface Expected {
   /** `library`: plugins the run needs in the library (API 1.16, a recipe that runs plugins), from `companions/`. */
-  run: { part?: Record<string, unknown>; place?: Record<string, unknown>; params?: Record<string, unknown>; library?: string[] };
+  run: { part?: Record<string, unknown>; place?: Record<string, unknown>; params?: Record<string, unknown>; library?: string[]; workspace?: string[] };
   api?: string;
   calls?: unknown[];
   ops?: string[];
@@ -148,6 +149,7 @@ for (const name of files) {
   const expected = JSON.parse(readFileSync(expectedPath, "utf8")) as Expected;
   writeFileSync(join(library, `${header.plugin}.rs`), text);
   for (const companion of expected.run.library ?? []) copyFileSync(join(corpusDir, "companions", companion), join(library, companion));
+  for (const file of expected.run.workspace ?? []) copyFileSync(join(root, "mcp", "fixtures", file), join(process.env.LIME_MCP_WORKSPACE!, basename(file)));
   const host = new TapHost({ crateDir: recipeCrateDir(import.meta.url), root: hostRoot, lust });
   const { session, call } = await sessionWith(host);
   const object = expected.run.part ? String((await call("solid_new", expected.run.part)).object) : undefined;

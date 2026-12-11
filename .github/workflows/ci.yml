@@ -484,6 +484,9 @@ jobs:
           # Provenance on recipe params (docs/plan-kicad-parts.md D12, API 1.26): listed with their values, the estimated
           # counted, a param both sourced and estimated refused at run, and nugget get lists them.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-fixes.test.ts
+          # Recipe API 1.27: s.footprint() reads the synthetic footprints as model_check does (R8 once, sha256), in one
+          # order with the //! kicad: check, which checks the file the run read; a changed file warns on a rerun.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-footprint.test.ts
 
       # The can press (docs/plan-pose-loops.md L3): a real build, then every frame of the stroke. Its own step so the
       # 25-minute Open CASCADE list keeps its time. The engine and lust are already on this job.

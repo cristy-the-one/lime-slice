@@ -158,6 +158,18 @@ revolve or a loft section put the profile on that plane (`XY`: U = +X, V = +Y, W
 `YZ`: U = +Y, V = +Z, W = +X; `flip` turns the plane half round V, so U and W reverse). The corpus plugin is
 `mcp/fixtures/plugins/api-1.25-set-origin.rs`.
 
+## Footprint (API 1.27)
+
+`s.footprint()` is the KiCad footprint the run is for, read by the host with the reader `model_check {kicad}` uses
+(docs/plan-kicad-parts.md section 20), as a `kicad::Footprint`: `name`, `file`, `sha256`, `bytes`, `attr`, `kind`,
+`pads` (each with `number`, `pad_type`, `shape`, `at`, `fp`, `size`, `angle`, `corners`, `radius`, `drill`, `hole`),
+`courtyard`, `models` and the reader's `warnings`. Every point is in the model's frame (R8, footprint y negated once, by
+the host); `fp` keeps a pad's footprint numbers. `fp.pad("1")`, `fp.smd_pads()` and `fp.box_of_pads()` read it. The
+footprint is the first of: the path `s.footprint_file(path)` names, a non-empty text param `footprint`, the
+`//! footprint:` line, a `pads` param; with none the call is refused. The `//! kicad:` check checks the footprint the run
+read. A recipe never reads the file itself (the sandbox has no file system). The corpus plugin is
+`mcp/fixtures/plugins/api-1.27-footprint.rs`.
+
 ## Provenance (API 1.26)
 
 A number param can say where its value came from, its tolerance, or that it was guessed (docs/plan-kicad-parts.md D12):

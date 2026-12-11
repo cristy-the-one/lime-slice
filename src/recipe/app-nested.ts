@@ -76,6 +76,7 @@ export async function runNestedInApp(args: Record<string, unknown>, parent: AppR
   const { data: _data, carried: _carried, ...env } = run.env;
   const child = new AppRecipeCalls(null, run.engine, { ...env, carried: split.data, keepOrigin: keepsOrigin(file.api) });
   child.params = ask.params;
+  child.source = split.code;
   const deeper: AppNestedRun = { ...run, env: { ...env, carried: split.data, keepOrigin: keepsOrigin(file.api) }, stack: [...run.stack, ask.id], limits };
   child.onPluginRun = (inner) => runNestedInApp(inner, child, deeper);
   const queue = child.useQueue(unreadKeys(built.unread), true, limits.timeoutS, run.signal);

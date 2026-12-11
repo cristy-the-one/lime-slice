@@ -34,6 +34,7 @@ import { typedView } from "../modeling/typed-view.ts";
 import { cutPlanes, MAX_SECTION_POINTS, pointsIn } from "../modeling/sections.ts";
 import { plainModelError } from "../app/model-error.ts";
 import { dataMissingInApp } from "./plugin-data.ts";
+import { FOOTPRINT_FILE_IN_APP, FOOTPRINT_NONE, footprintSource, padsFootprint } from "./footprint.ts";
 import { probeKey } from "../model-feasibility.ts";
 import type { BeltSettings } from "../belt.ts";
 import { isFeatureTool } from "../model-features.ts";
@@ -208,6 +209,9 @@ export class AppRecipeCalls {
 
   /** The values the run was given: what a `pick` resolves (API 1.2). */
   params: Record<string, unknown> = {};
+
+  /** --- API 1.27. The code the run built, for its `//! footprint:` and `//! kicad:` lines (`footprint`). */
+  source = "";
 
   /**
    * --- API 1.16. Runs a kept plugin inside this run (`./app-nested.ts`), set by the window's run; without it a recipe's
@@ -419,6 +423,15 @@ export class AppRecipeCalls {
       const kept = this.env.data?.[name] ?? this.env.carried?.[name];
       if (!kept) return { ok: false, error: this.env.carried ? dataMissingInApp(name) : `No recipe data named ${name || "(no name)"} is kept with this step. Rebuild it over MCP (recipe_run {object, params}), where the workspace's file is read.` };
       return { ok: true, result: kept.value };
+    }
+    // --- API 1.27. The footprint the run is for, in the order MCP follows (`./footprint.ts`). The window reads no
+    // workspace file, so a named file is refused with a sentence; typed pads (a pads param) are answered here.
+    if (site.tool === "footprint") {
+      const from = footprintSource(this.source, this.params, args.path);
+      if (from.from === "none") return { ok: false, error: FOOTPRINT_NONE };
+      if (from.from !== "pads") return { ok: false, error: FOOTPRINT_FILE_IN_APP };
+      const pads = padsFootprint(from.pads, from.kind);
+      return "reason" in pads ? { ok: false, error: pads.reason } : { ok: true, result: pads };
     }
     let value: Body;
     if (site.tool === "solid_new") value = await this.solidNew(args);

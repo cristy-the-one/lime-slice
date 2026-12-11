@@ -699,6 +699,11 @@ export interface PluginStamp {
    * to the version and the code that ran, by id: a rebuild runs the same code, which the project keeps a copy of.
    */
   uses?: PluginPins;
+  /**
+   * --- Recipe API 1.27. The footprint files the run read (`footprint`), by the path it named, with their hash and size:
+   * a rebuild warns when one changed since (`src/recipe/footprint.ts`).
+   */
+  footprints?: Record<string, { sha256: string; bytes: number }>;
 }
 
 /** A plugin a recipe ran from inside it, pinned: its version and the hash of the code that ran. */

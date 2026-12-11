@@ -16,6 +16,7 @@ import { estimatedSentence, readProvenance, type Provenance } from "../../src/re
 import { workplaneOwn } from "../../src/workplane.ts";
 import { keptIngredient } from "../ingredients.ts";
 import { readPins } from "../../src/model-tree-file.ts";
+import { readFootprintsRead } from "../../src/recipe/footprint.ts";
 import { OP_WORDS } from "../schema.ts";
 import { evaluateTable } from "../../src/modeling/params.ts";
 import { resolveForParameters, readAssemblies, solveAssembly } from "../../src/assembly.ts";
@@ -108,6 +109,9 @@ function adoptMcpModel(this: Session, value: Record<string, unknown> | undefined
       // --- API 1.16. The plugins the run ran from inside it, pinned.
       const uses = readPins((row as { uses?: unknown }).uses);
       if (uses) Object.assign(stamp, { uses });
+      // --- API 1.27. The footprint files the run read, by path, with their hash and size.
+      const footprints = readFootprintsRead((row as { footprints?: unknown }).footprints);
+      if (footprints) Object.assign(stamp, { footprints });
       this.rustRecipes.set(key, { source: row.source, params: row.params && typeof row.params === "object" ? row.params : {}, objects, ...(Object.keys(data).length ? { data } : {}), ...(typeof row.path === "string" ? { path: row.path } : {}), ...(typeof row.sha256 === "string" ? { sha256: row.sha256 } : {}), ...(typeof row.at === "number" ? { at: row.at } : {}), ...(changed.length ? { changed } : {}), ...stamp });
     }
   }

@@ -19,6 +19,9 @@ export const RECIPE_TOOLS: ReadonlySet<string> = new Set([
   "flush",
   // --- API 1.16 (docs/plan-plugin-recipes.md): run a kept plugin inside this run, its parts handed back.
   "plugin_run",
+  // --- API 1.27 (docs/plan-kicad-parts.md section 8): the footprint the run is for, as model_check {kicad} reads it
+  // (`./footprint.ts`). It reads; it changes nothing.
+  "footprint",
 ]);
 
 /**
