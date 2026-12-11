@@ -7,6 +7,7 @@
  * Checks, as the plan letters them:
  *   (a) units are millimetres;
  *   (b) the seating plane: an SMD part's leads stand on z = 0, a THT part's go below it and nothing else does;
+ *   the leads are the parts named after pads (Pin N, Lead N, Pad N) when they cover every pad, else found by height;
  *   (c) a lead on every pad (needs pads);
  *   (d) the origin is the footprint anchor, with the turn and move that fixes a mismatch (a verdict needs pads);
  *   (e) every part has its own colour, none on the palette;
@@ -80,6 +81,12 @@ const xySaid = (p: XY) => `(${mmSaid(p[0])}, ${mmSaid(p[1])})`;
 /** A model point said in the footprint's own numbers (R8 backwards, for the sentence only). */
 const fpSaid = (p: XY) => xySaid([p[0], -p[1]]);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The pad a part is named after (`Pin 1`, `Lead 3`, `Pad EP1`…), or null. The leads by name and the pin rows read it. */
+export function padNamed(name: string): string | null {
+  const named = /^(?:pin|lead|pad)\s*[-_ ]?\s*([A-Za-z]*\d+[A-Za-z]*)$/i.exec(name.trim());
+  return named ? named[1]! : null;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Geometry.
@@ -362,15 +369,27 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
   const units = { ok: true, units: "mm" };
   rows.push({ check: "a", ok: true, text: "Units: millimetres, as KiCad wants them (a written file's units are in the export reply and file_inspect)." });
 
-  // --- Which parts are leads. With pads: the parts whose lowest section stands on a pad (SMD) or that reach below the
-  // board inside a hole (THT). Without: SMD, the parts on the seating plane; THT, the parts below z = 0.
+  // --- Which parts are leads. By name, when the parts named after pads cover every numbered lead pad (the exposed pad
+  // too): those parts and no others, so a body flush with its terminals (a QFN at A1 = 0) is no lead. Else by height, so
+  // a model that names only some of its leads (Pin 1 alone, a vendor file) is judged as before. With pads: the parts
+  // whose lowest section stands on a pad (SMD) or that reach below the board inside a hole (THT). Without: SMD, the parts
+  // on the seating plane; THT, the parts below z = 0.
+  const named = members.flatMap((member, m) => (boxes[m] && padNamed(member.name) !== null ? [m] : []));
+  const namesSaid = new Set(named.map((m) => padNamed(members[m]!.name)!.toLowerCase()));
+  const numberedPads = leadPads.filter((pad) => pad.number.trim() !== "");
+  const namedPads = numberedPads.filter((pad) => namesSaid.has(pad.number.toLowerCase())).length;
+  const byName = named.length > 0 && numberedPads.length > 0 && namedPads === numberedPads.length;
+  // Why parts named after pads did not make the leads, when some are.
+  const notByName = named.length && !byName ? (numberedPads.length ? `${namedPads} of ${plural(numberedPads.length, "pad")} ${namedPads === 1 ? "has a part" : "have a part"} named after ${namedPads === 1 ? "it" : "them"}` : "no pads to match the names against") : null;
   const bottomFeet = members.map((member, m) => {
     const box = boxes[m];
     if (!box) return [] as Foot[];
     return feetOf(m, sectionAt(member.positions, box.min[2] + SECTION_MM));
   });
   const leadSet = new Set<number>();
-  if (havePads && !tht) {
+  if (byName) {
+    for (const m of named) leadSet.add(m);
+  } else if (havePads && !tht) {
     // Over a pad, and as low as the lowest part over a pad: a body that stands off the board above a pad is no lead.
     const over = bottomFeet.flatMap((feet, m) => (feet.some((foot) => leadPads.some((pad) => footOnPad(foot, pad))) ? [m] : []));
     const lowest = over.length ? Math.min(...over.map((m) => boxes[m]!.min[2])) : 0;
@@ -401,7 +420,7 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
     const below = members.flatMap((_, m) => (boxes[m] && boxes[m]!.min[2] < -SEAT_TOLERANCE_MM ? [m] : []));
     lift = leadMinZ;
     seatingOk = Math.abs(leadMinZ) <= SEAT_TOLERANCE_MM && below.length === 0;
-    const whose = havePads && leadsFound ? "The leads' lowest point" : "The model's lowest point";
+    const whose = byName || (havePads && leadsFound) ? "The leads' lowest point" : "The model's lowest point";
     seatingText = below.length
       ? `${below.map(name).join(", ")} ${below.length === 1 ? "goes" : "go"} below the board's top, to z = ${mmSaid(Math.min(...below.map((m) => boxes[m]!.min[2])))} mm; an SMD part stands on z = 0.`
       : seatingOk
@@ -421,7 +440,7 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
       ? `${[...new Set(underBoard.map((row) => name(row.m)))].join(", ")} ${underBoard.length === 1 ? "goes" : "go"} below the board's top away from every hole, at ${underBoard.map((row) => fpSaid(row.at)).join(", ")} in the footprint's numbers.`
       : `The leads go below the board's top to z = ${mmSaid(Math.min(...below.map((m) => boxes[m]!.min[2])))} mm, and nothing else does (R7).`;
   }
-  const seating = { ok: seatingOk, minZMm: facts.minZMm, onMinZ: facts.onMinZ, ...(havePads || tht ? { leads: leads.map(name), leadsMinZMm: r2(leadMinZ) } : {}), text: seatingText };
+  const seating = { ok: seatingOk, leadsFrom: byName ? "name" : "height", ...(notByName ? { leadsFromWhy: notByName } : {}), minZMm: facts.minZMm, onMinZ: facts.onMinZ, ...(havePads || tht ? { leads: leads.map(name), leadsMinZMm: r2(leadMinZ) } : {}), text: seatingText };
   rows.push({ check: "b", ok: seatingOk, text: seatingText });
 
   // --- (c) a lead on every pad.
@@ -489,7 +508,8 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
       originReply = { ok: true, text: "The origin is the footprint anchor: the pads are given from it (R1, R3), and the feet are on them." };
     } else {
       // SMD: every part on the seating plane, by its lowest outline (a turned model's leads may stand on no pad).
-      const seated = members.map((_, m) => m).filter((m) => boxes[m] && boxes[m]!.min[2] - minZ <= SEAT_TOLERANCE_MM + 1e-9);
+      // Leads by name: those parts only, so a flush body's outline does not stand in for a foot.
+      const seated = byName ? leads : members.map((_, m) => m).filter((m) => boxes[m] && boxes[m]!.min[2] - minZ <= SEAT_TOLERANCE_MM + 1e-9);
       const fix = findFix(tht ? feet : seated.flatMap((m) => bottomFeet[m]!), pads, tht);
       if (fix) {
         // The fix turns the model by turnDeg, so the model stands turned by −turnDeg from where the pads want it.
@@ -579,9 +599,8 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
   const pinRows: Record<string, unknown>[] = [];
   if (havePads) {
     members.forEach((member, m) => {
-      const named = /^(?:pin|lead|pad)\s*[-_ ]?\s*([A-Za-z]*\d+[A-Za-z]*)$/i.exec(member.name.trim());
-      if (!named) return;
-      const number = named[1]!;
+      const number = padNamed(member.name);
+      if (number === null) return;
       const pad = pads.find((row) => row.number.toLowerCase() === number.toLowerCase());
       if (!pad) {
         pinRows.push({ part: member.name, pad: number, ok: false, text: `${member.name} is named after pad ${number}, which the footprint does not have.` });
@@ -599,6 +618,7 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
   const pinsOk = pinRows.every((row) => row.ok !== false);
 
   // --- The verdict.
+  const leadsSaid = byName ? `leads by name: ${plural(named.length, "part")} named after pads` : `leads by height${notByName ? ` (${notByName})` : ""}`;
   const checked = ["a", "b", ...(havePads ? ["c", "d"] : []), "e", ...(footprint ? ["f", "g"] : []), "standoff", ...(havePads ? ["pin1"] : [])];
   const passed = seatingOk && padsOk && originReply.ok !== false && coloursReply.ok && (courtyardReply?.ok !== false) && pinsOk;
   const source = footprint ? `footprint ${input.footprintFile ?? footprint.name}` : havePads ? `${plural(pads.length, "typed pad")}` : "no footprint";
@@ -609,6 +629,7 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
     coloursReply.ok ? "every part coloured" : `${plural(palette.length, "part")} on the palette`,
     ...(courtyardReply && courtyardReply.ok !== null ? [courtyardReply.ok ? `inside the courtyard by ${mmSaid(Number(courtyardReply.insideByMm))} mm` : `${mmSaid(Number(courtyardReply.outMm))} mm past the courtyard (${String(courtyardReply.part)})`] : []),
     standoffMm === null ? "" : `standoff ${mmSaid(standoffMm)} mm`,
+    leadsSaid,
   ].filter(Boolean);
   const verdict = `KiCad model (${kind === "smd" ? "SMD" : "THT"}, ${source}): ${said.join("; ")}.`;
   const reply: Record<string, unknown> = {
