@@ -1,0 +1,133 @@
+{
+  "kicad-chip-rc": {
+    "sha256": "857f5e0327c9d692261c3f8ba0d3bc6f24ca08211a5a8371248dbe4de7eab4dc",
+    "params": [
+      {
+        "name": "footprint",
+        "kind": "text",
+        "default": "",
+        "label": "Footprint",
+        "help": "A .kicad_mod in the workspace, or give pads. Pin 1 is the left terminal."
+      },
+      {
+        "name": "kind",
+        "kind": "choice",
+        "default": "capacitor",
+        "label": "Kind",
+        "help": "Resistor: white alumina and a black top coat. Capacitor: tan ceramic. Inductor: grey ferrite.",
+        "options": [
+          "resistor",
+          "capacitor",
+          "inductor"
+        ]
+      },
+      {
+        "name": "size",
+        "kind": "choice",
+        "default": "0603",
+        "label": "Size (EIA)",
+        "help": "EIA inch code. custom reads L, W, T and the terminal band. 2010 and 2512 have no standard MLCC thickness.",
+        "options": [
+          "0201",
+          "0402",
+          "0603",
+          "0805",
+          "1206",
+          "1210",
+          "1812",
+          "2010",
+          "2512",
+          "custom"
+        ]
+      },
+      {
+        "name": "L",
+        "kind": "number",
+        "default": 1.6,
+        "min": 0.3,
+        "max": 7,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Length L",
+        "help": "Ignored unless size is custom. The default is the 0603 capacitor nominal.",
+        "source": "nominal, Yageo CC NP0 V.18 p.3 (Table 1)",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "W",
+        "kind": "number",
+        "default": 0.8,
+        "min": 0.15,
+        "max": 6.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Width W",
+        "help": "Ignored unless size is custom. The default is the 0603 capacitor nominal.",
+        "source": "nominal, Yageo CC NP0 V.18 p.3 (Table 1)",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "T",
+        "kind": "number",
+        "default": 0.8,
+        "min": 0.1,
+        "max": 3,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Thickness T",
+        "help": "Ignored unless size is custom. Thickness depends on the value. Named sizes use a cited typical; 1210 and 1812 capacitors use the thickest class (2.50 mm and 2.00 mm, Murata catalogue C02E). size custom with the datasheet's T models one exact part.",
+        "source": "nominal, Yageo CC mid-voltage V.25 p.3 (Table 1)",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "band",
+        "kind": "number",
+        "default": 0.4,
+        "min": 0.05,
+        "max": 1.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Terminal band",
+        "help": "Ignored unless size is custom. The default is the middle of the 0603 capacitor's printed terminal range.",
+        "source": "mid of 0.20–0.60, Yageo CC NP0 V.18 p.3 (Table 1)",
+        "tolerance": [
+          -0.2,
+          0.2
+        ]
+      },
+      {
+        "name": "inset",
+        "kind": "number",
+        "default": 0.025,
+        "min": 0,
+        "max": 0.1,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Body inset",
+        "help": "The body steps in from the caps on each side, the top and the bottom, so the caps are what touch the board. A modelling choice: no drawing states it.",
+        "estimated": true
+      },
+      {
+        "name": "top_coat",
+        "kind": "number",
+        "default": 0.02,
+        "min": 0,
+        "max": 0.1,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Top coat",
+        "help": "Resistor overcoat. Capacitors and inductors use 0. A modelling choice: Yageo describes a coat and gives no thickness.",
+        "estimated": true
+      }
+    ]
+  }
+}
