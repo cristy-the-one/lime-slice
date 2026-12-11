@@ -79,13 +79,10 @@ const CHIP = [
   "        Some(v) => v,",
   "        None => s.refuse(\"0603 is not a chip size.\"),",
   "    };",
-  "    // The pad's copper starts 0.45 mm from the centre. A 0.30 mm band leaves the body on both pads, and the",
-  "    // check reads that body as one foot. 0.40 mm keeps the body off the copper and the caps on it.",
-  "    let band = 0.40;",
   "    let (body, _coat) = kicad::chip_body(&mut s, &ChipBody {",
-  "        l: dims.l, w: dims.w, t: dims.t, band, inset: 0.025, top_coat: 0.02, role: Role::AluminaWhite,",
+  "        l: dims.l, w: dims.w, t: dims.t, band: dims.band, inset: 0.025, top_coat: 0.02, role: Role::AluminaWhite,",
   "    }).unwrap();",
-  "    let cap = EndCap { band, w: dims.w, t: dims.t, role: Role::LeadTin };",
+  "    let cap = EndCap { band: dims.band, w: dims.w, t: dims.t, role: Role::LeadTin };",
   "    let sites = kicad::dual(1, dims.l, 0.80);",
   "    let package = Package {",
   "        body: BodyBox { dx: dims.l, dy: dims.w },",
@@ -128,7 +125,7 @@ const QFN = [
   "    if let Err(why) = kicad::check_row(4, pitch, b, d, 0.1, \"terminals\") { s.refuse(&why); }",
   "    if let Err(why) = kicad::check_exposed_pad(1.70, 1.70, d, e, 0.5 * e - l, 0.5 * d - l, 0.15) { s.refuse(&why); }",
   "    if let Err(why) = kicad::check_heights(a, a1, a2) { s.refuse(&why); }",
-  "    let pockets = match kicad::terminal_pockets(&sites, &lead, &body_box, a1, Some(&ep)) {",
+  "    let pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, Some(&ep)) {",
   "        Ok(p) => p,",
   "        Err(why) => s.refuse(&why),",
   "    };",
@@ -163,10 +160,37 @@ const REFUSAL = [
 
 const BANDS = "The two terminal bands (2 × 0.8 mm) leave less than 0.1 mm of body in a 1.6 mm chip.";
 
+type Box = { min: number[]; max: number[] };
+function extent(box: Box | undefined): number[] | null {
+  if (!box?.min || !box?.max || box.min.length < 3 || box.max.length < 3) return null;
+  return [0, 1, 2].map((i) => box.max[i]! - box.min[i]!);
+}
+function within(got: number[] | null, want: number[], tol = 0.1) {
+  return !!got && got.length === want.length && got.every((v, i) => Math.abs(v - want[i]!) <= tol);
+}
+
+const refused = await call("recipe_run", { source: REFUSAL, name: "kicad_bands" });
+const plate = await call("plate_list", {});
+const left = Array.isArray(plate.objects) ? plate.objects.length : -1;
+check(
+  "bands that leave no body are refused with that sentence, and the plate stays empty",
+  refused.ok === false && String(refused.reason).includes(BANDS) && left === 0,
+  { reason: refused.reason, parts: left },
+);
+
 const chip = await call("recipe_run", { source: CHIP, name: "kicad_0603" });
 const chipKicad = (chip.kicad ?? {}) as Row;
 console.log(`0603: ${JSON.stringify(chip.ok === true ? chipKicad.verdict : chip.reason ?? chip)}`);
 check("a 0603 chip on R_Lime_0603 passes the KiCad check", chip.ok === true && chipKicad.passed === true, chip.ok === true ? chipKicad : chip);
+const chipExport = await call("export", { scope: "assembly", format: "step", assembly: chip.object, name: "R_Lime_0603.step" });
+const chipBox = extent(chipExport.bboxMm as Box | undefined);
+check("the 0603 box is L × W × T within 0.1 mm", within(chipBox, [1.6, 0.8, 0.45]), { box: chipExport.bboxMm, size: chipBox });
+const chipStand = chipKicad.standoffMm;
+check(
+  "the 0603 standoff is the datasheet's 0 within 0.1 mm, and the body is off the seating plane",
+  typeof chipStand === "number" && chipStand > 0.01 && Math.abs(chipStand - 0) <= 0.1,
+  chipStand,
+);
 
 const qfn = await call("recipe_run", { source: QFN, name: "kicad_qfn16" });
 const qfnKicad = (qfn.kicad ?? {}) as Row;
@@ -177,9 +201,10 @@ console.log(`QFN-16 calls ${calls} buildMs ${buildMs} runMs ${runMs}`);
 console.log(`QFN-16: ${JSON.stringify(qfn.ok === true ? qfnKicad.verdict : qfn.reason ?? qfn)}`);
 check("a QFN-16 on QFN_Lime_16_3x3_EP passes the KiCad check", qfn.ok === true && qfnKicad.passed === true, qfn.ok === true ? qfnKicad : qfn);
 check("the QFN-16 run reports its call count and its build time", typeof calls === "number" && calls > 0 && typeof runMs === "number", { calls, buildMs, runMs });
-
-const refused = await call("recipe_run", { source: REFUSAL, name: "kicad_bands" });
-check("bands that leave no body are refused with that sentence", refused.ok === false && String(refused.reason).includes(BANDS), refused.reason ?? refused);
+const qfnExport = await call("export", { scope: "assembly", format: "step", assembly: qfn.object, name: "QFN_Lime_16.step" });
+const qfnBox = extent(qfnExport.bboxMm as Box | undefined);
+check("the QFN-16 box is 3 × 3 × A within 0.1 mm", within(qfnBox, [3, 3, 0.9]), { box: qfnExport.bboxMm, size: qfnBox });
+check("the QFN-16 standoff is 0.02 mm", qfnKicad.standoffMm === 0.02, qfnKicad.standoffMm);
 
 if (failed) {
   console.error(`kicad-blocks-occt: ${failed} failed`);

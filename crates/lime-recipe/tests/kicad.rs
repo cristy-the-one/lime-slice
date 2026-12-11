@@ -889,6 +889,27 @@ fn the_crystal_matches_with_no_exposed_pad_and_its_terminals_overlap_the_lands()
     );
 }
 
+#[test]
+fn a_terminal_pocket_follows_the_pad_not_the_raw_site() {
+    let body = BodyBox { dx: 3.0, dy: 3.0 };
+    let sites = quad(4, 4, 0.5, 0.5, 1.425, 1.425);
+    let mut pads = Vec::new();
+    for s in sites.iter() {
+        let y = if s.number == "1" {
+            s.at[1] + 0.005
+        } else {
+            s.at[1]
+        };
+        pads.push(pad(&s.number, s.at[0], y, 0.25, 0.25));
+    }
+    let fp = footprint("Q.kicad_mod", pads);
+    let lead = Lead::NoLead(NoLeadPad::new());
+    let pockets = terminal_pockets(&fp, &sites, 0.5, &lead, &body, 0.02, None).unwrap();
+    let pin1 = &pockets[0];
+    let mid = 0.5 * (pin1.lo[1] + pin1.hi[1]);
+    assert!(near(mid, 0.755, 1e-9), "{pin1:?}");
+}
+
 // ---- block plans: refusals, boxes and facings
 
 #[test]
@@ -904,10 +925,17 @@ fn a_chip_body_and_its_caps_fill_l_w_t() {
     };
     let (body, coat) = plan_chip_body(&p).unwrap();
     match &body.solid {
-        Solid::Cuboid(c) => assert!(
-            near3(c.lo, [-0.5, -0.375, 0.0]) && near3(c.hi, [0.5, 0.375, 0.405]),
-            "{c:?}"
-        ),
+        Solid::Cuboid(c) => {
+            assert!(
+                near3(c.lo, [-0.5, -0.375, 0.025]) && near3(c.hi, [0.5, 0.375, 0.405]),
+                "{c:?}"
+            );
+            // The KiCad check's seating tolerance is 0.01 mm: a body on z 0 is read as a lead.
+            assert!(
+                c.lo[2] > 0.01,
+                "the body stands above the seating plane: {c:?}"
+            );
+        }
         _ => panic!("the body is a box"),
     }
     assert!(near(body.datums[2].at[2], 0.425, 1e-12));

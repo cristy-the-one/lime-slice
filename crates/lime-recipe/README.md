@@ -181,9 +181,10 @@ the sites. `match_pads` fits a footprint's pads to those sites and returns the r
 and rustc.
 
 The same names without `plan_` build those solids. Each part is named and coloured in its `solid_new`. `chip_body`
-also builds the overcoat when `top_coat` is above 0 and attaches it. `moulded_body` is the root: the box stands on
-z 0, `set_origin` lifts it to the standoff before anything is attached, and the pockets are one cut.
-`terminal_pockets` is the pure list of those pockets, so they are known before the body exists. `attach` puts one
+stands `inset` above the board, so the end caps are what touch it, and it also builds the overcoat when `top_coat`
+is above 0 and attaches it. `moulded_body` is the root: the box stands on z 0, `set_origin` lifts it to the standoff
+before anything is attached, and the pockets are one cut. `terminal_pockets` matches the footprint and lists those
+pockets at the pads, so they are known before the body exists. `attach` puts one
 block's datum on a point in the parent's frame. `fit_to_footprint` puts one lead on each signal pad, named
 `Pin <number>`, and the exposed-pad slab when the footprint has one. A run calls `s.mesh_at_end()` once, builds the
 body first, attaches every lead to it, and ends with `s.done(&body)`. A check that cannot stand is `s.refuse` with

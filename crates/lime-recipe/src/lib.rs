@@ -510,8 +510,9 @@ pub struct Part {
 /// the checks (`check_quad_counts`, `check_row`, `check_exposed_pad`, `check_heights`, `check_chip`, `check_gull_wing`,
 /// `check_feet`, `match_pads`), which return `Ok` or the refusal sentence, and the block plans (`plan_chip_body`,
 /// `plan_moulded_body`, `plan_exposed_pad`, `plan_end_cap`, `plan_no_lead_pad`, `plan_gull_wing`, `plan_pin1_mark`).
-/// A plan is the box or profile and the datums; it calls nothing, so lust and rustc agree. The session wrappers,
-/// `attach` and `fit_to_footprint` are the next level.
+/// A plan is the box or profile and the datums; it calls nothing, so lust and rustc agree. The session wrappers
+/// build them: `chip_body` (and its overcoat), `moulded_body`, `exposed_pad`, `end_cap`, `no_lead_pad`,
+/// `gull_wing`, `pin1_mark`, `attach`, `terminal_pockets` and `fit_to_footprint`.
 pub const API: (u32, u32) = (1, 28);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
@@ -10162,14 +10163,17 @@ pub mod kicad {
         pub w: f64,
         pub t: f64,
         pub band: f64,
-        /// The body is smaller than the caps by this on each of ±Y and the top, so the caps read as caps.
+        /// The body is smaller than the caps by this on ±Y, the top and the bottom, so the caps read as caps and
+        /// they, not the body, touch the board.
         pub inset: f64,
         /// A resistor's overcoat; above 0 adds the part "Overcoat" in `OvercoatBlack`, the top of the body's height.
         pub top_coat: f64,
         pub role: Role,
     }
 
-    /// The chip body, and its overcoat when `top_coat` is above 0. Datums `end_w` (q 2), `end_e` (q 0), `top`.
+    /// The chip body, and its overcoat when `top_coat` is above 0. The body stands `inset` above z 0 (recessed on
+    /// the bottom as well as ±Y and the top). Datums `end_w` (q 2) and `end_e` (q 0) stay on the seating plane, where
+    /// the caps mount, and `top` is the body's top.
     pub fn plan_chip_body(p: &ChipBody) -> Result<(Plan, Option<Plan>), String> {
         check_chip(p.l, p.w, p.t, p.band)?;
         if p.inset < 0.0 || p.inset >= 0.25 * p.w.min(p.t) {
@@ -10180,11 +10184,12 @@ pub mod kicad {
             ));
         }
         let top = p.t - p.inset;
-        if p.top_coat < 0.0 || p.top_coat >= top {
+        let bottom = p.inset;
+        if p.top_coat < 0.0 || bottom + p.top_coat >= top {
             return Err(format!(
                 "The top coat ({} mm) is as thick as the body ({} mm) or more.",
                 mm(p.top_coat),
-                mm(top)
+                mm(top - bottom)
             ));
         }
         let half = 0.5 * p.l - p.band;
@@ -10197,7 +10202,10 @@ pub mod kicad {
         let body = Plan {
             name: "Body".to_string(),
             role: p.role,
-            solid: Solid::Cuboid(Cuboid::new([-half, -hw, 0.0], [half, hw, top - p.top_coat])),
+            solid: Solid::Cuboid(Cuboid::new(
+                [-half, -hw, bottom],
+                [half, hw, top - p.top_coat],
+            )),
             cuts: Vec::new(),
             datums,
             pocket: None,
@@ -10696,7 +10704,8 @@ pub mod kicad {
                 for p in pts.iter() {
                     profile.push(Json::arr(vec![p[0], p[1], p[2]]));
                 }
-                s.apply(
+                // `apply_now` is not `Session::apply`, so dropping its reply is not an unread mark.
+                s.apply_now(
                     &part,
                     Json::obj()
                         .set("kind", "extrude")
@@ -10757,7 +10766,8 @@ pub mod kicad {
         )?;
         let shift = origin_of(shape);
         if shifted(shift) {
-            s.apply(&part, ops::set_origin(shift, [0.0, 0.0, 0.0]))?;
+            // `apply_now` is not `Session::apply`, so dropping its reply is not an unread mark.
+            s.apply_now(&part, ops::set_origin(shift, [0.0, 0.0, 0.0]))?;
         }
         cut_batch(s, &part, &plan.cuts)?;
         Ok(Block {
@@ -10871,14 +10881,19 @@ pub mod kicad {
     }
 
     /// The pockets cut from a moulded body, in the model frame: one per no-lead terminal, and the exposed pad's when
-    /// `ep` is given. Pure, so the body can be built with them before any lead exists.
+    /// `ep` is given. It matches the footprint (`match_pads`) and cuts at those sites, the pad's lateral position, so
+    /// a pad that sits within the tolerance of its site and the terminal share one place. Pure, so the body can be
+    /// built with them before any lead exists.
     pub fn terminal_pockets(
+        fp: &Footprint,
         sites: &[Site],
+        pitch: f64,
         lead: &Lead,
         body: &BodyBox,
         a1: f64,
         ep: Option<&ExposedPad>,
     ) -> Result<Vec<Cuboid>, String> {
+        let fit = match_pads(fp, body, sites, pitch)?;
         let package = Package {
             body: *body,
             span: [body.dx, body.dy],
@@ -10887,7 +10902,7 @@ pub mod kicad {
             pitch: 0.0,
         };
         let mut out = Vec::new();
-        for site in sites.iter() {
+        for site in fit.sites.iter() {
             if site.side == Side::Under {
                 return Err(format!(
                     "Pin {} sits under the body; place it from its own site and check it with foot_on_pad.",
@@ -10973,6 +10988,42 @@ pub mod kicad {
         }
         if let Err(why) = check_feet(&fit, lead, &package.body, package.span) {
             s.refuse(&why);
+        }
+        // Every lead's plan is checked before the first solid, so a refusal leaves nothing of this call built.
+        for site in fit.sites.iter() {
+            if site.side == Side::Under {
+                s.refuse(&format!(
+                    "Pin {} sits under the body; place it from its own site and check it with foot_on_pad.",
+                    site.number
+                ));
+            }
+            match lead {
+                Lead::EndCap(p) => {
+                    if let Err(why) = plan_end_cap(p, &site.name) {
+                        s.refuse(&why);
+                    }
+                }
+                Lead::NoLead(p) => {
+                    if let Err(why) =
+                        plan_no_lead_pad(p, &site.name, package.a1, half_of(&package.body, site.side))
+                    {
+                        s.refuse(&why);
+                    }
+                }
+                Lead::GullWing(p) => {
+                    let (span, e1) = axis_of(package, site.side);
+                    if let Err(why) =
+                        check_gull_wing(p, span, e1, package.a1, package.a2, package.pitch)
+                    {
+                        s.refuse(&why);
+                    }
+                }
+            }
+        }
+        if let Some(params) = ep {
+            if let Err(why) = plan_exposed_pad(params) {
+                s.refuse(&why);
+            }
         }
         let mut made = Vec::new();
         for site in fit.sites.iter() {
@@ -11073,6 +11124,45 @@ pub mod kicad {
             (a - b).abs() < 1e-9
         }
 
+        /// Pads centred on the sites, so `match_pads` keeps those positions.
+        fn footprint_on(sites: &[Site]) -> Footprint {
+            let mut pads = Vec::new();
+            for s in sites.iter() {
+                let (x, y) = (s.at[0], s.at[1]);
+                let (w, h) = (0.3, 0.3);
+                pads.push(Pad {
+                    number: s.number.clone(),
+                    pad_type: PadType::Smd,
+                    shape: "rect".to_string(),
+                    at: [x, y],
+                    fp: [x, -y],
+                    size: [w, h],
+                    angle: 0.0,
+                    corners: vec![
+                        [x - w / 2.0, y + h / 2.0],
+                        [x + w / 2.0, y + h / 2.0],
+                        [x + w / 2.0, y - h / 2.0],
+                        [x - w / 2.0, y - h / 2.0],
+                    ],
+                    radius: None,
+                    drill: None,
+                    hole: None,
+                });
+            }
+            Footprint {
+                name: "pads".to_string(),
+                file: String::new(),
+                sha256: String::new(),
+                bytes: 0,
+                attr: Some(Kind::Smd),
+                kind: Kind::Smd,
+                pads,
+                courtyard: None,
+                models: Vec::new(),
+                warnings: Vec::new(),
+            }
+        }
+
         #[test]
         fn qfn16_pockets_fill_the_terminal_seats_and_the_exposed_pad() {
             let body = BodyBox { dx: 3.0, dy: 3.0 };
@@ -11086,7 +11176,9 @@ pub mod kicad {
                 number: "17".to_string(),
                 role: Role::LeadTin,
             };
-            let pockets = terminal_pockets(&sites, &lead, &body, 0.02, Some(&ep)).unwrap();
+            let pockets =
+                terminal_pockets(&footprint_on(&sites), &sites, 0.5, &lead, &body, 0.02, Some(&ep))
+                    .unwrap();
             assert_eq!(pockets.len(), 17);
             let room = Cuboid::new([-1.5, -1.5, 0.0], [1.5, 1.5, 0.90]);
             for (i, pocket) in pockets.iter().enumerate() {
@@ -11113,8 +11205,11 @@ pub mod kicad {
                 near(slab.lo[1], -0.85) && near(slab.hi[1], 0.85),
                 "{slab:?}"
             );
+            let chip_sites = dual(1, 1.6, 0.8);
             let caps = terminal_pockets(
-                &dual(1, 1.6, 0.8),
+                &footprint_on(&chip_sites),
+                &chip_sites,
+                1.6,
                 &Lead::EndCap(EndCap {
                     band: 0.3,
                     w: 0.8,
