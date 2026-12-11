@@ -19,7 +19,7 @@ import { SHIPPED_PLUGINS as CLOCK_SHIPPED } from "./clock-parts.ts";
 import { SHIPPED_PLUGINS as KICAD_SHIPPED } from "./kicad-parts.ts";
 
 /** Clock parts and KiCad families, the plugins that ship with the app. */
-const SHIPPED_PLUGINS = [...CLOCK_SHIPPED, ...KICAD_SHIPPED];
+export const SHIPPED_PLUGINS = [...CLOCK_SHIPPED, ...KICAD_SHIPPED];
 
 /**
  * What the shell lists: every plugin `.rs` file of the folder (current and older versions), the presets, the settings,
