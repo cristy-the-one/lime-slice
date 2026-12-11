@@ -266,6 +266,65 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   assert.match(String(k.seating.text), /^Body goes below the board's top, to z = −0\.05 mm/, String(k.seating.text));
 }
 
+// --- Pads that share a number are one net: a QFN whose exposed pad 17 has a back-copper copy and five plated thermal
+// vias, all numbered 17. One foot over the whole cluster is no bridge; a foot over pads of different numbers still is.
+{
+  const base = fixture("QFN_Lime_16_3x3_EP.kicad_mod");
+  const vias = [[-0.5, -0.5], [0.5, -0.5], [0, 0], [-0.5, 0.5], [0.5, 0.5]].map(([x, y]) => `\t(pad "17" thru_hole circle (at ${x} ${y}) (size 0.5 0.5) (drill 0.25) (layers "*.Cu"))`).join("\n");
+  const back = '\t(pad "17" smd rect (at 0 0) (size 1.7 1.7) (layers "B.Cu"))';
+  const text = base.replace('\t(model ', `${back}\n${vias}\n\t(model `);
+  const qfn = readFootprint(text) as KicadFootprint;
+  assert.equal(qfn.pads.filter((pad) => pad.number === "17").length, 6, "the exposed pad and five vias (the back copy is left out)");
+  const model = (opts: { bridge?: boolean } = {}): KicadMember[] => {
+    const member = (i: number, name: string, tri: number[], colour: string): KicadMember => {
+      const positions = new Float32Array(tri);
+      return { object: `obj_${i}`, name, positions, bboxMm: posedBounds(positions, IDENTITY_POSE), colour, colourFrom: "part" };
+    };
+    const terminals = base.match(/\(pad "\d+"/g)!.map((_, i) => i + 1).map((n) => {
+      const pad = qfn.pads.find((row) => row.number === String(n))!;
+      const xs = pad.corners.map((c) => c[0]);
+      const ys = pad.corners.map((c) => c[1]);
+      // The bridging foot for pad 16 reaches across to pad 1.
+      const wide = opts.bridge && n === 16;
+      const [x0, y0, x1, y1] = [Math.min(...xs) + 0.03, Math.min(...ys) + 0.03, Math.max(...xs) - 0.03, Math.max(...ys) - 0.03];
+      return member(n, n === 17 ? "Pin 17" : `Pin ${n}`, wide ? box([-1.7, 0.6, 0], [x1, y1, 0.2]) : box([x0, y0, 0], [x1, y1, 0.2]), "#c0c0c0");
+    });
+    return [member(0, "Body", box([-1.5, -1.5, 0], [1.5, 1.5, 0.85]), "#1c1c1e"), ...terminals];
+  };
+  const runQfn = (members: KicadMember[]) => kicadCheck({ members, kind: null, footprint: qfn, footprintFile: "QFN_Lime_16_3x3_EP_vias.kicad_mod", placeTarget: { name: "Body", pose: IDENTITY_POSE } });
+
+  // (a) Built right: Pin 1 to Pin 16 and Pin 17 over the exposed pad, which covers its five vias. It passes.
+  const right = runQfn(model());
+  const r = right.reply as Reply;
+  assert.ok(right.passed, JSON.stringify(right.reply, null, 1));
+  assert.equal(r.pads.ok, true, JSON.stringify(r.pads));
+  assert.ok(!/spans/.test(JSON.stringify(right.reply)), "a same-number cluster is no bridge");
+  assert.equal(r.pads.bridges, undefined);
+  assert.equal(r.origin.ok, true, JSON.stringify(r.origin));
+  // (c) The count is by number: 17 pads, 17 feet; the vias need no foot of their own.
+  assert.match(String(r.pads.text), /^17 feet on 17 pads/, String(r.pads.text));
+
+  // (b) A foot over pad 16 and pad 1 (different numbers) is still a bridge, said with each number once.
+  const bridged = runQfn(model({ bridge: true }));
+  const b = bridged.reply as Reply;
+  assert.ok(!bridged.passed);
+  assert.equal(b.pads.ok, false);
+  const rows = b.pads.bridges as { part: string; pads: string[] }[];
+  assert.ok(rows.some((row) => row.part === "Pin 16" && row.pads.includes("16") && row.pads.includes("1")), JSON.stringify(b.pads));
+  assert.ok(!/(\d+) and \1\b/.test(String(b.pads.text)), String(b.pads.text));
+
+  // (c) With Pin 17 moved off the exposed pad, the count is 16 of 17 (the vias do not add five), and 17 is named once.
+  const moved = (m: KicadMember): KicadMember => {
+    const positions = m.positions.map((v, i) => (i % 3 === 0 ? v + 5 : v));
+    return { ...m, positions, bboxMm: posedBounds(positions, IDENTITY_POSE) };
+  };
+  const noEp = runQfn(model().map((m) => (m.name === "Pin 17" ? moved(m) : m)));
+  const n = noEp.reply as Reply;
+  assert.equal(n.pads.ok, false);
+  assert.deepEqual(n.pads.noFoot, ["17"], JSON.stringify(n.pads));
+  assert.match(String(n.pads.text), /^16 of 17 pads have a foot; no foot on pad 17/, String(n.pads.text));
+}
+
 // --- The call composes with the pose the part has.
 const call = placeCall({ name: "Root", pose: { m: eulerOrient(0, 0, 90) as Affine["m"], t: [1, 2, 0] } }, -90, [0.5, 0], 0);
 assert.deepEqual(call.args, { object: "Root", turnZ: 0, x: 2.5, y: -1 }, JSON.stringify(call.args));
