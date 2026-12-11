@@ -444,7 +444,7 @@ fn each_gull_wing_refusal_trips_on_one_number() {
     .unwrap_err();
     assert!(
         theta.starts_with(
-            "Phase 1 builds a flat foot (θ = 0); a 4° foot lifts its tip by L·sin θ = 0.06 mm, over"
+            "Lime builds a flat foot only (θ = 0); a 4° foot lifts its tip by L·sin θ = 0.06 mm, over"
         ),
         "{theta}"
     );
@@ -597,7 +597,7 @@ fn exposed_pad_refusals_split_and_unnumbered() {
     let why = match_pads(&footprint("QFN.kicad_mod", split), &body, &sites, 0.5).unwrap_err();
     assert_eq!(
         why,
-        "QFN.kicad_mod has 2 pads under the body that are not pins (pads 17, 18): a split exposed pad. Phase 1 builds one exposed pad per footprint."
+        "QFN.kicad_mod has 2 pads under the body that are not pins (pads 17, 18): a split exposed pad. Lime builds one exposed pad per footprint."
     );
     let mut nameless = lands(&sites, 1.45, 0.8, 0.25);
     nameless.push(pad("", 0.0, 0.0, 1.68, 1.68));
