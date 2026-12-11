@@ -234,6 +234,7 @@ mcp/plugin-hints.test.ts
 mcp/recipe-root.test.ts # os
 mcp/recipe-query.test.ts # os
 mcp/recipe-horology.test.ts # os
+mcp/recipe-kicad-l1.test.ts # os
 mcp/graham-port.test.ts # os
 mcp/clock-parts.test.ts # os
 mcp/clock-couple.test.ts # os

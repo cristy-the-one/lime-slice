@@ -505,7 +505,14 @@ pub struct Part {
 /// `bytes`, as a `kicad::Footprint`. The footprint is the first of: the path given to `Session::footprint_file`, a
 /// non-empty text param `footprint`, the `//! footprint:` header line, the typed pads of a param named `pads`. The
 /// `//! kicad:` check at the end of the run checks the footprint the run read. A recipe reads no file itself.
-pub const API: (u32, u32) = (1, 27);
+/// 1.28: the KiCad geometry layer (`kicad`). Pure plans: a `Datum` (a named point and a quarter turn) and a `Block`
+/// (the part and its datums), the site tables (`line`, `dual`, `quad`, `grid`, `staggered`, `keep`, `renumber`),
+/// the checks (`check_quad_counts`, `check_row`, `check_exposed_pad`, `check_heights`, `check_chip`, `check_gull_wing`,
+/// `check_feet`, `match_pads`), which return `Ok` or the refusal sentence, and the block plans (`plan_chip_body`,
+/// `plan_moulded_body`, `plan_exposed_pad`, `plan_end_cap`, `plan_no_lead_pad`, `plan_gull_wing`, `plan_pin1_mark`).
+/// A plan is the box or profile and the datums; it calls nothing, so lust and rustc agree. The session wrappers,
+/// `attach` and `fit_to_footprint` are the next level.
+pub const API: (u32, u32) = (1, 28);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -7744,7 +7751,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 27));
+        assert_eq!(API, (1, 28));
     }
 
     /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.
@@ -8507,7 +8514,7 @@ D {:?}", sampled_area(&d, [0.0, 0.0], [12.0, 12.0], 240), d.area(), a, b, d);
 /// frame: R8 (footprint y down, model y up) was applied once, by the host's reader; `fp` keeps a pad's footprint
 /// numbers for the sentences a person reads.
 pub mod kicad {
-    use super::Json;
+    use super::{Json, Part, geom2d};
 
     /// A point in mm.
     pub type XY = [f64; 2];
@@ -8739,6 +8746,1797 @@ pub mod kicad {
             }
             (lo, hi)
         }
+    }
+
+    // L1 (Phase 1 spec section 5): pure geometry for the KiCad blocks. Nothing here calls the session, so it runs the
+    // same under lust and rustc. A check answers `Ok` or the refusal sentence; a block (L2) hands an `Err` to
+    // `Session::refuse`, so the kernel never sees bad numbers. Every point is in mm. A block's own frame has its lead
+    // pointing +X; the model frame is the body's frame (the body is the root), +Y up the page, z 0 the board's copper.
+
+    /// The smallest gap between an exposed pad and the terminals, mm (K). A floor for geometry safety, not a JEDEC
+    /// claim: a part's own K (0.20 on Microchip's QFN drawings) passes it. A family's K param may raise it, never lower.
+    pub const K_MIN: f64 = 0.15;
+    /// How far inside the body box a pad's centre must sit to be read as under the body (rule M3), mm.
+    pub const EP_INSET: f64 = 0.05;
+    /// How far a pad may sit from its site, and neighbours from the pitch, mm (rules M2 and M7).
+    pub const PAD_TOL: f64 = 0.01;
+    /// How far a pad's angle may be from a quarter turn, degrees (rule M6).
+    pub const ANGLE_TOL: f64 = 0.01;
+
+    /// A length for a sentence: at most three decimals, trailing zeros cut ("0.635", "1.6", "2"). Integer arithmetic
+    /// only, so lust and rustc write the same text. A non-finite value is the word "NaN" or "inf", and a value past
+    /// the integer range is clamped, so a recipe parameter cannot panic here.
+    pub fn mm(v: f64) -> String {
+        fixed(v, 3, true)
+    }
+
+    /// A length with exactly two decimals ("0.30"), for coordinates and the sentences that quote them.
+    /// Rounding follows the binary value, which is what both builds agree on.
+    pub fn mm2(v: f64) -> String {
+        fixed(v, 2, false)
+    }
+
+    fn fixed(v: f64, places: u32, trim: bool) -> String {
+        if !v.is_finite() {
+            return if v.is_nan() {
+                "NaN".to_string()
+            } else if v.is_sign_negative() {
+                "-inf".to_string()
+            } else {
+                "inf".to_string()
+            };
+        }
+        let scale = 10u64.pow(places);
+        let scaled = (v * scale as f64).round();
+        // `as i64` saturates, and `i64::MIN.abs()` panics in debug. Clamp first, then take the magnitude unsigned.
+        let k = if scaled >= i64::MAX as f64 {
+            i64::MAX
+        } else if scaled <= i64::MIN as f64 {
+            i64::MIN
+        } else {
+            scaled as i64
+        };
+        let sign = if k < 0 { "-" } else { "" };
+        let mag = k.unsigned_abs();
+        let whole = mag / scale;
+        let mut frac = format!("{:0width$}", mag % scale, width = places as usize);
+        if trim {
+            while frac.ends_with('0') {
+                frac.pop();
+            }
+        }
+        if frac.is_empty() {
+            format!("{sign}{whole}")
+        } else {
+            format!("{sign}{whole}.{frac}")
+        }
+    }
+
+    /// A named colour a block takes, so an agent never types a hex code (spec section 2). Lime's own values; the two
+    /// the MCP KiCad test already uses (`EpoxyBlack`, `LeadTin`) are kept so the fixture and the families look alike.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum Role {
+        EpoxyBlack,
+        LeadTin,
+        LeadGold,
+        CopperBare,
+        AluminaWhite,
+        OvercoatBlack,
+        MlccTan,
+        FerriteGrey,
+        LidNickel,
+        MarkingWhite,
+    }
+
+    /// Every role, in the order of the spec's table.
+    pub const ROLES: [Role; 10] = [
+        Role::EpoxyBlack,
+        Role::LeadTin,
+        Role::LeadGold,
+        Role::CopperBare,
+        Role::AluminaWhite,
+        Role::OvercoatBlack,
+        Role::MlccTan,
+        Role::FerriteGrey,
+        Role::LidNickel,
+        Role::MarkingWhite,
+    ];
+
+    impl Role {
+        /// `#rrggbb`, as `solid_new {colour}` and `s.colour` take it.
+        pub fn hex(self) -> &'static str {
+            match self {
+                Role::EpoxyBlack => "#1c1c1e",
+                Role::LeadTin => "#c0c0c0",
+                Role::LeadGold => "#d4af37",
+                Role::CopperBare => "#b87333",
+                Role::AluminaWhite => "#f0efe8",
+                Role::OvercoatBlack => "#202020",
+                Role::MlccTan => "#b08a5a",
+                Role::FerriteGrey => "#4a4a4f",
+                Role::LidNickel => "#a8a9ad",
+                Role::MarkingWhite => "#e6e6e6",
+            }
+        }
+
+        /// The word a family's choice param uses for it.
+        pub fn word(self) -> &'static str {
+            match self {
+                Role::EpoxyBlack => "epoxy_black",
+                Role::LeadTin => "lead_tin",
+                Role::LeadGold => "lead_gold",
+                Role::CopperBare => "copper_bare",
+                Role::AluminaWhite => "alumina_white",
+                Role::OvercoatBlack => "overcoat_black",
+                Role::MlccTan => "mlcc_tan",
+                Role::FerriteGrey => "ferrite_grey",
+                Role::LidNickel => "lid_nickel",
+                Role::MarkingWhite => "marking_white",
+            }
+        }
+
+        /// The role a word names, or None.
+        pub fn from_word(word: &str) -> Option<Role> {
+            for r in ROLES.iter() {
+                if r.word() == word {
+                    return Some(*r);
+                }
+            }
+            None
+        }
+    }
+
+    fn turns(q: i32) -> i32 {
+        q.rem_euclid(4)
+    }
+
+    /// A named point on a block with a facing, in the block's own frame (mm). Turns are quarter turns about +Z only, so
+    /// every transform is exact (no trig): `q` 0, 1, 2, 3 is 0°, 90°, 180°, 270° counter-clockwise seen from +Z, and
+    /// 0 faces +X. (Not `Frame`: that is a section plane in this crate.)
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Datum {
+        pub name: String,
+        pub at: [f64; 3],
+        pub q: i32,
+    }
+
+    impl Datum {
+        /// A datum; `q` is taken modulo 4.
+        pub fn new(name: &str, at: [f64; 3], q: i32) -> Datum {
+            Datum {
+                name: name.to_string(),
+                at,
+                q: turns(q),
+            }
+        }
+    }
+
+    /// A block: the part it made and its datums.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Block {
+        pub part: Part,
+        pub datums: Vec<Datum>,
+    }
+
+    impl Block {
+        /// The datum with this name.
+        pub fn datum(&self, name: &str) -> Option<&Datum> {
+            self.datums.iter().find(|d| d.name == name)
+        }
+    }
+
+    /// The sentence for a datum a block lacks: `gull_wing has no datum "heel"; it has body_exit, foot, tip.`
+    pub fn missing_datum(block: &str, datums: &[Datum], name: &str) -> String {
+        let mut names = Vec::new();
+        for d in datums.iter() {
+            names.push(d.name.clone());
+        }
+        format!(
+            "{block} has no datum \"{name}\"; it has {}.",
+            names.join(", ")
+        )
+    }
+
+    /// `p` turned by `q` quarter turns about +Z, exact: q 1 maps (x, y) to (−y, x).
+    pub fn quarter(p: [f64; 3], q: i32) -> [f64; 3] {
+        let (x, y) = match turns(q) {
+            0 => (p[0], p[1]),
+            1 => (-p[1], p[0]),
+            2 => (-p[0], -p[1]),
+            _ => (p[1], -p[0]),
+        };
+        [x + 0.0, y + 0.0, p[2]]
+    }
+
+    /// The `at` and `turn` for `s.attach` so that `child`'s datum lands on `target` (a point in the parent's frame,
+    /// with its facing): turn z = 90·(target.q − child.q), at = target.at − quarter(child.at, target.q − child.q).
+    pub fn mount(child: &Datum, target: &Datum) -> ([f64; 3], [f64; 3]) {
+        let q = turns(target.q - child.q);
+        let c = quarter(child.at, q);
+        let at = [
+            target.at[0] - c[0] + 0.0,
+            target.at[1] - c[1] + 0.0,
+            target.at[2] - c[2] + 0.0,
+        ];
+        (at, [0.0, 0.0, 90.0 * q as f64])
+    }
+
+    /// Where a point of a part, in its own frame, lands when the part is attached at `at` turned by `turn` (what
+    /// `mount` answers): at + quarter(p, turn z / 90).
+    pub fn place(p: [f64; 3], at: [f64; 3], turn: [f64; 3]) -> [f64; 3] {
+        let r = quarter(p, (turn[2] / 90.0).round() as i32);
+        [at[0] + r[0] + 0.0, at[1] + r[1] + 0.0, at[2] + r[2] + 0.0]
+    }
+
+    /// A box by its least and greatest corners, mm.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Cuboid {
+        pub lo: [f64; 3],
+        pub hi: [f64; 3],
+    }
+
+    impl Cuboid {
+        /// The box between two corners, in either order.
+        pub fn new(a: [f64; 3], b: [f64; 3]) -> Cuboid {
+            Cuboid {
+                lo: [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])],
+                hi: [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
+            }
+        }
+
+        /// Width, depth and height.
+        pub fn size(&self) -> [f64; 3] {
+            [
+                self.hi[0] - self.lo[0],
+                self.hi[1] - self.lo[1],
+                self.hi[2] - self.lo[2],
+            ]
+        }
+
+        pub fn centre(&self) -> [f64; 3] {
+            [
+                0.5 * (self.lo[0] + self.hi[0]),
+                0.5 * (self.lo[1] + self.hi[1]),
+                0.5 * (self.lo[2] + self.hi[2]),
+            ]
+        }
+
+        /// The box as it lands when its part is attached at `at` turned by `turn` (quarter turns about Z).
+        pub fn placed(&self, at: [f64; 3], turn: [f64; 3]) -> Cuboid {
+            Cuboid::new(place(self.lo, at, turn), place(self.hi, at, turn))
+        }
+
+        /// Whether `other` lies inside this box, within `tol` mm.
+        pub fn holds(&self, other: &Cuboid, tol: f64) -> bool {
+            let mut ok = true;
+            for i in 0..3 {
+                ok = ok && other.lo[i] >= self.lo[i] - tol && other.hi[i] <= self.hi[i] + tol;
+            }
+            ok
+        }
+    }
+
+    /// A side of the package. W, S, E, N are −X, −Y, +X, +Y; `Under` is a pad under the body with no outward facing
+    /// (the `grid` pattern: crystals, and later BGAs).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum Side {
+        W,
+        S,
+        E,
+        N,
+        Under,
+    }
+
+    impl Side {
+        /// The facing of a lead pointing outward on this side: W 2, S 3, E 0, N 1 (and 0 under the body).
+        pub fn q(self) -> i32 {
+            match self {
+                Side::W => 2,
+                Side::S => 3,
+                Side::E => 0,
+                Side::N => 1,
+                Side::Under => 0,
+            }
+        }
+
+        /// Where it is, for a sentence: "left of", "below", "right of", "above", "under".
+        pub fn words(self) -> &'static str {
+            match self {
+                Side::W => "left of",
+                Side::S => "below",
+                Side::E => "right of",
+                Side::N => "above",
+                Side::Under => "under",
+            }
+        }
+    }
+
+    /// One pin position of a package, in the model frame.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Site {
+        /// "1", "2", … (a string: footprints may use "A1" or a number past the pins).
+        pub number: String,
+        /// "Pin 1": the name `model_check` reads (pins by name).
+        pub name: String,
+        pub at: XY,
+        pub side: Side,
+        /// The outward facing as a quarter turn (`Side::q`).
+        pub q: i32,
+    }
+
+    fn site(number: &str, at: XY, side: Side) -> Site {
+        Site {
+            number: number.to_string(),
+            name: format!("Pin {number}"),
+            at: [at[0] + 0.0, at[1] + 0.0],
+            side,
+            q: side.q(),
+        }
+    }
+
+    fn offset(i: u32, n: u32, pitch: f64) -> f64 {
+        (i as f64 - 0.5 * (n as f64 - 1.0)) * pitch
+    }
+
+    /// In-line: `n` sites along X, centred, pin 1 at −X, facing −Y.
+    pub fn line(n: u32, pitch: f64) -> Vec<Site> {
+        let mut out = Vec::new();
+        for i in 0..n {
+            out.push(site(
+                &format!("{}", i + 1),
+                [offset(i, n, pitch), 0.0],
+                Side::S,
+            ));
+        }
+        out
+    }
+
+    /// Two rows at x = ±row_x (SOIC, TSSOP, DFN, SOT-23, and a two-terminal chip with n_per_side 1): pin 1 at the top
+    /// of the left row, the left row running down (−Y), then the right row running up (+Y), counter-clockwise seen
+    /// from +Z.
+    pub fn dual(n_per_side: u32, pitch: f64, row_x: f64) -> Vec<Site> {
+        let mut out = Vec::new();
+        for i in 0..n_per_side {
+            out.push(site(
+                &format!("{}", i + 1),
+                [-row_x, -offset(i, n_per_side, pitch)],
+                Side::W,
+            ));
+        }
+        for i in 0..n_per_side {
+            out.push(site(
+                &format!("{}", n_per_side + i + 1),
+                [row_x, offset(i, n_per_side, pitch)],
+                Side::E,
+            ));
+        }
+        out
+    }
+
+    /// Four sides (QFN, QFP): `npy` sites on each of the left and right sides at x = ±row_x, `npx` on each of the
+    /// bottom and top at y = ±row_y. Pin 1 at the top of the left side; down the left, along the bottom (+X), up the
+    /// right, back along the top (−X).
+    pub fn quad(
+        npx: u32,
+        npy: u32,
+        pitch_x: f64,
+        pitch_y: f64,
+        row_x: f64,
+        row_y: f64,
+    ) -> Vec<Site> {
+        let mut out = Vec::new();
+        let mut n = 0;
+        for i in 0..npy {
+            n += 1;
+            out.push(site(
+                &format!("{n}"),
+                [-row_x, -offset(i, npy, pitch_y)],
+                Side::W,
+            ));
+        }
+        for i in 0..npx {
+            n += 1;
+            out.push(site(
+                &format!("{n}"),
+                [offset(i, npx, pitch_x), -row_y],
+                Side::S,
+            ));
+        }
+        for i in 0..npy {
+            n += 1;
+            out.push(site(
+                &format!("{n}"),
+                [row_x, offset(i, npy, pitch_y)],
+                Side::E,
+            ));
+        }
+        for i in 0..npx {
+            n += 1;
+            out.push(site(
+                &format!("{n}"),
+                [-offset(i, npx, pitch_x), row_y],
+                Side::N,
+            ));
+        }
+        out
+    }
+
+    /// Cells under the body, row-major from the top-left cell: +X along a row, rows going −Y. Numbers only (A1-style
+    /// names are later). A datasheet with another order uses `renumber`.
+    pub fn grid(cols: u32, rows: u32, pitch_x: f64, pitch_y: f64) -> Vec<Site> {
+        let mut out = Vec::new();
+        for r in 0..rows {
+            for c in 0..cols {
+                let n = r * cols + c + 1;
+                out.push(site(
+                    &format!("{n}"),
+                    [offset(c, cols, pitch_x), -offset(r, rows, pitch_y)],
+                    Side::Under,
+                ));
+            }
+        }
+        out
+    }
+
+    /// Two in-line rows `row_gap` apart, offset by half a pitch: odd numbers on the +Y row (facing +Y), even on the
+    /// −Y row; `pitch` is the pitch within a row.
+    pub fn staggered(n: u32, pitch: f64, row_gap: f64) -> Vec<Site> {
+        let mut out = Vec::new();
+        for i in 0..n {
+            let x = offset(i, n, 0.5 * pitch);
+            if i % 2 == 0 {
+                out.push(site(&format!("{}", i + 1), [x, 0.5 * row_gap], Side::N));
+            } else {
+                out.push(site(&format!("{}", i + 1), [x, -0.5 * row_gap], Side::S));
+            }
+        }
+        out
+    }
+
+    /// Keeps the sites at these positions (1-based, in pattern order; a position past the end is skipped) and
+    /// renumbers nothing: depopulated packages.
+    pub fn keep(sites: Vec<Site>, positions: &[u32]) -> Vec<Site> {
+        let mut out = Vec::new();
+        for (i, s) in sites.into_iter().enumerate() {
+            if positions.contains(&(i as u32 + 1)) {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    /// Renames in order: `sites[i]` takes `numbers[i]` and the name "Pin <number>". Sites past the list keep theirs.
+    /// For a datasheet whose order is not the pattern's (SOT-23-n, a crystal with pin 1 at the bottom left).
+    pub fn renumber(sites: Vec<Site>, numbers: &[&str]) -> Vec<Site> {
+        let mut out = Vec::new();
+        for (i, s) in sites.into_iter().enumerate() {
+            if i < numbers.len() {
+                out.push(site(numbers[i], s.at, s.side));
+            } else {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    /// SOT-23-n sites (spec section 7.5), pin 1 at the top left: 3 (TO-236): 1 (−x, +e), 2 (−x, −e), 3 (+x, 0);
+    /// 5: 1, 2, 3 down the left, 4 (+x, −e), 5 (+x, +e); 6: 1, 2, 3 down the left, 4, 5, 6 up the right.
+    pub fn sot23_sites(variant: u32, e: f64, row_x: f64) -> Option<Vec<Site>> {
+        let all = dual(3, e, row_x);
+        match variant {
+            3 => Some(renumber(keep(all, &[1, 3, 5]), &["1", "2", "3"])),
+            5 => Some(renumber(
+                keep(all, &[1, 2, 3, 4, 6]),
+                &["1", "2", "3", "4", "5"],
+            )),
+            6 => Some(all),
+            _ => None,
+        }
+    }
+
+    /// A chip's size: overall length, width, thickness and terminal band, mm.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct ChipSize {
+        pub l: f64,
+        pub w: f64,
+        pub t: f64,
+        pub band: f64,
+    }
+
+    /// The chip size for an EIA inch code ("0603") and a kind ("resistor", "capacitor" or "inductor"; an inductor
+    /// takes the capacitor's thickness). L × W are the EIA nominals; T and the band are typical values a family marks
+    /// estimated. None for an unknown code, and for an MLCC at 2010 or 2512, which have no standard thickness.
+    pub fn chip_size(code: &str, kind: &str) -> Option<ChipSize> {
+        let resistor = kind == "resistor";
+        let (l, w, tr, tc, band) = match code {
+            "0201" => (0.60, 0.30, 0.23, 0.30, 0.15),
+            "0402" => (1.00, 0.50, 0.35, 0.50, 0.25),
+            "0603" => (1.60, 0.80, 0.45, 0.80, 0.30),
+            "0805" => (2.00, 1.25, 0.50, 1.25, 0.40),
+            "1206" => (3.20, 1.60, 0.55, 1.60, 0.50),
+            "1210" => (3.20, 2.50, 0.55, 2.50, 0.50),
+            "1812" => (4.50, 3.20, 0.55, 2.00, 0.50),
+            "2010" => (5.00, 2.50, 0.55, 0.0, 0.60),
+            "2512" => (6.30, 3.20, 0.55, 0.0, 0.60),
+            _ => return None,
+        };
+        let t = if resistor { tr } else { tc };
+        if t <= 0.0 {
+            return None;
+        }
+        Some(ChipSize { l, w, t, band })
+    }
+
+    /// The count of a quad package: four sides hold 2·(npx + npy) pins. The sum is a `u64`, so a huge count is a
+    /// refusal rather than a debug overflow.
+    pub fn check_quad_counts(pins: u32, npx: u32, npy: u32) -> Result<(), String> {
+        let held = 2 * (npx as u64 + npy as u64);
+        if pins as u64 != held {
+            return Err(format!(
+                "{pins} pins do not match npx {npx} and npy {npy}: four sides hold 2 × ({npx} + {npy}) = {held}. Give npx and npy so that 2·(npx + npy) = pins."
+            ));
+        }
+        Ok(())
+    }
+
+    /// One row of `n` leads or terminals `b` wide at `pitch` along a side `side_len` long: (n − 1)·pitch + b must
+    /// leave `end_gap` at each corner, and neighbours at least 0.05 mm apart. `what` names them ("terminals").
+    pub fn check_row(
+        n: u32,
+        pitch: f64,
+        b: f64,
+        side_len: f64,
+        end_gap: f64,
+        what: &str,
+    ) -> Result<(), String> {
+        if n == 0 {
+            return Ok(());
+        }
+        if n > 1 && b > pitch - 0.05 {
+            return Err(format!(
+                "{} {what} {} mm wide on a {} mm pitch leave under 0.05 mm between them.",
+                n,
+                mm(b),
+                mm(pitch)
+            ));
+        }
+        let need = (n as f64 - 1.0) * pitch + b;
+        if need > side_len - 2.0 * end_gap + 1e-9 {
+            let left = 0.5 * (side_len - need);
+            return Err(format!(
+                "{n} {what} at {} mm pitch need {} mm; the {} mm side leaves {} mm at each corner, at least {} mm is needed.",
+                mm(pitch),
+                mm(need),
+                mm(side_len),
+                mm2(left),
+                mm(end_gap)
+            ));
+        }
+        Ok(())
+    }
+
+    /// The exposed pad against the terminals: its half sizes must stay `k_min` (never under `K_MIN`) inside the
+    /// terminals' inner ends, `inner_x` and `inner_y` from the centre (the body's half size on a side with none). `d`
+    /// and `e` are the body along Y and X.
+    pub fn check_exposed_pad(
+        d2: f64,
+        e2: f64,
+        d: f64,
+        e: f64,
+        inner_x: f64,
+        inner_y: f64,
+        k_min: f64,
+    ) -> Result<(), String> {
+        if d2 <= 0.0 || e2 <= 0.0 {
+            return Err(format!(
+                "The exposed pad ({} × {} mm) has no size.",
+                mm(e2),
+                mm(d2)
+            ));
+        }
+        if d2 > d || e2 > e {
+            return Err(format!(
+                "The exposed pad ({} × {} mm) is larger than the body ({} × {} mm).",
+                mm(e2),
+                mm(d2),
+                mm(e),
+                mm(d)
+            ));
+        }
+        let k = k_min.max(K_MIN);
+        let gap_x = inner_x - 0.5 * e2;
+        let gap_y = inner_y - 0.5 * d2;
+        let (gap, size) = if gap_x <= gap_y {
+            (gap_x, e2)
+        } else {
+            (gap_y, d2)
+        };
+        if gap < k - 1e-9 {
+            return Err(format!(
+                "The exposed pad ({} mm) comes within {} mm of the terminals; at least {} mm is needed (K).",
+                mm(size),
+                mm2(gap),
+                mm2(k)
+            ));
+        }
+        Ok(())
+    }
+
+    /// The exposed pad of a gull-wing package (HTSSOP, HVSSOP): at least 0.05 mm of body on each side of it.
+    pub fn check_exposed_pad_gull(d2: f64, e2: f64, d: f64, e1: f64) -> Result<(), String> {
+        if d2 <= 0.0 || e2 <= 0.0 {
+            return Err(format!(
+                "The exposed pad ({} × {} mm) has no size.",
+                mm(e2),
+                mm(d2)
+            ));
+        }
+        if d2 > d - 0.1 || e2 > e1 - 0.1 {
+            return Err(format!(
+                "The exposed pad ({} × {} mm) leaves under 0.05 mm of the {} × {} mm body round it.",
+                mm(e2),
+                mm(d2),
+                mm(e1),
+                mm(d)
+            ));
+        }
+        Ok(())
+    }
+
+    /// The heights of a moulded body: A1 + A2 above 0, and equal to A within 0.05 mm when A is given (A > 0).
+    pub fn check_heights(a: f64, a1: f64, a2: f64) -> Result<(), String> {
+        if a1 < 0.0 || a2 <= 0.0 || a1 + a2 <= 0.0 {
+            return Err(format!(
+                "A1 {} mm and A2 {} mm give the body no height.",
+                mm(a1),
+                mm(a2)
+            ));
+        }
+        if a > 0.0 && (a - (a1 + a2)).abs() > 0.05 + 1e-9 {
+            return Err(format!(
+                "A {} mm is not A1 + A2 ({} + {} = {} mm) within 0.05 mm; one of the three is wrong.",
+                mm(a),
+                mm(a1),
+                mm(a2),
+                mm(a1 + a2)
+            ));
+        }
+        Ok(())
+    }
+
+    /// A two-terminal chip: positive sizes, at least 0.1 mm of body between the bands, and not wider than long.
+    pub fn check_chip(l: f64, w: f64, t: f64, band: f64) -> Result<(), String> {
+        if l <= 0.0 || w <= 0.0 || t <= 0.0 || band <= 0.0 {
+            return Err(format!(
+                "The chip L {} × W {} × T {} mm with a {} mm band has a size that is not above 0.",
+                mm(l),
+                mm(w),
+                mm(t),
+                mm(band)
+            ));
+        }
+        if 2.0 * band >= l - 0.1 {
+            return Err(format!(
+                "The two terminal bands (2 × {} mm) leave less than 0.1 mm of body in a {} mm chip.",
+                mm(band),
+                mm(l)
+            ));
+        }
+        if w > l {
+            return Err(format!(
+                "W {} is above L {}: wide-terminal chips (0612 and the like) are not this family.",
+                mm(w),
+                mm(l)
+            ));
+        }
+        Ok(())
+    }
+
+    /// How a gull-wing's L is measured: JEDEC's, from the tip to where the lead's underside crosses the gauge plane;
+    /// or the flat contact length some vendor drawings give.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum LRef {
+        Gauge,
+        Flat,
+    }
+
+    /// One gull-wing lead (spec section 6.2), mm and degrees. The span and body (E, E1, A1, A2) come from the family.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct GullWing {
+        /// Lead width b.
+        pub b: f64,
+        /// Lead thickness c.
+        pub c: f64,
+        /// Foot length L, measured as `l_ref` says.
+        pub l: f64,
+        pub l_ref: LRef,
+        /// The JEDEC gauge plane height.
+        pub gauge: f64,
+        /// Inside radius of the upper bend (R, R2).
+        pub r: f64,
+        /// Inside radius of the lower bend (R1).
+        pub r1: f64,
+        /// The lead's centreline height where it leaves the body; 0 is A1 + A2/2.
+        pub z_exit: f64,
+        /// Foot angle θ. Phase 1 builds 0 only.
+        pub theta: f64,
+        pub role: Role,
+    }
+
+    impl Default for GullWing {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl GullWing {
+        /// The spec's defaults (MS-012 SOIC, estimated).
+        pub fn new() -> GullWing {
+            GullWing {
+                b: 0.41,
+                c: 0.20,
+                l: 0.835,
+                l_ref: LRef::Gauge,
+                gauge: 0.25,
+                r: 0.10,
+                r1: 0.10,
+                z_exit: 0.0,
+                theta: 0.0,
+                role: Role::LeadTin,
+            }
+        }
+    }
+
+    /// What `check_gull_wing` works out: the straight run out of the body (S), the straight vertical run, the flat
+    /// foot, the exit height and the tip's x in the model frame (E/2).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct GullFit {
+        pub shoulder: f64,
+        pub drop: f64,
+        pub foot_flat: f64,
+        pub z_exit: f64,
+        pub tip_x: f64,
+    }
+
+    /// The flat foot of a gull-wing lead: L less how far the gauge crossing sits inboard of the lower bend's tangent
+    /// point (L itself for `LRef::Flat`).
+    pub fn foot_flat(p: &GullWing) -> f64 {
+        match p.l_ref {
+            LRef::Flat => p.l,
+            LRef::Gauge => {
+                let ro = p.r1 + p.c;
+                let dg = if p.gauge < ro {
+                    (ro * ro - (ro - p.gauge) * (ro - p.gauge)).sqrt()
+                } else {
+                    ro
+                };
+                p.l - dg
+            }
+        }
+    }
+
+    /// The gull-wing relation (spec section 6.2), with centreline radii ρ1 = r + c/2 and ρ2 = r1 + c/2:
+    /// E − E1 = 2·(S + ρ1 + ρ2 + foot_flat), and a drop of z_exit − c/2 − ρ1 − ρ2 from the exit to the foot. `pitch`
+    /// 0 skips the lead-width check.
+    pub fn check_gull_wing(
+        p: &GullWing,
+        e_span: f64,
+        e1_body: f64,
+        a1: f64,
+        a2: f64,
+        pitch: f64,
+    ) -> Result<GullFit, String> {
+        if p.theta != 0.0 {
+            let (sin, _) = geom2d::sin_cos_deg(p.theta);
+            let lift = p.l * sin.abs();
+            let fits = if lift <= 0.05 { "inside" } else { "over" };
+            return Err(format!(
+                "Phase 1 builds a flat foot (θ = 0); a {}° foot lifts its tip by L·sin θ = {} mm, {fits} the 0.05 mm lead tolerance. Set theta 0.",
+                mm(p.theta),
+                mm2(lift)
+            ));
+        }
+        if p.b <= 0.0 || p.c <= 0.0 || p.l <= 0.0 || p.r < 0.0 || p.r1 < 0.0 {
+            return Err(format!(
+                "The lead (b {}, c {}, L {}, R {}, R1 {} mm) has a size that is not above 0.",
+                mm(p.b),
+                mm(p.c),
+                mm(p.l),
+                mm(p.r),
+                mm(p.r1)
+            ));
+        }
+        if p.c >= 0.5 * a2 {
+            return Err(format!(
+                "The lead (c {} mm) is half the body's thickness (A2 {} mm) or more.",
+                mm(p.c),
+                mm(a2)
+            ));
+        }
+        let z_exit = if p.z_exit > 0.0 {
+            p.z_exit
+        } else {
+            a1 + 0.5 * a2
+        };
+        if z_exit - 0.5 * p.c < a1 - 1e-9 || z_exit + 0.5 * p.c > a1 + a2 + 1e-9 {
+            return Err(format!(
+                "The lead leaves the body outside its thickness: its centreline at z {} mm with c {} mm, the body from z {} to {} mm.",
+                mm(z_exit),
+                mm(p.c),
+                mm(a1),
+                mm(a1 + a2)
+            ));
+        }
+        let ff = foot_flat(p);
+        if ff <= 0.05 {
+            return Err(match p.l_ref {
+                LRef::Gauge => format!(
+                    "L {} mm measured at the {} mm gauge plane leaves no flat foot ({} − {} = {} mm); check L, R1 and c, or set l_ref flat.",
+                    mm2(p.l),
+                    mm2(p.gauge),
+                    mm2(p.l),
+                    mm2(p.l - ff),
+                    mm2(ff)
+                ),
+                LRef::Flat => format!(
+                    "L {} mm leaves no flat foot; at least 0.05 mm is needed.",
+                    mm2(p.l)
+                ),
+            });
+        }
+        let rho1 = p.r + 0.5 * p.c;
+        let rho2 = p.r1 + 0.5 * p.c;
+        let reach = 0.5 * (e_span - e1_body);
+        let shoulder = reach - ff - rho1 - rho2;
+        if shoulder < 0.05 {
+            return Err(format!(
+                "The lead has no shoulder: (E − E1)/2 = {} mm, but the bends ({} mm) and the flat foot ({} mm) need {} mm, leaving {} mm. Check E, E1, L and R.",
+                mm2(reach),
+                mm2(rho1 + rho2),
+                mm2(ff),
+                mm2(rho1 + rho2 + ff),
+                mm2(shoulder)
+            ));
+        }
+        let drop = z_exit - 0.5 * p.c - rho1 - rho2;
+        if drop < 0.0 {
+            return Err(format!(
+                "The bends ({} mm) do not fit in the {} mm drop from the lead's exit to the board; lower R/R1 or check A1 and A2.",
+                mm2(rho1 + rho2),
+                mm2(z_exit - 0.5 * p.c)
+            ));
+        }
+        if pitch > 0.0 && p.b > pitch - 0.05 {
+            return Err(format!(
+                "Leads {} mm wide on a {} mm pitch leave under 0.05 mm between them.",
+                mm2(p.b),
+                mm2(pitch)
+            ));
+        }
+        Ok(GullFit {
+            shoulder,
+            drop,
+            foot_flat: ff,
+            z_exit,
+            tip_x: 0.5 * e_span,
+        })
+    }
+
+    /// One no-lead terminal (QFN, DFN, WSON) or SOT-583 flat lead (spec section 6.2), mm.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct NoLeadPad {
+        /// Width across the side.
+        pub b: f64,
+        /// Length inward from the edge (L).
+        pub l: f64,
+        /// Height from z 0 into the body pocket (A1 + A3).
+        pub h: f64,
+        /// Inset of the outer face from the body edge (0 is flush, the side-wettable look).
+        pub pullback: f64,
+        /// Outward extension past the body edge (SOT-583). Not with a pullback.
+        pub overhang: f64,
+        pub role: Role,
+    }
+
+    impl Default for NoLeadPad {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl NoLeadPad {
+        /// The spec's defaults (MO-220 QFN-16, estimated).
+        pub fn new() -> NoLeadPad {
+            NoLeadPad {
+                b: 0.25,
+                l: 0.40,
+                h: 0.22,
+                pullback: 0.0,
+                overhang: 0.0,
+                role: Role::LeadTin,
+            }
+        }
+    }
+
+    /// One metallised end of a chip (spec section 6.2), mm.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct EndCap {
+        pub band: f64,
+        pub w: f64,
+        pub t: f64,
+        pub role: Role,
+    }
+
+    /// The lead a family puts on each signal pad. An enum, not a closure (spec section 3, item 7).
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Lead {
+        GullWing(GullWing),
+        NoLead(NoLeadPad),
+        EndCap(EndCap),
+    }
+
+    /// The body's extent in X and Y, centred on 0, 0 (E1 × D, or L × W for a chip).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct BodyBox {
+        pub dx: f64,
+        pub dy: f64,
+    }
+
+    /// The footprint's pads matched to a package's sites (rules M1–M7): one site per signal pad, in the site table's
+    /// order, each with the pad's number, its name "Pin <number>", the pad's centre (model frame) and its side; the
+    /// pads in the same order; and the exposed pad, when the footprint has one under the body.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Fit {
+        pub sites: Vec<Site>,
+        pub pads: Vec<Pad>,
+        pub ep: Option<Pad>,
+    }
+
+    impl Fit {
+        /// The exposed pad's part name, "Pin <its number>" (rule M9): "Pin 17" on a QFN-16.
+        pub fn ep_name(&self) -> Option<String> {
+            self.ep.as_ref().map(|p| format!("Pin {}", p.number))
+        }
+    }
+
+    /// A pad's outline box in the model frame: its corners', or its circle's.
+    pub fn pad_box(p: &Pad) -> (XY, XY) {
+        if p.corners.is_empty() {
+            let r = p.radius.unwrap_or(0.5 * p.size[0].min(p.size[1]));
+            return ([p.at[0] - r, p.at[1] - r], [p.at[0] + r, p.at[1] + r]);
+        }
+        let mut lo = [f64::INFINITY, f64::INFINITY];
+        let mut hi = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for c in p.corners.iter() {
+            grow(&mut lo, &mut hi, *c);
+        }
+        (lo, hi)
+    }
+
+    /// Which side of the body a pad is on (rule M4): the larger of (|x| − dx/2)/dx and (|y| − dy/2)/dy, the sign
+    /// giving W or E, S or N.
+    pub fn side_of(at: XY, body: &BodyBox) -> Side {
+        let sx = (at[0].abs() - 0.5 * body.dx) / body.dx;
+        let sy = (at[1].abs() - 0.5 * body.dy) / body.dy;
+        if sx >= sy {
+            if at[0] < 0.0 { Side::W } else { Side::E }
+        } else if at[1] < 0.0 {
+            Side::S
+        } else {
+            Side::N
+        }
+    }
+
+    fn label_of(fp: &Footprint) -> String {
+        if !fp.file.is_empty() {
+            fp.file.clone()
+        } else if !fp.name.is_empty() {
+            fp.name.clone()
+        } else {
+            "The typed pads".to_string()
+        }
+    }
+
+    fn has_number(sites: &[Site], number: &str) -> bool {
+        sites.iter().any(|s| s.number == number)
+    }
+
+    fn pin_list(sites: &[Site]) -> String {
+        let mut plain = true;
+        for (i, s) in sites.iter().enumerate() {
+            plain = plain && s.number == format!("{}", i + 1);
+        }
+        if plain && sites.len() > 2 {
+            return format!("1–{}", sites.len());
+        }
+        let mut names = Vec::new();
+        for s in sites.iter() {
+            names.push(s.number.clone());
+        }
+        names.join(", ")
+    }
+
+    /// Classifies and checks a footprint's pads against a package (spec section 5.5, rules M1–M7) and answers the
+    /// sentence of the first rule that fails. `sites` is the family's computed site table (its numbers, sides and
+    /// lateral positions; the outward position of a footprint's land is its own); `pitch` 0 skips the pitch check.
+    ///
+    /// - M1: NPTH pads are left out; a plated hole is refused, except a thermal via under the exposed pad.
+    /// - M6: every SMD pad is turned by a quarter turn, within `ANGLE_TOL`.
+    /// - M3: the exposed pad is found by where it sits, not by its number (KiCad numbers it pins + 1). A pad whose
+    ///   centre is inside the body box shrunk by `EP_INSET` is a signal pad when its number is a site's and that site
+    ///   is `Side::Under`, or the site sits within `EP_INSET` of the pad (a centre land, a SOT-89 tab). Covering the
+    ///   body centre makes it the exposed pad only when the number is no site's, or the site is a side pin far from
+    ///   this pad (a ground pad numbered as that pin). One per footprint; more is a split pad, refused in Phase 1.
+    /// - M5: each site has one pad and each signal pad a site; only the exposed pad may share a number.
+    /// - M4: each signal pad is on its site's side (`Side::Under` sites are not side-checked).
+    /// - M2: the mean of (pad − site) on each axis, including the outward one, is within `PAD_TOL` of the anchor
+    ///   (R4). A family whose sites are not symmetric still passes when the pads sit on those sites.
+    /// - M7: neighbours along a side are a whole number of pitches apart, within `PAD_TOL`.
+    /// - Then each pad's lateral coordinate (both, under the body) is its site's within `PAD_TOL`.
+    pub fn match_pads(
+        fp: &Footprint,
+        body: &BodyBox,
+        sites: &[Site],
+        pitch: f64,
+    ) -> Result<Fit, String> {
+        let label = label_of(fp);
+        if body.dx <= 0.0 || body.dy <= 0.0 {
+            return Err(format!(
+                "The body box ({} × {} mm) has no size.",
+                mm(body.dx),
+                mm(body.dy)
+            ));
+        }
+        let mut smd: Vec<&Pad> = Vec::new();
+        let mut holes: Vec<&Pad> = Vec::new();
+        for p in fp.pads.iter() {
+            match p.pad_type {
+                PadType::NpThruHole => {}
+                PadType::ThruHole => holes.push(p),
+                PadType::Smd => smd.push(p),
+            }
+        }
+        for p in smd.iter() {
+            let off = p.angle - 90.0 * (p.angle / 90.0).round();
+            if off.abs() > ANGLE_TOL {
+                return Err(format!(
+                    "{label} pad {} is turned {}°; this family puts leads on pads turned by a quarter turn (0, 90, 180 or 270°).",
+                    p.number,
+                    mm(p.angle)
+                ));
+            }
+        }
+        // M3: the exposed pad, by where it sits. A site's own land (under the body, or sitting on its site) stays a
+        // signal pad. Covering the centre is the exposed pad only for a number that is no site's, or a side pin's
+        // number on a pad far from that site.
+        let mut eps: Vec<&Pad> = Vec::new();
+        let mut signal: Vec<&Pad> = Vec::new();
+        for p in smd.iter() {
+            let inner = p.at[0].abs() < 0.5 * body.dx - EP_INSET
+                && p.at[1].abs() < 0.5 * body.dy - EP_INSET;
+            let (lo, hi) = pad_box(p);
+            let covers = lo[0] <= 0.0 && hi[0] >= 0.0 && lo[1] <= 0.0 && hi[1] >= 0.0;
+            let owned = sites.iter().find(|s| s.number == p.number);
+            let on_its_site = match owned {
+                Some(s) if s.side == Side::Under => true,
+                Some(s) => (s.at[0] - p.at[0]).hypot(s.at[1] - p.at[1]) <= EP_INSET,
+                None => false,
+            };
+            if inner && !on_its_site && (covers || owned.is_none()) {
+                eps.push(p);
+            } else {
+                signal.push(p);
+            }
+        }
+        if eps.len() > 1 {
+            let mut names = Vec::new();
+            for p in eps.iter() {
+                names.push(p.number.clone());
+            }
+            return Err(format!(
+                "{label} has {} pads under the body that are not pins (pads {}): a split exposed pad. Phase 1 builds one exposed pad per footprint.",
+                eps.len(),
+                names.join(", ")
+            ));
+        }
+        let ep: Option<Pad> = if eps.is_empty() {
+            None
+        } else {
+            Some(eps[0].clone())
+        };
+        if let Some(e) = ep.as_ref() {
+            if e.number.is_empty() {
+                return Err(format!(
+                    "{label} has an exposed pad with no number; give it one (KiCad numbers it pins + 1) so its part can be named."
+                ));
+            }
+        }
+        // M1: plated holes. A thermal via (the exposed pad's number, inside its outline) is left out.
+        for h in holes.iter() {
+            let via = match ep.as_ref() {
+                Some(e) => {
+                    let (lo, hi) = pad_box(e);
+                    h.number == e.number
+                        && h.at[0] >= lo[0]
+                        && h.at[0] <= hi[0]
+                        && h.at[1] >= lo[1]
+                        && h.at[1] <= hi[1]
+                }
+                None => false,
+            };
+            if !via {
+                return Err(format!(
+                    "{label} pad {} is a plated hole; this family is surface-mount.",
+                    h.number
+                ));
+            }
+        }
+        // M5: numbers and count.
+        for (i, p) in signal.iter().enumerate() {
+            for q in signal.iter().take(i) {
+                if q.number == p.number {
+                    return Err(format!(
+                        "{label} has two pads numbered {}; only the exposed pad may share a number.",
+                        p.number
+                    ));
+                }
+            }
+        }
+        for p in signal.iter() {
+            if !has_number(sites, &p.number) {
+                return Err(format!(
+                    "{label} pad {} is not a pin of this package (pins {}).",
+                    p.number,
+                    pin_list(sites)
+                ));
+            }
+        }
+        let mut pads: Vec<Pad> = Vec::new();
+        for s in sites.iter() {
+            match signal.iter().find(|p| p.number == s.number) {
+                Some(p) => pads.push((*p).clone()),
+                None => {
+                    return Err(format!(
+                        "{label} has no pad {}; this package has {} pins ({}).",
+                        s.number,
+                        sites.len(),
+                        pin_list(sites)
+                    ));
+                }
+            }
+        }
+        // M4: sides.
+        let mut dual_only = true;
+        for s in sites.iter() {
+            dual_only = dual_only && (s.side == Side::W || s.side == Side::E);
+        }
+        for (s, p) in sites.iter().zip(pads.iter()) {
+            if s.side == Side::Under {
+                continue;
+            }
+            let got = side_of(p.at, body);
+            if got != s.side {
+                if dual_only && (got == Side::S || got == Side::N) {
+                    return Err(format!(
+                        "Pad {} is {} the body; a dual-row package has pads left and right only.",
+                        p.number,
+                        got.words()
+                    ));
+                }
+                return Err(format!(
+                    "Pad {} is {} the body; pin {} of this package is {} it. Check the footprint's numbering.",
+                    p.number,
+                    got.words(),
+                    s.number,
+                    s.side.words()
+                ));
+            }
+        }
+        // M2: centred on the anchor (R4). Each axis is the mean of (pad − site), the outward axis included, so a
+        // family whose sites are not symmetric about the origin still passes when the pads sit on those sites.
+        let mut off = [0.0, 0.0];
+        for (s, p) in sites.iter().zip(pads.iter()) {
+            off[0] += p.at[0] - s.at[0];
+            off[1] += p.at[1] - s.at[1];
+        }
+        let n = sites.len() as f64;
+        let shift = if n > 0.0 { [off[0] / n, off[1] / n] } else { [0.0, 0.0] };
+        if shift[0].abs() > PAD_TOL || shift[1].abs() > PAD_TOL {
+            return Err(format!(
+                "The pads are centred at ({}, {}) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre.",
+                mm2(shift[0]),
+                mm2(-shift[1] + 0.0)
+            ));
+        }
+        // M7: pitch along each side.
+        if pitch > 0.0 {
+            for side in [Side::W, Side::S, Side::E, Side::N].iter() {
+                let mut row: Vec<(f64, usize)> = Vec::new();
+                for (i, s) in sites.iter().enumerate() {
+                    if s.side == *side {
+                        let v = if *side == Side::W || *side == Side::E {
+                            pads[i].at[1]
+                        } else {
+                            pads[i].at[0]
+                        };
+                        row.push((v, i));
+                    }
+                }
+                row.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                for k in 1..row.len() {
+                    let gap = row[k].0 - row[k - 1].0;
+                    let steps = (gap / pitch).round();
+                    if steps < 1.0 || (gap - steps * pitch).abs() > PAD_TOL {
+                        let (a, b) = if row[k - 1].1 < row[k].1 {
+                            (row[k - 1].1, row[k].1)
+                        } else {
+                            (row[k].1, row[k - 1].1)
+                        };
+                        return Err(format!(
+                            "Pads {} and {} are {} mm apart; the pitch is {} mm.",
+                            pads[a].number,
+                            pads[b].number,
+                            mm(gap),
+                            mm(pitch)
+                        ));
+                    }
+                }
+            }
+        }
+        // Each pad on its own site, along its side.
+        let mut out = Vec::new();
+        for (s, p) in sites.iter().zip(pads.iter()) {
+            let dx = (p.at[0] - s.at[0]).abs();
+            let dy = (p.at[1] - s.at[1]).abs();
+            let (bad, axis, got, want) = match s.side {
+                Side::W | Side::E => (dy > PAD_TOL, "y", p.at[1], s.at[1]),
+                Side::S | Side::N => (dx > PAD_TOL, "x", p.at[0], s.at[0]),
+                Side::Under => {
+                    if dx > PAD_TOL {
+                        (true, "x", p.at[0], s.at[0])
+                    } else {
+                        (dy > PAD_TOL, "y", p.at[1], s.at[1])
+                    }
+                }
+            };
+            if bad {
+                return Err(format!(
+                    "Pad {} is at {axis} {} (model frame); pin {} of this package is at {axis} {}. Check the footprint's numbering or the pitch.",
+                    p.number,
+                    mm2(got),
+                    s.number,
+                    mm2(want)
+                ));
+            }
+            out.push(Site {
+                number: p.number.clone(),
+                name: format!("Pin {}", p.number),
+                at: p.at,
+                side: s.side,
+                q: s.q,
+            });
+        }
+        Ok(Fit {
+            sites: out,
+            pads,
+            ep,
+        })
+    }
+
+    /// A lead's contact with the board, along its side: the centre's outward distance from the body centre, its
+    /// length outward, and its width across.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Foot {
+        pub out: f64,
+        pub len: f64,
+        pub wide: f64,
+    }
+
+    /// Where a lead touches the board (rule M8), from the datasheet and never from the pad: a gull-wing's flat foot
+    /// ends at the tip (`tip`, E/2 or D/2); a no-lead terminal's outer face is at the body edge (`edge`) less the
+    /// pullback; an end cap is the band at the chip's end.
+    pub fn foot_of(lead: &Lead, edge: f64, tip: f64) -> Foot {
+        match lead {
+            Lead::GullWing(g) => {
+                let ff = foot_flat(g);
+                Foot {
+                    out: tip - 0.5 * ff,
+                    len: ff,
+                    wide: g.b,
+                }
+            }
+            Lead::NoLead(n) => Foot {
+                out: edge - n.pullback + 0.5 * (n.overhang - n.l),
+                len: n.l + n.overhang,
+                wide: n.b,
+            },
+            Lead::EndCap(c) => Foot {
+                out: edge - 0.5 * c.band,
+                len: c.band,
+                wide: c.w,
+            },
+        }
+    }
+
+    /// A foot's box in the model frame on a side, at a lateral coordinate (x for S and N, y for W and E).
+    pub fn foot_box(foot: &Foot, side: Side, lateral: f64) -> (XY, XY) {
+        let (o0, o1) = (foot.out - 0.5 * foot.len, foot.out + 0.5 * foot.len);
+        let (l0, l1) = (lateral - 0.5 * foot.wide, lateral + 0.5 * foot.wide);
+        match side {
+            Side::E | Side::Under => ([o0, l0], [o1, l1]),
+            Side::W => ([-o1, l0], [-o0, l1]),
+            Side::N => ([l0, o0], [l1, o1]),
+            Side::S => ([l0, -o1], [l1, -o0]),
+        }
+    }
+
+    /// Whether a foot's box overlaps its pad's (rule M8, checked again by `model_check` (c) on the built model).
+    pub fn foot_on_pad(number: &str, foot: (XY, XY), pad: &Pad) -> Result<(), String> {
+        let (lo, hi) = pad_box(pad);
+        let (flo, fhi) = foot;
+        for k in 0..2 {
+            if fhi[k] <= lo[k] + 1e-9 || flo[k] >= hi[k] - 1e-9 {
+                let axis = if k == 0 { "x" } else { "y" };
+                return Err(format!(
+                    "Pin {number}'s foot ({axis} {} … {}) misses pad {} ({axis} {} … {} in the model frame); check E or L against the footprint.",
+                    mm2(flo[k]),
+                    mm2(fhi[k]),
+                    pad.number,
+                    mm2(lo[k]),
+                    mm2(hi[k])
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Rule M8 for every side site of a fit: each lead's foot, from the datasheet, must overlap its pad. `span` is the
+    /// tip-to-tip span along X and Y (E and D; a no-lead or chip family passes the body's). Answers the foot boxes in
+    /// the fit's order. A site under the body is placed by the recipe from its own site and checked with `foot_on_pad`.
+    pub fn check_feet(
+        fit: &Fit,
+        lead: &Lead,
+        body: &BodyBox,
+        span: XY,
+    ) -> Result<Vec<(XY, XY)>, String> {
+        let mut out = Vec::new();
+        for (s, p) in fit.sites.iter().zip(fit.pads.iter()) {
+            let (edge, tip, lateral) = match s.side {
+                Side::W | Side::E => (0.5 * body.dx, 0.5 * span[0], s.at[1]),
+                Side::S | Side::N => (0.5 * body.dy, 0.5 * span[1], s.at[0]),
+                Side::Under => {
+                    return Err(format!(
+                        "Pin {} sits under the body; place it from its own site and check it with foot_on_pad.",
+                        s.number
+                    ));
+                }
+            };
+            let b = foot_box(&foot_of(lead, edge, tip), s.side, lateral);
+            foot_on_pad(&s.number, b, p)?;
+            out.push(b);
+        }
+        Ok(out)
+    }
+
+    /// The datum a side lead mounts on: `edge` out from the centre on the site's side, at its lateral coordinate and
+    /// height `z`, facing outward, named as the site. A gull-wing puts `body_exit` on (E1/2, z_exit); a no-lead
+    /// terminal puts `outer` on (body half size − pullback, 0); an end cap puts `inner` on (L/2 − band, 0).
+    pub fn lead_target(site: &Site, edge: f64, z: f64) -> Datum {
+        let at = match site.side {
+            Side::W => [-edge, site.at[1], z],
+            Side::E => [edge, site.at[1], z],
+            Side::S => [site.at[0], -edge, z],
+            Side::N => [site.at[0], edge, z],
+            Side::Under => [site.at[0], site.at[1], z],
+        };
+        Datum::new(&site.name, at, site.q)
+    }
+
+    /// A solid a block makes, in the block's own frame.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Solid {
+        /// A box.
+        Cuboid(Cuboid),
+        /// A closed side profile in the XZ plane as `[x, z, corner radius]` points, extruded `width` centred on y 0.
+        Profile(Vec<[f64; 3]>, f64),
+        /// A disc of this radius and height standing on z 0, centred on 0, 0.
+        Disc(f64, f64),
+    }
+
+    /// What an L2 block builds, worked out before any session call: the part's name, role and solid, the boxes cut
+    /// from it in one batch (a body's pockets), its datums, and the pocket it needs in the body (its own frame).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Plan {
+        pub name: String,
+        pub role: Role,
+        pub solid: Solid,
+        pub cuts: Vec<Cuboid>,
+        pub datums: Vec<Datum>,
+        pub pocket: Option<Cuboid>,
+    }
+
+    /// The centre body of a two-terminal chip (spec section 6.1), mm.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ChipBody {
+        pub l: f64,
+        pub w: f64,
+        pub t: f64,
+        pub band: f64,
+        /// The body is smaller than the caps by this on each of ±Y and the top, so the caps read as caps.
+        pub inset: f64,
+        /// A resistor's overcoat; above 0 adds the part "Overcoat" in `OvercoatBlack`, the top of the body's height.
+        pub top_coat: f64,
+        pub role: Role,
+    }
+
+    /// The chip body, and its overcoat when `top_coat` is above 0. Datums `end_w` (q 2), `end_e` (q 0), `top`.
+    pub fn plan_chip_body(p: &ChipBody) -> Result<(Plan, Option<Plan>), String> {
+        check_chip(p.l, p.w, p.t, p.band)?;
+        if p.inset < 0.0 || p.inset >= 0.25 * p.w.min(p.t) {
+            return Err(format!(
+                "The inset ({} mm) leaves almost no body: keep it under a quarter of min(W, T) = {} mm.",
+                mm(p.inset),
+                mm(0.25 * p.w.min(p.t))
+            ));
+        }
+        let top = p.t - p.inset;
+        if p.top_coat < 0.0 || p.top_coat >= top {
+            return Err(format!(
+                "The top coat ({} mm) is as thick as the body ({} mm) or more.",
+                mm(p.top_coat),
+                mm(top)
+            ));
+        }
+        let half = 0.5 * p.l - p.band;
+        let hw = 0.5 * p.w - p.inset;
+        let datums = vec![
+            Datum::new("end_w", [-half, 0.0, 0.0], 2),
+            Datum::new("end_e", [half, 0.0, 0.0], 0),
+            Datum::new("top", [0.0, 0.0, top], 0),
+        ];
+        let body = Plan {
+            name: "Body".to_string(),
+            role: p.role,
+            solid: Solid::Cuboid(Cuboid::new([-half, -hw, 0.0], [half, hw, top - p.top_coat])),
+            cuts: Vec::new(),
+            datums,
+            pocket: None,
+        };
+        let coat = if p.top_coat > 0.0 {
+            Some(Plan {
+                name: "Overcoat".to_string(),
+                role: Role::OvercoatBlack,
+                solid: Solid::Cuboid(Cuboid::new([-half, -hw, top - p.top_coat], [half, hw, top])),
+                cuts: Vec::new(),
+                datums: Vec::new(),
+                pocket: None,
+            })
+        } else {
+            None
+        };
+        Ok((body, coat))
+    }
+
+    /// The moulded body of an IC (spec section 6.1), mm: E1 along X, D along Y, standing on the standoff A1.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct MouldedBody {
+        /// D (D1 for a QFP): along Y.
+        pub d: f64,
+        /// E1 (E for a QFN): along X.
+        pub e1: f64,
+        pub a1: f64,
+        pub a2: f64,
+        /// Overall height for the check only; 0 is not given.
+        pub a: f64,
+        /// Boxes cut from the body in one batch (the seats of no-lead terminals and the exposed pad), model frame.
+        pub pockets: Vec<Cuboid>,
+        pub role: Role,
+    }
+
+    /// The body box and its pockets. Datums `seat`, `top`, `edge_w`/`edge_e`/`edge_s`/`edge_n` (facing out) and
+    /// `pin1_corner` (the top-left corner of the top face). The body is the root, so its frame is the model frame.
+    pub fn plan_moulded_body(p: &MouldedBody) -> Result<Plan, String> {
+        check_heights(p.a, p.a1, p.a2)?;
+        if p.d <= 0.0 || p.e1 <= 0.0 {
+            return Err(format!(
+                "The body ({} × {} mm) has no size.",
+                mm(p.e1),
+                mm(p.d)
+            ));
+        }
+        let (hx, hy, top) = (0.5 * p.e1, 0.5 * p.d, p.a1 + p.a2);
+        let room = Cuboid::new([-hx, -hy, 0.0], [hx, hy, top]);
+        for (i, c) in p.pockets.iter().enumerate() {
+            if !room.holds(c, 1e-9) {
+                return Err(format!(
+                    "Pocket {} (x {} … {}, y {} … {}) is outside the {} × {} mm body.",
+                    i + 1,
+                    mm2(c.lo[0]),
+                    mm2(c.hi[0]),
+                    mm2(c.lo[1]),
+                    mm2(c.hi[1]),
+                    mm(p.e1),
+                    mm(p.d)
+                ));
+            }
+        }
+        let datums = vec![
+            Datum::new("seat", [0.0, 0.0, p.a1], 0),
+            Datum::new("top", [0.0, 0.0, top], 0),
+            Datum::new("edge_w", [-hx, 0.0, p.a1], 2),
+            Datum::new("edge_e", [hx, 0.0, p.a1], 0),
+            Datum::new("edge_s", [0.0, -hy, p.a1], 3),
+            Datum::new("edge_n", [0.0, hy, p.a1], 1),
+            Datum::new("pin1_corner", [-hx, hy, top], 0),
+        ];
+        Ok(Plan {
+            name: "Body".to_string(),
+            role: p.role,
+            solid: Solid::Cuboid(Cuboid::new([-hx, -hy, p.a1], [hx, hy, top])),
+            cuts: p.pockets.clone(),
+            datums,
+            pocket: None,
+        })
+    }
+
+    /// The exposed die pad on the underside (spec section 6.1), mm.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ExposedPad {
+        /// D2: along Y.
+        pub d2: f64,
+        /// E2: along X.
+        pub e2: f64,
+        /// From z 0 up into the body pocket (A1 + A3).
+        pub h: f64,
+        /// Its centre, model frame: the footprint's exposed pad's, when there is one.
+        pub at: XY,
+        /// The footprint's number for it; the part is named "Pin <number>".
+        pub number: String,
+        pub role: Role,
+    }
+
+    /// The exposed pad slab: a box E2 × D2 × h on z 0, centred on its datum `centre`, and its pocket in the body
+    /// (model frame, at `at`). Mount `centre` on `Datum::new("ep", [at x, at y, 0], 0)`.
+    pub fn plan_exposed_pad(p: &ExposedPad) -> Result<Plan, String> {
+        if p.number.is_empty() {
+            return Err(
+                "The exposed pad has no number, so its part cannot be named Pin <number>."
+                    .to_string(),
+            );
+        }
+        if p.d2 <= 0.0 || p.e2 <= 0.0 || p.h <= 0.0 {
+            return Err(format!(
+                "The exposed pad ({} × {} × {} mm) has a size that is not above 0.",
+                mm(p.e2),
+                mm(p.d2),
+                mm(p.h)
+            ));
+        }
+        let shape = Cuboid::new(
+            [-0.5 * p.e2, -0.5 * p.d2, 0.0],
+            [0.5 * p.e2, 0.5 * p.d2, p.h],
+        );
+        let pocket = shape.placed([p.at[0], p.at[1], 0.0], [0.0, 0.0, 0.0]);
+        Ok(Plan {
+            name: format!("Pin {}", p.number),
+            role: p.role,
+            solid: Solid::Cuboid(shape),
+            cuts: Vec::new(),
+            datums: vec![Datum::new("centre", [0.0, 0.0, 0.0], 0)],
+            pocket: Some(pocket),
+        })
+    }
+
+    /// One end cap: a box band × w × t on z 0, from x 0 to `band`, pointing +X. Datums `inner` (q 0), `foot`, `outer`.
+    /// Mount `inner` on the chip body's `end_e`, or on `end_w` (a half turn).
+    pub fn plan_end_cap(p: &EndCap, name: &str) -> Result<Plan, String> {
+        if p.band <= 0.0 || p.w <= 0.0 || p.t <= 0.0 {
+            return Err(format!(
+                "The end cap ({} × {} × {} mm) has a size that is not above 0.",
+                mm(p.band),
+                mm(p.w),
+                mm(p.t)
+            ));
+        }
+        Ok(Plan {
+            name: name.to_string(),
+            role: p.role,
+            solid: Solid::Cuboid(Cuboid::new(
+                [0.0, -0.5 * p.w, 0.0],
+                [p.band, 0.5 * p.w, p.t],
+            )),
+            cuts: Vec::new(),
+            datums: vec![
+                Datum::new("inner", [0.0, 0.0, 0.0], 0),
+                Datum::new("foot", [0.5 * p.band, 0.0, 0.0], 0),
+                Datum::new("outer", [p.band, 0.0, 0.0], 0),
+            ],
+            pocket: None,
+        })
+    }
+
+    /// One no-lead terminal: a box (l + overhang) × b × h on z 0 with its outer face at x 0, the box at x from −l to
+    /// `overhang`. Datums `outer` (q 0) and `foot`. Its pocket is the part inside the body (x ≤ 0). `a1` is the
+    /// body's standoff, `half` the body's half size on the terminal's side.
+    pub fn plan_no_lead_pad(p: &NoLeadPad, name: &str, a1: f64, half: f64) -> Result<Plan, String> {
+        if p.b <= 0.0 || p.l <= 0.0 || p.h <= 0.0 || p.pullback < 0.0 || p.overhang < 0.0 {
+            return Err(format!(
+                "The terminal (b {}, L {}, h {} mm) has a size that is not above 0, or a pullback or overhang below 0.",
+                mm(p.b),
+                mm(p.l),
+                mm(p.h)
+            ));
+        }
+        if p.pullback > 0.0 && p.overhang > 0.0 {
+            return Err(format!(
+                "A terminal cannot both pull back ({} mm) and overhang ({} mm) the body edge; set one to 0.",
+                mm(p.pullback),
+                mm(p.overhang)
+            ));
+        }
+        if p.h <= a1 {
+            return Err(format!(
+                "The terminal ({} mm high) does not reach the body (A1 {} mm): A1 + A3 must be above A1.",
+                mm(p.h),
+                mm(a1)
+            ));
+        }
+        if p.l + p.pullback >= half {
+            return Err(format!(
+                "The terminal (L {} mm, pullback {} mm) reaches the body's centre line ({} mm in).",
+                mm(p.l),
+                mm(p.pullback),
+                mm(half)
+            ));
+        }
+        Ok(Plan {
+            name: name.to_string(),
+            role: p.role,
+            solid: Solid::Cuboid(Cuboid::new(
+                [-p.l, -0.5 * p.b, 0.0],
+                [p.overhang, 0.5 * p.b, p.h],
+            )),
+            cuts: Vec::new(),
+            datums: vec![
+                Datum::new("outer", [0.0, 0.0, 0.0], 0),
+                Datum::new("foot", [0.5 * (p.overhang - p.l), 0.0, 0.0], 0),
+            ],
+            pocket: Some(Cuboid::new([-p.l, -0.5 * p.b, 0.0], [0.0, 0.5 * p.b, p.h])),
+        })
+    }
+
+    /// One gull-wing lead from a passed `check_gull_wing`: a closed XZ profile from the body edge (x 0) out to the
+    /// tip (x (E − E1)/2), with corner radii at the two bends (inner r and r1, outer r + c and r1 + c), extruded b.
+    /// Datums `body_exit` (0, 0, z_exit, q 0), `foot` (centre of the contact) and `tip`.
+    pub fn plan_gull_wing(
+        p: &GullWing,
+        fit: &GullFit,
+        e_span: f64,
+        e1_body: f64,
+        name: &str,
+    ) -> Plan {
+        let reach = 0.5 * (e_span - e1_body);
+        let c = p.c;
+        // The vertical run's centreline, and the shoulder's.
+        let xu = reach - fit.foot_flat - (p.r1 + 0.5 * c);
+        let (zl, zh) = (fit.z_exit - 0.5 * c, fit.z_exit + 0.5 * c);
+        let profile = vec![
+            [0.0, zl, 0.0],
+            [xu - 0.5 * c, zl, p.r],
+            [xu - 0.5 * c, 0.0, p.r1 + c],
+            [reach, 0.0, 0.0],
+            [reach, c, 0.0],
+            [xu + 0.5 * c, c, p.r1],
+            [xu + 0.5 * c, zh, p.r + c],
+            [0.0, zh, 0.0],
+        ];
+        Plan {
+            name: name.to_string(),
+            role: p.role,
+            solid: Solid::Profile(profile, p.b),
+            cuts: Vec::new(),
+            datums: vec![
+                Datum::new("body_exit", [0.0, 0.0, fit.z_exit], 0),
+                Datum::new("foot", [reach - 0.5 * fit.foot_flat, 0.0, 0.0], 0),
+                Datum::new("tip", [reach, 0.0, 0.0], 0),
+            ],
+            pocket: None,
+        }
+    }
+
+    /// The pin-1 mark's kind: a dot, or none (Phase 1).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum MarkKind {
+        Dot,
+        Off,
+    }
+
+    impl MarkKind {
+        /// "dot" or "none".
+        pub fn from_word(word: &str) -> Option<MarkKind> {
+            match word {
+                "dot" => Some(MarkKind::Dot),
+                "none" => Some(MarkKind::Off),
+                _ => None,
+            }
+        }
+    }
+
+    /// A pin-1 identifier on the top face (spec section 6.3), mm: a raised disc, its own coloured solid.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Pin1Mark {
+        pub kind: MarkKind,
+        /// 0 is clamp(0.25·min(D, E1), 0.2, 1.0).
+        pub dia: f64,
+        /// 0 is `dia`: the centre that far in from both edges of the top-left corner.
+        pub inset: f64,
+        pub height: f64,
+        pub role: Role,
+    }
+
+    impl Default for Pin1Mark {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl Pin1Mark {
+        /// A dot of the default size.
+        pub fn new() -> Pin1Mark {
+            Pin1Mark {
+                kind: MarkKind::Dot,
+                dia: 0.0,
+                inset: 0.0,
+                height: 0.01,
+                role: Role::MarkingWhite,
+            }
+        }
+    }
+
+    /// The pin-1 dot, named "Pin 1 mark" (not "Pin 1", so the pin-by-name check does not take it for a lead), and the
+    /// datum its `centre` mounts on: the top-left corner moved in by `inset` (+X, −Y) on the top at `top`. None for
+    /// `MarkKind::Off`.
+    pub fn plan_pin1_mark(
+        p: &Pin1Mark,
+        d: f64,
+        e1: f64,
+        top: f64,
+    ) -> Result<Option<(Plan, Datum)>, String> {
+        if p.kind == MarkKind::Off {
+            return Ok(None);
+        }
+        let small = d.min(e1);
+        let dia = if p.dia > 0.0 {
+            p.dia
+        } else {
+            (0.25 * small).clamp(0.2, 1.0)
+        };
+        let inset = if p.inset > 0.0 { p.inset } else { dia };
+        if p.height <= 0.0 {
+            return Err(format!(
+                "The pin-1 dot's height ({} mm) is not above 0.",
+                mm(p.height)
+            ));
+        }
+        if 0.5 * dia + inset > 0.5 * small {
+            return Err(format!(
+                "The pin-1 dot ({} mm) does not fit in the top-left quadrant of a {} mm body.",
+                mm(dia),
+                mm(small)
+            ));
+        }
+        let plan = Plan {
+            name: "Pin 1 mark".to_string(),
+            role: p.role,
+            solid: Solid::Disc(0.5 * dia, p.height),
+            cuts: Vec::new(),
+            datums: vec![Datum::new("centre", [0.0, 0.0, 0.0], 0)],
+            pocket: None,
+        };
+        Ok(Some((
+            plan,
+            Datum::new("pin1", [-0.5 * e1 + inset, 0.5 * d - inset, top], 0),
+        )))
     }
 
     #[cfg(test)]

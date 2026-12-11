@@ -170,6 +170,17 @@ footprint is the first of: the path `s.footprint_file(path)` names, a non-empty 
 read. A recipe never reads the file itself (the sandbox has no file system). The corpus plugin is
 `mcp/fixtures/plugins/api-1.27-footprint.rs`.
 
+## KiCad geometry (API 1.28)
+
+`use lime_recipe::kicad::*;` is the pure geometry of a KiCad part: datums and blocks, the site tables, the checks and
+their refusal sentences, and the block plans. A `Datum` is a named point with a quarter turn (`q` 0 to 3, exact, no
+trig). A `Block` is the part and its datums. `line`, `dual`, `quad`, `grid`, `staggered`, `keep` and `renumber` build
+the sites. `match_pads` fits a footprint's pads to those sites and returns the refusal sentence when it cannot.
+`plan_chip_body`, `plan_moulded_body`, `plan_exposed_pad`, `plan_end_cap`, `plan_no_lead_pad`, `plan_gull_wing` and
+`plan_pin1_mark` return the box or profile, the datums and the pocket, and call nothing: the same bytes under lust
+and rustc. The L2 wrappers that build the solids, `attach` and `fit_to_footprint` are the next level. The corpus
+plugin is `mcp/fixtures/plugins/api-1.28-kicad-geometry.rs`.
+
 ## Provenance (API 1.26)
 
 A number param can say where its value came from, its tolerance, or that it was guessed (docs/plan-kicad-parts.md D12):
