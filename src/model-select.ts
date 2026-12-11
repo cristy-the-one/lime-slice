@@ -53,14 +53,21 @@ interface EdgeGeometry { id: number; lengthMm: number; points: ArrayLike<number>
 
 /** A picked straight edge can stand for a set of matching rails or corners. Compare the
  * kernel length with the chord and check intermediate samples too, so arcs are excluded.
- * The display polyline is float32. Allow 0.0001 mm or one part per million for rounding. */
-function straightDirection(edge: EdgeGeometry): [number, number, number] | null {
+ * Include the float32 endpoint uncertainty in chord and direction checks only.
+ * Equal lengths are compared separately using the kernel measurements. */
+function straightDirection(edge: EdgeGeometry) {
   const { points: p, lengthMm } = edge;
   if (p.length < 6 || p.length % 3 || !Number.isFinite(lengthMm) || lengthMm <= 1e-4) return null;
   const end = p.length - 3;
   const x = p[end]! - p[0]!, y = p[end + 1]! - p[1]!, z = p[end + 2]! - p[2]!;
   const chord = Math.hypot(x, y, z);
-  const tolerance = Math.max(1e-4, lengthMm * 1e-6);
+  const rounding = Math.hypot(
+    Math.max(Math.abs(p[0]!), Math.abs(p[end]!)),
+    Math.max(Math.abs(p[1]!), Math.abs(p[end + 1]!)),
+    Math.max(Math.abs(p[2]!), Math.abs(p[end + 2]!)),
+  ) * 2 ** -23;
+  const tolerance = Math.max(1e-4, lengthMm * 1e-6, rounding);
+  if (rounding > lengthMm * 0.001) return null; // insufficient precision to infer parallelism
   if (!Number.isFinite(chord) || chord <= tolerance || Math.abs(chord - lengthMm) > tolerance) return null;
   const dx = x / chord, dy = y / chord, dz = z / chord;
   for (let i = 3; i < end; i += 3) {
@@ -68,7 +75,7 @@ function straightDirection(edge: EdgeGeometry): [number, number, number] | null 
     const t = a * dx + b * dy + c * dz;
     if (!(Math.hypot(a - t * dx, b - t * dy, c - t * dz) <= tolerance)) return null;
   }
-  return [dx, dy, dz];
+  return { dx, dy, dz, uncertainty: rounding / chord };
 }
 
 /** New picks only, in solid order. Opposite directions match. Never include a seam or a pole. */
@@ -85,7 +92,9 @@ export function matchingParallels(edges: readonly EdgeGeometry[], seams: readonl
   for (const edge of edges) {
     if (skip.has(edge.id) || Math.abs(edge.lengthMm - seed.lengthMm) > tolerance) continue;
     const d = straightDirection(edge);
-    if (d && Math.abs(d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]) >= 1 - 1e-10) matches.push(edge.id);
+    if (!d) continue;
+    const dot = Math.abs(d.dx * axis.dx + d.dy * axis.dy + d.dz * axis.dz);
+    if (1 - dot <= Math.max(1e-10, (axis.uncertainty + d.uncertainty) ** 2 / 2)) matches.push(edge.id);
   }
   return matches;
 }

@@ -13,8 +13,8 @@ import { LetteringOp, ROOT } from "../../model-tree";
 import { ModelPick } from "../../model-view";
 import { meshToModel, meshTokenOf, modelPoseOf } from "../../plate";
 import { holeMarks, holeSizeRefusal, holesInModel } from "../../sketch/holes.ts";
-import { matchingParallels } from "../../model-select";
-import { edgeMode, mountModelChrome, onModelSelection, openModelTool, syncModelChrome } from "../../ui/model-chrome";
+import { parallelMatches, parallelReason, parallelStep, rememberParallels } from "./parallels";
+import { mountModelChrome, onModelSelection, openModelTool, syncModelChrome } from "../../ui/model-chrome";
 import { paintRepeatSources } from "../../ui/model-history";
 import { splitPrintHistory, splitPrintStep } from "../../ui/split-print.ts";
 import { endStressPick, stressOpen, stressUndoState, takeStressRedo, takeStressUndo } from "../../ui/stress.ts";
@@ -59,24 +59,29 @@ import { endWorkplane, faceWorkplane, plateObjectOpen, printWUp, sameMat, workpl
 /** The readout says why the sketch holes' sizes cannot drill, so it is put back once they can. */
 let holeRefused = false;
 
+function setParallelPicks(picks: ModelPick[]) {
+  S.measureSeq++;
+  S.picks = picks;
+  syncEdgeBadges(selectedEdges(picks));
+  paintBlendHighlight();
+  syncModelChrome(S.picks);
+  S.edgeDrag?.picksChanged();
+  syncUndo();
+  const count = selectedEdges(S.picks).length;
+  readout(count + (count === 1 ? " edge selected." : " edges selected."));
+}
+
 export function bindToolbar() {
   // --- P3 context bar ---
   mountContextBar({ project: (at) => fx.model?.projectPoint(at) ?? null });
   document.querySelector("#modelEdgesParallel")?.addEventListener("click", () => {
-    const solid = viewed(), tool = openModelTool();
-    if (!solid || !modelActionsEnabled() || (S.lens && !S.editing) || edgeMode() !== "picked" || (tool !== "fillet" && tool !== "chamfer")) return;
-    const matches = matchingParallels(solid.edges, solid.seams, S.picks);
-    if (!matches?.length) {
-      readout(matches ? "No more parallel edges of the same length." : "Pick a straight edge to match.");
-      return;
-    }
-    // Keep the handle on the original pick and invalidate any pending two-pick measurement.
-    S.measureSeq++;
-    S.picks = [...matches.map(index => ({ kind: "edge" as const, index })), ...S.picks];
-    paintBlendHighlight();
-    syncModelChrome(S.picks);
-    S.edgeDrag?.picksChanged();
-    readout(`Added ${matches.length} parallel ${matches.length === 1 ? "edge" : "edges"}. ${selectedEdges(S.picks).length} edges selected.`);
+    if (parallelReason()) return;
+    const matches = parallelMatches();
+    if (!matches?.length) return;
+    // Keep the handle on the original pick.
+    const expanded = [...matches.map(index => ({ kind: "edge" as const, index })), ...S.picks];
+    rememberParallels(S.picks, expanded);
+    setParallelPicks(expanded);
   });
   onModelSelection(() => paintContextBar());
   fx.model?.onPick((pick: ModelPick | null, shift: boolean, at: { x: number; y: number }) => void onPick(pick, shift, at));
@@ -126,6 +131,8 @@ export function bindToolbar() {
       return;
     }
     if (!modelActionsEnabled()) return;
+    const picks = parallelStep()?.undo;
+    if (picks) return setParallelPicks(picks);
     if (openModelTool() === "place") placeStep("undo");
     else if (openModelTool() === "workplane") workplaneStep("undo");
     else void step("undo");
@@ -144,6 +151,8 @@ export function bindToolbar() {
       return;
     }
     if (!modelActionsEnabled()) return;
+    const picks = parallelStep()?.redo;
+    if (picks) return setParallelPicks(picks);
     if (openModelTool() === "place") placeStep("redo");
     else if (openModelTool() === "workplane") workplaneStep("redo");
     else void step("redo");
@@ -378,6 +387,7 @@ export function bindChrome() {
     },
     editClosed: cancelEdit,
     editJoinGhost,
+    parallelReason,
     editUnchanged: editUntouched,
     // --- A3 composite features ---
     pickedCurved: () => curvedKind(oneFeatureFace()),

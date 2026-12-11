@@ -136,6 +136,7 @@ eq("Esc cancels a running slice", press("Esc", { running: true }), "cancel-slice
 eq("Esc does nothing when idle", press("Esc"), null);
 eq("Esc clears a Model selection", press("Esc", { stage: "model" }), "model-escape");
 eq("Esc still cancels a running slice on Model", press("Esc", { stage: "model", running: true }), "cancel-slice");
+eq("Shift+W matches edges in Model", [press("Shift+W"), press("Shift+W", { stage: "model" })], [null, "model-parallels"]);
 eq("Q and W pick in Model", [press("Q"), press("Q", { stage: "model" }), press("W", { stage: "model" })], [null, "model-face", "model-edge"]);
 eq("Shift+E edits a Model step, E edits supports in Preview", [press("Shift+E"), press("Shift+E", { stage: "model" }), press("E"), press("E", { stage: "preview", hasResult: true })], [null, "model-edit-step", null, "edit-supports"]);
 eq("Shift+H is Model history, H stays Hole", [press("Shift+H"), press("Shift+H", { stage: "model" }), press("H", { stage: "model" })], [null, "model-history", "model-hole"]);
@@ -349,6 +350,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   "#modelToolSplit": ["model"],
   "#modelToolPull": ["model"],
   "#modelToolSketch": ["model"],
+  "#modelEdgesParallel": ["model"],
   "#modelToolFillet": ["model"],
   "#modelToolChamfer": ["model"],
   "#modelToolHole": ["model"],

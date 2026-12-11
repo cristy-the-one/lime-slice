@@ -95,6 +95,11 @@ eq("the diagonal is dropped", (outline.get(7)?.length ?? 0) / 6, 4);
   const edge = (index: number) => ({ kind: "edge" as const, index });
   eq("reversed and subdivided matches, excluding seams and curves", matchingParallels(edges, [4], [edge(0)]), [1, 6]);
   eq("retain existing picks", matchingParallels(edges, [4], [edge(1), edge(0)]), [6]);
+  const distant = [0, 1, 2].map(id => ({
+    id, lengthMm: Math.hypot(3.003, 4),
+    points: new Float32Array([10000 + id * 0.0005, 0, 0, 10003.003 + id * 0.0005, id === 2 ? -4 : 4, 0]),
+  }));
+  eq("float32 endpoints far from the origin", matchingParallels(distant, [], [edge(0)]), [1]);
   eq("closed seed", matchingParallels(edges, [], [edge(7)]), null);
   eq("curved seed", matchingParallels(edges, [], [edge(3)]), null);
 }

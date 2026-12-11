@@ -342,7 +342,8 @@ const padArea = (pad: KicadPad) => (pad.radius !== undefined ? Math.PI * pad.rad
 
 /** Separate physical lands still need separate feet even when electrically common.
  * On SMD parts, plated vias sharing a surface land's number need no foot of their own.
- * They may lie outside the exposed pad. Keep them in the bridge and overhang checks.
+ * A via drawn as a separate SMD land still requires coverage, even outside the exposed pad.
+ * Plated holes may lie outside the exposed pad. Keep them in the bridge and overhang checks.
  */
 function requiredLands(pads: readonly KicadPad[], tht: boolean): number[] {
   const surface = new Set(pads.flatMap((pad, p) => pad.type === "smd" ? [netKey(pad, p)] : []));

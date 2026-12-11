@@ -154,6 +154,7 @@ interface ModelChromeHooks {
   /** While a join is edited: its tool where the join placed it, for its ghost. */
   editJoinGhost(): ContextPart | null;
   /** While a step is edited: the panel still says the step as it is, so Update would change nothing. */
+  parallelReason(): string | null;
   editUnchanged(): boolean;
   // --- A3 composite features ---
   /**
@@ -2972,7 +2973,12 @@ function refreshApply() {
   // --- A5. A step's edges need no pick: Apply waits on that step and the dry-run. ---
   const current = tool;
   const parallel = document.querySelector<HTMLButtonElement>("#modelEdgesParallel");
-  if (parallel) parallel.disabled = busyLook || lastEdge(picks) == null;
+  if (parallel) {
+    const reason = hooks?.parallelReason() ?? null;
+    parallel.dataset.tipIdle ??= parallel.dataset.tip ?? "";
+    parallel.disabled = !!reason;
+    parallel.dataset.tip = parallel.dataset.tipIdle + (reason ? "\n" + reason : "");
+  }
   const stepBlend = (current === "fillet" || current === "chamfer") && edgeSource === "step";
   const ready = !current
     ? false

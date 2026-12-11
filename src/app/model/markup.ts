@@ -193,7 +193,7 @@ const DOCK = `
                 <button class="btn mode on" id="modelEdgesPicked" type="button" data-edge-mode="picked" aria-pressed="true">Picked</button>
                 <button class="btn mode" id="modelEdgesStep" type="button" data-edge-mode="step" aria-pressed="false" data-tip="Every sharp edge a history step made that is still on this solid">A step</button>
               </div>
-              <button class="btn" type="button" id="modelEdgesParallel" data-for="fillet chamfer" data-when="picked" data-tip="Add straight edges parallel to the last picked edge and of the same length, including edges on the far side. Shift-click to remove individual edges.">Add matching parallels</button>
+              <button class="btn" type="button" id="modelEdgesParallel" data-for="fillet chamfer" data-when="picked" data-tip="Add straight edges parallel to the last pick and of equal length, including inner and hidden edges. Ctrl+Z reverses the expansion before another pick. Shift-click removes one edge.">Add matching parallels</button>
               <!-- S3 (U5): Fillet profile: circular arc (G1, default), curvature-continuous (G2), or conic rho. -->
               <div class="modes" id="modelBlendContinuity" data-for="blend" role="group" aria-label="Blend continuity">
                 <button class="btn mode on" type="button" data-blend-continuity="g1" aria-pressed="true" data-tip="The blend leaves each edge with the same tangent as the sheet.">G1</button>

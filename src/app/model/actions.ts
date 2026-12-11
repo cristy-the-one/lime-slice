@@ -62,7 +62,7 @@ export function noteModelActions(): void {
 /** The palette sentence for a kernel action, or null when that action can run. */
 export function modelActionReason(id: string): string | null {
   if (state.stage !== "model" || modelActionsEnabled()) return null;
-  if (id === "model-apply" || id === "model-edit-step") return MODEL_BUILDING;
+  if (id === "model-parallels" || id === "model-apply" || id === "model-edit-step") return MODEL_BUILDING;
   if ((id === "undo" || id === "redo") && !localHistory()) return MODEL_BUILDING;
   return null;
 }
