@@ -125,10 +125,15 @@ const QFN = [
   "    if let Err(why) = kicad::check_row(4, pitch, b, d, 0.1, \"terminals\") { s.refuse(&why); }",
   "    if let Err(why) = kicad::check_exposed_pad(1.70, 1.70, d, e, 0.5 * e - l, 0.5 * d - l, 0.15) { s.refuse(&why); }",
   "    if let Err(why) = kicad::check_heights(a, a1, a2) { s.refuse(&why); }",
-  "    let pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, Some(&ep)) {",
+  "    let mut pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, Some(&ep)) {",
   "        Ok(p) => p,",
   "        Err(why) => s.refuse(&why),",
   "    };",
+  "    match kicad::pin1_pocket(&Pin1Mark::new(), d, e, a1 + a2) {",
+  "        Ok(Some(pocket)) => pockets.push(pocket),",
+  "        Ok(None) => {}",
+  "        Err(why) => s.refuse(&why),",
+  "    }",
   "    let body = kicad::moulded_body(&mut s, &MouldedBody {",
   "        d, e1: e, a1, a2, a, pockets, role: Role::EpoxyBlack,",
   "    }).unwrap();",
@@ -204,6 +209,13 @@ check("the QFN-16 run reports its call count and its build time", typeof calls =
 const qfnExport = await call("export", { scope: "assembly", format: "step", assembly: qfn.object, name: "QFN_Lime_16.step" });
 const qfnBox = extent(qfnExport.bboxMm as Box | undefined);
 check("the QFN-16 box is 3 × 3 × A within 0.1 mm", within(qfnBox, [3, 3, 0.9]), { box: qfnExport.bboxMm, size: qfnBox });
+const qfnTop = (qfnExport.bboxMm as Box | undefined)?.max?.[2];
+const qfnBottom = (qfnExport.bboxMm as Box | undefined)?.min?.[2];
+check(
+  "the QFN-16 top is A exactly, not A plus the pin-1 dot",
+  typeof qfnTop === "number" && typeof qfnBottom === "number" && Math.abs(qfnTop - 0.9) <= 1e-4 && Math.abs(qfnBottom) <= 1e-4 && Math.abs(qfnTop - qfnBottom - 0.9) <= 1e-4,
+  { box: qfnExport.bboxMm },
+);
 check("the QFN-16 standoff is 0.02 mm", qfnKicad.standoffMm === 0.02, qfnKicad.standoffMm);
 
 if (failed) {

@@ -7,8 +7,9 @@
  * (dual), and the same geometry under the names TQFN, WSON and SOT-583. `kicad-soic-tsop` is a gull-wing dual-row
  * package: SOIC, TSSOP, HTSSOP, VSSOP and HVSSOP, with or without an exposed pad. `kicad-sot23` is a SOT-23
  * gull-wing, 3 pins (TO-236), 5 pins (MO-178, the default) or 6 pins (MO-178), with no exposed pad. An exposed pad
- * is optional on the no-lead and SOIC families. The body is built first, its pockets cut in one batch, and the
- * leads, the exposed pad and the pin-1 mark are attached to it.
+ * is optional on the no-lead and SOIC families. The body is built first, its pockets and the pin-1 seat cut in one
+ * batch, and the leads, the exposed pad and the pin-1 mark are attached to it. The dot's top is the body's top.
+ * A1 of 0 sits a no-lead body on the board.
  *
  * `source-sha256` is the body's hash (`mcp/kicad-parts.test.ts` checks it, the declared parameters, and the size
  * table against a describe run under lust and rustc). Change the body and its hash, and raise the version: a
@@ -431,10 +432,9 @@ fn main() {
     let pitch_in = s.number("e", 0.5).range(0.3, 1.27).step(0.01).unit("mm").label("Pitch e").help("Ignored unless size is custom. The QFN-16 pitch is basic.").source("BSC, Microchip C04-142A p.2").tolerance(0.0, 0.0).get();
     let b_in = s.number("b", 0.25).range(0.1, 1.5).step(0.01).unit("mm").label("Terminal width b").help("Ignored unless size is custom. The QFN-16 nominal.").source("nominal, Microchip C04-142A p.2").tolerance(-0.07, 0.05).get();
     let l_in = s.number("L", 0.4).range(0.1, 2.0).step(0.01).unit("mm").label("Terminal length L").help("Ignored unless size is custom. How far the terminal runs in from the body edge. The default is the middle of TI RGT0016C's 0.30–0.50 mm. Microchip's QFN-16 nominal is 0.35 mm.").source("mid of 0.30–0.50, TI RGT0016C p.1").tolerance(-0.10, 0.10).get();
-    let a_in = s.number("A", 0.85).range(0.3, 1.2).step(0.01).unit("mm").label("Height A").help("Ignored unless size is custom. Overall height. The body is one box this tall; the mold draft and a corner chamfer are not modelled. The default is the QFN-16 nominal, 0.85 mm.").source("nominal, Microchip C04-142A p.2").tolerance(-0.05, 0.05).get();
-    // The minimum stays 0, not 0.02. A minimum of 0.02 would hold a lower request up to 0.02 with a note, and the
-    // run would build that standoff instead of refusing it. The refusal below is what stops a flush body.
-    let a1_in = s.number("A1", 0.02).range(0.0, 0.05).step(0.005).unit("mm").label("Standoff A1").help("Ignored unless size is custom. The body bottom above the board. Below 0.02 mm the body sits on the board plane and the KiCad check reads it as one lead over every pad, so the run is refused. The default is the QFN-16 nominal, 0.02 mm.").source("nominal, Microchip C04-142A p.2").tolerance(-0.02, 0.03).get();
+    let a_in = s.number("A", 0.85).range(0.3, 1.2).step(0.01).unit("mm").label("Height A").help("Ignored unless size is custom. Overall height. The body is one box this tall; the mold draft and a corner chamfer are not modelled. The pin-1 dot is cut into the top, so the model is this tall. The default is the QFN-16 nominal, 0.85 mm.").source("nominal, Microchip C04-142A p.2").tolerance(-0.05, 0.05).get();
+    // The minimum stays 0. A minimum of 0.02 would hold a flush request up to 0.02 and build that standoff instead.
+    let a1_in = s.number("A1", 0.02).range(0.0, 0.05).step(0.005).unit("mm").label("Standoff A1").help("Ignored unless size is custom. The body bottom above the board. 0 is flush with the board. The default is the QFN-16 nominal, 0.02 mm.").source("nominal, Microchip C04-142A p.2").tolerance(-0.02, 0.03).get();
     let a3_in = s.number("A3", 0.2).range(0.1, 0.25).step(0.01).unit("mm").label("Lead frame A3").help("Ignored unless size is custom. Lead-frame thickness, a reference dimension. A terminal's height is A1 + A3.").source("REF, Microchip C04-142A p.2").tolerance(0.0, 0.0).get();
     let d2_in = s.number("D2", 1.68).range(0.0, 13.0).step(0.01).unit("mm").label("Exposed pad D2").help("Ignored unless size is custom. Exposed pad along Y. 0, with E2, is no exposed pad. Set per part, not a MO-220 constant: this default is TI RGT0016C's 1.68 mm.").source("nominal, TI RGT0016C p.1").tolerance(-0.07, 0.07).get();
     let e2_in = s.number("E2", 1.68).range(0.0, 13.0).step(0.01).unit("mm").label("Exposed pad E2").help("Ignored unless size is custom. Exposed pad along X. 0, with D2, is no exposed pad.").source("nominal, TI RGT0016C p.1").tolerance(-0.07, 0.07).get();
@@ -510,11 +510,6 @@ fn main() {
             s.refuse(&why);
         }
     }
-    // A body bottom at or under 0.01 mm lies inside the KiCad check's seating section, so the body is read as one
-    // foot over every pad. 0.02 mm is the lowest standoff that stays clear of that section. A named size is checked too.
-    if a1 < 0.02 - 1e-9 {
-        s.refuse(&format!("A1 {} mm puts the body on the board plane, and the KiCad check would read it as one lead over every pad; Lime's check cannot judge a flush leadless body yet, so use A1 0.02 mm or more.", kicad::mm(a1)));
-    }
     let a2 = a - a1;
     if let Err(why) = kicad::check_heights(a, a1, a2) {
         s.refuse(&why);
@@ -561,10 +556,15 @@ fn main() {
         }
     };
     let lead = Lead::NoLead(NoLeadPad { b, l, h, pullback, overhang, role });
-    let pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, ep_params.as_ref()) {
+    let mut pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, ep_params.as_ref()) {
         Ok(v) => v,
         Err(why) => s.refuse(&why),
     };
+    match kicad::pin1_pocket(&Pin1Mark::new(), d, e, a1 + a2) {
+        Ok(Some(pocket)) => pockets.push(pocket),
+        Ok(None) => {}
+        Err(why) => s.refuse(&why),
+    }
     let body = kicad::moulded_body(&mut s, &MouldedBody {
         d, e1: e, a1, a2, a, pockets, role: Role::EpoxyBlack,
     }).unwrap();
@@ -886,7 +886,7 @@ fn main() {
     }
 
     // Declarations and the outline checks end here. The body is the root. A gull-wing lead does not pocket the
-    // body; the exposed pad does, and that cut is known before the body exists.
+    // body. The exposed pad does, when there is one, and the pin-1 seat does: both are known before the body exists.
     s.mesh_at_end();
     let fp = s.footprint().unwrap();
     let body_box = BodyBox { dx: e1, dy: d };
@@ -910,10 +910,15 @@ fn main() {
         }
     };
     let lead = Lead::GullWing(wing);
-    let pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, ep_params.as_ref()) {
+    let mut pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, ep_params.as_ref()) {
         Ok(v) => v,
         Err(why) => s.refuse(&why),
     };
+    match kicad::pin1_pocket(&Pin1Mark::new(), d, e1, a1 + a2) {
+        Ok(Some(pocket)) => pockets.push(pocket),
+        Ok(None) => {}
+        Err(why) => s.refuse(&why),
+    }
     let body = kicad::moulded_body(&mut s, &MouldedBody {
         d, e1, a1, a2, a, pockets, role: Role::EpoxyBlack,
     }).unwrap();
@@ -1173,6 +1178,7 @@ fn main() {
     }
 
     // Declarations and the outline checks end here. The body is the root. A gull-wing lead does not pocket it.
+    // The pin-1 seat does, and it is known before the body exists.
     s.mesh_at_end();
     let fp = s.footprint().unwrap();
     let body_box = BodyBox { dx: e1, dy: d };
@@ -1203,10 +1209,15 @@ fn main() {
         s.refuse(&format!("The footprint has an exposed pad (pad {}) but a SOT-23 has none.", pad.number));
     }
     let lead = Lead::GullWing(wing);
-    let pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, None) {
+    let mut pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, None) {
         Ok(v) => v,
         Err(why) => s.refuse(&why),
     };
+    match kicad::pin1_pocket(&Pin1Mark::new(), d, e1, a1 + a2) {
+        Ok(Some(pocket)) => pockets.push(pocket),
+        Ok(None) => {}
+        Err(why) => s.refuse(&why),
+    }
     let body = kicad::moulded_body(&mut s, &MouldedBody {
         d, e1, a1, a2, a, pockets, role: Role::EpoxyBlack,
     }).unwrap();
@@ -1246,21 +1257,21 @@ export const KICAD_SOURCES: readonly ShippedSource[] = [
   {
     id: QFN_DFN,
     title: "No-lead IC (QFN, DFN)",
-    version: 1,
+    version: 2,
     body: QFN_BODY,
     description: "A QFN, DFN, TQFN, WSON or SOT-583 on its footprint: quad or dual terminals, an optional exposed pad, and a pin-1 dot.",
   },
   {
     id: SOIC_TSOP,
     title: "Gull-wing IC (SOIC, TSSOP)",
-    version: 1,
+    version: 2,
     body: SOIC_BODY,
     description: "A gull-wing dual-row IC on its footprint: SOIC, TSSOP, HTSSOP, VSSOP or HVSSOP, with or without an exposed pad, and a pin-1 dot.",
   },
   {
     id: SOT23,
     title: "SOT-23",
-    version: 1,
+    version: 2,
     body: SOT_BODY,
     description: "A SOT-23 on its footprint: 3, 5 or 6 gull-wing leads, pin 1 at the top left, and a pin-1 dot.",
   },

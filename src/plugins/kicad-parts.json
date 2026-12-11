@@ -131,7 +131,7 @@
     ]
   },
   "kicad-qfn-dfn": {
-    "sha256": "79ff2ac32ee1a92aaabffc9ad8a67291bfcec98fcd410793e4d55775ab82f90e",
+    "sha256": "eba3fd04fc5c57e9b92ff234eca31deebab94a4e6710faf154eb42cb400bef07",
     "params": [
       {
         "name": "footprint",
@@ -281,7 +281,7 @@
         "step": 0.01,
         "unit": "mm",
         "label": "Height A",
-        "help": "Ignored unless size is custom. Overall height. The body is one box this tall; the mold draft and a corner chamfer are not modelled. The default is the QFN-16 nominal, 0.85 mm.",
+        "help": "Ignored unless size is custom. Overall height. The body is one box this tall; the mold draft and a corner chamfer are not modelled. The pin-1 dot is cut into the top, so the model is this tall. The default is the QFN-16 nominal, 0.85 mm.",
         "source": "nominal, Microchip C04-142A p.2",
         "tolerance": [
           -0.05,
@@ -297,7 +297,7 @@
         "step": 0.005,
         "unit": "mm",
         "label": "Standoff A1",
-        "help": "Ignored unless size is custom. The body bottom above the board. Below 0.02 mm the body sits on the board plane and the KiCad check reads it as one lead over every pad, so the run is refused. The default is the QFN-16 nominal, 0.02 mm.",
+        "help": "Ignored unless size is custom. The body bottom above the board. 0 is flush with the board. The default is the QFN-16 nominal, 0.02 mm.",
         "source": "nominal, Microchip C04-142A p.2",
         "tolerance": [
           -0.02,
@@ -402,7 +402,7 @@
     ]
   },
   "kicad-soic-tsop": {
-    "sha256": "d1ec15505b17a2f6adc419f0aa302e4e99f9617a7187842c90e8f082c43cf3d6",
+    "sha256": "db18678ebdc2ecf1a5830976e81cc5fdde9f5dc738092b90c90dd9ae438ba511",
     "params": [
       {
         "name": "footprint",
@@ -673,7 +673,7 @@
     ]
   },
   "kicad-sot23": {
-    "sha256": "455e8db67aaa66e8c154609abb53f2342ae9569f042a43d5b22fd592a0b4a61b",
+    "sha256": "6886f4331d3a59bb147242aa607bfe86c5f323606adabfd1f0bc476c5492b5f2",
     "params": [
       {
         "name": "footprint",

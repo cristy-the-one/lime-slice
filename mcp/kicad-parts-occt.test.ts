@@ -15,7 +15,7 @@
  *
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
-import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,7 +121,7 @@ const engine = loadEngineWorker(root);
 const session = new Session(engine);
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Record<string, unknown>;
 type Box = { min: number[]; max: number[] };
-type Report = Record<string, unknown> & { passed?: unknown; verdict?: unknown; standoffMm?: unknown };
+type Report = Record<string, unknown> & { passed?: unknown; verdict?: unknown; standoffMm?: unknown; seating?: { leadsFrom?: string } };
 function extent(box: Box | undefined): number[] | null {
   if (!box?.min || !box?.max || box.min.length < 3 || box.max.length < 3) return null;
   return [0, 1, 2].map((i) => box.max[i]! - box.min[i]!);
@@ -262,6 +262,114 @@ const dfnExport = await call("export", { scope: "assembly", format: "step", asse
 check("DFN-8: the box is 3 by 2 by A within 0.1 mm", within(extent(dfnExport.bboxMm as Box | undefined), [dfn.e, dfn.d, dfn.a]), { box: dfnExport.bboxMm, want: [dfn.e, dfn.d, dfn.a] });
 check("DFN-8: standoff is 0.02 mm", dfnReport.standoffMm === dfn.a1, dfnReport.standoffMm);
 
+/**
+ * A hand-made no-lead land. Centres along each side match the family's sites. The toe and heel are the same fillet
+ * goals as mcp/fixtures/kicad/generate.mjs. Not from a library, and not a company footprint.
+ */
+function writeNoLead(name: string, spec: { pattern: "quad" | "dual"; npx: number; npy: number; d: number; e: number; pitch: number; b: number; l: number; d2: number; e2: number }): string {
+  const toe = 0.3;
+  const heel = 0.05;
+  const length = toe + spec.l + heel;
+  const centerOut = (edge: number) => (edge + toe + (edge - spec.l - heel)) / 2;
+  const off = (i: number, n: number) => (i - 0.5 * (n - 1)) * spec.pitch;
+  const fmt = (value: number) => {
+    const rounded = Math.round(Math.round(value * 1e9) / 1e9 * 1000) / 1000;
+    if (Object.is(rounded, -0) || rounded === 0) return "0";
+    return String(rounded);
+  };
+  const pads: { n: string; x: number; y: number; w: number; h: number; rect?: boolean }[] = [];
+  let count = 0;
+  const push = (x: number, y: number, w: number, h: number) => pads.push({ n: String(++count), x, y, w, h });
+  const cx = centerOut(spec.e / 2);
+  const cy = centerOut(spec.d / 2);
+  if (spec.pattern === "quad") {
+    for (let i = 0; i < spec.npy; i += 1) push(-cx, off(i, spec.npy), length, spec.b);
+    for (let i = 0; i < spec.npx; i += 1) push(off(i, spec.npx), cy, spec.b, length);
+    for (let i = 0; i < spec.npy; i += 1) push(cx, -off(i, spec.npy), length, spec.b);
+    for (let i = 0; i < spec.npx; i += 1) push(-off(i, spec.npx), -cy, spec.b, length);
+  } else {
+    for (let i = 0; i < spec.npy; i += 1) push(-cx, off(i, spec.npy), length, spec.b);
+    for (let i = 0; i < spec.npy; i += 1) push(cx, -off(i, spec.npy), length, spec.b);
+  }
+  if (spec.d2 > 0 && spec.e2 > 0) pads.push({ n: String(count + 1), x: 0, y: 0, w: spec.e2, h: spec.d2, rect: true });
+  let maxX = spec.e / 2;
+  let maxY = spec.d / 2;
+  for (const pad of pads) {
+    maxX = Math.max(maxX, Math.abs(pad.x) + pad.w / 2);
+    maxY = Math.max(maxY, Math.abs(pad.y) + pad.h / 2);
+  }
+  const ceil01 = (value: number) => Math.ceil(value * 100 - 1e-9) / 100;
+  const cyX = fmt(ceil01(maxX + 0.25));
+  const cyY = fmt(ceil01(maxY + 0.25));
+  const lines = [
+    `(footprint "${name}"`,
+    `\t(version 20241229)`,
+    `\t(generator "hand")`,
+    `\t(layer "F.Cu")`,
+    `\t(descr "Hand-made test footprint for Lime Slice: ${name}. Not from KiCad's libraries.")`,
+    `\t(attr smd)`,
+    `\t(fp_line (start -${cyX} -${cyY}) (end ${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} -${cyY}) (end ${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} ${cyY}) (end -${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start -${cyX} ${cyY}) (end -${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_rect (start -${fmt(spec.e / 2)} -${fmt(spec.d / 2)}) (end ${fmt(spec.e / 2)} ${fmt(spec.d / 2)}) (stroke (width 0.1) (type solid)) (fill none) (layer "F.Fab"))`,
+  ];
+  for (const pad of pads) {
+    const shape = pad.rect ? "rect" : "roundrect";
+    const ratio = pad.rect ? "" : " (roundrect_rratio 0.25)";
+    lines.push(`\t(pad "${pad.n}" smd ${shape} (at ${fmt(pad.x)} ${fmt(pad.y)}) (size ${fmt(pad.w)} ${fmt(pad.h)}) (layers "F.Cu" "F.Paste" "F.Mask")${ratio})`);
+  }
+  lines.push(`\t(model "\${KICAD9_3DMODEL_DIR}/Lime_Test.3dshapes/${name}.step"`);
+  lines.push(`\t\t(offset (xyz 0 0 0))`);
+  lines.push(`\t\t(scale (xyz 1 1 1))`);
+  lines.push(`\t\t(rotate (xyz 0 0 0))`);
+  lines.push(`\t)`);
+  lines.push(`)`);
+  writeFileSync(join(workspace, `${name}.kicad_mod`), `${lines.join("\n")}\n`);
+  return `${name}.kicad_mod`;
+}
+
+/** The exported box stands on z = 0 and its top is A, to 0.0001 mm, so a pin-1 dot stacked on the body (A + 0.01) fails. */
+function topIsA(box: Box | undefined, a: number): boolean {
+  if (!box?.min || !box.max) return false;
+  const minZ = box.min[2]!;
+  const maxZ = box.max[2]!;
+  const close = (got: number, want: number) => Math.abs(got - want) <= 1e-4;
+  return close(minZ, 0) && close(maxZ, a) && close(maxZ - minZ, a);
+}
+
+async function heightCase(label: string, params: Record<string, unknown>, a: number, standoff: number, leadsFrom: string) {
+  const ran = await call("recipe_run", { plugin: QFN_DFN, params });
+  const report = (ran.kicad ?? {}) as Report;
+  console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
+  check(`${label}: the KiCad check passes`, ran.ok === true && report.passed === true, ran.ok === true ? report : ran);
+  check(`${label}: leads from ${leadsFrom}`, report.seating?.leadsFrom === leadsFrom, report.seating);
+  check(`${label}: standoff is ${standoff} mm`, report.standoffMm === standoff, report.standoffMm);
+  const exported = await call("export", { scope: "assembly", format: "step", assembly: ran.object, name: `${label}.step` });
+  const box = exported.bboxMm as Box | undefined;
+  check(`${label}: the STEP box height is A exactly, not A + 0.01`, topIsA(box, a), { box, wantTop: a });
+  const parts = Array.isArray(exported.parts) ? exported.parts as { name?: string; bboxMm?: Box }[] : [];
+  const body = parts.find((part) => part.name === "Body")?.bboxMm;
+  const dot = parts.find((part) => part.name === "Pin 1 mark")?.bboxMm;
+  const bodyTop = body?.max?.[2];
+  const dotTop = dot?.max?.[2];
+  const dotBottom = dot?.min?.[2];
+  check(
+    `${label}: the body top and the pin-1 dot top are both A`,
+    typeof bodyTop === "number" && typeof dotTop === "number" && typeof dotBottom === "number" && Math.abs(bodyTop - a) <= 1e-4 && Math.abs(dotTop - a) <= 1e-4 && Math.abs(dotBottom - (a - 0.01)) <= 1e-4,
+    { body, dot },
+  );
+}
+
+const flushFile = "QFN_Lime_16_3x3_EP.kicad_mod";
+await heightCase("A1 0 flush body", { size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0, A3: 0.2, D2: 1.68, E2: 1.68, footprint: flushFile }, 0.85, 0, "name");
+
+const wson = writeNoLead("WSON_Lime_12", { pattern: "dual", npx: 0, npy: 6, d: 4, e: 3, pitch: 0.5, b: 0.25, l: 0.4, d2: 0, e2: 0 });
+await heightCase("WSON-12 style A 0.80", { size: "custom", pattern: "dual", pins: 12, npx: 0, npy: 6, D: 4, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.8, A1: 0.02, A3: 0.2, D2: 0, E2: 0, footprint: wson }, 0.8, 0.02, "name");
+
+const vqfn = writeNoLead("VQFN_Lime_16", { pattern: "quad", npx: 4, npy: 4, d: 3, e: 3, pitch: 0.5, b: 0.25, l: 0.4, d2: 1.5, e2: 1.5 });
+await heightCase("VQFN-16 style A 1.00", { size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 1, A1: 0.02, A3: 0.2, D2: 1.5, E2: 1.5, footprint: vqfn }, 1, 0.02, "name");
+
 const tooClose = await call("recipe_run", { plugin: QFN_DFN, params: { size: "custom", pattern: "quad", pins: 16, npx: 4, npy: 4, D: 3, E: 3, e: 0.5, b: 0.25, L: 0.4, A: 0.85, A1: 0.02, A3: 0.2, D2: 1.96, E2: 1.96, K: 0.05, footprint: "QFN_Lime_16_3x3_EP.kicad_mod" } });
 check("an exposed pad inside the 0.15 mm floor is refused even when K is 0.05", tooClose.ok === false && String(tooClose.reason).includes("0.15 mm is needed (K)"), tooClose.reason);
 
@@ -344,6 +452,7 @@ async function gull(label: string, row: SoicSpec, file: string) {
   check(`${label}: the box is E × D × A within 0.1 mm`, within(box, [row.e, row.d, row.a]), { box: exported.bboxMm, size: box, want: [row.e, row.d, row.a] });
   const stand = report.standoffMm;
   check(`${label}: standoff is within 0.01 mm of A1`, typeof stand === "number" && Math.abs(stand - row.a1) <= 0.01, { stand, want: row.a1 });
+  if (row.size === "soic-8" || row.size === "htssop-16") await exactTop(label, ran.object, exported, row.a1 + row.a2);
 }
 
 const soic8 = SOIC_SPECS.find((row) => row.size === "soic-8")!;
@@ -419,6 +528,29 @@ function writeSot(row: SotSpec): string {
   return `${name}.kicad_mod`;
 }
 
+/** The export box is rounded to 0.01 mm. The body and the pin-1 dot are read from their solids, so 0.001 mm can see a dot stacked on the top. */
+async function exactTop(label: string, root: unknown, exported: Record<string, unknown>, wantTop: number) {
+  const saved = await call("project_save", { name: `${label}.lime` });
+  const project = saved.ok === true ? JSON.parse(readFileSync(join(workspace, `${label}.lime`), "utf8")) as { objects?: { id?: string; frame?: string; modelPose?: { t?: number[] } }[] } : {};
+  const poseOf = new Map((project.objects ?? []).map((obj) => [obj.id, obj]));
+  const written = (Array.isArray(exported.parts) ? exported.parts : []) as { object?: string; name?: string }[];
+  let top = Number.NEGATIVE_INFINITY;
+  for (const part of written) {
+    if ((part.name !== "Body" && part.name !== "Pin 1 mark") || !part.object) continue;
+    const described = await call("model_describe", { object: part.object, limit: 0 });
+    const local = (described.bounds as { max?: number[] } | undefined)?.max?.[2];
+    if (typeof local !== "number") { top = Number.NaN; break; }
+    const pose = poseOf.get(part.object);
+    const lifted = described.frame === "part" ? (pose?.modelPose?.t?.[2] ?? 0) + local : local;
+    top = Math.max(top, lifted);
+  }
+  check(`${label}: the box top is A1 + A2 within 0.001 mm`, Number.isFinite(top) && Math.abs(top - wantTop) <= 0.001, { top, wantTop, export: exported.bboxMm });
+  const overlap = await call("model_check", { object: root, interference: true, exact: true });
+  const pairs = (overlap.pairs ?? []) as { names?: string[]; verdict?: string; nested?: boolean }[];
+  const intoBody = pairs.filter((pair) => (pair.names ?? []).includes("Body") && (pair.verdict === "crossing" || pair.nested === true));
+  check(`${label}: no solid overlaps the body`, overlap.ok === true && intoBody.length === 0, { reason: overlap.reason, intoBody });
+}
+
 async function sot(label: string, row: SotSpec, file: string) {
   const ran = await call("recipe_run", { plugin: SOT23, params: { size: row.size, footprint: file } });
   const report = (ran.kicad ?? {}) as Report;
@@ -432,6 +564,7 @@ async function sot(label: string, row: SotSpec, file: string) {
   check(`${label}: the box is E × D × A within 0.1 mm`, within(box, [row.e, row.d, row.a]), { box: exported.bboxMm, size: box, want: [row.e, row.d, row.a] });
   const stand = report.standoffMm;
   check(`${label}: standoff is within 0.01 mm of A1`, typeof stand === "number" && Math.abs(stand - row.a1) <= 0.01, { stand, want: row.a1 });
+  if (row.size === "sot-23-5") await exactTop(label, ran.object, exported, row.a1 + row.a2);
 }
 
 const sot5 = SOT_SPECS.find((row) => row.size === "sot-23-5")!;

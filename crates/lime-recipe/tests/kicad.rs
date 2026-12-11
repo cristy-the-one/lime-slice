@@ -1196,13 +1196,61 @@ fn the_exposed_pad_slab_and_the_pin_1_dot() {
         .is_err()
     );
     assert!(plan_exposed_pad(&ExposedPad { h: 0.0, ..ep }).is_err());
-    // Default dot on a 3 × 3 body: 0.75 mm, 0.75 in from the top-left corner.
+    // Default dot on a 3 × 3 body: 0.75 mm, 0.75 in from the top-left corner. The disc's top is the body's top:
+    // its seat is 0.01 mm under that face, and the pocket the body cuts is that square.
     let (dot, target) = plan_pin1_mark(&Pin1Mark::new(), 3.0, 3.0, 0.9)
         .unwrap()
         .unwrap();
     assert_eq!(dot.name, "Pin 1 mark");
     assert_eq!(dot.solid, Solid::Disc(0.375, 0.01));
-    assert_eq!(target.at, [-0.75, 0.75, 0.9]);
+    assert_eq!(target.at, [-0.75, 0.75, 0.9 - 0.01]);
+    assert_eq!(
+        dot.pocket,
+        Some(Cuboid::new([-0.375, -0.375, 0.0], [0.375, 0.375, 0.01]))
+    );
+    let seated = pin1_pocket(&Pin1Mark::new(), 3.0, 3.0, 0.9)
+        .unwrap()
+        .unwrap();
+    assert!(
+        near(seated.lo[2], 0.9 - 0.01, 1e-12) && seated.hi[2] > 0.9,
+        "{seated:?}"
+    );
+    assert!(
+        near(seated.hi[2] - 0.9, PIN1_CUT_PAST_MM, 1e-12),
+        "{seated:?}"
+    );
+    assert!(
+        near(seated.lo[0], -1.125, 1e-12)
+            && near(seated.hi[0], -0.375, 1e-12)
+            && near(seated.lo[1], 0.375, 1e-12)
+            && near(seated.hi[1], 1.125, 1e-12),
+        "{seated:?}"
+    );
+    let with_dot = plan_moulded_body(&MouldedBody {
+        d: 3.0,
+        e1: 3.0,
+        a1: 0.0,
+        a2: 0.9,
+        a: 0.9,
+        pockets: vec![seated.clone()],
+        role: Role::EpoxyBlack,
+    })
+    .unwrap();
+    assert_eq!(with_dot.cuts.len(), 1);
+    assert_eq!(
+        plan_pin1_mark(
+            &Pin1Mark {
+                inset: 0.1,
+                dia: 0.4,
+                ..Pin1Mark::new()
+            },
+            3.0,
+            3.0,
+            0.9
+        )
+        .unwrap_err(),
+        "The pin-1 dot (0.4 mm) hangs off the body's top edge when its centre is 0.1 mm in."
+    );
     assert_eq!(
         plan_pin1_mark(
             &Pin1Mark {
