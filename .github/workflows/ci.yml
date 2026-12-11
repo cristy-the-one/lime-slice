@@ -453,6 +453,8 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-blocks-occt.test.ts
           # Epson FA-128 from the blocks alone (no family): typed pads, the KiCad check, the box, and the MCP call count.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/fa128-occt.test.ts
+          # Chip family: 0603 resistor, 1206 capacitor and an 0805 inductor on real Open CASCADE, plus the 2010 refusal. The full size sweep is the nightly Platforms job.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-parts-occt.test.ts
           # The frame section calls findLust. This job already fetches lust, and the rest of the test needs real OCCT, so the flag stays on this line instead of the Linux lust list.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/pose-export.test.ts
           # Spring milestone 6 (docs/plan-spring.md): the valve-spring sample under lust and rustc sends the fixture's calls, O8 on seats, and the fixture's animation on real OCCT has no crossing and keeps the spring above its minimum working length.
@@ -1258,6 +1260,7 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/nothing-silent.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/clock-couple.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/clock-parts.test.ts
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-parts.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/graham-port.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-followups.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-checkpoint.test.ts
@@ -1379,6 +1382,15 @@ jobs:
           $lust = bash tools/lust/install.sh "$env:RUNNER_TEMP/lust" | Select-Object -Last 1
           if ($LASTEXITCODE -ne 0) { throw "tools/lust/install.sh failed" }
           Add-Content -Path $env:GITHUB_ENV -Value "LIME_LUST=$lust"
+
+      # Chip R/C, every EIA size. Pull requests run three footprints in the Linux Open CASCADE job; this sweep is the nightly Platforms run.
+      - name: Chip R/C size sweep
+        if: needs.changes.outputs.full == 'true'
+        timeout-minutes: 20
+        env:
+          LIME_RECIPE_REQUIRED: "1"
+          LIME_KICAD_SWEEP: "1"
+        run: node --experimental-strip-types mcp/kicad-parts-sweep.test.ts
 
       # A recipe's own sin, cos, exp, ln...: the same bits under lust and rustc (the UCRT's, on Windows).
       - name: Recipe float maths, lust against rustc
@@ -1554,6 +1566,15 @@ jobs:
       - name: Fetch lust
         timeout-minutes: 5
         run: echo "LIME_LUST=$(tools/lust/install.sh "$RUNNER_TEMP/lust")" >> "$GITHUB_ENV"
+
+      # Chip R/C, every EIA size. Pull requests run three footprints in the Linux Open CASCADE job; this sweep is the nightly Platforms run.
+      - name: Chip R/C size sweep
+        if: needs.changes.outputs.full == 'true'
+        timeout-minutes: 20
+        env:
+          LIME_RECIPE_REQUIRED: "1"
+          LIME_KICAD_SWEEP: "1"
+        run: node --experimental-strip-types mcp/kicad-parts-sweep.test.ts
 
       # The Intel dmg stages this package on the arm64 release runner (release.yml, LUST_TARGET). No installer is built.
       # lipo and file must say x86_64, and the staged binary must print the version tools/lust/LUST_VERSION pins.

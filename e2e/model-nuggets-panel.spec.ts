@@ -1,8 +1,16 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { SHIPPED_PLUGINS } from "../src/plugins/library.ts";
 import { answerSheet, askSheet } from "./ask-sheet";
 import { pluginProject } from "./plugin-fixture";
 import { scriptedLibrary, scriptedRunner } from "./plugins-scripted";
+
+/**
+ * stud-row, corner-notch and bolt-flange: the current plugins `scriptedLibrary` gives this spec. A `.vN` file is an
+ * older version, not another plugin. The built-ins are whatever ships (`SHIPPED_PLUGINS`), so a new family is counted
+ * without editing this spec.
+ */
+const PLUGIN_COUNT = 3 + SHIPPED_PLUGINS.length;
 
 /**
  * --- Nuggets in the window (docs/plan-recipe-ingredients.md I9–I16). The Plugins panel lists every kind the library
@@ -38,7 +46,7 @@ test("the panel lists every kind of nugget, filters by kind, searches them all, 
 
   // All: each kind with its count, plugins first, then ingredients, presets and lessons.
   const chips = card(page).locator(".pp-kind");
-  await expect(chips).toHaveText(["All", "Plugins 8", "Ingredients 1", "Presets 1", "Lessons 2"]);
+  await expect(chips).toHaveText(["All", `Plugins ${PLUGIN_COUNT}`, "Ingredients 1", "Presets 1", "Lessons 2"]);
   await expect(card(page).locator('.pp-kind[data-kind="all"]')).toHaveAttribute("aria-pressed", "true");
   await expect(card(page).locator(".pp-section-title")).toHaveText(["Your plugins", "Built in", "Ingredients", "Presets", "Lessons"]);
   await page.screenshot({ path: `${shots}/all.png` });
