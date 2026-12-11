@@ -199,7 +199,7 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
 // body 3 × 3 × 0.85 standing on z = 0 over all of them.
 {
   const qfn = readFootprint(fixture("QFN_Lime_16_3x3_EP.kicad_mod")) as KicadFootprint;
-  const qfnModel = (opts: { names?: "pins" | "none"; nudge?: { pad: string; dy: number }; bodyZ?: number } = {}): KicadMember[] => {
+  const qfnModel = (opts: { names?: "pins" | "none" | "pin1"; nudge?: { pad: string; dy: number }; bodyZ?: number } = {}): KicadMember[] => {
     const member = (i: number, name: string, tri: number[], colour: string): KicadMember => {
       const positions = new Float32Array(tri);
       return { object: `obj_${i}`, name, positions, bboxMm: posedBounds(positions, IDENTITY_POSE), colour, colourFrom: "part" };
@@ -208,7 +208,7 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
       const xs = pad.corners.map((c) => c[0]);
       const ys = pad.corners.map((c) => c[1]);
       const dy = opts.nudge?.pad === pad.number ? opts.nudge.dy : 0;
-      const name = opts.names === "none" ? (pad.number === "17" ? "EP" : `Terminal ${pad.number}`) : pad.number === "17" ? "Pad 17" : `Pin ${pad.number}`;
+      const name = opts.names === "none" || (opts.names === "pin1" && pad.number !== "1") ? (pad.number === "17" ? "EP" : `Terminal ${pad.number}`) : pad.number === "17" ? "Pad 17" : `Pin ${pad.number}`;
       return member(i + 1, name, box([Math.min(...xs) + 0.03, Math.min(...ys) + 0.03 + dy, 0], [Math.max(...xs) - 0.03, Math.max(...ys) - 0.03 + dy, 0.2]), "#c0c0c0");
     });
     return [member(0, "Body", box([-1.5, -1.5, opts.bodyZ ?? 0], [1.5, 1.5, 0.85]), "#1c1c1e"), ...terminals];
@@ -237,6 +237,18 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   assert.equal(u.pads.ok, false);
   assert.ok((u.pads.bridges as { part: string }[]).some((row) => row.part === "Body"), JSON.stringify(u.pads));
   assert.match(String(unnamed.reply.verdict), /; leads by height\.$/, String(unnamed.reply.verdict));
+
+  // Only Pin 1 named, on a body raised 0.02 mm: the names do not cover the pads, so the leads are found by height as
+  // they were before leads by name, the model passes, and the verdict says why.
+  const some = runQfn(qfnModel({ names: "pin1", bodyZ: 0.02 }));
+  const s1 = some.reply as Reply;
+  assert.ok(some.passed, JSON.stringify(some.reply, null, 1));
+  assert.equal(s1.seating.leadsFrom, "height");
+  assert.equal(s1.seating.leadsFromWhy, "1 of 17 pads has a part named after it");
+  assert.equal((s1.seating.leads as string[]).length, 17);
+  assert.ok(!(s1.seating.leads as string[]).includes("Body"));
+  assert.equal(some.reply.standoffMm, 0.02);
+  assert.match(String(some.reply.verdict), /; standoff 0\.02 mm; leads by height \(1 of 17 pads has a part named after it\)\.$/, String(some.reply.verdict));
 
   // (c) A named lead off its pad still fails: Pin 3 moved half a pitch, between pads 2 and 3.
   const off = runQfn(qfnModel({ nudge: { pad: "3", dy: 0.25 } }));

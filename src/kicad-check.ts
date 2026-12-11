@@ -7,7 +7,7 @@
  * Checks, as the plan letters them:
  *   (a) units are millimetres;
  *   (b) the seating plane: an SMD part's leads stand on z = 0, a THT part's go below it and nothing else does;
- *   the leads are the parts named after pads (Pin N, Lead N, Pad N) when any is, else they are found by height;
+ *   the leads are the parts named after pads (Pin N, Lead N, Pad N) when they cover every pad, else found by height;
  *   (c) a lead on every pad (needs pads);
  *   (d) the origin is the footprint anchor, with the turn and move that fixes a mismatch (a verdict needs pads);
  *   (e) every part has its own colour, none on the palette;
@@ -369,12 +369,18 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
   const units = { ok: true, units: "mm" };
   rows.push({ check: "a", ok: true, text: "Units: millimetres, as KiCad wants them (a written file's units are in the export reply and file_inspect)." });
 
-  // --- Which parts are leads. By name, when any part is named after a pad: those parts and no others, so a body flush
-  // with its terminals (a QFN at A1 = 0) is no lead. Else by height. With pads: the parts whose lowest section stands on
-  // a pad (SMD) or that reach below the board inside a hole (THT). Without: SMD, the parts on the seating plane; THT,
-  // the parts below z = 0.
+  // --- Which parts are leads. By name, when the parts named after pads cover every numbered lead pad (the exposed pad
+  // too): those parts and no others, so a body flush with its terminals (a QFN at A1 = 0) is no lead. Else by height, so
+  // a model that names only some of its leads (Pin 1 alone, a vendor file) is judged as before. With pads: the parts
+  // whose lowest section stands on a pad (SMD) or that reach below the board inside a hole (THT). Without: SMD, the parts
+  // on the seating plane; THT, the parts below z = 0.
   const named = members.flatMap((member, m) => (boxes[m] && padNamed(member.name) !== null ? [m] : []));
-  const byName = named.length > 0;
+  const namesSaid = new Set(named.map((m) => padNamed(members[m]!.name)!.toLowerCase()));
+  const numberedPads = leadPads.filter((pad) => pad.number.trim() !== "");
+  const namedPads = numberedPads.filter((pad) => namesSaid.has(pad.number.toLowerCase())).length;
+  const byName = named.length > 0 && numberedPads.length > 0 && namedPads === numberedPads.length;
+  // Why parts named after pads did not make the leads, when some are.
+  const notByName = named.length && !byName ? (numberedPads.length ? `${namedPads} of ${plural(numberedPads.length, "pad")} ${namedPads === 1 ? "has a part" : "have a part"} named after ${namedPads === 1 ? "it" : "them"}` : "no pads to match the names against") : null;
   const bottomFeet = members.map((member, m) => {
     const box = boxes[m];
     if (!box) return [] as Foot[];
@@ -434,7 +440,7 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
       ? `${[...new Set(underBoard.map((row) => name(row.m)))].join(", ")} ${underBoard.length === 1 ? "goes" : "go"} below the board's top away from every hole, at ${underBoard.map((row) => fpSaid(row.at)).join(", ")} in the footprint's numbers.`
       : `The leads go below the board's top to z = ${mmSaid(Math.min(...below.map((m) => boxes[m]!.min[2])))} mm, and nothing else does (R7).`;
   }
-  const seating = { ok: seatingOk, leadsFrom: byName ? "name" : "height", minZMm: facts.minZMm, onMinZ: facts.onMinZ, ...(havePads || tht ? { leads: leads.map(name), leadsMinZMm: r2(leadMinZ) } : {}), text: seatingText };
+  const seating = { ok: seatingOk, leadsFrom: byName ? "name" : "height", ...(notByName ? { leadsFromWhy: notByName } : {}), minZMm: facts.minZMm, onMinZ: facts.onMinZ, ...(havePads || tht ? { leads: leads.map(name), leadsMinZMm: r2(leadMinZ) } : {}), text: seatingText };
   rows.push({ check: "b", ok: seatingOk, text: seatingText });
 
   // --- (c) a lead on every pad.
@@ -612,7 +618,7 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
   const pinsOk = pinRows.every((row) => row.ok !== false);
 
   // --- The verdict.
-  const leadsSaid = byName ? `leads by name: ${plural(named.length, "part")} named after pads` : "leads by height";
+  const leadsSaid = byName ? `leads by name: ${plural(named.length, "part")} named after pads` : `leads by height${notByName ? ` (${notByName})` : ""}`;
   const checked = ["a", "b", ...(havePads ? ["c", "d"] : []), "e", ...(footprint ? ["f", "g"] : []), "standoff", ...(havePads ? ["pin1"] : [])];
   const passed = seatingOk && padsOk && originReply.ok !== false && coloursReply.ok && (courtyardReply?.ok !== false) && pinsOk;
   const source = footprint ? `footprint ${input.footprintFile ?? footprint.name}` : havePads ? `${plural(pads.length, "typed pad")}` : "no footprint";
