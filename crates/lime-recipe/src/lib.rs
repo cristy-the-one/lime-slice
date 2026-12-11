@@ -510,8 +510,9 @@ pub struct Part {
 /// the checks (`check_quad_counts`, `check_row`, `check_exposed_pad`, `check_heights`, `check_chip`, `check_gull_wing`,
 /// `check_feet`, `match_pads`), which return `Ok` or the refusal sentence, and the block plans (`plan_chip_body`,
 /// `plan_moulded_body`, `plan_exposed_pad`, `plan_end_cap`, `plan_no_lead_pad`, `plan_gull_wing`, `plan_pin1_mark`).
-/// A plan is the box or profile and the datums; it calls nothing, so lust and rustc agree. The session wrappers,
-/// `attach` and `fit_to_footprint` are the next level.
+/// A plan is the box or profile and the datums; it calls nothing, so lust and rustc agree. The session wrappers
+/// build them: `chip_body` (and its overcoat), `moulded_body`, `exposed_pad`, `end_cap`, `no_lead_pad`,
+/// `gull_wing`, `pin1_mark`, `attach`, `terminal_pockets` and `fit_to_footprint`.
 pub const API: (u32, u32) = (1, 28);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
@@ -8514,7 +8515,7 @@ D {:?}", sampled_area(&d, [0.0, 0.0], [12.0, 12.0], 240), d.area(), a, b, d);
 /// frame: R8 (footprint y down, model y up) was applied once, by the host's reader; `fp` keeps a pad's footprint
 /// numbers for the sentences a person reads.
 pub mod kicad {
-    use super::{Json, Part, geom2d};
+    use super::{Json, Part, Refusal, Session, geom2d, ops};
 
     /// A point in mm.
     pub type XY = [f64; 2];
@@ -10162,14 +10163,17 @@ pub mod kicad {
         pub w: f64,
         pub t: f64,
         pub band: f64,
-        /// The body is smaller than the caps by this on each of ±Y and the top, so the caps read as caps.
+        /// The body is smaller than the caps by this on ±Y, the top and the bottom, so the caps read as caps and
+        /// they, not the body, touch the board.
         pub inset: f64,
         /// A resistor's overcoat; above 0 adds the part "Overcoat" in `OvercoatBlack`, the top of the body's height.
         pub top_coat: f64,
         pub role: Role,
     }
 
-    /// The chip body, and its overcoat when `top_coat` is above 0. Datums `end_w` (q 2), `end_e` (q 0), `top`.
+    /// The chip body, and its overcoat when `top_coat` is above 0. The body stands `inset` above z 0 (recessed on
+    /// the bottom as well as ±Y and the top). Datums `end_w` (q 2) and `end_e` (q 0) stay on the seating plane, where
+    /// the caps mount, and `top` is the body's top.
     pub fn plan_chip_body(p: &ChipBody) -> Result<(Plan, Option<Plan>), String> {
         check_chip(p.l, p.w, p.t, p.band)?;
         if p.inset < 0.0 || p.inset >= 0.25 * p.w.min(p.t) {
@@ -10180,11 +10184,12 @@ pub mod kicad {
             ));
         }
         let top = p.t - p.inset;
-        if p.top_coat < 0.0 || p.top_coat >= top {
+        let bottom = p.inset;
+        if p.top_coat < 0.0 || bottom + p.top_coat >= top {
             return Err(format!(
                 "The top coat ({} mm) is as thick as the body ({} mm) or more.",
                 mm(p.top_coat),
-                mm(top)
+                mm(top - bottom)
             ));
         }
         let half = 0.5 * p.l - p.band;
@@ -10197,7 +10202,10 @@ pub mod kicad {
         let body = Plan {
             name: "Body".to_string(),
             role: p.role,
-            solid: Solid::Cuboid(Cuboid::new([-half, -hw, 0.0], [half, hw, top - p.top_coat])),
+            solid: Solid::Cuboid(Cuboid::new(
+                [-half, -hw, bottom],
+                [half, hw, top - p.top_coat],
+            )),
             cuts: Vec::new(),
             datums,
             pocket: None,
@@ -10539,6 +10547,530 @@ pub mod kicad {
         )))
     }
 
+    // --- L2: the plans above, built. A run calls `s.mesh_at_end()` once, builds the body first (and `set_origin` on
+    // it before anything is attached), attaches every lead to that body, and ends with `s.done(&body)`.
+
+    /// The body a `fit_to_footprint` places leads on: its box, the tip-to-tip span (the body's own for a chip or a
+    /// no-lead part), the standoff and body thickness, and the pitch (`0` skips the pitch check).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Package {
+        pub body: BodyBox,
+        /// Tip-to-tip along X and along Y (E and D).
+        pub span: XY,
+        pub a1: f64,
+        pub a2: f64,
+        pub pitch: f64,
+    }
+
+    fn block_word(datums: &[Datum]) -> &'static str {
+        for d in datums.iter() {
+            if d.name == "body_exit" {
+                return "gull_wing";
+            }
+            if d.name == "inner" {
+                return "end_cap";
+            }
+            if d.name == "outer" {
+                return "no_lead_pad";
+            }
+            if d.name == "end_w" {
+                return "chip_body";
+            }
+            if d.name == "edge_w" || d.name == "pin1_corner" {
+                return "moulded_body";
+            }
+        }
+        "block"
+    }
+
+    fn shifted(p: [f64; 3]) -> bool {
+        p[0].abs() > 1e-9 || p[1].abs() > 1e-9 || p[2].abs() > 1e-9
+    }
+
+    /// Where `set_origin` puts a box that was built centred on X and Y and standing on z 0, so it lands on `c`.
+    fn origin_of(c: &Cuboid) -> [f64; 3] {
+        let size = c.size();
+        [
+            -(c.lo[0] + 0.5 * size[0]),
+            -(c.lo[1] + 0.5 * size[1]),
+            -c.lo[2],
+        ]
+    }
+
+    fn half_of(body: &BodyBox, side: Side) -> f64 {
+        match side {
+            Side::W | Side::E => 0.5 * body.dx,
+            Side::S | Side::N => 0.5 * body.dy,
+            Side::Under => 0.0,
+        }
+    }
+
+    /// `(span, body)` on the site's axis: E and E1 on X, D and D1 on Y.
+    fn axis_of(package: &Package, side: Side) -> (f64, f64) {
+        match side {
+            Side::W | Side::E => (package.span[0], package.body.dx),
+            _ => (package.span[1], package.body.dy),
+        }
+    }
+
+    /// The datum name a lead mounts by, and the target it mounts on.
+    fn mount_of(lead: &Lead, site: &Site, package: &Package) -> (&'static str, Datum) {
+        let half = half_of(&package.body, site.side);
+        let (word, edge, z) = match lead {
+            Lead::EndCap(p) => ("inner", half - p.band, 0.0),
+            Lead::NoLead(p) => ("outer", half - p.pullback, 0.0),
+            Lead::GullWing(p) => {
+                let z = if p.z_exit > 0.0 {
+                    p.z_exit
+                } else {
+                    package.a1 + 0.5 * package.a2
+                };
+                ("body_exit", half, z)
+            }
+        };
+        (word, lead_target(site, edge, z))
+    }
+
+    #[track_caller]
+    fn born(s: &mut Session, primitive: Json, name: &str, role: Role) -> Result<Part, Refusal> {
+        s.solid_new(primitive.set("name", name).set("colour", role.hex()))
+    }
+
+    /// A box in one `solid_new`: `centre` moves it off the default (centred, standing on z 0) when the plan asks.
+    fn placed_box(c: &Cuboid) -> Json {
+        let size = c.size();
+        let centre = c.centre();
+        let at = [centre[0], centre[1], centre[2] - 0.5 * size[2]];
+        let prim = ops::cuboid(size[0], size[1], size[2]);
+        if shifted(at) {
+            prim.set("centre", centre)
+        } else {
+            prim
+        }
+    }
+
+    fn cut_of(c: &Cuboid) -> Json {
+        let size = c.size();
+        ops::boolean_corner("cut", ops::cuboid(size[0], size[1], size[2]), c.lo)
+    }
+
+    #[track_caller]
+    fn cut_batch(s: &mut Session, part: &Part, cuts: &[Cuboid]) -> Result<(), Refusal> {
+        if cuts.is_empty() {
+            return Ok(());
+        }
+        let mut batch = Vec::new();
+        for c in cuts.iter() {
+            batch.push(cut_of(c));
+        }
+        let done = s.apply_many(part, "cut", batch)?;
+        if done.failures.is_empty() {
+            Ok(())
+        } else {
+            s.refuse(&done.failures[0].1);
+        }
+    }
+
+    /// One solid from a plan, named and coloured in that `solid_new`. A profile is a box over it, then one extrude
+    /// common on the XZ plane (the lead's thickness centred on y 0). Pockets are not cut here.
+    #[track_caller]
+    fn realize(s: &mut Session, plan: &Plan) -> Result<Block, Refusal> {
+        let part = match &plan.solid {
+            Solid::Cuboid(c) => born(s, placed_box(c), &plan.name, plan.role)?,
+            Solid::Disc(radius, height) => {
+                born(s, ops::cylinder(*radius, *height), &plan.name, plan.role)?
+            }
+            Solid::Profile(pts, width) => {
+                let mut x0 = f64::INFINITY;
+                let mut x1 = f64::NEG_INFINITY;
+                let mut z0 = f64::INFINITY;
+                let mut z1 = f64::NEG_INFINITY;
+                for p in pts.iter() {
+                    x0 = x0.min(p[0]);
+                    x1 = x1.max(p[0]);
+                    z0 = z0.min(p[1]);
+                    z1 = z1.max(p[1]);
+                }
+                let margin = 1.0;
+                let centre = [0.5 * (x0 + x1), 0.0, 0.5 * (z0 + z1)];
+                let stock = ops::cuboid(
+                    x1 - x0 + 2.0 * margin,
+                    width + 2.0 * margin,
+                    z1 - z0 + 2.0 * margin,
+                )
+                .set("centre", centre);
+                let part = born(s, stock, &plan.name, plan.role)?;
+                let mut profile = Vec::new();
+                for p in pts.iter() {
+                    profile.push(Json::arr(vec![p[0], p[1], p[2]]));
+                }
+                // `apply_now` is not `Session::apply`, so dropping its reply is not an unread mark.
+                s.apply_now(
+                    &part,
+                    Json::obj()
+                        .set("kind", "extrude")
+                        .set("op", "common")
+                        .set("origin", [0.0, 0.5 * width, 0.0])
+                        .set("plane", "XZ")
+                        .set("depth", *width)
+                        .set("profile", Json::arr(profile)),
+                )?;
+                part
+            }
+        };
+        Ok(Block {
+            part,
+            datums: plan.datums.clone(),
+        })
+    }
+
+    /// The chip's centre body, and its overcoat when `top_coat` is above 0, attached on the body.
+    #[track_caller]
+    pub fn chip_body(s: &mut Session, p: &ChipBody) -> Result<(Block, Option<Block>), Refusal> {
+        let (body, coat) = match plan_chip_body(p) {
+            Ok(v) => v,
+            Err(why) => s.refuse(&why),
+        };
+        let body = realize(s, &body)?;
+        let coat = match coat {
+            Some(plan) => {
+                // The coat is already in the body's frame (its own box sits on the body), and its plan has no datum,
+                // so it is attached at the origin rather than by a named point.
+                let block = realize(s, &plan)?;
+                s.attach(&block.part, &body.part, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0])?;
+                Some(block)
+            }
+            None => None,
+        };
+        Ok((body, coat))
+    }
+
+    /// The moulded body, the root: the box standing on z 0, then `set_origin` up to the standoff, then every pocket
+    /// in one cut.
+    #[track_caller]
+    pub fn moulded_body(s: &mut Session, p: &MouldedBody) -> Result<Block, Refusal> {
+        let plan = match plan_moulded_body(p) {
+            Ok(v) => v,
+            Err(why) => s.refuse(&why),
+        };
+        let shape = match &plan.solid {
+            Solid::Cuboid(c) => c,
+            _ => s.refuse("A moulded body is a box."),
+        };
+        let size = shape.size();
+        let part = born(
+            s,
+            ops::cuboid(size[0], size[1], size[2]),
+            &plan.name,
+            plan.role,
+        )?;
+        let shift = origin_of(shape);
+        if shifted(shift) {
+            // `apply_now` is not `Session::apply`, so dropping its reply is not an unread mark.
+            s.apply_now(&part, ops::set_origin(shift, [0.0, 0.0, 0.0]))?;
+        }
+        cut_batch(s, &part, &plan.cuts)?;
+        Ok(Block {
+            part,
+            datums: plan.datums,
+        })
+    }
+
+    /// The exposed-pad slab, named "Pin <number>", in its own frame. Mount `centre` on the footprint's pad.
+    #[track_caller]
+    pub fn exposed_pad(s: &mut Session, p: &ExposedPad) -> Result<Block, Refusal> {
+        let plan = match plan_exposed_pad(p) {
+            Ok(v) => v,
+            Err(why) => s.refuse(&why),
+        };
+        realize(s, &plan)
+    }
+
+    /// One end cap, named `name` ("Pin 1"), in its own frame. Mount `inner` on the body's end.
+    #[track_caller]
+    pub fn end_cap(s: &mut Session, p: &EndCap, name: &str) -> Result<Block, Refusal> {
+        let plan = match plan_end_cap(p, name) {
+            Ok(v) => v,
+            Err(why) => s.refuse(&why),
+        };
+        realize(s, &plan)
+    }
+
+    /// One no-lead terminal, named `name`, in its own frame. `a1` is the standoff and `half` the body's half size on
+    /// this side. Mount `outer` on the body edge.
+    #[track_caller]
+    pub fn no_lead_pad(
+        s: &mut Session,
+        p: &NoLeadPad,
+        name: &str,
+        a1: f64,
+        half: f64,
+    ) -> Result<Block, Refusal> {
+        let plan = match plan_no_lead_pad(p, name, a1, half) {
+            Ok(v) => v,
+            Err(why) => s.refuse(&why),
+        };
+        realize(s, &plan)
+    }
+
+    /// The span one gull-wing lead is checked against: tip-to-tip `span`, the body on that axis, the standoff, the
+    /// body thickness and the pitch (`0` skips the width check).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct GullAxis {
+        pub span: f64,
+        pub body: f64,
+        pub a1: f64,
+        pub a2: f64,
+        pub pitch: f64,
+    }
+
+    /// One gull-wing lead, named `name`: the profile cut from a box, in its own frame. Mount `body_exit` on the body.
+    #[track_caller]
+    pub fn gull_wing(
+        s: &mut Session,
+        p: &GullWing,
+        axis: &GullAxis,
+        name: &str,
+    ) -> Result<Block, Refusal> {
+        let fit = match check_gull_wing(p, axis.span, axis.body, axis.a1, axis.a2, axis.pitch) {
+            Ok(v) => v,
+            Err(why) => s.refuse(&why),
+        };
+        realize(s, &plan_gull_wing(p, &fit, axis.span, axis.body, name))
+    }
+
+    /// The pin-1 dot, named "Pin 1 mark", and the datum its `centre` mounts on. None when the mark is off.
+    #[track_caller]
+    pub fn pin1_mark(
+        s: &mut Session,
+        p: &Pin1Mark,
+        d: f64,
+        e1: f64,
+        top: f64,
+    ) -> Result<Option<(Block, Datum)>, Refusal> {
+        let planned = match plan_pin1_mark(p, d, e1, top) {
+            Ok(v) => v,
+            Err(why) => s.refuse(&why),
+        };
+        match planned {
+            Some((plan, at)) => Ok(Some((realize(s, &plan)?, at))),
+            None => Ok(None),
+        }
+    }
+
+    /// Puts `child`'s datum on `target` (a point in the parent's frame). A datum the block lacks is refused with the
+    /// names it has.
+    #[track_caller]
+    pub fn attach(
+        s: &mut Session,
+        child: &Block,
+        datum: &str,
+        parent: &Part,
+        target: &Datum,
+    ) -> Result<Json, Refusal> {
+        let found = match child.datum(datum) {
+            Some(d) => d,
+            None => s.refuse(&missing_datum(
+                block_word(&child.datums),
+                &child.datums,
+                datum,
+            )),
+        };
+        let (at, turn) = mount(found, target);
+        s.attach(&child.part, parent, at, turn)
+    }
+
+    /// The pockets cut from a moulded body, in the model frame: one per no-lead terminal, and the exposed pad's when
+    /// `ep` is given. It matches the footprint (`match_pads`) and cuts at those sites, the pad's lateral position, so
+    /// a pad that sits within the tolerance of its site and the terminal share one place. Pure, so the body can be
+    /// built with them before any lead exists.
+    pub fn terminal_pockets(
+        fp: &Footprint,
+        sites: &[Site],
+        pitch: f64,
+        lead: &Lead,
+        body: &BodyBox,
+        a1: f64,
+        ep: Option<&ExposedPad>,
+    ) -> Result<Vec<Cuboid>, String> {
+        let fit = match_pads(fp, body, sites, pitch)?;
+        let package = Package {
+            body: *body,
+            span: [body.dx, body.dy],
+            a1,
+            a2: 0.0,
+            pitch: 0.0,
+        };
+        let mut out = Vec::new();
+        for site in fit.sites.iter() {
+            if site.side == Side::Under {
+                return Err(format!(
+                    "Pin {} sits under the body; place it from its own site and check it with foot_on_pad.",
+                    site.number
+                ));
+            }
+            let pocket = match lead {
+                Lead::NoLead(p) => {
+                    let plan = plan_no_lead_pad(p, &site.name, a1, half_of(body, site.side))?;
+                    plan.pocket
+                }
+                Lead::EndCap(_) | Lead::GullWing(_) => None,
+            };
+            if let Some(pocket) = pocket {
+                let (word, target) = mount_of(lead, site, &package);
+                let child = Datum::new(word, [0.0, 0.0, 0.0], 0);
+                let (at, turn) = mount(&child, &target);
+                out.push(pocket.placed(at, turn));
+            }
+        }
+        if let Some(p) = ep {
+            let plan = plan_exposed_pad(p)?;
+            if let Some(pocket) = plan.pocket {
+                out.push(pocket);
+            }
+        }
+        Ok(out)
+    }
+
+    /// One lead per signal pad, named "Pin <number>" and attached to `body`, then the exposed-pad slab when `ep` is
+    /// given and the footprint has one. The leads come back in pad order, the slab last.
+    #[track_caller]
+    pub fn fit_to_footprint(
+        s: &mut Session,
+        fp: &Footprint,
+        body: &Block,
+        sites: &[Site],
+        package: &Package,
+        lead: &Lead,
+        ep: Option<&ExposedPad>,
+    ) -> Result<Vec<Block>, Refusal> {
+        let fit = match match_pads(fp, &package.body, sites, package.pitch) {
+            Ok(v) => v,
+            Err(why) => s.refuse(&why),
+        };
+        if let Lead::EndCap(_) = lead {
+            for site in fit.sites.iter() {
+                if site.number == "1" && site.at[0] > PAD_TOL {
+                    s.refuse(
+                        "Pad 1 is on the right; R9 puts pin 1 of a two-terminal part on the left.",
+                    );
+                }
+            }
+        }
+        match (&fit.ep, ep) {
+            (Some(pad), None) => s.refuse(&format!(
+                "The footprint has an exposed pad (pad {}) but this package has none.",
+                pad.number
+            )),
+            (None, Some(_)) => {
+                s.refuse("This package has an exposed pad but the footprint has none.")
+            }
+            (Some(pad), Some(params)) => {
+                if params.number != pad.number {
+                    s.refuse(&format!(
+                        "The exposed pad is pad {} in the footprint; the package names it {}.",
+                        pad.number, params.number
+                    ));
+                }
+                if (params.at[0] - pad.at[0]).abs() > PAD_TOL
+                    || (params.at[1] - pad.at[1]).abs() > PAD_TOL
+                {
+                    s.refuse(&format!(
+                        "The exposed pad is at ({}, {}) in the footprint; the package puts it at ({}, {}).",
+                        mm2(pad.fp[0]),
+                        mm2(pad.fp[1]),
+                        mm2(params.at[0]),
+                        mm2(-params.at[1])
+                    ));
+                }
+            }
+            (None, None) => {}
+        }
+        if let Err(why) = check_feet(&fit, lead, &package.body, package.span) {
+            s.refuse(&why);
+        }
+        // Every lead's plan is checked before the first solid, so a refusal leaves nothing of this call built.
+        for site in fit.sites.iter() {
+            if site.side == Side::Under {
+                s.refuse(&format!(
+                    "Pin {} sits under the body; place it from its own site and check it with foot_on_pad.",
+                    site.number
+                ));
+            }
+            match lead {
+                Lead::EndCap(p) => {
+                    if let Err(why) = plan_end_cap(p, &site.name) {
+                        s.refuse(&why);
+                    }
+                }
+                Lead::NoLead(p) => {
+                    if let Err(why) =
+                        plan_no_lead_pad(p, &site.name, package.a1, half_of(&package.body, site.side))
+                    {
+                        s.refuse(&why);
+                    }
+                }
+                Lead::GullWing(p) => {
+                    let (span, e1) = axis_of(package, site.side);
+                    if let Err(why) =
+                        check_gull_wing(p, span, e1, package.a1, package.a2, package.pitch)
+                    {
+                        s.refuse(&why);
+                    }
+                }
+            }
+        }
+        if let Some(params) = ep {
+            if let Err(why) = plan_exposed_pad(params) {
+                s.refuse(&why);
+            }
+        }
+        let mut made = Vec::new();
+        for site in fit.sites.iter() {
+            if site.side == Side::Under {
+                s.refuse(&format!(
+                    "Pin {} sits under the body; place it from its own site and check it with foot_on_pad.",
+                    site.number
+                ));
+            }
+            let block = match lead {
+                Lead::EndCap(p) => end_cap(s, p, &site.name)?,
+                Lead::NoLead(p) => no_lead_pad(
+                    s,
+                    p,
+                    &site.name,
+                    package.a1,
+                    half_of(&package.body, site.side),
+                )?,
+                Lead::GullWing(p) => {
+                    let (span, e1) = axis_of(package, site.side);
+                    gull_wing(
+                        s,
+                        p,
+                        &GullAxis {
+                            span,
+                            body: e1,
+                            a1: package.a1,
+                            a2: package.a2,
+                            pitch: package.pitch,
+                        },
+                        &site.name,
+                    )?
+                }
+            };
+            let (word, target) = mount_of(lead, site, package);
+            attach(s, &block, word, &body.part, &target)?;
+            made.push(block);
+        }
+        if let Some(params) = ep {
+            let block = exposed_pad(s, params)?;
+            let at = Datum::new("ep", [params.at[0], params.at[1], 0.0], 0);
+            attach(s, &block, "centre", &body.part, &at)?;
+            made.push(block);
+        }
+        Ok(made)
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -10586,6 +11118,110 @@ pub mod kicad {
             let (lo, hi) = f.box_of_pads();
             assert_eq!(lo, [-3.7, -0.8]);
             assert!((hi[0] - 3.34).abs() < 1e-12 && hi[1] == 2.5, "{hi:?}");
+        }
+
+        fn near(a: f64, b: f64) -> bool {
+            (a - b).abs() < 1e-9
+        }
+
+        /// Pads centred on the sites, so `match_pads` keeps those positions.
+        fn footprint_on(sites: &[Site]) -> Footprint {
+            let mut pads = Vec::new();
+            for s in sites.iter() {
+                let (x, y) = (s.at[0], s.at[1]);
+                let (w, h) = (0.3, 0.3);
+                pads.push(Pad {
+                    number: s.number.clone(),
+                    pad_type: PadType::Smd,
+                    shape: "rect".to_string(),
+                    at: [x, y],
+                    fp: [x, -y],
+                    size: [w, h],
+                    angle: 0.0,
+                    corners: vec![
+                        [x - w / 2.0, y + h / 2.0],
+                        [x + w / 2.0, y + h / 2.0],
+                        [x + w / 2.0, y - h / 2.0],
+                        [x - w / 2.0, y - h / 2.0],
+                    ],
+                    radius: None,
+                    drill: None,
+                    hole: None,
+                });
+            }
+            Footprint {
+                name: "pads".to_string(),
+                file: String::new(),
+                sha256: String::new(),
+                bytes: 0,
+                attr: Some(Kind::Smd),
+                kind: Kind::Smd,
+                pads,
+                courtyard: None,
+                models: Vec::new(),
+                warnings: Vec::new(),
+            }
+        }
+
+        #[test]
+        fn qfn16_pockets_fill_the_terminal_seats_and_the_exposed_pad() {
+            let body = BodyBox { dx: 3.0, dy: 3.0 };
+            let sites = quad(4, 4, 0.5, 0.5, 1.425, 1.425);
+            let lead = Lead::NoLead(NoLeadPad::new());
+            let ep = ExposedPad {
+                d2: 1.7,
+                e2: 1.7,
+                h: 0.22,
+                at: [0.0, 0.0],
+                number: "17".to_string(),
+                role: Role::LeadTin,
+            };
+            let pockets =
+                terminal_pockets(&footprint_on(&sites), &sites, 0.5, &lead, &body, 0.02, Some(&ep))
+                    .unwrap();
+            assert_eq!(pockets.len(), 17);
+            let room = Cuboid::new([-1.5, -1.5, 0.0], [1.5, 1.5, 0.90]);
+            for (i, pocket) in pockets.iter().enumerate() {
+                assert!(
+                    room.holds(pocket, 1e-9),
+                    "pocket {i} is outside the body: {pocket:?}"
+                );
+            }
+            // Pin 1 is the top of the west side (y 0.75). Its outer face is the body edge, x -1.5, and it runs
+            // 0.40 mm inward.
+            let pin1 = &pockets[0];
+            assert!(near(pin1.lo[0], -1.5) && near(pin1.hi[0], -1.1), "{pin1:?}");
+            assert!(
+                near(pin1.lo[1], 0.625) && near(pin1.hi[1], 0.875),
+                "{pin1:?}"
+            );
+            assert!(near(pin1.lo[2], 0.0) && near(pin1.hi[2], 0.22), "{pin1:?}");
+            let slab = pockets.last().unwrap();
+            assert!(
+                near(slab.lo[0], -0.85) && near(slab.hi[0], 0.85),
+                "{slab:?}"
+            );
+            assert!(
+                near(slab.lo[1], -0.85) && near(slab.hi[1], 0.85),
+                "{slab:?}"
+            );
+            let chip_sites = dual(1, 1.6, 0.8);
+            let caps = terminal_pockets(
+                &footprint_on(&chip_sites),
+                &chip_sites,
+                1.6,
+                &Lead::EndCap(EndCap {
+                    band: 0.3,
+                    w: 0.8,
+                    t: 0.45,
+                    role: Role::LeadTin,
+                }),
+                &BodyBox { dx: 1.6, dy: 0.8 },
+                0.0,
+                None,
+            )
+            .unwrap();
+            assert!(caps.is_empty());
         }
 
         #[test]

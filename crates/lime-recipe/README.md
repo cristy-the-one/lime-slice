@@ -178,8 +178,18 @@ trig). A `Block` is the part and its datums. `line`, `dual`, `quad`, `grid`, `st
 the sites. `match_pads` fits a footprint's pads to those sites and returns the refusal sentence when it cannot.
 `plan_chip_body`, `plan_moulded_body`, `plan_exposed_pad`, `plan_end_cap`, `plan_no_lead_pad`, `plan_gull_wing` and
 `plan_pin1_mark` return the box or profile, the datums and the pocket, and call nothing: the same bytes under lust
-and rustc. The L2 wrappers that build the solids, `attach` and `fit_to_footprint` are the next level. The corpus
-plugin is `mcp/fixtures/plugins/api-1.28-kicad-geometry.rs`.
+and rustc.
+
+The same names without `plan_` build those solids. Each part is named and coloured in its `solid_new`. `chip_body`
+stands `inset` above the board, so the end caps are what touch it, and it also builds the overcoat when `top_coat`
+is above 0 and attaches it. `moulded_body` is the root: the box stands on z 0, `set_origin` lifts it to the standoff
+before anything is attached, and the pockets are one cut. `terminal_pockets` matches the footprint and lists those
+pockets at the pads, so they are known before the body exists. `attach` puts one
+block's datum on a point in the parent's frame. `fit_to_footprint` puts one lead on each signal pad, named
+`Pin <number>`, and the exposed-pad slab when the footprint has one. A run calls `s.mesh_at_end()` once, builds the
+body first, attaches every lead to it, and ends with `s.done(&body)`. A check that cannot stand is `s.refuse` with
+the plan's sentence. The corpus plugin is `mcp/fixtures/plugins/api-1.28-kicad-geometry.rs`. Family plugins come
+one per PR after this.
 
 ## Provenance (API 1.26)
 

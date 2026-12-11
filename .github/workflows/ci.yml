@@ -449,6 +449,8 @@ jobs:
           node --experimental-strip-types mcp/step-frame-occt.test.ts
           # The KiCad model check (milestone 7): a four-lead switch on a hand-made footprint, right, moved, turned, lifted, uncoloured and past its courtyard; a recipe's //! kicad: header (needs this job's lust).
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-check-occt.test.ts
+          # KiCad blocks (L2): a 0603 chip and a QFN-16 with an exposed pad, built from the blocks and checked, plus one refusal. Prints the QFN-16 call count and build time.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-blocks-occt.test.ts
           # The frame section calls findLust. This job already fetches lust, and the rest of the test needs real OCCT, so the flag stays on this line instead of the Linux lust list.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/pose-export.test.ts
           # Spring milestone 6 (docs/plan-spring.md): the valve-spring sample under lust and rustc sends the fixture's calls, O8 on seats, and the fixture's animation on real OCCT has no crossing and keeps the spring above its minimum working length.
