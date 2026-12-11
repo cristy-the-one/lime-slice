@@ -83,9 +83,12 @@ const fpSaid = (p: XY) => xySaid([p[0], -p[1]]);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The pad a part is named after (`Pin 1`, `Lead 3`, `Pad EP1`…), or null. The leads by name and the pin rows read it. */
-export function padNamed(name: string): string | null {
+export function padNamed(name: string, padIds?: ReadonlySet<string>): string | null {
   const named = /^(?:pin|lead|pad)\s*[-_ ]?\s*([A-Za-z]*\d+[A-Za-z]*)$/i.exec(name.trim());
-  return named ? named[1]! : null;
+  if (named) return named[1]!;
+  // Only accept words when the footprint confirms them. "Pin mark" is usually artwork.
+  const word = /^(?:pin|lead|pad)[\s_-]+([A-Za-z]+)$/i.exec(name.trim())?.[1];
+  return word && padIds?.has(word.toLowerCase()) ? word : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -263,6 +266,11 @@ function commonShift(pairs: readonly PadFoot[]): XY {
   const ys = pairs.map((q) => q.pad[1]);
   const mid: XY = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
   const half: XY = [(Math.max(...xs) - Math.min(...xs)) / 2, (Math.max(...ys) - Math.min(...ys)) / 2];
+  // Corner pads tie on both axes. If only one axis has exactly two rows,
+  // use it for every corner, including a 2+1 package turned through 90 degrees.
+  const twoRows = (axis: 0 | 1) => half[axis] > 1e-9 &&
+    pairs.every(({ pad }) => Math.abs(Math.abs(pad[axis] - mid[axis]) - half[axis]) < 1e-6);
+  const horizontalRows = twoRows(1) && !twoRows(0);
   // Rows 0..3 are W, S, E, N.
   interface Row { n: number; sum: XY; lo: PadFoot | null; hi: PadFoot | null }
   const rows: Row[] = [0, 1, 2, 3].map(() => ({ n: 0, sum: [0, 0], lo: null, hi: null }));
@@ -272,7 +280,7 @@ function commonShift(pairs: readonly PadFoot[]): XY {
     const nx = half[0] > 1e-9 ? Math.abs(dx) / half[0] : 0;
     const ny = half[1] > 1e-9 ? Math.abs(dy) / half[1] : 0;
     if (nx <= 0.25 && ny <= 0.25) continue;
-    const vertical = nx >= ny; // a W or E row runs along Y
+    const vertical = !horizontalRows && nx >= ny; // a W or E row runs along Y
     const slot = vertical ? (dx < 0 ? 0 : 2) : dy < 0 ? 1 : 3;
     const along = (v: PadFoot) => v.pad[vertical ? 1 : 0];
     const row = rows[slot]!;
@@ -332,35 +340,38 @@ const isBridge = (list: readonly number[], pads: readonly KicadPad[]) => new Set
 
 const padArea = (pad: KicadPad) => (pad.radius !== undefined ? Math.PI * pad.radius * pad.radius : pad.size[0] * pad.size[1]);
 
-/**
- * The lead pads as nets: one entry per number, with the pads that carry it. A net holds a foot when its main copper pad
- * (the largest; for a THT part any of its holes) is under a foot, so a via pad smaller than the foot needs none of its own.
+/** Separate physical lands still need separate feet even when electrically common.
+ * On SMD parts, plated vias sharing a surface land's number need no foot of their own.
+ * They may lie outside the exposed pad. Keep them in the bridge and overhang checks.
  */
-function leadNets(match: PadMatch, pads: readonly KicadPad[], tht: boolean): { number: string; pads: number[]; main: number; covered: boolean }[] {
-  const groups = new Map<string, number[]>();
-  pads.forEach((pad, p) => {
-    if (!isLeadPad(pad, tht)) return;
-    const key = netKey(pad, p);
-    groups.set(key, [...(groups.get(key) ?? []), p]);
-  });
-  return [...groups.values()].map((list) => {
-    const main = list.reduce((best, p) => (padArea(pads[p]!) > padArea(pads[best]!) ? p : best), list[0]!);
-    const covered = tht ? list.some((p) => match.byPad[p]!.length >= 1) : match.byPad[main]!.length >= 1;
-    return { number: pads[main]!.number, pads: list, main, covered };
+function requiredLands(pads: readonly KicadPad[], tht: boolean): number[] {
+  const surface = new Set(pads.flatMap((pad, p) => pad.type === "smd" ? [netKey(pad, p)] : []));
+  return pads.flatMap((pad, p) => {
+    if (!isLeadPad(pad, tht)) return [];
+    if (!tht && pad.type === "thru_hole" && surface.has(netKey(pad, p))) return [];
+    return [p];
   });
 }
 
-/** Every net that holds a lead has a foot, no foot spans two nets, and the feet share no shift off their pads. */
-function matchPasses(match: PadMatch, pads: readonly KicadPad[], tht: boolean): boolean {
-  return leadNets(match, pads, tht).every((net) => net.covered)
+function matchPasses(match: PadMatch, pads: readonly KicadPad[], required: readonly number[]): boolean {
+  return required.every((p) => match.byPad[p]!.length > 0)
     && match.byFoot.every((list) => !isBridge(list, pads))
     && Math.hypot(match.shift[0], match.shift[1]) <= SHIFT_TOLERANCE_MM;
 }
 
 /** (d): the turn about Z and the move that put the feet on their pads, or null when none does. */
-function findFix(feet: readonly Foot[], pads: readonly KicadPad[], tht: boolean): { turnDeg: number; move: XY } | null {
-  // One pad per net: a cluster of same-number pads (an exposed pad and its vias) is aimed at by its main pad only.
-  const leadPads = leadNets(matchPads([], pads, tht), pads, tht).map((net) => pads[net.main]!);
+function findFix(feet: readonly Foot[], pads: readonly KicadPad[], tht: boolean, pinIds: readonly (string | null)[]): { turnDeg: number; move: XY } | null {
+  const required = requiredLands(pads, tht);
+  const leadPads = required.map((p) => pads[p]!);
+  const named = pinIds.flatMap((id, member) => id === null ? [] : [member]);
+  const pinMatches = (match: PadMatch) => {
+    const correct = new Set<number>();
+    feet.forEach(({ member }, f) => {
+      const id = pinIds[member]?.toLowerCase();
+      if (id && match.byFoot[f]!.some((p) => isLeadPad(pads[p]!, tht) && pads[p]!.number.toLowerCase() === id)) correct.add(member);
+    });
+    return named.every((member) => correct.has(member));
+  };
   if (!feet.length || !leadPads.length) return null;
   const target = (pad: KicadPad) => (tht && pad.hole ? pad.hole : pad.at);
   const padCentroid: XY = [leadPads.reduce((s, pad) => s + target(pad)[0], 0) / leadPads.length, leadPads.reduce((s, pad) => s + target(pad)[1], 0) / leadPads.length];
@@ -398,8 +409,9 @@ function findFix(feet: readonly Foot[], pads: readonly KicadPad[], tht: boolean)
         const m = matchPads(turned.map((foot) => moveFoot(foot, 0, at)), pads, tht);
         at = [at[0] + m.shift[0], at[1] + m.shift[1]];
       }
-      const m = matchPads(turned.map((foot) => moveFoot(foot, 0, at)), pads, tht);
-      if (matchPasses(m, pads, tht)) found.push({ turnDeg, move: [r3(at[0]), r3(at[1])] });
+      const rounded: XY = [r3(at[0]), r3(at[1])];
+      const m = matchPads(turned.map((foot) => moveFoot(foot, 0, rounded)), pads, tht);
+      if (matchPasses(m, pads, required) && pinMatches(m)) found.push({ turnDeg, move: rounded });
     }
   }
   if (!found.length) return null;
@@ -459,8 +471,10 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
   // a model that names only some of its leads (Pin 1 alone, a vendor file) is judged as before. With pads: the parts
   // whose lowest section stands on a pad (SMD) or that reach below the board inside a hole (THT). Without: SMD, the parts
   // on the seating plane; THT, the parts below z = 0.
-  const named = members.flatMap((member, m) => (boxes[m] && padNamed(member.name) !== null ? [m] : []));
-  const namesSaid = new Set(named.map((m) => padNamed(members[m]!.name)!.toLowerCase()));
+  const padIds = new Set(pads.map((pad) => pad.number.toLowerCase()));
+  const pinIds = members.map((member) => padNamed(member.name, padIds));
+  const named = pinIds.flatMap((id, m) => (boxes[m] && id !== null ? [m] : []));
+  const namesSaid = new Set(named.map((m) => pinIds[m]!.toLowerCase()));
   const numberedPads = leadPads.filter((pad, i) => pad.number.trim() !== "" && leadPads.findIndex((other) => other.number === pad.number) === i);
   const namedPads = numberedPads.filter((pad) => namesSaid.has(pad.number.toLowerCase())).length;
   const byName = named.length > 0 && numberedPads.length > 0 && namedPads === numberedPads.length;
@@ -556,16 +570,16 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
         ...(overhang !== null ? { overhangMm: r2(overhang) } : {}),
       };
     });
-    const nets = leadNets(match, pads, tht);
-    const noFoot = nets.filter((net) => !net.covered).map((net) => net.number);
+    const required = requiredLands(pads, tht);
+    const noFoot = required.filter((p) => !match.byPad[p]!.length).map((p) => pads[p]!.number);
     const bridges = match.byFoot.flatMap((list, f) => (isBridge(list, pads) ? [{ part: name(feet[f]!.member), pads: padNumbersSaid(list, pads) }] : []));
     const offPad = match.byFoot.flatMap((list, f) => (list.length === 0 ? [{ part: name(feet[f]!.member), at: [r2(feet[f]!.centre[0]), r2(-feet[f]!.centre[1])] }] : []));
     const shiftMm = r2(Math.hypot(match.shift[0], match.shift[1]));
-    padsOk = matchPasses(match, pads, tht);
+    padsOk = matchPasses(match, pads, required);
     for (const row of padRows) {
       if (typeof row.overhangMm === "number" && (!largest || row.overhangMm > largest.mm)) largest = { mm: row.overhangMm, part: row.lead ?? "" };
     }
-    const leadCount = nets.length;
+    const leadCount = required.length;
     const onCount = leadCount - noFoot.length;
     const parts: string[] = [];
     if (noFoot.length) parts.push(`no ${tht ? "lead in" : "foot on"} ${noFoot.length === 1 ? "pad" : "pads"} ${noFoot.join(", ")}`);
@@ -589,16 +603,39 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
     if (offPad.length) warnings.push(`${offPad.map((row) => `${row.part} at (${row.at.join(", ")})`).join(", ")} ${offPad.length === 1 ? "touches" : "touch"} the board away from every pad (footprint numbers): a lead that misses its pad, or a body resting on the board.`);
   }
 
+  // --- Pin 1 (and every pin) by name: a part named after a pad lies over any lead pad of that pad's net (as the overhang reads it).
+  const pinRows: Record<string, unknown>[] = [];
+  if (havePads) {
+    members.forEach((member, m) => {
+      const number = pinIds[m] ?? null;
+      if (number === null) return;
+      // The pad's net: every lead pad with that number (an exposed pad and its thermal vias), as the overhang reads it.
+      const same = pads.filter((row) => row.number.toLowerCase() === number.toLowerCase());
+      if (!same.length) {
+        pinRows.push({ part: member.name, pad: number, ok: false, text: `${member.name} is named after pad ${number}, which the footprint does not have.` });
+        return;
+      }
+      const net = same.filter((row) => isLeadPad(row, tht));
+      // The main pad is the net's largest (the exposed pad, not a via); it names the place when the part is over none.
+      const main = (net.length ? net : same).reduce((best, row) => (padArea(row) > padArea(best) ? row : best));
+      const z = tht ? -SECTION_MM : (boxes[m]?.min[2] ?? 0) + SECTION_MM;
+      const own = feetOf(m, sectionAt(member.positions, z));
+      const on = net.some((pad) => own.some((foot) => (tht && pad.drill !== undefined ? Math.hypot(foot.centre[0] - pad.hole![0], foot.centre[1] - pad.hole![1]) <= pad.drill / 2 : footOnPad(foot, pad))));
+      pinRows.push({ part: member.name, pad: main.number, ok: on, text: on ? `${member.name} is over pad ${main.number}.` : `${member.name} is named after pad ${main.number} but is not over it (pad ${main.number} is at ${xySaid(main.fp)} in the footprint's numbers).` });
+    });
+  }
+  const pinsOk = pinRows.every((row) => row.ok !== false);
+
   // --- (d) the origin is the anchor.
   let originReply: Record<string, unknown>;
   if (havePads) {
-    if (padsOk) {
+    if (padsOk && pinsOk) {
       originReply = { ok: true, text: "The origin is the footprint anchor: the pads are given from it (R1, R3), and the feet are on them." };
     } else {
       // SMD: every part on the seating plane, by its lowest outline (a turned model's leads may stand on no pad).
       // Leads by name: those parts only, so a flush body's outline does not stand in for a foot.
       const seated = byName ? leads : members.map((_, m) => m).filter((m) => boxes[m] && boxes[m]!.min[2] - minZ <= SEAT_TOLERANCE_MM + 1e-9);
-      const fix = findFix(tht ? feet : seated.flatMap((m) => bottomFeet[m]!), pads, tht);
+      const fix = findFix(tht ? feet : seated.flatMap((m) => bottomFeet[m]!), pads, tht, pinIds);
       if (fix) {
         // The fix turns the model by turnDeg, so the model stands turned by −turnDeg from where the pads want it.
         const turnedDeg = fix.turnDeg === 0 ? 0 : fix.turnDeg === 180 ? 180 : -fix.turnDeg;
@@ -683,31 +720,12 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
     : "Standoff not measured: the body and its leads are one part. With the leads as parts of their own, it is the body's height above z = 0.";
   rows.push({ check: "standoff", ok: true, text: standoffText });
 
-  // --- Pin 1 (and every pin) by name: a part named after a pad lies over any lead pad of that pad's net (as the overhang reads it).
-  const pinRows: Record<string, unknown>[] = [];
   if (havePads) {
-    members.forEach((member, m) => {
-      const number = padNamed(member.name);
-      if (number === null) return;
-      // The pad's net: every lead pad with that number (an exposed pad and its thermal vias), as the overhang reads it.
-      const same = pads.filter((row) => row.number.toLowerCase() === number.toLowerCase());
-      if (!same.length) {
-        pinRows.push({ part: member.name, pad: number, ok: false, text: `${member.name} is named after pad ${number}, which the footprint does not have.` });
-        return;
-      }
-      const net = same.filter((row) => isLeadPad(row, tht));
-      // The main pad is the net's largest (the exposed pad, not a via); it names the place when the part is over none.
-      const main = (net.length ? net : same).reduce((best, row) => (padArea(row) > padArea(best) ? row : best));
-      const z = tht ? -SECTION_MM : (boxes[m]?.min[2] ?? 0) + SECTION_MM;
-      const own = feetOf(m, sectionAt(member.positions, z));
-      const on = net.some((pad) => own.some((foot) => (tht && pad.drill !== undefined ? Math.hypot(foot.centre[0] - pad.hole![0], foot.centre[1] - pad.hole![1]) <= pad.drill / 2 : footOnPad(foot, pad))));
-      pinRows.push({ part: member.name, pad: main.number, ok: on, text: on ? `${member.name} is over pad ${main.number}.` : `${member.name} is named after pad ${main.number} but is not over it (pad ${main.number} is at ${xySaid(main.fp)} in the footprint's numbers).` });
-    });
     const one = pinRows.find((row) => String(row.pad) === "1");
     const bad = pinRows.filter((row) => row.ok === false);
     if (pinRows.length) rows.push({ check: "pin1", ok: bad.length === 0, text: bad.length ? bad.map((row) => String(row.text)).join(" ") : one ? String(one.text) : `${plural(pinRows.length, "part")} named after a pad ${pinRows.length === 1 ? "is" : "are"} over ${pinRows.length === 1 ? "it" : "them"}.` });
   }
-  const pinsOk = pinRows.every((row) => row.ok !== false);
+
 
   // --- The verdict.
   const leadsSaid = byName ? `leads by name: ${plural(named.length, "part")} named after pads` : `leads by height${notByName ? ` (${notByName})` : ""}`;

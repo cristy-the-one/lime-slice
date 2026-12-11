@@ -264,6 +264,21 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   assert.ok(!sunk.passed);
   assert.equal(k.seating.ok, false);
   assert.match(String(k.seating.text), /^Body goes below the board's top, to z = −0\.05 mm/, String(k.seating.text));
+  // The exposed pad can have a word as its identifier or share a peripheral pin's net.
+  const ep = qfn.pads.at(-1)!;
+  for (const id of ["EP", "GND", "1"]) {
+    ep.number = id;
+    const model = qfnModel();
+    const result = runQfn(model);
+    assert.ok(result.passed, JSON.stringify(result.reply));
+    assert.equal((result.reply as Reply).seating.leadsFrom, "name");
+    if (id === "1") {
+      const missing = runQfn(model.filter((part) => part.object !== "obj_1"));
+      assert.equal(missing.passed, false);
+      assert.deepEqual((missing.reply as Reply).pads.noFoot, ["1"]);
+    }
+  }
+
 }
 
 // --- Pads that share a number are one net: a QFN whose exposed pad 17 has a back-copper copy and five plated thermal
@@ -401,12 +416,32 @@ function landed(lands: Land[], at: [number, number] = [0, 0], bodyHalfX = 1.5): 
   const pads = lands.map((l) => toModelFrame({ number: l.n, type: "smd", shape: "rect", x: l.x, y: l.y, w: 0.9, h: 0.6, angle: 0 }));
   return { members, pads };
 }
+function placeMembers(model: ReturnType<typeof landed>, pose: Affine) {
+  const members = model.members.map((member) => {
+    const positions = posed(Array.from(member.positions), pose);
+    return { ...member, positions, bboxMm: posedBounds(positions, IDENTITY_POSE) };
+  });
+  return { ...model, members };
+}
 const checkLanded = (m: { members: KicadMember[]; pads: KicadPad[] }, pose: Affine = IDENTITY_POSE) => kicadCheck({ members: m.members, kind: "smd", footprint: null, pads: m.pads, placeTarget: { name: "Body", pose } });
 {
   const sot3: Land[] = [{ n: "1", x: -1.3, y: -0.95 }, { n: "2", x: -1.3, y: 0.95 }, { n: "3", x: 1.3, y: 0 }];
   const sot5: Land[] = [{ n: "1", x: -1.3, y: -0.95 }, { n: "2", x: -1.3, y: 0 }, { n: "3", x: -1.3, y: 0.95 }, { n: "4", x: 1.3, y: 0.95 }, { n: "5", x: 1.3, y: -0.95 }];
   for (const [label, lands] of [["SOT-23-3", sot3], ["SOT-23-5", sot5]] as const) {
     // (a) Built right: it passes, the origin is the anchor, nothing is "off its pad".
+    for (const angle of [90, 180, 270]) {
+      const m = eulerOrient(0, 0, angle) as Affine["m"];
+      for (const dx of [0, 0.1]) {
+        const model = placeMembers(landed(lands), { m, t: [dx, 0, 0] });
+        model.pads = lands.map(({ n, x, y }) => toModelFrame({
+          number: n, type: "smd", shape: "rect", w: 0.9, h: 0.6, angle,
+          x: m[0] * x - m[1] * y, y: m[4] * y - m[3] * x,
+        }));
+        const result = checkLanded(model);
+        assert.equal(result.passed, dx === 0, label);
+        assert.equal((result.reply as Reply).pads.shiftMm, dx, label);
+      }
+    }
     const right = checkLanded(landed(lands));
     const rr = right.reply as Reply;
     assert.ok(right.passed, `${label}: ${JSON.stringify(right.reply, null, 1)}`);
@@ -427,6 +462,18 @@ const checkLanded = (m: { members: KicadMember[]; pads: KicadPad[] }, pose: Affi
   }
   // (c) A symmetric SOIC-like part (2+2, lands outward of the feet) keeps the plain mean.
   const soic: Land[] = [{ n: "1", x: -2.7, y: -0.635 }, { n: "2", x: -2.7, y: 0.635 }, { n: "3", x: 2.7, y: 0.635 }, { n: "4", x: 2.7, y: -0.635 }];
+  // Geometry alone admits two orientations. Reapply the actual absolute model_place arguments.
+  for (const [angle, x] of [[90, 0.2], [180, 0.2], [180, 0]] as const) {
+    const model = landed(soic);
+    const pose: Affine = { m: eulerOrient(0, 0, angle) as Affine["m"], t: [x, 0, 0] };
+    const result = checkLanded(placeMembers(model, pose), pose);
+    assert.equal(result.passed, false);
+    const fix = (result.reply as Reply).origin.fix as { turnZ?: number; x?: number; y?: number };
+    assert.ok(fix);
+    const next: Affine = { m: eulerOrient(0, 0, fix.turnZ ?? angle) as Affine["m"], t: [fix.x ?? x, fix.y ?? 0, 0] };
+    const checked = checkLanded(placeMembers(model, next), next);
+    assert.ok(checked.passed, JSON.stringify(checked.reply));
+  }
   const sym = checkLanded(landed(soic, [0, 0], 2));
   assert.ok(sym.passed, JSON.stringify(sym.reply, null, 1));
   assert.equal((sym.reply as Reply).pads.shiftMm, 0);
