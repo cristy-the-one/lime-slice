@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
-import { CHIP_INSET, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SOIC_SPECS, SOIC_TSOP, type ChipKind, type QfnSpec, type SoicSpec } from "../src/plugins/kicad-parts.ts";
+import { CHIP_INSET, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_SPECS, type ChipKind, type QfnSpec, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
 
 if (process.env.LIME_KICAD_SWEEP !== "1") {
   console.log("kicad-parts-sweep: skipped (set LIME_KICAD_SWEEP=1; the nightly Platforms run does)");
@@ -226,8 +226,62 @@ const wingA = await host.run(soicBuilt.exe, { params: shortFoot, context: { unit
 const wingB = await host.run(soicExe, { params: shortFoot, context: { units: "mm" } }, soicStub());
 check("a foot that does not clear the gauge plane is refused", !wingA.ok && !wingB.ok && wingA.reason === wingB.reason && String(wingA.reason).includes("leaves no flat foot"), { lust: wingA.reason, rustc: wingB.reason });
 
+const sot = KICAD_SOURCES.find((row) => row.id === SOT23)!;
+const sotBuilt = await host.build(sot.id, sot.body, false);
+check("lust builds the SOT-23 family", sotBuilt.ok, sotBuilt.diagnostics.length ? sotBuilt.diagnostics : sotBuilt.reason);
+const sotRust = join(dir, "kicad_sot23.rs");
+writeFileSync(sotRust, sot.body);
+const sotExe = join(dir, `kicad_sot23${exe}`);
+const sotRustc = spawnSync("rustc", ["--edition", "2024", "-O", sotRust, "--extern", `lime_recipe=${rlib}`, "-o", sotExe], { encoding: "utf8" });
+check("rustc builds the SOT-23 family", sotRustc.status === 0, sotRustc.stderr?.slice(-2000));
+if (!sotBuilt.ok || sotRustc.status !== 0 || !sotBuilt.exe) process.exit(1);
+
+function sotFootprint(row: SotSpec) {
+  const rowX = row.e / 2;
+  const offset = (i: number) => (i - 1) * row.pitch;
+  const all: { number: string; x: number; y: number }[] = [];
+  for (let i = 0; i < 3; i += 1) all.push({ number: String(i + 1), x: -rowX, y: -offset(i) });
+  for (let i = 0; i < 3; i += 1) all.push({ number: String(3 + i + 1), x: rowX, y: offset(i) });
+  const pick = row.variant === 3 ? [0, 2, 4] : row.variant === 5 ? [0, 1, 2, 3, 5] : [0, 1, 2, 3, 4, 5];
+  const pads = pick.map((index, n) => ({ ...all[index]!, number: String(n + 1) }));
+  const box = (pad: { number: string; x: number; y: number }) => ({
+    number: pad.number, type: "smd", shape: "rect", at: [pad.x, pad.y], fp: [pad.x, -pad.y], size: [1.2, 0.6], angle: 0,
+    corners: [[pad.x - 0.6, pad.y + 0.3], [pad.x + 0.6, pad.y + 0.3], [pad.x + 0.6, pad.y - 0.3], [pad.x - 0.6, pad.y - 0.3]],
+  });
+  return { name: row.size, file: `${row.size}.kicad_mod`, sha256: "abc", bytes: 10, attr: "smd", kind: "smd", pads: pads.map(box), courtyard: null, models: [], warnings: [] };
+}
+let sotPads = sotFootprint(SOT_SPECS[0]!);
+function sotStub() {
+  let n = 0;
+  return async (site: RecipeCallSite): Promise<RecipeReply> => {
+    if (site.tool === "footprint") return { ok: true, result: sotPads };
+    if (site.tool === "solid_new") return { ok: true, result: { ok: true, object: `obj_${(n += 1)}` } };
+    return { ok: true, result: { ok: true } };
+  };
+}
+
+for (const row of SOT_SPECS) {
+  sotPads = sotFootprint(row);
+  const params = { size: row.size };
+  const a = await host.run(sotBuilt.exe, { params, context: { units: "mm" } }, sotStub());
+  const b = await host.run(sotExe, { params, context: { units: "mm" } }, sotStub());
+  const metrics = a.done?.metrics as Record<string, unknown> | undefined;
+  const parts = row.variant + 2;
+  check(`${row.size}: ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(a.done?.metrics) === JSON.stringify(b.done?.metrics) && metrics?.parts === parts && metrics?.dims === row.flag && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.A), row.a), { lust: a.reason, rustc: b.reason, metrics });
+}
+
+const swapped = sotFootprint(SOT_SPECS.find((row) => row.size === "sot-23-5")!);
+for (const pad of swapped.pads as { number: string }[]) {
+  if (pad.number === "4") pad.number = "5";
+  else if (pad.number === "5") pad.number = "4";
+}
+sotPads = swapped;
+const swapA = await host.run(sotBuilt.exe, { params: { size: "sot-23-5" }, context: { units: "mm" } }, sotStub());
+const swapB = await host.run(sotExe, { params: { size: "sot-23-5" }, context: { units: "mm" } }, sotStub());
+check("SOT-23-5 with pins 4 and 5 swapped is refused", !swapA.ok && !swapB.ok && swapA.reason === swapB.reason && String(swapA.reason).includes("pad 4 is at the top right") && String(swapA.reason).includes("Check the variant."), { lust: swapA.reason, rustc: swapB.reason });
+
 if (failed > 0) {
   console.error(`kicad-parts-sweep: ${failed} failed`);
   process.exit(1);
 }
-console.log(`kicad-parts-sweep: ${CHIP_RC_SPECS.length} chip sizes, ${CHIP_RC_REFUSED.length} chip refusals, ${QFN_SPECS.length} no-lead outlines, ${extras.length} extra pin counts and ${SOIC_SPECS.length} gull-wing outlines passed`);
+console.log(`kicad-parts-sweep: ${CHIP_RC_SPECS.length} chip sizes, ${CHIP_RC_REFUSED.length} chip refusals, ${QFN_SPECS.length} no-lead outlines, ${extras.length} extra pin counts, ${SOIC_SPECS.length} gull-wing outlines and ${SOT_SPECS.length} SOT-23 outlines passed`);
