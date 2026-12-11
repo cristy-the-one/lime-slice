@@ -14,7 +14,7 @@ import { kicadCheck, type KicadMember } from "../../src/kicad-check.ts";
 import { FOOTPRINT_MAX_BYTES, readFootprint, typedPads, type FootprintKind, type KicadFootprint, type KicadPad } from "../../src/kicad-footprint.ts";
 import { IDENTITY_POSE, seatLift, thenPose } from "../../src/model-space.ts";
 import { partColourOf } from "../../src/part-colour.ts";
-import { FOOTPRINT_NONE as FOOTPRINT_NONE_REASON, footprintSource, padsFootprint, PADS_NOT_A_LIST, padsValue, type FootprintReply } from "../../src/recipe/footprint.ts";
+import { FOOTPRINT_NONE as FOOTPRINT_NONE_REASON, embeddedFootprint, footprintSource, padsFootprint, PADS_NOT_A_LIST, padsValue, type FootprintReply } from "../../src/recipe/footprint.ts";
 import { ProtocolError } from "../engine.ts";
 import { REFUSAL_CODES, refuse, type RefusalCode } from "../refusals.ts";
 import { resolveReadAsync } from "../workspace.ts";
@@ -64,8 +64,8 @@ export async function recipeFootprint(source: string, params: Record<string, unk
   if (path !== undefined && (typeof path !== "string" || !path.trim())) return { reason: "footprint {path} is the workspace path of a .kicad_mod file." };
   const from = footprintSource(source, params, path);
   if (from.from === "none") return { reason: FOOTPRINT_NONE_REASON };
-  if (from.from === "pads") {
-    const pads = padsFootprint(from.pads, from.kind);
+  if (from.from === "pads" || from.from === "embedded") {
+    const pads = from.from === "embedded" ? await embeddedFootprint(from.text) : padsFootprint(from.pads, from.kind);
     return "reason" in pads ? pads : { pads };
   }
   const read = await footprintFile(from.path);
@@ -165,7 +165,11 @@ async function recipeKicad(this: Session, source: string, object: string | undef
   else {
     const from = footprintSource(source, params);
     if (from.from === "call" || from.from === "param" || from.from === "header") spec.footprint = from.path;
-    else if (from.from === "pads") {
+    else if (from.from === "embedded") {
+      const footprint = ran && "pads" in ran ? ran.pads : await embeddedFootprint(from.text);
+      if ("reason" in footprint) return refuse("bad-argument", footprint.reason);
+      read = { footprint, file: "" };
+    } else if (from.from === "pads") {
       const pads = padsValue(from.pads);
       if (pads && typeof pads === "object" && !Array.isArray(pads) && "reason" in pads) return refuse("bad-argument", PADS_NOT_A_LIST);
       spec.pads = pads;

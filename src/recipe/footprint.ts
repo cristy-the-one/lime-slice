@@ -5,7 +5,8 @@
  * `bytes`. This module holds the rules both hosts share: which footprint a run means, in one order for the call and for
  * the `//! kicad:` check at the end of the run, the typed-pads answer, and the sentences. Browser-safe: no file system.
  */
-import { typedPads, type FootprintKind, type KicadFootprint } from "../kicad-footprint.ts";
+import { bodySha256 } from "../plugin-file.ts";
+import { readFootprint, typedPads, type FootprintKind, type KicadFootprint } from "../kicad-footprint.ts";
 
 /** The run names no footprint at all: no path, no `footprint` param, no `//! footprint:` line, no `pads` param. */
 export const FOOTPRINT_NONE = "This recipe names no footprint: add //! footprint: <path>, a text param footprint, or a pads param [{number, x, y, w, h}] in the footprint's own numbers.";
@@ -14,11 +15,22 @@ export const FOOTPRINT_NONE = "This recipe names no footprint: add //! footprint
 export const PADS_NOT_A_LIST = "The param pads is not a list of pads: [{number, x, y, w, h}], in the footprint's own numbers.";
 
 /** The Plugins panel reads no workspace file: a footprint file is read over MCP. */
-export const FOOTPRINT_FILE_IN_APP = "The Plugins panel cannot read a footprint file yet: run this recipe over MCP (recipe_run), where the workspace's .kicad_mod is read, or give it a pads param.";
+export const FOOTPRINT_FILE_IN_APP = "The Plugins panel cannot open a workspace path. Choose a .kicad_mod in the panel or run this recipe over MCP (recipe_run), where the workspace's .kicad_mod is read, or give it a pads param.";
+
+/** A user-selected file lives in the existing text parameter so History can rebuild it offline. */
+export const EMBEDDED_FOOTPRINT = "kicad_mod:\n";
+
+export async function embeddedFootprint(text: string): Promise<FootprintReply | { reason: string }> {
+  const bytes = new TextEncoder().encode(text).length;
+  const parsed = readFootprint(text, bytes);
+  if ("reason" in parsed) return parsed;
+  return { ...parsed, file: "", sha256: await bodySha256(text), bytes };
+}
 
 /** Where a run's footprint comes from, in the order of spec section 4.2. */
 export type FootprintSource =
   | { from: "call" | "param" | "header"; path: string }
+  | { from: "embedded"; text: string }
   | { from: "pads"; pads: unknown; kind: FootprintKind }
   | { from: "none" };
 
@@ -40,6 +52,7 @@ export function kicadKindHeader(source: string): FootprintKind {
  */
 export function footprintSource(source: string, params: Record<string, unknown>, path?: unknown): FootprintSource {
   if (typeof path === "string" && path.trim()) return { from: "call", path: path.trim() };
+  if (typeof params.footprint === "string" && params.footprint.startsWith(EMBEDDED_FOOTPRINT)) return { from: "embedded", text: params.footprint.slice(EMBEDDED_FOOTPRINT.length) };
   if (typeof params.footprint === "string" && params.footprint.trim()) return { from: "param", path: params.footprint.trim() };
   const header = footprintHeader(source);
   if (header) return { from: "header", path: header };

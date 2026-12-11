@@ -16,6 +16,9 @@
  * takes it back, and applies it as one History row.
  */
 import { closeModelCard, modelCardOpen, openModelCard } from "./model-chrome";
+import { FOOTPRINT_MAX_BYTES, readFootprint } from "../kicad-footprint";
+import { EMBEDDED_FOOTPRINT } from "../recipe/footprint";
+import { KICAD_SOURCES } from "../plugins/kicad-parts";
 import { pushToast } from "./toasts";
 import { askSheet, confirmSheet } from "./ask-sheet";
 import { blockedTip } from "../sketch/reasons";
@@ -644,12 +647,17 @@ function readOnlyNote(plugin: PanelPlugin): string | null {
   return null;
 }
 
+function usesFootprintPicker(plugin: PanelPlugin): boolean {
+  return plugin.section === "builtin" && KICAD_SOURCES.some(({ id }) => id === plugin.file.plugin);
+}
+
 function runnable(plugin: PanelPlugin): string | null {
   if (plugin.file.kind === "animation") return "Open Pose to play this animation on an assembly.";
   if (busy) return REASON.busy;
   const ro = readOnlyNote(plugin);
   if (ro) return ro;
   if (plugin.file.target === "object" && !host?.partName()) return REASON.needsPart;
+  if (usesFootprintPicker(plugin) && !String(values.get("footprint") ?? "").startsWith(EMBEDDED_FOOTPRINT)) return "Choose a .kicad_mod footprint first.";
   const problem = formProblem(plugin.file.params, Object.fromEntries(values));
   if (problem) return problem;
   return null;
@@ -689,6 +697,38 @@ function field(param: PluginParamInfo, editable: boolean): HTMLElement {
   const tail = el("span", "mh-plugin-unit");
   let control: HTMLInputElement | HTMLSelectElement;
   const ro = !editable || readOnlyNote(current()!) !== null;
+  if (param.name === "footprint" && param.kind === "text" && usesFootprintPicker(current()!)) {
+    const input = Object.assign(document.createElement("input"), { type: "file", accept: ".kicad_mod", disabled: ro });
+    input.setAttribute("aria-label", "Choose KiCad footprint");
+    input.className = "mh-plugin-control mh-footprint-file";
+    row.dataset.tip = "Choose a .kicad_mod file. A copy is saved with the part for offline rebuilds.";
+    if (typeof value === "string" && value.startsWith(EMBEDDED_FOOTPRINT)) {
+      const parsed = readFootprint(value.slice(EMBEDDED_FOOTPRINT.length));
+      if (!("reason" in parsed)) name.textContent = parsed.name || "Footprint loaded";
+    }
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      input.disabled = true;
+      try {
+        const text = file.size > FOOTPRINT_MAX_BYTES ? "" : await file.text();
+        if (!input.isConnected || busy) return;
+        const parsed = readFootprint(text, file.size);
+        if ("reason" in parsed) {
+          pushToast(parsed.reason, "error");
+          return;
+        }
+        setPicked("footprint", EMBEDDED_FOOTPRINT + text.replace(/\r\n?/g, "\n"));
+      } catch {
+        pushToast("Could not read the selected footprint.", "error");
+      } finally {
+        input.value = "";
+        input.disabled = ro;
+      }
+    };
+    row.append(name, input, tail);
+    return row;
+  }
   if (param.kind === "toggle") {
     control = Object.assign(document.createElement("input"), { type: "checkbox", checked: value === true, disabled: ro });
   } else if (param.kind === "choice") {

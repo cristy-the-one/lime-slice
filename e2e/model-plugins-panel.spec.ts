@@ -463,3 +463,17 @@ test("a refused queued step the plugin never reads fails the run, and the window
   await expect(page.locator("#objectList .obj")).toHaveCount(0);
   await page.screenshot({ path: `${shots}/strict-unread-refused.png` });
 });
+
+test("built-in KiCad plugins accept a local footprint before preview", async ({ page }) => {
+  await pluginProject(page, { before: both });
+  await openPanel(page);
+  await card(page).locator('.pp-pick[data-key="library:kicad-qfn-dfn"]').click();
+  const preview = card(page).locator("#modelPluginsPreview");
+  await expect(preview).toBeDisabled();
+  const picker = card(page).getByLabel("Choose KiCad footprint");
+  await picker.setInputFiles({ name: "broken.kicad_mod", mimeType: "text/plain", buffer: Buffer.from("invalid") });
+  await expect(preview).toBeDisabled();
+  await picker.setInputFiles("mcp/fixtures/kicad/QFN_Lime_16_3x3_EP.kicad_mod");
+  await expect(card(page).locator(".mh-plugin-name").filter({ hasText: "QFN_Lime" })).toBeVisible();
+  await expect(preview).toBeEnabled();
+});
