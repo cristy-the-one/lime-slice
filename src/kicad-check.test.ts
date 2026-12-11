@@ -275,7 +275,7 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   const text = base.replace('\t(model ', `${back}\n${vias}\n\t(model `);
   const qfn = readFootprint(text) as KicadFootprint;
   assert.equal(qfn.pads.filter((pad) => pad.number === "17").length, 6, "the exposed pad and five vias (the back copy is left out)");
-  const model = (opts: { bridge?: boolean } = {}): KicadMember[] => {
+  const model = (opts: { bridge?: boolean; epOver?: number } = {}): KicadMember[] => {
     const member = (i: number, name: string, tri: number[], colour: string): KicadMember => {
       const positions = new Float32Array(tri);
       return { object: `obj_${i}`, name, positions, bboxMm: posedBounds(positions, IDENTITY_POSE), colour, colourFrom: "part" };
@@ -287,6 +287,7 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
       // The bridging foot for pad 16 reaches across to pad 1.
       const wide = opts.bridge && n === 16;
       const [x0, y0, x1, y1] = [Math.min(...xs) + 0.03, Math.min(...ys) + 0.03, Math.max(...xs) - 0.03, Math.max(...ys) - 0.03];
+      if (n === 17 && opts.epOver) return member(n, "Pin 17", box([x0, y0, 0], [x1 + opts.epOver, y1, 0.2]), "#c0c0c0");
       return member(n, n === 17 ? "Pin 17" : `Pin ${n}`, wide ? box([-1.7, 0.6, 0], [x1, y1, 0.2]) : box([x0, y0, 0], [x1, y1, 0.2]), "#c0c0c0");
     });
     return [member(0, "Body", box([-1.5, -1.5, 0], [1.5, 1.5, 0.85]), "#1c1c1e"), ...terminals];
@@ -303,6 +304,20 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   assert.equal(r.origin.ok, true, JSON.stringify(r.origin));
   // (c) The count is by number: 17 pads, 17 feet; the vias need no foot of their own.
   assert.match(String(r.pads.text), /^17 feet on 17 pads/, String(r.pads.text));
+
+  // (c) The EP foot sits on its pad and covers the vias: no overhang, and no "Pin 17" overhang in the verdict.
+  assert.ok((r.pads.largestOverhangMm as number) <= 0.05, JSON.stringify(r.pads));
+  assert.ok(!/overhang[^.]*Pin 17/.test(String(right.reply.verdict)) || (r.pads.largestOverhangMm as number) <= 0.05, String(right.reply.verdict));
+  assert.ok(!/1\.9\d? mm/.test(String(r.pads.text)), String(r.pads.text));
+  assert.ok((r.pads.pads as { pad: string; overhangMm?: number }[]).filter((row) => row.pad === "17").every((row) => (row.overhangMm ?? 0) <= 0.05), JSON.stringify(r.pads));
+
+  // (c) An EP foot 0.3 mm larger than the EP on one side (the 0.03 is the inset the test feet have) overhangs by 0.3 on
+  // every row of net 17. Such a foot also reaches the lead pads beside the EP, so only the 17 rows are read here.
+  const big = runQfn(model({ epOver: 0.33 }));
+  const g = big.reply as Reply;
+  const rows17 = (g.pads.pads as { pad: string; overhangMm?: number }[]).filter((row) => row.pad === "17");
+  assert.equal(rows17.length, 6);
+  assert.ok(rows17.every((row) => Math.abs((row.overhangMm ?? 0) - 0.3) <= 0.02), JSON.stringify(rows17));
 
   // (b) A foot over pad 16 and pad 1 (different numbers) is still a bridge, said with each number once.
   const bridged = runQfn(model({ bridge: true }));

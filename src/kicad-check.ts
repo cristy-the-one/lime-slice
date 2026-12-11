@@ -491,7 +491,9 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
       const overhang = on.length ? Math.max(...on.map((f) => {
         const foot = feet[f]!;
         if (tht && pad.drill !== undefined) return Math.max(0, ...foot.points.map((q) => Math.hypot(q[0] - pad.hole![0], q[1] - pad.hole![1]) - pad.drill! / 2));
-        return Math.max(0, ...foot.points.map((q) => outsidePad(q, pad)));
+        // A point inside any pad of the same net (an exposed pad and its vias) is not overhanging.
+        const net = pads.filter((other, o) => netKey(other, o) === netKey(pad, p) && isLeadPad(other, tht));
+        return Math.max(0, ...foot.points.map((q) => Math.min(...net.map((other) => outsidePad(q, other)))));
       })) : null;
       return {
         pad: pad.number,
