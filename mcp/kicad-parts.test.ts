@@ -204,7 +204,7 @@ if (!record) {
   check("kind and size default to capacitor and 0603", byName.kind?.default === "capacitor" && byName.size?.default === "0603" && Array.isArray(sizeOptions) && sizeOptions.includes("custom"));
 }
 
-const runs: Record<string, unknown>[] = [{}, { kind: "resistor", size: "0603" }, { kind: "capacitor", size: "1206" }, { kind: "inductor", size: "0805" }];
+const runs: Record<string, unknown>[] = [{}, { kind: "resistor", size: "0603" }, { kind: "capacitor", size: "1206" }, { kind: "inductor", size: "0805" }, { size: "custom", kind: "capacitor", L: 1.6, W: 0.8, T: 0.8, band: 0.4 }];
 for (const run of runs) {
   footprintMode = "good";
   const viaLust: string[] = [];
@@ -214,9 +214,10 @@ for (const run of runs) {
   const metrics = a.done?.metrics as Record<string, unknown> | undefined;
   const kind = String(run.kind ?? "capacitor");
   const size = String(run.size ?? "0603");
-  const want = spec(size, kind);
+  const custom = size === "custom";
+  const want = custom ? { l: 1.6, w: 0.8, t: 0.8, band: 0.4, flag: "custom", note: "custom" } : spec(size, kind);
   const parts = kind === "resistor" ? 4 : 3;
-  check(`${kind} ${size}: done, the same calls under lust and rustc, the table's dimensions, ${parts} parts`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && JSON.stringify(a.done?.metrics) === JSON.stringify(b.done?.metrics) && metrics?.family === "chip_rc" && metrics?.pins === 2 && metrics?.parts === parts && near(Number(metrics?.L), want.l) && near(Number(metrics?.W), want.w) && near(Number(metrics?.T), want.t) && near(Number(metrics?.band), want.band) && near(Number(metrics?.topCoat), kind === "resistor" ? CHIP_TOP_COAT : 0), { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, metrics });
+  check(`${kind} ${size}: done, the same calls under lust and rustc, the table's dimensions, ${parts} parts, provenance ${want.flag}`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && JSON.stringify(a.done?.metrics) === JSON.stringify(b.done?.metrics) && metrics?.family === "chip_rc" && metrics?.pins === 2 && metrics?.parts === parts && near(Number(metrics?.L), want.l) && near(Number(metrics?.W), want.w) && near(Number(metrics?.T), want.t) && near(Number(metrics?.band), want.band) && near(Number(metrics?.topCoat), kind === "resistor" ? CHIP_TOP_COAT : 0) && metrics?.dims === want.flag && metrics?.source === want.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, metrics, want });
 }
 
 const refusals: [Record<string, unknown>, string, "good" | "right" | "hole"][] = [

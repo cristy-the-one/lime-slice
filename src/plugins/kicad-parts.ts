@@ -81,6 +81,11 @@ export const CHIP_RC_REFUSED: readonly { size: string; kind: ChipKind }[] = [
 
 const CHIP_COMMENT = CHIP_RC_SPECS.map((row) => `// chip ${row.size} ${row.kind} ${row.l} ${row.w} ${row.t} ${row.band} ${row.flag} ${row.note}`).join("\n");
 
+/** Rust string literal. The notes are plain text; quotes and backslashes are escaped. */
+const rustQuote = (text: string) => `"${text.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"`;
+/** The same rows, as the recipe's lookup: a named size reports this flag and note. */
+const CHIP_SOURCE = CHIP_RC_SPECS.map((row) => `    if size == "${row.size}" && kind == "${row.kind}" {\n        return Some((${rustQuote(row.flag)}, ${rustQuote(row.note)}));\n    }`).join("\n");
+
 const CHIP_BODY = String.raw`//! kicad: smd
 use lime_recipe::kicad::{self, BodyBox, ChipBody, EndCap, Lead, Package, Role};
 use lime_recipe::{Json, Session};
@@ -133,6 +138,12 @@ fn chip_dims(size: &str, kind: &str) -> Option<(f64, f64, f64, f64)> {
     None
 }
 
+/// The row's provenance: cited, mixed or estimated, and the note that says why. None when this size and kind is not a row.
+fn chip_source(size: &str, kind: &str) -> Option<(&'static str, &'static str)> {
+${CHIP_SOURCE}
+    None
+}
+
 fn main() {
     let mut s = Session::start();
     let _footprint = s.text("footprint", "").label("Footprint").help("A .kicad_mod in the workspace, or give pads. Pin 1 is the left terminal.").get();
@@ -149,6 +160,10 @@ fn main() {
     let mut w = w_in;
     let mut t = t_in;
     let mut band = band_in;
+    // A named size's numbers are the table's, so the run says whether that row is cited. Custom keeps "custom":
+    // the L, W, T and band params already carry their own source.
+    let mut dims_flag = "custom";
+    let mut dims_note = "custom";
     if size != "custom" {
         match chip_dims(&size, &kind) {
             Some((dl, dw, dt, db)) => {
@@ -163,6 +178,13 @@ fn main() {
                 }
                 s.refuse(&format!("No chip size {}.", size));
             }
+        }
+        match chip_source(&size, &kind) {
+            Some((flag, note)) => {
+                dims_flag = flag;
+                dims_note = note;
+            }
+            None => s.refuse(&format!("No source for a {} {}.", size, kind)),
         }
     }
     if let Err(why) = kicad::check_chip(l, w, t, band) {
@@ -197,7 +219,7 @@ fn main() {
     if coat.is_some() {
         parts += 1.0;
     }
-    s.done_with(&body.part, Json::obj().set("family", "chip_rc").set("kind", kind.as_str()).set("size", size.as_str()).set("pins", 2.0).set("parts", parts).set("L", l).set("W", w).set("T", t).set("band", band).set("inset", inset).set("topCoat", coat_mm));
+    s.done_with(&body.part, Json::obj().set("family", "chip_rc").set("kind", kind.as_str()).set("size", size.as_str()).set("pins", 2.0).set("parts", parts).set("L", l).set("W", w).set("T", t).set("band", band).set("inset", inset).set("topCoat", coat_mm).set("dims", dims_flag).set("source", dims_note));
 }
 `;
 

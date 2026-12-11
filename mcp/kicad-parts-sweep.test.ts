@@ -94,7 +94,7 @@ for (const row of CHIP_RC_SPECS) {
   const b = await host.run(rustcExe, { params, context: { units: "mm" } }, stub());
   const metrics = a.done?.metrics as Record<string, unknown> | undefined;
   const parts = row.kind === "resistor" ? 4 : 3;
-  check(`${row.size} ${row.kind}: table dimensions, ${parts} parts, lust and rustc agree`, a.ok && b.ok && JSON.stringify(a.done?.metrics) === JSON.stringify(b.done?.metrics) && near(Number(metrics?.L), row.l) && near(Number(metrics?.W), row.w) && near(Number(metrics?.T), row.t) && near(Number(metrics?.band), row.band) && metrics?.parts === parts && near(Number(metrics?.inset), CHIP_INSET) && near(Number(metrics?.topCoat), row.kind === "resistor" ? CHIP_TOP_COAT : 0), { lust: a.reason, rustc: b.reason, metrics, want: row });
+  check(`${row.size} ${row.kind}: table dimensions, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(a.done?.metrics) === JSON.stringify(b.done?.metrics) && near(Number(metrics?.L), row.l) && near(Number(metrics?.W), row.w) && near(Number(metrics?.T), row.t) && near(Number(metrics?.band), row.band) && metrics?.parts === parts && near(Number(metrics?.inset), CHIP_INSET) && near(Number(metrics?.topCoat), row.kind === "resistor" ? CHIP_TOP_COAT : 0) && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason, rustc: b.reason, metrics, want: row });
 }
 
 for (const row of CHIP_RC_REFUSED) {

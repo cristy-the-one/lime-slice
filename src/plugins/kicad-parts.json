@@ -1,6 +1,6 @@
 {
   "kicad-chip-rc": {
-    "sha256": "857f5e0327c9d692261c3f8ba0d3bc6f24ca08211a5a8371248dbe4de7eab4dc",
+    "sha256": "825f1ab1cc6f21d706e8f45945d112fc6955fc6536edb607fe1869b451fe8680",
     "params": [
       {
         "name": "footprint",
