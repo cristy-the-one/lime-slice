@@ -23,23 +23,34 @@
  *   SOT-23-5 left side 1, 2, 3 top to bottom; pin 4 bottom-right; pin 5 top-right
  *
  * `src/kicad-footprint.ts` does not classify an exposed pad. It stores the pad
- * number string as the file writes it. These files number the thermal pad "EP".
- * A pad with that number sits on the origin, inside the body, so a later check
- * that treats a centred pad as the exposed pad still finds it.
+ * number string as the file writes it. The thermal pad is numbered one past
+ * the signal pins (17 on a 16-pin part, 57 on the 56-pin part), which is how
+ * KiCad numbers it, and how the phase 1 picture names "Pin 17". The pad sits
+ * on the origin, inside the body, so a check that finds the exposed pad by
+ * where it sits still finds it.
+ *
+ * Exposed-pad lands, and where the size comes from:
+ *   QFN-16:   1.70 × 1.70. The cited package pad is 1.68 mm. 1.70 is the phase 1
+ *             nominal for this MO-220 class body, and it stays.
+ *   TQFN-56:  Microchip drawing C04-224A. The package exposed pad is 5.10 mm
+ *             nominal (5.00 to 5.20). That drawing's recommended land prints a
+ *             centre pad of 5.20 × 5.20 (X2 and Y2), and the land here is 5.20.
+ *   HTSSOP-16: 3.00 × 3.00. The phase 1 nominals do not fix D2 and E2 for
+ *             MO-153, so this square is not taken from a vendor land. It sits
+ *             inside the 4.40 × 5.00 mm body (0.70 mm clear on X, 1.00 mm on Y).
  *
  * Nominals (mm)
  *   0603 resistor, EIA 1608:           L 1.60, W 0.80, terminal band 0.30
  *   1206 capacitor, EIA 3216:          L 3.20, W 1.60, terminal band 0.50
  *   QFN-16, JEDEC MO-220 class, 3×3:   body 3.00 × 3.00, pitch 0.50, 4 per side,
- *                                      terminal b 0.25, L 0.40, exposed pad 1.70 × 1.70
+ *                                      terminal b 0.25, L 0.40, exposed land 1.70 × 1.70
  *   TQFN-56, 8×8, pitch 0.50:          body 8.00 × 8.00, 14 per side, same terminal
- *                                      b 0.25 and L 0.40, exposed pad 6.00 × 6.00
- *                                      (0.60 mm clear of the terminal inner ends)
+ *                                      b 0.25 and L 0.40, exposed land 5.20 × 5.20
  *   SOIC-8, JEDEC MS-012 AA:           D 4.90, E 6.00, E1 3.90, pitch 1.27,
  *                                      b 0.41, c 0.20, L 0.835, R1 0.10, gauge 0.25
  *   HTSSOP-16, JEDEC MO-153:           D 5.00, E 6.40, E1 4.40, pitch 0.65,
  *                                      b 0.25, c 0.15, L 0.60, R1 0.10, gauge 0.25,
- *                                      exposed pad 3.00 × 3.00
+ *                                      exposed land 3.00 × 3.00
  *   LQFP-64, JEDEC MS-026, 10×10:      D 12.0, E 12.0, D1 10.0, E1 10.0, pitch 0.50,
  *                                      16 per side, b 0.22, c 0.127, L 0.60, R1 0.08, gauge 0.25
  *   SOT-23-5, JEDEC MO-178:            D 2.90, E 2.80, E1 1.60, pitch 0.95,
@@ -161,8 +172,8 @@ function quadPads(n, pitch, center, length, width) {
   return pads;
 }
 
-function exposedPad(e2, d2) {
-  return { number: "EP", x: 0, y: 0, w: mm(e2), h: mm(d2), rect: true };
+function exposedPad(number, e2, d2) {
+  return { number: String(number), x: 0, y: 0, w: mm(e2), h: mm(d2), rect: true, ep: true };
 }
 
 function chipLand(L, W, band) {
@@ -202,16 +213,17 @@ function intervalsOverlap(a0, a1, b0, b1) {
 function check(fp) {
   const numbers = fp.pads.map((pad) => pad.number);
   if (new Set(numbers).size !== numbers.length) fail(`${fp.name}: duplicate pad number`);
-  const signals = fp.pads.filter((pad) => pad.number !== "EP");
+  const signals = fp.pads.filter((pad) => !pad.ep);
   if (fp.ep) {
-    if (numbers.at(-1) !== "EP") fail(`${fp.name}: EP is not the last pad`);
     const ep = fp.pads.at(-1);
-    if (ep.x !== 0 || ep.y !== 0) fail(`${fp.name}: EP is not on the origin`);
+    const want = String(signals.length + 1);
+    if (!ep?.ep || ep.number !== want) fail(`${fp.name}: exposed pad is not numbered ${want}`);
+    if (ep.x !== 0 || ep.y !== 0) fail(`${fp.name}: exposed pad is not on the origin`);
     if (ep.w / 2 >= fp.bodyX / 2 - 0.05 || ep.h / 2 >= fp.bodyY / 2 - 0.05) {
-      fail(`${fp.name}: EP is not inside the body`);
+      fail(`${fp.name}: exposed pad is not inside the body`);
     }
-  } else if (numbers.includes("EP")) {
-    fail(`${fp.name}: unexpected EP`);
+  } else if (fp.pads.some((pad) => pad.ep)) {
+    fail(`${fp.name}: unexpected exposed pad`);
   }
   // The anchor is the body centre: the signal pads' box (the exposed pad left out) is centred on 0, 0.
   let minX = Infinity;
@@ -336,19 +348,19 @@ const footprints = [
   }),
   finish({
     name: "QFN_Lime_16_3x3_EP",
-    descr: descr("16-pin 3×3 mm QFN, 0.5 mm pitch, exposed pad EP"),
+    descr: descr("16-pin 3×3 mm QFN, 0.5 mm pitch, exposed pad 17"),
     ep: true,
     bodyX: 3,
     bodyY: 3,
-    pads: [...quadPads(4, 0.5, qfn16.center, qfn16.length, qfn16.width), exposedPad(1.7, 1.7)],
+    pads: [...quadPads(4, 0.5, qfn16.center, qfn16.length, qfn16.width), exposedPad(17, 1.7, 1.7)],
   }),
   finish({
     name: "TQFN_Lime_56_8x8_EP",
-    descr: descr("56-pin 8×8 mm TQFN, 0.5 mm pitch, exposed pad EP"),
+    descr: descr("56-pin 8×8 mm TQFN, 0.5 mm pitch, exposed pad 57"),
     ep: true,
     bodyX: 8,
     bodyY: 8,
-    pads: [...quadPads(14, 0.5, tqfn56.center, tqfn56.length, tqfn56.width), exposedPad(6, 6)],
+    pads: [...quadPads(14, 0.5, tqfn56.center, tqfn56.length, tqfn56.width), exposedPad(57, 5.2, 5.2)],
   }),
   finish({
     name: "SOIC_Lime_8",
@@ -359,11 +371,11 @@ const footprints = [
   }),
   finish({
     name: "HTSSOP_Lime_16_EP",
-    descr: descr("16-pin HTSSOP, MO-153, 0.65 mm pitch, exposed pad EP"),
+    descr: descr("16-pin HTSSOP, MO-153, 0.65 mm pitch, exposed pad 17"),
     ep: true,
     bodyX: 4.4,
     bodyY: 5,
-    pads: [...dualPads(8, 0.65, htssop.center, htssop.length, htssop.width), exposedPad(3, 3)],
+    pads: [...dualPads(8, 0.65, htssop.center, htssop.length, htssop.width), exposedPad(17, 3, 3)],
   }),
   finish({
     name: "LQFP_Lime_64_10x10",
@@ -392,12 +404,12 @@ const summary = [];
 for (const fp of footprints) {
   const text = render(fp);
   writeFileSync(join(outDir, `${fp.name}.kicad_mod`), text);
-  const signals = fp.pads.filter((pad) => pad.number !== "EP");
+  const signals = fp.pads.filter((pad) => !pad.ep);
   summary.push({
     file: `${fp.name}.kicad_mod`,
     pads: fp.pads.length,
     signals: signals.length,
-    ep: fp.ep === true,
+    ep: fp.pads.find((pad) => pad.ep)?.number ?? null,
     courtyard: [fp.cyX, fp.cyY],
     pin1: [fp.pads[0].x, fp.pads[0].y],
     pad: [fp.pads[0].w, fp.pads[0].h],
