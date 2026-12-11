@@ -383,6 +383,57 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   assert.ok(!/2\.4/.test(bad.text), bad.text);
 }
 
+// --- Uneven rows: lands that sit outward of the feet do not bias the origin (SOT-23-3 is 2+1, SOT-23-5 is 3+2).
+type Land = { n: string; x: number; y: number }; // a land's centre in the footprint's numbers
+/** A body and feet named "Pin N", each 0.3 mm inward of its land's centre (the land sits outward of the foot). */
+function landed(lands: Land[], at: [number, number] = [0, 0], bodyHalfX = 1.5): { members: KicadMember[]; pads: KicadPad[] } {
+  const tri = [
+    { name: "Body", tri: box([-bodyHalfX, -1.3, 0.1], [bodyHalfX, 1.3, 1.1]) },
+    ...lands.map((l) => {
+      const x = l.x - Math.sign(l.x) * 0.3;
+      return { name: `Pin ${l.n}`, tri: box([x - 0.3, -l.y - 0.2, 0], [x + 0.3, -l.y + 0.2, 0.2]) };
+    }),
+  ];
+  const members = tri.map((t, i): KicadMember => {
+    const positions = posed(t.tri, { m: [...IDENTITY_POSE.m], t: [at[0], at[1], 0] } as Affine);
+    return { object: `obj_${i + 1}`, name: t.name, positions, bboxMm: posedBounds(positions, IDENTITY_POSE), colour: "#808080", colourFrom: "part" };
+  });
+  const pads = lands.map((l) => toModelFrame({ number: l.n, type: "smd", shape: "rect", x: l.x, y: l.y, w: 0.9, h: 0.6, angle: 0 }));
+  return { members, pads };
+}
+const checkLanded = (m: { members: KicadMember[]; pads: KicadPad[] }, pose: Affine = IDENTITY_POSE) => kicadCheck({ members: m.members, kind: "smd", footprint: null, pads: m.pads, placeTarget: { name: "Body", pose } });
+{
+  const sot3: Land[] = [{ n: "1", x: -1.3, y: -0.95 }, { n: "2", x: -1.3, y: 0.95 }, { n: "3", x: 1.3, y: 0 }];
+  const sot5: Land[] = [{ n: "1", x: -1.3, y: -0.95 }, { n: "2", x: -1.3, y: 0 }, { n: "3", x: -1.3, y: 0.95 }, { n: "4", x: 1.3, y: 0.95 }, { n: "5", x: 1.3, y: -0.95 }];
+  for (const [label, lands] of [["SOT-23-3", sot3], ["SOT-23-5", sot5]] as const) {
+    // (a) Built right: it passes, the origin is the anchor, nothing is "off its pad".
+    const right = checkLanded(landed(lands));
+    const rr = right.reply as Reply;
+    assert.ok(right.passed, `${label}: ${JSON.stringify(right.reply, null, 1)}`);
+    assert.equal(rr.pads.shiftMm, 0, `${label}: the lands' outward offset is no shift`);
+    assert.equal(rr.origin.ok, true, label);
+    assert.ok(!/off its pad/.test(String(rr.pads.text)), label);
+    assert.match(String(right.reply.verdict), /origin at the anchor/, label);
+    // (b) The same model 0.1 mm off in X: it fails, the origin row is off, and the call moves it back by -0.1.
+    const pose: Affine = { m: [...IDENTITY_POSE.m], t: [0.1, 0, 0] };
+    const moved = checkLanded(landed(lands, [0.1, 0]), pose);
+    const mr = moved.reply as Reply;
+    assert.ok(!moved.passed, label);
+    assert.equal(mr.pads.shiftMm, 0.1, `${label}: ${JSON.stringify(mr.pads)}`);
+    assert.match(String(mr.pads.text), /0\.1 mm off its pad/, label);
+    assert.equal(mr.origin.ok, false, label);
+    assert.ok(Math.abs(Number((mr.origin.fixMoveMm as number[])[0]) + 0.1) < 1e-6, `${label}: the move is -0.1 in X: ${JSON.stringify(mr.origin)}`);
+    assert.ok(Math.abs(Number((mr.origin.fix as { x: number }).x)) < 1e-6, `${label}: the call puts the part back at x 0: ${JSON.stringify(mr.origin.fix)}`);
+  }
+  // (c) A symmetric SOIC-like part (2+2, lands outward of the feet) keeps the plain mean.
+  const soic: Land[] = [{ n: "1", x: -2.7, y: -0.635 }, { n: "2", x: -2.7, y: 0.635 }, { n: "3", x: 2.7, y: 0.635 }, { n: "4", x: 2.7, y: -0.635 }];
+  const sym = checkLanded(landed(soic, [0, 0], 2));
+  assert.ok(sym.passed, JSON.stringify(sym.reply, null, 1));
+  assert.equal((sym.reply as Reply).pads.shiftMm, 0);
+  const symMoved = checkLanded(landed(soic, [0.1, 0], 2), { m: [...IDENTITY_POSE.m], t: [0.1, 0, 0] });
+  assert.equal((symMoved.reply as Reply).pads.shiftMm, 0.1);
+}
+
 // --- The call composes with the pose the part has.
 const call = placeCall({ name: "Root", pose: { m: eulerOrient(0, 0, 90) as Affine["m"], t: [1, 2, 0] } }, -90, [0.5, 0], 0);
 assert.deepEqual(call.args, { object: "Root", turnZ: 0, x: 2.5, y: -1 }, JSON.stringify(call.args));

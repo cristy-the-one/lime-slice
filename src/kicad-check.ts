@@ -235,8 +235,63 @@ interface PadMatch {
   byPad: number[][];
   /** For each foot, the pads it is on. */
   byFoot: number[][];
-  /** The mean offset from the feet to the centres of their pads: the shift every foot shares. */
+  /** The offset from the feet to the centres of their pads: the shift every foot shares (see commonShift). */
   shift: XY;
+}
+
+/** One matched pair: a pad's centre (or a THT hole's) and the centre of the foot on it. */
+interface PadFoot {
+  pad: XY;
+  foot: XY;
+}
+
+/**
+ * The shift every foot shares off its pad. A land sits inward or outward of its foot, so on a part with uneven rows
+ * (SOT-23-3 is 2+1, SOT-23-5 is 3+2) the mean of (pad − foot) over all pairs is biased along the outward axis by the
+ * longer row. Pairs are grouped by side: the side is the pad's place relative to the pairs' bounding-box centre, the
+ * axis its distance is larger on in units of the box's half-size, and a pad near the centre on both axes is under the
+ * body and belongs to no side. When every opposite pair of sides has equal counts, or no pads, it is the mean as
+ * always (SOIC, QFN, SOT-23-6, a chip give the same number). Otherwise the shift across the rows is the midpoint of the
+ * two sides' mean offsets, and along a row the midpoint of the row's extreme pads' offsets; one side alone is that side.
+ * The same rule as lime_recipe::kicad::match_pads.
+ */
+function commonShift(pairs: readonly PadFoot[]): XY {
+  if (!pairs.length) return [0, 0];
+  const n = pairs.length;
+  const mean: XY = [pairs.reduce((s, q) => s + q.pad[0] - q.foot[0], 0) / n, pairs.reduce((s, q) => s + q.pad[1] - q.foot[1], 0) / n];
+  const xs = pairs.map((q) => q.pad[0]);
+  const ys = pairs.map((q) => q.pad[1]);
+  const mid: XY = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+  const half: XY = [(Math.max(...xs) - Math.min(...xs)) / 2, (Math.max(...ys) - Math.min(...ys)) / 2];
+  // Rows 0..3 are W, S, E, N.
+  interface Row { n: number; sum: XY; lo: PadFoot | null; hi: PadFoot | null }
+  const rows: Row[] = [0, 1, 2, 3].map(() => ({ n: 0, sum: [0, 0], lo: null, hi: null }));
+  for (const q of pairs) {
+    const dx = q.pad[0] - mid[0];
+    const dy = q.pad[1] - mid[1];
+    const nx = half[0] > 1e-9 ? Math.abs(dx) / half[0] : 0;
+    const ny = half[1] > 1e-9 ? Math.abs(dy) / half[1] : 0;
+    if (nx <= 0.25 && ny <= 0.25) continue;
+    const vertical = nx >= ny; // a W or E row runs along Y
+    const slot = vertical ? (dx < 0 ? 0 : 2) : dy < 0 ? 1 : 3;
+    const along = (v: PadFoot) => v.pad[vertical ? 1 : 0];
+    const row = rows[slot]!;
+    row.n += 1;
+    row.sum = [row.sum[0] + q.pad[0] - q.foot[0], row.sum[1] + q.pad[1] - q.foot[1]];
+    if (!row.lo || along(q) < along(row.lo)) row.lo = q;
+    if (!row.hi || along(q) > along(row.hi)) row.hi = q;
+  }
+  const paired = (a: Row, b: Row) => (!a.n && !b.n) || (a.n > 0 && b.n > 0 && a.n === b.n);
+  if (paired(rows[0]!, rows[2]!) && paired(rows[1]!, rows[3]!)) return mean;
+  const midOf = (a: number | null, b: number | null) => (a !== null && b !== null ? (a + b) / 2 : a ?? b);
+  const rowMean = (row: Row, axis: 0 | 1) => (row.n ? row.sum[axis] / row.n : null);
+  const rowExtreme = (row: Row, axis: 0 | 1) => (row.lo && row.hi ? (row.lo.pad[axis] + row.hi.pad[axis]) / 2 - (row.lo.foot[axis] + row.hi.foot[axis]) / 2 : null);
+  const [w, s, e, nn] = rows as [Row, Row, Row, Row];
+  const twoVertical = w.n > 0 && e.n > 0;
+  const twoHorizontal = s.n > 0 && nn.n > 0;
+  const x = twoVertical ? midOf(rowMean(w, 0), rowMean(e, 0)) : twoHorizontal ? midOf(rowExtreme(s, 0), rowExtreme(nn, 0)) : null;
+  const y = twoHorizontal ? midOf(rowMean(s, 1), rowMean(nn, 1)) : twoVertical ? midOf(rowExtreme(w, 1), rowExtreme(e, 1)) : null;
+  return [x ?? mean[0], y ?? mean[1]];
 }
 
 /** Which foot stands on which pad. A THT lead is "on" a hole when its centre lies inside the hole's circle. */
@@ -256,9 +311,7 @@ function matchPads(feet: readonly Foot[], pads: readonly KicadPad[], tht: boolea
   });
   // The shift is read from pads with exactly one foot that stands on that pad alone.
   const pairs = pads.flatMap((pad, p) => (byPad[p]!.length === 1 && byFoot[byPad[p]![0]!]!.length === 1 ? [[pad, feet[byPad[p]![0]!]!] as const] : []));
-  const shift: XY = pairs.length
-    ? [pairs.reduce((sum, [pad, foot]) => sum + ((tht && pad.hole ? pad.hole : pad.at)[0] - foot.centre[0]), 0) / pairs.length, pairs.reduce((sum, [pad, foot]) => sum + ((tht && pad.hole ? pad.hole : pad.at)[1] - foot.centre[1]), 0) / pairs.length]
-    : [0, 0];
+  const shift = commonShift(pairs.map(([pad, foot]) => ({ pad: tht && pad.hole ? pad.hole : pad.at, foot: foot.centre })));
   return { byPad, byFoot, shift };
 }
 
