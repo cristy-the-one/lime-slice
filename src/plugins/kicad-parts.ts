@@ -4,23 +4,26 @@
  * and the tests share.
  *
  * `kicad-chip-rc` is a two-terminal chip, EIA 0201 to 2512. `kicad-qfn-dfn` is a no-lead package: QFN (quad), DFN
- * (dual), and the same geometry under the names TQFN, WSON and SOT-583. An exposed pad is optional. The body is
- * built first, its terminal pockets cut in one batch, and the leads, the exposed pad and the pin-1 mark are attached
+ * (dual), and the same geometry under the names TQFN, WSON and SOT-583. `kicad-soic-tsop` is a gull-wing dual-row
+ * package: SOIC, TSSOP, HTSSOP, VSSOP and HVSSOP, with or without an exposed pad. An exposed pad is optional. The
+ * body is built first, its pockets cut in one batch, and the leads, the exposed pad and the pin-1 mark are attached
  * to it.
  *
  * `source-sha256` is the body's hash (`mcp/kicad-parts.test.ts` checks it, the declared parameters, and the size
  * table against a describe run under lust and rustc). Change the body and its hash, and raise the version: a
  * project keeps the code its parts were made with.
  *
- * Defaults are the cited drawings in CHIP_RC_SPECS and QFN_SPECS. A `.source()` value is a printed nominal, or the
- * middle of a printed min–max when the drawing gives no nominal. A modelling choice is `.estimated()`, including
- * when it sits inside a cited range. A named size uses the table and ignores the editable numbers; those numbers
- * are the default size (the 0603 capacitor, and QFN-16).
+ * Defaults are the cited drawings in CHIP_RC_SPECS, QFN_SPECS and SOIC_SPECS. A `.source()` value is a printed
+ * nominal, or the middle of a printed min–max when the drawing gives no nominal. A modelling choice is
+ * `.estimated()`, including when it sits inside a cited range. A named size uses the table and ignores the editable
+ * numbers; those numbers are the default size (the 0603 capacitor, QFN-16, and SOIC-8). The bend radii and the lead
+ * exit apply to every outline: no drawing prints a nominal for them.
  */
 import KICAD_RECORD from "./kicad-parts.json" with { type: "json" };
 
 export const CHIP_RC = "kicad-chip-rc";
 export const QFN_DFN = "kicad-qfn-dfn";
+export const SOIC_TSOP = "kicad-soic-tsop";
 
 /** The recipe API the family needs: `s.footprint` is 1.27 and the KiCad block builders are 1.28. */
 export const KICAD_API = "1.28";
@@ -568,6 +571,355 @@ fn main() {
 }
 `;
 
+/**
+ * One cited or estimated gull-wing outline. D is the body along the rows (Y), E is the lead tip-to-tip span (X) and
+ * E1 is the body width (X). D2 and E2 are 0 when the outline has no exposed pad. A is the modelled overall height,
+ * A1 + A2, which the drawing's A maximum sits above. Every row is mixed: A2 is a modelling choice, because the
+ * drawings print a minimum or only an overall maximum.
+ */
+export interface SoicSpec {
+  size: string;
+  pins: number;
+  d: number;
+  e: number;
+  e1: number;
+  pitch: number;
+  b: number;
+  c: number;
+  l: number;
+  a1: number;
+  a2: number;
+  a: number;
+  d2: number;
+  e2: number;
+  flag: "cited" | "mixed" | "estimated";
+  note: string;
+}
+
+/**
+ * The gull-wing outlines the family names. The editable numbers below are the soic-8 row, except the bend radii and
+ * the lead exit, which are estimated and apply to every outline. The body is a box: the mold draft is not modelled.
+ */
+export const SOIC_SPECS: readonly SoicSpec[] = [
+  {
+    size: "soic-8",
+    pins: 8,
+    d: 4.9,
+    e: 6,
+    e1: 3.9,
+    pitch: 1.27,
+    b: 0.41,
+    c: 0.21,
+    l: 0.835,
+    a1: 0.175,
+    a2: 1.4,
+    a: 1.575,
+    d2: 0,
+    e2: 0,
+    flag: "mixed",
+    note: "mixed: e 1.27 BSC, D 4.90 BSC, E 6.00 BSC and E1 3.90 BSC are Microchip C04-00057-SN Rev L p.2; TI D0008A (lm358.pdf p.54) and ADI R-8 (r_8.pdf p.1) give the same nominals with D 4.80–5.00, E 5.80–6.20 and E1 3.80–4.00; b 0.41, c 0.21, L 0.835 and A1 0.175 are midpoints; A2 1.40 is estimated (A2 minimum 1.25, A maximum 1.75, no nominal); gauge plane 0.25; no exposed pad",
+  },
+  {
+    size: "tssop-8",
+    pins: 8,
+    d: 3,
+    e: 6.4,
+    e1: 4.4,
+    pitch: 0.65,
+    b: 0.245,
+    c: 0.15,
+    l: 0.625,
+    a1: 0.1,
+    a2: 1,
+    a: 1.1,
+    d2: 0,
+    e2: 0,
+    flag: "mixed",
+    note: "mixed: D 3.00, E 6.40, E1 4.40, b 0.245, L 0.625 and A1 0.10 are midpoints of TI PW0008A (lm358.pdf p.60); e 0.65; c 0.15 is the printed typical; A2 1.00 is estimated so A1 + A2 is 1.10, under A maximum 1.20; gauge plane 0.25; no exposed pad",
+  },
+  {
+    size: "tssop-16",
+    pins: 16,
+    d: 5,
+    e: 6.4,
+    e1: 4.4,
+    pitch: 0.65,
+    b: 0.235,
+    c: 0.15,
+    l: 0.625,
+    a1: 0.1,
+    a2: 1,
+    a: 1.1,
+    d2: 0,
+    e2: 0,
+    flag: "mixed",
+    note: "mixed: D 5.00 is the midpoint of 4.9–5.1 and b 0.235 of 0.17–0.30 on TI PW0016A (mpds361b.pdf p.1); E, E1, e, c, L and A1 match the TSSOP-8; A2 1.00 is estimated, under A maximum 1.20; no exposed pad",
+  },
+  {
+    size: "htssop-16",
+    pins: 16,
+    d: 5,
+    e: 6.4,
+    e1: 4.4,
+    pitch: 0.65,
+    b: 0.245,
+    c: 0.15,
+    l: 0.625,
+    a1: 0.1,
+    a2: 1,
+    a: 1.1,
+    d2: 3,
+    e2: 3,
+    flag: "mixed",
+    note: "mixed: the body and the leads are TI PWP0016A (4214868.PDF p.2), and b 0.245 is the midpoint of 0.19–0.30; the exposed pad D2 and E2 3.0 are the midpoint of 2.7–3.3; A2 1.00 is estimated, under A maximum 1.20",
+  },
+  {
+    size: "vssop-8",
+    pins: 8,
+    d: 3,
+    e: 4.9,
+    e1: 3,
+    pitch: 0.65,
+    b: 0.315,
+    c: 0.18,
+    l: 0.55,
+    a1: 0.1,
+    a2: 0.9,
+    a: 1,
+    d2: 0,
+    e2: 0,
+    flag: "mixed",
+    note: "mixed: D 3.00, E 4.90, E1 3.00, b 0.315, c 0.18, L 0.55 and A1 0.10 are midpoints of TI DGK0008A (mpds028e.pdf p.1); e 0.65; A2 0.90 is estimated so A1 + A2 is 1.00, under A maximum 1.10; no exposed pad",
+  },
+  {
+    size: "hvssop-8",
+    pins: 8,
+    d: 3,
+    e: 4.9,
+    e1: 3,
+    pitch: 0.65,
+    b: 0.315,
+    c: 0.18,
+    l: 0.55,
+    a1: 0.1,
+    a2: 0.9,
+    a: 1,
+    d2: 1.76,
+    e2: 1.425,
+    flag: "mixed",
+    note: "mixed: the body and the leads are the VSSOP-8, TI DGN0008D (pptd041i.pdf p.1); the exposed pad D2 1.76 is the midpoint of 1.63–1.89 and E2 1.425 of 1.28–1.57; A2 0.90 is estimated, under A maximum 1.10",
+  },
+];
+
+/** A length as the recipe writes it: 6 is 6.0, 0.835 stays 0.835. */
+const soicNum = (value: number) => (Number.isInteger(value) ? `${value}.0` : String(value));
+
+/** The comment the recipe quotes for one outline, so a test can see the row was copied whole. */
+export function soicSpecLine(row: SoicSpec): string {
+  return `// soic ${row.size} ${row.pins} ${soicNum(row.d)} ${soicNum(row.e)} ${soicNum(row.e1)} ${soicNum(row.pitch)} ${soicNum(row.b)} ${soicNum(row.c)} ${soicNum(row.l)} ${soicNum(row.a1)} ${soicNum(row.a2)} ${soicNum(row.a)} ${soicNum(row.d2)} ${soicNum(row.e2)} ${row.flag} ${row.note}`;
+}
+
+const SOIC_COMMENT = SOIC_SPECS.map((row) => soicSpecLine(row)).join("\n");
+const SOIC_DIMS = SOIC_SPECS.map((row) => `    if size == "${row.size}" {\n        return Some(Outline { pins: ${row.pins}, d: ${soicNum(row.d)}, e: ${soicNum(row.e)}, e1: ${soicNum(row.e1)}, pitch: ${soicNum(row.pitch)}, b: ${soicNum(row.b)}, c: ${soicNum(row.c)}, l: ${soicNum(row.l)}, a1: ${soicNum(row.a1)}, a2: ${soicNum(row.a2)}, a: ${soicNum(row.a)}, d2: ${soicNum(row.d2)}, e2: ${soicNum(row.e2)} });\n    }`).join("\n");
+const SOIC_SOURCE = SOIC_SPECS.map((row) => `    if size == "${row.size}" {\n        return Some((${rustQuote(row.flag)}, ${rustQuote(row.note)}));\n    }`).join("\n");
+
+const SOIC_BODY = String.raw`//! kicad: smd
+use lime_recipe::kicad::{self, BodyBox, ExposedPad, GullWing, LRef, Lead, MouldedBody, Package, Pin1Mark, Role};
+use lime_recipe::{Json, Session};
+
+// Outlines (mm). Each line is one SOIC_SPECS row. A cited value is a printed nominal or the middle of a printed
+// range. A2 is estimated on every row: the drawings print a minimum or only an overall maximum. The body is a box.
+${SOIC_COMMENT}
+// soic gauge 0.25 the JEDEC gauge plane, printed on the SOIC, TSSOP and VSSOP side views
+// soic R 0.10 estimated: Microchip prints R 0.07 minimum and no nominal; 0.10 is above that minimum
+// soic R1 0.10 estimated: the lower bend, the same choice as R
+// soic z_exit estimated: A1 + A2/2; no drawing prints where the lead leaves the body
+// soic mould draft unmodelled; the body is a box of height A2 standing on the standoff A1
+// soic theta 0: phase 1 builds a flat foot; the drawings allow a foot angle up to 8 degrees
+
+/// One named outline. D is along Y, E is the tip-to-tip span along X, E1 is the body along X.
+struct Outline {
+    pins: u32,
+    d: f64,
+    e: f64,
+    e1: f64,
+    pitch: f64,
+    b: f64,
+    c: f64,
+    l: f64,
+    a1: f64,
+    a2: f64,
+    a: f64,
+    d2: f64,
+    e2: f64,
+}
+
+/// The outline for a named size, or none when the size is custom or unknown.
+fn soic_dims(size: &str) -> Option<Outline> {
+${SOIC_DIMS}
+    None
+}
+
+/// The row's provenance: cited, mixed or estimated, and the note that says why.
+fn soic_source(size: &str) -> Option<(&'static str, &'static str)> {
+${SOIC_SOURCE}
+    None
+}
+
+fn main() {
+    let mut s = Session::start();
+    let _footprint = s.text("footprint", "").label("Footprint").help("A .kicad_mod in the workspace, or give pads. Pin 1 is the top left.").get();
+    let size = s.choice("size", &["soic-8", "tssop-8", "tssop-16", "htssop-16", "vssop-8", "hvssop-8", "custom"], "soic-8").label("Size").help("soic-8 is the narrow SOIC, a 3.90 mm body. tssop-8 and tssop-16 are 4.40 mm bodies on a 0.65 mm pitch. htssop-16 adds a 3 mm exposed pad. vssop-8 is the 3 mm body, and hvssop-8 adds its exposed pad. custom reads the numbers below.").get();
+    let pins_in = s.count("pins", 8).range(4, 80).label("Pins").help("Signal pins, an even count from 4 to 80. The exposed pad is not counted. Ignored unless size is custom.").get();
+    let d_in = s.number("D", 4.9).range(1.5, 52.0).step(0.01).unit("mm").label("Body length D").help("Ignored unless size is custom. Body length along the pin rows. The default is the SOIC-8 nominal, 4.90 mm. Microchip prints it BSC; TI D0008A's range is 4.80–5.00 mm.").source("nominal BSC, Microchip C04-00057-SN Rev L p.2; the ±0.10 is TI D0008A (lm358.pdf p.54)").tolerance(-0.10, 0.10).get();
+    let e_in = s.number("E", 6.0).range(3.0, 16.0).step(0.01).unit("mm").label("Span E").help("Ignored unless size is custom. Lead tip to lead tip, across the body. The default is the SOIC-8 nominal, 6.00 mm. Microchip prints it BSC; TI D0008A's range is 5.80–6.20 mm.").source("nominal BSC, Microchip C04-00057-SN Rev L p.2; the ±0.20 is TI D0008A (lm358.pdf p.54)").tolerance(-0.20, 0.20).get();
+    let e1_in = s.number("E1", 3.9).range(1.5, 12.0).step(0.01).unit("mm").label("Body width E1").help("Ignored unless size is custom. Moulded body width, inside the lead span. The default is the SOIC-8 nominal, 3.90 mm. Microchip prints it BSC; TI D0008A's range is 3.80–4.00 mm.").source("nominal BSC, Microchip C04-00057-SN Rev L p.2; the ±0.10 is TI D0008A (lm358.pdf p.54)").tolerance(-0.10, 0.10).get();
+    let pitch_in = s.number("e", 1.27).range(0.4, 1.27).step(0.01).unit("mm").label("Pitch e").help("Ignored unless size is custom. The SOIC-8 pitch is basic.").source("BSC, Microchip C04-00057-SN Rev L p.2").tolerance(0.0, 0.0).get();
+    let b_in = s.number("b", 0.41).range(0.1, 0.8).step(0.005).unit("mm").label("Lead width b").help("Ignored unless size is custom. The default is the middle of the SOIC-8 range, 0.31–0.51 mm.").source("mid of 0.31–0.51, Microchip C04-00057-SN Rev L p.2").tolerance(-0.10, 0.10).get();
+    let c_in = s.number("c", 0.21).range(0.08, 0.35).step(0.005).unit("mm").label("Lead thickness c").help("Ignored unless size is custom. The default is the middle of the SOIC-8 range, 0.17–0.25 mm.").source("mid of 0.17–0.25, Microchip C04-00057-SN Rev L p.2").tolerance(-0.04, 0.04).get();
+    let l_in = s.number("L", 0.835).range(0.2, 1.5).step(0.005).unit("mm").label("Foot length L").help("Ignored unless size is custom. Measured as l_ref says. The default is the middle of the SOIC-8 range, 0.40–1.27 mm, at the gauge plane.").source("mid of 0.40–1.27, Microchip C04-00057-SN Rev L p.2").tolerance(-0.435, 0.435).get();
+    let l_ref = s.choice("l_ref", &["gauge", "flat"], "gauge").label("Foot length L measured at").help("gauge measures L from the tip back to the 0.25 mm JEDEC gauge plane, which is how these drawings print L. flat is the length of the foot on the board.").get();
+    let a1_in = s.number("A1", 0.175).range(0.0, 0.3).step(0.005).unit("mm").label("Standoff A1").help("Ignored unless size is custom. The body bottom above the board. The default is the middle of the SOIC-8 range, 0.10–0.25 mm.").source("mid of 0.10–0.25, Microchip C04-00057-SN Rev L p.2").tolerance(-0.075, 0.075).get();
+    let a2_in = s.number("A2", 1.4).range(0.4, 2.0).step(0.01).unit("mm").label("Body height A2").help("Ignored unless size is custom. Moulded body thickness. The SOIC-8 drawing prints 1.25 mm minimum and no nominal. 1.40 mm keeps the body under the 1.75 mm overall maximum. A modelling choice.").estimated().get();
+    let a_in = s.number("A", 1.575).range(0.5, 2.5).step(0.005).unit("mm").label("Overall height A").help("Ignored unless size is custom. It must be A1 + A2 within 0.05 mm. The SOIC-8 drawing's maximum is 1.75 mm; this default is A1 0.175 plus the estimated A2 of 1.40, which is 1.575 and under that maximum.").estimated().get();
+    let r = s.number("R", 0.1).range(0.0, 0.5).step(0.01).unit("mm").label("Upper bend R").help("Inside radius of the bend where the lead leaves the body. Microchip prints 0.07 mm minimum and no nominal. 0.10 mm is above that minimum. A modelling choice, and it applies to every outline.").estimated().get();
+    let r1 = s.number("R1", 0.1).range(0.0, 0.5).step(0.01).unit("mm").label("Lower bend R1").help("Inside radius of the bend into the foot. The same modelling choice as R, 0.10 mm, on every outline.").estimated().get();
+    let z_in = s.number("z_exit", 0.875).range(0.0, 2.0).step(0.005).unit("mm").label("Lead exit z_exit").help("Ignored unless size is custom. The lead's centreline height where it leaves the body. 0 uses A1 + A2/2. The default, 0.875 mm, is that height on the SOIC-8. No drawing prints it.").estimated().get();
+    let d2_in = s.number("D2", 0.0).range(0.0, 40.0).step(0.01).unit("mm").label("Exposed pad D2").help("Ignored unless size is custom. Exposed pad along the rows. 0, with E2, is no exposed pad. The SOIC-8 has none. HTSSOP-16 is 3.0 mm and HVSSOP-8 is 1.76 mm.").estimated().get();
+    let e2_in = s.number("E2", 0.0).range(0.0, 12.0).step(0.01).unit("mm").label("Exposed pad E2").help("Ignored unless size is custom. Exposed pad across the body. 0, with D2, is no exposed pad.").estimated().get();
+    let plating = s.choice("plating", &["tin", "gold"], "tin").label("Plating").help("Tin or gold leads and exposed pad. A finish colour, not a dimension on the drawings.").get();
+
+    let mut pins = pins_in;
+    let mut d = d_in;
+    let mut span = e_in;
+    let mut e1 = e1_in;
+    let mut pitch = pitch_in;
+    let mut b = b_in;
+    let mut c = c_in;
+    let mut l = l_in;
+    let mut a1 = a1_in;
+    let mut a2 = a2_in;
+    let mut a = a_in;
+    let mut d2 = d2_in;
+    let mut e2 = e2_in;
+    let mut z_exit = z_in;
+    // A named size's numbers are the table's, so the run says whether that row is cited. Custom keeps "custom":
+    // the number params already carry their own source. R, R1 and l_ref stay the params on every outline.
+    let mut dims_flag = "custom";
+    let mut dims_note = "custom";
+    if size != "custom" {
+        match soic_dims(&size) {
+            Some(o) => {
+                pins = o.pins;
+                d = o.d;
+                span = o.e;
+                e1 = o.e1;
+                pitch = o.pitch;
+                b = o.b;
+                c = o.c;
+                l = o.l;
+                a1 = o.a1;
+                a2 = o.a2;
+                a = o.a;
+                d2 = o.d2;
+                e2 = o.e2;
+                z_exit = o.a1 + 0.5 * o.a2;
+            }
+            None => s.refuse(&format!("No SOIC or TSSOP size {}.", size)),
+        }
+        match soic_source(&size) {
+            Some((flag, note)) => {
+                dims_flag = flag;
+                dims_note = note;
+            }
+            None => s.refuse(&format!("No source for a {}.", size)),
+        }
+    }
+    if z_exit <= 0.0 {
+        z_exit = a1 + 0.5 * a2;
+    }
+    if pins % 2 != 0 {
+        s.refuse(&format!("{pins} is an odd pin count: a gull-wing dual-row package has an even number of pins."));
+    }
+    let per_side = pins / 2;
+    if let Err(why) = kicad::check_row(per_side, pitch, b, d, 0.1, "leads") {
+        s.refuse(&why);
+    }
+    if let Err(why) = kicad::check_heights(a, a1, a2) {
+        s.refuse(&why);
+    }
+    if (d2 > 0.0) != (e2 > 0.0) {
+        s.refuse(&format!("The exposed pad is {} by {} mm. Set both D2 and E2, or set both to 0 for no exposed pad.", kicad::mm(e2), kicad::mm(d2)));
+    }
+    if d2 > 0.0 {
+        if let Err(why) = kicad::check_exposed_pad_gull(d2, e2, d, e1) {
+            s.refuse(&why);
+        }
+    }
+    let role = if plating == "gold" { Role::LeadGold } else { Role::LeadTin };
+    let measured = if l_ref == "flat" { LRef::Flat } else { LRef::Gauge };
+    let wing = GullWing {
+        b,
+        c,
+        l,
+        l_ref: measured,
+        gauge: 0.25,
+        r,
+        r1,
+        z_exit,
+        theta: 0.0,
+        role,
+    };
+    if let Err(why) = kicad::check_gull_wing(&wing, span, e1, a1, a2, pitch) {
+        s.refuse(&why);
+    }
+
+    // Declarations and the outline checks end here. The body is the root. A gull-wing lead does not pocket the
+    // body; the exposed pad does, and that cut is known before the body exists.
+    s.mesh_at_end();
+    let fp = s.footprint().unwrap();
+    let body_box = BodyBox { dx: e1, dy: d };
+    let sites = kicad::dual(per_side, pitch, 0.5 * e1);
+    let fit = match kicad::match_pads(&fp, &body_box, &sites, pitch) {
+        Ok(v) => v,
+        Err(why) => s.refuse(&why),
+    };
+    if d2 <= 0.0 {
+        if let Some(pad) = fit.ep.as_ref() {
+            s.refuse(&format!("The footprint has an exposed pad (pad {}) but D2 is 0.", pad.number));
+        }
+    }
+    // The pad stands on the board and enters the body by the lead thickness. The drawings do not print that depth.
+    let ep_params = if d2 <= 0.0 {
+        None
+    } else {
+        match fit.ep.as_ref() {
+            Some(pad) => Some(ExposedPad { d2, e2, h: a1 + c, at: pad.at, number: pad.number.clone(), role }),
+            None => s.refuse("This package has an exposed pad but the footprint has none."),
+        }
+    };
+    let lead = Lead::GullWing(wing);
+    let pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, ep_params.as_ref()) {
+        Ok(v) => v,
+        Err(why) => s.refuse(&why),
+    };
+    let body = kicad::moulded_body(&mut s, &MouldedBody {
+        d, e1, a1, a2, a, pockets, role: Role::EpoxyBlack,
+    }).unwrap();
+    let package = Package { body: body_box, span: [span, d], a1, a2, pitch };
+    let leads = kicad::fit_to_footprint(&mut s, &fp, &body, &sites, &package, &lead, ep_params.as_ref()).unwrap();
+    let mut parts = 1.0 + leads.len() as f64;
+    match kicad::pin1_mark(&mut s, &Pin1Mark::new(), d, e1, a1 + a2).unwrap() {
+        Some((mark, at)) => {
+            kicad::attach(&mut s, &mark, "centre", &body.part, &at).unwrap();
+            parts += 1.0;
+        }
+        None => {}
+    }
+    s.done_with(&body.part, Json::obj().set("family", "soic_tsop").set("size", size.as_str()).set("pins", pins as f64).set("parts", parts).set("D", d).set("E", span).set("E1", e1).set("e", pitch).set("b", b).set("c", c).set("L", l).set("l_ref", l_ref.as_str()).set("A", a).set("A1", a1).set("A2", a2).set("R", r).set("R1", r1).set("z_exit", z_exit).set("D2", d2).set("E2", e2).set("plating", plating.as_str()).set("dims", dims_flag).set("source", dims_note));
+}
+`;
+
 export interface ShippedSource {
   id: string;
   title: string;
@@ -593,6 +945,13 @@ export const KICAD_SOURCES: readonly ShippedSource[] = [
     version: 1,
     body: QFN_BODY,
     description: "A QFN, DFN, TQFN, WSON or SOT-583 on its footprint: quad or dual terminals, an optional exposed pad, and a pin-1 dot.",
+  },
+  {
+    id: SOIC_TSOP,
+    title: "Gull-wing IC (SOIC, TSSOP)",
+    version: 1,
+    body: SOIC_BODY,
+    description: "A gull-wing dual-row IC on its footprint: SOIC, TSSOP, HTSSOP, VSSOP or HVSSOP, with or without an exposed pad, and a pin-1 dot.",
   },
 ];
 

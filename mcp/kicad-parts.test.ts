@@ -8,9 +8,9 @@
  *    (0603 resistor, 1206 capacitor, 0805 inductor, plus the defaults) send the same calls and the table's dimensions.
  *    Refusals come back as the run's own sentence. Skips without lust; LIME_RECIPE_REQUIRED=1 makes that a failure.
  *
- * The full 0201–2512 × R/C/L run, and the extra QFN/DFN outlines, are `mcp/kicad-parts-sweep.test.ts`
+ * The full 0201–2512 × R/C/L run, the extra QFN/DFN outlines, and the gull-wing outlines are `mcp/kicad-parts-sweep.test.ts`
  * (LIME_KICAD_SWEEP=1, the nightly Platforms job). Real Open CASCADE checks of the representative footprints, including
- * QFN-16 and the 56-pin QFN with their call counts and build times, are `mcp/kicad-parts-occt.test.ts`.
+ * QFN-16, the 56-pin QFN, SOIC-8 and HTSSOP-16, are `mcp/kicad-parts-occt.test.ts`.
  *
  * To record after changing the body: LIME_KICAD_RECORD=1 with LIME_LUST set writes `kicad-parts.json` again.
  */
@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 
 import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedIdTaken, writePlugin } from "./plugins.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
-import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SHIPPED_PLUGINS, qfnSpecLine, type ChipSpec, type QfnSpec, type ShippedRecord } from "../src/plugins/kicad-parts.ts";
+import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, qfnSpecLine, soicSpecLine, type ChipSpec, type QfnSpec, type ShippedRecord, type SoicSpec } from "../src/plugins/kicad-parts.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -92,6 +92,35 @@ const qfnSpec = (size: string): QfnSpec => {
   check("the no-lead drawings are named", ["Microchip C04-142A", "TI RGT0016C", "Microchip C04-224A", "ADI CP-56-5", "TI RTQ0056C", "Microchip C04-123", "TI DRL0008A"].every((token) => QFN_SPECS.some((row) => row.note.includes(token))));
 }
 
+const soicSpec = (size: string): SoicSpec => {
+  const row = SOIC_SPECS.find((item) => item.size === size);
+  if (!row) throw new Error(`no soic spec ${size}`);
+  return row;
+};
+/** The flat foot JEDEC L leaves once the gauge crossing is taken off, for the family's 0.10 mm R1 and 0.25 mm gauge. */
+function soicFoot(row: SoicSpec): number {
+  const ro = 0.1 + row.c;
+  const gauge = 0.25;
+  const dg = gauge < ro ? Math.sqrt(ro * ro - (ro - gauge) ** 2) : ro;
+  return row.l - dg;
+}
+{
+  const soic = soicSpec("soic-8");
+  check("SOIC-8 is the narrow body, L the midpoint 0.835, and it has no exposed pad", soic.pins === 8 && soic.d === 4.9 && soic.e === 6 && soic.e1 === 3.9 && soic.pitch === 1.27 && soic.b === 0.41 && soic.c === 0.21 && soic.l === 0.835 && soic.a1 === 0.175 && soic.a2 === 1.4 && soic.a === 1.575 && soic.d2 === 0 && soic.e2 === 0 && soic.flag === "mixed" && soic.note.includes("C04-00057-SN") && soic.note.includes("1.40"));
+  const tssop8 = soicSpec("tssop-8");
+  check("TSSOP-8 is 3 by 4.40 on a 0.65 mm pitch, b the midpoint 0.245", tssop8.pins === 8 && tssop8.d === 3 && tssop8.e === 6.4 && tssop8.e1 === 4.4 && tssop8.pitch === 0.65 && tssop8.b === 0.245 && tssop8.c === 0.15 && tssop8.l === 0.625 && tssop8.a1 === 0.1 && tssop8.a === 1.1 && tssop8.d2 === 0 && tssop8.note.includes("PW0008A"));
+  const tssop16 = soicSpec("tssop-16");
+  check("TSSOP-16 is 5 mm long and b is the midpoint 0.235", tssop16.pins === 16 && tssop16.d === 5 && tssop16.b === 0.235 && tssop16.e === 6.4 && tssop16.e1 === 4.4 && tssop16.d2 === 0 && tssop16.note.includes("PW0016A") && tssop16.note.includes("mpds361b"));
+  const htssop = soicSpec("htssop-16");
+  check("HTSSOP-16 keeps the TSSOP body and adds a 3 mm exposed pad", htssop.pins === 16 && htssop.d === 5 && htssop.e === 6.4 && htssop.e1 === 4.4 && htssop.b === 0.245 && htssop.d2 === 3 && htssop.e2 === 3 && htssop.note.includes("PWP0016A") && htssop.note.includes("3.0"));
+  const vssop = soicSpec("vssop-8");
+  check("VSSOP-8 is the 3 mm body inside a 4.90 mm span", vssop.pins === 8 && vssop.d === 3 && vssop.e === 4.9 && vssop.e1 === 3 && vssop.b === 0.315 && vssop.c === 0.18 && vssop.l === 0.55 && vssop.a === 1 && vssop.d2 === 0 && vssop.note.includes("DGK0008A"));
+  const hvssop = soicSpec("hvssop-8");
+  check("HVSSOP-8 adds the midpoint exposed pad 1.76 by 1.425", hvssop.b === 0.315 && hvssop.d2 === 1.76 && hvssop.e2 === 1.425 && hvssop.note.includes("DGN0008D") && hvssop.note.includes("1.63–1.89"));
+  check("every outline's overall height is A1 + A2, and the flat foot is long enough to land", SOIC_SPECS.every((row) => row.a === row.a1 + row.a2 && soicFoot(row) > 0.2));
+  check("the gull-wing drawings are named", ["Microchip C04-00057-SN", "TI D0008A", "ADI R-8", "TI PW0008A", "TI PW0016A", "TI PWP0016A", "TI DGK0008A", "TI DGN0008D"].every((token) => SOIC_SPECS.some((row) => row.note.includes(token))));
+}
+
 const sha = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
 const src = KICAD_SOURCES[0]!;
 if (!record) {
@@ -109,6 +138,12 @@ if (!record) {
   check("kicad-qfn-dfn reads as a plugin, its hash its body's, api 1.28, kicad smd", !("reason" in qfnFile) && qfnFile.matches && qfnFile.header.plugin === QFN_DFN && qfnFile.header.api === KICAD_API && qfnFile.header.target === "new" && qfnFile.body.startsWith("//! kicad: smd") && qfnFile.header.params.length > 0, "reason" in qfnFile ? qfnFile.reason : { want: sha(qfn.body), header: qfnFile.header["source-sha256"] });
   for (const row of QFN_SPECS) check(`${row.size}: the recipe quotes its row`, qfn.body.includes(qfnSpecLine(row)), qfnSpecLine(row));
   check("K, pullback and the unmodelled draft are quoted", qfn.body.includes("// qfn K 0.15 estimated") && qfn.body.includes("// qfn pullback 0 estimated") && qfn.body.includes("corner chamfer"));
+  const soic = KICAD_SOURCES.find((row) => row.id === SOIC_TSOP)!;
+  const soicText = SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${SOIC_TSOP}`))!;
+  const soicFile = parsePlugin(soicText);
+  check("kicad-soic-tsop reads as a plugin, its hash its body's, api 1.28, kicad smd", !("reason" in soicFile) && soicFile.matches && soicFile.header.plugin === SOIC_TSOP && soicFile.header.api === KICAD_API && soicFile.header.target === "new" && soicFile.body.startsWith("//! kicad: smd") && soicFile.header.params.length > 0, "reason" in soicFile ? soicFile.reason : { want: sha(soic.body), header: soicFile.header["source-sha256"] });
+  for (const row of SOIC_SPECS) check(`${row.size}: the recipe quotes its row`, soic.body.includes(soicSpecLine(row)), soicSpecLine(row));
+  check("the gauge, the bend radii and the lead exit are quoted as estimated", soic.body.includes("// soic gauge 0.25") && soic.body.includes("// soic R 0.10 estimated") && soic.body.includes("// soic R1 0.10 estimated") && soic.body.includes("// soic z_exit estimated"));
 }
 
 // A shipped plugin wins its id.
@@ -314,7 +349,7 @@ if (!record) {
   const shipped = parsePlugin(SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${QFN_DFN}`))!);
   check("kicad-qfn-dfn declares the parameters its header lists, before its first call", qfnDescribed.ok && qfnDescribed.described?.readObject === false && !("reason" in shipped) && JSON.stringify(shipped.header.params) === JSON.stringify(qfnParams), { describe: qfnParams, header: "reason" in shipped ? shipped.reason : shipped.header.params });
   const byName = Object.fromEntries(qfnParams.map((param) => [String(param.name), param]));
-  const num = (name: string) => byName[name] as { kind?: string; default?: number; source?: string; tolerance?: number[]; estimated?: boolean; help?: string };
+  const num = (name: string) => byName[name] as { kind?: string; default?: number; min?: number; source?: string; tolerance?: number[]; estimated?: boolean; help?: string };
   const has = (value: string | undefined, token: string) => value?.includes(token) === true;
   check("D and E cite the QFN-16 nominal", num("D").default === 3 && num("E").default === 3 && has(num("D").source, "Microchip C04-142A") && JSON.stringify(num("D").tolerance) === JSON.stringify([-0.1, 0.1]));
   check("L is TI's midpoint 0.40 and b is the printed 0.25", num("L").default === 0.4 && has(num("L").source, "mid of 0.30–0.50") && has(num("L").source, "TI RGT0016C") && JSON.stringify(num("L").tolerance) === JSON.stringify([-0.1, 0.1]) && num("b").default === 0.25 && JSON.stringify(num("b").tolerance) === JSON.stringify([-0.07, 0.05]));
@@ -364,6 +399,108 @@ for (const [paramsOf, words, dropEp] of qfnRefusals) {
   qfnPads = qfnFootprint(qfnSpec("qfn-16"), dropEp);
   const a = await host.run(qfnBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, qfnStub([]));
   const b = await host.run(qfnExe, { params: paramsOf, context: { units: "mm" } }, qfnStub([]));
+  check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
+}
+
+const soic = KICAD_SOURCES.find((row) => row.id === SOIC_TSOP)!;
+const soicBuilt = await host.build(soic.id, soic.body, false);
+check("kicad-soic-tsop: lust builds it (sandbox)", soicBuilt.ok, soicBuilt.diagnostics.length ? soicBuilt.diagnostics : soicBuilt.reason);
+const soicRust = join(dir, "kicad_soic_tsop.rs");
+writeFileSync(soicRust, soic.body);
+const soicExe = join(dir, `kicad_soic_tsop${exe}`);
+const soicRustc = spawnSync("rustc", ["--edition", "2024", "-O", soicRust, "--extern", `lime_recipe=${rlib}`, "-o", soicExe], { encoding: "utf8" });
+check("kicad-soic-tsop: rustc builds it", soicRustc.status === 0, soicRustc.stderr);
+if (!soicBuilt.ok || soicRustc.status !== 0 || !soicBuilt.exe) finish();
+
+/** Pads on the lead tips, plus the exposed pad when the outline has one. `extraEp` puts a pad on a part that has none; `dropEp` leaves a part's pad off. Centres match the family's rows in Y; each pad is wide enough that the flat foot overlaps it. */
+function soicFootprint(row: SoicSpec, opts: { extraEp?: boolean; dropEp?: boolean } = {}) {
+  const n = row.pins / 2;
+  const off = (i: number) => (i - 0.5 * (n - 1)) * row.pitch;
+  const pads: { number: string; x: number; y: number; w: number; h: number }[] = [];
+  for (let i = 0; i < n; i += 1) pads.push({ number: String(i + 1), x: -row.e / 2, y: -off(i), w: 2, h: 1.2 });
+  for (let i = 0; i < n; i += 1) pads.push({ number: String(n + i + 1), x: row.e / 2, y: off(i), w: 2, h: 1.2 });
+  if (!opts.dropEp && (opts.extraEp || (row.d2 > 0 && row.e2 > 0))) pads.push({ number: String(row.pins + 1), x: 0, y: 0, w: row.e2 > 0 ? row.e2 : 1, h: row.d2 > 0 ? row.d2 : 1 });
+  const box = (pad: { number: string; x: number; y: number; w: number; h: number }) => ({
+    number: pad.number, type: "smd", shape: "rect", at: [pad.x, pad.y], fp: [pad.x, -pad.y], size: [pad.w, pad.h], angle: 0,
+    corners: [[pad.x - pad.w / 2, pad.y + pad.h / 2], [pad.x + pad.w / 2, pad.y + pad.h / 2], [pad.x + pad.w / 2, pad.y - pad.h / 2], [pad.x - pad.w / 2, pad.y - pad.h / 2]],
+  });
+  return { name: row.size, file: `${row.size}.kicad_mod`, sha256: "abc", bytes: 10, attr: "smd", kind: "smd", pads: pads.map(box), courtyard: null, models: [], warnings: [] };
+}
+/** mesh, footprint, the body (new and origin, and one pocket batch when there is an exposed pad), three per lead (stock, profile, attach), two for an exposed pad, two for the pin-1 mark. */
+function soicCalls(row: SoicSpec) {
+  const ep = row.d2 > 0 && row.e2 > 0 ? 1 : 0;
+  return 6 + 3 * row.pins + 3 * ep;
+}
+let soicPads = soicFootprint(soicSpec("soic-8"));
+function soicStub(log: string[]) {
+  let n = 0;
+  return async (site: RecipeCallSite): Promise<RecipeReply> => {
+    log.push(JSON.stringify([site.tool, site.args]));
+    if (site.tool === "footprint") return { ok: true, result: soicPads };
+    if (site.tool === "solid_new") return { ok: true, result: { ok: true, object: `obj_${(n += 1)}` } };
+    return { ok: true, result: { ok: true } };
+  };
+}
+
+const soicDescribed = await host.run(soicBuilt.exe, { describe: true, params: {}, context: { units: "mm" } }, async () => ({ ok: false, error: "Describe mode makes no calls." }));
+const soicParams = (soicDescribed.described?.params ?? []).map(({ line: _line, ...param }) => param);
+recorded[soic.id] = { sha256: sha(soic.body), params: soicParams };
+if (!record) {
+  const shipped = parsePlugin(SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${SOIC_TSOP}`))!);
+  check("kicad-soic-tsop declares the parameters its header lists, before its first call", soicDescribed.ok && soicDescribed.described?.readObject === false && !("reason" in shipped) && JSON.stringify(shipped.header.params) === JSON.stringify(soicParams), { describe: soicParams, header: "reason" in shipped ? shipped.reason : shipped.header.params });
+  const byName = Object.fromEntries(soicParams.map((param) => [String(param.name), param]));
+  const num = (name: string) => byName[name] as { kind?: string; default?: number; source?: string; tolerance?: number[]; estimated?: boolean; help?: string; min?: number };
+  const has = (value: string | undefined, token: string) => value?.includes(token) === true;
+  check("D, E and E1 cite the SOIC-8 nominals", num("D").default === 4.9 && num("E").default === 6 && num("E1").default === 3.9 && has(num("D").source, "Microchip C04-00057-SN") && has(num("E").source, "TI D0008A") && JSON.stringify(num("D").tolerance) === JSON.stringify([-0.1, 0.1]) && JSON.stringify(num("E").tolerance) === JSON.stringify([-0.2, 0.2]));
+  check("L is the midpoint 0.835 and b and c are the printed midpoints", num("L").default === 0.835 && has(num("L").source, "mid of 0.40–1.27") && num("b").default === 0.41 && num("c").default === 0.21 && JSON.stringify(num("c").tolerance) === JSON.stringify([-0.04, 0.04]));
+  check("A1 is the midpoint 0.175, and A2 and A are estimated under the 1.75 maximum", num("A1").default === 0.175 && has(num("A1").source, "mid of 0.10–0.25") && num("A2").estimated === true && num("A2").default === 1.4 && num("A2").source === undefined && num("A").estimated === true && num("A").default === 1.575 && has(num("A").help, "1.75"));
+  check("R, R1 and z_exit are estimated, and z_exit is A1 + A2/2", num("R").estimated === true && num("R").default === 0.1 && num("R1").estimated === true && num("R1").default === 0.1 && num("z_exit").estimated === true && num("z_exit").default === 0.875 && num("z_exit").source === undefined && has(num("z_exit").help, "A1 + A2/2"));
+  check("D2 and E2 default to no exposed pad and are estimated", num("D2").default === 0 && num("E2").default === 0 && num("D2").estimated === true && num("E2").estimated === true && has(num("D2").help, "no exposed pad"));
+  const numbers = soicParams.filter((param) => param.kind === "number");
+  check("every gull-wing number is sourced with a tolerance, or estimated, and never both", numbers.every((param) => {
+    const sourced = typeof param.source === "string" && Array.isArray(param.tolerance);
+    const estimated = param.estimated === true && param.source === undefined && param.tolerance === undefined;
+    return sourced !== estimated && (sourced || estimated);
+  }), numbers);
+  check("size defaults to soic-8, the foot is measured at the gauge, and plating is tin", byName.size?.default === "soic-8" && byName.l_ref?.default === "gauge" && byName.pins?.default === 8 && byName.plating?.default === "tin");
+}
+
+for (const row of SOIC_SPECS) {
+  soicPads = soicFootprint(row);
+  const viaLust: string[] = [];
+  const viaRustc: string[] = [];
+  const paramsOf = { size: row.size };
+  const a = await host.run(soicBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, soicStub(viaLust));
+  const b = await host.run(soicExe, { params: paramsOf, context: { units: "mm" } }, soicStub(viaRustc));
+  const metrics = a.done?.metrics as Record<string, unknown> | undefined;
+  const ep = row.d2 > 0 ? 1 : 0;
+  const parts = row.pins + 2 + ep;
+  const calls = soicCalls(row);
+  check(`${row.size}: done, ${calls} calls, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === calls && metrics?.family === "soic_tsop" && metrics?.pins === row.pins && metrics?.parts === parts && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.E1), row.e1) && near(Number(metrics?.e), row.pitch) && near(Number(metrics?.b), row.b) && near(Number(metrics?.c), row.c) && near(Number(metrics?.L), row.l) && near(Number(metrics?.A), row.a) && near(Number(metrics?.A1), row.a1) && near(Number(metrics?.A2), row.a2) && near(Number(metrics?.z_exit), row.a1 + row.a2 / 2) && near(Number(metrics?.R), 0.1) && near(Number(metrics?.R1), 0.1) && near(Number(metrics?.D2), row.d2) && near(Number(metrics?.E2), row.e2) && metrics?.l_ref === "gauge" && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, calls: viaLust.length, want: calls, metrics });
+  console.log(`calls ${row.size}: ${viaLust.length}`);
+}
+
+soicPads = soicFootprint(soicSpec("soic-8"));
+const soicGoldLust: string[] = [];
+const soicGoldRust: string[] = [];
+const soicGoldA = await host.run(soicBuilt.exe!, { params: { plating: "gold" }, context: { units: "mm" } }, soicStub(soicGoldLust));
+const soicGoldB = await host.run(soicExe, { params: { plating: "gold" }, context: { units: "mm" } }, soicStub(soicGoldRust));
+check("gull-wing gold plating is the lead-gold colour, and the two builds agree", soicGoldA.ok && soicGoldB.ok && JSON.stringify(soicGoldLust) === JSON.stringify(soicGoldRust) && soicGoldLust.some((line) => line.includes("#d4af37")) && (soicGoldA.done?.metrics as { plating?: string } | undefined)?.plating === "gold", { lust: soicGoldA.reason, rustc: soicGoldB.reason });
+
+const soicRefusals: [Record<string, unknown>, string, { extraEp?: boolean; dropEp?: boolean }, string][] = [
+  [{ size: "custom", pins: 9 }, "odd pin count", {}, "soic-8"],
+  [{ size: "custom", pins: 8, D: 2.5, e: 1.27, b: 0.41 }, "at least 0.1 mm", {}, "soic-8"],
+  [{ size: "custom", A: 2 }, "is not A1 + A2", {}, "soic-8"],
+  [{ size: "custom", L: 0.2 }, "leaves no flat foot", {}, "soic-8"],
+  [{ size: "custom", D2: 4.85, E2: 3.85 }, "leaves under 0.05 mm", {}, "soic-8"],
+  [{ size: "custom", D2: 1, E2: 0 }, "Set both D2 and E2", {}, "soic-8"],
+  [{ size: "soic-8" }, "but D2 is 0", { extraEp: true }, "soic-8"],
+  [{ size: "htssop-16" }, "footprint has none", { dropEp: true }, "htssop-16"],
+];
+for (const [paramsOf, words, opts, outline] of soicRefusals) {
+  soicPads = soicFootprint(soicSpec(outline), opts);
+  const a = await host.run(soicBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, soicStub([]));
+  const b = await host.run(soicExe, { params: paramsOf, context: { units: "mm" } }, soicStub([]));
   check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
 }
 
