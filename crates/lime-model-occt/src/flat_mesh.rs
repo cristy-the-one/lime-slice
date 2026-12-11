@@ -15,7 +15,7 @@
 
 use spade::handles::{FixedFaceHandle, InnerTag};
 use spade::{ConstrainedDelaunayTriangulation, DelaunayTriangulation, HasPosition, Point2, Triangulation};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy)]
 struct Indexed {
@@ -118,18 +118,12 @@ pub fn flat_face_mesh(points: &[[f64; 2]], frontier: &[[u32; 2]], inner: &[[u32;
 fn face_mesh(points: &[[f64; 2]], frontier: &[[u32; 2]], inner: &[[u32; 2]]) -> Result<Vec<[u32; 3]>, String> {
     let n = points.len();
     let vertices = indexed(points)?;
-    let mut boundary: HashSet<(u32, u32)> = HashSet::with_capacity(frontier.len());
-    let mut edges: Vec<[usize; 2]> = Vec::with_capacity(frontier.len() + inner.len());
-    for (list, is_frontier) in [(frontier, true), (inner, false)] {
-        for &[a, b] in list {
-            if a == b || a as usize >= n || b as usize >= n {
-                return Err(format!("segment {a} {b} does not join two points"));
-            }
-            if is_frontier && !boundary.insert((a.min(b), a.max(b))) {
-                return Err(format!("segment {a} {b} is on the boundary twice"));
-            }
-            edges.push([a as usize, b as usize]);
+    let mut edges = Vec::with_capacity(frontier.len() + inner.len());
+    for &[a, b] in frontier.iter().chain(inner) {
+        if a == b || a as usize >= n || b as usize >= n {
+            return Err(format!("segment {a} {b} does not join two points"));
         }
+        edges.push([a as usize, b as usize]);
     }
     let mut conflicts = 0usize;
     let cdt: ConstrainedDelaunayTriangulation<Indexed> =
@@ -144,25 +138,31 @@ fn face_mesh(points: &[[f64; 2]], frontier: &[[u32; 2]], inner: &[[u32; 2]]) -> 
     // Each segment must be one edge of the triangulation: a point on a segment splits it, and the face's boundary
     // would then not be the one its neighbours mesh against.
     let handle = |index: u32| spade::handles::FixedVertexHandle::from_index(index as usize);
-    for &[a, b] in frontier.iter().chain(inner) {
-        if !cdt.exists_constraint(handle(a), handle(b)) {
+    // The CDT is immutable from here on. Both directions share a dense edge index, so the flood
+    // and the independent side count need no hashing. Interior constraints do not flip parity.
+    let mut boundary = vec![false; cdt.num_undirected_edges()];
+    for (i, &[a, b]) in frontier.iter().chain(inner).enumerate() {
+        let Some(edge) = cdt.get_edge_from_neighbors(handle(a), handle(b)).filter(|e| e.is_constraint_edge()) else {
             return Err(format!("segment {a} {b} is not an edge of the triangulation"));
+        };
+        if i < frontier.len() {
+            let slot = &mut boundary[edge.as_undirected().index()];
+            if *slot {
+                return Err(format!("segment {a} {b} is on the boundary twice"));
+            }
+            *slot = true;
         }
     }
     let index_of = |face: FixedFaceHandle<InnerTag>| face.index();
     let mut inside: Vec<Option<bool>> = vec![None; cdt.num_all_faces()];
     let mut queue: Vec<FixedFaceHandle<InnerTag>> = Vec::new();
-    let crossing = |edge: spade::handles::DirectedEdgeHandle<'_, Indexed, (), spade::CdtEdge<()>, ()>| {
-        let [from, to] = edge.vertices().map(|vertex| vertex.data().index);
-        boundary.contains(&(from.min(to), from.max(to)))
-    };
     for edge in cdt.convex_hull() {
         // One side of a hull edge is the outer face; the triangle on its other side is inside exactly when the edge is
         // a frontier segment.
         let Some(face) = edge.face().as_inner().or_else(|| edge.rev().face().as_inner()) else {
             return Err("a hull edge has no triangle".into());
         };
-        let value = crossing(edge);
+        let value = boundary[edge.as_undirected().index()];
         let slot = &mut inside[index_of(face.fix())];
         match slot {
             Some(seen) if *seen != value => return Err("a triangle is both inside and outside".into()),
@@ -180,7 +180,7 @@ fn face_mesh(points: &[[f64; 2]], frontier: &[[u32; 2]], inner: &[[u32; 2]]) -> 
             let Some(next) = edge.rev().face().as_inner() else {
                 continue;
             };
-            let expected = value != crossing(edge);
+            let expected = value != boundary[edge.as_undirected().index()];
             let slot = &mut inside[index_of(next.fix())];
             match slot {
                 Some(seen) if *seen != expected => return Err("a triangle is both inside and outside".into()),
@@ -192,8 +192,8 @@ fn face_mesh(points: &[[f64; 2]], frontier: &[[u32; 2]], inner: &[[u32; 2]]) -> 
             }
         }
     }
-    let mut triangles = Vec::new();
-    let mut sides: HashMap<(u32, u32), u32> = HashMap::with_capacity(boundary.len());
+    let mut triangles = Vec::with_capacity(cdt.num_inner_faces());
+    let mut sides = vec![0u8; boundary.len()];
     for face in cdt.inner_faces() {
         match inside[index_of(face.fix())] {
             None => return Err("a triangle was not reached".into()),
@@ -204,11 +204,10 @@ fn face_mesh(points: &[[f64; 2]], frontier: &[[u32; 2]], inner: &[[u32; 2]]) -> 
         if orient(points, triangle) <= 0.0 {
             return Err(format!("triangle {triangle:?} does not turn counterclockwise"));
         }
-        for k in 0..3 {
-            let (a, b) = (triangle[k], triangle[(k + 1) % 3]);
-            let key = (a.min(b), a.max(b));
-            if boundary.contains(&key) {
-                *sides.entry(key).or_insert(0) += 1;
+        for edge in face.adjacent_edges() {
+            let index = edge.as_undirected().index();
+            if boundary[index] {
+                sides[index] += 1;
             }
         }
         triangles.push(triangle);
@@ -216,7 +215,7 @@ fn face_mesh(points: &[[f64; 2]], frontier: &[[u32; 2]], inner: &[[u32; 2]]) -> 
     if triangles.is_empty() {
         return Err("no triangle is inside the face".into());
     }
-    if sides.len() != boundary.len() || sides.values().any(|&count| count != 1) {
+    if boundary.iter().zip(sides).any(|(&on_boundary, count)| on_boundary && count != 1) {
         return Err("a boundary segment does not have the face on exactly one side".into());
     }
     Ok(triangles)
