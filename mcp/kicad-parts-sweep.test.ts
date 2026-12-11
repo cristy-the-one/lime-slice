@@ -1,6 +1,7 @@
 /**
- * The full Chip R/C size sweep, the QFN/DFN outlines, and the gull-wing outlines: every EIA code from 0201 to
- * 2512, the named no-lead sizes, two uncited pin counts (QFN-8 and QFN-32), and every SOIC/TSSOP outline.
+ * The full Chip R/C size sweep, the QFN/DFN outlines, the gull-wing outlines, and the LQFP outlines: every EIA
+ * code from 0201 to 2512, the named no-lead sizes, two uncited pin counts (QFN-8 and QFN-32), every SOIC/TSSOP
+ * outline, and every LQFP outline.
  *
  * Not part of pull-request CI. The nightly Platforms workflow sets LIME_KICAD_SWEEP=1 and runs this file
  * (lust and rustc, the same dimensions and the same refusals). The three footprint builds on real Open CASCADE
@@ -15,7 +16,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
-import { CHIP_INSET, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SOIC_SPECS, SOIC_TSOP, type ChipKind, type QfnSpec, type SoicSpec } from "../src/plugins/kicad-parts.ts";
+import { CHIP_INSET, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_SOURCES, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SOIC_SPECS, SOIC_TSOP, type ChipKind, type QfnSpec, type QfpSpec, type SoicSpec } from "../src/plugins/kicad-parts.ts";
 
 if (process.env.LIME_KICAD_SWEEP !== "1") {
   console.log("kicad-parts-sweep: skipped (set LIME_KICAD_SWEEP=1; the nightly Platforms run does)");
@@ -226,8 +227,59 @@ const wingA = await host.run(soicBuilt.exe, { params: shortFoot, context: { unit
 const wingB = await host.run(soicExe, { params: shortFoot, context: { units: "mm" } }, soicStub());
 check("a foot that does not clear the gauge plane is refused", !wingA.ok && !wingB.ok && wingA.reason === wingB.reason && String(wingA.reason).includes("leaves no flat foot"), { lust: wingA.reason, rustc: wingB.reason });
 
+const qfp = KICAD_SOURCES.find((row) => row.id === QFP)!;
+const qfpBuilt = await host.build(qfp.id, qfp.body, false);
+check("lust builds the LQFP family", qfpBuilt.ok, qfpBuilt.diagnostics.length ? qfpBuilt.diagnostics : qfpBuilt.reason);
+const qfpRust = join(dir, "kicad_qfp.rs");
+writeFileSync(qfpRust, qfp.body);
+const qfpExe = join(dir, `kicad_qfp${exe}`);
+const qfpRustc = spawnSync("rustc", ["--edition", "2024", "-O", qfpRust, "--extern", `lime_recipe=${rlib}`, "-o", qfpExe], { encoding: "utf8" });
+check("rustc builds the LQFP family", qfpRustc.status === 0, qfpRustc.stderr?.slice(-2000));
+if (!qfpBuilt.ok || qfpRustc.status !== 0 || !qfpBuilt.exe) process.exit(1);
+
+function qfpFootprint(row: QfpSpec) {
+  const per = row.pins / 4;
+  const off = (i: number) => (i - 0.5 * (per - 1)) * row.pitch;
+  const pads: { number: string; x: number; y: number; w: number; h: number }[] = [];
+  const push = (x: number, y: number, w: number, h: number) => pads.push({ number: String(pads.length + 1), x, y, w, h });
+  for (let i = 0; i < per; i += 1) push(-row.e / 2, -off(i), 2, 1.2);
+  for (let i = 0; i < per; i += 1) push(off(i), -row.d / 2, 1.2, 2);
+  for (let i = 0; i < per; i += 1) push(row.e / 2, off(i), 2, 1.2);
+  for (let i = 0; i < per; i += 1) push(-off(i), row.d / 2, 1.2, 2);
+  if (row.d2 > 0 && row.e2 > 0) pads.push({ number: String(row.pins + 1), x: 0, y: 0, w: row.e2, h: row.d2 });
+  const box = (pad: { number: string; x: number; y: number; w: number; h: number }) => ({
+    number: pad.number, type: "smd", shape: "rect", at: [pad.x, pad.y], fp: [pad.x, -pad.y], size: [pad.w, pad.h], angle: 0,
+    corners: [[pad.x - pad.w / 2, pad.y + pad.h / 2], [pad.x + pad.w / 2, pad.y + pad.h / 2], [pad.x + pad.w / 2, pad.y - pad.h / 2], [pad.x - pad.w / 2, pad.y - pad.h / 2]],
+  });
+  return { name: row.size, file: `${row.size}.kicad_mod`, sha256: "abc", bytes: 10, attr: "smd", kind: "smd", pads: pads.map(box), courtyard: null, models: [], warnings: [] };
+}
+let qfpPads = qfpFootprint(QFP_SPECS[0]!);
+function qfpStub() {
+  let n = 0;
+  return async (site: RecipeCallSite): Promise<RecipeReply> => {
+    if (site.tool === "footprint") return { ok: true, result: qfpPads };
+    if (site.tool === "solid_new") return { ok: true, result: { ok: true, object: `obj_${(n += 1)}` } };
+    return { ok: true, result: { ok: true } };
+  };
+}
+
+for (const row of QFP_SPECS) {
+  qfpPads = qfpFootprint(row);
+  const params = { size: row.size };
+  const a = await host.run(qfpBuilt.exe, { params, context: { units: "mm" } }, qfpStub());
+  const b = await host.run(qfpExe, { params, context: { units: "mm" } }, qfpStub());
+  const metrics = a.done?.metrics as Record<string, unknown> | undefined;
+  const parts = row.pins + 2 + (row.d2 > 0 ? 1 : 0);
+  check(`${row.size}: ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(a.done?.metrics) === JSON.stringify(b.done?.metrics) && metrics?.parts === parts && metrics?.dims === row.flag && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.A), row.a), { lust: a.reason, rustc: b.reason, metrics });
+}
+
+const uneven = { size: "custom", pins: 64, npx: 17, npy: 15 };
+const sideA = await host.run(qfpBuilt.exe, { params: uneven, context: { units: "mm" } }, qfpStub());
+const sideB = await host.run(qfpExe, { params: uneven, context: { units: "mm" } }, qfpStub());
+check("uneven LQFP sides are refused", !sideA.ok && !sideB.ok && sideA.reason === sideB.reason && String(sideA.reason).includes("same number of leads on every side"), { lust: sideA.reason, rustc: sideB.reason });
+
 if (failed > 0) {
   console.error(`kicad-parts-sweep: ${failed} failed`);
   process.exit(1);
 }
-console.log(`kicad-parts-sweep: ${CHIP_RC_SPECS.length} chip sizes, ${CHIP_RC_REFUSED.length} chip refusals, ${QFN_SPECS.length} no-lead outlines, ${extras.length} extra pin counts and ${SOIC_SPECS.length} gull-wing outlines passed`);
+console.log(`kicad-parts-sweep: ${CHIP_RC_SPECS.length} chip sizes, ${CHIP_RC_REFUSED.length} chip refusals, ${QFN_SPECS.length} no-lead outlines, ${extras.length} extra pin counts, ${SOIC_SPECS.length} gull-wing outlines and ${QFP_SPECS.length} LQFP outlines passed`);
