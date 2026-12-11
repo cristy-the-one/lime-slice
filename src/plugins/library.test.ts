@@ -82,7 +82,7 @@ const library = await readLibrary(listing);
 const own = (lib: typeof library) => [...lib.plugins].filter(([, row]) => !row.shipped).map(([id]) => id).sort();
 eq("current versions by id; files that are not plugins or name another are left out", own(library), ["flange", "stud-row"]);
 // --- docs/plan-clock-parts.md. The shipped plugins join every library read, as its own (not imported), Built in.
-const shippedIds = ["clock-escape-wheel", "clock-graham-anchor", "clock-ratchet-click", "clock-ratchet-wheel", "clock-wheel-pinion", "kicad-chip-rc", "kicad-qfn-dfn", "kicad-qfp", "kicad-soic-tsop"];
+const shippedIds = ["clock-escape-wheel", "clock-graham-anchor", "clock-ratchet-click", "clock-ratchet-wheel", "clock-wheel-pinion", "kicad-chip-rc", "kicad-qfn-dfn", "kicad-qfp", "kicad-soic-tsop", "kicad-sot23"];
 eq("the shipped clock parts are in the library read, marked shipped and intact", [...library.plugins].filter(([, row]) => row.shipped && row.intact).map(([id]) => id).sort(), shippedIds);
 eq("each shipped plugin's code is found by its hash, so a project's step names it", shippedIds.every((id) => library.bySha.get(library.plugins.get(id)!.sha256)?.plugin === id), true);
 eq("the browser build's library holds the shipped plugins alone", [...(await shippedLibrary()).plugins.keys()].sort(), shippedIds);

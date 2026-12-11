@@ -8,6 +8,8 @@
  * The gull-wing family builds SOIC-8 on SOIC_Lime_8 and HTSSOP-16 on HTSSOP_Lime_16_EP, plus TSSOP-8,
  * TSSOP-16, VSSOP-8 and HVSSOP-8 on hand-made lands of the same fillet rules, and two refusals (an exposed
  * pad in the footprint while D2 is 0, and a foot that does not clear the gauge plane).
+ * The SOT-23 family builds SOT-23-5 on SOT23_Lime_5, plus SOT-23-3 and SOT-23-6 on hand-made lands of the
+ * same fillet rules, and one refusal (the 5-pin footprint read as SOT-23-3).
  * The quad gull-wing family is the last speed test: LQFP-64 on LQFP_Lime_64_10x10, warm, against the 10 s
  * MCP limit and the 30 s app limit, with the solid top at A1 + A2 and no solid overlap of the body. LQFP-48
  * and LQFP-100 are built on hand-made lands, plus an exposed pad and the refusals.
@@ -24,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
-import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SOIC_SPECS, SOIC_TSOP, type QfpSpec, type SoicSpec } from "../src/plugins/kicad-parts.ts";
+import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, type QfpSpec, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
 
 const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -51,7 +53,7 @@ const workspace = mkdtempSync(join(tmpdir(), "lime-mcp-kicad-chip-"));
 process.env.LIME_MCP_WORKSPACE = workspace;
 process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
 process.env.LIME_MCP_BRIDGE_FILE = join(workspace, "no-window", "tandem-bridge.json");
-for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod", "TQFN_Lime_56_8x8_EP.kicad_mod", "SOIC_Lime_8.kicad_mod", "HTSSOP_Lime_16_EP.kicad_mod", "LQFP_Lime_64_10x10.kicad_mod"]) {
+for (const name of ["R_Lime_0603.kicad_mod", "C_Lime_1206.kicad_mod", "QFN_Lime_16_3x3_EP.kicad_mod", "TQFN_Lime_56_8x8_EP.kicad_mod", "SOIC_Lime_8.kicad_mod", "HTSSOP_Lime_16_EP.kicad_mod", "SOT23_Lime_5.kicad_mod", "LQFP_Lime_64_10x10.kicad_mod"]) {
   copyFileSync(join(root, "mcp", "fixtures", "kicad", name), join(workspace, name));
 }
 
@@ -453,29 +455,7 @@ async function gull(label: string, row: SoicSpec, file: string) {
   check(`${label}: the box is E × D × A within 0.1 mm`, within(box, [row.e, row.d, row.a]), { box: exported.bboxMm, size: box, want: [row.e, row.d, row.a] });
   const stand = report.standoffMm;
   check(`${label}: standoff is within 0.01 mm of A1`, typeof stand === "number" && Math.abs(stand - row.a1) <= 0.01, { stand, want: row.a1 });
-  if (row.size === "soic-8" || row.size === "htssop-16") {
-    // The export box is rounded to 0.01 mm, so 1.575 reads as 1.58. The solid's own box is not.
-    const saved = await call("project_save", { name: `${label}.lime` });
-    const project = saved.ok === true ? JSON.parse(readFileSync(join(workspace, `${label}.lime`), "utf8")) as { objects?: { id?: string; frame?: string; modelPose?: { t?: number[] } }[] } : {};
-    const poseOf = new Map((project.objects ?? []).map((obj) => [obj.id, obj]));
-    const written = (Array.isArray(exported.parts) ? exported.parts : []) as { object?: string; name?: string }[];
-    let top = Number.NEGATIVE_INFINITY;
-    for (const part of written) {
-      if ((part.name !== "Body" && part.name !== "Pin 1 mark") || !part.object) continue;
-      const described = await call("model_describe", { object: part.object, limit: 0 });
-      const local = (described.bounds as { max?: number[] } | undefined)?.max?.[2];
-      if (typeof local !== "number") { top = Number.NaN; break; }
-      const pose = poseOf.get(part.object);
-      const lifted = described.frame === "part" ? (pose?.modelPose?.t?.[2] ?? 0) + local : local;
-      top = Math.max(top, lifted);
-    }
-    const wantTop = row.a1 + row.a2;
-    check(`${label}: the box top is A1 + A2 within 0.001 mm`, Number.isFinite(top) && Math.abs(top - wantTop) <= 0.001, { top, wantTop, export: exported.bboxMm });
-    const overlap = await call("model_check", { object: ran.object, interference: true, exact: true });
-    const pairs = (overlap.pairs ?? []) as { names?: string[]; verdict?: string; nested?: boolean; volumeMm3?: number }[];
-    const intoBody = pairs.filter((pair) => (pair.names ?? []).includes("Body") && (pair.verdict === "crossing" || pair.nested === true));
-    check(`${label}: no solid overlaps the body`, overlap.ok === true && intoBody.length === 0, { reason: overlap.reason, intoBody });
-  }
+  if (row.size === "soic-8" || row.size === "htssop-16") await exactTop(label, ran.object, exported, row.a1 + row.a2);
 }
 
 const soic8 = SOIC_SPECS.find((row) => row.size === "soic-8")!;
@@ -491,6 +471,114 @@ const padOnPlain = await call("recipe_run", { plugin: SOIC_TSOP, params: { size:
 check("an exposed pad in the footprint is refused when D2 is 0", padOnPlain.ok === false && String(padOnPlain.reason).includes("The footprint has an exposed pad (pad 17) but D2 is 0"), padOnPlain.reason);
 const shortFoot = await call("recipe_run", { plugin: SOIC_TSOP, params: { size: "custom", L: 0.2, footprint: "SOIC_Lime_8.kicad_mod" } });
 check("a foot that does not clear the gauge plane is refused", shortFoot.ok === false && String(shortFoot.reason).includes("leaves no flat foot"), shortFoot.reason);
+
+/**
+ * A hand-made SOT-23 land. Pads are centred on the lead tips, so an asymmetric variant still matches its sites.
+ * The foot is JEDEC L at the 0.25 mm gauge with the family's bend. Not from a library.
+ */
+function writeSot(row: SotSpec): string {
+  const gauge = 0.25;
+  const ro = SOT_BEND + row.c;
+  const dg = gauge < ro ? Math.sqrt(ro * ro - (ro - gauge) ** 2) : ro;
+  const foot = row.l - dg;
+  const tip = row.e / 2;
+  const length = Math.round((foot + 0.6) * 1000) / 1000;
+  const width = Math.round((row.b + 0.1) * 1000) / 1000;
+  const offset = (i: number) => (i - 1) * row.pitch;
+  const all: { n: string; x: number; y: number }[] = [];
+  for (let i = 0; i < 3; i += 1) all.push({ n: String(i + 1), x: -tip, y: offset(i) });
+  for (let i = 0; i < 3; i += 1) all.push({ n: String(3 + i + 1), x: tip, y: -offset(i) });
+  const pick = row.variant === 3 ? [0, 2, 4] : row.variant === 5 ? [0, 1, 2, 3, 5] : [0, 1, 2, 3, 4, 5];
+  const pads = pick.map((index, n) => ({ ...all[index]!, n: String(n + 1), w: length, h: width }));
+  const fmt = (value: number) => {
+    const rounded = Math.round(Math.round(value * 1e9) / 1e9 * 1000) / 1000;
+    if (Object.is(rounded, -0) || rounded === 0) return "0";
+    return String(rounded);
+  };
+  let maxX = row.e1 / 2;
+  let maxY = row.d / 2;
+  for (const pad of pads) {
+    maxX = Math.max(maxX, Math.abs(pad.x) + pad.w / 2);
+    maxY = Math.max(maxY, Math.abs(pad.y) + pad.h / 2);
+  }
+  const ceil01 = (value: number) => Math.ceil(value * 100 - 1e-9) / 100;
+  const cyX = fmt(ceil01(maxX + 0.25));
+  const cyY = fmt(ceil01(maxY + 0.25));
+  const name = `SOT_Lime_${row.size}`;
+  const lines = [
+    `(footprint "${name}"`,
+    `\t(version 20241229)`,
+    `\t(generator "hand")`,
+    `\t(layer "F.Cu")`,
+    `\t(descr "Hand-made test footprint for Lime Slice's SOT-23 family: ${row.size}. Not from KiCad's libraries.")`,
+    `\t(attr smd)`,
+    `\t(fp_line (start -${cyX} -${cyY}) (end ${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} -${cyY}) (end ${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start ${cyX} ${cyY}) (end -${cyX} ${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_line (start -${cyX} ${cyY}) (end -${cyX} -${cyY}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd"))`,
+    `\t(fp_rect (start -${fmt(row.e1 / 2)} -${fmt(row.d / 2)}) (end ${fmt(row.e1 / 2)} ${fmt(row.d / 2)}) (stroke (width 0.1) (type solid)) (fill none) (layer "F.Fab"))`,
+  ];
+  for (const pad of pads) {
+    lines.push(`\t(pad "${pad.n}" smd roundrect (at ${fmt(pad.x)} ${fmt(pad.y)}) (size ${fmt(pad.w)} ${fmt(pad.h)}) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25))`);
+  }
+  lines.push(`\t(model "\${KICAD9_3DMODEL_DIR}/Lime_Test.3dshapes/${name}.step"`);
+  lines.push(`\t\t(offset (xyz 0 0 0))`);
+  lines.push(`\t\t(scale (xyz 1 1 1))`);
+  lines.push(`\t\t(rotate (xyz 0 0 0))`);
+  lines.push(`\t)`);
+  lines.push(`)`);
+  writeFileSync(join(workspace, `${name}.kicad_mod`), `${lines.join("\n")}\n`);
+  return `${name}.kicad_mod`;
+}
+
+/** The export box is rounded to 0.01 mm. The body and the pin-1 dot are read from their solids, so 0.001 mm can see a dot stacked on the top. */
+async function exactTop(label: string, root: unknown, exported: Record<string, unknown>, wantTop: number) {
+  const saved = await call("project_save", { name: `${label}.lime` });
+  const project = saved.ok === true ? JSON.parse(readFileSync(join(workspace, `${label}.lime`), "utf8")) as { objects?: { id?: string; frame?: string; modelPose?: { t?: number[] } }[] } : {};
+  const poseOf = new Map((project.objects ?? []).map((obj) => [obj.id, obj]));
+  const written = (Array.isArray(exported.parts) ? exported.parts : []) as { object?: string; name?: string }[];
+  let top = Number.NEGATIVE_INFINITY;
+  for (const part of written) {
+    if ((part.name !== "Body" && part.name !== "Pin 1 mark") || !part.object) continue;
+    const described = await call("model_describe", { object: part.object, limit: 0 });
+    const local = (described.bounds as { max?: number[] } | undefined)?.max?.[2];
+    if (typeof local !== "number") { top = Number.NaN; break; }
+    const pose = poseOf.get(part.object);
+    const lifted = described.frame === "part" ? (pose?.modelPose?.t?.[2] ?? 0) + local : local;
+    top = Math.max(top, lifted);
+  }
+  check(`${label}: the box top is A1 + A2 within 0.001 mm`, Number.isFinite(top) && Math.abs(top - wantTop) <= 0.001, { top, wantTop, export: exported.bboxMm });
+  const overlap = await call("model_check", { object: root, interference: true, exact: true });
+  const pairs = (overlap.pairs ?? []) as { names?: string[]; verdict?: string; nested?: boolean }[];
+  const intoBody = pairs.filter((pair) => (pair.names ?? []).includes("Body") && (pair.verdict === "crossing" || pair.nested === true));
+  check(`${label}: no solid overlaps the body`, overlap.ok === true && intoBody.length === 0, { reason: overlap.reason, intoBody });
+}
+
+async function sot(label: string, row: SotSpec, file: string) {
+  const ran = await call("recipe_run", { plugin: SOT23, params: { size: row.size, footprint: file } });
+  const report = (ran.kicad ?? {}) as Report;
+  const metrics = ran.metrics as Record<string, unknown> | undefined;
+  console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
+  const parts = row.variant + 2;
+  check(`${label}: the KiCad check passes`, ran.ok === true && report.passed === true, ran.ok === true ? report : ran);
+  check(`${label}: ${parts} parts and the outline`, metrics?.parts === parts && metrics?.family === "sot23" && metrics?.dims === "mixed" && metrics?.variant === row.variant, metrics);
+  const exported = await call("export", { scope: "assembly", format: "step", assembly: ran.object, name: `${label}.step` });
+  const box = extent(exported.bboxMm as Box | undefined);
+  check(`${label}: the box is E × D × A within 0.1 mm`, within(box, [row.e, row.d, row.a]), { box: exported.bboxMm, size: box, want: [row.e, row.d, row.a] });
+  const stand = report.standoffMm;
+  check(`${label}: standoff is within 0.01 mm of A1`, typeof stand === "number" && Math.abs(stand - row.a1) <= 0.01, { stand, want: row.a1 });
+  if (row.size === "sot-23-5") await exactTop(label, ran.object, exported, row.a1 + row.a2);
+}
+
+const sot5 = SOT_SPECS.find((row) => row.size === "sot-23-5")!;
+await sot("SOT-23-5", sot5, "SOT23_Lime_5.kicad_mod");
+for (const size of ["sot-23-3", "sot-23-6"]) {
+  const row = SOT_SPECS.find((item) => item.size === size)!;
+  await sot(size, row, writeSot(row));
+}
+
+const wrongVariant = await call("recipe_run", { plugin: SOT23, params: { size: "sot-23-3", footprint: "SOT23_Lime_5.kicad_mod" } });
+check("a 5-pin footprint read as SOT-23-3 is refused", wrongVariant.ok === false && String(wrongVariant.reason).includes("SOT-23-3 pad 2 is at the left") && String(wrongVariant.reason).includes("Check the variant."), wrongVariant.reason);
 
 /**
  * A hand-made quad gull-wing land. The foot is JEDEC L at the 0.25 mm gauge with the family's R1 of 0.08.
@@ -656,6 +744,7 @@ const qfpDot = await call("recipe_run", { plugin: QFP, params: { size: "custom",
 check("a pin-1 dot that hangs off the edge is refused", qfpDot.ok === false && String(qfpDot.reason).includes("hangs off the body's top edge"), qfpDot.reason);
 const qfpMismatch = await call("recipe_run", { plugin: QFP, params: { size: "lqfp-64", footprint: writeQuad(QFP_SPECS.find((row) => row.size === "lqfp-48")!) } });
 check("a 48-pad footprint is refused for LQFP-64", qfpMismatch.ok === false && String(qfpMismatch.reason).includes("has no pad"), qfpMismatch.reason);
+
 
 if (process.env.LIME_KICAD_SWEEP === "1") {
   for (const row of CHIP_RC_SPECS) {

@@ -5,20 +5,22 @@
  *
  * `kicad-chip-rc` is a two-terminal chip, EIA 0201 to 2512. `kicad-qfn-dfn` is a no-lead package: QFN (quad), DFN
  * (dual), and the same geometry under the names TQFN, WSON and SOT-583. `kicad-soic-tsop` is a gull-wing dual-row
- * package: SOIC, TSSOP, HTSSOP, VSSOP and HVSSOP, with or without an exposed pad. `kicad-qfp` is a gull-wing quad
- * package: LQFP, with or without an exposed pad. An exposed pad is optional. The body is built first, its pockets
- * and the pin-1 seat cut in one batch, and the leads, the exposed pad and the pin-1 mark are attached to it. The
- * dot's top is the body's top. A1 of 0 sits a no-lead body on the board.
+ * package: SOIC, TSSOP, HTSSOP, VSSOP and HVSSOP, with or without an exposed pad. `kicad-sot23` is a SOT-23
+ * gull-wing, 3 pins (TO-236), 5 pins (MO-178, the default) or 6 pins (MO-178), with no exposed pad. `kicad-qfp` is a
+ * gull-wing quad package: LQFP, with or without an exposed pad. An exposed pad is optional on the no-lead, SOIC and
+ * LQFP families. The body is built first, its pockets and the pin-1 seat cut in one
+ * batch, and the leads, the exposed pad and the pin-1 mark are attached to it. The dot's top is the body's top.
+ * A1 of 0 sits a no-lead body on the board.
  *
  * `source-sha256` is the body's hash (`mcp/kicad-parts.test.ts` checks it, the declared parameters, and the size
  * table against a describe run under lust and rustc). Change the body and its hash, and raise the version: a
  * project keeps the code its parts were made with.
  *
- * Defaults are the cited drawings in CHIP_RC_SPECS, QFN_SPECS, SOIC_SPECS and QFP_SPECS. A `.source()` value is a
+ * Defaults are the cited drawings in CHIP_RC_SPECS, QFN_SPECS, SOIC_SPECS, SOT_SPECS and QFP_SPECS. A `.source()` value is a
  * printed nominal, or the middle of a printed min–max when the drawing gives no nominal. A modelling choice is
  * `.estimated()`, including when it sits inside a cited range. A named size uses the table and ignores the editable
- * numbers; those numbers are the default size (the 0603 capacitor, QFN-16, SOIC-8, and LQFP-64). The bend radii and
- * the lead exit apply to every outline: no drawing prints a nominal for them. The LQFP pin-1 dot's diameter and
+ * numbers; those numbers are the default size (the 0603 capacitor, QFN-16, SOIC-8, SOT-23-5, and LQFP-64). The bend radii
+ * and the lead exit apply to every outline: no drawing prints a nominal for them. The LQFP pin-1 dot's diameter and
  * inset do too.
  */
 import KICAD_RECORD from "./kicad-parts.json" with { type: "json" };
@@ -26,7 +28,17 @@ import KICAD_RECORD from "./kicad-parts.json" with { type: "json" };
 export const CHIP_RC = "kicad-chip-rc";
 export const QFN_DFN = "kicad-qfn-dfn";
 export const SOIC_TSOP = "kicad-soic-tsop";
+export const SOT23 = "kicad-sot23";
 export const QFP = "kicad-qfp";
+
+/**
+ * Inside bend radius on every SOT-23 outline. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span (and the
+ * SOT-23-5 span rounds under that floor), so 0.06 mm is the largest bend that still forms. No cited drawing prints a
+ * minimum lead bend above that: onsemi CASE 318 issue AV has no R (the 0.25 in Detail A is the gauge plane), Nexperia
+ * SOT23 has no R, and TI DBV0005A and DBV0006A print (R0.05) only as the land-pattern corner. The shoulder is not
+ * shortened. A modelling choice.
+ */
+export const SOT_BEND = 0.06;
 
 /** The recipe API the family needs: `s.footprint` is 1.27 and the KiCad block builders are 1.28. */
 export const KICAD_API = "1.28";
@@ -928,6 +940,305 @@ fn main() {
 `;
 
 /**
+ * One cited SOT-23 outline. D is the body along the rows (Y), E is the lead tip-to-tip span (X) and E1 is the body
+ * width (X). Variant is 3 (TO-236), 5 or 6 (MO-178). Every row is mixed: A2 is a modelling choice, the split of a
+ * printed overall height. The bends are not on the row; they are one estimated value for every outline.
+ */
+export interface SotSpec {
+  size: string;
+  variant: number;
+  d: number;
+  e: number;
+  e1: number;
+  pitch: number;
+  b: number;
+  c: number;
+  l: number;
+  a1: number;
+  a2: number;
+  a: number;
+  flag: "cited" | "mixed" | "estimated";
+  note: string;
+}
+
+/**
+ * The SOT-23 outlines the family names. The editable numbers below are the sot-23-5 row. The bends are SOT_BEND on
+ * every outline. The body is a box: the mold draft is not modelled. Pin 1 is the top left. SOT-23-5 puts pin 4 at
+ * the bottom right and pin 5 at the top right (MO-178), not the other way round.
+ */
+export const SOT_SPECS: readonly SotSpec[] = [
+  {
+    size: "sot-23-3",
+    variant: 3,
+    d: 2.9,
+    e: 2.4,
+    e1: 1.3,
+    pitch: 0.95,
+    b: 0.44,
+    c: 0.14,
+    l: 0.43,
+    a1: 0.06,
+    a2: 0.94,
+    a: 1,
+    flag: "mixed",
+    note: "mixed: D 2.90, E 2.40, E1 1.30, b 0.44, c 0.14, L 0.43, A1 0.06 and A 1.00 are nominals of onsemi CASE 318 issue AV (318.pdf p.1); Nexperia SOT23 TO-236AB (SOT23.pdf p.1–2) gives the same body; e 0.95 is basic and the end-to-end is 1.90; A2 0.94 is estimated so A1 + A2 is the nominal A; gauge plane 0.25",
+  },
+  {
+    size: "sot-23-5",
+    variant: 5,
+    d: 2.9,
+    e: 2.8,
+    e1: 1.6,
+    pitch: 0.95,
+    b: 0.4,
+    c: 0.15,
+    l: 0.45,
+    a1: 0.075,
+    a2: 1.1,
+    a: 1.175,
+    flag: "mixed",
+    note: "mixed: D 2.90, E 2.80, E1 1.60, b 0.40, c 0.15, L 0.45 and A1 0.075 are midpoints of TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178); e 0.95 is basic; A 1.175 is the midpoint of 0.90–1.45 and A2 1.10 is the estimated split so A1 + A2 is that midpoint; gauge plane 0.25",
+  },
+  {
+    size: "sot-23-6",
+    variant: 6,
+    d: 2.9,
+    e: 2.8,
+    e1: 1.6,
+    pitch: 0.95,
+    b: 0.375,
+    c: 0.15,
+    l: 0.45,
+    a1: 0.075,
+    a2: 1.1,
+    a: 1.175,
+    flag: "mixed",
+    note: "mixed: the body, the span, the pitch and the heights are the SOT-23-5, TI DBV0006A (mpds026q.pdf p.1, JEDEC MO-178); b 0.375 is the midpoint of 0.25–0.50; A2 1.10 is the estimated split; gauge plane 0.25",
+  },
+];
+
+/** A length as the recipe writes it: 1 is 1.0, 0.375 stays 0.375. */
+const sotNum = (value: number) => (Number.isInteger(value) ? `${value}.0` : String(value));
+
+/** The comment the recipe quotes for one outline, so a test can see the row was copied whole. */
+export function sotSpecLine(row: SotSpec): string {
+  return `// sot23 ${row.size} ${row.variant} ${sotNum(row.d)} ${sotNum(row.e)} ${sotNum(row.e1)} ${sotNum(row.pitch)} ${sotNum(row.b)} ${sotNum(row.c)} ${sotNum(row.l)} ${sotNum(row.a1)} ${sotNum(row.a2)} ${sotNum(row.a)} ${row.flag} ${row.note}`;
+}
+
+const SOT_COMMENT = SOT_SPECS.map((row) => sotSpecLine(row)).join("\n");
+const SOT_DIMS = SOT_SPECS.map((row) => `    if size == "${row.size}" {\n        return Some(Outline { variant: ${row.variant}, d: ${sotNum(row.d)}, e: ${sotNum(row.e)}, e1: ${sotNum(row.e1)}, pitch: ${sotNum(row.pitch)}, b: ${sotNum(row.b)}, c: ${sotNum(row.c)}, l: ${sotNum(row.l)}, a1: ${sotNum(row.a1)}, a2: ${sotNum(row.a2)}, a: ${sotNum(row.a)} });\n    }`).join("\n");
+const SOT_SOURCE = SOT_SPECS.map((row) => `    if size == "${row.size}" {\n        return Some((${rustQuote(row.flag)}, ${rustQuote(row.note)}));\n    }`).join("\n");
+
+const SOT_BODY = String.raw`//! kicad: smd
+use lime_recipe::kicad::{self, BodyBox, GullWing, LRef, Lead, MouldedBody, Package, PadType, Pin1Mark, Role};
+use lime_recipe::{Json, Session};
+
+// Outlines (mm). Each line is one SOT_SPECS row. A cited value is a printed nominal or the middle of a printed
+// range. A2 is estimated on every row: it is the split of a printed overall height. The body is a box.
+${SOT_COMMENT}
+// sot23 gauge 0.25 the JEDEC gauge plane, printed on the SOT-23 side views
+// sot23 R ${SOT_BEND} estimated: 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so the bends are ${SOT_BEND} mm. No cited drawing prints a minimum lead bend above 0.06: CASE 318 issue AV has no R (0.25 in Detail A is the gauge plane), Nexperia SOT23 has no R, and TI DBV (R0.05) is the land corner. The shoulder is not shortened.
+// sot23 R1 ${SOT_BEND} estimated: the lower bend, the same choice as R. The shoulder is not shortened.
+// sot23 z_exit estimated: A1 + A2/2; no drawing prints where the lead leaves the body
+// sot23 mould draft unmodelled; the body is a box of height A2 standing on the standoff A1
+// sot23 theta 0: phase 1 builds a flat foot; the drawings allow a foot angle
+
+/// One named outline. D is along Y, E is the tip-to-tip span along X, E1 is the body along X.
+struct Outline {
+    variant: u32,
+    d: f64,
+    e: f64,
+    e1: f64,
+    pitch: f64,
+    b: f64,
+    c: f64,
+    l: f64,
+    a1: f64,
+    a2: f64,
+    a: f64,
+}
+
+/// The outline for a named size, or none when the size is custom or unknown.
+fn sot_dims(size: &str) -> Option<Outline> {
+${SOT_DIMS}
+    None
+}
+
+/// The row's provenance: cited, mixed or estimated, and the note that says why.
+fn sot_source(size: &str) -> Option<(&'static str, &'static str)> {
+${SOT_SOURCE}
+    None
+}
+
+/// Where a pad or a site sits, for the variant sentence: top left, bottom right, or the middle of a side.
+fn corner(x: f64, y: f64, pitch: f64) -> &'static str {
+    let mid = y.abs() < pitch * 0.45;
+    if x >= 0.0 {
+        if mid {
+            "right"
+        } else if y > 0.0 {
+            "top right"
+        } else {
+            "bottom right"
+        }
+    } else if mid {
+        "left"
+    } else if y > 0.0 {
+        "top left"
+    } else {
+        "bottom left"
+    }
+}
+
+fn main() {
+    let mut s = Session::start();
+    let _footprint = s.text("footprint", "").label("Footprint").help("A .kicad_mod in the workspace, or give pads. Pin 1 is the top left. SOT-23-5 has pin 4 at the bottom right.").get();
+    let size = s.choice("size", &["sot-23-3", "sot-23-5", "sot-23-6", "custom"], "sot-23-5").label("Size").help("sot-23-5 is the default, JEDEC MO-178, five leads. sot-23-3 is TO-236, three leads. sot-23-6 is MO-178 with six leads. custom reads the variant and the numbers below.").get();
+    let variant_in = s.count("variant", 5).range(3, 6).label("Variant").help("3, 5 or 6 leads. Ignored unless size is custom. 4 is not a SOT-23.").get();
+    let d_in = s.number("D", 2.9).range(1.5, 6.0).step(0.01).unit("mm").label("Body length D").help("Ignored unless size is custom. Body length along the pin rows. The default is the SOT-23-5 midpoint, 2.90 mm, of 2.75–3.05 mm.").source("mid of 2.75–3.05, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.15, 0.15).get();
+    let e_in = s.number("E", 2.8).range(1.8, 6.0).step(0.01).unit("mm").label("Span E").help("Ignored unless size is custom. Lead tip to lead tip, across the body. The default is the SOT-23-5 midpoint, 2.80 mm, of 2.6–3.0 mm.").source("mid of 2.6–3.0, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.2, 0.2).get();
+    let e1_in = s.number("E1", 1.6).range(0.8, 4.0).step(0.01).unit("mm").label("Body width E1").help("Ignored unless size is custom. Moulded body width, inside the lead span. The default is the SOT-23-5 midpoint, 1.60 mm, of 1.45–1.75 mm.").source("mid of 1.45–1.75, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.15, 0.15).get();
+    let pitch_in = s.number("e", 0.95).range(0.5, 1.5).step(0.01).unit("mm").label("Pitch e").help("Ignored unless size is custom. The SOT-23 pitch is basic. On the 3-pin part the end-to-end of the two outer pins is 1.90 mm.").source("BSC, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(0.0, 0.0).get();
+    let b_in = s.number("b", 0.4).range(0.1, 0.8).step(0.005).unit("mm").label("Lead width b").help("Ignored unless size is custom. The default is the middle of the SOT-23-5 range, 0.3–0.5 mm. SOT-23-6 is 0.375 mm, the middle of 0.25–0.50 mm.").source("mid of 0.3–0.5, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.1, 0.1).get();
+    let c_in = s.number("c", 0.15).range(0.05, 0.35).step(0.005).unit("mm").label("Lead thickness c").help("Ignored unless size is custom. The default is the middle of the SOT-23-5 range, 0.08–0.22 mm.").source("mid of 0.08–0.22, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.07, 0.07).get();
+    let l_in = s.number("L", 0.45).range(0.1, 1.2).step(0.005).unit("mm").label("Foot length L").help("Ignored unless size is custom. Measured as l_ref says. The default is the middle of the SOT-23-5 range, 0.3–0.6 mm, at the gauge plane.").source("mid of 0.3–0.6, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.15, 0.15).get();
+    let l_ref = s.choice("l_ref", &["gauge", "tip"], "gauge").label("Foot length L measured at").help("gauge measures L from the lead tip back to the 0.25 mm JEDEC gauge plane, which is how these drawings print L. tip is the length of the flat foot on the board; the lead check calls that flat.").get();
+    let a1_in = s.number("A1", 0.075).range(0.0, 0.4).step(0.005).unit("mm").label("Standoff A1").help("Ignored unless size is custom. The body bottom above the board. The default is the middle of the SOT-23-5 range, 0.00–0.15 mm.").source("mid of 0.00–0.15, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.075, 0.075).get();
+    let a2_in = s.number("A2", 1.1).range(0.4, 1.8).step(0.01).unit("mm").label("Body height A2").help("Ignored unless size is custom. Moulded body thickness. The SOT-23-5 drawing prints A from 0.90 to 1.45 and no split. 1.10 mm with the midpoint A1 of 0.075 makes A1 + A2 the midpoint of A, 1.175. A modelling choice.").estimated().get();
+    let a_in = s.number("A", 1.175).range(0.5, 2.2).step(0.005).unit("mm").label("Overall height A").help("Ignored unless size is custom. It must be A1 + A2 within 0.05 mm. The default is the middle of the SOT-23-5 range, 0.90–1.45 mm.").source("mid of 0.90–1.45, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.275, 0.275).get();
+    let r = s.number("R", ${SOT_BEND}).range(0.0, 0.4).step(0.01).unit("mm").label("Upper bend R").help("Inside radius of the bend where the lead leaves the body. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so this is 0.06 mm, the largest bend that still forms. No cited drawing prints a minimum lead bend above 0.06 mm: CASE 318 issue AV has no R (the 0.25 in Detail A is the gauge plane), Nexperia SOT23 has no R, and TI DBV (R0.05) is the land-pattern corner. The shoulder is not shortened. A modelling choice.").estimated().get();
+    let r1 = s.number("R1", ${SOT_BEND}).range(0.0, 0.4).step(0.01).unit("mm").label("Lower bend R1").help("Inside radius of the bend into the foot. The same modelling choice as R, 0.06 mm, on every outline. The shoulder is not shortened.").estimated().get();
+    let plating = s.choice("plating", &["tin", "gold"], "tin").label("Plating").help("Tin or gold leads. A finish colour, not a dimension on the drawings.").get();
+
+    let mut variant = variant_in;
+    let mut d = d_in;
+    let mut span = e_in;
+    let mut e1 = e1_in;
+    let mut pitch = pitch_in;
+    let mut b = b_in;
+    let mut c = c_in;
+    let mut l = l_in;
+    let mut a1 = a1_in;
+    let mut a2 = a2_in;
+    let mut a = a_in;
+    // A named size's numbers are the table's, so the run says whether that row is cited. Custom keeps "custom":
+    // the number params already carry their own source. R, R1 and l_ref stay the params on every outline.
+    let mut dims_flag = "custom";
+    let mut dims_note = "custom";
+    if size != "custom" {
+        match sot_dims(&size) {
+            Some(o) => {
+                variant = o.variant;
+                d = o.d;
+                span = o.e;
+                e1 = o.e1;
+                pitch = o.pitch;
+                b = o.b;
+                c = o.c;
+                l = o.l;
+                a1 = o.a1;
+                a2 = o.a2;
+                a = o.a;
+            }
+            None => s.refuse(&format!("No SOT-23 size {}.", size)),
+        }
+        match sot_source(&size) {
+            Some((flag, note)) => {
+                dims_flag = flag;
+                dims_note = note;
+            }
+            None => s.refuse(&format!("No source for a {}.", size)),
+        }
+    }
+    if variant != 3 && variant != 5 && variant != 6 {
+        s.refuse(&format!("{variant} is not a SOT-23 variant; use 3, 5 or 6."));
+    }
+    // The pitch pattern is three positions even when a pin is missing (SOT-23-3, SOT-23-5), so the row is checked
+    // as three leads along D.
+    if let Err(why) = kicad::check_row(3, pitch, b, d, 0.1, "leads") {
+        s.refuse(&why);
+    }
+    if let Err(why) = kicad::check_heights(a, a1, a2) {
+        s.refuse(&why);
+    }
+    let z_exit = a1 + 0.5 * a2;
+    let role = if plating == "gold" { Role::LeadGold } else { Role::LeadTin };
+    let measured = if l_ref == "tip" { LRef::Flat } else { LRef::Gauge };
+    let wing = GullWing {
+        b,
+        c,
+        l,
+        l_ref: measured,
+        gauge: 0.25,
+        r,
+        r1,
+        z_exit,
+        theta: 0.0,
+        role,
+    };
+    if let Err(why) = kicad::check_gull_wing(&wing, span, e1, a1, a2, pitch) {
+        s.refuse(&why);
+    }
+
+    // Declarations and the outline checks end here. The body is the root. A gull-wing lead does not pocket it.
+    // The pin-1 seat does, and it is known before the body exists.
+    s.mesh_at_end();
+    let fp = s.footprint().unwrap();
+    let body_box = BodyBox { dx: e1, dy: d };
+    // The site row is the lead tip, where these lands are centred. SOT-23-3 and SOT-23-5 have more pins on the
+    // left than the right, so a row at the body edge would shift the mean of (pad − site) off the anchor.
+    let sites = match kicad::sot23_sites(variant, pitch, 0.5 * span) {
+        Some(v) => v,
+        None => s.refuse(&format!("{variant} is not a SOT-23 variant; use 3, 5 or 6.")),
+    };
+    let label = format!("SOT-23-{variant}");
+    let jedec = if variant == 3 { "TO-236" } else { "MO-178" };
+    for site in sites.iter() {
+        for pad in fp.pads.iter() {
+            if pad.pad_type == PadType::Smd && pad.number == site.number {
+                let got = corner(pad.at[0], pad.at[1], pitch);
+                let want = corner(site.at[0], site.at[1], pitch);
+                if got != want {
+                    s.refuse(&format!("{label} pad {} is at the {got}; {label} has pin {} at the {want} ({jedec}). Check the variant.", pad.number, site.number));
+                }
+            }
+        }
+    }
+    let fit = match kicad::match_pads(&fp, &body_box, &sites, pitch) {
+        Ok(v) => v,
+        Err(why) => s.refuse(&why),
+    };
+    if let Some(pad) = fit.ep.as_ref() {
+        s.refuse(&format!("The footprint has an exposed pad (pad {}) but a SOT-23 has none.", pad.number));
+    }
+    let lead = Lead::GullWing(wing);
+    let mut pockets = match kicad::terminal_pockets(&fp, &sites, pitch, &lead, &body_box, a1, None) {
+        Ok(v) => v,
+        Err(why) => s.refuse(&why),
+    };
+    match kicad::pin1_pocket(&Pin1Mark::new(), d, e1, a1 + a2) {
+        Ok(Some(pocket)) => pockets.push(pocket),
+        Ok(None) => {}
+        Err(why) => s.refuse(&why),
+    }
+    let body = kicad::moulded_body(&mut s, &MouldedBody {
+        d, e1, a1, a2, a, pockets, role: Role::EpoxyBlack,
+    }).unwrap();
+    let package = Package { body: body_box, span: [span, d], a1, a2, pitch };
+    let leads = kicad::fit_to_footprint(&mut s, &fp, &body, &sites, &package, &lead, None).unwrap();
+    let mut parts = 1.0 + leads.len() as f64;
+    match kicad::pin1_mark(&mut s, &Pin1Mark::new(), d, e1, a1 + a2).unwrap() {
+        Some((mark, at)) => {
+            kicad::attach(&mut s, &mark, "centre", &body.part, &at).unwrap();
+            parts += 1.0;
+        }
+        None => {}
+    }
+    s.done_with(&body.part, Json::obj().set("family", "sot23").set("size", size.as_str()).set("variant", variant as f64).set("pins", variant as f64).set("parts", parts).set("D", d).set("E", span).set("E1", e1).set("e", pitch).set("b", b).set("c", c).set("L", l).set("l_ref", l_ref.as_str()).set("A", a).set("A1", a1).set("A2", a2).set("R", r).set("R1", r1).set("z_exit", z_exit).set("plating", plating.as_str()).set("dims", dims_flag).set("source", dims_note));
+}
+`;
+
+/**
  * One cited or estimated quad gull-wing outline. D and E are the lead tip-to-tip spans (Y and X). D1 and E1 are the
  * body. D2 and E2 are 0 when the outline has no exposed pad. A is the modelled overall height, A1 + A2, which the
  * drawing's A maximum sits above. Every row is mixed: that overall height is the sum, and the 64-pin lead thickness
@@ -1294,6 +1605,13 @@ export const KICAD_SOURCES: readonly ShippedSource[] = [
     version: 2,
     body: SOIC_BODY,
     description: "A gull-wing dual-row IC on its footprint: SOIC, TSSOP, HTSSOP, VSSOP or HVSSOP, with or without an exposed pad, and a pin-1 dot.",
+  },
+  {
+    id: SOT23,
+    title: "SOT-23",
+    version: 2,
+    body: SOT_BODY,
+    description: "A SOT-23 on its footprint: 3, 5 or 6 gull-wing leads, pin 1 at the top left, and a pin-1 dot.",
   },
   {
     id: QFP,

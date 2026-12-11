@@ -672,6 +672,242 @@
       }
     ]
   },
+  "kicad-sot23": {
+    "sha256": "6886f4331d3a59bb147242aa607bfe86c5f323606adabfd1f0bc476c5492b5f2",
+    "params": [
+      {
+        "name": "footprint",
+        "kind": "text",
+        "default": "",
+        "label": "Footprint",
+        "help": "A .kicad_mod in the workspace, or give pads. Pin 1 is the top left. SOT-23-5 has pin 4 at the bottom right."
+      },
+      {
+        "name": "size",
+        "kind": "choice",
+        "default": "sot-23-5",
+        "label": "Size",
+        "help": "sot-23-5 is the default, JEDEC MO-178, five leads. sot-23-3 is TO-236, three leads. sot-23-6 is MO-178 with six leads. custom reads the variant and the numbers below.",
+        "options": [
+          "sot-23-3",
+          "sot-23-5",
+          "sot-23-6",
+          "custom"
+        ]
+      },
+      {
+        "name": "variant",
+        "kind": "count",
+        "default": 5,
+        "min": 3,
+        "max": 6,
+        "label": "Variant",
+        "help": "3, 5 or 6 leads. Ignored unless size is custom. 4 is not a SOT-23."
+      },
+      {
+        "name": "D",
+        "kind": "number",
+        "default": 2.9,
+        "min": 1.5,
+        "max": 6,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body length D",
+        "help": "Ignored unless size is custom. Body length along the pin rows. The default is the SOT-23-5 midpoint, 2.90 mm, of 2.75–3.05 mm.",
+        "source": "mid of 2.75–3.05, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          -0.15,
+          0.15
+        ]
+      },
+      {
+        "name": "E",
+        "kind": "number",
+        "default": 2.8,
+        "min": 1.8,
+        "max": 6,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Span E",
+        "help": "Ignored unless size is custom. Lead tip to lead tip, across the body. The default is the SOT-23-5 midpoint, 2.80 mm, of 2.6–3.0 mm.",
+        "source": "mid of 2.6–3.0, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          -0.2,
+          0.2
+        ]
+      },
+      {
+        "name": "E1",
+        "kind": "number",
+        "default": 1.6,
+        "min": 0.8,
+        "max": 4,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body width E1",
+        "help": "Ignored unless size is custom. Moulded body width, inside the lead span. The default is the SOT-23-5 midpoint, 1.60 mm, of 1.45–1.75 mm.",
+        "source": "mid of 1.45–1.75, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          -0.15,
+          0.15
+        ]
+      },
+      {
+        "name": "e",
+        "kind": "number",
+        "default": 0.95,
+        "min": 0.5,
+        "max": 1.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Pitch e",
+        "help": "Ignored unless size is custom. The SOT-23 pitch is basic. On the 3-pin part the end-to-end of the two outer pins is 1.90 mm.",
+        "source": "BSC, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "number",
+        "default": 0.4,
+        "min": 0.1,
+        "max": 0.8,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Lead width b",
+        "help": "Ignored unless size is custom. The default is the middle of the SOT-23-5 range, 0.3–0.5 mm. SOT-23-6 is 0.375 mm, the middle of 0.25–0.50 mm.",
+        "source": "mid of 0.3–0.5, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "c",
+        "kind": "number",
+        "default": 0.15,
+        "min": 0.05,
+        "max": 0.35,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Lead thickness c",
+        "help": "Ignored unless size is custom. The default is the middle of the SOT-23-5 range, 0.08–0.22 mm.",
+        "source": "mid of 0.08–0.22, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          -0.07,
+          0.07
+        ]
+      },
+      {
+        "name": "L",
+        "kind": "number",
+        "default": 0.45,
+        "min": 0.1,
+        "max": 1.2,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Foot length L",
+        "help": "Ignored unless size is custom. Measured as l_ref says. The default is the middle of the SOT-23-5 range, 0.3–0.6 mm, at the gauge plane.",
+        "source": "mid of 0.3–0.6, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          -0.15,
+          0.15
+        ]
+      },
+      {
+        "name": "l_ref",
+        "kind": "choice",
+        "default": "gauge",
+        "label": "Foot length L measured at",
+        "help": "gauge measures L from the lead tip back to the 0.25 mm JEDEC gauge plane, which is how these drawings print L. tip is the length of the flat foot on the board; the lead check calls that flat.",
+        "options": [
+          "gauge",
+          "tip"
+        ]
+      },
+      {
+        "name": "A1",
+        "kind": "number",
+        "default": 0.075,
+        "min": 0,
+        "max": 0.4,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Standoff A1",
+        "help": "Ignored unless size is custom. The body bottom above the board. The default is the middle of the SOT-23-5 range, 0.00–0.15 mm.",
+        "source": "mid of 0.00–0.15, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          -0.075,
+          0.075
+        ]
+      },
+      {
+        "name": "A2",
+        "kind": "number",
+        "default": 1.1,
+        "min": 0.4,
+        "max": 1.8,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body height A2",
+        "help": "Ignored unless size is custom. Moulded body thickness. The SOT-23-5 drawing prints A from 0.90 to 1.45 and no split. 1.10 mm with the midpoint A1 of 0.075 makes A1 + A2 the midpoint of A, 1.175. A modelling choice.",
+        "estimated": true
+      },
+      {
+        "name": "A",
+        "kind": "number",
+        "default": 1.175,
+        "min": 0.5,
+        "max": 2.2,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Overall height A",
+        "help": "Ignored unless size is custom. It must be A1 + A2 within 0.05 mm. The default is the middle of the SOT-23-5 range, 0.90–1.45 mm.",
+        "source": "mid of 0.90–1.45, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)",
+        "tolerance": [
+          -0.275,
+          0.275
+        ]
+      },
+      {
+        "name": "R",
+        "kind": "number",
+        "default": 0.06,
+        "min": 0,
+        "max": 0.4,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Upper bend R",
+        "help": "Inside radius of the bend where the lead leaves the body. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so this is 0.06 mm, the largest bend that still forms. No cited drawing prints a minimum lead bend above 0.06 mm: CASE 318 issue AV has no R (the 0.25 in Detail A is the gauge plane), Nexperia SOT23 has no R, and TI DBV (R0.05) is the land-pattern corner. The shoulder is not shortened. A modelling choice.",
+        "estimated": true
+      },
+      {
+        "name": "R1",
+        "kind": "number",
+        "default": 0.06,
+        "min": 0,
+        "max": 0.4,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Lower bend R1",
+        "help": "Inside radius of the bend into the foot. The same modelling choice as R, 0.06 mm, on every outline. The shoulder is not shortened.",
+        "estimated": true
+      },
+      {
+        "name": "plating",
+        "kind": "choice",
+        "default": "tin",
+        "label": "Plating",
+        "help": "Tin or gold leads. A finish colour, not a dimension on the drawings.",
+        "options": [
+          "tin",
+          "gold"
+        ]
+      }
+    ]
+  },
   "kicad-qfp": {
     "sha256": "37f660790cdd7535fac3636f39f479739dabbf53e0db53b68e10410f51184ae2",
     "params": [
