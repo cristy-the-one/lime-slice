@@ -1,0 +1,32 @@
+{
+  "run": {},
+  "api": "1.28",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 3.9,
+        "dy": 4.9,
+        "dz": 1.25,
+        "name": "Body",
+        "colour": "#1c1c1e"
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-1.95,-2.45,0],\"size\":[3.9,4.9,1.25],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null"
+  ],
+  "fingerprint": {
+    "volumeMm3": 23.8875,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "sites": 16,
+    "role": "epoxy_black",
+    "datum": "pin1"
+  },
+  "log": []
+}
