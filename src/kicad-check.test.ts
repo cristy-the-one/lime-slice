@@ -2,7 +2,8 @@
  * The KiCad model check (docs/plan-kicad-parts.md, milestone 7, section 8) on triangle boxes, no kernel: the hand-made
  * four-lead SMD footprint (mcp/fixtures/kicad/SW_Lime_4Lead.kicad_mod, pads asymmetric in y) against a model built
  * right, and against the same model with y not negated, moved 0.3 mm, turned 90°, lifted 0.1 mm, uncoloured, and
- * with its body past the courtyard; a THT two-pin part; and the checks left without a footprint. The MCP test
+ * with its body past the courtyard; a THT two-pin part; the checks left without a footprint; and leads by name, on a
+ * QFN whose body is flush with its terminals (mcp/fixtures/kicad/QFN_Lime_16_3x3_EP.kicad_mod). The MCP test
  * (mcp/kicad-check-occt.test.ts) makes the same model in the real kernel.
  */
 import { strict as assert } from "node:assert";
@@ -78,9 +79,9 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   assert.equal(r.courtyard.insideByMm, 0.5, "the body is 0.5 mm inside the courtyard in y");
   assert.equal(r.modelEntry.ok, true);
   assert.equal(reply.standoffMm, 0.1, "the body stands 0.1 mm off the board");
-  assert.deepEqual((r.seating.leads as string[]).sort(), ["Lead 1", "Lead 2", "Lead 3", "Lead 4"], "the parts over a pad are the leads");
+  assert.deepEqual((r.seating.leads as string[]).sort(), ["Lead 1", "Lead 2", "Lead 3", "Lead 4"], "the parts named after pads are the leads");
   assert.ok((reply.pins as { ok: boolean }[]).every((row) => row.ok), "Lead 1 to Lead 4 lie over pads 1 to 4");
-  assert.match(String(reply.verdict), /^KiCad model \(SMD, footprint SW_Lime_4Lead\.kicad_mod\): seating plane at z = 0; 4 feet on 4 pads, largest overhang 0 mm \(Lead \d\); origin at the anchor; every part coloured; inside the courtyard by 0\.5 mm; standoff 0\.1 mm\.$/, String(reply.verdict));
+  assert.match(String(reply.verdict), /^KiCad model \(SMD, footprint SW_Lime_4Lead\.kicad_mod\): seating plane at z = 0; 4 feet on 4 pads, largest overhang 0 mm \(Lead \d\); origin at the anchor; every part coloured; inside the courtyard by 0\.5 mm; standoff 0\.1 mm; leads by name: 4 parts named after pads\.$/, String(reply.verdict));
 }
 
 // --- With y not negated (the reader bypassed: the footprint's numbers used as model numbers), (c) fails.
@@ -191,6 +192,66 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   // A lead with no hole under it: the body goes below the board instead.
   const sunk = kicadCheck({ members: [{ ...members[0]!, positions: new Float32Array(box([-1, -1, -1], [3.54, 1, 3])), bboxMm: { min: [-1, -1, -1], max: [3.54, 1, 3] } }, members[1]!, members[2]!], kind: null, footprint: tht });
   assert.equal((sunk.reply as Reply).seating.ok, false, "a body below the board away from the holes");
+}
+
+// --- Leads by name: a QFN whose moulded body is flush with its terminals (A1 = 0) on the hand-made 16-pin footprint
+// (mcp/fixtures/kicad/QFN_Lime_16_3x3_EP.kicad_mod). A terminal 0.2 mm tall under each pad, the exposed pad too, and a
+// body 3 × 3 × 0.85 standing on z = 0 over all of them.
+{
+  const qfn = readFootprint(fixture("QFN_Lime_16_3x3_EP.kicad_mod")) as KicadFootprint;
+  const qfnModel = (opts: { names?: "pins" | "none"; nudge?: { pad: string; dy: number }; bodyZ?: number } = {}): KicadMember[] => {
+    const member = (i: number, name: string, tri: number[], colour: string): KicadMember => {
+      const positions = new Float32Array(tri);
+      return { object: `obj_${i}`, name, positions, bboxMm: posedBounds(positions, IDENTITY_POSE), colour, colourFrom: "part" };
+    };
+    const terminals = qfn.pads.map((pad, i) => {
+      const xs = pad.corners.map((c) => c[0]);
+      const ys = pad.corners.map((c) => c[1]);
+      const dy = opts.nudge?.pad === pad.number ? opts.nudge.dy : 0;
+      const name = opts.names === "none" ? (pad.number === "17" ? "EP" : `Terminal ${pad.number}`) : pad.number === "17" ? "Pad 17" : `Pin ${pad.number}`;
+      return member(i + 1, name, box([Math.min(...xs) + 0.03, Math.min(...ys) + 0.03 + dy, 0], [Math.max(...xs) - 0.03, Math.max(...ys) - 0.03 + dy, 0.2]), "#c0c0c0");
+    });
+    return [member(0, "Body", box([-1.5, -1.5, opts.bodyZ ?? 0], [1.5, 1.5, 0.85]), "#1c1c1e"), ...terminals];
+  };
+  const runQfn = (members: KicadMember[]) => kicadCheck({ members, kind: null, footprint: qfn, footprintFile: "QFN_Lime_16_3x3_EP.kicad_mod", placeTarget: { name: "Body", pose: IDENTITY_POSE } });
+
+  // (a) Named terminals: they are the leads, the flush body is not, and the standoff is 0.
+  const right = runQfn(qfnModel());
+  const r = right.reply as Reply;
+  assert.ok(right.passed, JSON.stringify(right.reply, null, 1));
+  assert.equal(r.seating.leadsFrom, "name");
+  assert.equal((r.seating.leads as string[]).length, 17);
+  assert.ok(!(r.seating.leads as string[]).includes("Body"), "a body on the seating plane is no lead when the leads are named");
+  assert.equal(r.pads.ok, true, JSON.stringify(r.pads));
+  assert.equal(r.pads.offPad, undefined, "the body's outline is no foot");
+  assert.equal(right.reply.standoffMm, 0, "a flush body stands 0 mm off the board");
+  assert.match(String(right.reply.verdict), /; standoff 0 mm; leads by name: 17 parts named after pads\.$/, String(right.reply.verdict));
+
+  // (b) The same model unnamed: by height, as before. The body stands on z = 0 over every pad, so it is a lead whose
+  // one foot spans them all, and (c) fails.
+  const unnamed = runQfn(qfnModel({ names: "none" }));
+  const u = unnamed.reply as Reply;
+  assert.ok(!unnamed.passed);
+  assert.equal(u.seating.leadsFrom, "height");
+  assert.ok((u.seating.leads as string[]).includes("Body"), JSON.stringify(u.seating));
+  assert.equal(u.pads.ok, false);
+  assert.ok((u.pads.bridges as { part: string }[]).some((row) => row.part === "Body"), JSON.stringify(u.pads));
+  assert.match(String(unnamed.reply.verdict), /; leads by height\.$/, String(unnamed.reply.verdict));
+
+  // (c) A named lead off its pad still fails: Pin 3 moved half a pitch, between pads 2 and 3.
+  const off = runQfn(qfnModel({ nudge: { pad: "3", dy: 0.25 } }));
+  const o = off.reply as Reply;
+  assert.ok(!off.passed);
+  assert.equal(o.pads.ok, false);
+  assert.deepEqual(o.pads.noFoot, ["3"], JSON.stringify(o.pads));
+  assert.ok((off.reply.pins as { part: string; ok: boolean }[]).some((row) => row.part === "Pin 3" && !row.ok), "Pin 3 is not over pad 3");
+
+  // (d) A body that is no lead may touch z = 0, never go below it.
+  const sunk = runQfn(qfnModel({ bodyZ: -0.05 }));
+  const k = sunk.reply as Reply;
+  assert.ok(!sunk.passed);
+  assert.equal(k.seating.ok, false);
+  assert.match(String(k.seating.text), /^Body goes below the board's top, to z = −0\.05 mm/, String(k.seating.text));
 }
 
 // --- The call composes with the pose the part has.
