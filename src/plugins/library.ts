@@ -15,7 +15,11 @@ import { isPickValue, pickProblem } from "../recipe/picks.ts";
 import { carriedIngredients, moduleOf } from "../recipe/ingredients.ts";
 import { carriedData } from "../recipe/plugin-data.ts";
 import { readMarks, type ImportMark } from "./share.ts";
-import { SHIPPED_PLUGINS } from "./clock-parts.ts";
+import { SHIPPED_PLUGINS as CLOCK_SHIPPED } from "./clock-parts.ts";
+import { SHIPPED_PLUGINS as KICAD_SHIPPED } from "./kicad-parts.ts";
+
+/** Clock parts and KiCad families, the plugins that ship with the app. */
+export const SHIPPED_PLUGINS = [...CLOCK_SHIPPED, ...KICAD_SHIPPED];
 
 /**
  * What the shell lists: every plugin `.rs` file of the folder (current and older versions), the presets, the settings,

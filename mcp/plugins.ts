@@ -15,7 +15,14 @@ import { pickText } from "../src/recipe/picks.ts";
 import { apiVerdict, parseApiLevel, type ApiLevel, type ApiRefusalCode } from "../src/recipe/api-level.ts";
 import { REFUSAL_CODES } from "./refusals.ts";
 import { memberListText, readMemberList } from "../src/anim-members.ts";
-import { shippedPlugin, SHIPPED_PLUGINS } from "../src/plugins/clock-parts.ts";
+import { shippedPlugin as clockShipped, SHIPPED_PLUGINS as CLOCK_SHIPPED } from "../src/plugins/clock-parts.ts";
+import { shippedPlugin as kicadShipped, SHIPPED_PLUGINS as KICAD_SHIPPED } from "../src/plugins/kicad-parts.ts";
+
+/** A plugin that ships with the app, clock parts and KiCad families together. */
+export function shippedPlugin(id: string): string | null {
+  return clockShipped(id) ?? kicadShipped(id);
+}
+const SHIPPED_PLUGINS = [...CLOCK_SHIPPED, ...KICAD_SHIPPED];
 
 /** The app's identifier (src-tauri/tauri.conf.json): the library sits in its data folder. */
 export function pluginAppId(moduleDir: string): string {
@@ -294,7 +301,7 @@ export function readPlugin(id: string, dir = pluginsDir(), version?: number, kin
 }
 
 /**
- * --- docs/plan-clock-parts.md. A plugin that ships with the app (`src/plugins/clock-parts.ts`): it runs, rebuilds and is
+ * --- docs/plan-clock-parts.md. A plugin that ships with the app (clock parts, and the KiCad families): it runs, rebuilds and is
  * listed as the library's own, and is never imported (its code is the app's). It wins its id: a file of the same id in
  * the library is passed over, and nothing is saved under that id (`writePlugin`). Only its current version ships; a
  * project keeps older code.
