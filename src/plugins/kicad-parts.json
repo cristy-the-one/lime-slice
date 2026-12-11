@@ -400,5 +400,276 @@
         ]
       }
     ]
+  },
+  "kicad-soic-tsop": {
+    "sha256": "db18678ebdc2ecf1a5830976e81cc5fdde9f5dc738092b90c90dd9ae438ba511",
+    "params": [
+      {
+        "name": "footprint",
+        "kind": "text",
+        "default": "",
+        "label": "Footprint",
+        "help": "A .kicad_mod in the workspace, or give pads. Pin 1 is the top left."
+      },
+      {
+        "name": "size",
+        "kind": "choice",
+        "default": "soic-8",
+        "label": "Size",
+        "help": "soic-8 is the narrow SOIC, a 3.90 mm body. tssop-8 and tssop-16 are 4.40 mm bodies on a 0.65 mm pitch. htssop-16 adds a 3 mm exposed pad. vssop-8 is the 3 mm body, and hvssop-8 adds its exposed pad. custom reads the numbers below.",
+        "options": [
+          "soic-8",
+          "tssop-8",
+          "tssop-16",
+          "htssop-16",
+          "vssop-8",
+          "hvssop-8",
+          "custom"
+        ]
+      },
+      {
+        "name": "pins",
+        "kind": "count",
+        "default": 8,
+        "min": 4,
+        "max": 80,
+        "label": "Pins",
+        "help": "Signal pins, an even count from 4 to 80. The exposed pad is not counted. Ignored unless size is custom."
+      },
+      {
+        "name": "D",
+        "kind": "number",
+        "default": 4.9,
+        "min": 1.5,
+        "max": 52,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body length D",
+        "help": "Ignored unless size is custom. Body length along the pin rows. The default is the SOIC-8 nominal, 4.90 mm. Microchip prints it BSC; TI D0008A's range is 4.80–5.00 mm.",
+        "source": "nominal BSC, Microchip C04-00057-SN Rev L p.2; the ±0.10 is TI D0008A (lm358.pdf p.54)",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "E",
+        "kind": "number",
+        "default": 6,
+        "min": 3,
+        "max": 16,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Span E",
+        "help": "Ignored unless size is custom. Lead tip to lead tip, across the body. The default is the SOIC-8 nominal, 6.00 mm. Microchip prints it BSC; TI D0008A's range is 5.80–6.20 mm.",
+        "source": "nominal BSC, Microchip C04-00057-SN Rev L p.2; the ±0.20 is TI D0008A (lm358.pdf p.54)",
+        "tolerance": [
+          -0.2,
+          0.2
+        ]
+      },
+      {
+        "name": "E1",
+        "kind": "number",
+        "default": 3.9,
+        "min": 1.5,
+        "max": 12,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body width E1",
+        "help": "Ignored unless size is custom. Moulded body width, inside the lead span. The default is the SOIC-8 nominal, 3.90 mm. Microchip prints it BSC; TI D0008A's range is 3.80–4.00 mm.",
+        "source": "nominal BSC, Microchip C04-00057-SN Rev L p.2; the ±0.10 is TI D0008A (lm358.pdf p.54)",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "e",
+        "kind": "number",
+        "default": 1.27,
+        "min": 0.4,
+        "max": 1.27,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Pitch e",
+        "help": "Ignored unless size is custom. The SOIC-8 pitch is basic.",
+        "source": "BSC, Microchip C04-00057-SN Rev L p.2",
+        "tolerance": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "number",
+        "default": 0.41,
+        "min": 0.1,
+        "max": 0.8,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Lead width b",
+        "help": "Ignored unless size is custom. The default is the middle of the SOIC-8 range, 0.31–0.51 mm.",
+        "source": "mid of 0.31–0.51, Microchip C04-00057-SN Rev L p.2",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "c",
+        "kind": "number",
+        "default": 0.21,
+        "min": 0.08,
+        "max": 0.35,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Lead thickness c",
+        "help": "Ignored unless size is custom. The default is the middle of the SOIC-8 range, 0.17–0.25 mm.",
+        "source": "mid of 0.17–0.25, Microchip C04-00057-SN Rev L p.2",
+        "tolerance": [
+          -0.04,
+          0.04
+        ]
+      },
+      {
+        "name": "L",
+        "kind": "number",
+        "default": 0.835,
+        "min": 0.2,
+        "max": 1.5,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Foot length L",
+        "help": "Ignored unless size is custom. Measured as l_ref says. The default is the middle of the SOIC-8 range, 0.40–1.27 mm, at the gauge plane.",
+        "source": "mid of 0.40–1.27, Microchip C04-00057-SN Rev L p.2",
+        "tolerance": [
+          -0.435,
+          0.435
+        ]
+      },
+      {
+        "name": "l_ref",
+        "kind": "choice",
+        "default": "gauge",
+        "label": "Foot length L measured at",
+        "help": "gauge measures L from the tip back to the 0.25 mm JEDEC gauge plane, which is how these drawings print L. flat is the length of the foot on the board.",
+        "options": [
+          "gauge",
+          "flat"
+        ]
+      },
+      {
+        "name": "A1",
+        "kind": "number",
+        "default": 0.175,
+        "min": 0,
+        "max": 0.3,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Standoff A1",
+        "help": "Ignored unless size is custom. The body bottom above the board. The default is the middle of the SOIC-8 range, 0.10–0.25 mm.",
+        "source": "mid of 0.10–0.25, Microchip C04-00057-SN Rev L p.2",
+        "tolerance": [
+          -0.075,
+          0.075
+        ]
+      },
+      {
+        "name": "A2",
+        "kind": "number",
+        "default": 1.4,
+        "min": 0.4,
+        "max": 2,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body height A2",
+        "help": "Ignored unless size is custom. Moulded body thickness. The SOIC-8 drawing prints 1.25 mm minimum and no nominal. 1.40 mm keeps the body under the 1.75 mm overall maximum. A modelling choice.",
+        "estimated": true
+      },
+      {
+        "name": "A",
+        "kind": "number",
+        "default": 1.575,
+        "min": 0.5,
+        "max": 2.5,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Overall height A",
+        "help": "Ignored unless size is custom. It must be A1 + A2 within 0.05 mm. The SOIC-8 drawing's maximum is 1.75 mm; this default is A1 0.175 plus the estimated A2 of 1.40, which is 1.575 and under that maximum.",
+        "estimated": true
+      },
+      {
+        "name": "R",
+        "kind": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 0.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Upper bend R",
+        "help": "Inside radius of the bend where the lead leaves the body. Microchip prints 0.07 mm minimum and no nominal. 0.10 mm is above that minimum. A modelling choice, and it applies to every outline.",
+        "estimated": true
+      },
+      {
+        "name": "R1",
+        "kind": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 0.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Lower bend R1",
+        "help": "Inside radius of the bend into the foot. The same modelling choice as R, 0.10 mm, on every outline.",
+        "estimated": true
+      },
+      {
+        "name": "z_exit",
+        "kind": "number",
+        "default": 0.875,
+        "min": 0,
+        "max": 2,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Lead exit z_exit",
+        "help": "Ignored unless size is custom. The lead's centreline height where it leaves the body. 0 uses A1 + A2/2. The default, 0.875 mm, is that height on the SOIC-8. No drawing prints it.",
+        "estimated": true
+      },
+      {
+        "name": "D2",
+        "kind": "number",
+        "default": 0,
+        "min": 0,
+        "max": 40,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Exposed pad D2",
+        "help": "Ignored unless size is custom. Exposed pad along the rows. 0, with E2, is no exposed pad. The SOIC-8 has none. HTSSOP-16 is 3.0 mm and HVSSOP-8 is 1.76 mm.",
+        "estimated": true
+      },
+      {
+        "name": "E2",
+        "kind": "number",
+        "default": 0,
+        "min": 0,
+        "max": 12,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Exposed pad E2",
+        "help": "Ignored unless size is custom. Exposed pad across the body. 0, with D2, is no exposed pad.",
+        "estimated": true
+      },
+      {
+        "name": "plating",
+        "kind": "choice",
+        "default": "tin",
+        "label": "Plating",
+        "help": "Tin or gold leads and exposed pad. A finish colour, not a dimension on the drawings.",
+        "options": [
+          "tin",
+          "gold"
+        ]
+      }
+    ]
   }
 }

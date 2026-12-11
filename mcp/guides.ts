@@ -291,6 +291,7 @@ GUIDES.push(
       "The window: Prepare's Check list (Model's Check opens it) has a KiCad model section with a Footprint... picker; it runs the same check.",
       "Shipped family: recipe_run {plugin:\"kicad-chip-rc\"} (Plugins panel, Built in) builds a chip resistor, capacitor or inductor, EIA 0201 to 2512, on the footprint param. Kind picks the body. Size custom reads L, W, T and the terminal band. 2010 and 2512 capacitors are refused: there is no standard MLCC thickness, so use size custom with T from the datasheet.",
       "Shipped family: recipe_run {plugin:\"kicad-qfn-dfn\"} builds a no-lead IC (QFN, DFN, TQFN, WSON, SOT-583) on the footprint param. size qfn-16, tqfn-56, dfn-8 or sot-583 uses that outline; custom reads D, E, the pitch, the terminals and the exposed pad. D2 and E2 of 0 is no exposed pad. The exposed pad stays at least 0.15 mm from a terminal. The body is a box: the mold draft and a corner chamfer are not modelled. A1 of 0 sits the body on the board. The pin-1 dot is cut into the top, so the model is A tall.",
+      "Shipped family: recipe_run {plugin:\"kicad-soic-tsop\"} builds a gull-wing dual-row IC (SOIC, TSSOP, HTSSOP, VSSOP, HVSSOP) on the footprint param. size soic-8, tssop-8, tssop-16, htssop-16, vssop-8 or hvssop-8 uses that outline; custom reads D, E, E1, the pitch, the lead and the exposed pad. D2 and E2 of 0 is no exposed pad. The pin count is even. The body is a box: the mold draft is not modelled. The pin-1 dot is cut into the top, so the model is A1 + A2 tall.",
     ].join("\n"),
   },
   {

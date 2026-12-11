@@ -265,17 +265,48 @@ function matchPads(feet: readonly Foot[], pads: readonly KicadPad[], tht: boolea
 /** A pad a lead lands on: a plated hole for a THT part, any copper pad for an SMD one. */
 const isLeadPad = (pad: KicadPad, tht: boolean) => (tht ? pad.type === "thru_hole" && pad.drill !== undefined : pad.type !== "np_thru_hole");
 
-/** Every pad that holds a lead has a foot, no foot spans two pads, and the feet share no shift off their pads. */
+/**
+ * Pads that are one net: those with the same non-empty number (an exposed pad, its back-copper copy and its thermal
+ * vias all carry one). An unnumbered pad merges with nothing, so it is a group of its own.
+ */
+const netKey = (pad: KicadPad, p: number) => (pad.number.trim() === "" ? `#${p}` : `n:${pad.number}`);
+
+/** The numbers a foot spans, each once, for a sentence ("" said as "unnumbered"). */
+const padNumbersSaid = (list: readonly number[], pads: readonly KicadPad[]) => [...new Set(list.map((p) => pads[p]!.number.trim() || "unnumbered"))];
+
+/** A foot is a bridge only when the pads under it are different nets. */
+const isBridge = (list: readonly number[], pads: readonly KicadPad[]) => new Set(list.map((p) => netKey(pads[p]!, p))).size > 1;
+
+/**
+ * The lead pads as nets: one entry per number, with the pads that carry it. A net holds a foot when its main copper pad
+ * (the largest; for a THT part any of its holes) is under a foot, so a via pad smaller than the foot needs none of its own.
+ */
+function leadNets(match: PadMatch, pads: readonly KicadPad[], tht: boolean): { number: string; pads: number[]; main: number; covered: boolean }[] {
+  const groups = new Map<string, number[]>();
+  pads.forEach((pad, p) => {
+    if (!isLeadPad(pad, tht)) return;
+    const key = netKey(pad, p);
+    groups.set(key, [...(groups.get(key) ?? []), p]);
+  });
+  const area = (pad: KicadPad) => (pad.radius !== undefined ? Math.PI * pad.radius * pad.radius : pad.size[0] * pad.size[1]);
+  return [...groups.values()].map((list) => {
+    const main = list.reduce((best, p) => (area(pads[p]!) > area(pads[best]!) ? p : best), list[0]!);
+    const covered = tht ? list.some((p) => match.byPad[p]!.length >= 1) : match.byPad[main]!.length >= 1;
+    return { number: pads[main]!.number, pads: list, main, covered };
+  });
+}
+
+/** Every net that holds a lead has a foot, no foot spans two nets, and the feet share no shift off their pads. */
 function matchPasses(match: PadMatch, pads: readonly KicadPad[], tht: boolean): boolean {
-  const leadPads = pads.map((pad, p) => (isLeadPad(pad, tht) ? p : -1)).filter((p) => p >= 0);
-  return leadPads.every((p) => match.byPad[p]!.length >= 1)
-    && match.byFoot.every((list) => list.length <= 1)
+  return leadNets(match, pads, tht).every((net) => net.covered)
+    && match.byFoot.every((list) => !isBridge(list, pads))
     && Math.hypot(match.shift[0], match.shift[1]) <= SHIFT_TOLERANCE_MM;
 }
 
 /** (d): the turn about Z and the move that put the feet on their pads, or null when none does. */
 function findFix(feet: readonly Foot[], pads: readonly KicadPad[], tht: boolean): { turnDeg: number; move: XY } | null {
-  const leadPads = pads.filter((pad) => isLeadPad(pad, tht));
+  // One pad per net: a cluster of same-number pads (an exposed pad and its vias) is aimed at by its main pad only.
+  const leadPads = leadNets(matchPads([], pads, tht), pads, tht).map((net) => pads[net.main]!);
   if (!feet.length || !leadPads.length) return null;
   const target = (pad: KicadPad) => (tht && pad.hole ? pad.hole : pad.at);
   const padCentroid: XY = [leadPads.reduce((s, pad) => s + target(pad)[0], 0) / leadPads.length, leadPads.reduce((s, pad) => s + target(pad)[1], 0) / leadPads.length];
@@ -376,7 +407,7 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
   // on the seating plane; THT, the parts below z = 0.
   const named = members.flatMap((member, m) => (boxes[m] && padNamed(member.name) !== null ? [m] : []));
   const namesSaid = new Set(named.map((m) => padNamed(members[m]!.name)!.toLowerCase()));
-  const numberedPads = leadPads.filter((pad) => pad.number.trim() !== "");
+  const numberedPads = leadPads.filter((pad, i) => pad.number.trim() !== "" && leadPads.findIndex((other) => other.number === pad.number) === i);
   const namedPads = numberedPads.filter((pad) => namesSaid.has(pad.number.toLowerCase())).length;
   const byName = named.length > 0 && numberedPads.length > 0 && namedPads === numberedPads.length;
   // Why parts named after pads did not make the leads, when some are.
@@ -469,15 +500,16 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
         ...(overhang !== null ? { overhangMm: r2(overhang) } : {}),
       };
     });
-    const noFoot = padRows.filter((row) => !("noLead" in row) && row.lead === null).map((row) => row.pad);
-    const bridges = match.byFoot.flatMap((list, f) => (list.length > 1 ? [{ part: name(feet[f]!.member), pads: list.map((p) => pads[p]!.number) }] : []));
+    const nets = leadNets(match, pads, tht);
+    const noFoot = nets.filter((net) => !net.covered).map((net) => net.number);
+    const bridges = match.byFoot.flatMap((list, f) => (isBridge(list, pads) ? [{ part: name(feet[f]!.member), pads: padNumbersSaid(list, pads) }] : []));
     const offPad = match.byFoot.flatMap((list, f) => (list.length === 0 ? [{ part: name(feet[f]!.member), at: [r2(feet[f]!.centre[0]), r2(-feet[f]!.centre[1])] }] : []));
     const shiftMm = r2(Math.hypot(match.shift[0], match.shift[1]));
     padsOk = matchPasses(match, pads, tht);
     for (const row of padRows) {
       if (typeof row.overhangMm === "number" && (!largest || row.overhangMm > largest.mm)) largest = { mm: row.overhangMm, part: row.lead ?? "" };
     }
-    const leadCount = leadPads.length;
+    const leadCount = nets.length;
     const onCount = leadCount - noFoot.length;
     const parts: string[] = [];
     if (noFoot.length) parts.push(`no ${tht ? "lead in" : "foot on"} ${noFoot.length === 1 ? "pad" : "pads"} ${noFoot.join(", ")}`);
