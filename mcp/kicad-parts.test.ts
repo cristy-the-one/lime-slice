@@ -8,9 +8,10 @@
  *    (0603 resistor, 1206 capacitor, 0805 inductor, plus the defaults) send the same calls and the table's dimensions.
  *    Refusals come back as the run's own sentence. Skips without lust; LIME_RECIPE_REQUIRED=1 makes that a failure.
  *
- * The full 0201–2512 × R/C/L run, the extra QFN/DFN outlines, and the gull-wing outlines are `mcp/kicad-parts-sweep.test.ts`
- * (LIME_KICAD_SWEEP=1, the nightly Platforms job). Real Open CASCADE checks of the representative footprints, including
- * QFN-16, the 56-pin QFN, SOIC-8 and HTSSOP-16, are `mcp/kicad-parts-occt.test.ts`.
+ * The full 0201–2512 × R/C/L run, the extra QFN/DFN outlines, the gull-wing outlines and the SOT-23 outlines are
+ * `mcp/kicad-parts-sweep.test.ts` (LIME_KICAD_SWEEP=1, the nightly Platforms job). Real Open CASCADE checks of the
+ * representative footprints, including QFN-16, the 56-pin QFN, SOIC-8, HTSSOP-16 and SOT-23-5, are
+ * `mcp/kicad-parts-occt.test.ts`.
  *
  * To record after changing the body: LIME_KICAD_RECORD=1 with LIME_LUST set writes `kicad-parts.json` again.
  */
@@ -23,7 +24,7 @@ import { fileURLToPath } from "node:url";
 
 import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedIdTaken, writePlugin } from "./plugins.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
-import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, qfnSpecLine, soicSpecLine, type ChipSpec, type QfnSpec, type ShippedRecord, type SoicSpec } from "../src/plugins/kicad-parts.ts";
+import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, qfnSpecLine, soicSpecLine, sotSpecLine, type ChipSpec, type QfnSpec, type ShippedRecord, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const crateDir = join(root, "crates", "lime-recipe");
@@ -121,6 +122,29 @@ function soicFoot(row: SoicSpec): number {
   check("the gull-wing drawings are named", ["Microchip C04-00057-SN", "TI D0008A", "ADI R-8", "TI PW0008A", "TI PW0016A", "TI PWP0016A", "TI DGK0008A", "TI DGN0008D"].every((token) => SOIC_SPECS.some((row) => row.note.includes(token))));
 }
 
+const sotSpec = (size: string): SotSpec => {
+  const row = SOT_SPECS.find((item) => item.size === size);
+  if (!row) throw new Error(`no sot spec ${size}`);
+  return row;
+};
+/** The flat foot JEDEC L leaves once the gauge crossing is taken off, for the family's bend and the 0.25 mm gauge. */
+function sotFoot(row: SotSpec): number {
+  const ro = SOT_BEND + row.c;
+  const gauge = 0.25;
+  const dg = gauge < ro ? Math.sqrt(ro * ro - (ro - gauge) ** 2) : ro;
+  return row.l - dg;
+}
+{
+  const three = sotSpec("sot-23-3");
+  check("SOT-23-3 is TO-236, L the nominal 0.43, and A2 is the estimated split of A 1.00", three.variant === 3 && three.d === 2.9 && three.e === 2.4 && three.e1 === 1.3 && three.pitch === 0.95 && three.b === 0.44 && three.c === 0.14 && three.l === 0.43 && three.a1 === 0.06 && three.a2 === 0.94 && three.a === 1 && three.flag === "mixed" && three.note.includes("CASE 318") && three.note.includes("0.94"));
+  const five = sotSpec("sot-23-5");
+  check("SOT-23-5 is MO-178, the midpoints, and A2 1.10 makes A1 + A2 the midpoint of A", five.variant === 5 && five.d === 2.9 && five.e === 2.8 && five.e1 === 1.6 && five.pitch === 0.95 && five.b === 0.4 && five.c === 0.15 && five.l === 0.45 && five.a1 === 0.075 && five.a2 === 1.1 && five.a === 1.175 && five.flag === "mixed" && five.note.includes("DBV0005A") && five.note.includes("1.175"));
+  const six = sotSpec("sot-23-6");
+  check("SOT-23-6 keeps the SOT-23-5 body and b is the midpoint 0.375", six.variant === 6 && six.d === five.d && six.e === five.e && six.e1 === five.e1 && six.pitch === five.pitch && six.l === five.l && six.a === five.a && six.b === 0.375 && six.note.includes("DBV0006A") && six.note.includes("0.25–0.50"));
+  check("every SOT-23 outline's overall height is A1 + A2, and the flat foot is long enough to land", SOT_SPECS.every((row) => row.a === row.a1 + row.a2 && sotFoot(row) > 0.05));
+  check("the SOT-23 drawings are named", ["onsemi CASE 318", "Nexperia SOT23", "TI DBV0005A", "TI DBV0006A", "JEDEC MO-178"].every((token) => SOT_SPECS.some((row) => row.note.includes(token))));
+}
+
 const sha = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
 const src = KICAD_SOURCES[0]!;
 if (!record) {
@@ -144,6 +168,13 @@ if (!record) {
   check("kicad-soic-tsop reads as a plugin, its hash its body's, api 1.28, kicad smd", !("reason" in soicFile) && soicFile.matches && soicFile.header.plugin === SOIC_TSOP && soicFile.header.api === KICAD_API && soicFile.header.target === "new" && soicFile.body.startsWith("//! kicad: smd") && soicFile.header.params.length > 0, "reason" in soicFile ? soicFile.reason : { want: sha(soic.body), header: soicFile.header["source-sha256"] });
   for (const row of SOIC_SPECS) check(`${row.size}: the recipe quotes its row`, soic.body.includes(soicSpecLine(row)), soicSpecLine(row));
   check("the gauge, the bend radii and the lead exit are quoted as estimated", soic.body.includes("// soic gauge 0.25") && soic.body.includes("// soic R 0.10 estimated") && soic.body.includes("// soic R1 0.10 estimated") && soic.body.includes("// soic z_exit estimated"));
+  const sot = KICAD_SOURCES.find((row) => row.id === SOT23)!;
+  const sotText = SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${SOT23}`))!;
+  const sotFile = parsePlugin(sotText);
+  check("kicad-sot23 reads as a plugin, its hash its body's, api 1.28, kicad smd", !("reason" in sotFile) && sotFile.matches && sotFile.header.plugin === SOT23 && sotFile.header.api === KICAD_API && sotFile.header.target === "new" && sotFile.body.startsWith("//! kicad: smd") && sotFile.header.params.length > 0, "reason" in sotFile ? sotFile.reason : { want: sha(sot.body), header: sotFile.header["source-sha256"] });
+  for (const row of SOT_SPECS) check(`${row.size}: the recipe quotes its row`, sot.body.includes(sotSpecLine(row)), sotSpecLine(row));
+  check("the SOT-23 gauge and the bend radii are quoted as estimated", sot.body.includes("// sot23 gauge 0.25") && sot.body.includes(`// sot23 R ${SOT_BEND} estimated`) && sot.body.includes(`// sot23 R1 ${SOT_BEND} estimated`) && sot.body.includes("// sot23 z_exit estimated"));
+  check("no cited drawing prints a minimum lead bend above 0.06, so the shoulder is not shortened", sot.body.includes("No cited drawing prints a minimum lead bend above 0.06") && sot.body.includes("CASE 318 issue AV has no R") && sot.body.includes("Nexperia SOT23 has no R") && sot.body.includes("TI DBV (R0.05) is the land corner") && sot.body.includes("The shoulder is not shortened"));
 }
 
 // A shipped plugin wins its id.
@@ -524,6 +555,119 @@ for (const [paramsOf, words, opts, outline] of soicRefusals) {
   soicPads = soicFootprint(soicSpec(outline), opts);
   const a = await host.run(soicBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, soicStub([]));
   const b = await host.run(soicExe, { params: paramsOf, context: { units: "mm" } }, soicStub([]));
+  check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
+}
+
+const sot = KICAD_SOURCES.find((row) => row.id === SOT23)!;
+const sotBuilt = await host.build(sot.id, sot.body, false);
+check("kicad-sot23: lust builds it (sandbox)", sotBuilt.ok, sotBuilt.diagnostics.length ? sotBuilt.diagnostics : sotBuilt.reason);
+const sotRust = join(dir, "kicad_sot23.rs");
+writeFileSync(sotRust, sot.body);
+const sotExe = join(dir, `kicad_sot23${exe}`);
+const sotRustc = spawnSync("rustc", ["--edition", "2024", "-O", sotRust, "--extern", `lime_recipe=${rlib}`, "-o", sotExe], { encoding: "utf8" });
+check("kicad-sot23: rustc builds it", sotRustc.status === 0, sotRustc.stderr);
+if (!sotBuilt.ok || sotRustc.status !== 0 || !sotBuilt.exe) finish();
+
+/** Pads on the lead tips, in the variant's own order. `swap45` exchanges pins 4 and 5, the MO-178 mistake. */
+function sotFootprint(row: SotSpec, swap45 = false) {
+  const rowX = row.e / 2;
+  const offset = (i: number) => (i - 1) * row.pitch;
+  const all: { number: string; x: number; y: number }[] = [];
+  for (let i = 0; i < 3; i += 1) all.push({ number: String(i + 1), x: -rowX, y: -offset(i) });
+  for (let i = 0; i < 3; i += 1) all.push({ number: String(3 + i + 1), x: rowX, y: offset(i) });
+  const pick = row.variant === 3 ? [0, 2, 4] : row.variant === 5 ? [0, 1, 2, 3, 5] : [0, 1, 2, 3, 4, 5];
+  const pads = pick.map((index, n) => ({ ...all[index]!, number: String(n + 1) }));
+  if (swap45) {
+    for (const pad of pads) {
+      if (pad.number === "4") pad.number = "5";
+      else if (pad.number === "5") pad.number = "4";
+    }
+  }
+  const box = (pad: { number: string; x: number; y: number }) => {
+    const w = 1.2;
+    const h = 0.6;
+    return {
+      number: pad.number, type: "smd", shape: "rect", at: [pad.x, pad.y], fp: [pad.x, -pad.y], size: [w, h], angle: 0,
+      corners: [[pad.x - w / 2, pad.y + h / 2], [pad.x + w / 2, pad.y + h / 2], [pad.x + w / 2, pad.y - h / 2], [pad.x - w / 2, pad.y - h / 2]],
+    };
+  };
+  return { name: row.size, file: `${row.size}.kicad_mod`, sha256: "abc", bytes: 10, attr: "smd", kind: "smd", pads: pads.map(box), courtyard: null, models: [], warnings: [] };
+}
+/** mesh, footprint, the body (new, origin, and one pocket batch for the pin-1 seat), three per lead (stock, profile, attach), two for the pin-1 mark. */
+function sotCalls(row: SotSpec) {
+  return 7 + 3 * row.variant;
+}
+let sotPads = sotFootprint(sotSpec("sot-23-5"));
+function sotStub(log: string[]) {
+  let n = 0;
+  return async (site: RecipeCallSite): Promise<RecipeReply> => {
+    log.push(JSON.stringify([site.tool, site.args]));
+    if (site.tool === "footprint") return { ok: true, result: sotPads };
+    if (site.tool === "solid_new") return { ok: true, result: { ok: true, object: `obj_${(n += 1)}` } };
+    return { ok: true, result: { ok: true } };
+  };
+}
+
+const sotDescribed = await host.run(sotBuilt.exe, { describe: true, params: {}, context: { units: "mm" } }, async () => ({ ok: false, error: "Describe mode makes no calls." }));
+const sotParams = (sotDescribed.described?.params ?? []).map(({ line: _line, ...param }) => param);
+recorded[sot.id] = { sha256: sha(sot.body), params: sotParams };
+if (!record) {
+  const shipped = parsePlugin(SHIPPED_PLUGINS.find((text) => text.includes(`plugin: ${SOT23}`))!);
+  check("kicad-sot23 declares the parameters its header lists, before its first call", sotDescribed.ok && sotDescribed.described?.readObject === false && !("reason" in shipped) && JSON.stringify(shipped.header.params) === JSON.stringify(sotParams), { describe: sotParams, header: "reason" in shipped ? shipped.reason : shipped.header.params });
+  const byName = Object.fromEntries(sotParams.map((param) => [String(param.name), param]));
+  const num = (name: string) => byName[name] as { kind?: string; default?: number; source?: string; tolerance?: number[]; estimated?: boolean; help?: string; min?: number };
+  const has = (value: string | undefined, token: string) => value?.includes(token) === true;
+  check("D, E and E1 cite the SOT-23-5 midpoints", num("D").default === 2.9 && num("E").default === 2.8 && num("E1").default === 1.6 && has(num("D").source, "TI DBV0005A") && has(num("E").source, "2.6–3.0") && JSON.stringify(num("D").tolerance) === JSON.stringify([-0.15, 0.15]) && JSON.stringify(num("E").tolerance) === JSON.stringify([-0.2, 0.2]));
+  check("L is the midpoint 0.45 and b and c are the printed midpoints", num("L").default === 0.45 && has(num("L").source, "mid of 0.3–0.6") && num("b").default === 0.4 && num("c").default === 0.15 && JSON.stringify(num("c").tolerance) === JSON.stringify([-0.07, 0.07]));
+  check("A1 is the midpoint 0.075, A is the midpoint 1.175, and A2 is the estimated split", num("A1").default === 0.075 && has(num("A1").source, "mid of 0.00–0.15") && num("A").default === 1.175 && has(num("A").source, "0.90–1.45") && num("A2").estimated === true && num("A2").default === 1.1 && num("A2").source === undefined && has(num("A2").help, "1.175"));
+  check("R and R1 are the estimated 0.06 mm bends, not 0.10, and the shoulder is not shortened", num("R").estimated === true && num("R").default === SOT_BEND && num("R").source === undefined && num("R1").estimated === true && num("R1").default === SOT_BEND && has(num("R").help, "0.06") && has(num("R").help, "0.10") && has(num("R").help, "not shortened") && has(num("R").help, "gauge plane") && has(num("R").help, "land-pattern corner"));
+  const numbers = sotParams.filter((param) => param.kind === "number");
+  check("every SOT-23 number is sourced with a tolerance, or estimated, and never both", numbers.every((param) => {
+    const sourced = typeof param.source === "string" && Array.isArray(param.tolerance);
+    const estimated = param.estimated === true && param.source === undefined && param.tolerance === undefined;
+    return sourced !== estimated && (sourced || estimated);
+  }), numbers);
+  check("size defaults to sot-23-5, the foot is measured at the gauge, and the variant is 5", byName.size?.default === "sot-23-5" && byName.l_ref?.default === "gauge" && byName.variant?.default === 5 && byName.plating?.default === "tin" && Array.isArray(byName.l_ref?.options) && (byName.l_ref?.options as string[]).join() === "gauge,tip");
+}
+
+for (const row of SOT_SPECS) {
+  sotPads = sotFootprint(row);
+  const viaLust: string[] = [];
+  const viaRustc: string[] = [];
+  const paramsOf = { size: row.size };
+  const a = await host.run(sotBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, sotStub(viaLust));
+  const b = await host.run(sotExe, { params: paramsOf, context: { units: "mm" } }, sotStub(viaRustc));
+  const metrics = a.done?.metrics as Record<string, unknown> | undefined;
+  const parts = row.variant + 2;
+  const calls = sotCalls(row);
+  check(`${row.size}: done, ${calls} calls, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === calls && metrics?.family === "sot23" && metrics?.variant === row.variant && metrics?.pins === row.variant && metrics?.parts === parts && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.E1), row.e1) && near(Number(metrics?.e), row.pitch) && near(Number(metrics?.b), row.b) && near(Number(metrics?.c), row.c) && near(Number(metrics?.L), row.l) && near(Number(metrics?.A), row.a) && near(Number(metrics?.A1), row.a1) && near(Number(metrics?.A2), row.a2) && near(Number(metrics?.z_exit), row.a1 + row.a2 / 2) && near(Number(metrics?.R), SOT_BEND) && near(Number(metrics?.R1), SOT_BEND) && metrics?.l_ref === "gauge" && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, calls: viaLust.length, want: calls, metrics });
+  console.log(`calls ${row.size}: ${viaLust.length}`);
+}
+
+sotPads = sotFootprint(sotSpec("sot-23-5"));
+const sotGoldLust: string[] = [];
+const sotGoldRust: string[] = [];
+const sotGoldA = await host.run(sotBuilt.exe!, { params: { plating: "gold" }, context: { units: "mm" } }, sotStub(sotGoldLust));
+const sotGoldB = await host.run(sotExe, { params: { plating: "gold" }, context: { units: "mm" } }, sotStub(sotGoldRust));
+check("SOT-23 gold plating is the lead-gold colour, and the two builds agree", sotGoldA.ok && sotGoldB.ok && JSON.stringify(sotGoldLust) === JSON.stringify(sotGoldRust) && sotGoldLust.some((line) => line.includes("#d4af37")) && (sotGoldA.done?.metrics as { plating?: string } | undefined)?.plating === "gold", { lust: sotGoldA.reason, rustc: sotGoldB.reason });
+
+const sotCustomLust: string[] = [];
+const sotCustomRust: string[] = [];
+const sotCustomA = await host.run(sotBuilt.exe!, { params: { size: "custom", variant: 5 }, context: { units: "mm" } }, sotStub(sotCustomLust));
+const sotCustomB = await host.run(sotExe, { params: { size: "custom", variant: 5 }, context: { units: "mm" } }, sotStub(sotCustomRust));
+check("SOT-23 custom keeps the typed numbers and says custom", sotCustomA.ok && sotCustomB.ok && JSON.stringify(sotCustomLust) === JSON.stringify(sotCustomRust) && (sotCustomA.done?.metrics as { dims?: string; variant?: number } | undefined)?.dims === "custom" && (sotCustomA.done?.metrics as { variant?: number } | undefined)?.variant === 5, { lust: sotCustomA.reason, rustc: sotCustomB.reason });
+
+const sotRefusals: [Record<string, unknown>, string, string, boolean][] = [
+  [{ size: "custom", variant: 4 }, "is not a SOT-23 variant", "sot-23-5", false],
+  [{ size: "custom", D: 2 }, "at least 0.1 mm", "sot-23-5", false],
+  [{ size: "custom", A: 2 }, "is not A1 + A2", "sot-23-5", false],
+  [{ size: "custom", L: 0.2 }, "leaves no flat foot", "sot-23-5", false],
+  [{ size: "sot-23-5" }, "SOT-23-5 pad 4 is at the top right; SOT-23-5 has pin 4 at the bottom right (MO-178). Check the variant.", "sot-23-5", true],
+];
+for (const [paramsOf, words, outline, swap45] of sotRefusals) {
+  sotPads = sotFootprint(sotSpec(outline), swap45);
+  const a = await host.run(sotBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, sotStub([]));
+  const b = await host.run(sotExe, { params: paramsOf, context: { units: "mm" } }, sotStub([]));
   check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
 }
 
