@@ -793,6 +793,124 @@ fn sot23_5_with_pins_4_and_5_swapped_is_refused() {
     );
 }
 
+/// Lands centred 0.3 mm in from ±E/2, and the R4 sentence when that footprint is moved 0.05 mm.
+fn inward_sot23(variant: u32, body: BodyBox) -> (Vec<Site>, Vec<Pad>, BodyBox) {
+    let row = 1.1;
+    let sites = sot23_sites(variant, 0.95, row).unwrap();
+    let pads = lands(&sites, row - 0.3, 1.0, 0.6);
+    (sites, pads, body)
+}
+
+#[test]
+fn sot23_lands_inward_of_the_tips_stay_on_the_anchor() {
+    // Real lands sit 0.3 mm in from the lead tips. SOT-23-5 is 3+2 and SOT-23-3 is 2+1, so the mean of
+    // (pad − site) used to put the centre past PAD_TOL and refuse a footprint whose anchor is the body centre.
+    let r4 = "The pads are centred at (0.05, 0.00) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre.";
+    let cases = [
+        (5u32, BodyBox { dx: 1.6, dy: 2.9 }),
+        (3, BodyBox { dx: 1.3, dy: 2.9 }),
+    ];
+    for (variant, body) in cases {
+        let (sites, pads, body) = inward_sot23(variant, body);
+        let fit = match_pads(
+            &footprint(&format!("SOT23_{variant}.kicad_mod"), pads.clone()),
+            &body,
+            &sites,
+            0.95,
+        )
+        .unwrap_or_else(|why| panic!("SOT-23-{variant} should centre at (0, 0): {why}"));
+        assert_eq!(fit.pads.len(), variant as usize);
+        assert!(
+            near(fit.sites[0].at[0], -0.8, 1e-12),
+            "SOT-23-{variant} pin 1 stays on the inward land"
+        );
+        assert_eq!(
+            match_pads(
+                &footprint(
+                    &format!("SOT23_{variant}.kicad_mod"),
+                    shifted(pads.clone(), 0.05, 0.0),
+                ),
+                &body,
+                &sites,
+                0.95,
+            )
+            .unwrap_err(),
+            r4,
+            "SOT-23-{variant} moved 0.05 mm in x"
+        );
+        assert_eq!(
+            match_pads(
+                &footprint(&format!("SOT23_{variant}.kicad_mod"), shifted(pads, 0.0, 0.05)),
+                &body,
+                &sites,
+                0.95,
+            )
+            .unwrap_err(),
+            "The pads are centred at (0.00, -0.05) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre.",
+            "SOT-23-{variant} moved 0.05 mm in y"
+        );
+    }
+    // SOT-23-6 has three pins on each row, so an inward land still cancels, and a rigid 0.30 mm shift
+    // of lands on the tips reports the same centre as a symmetric family does today.
+    let six = sot23_sites(6, 0.95, 1.1).unwrap();
+    let body = BodyBox { dx: 1.6, dy: 2.9 };
+    assert!(
+        match_pads(
+            &footprint("SOT23_6.kicad_mod", lands(&six, 0.8, 1.0, 0.6)),
+            &body,
+            &six,
+            0.95
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        match_pads(
+            &footprint("SOT23_6.kicad_mod", shifted(lands(&six, 1.1, 1.0, 0.6), 0.3, 0.0)),
+            &body,
+            &six,
+            0.95,
+        )
+        .unwrap_err(),
+        "The pads are centred at (0.30, 0.00) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre."
+    );
+}
+
+#[test]
+fn an_uneven_sot23_row_centres_on_its_extreme_pads() {
+    // Pin 2 is the middle of the three-pad row. Moving it toward the top pulls the mean of y off the anchor.
+    // The row's centre is the midpoint of its extreme pads, so the refusal names that pad and is not R4.
+    let sites = sot23_sites(5, 0.95, 1.1).unwrap();
+    let mut pads = lands(&sites, 1.1, 1.0, 0.6);
+    pads[1] = pad("2", pads[1].at[0], 0.4, 1.0, 0.6);
+    let why = match_pads(
+        &footprint("SOT23_Lime_5.kicad_mod", pads),
+        &BodyBox { dx: 1.6, dy: 2.9 },
+        &sites,
+        0.0,
+    )
+    .unwrap_err();
+    assert_eq!(
+        why,
+        "Pad 2 is at y 0.40 (model frame); pin 2 of this package is at y 0.00. Check the footprint's numbering or the pitch."
+    );
+    // SOT-23-3: both pads of the long row sit 0.04 mm high and the single pad does not. The centre is halfway
+    // between the two rows (0.02), not the pad-weighted mean (0.03).
+    let three = sot23_sites(3, 0.95, 1.1).unwrap();
+    let mut pads = lands(&three, 1.1, 1.0, 0.6);
+    pads[0] = pad("1", pads[0].at[0], pads[0].at[1] + 0.04, 1.0, 0.6);
+    pads[1] = pad("2", pads[1].at[0], pads[1].at[1] + 0.04, 1.0, 0.6);
+    assert_eq!(
+        match_pads(
+            &footprint("SOT23.kicad_mod", pads),
+            &BodyBox { dx: 1.3, dy: 2.9 },
+            &three,
+            0.0,
+        )
+        .unwrap_err(),
+        "The pads are centred at (0.00, -0.02) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre."
+    );
+}
+
 #[test]
 fn an_e_05_mm_too_small_trips_m8_with_the_pad_named() {
     let sites = dual(4, 1.27, 3.1);
