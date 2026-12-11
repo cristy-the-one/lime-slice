@@ -451,6 +451,8 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-check-occt.test.ts
           # KiCad blocks (L2): a 0603 chip and a QFN-16 with an exposed pad, built from the blocks and checked, plus one refusal. Prints the QFN-16 call count and build time.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-blocks-occt.test.ts
+          # Epson FA-128 from the blocks alone (no family): typed pads, the KiCad check, the box, and the MCP call count.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/fa128-occt.test.ts
           # Chip family: 0603 resistor, 1206 capacitor and an 0805 inductor on real Open CASCADE, plus the 2010 refusal. The full size sweep is the nightly Platforms job.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-parts-occt.test.ts
           # The frame section calls findLust. This job already fetches lust, and the rest of the test needs real OCCT, so the flag stays on this line instead of the Linux lust list.
@@ -1267,6 +1269,8 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-mech.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-horology.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-kicad-l1.test.ts
+          # Epson FA-128, blocks only: lust 0.4.2 checks and builds it in the sandbox, and rustc sends the same calls.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-fa128.test.ts
           # Contact in poses (docs/plan-contact-poses.md): model_place {until}, sweep on a train, an escapement animation keyed from rig reads, lust and rustc alike.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/contact.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-native-bytes.test.ts
