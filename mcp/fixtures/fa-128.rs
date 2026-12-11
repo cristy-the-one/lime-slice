@@ -95,6 +95,13 @@ fn main() {
         }
         targets.push(target);
     }
+    // The sheet draws no mark. The pocket is still asked for here, so a dot would be cut with the terminals.
+    let mark = Pin1Mark { kind: MarkKind::Off, dia: 0.0, inset: 0.0, height: 0.01, role: Role::MarkingWhite };
+    match kicad::pin1_pocket(&mark, dy, dx, a1 + base_h) {
+        Ok(Some(pocket)) => pockets.push(pocket),
+        Ok(None) => {}
+        Err(why) => s.refuse(&why),
+    }
 
     let body = match kicad::moulded_body(&mut s, &MouldedBody {
         d: dy, e1: dx, a1, a2: base_h, a: 0.0, pockets, role: Role::AluminaWhite,
@@ -130,7 +137,6 @@ fn main() {
     if let Err(e) = kicad::attach(&mut s, &lid, "seat", &body.part, &top) {
         s.refuse(&e.reason);
     }
-    let mark = Pin1Mark { kind: MarkKind::Off, dia: 0.0, inset: 0.0, height: 0.01, role: Role::MarkingWhite };
     match kicad::pin1_mark(&mut s, &mark, dy, dx, a1 + base_h) {
         Ok(None) => {}
         Ok(Some(_)) => s.refuse("FA-128 has no pin-1 mark."),

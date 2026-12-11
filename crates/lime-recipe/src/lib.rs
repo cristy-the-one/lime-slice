@@ -512,7 +512,7 @@ pub struct Part {
 /// `plan_moulded_body`, `plan_exposed_pad`, `plan_end_cap`, `plan_no_lead_pad`, `plan_gull_wing`, `plan_pin1_mark`).
 /// A plan is the box or profile and the datums; it calls nothing, so lust and rustc agree. The session wrappers
 /// build them: `chip_body` (and its overcoat), `moulded_body`, `exposed_pad`, `end_cap`, `no_lead_pad`,
-/// `gull_wing`, `pin1_mark`, `attach`, `terminal_pockets` and `fit_to_footprint`.
+/// `gull_wing`, `pin1_mark`, `pin1_pocket`, `attach`, `terminal_pockets` and `fit_to_footprint`.
 pub const API: (u32, u32) = (1, 28);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
@@ -10236,7 +10236,8 @@ pub mod kicad {
         pub a2: f64,
         /// Overall height for the check only; 0 is not given.
         pub a: f64,
-        /// Boxes cut from the body in one batch (the seats of no-lead terminals and the exposed pad), model frame.
+        /// Boxes cut from the body in one batch (no-lead seats, the exposed pad, and the pin-1 pocket), model frame.
+        /// A top cutter may stand proud of the top face so the cut crosses it; the part inside the body is what has to fit.
         pub pockets: Vec<Cuboid>,
         pub role: Role,
     }
@@ -10255,7 +10256,12 @@ pub mod kicad {
         let (hx, hy, top) = (0.5 * p.e1, 0.5 * p.d, p.a1 + p.a2);
         let room = Cuboid::new([-hx, -hy, 0.0], [hx, hy, top]);
         for (i, c) in p.pockets.iter().enumerate() {
-            if !room.holds(c, 1e-9) {
+            // A top cutter may stand proud of the face. Judge the part that lies in the body.
+            let mut inside = c.clone();
+            if inside.lo[2] < top && inside.hi[2] > top {
+                inside.hi[2] = top;
+            }
+            if !room.holds(&inside, 1e-9) {
                 return Err(format!(
                     "Pocket {} (x {} … {}, y {} … {}) is outside the {} × {} mm body.",
                     i + 1,
@@ -10470,7 +10476,7 @@ pub mod kicad {
         }
     }
 
-    /// A pin-1 identifier on the top face (spec section 6.3), mm: a raised disc, its own coloured solid.
+    /// A pin-1 identifier on the top face (spec section 6.3), mm: a disc seated flush in the top, its own coloured solid.
     #[derive(Clone, Debug, PartialEq)]
     pub struct Pin1Mark {
         pub kind: MarkKind,
@@ -10502,8 +10508,10 @@ pub mod kicad {
     }
 
     /// The pin-1 dot, named "Pin 1 mark" (not "Pin 1", so the pin-by-name check does not take it for a lead), and the
-    /// datum its `centre` mounts on: the top-left corner moved in by `inset` (+X, −Y) on the top at `top`. None for
-    /// `MarkKind::Off`.
+    /// datum its `centre` mounts on. The disc stands on z 0 in its own frame. The datum is the top-left corner moved
+    /// in by `inset` (+X, −Y), dropped by the dot's height, so the top of the disc is at `top` (the body's A) and not
+    /// above it. Its pocket is that square in the disc's own frame (`dia` by `dia` by the height). `pin1_pocket`
+    /// places it for the body's one cut batch. None for `MarkKind::Off`.
     pub fn plan_pin1_mark(
         p: &Pin1Mark,
         d: f64,
@@ -10533,18 +10541,53 @@ pub mod kicad {
                 mm(small)
             ));
         }
+        if inset + 1e-12 < 0.5 * dia {
+            return Err(format!(
+                "The pin-1 dot ({} mm) hangs off the body's top edge when its centre is {} mm in.",
+                mm(dia),
+                mm(inset)
+            ));
+        }
         let plan = Plan {
             name: "Pin 1 mark".to_string(),
             role: p.role,
             solid: Solid::Disc(0.5 * dia, p.height),
             cuts: Vec::new(),
             datums: vec![Datum::new("centre", [0.0, 0.0, 0.0], 0)],
-            pocket: None,
+            pocket: Some(Cuboid::new(
+                [-0.5 * dia, -0.5 * dia, 0.0],
+                [0.5 * dia, 0.5 * dia, p.height],
+            )),
         };
         Ok(Some((
             plan,
-            Datum::new("pin1", [-0.5 * e1 + inset, 0.5 * d - inset, top], 0),
+            Datum::new(
+                "pin1",
+                [-0.5 * e1 + inset, 0.5 * d - inset, top - p.height],
+                0,
+            ),
         )))
+    }
+
+    /// How far the pin-1 cutter stands proud of the top face. The extra is outside the body, so the recess is the
+    /// dot's height and the cut still crosses the face.
+    pub const PIN1_CUT_PAST_MM: f64 = 0.05;
+
+    /// The pin-1 pocket in the body frame, for the same cut batch as the terminal pockets. The recess is the dot's
+    /// square, its top flush with `top`; the cutter stands `PIN1_CUT_PAST_MM` proud of that face. The disc fills the
+    /// recess and its top is `top`. None when the mark is off.
+    pub fn pin1_pocket(p: &Pin1Mark, d: f64, e1: f64, top: f64) -> Result<Option<Cuboid>, String> {
+        match plan_pin1_mark(p, d, e1, top)? {
+            Some((plan, at)) => {
+                let seat = at.at;
+                Ok(plan.pocket.map(|c| {
+                    let mut seated = c.placed(seat, [0.0, 0.0, 0.0]);
+                    seated.hi[2] += PIN1_CUT_PAST_MM;
+                    seated
+                }))
+            }
+            None => Ok(None),
+        }
     }
 
     // --- L2: the plans above, built. A run calls `s.mesh_at_end()` once, builds the body first (and `set_origin` on
@@ -10839,7 +10882,8 @@ pub mod kicad {
         realize(s, &plan_gull_wing(p, &fit, axis.span, axis.body, name))
     }
 
-    /// The pin-1 dot, named "Pin 1 mark", and the datum its `centre` mounts on. None when the mark is off.
+    /// The pin-1 dot, named "Pin 1 mark", and the datum its `centre` mounts on. The datum is dropped by the dot's
+    /// height, so the disc's top is `top`. Cut `pin1_pocket` in the body's pocket batch first. None when the mark is off.
     #[track_caller]
     pub fn pin1_mark(
         s: &mut Session,
