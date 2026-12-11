@@ -673,7 +673,7 @@
     ]
   },
   "kicad-sot23": {
-    "sha256": "f8a705922a137c64080e2a2cd4d8a28dd6601a22e9837c7fac9a74107f81949a",
+    "sha256": "455e8db67aaa66e8c154609abb53f2342ae9569f042a43d5b22fd592a0b4a61b",
     "params": [
       {
         "name": "footprint",
@@ -880,7 +880,7 @@
         "step": 0.01,
         "unit": "mm",
         "label": "Upper bend R",
-        "help": "Inside radius of the bend where the lead leaves the body. No drawing prints it. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so this is 0.06 mm, the largest bend that still forms on every outline. A modelling choice.",
+        "help": "Inside radius of the bend where the lead leaves the body. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so this is 0.06 mm, the largest bend that still forms. No cited drawing prints a minimum lead bend above 0.06 mm: CASE 318 issue AV has no R (the 0.25 in Detail A is the gauge plane), Nexperia SOT23 has no R, and TI DBV (R0.05) is the land-pattern corner. The shoulder is not shortened. A modelling choice.",
         "estimated": true
       },
       {
@@ -892,7 +892,7 @@
         "step": 0.01,
         "unit": "mm",
         "label": "Lower bend R1",
-        "help": "Inside radius of the bend into the foot. The same modelling choice as R, 0.06 mm, on every outline.",
+        "help": "Inside radius of the bend into the foot. The same modelling choice as R, 0.06 mm, on every outline. The shoulder is not shortened.",
         "estimated": true
       },
       {

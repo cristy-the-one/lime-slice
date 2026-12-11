@@ -29,7 +29,10 @@ export const SOT23 = "kicad-sot23";
 
 /**
  * Inside bend radius on every SOT-23 outline. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span (and the
- * SOT-23-5 span rounds under that floor), so 0.06 mm is the largest bend that still forms. A modelling choice.
+ * SOT-23-5 span rounds under that floor), so 0.06 mm is the largest bend that still forms. No cited drawing prints a
+ * minimum lead bend above that: onsemi CASE 318 issue AV has no R (the 0.25 in Detail A is the gauge plane), Nexperia
+ * SOT23 has no R, and TI DBV0005A and DBV0006A print (R0.05) only as the land-pattern corner. The shoulder is not
+ * shortened. A modelling choice.
  */
 export const SOT_BEND = 0.06;
 
@@ -1026,8 +1029,8 @@ use lime_recipe::{Json, Session};
 // range. A2 is estimated on every row: it is the split of a printed overall height. The body is a box.
 ${SOT_COMMENT}
 // sot23 gauge 0.25 the JEDEC gauge plane, printed on the SOT-23 side views
-// sot23 R ${SOT_BEND} estimated: 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so the bends are ${SOT_BEND} mm
-// sot23 R1 ${SOT_BEND} estimated: the lower bend, the same choice as R
+// sot23 R ${SOT_BEND} estimated: 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so the bends are ${SOT_BEND} mm. No cited drawing prints a minimum lead bend above 0.06: CASE 318 issue AV has no R (0.25 in Detail A is the gauge plane), Nexperia SOT23 has no R, and TI DBV (R0.05) is the land corner. The shoulder is not shortened.
+// sot23 R1 ${SOT_BEND} estimated: the lower bend, the same choice as R. The shoulder is not shortened.
 // sot23 z_exit estimated: A1 + A2/2; no drawing prints where the lead leaves the body
 // sot23 mould draft unmodelled; the body is a box of height A2 standing on the standoff A1
 // sot23 theta 0: phase 1 builds a flat foot; the drawings allow a foot angle
@@ -1095,8 +1098,8 @@ fn main() {
     let a1_in = s.number("A1", 0.075).range(0.0, 0.4).step(0.005).unit("mm").label("Standoff A1").help("Ignored unless size is custom. The body bottom above the board. The default is the middle of the SOT-23-5 range, 0.00–0.15 mm.").source("mid of 0.00–0.15, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.075, 0.075).get();
     let a2_in = s.number("A2", 1.1).range(0.4, 1.8).step(0.01).unit("mm").label("Body height A2").help("Ignored unless size is custom. Moulded body thickness. The SOT-23-5 drawing prints A from 0.90 to 1.45 and no split. 1.10 mm with the midpoint A1 of 0.075 makes A1 + A2 the midpoint of A, 1.175. A modelling choice.").estimated().get();
     let a_in = s.number("A", 1.175).range(0.5, 2.2).step(0.005).unit("mm").label("Overall height A").help("Ignored unless size is custom. It must be A1 + A2 within 0.05 mm. The default is the middle of the SOT-23-5 range, 0.90–1.45 mm.").source("mid of 0.90–1.45, TI DBV0005A (mpds018t.pdf p.1, JEDEC MO-178)").tolerance(-0.275, 0.275).get();
-    let r = s.number("R", ${SOT_BEND}).range(0.0, 0.4).step(0.01).unit("mm").label("Upper bend R").help("Inside radius of the bend where the lead leaves the body. No drawing prints it. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so this is 0.06 mm, the largest bend that still forms on every outline. A modelling choice.").estimated().get();
-    let r1 = s.number("R1", ${SOT_BEND}).range(0.0, 0.4).step(0.01).unit("mm").label("Lower bend R1").help("Inside radius of the bend into the foot. The same modelling choice as R, 0.06 mm, on every outline.").estimated().get();
+    let r = s.number("R", ${SOT_BEND}).range(0.0, 0.4).step(0.01).unit("mm").label("Upper bend R").help("Inside radius of the bend where the lead leaves the body. 0.10 mm leaves under 0.05 mm of shoulder on the SOT-23-3 span, so this is 0.06 mm, the largest bend that still forms. No cited drawing prints a minimum lead bend above 0.06 mm: CASE 318 issue AV has no R (the 0.25 in Detail A is the gauge plane), Nexperia SOT23 has no R, and TI DBV (R0.05) is the land-pattern corner. The shoulder is not shortened. A modelling choice.").estimated().get();
+    let r1 = s.number("R1", ${SOT_BEND}).range(0.0, 0.4).step(0.01).unit("mm").label("Lower bend R1").help("Inside radius of the bend into the foot. The same modelling choice as R, 0.06 mm, on every outline. The shoulder is not shortened.").estimated().get();
     let plating = s.choice("plating", &["tin", "gold"], "tin").label("Plating").help("Tin or gold leads. A finish colour, not a dimension on the drawings.").get();
 
     let mut variant = variant_in;

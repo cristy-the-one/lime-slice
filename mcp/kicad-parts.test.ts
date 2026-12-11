@@ -174,6 +174,7 @@ if (!record) {
   check("kicad-sot23 reads as a plugin, its hash its body's, api 1.28, kicad smd", !("reason" in sotFile) && sotFile.matches && sotFile.header.plugin === SOT23 && sotFile.header.api === KICAD_API && sotFile.header.target === "new" && sotFile.body.startsWith("//! kicad: smd") && sotFile.header.params.length > 0, "reason" in sotFile ? sotFile.reason : { want: sha(sot.body), header: sotFile.header["source-sha256"] });
   for (const row of SOT_SPECS) check(`${row.size}: the recipe quotes its row`, sot.body.includes(sotSpecLine(row)), sotSpecLine(row));
   check("the SOT-23 gauge and the bend radii are quoted as estimated", sot.body.includes("// sot23 gauge 0.25") && sot.body.includes(`// sot23 R ${SOT_BEND} estimated`) && sot.body.includes(`// sot23 R1 ${SOT_BEND} estimated`) && sot.body.includes("// sot23 z_exit estimated"));
+  check("no cited drawing prints a minimum lead bend above 0.06, so the shoulder is not shortened", sot.body.includes("No cited drawing prints a minimum lead bend above 0.06") && sot.body.includes("CASE 318 issue AV has no R") && sot.body.includes("Nexperia SOT23 has no R") && sot.body.includes("TI DBV (R0.05) is the land corner") && sot.body.includes("The shoulder is not shortened"));
 }
 
 // A shipped plugin wins its id.
@@ -596,7 +597,7 @@ if (!record) {
   check("D, E and E1 cite the SOT-23-5 midpoints", num("D").default === 2.9 && num("E").default === 2.8 && num("E1").default === 1.6 && has(num("D").source, "TI DBV0005A") && has(num("E").source, "2.6–3.0") && JSON.stringify(num("D").tolerance) === JSON.stringify([-0.15, 0.15]) && JSON.stringify(num("E").tolerance) === JSON.stringify([-0.2, 0.2]));
   check("L is the midpoint 0.45 and b and c are the printed midpoints", num("L").default === 0.45 && has(num("L").source, "mid of 0.3–0.6") && num("b").default === 0.4 && num("c").default === 0.15 && JSON.stringify(num("c").tolerance) === JSON.stringify([-0.07, 0.07]));
   check("A1 is the midpoint 0.075, A is the midpoint 1.175, and A2 is the estimated split", num("A1").default === 0.075 && has(num("A1").source, "mid of 0.00–0.15") && num("A").default === 1.175 && has(num("A").source, "0.90–1.45") && num("A2").estimated === true && num("A2").default === 1.1 && num("A2").source === undefined && has(num("A2").help, "1.175"));
-  check("R and R1 are the estimated 0.06 mm bends, not 0.10", num("R").estimated === true && num("R").default === SOT_BEND && num("R").source === undefined && num("R1").estimated === true && num("R1").default === SOT_BEND && has(num("R").help, "0.06") && has(num("R").help, "0.10"));
+  check("R and R1 are the estimated 0.06 mm bends, not 0.10, and the shoulder is not shortened", num("R").estimated === true && num("R").default === SOT_BEND && num("R").source === undefined && num("R1").estimated === true && num("R1").default === SOT_BEND && has(num("R").help, "0.06") && has(num("R").help, "0.10") && has(num("R").help, "not shortened") && has(num("R").help, "gauge plane") && has(num("R").help, "land-pattern corner"));
   const numbers = sotParams.filter((param) => param.kind === "number");
   check("every SOT-23 number is sourced with a tolerance, or estimated, and never both", numbers.every((param) => {
     const sourced = typeof param.source === "string" && Array.isArray(param.tolerance);
