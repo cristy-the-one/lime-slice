@@ -9459,7 +9459,7 @@ pub mod kicad {
         pub r1: f64,
         /// The lead's centreline height where it leaves the body; 0 is A1 + A2/2.
         pub z_exit: f64,
-        /// Foot angle θ. Phase 1 builds 0 only.
+        /// Foot angle θ. Only 0 is built.
         pub theta: f64,
         pub role: Role,
     }
@@ -9532,7 +9532,7 @@ pub mod kicad {
             let lift = p.l * sin.abs();
             let fits = if lift <= 0.05 { "inside" } else { "over" };
             return Err(format!(
-                "Phase 1 builds a flat foot (θ = 0); a {}° foot lifts its tip by L·sin θ = {} mm, {fits} the 0.05 mm lead tolerance. Set theta 0.",
+                "Lime builds a flat foot only (θ = 0); a {}° foot lifts its tip by L·sin θ = {} mm, {fits} the 0.05 mm lead tolerance. Set theta 0.",
                 mm(p.theta),
                 mm2(lift)
             ));
@@ -9987,7 +9987,7 @@ pub mod kicad {
                 names.push(p.number.clone());
             }
             return Err(format!(
-                "{label} has {} pads under the body that are not pins (pads {}): a split exposed pad. Phase 1 builds one exposed pad per footprint.",
+                "{label} has {} pads under the body that are not pins (pads {}): a split exposed pad. Lime builds one exposed pad per footprint.",
                 eps.len(),
                 names.join(", ")
             ));
