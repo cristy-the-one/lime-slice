@@ -907,5 +907,331 @@
         ]
       }
     ]
+  },
+  "kicad-qfp": {
+    "sha256": "37f660790cdd7535fac3636f39f479739dabbf53e0db53b68e10410f51184ae2",
+    "params": [
+      {
+        "name": "footprint",
+        "kind": "text",
+        "default": "",
+        "label": "Footprint",
+        "help": "A .kicad_mod in the workspace, or give pads. Pin 1 is the top left."
+      },
+      {
+        "name": "size",
+        "kind": "choice",
+        "default": "lqfp-64",
+        "label": "Size",
+        "help": "lqfp-64 is the 10 mm body on a 12 mm span, 64 leads at 0.50 mm. lqfp-48 is the 7 mm body, 48 leads. lqfp-100 is the 14 mm body, 100 leads. custom reads the numbers below. Each side has the same number of leads.",
+        "options": [
+          "lqfp-48",
+          "lqfp-64",
+          "lqfp-100",
+          "custom"
+        ]
+      },
+      {
+        "name": "pins",
+        "kind": "count",
+        "default": 64,
+        "min": 4,
+        "max": 256,
+        "label": "Pins",
+        "help": "Signal pins, a multiple of 4 from 4 to 256, the same count on every side. The exposed pad is not counted. Ignored unless size is custom."
+      },
+      {
+        "name": "npx",
+        "kind": "count",
+        "default": 16,
+        "min": 1,
+        "max": 64,
+        "label": "Pins on top and bottom",
+        "help": "Ignored unless size is custom. Leads on each of the top and bottom sides. An LQFP uses the same count as the left and right."
+      },
+      {
+        "name": "npy",
+        "kind": "count",
+        "default": 16,
+        "min": 1,
+        "max": 64,
+        "label": "Pins on left and right",
+        "help": "Ignored unless size is custom. Leads on each of the left and right sides."
+      },
+      {
+        "name": "D",
+        "kind": "number",
+        "default": 12,
+        "min": 4,
+        "max": 40,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Span D",
+        "help": "Ignored unless size is custom. Lead tip to lead tip along Y. The default is the LQFP-64 nominal, 12.00 mm. ADI ST-64-2's range is 11.80–12.20 mm.",
+        "source": "nominal, Renesas Q64.10x10A (MS-026 ACD); the ±0.20 is ADI ST-64-2 (MS-026 BCD)",
+        "tolerance": [
+          -0.2,
+          0.2
+        ]
+      },
+      {
+        "name": "E",
+        "kind": "number",
+        "default": 12,
+        "min": 4,
+        "max": 40,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Span E",
+        "help": "Ignored unless size is custom. Lead tip to lead tip along X. The default is the LQFP-64 nominal, 12.00 mm.",
+        "source": "nominal, Renesas Q64.10x10A (MS-026 ACD); the ±0.20 is ADI ST-64-2 (MS-026 BCD)",
+        "tolerance": [
+          -0.2,
+          0.2
+        ]
+      },
+      {
+        "name": "D1",
+        "kind": "number",
+        "default": 10,
+        "min": 2,
+        "max": 36,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body length D1",
+        "help": "Ignored unless size is custom. Moulded body along Y, inside the lead span. The default is the LQFP-64 nominal, 10.00 mm.",
+        "source": "nominal, Renesas Q64.10x10A (MS-026 ACD); the ±0.20 is ADI ST-64-2 (MS-026 BCD)",
+        "tolerance": [
+          -0.2,
+          0.2
+        ]
+      },
+      {
+        "name": "E1",
+        "kind": "number",
+        "default": 10,
+        "min": 2,
+        "max": 36,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body width E1",
+        "help": "Ignored unless size is custom. Moulded body along X, inside the lead span. The default is the LQFP-64 nominal, 10.00 mm.",
+        "source": "nominal, Renesas Q64.10x10A (MS-026 ACD); the ±0.20 is ADI ST-64-2 (MS-026 BCD)",
+        "tolerance": [
+          -0.2,
+          0.2
+        ]
+      },
+      {
+        "name": "e",
+        "kind": "number",
+        "default": 0.5,
+        "min": 0.3,
+        "max": 1,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Pitch e",
+        "help": "Ignored unless size is custom. The LQFP-64 pitch is basic.",
+        "source": "BSC, Renesas Q64.10x10A (MS-026 ACD)",
+        "tolerance": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "number",
+        "default": 0.22,
+        "min": 0.1,
+        "max": 0.8,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Lead width b",
+        "help": "Ignored unless size is custom. The LQFP-64 nominal.",
+        "source": "nominal, Renesas Q64.10x10A (MS-026 ACD)",
+        "tolerance": [
+          -0.05,
+          0.05
+        ]
+      },
+      {
+        "name": "c",
+        "kind": "number",
+        "default": 0.127,
+        "min": 0.08,
+        "max": 0.35,
+        "step": 0.001,
+        "unit": "mm",
+        "label": "Lead thickness c",
+        "help": "Ignored unless size is custom. The 5 mil leadframe, 0.127 mm, inside Renesas Q64.10x10A's base-metal range 0.09–0.16. The drawing prints no nominal. LQFP-100 uses Microchip's printed 0.15 mm.",
+        "estimated": true
+      },
+      {
+        "name": "L",
+        "kind": "number",
+        "default": 0.6,
+        "min": 0.2,
+        "max": 1.5,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Foot length L",
+        "help": "Ignored unless size is custom. Measured as l_ref says. The default is the LQFP-64 nominal, 0.60 mm, at the gauge plane.",
+        "source": "nominal, Renesas Q64.10x10A (MS-026 ACD), at the 0.25 mm gauge plane",
+        "tolerance": [
+          -0.15,
+          0.15
+        ]
+      },
+      {
+        "name": "l_ref",
+        "kind": "choice",
+        "default": "gauge",
+        "label": "Foot length L measured at",
+        "help": "gauge measures L from the tip back to the 0.25 mm JEDEC gauge plane, which is how these drawings print L. flat is the length of the foot on the board.",
+        "options": [
+          "gauge",
+          "flat"
+        ]
+      },
+      {
+        "name": "A1",
+        "kind": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 0.25,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Standoff A1",
+        "help": "Ignored unless size is custom. The body bottom above the board. The default is the middle of the LQFP-64 range, 0.05–0.15 mm.",
+        "source": "mid of 0.05–0.15, Renesas Q64.10x10A (MS-026 ACD)",
+        "tolerance": [
+          -0.05,
+          0.05
+        ]
+      },
+      {
+        "name": "A2",
+        "kind": "number",
+        "default": 1.4,
+        "min": 0.4,
+        "max": 2,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Body height A2",
+        "help": "Ignored unless size is custom. Moulded body thickness. The LQFP-64 nominal is 1.40 mm.",
+        "source": "nominal, Renesas Q64.10x10A (MS-026 ACD)",
+        "tolerance": [
+          -0.05,
+          0.05
+        ]
+      },
+      {
+        "name": "A",
+        "kind": "number",
+        "default": 1.5,
+        "min": 0.5,
+        "max": 2.5,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Overall height A",
+        "help": "Ignored unless size is custom. It must be A1 + A2 within 0.05 mm. The LQFP-64 drawing's maximum is 1.60 mm; this default is A1 0.10 plus A2 1.40, which is 1.50 and under that maximum.",
+        "estimated": true
+      },
+      {
+        "name": "R",
+        "kind": "number",
+        "default": 0.08,
+        "min": 0,
+        "max": 0.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Upper bend R",
+        "help": "Inside radius of the bend where the lead leaves the body. Renesas prints 0.08 mm minimum and no nominal. 0.08 mm is that minimum. A modelling choice, and it applies to every outline.",
+        "estimated": true
+      },
+      {
+        "name": "R1",
+        "kind": "number",
+        "default": 0.08,
+        "min": 0,
+        "max": 0.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Lower bend R1",
+        "help": "Inside radius of the bend into the foot. The same modelling choice as R, 0.08 mm, on every outline. Microchip C04-21007 prints R1 0.08 mm minimum.",
+        "estimated": true
+      },
+      {
+        "name": "z_exit",
+        "kind": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 2,
+        "step": 0.005,
+        "unit": "mm",
+        "label": "Lead exit z_exit",
+        "help": "Ignored unless size is custom. The lead's centreline height where it leaves the body. 0 uses A1 + A2/2. The default, 0.80 mm, is that height on the LQFP-64. No drawing prints it.",
+        "estimated": true
+      },
+      {
+        "name": "D2",
+        "kind": "number",
+        "default": 0,
+        "min": 0,
+        "max": 32,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Exposed pad D2",
+        "help": "Ignored unless size is custom. Exposed pad along Y. 0, with E2, is no exposed pad. The MS-026 outlines here have none.",
+        "estimated": true
+      },
+      {
+        "name": "E2",
+        "kind": "number",
+        "default": 0,
+        "min": 0,
+        "max": 32,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Exposed pad E2",
+        "help": "Ignored unless size is custom. Exposed pad along X. 0, with D2, is no exposed pad.",
+        "estimated": true
+      },
+      {
+        "name": "mark_dia",
+        "kind": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Pin-1 dot",
+        "help": "Diameter of the pin-1 dot. 0 uses a quarter of the smaller body side, held between 0.20 and 1.00 mm. The drawings show a dot and print no diameter. A modelling choice, on every outline.",
+        "estimated": true
+      },
+      {
+        "name": "mark_inset",
+        "kind": "number",
+        "default": 0,
+        "min": 0,
+        "max": 5,
+        "step": 0.01,
+        "unit": "mm",
+        "label": "Pin-1 inset",
+        "help": "How far the pin-1 dot's centre sits in from the top-left corner. 0 places it one diameter in. A smaller inset hangs the dot off the edge. A modelling choice, on every outline.",
+        "estimated": true
+      },
+      {
+        "name": "plating",
+        "kind": "choice",
+        "default": "tin",
+        "label": "Plating",
+        "help": "Tin or gold leads and exposed pad. A finish colour, not a dimension on the drawings.",
+        "options": [
+          "tin",
+          "gold"
+        ]
+      }
+    ]
   }
 }
