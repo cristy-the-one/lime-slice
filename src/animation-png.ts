@@ -2,7 +2,7 @@ import { changedRect } from "./animation-rect.ts";
 import { chunk, zlibDeflate } from "./png-rgba.ts";
 
 /** Lossless opaque APNG. The first frame doubles as the still image for ordinary PNG readers.
- * Each call takes ownership of a fresh RGB buffer and must finish before the next one starts. */
+ * The caller can reuse its RGB buffer once the previous call finishes. */
 export function apngFrames(width: number, height: number, count: number, fps: number) {
   if (![width, height, count, fps].every(n => Number.isInteger(n) && n > 0) || fps > 65535) {
     throw new Error("Invalid animated PNG dimensions or timing.");
@@ -47,7 +47,8 @@ export function apngFrames(width: number, height: number, count: number, fps: nu
       data.set(compressed, 4);
       parts.push(chunk("fdAT", data));
     }
-    previous = rgb;
+    previous ??= new Uint8Array(rgb.length);
+    previous.set(rgb);
     if (++index === count) parts.push(chunk("IEND", new Uint8Array()));
     return parts;
   };

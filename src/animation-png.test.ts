@@ -6,9 +6,10 @@ import { crc32 } from "./png-rgba.ts";
 const width = 17, height = 5, count = 5;
 const encode = apngFrames(width, height, count, 60);
 const canvas = new Uint8Array(width * height * 3);
+const rgb = new Uint8Array(canvas.length);
 let seq = 0;
 for (const [i, at] of [1, 4, 4, 84, 0].entries()) {
-  const rgb = new Uint8Array(canvas.length).fill(37);
+  rgb.fill(37); // The capture backend can reuse a single buffer.
   rgb.set([37, 37, 38], at * 3); // a one-channel change below GIF precision
   const parts = await encode(rgb);
   if (!i) assert.deepEqual([...parts.shift()!], [137, 80, 78, 71, 13, 10, 26, 10]);

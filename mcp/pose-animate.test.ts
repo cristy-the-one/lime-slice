@@ -112,9 +112,10 @@ fn main() {
   a.key(1.0, Pose::rest());
   s.animate(&a).unwrap();
 }`;
-const looped = await call("pose_animate", { object: finger, source: swing, longEdge: 32, out: { gif: "swing.gif", frames: "swing-frames" } });
+const looped = await call("pose_animate", { object: finger, source: swing, longEdge: 32, out: { gif: "swing.gif", apng: "swing.apng", frames: "swing-frames" } });
 assert.equal(looped.ok, true, JSON.stringify(looped));
 assert.equal(looped.frames, 5);
+assert.equal((looped.files as { apngFrames?: number }).apngFrames, 4);
 assert.equal((looped.files as { gifFrames?: number }).gifFrames, 4);
 assert.equal((looped.files as { count?: number }).count, 5);
 assert.equal(readGif(readFileSync(join(workspace, "swing.gif"))).frames.length, 4);
