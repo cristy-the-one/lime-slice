@@ -2,7 +2,6 @@
 name = "lime-recipe-runner"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 description = "The app's recipe runner (docs/plan-recipe-plugins.md D16): builds a recipe with the bundled lust and runs it with limits and a memory cap. The protocol itself is src/recipe/host.ts."

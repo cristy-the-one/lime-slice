@@ -2,7 +2,6 @@
 name = "lime-model-occt"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 description = "Open CASCADE bridge for Model mode. The slicer does not link this crate."
