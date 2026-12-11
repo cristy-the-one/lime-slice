@@ -277,6 +277,8 @@ const padNumbersSaid = (list: readonly number[], pads: readonly KicadPad[]) => [
 /** A foot is a bridge only when the pads under it are different nets. */
 const isBridge = (list: readonly number[], pads: readonly KicadPad[]) => new Set(list.map((p) => netKey(pads[p]!, p))).size > 1;
 
+const padArea = (pad: KicadPad) => (pad.radius !== undefined ? Math.PI * pad.radius * pad.radius : pad.size[0] * pad.size[1]);
+
 /**
  * The lead pads as nets: one entry per number, with the pads that carry it. A net holds a foot when its main copper pad
  * (the largest; for a THT part any of its holes) is under a foot, so a via pad smaller than the foot needs none of its own.
@@ -288,9 +290,8 @@ function leadNets(match: PadMatch, pads: readonly KicadPad[], tht: boolean): { n
     const key = netKey(pad, p);
     groups.set(key, [...(groups.get(key) ?? []), p]);
   });
-  const area = (pad: KicadPad) => (pad.radius !== undefined ? Math.PI * pad.radius * pad.radius : pad.size[0] * pad.size[1]);
   return [...groups.values()].map((list) => {
-    const main = list.reduce((best, p) => (area(pads[p]!) > area(pads[best]!) ? p : best), list[0]!);
+    const main = list.reduce((best, p) => (padArea(pads[p]!) > padArea(pads[best]!) ? p : best), list[0]!);
     const covered = tht ? list.some((p) => match.byPad[p]!.length >= 1) : match.byPad[main]!.length >= 1;
     return { number: pads[main]!.number, pads: list, main, covered };
   });
@@ -629,21 +630,25 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
     : "Standoff not measured: the body and its leads are one part. With the leads as parts of their own, it is the body's height above z = 0.";
   rows.push({ check: "standoff", ok: true, text: standoffText });
 
-  // --- Pin 1 (and every pin) by name: a part named after a pad lies over that pad.
+  // --- Pin 1 (and every pin) by name: a part named after a pad lies over any lead pad of that pad's net (as the overhang reads it).
   const pinRows: Record<string, unknown>[] = [];
   if (havePads) {
     members.forEach((member, m) => {
       const number = padNamed(member.name);
       if (number === null) return;
-      const pad = pads.find((row) => row.number.toLowerCase() === number.toLowerCase());
-      if (!pad) {
+      // The pad's net: every lead pad with that number (an exposed pad and its thermal vias), as the overhang reads it.
+      const same = pads.filter((row) => row.number.toLowerCase() === number.toLowerCase());
+      if (!same.length) {
         pinRows.push({ part: member.name, pad: number, ok: false, text: `${member.name} is named after pad ${number}, which the footprint does not have.` });
         return;
       }
+      const net = same.filter((row) => isLeadPad(row, tht));
+      // The main pad is the net's largest (the exposed pad, not a via); it names the place when the part is over none.
+      const main = (net.length ? net : same).reduce((best, row) => (padArea(row) > padArea(best) ? row : best));
       const z = tht ? -SECTION_MM : (boxes[m]?.min[2] ?? 0) + SECTION_MM;
       const own = feetOf(m, sectionAt(member.positions, z));
-      const on = own.some((foot) => (tht && pad.drill !== undefined ? Math.hypot(foot.centre[0] - pad.hole![0], foot.centre[1] - pad.hole![1]) <= pad.drill / 2 : footOnPad(foot, pad)));
-      pinRows.push({ part: member.name, pad: pad.number, ok: on, text: on ? `${member.name} is over pad ${pad.number}.` : `${member.name} is named after pad ${pad.number} but is not over it (pad ${pad.number} is at ${xySaid(pad.fp)} in the footprint's numbers).` });
+      const on = net.some((pad) => own.some((foot) => (tht && pad.drill !== undefined ? Math.hypot(foot.centre[0] - pad.hole![0], foot.centre[1] - pad.hole![1]) <= pad.drill / 2 : footOnPad(foot, pad))));
+      pinRows.push({ part: member.name, pad: main.number, ok: on, text: on ? `${member.name} is over pad ${main.number}.` : `${member.name} is named after pad ${main.number} but is not over it (pad ${main.number} is at ${xySaid(main.fp)} in the footprint's numbers).` });
     });
     const one = pinRows.find((row) => String(row.pad) === "1");
     const bad = pinRows.filter((row) => row.ok === false);
