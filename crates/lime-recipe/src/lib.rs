@@ -8764,7 +8764,8 @@ pub mod kicad {
     pub const ANGLE_TOL: f64 = 0.01;
 
     /// A length for a sentence: at most three decimals, trailing zeros cut ("0.635", "1.6", "2"). Integer arithmetic
-    /// only, so lust and rustc write the same text.
+    /// only, so lust and rustc write the same text. A non-finite value is the word "NaN" or "inf", and a value past
+    /// the integer range is clamped, so a recipe parameter cannot panic here.
     pub fn mm(v: f64) -> String {
         fixed(v, 3, true)
     }
@@ -8776,11 +8777,29 @@ pub mod kicad {
     }
 
     fn fixed(v: f64, places: u32, trim: bool) -> String {
-        let scale = 10i64.pow(places);
-        let k = (v * scale as f64).round() as i64;
+        if !v.is_finite() {
+            return if v.is_nan() {
+                "NaN".to_string()
+            } else if v.is_sign_negative() {
+                "-inf".to_string()
+            } else {
+                "inf".to_string()
+            };
+        }
+        let scale = 10u64.pow(places);
+        let scaled = (v * scale as f64).round();
+        // `as i64` saturates, and `i64::MIN.abs()` panics in debug. Clamp first, then take the magnitude unsigned.
+        let k = if scaled >= i64::MAX as f64 {
+            i64::MAX
+        } else if scaled <= i64::MIN as f64 {
+            i64::MIN
+        } else {
+            scaled as i64
+        };
         let sign = if k < 0 { "-" } else { "" };
-        let whole = k.abs() / scale;
-        let mut frac = format!("{:0width$}", k.abs() % scale, width = places as usize);
+        let mag = k.unsigned_abs();
+        let whole = mag / scale;
+        let mut frac = format!("{:0width$}", mag % scale, width = places as usize);
         if trim {
             while frac.ends_with('0') {
                 frac.pop();
@@ -9248,10 +9267,11 @@ pub mod kicad {
         Some(ChipSize { l, w, t, band })
     }
 
-    /// The count of a quad package: four sides hold 2·(npx + npy) pins.
+    /// The count of a quad package: four sides hold 2·(npx + npy) pins. The sum is a `u64`, so a huge count is a
+    /// refusal rather than a debug overflow.
     pub fn check_quad_counts(pins: u32, npx: u32, npy: u32) -> Result<(), String> {
-        let held = 2 * (npx + npy);
-        if pins != held {
+        let held = 2 * (npx as u64 + npy as u64);
+        if pins as u64 != held {
             return Err(format!(
                 "{pins} pins do not match npx {npx} and npy {npy}: four sides hold 2 × ({npx} + {npy}) = {held}. Give npx and npy so that 2·(npx + npy) = pins."
             ));
@@ -9742,12 +9762,15 @@ pub mod kicad {
     ///
     /// - M1: NPTH pads are left out; a plated hole is refused, except a thermal via under the exposed pad.
     /// - M6: every SMD pad is turned by a quarter turn, within `ANGLE_TOL`.
-    /// - M3: the exposed pad is found by where it sits, not by its number (KiCad numbers it pins + 1): a pad whose
-    ///   centre is inside the body box shrunk by `EP_INSET`, and that is no site's number or covers the body centre.
-    ///   One per footprint; more is a split pad, refused in Phase 1.
+    /// - M3: the exposed pad is found by where it sits, not by its number (KiCad numbers it pins + 1). A pad whose
+    ///   centre is inside the body box shrunk by `EP_INSET` is a signal pad when its number is a site's and that site
+    ///   is `Side::Under`, or the site sits within `EP_INSET` of the pad (a centre land, a SOT-89 tab). Covering the
+    ///   body centre makes it the exposed pad only when the number is no site's, or the site is a side pin far from
+    ///   this pad (a ground pad numbered as that pin). One per footprint; more is a split pad, refused in Phase 1.
     /// - M5: each site has one pad and each signal pad a site; only the exposed pad may share a number.
     /// - M4: each signal pad is on its site's side (`Side::Under` sites are not side-checked).
-    /// - M2: the pads, against their sites, are centred on the anchor within `PAD_TOL` (R4).
+    /// - M2: the mean of (pad − site) on each axis, including the outward one, is within `PAD_TOL` of the anchor
+    ///   (R4). A family whose sites are not symmetric still passes when the pads sit on those sites.
     /// - M7: neighbours along a side are a whole number of pitches apart, within `PAD_TOL`.
     /// - Then each pad's lateral coordinate (both, under the body) is its site's within `PAD_TOL`.
     pub fn match_pads(
@@ -9783,7 +9806,9 @@ pub mod kicad {
                 ));
             }
         }
-        // M3: the exposed pad, by where it sits.
+        // M3: the exposed pad, by where it sits. A site's own land (under the body, or sitting on its site) stays a
+        // signal pad. Covering the centre is the exposed pad only for a number that is no site's, or a side pin's
+        // number on a pad far from that site.
         let mut eps: Vec<&Pad> = Vec::new();
         let mut signal: Vec<&Pad> = Vec::new();
         for p in smd.iter() {
@@ -9791,7 +9816,13 @@ pub mod kicad {
                 && p.at[1].abs() < 0.5 * body.dy - EP_INSET;
             let (lo, hi) = pad_box(p);
             let covers = lo[0] <= 0.0 && hi[0] >= 0.0 && lo[1] <= 0.0 && hi[1] >= 0.0;
-            if inner && (covers || !has_number(sites, &p.number)) {
+            let owned = sites.iter().find(|s| s.number == p.number);
+            let on_its_site = match owned {
+                Some(s) if s.side == Side::Under => true,
+                Some(s) => (s.at[0] - p.at[0]).hypot(s.at[1] - p.at[1]) <= EP_INSET,
+                None => false,
+            };
+            if inner && !on_its_site && (covers || owned.is_none()) {
                 eps.push(p);
             } else {
                 signal.push(p);
@@ -9901,48 +9932,15 @@ pub mod kicad {
                 ));
             }
         }
-        // M2: centred on the anchor (R4), against the site table rather than the pads' box.
-        let mut lat = [0.0, 0.0];
-        let mut count = [0u32, 0u32];
-        let mut out_x = [0.0, 0.0];
-        let mut n_x = [0u32, 0u32];
-        let mut out_y = [0.0, 0.0];
-        let mut n_y = [0u32, 0u32];
+        // M2: centred on the anchor (R4). Each axis is the mean of (pad − site), the outward axis included, so a
+        // family whose sites are not symmetric about the origin still passes when the pads sit on those sites.
+        let mut off = [0.0, 0.0];
         for (s, p) in sites.iter().zip(pads.iter()) {
-            match s.side {
-                Side::W | Side::E => {
-                    lat[1] += p.at[1] - s.at[1];
-                    count[1] += 1;
-                    let k = if s.side == Side::W { 0 } else { 1 };
-                    out_x[k] += p.at[0];
-                    n_x[k] += 1;
-                }
-                Side::S | Side::N => {
-                    lat[0] += p.at[0] - s.at[0];
-                    count[0] += 1;
-                    let k = if s.side == Side::S { 0 } else { 1 };
-                    out_y[k] += p.at[1];
-                    n_y[k] += 1;
-                }
-                Side::Under => {
-                    lat[0] += p.at[0] - s.at[0];
-                    lat[1] += p.at[1] - s.at[1];
-                    count[0] += 1;
-                    count[1] += 1;
-                }
-            }
+            off[0] += p.at[0] - s.at[0];
+            off[1] += p.at[1] - s.at[1];
         }
-        let mut shift = [0.0, 0.0];
-        if count[0] > 0 {
-            shift[0] = lat[0] / count[0] as f64;
-        } else if n_x[0] > 0 && n_x[1] > 0 {
-            shift[0] = 0.5 * (out_x[0] / n_x[0] as f64 + out_x[1] / n_x[1] as f64);
-        }
-        if count[1] > 0 {
-            shift[1] = lat[1] / count[1] as f64;
-        } else if n_y[0] > 0 && n_y[1] > 0 {
-            shift[1] = 0.5 * (out_y[0] / n_y[0] as f64 + out_y[1] / n_y[1] as f64);
-        }
+        let n = sites.len() as f64;
+        let shift = if n > 0.0 { [off[0] / n, off[1] / n] } else { [0.0, 0.0] };
         if shift[0].abs() > PAD_TOL || shift[1].abs() > PAD_TOL {
             return Err(format!(
                 "The pads are centred at ({}, {}) in the footprint; this family puts the body centre on the anchor (R4). Use a footprint whose anchor is the body centre.",

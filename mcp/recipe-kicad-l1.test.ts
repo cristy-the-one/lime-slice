@@ -46,6 +46,7 @@ check("rustc builds lime_recipe", lib.status === 0, lib.stderr);
 if (lib.status === 0) {
   const built = await host.build("kicad-l1", source, false);
   check("lust builds the KiCad geometry recipe", built.ok, built.diagnostics.length ? built.diagnostics : built.reason);
+  check("lust gave an exe", !!built.exe);
   const src = join(dir, "kicad-l1.rs");
   writeFileSync(src, source);
   const rustcExe = join(dir, `kicad-l1${exe}`);
@@ -57,14 +58,14 @@ if (lib.status === 0) {
     check("both runs exit 0", viaLust.status === 0 && viaRustc.status === 0, { lust: viaLust.stderr, rustc: viaRustc.stderr });
     const textA = viaLust.stdout.replace(/\r\n/g, "\n");
     const textB = viaRustc.stdout.replace(/\r\n/g, "\n");
-    const linesA = textA.split("\n").filter((line) => line.length > 0);
-    const linesB = textB.split("\n").filter((line) => line.length > 0);
+    const linesA = textA.split("\n");
+    const linesB = textB.split("\n");
     const first = linesA.findIndex((line, i) => line !== linesB[i]);
     const sha = createHash("sha256").update(textA, "utf8").digest("hex");
     console.log(`     ${linesA.length} lines, sha256 ${sha}`);
     check(
       `geometry: ${linesA.length} lines, the same bytes under lust and rustc`,
-      linesA.length > 50 && linesA.length === linesB.length && first < 0 && textA.includes("role:") && textA.includes("mm:") && textA.includes("plan gull:") && textA.includes("item 7:"),
+      linesA.length > 50 && textA === textB && textA.includes("role:") && textA.includes("mm:") && textA.includes("plan gull:") && textA.includes("item 7:") && textA.includes("from_json:") && textA.includes("cuboid:") && textA.includes("mark kind:"),
       first >= 0 ? { line: first + 1, lust: linesA[first]?.slice(0, 400), rustc: linesB[first]?.slice(0, 400) } : { lust: linesA.length, rustc: linesB.length },
     );
   }

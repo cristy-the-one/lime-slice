@@ -3,8 +3,8 @@
 //! Also tries what sign-off item 7 asked of lust 0.4.2: an enum with data, Option of a struct reference, a fn pointer
 //! and an `unwrap_or_else` closure.
 
-use lime_recipe::Part;
 use lime_recipe::kicad::*;
+use lime_recipe::{Json, Part};
 
 fn pad(number: &str, x: f64, y: f64, w: f64, h: f64) -> Pad {
     Pad {
@@ -464,4 +464,43 @@ fn main() {
         band: 0.3,
     });
     show("item 7", (f(0.635), size));
+    // The reader's JSON, and the box helpers. These parse numbers, so lust and rustc must agree on them.
+    let reply = Json::parse(
+        r#"{"name":"THT_Lime_2Pin","attr":"tht","kind":"tht","pads":[{"number":"1","type":"thru_hole","shape":"rect","at":[0,0],"fp":[0,0],"size":[1.6,1.6],"angle":0,"corners":[[-0.8,0.8],[0.8,0.8],[0.8,-0.8],[-0.8,-0.8]],"drill":0.8,"hole":[0,0]},{"number":"2","type":"smd","shape":"rect","at":[-3,2],"fp":[-3,-2],"size":[1.4,1],"angle":0,"corners":[[-3.7,2.5],[-2.3,2.5],[-2.3,1.5],[-3.7,1.5]]}],"file":"THT_Lime_2Pin.kicad_mod","sha256":"ab12","bytes":1234}"#,
+    )
+    .unwrap();
+    let read = Footprint::from_json(&reply);
+    let rows = reply.get("pads").and_then(Json::as_array).unwrap();
+    let one = Pad::from_json(&rows[0]);
+    show(
+        "from_json",
+        (
+            read.file.clone(),
+            read.bytes,
+            read.pad("1").map(|p| (p.drill, p.hole)),
+            read.smd_pads().len(),
+            read.box_of_pads(),
+            (one.number, one.at, one.pad_type),
+        ),
+    );
+    let cub = Cuboid::new([-1.0, -0.5, 0.0], [1.0, 0.5, 0.4]);
+    let inside = Cuboid::new([-0.2, -0.1, 0.0], [0.2, 0.1, 0.2]);
+    let outside = Cuboid::new([0.9, 0.0, 0.0], [1.5, 0.2, 0.2]);
+    show(
+        "cuboid",
+        (
+            cub.size(),
+            cub.centre(),
+            cub.holds(&inside, 1e-9),
+            cub.holds(&outside, 1e-9),
+        ),
+    );
+    show(
+        "mark kind",
+        (
+            MarkKind::from_word("dot"),
+            MarkKind::from_word("none"),
+            MarkKind::from_word("square"),
+        ),
+    );
 }

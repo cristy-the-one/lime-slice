@@ -124,6 +124,14 @@ fn lengths_in_sentences_are_written_the_same_everywhere() {
     assert_eq!(mm2(-0.001), "0.00");
     assert_eq!(mm2(-0.3), "-0.30");
     assert_eq!(mm2(12.0), "12.00");
+    // A recipe parameter can be non-finite or huge. Neither panics: `as i64` saturates and `i64::MIN.abs()` would.
+    assert_eq!(mm(f64::NAN), "NaN");
+    assert_eq!(mm(f64::INFINITY), "inf");
+    assert_eq!(mm(f64::NEG_INFINITY), "-inf");
+    assert_eq!(mm2(f64::NAN), "NaN");
+    assert!(mm(-1.0e17).starts_with('-'));
+    assert!(mm2(-1.0e17).starts_with('-'));
+    assert!(!mm(1.0e20).is_empty());
 }
 
 // ---- datums: quarter, mount, place
@@ -317,6 +325,11 @@ fn quad_counts_and_rows() {
     assert_eq!(
         check_quad_counts(16, 5, 4),
         Err("16 pins do not match npx 5 and npy 4: four sides hold 2 × (5 + 4) = 18. Give npx and npy so that 2·(npx + npy) = pins.".to_string())
+    );
+    // 2·(u32::MAX + u32::MAX) overflows a u32 in debug. The refusal is the sentence, not a panic.
+    assert_eq!(
+        check_quad_counts(1, u32::MAX, u32::MAX),
+        Err("1 pins do not match npx 4294967295 and npy 4294967295: four sides hold 2 × (4294967295 + 4294967295) = 17179869180. Give npx and npy so that 2·(npx + npy) = pins.".to_string())
     );
     assert_eq!(check_row(4, 0.5, 0.25, 3.0, 0.1, "terminals"), Ok(()));
     assert_eq!(check_row(14, 0.5, 0.25, 8.0, 0.1, "terminals"), Ok(()));
@@ -617,6 +630,55 @@ fn a_shift_of_03_mm_trips_m2() {
             .unwrap_err()
             .starts_with("The pads are centred at (0.00, -0.30)")
     );
+}
+
+#[test]
+fn an_asymmetric_dual_is_centred_on_its_sites() {
+    // The family's east site sits 0.6 mm further out than the west. The pads sit on those sites. Averaging the
+    // pads' own x (the old outward check) reports centred at (0.30, 0.00) and refuses a footprint that matches.
+    let mut sites = dual(1, 1.0, 2.0);
+    sites[1].at[0] = 2.6;
+    let pads = vec![pad("1", -2.0, 0.0, 0.8, 0.6), pad("2", 2.6, 0.0, 0.8, 0.6)];
+    assert!(
+        match_pads(
+            &footprint("asym.kicad_mod", pads),
+            &BodyBox { dx: 3.0, dy: 3.5 },
+            &sites,
+            1.0
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_centre_land_with_a_site_number_stays_a_signal_pad() {
+    // grid(3, 3) pin 5 is the centre cell. Covering the body centre used to take it as the exposed pad, then
+    // refuse "has no pad 5".
+    let sites = grid(3, 3, 1.0, 1.0);
+    assert_eq!(sites[4].at, [0.0, 0.0]);
+    let pads = lands(&sites, 0.0, 0.6, 0.6);
+    let fit = match_pads(
+        &footprint("grid.kicad_mod", pads),
+        &BodyBox { dx: 4.0, dy: 4.0 },
+        &sites,
+        0.0,
+    )
+    .unwrap();
+    assert_eq!(fit.ep, None);
+    assert_eq!(fit.pads.len(), 9);
+    // A SOT-89 tab numbered "2", sitting on its own site over the centre, is that pin and not an exposed pad.
+    let mut tab = dual(1, 1.0, 1.5);
+    tab[1].at = [0.0, 0.0];
+    let pads = vec![pad("1", -1.5, 0.0, 0.8, 0.6), pad("2", 0.0, 0.0, 2.0, 2.0)];
+    let fit = match_pads(
+        &footprint("SOT89.kicad_mod", pads),
+        &BodyBox { dx: 3.0, dy: 3.5 },
+        &tab,
+        0.0,
+    )
+    .unwrap();
+    assert_eq!(fit.ep, None);
+    assert_eq!(fit.pads[1].number, "2");
 }
 
 #[test]
