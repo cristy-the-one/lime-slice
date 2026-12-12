@@ -1,4 +1,4 @@
-/* Support brush bar: top center of the prepare view on desktop, a bottom strip on compact. */
+/* Support brush bar: top center of the view on desktop, a bottom strip on compact. */
 .paint-bar {
   position: absolute;
   z-index: 3;
@@ -136,6 +136,7 @@
 .pb-status[data-warn="1"] { color: var(--warn); }
 
 /* Above the floating Slice button, 40 px tall at 12 px from the stage's bottom. */
+html.layout-compact #paintBar { z-index: 6; }
 html.layout-compact .paint-bar {
   top: auto;
   bottom: 60px;

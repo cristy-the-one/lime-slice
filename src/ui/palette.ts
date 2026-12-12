@@ -491,6 +491,9 @@ export function runCommand(id: string) {
     case "plate-remove":
       if (state.plate.selectedId) removePlateObject(state.plate.selectedId);
       return;
+    case "paint-supports":
+      document.querySelector<HTMLButtonElement>('#toolRail [data-tool="paint"]')?.click();
+      return;
     case "brush-smaller":
       stepBrush(-0.5);
       return;

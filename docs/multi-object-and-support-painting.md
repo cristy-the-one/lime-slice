@@ -354,12 +354,13 @@ Paint and `supportSource` are in the `grow` key and the support-paths key in `cr
 
 ### UI
 
-Paint is a tool in the Prepare rail, **Paint supports** (`B`), not a mode of the support-edit chip. The brush has to work before the first slice, on the prepare mesh. The support-edit chip lives in the preview, which exists only after a slice and draws toolpaths, not the part's surface. One rail tool reaches both goals and adds no mode to the preview editor.
+Open **Paint supports** on the Preview rail or press **B** in Prepare or Preview. This opens 3D Preview and targets the selected part’s original surface. Before the first slice, the solid preview accepts the same brush. After slicing, the toolpaths and supports stay visible while you paint.
 
-- The bar holds Enforce, Block, a radius slider (0.5 to 20 mm, `[` and `]` step it), Clear, Done, and a status line. On desktop it sits at the top center of the prepare view. On compact it is a strip above the floating Slice button, every target at least 44 px. The prepare canvas keeps 82% of a 390 by 844 screen at the peek with the brush on (`e2e/compact-paint.spec.ts`).
-- A press on the part paints along the ray hits, one disk each time the hit moves half a radius. With the mouse, a drag off the part still orbits and the right button pans. On touch, one finger paints and two fingers orbit and zoom. A second finger that lands mid-stroke cancels that stroke.
+- Choose **Enforce** or **Block** to add marks. **Erase** removes marks of either kind whose centres pass under the brush, skipping opposite-facing marks. **Clear all** resets support paint on the selected object. Both operations support Undo.
+- Radius is in millimetres on the placed part. Use `[` and `]` or Shift/Alt + wheel to adjust it from 0.5 to 20 mm. While painting, the arrow keys still step through layers.
+- Drag on the part to paint. Drag empty space to orbit. A second touch cancels a stroke. Press **Done** or Escape to exit.
 - `src/support-paint.ts` turns a hit back through the pose and the scale into the object's source frame, the vertices as loaded. Paint therefore follows moves, turns, and scale changes. `payload()` in `src/app/slice-run.ts` and `slicePlateFields` in `src/plate.ts` send it in the mesh frame and leave it out when empty.
-- Each dab draws as a translucent ball, green for enforce and red for block (`--paint-enforce`, `--paint-block`), because the engine applies paint to everything inside the ball. A ring under the pointer shows the radius. The preview does not draw paint yet.
+- Preview draws the marks in the Enforce and Block colours. A ring shows the current brush radius. Erase changes the saved list of marks and adds no new paint kind.
 - One drag is one undo step, through `beginEdit` and `flushEdit` in `src/app/history.ts`. Paint lives on each plate object, so the plate snapshot carries it.
 - A stroke slices as a support edit does: when a result is shown, it slices at once; before the first slice it marks the settings changed. It is not an X/Y move, so it never takes the quiet refresh.
 - After a slice the status line reports the engine's counts. It warns, and a toast says once, when disks missed the part or when supports are off. With supports off the bar says so before any slice, and that an Enforce stroke turns on Painted only.

@@ -14,7 +14,8 @@ async function quiet(page: Page) {
   const bodies: Record<string, unknown>[] = [];
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
-    return route.fulfill({ json: cube });
+    // Preview picks in bed coordinates. Centre the mock bounds on the selected part.
+    return route.fulfill({ json: { ...cube, mesh: { ...cube.mesh, min: [100, 100, 0], max: [120, 120, 20] } } });
   });
   return bodies;
 }
@@ -47,8 +48,9 @@ test("fill between paint dabs shows with supports, is on by default, and is sent
   expect(unpainted).toMatchObject({ supports: true });
   expect(unpainted).not.toHaveProperty("supportPaintJoin");
 
+  await page.locator("#tabPreview").click();
   await page.locator('#toolRail [data-tool="paint"]').click();
-  const canvas = page.locator("#prepare");
+  const canvas = page.locator("#view3d");
   const at = (await canvas.boundingBox())!;
   await page.locator('#paintBar [data-kind="enforce"]').click();
   await page.mouse.click(at.x + at.width / 2, at.y + at.height * 0.45);

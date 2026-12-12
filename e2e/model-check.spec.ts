@@ -197,6 +197,7 @@ test("a bad row opens its tool and leaves the mesh as it was", async ({ page }) 
   await expect(page.locator("#paintBar")).toBeVisible();
   await expect(page.locator('#toolRail button.tool[data-tool="paint"]')).toHaveAttribute("aria-pressed", "true");
   await expect(size).toHaveText(before);
+  await page.locator("#tabPrepare").click();
   await scale.click();
   await expect(page.locator('#toolRail button.tool[data-tool="scale"]')).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#partScale")).toHaveValue("66.666667");

@@ -24,7 +24,7 @@ test.describe("compact support paint", () => {
     isMobile: true,
   });
 
-  test("one finger paints at the peek, with 44 px tools and the canvas at 70%", async ({ page }) => {
+  test("one finger paints in Preview, with 44 px tools and the canvas at 70%", async ({ page }) => {
     const sent: unknown[] = [];
     await page.addInitScript(() => {
       localStorage.setItem("lime-slice-theme", "dark");
@@ -42,13 +42,14 @@ test.describe("compact support paint", () => {
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="lime_hull.stl"]')?.click());
     await expect(page.locator("#compactFile")).toContainText("lime_hull");
     await expect(page.locator('#toolRail [data-tool="paint"]')).not.toHaveClass(/is-disabled/);
+    await page.locator('#compactTabs [data-tab="preview"]').tap();
     await settled(page);
 
     await page.locator('#toolRail [data-tool="paint"]').tap();
     const bar = page.locator("#paintBar");
     await expect(bar).toBeVisible();
-    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
-    const targets = ['#toolRail [data-tool="paint"]', '#paintBar [data-kind="enforce"]', '#paintBar [data-kind="block"]', "#brushRadius", "#paintClear", "#paintDone"];
+    await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "closed");
+    const targets = ['#toolRail [data-tool="paint"]', '#paintBar [data-kind="enforce"]', '#paintBar [data-kind="block"]', '#paintBar [data-kind="erase"]', "#brushRadius", "#paintClear", "#paintDone"];
     for (const selector of targets) {
       const box = (await page.locator(selector).boundingBox())!;
       expect(Math.min(box.width, box.height), `${selector} is ${box.width}×${box.height}`).toBeGreaterThanOrEqual(44);
@@ -56,18 +57,18 @@ test.describe("compact support paint", () => {
     const barBox = (await bar.boundingBox())!;
     const sliceBox = (await page.locator("#slice").boundingBox())!;
     expect(barBox.y + barBox.height, "the bar clears the Slice button").toBeLessThanOrEqual(sliceBox.y);
-    const peek = await share(page, "#prepare");
-    expect(peek, `prepare share with the brush on ${peek}`).toBeGreaterThanOrEqual(0.7);
+    const peek = await share(page, "#view3d");
+    expect(peek, `preview share with the brush on ${peek}`).toBeGreaterThanOrEqual(0.7);
 
     await bar.locator('[data-kind="enforce"]').tap();
-    const canvas = page.locator("#prepare");
+    const canvas = page.locator("#view3d");
     const box = (await canvas.boundingBox())!;
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height * 0.45);
     await expect(canvas).toHaveAttribute("data-paint-disks", "1");
     await expect(page.locator("html")).not.toHaveClass(/chrome-hidden/);
     await expect(bar).toHaveAttribute("data-enforce", "1");
     await page.screenshot({ path: path.join(out, "paint-peek.png") });
-    console.log(`compact paint: prepare share ${peek.toFixed(3)} with the brush on`);
+    console.log(`compact paint: preview share ${peek.toFixed(3)} with the brush on`);
 
     await page.locator("#paintDone").tap();
     await expect(bar).toBeHidden();

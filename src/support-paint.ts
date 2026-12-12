@@ -10,6 +10,9 @@ import type { Mat3, RigidPose } from "./mesh-place.ts";
 
 export type PaintKind = "enforce" | "block";
 
+/** Erase is an editing operation, never a third kind in a saved project. */
+export type SupportBrush = PaintKind | "erase";
+
 export type Vec3 = [number, number, number];
 
 /** One dab of the brush in the source frame. `n` is the outward unit normal there. */
@@ -76,6 +79,17 @@ export function strokeTakes(last: PaintDisk | undefined, next: PaintDisk): boole
 /** `list` with `disk` appended, or `list` itself when the object already holds the cap. */
 export function addDisk(list: readonly PaintDisk[], disk: PaintDisk): readonly PaintDisk[] {
   return list.length >= MAX_PAINT_DISKS ? list : [...list, disk];
+}
+
+/** Remove entire dabs whose centres the brush passes over, on this side of the part.
+ * Keep the original reference on a miss so an empty stroke never schedules a slice. */
+export function eraseDisks(list: readonly PaintDisk[], brush: Pick<PaintDisk, "p" | "n" | "r">): readonly PaintDisk[] {
+  const { p, n, r } = brush;
+  const kept = list.filter((d) => {
+    const dx = d.p[0] - p[0], dy = d.p[1] - p[1], dz = d.p[2] - p[2];
+    return dx * dx + dy * dy + dz * dz > r * r || d.n[0] * n[0] + d.n[1] * n[1] + d.n[2] * n[2] < 0;
+  });
+  return kept.length === list.length ? list : kept;
 }
 
 /** A disk as the slice request sends it, in the engine's mesh frame. */

@@ -110,6 +110,7 @@ session.supportUi = mountSupportEdits(view3d, {
     void runSlice(false);
   },
   reveal() {
+    session.paintUi?.stop();
     if (state.stage !== "preview") setStage("preview");
     if (state.viewMode !== "solid") setView("solid");
   },
@@ -119,7 +120,7 @@ session.supportUi = mountSupportEdits(view3d, {
     return true;
   },
 });
-session.paintUi = mountSupportPaint(prepare, {
+session.paintUi = mountSupportPaint(view3d, {
   yieldBrush() {
     session.seamUi?.stop();
     session.reinforceUi?.stop();
@@ -138,7 +139,10 @@ session.paintUi = mountSupportPaint(prepare, {
   stroke: paintStroke,
   clear: clearPaint,
   reveal() {
-    if (state.stage !== "prepare") setStage("prepare");
+    session.supportUi?.reset();
+    if (state.stage !== "preview") setStage("preview");
+    if (state.viewMode !== "solid") setView("solid");
+    drawPaint();
   },
 });
 session.seamUi = mountSeamPaint(prepare, {
@@ -154,9 +158,7 @@ session.seamUi = mountSeamPaint(prepare, {
     session.paintUi?.stop();
     session.reinforceUi?.stop();
   },
-  restoreBrush() {
-    session.paintUi?.bind();
-  },
+  restoreBrush() { prepare.onBrush(null); },
 });
 session.reinforceUi = mountReinforcePaint(prepare, {
   view() {
@@ -187,9 +189,7 @@ session.reinforceUi = mountReinforcePaint(prepare, {
     session.paintUi?.stop();
     session.seamUi?.stop();
   },
-  restoreBrush() {
-    session.paintUi?.bind();
-  },
+  restoreBrush() { prepare.onBrush(null); },
 });
 prepare.onReinforceVolumeSelect((idx) => selectReinforceRegion(idx));
 prepare.onReinforceVolumeEditStart(() => beginReinforceVolumeEdit());

@@ -59,7 +59,7 @@ export function mountReinforcePaint(prepare: PrepareView, hooks: ReinforcePaintH
   tool.setAttribute("aria-label", "Reinforce");
   tool.setAttribute("aria-pressed", "false");
   tool.append(createElement(Shield, { width: 16, height: 16, "aria-hidden": "true", class: "ico" }));
-  rail?.querySelector('[data-tool="paint"]')?.before(tool);
+  rail?.querySelector("#railPaint")?.append(tool);
 
   const bar = document.createElement("div");
   bar.className = "paint-bar reinforce-bar";

@@ -33,7 +33,7 @@ export function mountSeamPaint(prepare: PrepareView, hooks: SeamPaintHooks) {
   tool.setAttribute("aria-label", "Paint seam");
   tool.setAttribute("aria-pressed", "false");
   tool.append(createElement(Spline, { width: 16, height: 16, "aria-hidden": "true", class: "ico" }));
-  rail?.querySelector('[data-tool="paint"]')?.before(tool);
+  rail?.querySelector("#railPaint")?.append(tool);
 
   const bar = document.createElement("div");
   bar.className = "paint-bar";

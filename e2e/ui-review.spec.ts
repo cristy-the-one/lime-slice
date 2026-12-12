@@ -18,7 +18,7 @@ test("brush tools explain why they are off until a mesh is open", async ({ page 
     await expect(button, tool).toHaveAttribute("data-tip", why);
     await expect(button, tool).toHaveAttribute("title", why);
   }
-  await page.locator("#tabPrepare").click();
+  await page.locator("#tabPreview").click();
   // aria-disabled keeps the tooltip, and the click still explains itself.
   await page.locator('#toolRail [data-tool="paint"]').click({ force: true });
   await expect(page.locator("#toasts")).toContainText("Load a mesh to paint supports.");
@@ -30,7 +30,7 @@ test("the Features opener is 24px beside Pocket, and a keyboard focus shows why 
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.goto("/");
   await autoSliceOff(page);
-  await page.locator("#tabPrepare").click();
+  await page.locator("#tabPreview").click();
   const paint = page.locator('#toolRail [data-tool="paint"]');
   await paint.evaluate((button: HTMLElement) => button.focus({ focusVisible: true }));
   await expect(page.locator(".lime-tip")).toContainText("Load a mesh to paint supports.");

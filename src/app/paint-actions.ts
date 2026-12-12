@@ -7,7 +7,7 @@ import { renderChrome, touch } from "./settings";
 import { setSupportMode } from "./machine-actions";
 import { sourceFrame } from "../plate";
 import { markProjectDirty } from "../project-dirty";
-import { addDisk, diskFromHit, inMeshFrame, MAX_PAINT_DISKS, strokeTakes, tallyText, type PaintDisk, type PaintKind, type PaintTally } from "../support-paint";
+import { addDisk, eraseDisks, diskFromHit, inMeshFrame, MAX_PAINT_DISKS, strokeTakes, tallyText, type PaintDisk, type SupportBrush, type PaintTally } from "../support-paint";
 import type { BrushHooks } from "../prepare-view";
 import { pushToast } from "../ui/toasts";
 
@@ -15,7 +15,9 @@ import { pushToast } from "../ui/toasts";
 export function drawPaint() {
   const source = state.sourcePos;
   const frame = source ? sourceFrame(source, state.partScale) : null;
-  fx.prepare?.setPaint(frame ? state.supportPaint.map((d) => inMeshFrame(d, frame)) : []);
+  const disks = frame ? state.supportPaint.map((d) => inMeshFrame(d, frame)) : [];
+  fx.prepare?.setPaint(disks);
+  fx.view3d?.setPaint(state.placed, disks);
   session.paintUi?.refresh();
 }
 
@@ -29,7 +31,7 @@ function painted() {
 }
 
 /** One drag of the brush: one undo step, then one slice. */
-export function paintStroke(kind: PaintKind, radius: number): BrushHooks {
+export function paintStroke(kind: SupportBrush, radius: number): BrushHooks {
   const before = state.supportPaint;
   let last: PaintDisk | undefined;
   let warned = false;
@@ -38,8 +40,17 @@ export function paintStroke(kind: PaintKind, radius: number): BrushHooks {
     hit(point, normal) {
       const placed = state.placed;
       if (!placed || !state.sourcePos) return;
-      const disk = diskFromHit(kind, point, normal, radius, placed.pose, sourceFrame(state.sourcePos, state.partScale));
+      const disk = diskFromHit(kind === "erase" ? "block" : kind, point, normal, radius, placed.pose, sourceFrame(state.sourcePos, state.partScale));
       if (!strokeTakes(last, disk)) return;
+      if (kind === "erase") {
+        last = disk;
+        const kept = eraseDisks(state.supportPaint, disk);
+        if (kept !== state.supportPaint) {
+          state.supportPaint = kept;
+          drawPaint();
+        }
+        return;
+      }
       const next = addDisk(state.supportPaint, disk);
       if (next === state.supportPaint) {
         if (!warned) pushToast(`One object holds at most ${MAX_PAINT_DISKS} paint disks. Clear some paint to add more.`, "warn");

@@ -1,4 +1,4 @@
-import { addDisk, diskFromHit, MAX_PAINT_DISKS, paintRequestFields, readPaint, strokeTakes, tallyText, type PaintDisk } from "./support-paint.ts";
+import { addDisk, eraseDisks, diskFromHit, MAX_PAINT_DISKS, paintRequestFields, readPaint, strokeTakes, tallyText, type PaintDisk } from "./support-paint.ts";
 import { placeMesh, type Mat3 } from "./mesh-place.ts";
 import { oneObjectPlate, revivePlate, snapPlate, withSelectedPose } from "./plate.ts";
 import { beginGesture, commitGesture, emptyHistory, undoSnap, type EditSnap } from "./ui/edit-history.ts";
@@ -121,6 +121,16 @@ const frame = { centre: [10, 5, 2] as [number, number, number], scale: 2 };
   const restored = undone && revivePlate(undone.restore.plate!);
   eq("undo restores the paint before the stroke", restored?.objects[0]?.supportPaint, [dab(0)]);
   eq("redo holds the stroke", undone?.history.redo.length, 1);
+}
+
+{
+  const a: PaintDisk = { kind: "block", p: [0, 0, 0], n: [0, 0, 1], r: 3 };
+  const b: PaintDisk = { ...a, kind: "enforce", p: [1, 0, 0] };
+  const back: PaintDisk = { ...b, p: [0, 0, -0.5], n: [0, 0, -1] };
+  const far: PaintDisk = { ...a, p: [4, 0, 0] };
+  const list = [a, b, back, far];
+  eq("erase both kinds locally and preserve the opposite face", eraseDisks(list, a), [back, far]);
+  check("an erase miss preserves identity", eraseDisks(list, { ...a, p: [20, 0, 0] }) === list);
 }
 
 if (failed > 0) {

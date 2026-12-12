@@ -1,3 +1,4 @@
+import { mountPreviewPaint, type PreviewPaint } from "./preview-paint";
 import * as THREE from "three";
 import { syncBedGrid } from "./bed-grid";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -53,7 +54,7 @@ export interface PickEvent {
   pixelMm: number;
 }
 
-export interface SliceView3d {
+export interface SliceView3d extends PreviewPaint {
   setModel(min: number[], max: number[]): void;
   /** Rebuilds the ghost only for another `canonical` array; a pose change moves it. */
   setGhost(part: PlacedPart | null): void;
@@ -103,6 +104,9 @@ export interface SliceView3d {
 const noopView: SliceView3d = {
   setModel() {},
   setGhost() {},
+  setPaint() {},
+  onBrush() {},
+  setBrush() {},
   setBuffers() {},
   setBed() {},
   setBelt() {},
@@ -301,6 +305,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   const pointer = new THREE.Vector2();
   const support = buildSupportOverlay(clipPlane, colors);
   previewShift.add(support.root);
+  const paint = mountPreviewPaint(canvas, scene, camera, clipPlane, () => origin, () => colors, requestRender);
   let picking = false;
   let pickCb: ((ev: PickEvent) => void) | null = null;
   let press: { x: number; y: number } | null = null;
@@ -1009,6 +1014,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
         return;
       }
       origin = { cx: buffers.centerX, cy: buffers.centerY };
+      paint.align();
       kinds = buffers.kinds;
       const palette = pathUniforms.palette.value;
       kinds.forEach((kind, i) => palette.set(linearRgb(featureColor(kind)), i * 3));
@@ -1180,6 +1186,9 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       if (!on) press = null;
       if (!regionDrag && !sectionDrag) canvas.style.cursor = restCursor();
     },
+    setPaint: paint.setPaint,
+    onBrush: paint.onBrush,
+    setBrush: paint.setBrush,
     setGhost(part) {
       const canonical = part && part.canonical.length >= 9 ? part.canonical : null;
       const a = canonical && part ? poseAffine(part.pose) : null;
@@ -1213,6 +1222,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       const same = !!model && model.min.every((v, i) => v === next.min[i]) && model.max.every((v, i) => v === next.max[i]);
       model = next;
       origin = meshCenter(min, max);
+      paint.align();
       if (!same && chunks.length === 0) {
         const span = Math.max(next.max[0] - next.min[0], next.max[1] - next.min[1], next.max[2] - next.min[2], 1);
         const midZ = (next.min[2] + next.max[2]) / 2;

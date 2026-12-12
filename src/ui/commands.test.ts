@@ -216,7 +216,7 @@ const STAGE_CONTEXTS: Record<string, Partial<KeyContext>[]> = {
   ],
   Pose: [{ stage: "pose" }],
   Prepare: [{ stage: "prepare" }, { stage: "prepare", brushOn: true }],
-  Preview: [{ stage: "preview", hasResult: true }],
+  Preview: [{ stage: "preview", hasResult: true }, { stage: "preview", hasResult: true, brushOn: true }],
   "G-code": [{ stage: "gcode" }, { stage: "gcode", hasResult: true }],
 };
 function stagesWhere(id: string): string[] {
@@ -284,7 +284,7 @@ const STAGE_KEYS: Record<string, Partial<Record<"prepare" | "preview" | "gcode" 
   J: { pose: "pose-joint" },
   L: { model: "model-fillet", pose: "pose-link" },
   F: { prepare: "tool-layflat" },
-  B: { prepare: "paint-supports" },
+  B: { prepare: "paint-supports", preview: "paint-supports" },
   K: { prepare: "paint-seam" },
   N: { prepare: "paint-reinforce" },
   E: { preview: "edit-supports", gcode: "edit-supports" },
@@ -418,7 +418,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   '#toolRail [data-tool="layflat"]': ["prepare"],
   '#toolRail [data-tool="section"]': ["prepare", "preview", "gcode"],
   '#toolRail [data-tool="supports"]': ["preview", "gcode"],
-  '#toolRail [data-tool="paint"]': ["prepare"],
+  '#toolRail [data-tool="paint"]': ["preview"],
   '#toolRail [data-tool="calibrate"]': ["prepare"],
   "#machineOpen": ["prepare", "preview", "gcode", "model", "pose"],
   "#machineSettings": ["prepare", "preview", "gcode", "model", "pose"],

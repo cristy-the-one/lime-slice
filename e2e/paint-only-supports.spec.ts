@@ -18,7 +18,8 @@ async function quiet(page: Page) {
   const bodies: Record<string, unknown>[] = [];
   await page.route("**/api/slice", (route) => {
     bodies.push(route.request().postDataJSON() as Record<string, unknown>);
-    return route.fulfill({ json: cube });
+    // Preview picks in bed coordinates. Centre the mock bounds on the selected part.
+    return route.fulfill({ json: { ...cube, mesh: { ...cube.mesh, min: [100, 100, 0], max: [120, 120, 20] } } });
   });
   return bodies;
 }
@@ -132,8 +133,9 @@ test("an Enforce stroke while Supports is Off switches to Painted only, and one 
   await expect(page.locator("#prepare")).toHaveAttribute("data-framed", /\d/);
   await settled(page);
   await expectSupports(page, "off");
+  await page.locator("#tabPreview").click();
   await page.locator('#toolRail [data-tool="paint"]').click();
-  const canvas = page.locator("#prepare");
+  const canvas = page.locator("#view3d");
   const box = (await canvas.boundingBox())!;
   const at = { x: box.x + box.width / 2, y: box.y + box.height * 0.45 };
 
@@ -160,7 +162,7 @@ test("an Enforce stroke while Supports is Off switches to Painted only, and one 
 
   // Enforce paint with Automatic already on changes nothing.
   await setSupports(page, "auto");
-  await page.getByRole("tab", { name: "Prepare", exact: true }).click();
+  await page.getByRole("tab", { name: "Preview", exact: true }).click();
   if (await page.locator("#paintBar").isHidden()) await page.locator('#toolRail [data-tool="paint"]').click();
   await page.locator('#paintBar [data-kind="enforce"]').click();
   // Opening results after the slice resizes the stage, so the earlier canvas point is stale.
@@ -212,4 +214,40 @@ test("with Painted only the in-air banner names the unpainted overhangs and offe
   await expect(page.locator("#banner")).toContainText("Only painted areas get supports. 2 overhangs would print in the air.");
   await page.locator("#banner").getByRole("button", { name: "Paint supports" }).click();
   await expect(page.locator("#paintBar")).toBeVisible();
+});
+
+test("Preview erase is local, undoable and never sent as a paint kind", async ({ page }) => {
+  const bodies = await quiet(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await autoSliceOff(page);
+  await loadSample(page);
+  await page.keyboard.press("b");
+  await expect(page.locator("#tabPreview")).toHaveAttribute("aria-selected", "true");
+  await settled(page);
+  const canvas = page.locator("#view3d");
+  const box = (await canvas.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const bar = page.locator("#paintBar");
+  await bar.getByRole("button", { name: "Block" }).click();
+  await page.mouse.click(x - 30, y);
+  await bar.getByRole("button", { name: "Enforce" }).click();
+  await page.mouse.click(x + 30, y);
+  await expect(canvas).toHaveAttribute("data-paint-disks", "2");
+  await bar.getByRole("button", { name: "Erase" }).click();
+  await page.mouse.click(x - 30, y);
+  await expect(bar).toHaveAttribute("data-block", "0");
+  await expect(bar).toHaveAttribute("data-enforce", "1");
+  await page.keyboard.press("Control+z");
+  await expect(canvas).toHaveAttribute("data-paint-disks", "2");
+  await bar.getByRole("button", { name: "Erase" }).click();
+  await page.mouse.click(x + 30, y);
+  await expect(bar).toHaveAttribute("data-enforce", "0");
+  await expect(bar).toHaveAttribute("data-block", "1");
+  await bar.getByRole("button", { name: "Clear all" }).click();
+  await expect(canvas).toHaveAttribute("data-paint-disks", "0");
+  await page.keyboard.press("Control+z");
+  await expect(canvas).toHaveAttribute("data-paint-disks", "1");
+  const sent = await sliceOnce(page, bodies);
+  expect(sent.supportPaint).toEqual([expect.objectContaining({ kind: "block" })]);
 });
