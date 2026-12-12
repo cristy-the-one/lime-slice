@@ -72,6 +72,30 @@ test("both are off by default and absent from the request, on a flat printer and
   expect(belt).not.toHaveProperty("supportBeltHoldThin");
 });
 
+test("needle contacts survive a slice and require zero gap and backing", async ({ page }) => {
+  const bodies = await start(page);
+  await page.goto("/");
+  await autoSliceOff(page);
+  await loadCube(page);
+  await setSupports(page, "auto");
+  const tips = page.locator("#needlecontacts");
+  await expect(tips).toHaveCount(0);
+  await page.locator("#machineKind").selectOption("belt");
+  await tips.check();
+  // Wait for each reply to rebuild the panel before changing another field.
+  const request = async () => {
+    const body = await slice(page, bodies);
+    await expect(page.locator("#slice")).toBeEnabled();
+    await expect(tips).toBeChecked();
+    return body;
+  };
+  expect(await request()).not.toHaveProperty("supportBeltNeedles");
+  await setNumber(page, "szgap", "0");
+  expect((await request()).supportBeltNeedles).toBe(true);
+  await setNumber(page, "sifacel", "1");
+  expect(await request()).not.toHaveProperty("supportBeltNeedles");
+});
+
 test("the bridge limit is sent while supports are on, and 0 sends nothing", async ({ page }) => {
   const bodies = await start(page);
   await page.goto("/");

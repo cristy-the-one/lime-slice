@@ -771,7 +771,7 @@ export const CONTROLS: ControlSpec[] = [
     keywords: "belt thin hairline edge ledge strip column grid hold first",
   }),
   bound("supportBeltNeedles", {
-    id: "beltneedles",
+    id: "needlecontacts",
     label: "Belt needle contacts",
     group: "supports",
     tier: "advanced",
