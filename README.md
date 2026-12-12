@@ -1,14 +1,18 @@
 # Lime Slice
 
-Lime Slice 7.15.0 is a filament slicer and a solid modeler in one window. Open an STL, 3MF, or STEP file, or start a solid from a sketch, then slice it to G-code. A Rust planner builds the toolpaths. Model edits go through Open CASCADE when its bridge is installed. The window is a Tauri 2 desktop app, and the same pages run in a browser against a local engine.
+**Version 8.0.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
 
-You can draw a part, put parts together into a mechanism and check that it moves, slice for a flat bed or a 45° belt printer, and let an AI agent do any of it for you over MCP.
+Lime Slice brings solid modelling, mechanical assemblies and filament slicing into one window. Sketch a part or open an STL, 3MF or STEP file. Check how it moves in **Pose**, arrange the print in **Prepare**, then inspect the toolpaths in **Preview** before exporting G-code for a flat bed or a 45° belt.
 
-![Preview of the overhang sample with organic tree supports under the shelf: 8 min 25 s, 3.70 g on the Lime 220 with PLA.](docs/screenshots/preview-3d.png)
+![A sliced ledge with dark model edges, a cyan support interface and an organic tree rising from the bed.](docs/screenshots/preview-3d.png)
 
-**Contents:** [Model a part](#model-a-part) · [Assemble, animate and run](#assemble-animate-and-run) · [Plugins and recipes](#plugins-and-recipes) · [Slice](#slice) · [Supports](#supports) · [Belt printers](#belt-printers) · [Stress](#stress) · [Drive it from an AI agent](#drive-it-from-an-ai-agent-mcp) · [Phone layout](#phone-layout) · [Install](#install) · [Run from source](#run-from-source) · [Build](#build) · [Releases](#releases) · [Samples](#samples) · [Layout](#layout) · [Tests](#tests) · [More documents](#more-documents)
+**Try the new support tools.** Open **File → Samples → Overhang**, turn on supports and switch to **Preview**. Drag the layer slider down to where the shelf begins. Follow the cyan interface down the branches to the bed. Open **Features shown** and toggle **Model edges** to compare the original outline with the deposited plastic. Press **B** to [edit the contacts](#supports).
 
-The pictures are the web UI in the dark theme against a local engine with the Open CASCADE bridge, at 1440×1000 (the phone pictures at 390×844). [docs/readme-media.md](docs/readme-media.md) says how to make them again.
+For electronics, [check a model against its KiCad footprint](#check-a-kicad-model). For moving parts, [couple three gears](#assemble-animate-and-run) or run a spring through its travel. The desktop app uses Open CASCADE for solid modelling and a Rust planner for toolpaths. You can also drive it [over MCP](#drive-it-from-an-ai-agent-mcp).
+
+**Contents:** [Model a part](#model-a-part) · [KiCad](#check-a-kicad-model) · [Assemble, animate and run](#assemble-animate-and-run) · [Plugins and recipes](#plugins-and-recipes) · [Slice](#slice) · [Supports](#supports) · [Belt printers](#belt-printers) · [Stress](#stress) · [Drive it from an AI agent](#drive-it-from-an-ai-agent-mcp) · [Phone layout](#phone-layout) · [Install](#install) · [Run from source](#run-from-source) · [Build](#build) · [Releases](#releases) · [Samples](#samples) · [Layout](#layout) · [Tests](#tests) · [More documents](#more-documents)
+
+The desktop captures use the dark theme at 1440×1000. Phone captures use 390×844. [docs/readme-media.md](docs/readme-media.md) says how to make them again.
 
 ## What you can do
 
@@ -22,7 +26,7 @@ Model edits a STEP solid, or starts one from a primitive, a gear, a part, or a s
 - **Gears.** New solid makes an involute spur gear, a ring (internal) gear or a rack. The gear card says whether it meshes with the gear it reaches, or how far off it is.
 - **Parts.** New solid's Part has six groups. Fasteners: a hex nut (ISO 4032), a socket-head cap screw (ISO 4762), a hex-head screw (ISO 4017) or a washer (ISO 7089), from the standard's row. The shank is plain. A modelled thread is not available yet. Fittings: a spacer, a shaft printed at an ISO 286 fit (running, sliding or press), a collar with a set screw, and a heat-set boss for a Ruthex RX insert. Brackets: a plate and an L-bracket, with holes sized by screw from the ISO 273 medium clearance, plus an allowance, or a free diameter. Pulleys: a GT2 pulley, 12 to 60 teeth, with an approximate GT2 groove. The V pulley is listed and waits on the ISO 4183 table. Springs: a compression spring with open, closed or ground ends. A printed spring is a model, not a working one. Bearings: a ball, cylindrical roller or needle bearing in 38 catalogue sizes or your own. The card shows its pitch diameter, cage speed and ball-pass frequencies. As a boolean cut, **Seat** makes the pocket and the shaft's bore at a running, sliding or press fit. Bearings are models of bought ones. Print-in-place is not available yet. Each part is one History step you reopen with new sizes, and it works as a boolean tool.
 
-<img alt="New solid's Part card, kind list open on Fasteners, Fittings, Brackets and Pulleys. On the bed: a Nut M6 (ISO 4032, across flats 10 mm, thick 5.2 mm, tap drill 5 mm), a GT2 pulley of 20 teeth, and an L-bracket 40 × 30 × 3, M4." src="docs/screenshots/model-parts.png" width="720">
+<img alt="New solid's Part card, kind list open on Fasteners, Fittings, Brackets, Pulleys, Springs and Bearings. On the bed: a Nut M6 (ISO 4032, across flats 10 mm, thick 5.2 mm, tap drill 5 mm), a GT2 pulley of 20 teeth, and an L-bracket 40 × 30 × 3, M4." src="docs/screenshots/model-parts.png" width="720">
 
 - **Split to print** cuts a part that is too large for the printer into pieces that fit, with straight or shaped cuts (lap, zig-zag, tongue, dovetail, or a sketched line) and dowels, plugs, keys or hardware holes to join them. The pieces become plate objects, each with its number on a cut face. It can also cut for the Formlabs Form 4 and export STEP, 3MF or STL.
 - **NURBS surfaces (7.2.0).** New NURBS surface in the Model tool's NURBS panel makes an 8 × 8 surface you shape by dragging poles, rows or columns, with soft falloff, symmetry about the part's X = 0 plane, and an Exact NURBS drawer for weights, degrees, knots and creases. Thicken or Cap & Sew makes it a solid. Over MCP, `solid_new {feature}` starts a part from a NURBS surface or a sheet.
@@ -38,7 +42,28 @@ Model edits a STEP solid, or starts one from a primitive, a gear, a part, or a s
 
 The desktop release includes the Open CASCADE libraries. A build without them still slices an unedited STEP file, and Model stays off. Every tool, with its keys and limits, is in [docs/modeler-guide.md](docs/modeler-guide.md). Step-by-step revolves, lofts and sweeps are in [docs/tutorials](docs/tutorials/README.md).
 
+### Check a KiCad model
+
+A switch can sit flat on the board and still miss three pads. The two checks below use the same four-lead switch and [footprint](mcp/fixtures/kicad/SW_Lime_4Lead.kicad_mod). The second model has been turned 90°. The check identifies the missed pads and suggests a correction. It leaves the part where you put it.
+
+| Aligned with the footprint | Turned 90° |
+| --- | --- |
+| ![All four feet meet their pads and the body clears the courtyard.](docs/screenshots/kicad-right.png) | ![Only one foot meets a pad. The check reports the rotation and courtyard errors.](docs/screenshots/kicad-turned.png) |
+
+1. Select the part in **Prepare** and open **Check → KiCad model**.
+2. Load a `.kicad_mod` footprint or type pad coordinates. A footprint also supplies the anchor and courtyard. Save the project to keep the footprint with the part.
+3. Check seating height, lead contact, orientation and clearance before exporting STEP. Named leads are checked against their own pads. A thermal via sharing a surface pad's number does not count as another foot.
+
+**Building a diode?** The desktop `kicad-diode-smd` plugin offers SOD-523, SOD-323, SOD-123, SOD-123F, SMA, SMB, SMC and a custom outline. Check the polarity or choose a bidirectional TVS. Named outlines start from estimated drawing midpoints. Compare them with your supplier's drawing and enter any overrides. The dimension report distinguishes typed values from the catalogue defaults. You can check the fit during Preview and Apply.
+
 ### Assemble, animate and run
+
+In **Pose**, the selected part keeps a cyan outline when the pointer leaves it. The yellow outline tracks the part under the pointer. In this example the small pinion is selected and the pointer is over the middle wheel.
+
+![A cyan outline marks the selected pinion. Yellow marks the wheel under the pointer.](docs/screenshots/pose-selection.png)
+
+Choose **Couple gears**, then change the pinion's **Angle**. The centre wheel reverses direction and the idler turns the same way as the pinion. The tooth counts determine how far each wheel turns.
+
 
 Link two parts in **Pose** to make an assembly, then give them joints: fixed, hinge, slide, ball, or held. **Move** (M) moves a part in design space, a free part included, and snaps it to the other parts. **Pose** is the assembled view: Prepare shows only the print layout, and Edit in Pose or the Pose tab opens the assembly. Turn a part by its ring or type an angle, and **Until contact** turns or slides it until it meets another part and stops there. **From contact**, beside Minimum and Maximum, sets those two limits from the first meeting each way and leaves the angle or travel where it is. Ctrl+Z in Pose undoes the last design-space step (a Move, a Link, a joint). In Prepare, Preview and G-code the same key undoes the last plate step.
 
@@ -52,7 +77,13 @@ Link two parts in **Pose** to make an assembly, then give them joints: fixed, hi
 
 <img alt="A Graham escapement run in time: the pendulum swings, the anchor rocks and the escape wheel steps a tooth each beat. Drawn by the MCP server's motion_run." src="docs/screenshots/clip-escapement.gif" width="300">
 
-The escapement above was built and run over MCP with `motion_run`: from a 3.5° push it settles at a swing of 3.1° each side with a period of 0.78 s. File → Export…, and Pose's Export…, write an assembly as STEP, glTF, 3MF, STL, OBJ, or a pose sheet. An interference check lists parts that cross.
+The escapement was built and run over MCP with `motion_run`. Starting from rest, it stalls. A 3.5° push keeps it stepping through the recorded interval, but the swing is still shrinking by about 0.025° per period. A longer run is needed to tell whether it settles.
+
+**Watch the spring length.** In this valve assembly the sliding retainer compresses the spring from 24 mm to 13 mm. That leaves clearance above its 9.54 mm minimum length.
+
+![Animated valve assembly with a spring following the sliding retainer.](docs/screenshots/clip-valve-spring.gif)
+
+**File → Export** writes an assembly as STEP, glTF, 3MF, STL, OBJ or a pose sheet. An interference check lists parts that cross.
 
 ### Plugins and recipes
 
@@ -71,7 +102,7 @@ A recipe is a short Rust program that builds a part or a whole assembly. The des
 Also in the window:
 
 - **Settings search** filters every setting (`/` or Ctrl+F).
-- **Painting**: seams, supports (enforce or block) and Reinforce, which prints a painted patch, a box or a cylinder with denser infill, up to solid.
+- **Painting**: seams, supports (enforce, block or erase) and Reinforce, which prints a painted patch, a box or a cylinder with denser infill, up to solid.
 - **Per-object settings, height ranges and modifier volumes**, and a print order of all at once or one object at a time.
 - **Ironing, fuzzy skin, scarf seams, adaptive layers, arc fitting**, Klipper or Marlin pressure advance, and fan control by feature.
 - **Don't print**, the printer button in a part's row, leaves that part out of the slice and the print layout. It stays in Model and in its assembly. Use it for a bought bearing, a steel pin, or a phone that a stand is built around.
@@ -88,6 +119,12 @@ The settings, the command line and the planner's details are in [docs/slicing-gu
 
 ### Supports
 
+**Paint directly on the sliced model.** Press **B** in Prepare or Preview to open the brush in 3D Preview. **Block** keeps support away from a surface. **Enforce** requests a contact. **Erase** removes marks under the brush and leaves the rest in place. Use **Ctrl+Z** to undo a stroke. **Clear all** removes every mark on the part.
+
+![Block and enforce two patches, erase one, then undo the erasure in Preview.](docs/screenshots/clip-support-paint.gif)
+
+Inspect a difficult overhang from the side. Hide the outer walls under **Features shown** to isolate the support paths. In tree mode, look for branches backing the full width of the interface. In grid mode, follow the straight columns down to their footing.
+
 Supports are automatic, painted only, or off. The default style is organic tree; grid columns are the other. With supports on, the window shows Auto in the gap and interface boxes until you type a value.
 
 - **Tree feet are filled** on a flat bed, and the trunk narrows from the foot over a few layers, so every loop rests on the one below it.
@@ -99,6 +136,10 @@ Supports are automatic, painted only, or off. The default style is organic tree;
 The filled feet, the height-against-width limit and the two settings above were measured on sliced output, not yet on printed parts.
 
 ### Belt printers
+
+**Follow the shelf down to the belt.** On a 45° machine, a contact can appear in the right place while the layers beneath it miss the belt. The support planner now checks the path down to the belt for both grid and tree supports. Wide contact strips get more tree tips along their length. Scrub the layers in the clip below to see where the support starts.
+
+**Belt needle contacts** is experimental. In Advanced settings, choose a 45° printer, enable supports, set the Z gap to zero and use at least two interface layers. The planner breaks backed contact lines into short tips for easier removal. Other interfaces stay continuous and can fuse at zero gap. Try a small test piece first.
 
 On a 45° belt printer the part rides along the belt, and the layer readout's Z is the position along the belt. The library has the Ideaformer IR3 V2 (Klipper) and a generic 45° belt. Belt supports stand on the belt and are tied to it with anchor lines across it. **Support thin belt edges** (Advanced, belt printers only, off by default) supports a flat-bottomed ledge under its first bead and prints belt grid supports under a thin strip as a continuous column. The IR3 V2's start G-code lays a line across the belt that the first layer prints into.
 
@@ -121,7 +162,7 @@ The worked example and the trust levels are in [docs/modeler-guide.md](docs/mode
 - **Side walls.** Include side walls (folded) takes a cover's side walls into the same wall across its sharp edges, so ribs can run over a crease. It is off unless checked.
 - **Moulding checks.** With the moulded process, the result lists each moulding rule a rib breaks: base thickness, root radius, height, draft, the junction where ribs meet, and the gap between ribs. It is a report and changes nothing.
 
-<img alt="Auto ribs, Resist buckling, on the inner floor of a 160 × 100 × 20 mm box shelled to a 1 mm wall with the top open. The floor is 15,484 mm². A 750 N force along the floor goes through the 100 mm × 1 mm section, 7.5 MPa. The card says Buckles at 3.1× the load (was 1.3×), that this is the ideal buckling load, that loose ends are not extended or closed and ribs stay at full height, that 2 rib ends stop short of a wall, and that a thicker wall and an even grid are compared only on a Stiffer plan." src="docs/screenshots/ribs-buckling.png" width="720">
+<img alt="Auto ribs, Resist buckling, on the inner floor of a 160 × 100 × 20 mm box shelled to a 1 mm wall with the top open. The floor is 15,484 mm². A 750 N force along the floor goes through the 100 mm × 1 mm section, 7.5 MPa. The card says Buckles at 3.2× the load (was 1.3×), that this is the ideal buckling load, that loose ends are not extended or closed and ribs stay at full height, that 2 rib ends stop short of a wall, and that a thicker wall and an even grid are compared only on a Stiffer plan." src="docs/screenshots/ribs-buckling.png" width="720">
 
 The stiffness numbers are relative, since the material cards are placeholders. Over MCP the same planner is `ribs_plan` and `ribs_apply`.
 
@@ -219,7 +260,7 @@ These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, a
 | `TAURI_SIGNING_PRIVATE_KEY` | Updater minisign private key |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 
-A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (7.15.0). Publishing that draft is a separate step. Releases through v7.13.0 are on the repository.
+A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (8.0.0). Publishing that draft is a separate step.
 
 ## Samples
 

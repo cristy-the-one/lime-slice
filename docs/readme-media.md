@@ -9,12 +9,14 @@ The pictures and clips in `README.md` are made by `tools/readme-media`, so they 
 | `clip-model.gif`, `model-history.png` | `model.media.ts` | a sketch extruded, a hole cut through it, the first step edited from History |
 | `model-text.png` | `model.media.ts` | a cylinder with text wrapped round it, built by `mcp-media.ts` |
 | `model-split.png` | `model.media.ts` | Split to print on a 320 mm bar |
-| `clip-gear-train.gif` | `pose.media.ts` | three gears built by `mcp-media.ts`, coupled in Pose and turned |
+| `clip-support-paint.gif` | `slice.media.ts` | Block, Enforce, local Erase and Undo on the Overhang sample |
+| `kicad-right.png`, `kicad-turned.png` | `e2e/kicad-check.spec.ts` | Four-lead switch checked against its footprint in two orientations |
+| `pose-selection.png`, `clip-gear-train.gif` | `pose.media.ts` | three gears built by `mcp-media.ts`, coupled in Pose and turned |
 | `clip-escapement.gif` | `mcp-media.ts` | a Graham escapement run by `motion_run` and drawn by the MCP server |
-| `clip-valve-spring.gif` | `mcp-media.ts` (`LIME_MEDIA_ONLY=valve-spring`, needs `LIME_LUST`) | a valve spring seated between a block and a retainer on a sliding valve, keyed 8 mm open and shut by `pose_animate`, the spring drawn at each frame's length; shown in `docs/plan-spring.md`, not in the README |
+| `clip-valve-spring.gif` | `mcp-media.ts` (`LIME_MEDIA_ONLY=valve-spring`, needs `LIME_LUST`) | a valve spring seated between a block and a retainer on a sliding valve, keyed 8 mm open and shut by `pose_animate`, the spring drawn at each frame's length; shown in `docs/plan-spring.md` and in the README |
 | `stress-cantilever.png` | `stress.media.ts` | the Stress worked example, with the engine's recorded reply (`e2e/fixtures/sim-cantilever.json`) |
-| `ribs-buckling.png` | `ribs.media.ts` | a 160 × 100 × 20 mm box, shelled to a 1 mm wall with the top open, then Auto ribs on the inner floor at Resist buckling (the default 3×). The force, 750 N along the 160 mm side, goes through the 100 mm × 1 mm section (7.5 MPa). The card shows "Buckles at 3.1× the load (was 1.3×).", the ideal-load warning, "Loose ends are not extended or closed, and ribs stay at full height.", "2 rib ends stop short of a wall or another rib", and "A thicker wall and an even grid are compared only on a Stiffer plan." |
-| `model-parts.png` | `parts.media.ts` | the Part card with its kind select open on Fasteners, Fittings, Brackets and Pulleys, and three parts the script built: a Nut M6, a GT2 pulley of 20 teeth and an L-bracket 40 × 30 × 3, M4 |
+| `ribs-buckling.png` | `ribs.media.ts` | a 160 × 100 × 20 mm box, shelled to a 1 mm wall with the top open, then Auto ribs on the inner floor at Resist buckling (the default 3×). The force, 750 N along the 160 mm side, goes through the 100 mm × 1 mm section (7.5 MPa). The card shows "Buckles at 3.2× the load (was 1.3×).", the ideal-load warning, "Loose ends are not extended or closed, and ribs stay at full height.", "2 rib ends stop short of a wall or another rib", and "A thicker wall and an even grid are compared only on a Stiffer plan." |
+| `model-parts.png` | `parts.media.ts` | the Part card with its kind select open on Fasteners, Fittings, Brackets, Pulleys, Springs and Bearings, and three parts the script built: a Nut M6, a GT2 pulley of 20 teeth and an L-bracket 40 × 30 × 3, M4 |
 | `prepare-phone.png`, `preview-phone.png`, `model-phone.png` | `phone.media.ts` | the compact layout at 390 × 844 |
 
 The other files in `docs/screenshots` belong to other documents (`docs/step-modeler.md`, the tutorials and the reviews).
@@ -48,3 +50,5 @@ The files go straight into `docs/screenshots` (a Playwright run empties `test-re
 ## How the clips are made
 
 A clip is a series of screenshots taken step by step, each shown for a number of frame times, then encoded by ffmpeg with one palette for the clip (`Clip` in `media.ts`). Taking the pictures step by step rather than in real time keeps a clip the same on a slow machine. The escapement clip is the GIF `motion_run` writes itself, cropped and re-encoded with fewer colours.
+
+For the KiCad comparison, run `npx playwright test e2e/kicad-check.spec.ts` and copy `kicad-right.png` and `kicad-turned.png` from `test-results/kicad-check/` to `docs/screenshots/`.
