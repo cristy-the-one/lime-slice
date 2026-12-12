@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { paramRows, type ParamRow } from "../src/recipe/provenance.ts";
 import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedIdTaken, writePlugin } from "./plugins.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
 import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, qfnSpecLine, qfpSpecLine, soicSpecLine, sotSpecLine, type ChipSpec, type QfnSpec, type QfpSpec, type ShippedRecord, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
@@ -55,6 +56,16 @@ const spec = (size: string, kind: string): ChipSpec => {
   return row;
 };
 const near = (got: number, want: number) => Math.abs(got - want) < 1e-9;
+
+type RunWithParams = { ok: boolean; readParams?: Record<string, unknown>[] };
+/** The `recipe_run` params list: the number params the run read, as the reply lists them. */
+const replyParams = (run: RunWithParams): ParamRow[] => paramRows(run.readParams);
+const replyRow = (rows: readonly ParamRow[], name: string): ParamRow | undefined => rows.find((row) => row.name === name);
+/** A number the caller sent: `source: "typed"`, and neither a tolerance nor a named-row citation. */
+const isTyped = (row: ParamRow | undefined, value: number) => !!row && near(row.value ?? NaN, value) && row.source === "typed" && row.tolerance === undefined && row.estimated !== true;
+/** A number left at a cited default: that row's citation, and its tolerance. */
+const isCited = (row: ParamRow | undefined, value: number, citation: string) => !!row && near(row.value ?? NaN, value) && typeof row.source === "string" && row.source.includes(citation) && row.source !== "typed" && Array.isArray(row.tolerance);
+const sameParams = (a: RunWithParams, b: RunWithParams) => JSON.stringify(replyParams(a)) === JSON.stringify(replyParams(b));
 
 // --- The table itself, against the drawings (no lust). A wrong transcription fails here even if the recipe copies it.
 const sizes = ["0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512"];
@@ -341,6 +352,27 @@ for (const run of runs) {
   check(`${kind} ${size}: done, the same calls under lust and rustc, the table's dimensions, ${parts} parts, provenance ${want.flag}`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && JSON.stringify(a.done?.metrics) === JSON.stringify(b.done?.metrics) && metrics?.family === "chip_rc" && metrics?.pins === 2 && metrics?.parts === parts && near(Number(metrics?.L), want.l) && near(Number(metrics?.W), want.w) && near(Number(metrics?.T), want.t) && near(Number(metrics?.band), want.band) && near(Number(metrics?.topCoat), kind === "resistor" ? CHIP_TOP_COAT : 0) && metrics?.dims === want.flag && metrics?.source === want.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, metrics, want });
 }
 
+{
+  footprintMode = "good";
+  const namedA = await host.run(built.exe!, { params: { kind: "capacitor", size: "0603" }, context: { units: "mm" } }, stub([]));
+  const namedB = await host.run(rustcExe, { params: { kind: "capacitor", size: "0603" }, context: { units: "mm" } }, stub([]));
+  const custom = { size: "custom", kind: "capacitor", L: 2, W: 1, T: 0.6, band: 0.35 };
+  const customA = await host.run(built.exe!, { params: custom, context: { units: "mm" } }, stub([]));
+  const customB = await host.run(rustcExe, { params: custom, context: { units: "mm" } }, stub([]));
+  const namedRows = replyParams(namedA);
+  const customRows = replyParams(customA);
+  check(
+    "kicad-chip-rc: a named size keeps the 0603 capacitor's citations and tolerances",
+    namedA.ok && namedB.ok && sameParams(namedA, namedB) && isCited(replyRow(namedRows, "L"), 1.6, "Yageo CC NP0") && isCited(replyRow(namedRows, "W"), 0.8, "Yageo CC NP0") && isCited(replyRow(namedRows, "T"), 0.8, "Yageo CC mid-voltage") && isCited(replyRow(namedRows, "band"), 0.4, "0.20–0.60") && replyRow(namedRows, "inset")?.estimated === true && replyRow(namedRows, "inset")?.source === undefined,
+    { named: namedRows, reason: namedA.reason },
+  );
+  check(
+    "kicad-chip-rc: size custom reports the typed L, W, T and band as typed, with no tolerance or default-row citation",
+    customA.ok && customB.ok && sameParams(customA, customB) && isTyped(replyRow(customRows, "L"), 2) && isTyped(replyRow(customRows, "W"), 1) && isTyped(replyRow(customRows, "T"), 0.6) && isTyped(replyRow(customRows, "band"), 0.35) && !String(replyRow(customRows, "L")?.source).includes("Yageo") && replyRow(customRows, "inset")?.estimated === true && replyRow(customRows, "top_coat")?.estimated === true && replyRow(customRows, "top_coat")?.source === undefined,
+    { custom: customRows, reason: customA.reason ?? customA.stderr },
+  );
+}
+
 const refusals: [Record<string, unknown>, string, "good" | "right" | "hole"][] = [
   [{ kind: "capacitor", size: "2010" }, "No standard MLCC thickness for 2010", "good"],
   [{ kind: "capacitor", size: "2512" }, "No standard MLCC thickness for 2512", "good"],
@@ -486,6 +518,23 @@ check(
   flushA.ok && flushB.ok && JSON.stringify(flushLust) === JSON.stringify(flushRust) && flushLust.length === flushWantCalls && flushMetrics?.A1 === 0 && flushMetrics?.A === 0.85 && !setOrigin && dotCut && dotSeat,
   { lust: flushA.reason ?? flushA.stderr, rustc: flushB.reason ?? flushB.stderr, calls: flushLust.length, want: flushWantCalls, setOrigin, dotCut, dotSeat, metrics: flushMetrics },
 );
+{
+  const flushRows = replyParams(flushA);
+  const typedNames = ["D", "E", "e", "b", "L", "A", "A1", "A3", "D2", "E2"] as const;
+  const namedA = await host.run(qfnBuilt.exe!, { params: { size: "qfn-16" }, context: { units: "mm" } }, qfnStub([]));
+  const namedB = await host.run(qfnExe, { params: { size: "qfn-16" }, context: { units: "mm" } }, qfnStub([]));
+  const namedRows = replyParams(namedA);
+  check(
+    "kicad-qfn-dfn: qfn-16 keeps the QFN-16 citations and tolerances",
+    namedA.ok && namedB.ok && sameParams(namedA, namedB) && isCited(replyRow(namedRows, "D"), 3, "Microchip C04-142A") && isCited(replyRow(namedRows, "L"), 0.4, "TI RGT0016C") && isCited(replyRow(namedRows, "b"), 0.25, "Microchip C04-142A") && isCited(replyRow(namedRows, "D2"), 1.68, "TI RGT0016C") && replyRow(namedRows, "K")?.estimated === true && replyRow(namedRows, "K")?.source === undefined,
+    { named: namedRows, reason: namedA.reason },
+  );
+  check(
+    "kicad-qfn-dfn: size custom reports the typed dimensions as typed, with no tolerance or default-row citation",
+    flushA.ok && flushB.ok && sameParams(flushA, flushB) && typedNames.every((name) => isTyped(replyRow(flushRows, name), Number(flushParams[name]))) && !String(replyRow(flushRows, "D")?.source).includes("Microchip") && !String(replyRow(flushRows, "L")?.source).includes("TI RGT0016C") && replyRow(flushRows, "K")?.estimated === true && replyRow(flushRows, "pullback")?.estimated === true && replyRow(flushRows, "overhang")?.source === undefined,
+    { custom: flushRows, reason: flushA.reason },
+  );
+}
 
 const soic = KICAD_SOURCES.find((row) => row.id === SOIC_TSOP)!;
 const soicBuilt = await host.build(soic.id, soic.body, false);
@@ -571,6 +620,30 @@ const soicGoldRust: string[] = [];
 const soicGoldA = await host.run(soicBuilt.exe!, { params: { plating: "gold" }, context: { units: "mm" } }, soicStub(soicGoldLust));
 const soicGoldB = await host.run(soicExe, { params: { plating: "gold" }, context: { units: "mm" } }, soicStub(soicGoldRust));
 check("gull-wing gold plating is the lead-gold colour, and the two builds agree", soicGoldA.ok && soicGoldB.ok && JSON.stringify(soicGoldLust) === JSON.stringify(soicGoldRust) && soicGoldLust.some((line) => line.includes("#d4af37")) && (soicGoldA.done?.metrics as { plating?: string } | undefined)?.plating === "gold", { lust: soicGoldA.reason, rustc: soicGoldB.reason });
+
+{
+  soicPads = soicFootprint(soicSpec("soic-8"));
+  const namedA = await host.run(soicBuilt.exe!, { params: { size: "soic-8" }, context: { units: "mm" } }, soicStub([]));
+  const namedB = await host.run(soicExe, { params: { size: "soic-8" }, context: { units: "mm" } }, soicStub([]));
+  const namedRows = replyParams(namedA);
+  // HTSSOP-16's outline, typed as custom: b is 0.245, which is not SOIC-8's 0.41, so it must not wear SOIC-8's citation.
+  soicPads = soicFootprint(soicSpec("htssop-16"));
+  const custom = { size: "custom", pins: 16, D: 5, E: 6.4, E1: 4.4, e: 0.65, b: 0.245, c: 0.15, L: 0.625, A1: 0.1, A2: 1, A: 1.1, D2: 3, E2: 3 };
+  const customA = await host.run(soicBuilt.exe!, { params: custom, context: { units: "mm" } }, soicStub([]));
+  const customB = await host.run(soicExe, { params: custom, context: { units: "mm" } }, soicStub([]));
+  const customRows = replyParams(customA);
+  const typedNames = ["D", "E", "E1", "e", "b", "c", "L", "A1", "A2", "A", "D2", "E2"] as const;
+  check(
+    "kicad-soic-tsop: soic-8 keeps the SOIC-8 citations and tolerances",
+    namedA.ok && namedB.ok && sameParams(namedA, namedB) && isCited(replyRow(namedRows, "b"), 0.41, "Microchip C04-00057-SN") && isCited(replyRow(namedRows, "D"), 4.9, "Microchip C04-00057-SN") && isCited(replyRow(namedRows, "L"), 0.835, "0.40–1.27") && replyRow(namedRows, "A2")?.estimated === true && replyRow(namedRows, "A2")?.source === undefined && replyRow(namedRows, "R")?.estimated === true,
+    { named: namedRows, reason: namedA.reason },
+  );
+  check(
+    "kicad-soic-tsop: a custom build reports typed b = 0.245 as typed, not SOIC-8's citation",
+    customA.ok && customB.ok && sameParams(customA, customB) && typedNames.every((name) => isTyped(replyRow(customRows, name), Number(custom[name]))) && replyRow(customRows, "b")?.source === "typed" && !String(replyRow(customRows, "b")?.source).includes("C04-00057-SN") && replyRow(customRows, "b")?.tolerance === undefined && replyRow(customRows, "R")?.estimated === true && replyRow(customRows, "R1")?.source === undefined && near(Number((customA.done?.metrics as { b?: number } | undefined)?.b), 0.245),
+    { custom: customRows, reason: customA.reason ?? customA.stderr, metrics: customA.done?.metrics },
+  );
+}
 
 const soicRefusals: [Record<string, unknown>, string, { extraEp?: boolean; dropEp?: boolean }, string][] = [
   [{ size: "custom", pins: 9 }, "odd pin count", {}, "soic-8"],
@@ -690,6 +763,28 @@ const sotCustomRust: string[] = [];
 const sotCustomA = await host.run(sotBuilt.exe!, { params: { size: "custom", variant: 5 }, context: { units: "mm" } }, sotStub(sotCustomLust));
 const sotCustomB = await host.run(sotExe, { params: { size: "custom", variant: 5 }, context: { units: "mm" } }, sotStub(sotCustomRust));
 check("SOT-23 custom keeps the typed numbers and says custom", sotCustomA.ok && sotCustomB.ok && JSON.stringify(sotCustomLust) === JSON.stringify(sotCustomRust) && (sotCustomA.done?.metrics as { dims?: string; variant?: number } | undefined)?.dims === "custom" && (sotCustomA.done?.metrics as { variant?: number } | undefined)?.variant === 5, { lust: sotCustomA.reason, rustc: sotCustomB.reason });
+
+{
+  sotPads = sotFootprint(sotSpec("sot-23-5"));
+  const namedA = await host.run(sotBuilt.exe!, { params: { size: "sot-23-5" }, context: { units: "mm" } }, sotStub([]));
+  const namedB = await host.run(sotExe, { params: { size: "sot-23-5" }, context: { units: "mm" } }, sotStub([]));
+  const namedRows = replyParams(namedA);
+  const custom = { size: "custom", variant: 5, b: 0.375, D: 2.9, E: 2.8, E1: 1.6, e: 0.95, c: 0.15, L: 0.45, A1: 0.075, A: 1.175 };
+  const customA = await host.run(sotBuilt.exe!, { params: custom, context: { units: "mm" } }, sotStub([]));
+  const customB = await host.run(sotExe, { params: custom, context: { units: "mm" } }, sotStub([]));
+  const customRows = replyParams(customA);
+  const typedNames = ["b", "D", "E", "E1", "e", "c", "L", "A1", "A"] as const;
+  check(
+    "kicad-sot23: sot-23-5 keeps the SOT-23-5 citations and tolerances",
+    namedA.ok && namedB.ok && sameParams(namedA, namedB) && isCited(replyRow(namedRows, "b"), 0.4, "TI DBV0005A") && isCited(replyRow(namedRows, "D"), 2.9, "2.75–3.05") && isCited(replyRow(namedRows, "L"), 0.45, "0.3–0.6") && replyRow(namedRows, "A2")?.estimated === true && replyRow(namedRows, "A2")?.source === undefined,
+    { named: namedRows, reason: namedA.reason },
+  );
+  check(
+    "kicad-sot23: size custom reports the typed dimensions as typed, with no tolerance or default-row citation",
+    customA.ok && customB.ok && sameParams(customA, customB) && typedNames.every((name) => isTyped(replyRow(customRows, name), Number(custom[name]))) && !String(replyRow(customRows, "b")?.source).includes("TI DBV0005A") && replyRow(customRows, "A2")?.estimated === true && replyRow(customRows, "R")?.source === undefined,
+    { custom: customRows, reason: customA.reason ?? customA.stderr },
+  );
+}
 
 const sotRefusals: [Record<string, unknown>, string, string, boolean][] = [
   [{ size: "custom", variant: 4 }, "is not a SOT-23 variant", "sot-23-5", false],
@@ -822,6 +917,15 @@ const epCalls = epLust.map((line) => JSON.parse(line) as QfpCall);
 const epBatches = epCalls.filter(([tool]) => tool === "model_apply_batch");
 const epCuts = epBatches.flatMap(([, args]) => (args.ops ?? []).filter((op) => op.kind === "boolean" && op.op === "cut"));
 check("a custom exposed pad is cut in the same batch as the pin-1 seat, and lust and rustc agree", epA.ok && epB.ok && JSON.stringify(epLust) === JSON.stringify(epRust) && epLust.length === qfpCalls(lqfp64, true) && epBatches.length === 1 && epCuts.length === 2 && (epA.done?.metrics as { parts?: number; D2?: number } | undefined)?.parts === 67 && (epA.done?.metrics as { D2?: number } | undefined)?.D2 === 4, { lust: epA.reason, rustc: epB.reason, calls: epLust.length, batches: epBatches.length, cuts: epCuts.length });
+{
+  const customRows = replyParams(epA);
+  const typedNames = ["D", "E", "D1", "E1", "e", "b", "c", "L", "A1", "A2", "A", "D2", "E2"] as const;
+  check(
+    "kicad-qfp: size custom reports the typed dimensions as typed, with no tolerance or default-row citation",
+    epA.ok && epB.ok && sameParams(epA, epB) && typedNames.every((name) => isTyped(replyRow(customRows, name), Number(epParams[name as keyof typeof epParams]))) && !String(replyRow(customRows, "b")?.source).includes("Renesas") && replyRow(customRows, "R")?.estimated === true && replyRow(customRows, "mark_dia")?.source === undefined,
+    { custom: customRows, reason: epA.reason },
+  );
+}
 
 qfpPads = qfpFootprint(lqfp64);
 const seatLust: string[] = [];
@@ -832,6 +936,14 @@ const qfpDotSeatZ = 1.5 - 0.01;
 const qfpDotCut = seatBatches.some(([, args]) => (args.ops ?? []).some((op) => op.kind === "boolean" && op.op === "cut" && Array.isArray(op.corner) && Math.abs((op.corner?.[2] ?? NaN) - qfpDotSeatZ) < 1e-6 && typeof op.dz === "number" && Math.abs(op.dz - 0.06) < 1e-6));
 const qfpDotSeat = seatCalls.some(([tool, args]) => tool === "model_place" && typeof args.z === "number" && Math.abs(args.z - qfpDotSeatZ) < 1e-6);
 check("LQFP-64 cuts only the pin-1 seat, and the dot sits flush with the body top", seatA.ok && seatBatches.length === 1 && (seatBatches[0]?.[1].ops ?? []).filter((op) => op.op === "cut").length === 1 && qfpDotCut && qfpDotSeat, { batches: seatBatches.length, dotCut: qfpDotCut, dotSeat: qfpDotSeat, reason: seatA.reason });
+{
+  const namedRows = replyParams(seatA);
+  check(
+    "kicad-qfp: lqfp-64 keeps the LQFP-64 citations and tolerances",
+    seatA.ok && isCited(replyRow(namedRows, "D"), 12, "Renesas Q64.10x10A") && isCited(replyRow(namedRows, "b"), 0.22, "Renesas Q64.10x10A") && isCited(replyRow(namedRows, "L"), 0.6, "Renesas Q64.10x10A") && isCited(replyRow(namedRows, "A2"), 1.4, "Renesas Q64.10x10A") && replyRow(namedRows, "c")?.estimated === true && replyRow(namedRows, "c")?.source === undefined && replyRow(namedRows, "A")?.estimated === true,
+    { named: namedRows, reason: seatA.reason },
+  );
+}
 
 const qfpRefusals: [Record<string, unknown>, string, { extraEp?: boolean; dropEp?: boolean; hole?: boolean; d2?: number; e2?: number }, string][] = [
   [{ size: "custom", pins: 63, npx: 16, npy: 16 }, "2 × (16 + 16) = 64", {}, "lqfp-64"],

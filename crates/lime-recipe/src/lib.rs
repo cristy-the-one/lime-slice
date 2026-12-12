@@ -499,6 +499,9 @@ pub struct Part {
 /// estimated: the run is refused at its `get`. The plugin header keeps them, the Plugins panel marks an estimated field
 /// and shows the source and tolerance in its tip, and `recipe_run` lists each number param with them and counts the
 /// estimated ones. A run tells the host each number param it reads (`{"param": …}`, a line that takes no reply).
+/// A value the host passed is the caller's: that report says `source: "typed"` and carries no tolerance and no
+/// estimated mark. The declaration's citation and tolerance stay on the form, and on a run that left the param at
+/// its default.
 /// 1.27: the footprint a recipe is for (docs/plan-kicad-parts.md, section 8). `Session::footprint` reads it as
 /// `model_check {kicad}` reads it, through the host's one reader: pads, holes and courtyard in the model's frame (R8,
 /// y negated once, by the host), the kind, the `(model …)` entries, the reader's warnings, and the file's `sha256` and
@@ -770,8 +773,12 @@ impl Number {
     }
     /// The value the host passed, held inside the range, or the default. A param with a source that is also marked
     /// estimated, or a tolerance whose lower side is above its upper, ends the run with a refusal (API 1.26).
+    ///
+    /// When the host passed the value, the run reports `source: "typed"` and drops the declaration's tolerance and
+    /// estimated mark: a number the caller typed is not the cited default. A run that leaves the param unset keeps
+    /// the declaration's citation and tolerance.
     #[track_caller]
-    pub fn get(self) -> f64 {
+    pub fn get(mut self) -> f64 {
         let line = std::panic::Location::caller().line();
         if self.spec.estimated && self.spec.source.is_some() {
             self.r.refuse(&format!("{} has a source and is marked estimated; a value is one or the other. Drop .source or .estimated.", self.spec.name), line);
@@ -783,10 +790,17 @@ impl Number {
         }
         let default = self.spec.default.as_f64().unwrap_or(0.0);
         let given = self.r.declare(&self.spec, line).and_then(|j| j.as_f64());
+        let typed = given.is_some();
         let v = given.unwrap_or(default);
         let held = hold(v, self.spec.min, self.spec.max);
         if held != v {
             self.r.note_held(&self.spec.name, v, held);
+        }
+        // The form and a run that keeps the default still cite the declaration. A value the caller sent does not.
+        if typed {
+            self.spec.source = Some("typed".to_string());
+            self.spec.tolerance = None;
+            self.spec.estimated = false;
         }
         self.r.tell_read(&self.spec, held, line);
         held
