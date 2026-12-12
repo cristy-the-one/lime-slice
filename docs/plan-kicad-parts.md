@@ -1025,3 +1025,178 @@ path. Selecting a child checks the whole assembly. A picked file overrides the s
 **Clear file** enables typed pads. **Use saved** restores the snapshot. Neither action edits the project.
 The controls explain when no part or file is available. Changing to a different part clears the temporary
 comparison. An unreadable footprint clears the previous verdict.
+
+## 22. Tier 2 proposal — six more KiCad families
+
+Start with diodes. A reversed diode can have perfect pad coverage. The first acceptance test swaps only
+the pad names and must catch the reversal. Ship one family per PR after plan review, in the order below.
+
+### Where each family lives
+
+These six answers apply to **every** row below. The family heading supplies its word and recipe id,
+and each refusal supplies a disabled reason.
+
+1. **Stage.** Model builds the part. Prepare checks the placed assembly.
+2. **Home.** Model → Plugins, in the existing KiCad library. Use the existing footprint picker and snapshot.
+3. **Command.** `model-plugins`, Plugins, Model, Ctrl+Alt+L. Recheck with `model-check`, Check, Tools,
+   Shift+K in Prepare. No per-package shortcuts.
+4. **Unavailable.** Keep Preview and Apply visible with a reason when the runner is unavailable, the
+   size is unknown, or inputs fail the family rules. A check finding after a valid build stays advisory.
+   MCP returns the same one-sentence refusal. A named part can run without a footprint except in family 6.
+5. **Word.** Use the heading label in Plugins, the recipe description, MCP and the guide. Keep the
+   stable id for saved runs. Use the existing Plugins command to open the family.
+6. **Undo.** Preview and Check make no edit. Apply adds the whole assembly in one Model undo step.
+   Ctrl+Z removes it, redo restores its snapshot even when the file has changed.
+
+### Named rows and limits
+
+Use millimetres. Keep each cited nominal, limit and tolerance with its drawing symbol, revision and page.
+A maximum stays a maximum. Mark an uncited rendering choice `estimated`, including a midpoint chosen
+when no nominal is given. A user override is `typed`. Keep footprint-derived values separate from both.
+Each quoted refusal illustrates the message for that case. Give a specific remedy for each other case.
+
+#### 1. Moulded diode — `kicad-diode-smd`
+
+- SOD-523, SOD-323, SOD-123 and SOD-123F use Nexperia package information, figure 1, p. 2 each.
+  [SOD523](https://assets.nexperia.com/documents/package-information/SOD523.pdf) is dated 1 Sep 2026.
+  [SOD323](https://assets.nexperia.com/documents/package-information/SOD323.pdf),
+  [SOD123](https://assets.nexperia.com/documents/package-information/SOD123.pdf) and
+  [SOD123F](https://assets.nexperia.com/documents/package-information/SOD123F.pdf) are dated 27 May 2022.
+- SMA (DO-214AC) uses Vishay [95400](https://www.vishay.com/docs/94118/vs-10mq060ntrpbf.pdf#page=5),
+  9 Jul 2010, PDF p. 5. SMB (DO-214AA) uses [88385](https://www.vishay.com/docs/88385/sm6t.pdf#page=4),
+  9 Jan 2024, p. 4. SMC (DO-214AB) uses [88303](https://www.vishay.com/docs/88303/15smc.pdf#page=5),
+  9 Mar 2026, p. 5.
+- Cite body length, width, height, span, terminal width, thickness and foot length where dimensioned.
+  Follow each drawn bend or flat foot. Estimate unspecified bend radii, mould draft and flush cathode
+  stripe width and inset. The stripe cannot raise the package height.
+- In the canonical top view the stripe is at −X. Accept 1/2, K/A or C/A with 1, K or C as cathode. Use
+  `Pin K` or `Pin C` / `Pin A`, or `Pin 1` / `Pin 2` so `padNamed` recognises them. Keep roles in the description.
+  Refuse mixed, duplicate, missing or extra terminals and reversed polarity. “Pad K is on the anode side, so orient the footprint with K
+  at −X before using Moulded diode.” Never infer polarity by sorting the two centres.
+- Refuse a polarised row if the cathode cannot be identified. An explicitly bidirectional TVS has
+  no polarity and gets no stripe or cathode role. Keep its two pad ids even if their order is reversed.
+  Never infer a bidirectional device from missing labels.
+
+#### 2. Power SON — `kicad-power-son`
+
+| Row | Mechanical source |
+| --- | --- |
+| SO-8FL | onsemi [488AA](https://www.onsemi.com/download/data-sheet/pdf/ntmfs1d3n04xm-d.pdf#page=6), issue N, 25 Jun 2018, PDF p. 6 |
+| PG-TDSON-8 | Infineon [BSC093N04LS G](https://www.infineon.com/assets/row/public/documents/24/49/infineon-bsc093n04lsg-ds-en.pdf#page=8), rev. 2.1, p. 8 |
+| PowerPAK SO-8 single | Vishay [71655](https://www.vishay.com/docs/64827/sir164dp-new.pdf#page=7), rev. L, drawing p. 1, PDF p. 7 |
+| LFPAK56 | Nexperia [SOT669](https://assets.nexperia.com/documents/package-information/SOT669.pdf), 20 Mar 2025, p. 2 |
+
+Cite envelope, pitch, individual feet, tab outline and offsets per drawing. Estimate unspecified edge
+radii and pin-one mark. Model the four small contacts and the continuous drain as physical terminals.
+Keep a per-row map from drain aliases to one solid, including LFPAK56's distinct lead profile. Require
+explicit evidence for a shared drain. Never short four independent lands by proximity or assume that a
+missing pad 5 proves a tab. Refuse dual drains, ambiguous mappings and split independent pins.
+“Eight separate gull-wing leads need SOIC / TSOP instead of Power SON.” LFPAK56 is last. Use the shared helper only if it can represent its gull-wing-like leads and
+distinct tab. Otherwise defer that row so SO-8FL and TDSON can ship first. F3 follows the thermal-via
+work, with a specific SOIC redirect only for a recognised power layout.
+
+#### 3. Wide-terminal resistor — `kicad-chip-wide`
+
+Use a sibling recipe sharing the chip geometry helper. This preserves the existing W > L guard and
+keeps ordinary capacitor presets out of a resistor-only table. [KOA WK73R](https://www.koaspeer.com/pdfs/WK73R.pdf),
+31 Oct 2026, PDF p. 1, defines 0306 (1J), 0508 (2A), 0612 (2B) and 1225 (3A).
+Cite L, W, t and the separate top and bottom wrap lengths c and d. Estimate plating and coating
+thickness inside that envelope. Contacts run along the long edges and face across the short axis.
+Refuse overlapping wraps, more than two lands and ordinary end termination.
+“Terminals on the short edges need the standard chip recipe kicad-chip-rc.”
+
+#### 4. SMD inductor — `kicad-inductor-smd`
+
+- Vishay [IHLP-2525CZ-1A](https://www.vishay.com/docs/34242/ihlp-2525cz-1a.pdf), 34242, 1 Oct 2026, p. 1.
+- Vishay [IHLE-4040DDEW-5A](https://www.vishay.com/docs/34587/ihle-4040ddew-5a.pdf#page=3), 34587, 13 Oct 2025, p. 3.
+- Murata [LQH44PN J0 product specifications](https://pim.murata.com/en-global/pim/details/?partNum=LQH44PN220MJ0L),
+  reference specification JELF243A-0075H-01, §5, p. 1. Confirm the current drawing revision in Murata's
+  product record before recording dimensions. Defer the row if the drawing is unavailable.
+
+Cite case L/W/H, terminal widths, spans, folds and shield contacts where drawn. Estimate mould fillets
+and sheet thickness where absent. Use the selected row's body profile. Enable a shield only for a
+documented shielded row and retain its ground contacts. Refuse unrecognised extra pads or a missing
+shield connection. “This IHLE footprint lacks its shield contact, so select a matching IHLE footprint
+or choose IHLP for the two-terminal part.”
+
+#### 5. SMD aluminium electrolytic — `kicad-elco-smd`
+
+Panasonic's [FK series sheet ABA0000C776](https://industrial.panasonic.com/cdbs/www-data/pdf/RDE0000/ABA0000C776.pdf),
+10 Feb 2026, p. 1, retains all five proposed standard cases D, D8, E, F and G. Keep the
+vibration-resistant variants on p. 2 separate. Cite D, L, A, B, H, I, W and P per case.
+Keep the can, base chamfers, minus mark and J-feet consistent with one polarity map. Estimate any
+undimensioned bead, bend, chamfer and ink geometry. Refuse radial holes, ambiguous pad roles and
+reversed polarity. “Pad 1 must be positive for this FK preset, so correct the footprint polarity
+before using SMD aluminium electrolytic.”
+
+#### 6. Footprint-driven no-lead — `kicad-nolead-footprint`
+
+Start with WQFN-20, TI [RZT0020A](https://www.ti.com/lit/ml/mpqf684b/mpqf684b.pdf), drawing
+4228518/C, Jun 2022, p. 1. Use D, E, A and A1 from the outline where specified. Estimate missing
+standoff or metal thickness explicitly. Read each contact's id, centre, dimensions, shape and rotation
+from the snapshot, including round contacts, mixed pitch and an offset thermal pad. Preserve the anchor.
+Reject lossy reader fallbacks before generating geometry. A bounding box cannot recover a custom
+pad or a missing roundrect radius. Start with rectangles, circles and ovals. Refuse missing
+snapshots, unsupported shapes, overlapping independent contacts and ambiguous pad groups.
+“Custom copper cannot define this terminal, so use a dimensioned QFN / DFN preset where applicable.”
+
+Label this a **footprint-derived approximation**. Copper may include solder allowance. Check can establish
+geometric coverage, but cannot independently confirm terminal dimensions copied from
+the same input. Compare the output against a separately transcribed drawing for pin order, count, exposed
+pad location and body limits. Test with a second footprint whose one pad moved after the build.
+
+**Numbered thermal vias.** In family 6 and Check (`requiredLands`), use the same containment
+test in model space. If the full plated drill lies in one SMD pad's copper, count it as a via of
+that land regardless of its number. Use the drill offset and actual rotated pad boundary. Exclude
+it from required terminals and name both ids in a warning. Keep outside, partially covered, ambiguous
+or unsupported cases as holes for normal checks. Do not infer net equivalence or suppress shorts.
+The synthetic `WQFN_Lime_20` fixture has exposed pad 21 and six plated vias 22–27. Expect six named
+warnings, one exposed terminal and no extra feet. Move one drill across the boundary and verify
+both paths stop exempting it. Cover offset drills and a hole outside round copper but inside its box.
+
+### Mandatory acceptance for every family
+
+**Test the check independently.** For each passing fixture generate a wrong example by changing
+just one input after building. Swap K/A, split a drain, rotate a wide chip, omit a shield land,
+reverse the FK marking or move a WQFN contact. Assert the specific failure and pad id. Inspect
+stripe and chamfer geometry separately, since copper coverage cannot verify a marking.
+
+### Beyond the presets — three separate read-only PRs after diode and Power SON
+
+1. **Find a matching size before building.** In Plugins, compare pad roles, count, pitch, span and
+   orientation against the small table of named rows before invoking Lust or OCCT. Exclude only
+   impossible mappings. Rank plausible rows by worst foot margin and show the limiting pad.
+   Never auto-select on a tie. A footprint cannot distinguish FK D from D8 by height alone.
+   Test that ambiguity explicitly. Measure cold and warm Preview time, candidate count and native
+   builds on the same fixtures before and after. Browsing candidates should cause zero native builds.
+2. **Show what changed.** In Prepare → Check, compare a picked file with the saved snapshot in the
+   same anchor frame. Pair by pad id, keeping repeated lands distinct. Report added, removed, moved
+   and resized pads in mm. Highlight the worst mismatched pair on the model. Distinguish an entire
+   footprint translation from a single moved pin. Reordering source lines must produce no geometric
+   change. Never replace the saved file, move the model or apply a 3D offset.
+3. **Report tolerance risk separately from nominal fit.** For the diode pilot, check the outer toe
+   and inner heel against the pad at each published limit of span and foot length. Keep shared
+   dimensions coupled. Show the worst signed margin and the pad it belongs to. Label missing bounds
+   as unknown. A nominal pass can have a negative margin at a limit. Test that case and keep it an
+   advisory, with no automatic resizing or claim about solder-joint reliability.
+These use the existing commands and disabled states above. Matching requires readable pads, comparison
+requires two inputs and the margin report needs dimension limits. All three are read-only. Keep these changes separate from the six geometry PRs.
+
+### Check work and release evidence
+
+- **F2.** On an explicitly identified exposed terminal, warn only when the unrounded overhang exceeds
+  0.1 mm. Report the pad and distance. Test 0.099, 0.100 and 0.101 mm, including a separate short that
+  must still fail. Never classify an exposed pad by size alone.
+- **F4 (owner decision, 12 Dec 2026).** In a separate Check PR, judge geometry where KiCad places
+  it after the footprint model entry's offset, rotation and scale. Confirm the rotation order against
+  a real footprint and asymmetric model with rotations about multiple axes before coding the transform.
+  Record a synthetic regression with independently measured coordinates. Give the as-stored verdict
+  in one extra line to expose bad entries, and warn on any non-unit scale. The check is read-only.
+  `model_place` still moves the Lime part itself so its exported STEP is right at zero offset.
+- Defer QFN/DFN, SOIC/TSOP and QFP matching changes until the thermal-via work lands. Connectors are
+  out of scope.
+- For each row, use public drawing numbers and synthetic `*_Lime_*` fixtures only. Keep private
+  footprints, private identifiers and vendor STEP files out of the repository. Seat each contact at
+  z = 0, with one coloured solid per physical terminal named for its pad. Verify solid count and
+  bounds, byte-identical Lust/rustc output, plugin hashes with `LIME_KICAD_RECORD=1`, and OCCT
+  `model_check` on the matching fixture. Reopen offline and confirm one-step undo and redo.
