@@ -85,7 +85,11 @@ pub(super) fn shaft_scales(supports: &[crate::support::SupportLayer], mult: f64)
             continue;
         }
         since += 1;
-        if since >= m || !has(i + 1) {
+        // A second shaft can keep the layer nonempty after the first
+        // ends. Finish the stack under each interface, or the last shaft
+        // bead below that contact may be skipped altogether.
+        let under_contact = supports.get(i + 1).is_some_and(|s| !s.interface.is_empty());
+        if since >= m || !has(i + 1) || under_contact {
             *slot = since as f64;
             since = 0;
         }
@@ -276,7 +280,35 @@ pub(super) fn stack_beads(layers: &[StackLayer]) -> Vec<Option<f64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{stack_beads, StackLayer};
+    use super::{shaft_scales, stack_beads, StackLayer};
+
+    #[test]
+    fn a_continuing_shaft_cannot_skip_the_last_bead_under_another_contact() {
+        use crate::support::{Disk, NodeId, SupportLayer};
+        let patch = |x: f64| vec![[x, 0.0], [x + 2.0, 0.0], [x + 2.0, 1.0], [x, 1.0]];
+        for tree in [false, true] {
+            let mut layers = vec![SupportLayer::default(); 5];
+            for (i, layer) in layers.iter_mut().enumerate() {
+                for (id, x) in [(0, 0.0), (1, 10.0)] {
+                    if id == 1 && i >= 3 {
+                        layer.interface.push(patch(x));
+                    } else if tree {
+                        layer.disks.push(Disk {
+                            xy: [x, 0.0],
+                            r: 0.6,
+                            node: NodeId(id),
+                        });
+                    } else {
+                        layer.sparse.push(patch(x));
+                    }
+                }
+            }
+            // At 2x, layer 2 used to be skipped because shaft 0 continues.
+            assert_eq!(shaft_scales(&layers, 2.0)[..3], [0.0, 2.0, 1.0]);
+            assert_eq!(shaft_scales(&layers, 4.0)[2], 3.0);
+            assert_eq!(shaft_scales(&layers, 1.0), vec![1.0; 5]);
+        }
+    }
 
     fn layer(height: f64, most: u32, cap: f64) -> StackLayer {
         StackLayer {

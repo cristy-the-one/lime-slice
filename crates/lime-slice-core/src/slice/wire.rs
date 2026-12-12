@@ -73,6 +73,7 @@ const SETTING_SCOPES: &[(&str, Scope)] = &[
     ("supportHeightMult", Scope::Object),
     ("supportBridgeMm", Scope::Object),
     ("supportBeltHoldThin", Scope::Object),
+    ("supportBeltNeedles", Scope::Object),
     ("scarfSeam", Scope::Object),
     ("scarfLength", Scope::Object),
     ("scarfSteps", Scope::Object),

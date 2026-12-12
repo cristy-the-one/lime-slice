@@ -154,6 +154,9 @@ export function sliceRequest(input: SliceRequestInput): Record<string, unknown> 
     ...supportSourceSliceField(settings.supports, settings.supportSource),
     ...beltAnchorSliceField(settings.supportBeltAnchors, input.belt, supportsAnywhere, settings.supportBeltAnchorMm),
     ...holdThinSliceField(settings.supportBeltHoldThin, input.belt, supportsAnywhere),
+    ...(settings.supportBeltNeedles && supportsAnywhere && input.belt?.angleDeg === 45 && !input.belt.raftLayers
+      && settings.supportZGapMm === 0 && (settings.supportInterfaceLayers ?? 3) >= 2
+      ? { supportBeltNeedles: true } : {}),
     ...bridgeSupportSliceField(supportsAnywhere, settings.supportBridgeMm),
     infillCombine: settings.infillCombine,
     ...shallowSkinsSliceField(settings.shallowSkins),

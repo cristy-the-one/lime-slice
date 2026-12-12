@@ -191,38 +191,21 @@ fn side_ledge_hold(from_front: f64, style: &str, hold_thin: Option<bool>) -> Par
     hold(&wall_and_side_ledge(from_front), extra)
 }
 
-/// The first plane to cut a ledge may cut a hair of it. That hair printed as
-/// a thin wall 24 mm long over nothing, and the supports never asked: 3 mm
-/// and 30 mm from the front were such places, 24 mm was not. Holding thin
-/// strips gives that first bead support wherever the ledge sits.
+/// A first cut can be a hairline. The 24 mm ledge used to print over
+/// air at 3 and 30 mm from the front while the 24 mm placement worked.
+/// Check printed beads independently of whether extra thin edges are asked for.
 #[test]
 fn a_ledge_born_on_the_belt_is_held_wherever_it_sits() {
     for style in ["tree", "grid"] {
         for from_front in [3.0, 24.0, 30.0] {
-            let part = side_ledge_hold(from_front, style, Some(true));
-            assert!(
-                part.longest_span_mm < 6.0,
-                "{style} {from_front} mm from the front: {part:?}"
-            );
+            for thin in [None, Some(true)] {
+                let part = side_ledge_hold(from_front, style, thin);
+                assert!(
+                    part.longest_span_mm < 6.0,
+                    "{style} {from_front} mm from the front, thin {thin:?}: {part:?}"
+                );
+            }
         }
-    }
-}
-
-/// Without the setting (the default) the belt keeps its old supports: the
-/// ledge's first bead stays unheld 3 and 30 mm from the front, and is held
-/// 24 mm from it.
-#[test]
-fn a_ledge_born_on_the_belt_is_unheld_at_some_places_by_default() {
-    for style in ["tree", "grid"] {
-        for from_front in [3.0, 30.0] {
-            let part = side_ledge_hold(from_front, style, None);
-            assert!(
-                part.longest_span_mm > 20.0,
-                "{style} {from_front} mm from the front: {part:?}"
-            );
-        }
-        let part = side_ledge_hold(24.0, style, None);
-        assert!(part.longest_span_mm < 6.0, "{style} 24 mm: {part:?}");
     }
 }
 
@@ -278,23 +261,23 @@ fn a_box_on_a_bed_stands_on_itself() {
     );
 }
 
-/// Every extruding move under `; TYPE:BRIDGE`, as its layer and length.
-fn bridge_moves(gcode: &str) -> Vec<(usize, f64)> {
-    let (mut layer, mut bridge) = (0, false);
+/// Every extruding move of a given type, as its layer and length.
+fn extrusion_moves(gcode: &str, role: &str) -> Vec<(usize, f64)> {
+    let (mut layer, mut selected) = (0, false);
     let (mut x, mut y) = (0.0, 0.0);
     let mut out = Vec::new();
     for line in gcode.lines() {
         if let Some(rest) = line.strip_prefix(";LAYER:") {
             layer = rest.split_whitespace().next().unwrap().parse().unwrap();
         } else if let Some(kind) = line.strip_prefix("; TYPE:") {
-            bridge = kind.trim() == "BRIDGE";
+            selected = kind.trim() == role;
         } else if line.starts_with("G1 ") || line.starts_with("G0 ") {
             let word = |c: char| {
                 line.split_whitespace()
                     .find_map(|w| w.strip_prefix(c).and_then(|v| v.parse::<f64>().ok()))
             };
             let (nx, ny) = (word('X').unwrap_or(x), word('Y').unwrap_or(y));
-            if bridge && word('E').is_some_and(|e| e > 0.0) {
+            if selected && word('E').is_some_and(|e| e > 0.0) {
                 out.push((layer, (nx - x).hypot(ny - y)));
             }
             (x, y) = (nx, ny);
@@ -311,7 +294,7 @@ fn hold_and_bridges(stl: &str, extra: Value) -> (PartHold, Vec<(usize, f64)>) {
     assert!(response.sanity.ok, "{:?}", response.sanity.notes);
     (
         response.part_hold.expect("asked for partHold"),
-        bridge_moves(&response.gcode),
+        extrusion_moves(&response.gcode, "BRIDGE"),
     )
 }
 
@@ -688,4 +671,77 @@ fn supports_of_the_second_object_stand_on_the_bed() {
         together.unrested_mm,
         apart.unrested_mm
     );
+}
+
+#[test]
+fn belt_needle_contacts() {
+    for style in ["tree", "grid"] {
+        let mut belt = ir3();
+        belt["floorSupports"] = json!(true);
+        let stl = wall_and_side_ledge(3.0);
+        for on in [false, true] {
+            let extra = json!({
+                "belt": belt, "supports": true, "supportStyle": style,
+                "supportBeltHoldThin": !on, "supportBeltAnchorMm": 10.0,
+                "supportZGapMm": 0.0, "supportInterfaceLayers": 3,
+                "supportBeltNeedles": on, "partHold": true, "includePreview": true
+            });
+            let response = slice_request(&request(&stl, extra), Job::default()).unwrap();
+            assert!(response.sanity.ok, "{:?}", response.sanity.notes);
+            let span = response.part_hold.unwrap().longest_span_mm;
+            let lines: Vec<_> = response
+                .layers
+                .iter()
+                .flat_map(|l| &l.paths)
+                .filter(|p| p.kind == "support-interface")
+                .map(|p| (p.pts[0][0] - p.pts[1][0]).abs())
+                .collect();
+            let moves = extrusion_moves(&response.gcode, "SUPPORT-INTERFACE");
+            let tips = moves
+                .iter()
+                .filter(|(_, mm)| (mm - 0.45).abs() < 0.002)
+                .count();
+            eprintln!(
+                "{style} {on} span={span} s={} tips={tips}",
+                response.estimate.seconds
+            );
+            assert_eq!(tips, if on { 13 } else { 0 }, "{moves:?}");
+            assert!(span < 6.0);
+            assert_eq!(
+                lines.iter().filter(|&&x| x > 20.0).count(),
+                if on { 2 } else { 3 }
+            );
+            assert_eq!(
+                lines.iter().filter(|&&x| (x - 0.45).abs() < 0.001).count(),
+                if on { 13 } else { 0 }
+            );
+        }
+    }
+}
+
+#[test]
+fn belt_needles_require_a_backed_zero_gap_belt_interface() {
+    let mut belt = ir3();
+    belt["floorSupports"] = json!(true);
+    let stl = wall_and_side_ledge(3.0);
+    let base = json!({"belt":belt,"supports":true,"supportZGapMm":0.0,"supportBeltNeedles":true});
+    for patch in [
+        json!({"classic":true}),
+        json!({"belt":null}),
+        json!({"belt":ir3()}),
+        json!({"supportZGapMm":null}),
+        json!({"supportZGapMm":0.1}),
+        json!({"supportInterfaceLayers":1}),
+    ] {
+        let mut extra = base.clone();
+        extra
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let settings = lime_slice_core::SliceSettings::from_request(&request(&stl, extra));
+        assert!(
+            !settings.support_needle_contacts && !settings.support_hold_thin,
+            "{patch}"
+        );
+    }
 }

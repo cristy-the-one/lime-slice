@@ -543,6 +543,7 @@ fn run() -> Result<(), String> {
                     0.0
                 },
                 support_hold_thin: support_belt_hold_thin && !classic,
+                support_needle_contacts: false,
                 support_height_mult,
                 infill_combine,
                 shallow_skins,
@@ -2259,6 +2260,7 @@ fn request_for(
         support_anchor_mm: settings.support_anchor_mm,
         support_bridge_mm: (settings.support_bridge_mm > 0.0).then_some(settings.support_bridge_mm),
         support_hold_thin: settings.support_hold_thin.then_some(true),
+        support_needle_contacts: settings.support_needle_contacts.then_some(true),
         bridge_flow_ratio: settings.bridge_flow_ratio,
         bridge_speed_mm_s: settings.bridge_speed_mm_s,
         bridge_fan_percent: settings.bridge_fan_percent,

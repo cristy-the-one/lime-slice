@@ -230,6 +230,7 @@ export const state = {
   supportBeltAnchors: true,
   supportBeltAnchorMm: 10,
   supportBeltHoldThin: false,
+  supportBeltNeedles: false,
   supportBridgeMm: 0,
   infillCombine: true,
   shallowSkins: false,

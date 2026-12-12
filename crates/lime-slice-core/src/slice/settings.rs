@@ -225,6 +225,13 @@ pub struct SliceRequest {
         rename = "supportBeltHoldThin"
     )]
     pub support_hold_thin: Option<bool>,
+    /// Experimental breakaway tips on backed thin belt interfaces.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "supportBeltNeedles"
+    )]
+    pub support_needle_contacts: Option<bool>,
     /// Multiplier on a bridge bead. Omitted keeps 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_flow_ratio: Option<f64>,
@@ -532,6 +539,7 @@ pub struct SliceSettings {
     pub support_bridge_mm: f64,
     /// On a belt, thin strips printed as a whole bead get a bead of support.
     pub support_hold_thin: bool,
+    pub support_needle_contacts: bool,
     /// `None` keeps bridge flow at 1.
     pub bridge_flow_ratio: Option<f64>,
     /// `None` keeps the 18–36 mm/s bridge slowdown.
@@ -655,6 +663,7 @@ impl Default for SliceSettings {
             support_anchor_mm: None,
             support_bridge_mm: 0.0,
             support_hold_thin: false,
+            support_needle_contacts: false,
             bridge_flow_ratio: None,
             bridge_speed_mm_s: None,
             bridge_fan_percent: None,
@@ -695,6 +704,14 @@ impl Default for SliceSettings {
 
 impl SliceSettings {
     pub fn from_request(req: &SliceRequest) -> Self {
+        let support_needle_contacts = !req.classic
+            && req.support_needle_contacts == Some(true)
+            && req.support_z_gap_mm == Some(0.0)
+            && req.support_interface_layers.is_none_or(|n| n >= 2)
+            && req
+                .belt
+                .as_ref()
+                .is_some_and(|b| b.floor_supports && b.raft_layers == 0 && b.angle_deg == 45.0);
         let layer_height = req.layer_height.clamp(0.05, 0.6);
         let line_width = req.line_width.clamp(0.15, 1.2);
         let adaptive_min = if req.adaptive_min > 0.0 {
@@ -833,7 +850,8 @@ impl SliceSettings {
                 .map(|mm| mm.clamp(BELT_ANCHOR_MIN_MM, BELT_ANCHOR_MAX_MM)),
             support_bridge_mm: support_bridge(req.classic, req.support_bridge_mm),
             // Only a belt cuts a flat underside in one nozzle plane.
-            support_hold_thin: req.support_hold_thin == Some(true)
+            support_needle_contacts,
+            support_hold_thin: (support_needle_contacts || req.support_hold_thin == Some(true))
                 && !req.classic
                 && req.belt.is_some(),
             bridge_flow_ratio: bridge_flow(req.classic, req.bridge_flow_ratio),
@@ -984,7 +1002,9 @@ impl SliceSettings {
             } else {
                 String::new()
             };
-            let thin = if self.support_hold_thin {
+            let thin = if self.support_needle_contacts {
+                ", thin belt strips held, needle contacts enabled"
+            } else if self.support_hold_thin {
                 ", thin belt strips held"
             } else {
                 ""

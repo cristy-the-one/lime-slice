@@ -986,11 +986,17 @@ impl Demand {
             .into_par_iter()
             .map(|i| {
                 let asked = match opts.source {
-                    SupportSource::Auto if opts.floor.is_some() && opts.hold_thin => {
-                        belt_overhang_at(bands, own, i, angle, opts.line_width)
-                    }
                     SupportSource::Auto if opts.floor.is_some() => {
-                        past_hairline(overhang_at(bands, own, i, angle), bands[i].height / angle)
+                        // Never discard a free edge longer than the ordinary
+                        // bridge limit as a sliver. Holding thin strips also
+                        // picks up shorter edges. Explicit bridge rules and
+                        // paint still get the final say below.
+                        let min_run = if opts.hold_thin {
+                            opts.line_width
+                        } else {
+                            BRIDGE_SPAN_MM
+                        };
+                        belt_overhang_at(bands, own, i, angle, opts.line_width, min_run)
                     }
                     SupportSource::Auto => overhang_at(bands, own, i, angle),
                     SupportSource::Paint => Vec::new(),
@@ -1818,6 +1824,7 @@ fn belt_overhang_at(
     i: usize,
     slope: f64,
     bead: f64,
+    min_run: f64,
 ) -> Vec<Loop> {
     let Some((upper, lower, dx)) = layer_pair(bands, contours, i, slope) else {
         return Vec::new();
@@ -1832,7 +1839,8 @@ fn belt_overhang_at(
             area > 0.0
                 && loop_bounds(std::slice::from_ref(*l)).is_some_and(|(a, b)| {
                     let long = (b[0] - a[0]).max(b[1] - a[1]);
-                    long >= 2.0 * bead && (area < PAST_ANGLE_SLIVER_MM2 || area / long < dx / 8.0)
+                    long >= (2.0 * bead).max(min_run)
+                        && (area < PAST_ANGLE_SLIVER_MM2 || area / long < dx / 8.0)
                 })
         })
         .cloned()
@@ -1845,7 +1853,7 @@ fn belt_overhang_at(
         drop_slivers(boolean_union(&angle_overhang, &islands), 0.05)
     };
     let kept = past_hairline(overhang, dx);
-    let air = hair_over_air(hair, lower, dx, bead);
+    let air = hair_over_air(hair, lower, dx, bead, min_run);
     if air.is_empty() {
         kept
     } else {
@@ -1854,9 +1862,9 @@ fn belt_overhang_at(
 }
 
 /// The parts of `hair`, strips past the angle's reach `dx` from `lower`,
-/// that lie more than a bead further out and are at least a bead long,
+/// that lie more than a bead further out and are at least `min_run` long,
 /// each grown to the bead the part prints there.
-fn hair_over_air(hair: Vec<Loop>, lower: &[Loop], dx: f64, bead: f64) -> Vec<Loop> {
+fn hair_over_air(hair: Vec<Loop>, lower: &[Loop], dx: f64, bead: f64, min_run: f64) -> Vec<Loop> {
     if hair.is_empty() {
         return hair;
     }
@@ -1870,7 +1878,7 @@ fn hair_over_air(hair: Vec<Loop>, lower: &[Loop], dx: f64, bead: f64) -> Vec<Loo
         .filter(|l| {
             signed_area(l) > 0.0
                 && loop_bounds(std::slice::from_ref(l))
-                    .is_some_and(|(a, b)| (b[0] - a[0]).max(b[1] - a[1]) >= bead)
+                    .is_some_and(|(a, b)| (b[0] - a[0]).max(b[1] - a[1]) >= min_run)
         })
         .collect();
     if long.is_empty() {
@@ -4325,7 +4333,17 @@ mod tests {
         ];
         let contours = vec![vec![wall.clone()], vec![ledge]];
         let slope = slope_of(45.0);
-        let asked = belt_overhang_at(&bands, &contours, 1, slope, 0.45);
+        let asked = belt_overhang_at(&bands, &contours, 1, slope, 0.45, 0.45);
+        assert_eq!(
+            belt_overhang_at(&bands, &contours, 1, slope, 0.45, BRIDGE_SPAN_MM),
+            asked
+        );
+        let mut short = contours.clone();
+        for p in &mut short[1][0] {
+            p[0] = p[0].min(15.0);
+        }
+        assert!(belt_overhang_at(&bands, &short, 1, slope, 0.45, BRIDGE_SPAN_MM).is_empty());
+        assert!(!belt_overhang_at(&bands, &short, 1, slope, 0.45, 0.45).is_empty());
         let (min, max) = loop_bounds(&asked).expect("the ledge asks for support");
         assert!(min[0] < 9.0 && max[0] > 32.0, "{min:?} {max:?}");
         assert!(max[1] - min[1] >= 0.45, "{min:?} {max:?}");
@@ -4340,7 +4358,7 @@ mod tests {
             [0.0, 40.21],
         ];
         let lips = vec![vec![wall], vec![lip]];
-        assert!(belt_overhang_at(&bands, &lips, 1, slope, 0.45).is_empty());
+        assert!(belt_overhang_at(&bands, &lips, 1, slope, 0.45, 0.45).is_empty());
     }
 
     #[test]
