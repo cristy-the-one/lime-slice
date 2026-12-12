@@ -51,7 +51,8 @@ import type { Session } from "../session.ts";
 
 const VALID_FORMATS = new Set<PoseExportFormat>(["step", "glb", "3mf", "stl", "obj", "pose"]);
 
-function resolveTargetAssembly(session: Session, raw: unknown): Assembly | null {
+/** Assembly id, name, or a member handle. Empty falls back to the selection, then the only assembly. */
+export function resolveTargetAssembly(session: Session, raw: unknown): Assembly | null {
   const live = session.liveAssemblies();
   if (!live.length) return null;
   if (typeof raw === "string" && raw.trim()) {

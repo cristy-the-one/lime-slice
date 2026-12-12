@@ -51,6 +51,7 @@ export const EXAMPLES: Record<string, Record<string, unknown>[]> = {
   "export": [
     { scope: "part", format: "step", object: "obj_1", name: "bracket.step" },
     { scope: "assembly", format: "step", assembly: "LED cover", name: "lamp.step", step: "tree" },
+    { scope: "assembly", format: "step", object: "obj_2", name: "lamp-member.step" },
     { scope: "plate-assembled", format: "stl", name: "plate.stl", stl: "each" },
     { scope: "plate-print", format: "3mf", name: "plate.3mf" },
     { scope: "assembly", format: "glb", assembly: "Arm", name: "arm.glb", frame: { animation: "wave", t: 0.5 } },
