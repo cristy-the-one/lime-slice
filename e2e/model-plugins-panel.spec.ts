@@ -492,7 +492,13 @@ test("Moulded diode can run without a footprint and clear an optional snapshot",
   await openPanel(page);
   await card(page).locator('.pp-pick[data-key="library:kicad-diode-smd"]').click();
   const panel = card(page);
-  await expect(panel.getByLabel("Package", { exact: true })).toHaveValue("SOD-123");
+  const size = panel.getByLabel("Package", { exact: true });
+  await expect(size).toHaveValue("SOD-123");
+  await expect(panel.getByLabel("Body length")).toHaveCount(0);
+  await size.selectOption("custom");
+  await panel.getByLabel("Body length").fill("3.1");
+  await size.selectOption("SMB");
+  await expect(panel.getByLabel("Body length")).toHaveCount(0);
   await expect(panel.locator("#modelPluginsPreview")).toBeEnabled();
   await panel.getByLabel("Choose KiCad footprint").setInputFiles({
     name: "D_Lime_CA.kicad_mod", mimeType: "text/plain",

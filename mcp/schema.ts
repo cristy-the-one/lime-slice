@@ -2049,6 +2049,7 @@ export const TOOLS: ToolSpec[] = [
         kind: { enum: ["nut", "socket", "hex", "washer", "spacer", "shaft", "collar", "heat-set", "plate", "bracket", "gt2", "v", "spring", "bearing"], description: "With primitive part. Same as partKind." },
         name: objectName,
         dontPrint: { type: "boolean", description: "Start as Don't print (object_place). Springs and reference bearings start with it on, being usually bought; false prints them." },
+        description: { type: "string", maxLength: 80, description: "Optional primitive root caption in Model history, separate from the object name." },
         colour: { type: "string", description: "Display colour #rrggbb, as model_place {colour}." },
         gear: { type: "object", description: "guide {kind:\"gear\"}." },
         feature: { type: "object", description: "Instead of a primitive: an extrude, a revolve, a loft, a sweep, a nurbsSurface or a sheet, as model_apply takes it. A surface is an open sheet until it is thickened or sewn." },

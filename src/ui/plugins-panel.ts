@@ -552,7 +552,15 @@ function detail(plugin: PanelPlugin): HTMLElement {
   const fields = el("div", "pp-fields mh-plugin-fields");
   fields.id = "modelPluginsFields";
   const editable = !busy;
-  for (const param of plugin.file.params) fields.append(field(param, editable));
+  const diode = plugin.section === "builtin" && plugin.file.plugin === DIODE_SMD;
+  for (const param of plugin.file.params) {
+    // The stored header describes the default SOD-123. Never show its dimensions as another package's.
+    if (diode && (param.kind === "number" || param.name === "form")) {
+      if (values.get("size") !== "custom") continue;
+      const { source: _source, tolerance: _tolerance, ...custom } = param;
+      fields.append(field(param.kind === "number" ? { ...custom, estimated: true } : param, editable));
+    } else fields.append(field(param, editable));
+  }
   if (plugin.file.params.length === 0) fields.append(Object.assign(el("p", "mh-plugin-empty"), { textContent: "This plugin takes no values." }));
   wrap.append(fields);
   const actions = el("div", "pp-actions");
@@ -1019,7 +1027,12 @@ function onChange(ev: Event) {
     values.set(target.dataset.name, target instanceof HTMLInputElement && target.type === "checkbox" ? target.checked : target.value);
     unsetPreset();
     status = null;
-    paintRun();
+    const plugin = current();
+    if (plugin?.section === "builtin" && plugin.file.plugin === DIODE_SMD && target.dataset.name === "size") {
+      // Do not leak a custom override into a named package.
+      for (const param of plugin.file.params) if (param.kind === "number" || param.name === "form") values.delete(param.name);
+      paint();
+    } else paintRun();
     queueLive();
   }
 }

@@ -976,10 +976,32 @@ check("Moulded diode compiles under both compilers", diode.ok && compiled.status
 if (!diode.ok || compiled.status !== 0) finish();
 const desc = await host.run(diode.exe!, { describe: true, params: {}, context: { units: "mm" } }, stub([]));
 recorded[DIODE_SMD] = { sha256: sha(DIODE_BODY), params: (desc.described?.params ?? []).map(({ line: _line, ...param }) => param) };
-check("diode declares size and footprint", desc.ok && recorded[DIODE_SMD].params.length === 3, desc.reason);
+check("diode declares size and footprint", desc.ok && recorded[DIODE_SMD].params.length === 16, desc.reason);
 if (!record) {
   const file = parsePlugin(SHIPPED_PLUGINS.find(text => text.includes("plugin: " + DIODE_SMD))!);
   check("diode hash and parameters match", !("reason" in file) && file.matches && JSON.stringify(file.header.params) === JSON.stringify(recorded[DIODE_SMD].params));
+}
+const polarityReason = "Wrong diode polarity, put cathode 1, K or C on the left and anode 2 or A on the right.";
+// Keep pad order, shape and coordinates fixed. Only exchange the names in the second case.
+const ka = footprint([{ number: "K", x: -1.7 }, { number: "A", x: 1.7 }]);
+const swapped = structuredClone(ka);
+swapped.pads[0]!.number = "A";
+swapped.pads[1]!.number = "K";
+const reversed = footprint([{ number: "K", x: 1.7 }, { number: "A", x: -1.7 }]);
+const vertical = footprint([{ number: "K", x: 0 }, { number: "A", x: 0 }]);
+vertical.pads[0]!.at = [0, -1.7];
+vertical.pads[1]!.at = [0, 1.7];
+for (const [label, fp, reason] of [
+  ["K/A", ka, ""],
+  ["labels exchanged", swapped, polarityReason],
+  ["positions exchanged", reversed, polarityReason],
+  ["vertical", vertical, "The pads run along Y, turn the footprint so the cathode is on the left."],
+] as const) {
+  const calls: string[] = [];
+  const fallback = stub(calls);
+  const run = await host.run(diode.exe!, { params: {}, context: { units: "mm" } },
+    async site => site.tool === "footprint" ? { ok: true, result: fp } : fallback(site));
+  check("diode " + label, reason ? !run.ok && run.reason === reason && !calls.some(line => line.includes("solid_new")) : run.ok, run.reason);
 }
 for (const row of DIODE_SPECS) {
   const input = { params: { size: row.size }, context: { units: "mm" } };
@@ -987,7 +1009,37 @@ for (const row of DIODE_SPECS) {
   footprintMode = "good";
   const first = await host.run(diode.exe!, input, stub(a));
   const other = await host.run(diodeExe, input, stub(b));
+  const values = replyParams(first);
+  for (const key of ["D", "W", "A", "span", "b", "c", "foot"] as const) {
+    const param = replyRow(values, key);
+    const [min, max] = row[key];
+    check(row.size + " " + key + " reports the drawing and its limits", param?.source?.includes(row.source) === true
+      && param.source.includes("estimated") && param.value !== undefined && !!param.tolerance
+      && near(param.value + param.tolerance[0], min) && near(param.value + param.tolerance[1], max), param);
+  }
+  check(row.size + " marks modelling choices as estimates", ["stand", "shoulder", "band_width", "band_inset", "band_depth"]
+    .every(key => replyRow(values, key)?.estimated === true), values);
+  const pins = a.map(line => JSON.parse(line)).filter(([tool, args]) => tool === "solid_new" && args.name.startsWith("Pin "));
+  check(row.size + " preserves numeric pin names with descriptions", JSON.stringify(pins.map(([, args]) => [args.name, args.description]))
+    === '[["Pin 1","cathode"],["Pin 2","anode"]]', pins);
   check(row.size + " has identical geometry under Lust and rustc", first.ok && other.ok && a.length > 4 && JSON.stringify(a) === JSON.stringify(b), [first.reason, other.reason]);
+}
+{
+  const params = { size: "custom", D: 3, W: 1.9, A: 1.4, span: 4.2, foot: 0.4, stand: 0.08, band_width: 0.25 };
+  const input = { params, context: { units: "mm" } };
+  const a: string[] = [], b: string[] = [];
+  const first = await host.run(diode.exe!, input, stub(a));
+  const other = await host.run(diodeExe, input, stub(b));
+  const values = replyParams(first);
+  check("custom diode uses typed dimensions and estimates omitted values", first.ok && other.ok && JSON.stringify(a) === JSON.stringify(b)
+    && Object.entries(params).every(([key, value]) => typeof value !== "number" || isTyped(replyRow(values, key), value))
+    && replyRow(values, "c")?.estimated === true, first.reason ?? values);
+  for (const [override, words] of [[{ span: 3 }, "span must exceed"], [{ foot: 2.2 }, "half the span"],
+    [{ band_inset: 1.5 }, "Cathode band"], [{ shoulder: 1.4 }, "shoulder"]] as const) {
+    const calls: string[] = [];
+    const result = await host.run(diode.exe!, { ...input, params: { ...params, ...override } }, stub(calls));
+    check("custom diode refuses " + words, !result.ok && String(result.reason).includes(words) && !calls.some(line => line.includes("solid_new")), result.reason);
+  }
 }
 for (const mode of ["right", "hole"] as const) {
   footprintMode = mode;

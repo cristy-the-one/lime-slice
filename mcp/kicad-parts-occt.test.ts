@@ -207,6 +207,24 @@ for (const [size, x, length, width, span, w, a] of diodeCases) {
   check(size + " STEP envelope including flush band", !!box && within(box.min, [-span / 2, -w / 2, 0], 0.005001)
     && within(box.max, [span / 2, w / 2, a], 0.005001), box);
 }
+const customDiode = await call("recipe_run", { plugin: DIODE_SMD, params: {
+  size: "custom", D: 3, W: 1.9, A: 1.4, span: 4.2, foot: 0.4, stand: 0.08, band_width: 0.25,
+  footprint: writeChip("D_Lime_custom", 4.2, 1.9, 0.4),
+} });
+check("custom diode passes the KiCad check", customDiode.ok === true && (customDiode.kicad as Report)?.passed === true, customDiode.reason ?? customDiode.kicad);
+if (customDiode.ok) {
+  const step = await call("export", { scope: "assembly", format: "step", assembly: customDiode.object, name: "D_Lime_custom.step" });
+  check("custom dimensions reach the STEP solid", within(extent(step.bboxMm as Box), [4.2, 1.9, 1.4], 0.001), step.bboxMm);
+  await exactTop("D_Lime_custom", customDiode.object, step, 1.4, "Cathode band");
+  const saved = JSON.parse(readFileSync(join(workspace, "D_Lime_custom.lime"), "utf8")) as {
+    objects: { id: string; name: string; modelTree?: { nodes: { name?: string }[] } }[];
+  };
+  for (const [name, role] of [["Pin 1", "cathode"], ["Pin 2", "anode"]] as const) {
+    const part = (step.parts as { object: string; name: string }[]).find(p => p.name === name);
+    const pin = saved.objects.find(obj => obj.id === part?.object);
+    check(name + " saves its role on the Model root", pin?.modelTree?.nodes[0]?.name === role, [part, pin?.modelTree?.nodes[0]?.name]);
+  }
+}
 const noFile = await call("recipe_run", { plugin: DIODE_SMD, params: { size: "SOD-123" } });
 check("named diode builds without a footprint", noFile.ok === true, noFile.reason);
 

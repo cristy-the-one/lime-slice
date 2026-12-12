@@ -1583,7 +1583,7 @@ async function solidNew(this: Session, input: Record<string, unknown>): Promise<
     stepTolerance: kind === "part" ? 0.01 : STEP,
     modelPose: IDENTITY_POSE,
     workplane: GLOBAL_WORKPLANE,
-    tree: newTree(key, { kind: "primitive", solid: spec }, kind, null),
+    tree: newTree(key, { kind: "primitive", solid: spec }, kind, null, input.description),
     solid: solidView(reply),
     probes: new Map(),
     supportEdits: [],
