@@ -52,6 +52,10 @@ export interface KicadCheckInput {
   footprint: KicadFootprint | null;
   /** The footprint file's name (for the verdict and rule R12), when there is one. */
   footprintFile?: string;
+  /** A known import or export filename of this STEP. A recipe has none. */
+  stepName?: string;
+  /** Explicitly check the entry even when it names another model. */
+  placement?: "entry";
   /** Typed pads, already in the model's frame, used when there is no footprint. */
   pads?: readonly KicadPad[];
   /** The part a model_place call moves the whole model with (an assembly's root, or the part), and its pose now. */
@@ -60,7 +64,7 @@ export interface KicadCheckInput {
 
 /** One line of the window's list: a check, what it found, and whether it is a failure. */
 export interface KicadRow {
-  check: "a" | "b" | "c" | "d" | "e" | "f" | "g" | "standoff" | "pin1" | "asStored";
+  check: "a" | "b" | "c" | "d" | "e" | "f" | "g" | "standoff" | "pin1" | "asStored" | "asPlaced";
   ok: boolean;
   /** A warning is a row that does not fail the model (g, pin 1 off a typed list). */
   warn?: boolean;
@@ -486,12 +490,24 @@ export function kicadModelPose(entry: KicadModelEntry): Affine {
 
 type CheckResult = { reply: Record<string, unknown>; rows: KicadRow[]; passed: boolean };
 
+const filename = (path: string) => path.split(/[\\/]/).pop() ?? "";
+
+/** Prefer the visible entry naming this STEP. The first visible entry otherwise serves as a comparison. */
+export function kicadEntry(footprint: KicadFootprint | null, stepName?: string) {
+  const visible = footprint?.models.filter(row => !row.hidden) ?? [];
+  const step = stepName && /\.(step|stp)$/i.test(stepName) ? filename(stepName) : null;
+  const match = visible.find(row => filename(row.path) === step);
+  const entry = match ?? visible[0];
+  if (!entry) return null;
+  const changed = entry.offset.some(v => v !== 0) || entry.rotate.some(v => v !== 0) || entry.scale.some(v => v !== 1);
+  return { entry, changed, matches: !!match, multiple: visible.length > 1, file: filename(entry.path) };
+}
+
 /** Place a temporary copy of the complete assembly, around the footprint anchor. */
 export function kicadCheck(input: KicadCheckInput): CheckResult {
-  const entry = input.footprint?.models.find((row) => !row.hidden);
-  const stored = checkGeometry(input);
-  if (!entry) return stored;
-  const changed = entry.offset.some(v => v !== 0) || entry.rotate.some(v => v !== 0) || entry.scale.some(v => v !== 1);
+  const selected = kicadEntry(input.footprint, input.stepName);
+  const stored = checkGeometry(input, selected);
+  if (!selected) return stored;
   const origin = stored.reply.origin as Record<string, unknown>;
   const seating = stored.reply.seating as Record<string, unknown>;
   const asStored = {
@@ -500,17 +516,25 @@ export function kicadCheck(input: KicadCheckInput): CheckResult {
     ...(origin.ok === false ? { origin } : {}),
     ...(seating.ok === false ? { seating } : {}),
   };
-  if (!changed) {
+  if (!selected.changed) {
     stored.reply.asStored = asStored;
     return stored;
   }
-  const pose = kicadModelPose(entry);
+  const pose = kicadModelPose(selected.entry);
   const members = input.members.map(member => {
     const positions = posedPositions(member.positions, pose);
     return { ...member, positions, bboxMm: posedBounds(positions, IDENTITY_POSE) };
   });
   // Only the stored check can suggest an absolute model_place edit to the Lime root.
-  const placed = checkGeometry({ ...input, members, placeTarget: null });
+  const placed = checkGeometry({ ...input, members, placeTarget: null }, selected);
+  if (!selected.matches && input.placement !== "entry") {
+    stored.reply.asPlaced = { passed: placed.passed, verdict: placed.reply.verdict };
+    stored.reply.verdict = `As stored. ${stored.reply.verdict}`;
+    const detail = placed.rows.find(row => !row.ok)?.text;
+    const text = `With the footprint entry applied, the model ${placed.passed ? "passed" : "failed"}.${detail ? " " + detail : ""}`;
+    stored.rows.push({ check: "asPlaced", ok: true, text });
+    return stored;
+  }
   const status = stored.passed ? "passed" : "failed";
   const detail = origin.call ? origin.text : stored.rows.find(row => !row.ok)?.text;
   const text = `As stored (no footprint transform) ${status}.${detail ? " " + detail : ""}`;
@@ -521,7 +545,7 @@ export function kicadCheck(input: KicadCheckInput): CheckResult {
 }
 
 /** The KiCad model check in one coordinate frame. */
-function checkGeometry(input: KicadCheckInput): CheckResult {
+function checkGeometry(input: KicadCheckInput, selected: ReturnType<typeof kicadEntry>): CheckResult {
   const members = input.members;
   const footprint = input.footprint;
   const pads: readonly KicadPad[] = footprint ? footprint.pads : input.pads ?? [];
@@ -780,18 +804,22 @@ function checkGeometry(input: KicadCheckInput): CheckResult {
   let entryReply: Record<string, unknown> | null = null;
   if (footprint) {
     const notes: string[] = [];
-    const entry = footprint.models.find((row) => !row.hidden);
-    if (!entry && footprint.models.length) notes.push("Every model entry is hidden. Checking the STEP as stored.");
-    else if (!entry) notes.push("The footprint has no (model …) entry, so KiCad shows no 3D model for it.");
+    const entry = selected?.entry;
+    if (!selected && footprint.models.length) notes.push("Every model entry is hidden. Checking the STEP as stored.");
+    else if (!selected) notes.push("The footprint has no (model …) entry, so KiCad shows no 3D model for it.");
     else {
-      if (footprint.models.filter(row => !row.hidden).length > 1) notes.push(`Multiple visible models. Only the first visible entry (${entry.path}) was checked.`);
-      if (entry.offset.some((v) => Math.abs(v) > 1e-9)) notes.push(`Its model offset is (${entry.offset.join(", ")}) mm; KLC F9.3 wants 0, with the model aligned in the modeller (R2).`);
-      if (entry.rotate.some((v) => Math.abs(v) > 1e-9)) notes.push(`Its model rotation is (${entry.rotate.join(", ")})°; KLC F9.3 wants 0 (R2).`);
-      if (entry.scale.some((v) => v !== 1)) notes.push(`Its model scale is (${entry.scale.join(", ")}); KLC F9.3 wants 1 (R2).`);
-      const file = entry.path.split(/[\\/]/).pop() ?? "";
-      const stem = file.replace(/\.[^.]*$/, "");
-      if (footprint.name && stem !== footprint.name) notes.push(`Its model file is ${file}; KLC F9.3 names it after the footprint, ${footprint.name}.step (R12).`);
-      else if (!/\.(step|stp)$/i.test(file)) notes.push(`Its model file is ${file}; Lime writes ${footprint.name || stem}.step (R12).`);
+      const { entry, file, matches, changed, multiple } = selected;
+      if (multiple) notes.push(`Multiple visible models. Only the ${matches ? "matching" : "first visible"} entry (${file}) was checked.`);
+      if (changed && !matches && input.placement !== "entry") {
+        notes.push(`The footprint's model entry points to ${file}. Its model offset is (${entry.offset.join(", ")}) mm, model rotation is (${entry.rotate.join(", ")})°, and model scale is (${entry.scale.join(", ")}). Set offset and rotation to 0 and scale to 1 when you point it at this model.`);
+      } else {
+        if (entry.offset.some((v) => Math.abs(v) > 1e-9)) notes.push(`Its model offset is (${entry.offset.join(", ")}) mm; KLC F9.3 wants 0, with the model aligned in the modeller (R2).`);
+        if (entry.rotate.some((v) => Math.abs(v) > 1e-9)) notes.push(`Its model rotation is (${entry.rotate.join(", ")})°; KLC F9.3 wants 0 (R2).`);
+        if (entry.scale.some((v) => v !== 1)) notes.push(`Its model scale is (${entry.scale.join(", ")}); KLC F9.3 wants 1 (R2).`);
+        const stem = file.replace(/\.[^.]*$/, "");
+        if (footprint.name && stem !== footprint.name) notes.push(`Its model file is ${file}; KLC F9.3 names it after the footprint, ${footprint.name}.step (R12).`);
+        else if (!/\.(step|stp)$/i.test(file)) notes.push(`Its model file is ${file}; Lime writes ${footprint.name || stem}.step (R12).`);
+      }
     }
     entryReply = { ok: notes.length === 0, ...(entry ? { model: entry } : {}), ...(notes.length ? { warnings: notes } : {}), text: notes.length ? notes.join(" ") : `The model entry names ${entry!.path.split(/[\\/]/).pop()}, with offset 0, rotation 0 and scale 1 (R2, R12).` };
     rows.push({ check: "g", ok: true, ...(notes.length ? { warn: true } : {}), text: String(entryReply.text) });

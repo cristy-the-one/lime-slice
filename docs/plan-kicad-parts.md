@@ -1187,12 +1187,14 @@ requires two inputs and the margin report needs dimension limits. All three are 
 - **F2.** On an explicitly identified exposed terminal, warn only when the unrounded overhang exceeds
   0.1 mm. Report the pad and distance. Test 0.099, 0.100 and 0.101 mm, including a separate short that
   must still fail. Never classify an exposed pad by size alone.
-- **F4 (owner decision, 12 Dec 2026).** In a separate Check PR, judge geometry where KiCad places
-  it after the footprint model entry's offset, rotation and scale. Confirm the rotation order against
-  a real footprint and asymmetric model with rotations about multiple axes before coding the transform.
-  Record a synthetic regression with independently measured coordinates. Give the as-stored verdict
-  in one extra line to expose bad entries, and warn on any non-unit scale. The check is read-only.
-  `model_place` still moves the Lime part itself so its exported STEP is right at zero offset.
+- **F4 (owner decision, 12 Dec 2026).** A footprint's transform belongs to the file named in its
+  model entry. Apply it when a visible entry matches the imported or exported STEP filename, or when
+  explicitly requested with `kicad.placement: "entry"`. Prefer a matching entry among several visible
+  entries. With no match, an explicit request uses the first visible entry. `kicad.stepName` can
+  supply the filename for comparison without opening a file. Show the stored verdict as `asStored`
+  when checking placement. For a new recipe or a different file, judge the model as stored, warn
+  about any nonidentity transform and show its effect as `asPlaced`. The check is read-only.
+  `model_place` corrections always target the stored geometry. Warn on non-unit scale.
   Verified with KiCad CLI 10.0.8 using its stock SOT-23 footprint and asymmetric STEP on the front
   at (0, 0), board angle zero. Compare `pcb export glb --no-board-body` at identity and at scale
   (1.2, 0.8, 1.6), rotation (25, 40, 65) degrees and offset (2, -3, 4) mm. Read the scaled vertex

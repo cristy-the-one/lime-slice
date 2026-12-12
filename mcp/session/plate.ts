@@ -3,6 +3,7 @@
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
 import { readFile } from "node:fs/promises";
+import { stepNames } from "./step-name.ts";
 import { base64ToBytes, bytesToBase64 } from "../../src/base64.ts";
 import { readPartColour } from "../../src/part-colour.ts";
 import { stepImportColour } from "../../src/step-text.ts";
@@ -285,6 +286,7 @@ async function meshImport(this: Session, path: string, tolerance: number | undef
   const solids = /\.(step|stp)$/i.test(fileName) ? stepSolidHint(bytes) : 0;
   const split = pieces === true && solids >= 2 ? await this.splitSolids(obj, false, true) : null;
   if (split) return split;
+  stepNames.remember([obj], fileName);
   // docs/plan-kicad-parts.md D10: a STEP file's colour fills the part's, as SketchUp's materials do.
   const fileColour = /\.(step|stp)$/i.test(fileName) ? await stepColourOf(this, bytes) : undefined;
   if (fileColour) obj.color = fileColour;
@@ -365,6 +367,7 @@ async function splitSolids(this: Session, obj: PlateObject, undoable: boolean, f
   }));
   this.objects.splice(at, 1, ...made);
   this.selected = made[0]!.id;
+  stepNames.remember(made, obj.fileName);
   // --- Assemblies M8. The solids of one STEP file are one assembly, the first its root, each where the file put it.
   const assembly = this.groupPieces(made[0]!, made.slice(1).map((piece) => piece.id), obj.fileName.replace(/\.(step|stp)$/i, ""));
   return { ok: true, objects: made.map((piece) => piece.id), names: made.map((piece) => piece.name), solids: made.length, ...(assembly ? { assembly } : {}), label: "Separate solids" };

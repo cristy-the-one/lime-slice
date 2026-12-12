@@ -15,6 +15,7 @@
  * - A recipe with //! kicad: smd and //! footprint: ends its run with the check (needs lust).
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
+import { rejects } from "node:assert/strict";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,6 +100,22 @@ check("the standoff is 0.1 mm", right.standoffMm === 0.1, right.standoffMm);
 check("pins by name: Lead 1 to Lead 4 over pads 1 to 4", Array.isArray(right.pins) && (right.pins as Row[]).every((row) => row.ok === true), right.pins);
 check("the verdict line", /^KiCad model \(SMD, footprint SW_Lime_4Lead\.kicad_mod\): seating plane at z = 0; 4 feet on 4 pads, largest overhang 0 mm/.test(String(right.verdict)), right.verdict);
 check("the assembly is named and the check says it moved nothing", right.assembly === "Switch" && /nothing was moved/.test(String(right.note)), right.note);
+// A footprint can still point at an earlier model with its own offset.
+const other = join(workspace, "SW_Lime_other.kicad_mod");
+const shifted = readFileSync(footprint, "utf8").replace("offset (xyz 0 0 0)", "offset (xyz -0.3 0 0)");
+writeFileSync(other, shifted.replace("SW_Lime_4Lead.step", "Other.step"));
+const unrelated = await kicad({ footprint: other });
+check("a different STEP leaves the stored switch seated and exposes the bad placement",
+  unrelated.passed === true && (unrelated.asPlaced as Row)?.passed === false
+  && /Other\.step.*-0\.3.*Set offset/.test(String(unrelated.modelEntry.text)), unrelated);
+const matched = await kicad({ footprint: other, stepName: "folder/Other.step" });
+const requested = await kicad({ footprint: other, placement: "entry" });
+check("matching a STEP basename or requesting entry placement makes that offset decisive",
+  [matched, requested].every(row => row.passed === false && (row.asStored as Row)?.passed === true), { matched, requested });
+check("entry placement requires a visible model", (await kicad({ placement: "entry" })).ok === false);
+await rejects(kicad({ footprint: other, placement: "unknown" }), /kicad\.placement/);
+check("only STEP filenames identify a model", (await kicad({ footprint: other, stepName: "Other.stl" })).ok === false);
+
 // The seating plane is the export reply's own number.
 const exported = await call("export", { scope: "assembly", format: "step", assembly: "Switch", name: "SW_Lime_4Lead.step" });
 check("the export reply's seating plane is the check's", exported.minZMm === right.seating.minZMm && JSON.stringify(exported.onMinZ) === JSON.stringify(right.seating.onMinZ), { export: [exported.minZMm, exported.onMinZ], check: [right.seating.minZMm, right.seating.onMinZ] });
@@ -118,7 +135,13 @@ const moved = await kicad();
 check("moved 0.3 mm: (c) says 0.3 mm", moved.pads.ok === false && moved.pads.shiftMm === 0.3 && /0\.3 mm off its pad/.test(String(moved.pads.text)), moved.pads);
 check("moved 0.3 mm: (d) says 0.3 mm and the call", moved.origin.ok === false && moved.origin.movedMm === 0.3 && moved.origin.call === 'model_place {object:"Body", x:0}' && /on the assembly's root fixes it/.test(String(moved.origin.text)), moved.origin);
 const compensated = join(workspace, "SW_Lime_compensated.kicad_mod");
-writeFileSync(compensated, readFileSync(footprint, "utf8").replace("offset (xyz 0 0 0)", "offset (xyz -0.3 0 0)"));
+writeFileSync(compensated, shifted);
+// The actual exported name is known now. A separate export of a single lead cannot change it.
+const pinExport = await call("export", { scope: "part", format: "step", object: leads[0], name: "Pin_Lime_1.step" });
+check("the pin was exported separately", pinExport.ok === true, pinExport);
+const otherAfterExport = await kicad({ footprint: other });
+check("a different filename cannot compensate the exported assembly", otherAfterExport.passed === false
+  && (otherAfterExport.asPlaced as Row)?.passed === true, otherAfterExport);
 const placed = await kicad({ footprint: compensated });
 const saved = placed.asStored as Reply;
 check("the offset seats the assembly and the stored check keeps the STEP correction", placed.passed === true && placed.origin.fix === undefined && saved?.passed === false && saved.origin.call === moved.origin.call, placed);
@@ -175,6 +198,15 @@ await call("model_place", { object: tab, to: body, x: 0, y: 3, z: 1 });
 const past = await kicad();
 check("a part 0.5 mm past the courtyard fails (f), with where", past.courtyard.ok === false && past.courtyard.outMm === 0.5 && past.courtyard.part === "Tab" && /Tab reaches 0\.5 mm past the F\.CrtYd courtyard, at \(/.test(String(past.courtyard.text)), past.courtyard);
 
+// Import the written STEP as a new model. Its assembly name is irrelevant to file matching.
+const imported = await call("mesh_import", { path: exported.path });
+check("the synthetic switch STEP imports", imported.ok === true, imported);
+if (imported.ok === true) {
+  const recheck = await call("model_check", { object: imported.object, kicad: { footprint: compensated } });
+  check("an imported STEP selects its matching entry", recheck.ok === true && !!recheck.asStored
+    && recheck.asPlaced === undefined && /As placed by KiCad/.test(String(recheck.verdict)), recheck);
+}
+
 // --- A recipe's header.
 const lust = findLust();
 if (!lust) {
@@ -199,10 +231,13 @@ if (!lust) {
     "}",
     "",
   ].join("\n");
+  copyFileSync(other, join(workspace, "SW_Lime_4Lead.kicad_mod"));
   const ran = await runRecipe({ source, name: "kicad_switch" });
   const report = (ran.kicad ?? {}) as Row;
   console.log(`recipe kicad: ${JSON.stringify(report.verdict ?? ran)}`);
-  check("a recipe with //! kicad: ends with the check on what it built", ran.ok === true && report.passed === true && /^KiCad model \(SMD, footprint SW_Lime_4Lead\.kicad_mod\)/.test(String(report.verdict)), ran.ok === true ? report : ran);
+  check("a recipe with //! kicad: ends with the check on what it built", ran.ok === true && report.passed === true && /KiCad model \(SMD, footprint SW_Lime_4Lead\.kicad_mod\)/.test(String(report.verdict)), ran.ok === true ? report : ran);
+  check("recipe_run checks its new model as stored and warns about the other STEP",
+    (report.asPlaced as Row)?.passed === false && /Other\.step.*-0\.3/.test(String((report.modelEntry as Row)?.text)), report);
   const badHeader = await runRecipe({ source: source.replace("//! kicad: smd", "//! kicad: bga"), name: "kicad_switch_bad" });
   check("a //! kicad: word that is not smd or tht is said, and the run stands", badHeader.ok === true && /takes smd or tht/.test(String((badHeader.kicad as Row | undefined)?.reason)), badHeader.kicad ?? badHeader);
 }

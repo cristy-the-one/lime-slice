@@ -6,9 +6,10 @@
  *
  * Loaded when the Check list opens, not with the app.
  */
+import { stepNames } from "../app/step-names.ts";
 import { session, state } from "../app/state.ts";
 import { assemblyOf } from "../assembly.ts";
-import { kicadCheck, type KicadMember, type KicadRow } from "../kicad-check.ts";
+import { kicadCheck, kicadEntry, type KicadMember, type KicadRow } from "../kicad-check.ts";
 import { FOOTPRINT_MAX_BYTES, readFootprint, typedPads, type FootprintKind, type KicadFootprint } from "../kicad-footprint.ts";
 import { IDENTITY_POSE, seatLift, thenPose } from "../model-space.ts";
 import { checkMember, projectFootprint, readSnapshot } from "../kicad-project.ts";
@@ -26,7 +27,7 @@ let owner = "";
 let request = 0;
 let fromProject = false;
 
-const CHECK_LABEL: Record<KicadRow["check"], string> = { a: "(a)", b: "(b)", c: "(c)", d: "(d)", e: "(e)", f: "(f)", g: "(g)", standoff: "", pin1: "", asStored: "" };
+const CHECK_LABEL: Record<KicadRow["check"], string> = { a: "(a)", b: "(b)", c: "(c)", d: "(d)", e: "(e)", f: "(f)", g: "(g)", standoff: "", pin1: "", asStored: "", asPlaced: "" };
 
 /** The section's markup, appended to the Check list. */
 export function mountKicadSection(host: HTMLElement): void {
@@ -45,6 +46,7 @@ export function mountKicadSection(host: HTMLElement): void {
     </div>
     <label class="prepare-check-thin"><span>Kind</span><select id="prepareKicadKind" aria-label="KiCad part kind"><option value="smd">SMD</option><option value="tht">THT</option></select></label>
     <label class="prepare-kicad-pads"><span>Pads, with no file: one a line, number x y w h [drill], in the footprint's numbers</span><textarea id="prepareKicadPads" rows="3" spellcheck="false" placeholder="1  -3 -2  1.4 1"></textarea></label>
+    <label class="prepare-kicad-row" id="prepareKicadEntry" hidden><input type="checkbox" id="prepareKicadUseEntry"><span>Use the footprint’s model placement for this check</span></label>
     <div class="prepare-kicad-row"><button class="btn" id="prepareKicadRun" type="button">Check against KiCad</button></div>
     <p class="prepare-check-note" id="prepareKicadNote" role="status"></p>
     <div class="model-check-list" id="prepareKicadList" role="list" aria-label="KiCad model checks"></div>`;
@@ -66,6 +68,7 @@ export function mountKicadSection(host: HTMLElement): void {
     } else restoreSaved();
     runKicad();
   });
+  section.querySelector("#prepareKicadUseEntry")?.addEventListener("change", runKicad);
   section.querySelector("#prepareKicadRun")?.addEventListener("click", (ev) => {
     if ((ev.currentTarget as HTMLElement).getAttribute("aria-disabled") === "true") return;
     runKicad();
@@ -88,6 +91,8 @@ export async function pickFootprint(file: { name: string; size: number; text(): 
 }
 
 function setSource(read: ReturnType<typeof readFootprint> | null, file: string, stored: boolean) {
+  const toggle = document.querySelector<HTMLInputElement>("#prepareKicadUseEntry");
+  if (toggle) toggle.checked = false;
   fromProject = stored;
   footprintFile = file;
   footprint = read && !("reason" in read) ? read : null;
@@ -165,7 +170,7 @@ function padsFromText(text: string): ReturnType<typeof typedPads> | null {
 }
 
 /** The selected part, or its assembly, at its poses: what the check reads. */
-function members(obj: PlateObject): { members: KicadMember[]; root: PlateObject; assembly: boolean } {
+function members(obj: PlateObject): { members: KicadMember[]; root: PlateObject; assembly: boolean; stepName?: string } {
   const assembly = assemblyOf(session.assemblies, obj.id);
   const parts = assembly ? assembly.members.map((row) => state.plate.objects.find((item) => item.id === row.object)).filter((part): part is PlateObject => !!part) : [obj];
   const root = rootOf(obj);
@@ -176,13 +181,15 @@ function members(obj: PlateObject): { members: KicadMember[]; root: PlateObject;
     const pose = thenPose(seatLift(meshSeat(part.bytes) ?? 0), part.modelPose ?? IDENTITY_POSE);
     rows.push(checkMember(part.id, part.name, part.sourcePos, pose, part.color, index));
   });
-  return { members: rows, root, assembly: !!assembly };
+  return { members: rows, root, assembly: !!assembly, stepName: stepNames.lookup(parts) };
 }
 
 /** Run the check and list it. */
 export function runKicad(): void {
   refreshKicadSection();
   document.querySelector("#prepareKicad")?.removeAttribute("data-passed");
+  const entryLabel = document.querySelector<HTMLElement>("#prepareKicadEntry");
+  if (entryLabel) entryLabel.hidden = true;
   const note = document.querySelector("#prepareKicadNote");
   const obj = selected();
   if (!obj) {
@@ -208,7 +215,15 @@ export function runKicad(): void {
     return;
   }
   const kind = (document.querySelector<HTMLSelectElement>("#prepareKicadKind")?.value ?? "smd") as FootprintKind;
+  // A member's own file cannot identify the STEP for the entire assembly.
+  const stepName = model.stepName ?? (model.assembly ? "" : model.root.fileName);
+  const entry = kicadEntry(footprint, stepName);
+  const allowChoice = !!entry?.changed && !entry.matches;
+  if (entryLabel) entryLabel.hidden = !allowChoice;
+  const useEntry = allowChoice && document.querySelector<HTMLInputElement>("#prepareKicadUseEntry")?.checked;
   const { reply, rows } = kicadCheck({
+    stepName,
+    ...(useEntry ? { placement: "entry" } : {}),
     members: model.members,
     kind,
     footprint,

@@ -18,8 +18,7 @@ const FOOTPRINT = path.join("mcp", "fixtures", "kicad", "SW_Lime_4Lead.kicad_mod
 
 type V = [number, number, number];
 
-/** A binary STL of boxes. */
-function stl(boxes: [V, V][]): Buffer {
+function triangles(boxes: [V, V][]): number[][] {
   const tris: number[][] = [];
   for (const [min, max] of boxes) {
     const c = (i: number): V => [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]];
@@ -27,6 +26,11 @@ function stl(boxes: [V, V][]): Buffer {
       tris.push([...c(a!), ...c(b!), ...c(d!)], [...c(a!), ...c(d!), ...c(e!)]);
     }
   }
+  return tris;
+}
+
+/** A binary STL of boxes. */
+function stl(tris: number[][]): Buffer {
   const out = Buffer.alloc(84 + tris.length * 50);
   out.writeUInt32LE(tris.length, 80);
   tris.forEach((t, i) => {
@@ -37,10 +41,10 @@ function stl(boxes: [V, V][]): Buffer {
 }
 
 /** The switch in KiCad's frame: a body 5 × 5 × 2 at a 0.1 mm standoff, a foot under each pad (model y = −footprint y). */
-function switchStl(turn90 = false): Buffer {
+function switchTriangles(turn90 = false): number[][] {
   const feet: [number, number][] = [[-3, 2], [3, 2], [3, -1.5], [-3, -1.5]];
   const at = (x: number, y: number): [number, number] => (turn90 ? [-y, x] : [x, y]);
-  return stl([
+  return triangles([
     [[-2.5, -2.5, 0.1], [2.5, 2.5, 2.1]],
     ...feet.map(([x, y]) => {
       const [cx, cy] = at(x, y);
@@ -50,7 +54,7 @@ function switchStl(turn90 = false): Buffer {
   ]);
 }
 
-async function loadSwitch(page: Page, turned = false) {
+async function loadSwitch(page: Page, turned = false, format: "stl" | "step" = "stl") {
   await page.addInitScript(() => {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
@@ -60,7 +64,13 @@ async function loadSwitch(page: Page, turned = false) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
   await autoSliceOff(page);
-  await page.locator("#file").setInputFiles({ name: "SW_Lime_4Lead.stl", mimeType: "model/stl", buffer: switchStl(turned) });
+  const tris = switchTriangles(turned);
+  if (format === "step") {
+    await page.route("**/api/mesh", route => route.fulfill({ json: { positions: tris.flat(), seatMm: 0 } }));
+    await page.locator("#file").setInputFiles({ name: "SW_Lime_4Lead.step", mimeType: "application/step", buffer: Buffer.from("ISO-10303-21;") });
+  } else {
+    await page.locator("#file").setInputFiles({ name: "SW_Lime_4Lead.stl", mimeType: "model/stl", buffer: stl(tris) });
+  }
   await expect(page.locator("#objectList .obj")).toHaveCount(1);
 }
 
@@ -121,10 +131,18 @@ test("the KiCad entry can align a stored switch without moving it", async ({ pag
   await loadSwitch(page, true);
   await colour(page);
   await openCheck(page);
-  const turned = fs.readFileSync(FOOTPRINT, "utf8").replace("rotate (xyz 0 0 0)", "rotate (xyz 0 0 90)");
+  const turned = fs.readFileSync(FOOTPRINT, "utf8")
+    .replace("SW_Lime_4Lead.step", "Other.step")
+    .replace("rotate (xyz 0 0 0)", "rotate (xyz 0 0 90)");
   const input = page.locator("#prepareKicadInput");
   const check = page.locator("#prepareKicad");
+  const selection = page.locator("#prepareKicadUseEntry");
   await input.setInputFiles({ name: "SW_Lime_4Lead.kicad_mod", mimeType: "text/plain", buffer: Buffer.from(turned) });
+  await expect(check).toHaveAttribute("data-passed", "false");
+  await expect(check.locator("[data-kicad-check='g']")).toContainText("Other.step");
+  await expect(check.locator("[data-kicad-check='asPlaced']")).toContainText("the model passed");
+  await expect(selection).not.toBeChecked();
+  await selection.check();
   await expect(check).toHaveAttribute("data-passed", "true");
   await expect(page.locator("#prepareKicadNote")).toContainText("As placed by KiCad");
   await expect(check.locator("[data-kicad-check='asStored']")).toContainText("As stored (no footprint transform) failed");
@@ -132,6 +150,19 @@ test("the KiCad entry can align a stored switch without moving it", async ({ pag
   await input.setInputFiles(FOOTPRINT);
   await expect(check).toHaveAttribute("data-passed", "false");
   await expect(check.locator("[data-kicad-check='asStored']")).toHaveCount(0);
+  await expect(selection).not.toBeChecked();
+  await expect(selection).toBeHidden();
+});
+
+test("the imported STEP name selects the matching entry automatically", async ({ page }) => {
+  await loadSwitch(page, true, "step");
+  await colour(page);
+  await openCheck(page);
+  const turned = fs.readFileSync(FOOTPRINT, "utf8").replace("rotate (xyz 0 0 0)", "rotate (xyz 0 0 90)");
+  await page.locator("#prepareKicadInput").setInputFiles({ name: "SW_Lime_4Lead.kicad_mod", mimeType: "text/plain", buffer: Buffer.from(turned) });
+  await expect(page.locator("#prepareKicad")).toHaveAttribute("data-passed", "true");
+  await expect(page.locator("#prepareKicadNote")).toContainText("As placed by KiCad");
+  await expect(page.locator("#prepareKicadUseEntry")).toBeHidden();
 });
 
 test("typed pads stand in for a file, and with nothing selected the controls say why", async ({ page }) => {
