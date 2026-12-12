@@ -188,7 +188,10 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
   an unknown part name is refused with "did you mean".
 - Export: one tool, `export {scope, format, object?, assembly?, frame?, name}`. `scope` is `part`, `assembly`,
   `plate-assembled` or `plate-print`; `format` is `step`, `stl`, `3mf`, `obj`, `glb` or `pose` (the scope limits
-  which). In the app: **File → Export…** (Ctrl+Shift+E). `model_export_step` / `pose_export` still work, same bytes.
+  which). For `assembly` and `plate-assembled`, `object` is a member handle read the same way as `assembly`, and
+  the file is that member's assembly; if both name different assemblies the call is refused. `plate-assembled`
+  with no `object` still writes every object. In the app: **File → Export…** (Ctrl+Shift+E). `model_export_step`
+  / `pose_export` still work, same bytes.
 - Slice: `machine_list` → `machine_select {printerId:"ideaformer-ir3-v2", filamentId:"lime-pla", nozzleMm:0.4}` →
   `object_select` → `slice_start {wait:true}` → `gcode_summary` (read `standsOnNothing`: `unheldMm` minus `bridgedMm`
   is what hangs; `worstLayers` names the layers and bead kinds it comes from) → `settings_apply {supports:true}`

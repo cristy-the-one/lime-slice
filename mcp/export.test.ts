@@ -223,6 +223,84 @@ check("the pinned clock is in the generated-by line", plaFile.includes("2020-01-
   check("plate-assembled step writes a file", plateStep.ok === true && existsSync(String(plateStep.path)) && readFileSync(String(plateStep.path)).byteLength > 0, JSON.stringify(plateStep));
 }
 
+// Two assemblies: the selected one is A. object names a member of B, so the file is B's tree.
+{
+  const workspace = mkdtempSync(join(tmpdir(), "lime-export-member-"));
+  process.env.LIME_MCP_WORKSPACE = workspace;
+  const cube = fileURLToPath(new URL("../samples/calibration_cube_20mm.stl", import.meta.url));
+  const session = new Session(fakeEngine());
+  const made = async (name: string) => {
+    const added = await session.call("mesh_import", { path: cube });
+    check(`${name} is on the plate`, added.ok === true, JSON.stringify(added));
+    const id = String(added.object);
+    const renamed = await session.call("object_select", { object: id, name });
+    check(`${name} is renamed`, renamed.ok === true && renamed.name === name, JSON.stringify(renamed));
+    return id;
+  };
+  const baseA = await made("Base A");
+  const pegA = await made("Peg A");
+  const baseB = await made("Base B");
+  const pegB = await made("Peg B");
+  const coverA = await session.call("model_place", { object: pegA, to: baseA, assembly: "Cover A" });
+  const coverB = await session.call("model_place", { object: pegB, to: baseB, assembly: "Cover B" });
+  check("two assemblies are on the plate", coverA.ok === true && coverB.ok === true && coverA.assembly === "Cover A" && coverB.assembly === "Cover B", JSON.stringify({ coverA, coverB }));
+  const selected = await session.call("object_select", { object: baseA });
+  check("Cover A is selected", selected.ok === true && selected.object === baseA, JSON.stringify(selected));
+
+  type TreeNode = { name: string; children?: TreeNode[] };
+  const glbTree = (path: string): TreeNode => {
+    const bytes = readFileSync(path);
+    const length = bytes.readUInt32LE(12);
+    const json = JSON.parse(bytes.toString("utf8", 20, 20 + length)) as { nodes: { name: string; children?: number[] }[] };
+    const walk = (index: number): TreeNode => {
+      const node = json.nodes[index]!;
+      const children = (node.children ?? []).map(walk);
+      return children.length ? { name: node.name, children } : { name: node.name };
+    };
+    return walk(0);
+  };
+  const flat = (node: TreeNode): string[] => [node.name, ...(node.children ?? []).flatMap(flat)];
+  const isCoverB = (tree: TreeNode) => {
+    const names = flat(tree);
+    return tree.name === "Cover B" && names.includes("Base B") && names.includes("Peg B") && !names.includes("Cover A") && !names.includes("Base A") && !names.includes("Peg A");
+  };
+
+  const byObject = await session.call("export", { scope: "assembly", format: "glb", object: pegB, name: "b-by-object.glb" });
+  const objectFile = byObject.ok === true ? glbTree(String(byObject.path)) : null;
+  check("object exports B while A is selected", byObject.ok === true && byObject.assembly === "Cover B" && objectFile !== null && isCoverB(objectFile), JSON.stringify(byObject));
+  check("the file's tree is the reply's tree, and it is B's", objectFile !== null && JSON.stringify(byObject.tree) === JSON.stringify([objectFile]) && isCoverB(objectFile), JSON.stringify({ tree: byObject.tree, file: objectFile }));
+
+  const byName = await session.call("export", { scope: "assembly", format: "glb", object: "Peg B", name: "b-by-name.glb" });
+  const nameFile = byName.ok === true ? glbTree(String(byName.path)) : null;
+  check("a unique member name exports that member's assembly", byName.ok === true && nameFile !== null && isCoverB(nameFile), JSON.stringify(byName));
+
+  const byPlate = await session.call("export", { scope: "plate-assembled", format: "glb", object: pegB, name: "b-plate.glb" });
+  const plateFile = byPlate.ok === true ? glbTree(String(byPlate.path)) : null;
+  check("plate-assembled object exports B, not the selected assembly", byPlate.ok === true && byPlate.assembly === "Cover B" && plateFile !== null && isCoverB(plateFile) && JSON.stringify(byPlate.tree) === JSON.stringify([plateFile]), JSON.stringify(byPlate));
+
+  const clash = await session.call("export", { scope: "assembly", format: "glb", object: pegB, assembly: "Cover A", name: "clash.glb" });
+  check("object and assembly that disagree are refused", clash.ok === false && clash.code === "conflicting-arguments" && clash.reason === "object names Cover B and assembly names Cover A, so pass one assembly or the same one for both." && !existsSync(join(workspace, "clash.glb")), JSON.stringify(clash));
+  const clashPlate = await session.call("export", { scope: "plate-assembled", format: "glb", object: "Peg B", assembly: baseA, name: "clash-plate.glb" });
+  check("plate-assembled refuses the same disagreement", clashPlate.ok === false && clashPlate.code === "conflicting-arguments" && String(clashPlate.reason).includes("Cover B") && String(clashPlate.reason).includes("Cover A") && !existsSync(join(workspace, "clash-plate.glb")), JSON.stringify(clashPlate));
+  const agreed = await session.call("export", { scope: "assembly", format: "glb", object: pegB, assembly: "Cover B", name: "agreed.glb" });
+  const agreedFile = agreed.ok === true ? glbTree(String(agreed.path)) : null;
+  check("object and assembly that agree export that assembly", agreed.ok === true && agreedFile !== null && isCoverB(agreedFile), JSON.stringify(agreed));
+
+  const byAssembly = await session.call("export", { scope: "assembly", format: "glb", assembly: pegB, name: "b-by-assembly.glb" });
+  const assemblyFile = byAssembly.ok === true ? glbTree(String(byAssembly.path)) : null;
+  check("assembly still takes a member handle", byAssembly.ok === true && assemblyFile !== null && isCoverB(assemblyFile), JSON.stringify(byAssembly));
+  const selectedFile = await session.call("export", { scope: "assembly", format: "glb", name: "selected.glb" });
+  const selectedTree = selectedFile.ok === true ? glbTree(String(selectedFile.path)) : null;
+  const selectedNames = selectedTree ? flat(selectedTree) : [];
+  check("with no object, assembly still exports the selection", selectedFile.ok === true && selectedFile.assembly === "Cover A" && selectedTree?.name === "Cover A" && selectedNames.includes("Base A") && !selectedNames.includes("Base B"), JSON.stringify(selectedFile));
+
+  const whole = await session.call("export", { scope: "plate-assembled", format: "glb", name: "whole.glb" });
+  const wholeTree = whole.ok === true ? glbTree(String(whole.path)) : null;
+  const wholeNames = wholeTree ? flat(wholeTree) : [];
+  check("plate-assembled with no object still writes the whole plate", whole.ok === true && whole.assembly === "Plate" && wholeTree?.name === "Plate" && wholeNames.includes("Base A") && wholeNames.includes("Base B"), JSON.stringify({ assembly: whole.assembly, names: wholeNames }));
+  check("the selection is unchanged", session.selected === baseA, String(session.selected));
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);

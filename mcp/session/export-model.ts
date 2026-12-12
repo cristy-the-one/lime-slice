@@ -12,7 +12,7 @@ import { IDENTITY_POSE, type Affine } from "../../src/model-space.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import { resolveWrite } from "../workspace.ts";
 import type { Session } from "../session.ts";
-import { writePoseAssembly } from "./pose-export.ts";
+import { resolveTargetAssembly, writePoseAssembly } from "./pose-export.ts";
 import { nothingPrints, NOTHING_PRINTS, printedObjects, prints } from "../../src/plate.ts";
 import { openSheetRefusal } from "./sheet.ts";
 import { notPrintedRows } from "./slice.ts";
@@ -40,17 +40,23 @@ async function exportModel(this: Session, input: Record<string, unknown>, meta?:
     if (!obj) return refuse("no-object", "Select a part to export, or pass object.", undefined, NEXT.plate);
     return this.exportStep(obj, name);
   }
-  if (scope === "assembly") {
-    return this.poseExport({
-      assembly: input.assembly,
-      format,
-      frame: input.frame,
-      animation: input.animation,
-      path: name,
-      chordMm: input.chordMm,
-      step: input.step,
-      stl: input.stl,
-    }, meta);
+  if (scope === "assembly" || scope === "plate-assembled") {
+    // `object` is a member handle, resolved as `assembly` is (id, name, or member). model_check already
+    // takes `object` that way: the member's assembly, not the selection. `assembly` alone is unchanged.
+    const picked = memberAssembly(this, input);
+    if (picked.mode === "refuse") return picked.reply;
+    if (picked.mode === "member" || scope === "assembly") {
+      return this.poseExport({
+        assembly: picked.mode === "member" ? picked.id : input.assembly,
+        format,
+        frame: input.frame,
+        animation: input.animation,
+        path: name,
+        chordMm: input.chordMm,
+        step: input.step,
+        stl: input.stl,
+      }, meta);
+    }
   }
   if (scope === "part") {
     const obj = partOf(this, input.object);
@@ -70,6 +76,38 @@ async function exportModel(this: Session, input: Record<string, unknown>, meta?:
   const built = plateAssembled(this.objects.map((obj) => ({ id: obj.id, modelPose: obj.modelPose })), assemblies);
   if (!built.assembly.members.length) return refuse("plate-empty", "The plate is empty.", undefined, NEXT.empty);
   return writePoseAssembly.call(this, built.assembly, { ...input, format, path: name }, meta, built.poses);
+}
+
+/**
+ * The assembly `object` names, for scope assembly and plate-assembled. No `object`: leave `assembly` as it was
+ * (the selection for scope assembly; the whole plate for plate-assembled). Both set, and different assemblies: refuse.
+ */
+function memberAssembly(session: Session, input: Record<string, unknown>): { mode: "member"; id: string } | { mode: "unchanged" } | { mode: "refuse"; reply: Record<string, unknown> } {
+  const objectText = typeof input.object === "string" ? input.object.trim() : "";
+  if (!objectText) return { mode: "unchanged" };
+  const fromObject = resolveTargetAssembly(session, objectText);
+  if (!fromObject) {
+    const part = session.find(objectText);
+    return {
+      mode: "refuse",
+      reply: part
+        ? refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly)
+        : refuse("no-assembly", `No assembly matching "${objectText}" is on the plate.`, undefined, NEXT.assembly),
+    };
+  }
+  const assemblyText = typeof input.assembly === "string" ? input.assembly.trim() : "";
+  if (!assemblyText) return { mode: "member", id: fromObject.id };
+  const fromAssembly = resolveTargetAssembly(session, assemblyText);
+  if (!fromAssembly) {
+    return { mode: "refuse", reply: refuse("no-assembly", `No assembly matching "${assemblyText}" is on the plate.`, undefined, NEXT.assembly) };
+  }
+  if (fromAssembly.id !== fromObject.id) {
+    return {
+      mode: "refuse",
+      reply: refuse("conflicting-arguments", `object names ${fromObject.name} and assembly names ${fromAssembly.name}, so pass one assembly or the same one for both.`),
+    };
+  }
+  return { mode: "member", id: fromObject.id };
 }
 
 function partOf(session: Session, object: unknown) {
