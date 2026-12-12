@@ -282,6 +282,12 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  // Same four vertices and one draw as the crown. The middle LOD must
+  // span the visible height too, even looking straight along a layer.
+  const silhouetteMat = pathMaterial(pathUniforms, 1, 1, {
+    side: THREE.DoubleSide,
+    defines: { BEAD_SILHOUETTE: 1 },
+  });
   const travelMat = pathMaterial(pathUniforms, 1, 0.7, { transparent: true });
   const lineMat = pathMaterial(pathUniforms, 1, 1, {});
   let planeSpec: { axis: "x" | "y"; at: number } | null = null;
@@ -422,7 +428,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     }
   }
 
-  /** Box mode draws the box and the offset face. The middle band draws the face alone. Lines are the thin step. */
+  /** Box mode draws the box and the offset face. The middle band draws one silhouette quad. Lines are the thin step. */
   function showBeads(draw: BeadDraw, lo: number, hi: number, interior: InteriorWindow) {
     const spans = visibleSpans(draw.layouts, kinds, lo, hi, hidden, interior);
     ensureBeads(draw, spans.length);
@@ -439,6 +445,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       }
       const asLines = draw.lod === "line";
       box.visible = draw.lod === "box";
+      face.material = draw.lod === "face" ? silhouetteMat : faceMat;
       face.visible = !asLines;
       line.visible = asLines;
       for (const mesh of [box, face, line]) {
@@ -457,7 +464,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   const beadCenter = new THREE.Vector3();
   /** Set by the orbit spec to hold every chunk on one shape while a picture is taken. */
   let forcedLod: BeadLod | null = null;
-  /** Boxes while a bead is wide, the bright face in the middle, lines once it is thin. The choice sticks per chunk. */
+  /** Boxes while a bead is wide, a silhouette quad in the middle, lines once it is thin. The choice sticks per chunk. */
   function updateBeadLods() {
     let flipped = false;
     const height = canvas.clientHeight || 1;
@@ -1237,7 +1244,7 @@ interface ChunkMeshes {
   travel: PointDraw;
 }
 
-/** Instanced bead draws. Wide beads draw the box and the offset face. The middle band draws the face alone. */
+/** Instanced bead draws. Wide beads draw the box and the offset face. The middle band draws one silhouette quad. */
 interface BeadDraw {
   layouts: KindLayout[];
   xyz: THREE.InstancedInterleavedBuffer;
@@ -1246,7 +1253,7 @@ interface BeadDraw {
   values: THREE.InstancedInterleavedBuffer;
   /** Full bead, drawn when the bead is wide. Hidden in the middle band. */
   box: THREE.Mesh[];
-  /** Bright crown. Drawn with the box, and alone in the middle band. */
+  /** Bright crown with the box, or the silhouette in the middle band. */
   face: THREE.Mesh[];
   /** Same spans, drawn when the beads are under a pixel and a half wide. */
   line: THREE.LineSegments[];
@@ -1500,8 +1507,21 @@ void main() {
   float len = length(along);
   vec3 side = len > 0.0 ? cross(layerUp, along / len) : vec3(0.0);
   vec3 point = mix(segA, segB, corner.x);
+#ifdef BEAD_SILHOUETTE
+  // Project the box onto one diagonal quad. Across the run the screen
+  // axis is proportional to side * eyeUp - layerUp * eyeSide. Its two
+  // extremes lie at opposite corners. Both ends use the same diagonal.
+  vec3 mid = (segA + segB) * 0.5 - layerUp * (segStyle.w * 0.0005);
+  vec3 eye = -(modelViewMatrix * vec4(mid, 1.0)).xyz;
+  float eyeUp = dot(eye, normalMatrix * layerUp);
+  float eyeSide = dot(eye, normalMatrix * side);
+  float bottom = step(0.0, eyeUp * eyeSide) == step(0.0, corner.y) ? 1.0 : 0.0;
+  point += side * (segStyle.z * 0.001 * sign(corner.y));
+  point -= layerUp * (segStyle.w * 0.001 * bottom);
+#else
   point += side * (segStyle.z * 0.001 * corner.y);
   point -= layerUp * (segStyle.w * 0.001 * corner.z);
+#endif
   vec4 mvPosition = modelViewMatrix * vec4(point, 1.0);
   vec4 worldPos = modelMatrix * vec4(point, 1.0);
   vSectionDist = dot(worldPos.xyz, sectionPlane.xyz) + sectionPlane.w;

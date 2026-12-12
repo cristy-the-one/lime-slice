@@ -10,15 +10,15 @@ export const LINE_PX = 1.5;
 /** Half-width of the band that keeps a chunk from flickering across the line edge. */
 export const LINE_HYST_PX = 0.35;
 /**
- * Beads wider than this keep their sides. From here down to {@link LINE_PX} only the bright
- * face is drawn. A flank is about half a bead wide on screen (layer height over line width)
+ * Beads wider than this keep their sides. From here down to {@link LINE_PX} one projected
+ * quad spans the width and height. A flank is about half a bead wide on screen (layer height over line width)
  * and each dark margin is about a tenth of the width, so under four pixels both are a fringe.
  */
 export const FACE_PX = 4;
 /** Half-width of the band that keeps a chunk from flickering between boxes and the face. */
 export const FACE_HYST_PX = 0.35;
 
-/** How a chunk's beads are drawn: the full box, the bright face, or a line. */
+/** How a chunk's beads are drawn: the full box, a silhouette quad, or a line. */
 export type BeadLod = "box" | "face" | "line";
 
 const INTERIOR_INFILL = new Set(["sparse", "infill", "solid"]);
@@ -329,7 +329,7 @@ export function lineMode(linesOn: boolean, widthPx: number): boolean {
 }
 
 /**
- * `current` is the chunk's choice. Boxes above {@link FACE_PX}, the bright face between that
+ * `current` is the chunk's choice. Boxes above {@link FACE_PX}, a silhouette quad between that
  * and {@link LINE_PX}, lines below. Each edge keeps a band so a chunk sitting on it does not flip,
  * and one frame that crosses both edges lands on the shape that width belongs to.
  */

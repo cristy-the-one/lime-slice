@@ -27,7 +27,7 @@ async function previewIdle(page: Page, quiet = 10) {
   }, quiet);
 }
 
-test("hiding solid infill leaves its instances out of the preview draw", async ({ page }) => {
+async function openCube(page: Page) {
   await watchGl(page);
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
@@ -44,7 +44,58 @@ test("hiding solid infill leaves its instances out of the preview draw", async (
   await expect.poll(async () => page.locator("#rangeHigh").evaluate((el: HTMLInputElement) => Number(el.max))).toBeGreaterThan(10);
   await expect(page.locator('#legend input[data-kind="solid"]')).toBeAttached();
   await previewIdle(page);
+}
 
+test("middle zoom keeps the outer wall visible at a grazing angle", async ({ page }) => {
+  await openCube(page);
+  await page.evaluate(() => {
+    for (const input of document.querySelectorAll<HTMLInputElement>("#legend input[data-kind]")) {
+      if (input.checked && input.dataset.kind !== "outer") input.click();
+    }
+    (window as unknown as { __previewAimBeadPx(px: number): void }).__previewAimBeadPx(3);
+  });
+  const canvas = page.locator("#view3d");
+  const rect = (await canvas.boundingBox())!;
+  const x = rect.x + rect.width / 2;
+  const y = rect.y + rect.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - rect.height * 0.054, { steps: 8 });
+  await page.mouse.up();
+  await previewIdle(page);
+
+  async function wallPixels(lod: "box" | "face") {
+    await page.evaluate((lod) => {
+      (window as unknown as { __previewForceLod(shape: string): void }).__previewForceLod(lod);
+    }, lod);
+    await previewIdle(page);
+    return page.evaluate(async (png) => {
+      const img = new Image();
+      img.src = "data:image/png;base64," + png;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const { data } = ctx.getImageData(0, 0, c.width, c.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 100 && data[i] > data[i + 1] * 1.35 && data[i] > data[i + 2] * 1.6) count++;
+      }
+      return count;
+    }, (await canvas.screenshot()).toString("base64"));
+  }
+
+  const box = await wallPixels("box");
+  const face = await wallPixels("face");
+  // Both shapes should cover essentially the same wall in this view.
+  expect(box).toBeGreaterThan(1000);
+  expect(face).toBeGreaterThan(box * 0.9);
+});
+
+test("hiding solid infill leaves its instances out of the preview draw", async ({ page }) => {
+  await openCube(page);
   const shown = frameStats(await previewFrames(page, 400, true));
   expect(shown.n).toBeGreaterThan(0);
   expect(shown.instances).toBeGreaterThan(0);
