@@ -5,6 +5,7 @@ import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type TreeMock } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
 import { unpackLime } from "./lime-file";
+import { encodeSolid } from "../src/model-reply";
 import { closeCracks } from "../src/mesh-check";
 
 type V = [number, number, number];
@@ -552,7 +553,7 @@ function percentile(sorted: readonly number[], p: number): number {
 test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", async ({ page }) => {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: SOLID.positions } }));
-  await mockModelTree(page, {
+  const tree = await mockModelTree(page, {
     open(request) {
       const feature = request.feature as { kind?: string; poles?: V[][] } | undefined;
       return feature?.kind === "nurbsSurface" ? sheetOver(feature.poles!) : SOLID;
@@ -569,11 +570,52 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
   await page.locator("#modelFeatureMenu [data-tool=sculpt]").click();
   await page.locator("#modelNurbsNew").click();
   await expect(page.locator("#modelNurbsOverlay [data-nurbs-iu]")).toHaveCount(64);
+  // The axis is already visible at the old pole. Wait for the overlay to
+  // project the selected handle before reading the axis coordinates.
+  const interior = page.locator('#modelNurbsOverlay [data-nurbs-iu="3"][data-nurbs-iv="3"]');
+  await interior.focus();
+  await page.keyboard.press("Enter");
+  await expect(interior).toHaveAttribute("aria-pressed", "true");
   const axis = page.locator("#modelNurbsOverlay [data-cv-axis=z]");
   await expect(axis).toBeVisible();
   const box = (await axis.boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
+  // The mock sheet only uses the four corners. Moving an interior pole leaves its
+  // encoded reply unchanged. Serve it in-page so Playwright route round trips
+  // per release don't charge the browser for the test runner's scheduling delay.
+  const initial = tree.of("open").map((r) => r.feature as { kind: string; poles: V[][] } | undefined)
+    .find((f) => f?.kind === "nurbsSurface")!.poles;
+  const sheet = sheetOver(initial);
+  const reply = { id: 0, ...encodeSolid(sheet), fingerprint: { volumeMm3: 0, faces: 1, edges: 4 } };
+  await page.evaluate(({ initial, reply }) => {
+    const original = window.fetch;
+    const corners = (p: V[][]) => JSON.stringify([p[0]![0], p[0]![7], p[7]![0], p[7]![7]]);
+    const before = JSON.stringify(initial);
+    // Keep the mock in memory. Response.json().json() queues a stream read
+    // behind rendering work, even for an already available fixture.
+    const response = (body: unknown) => ({ ok: true, json: async () => JSON.parse(JSON.stringify(body)) }) as Response;
+    let opened: string | undefined;
+    const canvas = document.querySelector<HTMLCanvasElement>("#model")!;
+
+    window.fetch = async (url, init) => {
+      if (String(url).endsWith("/api/model/tree") && typeof init?.body === "string") {
+        const request = JSON.parse(init.body);
+        if (request.call === "close") return response({ ok: true });
+        if (request.call === "open" && request.feature?.kind === "nurbsSurface") {
+          const poles: V[][] = request.feature.poles;
+          const next = JSON.stringify(poles);
+          if (next !== before && corners(poles) === corners(initial)) opened = request.key;
+          return response({ ok: true }); // quiet open, followed by the root mesh request
+        }
+        if (request.call === "goto" && opened && request.key === opened && request.node === 0) {
+          canvas.dataset.poleChanged = "true";
+          return response(reply);
+        }
+      }
+      return original(url, init);
+    };
+  }, { initial, reply });
   // Record every frame from here on, and the preview updates among them.
   await page.evaluate(() => {
     const w = window as unknown as { __frames: number[]; __recording: boolean; __updates: number };
@@ -628,6 +670,7 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
   const median = percentile(sorted, 0.5);
   const p95 = percentile(sorted, 0.95);
   console.log(`NURBS_FRAMES medianMs=${median.toFixed(2)} p95Ms=${p95.toFixed(2)} fps=${(1000 / median).toFixed(1)} frames=${sorted.length} previewUpdates=${frames.updates} density=${density} zebra=on`);
+  expect(await page.locator("#model").getAttribute("data-pole-changed"), "the release moved an interior pole").toBe("true");
   console.log(`NURBS_COMMIT pointerUpToAppliedMs=${commitMs.toFixed(1)} engine=mock`);
   expect(density, "default preview density").toBe("4");
   expect(frames.updates, "the preview followed the drag").toBeGreaterThanOrEqual(30);
@@ -671,10 +714,9 @@ test("@perf orbiting with the NURBS tool open on a 32 × 32 and a 64 × 64 grid 
     await expect(page.locator("#objectList .obj")).toHaveCount(2);
     await page.locator("#objectList .obj").nth(1).click();
     await page.locator("#tabModel").click();
-    if (!(await page.locator("#modelToolNurbs").isVisible())) {
-      await page.locator("#modelFeatureMore").click();
-      await page.locator("#modelFeatureMenu [data-tool=sculpt]").click();
-    } else await page.locator("#modelToolNurbs").click();
+    // This project opens a sheet. Wait for sheet mode instead of sampling the solid
+    // toolbar while the model loads and waiting on a Features button that disappears.
+    await page.locator("#modelToolNurbs").click();
     await expect(page.locator("#model")).toHaveAttribute("data-nurbs-grid", `${n}x${n}`);
     const handles = await page.locator("#modelNurbsOverlay [data-nurbs-iu]").count();
     const view = (await page.locator("#model").boundingBox())!;
