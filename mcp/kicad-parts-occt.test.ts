@@ -234,6 +234,15 @@ if (customDiode.ok) {
 }
 const noFile = await call("recipe_run", { plugin: DIODE_SMD, params: { size: "SOD-123" } });
 check("named diode builds without a footprint", noFile.ok === true, noFile.reason);
+check("the KiCad verdict still says no footprint", String((noFile.kicad as Report)?.verdict).includes("no footprint"), noFile.kicad);
+check("an omitted optional footprint is not a refusal", !noFile.refused, noFile.refused);
+const offers = (noFile.nuggets ?? []) as { save: { kind: string } }[];
+check("no lesson for the optional probe, the preset offer remains", !offers.some(row => row.save.kind === "lesson") && offers.some(row => row.save.kind === "preset"), offers);
+const missingFile = await call("recipe_run", { plugin: DIODE_SMD, params: { footprint: "D_Lime_Absent.kicad_mod" } });
+const required = await call("recipe_run", { plugin: CHIP_RC, params: { size: "0603" } });
+for (const [label, result] of [["a named file that does not exist", missingFile], ["an omitted required footprint", required]] as const) {
+  check(label + " remains a refusal", result.ok === false && (result.refused as { tool: string }[] | undefined)?.some(row => row.tool === "footprint") === true, result);
+}
 
 /** A hand-made 8-lead DFN, the same fillet goals as mcp/fixtures/kicad/generate.mjs. Body 3 mm across by 2 mm along the rows. Not from a library. */
 function writeDfn(): string {

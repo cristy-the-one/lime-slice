@@ -1576,6 +1576,8 @@ fn main() {
 
 export interface ShippedSource {
   id: string;
+  /** The family can build without a file or typed pads. The host still checks any supplied footprint. */
+  optionalFootprint?: boolean;
   title: string;
   description: string;
   version: number;
@@ -1623,6 +1625,7 @@ export const KICAD_SOURCES: readonly ShippedSource[] = [
   },
   {
     id: DIODE_SMD,
+    optionalFootprint: true,
     title: "Moulded diode",
     version: 1,
     body: DIODE_BODY,
@@ -1631,6 +1634,12 @@ export const KICAD_SOURCES: readonly ShippedSource[] = [
 ];
 
 const RECORD = KICAD_RECORD as ShippedRecord;
+
+/** The panel lists built-ins. MCP can also run user code with the same id, so it checks the actual body hash. */
+export function optionalFootprint(id: string, sha256?: string): boolean {
+  return KICAD_SOURCES.some(row => row.id === id && row.optionalFootprint)
+    && (sha256 === undefined || RECORD[id]?.sha256 === sha256);
+}
 
 /** A shipped plugin's whole file: the front matter the library writes, then the recipe. */
 export function shippedText(src: ShippedSource, record: ShippedRecord = RECORD): string {
