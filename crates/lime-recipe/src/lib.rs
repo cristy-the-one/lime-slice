@@ -776,7 +776,8 @@ impl Number {
     ///
     /// When the host passed the value, the run reports `source: "typed"` and drops the declaration's tolerance and
     /// estimated mark: a number the caller typed is not the cited default. A run that leaves the param unset keeps
-    /// the declaration's citation and tolerance.
+    /// the declaration's citation and tolerance. A range fixed at the default always reports the declaration,
+    /// since the caller cannot override a fixed dimension (e.g. a named package outline).
     #[track_caller]
     pub fn get(mut self) -> f64 {
         let line = std::panic::Location::caller().line();
@@ -790,13 +791,14 @@ impl Number {
         }
         let default = self.spec.default.as_f64().unwrap_or(0.0);
         let given = self.r.declare(&self.spec, line).and_then(|j| j.as_f64());
-        let typed = given.is_some();
+        let fixed = self.spec.min == Some(default) && self.spec.max == Some(default);
+        let typed = given.is_some() && !fixed;
         let v = given.unwrap_or(default);
         let held = hold(v, self.spec.min, self.spec.max);
         if held != v {
             self.r.note_held(&self.spec.name, v, held);
         }
-        // The form and a run that keeps the default still cite the declaration. A value the caller sent does not.
+        // Only caller-controlled numbers lose the declaration's citation.
         if typed {
             self.spec.source = Some("typed".to_string());
             self.spec.tolerance = None;
