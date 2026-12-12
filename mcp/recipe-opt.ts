@@ -87,7 +87,12 @@ export function optMode(): OptMode {
  */
 export function daemonEnvTag(lust: string): string {
   const zig = optMode() === "off" ? null : zigFor(lust);
-  return zig ? `${zig}|${join(lustOptCacheRoot(), "zig")}` : "";
+  if (!zig) return "";
+  const base = `${zig}|${join(lustOptCacheRoot(), "zig")}`;
+  // A persistent daemon inherits compiler overrides once. Reusing the previous
+  // command after a toolchain change can keep even a broken compiler in service.
+  const { LUST_CC, ZIG_LIB_DIR } = process.env;
+  return LUST_CC !== undefined || ZIG_LIB_DIR !== undefined ? JSON.stringify([base, LUST_CC, ZIG_LIB_DIR]) : base;
 }
 
 /** The warm-up's marker: one per lust and zig pair (their paths and sizes). */

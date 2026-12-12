@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { claimSlot, pidAlive, rootKey, rootState, slotDir, sweepStaleRoots, writeWhole } from "./recipe-root.ts";
+import { daemonEnvTag } from "./recipe-opt.ts";
 import { RecipeHost } from "./recipe.ts";
 
 // A child of the race below: wait for the start time, try to take the slot, say whether it did, and stay alive (a
@@ -47,6 +48,29 @@ const scratch = mkdtempSync(join(tmpdir(), "lime-recipe-root-test-"));
   check("no daemon environment keeps the key", key === rootKey("/opt/lust", "lust 0.2.0 (build aa)", libs, ""));
   check("a zig for the daemon gives another root", key !== rootKey("/opt/lust", "lust 0.2.0 (build aa)", libs, "/opt/zig/zig|/cache/zig"));
   check("another zig gives another", rootKey("/opt/lust", "lust 0.2.0 (build aa)", libs, "/opt/zig/zig|/cache/zig") !== rootKey("/opt/lust", "lust 0.2.0 (build aa)", libs, "/opt/zig2/zig|/cache/zig"));
+}
+
+// A changed compiler command or Zig installation must retire the old daemon.
+{
+  const before = { ...process.env };
+  try {
+    process.env.LIME_ZIG = process.execPath;
+    process.env.LIME_LUST_OPT = "now";
+    process.env.LUST_CC = "clang -O2";
+    const tag = daemonEnvTag("lust");
+    process.env.LUST_CC = "clang -O3";
+    const other = daemonEnvTag("lust");
+    check("different compiler flags get a fresh daemon", tag !== other);
+    process.env.ZIG_LIB_DIR = join(scratch, "other-lib");
+    check("different Zig libraries get a fresh daemon", other !== daemonEnvTag("lust"));
+    process.env.LIME_LUST_OPT = "0";
+    check("ordinary builds ignore compiler overrides", daemonEnvTag("lust") === "");
+  } finally {
+    for (const key of ["LIME_ZIG", "LIME_LUST_OPT", "LUST_CC", "ZIG_LIB_DIR"]) {
+      if (before[key] === undefined) delete process.env[key];
+      else process.env[key] = before[key];
+    }
+  }
 }
 
 // --- Holding a slot. The pids here are made up; `alive` says which of them run.
