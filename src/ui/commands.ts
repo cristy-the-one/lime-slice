@@ -254,7 +254,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "pose-animation-library", label: "Keep in library…", group: "Pose", target: '[data-pose-action="animation-library"]', keywords: "animation plugin" },
   { id: "tool-section", label: "Section", group: "Tools", keys: ["C"], when: ["prepare", "preview", "gcode"], target: '#toolRail [data-tool="section"]', keywords: "clip cut" },
   { id: "edit-supports", label: "Edit supports", group: "Tools", keys: ["E"], when: ["preview", "gcode"], target: '#toolRail [data-tool="supports"]', keywords: "tree branch delete prune regrow grow" },
-  { id: "paint-supports", label: "Paint supports", group: "Tools", keys: ["B"], when: "prepare", target: '#toolRail [data-tool="paint"]', keywords: "brush enforce block" },
+  { id: "paint-supports", label: "Paint supports", group: "Tools", keys: ["B"], when: ["prepare", "preview"], keywords: "brush enforce block erase" },
   { id: "paint-seam", label: "Paint seam", group: "Tools", keys: ["K"], when: "prepare", target: '#toolRail [data-tool="seam"]', keywords: "brush" },
   { id: "paint-reinforce", label: "Reinforce", group: "Tools", keys: ["N"], when: "prepare", target: '#toolRail [data-tool="reinforce"]', keywords: "brush infill solid density depth" },
   { id: "brush-smaller", label: "Smaller brush", group: "Tools", keys: ["["], when: "brush", repeat: true, show: "help" },
@@ -292,7 +292,7 @@ export const MOUSE_HINTS: { gesture: string; label: string; stages: readonly str
   { gesture: "Right-drag", label: "Move's right-drag turns the part in design space. X, Y or Z picks the axis; Esc cancels.", stages: ["Pose"] },
   { gesture: "Shift + drag", label: "Snap a move to 1 mm, a rotation to 15°", stages: ["Prepare", "Model", "Pose"] },
   { gesture: "Scroll a handle", label: "Nudge 0.1 mm, or 1° on a ring", stages: ["Prepare", "Model"] },
-  { gesture: "Alt/Shift + wheel", label: "Resize the paint brush", stages: ["Prepare"] },
+  { gesture: "Alt/Shift + wheel", label: "Resize the paint brush", stages: ["Prepare", "Preview"] },
   { gesture: "Shift+click", label: "Paint: a straight line from the last dab", stages: ["Prepare"] },
   { gesture: "Drag the plane", label: "Move the By region split", stages: ["Prepare", "Preview"] },
   { gesture: "2D: drag", label: "Pan the layer", stages: ["Preview"] },
@@ -337,7 +337,7 @@ const SCOPES: Record<KeyScope, (c: KeyContext) => boolean> = {
   preview: (c) => !c.helpOpen && c.stage === "preview" && c.hasResult,
   running: (c) => !c.helpOpen && c.running && !c.searching,
   searching: (c) => !c.helpOpen && c.searching,
-  brush: (c) => !c.helpOpen && c.stage === "prepare" && c.brushOn,
+  brush: (c) => !c.helpOpen && (c.stage === "prepare" || c.stage === "preview") && c.brushOn,
   find: (c) => !c.helpOpen && !c.inGcode && c.stage !== "model",
   model: (c) => !c.helpOpen && c.stage === "model" && !c.running && !c.searching && !c.sketchOpen,
   // Check's list is in Prepare. Shift+K opens it from Model and from Prepare, and a sketch keeps its own keys.
@@ -390,6 +390,8 @@ export function fires(command: CommandSpec, ev: KeyEventLike, ctx: KeyContext): 
   if (!command.keys) return false;
   if (command.layouts && !command.layouts.includes(ctx.layout)) return false;
   if (!scopeAllows(command, ctx)) return false;
+  // Brackets resize the brush in Preview. Arrow keys still step through layers.
+  if (ctx.brushOn && command.when === "preview" && (ev.key === "[" || ev.key === "]")) return false;
   if (ctx.typing && !command.typing) return false;
   if (ev.repeat && !command.repeat) return false;
   return command.keys.some((chord) => chordMatches(chord, ev));
@@ -534,7 +536,7 @@ const SCOPE_SHEET: Record<KeyScope, readonly string[]> = {
   "sketch-loft": ["Sketch"],
   prepare: ["Prepare"],
   objects: ["Prepare"],
-  brush: ["Prepare"],
+  brush: ["Prepare", "Preview"],
   preview: ["Preview"],
   find: ["Pose", "Prepare", "Preview", "G-code"],
 };

@@ -368,7 +368,7 @@ export const session = {
   slicedEdits: [] as readonly EditEntry[],
   /** The selected object's paint the request behind `state.result` carried. */
   slicedPaint: [] as readonly PaintDisk[],
-  paintUi: null as { refresh(): void; stop(): void; bind(): void } | null,
+  paintUi: null as { refresh(): void; stop(): void } | null,
   seamUi: null as { refresh(): void; stop(): void } | null,
   reinforceUi: null as { refresh(): void; stop(): void } | null,
   /** Pose and reply offset the buffers on screen were built from. */

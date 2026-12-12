@@ -524,6 +524,7 @@ export function scrub(next: number) {
 
 export function setView(mode: typeof state.viewMode, source: "user" | "auto" = "auto") {
   if (source === "user") session.previewViewChosen = mode;
+  if (mode === "flat") session.paintUi?.stop();
   state.viewMode = mode;
   const stage = document.querySelector("#stage")!;
   stage.classList.remove("mode-flat", "mode-split", "mode-solid");
@@ -560,8 +561,8 @@ export function setStage(stage: "prepare" | "preview" | "gcode" | "model" | "pos
   if (poseBody) poseBody.hidden = stage !== "pose";
   document.querySelector(".stage-tools")?.toggleAttribute("hidden", stage === "prepare" || stage === "model" || stage === "pose");
   if (stage === "pose") void import("./pose").then(({ showPose }) => { if (state.stage === "pose") showPose(); });
+  if (stage !== "preview") session.paintUi?.stop();
   if (stage !== "prepare") {
-    session.paintUi?.stop();
     session.seamUi?.stop();
     session.reinforceUi?.stop();
   }

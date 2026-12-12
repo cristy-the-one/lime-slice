@@ -6,7 +6,7 @@ import { autoSliceOff } from "./auto-slice";
 import { serveSliceJob } from "./serve-job";
 
 const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.json"), "utf8"));
-const shots = path.resolve("/opt/cursor/artifacts/numeric-controls");
+const shots = path.resolve("artifacts/numeric-controls");
 fs.mkdirSync(shots, { recursive: true });
 
 async function quiet(page: Page) {
@@ -50,7 +50,7 @@ test("brush radius is a number, and brackets and shift-wheel change it", async (
   const before = Number(await radius.inputValue());
   await page.keyboard.press("]");
   await expect.poll(() => radius.inputValue().then(Number)).toBeCloseTo(before + 0.5, 2);
-  await page.locator("#prepare").dispatchEvent("wheel", { deltaY: -80, shiftKey: true });
+  await page.locator("#view3d").dispatchEvent("wheel", { deltaY: -80, shiftKey: true });
   await expect.poll(() => radius.inputValue().then(Number)).toBeCloseTo(before + 1, 2);
   await page.screenshot({ path: path.join(shots, "brush.png") });
 });

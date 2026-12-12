@@ -183,6 +183,8 @@ function mountToolRail(hooks: ChromeHooks) {
   calibrate.id = "calibrateOpen";
   const calibrateSet = railSet("prepare", "Calibrate");
   calibrateSet.append(sep(), calibrate);
+  const contacts = railSet("preview", "Support paint");
+  contacts.id = "railContactPaint";
   const edits = railSet("preview gcode", "Edit");
   edits.append(sep(), caption("Edit"), supports);
 
@@ -204,7 +206,7 @@ function mountToolRail(hooks: ChromeHooks) {
   foot.append(leftToggle);
 
   const model = document.querySelector<HTMLElement>("#railModel");
-  rail.append(place, pose, look, bed, shared, between, paints, calibrateSet, edits, ...(model ? [model] : []), gizmoNudge(), foot);
+  rail.append(place, pose, look, bed, shared, between, paints, calibrateSet, contacts, edits, ...(model ? [model] : []), gizmoNudge(), foot);
   host?.prepend(rail);
   mountRovingFocus(rail);
   mountRailFolds(rail);

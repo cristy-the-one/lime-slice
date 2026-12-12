@@ -123,8 +123,9 @@ test("an Enforce disk turns on Painted only supports; a Block disk changes nothi
   // The view frames the new part before the clicks aim at its middle.
   await expect(page.locator("#prepare")).toHaveAttribute("data-framed", /\d/);
   await settled(page);
+  await page.locator("#tabPreview").click();
   await page.locator('#toolRail [data-tool="paint"]').click();
-  const canvas = page.locator("#prepare");
+  const canvas = page.locator("#view3d");
   const box = (await canvas.boundingBox())!;
   const at = { x: box.x + box.width / 2, y: box.y + box.height * 0.45 };
 

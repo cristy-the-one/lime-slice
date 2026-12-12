@@ -5,7 +5,7 @@ import { autoSliceOff } from "./auto-slice";
 import { expectSupports, setSupports } from "./supports";
 
 /**
- * Paint support blockers on the prepare mesh against a real engine, which serves stored
+ * Paint support blockers in 3D Preview against a real engine, which serves stored
  * recipes from its disk cache as the desktop app does:
  *   lime-slice serve --port 43218 --cache-dir <dir>
  *   LIME_EDIT_API=http://127.0.0.1:43218 npx playwright test support-paint
@@ -60,7 +60,7 @@ test("block paint on the ledge drops its supports, and undo brings them back", a
   const before = limbs(replies.at(-1));
   expect(before, "the ledge grows tree supports").toBeGreaterThan(0);
 
-  await page.getByRole("tab", { name: "Prepare", exact: true }).click();
+  await page.getByRole("tab", { name: "Preview", exact: true }).click();
   await page.keyboard.press("b");
   const bar = page.locator("#paintBar");
   await expect(bar).toBeVisible();
@@ -73,20 +73,23 @@ test("block paint on the ledge drops its supports, and undo brings them back", a
   // underside. Hits are bed millimetres, so the face is found from the hits themselves: the
   // ledge spans z 12 to 16 and its front is the lowest y there. A wide stage leaves that 1 mm
   // face only a few pixels tall, so a coarse pass finds the mesh and a tight pass covers it.
-  const canvas = page.locator("#prepare");
+  const canvas = page.locator("#view3d");
   const box = (await canvas.boundingBox())!;
   const sweep = async (x0: number, y0: number, x1: number, y1: number, cols: number, rows: number) => {
-    const found: { x: number; y: number; at: number[] }[] = [];
-    for (let row = 0; row <= rows; row++) {
-      for (let col = 0; col <= cols; col++) {
-        const x = x0 + ((x1 - x0) * col) / cols;
-        const y = y0 + ((y1 - y0) * row) / rows;
-        await page.mouse.move(x, y);
-        const hit = (await canvas.getAttribute("data-brush-hit")) ?? "";
-        if (hit) found.push({ x, y, at: hit.split(",").map(Number) });
+    // Batch the hover search in the page. The gesture below uses real pointer events.
+    return canvas.evaluate((el, { x0, y0, x1, y1, cols, rows }) => {
+      const found: { x: number; y: number; at: number[] }[] = [];
+      for (let row = 0; row <= rows; row++) {
+        for (let col = 0; col <= cols; col++) {
+          const x = x0 + ((x1 - x0) * col) / cols;
+          const y = y0 + ((y1 - y0) * row) / rows;
+          el.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y }));
+          const hit = el.getAttribute("data-brush-hit");
+          if (hit) found.push({ x, y, at: hit.split(",").map(Number) });
+        }
       }
-    }
-    return found;
+      return found;
+    }, { x0, y0, x1, y1, cols, rows });
   };
   const coarse = await sweep(box.x + 8, box.y + 8, box.x + box.width - 8, box.y + box.height - 8, 48, 36);
   const onLedge = (list: { at: number[] }[]) => list.filter((h) => h.at[2]! > 12.2 && h.at[2]! < 13.2);

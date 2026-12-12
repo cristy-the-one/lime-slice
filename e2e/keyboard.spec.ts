@@ -258,6 +258,7 @@ test("a tool key toggles its tool; Esc leaves it", async ({ page }) => {
   expect(Number(await radius.inputValue())).toBeCloseTo(before - 0.5, 3);
   await page.keyboard.press("Escape");
   await expect(page.locator("#paintBar")).toBeHidden();
+  await page.locator("#tabPrepare").click();
   await page.keyboard.press("k");
   await expect(page.locator("#seamBar")).toBeVisible();
   await page.keyboard.press("k");
