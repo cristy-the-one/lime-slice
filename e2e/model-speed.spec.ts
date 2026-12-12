@@ -689,10 +689,9 @@ test("@perf orbiting with the NURBS tool open on a 32 × 32 and a 64 × 64 grid 
     await expect(page.locator("#objectList .obj")).toHaveCount(2);
     await page.locator("#objectList .obj").nth(1).click();
     await page.locator("#tabModel").click();
-    if (!(await page.locator("#modelToolNurbs").isVisible())) {
-      await page.locator("#modelFeatureMore").click();
-      await page.locator("#modelFeatureMenu [data-tool=sculpt]").click();
-    } else await page.locator("#modelToolNurbs").click();
+    // This project opens a sheet. Wait for sheet mode instead of sampling the solid
+    // toolbar while the model loads and waiting on a Features button that disappears.
+    await page.locator("#modelToolNurbs").click();
     await expect(page.locator("#model")).toHaveAttribute("data-nurbs-grid", `${n}x${n}`);
     const handles = await page.locator("#modelNurbsOverlay [data-nurbs-iu]").count();
     const view = (await page.locator("#model").boundingBox())!;
