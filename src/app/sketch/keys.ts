@@ -83,6 +83,8 @@ function onSketchEscape(ev: KeyboardEvent): boolean {
     publish("open");
     return true;
   }
+  // A view mode. Esc leaves it before holes, a feature, or the drawing tool, so a stray O does not throw the work away.
+  if (S.editor.lookAround) return applyEditorKey("Escape", { ctrl: false, meta: false, shift: false });
   if (S.host.sketchHolesArmed()) {
     S.host.endSketchHoles();
     publish("open");

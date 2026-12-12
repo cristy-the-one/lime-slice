@@ -11,6 +11,7 @@ import { markBlocked, startActive, startWhy } from "./starts";
 import { type IconNode, PenLine, Square, Circle, Spline, Hexagon, RectangleHorizontal, createElement } from "lucide";
 import { keyOf, tipWithShortcut } from "../../ui/commands";
 import { EDIT_DEMO_LEAD, EDIT_DEMO_KINDS, DEMOS } from "../../sketch/demos";
+import { LOOK_AROUND_CHIP, LOOK_AROUND_HINT, lookHintPhase } from "../../sketch/hints";
 import { hasOpenEnds } from "../../sketch/edit";
 import { splineEndsClosed } from "../../sketch/model";
 import { type SketchTool, activeSketch, constrainChoices } from "../../sketch/session";
@@ -283,17 +284,34 @@ function makeTools(): Node[] {
   return out;
 }
 
+/** The full hint, then the small chip, while Look around is on. */
+function lookHint(): HTMLElement {
+  const node = document.createElement("p");
+  node.className = "sketch-look-hint";
+  node.dataset.sketchLookHint = "open";
+  node.setAttribute("role", "status");
+  node.dataset.tip = LOOK_AROUND_HINT;
+  const elapsed = S.lookHintAt > 0 ? performance.now() - S.lookHintAt : 0;
+  if (lookHintPhase(true, elapsed) === "chip") {
+    node.classList.add("is-chip");
+    node.dataset.sketchLookHint = "chip";
+    node.textContent = LOOK_AROUND_CHIP;
+  } else node.textContent = LOOK_AROUND_HINT;
+  return node;
+}
+
 function sketchFooter(): HTMLElement {
   const foot = document.createElement("div");
   foot.className = "sketch-foot";
   foot.dataset.sketchSection = "foot";
   const look = textButton(S.editor.lookAround ? "Lock view" : "Look around", { sketchLook: S.editor.lookAround ? "1" : "0" });
-  look.dataset.tip = tipWithShortcut(S.editor.lookAround ? "Lock the view for drawing" : "Look around the sketch", keyOf("sketch-look"));
+  look.dataset.tip = tipWithShortcut(S.editor.lookAround ? "Lock the view for drawing. Esc does this too." : "Look around the sketch", keyOf("sketch-look"));
+  const hint = S.editor.lookAround ? [lookHint()] : [];
   if (S.profile) {
     const use = textButton("Use profile", { sketchProfileUse: "" });
     use.classList.add("primary");
     use.dataset.tip = "Cut along this chain";
-    foot.append(look, textButton("Cancel", { sketchProfileCancel: "" }), use);
+    foot.append(...hint, look, textButton("Cancel", { sketchProfileCancel: "" }), use);
     return foot;
   }
   // P2: a demo is never kept. Its one way out puts the person's sketch back.
@@ -302,13 +320,13 @@ function sketchFooter(): HTMLElement {
     back.classList.add("primary");
     back.dataset.tip = "Close the demo and go back to your sketch, as you left it (Esc twice)";
     back.title = back.dataset.tip;
-    foot.append(look, back);
+    foot.append(...hint, look, back);
     return foot;
   }
   const finish = textButton("Finish sketch", { sketchFinish: "" });
   // L1: on the shape above, Back to loft is the one primary button; Finish does the same.
   if (!(S.gesture || S.revolve || S.loft || S.sweep) && !aboveOpen()) finish.classList.add("primary");
-  foot.append(look, finish);
+  foot.append(...hint, look, finish);
   return foot;
 }
 

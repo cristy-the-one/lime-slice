@@ -177,6 +177,21 @@ const choosing = beginChoose(sketchOff());
 eq("Esc leaves the chooser", sketchKey(choosing, "Escape", { ctrl: false, meta: false, shift: false })?.phase, "off");
 check("choosing says what to click", sketchReadout(choosing).includes("origin plane"));
 
+const mods = { ctrl: false, meta: false, shift: false };
+let drawing = click(enterSketch(sketchOff(), planeOf(xy)), [0, 0]);
+check("a line is in progress", drawing.tool === "line" && drawing.chain?.length === 1);
+const orbit = sketchKey(drawing, "o", mods)!;
+check("O turns Look around on and keeps the line", orbit.lookAround && orbit.tool === "line" && orbit.chain?.length === 1);
+check("the tool sentence stays available while looking around", sketchReadout(orbit).startsWith("Line."));
+const back = sketchKey(orbit, "Escape", mods)!;
+check("Esc leaves Look around before it cancels the line", !back.lookAround && back.tool === "line" && back.chain?.length === 1 && back.esc === 0);
+const cancelled = sketchKey(back, "Escape", mods)!;
+check("the next Esc ends the line, as it does without Look around", cancelled.chain == null && cancelled.tool === "line" && sketchReadout(cancelled).includes("Esc again"));
+const idle = sketchKey(enterSketch(sketchOff(), planeOf(xy)), "O", mods)!;
+const idleBack = sketchKey(idle, "Escape", mods)!;
+check("Esc on an idle tool leaves Look around and does not arm finish", !idleBack.lookAround && idleBack.tool === "line" && idleBack.esc === 0);
+check("the Esc after that asks to finish", sketchReadout(sketchKey(idleBack, "Escape", mods)!).includes("Esc again"));
+
 const referenced = withRefs(enterSketch(sketchOff(), planeOf(xy)), refs);
 const snapped = sketchPointer(referenced, { phase: "move", uv: [0.1, 0], sx: 0, sy: 0, shift: false, ctrl: false, alt: false }, { mmPerPx: 0.05, project: env.project });
 check("a reference vertex snaps", snapped.snap?.kind === "vertex" || snapped.snap?.kind === "endpoint" || snapped.snap?.kind === "edge-midpoint");

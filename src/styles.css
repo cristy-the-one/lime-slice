@@ -1112,6 +1112,42 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
 }
 .sketch-prompt[hidden] { display: none; }
 .sketch-prompt-text { flex: 1 1 auto; min-width: 0; }
+/* Look around: the same sentence as a sketch prompt, then a chip on the foot with Lock view. */
+.sketch-look-hint {
+  flex: 1 1 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-2);
+  line-height: 1.35;
+  overflow: hidden;
+  max-height: 5em;
+  transition: flex-basis 200ms ease, max-height 200ms ease, padding 200ms ease, border-radius 200ms ease, box-shadow 200ms ease, font-size 200ms ease;
+}
+.sketch-look-hint.is-chip {
+  flex: 0 1 auto;
+  align-self: center;
+  max-height: 20px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  box-shadow: none;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--accent-text);
+  font-size: var(--fs-1);
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sketch-look-hint { transition: none; }
+}
 /* --- S3 drawing tools. The menu is in the sketch card, so the Model toolbar stays one row at 1440 px. --- */
 .sketch-menu { position: relative; }
 .sketch-menu-list {

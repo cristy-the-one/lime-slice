@@ -6,6 +6,23 @@
 export const HINT_LIMIT = 80;
 export const TITLE_LIMIT = 40;
 
+/** Why Look around is on, and how to leave it. Shown in full, then as {@link LOOK_AROUND_CHIP}. */
+export const LOOK_AROUND_HINT = "Look around: orbit the view while you sketch. O or Esc goes back to drawing.";
+
+/** The sketch-card chip the hint shrinks to while Look around stays on. */
+export const LOOK_AROUND_CHIP = "Look around";
+
+/** How long the full hint stays before it shrinks to the chip. */
+export const LOOK_HINT_MS = 4000;
+
+export type LookHintPhase = "off" | "open" | "chip";
+
+/** `elapsedMs` is how long Look around has been on. Off wins, then the full hint, then the chip. */
+export function lookHintPhase(on: boolean, elapsedMs: number): LookHintPhase {
+  if (!on) return "off";
+  return elapsedMs < LOOK_HINT_MS ? "open" : "chip";
+}
+
 export interface StatusHint {
   id: string;
   /** Status bar. A feature title stays within {@link TITLE_LIMIT}. */
@@ -51,7 +68,7 @@ export const STATUS_HINTS: readonly StatusHint[] = [
   },
   { id: "choose", title: "Click a flat face, an origin plane, or the workplane.", steps: ["Esc cancels."] },
   { id: "pinned", title: "Sketch kept. A feature can use it.", steps: ["Discard drops the sketch."] },
-  { id: "look", title: "Look around is on. O locks the view.", steps: ["O locks the view for drawing."] },
+  { id: "look", title: LOOK_AROUND_HINT, steps: ["Drag to orbit the view.", "O or Esc goes back to drawing."] },
   { id: "line", title: "Line. Click points. Type a length and an angle.", steps: ["Double-click or Esc ends the line.", "Click the start point to close."] },
   { id: "rectangle", title: "Rectangle. Click two corners.", steps: ["Hold Ctrl to start from the centre.", "Type a width and a height."] },
   { id: "circle", title: "Circle. Click the centre. Type a diameter.", steps: ["Click the centre, then a point on the radius."] },

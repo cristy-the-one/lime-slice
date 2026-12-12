@@ -21,7 +21,7 @@ import { frameFromWorkplane, originFrame, planeOf, type SketchFrame, rayOnQuad, 
 import { gridLines } from "../../sketch/grid";
 import { projectReferences } from "../../sketch/refs";
 import { beginChoose, enterSketch, activeSketch, sketchBusy, canUndoSketch, canRedoSketch, sketchReadout, withRefs } from "../../sketch/session";
-import { fitStatus } from "../../sketch/hints";
+import { fitStatus, LOOK_AROUND_CHIP, LOOK_AROUND_HINT, LOOK_HINT_MS, lookHintPhase } from "../../sketch/hints";
 import { sharpCorners, axisCrossings, openEnds } from "../../sketch/reasons";
 import { workplaneOwn, workplaneOnFace, workplaneIn } from "../../workplane";
 import { sampleLoop } from "../../sketch/extrude";
@@ -125,6 +125,7 @@ export function publish(hudMode: "open" | "values" | "skip") {
   S.host.view.setSketchDim(sketchBusy(S.editor));
   if (S.editor.phase === "editing" && S.aimKey) S.host.view.setSketchLock(!S.editor.lookAround && !featureTilt());
   draw();
+  syncLookHint();
   paintCards();
   paintBox();
   paintDataset();
@@ -184,7 +185,46 @@ function paintReadout() {
   else if (S.gesture && S.editor.phase === "editing") S.host.readout(fitStatus(extrudeReadout()));
   else if (askOpen()) S.host.readout(DRILL_ALL_QUESTION);
   else if (S.faceForHoles) S.host.readout(FACE_FOR_HOLES);
+  else if (lookHintOpen()) S.host.readout(fitStatus(LOOK_AROUND_HINT));
   else S.host.readout(fitStatus(sketchReadout(S.editor)));
+}
+
+/** The full Look around sentence, until it has shrunk to the chip. A feature's own sentence stays. */
+function lookHintOpen(): boolean {
+  if (S.editor.phase !== "editing" || !S.editor.lookAround) return false;
+  const node = S.cards?.querySelector<HTMLElement>("[data-sketch-look-hint]");
+  if (node?.dataset.sketchLookHint === "chip") return false;
+  const elapsed = S.lookHintAt > 0 ? performance.now() - S.lookHintAt : 0;
+  return lookHintPhase(true, elapsed) === "open";
+}
+
+/** Start the hint when Look around turns on, and drop it when the mode ends. */
+function syncLookHint() {
+  const on = S.editor.phase === "editing" && S.editor.lookAround;
+  if (!on) {
+    if (S.lookHintTimer) window.clearTimeout(S.lookHintTimer);
+    S.lookHintTimer = 0;
+    S.lookHintAt = 0;
+    return;
+  }
+  if (S.lookHintAt !== 0) return;
+  S.lookHintAt = performance.now();
+  S.lookHintTimer = window.setTimeout(() => {
+    S.lookHintTimer = 0;
+    settleLookHint();
+  }, LOOK_HINT_MS);
+}
+
+/** The sentence becomes the chip, and the status line goes back to the tool. */
+function settleLookHint() {
+  if (S.editor.phase !== "editing" || !S.editor.lookAround) return;
+  const node = S.cards?.querySelector<HTMLElement>("[data-sketch-look-hint]");
+  if (node && node.dataset.sketchLookHint !== "chip") {
+    node.classList.add("is-chip");
+    node.dataset.sketchLookHint = "chip";
+    node.textContent = LOOK_AROUND_CHIP;
+  }
+  paintReadout();
 }
 
 function aim(frame: SketchFrame | null) {

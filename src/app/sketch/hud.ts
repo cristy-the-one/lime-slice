@@ -67,6 +67,12 @@ export function installHud(): void {
   });
   S.hud.onCancel(() => {
     if (S.applying || S.holding) return;
+    // The size box takes Esc before the app. Leave Look around before it cancels the line or the feature.
+    if (S.editor.lookAround) {
+      const next = sketchKey(S.editor, "Escape", { ctrl: false, meta: false, shift: false });
+      if (next) leaveEditing(next);
+      return;
+    }
     if (S.sweep) {
       escapeFeature(endSweep);
       return;

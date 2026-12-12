@@ -676,7 +676,11 @@ export function sketchKey(editor: SketchEditor, key: string, mods: { ctrl: boole
   if ((key === "x" || key === "X") && mods.shift) return withHelperLine(editor);
   if (key === "x" || key === "X") return constructionKey(editor);
   if (key === "Enter") return enterKey(editor);
-  if (key === "Escape") return onEsc(editor);
+  // Look around is a view mode. Esc leaves it before it ends a line, a box, or the selection.
+  if (key === "Escape") {
+    if (editor.lookAround) return withLook(editor, false);
+    return onEsc(editor);
+  }
   if (key === "Delete" || key === "Backspace") return deleteSelection(editor);
   return null;
 }
@@ -741,7 +745,7 @@ export function sketchReadout(editor: SketchEditor): string {
   const snap = editor.snap && editor.snap.kind !== "none" ? snapHint(editor.snap.kind) : "";
   const tail = snap ? ` ${snap}.` : "";
   if (editor.esc === 1 && !editor.chain && !editor.rect && !editor.draw.gesture) return `Esc again finishes the sketch.${tail}`;
-  if (editor.lookAround) return `Look around is on. O locks the view.${tail}`;
+  // Look around's explanation is LOOK_AROUND_HINT on the sketch card. This line stays the tool's.
   const refused = editor.draw.note ? ` ${editor.draw.note}` : "";
   if (editor.tool === "line" && editor.helperLine) {
     return `Helper line. ${keepsClause(editor) || "Click points. Lines drawn now are helper lines."}${refused}${tail}`;
