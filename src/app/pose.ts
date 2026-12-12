@@ -1294,7 +1294,7 @@ export function syncPose(): void {
   const clashing = lastClashes;
   const row = selected();
   const object = row && state.plate.objects.find((part) => part.id === row.member.object);
-  let gizmo: { pivot: Vec3; axes: Vec3[]; radius: number; slide?: boolean } | undefined;
+  let gizmo: { pivot: Vec3; axes: Vec3[]; radius: number; target?: string; slide?: boolean } | undefined;
   // A slide shows an arrow along its axis. A hinge shows its ring, a ball its three rings.
   if (tool === "turn" && (row?.member.parent || turnsOnPlate(row?.member)) && row?.member.joint && object && sceneShift) {
     const pose = modelPoseOf(object), joint = row.member.joint;
@@ -1302,7 +1302,8 @@ export function syncPose(): void {
     const slide = joint.kind === "slide";
     const axes: Vec3[] = joint.kind === "ball" ? [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((axis) => turnDir(pose, axis)) : [turnDir(pose, joint.axis)];
     const b = boundsOf(object.sourcePos);
-    gizmo = { pivot, axes, radius: Math.max(8, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 0.55), ...(slide ? { slide: true } : {}) };
+    const parent = state.plate.objects.find((item) => item.id === row.member.parent)?.name ?? "plate";
+    gizmo = { pivot, axes, target: slide ? undefined : `Rotate ${object.name} relative to ${parent}`, radius: Math.max(8, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 0.55), ...(slide ? { slide: true } : {}) };
   }
   const chain = poseChain(assemblies, state.plate.selectedId);
   const marks: { pivot: Vec3; axis?: Vec3; plant?: number }[] = [];

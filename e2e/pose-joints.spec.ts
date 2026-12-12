@@ -196,12 +196,18 @@ test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => 
   await panel.getByLabel("Joint kind").selectOption("ball");
   await panel.getByLabel("Cone °").fill("25"); await panel.getByLabel("Cone °").press("Tab");
   await expect(canvas).toHaveAttribute("data-turn-handles", /0:.* 1:.* 2:/);
+  const badges = page.locator("#poseBody .ring-badge");
+  await expect(badges).toHaveText(["X", "Y", "Z"]);
+  const caption = page.locator(".ring-caption");
+  await expect(caption).toContainText(/Rotate overhang_ledge\.stl.* relative to calibration_cube/);
   const handles = (await canvas.getAttribute("data-turn-handles"))!.split(" ");
   handle = numbers(handles.find((entry) => entry.startsWith("2:"))!.slice(2));
   centre = numbers(await canvas.getAttribute("data-turn-center"));
   x = handle[0] - centre[0]; y = handle[1] - centre[1];
   // Start away from the crossings with the other two rings.
   const qx = (x - y) / Math.sqrt(2), qy = (x + y) / Math.sqrt(2);
+  await page.mouse.move(centre[0] + qx, centre[1] + qy);
+  await expect(caption).toContainText("Local Z");
   const before = await downloadProject(page);
   await page.mouse.move(centre[0] + qx, centre[1] + qy); await page.mouse.down();
   await page.mouse.move(centre[0] - qy, centre[1] + qx, { steps: 12 }); await page.mouse.up();
@@ -210,6 +216,27 @@ test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => 
   const joint = after.assemblies[0]!.members.find((row) => row.object === knee)?.joint;
   expect(joint?.kind).toBe("ball");
   expect(joint?.kind === "ball" ? joint.cone : undefined).toBe(25);
+  // From Top the X ring is edge-on. Its labelled grip is still draggable.
+  const grip = await badges.first().boundingBox();
+  if (!grip) throw new Error("Missing X grip");
+  const cx = grip.x + grip.width / 2, cy = grip.y + grip.height / 2;
+  await page.mouse.move(cx, cy);
+  await expect(caption).toContainText("Local X");
+  await page.mouse.down();
+  await expect(canvas).toHaveAttribute("data-turn-active", "0");
+  await page.mouse.move(cx + 18, cy + 18, { steps: 4 });
+  await page.mouse.up();
+  const tilted = await downloadProject(page);
+  expect(tilted.objects.find((row) => row.id === knee)!.modelPose).not.toEqual(after.objects.find((row) => row.id === knee)!.modelPose);
+  await page.locator("[data-pose-view='iso']").click();
+  await settled(page);
+  const yGrip = await badges.nth(1).boundingBox();
+  if (!yGrip) throw new Error("Missing Y grip");
+  await page.mouse.move(yGrip.x + yGrip.width / 2, yGrip.y + yGrip.height / 2);
+  await expect(caption).toContainText("Local Y");
+  await expect(page.locator(".ring-axis")).toBeVisible();
+  await page.locator("[data-pose-tool='select']").click();
+  await expect(caption).toBeHidden();
 });
 
 

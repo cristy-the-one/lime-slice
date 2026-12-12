@@ -2,6 +2,12 @@
 
 In Pose, choose an animation and press Play. The controls appear under the scene for plugin clips, motion runs and Spin. Dragging the timeline pauses on the chosen frame. Space toggles playback when the scene has focus. Escape or Stop restores the original pose. Speed and Loop affect viewing only. Export has its own FPS and frame count.
 
+## Turning a joint
+
+Choose Turn on a ball joint. The red X, green Y and blue Z grips follow the selected part's local axes. Hover a grip to see the axis through the pivot and the direction to drag. The caption identifies the part and its parent. Drag along the ring or pull an edge-on grip along the arrows. Hold Shift to snap in five-degree steps. A hinge has a single H grip.
+
+![Top and isometric views with the Z and Y grips highlighted on the right](screenshots/pose-rotation.png)
+
 ## Focused measurements
 
 Local Node 24 medians in milliseconds. Sampling used 61 frames at 30 fps, two warm-ups and nine alternating trials. Complete sampled output matched the original.
