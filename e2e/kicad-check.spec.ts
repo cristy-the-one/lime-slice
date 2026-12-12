@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
+import { pluginProject } from "./plugin-fixture";
 import { plateClick } from "./plate-rows";
 
 /**
@@ -135,4 +136,33 @@ test("typed pads stand in for a file, and with nothing selected the controls say
   await expect(page.locator("#prepareKicadRun")).toHaveAttribute("data-tip", "Select a part or an assembly.");
   await expect(page.locator("#prepareKicadPick")).toHaveAttribute("aria-disabled", "true");
   await expect(page.locator("#prepareKicadList [data-kicad-check]")).toHaveCount(0);
+});
+
+test("a reopened project checks its saved footprint, supports comparisons and recovers after a bad file", async ({ page }) => {
+  const snapshot = "kicad_mod:\n" + fs.readFileSync(FOOTPRINT, "utf8");
+  await pluginProject(page, { after: [2], edit(doc) {
+    const node = doc.objects[0]!.modelTree.nodes.find(row => row.plugin)!;
+    (node.plugin as { params: Record<string, string> }).params.footprint = snapshot;
+  } });
+  await page.locator("#tabPrepare").click();
+  await openCheck(page);
+  const label = page.locator("#prepareKicadFile");
+  const reset = page.locator("#prepareKicadReset");
+  const note = page.locator("#prepareKicadNote");
+  await expect(label).toContainText("Saved");
+  await expect(note).toContainText("SW_Lime_4Lead");
+  await expect(page.locator("#prepareKicadPads")).toBeDisabled();
+  // This fixture is a box, so the four lands must not receive a passing verdict.
+  await expect(page.locator("#prepareKicad")).toHaveAttribute("data-passed", "false");
+  await page.locator("#prepareKicadInput").setInputFiles("mcp/fixtures/kicad/R_Lime_0603.kicad_mod");
+  await expect(label).toContainText("R_Lime_0603");
+  await page.locator("#prepareKicadInput").setInputFiles({ name: "broken.kicad_mod", mimeType: "text/plain", buffer: Buffer.from("broken") });
+  await expect(note).toContainText("not a KiCad footprint");
+  await expect(page.locator("#prepareKicad")).not.toHaveAttribute("data-passed");
+  await reset.click();
+  await expect(note).toContainText("SW_Lime_4Lead");
+  await reset.click();
+  await expect(page.locator("#prepareKicadPads")).toBeEnabled();
+  await reset.click();
+  await expect(label).toContainText("Saved");
 });

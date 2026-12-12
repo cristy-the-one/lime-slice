@@ -4,6 +4,7 @@
  */
 import { jumped, newTree, withChild, type ModelOp, type ModelTree, type PluginStamp } from "./model-tree.ts";
 import { loadedTree, readSavedTree, savedTree } from "./model-tree-file.ts";
+import { projectFootprint } from "./kicad-project.ts";
 import { markedRun, runEndingAt, runRedoFrom, runsOnPath, sameFingerprint, sameValues, stampedRunOf } from "./plugin-step.ts";
 import { readPlugins } from "./project.ts";
 import { RECIPE_API } from "./plugin-step.ts";
@@ -49,6 +50,11 @@ eq("redo from inside it does not", runRedoFrom(jumped(tree, 2)), null);
 const broken = withChild(jumped(tree, 2), 2, { id: 6, op: fuse(30), label: "side", fingerprint: fp });
 eq("a run whose chain was cut is no run", runEndingAt({ ...broken, nodes: new Map([...broken.nodes].filter(([id]) => id !== 3)) }, 4), null);
 eq("a run on the root (a part the plugin made) has no step before it", runEndingAt(markedRun(tree, [0, 1], "r0", stamp), 1)?.before, null);
+
+const stored = markedRun(tree, [2, 3, 4], "r1", { ...stamp, params: { footprint: "kicad_mod:\n(footprint Test)" } });
+eq("a later edit keeps the footprint", projectFootprint(stored), "(footprint Test)");
+eq("undo before the run drops its footprint", projectFootprint(jumped(stored, 1)), null);
+eq("a newer explicit source wins over the previous snapshot", projectFootprint(markedRun(stored, [5], "r2", { ...stamp, params: { footprint: "other.kicad_mod" } })), null);
 
 // Saved and read back: the stamp and the marks ride on the nodes; the engine's request never carries them.
 const body = savedTree(tree, 5, () => undefined);

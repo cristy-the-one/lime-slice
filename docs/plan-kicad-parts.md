@@ -1010,7 +1010,18 @@ approved it). A recipe asks for the footprint it is built for instead of taking 
 4. **Reproducibility.** The run's reply lists the files read as `footprints: {path: {sha256, bytes}}`. They are kept
    with the run (its row in the project's `rustRecipes`) and in the plugin stamp on its parts, which `recipe_run {keep}`
    promotes to the kept plugin; the plugin file itself carries no footprint, since the file is read again each run. A rerun or a rebuild that reads a changed file stands, with a warning that names both hashes.
-5. **The Plugins panel.** It reads no workspace file, as for `data`: `footprint` answers a `pads` param and refuses a
-   file with "The Plugins panel cannot read a footprint file yet: run this recipe over MCP (recipe_run), where the
-   workspace's .kicad_mod is read, or give it a pads param." A footprint picker for the panel, reusing the Prepare
-   KiCad section's "Footprint…" button, is the follow-up that completes the app's home.
+5. **The Plugins panel.** Each of the five built-in families accepts a local `.kicad_mod`. Its text is kept
+   in the run's footprint parameter, so a saved part rebuilds offline. The snapshot stays fixed when the
+   original file changes. Explicit workspace paths still require MCP. Recipes declaring typed pads retain
+   that option.
+
+## 21. Check the footprint kept with a part
+
+Model → Plugins (`model-plugins`) checks the posed parts on Preview and Apply. A failed check gives the first
+issue and leaves the decision to the user. Apply keeps its usual undo step. The check changes no geometry.
+
+Prepare → Check (`model-check`, Shift+K) reads the most recent footprint on the assembly root's active History
+path. Selecting a child checks the whole assembly. A picked file overrides the saved copy for comparison.
+**Clear file** enables typed pads. **Use saved** restores the snapshot. Neither action edits the project.
+The controls explain when no part or file is available. Changing to a different part clears the temporary
+comparison. An unreadable footprint clears the previous verdict.

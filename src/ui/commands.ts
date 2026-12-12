@@ -143,7 +143,7 @@ export const COMMANDS: CommandSpec[] = [
   // --- docs/plan-kicad-parts.md D7. No key: a rare act, and every letter near it is taken.
   { id: "model-set-origin", label: "Set origin", group: "Model", when: "model", target: "#modelToolOrigin", keywords: "origin frame zero datum move turn part frame kicad step export axes" },
   // Check's list is in Prepare. Shift+K opens it from Model and from Prepare. K in Prepare stays Paint seam.
-  { id: "model-check", label: "Check", group: "Tools", keys: ["Shift+K"], when: "model-prepare", keywords: "overhang ceiling island thin wall fit printability" },
+  { id: "model-check", label: "Check", group: "Tools", keys: ["Shift+K"], when: "model-prepare", keywords: "overhang ceiling island thin wall fit printability kicad footprint pads" },
   { id: "model-view", label: "View", group: "Model", when: "model", target: "#modelLookOpen", keywords: "section colour color bed look" },
   { id: "model-reset-view", label: "Reset view", group: "Model", keys: ["Home"], when: "model", target: "#modelResetView", keywords: "frame zoom fit camera" },
   { id: "model-frame-all", label: "Frame every object", group: "Model", keys: ["Shift+Home"], when: "model", keywords: "reset view zoom fit camera all" },

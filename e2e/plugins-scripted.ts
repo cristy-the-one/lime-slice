@@ -135,7 +135,7 @@ export async function scriptedRunner(page: Page, available = true) {
           return null;
         }
         if (command === "recipe_send") {
-          const msg = JSON.parse(String(args.line)) as { v?: number; ok?: boolean; error?: string; describe?: boolean; params?: { studs?: number; notches?: number }; context?: { object?: string } };
+          const msg = JSON.parse(String(args.line)) as { v?: number; ok?: boolean; error?: string; describe?: boolean; params?: { studs?: number; notches?: number; footprint?: string }; context?: { object?: string } };
           if (msg.v === 1 && msg.describe) {
             say({ describe: { param: { name: "studs", kind: "count", default: 3, min: 1, max: 10, label: "Studs" }, line: 5 } });
             say({ describe: { object: true } });
@@ -145,6 +145,8 @@ export async function scriptedRunner(page: Page, available = true) {
           if (msg.v === 1) {
             object = String(msg.context?.object ?? "");
             studs = Number(msg.params?.studs ?? msg.params?.notches ?? msg.params?.holes ?? 3);
+            // The KiCad fixture is a single box. It needs no legacy Boolean steps.
+            if (msg.params?.footprint) studs = 0;
             made = 0;
             // A recipe that reads data asks for it before anything else, as `s.data(name).unwrap()` does.
             if (dataName) {

@@ -58,6 +58,14 @@ function check(name: string, ok: boolean, detail: unknown = "") {
 const engine = loadEngineWorker(root);
 const session = new Session(engine);
 const call = async (name: string, args: unknown = {}) => (await session.call(name, args)) as Record<string, unknown>;
+// A cold compile can outlast the synchronous MCP reply window.
+async function runRecipe(args: { source: string; name: string }) {
+  let reply = await call("recipe_run", args);
+  for (let poll = 0; poll < 10 && reply.status === "running" && typeof reply.job === "string"; poll++) {
+    reply = await call("slice_wait", { job: reply.job, timeoutS: 30 });
+  }
+  return reply;
+}
 type Row = Record<string, unknown> & { ok?: unknown; text?: string };
 type Reply = Record<string, unknown> & { seating: Row; pads: Row; origin: Row; colours: Row; courtyard: Row; modelEntry: Row };
 const kicad = async (spec: Record<string, unknown> = { footprint }) => (await call("model_check", { object: "Body", kicad: spec })) as Reply;
@@ -186,11 +194,11 @@ if (!lust) {
     "}",
     "",
   ].join("\n");
-  const ran = await call("recipe_run", { source, name: "kicad_switch" });
+  const ran = await runRecipe({ source, name: "kicad_switch" });
   const report = (ran.kicad ?? {}) as Row;
   console.log(`recipe kicad: ${JSON.stringify(report.verdict ?? ran)}`);
   check("a recipe with //! kicad: ends with the check on what it built", ran.ok === true && report.passed === true && /^KiCad model \(SMD, footprint SW_Lime_4Lead\.kicad_mod\)/.test(String(report.verdict)), ran.ok === true ? report : ran);
-  const badHeader = await call("recipe_run", { source: source.replace("//! kicad: smd", "//! kicad: bga"), name: "kicad_switch_bad" });
+  const badHeader = await runRecipe({ source: source.replace("//! kicad: smd", "//! kicad: bga"), name: "kicad_switch_bad" });
   check("a //! kicad: word that is not smd or tht is said, and the run stands", badHeader.ok === true && /takes smd or tht/.test(String((badHeader.kicad as Row | undefined)?.reason)), badHeader.kicad ?? badHeader);
 }
 
