@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import { DIODE_SMD } from "../src/plugins/kicad-diode.ts";
 import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, type QfpSpec, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
 
 const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
@@ -160,6 +161,54 @@ await built("0603 resistor", { kind: "resistor", size: "0603", footprint: "R_Lim
 await built("1206 capacitor", { kind: "capacitor", size: "1206", footprint: "C_Lime_1206.kicad_mod" }, [3.2, 1.6, 1.6], 3);
 const inductor = writeChip("L_Lime_0805", 2, 1.25, 0.5);
 await built("0805 inductor", { kind: "inductor", size: "0805", footprint: inductor }, [2, 1.25, 0.5], 3);
+
+// Independent synthetic lands. Keep centers and widths separate from the recipe's dimension table.
+const diodeCases: [string, number, number, number, number, number, number][] = [
+  // size, pad X, length, width, overall span, body width, height
+  ["SOD-523", 0.75, 0.5, 0.45, 1.625, 0.8, 0.615],
+  ["SOD-323", 1.15, 0.65, 0.5, 2.5, 1.25, 0.95],
+  ["SOD-123", 1.7, 0.8, 0.85, 3.6, 1.6, 1.15],
+  ["SOD-123F", 1.6, 0.8, 0.85, 3.5, 1.6, 1.1],
+  ["SMA", 2.1, 1.6, 1.7, 5.105, 2.665, 2.135],
+  ["SMB", 2.2, 1.6, 2.35, 5.4, 3.62, 2.285],
+  ["SMC", 3.5, 1.7, 3.3, 7.94, 5.905, 2.34],
+];
+for (const [size, x, length, width, span, w, a] of diodeCases) {
+  const name = `D_Lime_${size}`;
+  const file = name + ".kicad_mod";
+  const cathode = size === "SMA" ? "C" : size === "SOD-123" ? "K" : "1";
+  const pads = (left: string, right: string) => `(footprint "${name}" (layer "F.Cu") (attr smd)
+    (pad "${right}" smd rect (at ${x} 0) (size ${length} ${width}) (layers "F.Cu"))
+    (pad "${left}" smd rect (at -${x} 0) (size ${length} ${width}) (layers "F.Cu")))`;
+  const params = { size, footprint: file };
+  if (cathode !== "1") {
+    writeFileSync(join(workspace, file), pads("A", cathode));
+    const bad = await call("recipe_run", { plugin: DIODE_SMD, params });
+    check(size + " rejects reversed polarity despite perfect geometric coverage", bad.ok === false && String(bad.reason).includes("polarity"), bad.reason);
+  }
+  if (size === "SMA") {
+    const tvs = await call("recipe_run", { plugin: DIODE_SMD, params: { ...params, bidirectional: true } });
+    const metrics = tvs.metrics as Record<string, unknown> | undefined;
+    check("reversed TVS has two leads and no cathode band", tvs.ok === true && (tvs.kicad as Report)?.passed === true
+      && metrics?.parts === 3 && !("cathode" in metrics), tvs.reason ?? metrics);
+    writeFileSync(join(workspace, file), pads("1", "A"));
+    const mixed = await call("recipe_run", { plugin: DIODE_SMD, params });
+    check("mixed labels cannot identify the cathode", mixed.ok === false && String(mixed.reason).includes("pad roles"), mixed.reason);
+  }
+  writeFileSync(join(workspace, file), pads(cathode, cathode === "1" ? "2" : "A"));
+  const ran = await call("recipe_run", { plugin: DIODE_SMD, params });
+  const report = ran.kicad as Report | undefined;
+  check(size + " passes the native KiCad check", ran.ok === true && report?.passed === true, report ?? ran.reason);
+  if (!ran.ok) continue;
+  const step = await call("export", { scope: "assembly", format: "step", assembly: ran.object, name: name + ".step" });
+  await exactTop(name, ran.object, step, a, "Cathode band");
+  // The export reply rounds each endpoint to hundredths of a millimetre.
+  const box = step.bboxMm as Box | undefined;
+  check(size + " STEP envelope including flush band", !!box && within(box.min, [-span / 2, -w / 2, 0], 0.005001)
+    && within(box.max, [span / 2, w / 2, a], 0.005001), box);
+}
+const noFile = await call("recipe_run", { plugin: DIODE_SMD, params: { size: "SOD-123" } });
+check("named diode builds without a footprint", noFile.ok === true, noFile.reason);
 
 /** A hand-made 8-lead DFN, the same fillet goals as mcp/fixtures/kicad/generate.mjs. Body 3 mm across by 2 mm along the rows. Not from a library. */
 function writeDfn(): string {
@@ -534,21 +583,27 @@ function writeSot(row: SotSpec, inset = 0, nudge = 0): string {
 }
 
 /** The export box is rounded to 0.01 mm. The body and the pin-1 dot are read from their solids, so 0.001 mm can see a dot stacked on the top. */
-async function exactTop(label: string, root: unknown, exported: Record<string, unknown>, wantTop: number) {
+async function exactTop(label: string, root: unknown, exported: Record<string, unknown>, wantTop: number, mark = "Pin 1 mark") {
   const saved = await call("project_save", { name: `${label}.lime` });
   const project = saved.ok === true ? JSON.parse(readFileSync(join(workspace, `${label}.lime`), "utf8")) as { objects?: { id?: string; frame?: string; modelPose?: { t?: number[] } }[] } : {};
   const poseOf = new Map((project.objects ?? []).map((obj) => [obj.id, obj]));
   const written = (Array.isArray(exported.parts) ? exported.parts : []) as { object?: string; name?: string }[];
   let top = Number.NEGATIVE_INFINITY;
+  let stripeOk = false;
   for (const part of written) {
-    if ((part.name !== "Body" && part.name !== "Pin 1 mark") || !part.object) continue;
+    if ((part.name !== "Body" && part.name !== mark) || !part.object) continue;
     const described = await call("model_describe", { object: part.object, limit: 0 });
     const local = (described.bounds as { max?: number[] } | undefined)?.max?.[2];
     if (typeof local !== "number") { top = Number.NaN; break; }
     const pose = poseOf.get(part.object);
     const lifted = described.frame === "part" ? (pose?.modelPose?.t?.[2] ?? 0) + local : local;
+    if (part.name === "Cathode band") {
+      const right = (described.bounds as Box).max[0]! + (described.frame === "part" ? (pose?.modelPose?.t?.[0] ?? 0) : 0);
+      stripeOk = right < 0 && Math.abs(lifted - wantTop) <= 0.001;
+    }
     top = Math.max(top, lifted);
   }
+  if (mark === "Cathode band") check(label + " stripe is flush and entirely on the cathode side", stripeOk);
   check(`${label}: the box top is A1 + A2 within 0.001 mm`, Number.isFinite(top) && Math.abs(top - wantTop) <= 0.001, { top, wantTop, export: exported.bboxMm });
   const overlap = await call("model_check", { object: root, interference: true, exact: true });
   const pairs = (overlap.pairs ?? []) as { names?: string[]; verdict?: string; nested?: boolean }[];

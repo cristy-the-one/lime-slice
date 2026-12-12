@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import { paramRows, type ParamRow } from "../src/recipe/provenance.ts";
 import { listLibrary, listShipped, parsePlugin, pluginText, readPlugin, shippedIdTaken, writePlugin } from "./plugins.ts";
 import { findLust, RecipeHost, type RecipeCallSite, type RecipeReply } from "./recipe.ts";
+import { DIODE_BODY, DIODE_SMD, DIODE_SPECS } from "../src/plugins/kicad-diode.ts";
 import { CHIP_INSET, CHIP_RC, CHIP_RC_REFUSED, CHIP_RC_SPECS, CHIP_TOP_COAT, KICAD_API, KICAD_SOURCES, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SHIPPED_PLUGINS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, qfnSpecLine, qfpSpecLine, soicSpecLine, sotSpecLine, type ChipSpec, type QfnSpec, type QfpSpec, type ShippedRecord, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -964,6 +965,45 @@ for (const [paramsOf, words, opts, outline] of qfpRefusals) {
   const a = await host.run(qfpBuilt.exe!, { params: paramsOf, context: { units: "mm" } }, qfpStub([]));
   const b = await host.run(qfpExe, { params: paramsOf, context: { units: "mm" } }, qfpStub([]));
   check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
+}
+
+const diode = await host.build(DIODE_SMD, DIODE_BODY, false);
+const diodeRust = join(dir, "diode.rs");
+const diodeExe = join(dir, "diode" + exe);
+writeFileSync(diodeRust, DIODE_BODY);
+const compiled = spawnSync("rustc", ["--edition", "2024", "-O", diodeRust, "--extern", `lime_recipe=${rlib}`, "-o", diodeExe], { encoding: "utf8" });
+check("Moulded diode compiles under both compilers", diode.ok && compiled.status === 0, [diode.diagnostics, diode.reason, compiled.stderr]);
+if (!diode.ok || compiled.status !== 0) finish();
+const desc = await host.run(diode.exe!, { describe: true, params: {}, context: { units: "mm" } }, stub([]));
+recorded[DIODE_SMD] = { sha256: sha(DIODE_BODY), params: (desc.described?.params ?? []).map(({ line: _line, ...param }) => param) };
+check("diode declares size and footprint", desc.ok && recorded[DIODE_SMD].params.length === 3, desc.reason);
+if (!record) {
+  const file = parsePlugin(SHIPPED_PLUGINS.find(text => text.includes("plugin: " + DIODE_SMD))!);
+  check("diode hash and parameters match", !("reason" in file) && file.matches && JSON.stringify(file.header.params) === JSON.stringify(recorded[DIODE_SMD].params));
+}
+for (const row of DIODE_SPECS) {
+  const input = { params: { size: row.size }, context: { units: "mm" } };
+  const a: string[] = [], b: string[] = [];
+  footprintMode = "good";
+  const first = await host.run(diode.exe!, input, stub(a));
+  const other = await host.run(diodeExe, input, stub(b));
+  check(row.size + " has identical geometry under Lust and rustc", first.ok && other.ok && a.length > 4 && JSON.stringify(a) === JSON.stringify(b), [first.reason, other.reason]);
+}
+for (const mode of ["right", "hole"] as const) {
+  footprintMode = mode;
+  const calls: string[] = [];
+  const result = await host.run(diode.exe!, { params: {}, context: { units: "mm" } }, stub(calls));
+  check(mode + " diode refused before making solids", !result.ok && !calls.some(line => line.includes("solid_new")) && String(result.reason).includes(mode === "right" ? "polarity" : "surface-mount"), result.reason);
+}
+
+{
+  const log: string[] = [], rustLog: string[] = [];
+  footprintMode = "right";
+  const input = { params: { bidirectional: true, size: "SMB" }, context: { units: "mm" } };
+  const a = await host.run(diode.exe!, input, stub(log));
+  const b = await host.run(diodeExe, input, stub(rustLog));
+  check("bidirectional TVS accepts reversed pads and makes no band", a.ok && b.ok && JSON.stringify(log) === JSON.stringify(rustLog)
+    && log.filter(line => line.includes("solid_new")).length === 3 && !log.some(line => line.includes("Cathode")), [a.reason, b.reason]);
 }
 
 if (record) {

@@ -18,6 +18,7 @@
 import { closeModelCard, modelCardOpen, openModelCard } from "./model-chrome";
 import { FOOTPRINT_MAX_BYTES, readFootprint } from "../kicad-footprint";
 import { EMBEDDED_FOOTPRINT } from "../recipe/footprint";
+import { DIODE_SMD } from "../plugins/kicad-diode";
 import { KICAD_SOURCES } from "../plugins/kicad-parts";
 import { pushToast } from "./toasts";
 import { askSheet, confirmSheet } from "./ask-sheet";
@@ -657,7 +658,10 @@ function runnable(plugin: PanelPlugin): string | null {
   const ro = readOnlyNote(plugin);
   if (ro) return ro;
   if (plugin.file.target === "object" && !host?.partName()) return REASON.needsPart;
-  if (usesFootprintPicker(plugin) && !String(values.get("footprint") ?? "").startsWith(EMBEDDED_FOOTPRINT)) return "Choose a .kicad_mod footprint first.";
+  if (usesFootprintPicker(plugin)) {
+    const file = String(values.get("footprint") ?? "");
+    if (!file.startsWith(EMBEDDED_FOOTPRINT) && (file || plugin.file.plugin !== DIODE_SMD)) return "Choose a .kicad_mod footprint first.";
+  }
   const problem = formProblem(plugin.file.params, Object.fromEntries(values));
   if (problem) return problem;
   return null;
@@ -701,10 +705,21 @@ function field(param: PluginParamInfo, editable: boolean): HTMLElement {
     const input = Object.assign(document.createElement("input"), { type: "file", accept: ".kicad_mod", disabled: ro });
     input.setAttribute("aria-label", "Choose KiCad footprint");
     input.className = "mh-plugin-control mh-footprint-file";
-    row.dataset.tip = "Choose a .kicad_mod file. A copy is saved with the part for offline rebuilds.";
+    const optional = current()?.file.plugin === DIODE_SMD;
+    row.dataset.tip = optional ? "Optional. Without a file, pad fit and polarity cannot be checked." : "Choose a .kicad_mod file. A copy is saved with the part for offline rebuilds.";
+    if (optional) name.textContent = "Footprint (optional)";
     if (typeof value === "string" && value.startsWith(EMBEDDED_FOOTPRINT)) {
       const parsed = readFootprint(value.slice(EMBEDDED_FOOTPRINT.length));
       if (!("reason" in parsed)) name.textContent = parsed.name || "Footprint loaded";
+      if (optional) {
+        const clear = button("pp-back", "Clear", "Build the diode without checking a footprint.");
+        clear.disabled = ro;
+        clear.onclick = (event) => {
+          event.preventDefault();
+          setPicked("footprint", "");
+        };
+        tail.append(clear);
+      }
     }
     input.onchange = async () => {
       const file = input.files?.[0];

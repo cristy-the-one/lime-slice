@@ -1233,5 +1233,40 @@
         ]
       }
     ]
+  },
+  "kicad-diode-smd": {
+    "sha256": "3544333c469251fa7974d01ab62563cee2f89247ad38b2e250ff66c678dadb1c",
+    "params": [
+      {
+        "name": "footprint",
+        "kind": "text",
+        "default": "",
+        "label": "Footprint",
+        "help": "Optional .kicad_mod, with 1, K or C on the left and 2 or A on the right."
+      },
+      {
+        "name": "size",
+        "kind": "choice",
+        "default": "SOD-123",
+        "label": "Package",
+        "help": "SMA, SMB and SMC are DO-214AC, AA and AB respectively. Dimensions use estimated drawing midpoints.",
+        "options": [
+          "SOD-523",
+          "SOD-323",
+          "SOD-123",
+          "SOD-123F",
+          "SMA",
+          "SMB",
+          "SMC"
+        ]
+      },
+      {
+        "name": "bidirectional",
+        "kind": "toggle",
+        "default": false,
+        "label": "Bidirectional TVS",
+        "help": "Unpolarised device: omit the cathode band."
+      }
+    ]
   }
 }
