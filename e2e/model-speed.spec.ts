@@ -5,6 +5,7 @@ import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type TreeMock } from "./model-tree-mock";
 import { plateClick } from "./plate-rows";
 import { unpackLime } from "./lime-file";
+import { encodeSolid } from "../src/model-reply";
 import { closeCracks } from "../src/mesh-check";
 
 type V = [number, number, number];
@@ -569,11 +570,40 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
   await page.locator("#modelFeatureMenu [data-tool=sculpt]").click();
   await page.locator("#modelNurbsNew").click();
   await expect(page.locator("#modelNurbsOverlay [data-nurbs-iu]")).toHaveCount(64);
+  await page.locator('#modelNurbsOverlay [data-nurbs-iu="3"][data-nurbs-iv="3"]').click();
   const axis = page.locator("#modelNurbsOverlay [data-cv-axis=z]");
   await expect(axis).toBeVisible();
   const box = (await axis.boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
+  // The mock sheet only uses the four corners. Moving an interior pole leaves its
+  // encoded reply unchanged. Serve it in-page so two Playwright route round trips
+  // per release don't charge the browser for the test runner's scheduling delay.
+  const initial = tree.of("open").map((r) => r.feature as { kind: string; poles: V[][] } | undefined)
+    .find((f) => f?.kind === "nurbsSurface")!.poles;
+  const sheet = sheetOver(initial);
+  const reply = { id: 0, ...encodeSolid(sheet), fingerprint: { volumeMm3: 0, faces: 1, edges: 4 } };
+  await page.evaluate(({ initial, reply }) => {
+    const original = window.fetch;
+    const corners = (p: V[][]) => JSON.stringify([p[0]![0], p[0]![7], p[7]![0], p[7]![7]]);
+    let last = JSON.stringify(initial);
+    const canvas = document.querySelector<HTMLCanvasElement>("#model")!;
+    let opens = 0;
+    window.fetch = async (url, init) => {
+      if (String(url).endsWith("/api/model/tree") && typeof init?.body === "string") {
+        const request = JSON.parse(init.body);
+        if (request.call === "close") return Response.json({ ok: true });
+        if (request.call === "open" && request.feature?.kind === "nurbsSurface") {
+          const poles: V[][] = request.feature.poles;
+          const next = JSON.stringify(poles);
+          if (next !== last && corners(poles) === corners(initial)) canvas.dataset.editCount = String(++opens);
+          last = next;
+          return Response.json(reply);
+        }
+      }
+      return original(url, init);
+    };
+  }, { initial, reply });
   // Record every frame from here on, and the preview updates among them.
   await page.evaluate(() => {
     const w = window as unknown as { __frames: number[]; __recording: boolean; __updates: number };
@@ -606,8 +636,7 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
   // Read while the drag is still on: the preview shows only until the kernel's answer is taken.
   const density = await page.locator("#model").getAttribute("data-nurbs-density");
   // The first sample is the full drag above. Measure four more real edits on the same axis,
-  // alternating direction to keep the handle on screen. Even the mock goes out to Playwright
-  // for close and open, so a single scheduling pause on the shared runner can dominate one edit.
+  // alternating direction to keep the handle on screen.
   const commits: number[] = [];
   for (let i = 0; i < 5; i++) {
     if (i > 0) {
@@ -618,7 +647,6 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
       await page.mouse.down();
       await page.mouse.move(cx, cy + (i % 2 ? 24 : -24), { steps: 4 });
     }
-    const opens = tree.of("open").length;
     await page.evaluate(() => {
       const canvas = document.querySelector<HTMLCanvasElement>("#model")!;
       const before = Number(canvas.dataset.nurbsBuilt ?? 0);
@@ -637,7 +665,7 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
     await page.mouse.up();
     const sample = await page.waitForFunction(() => (window as unknown as { __commitMs?: number }).__commitMs ?? 0, undefined, { timeout: 5000 });
     commits.push(await sample.jsonValue());
-    expect(tree.of("open").length, "each release rebuilt the surface").toBeGreaterThan(opens);
+    expect(await page.locator("#model").getAttribute("data-edit-count"), "each release moved an interior pole").toBe(String(i + 1));
   }
   const commitMs = medianOf(commits);
   const sorted = [...frames.frames].sort((a, b) => a - b);
