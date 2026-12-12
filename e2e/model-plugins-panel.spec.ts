@@ -476,4 +476,13 @@ test("built-in KiCad plugins accept a local footprint before preview", async ({ 
   await picker.setInputFiles("mcp/fixtures/kicad/QFN_Lime_16_3x3_EP.kicad_mod");
   await expect(card(page).locator(".mh-plugin-name").filter({ hasText: "QFN_Lime" })).toBeVisible();
   await expect(preview).toBeEnabled();
+  // The scripted runner makes a box. A failed geometry check must be visible and advisory.
+  await preview.click();
+  await expect(readout(page)).toContainText("KiCad check failed for QFN_Lime");
+  await expect(readout(page)).toContainText("Nothing is kept");
+  await page.locator("#modelApply").click();
+  await expect(readout(page)).toContainText("Applied");
+  await expect(readout(page)).toContainText("KiCad check failed");
+  await expect(readout(page)).not.toContainText("kicad_mod:");
+  await expect(readout(page)).not.toContainText("(footprint");
 });
