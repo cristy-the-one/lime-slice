@@ -26,6 +26,7 @@
  * "The plate has no resin printer, so the build direction is the part as it sits, +Z.", "Build direction is the
  * one given, in the plate frame, turned into the wall's frame.", "Venting was skipped: …", or a sentence that is
  * one of the notes just deleted. Filament, moulded, and a resin reply with no vents get no allowance.
+ * Two panel plans now skip redundant solves. The exact counts are pinned below.
  * The log prints the allowed keys for every fixture. Everything else is compared field by field.
  */
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
@@ -236,6 +237,14 @@ for (const wall of walls) {
       console.log(`plan-refs: ${name} ribs.events abeb0353 ${JSON.stringify(refEvents)}`);
       const live = stripClock(reply);
       const stored = stripClock(ref);
+      // A protected end without a replacement no longer needs a removal solve.
+      // Keep the historical capture intact and compare the new counters exactly.
+      if (name === "panel-filament" || name === "panel-moulded") {
+        const stats = (stored.plan as Reply).stats as Reply;
+        const expected = name === "panel-filament" ? 133 : 53;
+        console.log(`plan-refs: ${name} expected plan.stats.solves ${stats.solves} -> ${expected}`);
+        stats.solves = expected;
+      }
       if (process === "resin" && !ventsNonEmpty(stored)) {
         const refused = allowResinVents(name, live, stored);
         if (refused) found.push(refused);
