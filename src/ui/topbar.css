@@ -105,7 +105,14 @@
   font: var(--fs-1) var(--font-mono);
   opacity: 0.6;
 }
-.title-tabs .btn.mode[aria-pressed="true"]::after { opacity: 0.75; }
+.title-tabs .btn.mode[aria-pressed="true"]::after { opacity: 0.85; }
+.modes.title-tabs .btn.mode[aria-selected="true"],
+.modes.title-tabs .btn.mode[aria-selected="true"]:hover {
+  color: var(--accent-text);
+  background: var(--selection);
+  box-shadow: inset 0 0 0 1px var(--selection-edge);
+}
+.title-tabs .btn.mode:focus-visible { outline-offset: 0; }
 /* Design, then print. A mark only: it is not a control, and the arrow keys skip it. */
 .title-tabs .stage-split {
   flex: 0 0 1px;

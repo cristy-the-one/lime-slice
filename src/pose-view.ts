@@ -8,6 +8,7 @@
  * The view draws and picks. It changes nothing: what a click selects is the app's call (`src/app/pose.ts`).
  */
 import * as THREE from "three";
+import { rotationRings } from "./pose-rings";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
@@ -43,7 +44,7 @@ export interface PoseScene extends PoseLooks {
   partColors?: ReadonlyMap<string, string>;
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
   background?: string;
-  gizmo?: { pivot: [number, number, number]; axes: [number, number, number][]; radius: number; slide?: boolean };
+  gizmo?: { pivot: [number, number, number]; axes: [number, number, number][]; radius: number; target?: string; slide?: boolean };
   /** `plant` is a Reach plant mark. A click on it removes that plant; it is not a joint mark. */
   marks?: { pivot: [number, number, number]; axis?: [number, number, number]; plant?: number }[];
   /** Per-length spring meshes kept in a small LRU cache across drags and animation frames instead of disposed each tick. */
@@ -267,12 +268,12 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const markLine = new THREE.LineBasicMaterial({ color: hexToThree(colors.pose), depthTest: false });
   const markBall = new THREE.MeshBasicMaterial({ color: hexToThree(colors.pose), depthTest: false });
   const markSphere = new THREE.SphereGeometry(1.5, 10, 8);
-  const ringMaterial = new THREE.MeshBasicMaterial({ color: hexToThree(colors.pose), transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide });
+  const rings = rotationRings(canvas, camera, kick);
   // The slide arrow uses its own material so a hover can light it without recolouring a hinge's ring.
   const slideMaterial = new THREE.MeshBasicMaterial({ color: hexToThree(colors.pose), transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide });
   const slidePickMaterial = new THREE.MeshBasicMaterial({ visible: false, depthTest: false, side: THREE.DoubleSide });
   let slideHot = false;
-  /** The same hot colour a ring takes when the pointer is on it: white, and fully opaque. */
+  /** The slide turns white and opaque on hover. */
   function paintSlide(hot: boolean): void {
     const color = hexToThree(hot ? colors.gizmoHot : colors.pose);
     if (slideHot === hot && slideMaterial.color.getHex() === color && slideMaterial.opacity === (hot ? 1 : 0.85)) return;
@@ -282,7 +283,6 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (!reachEnabled) canvas.style.cursor = hot ? "grab" : "";
     kick();
   }
-  let ringGeometry: THREE.TorusGeometry | null = null;
   let arrowGeometries: THREE.BufferGeometry[] = [];
 
   function geometryOf(positions: Float32Array, keep = false) {
@@ -352,7 +352,10 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     canvas.dataset.plateCreased = String(creasedParts);
   }
 
+  let sampledFrame = false;
+  let capturing = false;
   function setScene(next: PoseScene) {
+    sampledFrame = next.colors !== undefined;
     const wanted = new Set(next.parts.map((part) => part.positions));
     // Another file was opened: the camera still looks at where the last one stood, and a small part is out of view.
     if (framed && shown.size > 0 && wanted.size > 0 && ![...wanted].some((positions) => shown.has(positions))) framed = false;
@@ -520,8 +523,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       }
     }
     gizmos.clear();
-    ringGeometry?.dispose();
-    ringGeometry = null;
+    rings.reset(next.gizmo?.target ?? "", selectedBox);
     for (const geometry of arrowGeometries) geometry.dispose();
     arrowGeometries = [];
     if (next.gizmo) {
@@ -577,16 +579,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         place(new THREE.Mesh(headGeo, slideMaterial), -(half - headLen / 2), back);
         place(new THREE.Mesh(pickGeo, slidePickMaterial), 0, quat);
       } else {
-        ringGeometry = new THREE.TorusGeometry(radius, Math.max(0.45, radius * 0.035), 8, 96);
-        axes.forEach((axis, index) => {
-          const ring = new THREE.Mesh(ringGeometry!, ringMaterial);
-          ring.position.copy(at);
-          ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...axis).normalize());
-          ring.userData.axis = index;
-          ring.userData.direction = new THREE.Vector3(...axis).normalize();
-          ring.renderOrder = 10;
-          gizmos.add(ring);
-        });
+        for (const axis of axes) {
+          gizmos.add(rings.add(new THREE.Vector3(...axis).normalize(), at, radius, colors, axes.length === 3));
+        }
       }
       gizmos.updateMatrixWorld(true);
     }
@@ -658,11 +653,11 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   let still = 0;
   function kick() {
     still = 0;
-    if (running) return;
+    if (running || capturing) return;
     running = true;
     let last = performance.now();
     const loop = () => {
-      if (canvas.closest("[hidden]") != null) {
+      if (capturing || canvas.closest("[hidden]") != null) {
         running = false;
         return;
       }
@@ -676,6 +671,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       }
       const moved = glide(now);
       viewHelper.center.copy(controls.target);
+      rings.resize();
       renderer.render(scene, camera);
       selection.paint(renderer, camera);
       outline.paint(renderer, camera);
@@ -759,7 +755,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       } else delete canvas.dataset.projected;
       if (gizmos.children.length) {
         const rect = canvas.getBoundingClientRect();
-        const radius = ringGeometry?.parameters.radius ?? 0;
+        rings.project(rect);
         const origin = (gizmos.children[0]!.userData.pivot as THREE.Vector3 | undefined)?.clone() ?? gizmos.children[0]!.position.clone();
         const centre = origin.project(camera);
         canvas.dataset.turnCenter = `${(rect.left + (centre.x + 1) * rect.width / 2).toFixed(1)},${(rect.top + (1 - centre.y) * rect.height / 2).toFixed(1)}`;
@@ -768,7 +764,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           const axis = ring.userData.axis as number;
           if (handles.has(axis)) continue;
           const tip = ring.userData.tip as THREE.Vector3 | undefined;
-          const at = (tip ? tip.clone() : ring.localToWorld(new THREE.Vector3(radius, 0, 0))).project(camera);
+          const at = (tip ? tip.clone() : ring.localToWorld(new THREE.Vector3(1, 0, 0))).project(camera);
           handles.set(axis, `${axis}:${(rect.left + (at.x + 1) * rect.width / 2).toFixed(1)},${(rect.top + (1 - at.y) * rect.height / 2).toFixed(1)}`);
         }
         canvas.dataset.turnHandles = [...handles.values()].join(" ");
@@ -776,7 +772,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       } else { delete canvas.dataset.turnHandles; delete canvas.dataset.turnCenter; delete canvas.dataset.turnKind; }
       renderViewHelper(renderer, viewHelper);
       still = moved || viewHelper.animating ? 0 : still + 1;
-      if (still > STILL_FRAMES) {
+      // Each new sample kicks the renderer. With a stationary camera a second
+      // identical draw would only spend GPU time between samples.
+      if (still > (sampledFrame && !lookFrom ? 0 : STILL_FRAMES)) {
         running = false;
         return;
       }
@@ -907,7 +905,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   // A click picks; a drag orbits. The press position tells them apart.
   const raycaster = new THREE.Raycaster();
   let press: { x: number; y: number; id: number } | null = null;
-  let turnDrag: { pointer: number; axis: number; normal: THREE.Vector3; pivot: THREE.Vector3; from: THREE.Vector3; previous: number; total: number; emitted: number; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number } | null = null;
+  let turnDrag: { pointer: number; axis: number; normal: THREE.Vector3; pivot: THREE.Vector3; from: THREE.Vector3; previous: number; total: number; emitted: number; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number; edge?: { x: number; y: number; tangent: THREE.Vector2 } } | null = null;
   /** A plane that contains `axis` and faces the camera, so a drag along the arrow reads as millimetres. */
   const slidePlane = (axis: THREE.Vector3): THREE.Vector3 => {
     const view = camera.getWorldDirection(new THREE.Vector3());
@@ -925,9 +923,10 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   canvas.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0 || !turnCb || !gizmos.children.length) return;
     rayAt(ev.clientX, ev.clientY);
-    const hit = raycaster.intersectObjects(gizmos.children, false)[0];
-    if (!hit) return;
-    const ring = hit.object;
+    const ring = gizmos.children[0]?.userData.slide
+      ? raycaster.intersectObjects(gizmos.children, false)[0]?.object
+      : rings.pick(ev.clientX, ev.clientY);
+    if (!ring) return;
     const direction = (ring.userData.direction as THREE.Vector3).clone();
     const pivot = ring.userData.slide ? (ring.userData.pivot as THREE.Vector3).clone() : ring.position.clone();
     if (ring.userData.slide) {
@@ -936,9 +935,23 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       if (!point) return;
       turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal, pivot, from: new THREE.Vector3(), previous: 0, total: 0, emitted: 0, slide: true, axisDir: direction, startAlong: point.sub(pivot).dot(direction) };
     } else {
-      const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(direction, pivot), new THREE.Vector3());
-      if (!point || point.distanceToSquared(pivot) < 1e-12) return;
-      turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal: direction, pivot, from: point.sub(pivot).normalize(), previous: 0, total: 0, emitted: 0 };
+      const eye = camera.position.clone().sub(pivot).normalize();
+      const drag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal: direction, pivot, previous: 0, total: 0, emitted: 0 };
+      if (Math.abs(direction.dot(eye)) < 0.15) {
+        // Edge-on, intersecting the ring plane is unstable. Follow the projected
+        // tangent of the near arc, scaled in screen pixels per radian.
+        const rect = canvas.getBoundingClientRect();
+        const centre = pivot.clone().project(camera);
+        const tip = direction.clone().cross(eye).normalize().multiplyScalar(ring.scale.x).add(pivot).project(camera);
+        const tangent = new THREE.Vector2((tip.x - centre.x) * rect.width / 2, (centre.y - tip.y) * rect.height / 2);
+        if (tangent.lengthSq() < 1) return;
+        turnDrag = { ...drag, from: eye, edge: { x: ev.clientX, y: ev.clientY, tangent } };
+      } else {
+        const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(direction, pivot), new THREE.Vector3());
+        if (!point || point.distanceToSquared(pivot) < 1e-12) return;
+        turnDrag = { ...drag, from: point.sub(pivot).normalize() };
+      }
+      rings.highlight(drag.axis, true);
     }
     controls.enabled = false;
     canvas.setPointerCapture(ev.pointerId);
@@ -961,8 +974,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       ev.stopImmediatePropagation();
       return;
     }
-    const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(turnDrag.normal, turnDrag.pivot), new THREE.Vector3());
-    if (point && point.distanceToSquared(turnDrag.pivot) > 1e-12) {
+    const edge = turnDrag.edge;
+    if (edge) {
+      const travel = new THREE.Vector2(ev.clientX - edge.x, ev.clientY - edge.y);
+      turnDrag.total = THREE.MathUtils.radToDeg(travel.dot(edge.tangent) / edge.tangent.lengthSq());
+    } else {
+      const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(turnDrag.normal, turnDrag.pivot), new THREE.Vector3());
+      if (!point || point.distanceToSquared(turnDrag.pivot) <= 1e-12) return;
       const to = point.sub(turnDrag.pivot).normalize();
       const raw = Math.atan2(turnDrag.normal.dot(new THREE.Vector3().crossVectors(turnDrag.from, to)), turnDrag.from.dot(to)) * 180 / Math.PI;
       let step = raw - turnDrag.previous;
@@ -970,9 +988,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       if (step < -180) step += 360;
       turnDrag.previous = raw;
       turnDrag.total += step;
-      const target = ev.shiftKey ? Math.round(turnDrag.total / 5) * 5 : turnDrag.total;
-      if (Math.abs(target - turnDrag.emitted) > 1e-8) { turnDrag.emitted = target; turnCb?.({ phase: "change", axis: turnDrag.axis, delta: target }); }
     }
+    const target = ev.shiftKey ? Math.round(turnDrag.total / 5) * 5 : turnDrag.total;
+    if (Math.abs(target - turnDrag.emitted) > 1e-8) { turnDrag.emitted = target; turnCb?.({ phase: "change", axis: turnDrag.axis, delta: target }); }
     ev.preventDefault();
     ev.stopImmediatePropagation();
   }, true);
@@ -988,6 +1006,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       rayAt(ev.clientX, ev.clientY);
       paintSlide(!!raycaster.intersectObjects(gizmos.children, false)[0]?.object.userData.slide);
     }
+    if (!wasSlide) rings.highlight(-1);
     turnCb?.({ phase: "end", axis });
     ev.preventDefault();
     ev.stopImmediatePropagation();
@@ -995,12 +1014,20 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   canvas.addEventListener("pointerup", endTurn, true);
   canvas.addEventListener("pointercancel", endTurn, true);
   canvas.addEventListener("pointermove", (ev) => {
+    if (!turnDrag && gizmos.children.length && !gizmos.children[0]!.userData.slide) {
+      const ring = ev.buttons ? undefined : rings.pick(ev.clientX, ev.clientY);
+      rings.highlight(ring?.userData.axis ?? -1);
+      return;
+    }
     if (turnDrag || !gizmos.children.some((child) => child.userData.slide)) {
       if (!turnDrag && slideHot) paintSlide(false);
       return;
     }
     rayAt(ev.clientX, ev.clientY);
     paintSlide(!!raycaster.intersectObjects(gizmos.children, false)[0]?.object.userData.slide);
+  });
+  canvas.addEventListener("pointerleave", () => {
+    if (!turnDrag && canvas.dataset.turnHover !== undefined) rings.highlight(-1);
   });
   let reachDrag: { pointer: number; plane: THREE.Plane } | null = null;
   canvas.addEventListener("pointerdown", (ev) => {
@@ -1086,6 +1113,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const hover = mountHover({
     canvas,
     pick(x, y) {
+      if (turnDrag || rings.pick(x, y)) return null;
       rayAt(x, y);
       const hit = raycaster.intersectObjects(group.children, false).find((row) => hitObjectId(row) !== null);
       const id = hitObjectId(hit);
@@ -1114,7 +1142,6 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     paintGlass(glassMaterials.clash, colors.amber);
     for (const entry of ownMaterials.values()) paintOwn(entry);
     outline.recolor();
-    ringMaterial.color.setHex(hexToThree(colors.pose));
     slideMaterial.color.setHex(hexToThree(slideHot ? colors.gizmoHot : colors.pose));
     markLine.color.setHex(hexToThree(colors.pose));
     markBall.color.setHex(hexToThree(colors.pose));
@@ -1156,6 +1183,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const pixels = document.createElement("canvas"); pixels.width = size; pixels.height = size;
       const context = pixels.getContext("2d", { willReadFrequently: true });
       if (!context) { offscreen.dispose(); throw new Error("Could not create an animation canvas."); }
+      // The modal export renders this same scene through its fixed camera.
+      // Keep the viewport on the chosen pose until capture ends.
+      capturing = true;
       return {
         async frame(format) {
           offscreen.setClearColor(clearColor(), 1);
@@ -1170,7 +1200,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           for (let i = 0; i < size * size; i++) { rgb[i * 3] = rgba[i * 4]!; rgb[i * 3 + 1] = rgba[i * 4 + 1]!; rgb[i * 3 + 2] = rgba[i * 4 + 2]!; }
           return rgb;
         },
-        dispose() { offscreen.dispose(); offscreen.forceContextLoss(); },
+        dispose() { capturing = false; kick(); offscreen.dispose(); offscreen.forceContextLoss(); },
       };
     },
     onPick(cb) {

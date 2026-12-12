@@ -173,6 +173,16 @@ const cube = new Float32Array([0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 5]);
 eq("posed bounds of a box turned a quarter", posedBounds(cube, turned), { min: [80, -20, 7], max: [100, -10, 12] });
 check("posed bounds are kept for the same solid and pose", posedBounds(cube, turned) === posedBounds(cube, turned));
 const skewBox = posedBounds(cube, skew)!;
+{
+  const corners = Array.from({ length: 8 }, (_, i) => [i & 1 ? 10 : 0, i & 2 ? 20 : 0, i & 4 ? 5 : 0]);
+  const projected = corners.map((corner) => applyPose(skew, corner));
+  const expected = {
+    min: [0, 1, 2].map((axis) => Math.min(...projected.map((q) => q[axis]!))),
+    max: [0, 1, 2].map((axis) => Math.max(...projected.map((q) => q[axis]!))),
+  };
+  eq("a rotated box matches the eight projected corners", boxUnder({ min: [0, 0, 0], max: [10, 20, 5] }, skew), expected);
+  eq("a rotating mesh has exact bounds", posedBounds(new Float32Array(corners.flat()), skew), expected);
+}
 const shiftedBox = posedBounds(cube, movedPose(skew, [5, -2, 1]))!;
 const fresh = posedBounds(new Float32Array(cube), movedPose(skew, [5, -2, 1]))!;
 check("a pose that only moved shifts the kept box", nearVec([...shiftedBox.min, ...shiftedBox.max], [skewBox.min[0] + 5, skewBox.min[1] - 2, skewBox.min[2] + 1, skewBox.max[0] + 5, skewBox.max[1] - 2, skewBox.max[2] + 1], 1e-9));

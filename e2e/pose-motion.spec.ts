@@ -85,12 +85,16 @@ test("Run an escapement in Pose: progress and Cancel, then the answers in senten
   await expect(report).toContainText("the drive gives 26.18 µJ");
   await expect(report).toContainText("the answer depends on friction the app does not know");
   await expect(report).toContainText("Left out:");
-  await expect(section.locator("[data-pose-action='motion-play']")).toHaveText("Pause");
-  const count = section.locator("[data-pose-animation-count]");
+  await expect(page.locator("#poseBody [data-pose-action='motion-play']")).toHaveText("Pause");
+  const count = page.locator("#poseBody [data-pose-animation-count]");
   // 20 s at 10 frames a second: frame times are the sampler's (200 frames over [0, 20], or 201 at k/10 once that rule lands).
   await expect(count).toContainText(/\/ 20[01]$/);
   const first = await count.textContent();
   await expect.poll(async () => await count.textContent(), { timeout: 10_000 }).not.toBe(first);
+  const player = page.locator("#poseBody .pose-transport");
+  await player.getByRole("button", { name: "Pause" }).click();
+  await player.getByRole("button", { name: "Play" }).click();
+  await expect(player.getByRole("button", { name: "Pause" })).toBeVisible();
   await section.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(shots, "run-report.png") });
   await page.locator("#posePanel").screenshot({ path: path.join(shots, "run-panel.png") });

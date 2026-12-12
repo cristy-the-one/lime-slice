@@ -111,6 +111,7 @@ html:not(.layout-compact) .model-dock > [data-pane] {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface-1);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
 }
 html:not(.layout-compact) .model-dock > [data-pane][data-pane-open] {
@@ -161,7 +162,9 @@ html:not(.layout-compact) .model-dock :is([data-pane-head], .model-panel-head)::
   border-radius: 2px;
   background: var(--pane-hue);
 }
-html:not(.layout-compact) .model-dock [data-pane-head]:hover { background: var(--surface-2); }
+html:not(.layout-compact) .model-dock :is([data-pane-head], .model-panel-head) { background: var(--card-head); }
+html:not(.layout-compact) .model-dock [data-pane-head]:hover { background: var(--surface-3); }
+html:not(.layout-compact) .model-dock [data-pane-head]:focus-visible { outline-offset: -2px; }
 .pane-chev { flex: 0 0 auto; margin-left: auto; color: var(--text-faint); transition: transform var(--dur) var(--ease); }
 [data-pane-head][aria-expanded="false"] .pane-chev { transform: rotate(-90deg); }
 html:not(.layout-compact) .model-dock > [data-pane][data-pane-open] :is(.model-params-head, .model-history-toggle) { border-bottom: 1px solid var(--line); }

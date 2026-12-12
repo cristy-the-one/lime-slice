@@ -64,6 +64,12 @@
   --z-menu: 10;
   /* Pressed fill for ghost and row controls; `.btn` darkens to surface-0. */
   --press: color-mix(in srgb, var(--surface-0) 55%, var(--surface-3));
+  /* The selected stage, rail tools and phone tabs share one treatment. */
+  --selection: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
+  --selection-edge: color-mix(in srgb, var(--accent-text) 48%, var(--border));
+  --card-head: color-mix(in srgb, var(--surface-2) 75%, var(--surface-1));
+  --card-shadow: 0 2px 5px color-mix(in srgb, #000 14%, transparent);
+  --control-sheen: inset 0 1px color-mix(in srgb, #fff 7%, transparent);
   --shadow-pop: 0 8px 24px color-mix(in srgb, #000 28%, transparent);
   --shadow-modal: 0 16px 40px color-mix(in srgb, #000 45%, transparent);
 
@@ -136,6 +142,8 @@
   --brand-flesh: #a3e635;
   --brand-pith: #f7fee7;
   color-scheme: light;
+  --card-shadow: 0 2px 5px color-mix(in srgb, #182840 7%, transparent);
+  --control-sheen: inset 0 1px #fff;
   --surface-0: #f3f5f8;
   --surface-1: #ffffff;
   --surface-2: #eef1f5;

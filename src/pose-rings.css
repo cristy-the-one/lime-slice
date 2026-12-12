@@ -1,0 +1,56 @@
+.pose-rings { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.pose-rings .ring-caption {
+  inset: auto auto 15px 50%;
+  transform: translateX(-50%);
+  display: block;
+  max-width: calc(100% - 32px);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 7px 12px;
+  color: var(--on-stage);
+  font-size: var(--fs-2);
+}
+.ring-badge {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 2px solid currentColor;
+  background: var(--stage-chip);
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  font: 700 14px/22px var(--font-mono);
+  text-align: center;
+  box-shadow: 0 0 0 2px #0b0d11b3, 0 2px 6px #0008;
+}
+.ring-badge.hot { background: #080b0f; box-shadow: 0 0 0 2px white, 0 2px 8px #0009; }
+.ring-badge.muted { opacity: .48; }
+.ring-badge.hot::before, .ring-badge.hot::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 9px;
+  height: 9px;
+  border-top: 3px solid white;
+  border-right: 3px solid white;
+  transform: translate(-50%, -50%) rotate(var(--tangent)) translateX(24px) rotate(45deg);
+  filter: drop-shadow(0 1px 2px #000);
+}
+.ring-badge.hot::after { transform: translate(-50%, -50%) rotate(var(--tangent)) translateX(-24px) rotate(225deg); }
+.ring-axis {
+  position: absolute;
+  border-top: 2px dashed currentColor;
+  filter: drop-shadow(0 1px 2px #000);
+}
+.ring-axis::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -1px;
+  transform: translate(-50%, -50%);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid white;
+  background: currentColor;
+}

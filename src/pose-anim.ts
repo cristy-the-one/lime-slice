@@ -151,23 +151,24 @@ function resolveAim(member: Member, aim: Aim, driven: string | null = null): Val
 }
 
 function atTime(points: Point[], time: number, activeTime: (time: number) => number): Value {
-  let before = points[0]!;
-  for (let i = 1; i < points.length; i++) {
-    const after = points[i]!;
-    if (time < after.time) {
-      const from = activeTime(before.until), to = activeTime(after.time);
-      if (time <= before.until || to <= from) return before.value;
-      let f = Math.max(0, Math.min(1, (activeTime(time) - from) / (to - from)));
-      if (after.ease === "inOut") f = f * f * (3 - 2 * f);
-      if (after.value.kind === "reach" && before.value.kind !== "reach") return { ...after.value, blend: f, segment: after.key };
-      if (before.value.kind === "angle" && after.value.kind === "angle") return { kind: "angle", value: lerp(before.value.value, after.value.value, f) };
-      if (before.value.kind === "travel" && after.value.kind === "travel") return { kind: "travel", value: lerp(before.value.value, after.value.value, f) };
-      if (before.value.kind === "rotation" && after.value.kind === "rotation") return { kind: "rotation", value: slerp(before.value.value, after.value.value, f) };
-      if (before.value.kind === "reach" && after.value.kind === "reach") return { kind: "reach", at: pointLerp(before.value.at, after.value.at, f), to: pointLerp(before.value.to, after.value.to, f), ...(after.value.from ? { from: after.value.from } : {}) };
-      return before.value;
-    }
-    before = after;
+  // Upper bound: an exact key belongs to the interval beginning at it.
+  let lo = 1, hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (time < points[mid]!.time) hi = mid;
+    else lo = mid + 1;
   }
+  const before = points[lo - 1]!, after = points[lo];
+  if (!after) return before.value;
+  const from = activeTime(before.until), to = activeTime(after.time);
+  if (time <= before.until || to <= from) return before.value;
+  let f = Math.max(0, Math.min(1, (activeTime(time) - from) / (to - from)));
+  if (after.ease === "inOut") f = f * f * (3 - 2 * f);
+  if (after.value.kind === "reach" && before.value.kind !== "reach") return { ...after.value, blend: f, segment: after.key };
+  if (before.value.kind === "angle" && after.value.kind === "angle") return { kind: "angle", value: lerp(before.value.value, after.value.value, f) };
+  if (before.value.kind === "travel" && after.value.kind === "travel") return { kind: "travel", value: lerp(before.value.value, after.value.value, f) };
+  if (before.value.kind === "rotation" && after.value.kind === "rotation") return { kind: "rotation", value: slerp(before.value.value, after.value.value, f) };
+  if (before.value.kind === "reach" && after.value.kind === "reach") return { kind: "reach", at: pointLerp(before.value.at, after.value.at, f), to: pointLerp(before.value.to, after.value.to, f), ...(after.value.from ? { from: after.value.from } : {}) };
   return before.value;
 }
 
@@ -300,7 +301,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const issues: AnimationIssue[] = [], warnings: AnimationWarning[] = [];
   const rig = animationRig(original, parts), partById = new Map(parts.map((part) => [part.object, part]));
   const members = new Map(original.members.map((member) => [member.object, member]));
-  const tracks = new Map<string, Point[]>();
+  const keyed = new Map<string, Map<number, Point>>();
   const colorEvents: { time: number; id: string; color: string }[] = [];
   const colorKeys = new Set<string>();
   const addColors = (raw: Record<string, string>, time: number, line?: number) => {
@@ -328,11 +329,19 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const root = original.members.filter((member) => member.parent === null);
   if (root.length !== 1 || !poseOf(root[0]!.object)) issues.push({ reason: "The assembly needs one fixed root with a model pose." });
   if (original.members.some((member) => !partById.get(member.object)?.name.trim())) issues.push({ reason: "Every assembly member needs a part name." });
+  // Part coordinates are fixed while sampling. The centre, frame envelope
+  // and interference check can all use one scan of each source mesh.
+  const boxes = new Map<Float32Array, Bounds>();
+  const partBox = (positions: Float32Array) => {
+    let box = boxes.get(positions);
+    if (!box) { box = boundsOf(positions); boxes.set(positions, box); }
+    return box;
+  };
   const partCentre = (id: string): Vec3 | undefined => {
     const part = partById.get(id);
     if (part?.centre && finiteVec(part.centre)) return part.centre;
     if (!part?.positions?.length) return undefined;
-    const box = boundsOf(part.positions);
+    const box = partBox(part.positions);
     return box.min.map((v, i) => (v + box.max[i]!) / 2) as Vec3;
   };
   let end = 0;
@@ -394,11 +403,10 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
             if (agreement < 1 - 1e-8) { issue(`${row.name}: the requested rotation exceeds the ball's cone limit.`); continue; }
           }
         }
-        const track = tracks.get(row.object) ?? [];
-        const duplicate = track.findIndex((point) => point.time === key.t);
-        if (duplicate >= 0) { warnings.push({ ...(key.line !== undefined ? { line: key.line } : {}), reason: `${row.name} is set twice at ${key.t}; the later key wins.` }); track.splice(duplicate, 1); }
-        track.push({ time: key.t, until: key.t + (key.hold ?? 0), ease: key.ease ?? "linear", value, key: index });
-        tracks.set(row.object, track);
+        const track = keyed.get(row.object) ?? new Map<number, Point>();
+        if (track.has(key.t)) warnings.push({ ...(key.line !== undefined ? { line: key.line } : {}), reason: `${row.name} is set twice at ${key.t}; the later key wins.` });
+        track.set(key.t, { time: key.t, until: key.t + (key.hold ?? 0), ease: key.ease ?? "linear", value, key: index });
+        keyed.set(row.object, track);
       }
     }
   });
@@ -415,8 +423,16 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   }
   const activeTime = (time: number) => time - mergedHolds.reduce((sum, hold) => sum + Math.max(0, Math.min(time, hold.end) - hold.start), 0);
   const initialPoses = solveAssembly(original, poseOf).poses;
-  for (const [id, points] of tracks) {
-    points.sort((a, b) => a.time - b.time);
+  const tracks = new Map<string, Point[]>();
+  const reachKeys = new Map<number, { id: string; key: number; reach: Extract<Value, { kind: "reach" }> }[]>();
+  for (const [id, byTime] of keyed) {
+    const points = [...byTime.values()].sort((a, b) => a.time - b.time);
+    tracks.set(id, points);
+    for (const point of points) if (point.value.kind === "reach") {
+      const row = reachKeys.get(point.time) ?? [];
+      row.push({ id, key: point.key, reach: point.value });
+      reachKeys.set(point.time, row);
+    }
     const member = members.get(id)!;
     for (let i = 1; i < points.length; i++) if (points[i - 1]!.until > points[i]!.time) issues.push({ ...(keys[points[i - 1]!.key]?.line !== undefined ? { line: keys[points[i - 1]!.key]!.line } : {}), reason: `${rig.find((row) => row.object === id)!.name}: a hold extends past the next key.` });
     if (points[0]!.time > 0) {
@@ -425,6 +441,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       points.unshift({ time: 0, until: 0, ease: "linear", value: initial, key: -1 });
     }
   }
+  keyed.clear();
   const tracked = [...tracks.keys()];
   for (let i = 0; i < tracked.length; i++) {
     const train = trainOf(original, tracked[i]!);
@@ -456,7 +473,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   colorEvents.sort((a, b) => a.time - b.time);
   const colors = new Map<string, string>();
   let colorIndex = 0;
-  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: boundsOf(part.positions) }] : []; });
+  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: partBox(part.positions) }] : []; });
   const centre = partCentre;
   const checkPairs = options.interference !== false;
   const skipped = "pairs" in ignore ? ignore : { pairs: [], names: [] };
@@ -471,7 +488,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   let lastSprings: SolvedSpring[] = original.springs?.length ? solveSprings(original, poseOf, (id) => partById.get(id)?.spring ?? null).springs : [];
   // The 1-based frame a time falls on, or the first frame after it when it is a key's time between frames.
   const frameAt = (time: number) => { const at = frameTimesNow.findIndex((t) => t >= time - 1e-9); return (at < 0 ? frameTimesNow.length - 1 : at) + 1; };
-  const crossings = checkPairs ? crossingCheck(original, poseOf, parts, options.toleranceMm ?? MESH_TOLERANCE_MM, skipped.pairs) : null;
+  const crossings = checkPairs ? crossingCheck(original, poseOf, parts, partBox, options.toleranceMm ?? MESH_TOLERANCE_MM, skipped.pairs) : null;
   // Solve at key times too: a key between exported frames must report its own target, not a later sample.
   const frameNumbers = new Map(frameTimesNow.map((time, frame) => [time, frame]));
   const times = [...new Set([...frameTimesNow, ...keys.map((key) => key.t)])].sort((a, b) => a - b);
@@ -686,14 +703,12 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       }
     }
     const poses = solveAssembly(assembly, poseOf).poses;
-    for (const [id, points] of tracks) for (const point of points) {
-      if (point.key < 0 || point.value.kind !== "reach" || point.time !== time) continue;
-      // A const keeps the reach narrowing: a later call would otherwise widen point.value back to Value.
-      const reach = point.value;
+    const goalsNow = reachKeys.get(time) ?? [];
+    for (const { id, key: index, reach } of goalsNow) {
       const pose = poses.get(id); if (!pose) continue;
       const actual = applyPose(pose, reach.at), target = reach.to;
       const distance = Math.hypot(...actual.map((value, i) => value - target[i]!));
-      const key = keys[point.key]!;
+      const key = keys[index]!;
       key.reached = (key.reached ?? true) && distance <= 0.05;
       key.distanceMm = Math.max(key.distanceMm ?? 0, distance);
       if (distance > 0.05) {
@@ -712,10 +727,9 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     if (reaches.length > 0 || plants.length > 0 || (original.closures?.length ?? 0) > 0) {
       const goalReaches: { member: string; at: Vec3; to: Vec3 }[] = [];
       const goalKeys = new Set<number>();
-      for (const [id, points] of tracks) for (const point of points) {
-        if (point.value.kind !== "reach" || point.time !== time || point.key < 0) continue;
-        goalReaches.push({ member: id, at: point.value.at, to: point.value.to });
-        goalKeys.add(point.key);
+      for (const { id, key, reach } of goalsNow) {
+        goalReaches.push({ member: id, at: reach.at, to: reach.to });
+        goalKeys.add(key);
       }
       if (goalReaches.length || plants.length || original.closures?.length) {
         const goals = frameGoals(assembly, poses, goalReaches, plants, rigName);
@@ -742,7 +756,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       }
     }
     // The assembly is replaced, never written to, from one time to the next, so a frame can hold it as it is.
-    frames.push({ time, assembly, poses: new Map(poses), colors: new Map(colors), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
+    frames.push({ time, assembly, poses, colors: new Map(colors), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
     yield { frame: frames.length, count };
   }
   const springSummaries: AnimationSpringSummary[] = [];
@@ -785,7 +799,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
  * frame. Frames where they have moved and still cross are counted as crossings. The pairs in `ignore` (member handles)
  * are never tested: the caller named them as fits that overlap by design.
  */
-function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly AnimationPart[], tolerance: number, ignore: readonly [string, string][] = []) {
+function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly AnimationPart[], partBox: (positions: Float32Array) => Bounds, tolerance: number, ignore: readonly [string, string][] = []) {
   const skip = new Set(ignore.map((pair) => [...pair].sort().join("\u0000")));
   const rig = animationRig(original, parts), partById = new Map(parts.map((part) => [part.object, part]));
   // A seated spring and the parts its seats are on touch by construction: its ground end rests on the seat face, and a
@@ -805,7 +819,7 @@ function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly Anima
     seatEnd.set(`${row.spring}\u0000${row.from.member}`, "from");
     seatEnd.set(`${row.spring}\u0000${row.to.member}`, "to");
   }
-  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: boundsOf(part.positions), spring: part.spring ?? null }] : []; });
+  const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: partBox(part.positions), spring: part.spring ?? null }] : []; });
   const nameOf = (id: string) => rig.find((row) => row.object === id)!.name;
   // A seated spring is checked at each frame's length (docs/plan-spring.md §4). Its box is worked out from its numbers
   // (a cylinder of its outside diameter and that length), and its mesh, the cheaper drag mesh, is made only when that box
@@ -848,8 +862,11 @@ function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly Anima
         return pose ? boxUnder(boxAt(part, springLengths?.get(part.id)), pose) : null;
       });
       for (let i = 0; i < usable.length; i++) for (let j = i + 1; j < usable.length; j++) {
-        const a = usable[i]!, b = usable[j]!, pa = poses.get(a.id), pb = poses.get(b.id), ba = frameBoxes[i], bb = frameBoxes[j];
-        if (!pa || !pb || !ba || !bb || ba.min.some((v, axis) => v > bb.max[axis]! || bb.min[axis]! > ba.max[axis]!)) continue;
+        const ba = frameBoxes[i], bb = frameBoxes[j];
+        if (!ba || !bb || ba.min[0] > bb.max[0] || bb.min[0] > ba.max[0]
+          || ba.min[1] > bb.max[1] || bb.min[1] > ba.max[1]
+          || ba.min[2] > bb.max[2] || bb.min[2] > ba.max[2]) continue;
+        const a = usable[i]!, b = usable[j]!, pa = poses.get(a.id)!, pb = poses.get(b.id)!;
         if (skip.size && skip.has([a.id, b.id].sort().join("\u0000"))) continue;
         // A seat part that stays within its end slab of the spring (its box, in the spring's frame, at or beyond that end
         // less the seat depth) can only touch the ground end: the pair is clear without meshing the spring.

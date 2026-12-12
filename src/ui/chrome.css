@@ -31,7 +31,7 @@
   width: 48px;
   min-height: 0;
   padding: var(--space-2) 0;
-  background: var(--surface-1);
+  background: linear-gradient(to right, var(--card-head), var(--surface-1));
   border-right: 1px solid var(--border);
   overflow-x: hidden;
   overflow-y: auto;
@@ -64,7 +64,7 @@
   width: 36px;
   height: 32px;
   padding: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-dim);
@@ -85,9 +85,14 @@
 }
 .tool-rail button[aria-pressed="true"],
 .tool-rail button[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  background: var(--selection);
   color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  border-color: var(--selection-edge);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.tool-rail button:focus-visible {
+  outline-color: var(--focus);
+  outline-offset: -2px;
 }
 .tool-rail .rail-sep {
   flex: 0 0 auto;
