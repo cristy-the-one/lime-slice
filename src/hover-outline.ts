@@ -33,6 +33,15 @@ varying vec2 vUv;
 void main() {
   float centre = texture2D(mask, vUv).r;
   float lo = centre, hi = centre;
+  #ifdef SELECTION
+  // The persistent contour uses eight directions and a dark outside keyline.
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.78539816;
+    float m = texture2D(mask, vUv + vec2(cos(a), sin(a)) * texel * radius).r;
+    lo = min(lo, m);
+    hi = max(hi, m);
+  }
+  #else
   for (int i = 0; i < 16; i++) {
     float a = float(i) * 0.39269908;
     vec2 d = vec2(cos(a), sin(a)) * texel * radius;
@@ -43,12 +52,16 @@ void main() {
     lo = min(lo, m2);
     hi = max(hi, m2);
   }
+  #endif
   if (hi < 0.5 || lo > 0.5) discard;
   gl_FragColor = vec4(tint, 1.0);
+  #ifdef SELECTION
+  if (centre < 0.5) gl_FragColor.rgb = vec3(0.005, 0.022, 0.043);
+  #endif
   #include <colorspace_fragment>
 }`;
 
-export function createHoverOutline(_scene: THREE.Scene, _canvas: HTMLCanvasElement, color: string): HoverOutline {
+export function createHoverOutline(_scene: THREE.Scene, _canvas: HTMLCanvasElement, color: string, selection = false): HoverOutline {
   const target = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
   const maskScene = new THREE.Scene();
   const maskMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, depthTest: false });
@@ -61,6 +74,7 @@ export function createHoverOutline(_scene: THREE.Scene, _canvas: HTMLCanvasEleme
 
   const pass = new THREE.ShaderMaterial({
     uniforms: { mask: { value: target.texture }, texel: { value: new THREE.Vector2(1, 1) }, radius: { value: WIDTH_PX }, tint: { value: new THREE.Color(hexToThree(color)) } },
+    defines: selection ? { SELECTION: 1 } : {},
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     depthTest: false,
@@ -81,7 +95,7 @@ export function createHoverOutline(_scene: THREE.Scene, _canvas: HTMLCanvasEleme
         geometry.setAttribute("position", new THREE.BufferAttribute(hit.positions, 3));
         held.set(hit.positions, geometry);
         for (const [positions, old] of held) {
-          if (held.size <= KEPT) break;
+          if (held.size <= (selection ? 1 : KEPT)) break;
           if (old !== geometry) { old.dispose(); held.delete(positions); }
         }
       }
@@ -104,7 +118,7 @@ export function createHoverOutline(_scene: THREE.Scene, _canvas: HTMLCanvasEleme
       const size = renderer.getDrawingBufferSize(new THREE.Vector2());
       if (target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
       (pass.uniforms.texel!.value as THREE.Vector2).set(1 / size.x, 1 / size.y);
-      pass.uniforms.radius!.value = (WIDTH_PX / 2) * renderer.getPixelRatio();
+      pass.uniforms.radius!.value = (selection ? 2.5 : WIDTH_PX / 2) * renderer.getPixelRatio();
       const before = renderer.getRenderTarget();
       const clear = renderer.getClearColor(new THREE.Color());
       const clearAlpha = renderer.getClearAlpha();

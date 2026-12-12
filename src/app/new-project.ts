@@ -167,6 +167,7 @@ export function blankProject() {
   session.slicedEdits = [];
   session.slicedPaint = [];
   session.slicedBed = null;
+  session.slicedSolids = [];
   session.sliceHold = null;
   session.slicedObjects = null;
   session.fingerSource = null;

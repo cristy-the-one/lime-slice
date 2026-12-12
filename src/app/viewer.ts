@@ -1306,6 +1306,7 @@ function placedBuffers(geom: PreviewGeometry, result: SliceResponse) {
     centerX: (mesh.min[0] + mesh.max[0]) / 2,
     centerY: (mesh.min[1] + mesh.max[1]) / 2,
     frame: session.resultFrame,
+    solids: session.slicedSolids,
   };
 }
 
@@ -1337,7 +1338,7 @@ export async function showEarly(id: number, read: () => Promise<string | null>) 
 function drawEarly(id: number, geom: PreviewGeometry) {
   const result = state.result;
   if (!result || id !== session.job || !state.busy) return;
-  fx.view3d.setBuffers(placedBuffers(geom, result));
+  fx.view3d.setBuffers({ ...placedBuffers(geom, result), solids: [] });
   fx.view3d.setRange(state.rangeLow, state.layer);
   session.earlyShown = id;
   renderChrome();

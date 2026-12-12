@@ -606,6 +606,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (glassIds.length) canvas.dataset.glass = glassIds.join(" ");
     else delete canvas.dataset.glass;
     sceneSelected = next.selectedId;
+    const active = next.parts.find((part) => part.id === next.selectedId);
+    selection.draw(active ? { id: active.id, positions: active.positions, matrixWorld: partMatrixWorld.get(active.id)! } : null);
     if (next.selectedId) canvas.dataset.selected = next.selectedId;
     else delete canvas.dataset.selected;
     hover.refresh();
@@ -675,6 +677,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const moved = glide(now);
       viewHelper.center.copy(controls.target);
       renderer.render(scene, camera);
+      selection.paint(renderer, camera);
       outline.paint(renderer, camera);
       // For a test: where the camera stands, to a tenth of a millimetre, so a select can be shown to leave it alone.
       const eye = camera.position, look = controls.target;
@@ -1076,6 +1079,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   });
 
   /** The part under the pointer that a click would select, but for the selected one: its outline is drawn over everything. */
+  // Keep the selected silhouette distinct from yellow hover and coral part shading.
+  // Playback passes a null selection and offscreen captures never run these passes.
+  const selection = hoverDrawer(scene, canvas, () => "#26e6ff", kick, "selection");
   const outline = hoverDrawer(scene, canvas, () => colors.hover, kick);
   const hover = mountHover({
     canvas,

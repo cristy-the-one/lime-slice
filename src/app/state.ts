@@ -374,6 +374,7 @@ export const session = {
   reinforceUi: null as { refresh(): void; stop(): void } | null,
   /** Pose and reply offset the buffers on screen were built from. */
   slicedBed: null as SlicedBed | null,
+  slicedSolids: [] as (import("../preview-contours").SlicedSolid | null)[],
   /** For a plate: each object's sent pose and reply offset, by id. */
   slicedObjects: null as { id: string; bed: SlicedBed }[] | null,
   /**

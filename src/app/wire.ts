@@ -736,6 +736,9 @@ export function wireApp() {
     view3d.setShowTravel(state.showTravel && !state.hidden.has("travel"));
     draw();
   });
+  document.querySelector("#showContours")!.addEventListener("change", (ev) => {
+    view3d.setContours((ev.target as HTMLInputElement).checked);
+  });
   document.querySelector("#layerNext")!.addEventListener("click", () => scrub(state.layer + 1));
   document.querySelector("#layerAction")!.addEventListener("click", () => toggleLayerAction());
   document.querySelector("#layerPrev")!.addEventListener("click", () => scrub(state.layer - 1));

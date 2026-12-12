@@ -33,7 +33,8 @@ export interface Hover {
  * What a view draws with. The line code loads on the first hover; a hover that ends before it arrived draws nothing.
  * `kick` asks the view for a frame.
  */
-export function hoverDrawer(scene: Scene, canvas: HTMLCanvasElement, color: () => string, kick: () => void) {
+export function hoverDrawer(scene: Scene, canvas: HTMLCanvasElement, color: () => string, kick: () => void, role: "hover" | "selection" = "hover") {
+  const flag = role === "selection" ? "selectionDrawn" : "hoverDrawn";
   let outline: HoverOutline | null = null;
   let wanted: HoverHit | null = null;
   let loading = false;
@@ -44,16 +45,16 @@ export function hoverDrawer(scene: Scene, canvas: HTMLCanvasElement, color: () =
         if (hit) outline.show(hit);
         else outline.hide();
         // For a test: the outline is on screen.
-        canvas.dataset.hoverDrawn = String(!!hit);
+        canvas.dataset[flag] = String(!!hit);
         kick();
         return;
       }
       if (!hit || loading) return;
       loading = true;
       void import("./hover-outline").then((made) => {
-        outline = made.createHoverOutline(scene, canvas, color());
+        outline = made.createHoverOutline(scene, canvas, color(), role === "selection");
         if (wanted) outline.show(wanted);
-        canvas.dataset.hoverDrawn = String(!!wanted);
+        canvas.dataset[flag] = String(!!wanted);
         kick();
       });
     },
