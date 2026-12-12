@@ -840,6 +840,43 @@ export function fmt(value: number, digits = 1): string {
 
 export const grams = (volumeMm3: number, densityGCm3: number) => (volumeMm3 / 1000) * (densityGCm3 > 0 ? densityGCm3 : 1.24);
 
+/** Mirror ribs_apply. An omitted load must not silently return in the sliced check. */
+export function checkSetup(card: Pick<AutoRibsCard, "holds" | "loads" | "cases">, report: Pick<RibWallReport, "substituted" | "notOnWall">) {
+  const { loads, loadCases } = loadRequest(card.loads, card.cases);
+  const cases = loadCases?.map(({ name, loads }) => {
+    const dropped = new Set(report.notOnWall.filter(r => r.dropped && r.kind === "load" && r.case === name).map(r => r.index));
+    return { name, loads: loads.filter((_, i) => !dropped.has(i)) };
+  });
+  return {
+    holds: card.holds.filter((_, i) => !report.substituted?.holds.includes(i)),
+    loads: loads.filter((_, i) => !report.substituted?.loads.includes(i)),
+    ...(cases ? { cases } : {}),
+  };
+}
+
+export interface StressNumbers {
+  maxDisplacementMm: number;
+  minSafetyFactor: number | null;
+  trust: "rough" | "usable" | "converged";
+}
+
+/** Compare the whole part's peak displacement separately from wall compliance. */
+export function slicedComparison(before: StressNumbers, after: StressNumbers, goal?: PlanGoal, name?: string): string {
+  const peak = before.maxDisplacementMm;
+  const built = after.maxDisplacementMm;
+  const prefix = name ? name + " · " : "";
+  const lines = [prefix + "Peak deflection " + fmt(peak, 3) + " → " + fmt(built, 3) + " mm."];
+  if (peak > 0 && built > 0) lines.push("Before/after " + fmt(peak / built, 2) + "×.");
+  if (goal?.kind === "maxDeflection") {
+    lines.push((built <= goal.mm ? "Within " : "Above ") + "the " + fmt(goal.mm, 3) + " mm limit.");
+  }
+  const a = before.minSafetyFactor, b = after.minSafetyFactor;
+  const safety = (v: number | null) => v == null ? "—" : fmt(v, 2);
+  lines.push((a != null && b != null && b < a ? "Minimum safety factor fell " : "Minimum safety factor ") + safety(a) + " → " + safety(b) + ".");
+  lines.push("Estimate " + (before.trust === after.trust ? before.trust : before.trust + " → " + after.trust) + ".");
+  return lines.join(" ");
+}
+
 /** "3.1× stiffer", or "about as stiff" under 1.05. */
 export function gainText(factor: number): string {
   return factor < 1.05 ? "about as stiff" : `${fmt(factor, factor < 10 ? 1 : 0)}× stiffer`;

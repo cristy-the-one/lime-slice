@@ -732,11 +732,7 @@ fn clean_solve_freq(
 }
 
 fn frequencies(clean: &mut Clean, density: f64) -> Result<(f64, f64, f64), SimError> {
-    let mut bare_model = clean.model.clone_bare();
-    bare_model.set_threads(1);
-    let bare = bare_model.lowest_modes(density, 1)?;
-    // `clean.model` already has `clean.design` ribs set and factored.
-    let ribbed = clean.model.lowest_modes(density, 1)?;
+    let (bare, ribbed) = clean.modal_pair(|model| model.lowest_modes(density, 1))?;
     Ok((
         bare.modes[0].hz,
         ribbed.modes[0].hz,

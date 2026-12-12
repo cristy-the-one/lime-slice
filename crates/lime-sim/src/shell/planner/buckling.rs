@@ -839,11 +839,7 @@ fn factors(clean: &mut Clean, idx: usize) -> Result<(f64, f64, f64, usize), SimE
         .get(idx)
         .cloned()
         .ok_or_else(|| SimError::new("A buckling goal names a load case the request does not have."))?;
-    let mut bare_model = clean.model.clone_bare();
-    bare_model.set_threads(1);
-    let bare = bare_model.buckling_modes(&case, 1)?;
-    // `clean.model` already has `clean.design` ribs set and factored.
-    let ribbed = clean.model.buckling_modes(&case, 1)?;
+    let (bare, ribbed) = clean.modal_pair(|model| model.buckling_modes(&case, 1))?;
     Ok((
         bare.modes[0].lambda,
         ribbed.modes[0].lambda,

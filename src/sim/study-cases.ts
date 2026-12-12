@@ -33,6 +33,11 @@ export function combineStudyBodies(bodies: readonly string[]): string | { reason
 
 /** Read independent case results back in caller order, including repeated user-facing case names. */
 export function studyCaseNumbers(text: string, count: number): StudyCaseNumbers[] | { reason: string } {
+  const result = studyCaseReport(text, count);
+  return "reason" in result ? result : result.cases;
+}
+
+export function studyCaseReport(text: string, count: number): { cases: StudyCaseNumbers[]; trust: "rough" | "usable" | "converged" } | { reason: string } {
   let parsed: Row | null;
   try { parsed = row(JSON.parse(text)); } catch { return failed; }
   if (parsed?.ok !== true) return { reason: typeof parsed?.reason === "string" ? parsed.reason : failed.reason };
@@ -53,5 +58,5 @@ export function studyCaseNumbers(text: string, count: number): StudyCaseNumbers[
     if (!value) return failed;
     values.push(value);
   }
-  return values;
+  return { cases: values, trust: report.trust === "usable" || report.trust === "converged" ? report.trust : "rough" };
 }

@@ -43,6 +43,9 @@ import {
   editedNote,
   fmt,
   caseResultLines,
+  slicedComparison,
+  checkSetup,
+  type StressNumbers,
   goalLine,
   engineMaterial,
   fallbackHzNote,
@@ -139,7 +142,7 @@ export interface AutoRibsHost {
   /** Whether the Stress check can run here: the desktop's study solve. */
   stressAvailable(): boolean;
   /** The sliced Stress study before and after the ribs, opt-in after Apply. */
-  stressCheck(setup: { holds: StudyHold[]; loads: StudyLoad[]; wallFaces: number[]; joinedFaces: number[]; cases?: { name: string; loads: StudyLoad[] }[] }, progress: (text: string) => void): Promise<{ before: { maxDisplacementMm: number; minSafetyFactor: number | null }; after: { maxDisplacementMm: number; minSafetyFactor: number | null } } | { cases: { name: string; before: { maxDisplacementMm: number; minSafetyFactor: number | null }; after: { maxDisplacementMm: number; minSafetyFactor: number | null } }[] } | { reason: string }>;
+  stressCheck(setup: { holds: StudyHold[]; loads: StudyLoad[]; wallFaces: number[]; joinedFaces: number[]; cases?: { name: string; loads: StudyLoad[] }[] }, progress: (text: string) => void): Promise<{ before: StressNumbers; after: StressNumbers } | { cases: { name: string; before: StressNumbers; after: StressNumbers }[] } | { reason: string }>;
 }
 
 type Pick = { kind: "wall" } | { kind: "zoneFaces"; zone: number } | { kind: "hold" } | { kind: "load"; case?: number } | { kind: "place"; shape: ZoneShape["kind"] };
@@ -863,6 +866,12 @@ async function applyPlan() {
   const button = document.querySelector<HTMLButtonElement>("#modelApply");
   if (button) button.disabled = true;
   host.readout(`Adding ${kept.length} rib${kept.length === 1 ? "" : "s"}…`);
+  const { faces, report } = ranWith.wall;
+  const setup = {
+    ...checkSetup(card, report),
+    wallFaces: faces,
+    joinedFaces: [...new Set(report.faces.stops.map(row => row.face))].filter(face => !faces.includes(face)),
+  };
   const before = await host.check();
   applying = true;
   let done: Awaited<ReturnType<AutoRibsHost["apply"]>>;
@@ -885,7 +894,7 @@ async function applyPlan() {
   const frequencyNote = ranWith?.goal.kind === "frequency" ? " The ribs are built. A static Stress check has no frequency to check." : ranWith?.goal.kind === "buckling" ? ` The ribs are built. A static Stress check has no buckling load to check. ${IDEAL_BUCKLING}` : "";
   applied = { measured: measuredLine(done.beforeMm3, done.afterMm3, density) + frequencyNote, check: null, problems: [] };
   stressRun = null;
-  lastSetup = { holds: card.holds, loads: card.loads, wallFaces: ranWith.wall.faces, joinedFaces: [...new Set(ranWith.wall.report.faces.stops.map((row) => row.face))].filter((face) => !ranWith!.wall.faces.includes(face)), ...((card.cases?.length ?? 0) >= 2 ? { cases: caseNames(card.cases!).map((name, i) => ({ name, loads: card.cases![i]!.loads })) } : {}) };
+  lastSetup = setup;
   edit = null;
   // Apply closed the card with the tool: it opens again on the new solid, with what was measured.
   root()?.toggleAttribute("hidden", false);
@@ -1282,30 +1291,18 @@ async function runStressCheck() {
   });
   if (mine !== generation) return;
   if ("reason" in reply) stressRun = { phase: "failed", text: reply.reason };
-  else if ("cases" in reply) {
-    const mm = (v: number) => `${fmt(v, 3)} mm`;
-    stressRun = {
-      phase: "done",
-      lines: [
-        ...reply.cases.map((row) => {
-          const stiffer = row.after.maxDisplacementMm > 0 ? row.before.maxDisplacementMm / row.after.maxDisplacementMm : null;
-          return `${row.name}: greatest deflection ${mm(row.before.maxDisplacementMm)} → ${mm(row.after.maxDisplacementMm)}${stiffer ? `: ${fmt(stiffer, 2)}× as stiff` : ""}.`;
-        }),
-        `Every case checks the whole part before and after. Cases share the two slices: one before and one after. Material cards are placeholders: compare before with after.${ranWith?.goal.kind === "frequency" ? " A static Stress check has no frequency to check." : ranWith?.goal.kind === "buckling" ? " A static Stress check has no buckling load to check." : ""}`,
-      ],
-    };
-  } else {
-    const mm = (v: number) => `${fmt(v, 3)} mm`;
-    const stiffer = reply.after.maxDisplacementMm > 0 ? reply.before.maxDisplacementMm / reply.after.maxDisplacementMm : null;
-    const safety = (v: number | null) => (v == null ? "—" : fmt(v, 2));
-    stressRun = {
-      phase: "done",
-      lines: [
-        `Greatest deflection ${mm(reply.before.maxDisplacementMm)} → ${mm(reply.after.maxDisplacementMm)}${stiffer ? `: ${fmt(stiffer, 2)}× as stiff on the sliced part` : ""}.`,
-        `Least safety factor ${safety(reply.before.minSafetyFactor)} → ${safety(reply.after.minSafetyFactor)}.`,
-        `The whole part, sliced, with the same holds and loads. Material cards are placeholders: compare before with after.${ranWith?.goal.kind === "frequency" ? " A static Stress check has no frequency to check." : ranWith?.goal.kind === "buckling" ? " A static Stress check has no buckling load to check." : ""}`,
-      ],
-    };
+  else {
+    const goal = ranWith?.goal;
+    const lines = "cases" in reply
+      ? reply.cases.map(row => slicedComparison(row.before, row.after, goal, row.name))
+      : [slicedComparison(reply.before, reply.after, goal)];
+    if (goal?.kind === "stiffer") {
+      lines.push(`The ${fmt(goal.factor, 2)}× target concerns wall stiffness. Peak deflection of the whole sliced part can change by a different factor.`);
+    } else if (goal?.kind === "frequency" || goal?.kind === "buckling") {
+      lines.push(goal.kind === "frequency" ? "A static Stress check has no frequency to check." : "A static Stress check has no buckling load to check.");
+    }
+    lines.push("Same holds and loads on both slices. Material cards are placeholders. Use these estimates for comparison only.");
+    stressRun = { phase: "done", lines };
   }
   paint();
 }

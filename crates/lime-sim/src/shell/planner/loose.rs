@@ -299,6 +299,17 @@ pub(crate) fn close(
                 options.push((trial, false));
             }
         }
+        // With no admissible alternative, a protected end must stay. No
+        // comparison or removal event needs the dropped design's response.
+        if options.is_empty() && (near_block || budget_blocked) {
+            let reason = if near_block {
+                LooseEndReason::NoRibZone
+            } else {
+                LooseEndReason::Budget
+            };
+            kept.push((design[i].id, end, reason));
+            continue;
+        }
         let mut dropped = design2.clone();
         let gone = dropped.remove(i).id;
         let mut designs: Vec<Vec<DRib>> = options.iter().map(|o| o.0.clone()).collect();

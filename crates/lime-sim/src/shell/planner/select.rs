@@ -333,7 +333,7 @@ pub(crate) struct Evaluator {
     pub mix: Mix,
 }
 
-fn eval_from_results(
+pub(super) fn eval_from_results(
     results: Vec<ShellResult>,
     design_len: usize,
     owner: &[usize],
@@ -355,7 +355,7 @@ fn eval_from_results(
     }
 }
 
-fn collect_ribs(design: &[DRib], side: RibSide) -> (Vec<Rib>, Vec<usize>) {
+pub(super) fn collect_ribs(design: &[DRib], side: RibSide) -> (Vec<Rib>, Vec<usize>) {
     let mut ribs: Vec<Rib> = Vec::new();
     let mut owner: Vec<usize> = Vec::new();
     for (i, d) in design.iter().enumerate() {
@@ -365,19 +365,6 @@ fn collect_ribs(design: &[DRib], side: RibSide) -> (Vec<Rib>, Vec<usize>) {
         }
     }
     (ribs, owner)
-}
-
-pub(crate) fn evaluate(
-    model: &mut ShellModel,
-    cases: &[LoadCase],
-    side: RibSide,
-    design: &[DRib],
-    mix: &Mix,
-) -> Result<Eval, SimError> {
-    let (ribs, owner) = collect_ribs(design, side);
-    model.set_ribs(ribs)?;
-    let results = model.solve_cases(cases)?;
-    Ok(eval_from_results(results, design.len(), &owner, mix))
 }
 
 /// Evaluate a design using precomputed load vectors, skipping per-triangle

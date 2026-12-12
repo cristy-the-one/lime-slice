@@ -551,6 +551,27 @@ const chan = channel(100, 30, 2, 6, 150).solid();
   check("growth: excluded faces stop it, added faces join", JSON.stringify(g.faces) === "[8,9,10,11]" && JSON.stringify(g.added) === "[11]", JSON.stringify(g));
 }
 
+// The worker gets new arrays at each edit. Reusing the remesh must not retain
+// returned arrays, forget new zones, or reuse a floor of a different size.
+{
+  const floor = () => openBox(80, 60, 20, 2).solid();
+  const options = { picked: [6], targetEdgeMm: 5 };
+  const initial = wallOf(floor(), options);
+  const original = JSON.stringify(initial.request.mesh);
+  initial.request.mesh.triangles[0]![0] = -1;
+  initial.faceOfTriangle[0] = -1;
+  const edited = wallOf(floor(), { ...options, zones: [{ region: { sphere: { centre: [40, 30, 2], radius: 10 } } }] });
+  check("remesh: caller mutations stay local", JSON.stringify(edited.request.mesh) === original && edited.faceOfTriangle[0] === 6);
+  check("remesh: new zone measured", edited.request.zones.length === 1 && edited.request.zones[0]!.triangles.length > 0);
+  edited.request.mesh.triangles[0]![0] = -1;
+  const again = wallOf(floor(), options);
+  check("remesh: another edit still has private rows", JSON.stringify(again.request.mesh) === original && !again.request.zones.length);
+  const wider = wallOf(openBox(90, 60, 20, 2).solid(), options);
+  check("remesh: same face id and topology with moved points", near(Math.max(...wider.skin.map((p) => p[0])), 88, 1e-4));
+  const coarse = wallOf(openBox(90, 60, 20, 2).solid(), { ...options, targetEdgeMm: 10 });
+  check("remesh: target edge changes the mesh", coarse.report.triangles < wider.report.triangles);
+}
+
 // ---------------------------------------------------------------------------------------------- timing
 {
   const big = openBox(600, 400, 40, 2).solid();
