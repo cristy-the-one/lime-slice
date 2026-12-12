@@ -1,4 +1,5 @@
 /** The Plugins panel: Preview, Apply, Use vN, and Save as plugin. */
+import { checkMember, pluginCheck, snapshotText } from "../../kicad-project";
 import { boundsOf, encodeStl, settleBy } from "../../mesh-place";
 import { IDENTITY_POSE, inversePose, thenPose, typedPoseOf, type Affine } from "../../model-space";
 import { madePoses, mergedSolid, partNames } from "../../plugin-parts";
@@ -178,6 +179,10 @@ export async function runPanelPlugin(plugin: PanelPlugin, params: Record<string,
   // Where each made part goes: as the plugin placed it, else beside the plate's parts; Preview and Apply agree.
   const poses = unread ? [] : madePoses(madeKept.map((row) => ({ positions: (solids[result.kept.indexOf(row)] as ParsedSolid).positions, posed: row.part.posed ? row.part.modelPose : null })), plateBoxes());
   const made: MadeRow[] = unread ? [] : madeKept.map((row, i) => ({ part: row.part, tree: row.tree, solid: solids[result.kept.indexOf(row)] as ParsedSolid, pose: poses[i]! }));
+  const snapshot = snapshotText(params.footprint);
+  const check = !moved && snapshot !== null && made.length && plugin.section === "builtin" && plugin.file.plugin.startsWith("kicad-")
+    ? pluginCheck(snapshot, made.map(({ part, solid, pose }, index) => checkMember(part.id, part.name, solid.positions, pose, part.color, index))) + " "
+    : "";
   const names = partNames(made.map((row) => row.part.name || title));
   if (mode === "preview" || unread || moved) {
     // A preview, or a run the person moved away from: nothing is kept, and the run leaves the engine.
@@ -193,15 +198,15 @@ export async function runPanelPlugin(plugin: PanelPlugin, params: Record<string,
     const text = several
       ? `Preview of “${title}”: ${changed ? `${changed.part.name} changed, and ` : ""}${made.length === 1 ? `${names}, a new part` : `${made.length} new parts (${names})`}. Volume ${mm(shape.volumeMm3)} mm³ in all. Nothing is kept until you Apply.`
       : `Preview of “${title}”${made.length === 1 ? ", a new part" : ""}: ${about(made[0]?.solid ?? givenSolid!)} Nothing is kept until you Apply.`;
-    readout(text);
-    return { ok: true, ms, text };
+    readout(check + text);
+    return { ok: true, ms, text: check + text };
   }
   // D7: the project carries the code its plugin steps name, so it rebuilds where the library lacks it.
   if (!session.plugins?.[plugin.sha256]) session.plugins = { ...(session.plugins ?? {}), [plugin.sha256]: plugin.file.text };
   keepUsedPlugins(result.used);
-  const values = Object.entries(params).map(([name, value]) => `${plugin.file.params.find((p) => p.name === name)?.label?.trim() || name} ${String(value)}`).join(", ");
+  const values = Object.entries(params).filter(([name]) => name !== "footprint" || snapshot === null).map(([name, value]) => `${plugin.file.params.find((p) => p.name === name)?.label?.trim() || name} ${String(value)}`).join(", ");
   const notes = result.notes.filter((note) => !/^line \d+: /.test(note)).map((note) => ` ${sentence(note)}`).join("");
-  const applied = `Applied “${title}” v${plugin.file.version}${values ? ` with ${values}` : ""}`;
+  const applied = `${check}Applied “${title}” v${plugin.file.version}${values ? ` with ${values}` : ""}`;
   if (changed && givenSolid) {
     // The given part: the run is one History row on it, one Undo in its History.
     modelTrees.set(at!.key, changed.tree);

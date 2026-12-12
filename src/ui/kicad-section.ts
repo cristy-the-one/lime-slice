@@ -10,8 +10,9 @@ import { session, state } from "../app/state.ts";
 import { assemblyOf } from "../assembly.ts";
 import { kicadCheck, type KicadMember, type KicadRow } from "../kicad-check.ts";
 import { FOOTPRINT_MAX_BYTES, readFootprint, typedPads, type FootprintKind, type KicadFootprint } from "../kicad-footprint.ts";
-import { applyPose, IDENTITY_POSE, posedBounds, seatLift, thenPose } from "../model-space.ts";
-import { partColourOf } from "../part-colour.ts";
+import { IDENTITY_POSE, seatLift, thenPose } from "../model-space.ts";
+import { checkMember, projectFootprint, readSnapshot } from "../kicad-project.ts";
+import { modelTrees } from "../app/model-trees.ts";
 import { meshSeat, type PlateObject } from "../plate.ts";
 
 /** Why the section cannot run: nothing selected. Shown in the tips of its controls, never hidden (rule 4). */
@@ -20,6 +21,10 @@ export const KICAD_NO_PART = "Select a part or an assembly.";
 let footprint: KicadFootprint | null = null;
 let footprintFile = "";
 let readError = "";
+let saved: string | null = null;
+let owner = "";
+let request = 0;
+let fromProject = false;
 
 const CHECK_LABEL: Record<KicadRow["check"], string> = { a: "(a)", b: "(b)", c: "(c)", d: "(d)", e: "(e)", f: "(f)", g: "(g)", standoff: "", pin1: "" };
 
@@ -35,6 +40,7 @@ export function mountKicadSection(host: HTMLElement): void {
     <div class="prepare-kicad-row">
       <button class="btn" id="prepareKicadPick" type="button" data-tip="Pick a KiCad footprint (.kicad_mod): its pads, courtyard and 3D model entry are read; nothing is imported.">Footprint…</button>
       <span class="prepare-kicad-file" id="prepareKicadFile">No footprint</span>
+      <button class="btn" type="button" id="prepareKicadReset" data-tip="Return to the footprint stored in History, or clear a picked file to type pads.">Clear file</button>
       <input id="prepareKicadInput" type="file" accept=".kicad_mod" hidden>
     </div>
     <label class="prepare-check-thin"><span>Kind</span><select id="prepareKicadKind" aria-label="KiCad part kind"><option value="smd">SMD</option><option value="tht">THT</option></select></label>
@@ -53,6 +59,13 @@ export function mountKicadSection(host: HTMLElement): void {
     const file = input.files?.[0];
     if (file) void pickFootprint(file);
   });
+  section.querySelector("#prepareKicadReset")?.addEventListener("click", () => {
+    if (fromProject) {
+      request++;
+      setSource(null, "", false);
+    } else restoreSaved();
+    runKicad();
+  });
   section.querySelector("#prepareKicadRun")?.addEventListener("click", (ev) => {
     if ((ev.currentTarget as HTMLElement).getAttribute("aria-disabled") === "true") return;
     runKicad();
@@ -62,20 +75,40 @@ export function mountKicadSection(host: HTMLElement): void {
 
 /** Read a picked footprint, fill the kind from its attr, and check. */
 export async function pickFootprint(file: { name: string; size: number; text(): Promise<string> }): Promise<void> {
-  footprintFile = file.name;
-  const read = file.size > FOOTPRINT_MAX_BYTES ? readFootprint("", file.size) : readFootprint(await file.text(), file.size);
-  if ("reason" in read) {
-    footprint = null;
-    readError = read.reason;
-  } else {
-    footprint = read;
-    readError = "";
-    const kind = document.querySelector<HTMLSelectElement>("#prepareKicadKind");
-    if (kind) kind.value = read.kind;
+  const ticket = ++request;
+  let read: ReturnType<typeof readFootprint>;
+  try {
+    read = file.size > FOOTPRINT_MAX_BYTES ? readFootprint("", file.size) : readFootprint(await file.text(), file.size);
+  } catch {
+    read = { reason: "Could not read the selected footprint." };
   }
-  const label = document.querySelector("#prepareKicadFile");
-  if (label) label.textContent = footprint ? `${footprintFile} · ${footprint.pads.length} pads` : "No footprint";
+  if (ticket !== request) return;
+  setSource(read, file.name, false);
   runKicad();
+}
+
+function setSource(read: ReturnType<typeof readFootprint> | null, file: string, stored: boolean) {
+  fromProject = stored;
+  footprintFile = file;
+  footprint = read && !("reason" in read) ? read : null;
+  readError = read && "reason" in read ? read.reason : "";
+  const kind = document.querySelector<HTMLSelectElement>("#prepareKicadKind");
+  if (kind && footprint) kind.value = footprint.kind;
+  const label = document.querySelector("#prepareKicadFile");
+  if (label) label.textContent = footprint ? `${stored ? "Saved · " : ""}${file} · ${footprint.pads.length} pads` : "No footprint";
+  const pads = document.querySelector<HTMLTextAreaElement>("#prepareKicadPads");
+  if (pads) pads.disabled = !!read;
+}
+
+function restoreSaved() {
+  request++;
+  const read = saved === null ? null : readSnapshot(saved);
+  setSource(read, read && !("reason" in read) ? read.name || "Project footprint" : "", read !== null);
+}
+
+function rootOf(obj: PlateObject): PlateObject {
+  const root = assemblyOf(session.assemblies, obj.id)?.members.find(row => row.parent === null)?.object;
+  return state.plate.objects.find(item => item.id === root) ?? obj;
 }
 
 function selected(): PlateObject | null {
@@ -84,7 +117,25 @@ function selected(): PlateObject | null {
 
 /** The controls are disabled, with the reason in their tips, when nothing is selected. */
 export function refreshKicadSection(): void {
-  const why = selected() ? "" : KICAD_NO_PART;
+  const obj = selected();
+  const root = obj && rootOf(obj);
+  const key = root ? JSON.stringify([root.id, root.modelTree]) : "";
+  const snapshot = projectFootprint(root?.modelTree ? modelTrees.get(root.modelTree) : undefined);
+  if (key !== owner || saved !== snapshot) {
+    owner = key;
+    saved = snapshot;
+    restoreSaved();
+    const pads = document.querySelector<HTMLTextAreaElement>("#prepareKicadPads");
+    if (pads) pads.value = "";
+  }
+  const reset = document.querySelector<HTMLButtonElement>("#prepareKicadReset");
+  if (reset) {
+    reset.textContent = saved !== null && !fromProject ? "Use saved" : "Clear file";
+    reset.disabled = !obj || (!footprint && !readError && saved === null);
+    reset.dataset.tip = !obj ? KICAD_NO_PART : reset.disabled ? "No footprint file is selected." :
+      saved !== null && !fromProject ? "Check against the footprint kept in History." : "Use typed pads instead. The saved footprint stays in History.";
+  }
+  const why = obj ? "" : KICAD_NO_PART;
   for (const id of ["#prepareKicadPick", "#prepareKicadRun"]) {
     const button = document.querySelector<HTMLButtonElement>(id);
     if (!button) continue;
@@ -101,7 +152,7 @@ export function refreshKicadSection(): void {
 export function kicadSelectionChanged(): void {
   refreshKicadSection();
   const list = document.querySelector("#prepareKicadList");
-  if (list && list.childElementCount > 0) runKicad();
+  if (saved !== null || list?.childElementCount || readError) runKicad();
 }
 
 /** A typed pads field: one pad a line, `number x y w h [drill]`. */
@@ -117,16 +168,13 @@ function padsFromText(text: string): ReturnType<typeof typedPads> | null {
 function members(obj: PlateObject): { members: KicadMember[]; root: PlateObject; assembly: boolean } {
   const assembly = assemblyOf(session.assemblies, obj.id);
   const parts = assembly ? assembly.members.map((row) => state.plate.objects.find((item) => item.id === row.object)).filter((part): part is PlateObject => !!part) : [obj];
-  const root = assembly ? state.plate.objects.find((item) => item.id === assembly.members.find((row) => row.parent === null)?.object) ?? obj : obj;
+  const root = rootOf(obj);
   const rows: KicadMember[] = [];
   parts.forEach((part, index) => {
     if (part.sourcePos.length < 9) return;
     // As Pose draws it and the Export dialog's done line reads it: the plate mesh on its seat, under its model pose.
     const pose = thenPose(seatLift(meshSeat(part.bytes) ?? 0), part.modelPose ?? IDENTITY_POSE);
-    const positions = new Float32Array(part.sourcePos.length);
-    for (let i = 0; i + 2 < positions.length; i += 3) positions.set(applyPose(pose, [part.sourcePos[i]!, part.sourcePos[i + 1]!, part.sourcePos[i + 2]!]), i);
-    const colour = partColourOf({ part: part.color, index });
-    rows.push({ object: part.id, name: part.name, positions, bboxMm: posedBounds(part.sourcePos, pose), colour: colour.colour, colourFrom: colour.from });
+    rows.push(checkMember(part.id, part.name, part.sourcePos, pose, part.color, index));
   });
   return { members: rows, root, assembly: !!assembly };
 }
@@ -134,6 +182,7 @@ function members(obj: PlateObject): { members: KicadMember[]; root: PlateObject;
 /** Run the check and list it. */
 export function runKicad(): void {
   refreshKicadSection();
+  document.querySelector("#prepareKicad")?.removeAttribute("data-passed");
   const note = document.querySelector("#prepareKicadNote");
   const obj = selected();
   if (!obj) {

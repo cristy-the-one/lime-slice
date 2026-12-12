@@ -9,6 +9,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 
+import { checkMember, pluginCheck } from "./kicad-project.ts";
 import { kicadCheck, placeCall, sectionAt, type KicadMember } from "./kicad-check.ts";
 import { readFootprint, toModelFrame, type KicadFootprint, type KicadPad } from "./kicad-footprint.ts";
 import { posedBounds, IDENTITY_POSE, type Affine } from "./model-space.ts";
@@ -59,6 +60,18 @@ function switchModel(opts: { pose?: Affine; feetAt?: [number, number][]; bodyY?:
 const target = (pose: Affine = IDENTITY_POSE) => ({ name: "Body", pose });
 const run = (members: KicadMember[], extra: Partial<Parameters<typeof kicadCheck>[0]> = {}) => kicadCheck({ members, kind: null, footprint: smd, footprintFile: "SW_Lime_4Lead.kicad_mod", placeTarget: target(), ...extra });
 type Reply = Record<string, Record<string, unknown> & { ok: unknown }> & Record<string, unknown>;
+
+// Preview and Apply read the meshes at their assembly poses, without changing the source.
+{
+  const file = fixture("SW_Lime_4Lead.kicad_mod");
+  const parts = switchModel();
+  const original = parts[0]!.positions.slice();
+  const at = (x: number) => parts.map((p, index) => checkMember(p.object, p.name, p.positions,
+    { m: IDENTITY_POSE.m, t: [x, 0, 0] }, p.colour, index));
+  assert.match(pluginCheck(file, at(0)), /passed for SW_Lime_4Lead .*4 pads/);
+  assert.match(pluginCheck(file, at(0.3)), /failed for SW_Lime_4Lead .*0\.3 mm/);
+  assert.deepEqual(parts[0]!.positions, original);
+}
 
 // --- The section finds a box's outline.
 const cut = sectionAt(new Float32Array(box([0, 0, 0], [2, 1, 1])), 0.5);

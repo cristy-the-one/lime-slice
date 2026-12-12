@@ -74,11 +74,7 @@ export function joinedPositions(parts: ArrayLike<number>[]): Float32Array {
   return out;
 }
 
-export function posedPositions(positions: ArrayLike<number>, pose: Affine): Float32Array {
-  const out = new Float32Array(positions.length);
-  for (let i = 0; i + 2 < positions.length; i += 3) out.set(applyPose(pose, [positions[i]!, positions[i + 1]!, positions[i + 2]!]), i);
-  return out;
-}
+export { posedPositions } from "../../src/model-space.ts";
 
 /** What model_place says about the frame later Model numbers are read in. */
 /** --- D25. Expression text, so an MCP step keeps the expressions it was typed with, as an app step keeps a field's. */

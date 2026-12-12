@@ -58,6 +58,19 @@ export function applyPose(pose: Affine, p: readonly number[]): Vec3 {
   ];
 }
 
+/** Transform a triangle buffer once without allocating a temporary vector per vertex. */
+export function posedPositions(source: ArrayLike<number>, pose: Affine): Float32Array {
+  const { m, t } = pose;
+  const positions = new Float32Array(source.length);
+  for (let i = 0; i + 2 < source.length; i += 3) {
+    const x = source[i]!, y = source[i + 1]!, z = source[i + 2]!;
+    positions[i] = m[0] * x + m[1] * y + m[2] * z + t[0];
+    positions[i + 1] = m[3] * x + m[4] * y + m[5] * z + t[1];
+    positions[i + 2] = m[6] * x + m[7] * y + m[8] * z + t[2];
+  }
+  return positions;
+}
+
 /** A direction through the pose, as a unit vector. */
 export function turnDir(pose: Affine, d: readonly number[]): Vec3 {
   const { m } = pose;
