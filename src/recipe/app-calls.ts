@@ -91,6 +91,7 @@ export type KeptData = Record<string, { value: unknown }>;
 
 /** What a run reads of the window besides its parts. */
 export interface AppRunEnv {
+  assemblyNames?: readonly string[];
   chordMm: number;
   /** The step's kept data (a draft's run, from the project's `rustRecipes`): read first. */
   data?: KeptData;
@@ -212,6 +213,7 @@ export class AppRecipeCalls {
 
   /** --- API 1.27. The code the run built, for its `//! footprint:` and `//! kicad:` lines (`footprint`). */
   source = "";
+  footprintName?: string;
 
   /**
    * --- API 1.16. Runs a kept plugin inside this run (`./app-nested.ts`), set by the window's run; without it a recipe's
@@ -431,7 +433,9 @@ export class AppRecipeCalls {
       if (from.from === "none") return { ok: false, error: FOOTPRINT_NONE };
       if (from.from !== "pads" && from.from !== "embedded") return { ok: false, error: FOOTPRINT_FILE_IN_APP };
       const pads = from.from === "embedded" ? await embeddedFootprint(from.text) : padsFootprint(from.pads, from.kind);
-      return "reason" in pads ? { ok: false, error: pads.reason } : { ok: true, result: pads };
+      if ("reason" in pads) return { ok: false, error: pads.reason };
+      this.footprintName ??= pads.name;
+      return { ok: true, result: pads };
     }
     let value: Body;
     if (site.tool === "solid_new") value = await this.solidNew(args);

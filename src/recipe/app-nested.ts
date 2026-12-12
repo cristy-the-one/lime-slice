@@ -17,6 +17,7 @@ import { inlineIngredients } from "./ingredients.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, readPluginRun, type PluginCode, type PluginSources } from "./nested.ts";
 import { splitPluginData } from "./plugin-data.ts";
 import type { RecipeRunner } from "./rebuild.ts";
+import { namePackageAssembly } from "./package-assembly.ts";
 import { strictQueueFailure } from "./strict.ts";
 
 /** Where the window finds a plugin's code, and whether a person must see it first. */
@@ -103,6 +104,8 @@ export async function runNestedInApp(args: Record<string, unknown>, parent: AppR
     return { ok: false, error: nestedRefusal(file.title, out.reason ?? (made.length === 0 ? "It made no part." : "The plugin failed.")) };
   }
   for (const note of out.notes ?? []) child.notes.push(note);
+  const taken = [...(env.assemblyNames ?? []), ...parent.assemblies.map(row => row.name)];
+  child.assemblies = namePackageAssembly(child.assemblies, out.done, child.source, child.footprintName, taken);
   parent.adopt(child, ask.id);
   if (picked.note) parent.notes.push(picked.note);
   if (!run.used.has(ask.id)) run.used.set(ask.id, picked.code);

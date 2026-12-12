@@ -40,6 +40,7 @@ import { CHORD, type CallMeta, type PlateObject, type PluginRebuild, resolvePart
 import type { Session } from "../session.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode } from "../../src/recipe/nested.ts";
 import type { PluginPins } from "../../src/model-tree.ts";
+import { namePackageAssembly } from "../../src/recipe/package-assembly.ts";
 import { rerunAssembliesReport } from "../../src/recipe/rerun-assembly.ts";
 import { SESSION_URL } from "../session-url.ts";
 import { NEXT, refuse } from "../refusals.ts";
@@ -839,6 +840,10 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   if (dropped.length) {
     out.ok = false;
     out.reason = unreadQueuedReason(dropped[0]!);
+  }
+  if (out.ok && out.done && created.includes(out.done.object)) {
+    const footprint = ranFootprint && "reply" in ranFootprint ? ranFootprint.reply.name : undefined;
+    this.assemblies = namePackageAssembly(this.assemblies, out.done, source, footprint);
   }
   // --- API 1.16. A nested run keeps nothing itself: a failure takes its own parts back at once, so the recipe that ran
   // it can carry on; a run that reached done hands its parts, its notes and the plugins it ran in turn to that recipe.

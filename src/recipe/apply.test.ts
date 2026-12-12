@@ -208,6 +208,34 @@ function reasonOf(outcome: { ok: boolean; reason?: string }): string {
   );
 }
 
+// The window receives a package's size at done, after the recipe has already joined its parts.
+for (const [family, size, expected] of [
+  ["diode_smd", "SOD-523", "SOD-523 assembly 2"], ["qfp", "lqfp-64", "LQFP-64 assembly"],
+  ["chip_rc", "0603", "R_Lime_0603 assembly"], ["sot23", "sot-23-3", "SOT-23-3 assembly"],
+  ["qfn_dfn", "tqfn-56", "TQFN-56 assembly"], ["soic_tsop", "hvssop-8", "HVSSOP-8 assembly"],
+] as const) {
+  const footprint = family === "chip_rc" ? 'kicad_mod:\n(footprint "R_Lime_0603" (attr smd) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))' : "";
+  const result = await runPluginFresh({
+    part: null, plugin: { id: "kicad-" + family, version: 1, sha256: "ab", api: "1.27" },
+    body: "//! kicad: smd\nfn main() {}", params: { footprint }, runId: "test",
+    context: { bedMm: [250, 210, 220], nozzleMm: 0.4 }, engine, env: { ...env, assemblyNames: ["SOD-523 assembly"] },
+    recipes: runnerFor(async (_id, call) => {
+      if (footprint) {
+        const read = await call({ id: 1, tool: "footprint", args: {}, line: 1, col: 1 });
+        if (!read.ok) return stop(read.error, 1);
+      }
+      const make = async (id: number, name: string) => call({ id, tool: "solid_new", line: 2, col: 1, args: { name, primitive: "box", dx: 1, dy: 1, dz: 1 } });
+      const root = await make(2, "Body"), pin = await make(3, "Pin 1");
+      if (!root.ok || !pin.ok) return stop("Could not make the package", 3);
+      const object = (root.result as { object: string }).object;
+      const link = await call({ id: 4, tool: "model_place", line: 2, col: 1, args: { to: object, object: (pin.result as { object: string }).object } });
+      if (!link.ok) return stop(link.error, 4);
+      return { ok: true, done: { object, metrics: { family, size } }, calls: 4, refused: [], stderr: "", ms: 1 };
+    }),
+  });
+  check(expected, result.ok && result.assemblies[0]?.name === expected && result.made?.name === "Body", result.ok ? result.assemblies : result.reason);
+}
+
 if (failed > 0) {
   console.error(`${failed} failed`);
   process.exit(1);

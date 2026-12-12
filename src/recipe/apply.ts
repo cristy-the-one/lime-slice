@@ -19,6 +19,7 @@ import { DEFAULT_LIMITS, MAX_APP_RECIPE_PARTS, unreadKeys, type RecipeLimits } f
 import { carriedEnv, splitPluginData } from "./plugin-data.ts";
 import { keepsOrigin } from "../modeling/placement.ts";
 import type { RecipeRunner } from "./rebuild.ts";
+import { namePackageAssembly } from "./package-assembly.ts";
 import { strictQueueFailure } from "./strict.ts";
 
 export interface PluginRunInput {
@@ -197,7 +198,8 @@ async function runFreshOnce(input: PluginRunInput, silent: boolean): Promise<Plu
   const others = calls.all.filter((row) => !parts.includes(row) && row.origin !== "given" && (row.origin !== "made" || row.consumed));
   // --- Section 6. The assemblies the run built, against the parts it keeps (a part a join took leaves them), and every
   // member keeps the model pose the run gave it: the train stands as built.
-  const assemblies = readAssemblies(calls.assemblies, made.map((row) => ({ id: row.id, modelPose: row.modelPose })));
+  const builtAssemblies = namePackageAssembly(calls.assemblies, out.done, calls.source, calls.footprintName, env.assemblyNames);
+  const assemblies = readAssemblies(builtAssemblies, made.map((row) => ({ id: row.id, modelPose: row.modelPose })));
   for (const row of made) if (assemblies.some((assembly) => assembly.members.some((member) => member.object === row.id))) row.posed = true;
   return { ok: true, tree: shown.tree, body: shown.body, solid: shown.solid, stamp: shown.stamp, ids: shown.ids, made: target.origin === "made" ? target : null, kept, others, notes, used: [...used.values()], assemblies, ...trace };
 }

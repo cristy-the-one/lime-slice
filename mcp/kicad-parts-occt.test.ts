@@ -201,6 +201,13 @@ for (const [size, x, length, width, span, w, a] of diodeCases) {
   check(size + " passes the native KiCad check", ran.ok === true && report?.passed === true, report ?? ran.reason);
   if (!ran.ok) continue;
   const step = await call("export", { scope: "assembly", format: "step", assembly: ran.object, name: name + ".step" });
+  // The SMA TVS above already uses this footprint. Read the actual product name back from STEP.
+  const assembly = name + (size === "SMA" ? " assembly 2" : " assembly");
+  check(size + " uses its footprint as the STEP root", step.assembly === assembly && (step.tree as { name: string }[])?.[0]?.name === assembly, step.tree);
+  if (size === "SMA") {
+    const inspected = await call("file_inspect", { path: step.path });
+    check("second SMA has its own STEP name", inspected.ok === true && (inspected.tree as { name: string }[])?.[0]?.name === assembly, inspected.tree);
+  }
   await exactTop(name, ran.object, step, a, "Cathode band");
   // The export reply rounds each endpoint to hundredths of a millimetre.
   const box = step.bboxMm as Box | undefined;
