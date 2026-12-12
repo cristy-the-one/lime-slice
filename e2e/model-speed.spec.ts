@@ -582,7 +582,7 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   // The mock sheet only uses the four corners. Moving an interior pole leaves its
-  // encoded reply unchanged. Serve it in-page so two Playwright route round trips
+  // encoded reply unchanged. Serve it in-page so Playwright route round trips
   // per release don't charge the browser for the test runner's scheduling delay.
   const initial = tree.of("open").map((r) => r.feature as { kind: string; poles: V[][] } | undefined)
     .find((f) => f?.kind === "nurbsSurface")!.poles;
@@ -591,18 +591,26 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
   await page.evaluate(({ initial, reply }) => {
     const original = window.fetch;
     const corners = (p: V[][]) => JSON.stringify([p[0]![0], p[0]![7], p[7]![0], p[7]![7]]);
-    const last = JSON.stringify(initial);
+    const before = JSON.stringify(initial);
+    // Keep the mock in memory. Response.json().json() queues a stream read
+    // behind rendering work, even for an already available fixture.
+    const response = (body: unknown) => ({ ok: true, json: async () => JSON.parse(JSON.stringify(body)) }) as Response;
+    let opened: string | undefined;
     const canvas = document.querySelector<HTMLCanvasElement>("#model")!;
 
     window.fetch = async (url, init) => {
       if (String(url).endsWith("/api/model/tree") && typeof init?.body === "string") {
         const request = JSON.parse(init.body);
-        if (request.call === "close") return Response.json({ ok: true });
+        if (request.call === "close") return response({ ok: true });
         if (request.call === "open" && request.feature?.kind === "nurbsSurface") {
           const poles: V[][] = request.feature.poles;
           const next = JSON.stringify(poles);
-          if (next !== last && corners(poles) === corners(initial)) canvas.dataset.poleChanged = "true";
-          return Response.json(reply);
+          if (next !== before && corners(poles) === corners(initial)) opened = request.key;
+          return response({ ok: true }); // quiet open, followed by the root mesh request
+        }
+        if (request.call === "goto" && opened && request.key === opened && request.node === 0) {
+          canvas.dataset.poleChanged = "true";
+          return response(reply);
         }
       }
       return original(url, init);
