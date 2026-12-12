@@ -15,7 +15,7 @@
  * - A recipe with //! kicad: smd and //! footprint: ends its run with the check (needs lust).
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
-import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,6 +117,11 @@ const before = await boxOf();
 const moved = await kicad();
 check("moved 0.3 mm: (c) says 0.3 mm", moved.pads.ok === false && moved.pads.shiftMm === 0.3 && /0\.3 mm off its pad/.test(String(moved.pads.text)), moved.pads);
 check("moved 0.3 mm: (d) says 0.3 mm and the call", moved.origin.ok === false && moved.origin.movedMm === 0.3 && moved.origin.call === 'model_place {object:"Body", x:0}' && /on the assembly's root fixes it/.test(String(moved.origin.text)), moved.origin);
+const compensated = join(workspace, "SW_Lime_compensated.kicad_mod");
+writeFileSync(compensated, readFileSync(footprint, "utf8").replace("offset (xyz 0 0 0)", "offset (xyz -0.3 0 0)"));
+const placed = await kicad({ footprint: compensated });
+const saved = placed.asStored as Reply;
+check("the offset seats the assembly and the stored check keeps the STEP correction", placed.passed === true && placed.origin.fix === undefined && saved?.passed === false && saved.origin.call === moved.origin.call, placed);
 const afterBox = await boxOf();
 check("the check moved nothing", before === afterBox && /-2\.2/.test(afterBox), { before, after: afterBox });
 await call("model_place", { object: body, x: 0 });

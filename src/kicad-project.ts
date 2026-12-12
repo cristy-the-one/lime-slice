@@ -38,5 +38,7 @@ export function pluginCheck(text: string, members: readonly KicadMember[]): stri
   const { passed, rows } = kicadCheck({ members, kind: null, footprint });
   const result = passed ? "passed" : "failed";
   const issue = rows.find(row => !row.ok && !row.warn) ?? rows.find(row => row.warn);
-  return `KiCad check ${result} for ${footprint.name || "saved footprint"} (${footprint.pads.length} pads).${issue ? " " + issue.text : ""}`;
+  const stored = rows.find(row => row.check === "asStored");
+  const comparison = stored ? ` As stored ${stored.warn ? "failed" : "passed"}.` : "";
+  return `KiCad check ${result} for ${footprint.name || "saved footprint"} (${footprint.pads.length} pads).${comparison}${issue ? " " + issue.text : ""}`;
 }

@@ -117,6 +117,23 @@ test("turned 90°, (c) fails and (d) names the call that turns it back; nothing 
   await page.locator("#prepareKicad").screenshot({ path: path.join(shots, "kicad-turned.png") });
 });
 
+test("the KiCad entry can align a stored switch without moving it", async ({ page }) => {
+  await loadSwitch(page, true);
+  await colour(page);
+  await openCheck(page);
+  const turned = fs.readFileSync(FOOTPRINT, "utf8").replace("rotate (xyz 0 0 0)", "rotate (xyz 0 0 90)");
+  const input = page.locator("#prepareKicadInput");
+  const check = page.locator("#prepareKicad");
+  await input.setInputFiles({ name: "SW_Lime_4Lead.kicad_mod", mimeType: "text/plain", buffer: Buffer.from(turned) });
+  await expect(check).toHaveAttribute("data-passed", "true");
+  await expect(page.locator("#prepareKicadNote")).toContainText("As placed by KiCad");
+  await expect(check.locator("[data-kicad-check='asStored']")).toContainText("As stored (no footprint transform) failed");
+  await expect(check.locator("[data-kicad-check='d']")).not.toContainText("model_place");
+  await input.setInputFiles(FOOTPRINT);
+  await expect(check).toHaveAttribute("data-passed", "false");
+  await expect(check.locator("[data-kicad-check='asStored']")).toHaveCount(0);
+});
+
 test("typed pads stand in for a file, and with nothing selected the controls say why", async ({ page }) => {
   // The KiCad controls are already mounted when a slow first Check loads
   // the separate thin-wall module. Typing before it arrives must be safe.

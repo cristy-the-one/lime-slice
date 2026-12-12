@@ -26,7 +26,7 @@ let owner = "";
 let request = 0;
 let fromProject = false;
 
-const CHECK_LABEL: Record<KicadRow["check"], string> = { a: "(a)", b: "(b)", c: "(c)", d: "(d)", e: "(e)", f: "(f)", g: "(g)", standoff: "", pin1: "" };
+const CHECK_LABEL: Record<KicadRow["check"], string> = { a: "(a)", b: "(b)", c: "(c)", d: "(d)", e: "(e)", f: "(f)", g: "(g)", standoff: "", pin1: "", asStored: "" };
 
 /** The section's markup, appended to the Check list. */
 export function mountKicadSection(host: HTMLElement): void {

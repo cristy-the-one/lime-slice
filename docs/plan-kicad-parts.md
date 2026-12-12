@@ -411,7 +411,7 @@ Three sources, marked on each rule:
 | R5 | Through-hole: "the footprint anchor should be placed at the location of pin 1", so a THT model's origin is the centre of pin 1's hole. | [KLC] F7.2 |
 | R6 | Because of R4's exceptions, a check must take the anchor from the footprint, never assume it. | follows from R3–R5 |
 | R7 | z = 0 is the top of the board's copper. A surface-mount part's lowest points (its lead feet) are at z = 0. A through-hole part's leads go below 0 (about −3 mm on a 1.6 mm board). | [KiCad] |
-| R8 | **Y is negated, nothing is mirrored.** A pad at footprint (x, y) sits under model point (x, −y, 0). The model is right-handed with Z up. The footprint's 3D rotation, when it is not 0, is applied as rotZ(−rz) · rotY(−ry) · rotX(−rx), then the offset in mm, then the scale. | [KiCad] |
+| R8 | **Y is negated, nothing is mirrored.** A pad at footprint (x, y) sits under model point (x, −y, 0). The model is right-handed with Z up. Scale the model along its local axes, then apply rotZ(−rz) · rotY(−ry) · rotX(−rx), then add the model offset in mm without flipping its Y. | [KiCad] |
 | R9 | Pin 1 at the top left (IPC-7351), or in the top-left quadrant when it cannot be the top-left pin; two-terminal and in-line footprints with pin 1 on the left; pin 1 in the middle of a side goes to the top. "Top" in the footprint is −y there, so +Y in the model (R8). | [KLC] F4.2 |
 | R10 | Units: KiCad converts a STEP's units to mm, but write mm. Placements inside a STEP assembly are applied. | [KiCad], seen |
 | R11 | Colour is read per solid, and per face when the file has one, from `STYLED_ITEM` → … → `COLOUR_RGB`, never from product names. A solid with no colour is drawn grey. Transparency was not checked. | [KiCad], seen |
@@ -1193,6 +1193,13 @@ requires two inputs and the margin report needs dimension limits. All three are 
   Record a synthetic regression with independently measured coordinates. Give the as-stored verdict
   in one extra line to expose bad entries, and warn on any non-unit scale. The check is read-only.
   `model_place` still moves the Lime part itself so its exported STEP is right at zero offset.
+  Verified with KiCad CLI 10.0.8 using its stock SOT-23 footprint and asymmetric STEP on the front
+  at (0, 0), board angle zero. Compare `pcb export glb --no-board-body` at identity and at scale
+  (1.2, 0.8, 1.6), rotation (25, 40, 65) degrees and offset (2, -3, 4) mm. Read the scaled vertex
+  buffers and node quaternion, subtract the identity placement and map glTF (x, y, z) metres to
+  (x, -z, y) mm with a factor of 1000. The point (0.605, 1.5, 0.575) moves to
+  (3.48435271, -2.68979622, 4.71690083) mm. The synthetic switch regression uses these readings.
+  No external model or footprint is required by the test.
 - Defer QFN/DFN, SOIC/TSOP and QFP matching changes until the thermal-via work lands. Connectors are
   out of scope.
 - For each row, use public drawing numbers and synthetic `*_Lime_*` fixtures only. Keep private
