@@ -645,8 +645,15 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
       const cy = handle.y + handle.height / 2;
       await page.mouse.move(cx, cy);
       await page.mouse.down();
-      await page.mouse.move(cx, cy + (i % 2 ? 24 : -24), { steps: 4 });
+      // Match the first drag's input cadence. A burst of unpaced moves queues
+      // software-rendered frames ahead of pointerup on shared runners.
+      for (let step = 1; step <= 16; step++) {
+        await page.mouse.move(cx, cy + (i % 2 ? 1.5 : -1.5) * step);
+        await page.waitForTimeout(8);
+      }
     }
+    // Release only after the final preview has had a chance to paint, for all five samples.
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     await page.evaluate(() => {
       const canvas = document.querySelector<HTMLCanvasElement>("#model")!;
       const before = Number(canvas.dataset.nurbsBuilt ?? 0);
