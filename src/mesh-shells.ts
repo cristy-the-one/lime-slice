@@ -24,6 +24,11 @@ function quant(value: number): number {
   return Math.round(value / WELD_MM);
 }
 
+// The previous string keys grouped +0 with -0, and NaN with NaN.
+function same(a: number, b: number): boolean {
+  return a === b || (Number.isNaN(a) && Number.isNaN(b));
+}
+
 function analyze(pos: Float32Array): Analysis {
   const hit = cached.get(pos);
   if (hit) return hit;
@@ -47,20 +52,40 @@ function components(pos: Float32Array, tris: number): number[][] | null {
     }
     return root;
   };
+  let remaining = tris;
   const union = (a: number, b: number) => {
     const ra = find(a);
     const rb = find(b);
-    if (ra !== rb) parent[rb] = ra;
+    if (ra !== rb) {
+      parent[rb] = ra;
+      remaining--;
+    }
   };
-  const owner = new Map<string, number>();
+  // One chain of representative corners per bucket. Store corner + 1 so zero means
+  // empty. Recheck all three quantized coordinates, even when the 32-bit hash agrees.
+  const heads = new Uint32Array(tris);
+  const next = new Uint32Array(3 * tris);
   for (let tri = 0; tri < tris; tri++) {
     const base = tri * 9;
     for (let corner = 0; corner < 3; corner++) {
       const at = base + corner * 3;
-      const key = `${quant(pos[at]!)},${quant(pos[at + 1]!)},${quant(pos[at + 2]!)}`;
-      const prev = owner.get(key);
-      if (prev === undefined) owner.set(key, tri);
-      else union(prev, tri);
+      const x = quant(pos[at]!), y = quant(pos[at + 1]!), z = quant(pos[at + 2]!);
+      const hash = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791);
+      const bucket = ((hash ^ (hash >>> 16)) >>> 0) % tris;
+      let link = heads[bucket]!;
+      while (link) {
+        const prev = (link - 1) * 3;
+        if (same(x, quant(pos[prev]!)) && same(y, quant(pos[prev + 1]!)) && same(z, quant(pos[prev + 2]!))) {
+          union(Math.floor(prev / 9), tri);
+          if (remaining === 1) return null;
+          break;
+        }
+        link = next[link - 1]!;
+      }
+      if (!link) {
+        next[at / 3] = heads[bucket]!;
+        heads[bucket] = at / 3 + 1;
+      }
     }
   }
   const buckets = new Map<number, number[]>();
@@ -70,7 +95,6 @@ function components(pos: Float32Array, tris: number): number[][] | null {
     if (list) list.push(tri);
     else buckets.set(root, [tri]);
   }
-  if (buckets.size < 2) return null;
   return [...buckets.values()].sort((a, b) => b.length - a.length || a[0]! - b[0]!);
 }
 

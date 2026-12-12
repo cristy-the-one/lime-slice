@@ -45,31 +45,59 @@ function cellKey(i: number, j: number, k: number): number {
  * in its own cell, then in the 26 around it.
  */
 export function weld(positions: ArrayLike<number>, tol = WELD_MM): Welded {
-  const cells = new Map<number, number[]>();
+  // Keep the 27 probes per new point in flat arrays. A link is a point id + 1,
+  // leaving zero for an empty chain. Fold high bits for meshes aligned to a grid.
+  const corners = Math.floor(positions.length / 3);
+  const heads = new Uint32Array(2 ** Math.ceil(Math.log2(Math.max(1, corners))));
+  const mask = heads.length - 1;
+  const bucket = (key: number) => (key ^ (key >>> 16)) & mask;
+  const keys = new Int32Array(corners);
+  const next = new Uint32Array(corners);
+  // A point strictly inside a 32-cell block can only match points in that
+  // block. Hash collisions here just cause extra probes, never a false weld.
+  const occupied = new Uint8Array(heads.length);
+  const boundary = (n: number) => (n & 31) === 0 || (n & 31) === 31;
   const points: number[] = [];
   const tris: number[] = [];
   let degenerate = 0;
   const near = (id: number, x: number, y: number, z: number) =>
     Math.abs(points[id * 3]! - x) <= tol && Math.abs(points[id * 3 + 1]! - y) <= tol && Math.abs(points[id * 3 + 2]! - z) <= tol;
+  const lookup = (key: number, x: number, y: number, z: number) => {
+    // Chains run newest first. Keep the oldest match to preserve weld order.
+    let hit = -1;
+    for (let id = heads[bucket(key)]! - 1; id >= 0; id = next[id]! - 1) {
+      if (keys[id] === key && near(id, x, y, z)) hit = id;
+    }
+    return hit;
+  };
   const idOf = (x: number, y: number, z: number): number => {
     const i = Math.floor(x / tol);
     const j = Math.floor(y / tol);
     const k = Math.floor(z / tol);
-    const own = cells.get(cellKey(i, j, k));
-    if (own) for (const id of own) if (near(id, x, y, z)) return id;
-    for (let di = -1; di <= 1; di += 1) {
-      for (let dj = -1; dj <= 1; dj += 1) {
-        for (let dk = -1; dk <= 1; dk += 1) {
-          if (di === 0 && dj === 0 && dk === 0) continue;
-          const row = cells.get(cellKey(i + di, j + dj, k + dk));
-          if (row) for (const id of row) if (near(id, x, y, z)) return id;
+    const key = cellKey(i, j, k);
+    const own = lookup(key, x, y, z);
+    if (own >= 0) return own;
+    const block = bucket(cellKey(i >> 5, j >> 5, k >> 5));
+    if (occupied[block] || boundary(i) || boundary(j) || boundary(k)) {
+      for (let di = -1; di <= 1; di += 1) {
+        for (let dj = -1; dj <= 1; dj += 1) {
+          for (let dk = -1; dk <= 1; dk += 1) {
+            if (di === 0 && dj === 0 && dk === 0) continue;
+            const neighbor = cellKey(i + di, j + dj, k + dk);
+            if (!heads[bucket(neighbor)]) continue;
+            const hit = lookup(neighbor, x, y, z);
+            if (hit >= 0) return hit;
+          }
         }
       }
     }
+    occupied[block] = 1;
     const id = points.length / 3;
     points.push(x, y, z);
-    if (own) own.push(id);
-    else cells.set(cellKey(i, j, k), [id]);
+    const slot = bucket(key);
+    keys[id] = key;
+    next[id] = heads[slot]!;
+    heads[slot] = id + 1;
     return id;
   };
   for (let i = 0; i + 8 < positions.length; i += 9) {
@@ -85,39 +113,71 @@ export function weld(positions: ArrayLike<number>, tol = WELD_MM): Welded {
   return { points, tris, degenerate };
 }
 
-export function edgeUse(tris: readonly number[]): Map<number, number> {
-  const use = new Map<number, number>();
-  for (let t = 0; t < tris.length; t += 3) {
-    for (let k = 0; k < 3; k += 1) {
-      const a = tris[t + k]!;
-      const b = tris[t + ((k + 1) % 3)]!;
-      const key = a < b ? a * 0x4000000 + b : b * 0x4000000 + a;
-      use.set(key, (use.get(key) ?? 0) + 1);
+/**
+ * Count an undirected edge at its first occurrence in triangle order. This
+ * preserves the order of reported issues. Other occurrences stay at zero
+ * unless checking every triangle for flaps.
+ */
+export function edgeCounts(tris: readonly number[], occurrences: "first" | "all" = "first"): Uint32Array {
+  const heads = new Uint32Array(2 ** Math.ceil(Math.log2(Math.max(1, tris.length))));
+  const mask = heads.length - 1;
+  const next = new Uint32Array(tris.length);
+  const counts = new Uint32Array(tris.length);
+  for (let e = 0; e < tris.length; e++) {
+    const a = tris[e]!, b = tris[endOf(e)]!;
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    const hash = Math.imul(lo, 73856093) ^ Math.imul(hi, 19349663);
+    const bucket = (hash ^ (hash >>> 16)) & mask;
+    let first = heads[bucket]! - 1;
+    while (first >= 0) {
+      const x = tris[first]!, y = tris[endOf(first)]!;
+      if ((x === a && y === b) || (x === b && y === a)) break;
+      first = next[first]! - 1;
+    }
+    if (first < 0) {
+      next[e] = heads[bucket]!;
+      heads[bucket] = e + 1;
+      first = e;
+    } else {
+      // Only first occurrences belong to a chain. A duplicate can reuse
+      // its link to remember the first occurrence for the flap check.
+      next[e] = first;
+    }
+    counts[first]!++;
+  }
+  if (occurrences === "all") {
+    for (let e = 0; e < counts.length; e++) {
+      if (!counts[e]) counts[e] = counts[next[e]!]!;
     }
   }
-  return use;
+  return counts;
+}
+
+function endOf(e: number): number {
+  return e % 3 === 2 ? e - 2 : e + 1;
 }
 
 /** Open and non-manifold edges of a soup of triangles, nine numbers each. `limit` caps the places listed. */
 export function edgeReport(positions: ArrayLike<number>, limit = 8): EdgeReport {
   const welded = weld(positions);
-  const use = edgeUse(welded.tris);
+  const counts = edgeCounts(welded.tris);
   const report: EdgeReport = { triangles: Math.floor(positions.length / 9), degenerate: welded.degenerate, open: 0, nonManifold: 0, openAt: [], nonManifoldAt: [] };
-  const issue = (key: number): EdgeIssue => {
-    const a = Math.floor(key / 0x4000000);
-    const b = key % 0x4000000;
+  const issue = (e: number): EdgeIssue => {
+    const a = welded.tris[e]!;
+    const b = welded.tris[endOf(e)]!;
     const p = welded.points;
     const at: Vec3 = [0, 1, 2].map((k) => Math.round(((p[a * 3 + k]! + p[b * 3 + k]!) / 2) * 100) / 100) as Vec3;
     const lengthMm = Math.round(Math.hypot(p[a * 3]! - p[b * 3]!, p[a * 3 + 1]! - p[b * 3 + 1]!, p[a * 3 + 2]! - p[b * 3 + 2]!) * 1000) / 1000;
     return { at, lengthMm };
   };
-  for (const [key, count] of use) {
+  for (let e = 0; e < counts.length; e++) {
+    const count = counts[e]!;
     if (count === 1) {
       report.open += 1;
-      if (report.openAt.length < limit) report.openAt.push(issue(key));
+      if (report.openAt.length < limit) report.openAt.push(issue(e));
     } else if (count > 2) {
       report.nonManifold += 1;
-      if (report.nonManifoldAt.length < limit) report.nonManifoldAt.push(issue(key));
+      if (report.nonManifoldAt.length < limit) report.nonManifoldAt.push(issue(e));
     }
   }
   return report;
@@ -128,10 +188,11 @@ export function nonManifoldSegments(positions: ArrayLike<number>): Float64Array 
   const welded = weld(positions);
   const p = welded.points;
   const out: number[] = [];
-  for (const [key, count] of edgeUse(welded.tris)) {
-    if (count <= 2) continue;
-    const a = Math.floor(key / 0x4000000);
-    const b = key % 0x4000000;
+  const counts = edgeCounts(welded.tris);
+  for (let e = 0; e < counts.length; e++) {
+    if (counts[e]! <= 2) continue;
+    const x = welded.tris[e]!, y = welded.tris[endOf(e)]!;
+    const a = Math.min(x, y), b = Math.max(x, y);
     out.push(p[a * 3]!, p[a * 3 + 1]!, p[a * 3 + 2]!, p[b * 3]!, p[b * 3 + 1]!, p[b * 3 + 2]!);
   }
   return Float64Array.from(out);
@@ -146,17 +207,19 @@ export function closeCracks(positions: ArrayLike<number>, tolMm = 0.05): Float32
   const welded = weld(positions);
   const { points } = welded;
   let tris = welded.tris;
-  // A mesh that already closes, with nothing degenerate, comes back as it was.
-  if (welded.degenerate === 0 && [...edgeUse(tris).values()].every((count) => count !== 1)) return Float32Array.from(positions);
   for (let round = 0; round < 4; round += 1) {
-    const use = edgeUse(tris);
+    const counts = edgeCounts(tris);
     const openVerts = new Set<number>();
-    for (const [key, count] of use) {
-      if (count !== 1) continue;
-      openVerts.add(Math.floor(key / 0x4000000));
-      openVerts.add(key % 0x4000000);
+    for (let e = 0; e < counts.length; e++) {
+      if (counts[e] !== 1) continue;
+      openVerts.add(Math.min(tris[e]!, tris[endOf(e)]!));
+      openVerts.add(Math.max(tris[e]!, tris[endOf(e)]!));
     }
-    if (openVerts.size === 0) break;
+    if (openVerts.size === 0) {
+      // A mesh that already closes, with nothing degenerate, comes back as it was.
+      if (round === 0 && welded.degenerate === 0) return Float32Array.from(positions);
+      break;
+    }
     // Open corners by grid cell, so each open edge looks only at corners near it.
     const cell = Math.max(tolMm * 4, 0.5);
     const grid = new Map<string, number[]>();
@@ -191,28 +254,24 @@ export function closeCracks(positions: ArrayLike<number>, tolMm = 0.05): Float32
       return found.sort((x, y) => x.t - y.t).map((row) => row.v);
     };
     const next: number[] = [];
-    let split = false;
-    for (let t = 0; t < tris.length; t += 3) {
-      const corner = [tris[t]!, tris[t + 1]!, tris[t + 2]!];
-      let done = false;
-      for (let k = 0; k < 3 && !done; k += 1) {
-        const a = corner[k]!;
-        const b = corner[(k + 1) % 3]!;
-        const c = corner[(k + 2) % 3]!;
-        const key = a < b ? a * 0x4000000 + b : b * 0x4000000 + a;
-        if (use.get(key) !== 1) continue;
-        const between = onEdge(a, b);
-        if (between.length === 0) continue;
-        // A fan from the opposite corner over a, the corners between, and b keeps the triangle's winding.
-        const chain = [a, ...between, b];
-        for (let i = 0; i + 1 < chain.length; i += 1) next.push(chain[i]!, chain[i + 1]!, c);
-        done = true;
-        split = true;
-      }
-      if (!done) next.push(...corner);
+    let copied = 0;
+    for (let e = 0; e < counts.length; e++) {
+      if (counts[e] !== 1) continue;
+      const a = tris[e]!, b = tris[endOf(e)]!, c = tris[endOf(endOf(e))]!;
+      const between = onEdge(a, b);
+      if (between.length === 0) continue;
+      const start = e - e % 3;
+      while (copied < start) next.push(tris[copied++]!);
+      // A fan from the opposite corner over a, the corners between, and b keeps the triangle's winding.
+      const chain = [a, ...between, b];
+      for (let i = 0; i + 1 < chain.length; i += 1) next.push(chain[i]!, chain[i + 1]!, c);
+      // Only the first successful split per triangle is applied in each round.
+      copied = start + 3;
+      e = copied - 1;
     }
+    if (!copied) break;
+    while (copied < tris.length) next.push(tris[copied++]!);
     tris = next;
-    if (!split) break;
   }
   const out = new Float32Array(tris.length * 3);
   for (let i = 0; i < tris.length; i += 1) {

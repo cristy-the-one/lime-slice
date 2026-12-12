@@ -70,6 +70,13 @@ function cylinder(facets: number): Float32Array {
 
 same("a cube draws its 12 edges as three.js does", cube(20));
 same("a 64-facet cylinder draws only its rims", cylinder(64));
+// Both endpoints of the shared edge are hubs. Exercise duplicate directions,
+// a reverse after a consumed pair and the insertion order of unmatched spokes.
+const fan = Array.from({ length: 68 }, (_, i) => {
+  const a = [0, 0, 0], b = [0, 0, 1], tip = [i + 1, i % 5, 0];
+  return i % 4 === 1 || i % 4 === 2 ? [b, a, tip] : [a, b, tip];
+});
+same("a high-valence non-manifold edge", soupOf(fan));
 same("a lone triangle draws its three open edges", soupOf([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]]));
 same("a sliver triangle is skipped", soupOf([[[0, 0, 0], [1, 0, 0], [0.00001, 0, 0]], [[0, 0, 0], [1, 0, 0], [0, 1, 0]]]));
 same("an edge three faces share", soupOf([[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[1, 0, 0], [0, 0, 0], [0, -1, 0]], [[1, 0, 0], [0, 0, 0], [0, 0, 1]]]));

@@ -7,7 +7,7 @@ import { sheetAt } from "./model-sheet.ts";
 import { formatMm } from "./model-plane.ts";
 import type { PlaceFields } from "./model-space.ts";
 import type { ToolLink } from "./model-edit.ts";
-import { ROOT, childrenOf, historyCaption, makesParts, pathTo, redoTarget, subtree, toolUser, undoTarget, type JoinOp, type ModelNode, type ModelTree, type NodeId, type PluginStamp, type PluginValue, type RunMark } from "./model-tree.ts";
+import { ROOT, historyCaption, makesParts, pathTo, redoTarget, subtree, toolUser, undoTarget, type JoinOp, type ModelNode, type ModelTree, type NodeId, type PluginStamp, type PluginValue, type RunMark } from "./model-tree.ts";
 import { RECIPE_API, runEndingAt, runRedoFrom } from "./plugin-step.ts";
 import { apiVerdict } from "./recipe/api-level.ts";
 import type { CheckedCopy, PluginFileInfo, PluginParamInfo } from "./plugin-file.ts";
@@ -22,7 +22,7 @@ export type RowState = "past" | "current" | "redo" | "other";
 export type RowKey = string;
 
 export function rowKey(via: readonly NodeId[], id: NodeId): RowKey {
-  return [...via, id].join("/");
+  return via.length === 0 ? String(id) : [...via, id].join("/");
 }
 
 /** The joins a row is reached through and its step, or null for a key that names no row. */
@@ -117,6 +117,19 @@ export function stepLabel(node: Pick<ModelNode, "label" | "name">): string {
   return node.name?.trim() || node.label;
 }
 
+/** Index the children once per traversal. A new edit can change the forks. */
+function childrenByParent(tree: ModelTree): Map<NodeId, NodeId[]> {
+  const children = new Map<NodeId, NodeId[]>();
+  for (const { id, parent } of tree.nodes.values()) {
+    if (parent === null) continue;
+    const kids = children.get(parent);
+    if (kids) kids.push(id);
+    else children.set(parent, [id]);
+  }
+  for (const kids of children.values()) if (kids.length > 1) kids.sort((a, b) => a - b);
+  return children;
+}
+
 /** The child a branch continues with: the one Redo follows, else the newest. */
 function pickFollowed(tree: ModelTree, id: NodeId, kids: readonly NodeId[]): NodeId | null {
   if (kids.length === 0) return null;
@@ -199,25 +212,24 @@ export function historyLayout(tree: ModelTree, keep?: ReadonlyMap<NodeId, NodeId
   if (target) historyOf(trees, target.tree, readRow(shownKey)!.via, target.id, hot, new Set(target.joins.map((join) => join.tree.key)));
   const ownShown = target?.joins.length === 0;
   const redo = ownShown ? redoChain(tree) : new Set<NodeId>();
-  const kidsOf = new Map<NodeId, NodeId[]>();
-  for (const node of [...tree.nodes.values()].sort((a, b) => a.id - b.id)) {
-    if (node.parent !== null) kidsOf.set(node.parent, [...(kidsOf.get(node.parent) ?? []), node.id]);
-  }
   const main = new Map<NodeId, NodeId>();
   /** Each node's children as drawn: the side branches, then the followed one last. */
-  const shownKids = new Map<NodeId, NodeId[]>();
+  const shownKids = childrenByParent(tree);
   const brokenAbove = new Set<NodeId>();
   const order: NodeId[] = [];
   const level = new Map<NodeId, number>([[ROOT, 1]]);
   const visit = (id: NodeId) => {
     order.push(id);
-    const kids = kidsOf.get(id) ?? [];
+    const kids = shownKids.get(id) ?? [];
     const kept = keep?.get(id);
     const follow = kept != null && kids.includes(kept) ? kept : pickFollowed(tree, id, kids);
-    const drawn = follow == null ? [] : [...kids.filter((kid) => kid !== follow), follow];
-    if (follow != null) main.set(id, follow);
-    shownKids.set(id, drawn);
-    for (const kid of drawn) {
+    if (follow == null) return;
+    main.set(id, follow);
+    if (kids.at(-1) !== follow) {
+      kids.splice(kids.indexOf(follow), 1);
+      kids.push(follow);
+    }
+    for (const kid of kids) {
       level.set(kid, level.get(id)! + (kid === follow ? 0 : 1));
       if (tree.nodes.get(id)?.broken || brokenAbove.has(id)) brokenAbove.add(kid);
       visit(kid);
@@ -301,14 +313,15 @@ export function historyLayout(tree: ModelTree, keep?: ReadonlyMap<NodeId, NodeId
     return { merge: { lane, hot: hot.has(joinKey) }, owns };
   };
 
+  const top = new Set([tree.key]);
   for (const id of order) {
     const node = tree.nodes.get(id)!;
     const key = rowKey([], id);
     const lane = laneOf.get(id) ?? 0;
     const rowLevel = level.get(id) ?? 1;
-    const lane2 = toolLane(node, key, lane, rowLevel, [], new Set([tree.key]));
+    const lane2 = toolLane(node, key, lane, rowLevel, [], top);
     waiting.delete(lane);
-    const passing = through();
+    const passing = waiting.size ? through() : [];
     const kids = shownKids.get(id) ?? [];
     const follow = kids.at(-1);
     let down: Rail | null = null;
@@ -317,7 +330,7 @@ export function historyLayout(tree: ModelTree, keep?: ReadonlyMap<NodeId, NodeId
       waiting.set(lane, rowKey([], follow));
       down = { lane, hot: hot.has(rowKey([], follow)) };
     }
-    const forks = kids.slice(0, -1).map((kid) => {
+    const forks = kids.length < 2 ? [] : kids.slice(0, -1).map((kid) => {
       const free = freeLane(lane);
       laneOf.set(kid, free);
       waiting.set(free, rowKey([], kid));
@@ -382,11 +395,13 @@ export function dropRefusal(tree: ModelTree, id: NodeId, trees: ReadonlyMap<stri
  */
 export function siblingBranch(tree: ModelTree, layout: HistoryLayout, id: NodeId, step: -1 | 1): NodeId | null {
   const path = pathTo(tree, id);
+  const kidsOf = childrenByParent(tree);
   const laneOf = new Map(layout.rows.filter((row) => row.via.length === 0).map((row) => [row.id, row.lane]));
   for (let i = path.length - 1; i > 0; i -= 1) {
     const branch = path[i]!;
-    const siblings = childrenOf(tree, path[i - 1]!).sort((a, b) => (laneOf.get(a) ?? 0) - (laneOf.get(b) ?? 0));
-    if (siblings.length < 2) continue;
+    const siblings = kidsOf.get(path[i - 1]!);
+    if (!siblings || siblings.length < 2) continue;
+    siblings.sort((a, b) => (laneOf.get(a) ?? 0) - (laneOf.get(b) ?? 0));
     const next = siblings[siblings.indexOf(branch) + step];
     if (next == null) return null;
     let at = next;
@@ -613,28 +628,28 @@ export function historyFolds(rows: readonly HistoryRow[], title?: PluginTitle): 
 export function presentedRows(rows: readonly HistoryRow[], open: ReadonlySet<string>, title?: PluginTitle): HistoryRow[] {
   const folds = historyFolds(rows, title);
   const out: HistoryRow[] = [];
-  const hidden = new Set<RowKey>();
-  for (const fold of folds) if (!open.has(fold.id)) for (const key of fold.keys) hidden.add(key);
-  for (const row of rows) {
-    const fold = folds.find((item) => item.keys[0] === row.key);
+  // historyFolds emits disjoint runs in row order. Consume each run once.
+  let next = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const fold = folds[next]?.keys[0] === row.key ? folds[next++] : undefined;
     if (fold && !open.has(fold.id)) {
-      out.push(collapsedFold(rows, fold));
+      out.push(collapsedFold(rows.slice(i, i + fold.n), fold));
+      i += fold.n - 1;
       continue;
     }
-    if (hidden.has(row.key)) continue;
     // A one-step plugin run is one row already: it takes the plugin's name, its op beside it.
     if (row.plugin && row.run?.n === 1) {
       out.push({ ...row, label: pluginRowLabel(row.plugin, title?.(row.plugin)), opLabel: row.label });
       continue;
     }
-    if (fold && open.has(fold.id)) out.push({ ...row, fold: { id: fold.id, head: true, expanded: true, keys: fold.keys, lastKey: fold.keys[fold.keys.length - 1]! } });
+    if (fold) out.push({ ...row, fold: { id: fold.id, head: true, expanded: true, keys: fold.keys, lastKey: fold.keys[fold.keys.length - 1]! } });
     else out.push(row);
   }
   return out;
 }
 
-function collapsedFold(rows: readonly HistoryRow[], fold: HistoryFold): HistoryRow {
-  const members = fold.keys.map((key) => rows.find((row) => row.key === key)!);
+function collapsedFold(members: readonly HistoryRow[], fold: HistoryFold): HistoryRow {
   const first = members[0]!;
   const last = members[members.length - 1]!;
   const shown = members.find((row) => row.state === "current");
@@ -678,7 +693,7 @@ export function foldEndingAt(tree: ModelTree, id: NodeId, trees?: ReadonlyMap<st
   const node = tree.nodes.get(id);
   const piece = node ? pieceLabel(stepLabel(node)) : null;
   if (!node || !piece || piece.k !== piece.n) return null;
-  const chain: ModelNode[] = [];
+  const kidsOf = childrenByParent(tree);
   let at: ModelNode | undefined = node;
   for (let k = piece.n; k >= 1; k -= 1) {
     if (!at) return null;
@@ -687,12 +702,11 @@ export function foldEndingAt(tree: ModelTree, id: NodeId, trees?: ReadonlyMap<st
     // A tool lane, or a side branch, is drawn between this step and the next, so the rows are not one run.
     // The first step's lane sits above the run, and the last step's branches sit below it.
     if (k > 1 && toolLaneOpen(at, trees)) return null;
-    if (k < piece.n && childrenOf(tree, at.id).length !== 1) return null;
-    chain.push(at);
-    at = k === 1 ? undefined : at.parent === null ? undefined : tree.nodes.get(at.parent);
+    if (k < piece.n && kidsOf.get(at.id)?.length !== 1) return null;
+    if (k === 1) return { label: foldTitle(piece.prefix, piece.n), first: at.id, last: id, before: at.parent };
+    at = at.parent === null ? undefined : tree.nodes.get(at.parent);
   }
-  const first = chain[chain.length - 1]!;
-  return { label: foldTitle(piece.prefix, piece.n), first: first.id, last: id, before: first.parent };
+  return null;
 }
 
 /**
@@ -707,12 +721,13 @@ export function foldRedoFrom(tree: ModelTree, trees?: ReadonlyMap<string, ModelT
   let at = tree.nodes.get(next);
   const piece = at ? pieceLabel(stepLabel(at)) : null;
   if (!at || !piece || piece.k !== 1) return null;
+  const kidsOf = childrenByParent(tree);
   for (let k = 1; k <= piece.n; k += 1) {
     if (!at) return null;
     const got = pieceLabel(stepLabel(at));
     if (!got || got.prefix !== piece.prefix || got.n !== piece.n || got.k !== k) return null;
     if (k > 1 && toolLaneOpen(at, trees)) return null;
-    if (k < piece.n && childrenOf(tree, at.id).length !== 1) return null;
+    if (k < piece.n && kidsOf.get(at.id)?.length !== 1) return null;
     if (k === piece.n) return { label: foldTitle(piece.prefix, piece.n), last: at.id };
     const child = tree.lastChild.get(at.id);
     at = child != null ? tree.nodes.get(child) : undefined;

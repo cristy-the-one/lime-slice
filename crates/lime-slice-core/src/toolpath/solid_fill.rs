@@ -1,5 +1,5 @@
 use super::bridges::point_seg_dist;
-use super::fill_lines::{horizontal_chords, rot, rotate_loops};
+use super::fill_lines::{count_chords, horizontal_chords, rot, rotate_loops};
 use super::infill::clip_infill;
 use super::island_order::island_loops;
 use super::outline::Outline;
@@ -29,12 +29,7 @@ pub(super) fn solid_row_angle(island: &[Loop], spacing: f64, layer_index: usize)
     let rows = |angle: f64| -> usize {
         [angle, angle + FRAC_PI_2]
             .into_iter()
-            .map(|a| {
-                horizontal_chords(&rotate_loops(island, -a), spacing, None)
-                    .iter()
-                    .map(|(_, spans)| spans.len())
-                    .sum::<usize>()
-            })
+            .map(|a| count_chords(&rotate_loops(island, -a), spacing))
             .sum()
     };
     let (mut angle, mut fewest) = (0.0, rows(0.0));
@@ -57,10 +52,17 @@ pub(super) fn long_axis(island: &[Loop]) -> f64 {
     let mut best = (f64::MAX, 0.0);
     for k in 0..60 {
         let angle = std::f64::consts::PI * k as f64 / 60.0;
-        if let Some((lo, hi)) = loop_bounds(&rotate_loops(island, -angle)) {
-            if hi[1] - lo[1] < best.0 - 1e-9 {
-                best = (hi[1] - lo[1], angle);
-            }
+        // Only the projected Y extent matters. Avoid materialising 60
+        // complete rotations and evaluating libm for every vertex.
+        let (s, c) = (libm::sin(-angle), libm::cos(-angle));
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for p in island.iter().flatten() {
+            let y = p[0] * s + p[1] * c;
+            lo = lo.min(y);
+            hi = hi.max(y);
+        }
+        if hi >= lo && hi - lo < best.0 - 1e-9 {
+            best = (hi - lo, angle);
         }
     }
     best.1

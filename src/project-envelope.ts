@@ -763,8 +763,9 @@ function readPlateObjects(value: unknown): PlateFileObject[] | string {
   if (!Array.isArray(value) || value.length === 0) return "This project file is incomplete.";
   const out: PlateFileObject[] = [];
   const seen = new Set<string>();
+  const verified = new Map<string, ProjectMesh>();
   for (const item of value) {
-    const read = readPlateObject(item);
+    const read = readPlateObject(item, verified);
     if (typeof read === "string") return read;
     if (seen.has(read.id)) return "This project file is incomplete.";
     seen.add(read.id);
@@ -785,12 +786,12 @@ export function readRootStep(value: unknown): StepRecord | null {
   return { name: row.name, byteLength: row.byteLength as number, hash: row.hash };
 }
 
-function readPlateObject(value: unknown): PlateFileObject | string {
+function readPlateObject(value: unknown, verified: Map<string, ProjectMesh>): PlateFileObject | string {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "This project file is incomplete.";
   const row = value as Record<string, unknown>;
   if (typeof row.id !== "string" || !row.id) return "This project file is incomplete.";
   if (typeof row.name !== "string" || !row.name.trim()) return "This project file is incomplete.";
-  const mesh = readMesh(row.mesh);
+  const mesh = readMeshChecked(row.mesh, verified);
   if (typeof mesh === "string") return mesh;
   const placement = readPlacement(row.placement);
   if (typeof placement === "string") return placement;
@@ -845,7 +846,7 @@ function readPlateObject(value: unknown): PlateFileObject | string {
   // "Don't print". An older file has no field and prints every part. The version stays.
   if (row.dontPrint === true) object.dontPrint = true;
   if (row.brep !== undefined && row.brep !== null) {
-    const brep = readMesh(row.brep);
+    const brep = readMeshChecked(row.brep, verified);
     if (typeof brep === "string") {
       return brep.includes("missing") ? "This project is missing its solid." : "The solid in this project is damaged.";
     }
@@ -873,17 +874,28 @@ function readPose(value: unknown): Affine | null {
 }
 
 export function readMesh(value: unknown): ProjectMesh | string {
+  return readMeshChecked(value);
+}
+
+function readMeshChecked(value: unknown, verified?: Map<string, ProjectMesh>): ProjectMesh | string {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "This project is missing its mesh.";
   const mesh = value as Record<string, unknown>;
   if (typeof mesh.name !== "string" || !mesh.name.trim()) return "This project is missing its mesh.";
   if (typeof mesh.bytesBase64 !== "string" || typeof mesh.byteLength !== "number" || typeof mesh.hash !== "string") {
     return "The mesh in this project is damaged.";
   }
+  // Only reuse a check within this plate. A matching hash alone cannot establish equality.
+  const prior = verified?.get(mesh.hash);
+  if (prior && prior.byteLength === mesh.byteLength && prior.bytesBase64 === mesh.bytesBase64) {
+    return { ...prior, name: mesh.name };
+  }
   const bytes = base64ToBytes(mesh.bytesBase64);
   if (!bytes || bytes.byteLength !== mesh.byteLength || fnv1aHex(bytes) !== mesh.hash) {
     return "The mesh in this project is damaged.";
   }
-  return { name: mesh.name, bytesBase64: mesh.bytesBase64, byteLength: mesh.byteLength, hash: mesh.hash };
+  const result = { name: mesh.name, bytesBase64: mesh.bytesBase64, byteLength: mesh.byteLength, hash: mesh.hash };
+  verified?.set(mesh.hash, result);
+  return result;
 }
 
 function readPlacement(value: unknown): ProjectPlacement | string {

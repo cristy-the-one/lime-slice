@@ -116,6 +116,26 @@ check("a one-object project is a version 4 plate", soloWire.version === 4 && sol
 const soloOpened = await decodeProject(soloText);
 check("and it opens as the one object it was", soloOpened.ok && soloOpened.project.version === 1 && soloOpened.project.mesh.hash === solo.mesh.hash && soloOpened.project.mesh.bytesBase64 === solo.mesh.bytesBase64);
 
+// Two distinct objects can carry identical payloads. Validate metadata on each one.
+const repeated = structuredClone(wire);
+const other = repeated.objects[1]!;
+other.mesh = { ...repeated.objects[0]!.mesh, name: "copy.stl" };
+const copies = await decodeProject(JSON.stringify(repeated));
+if (copies.ok) {
+  const [a, b] = copies.project.objects!;
+  check("copies retain independent records and names", a!.mesh !== b!.mesh && a!.mesh.name === "part.stl" && b!.mesh.name === "copy.stl");
+} else check("copies open", false, copies.message);
+for (const change of [
+  { byteLength: mesh.length + 1 },
+  { hash: "wrong" },
+  { data: bytesToBase64(await gzip(mesh.map((byte) => byte ^ 1))) },
+]) {
+  const altered = structuredClone(repeated);
+  Object.assign(altered.objects[1]!.mesh, change);
+  const result = await decodeProject(JSON.stringify(altered));
+  check("a damaged copy cannot borrow another record's validation", !result.ok && result.message === "The mesh in this project is damaged.");
+}
+
 // Damage and unknown forms say so.
 const damagedData = JSON.parse(text) as typeof wire;
 damagedData.objects[0]!.mesh.data = bytesToBase64(new Uint8Array([1, 2, 3, 4, 5]));
