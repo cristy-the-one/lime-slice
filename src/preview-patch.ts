@@ -152,26 +152,47 @@ interface LayerSource {
  * its GPU buffers stay; any other chunk copies each layer from where it is.
  */
 export function patchGeometry(old: PreviewGeometry, patch: PreviewPatch, fresh: PreviewGeometry): PreviewGeometry {
-  const sources = new Map<string, LayerSource>();
+  // Every object uses the same layer ranges. Index only chunks and look up
+  // individual layers only when a range has to be spliced (at most 32 rows).
   const index = (geom: PreviewGeometry) => {
-    for (const chunk of geom.chunks) chunk.indices.forEach((i, k) => sources.set(`${chunk.object}:${i}`, { chunk, k }));
+    const byObject: Map<number, PreviewChunk>[] = [];
+    for (const chunk of geom.chunks) {
+      const row = byObject[chunk.object] ??= new Map();
+      row.set(chunkKey(chunk.indices[0]), chunk);
+    }
+    return byObject;
   };
-  index(old);
-  const oldChunks = new Map(old.chunks.map((chunk) => [`${chunk.object}:${chunkKey(chunk.indices[0])}`, chunk]));
-  index(fresh);
-  const objects = Math.max(1, ...[...old.chunks, ...fresh.chunks].map((c) => c.object + 1));
-  const changed = new Set(patch.changed.map((l) => l.index));
+  const held = index(old);
+  const updated = index(fresh);
+  const objects = Math.max(1, held.length, updated.length);
+  const ranges = [];
+  for (let i = 0; i < patch.layers.length;) {
+    const key = chunkKey(patch.layers[i]);
+    let j = i + 1;
+    while (j < patch.layers.length && chunkKey(patch.layers[j]) === key) j++;
+    ranges.push({ key, indices: patch.layers.slice(i, j) });
+    i = j;
+  }
   const chunks: PreviewChunk[] = [];
   for (let object = 0; object < objects; object++) {
-    for (let i = 0; i < patch.layers.length;) {
-      const key = chunkKey(patch.layers[i]);
-      let j = i + 1;
-      while (j < patch.layers.length && chunkKey(patch.layers[j]) === key) j++;
-      const indices = patch.layers.slice(i, j);
-      const was = oldChunks.get(`${object}:${key}`);
-      const same = was && was.indices.length === indices.length && indices.every((n, k) => n === was.indices[k] && !changed.has(n));
-      chunks.push(same ? was : joinLayers(object, indices.map((n) => sources.get(`${object}:${n}`)!), indices));
-      i = j;
+    for (const { key, indices } of ranges) {
+      const was = held[object]?.get(key);
+      const now = updated[object]?.get(key);
+      // The worker builds exactly the changed layers, for every object.
+      // Reuse a complete range from either side without touching its points.
+      const candidate = now ?? was;
+      if (candidate && candidate.indices.length === indices.length && indices.every((n, k) => n === candidate.indices[k])) {
+        chunks.push(candidate);
+        continue;
+      }
+      const parts = indices.map((n) => {
+        const k = now?.indices.indexOf(n) ?? -1;
+        if (now && k >= 0) return { chunk: now, k };
+        const oldIndex = was?.indices.indexOf(n) ?? -1;
+        if (!was || oldIndex < 0) throw new Error(`Missing preview layer ${n} for object ${object}`);
+        return { chunk: was, k: oldIndex };
+      });
+      chunks.push(joinLayers(object, parts, indices.slice()));
     }
   }
   return { kinds: fresh.kinds, chunks };

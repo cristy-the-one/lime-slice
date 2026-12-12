@@ -313,12 +313,19 @@ let paired = texture(2);
 paired = called(apply(paired, box(1)), "rim leaves 1/2");
 paired = called(apply(paired, box(1)), "rim leaves 2/2");
 eq("two runs fold into two rows", presentedRows(historyLayout(paired).rows, new Set()).map((row) => row.label), ["bracket.step", "texture · 2 steps", "rim leaves · 2 steps"]);
+const pairedRows = historyLayout(paired).rows;
+const [firstRun, secondRun] = historyFolds(pairedRows);
+eq("expanding the first run leaves the next collapsed", presentedRows(pairedRows, new Set([firstRun!.id])).map((row) => row.key), ["0", "1", "2", secondRun!.id]);
+eq("expanding the second run skips the first run's hidden rows", presentedRows(pairedRows, new Set([secondRun!.id])).map((row) => row.key), ["0", firstRun!.id, "3", "4"]);
 eq("undo of the second run stops at the first run", foldedUndoTarget(paired), 2);
 
 let branched = texture(3);
 branched = apply(jumped(branched, 2), box(2));
 branched = jumped(branched, 3);
 eq("a side branch between the steps keeps them unfolded", foldEndingAt(branched, 3), null);
+eq("redo stops at the first step of a run with a side branch", foldedRedoTarget(jumped(branched, 0)), 1);
+const reversed = { ...branched, nodes: new Map([...branched.nodes].reverse()) };
+eq("branch lanes do not depend on map insertion order", historyLayout(reversed).rows, historyLayout(branched).rows);
 eq("and the rows stay separate", historyFolds(historyLayout(branched).rows).map((fold) => fold.label), []);
 
 const foldKey = (focused: string, key: string) => historyKey({ key }, forty, { ...historyLayout(forty), rows: fortyFolded }, focused);

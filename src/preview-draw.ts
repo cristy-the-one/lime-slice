@@ -100,34 +100,63 @@ export function layoutBeads(run: PointRun): BeadLayout {
   const cursor = new Int32Array(counts.length);
   for (const layout of layouts) cursor[layout.slot] = layout.at[0];
   const widths = new Map<number, number>();
+  // Width usually stays fixed for many consecutive segments. Preserve first-seen
+  // tie breaking while updating the map only when the width changes.
+  let previous = -1;
+  let repeats = 0;
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   let maxZ = -Infinity;
-  forEachPath(run, (_layer, slot, start, end) => {
-    const at = cursor[slot];
-    cursor[slot] = at + (end - start);
-    xyz.set(run.xyz.subarray(start * 3, end * 3), at * 3);
-    style.set(run.style.subarray(start * STYLE_WORDS, end * STYLE_WORDS), at * STYLE_WORDS);
-    for (let p = start; p < end; p++) {
+  // Read each point once in print order. A path stays in its first point's
+  // slot through the zero-height terminator, just as in the count pass.
+  const source = run.xyz;
+  const words = run.style;
+  for (let layer = 0; layer < layers; layer++) {
+    const end = run.at[layer + 1];
+    let slot = -1;
+    for (let p = run.at[layer]; p < end; p++) {
+      const w = p * STYLE_WORDS;
+      const height = words[w + 3];
+      if (slot < 0) {
+        if (height === 0) continue;
+        slot = Math.floor(words[w] / KIND_SHIFT);
+      }
+      const at = cursor[slot]++;
       const o = p * 3;
-      const x = run.xyz[o];
-      const y = run.xyz[o + 1];
-      const z = run.xyz[o + 2];
+      const x = source[o];
+      const y = source[o + 1];
+      const z = source[o + 2];
+      xyz[at * 3] = x;
+      xyz[at * 3 + 1] = y;
+      xyz[at * 3 + 2] = z;
       if (x < minX) minX = x;
       if (y < minY) minY = y;
       if (z < minZ) minZ = z;
       if (x > maxX) maxX = x;
       if (y > maxY) maxY = y;
       if (z > maxZ) maxZ = z;
-      const words = p * STYLE_WORDS;
-      if (run.style[words + 3] === 0) continue;
-      const half = run.style[words + 2];
-      widths.set(half, (widths.get(half) ?? 0) + 1);
+      const half = words[w + 2];
+      const dst = at * STYLE_WORDS;
+      style[dst] = words[w];
+      style[dst + 1] = words[w + 1];
+      style[dst + 2] = half;
+      style[dst + 3] = height;
+      if (height === 0) {
+        slot = -1;
+        continue;
+      }
+      if (half !== previous) {
+        if (repeats) widths.set(previous, (widths.get(previous) ?? 0) + repeats);
+        previous = half;
+        repeats = 0;
+      }
+      repeats++;
     }
-  });
+  }
+  if (repeats) widths.set(previous, (widths.get(previous) ?? 0) + repeats);
   let nominal = 0;
   let best = 0;
   for (const [half, n] of widths) {

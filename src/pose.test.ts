@@ -120,6 +120,17 @@ check("an unreachable target straightens a bent leg towards it", !("reason" in s
 const largeLeg: Assembly = { ...leg, members: [...leg.members, ...Array.from({ length: 82 }, (_, i): Member => ({ object: `other-${i}`, parent: "body", offset: [0, i, 0], turn: [0, 0, 0] }))] };
 const many = solvePose(largeLeg, (id) => id === "body" ? IDENTITY_POSE : undefined, "ankle", [10, 0, 0], [17, 17, 0]);
 check("an 86-part assembly reaches without moving unrelated parts", !("reason" in many) && many.reached && near(many.poses.get("other-40")!.t, [0, 40, 0]));
+// A locked middle link is carried by the hip. The solver must return the final
+// world poses of both its side branch and the child below the grabbed part.
+const branched: Assembly = { ...leg, members: [...leg.members,
+  { object: "guard", parent: "knee2", offset: [0, 4, 0], turn: [0, 0, 0] },
+  { object: "toe", parent: "ankle", offset: [11, 0, 0], turn: [0, 0, 0] },
+] };
+const held = solvePose(branched, () => IDENTITY_POSE, "ankle", [10, 0, 0], [10, 20, 0], undefined, { locked: new Set(["knee2"]) });
+if ("reason" in held) throw new Error(held.reason);
+const rebuilt = solveAssembly(held.assembly, () => IDENTITY_POSE).poses;
+check("reach carries the locked middle link without changing it", held.reached && held.assembly.members[2] === leg.members[2] && !near(held.poses.get("knee2")!.t, [10, 0, 0]));
+check("reach returns all branches at their final poses", [...rebuilt].every(([id, pose]) => near(held.poses.get(id)!.m, pose.m) && near(held.poses.get(id)!.t, pose.t)));
 const offPlane = solveLeg([17, 17, 8]);
 if ("reason" in offPlane) throw new Error(offPlane.reason);
 check("hinges stay in their plane for an off-plane target", Math.abs(offPlane.point[2]) < 1e-6 && offPlane.distance >= 8);

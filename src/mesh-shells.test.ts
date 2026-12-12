@@ -64,6 +64,19 @@ check("corners a fifth of a micron apart still touch", shellCount(touching) === 
 const gap = join([box(0, 0, 0, 10, 10, 10), box(10.01, 0, 0, 20, 10, 10)]);
 check("a hundredth of a millimetre is a gap", shellCount(gap) === 2);
 
+// Opposite corners with identical low 32 hash bits remain separate. A
+// repeated corner in the third triangle must still find its original owner.
+{
+  const far = 2 ** 29; // far / WELD_MM is a multiple of 2^32
+  const mesh = new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    far, 0, 0, far, 1, 0, far, 0, 1,
+    -0, 0, 0, 0, 0, 1, -1, 0, 0,
+  ]);
+  const found = shellGroups(mesh);
+  check("hash collisions preserve components and triangle order", JSON.stringify(found?.groups) === "[[0,2],[1]]");
+}
+
 const placed = placeMesh(apart, [...ID_MATRIX], 1, 220, 220, true);
 const groups = shellGroups(apart);
 check("the groups cover every triangle once", groups !== null && groups.groups.reduce((sum, group) => sum + group.length, 0) === apart.length / 9);

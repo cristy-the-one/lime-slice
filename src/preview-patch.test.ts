@@ -81,6 +81,21 @@ const relayered = patchLayers(plate, reshaped)!;
 const respliced = patchGeometry(drawn, reshaped, buildWirePreview({ layers: relayered.filter((l) => l.index === 1), ...bounds, kinds: drawn.kinds, objects: 2 }));
 eq("one object's changed layer rebuilds as a full build", arrays(respliced), arrays(buildWirePreview({ layers: relayered, ...bounds, kinds: respliced.kinds })));
 
+// Keep a sparse range, delete one layer without replacing it, and replace
+// every layer of the last range. Each object gets the same range boundaries.
+const multi = [0, 3, 32, 34, 65].map((i) => layer(i, [bead("outer", i), ofB(bead("outer", i + 1))]));
+const prior = buildWirePreview({ layers: multi, ...bounds });
+const edit = { ...layer(65, [ofB(bead("top", 78))]), order: [-1] };
+const ranges = { base: "p", layers: [0, 3, 34, 65], changed: [edit] };
+const replacement = buildWirePreview({ layers: [edit], ...bounds, kinds: prior.kinds, objects: 2 });
+const updated = patchGeometry(prior, ranges, replacement);
+eq("mixed sparse ranges match a full build", arrays(updated),
+  arrays(buildWirePreview({ layers: patchLayers(multi, ranges)!, ...bounds, kinds: updated.kinds })));
+for (let i = 0; i < 2; i++) {
+  check("untouched range keeps its buffers", updated.chunks[3 * i] === prior.chunks[3 * i]);
+  check("a complete replacement reuses the worker's buffers", updated.chunks[3 * i + 2] === replacement.chunks[i]);
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   throw new Error(`${failed} failed`);

@@ -225,11 +225,34 @@ export const encodeProject = (project: LimeProject): Promise<string> => finishPr
 /** Turn every encoded record of a parsed document back into `bytesBase64`. A damaged one loses its bytes and reads as damaged. */
 async function inflateRecords(doc: Row): Promise<string | null> {
   const state: { refused: string | null } = { refused: null };
-  await eachLimited([...new Set(binaryRecords(doc))], async (record) => {
+  // JSON loses shared references. Group identical compressed strings before starting
+  // workers so copies neither occupy lanes nor inflate again. Never trust a file's hash.
+  const groups = new Map<string, Row[]>();
+  const records: Row[][] = [];
+  for (const record of new Set(binaryRecords(doc))) {
+    if (record.encoding === ENCODING_GZIP && typeof record.data === "string") {
+      const group = groups.get(record.data);
+      if (group) {
+        group.push(record);
+        continue;
+      }
+      const copies = [record];
+      groups.set(record.data, copies);
+      records.push(copies);
+    } else {
+      records.push([record]);
+    }
+  }
+  groups.clear();
+  await eachLimited(records, async (copies) => {
+    const record = copies[0]!;
     if (record.encoding === undefined && record.data === undefined) return;
-    const { encoding, data, ...rest } = record;
-    for (const key of Object.keys(record)) delete record[key];
-    Object.assign(record, rest);
+    const { encoding, data } = record;
+    for (const copy of copies) {
+      delete copy.encoding;
+      delete copy.data;
+      delete copy.bytesBase64;
+    }
     if (encoding === ENCODING_PLAIN) {
       if (typeof data === "string") record.bytesBase64 = data;
     } else if (encoding === ENCODING_GZIP) {
@@ -240,7 +263,8 @@ async function inflateRecords(doc: Row): Promise<string | null> {
         return;
       }
       try {
-        record.bytesBase64 = await bytesToBase64Async(await gunzip(packed));
+        const raw = await bytesToBase64Async(await gunzip(packed));
+        for (const copy of copies) copy.bytesBase64 = raw;
       } catch {
         // Left without bytes: the reader says the mesh or the solid is damaged.
       }

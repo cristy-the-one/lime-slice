@@ -8,21 +8,15 @@ export function sharpEdges(positions: Float32Array, thresholdDeg: number): Float
   const verts = Math.floor(positions.length / 9) * 3;
   const ids = vertexIds(positions, verts);
 
-  const size = tableSize(verts);
-  const mask = size - 1;
-  const from = new Int32Array(size).fill(-1);
-  const to = new Int32Array(size);
-  const first = new Int32Array(size);
-  const live = new Uint8Array(size);
-  const normals = new Float64Array(size * 3);
-  const order = new Int32Array(verts);
-  let stored = 0;
-
-  const find = (a: number, b: number) => {
-    let slot = (Math.imul(a, 0x9e3779b1) ^ Math.imul(b, 0x85ebca6b)) & mask;
-    while (from[slot] !== -1 && (from[slot] !== a || to[slot] !== b)) slot = (slot + 1) & mask;
-    return slot;
-  };
+  // Bucket both directions at the less busy endpoint, so a fan of triangles
+  // around a hub is spread across the rim. Each link is the original corner
+  // index: endpoints and face normals need no copies in an edge hash table.
+  const degree = new Int32Array(verts);
+  for (let i = 0; i < verts; i++) degree[ids[i]!] += 1;
+  const heads = new Int32Array(verts).fill(-1);
+  const next = new Int32Array(verts);
+  const live = new Uint8Array(verts);
+  const normals = new Float64Array(verts);
 
   const out = new Float32Array(verts * 6);
   let n = 0;
@@ -38,38 +32,55 @@ export function sharpEdges(positions: Float32Array, thresholdDeg: number): Float
     const c = ids[t + 2]!;
     if (a === b || b === c || c === a) continue;
     const [nx, ny, nz] = faceNormal(positions, t);
+    normals[t] = nx;
+    normals[t + 1] = ny;
+    normals[t + 2] = nz;
     for (let j = 0; j < 3; j++) {
       const v0 = t + j;
       const v1 = t + ((j + 1) % 3);
-      const reverse = find(ids[v1]!, ids[v0]!);
-      if (from[reverse] !== -1 && live[reverse]) {
-        if (nx * normals[reverse * 3]! + ny * normals[reverse * 3 + 1]! + nz * normals[reverse * 3 + 2]! <= thresholdDot) {
+      const from = ids[v0]!;
+      const to = ids[v1]!;
+      const balance = degree[from]! - degree[to]!;
+      let bucket = balance === 0 ? Math.min(from, to) : balance < 0 ? from : to;
+      // If both ends are hubs, spread their links instead of scanning a long list.
+      if (degree[bucket]! > 32) {
+        const hash = Math.imul(Math.min(from, to), 0x9e3779b1) ^ Math.imul(Math.max(from, to), 0x85ebca6b);
+        bucket = (hash >>> 0) % verts;
+      }
+      // On non-manifold input a consumed edge still blocks a duplicate,
+      // but a live reverse must win even if we saw that duplicate first.
+      let seen = false;
+      for (let k = heads[bucket]!; k !== -1; k = next[k]!) {
+        const start = ids[k]!;
+        const end = ids[nextCorner(k)]!;
+        if (start === from && end === to) seen = true;
+        if (start !== to || end !== from || !live[k]) continue;
+        const face = k - k % 3;
+        if (nx * normals[face]! + ny * normals[face + 1]! + nz * normals[face + 2]! <= thresholdDot) {
           push(v0);
           push(v1);
         }
-        live[reverse] = 0;
-        continue;
+        live[k] = 0;
+        seen = true;
+        break;
       }
-      const slot = find(ids[v0]!, ids[v1]!);
-      if (from[slot] !== -1) continue;
-      from[slot] = ids[v0]!;
-      to[slot] = ids[v1]!;
-      first[slot] = v0;
-      live[slot] = 1;
-      normals[slot * 3] = nx;
-      normals[slot * 3 + 1] = ny;
-      normals[slot * 3 + 2] = nz;
-      order[stored++] = slot;
+      if (seen) continue;
+      next[v0] = heads[bucket]!;
+      heads[bucket] = v0;
+      live[v0] = 1;
     }
   }
-  for (let i = 0; i < stored; i++) {
-    const slot = order[i]!;
-    if (!live[slot]) continue;
-    const v0 = first[slot]!;
+  // Open edges follow creases in original insertion order.
+  for (let v0 = 0; v0 < verts; v0++) {
+    if (!live[v0]) continue;
     push(v0);
-    push(v0 - (v0 % 3) + ((v0 % 3) + 1) % 3);
+    push(nextCorner(v0));
   }
   return out.slice(0, n);
+}
+
+function nextCorner(i: number) {
+  return i % 3 === 2 ? i - 2 : i + 1;
 }
 
 /** One id per position after rounding each coordinate to 1e-4. */

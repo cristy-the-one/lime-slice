@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { edgeReport } from "./mesh-check.ts";
+import { edgeCounts, edgeReport, nonManifoldSegments, weld } from "./mesh-check.ts";
 import { closeHoles } from "./mesh-holes.ts";
 
 type V = [number, number, number];
@@ -19,6 +19,38 @@ function volume(p: ArrayLike<number>): number {
     six += p[i]! * (p[i + 4]! * p[i + 8]! - p[i + 5]! * p[i + 7]!) - p[i + 1]! * (p[i + 3]! * p[i + 8]! - p[i + 5]! * p[i + 6]!) + p[i + 2]! * (p[i + 3]! * p[i + 7]! - p[i + 4]! * p[i + 6]!);
   }
   return six / 6;
+}
+
+// Weld across all three block boundaries, including negative cells. A neighbor
+// in the same block is still checked when the block has already been visited.
+for (const x of [-32, 0, 32, 45]) {
+  const a = [x - 0.25, x - 0.25, x - 0.25], b = [x + 0.25, x + 0.25, x + 0.25];
+  for (const [first, second] of [[a, b], [b, a]]) {
+    const mesh = weld([...first!, ...second!, 100, 100, 100], 1);
+    assert.equal(mesh.degenerate, 1);
+    assert.deepEqual(mesh.points, [...first!, 100, 100, 100]);
+  }
+}
+
+// The same location can be within tolerance of two distinct representatives.
+// Prefer its own cell, then the first neighbor in grid order.
+{
+  const result = weld([0.75, 4, 4, -0.75, 4, 4, 3, 4, 4, 0, 4, 4, 3, 4, 4, 4, 7, 7], 1);
+  assert.deepEqual(result.tris, [0, 1, 2, 0, 2, 3]);
+  const neighbors = weld([1.25, 4, 4, -0.25, 4, 4, 3, 4, 4, 0.5, 4, 4, 3, 4, 4, 4, 7, 7], 1);
+  assert.deepEqual(neighbors.tris, [0, 1, 2, 1, 2, 3]);
+}
+
+// Three triangles share one edge, one in reverse. Report it once, but
+// attribute it to all three triangles when looking for flaps.
+{
+  const tris = [0, 1, 2, 3, 1, 0, 1, 4, 0];
+  assert.deepEqual([...edgeCounts(tris)], [3, 1, 1, 1, 0, 1, 1, 1, 0]);
+  assert.deepEqual([...edgeCounts(tris, "all")], [3, 1, 1, 1, 3, 1, 1, 1, 3]);
+  const vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1]];
+  const soup = tris.flatMap((id) => vertices[id]!);
+  assert.deepEqual([...nonManifoldSegments(soup)], [0, 0, 0, 1, 0, 0]);
+  assert.equal(edgeReport(soup).open, 6);
 }
 
 const whole = box([10, 20, 30]);

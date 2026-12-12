@@ -208,7 +208,8 @@ export function solvePose(
   if (!at.every(Number.isFinite) || !target.every(Number.isFinite)) return { reason: "Reach needs finite points." };
   const root = original.members.find((member) => member.parent === null);
   if (!root || !poseOf(root.object)) return { reason: "The assembly needs a fixed root pose." };
-  let chain = [...poseChain([original], object)];
+  const path = [...poseChain([original], object)];
+  let chain = path;
   let anchor = chain.length ? original.members.find((member) => member.object === chain[chain.length - 1])?.parent : undefined;
   // Omitted, or a lock that is not on this chain: the same chain and the same anchor as before.
   const cut = stop;
@@ -227,6 +228,11 @@ export function solvePose(
   let assembly = original;
   let poses = solveAssembly(assembly, poseOf).poses;
   if (!poses.has(object)) return { reason: "The selected part is not reachable from the assembly root." };
+  // Only poses along the grabbed path are read during a sweep. A joint changes
+  // its own pose and those below it, including locked links. Recompose them in
+  // the same parent-first order as solveAssembly to preserve rounding. Coupled
+  // turns still use a full solve because they can move ancestors too.
+  const local: Affine[] = [];
   let sweeps = 0;
   for (; sweeps < 32; sweeps++) {
     if (length(minus(applyPose(poses.get(object)!, at), target)) <= 0.05) break;
@@ -252,6 +258,7 @@ export function solvePose(
           if (samePose(memberPose(member), memberPose(carried.members.find((row) => row.object === id)!))) continue;
           changed = true;
           assembly = carried;
+          local.length = 0;
           poses = solveAssembly(assembly, poseOf).poses;
           continue;
         }
@@ -268,6 +275,7 @@ export function solvePose(
           if (samePose(memberPose(member), memberPose(carried.members.find((row) => row.object === id)!))) continue;
           changed = true;
           assembly = carried;
+          local.length = 0;
           poses = solveAssembly(assembly, poseOf).poses;
           continue;
         }
@@ -288,10 +296,19 @@ export function solvePose(
         updated = turnBall(member, localAxis, Math.min(90, Math.acos(cosine) * 180 / Math.PI), centre ?? joint.pivot);
       }
       if ("reason" in updated) return updated;
-      if (samePose(memberPose(member), memberPose(updated))) continue;
+      const index = path.indexOf(id);
+      const next = memberPose(updated);
+      if (samePose(local[index] ?? memberPose(member), next)) continue;
+      local[index] = next;
       changed = true;
       assembly = { ...assembly, members: assembly.members.map((row) => row.object === id ? updated : row) };
-      poses = solveAssembly(assembly, poseOf).poses;
+      let parent = poses.get(updated.parent!)!;
+      for (let i = index; i >= 0; i--) {
+        const link = path[i]!;
+        local[i] ??= memberPose(assembly.members.find((row) => row.object === link)!);
+        parent = thenPose(local[i]!, parent);
+        poses.set(link, parent);
+      }
     }
     if (!changed) { sweeps++; break; }
   }
@@ -299,8 +316,9 @@ export function solvePose(
     const settled = reachSettle(assembly, poseOf, new Set(chain), centreOf);
     if ("reason" in settled) return settled;
     assembly = settled;
-    poses = solveAssembly(assembly, poseOf).poses;
   }
+  // Bring side branches and descendants of the grabbed part up to date once.
+  if (assembly !== original) poses = solveAssembly(assembly, poseOf).poses;
   const point = applyPose(poses.get(object)!, at);
   const distance = length(minus(point, target));
   return { assembly, poses, anchor, point, distance, sweeps, reached: distance <= 0.05 };

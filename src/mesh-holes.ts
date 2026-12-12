@@ -2,7 +2,7 @@
  * Holes in a triangle soup, filled. Kept apart from `mesh-check.ts` so the window loads it only when "Close holes" is
  * used.
  */
-import { closeCracks, edgeReport, edgeUse, weld, WELD_MM } from "./mesh-check.ts";
+import { closeCracks, edgeReport, edgeCounts, weld, WELD_MM } from "./mesh-check.ts";
 
 export interface HoleReport {
   /** Loops of open edges that were filled. */
@@ -118,7 +118,6 @@ function closeHolesOnce(positions: ArrayLike<number>, opts: { maxLoopMm?: number
   const mended = closeCracks(positions, opts.crackTolMm ?? Math.max(WELD_MM, Math.min(0.05, diagonal * 5e-4)));
   const welded = weld(mended);
   const { points } = welded;
-  const keyOf = (a: number, b: number) => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
   const report: HoleReport = { holes: 0, added: 0, openBefore: edgeReport(positions, 0).open, openAfter: 0, nonManifold: 0, largestLoopMm: 0, skipped: 0, removed: 0 };
   let tris = welded.tris;
   if (report.openBefore > 0) {
@@ -155,12 +154,12 @@ function closeHolesOnce(positions: ArrayLike<number>, opts: { maxLoopMm?: number
     // Flaps: a triangle with one edge open and another shared by three or more hangs off a surface that goes on
     // without it. Taking it off can bare the next one, so this runs until nothing changes.
     for (let round = 0; round < 32; round += 1) {
-      const count = edgeUse(tris);
+      const count = edgeCounts(tris, "all");
       const flap = new Set<number>();
       for (let t = 0; t < tris.length; t += 3) {
         let open = false, crowded = false;
         for (let k = 0; k < 3; k += 1) {
-          const n = count.get(keyOf(tris[t + k]!, tris[t + ((k + 1) % 3)]!))!;
+          const n = count[t + k]!;
           if (n === 1) open = true;
           else if (n > 2) crowded = true;
         }
@@ -170,7 +169,7 @@ function closeHolesOnce(positions: ArrayLike<number>, opts: { maxLoopMm?: number
       tris = without(flap);
     }
   }
-  const use = edgeUse(tris);
+  const use = edgeCounts(tris);
   // Open edges, each way round: the triangles about a hole do not always agree which way they face, so a loop is
   // followed whichever way its edges run, and turned afterwards. `ran` holds each open edge as its triangle runs it.
   const out = new Map<number, number[]>();
@@ -184,7 +183,7 @@ function closeHolesOnce(positions: ArrayLike<number>, opts: { maxLoopMm?: number
   for (let t = 0; t < tris.length; t += 3) {
     for (let k = 0; k < 3; k += 1) {
       const a = tris[t + k]!, b = tris[t + ((k + 1) % 3)]!;
-      if (use.get(keyOf(a, b)) !== 1) continue;
+      if (use[t + k] !== 1) continue;
       open += 1;
       ran.add(a * 0x4000000 + b);
       link(a, b);
@@ -252,7 +251,8 @@ function closeHolesOnce(positions: ArrayLike<number>, opts: { maxLoopMm?: number
     result[i * 3 + 1] = points[all[i]! * 3 + 1]!;
     result[i * 3 + 2] = points[all[i]! * 3 + 2]!;
   }
-  for (const count of edgeUse(all).values()) {
+  const finalCounts = all === tris ? use : edgeCounts(all);
+  for (const count of finalCounts) {
     if (count === 1) report.openAfter += 1;
     else if (count > 2) report.nonManifold += 1;
   }

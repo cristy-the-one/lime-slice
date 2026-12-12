@@ -73,47 +73,94 @@ pub(super) fn horizontal_chords(
     spacing: f64,
     through: Option<f64>,
 ) -> Vec<(f64, Vec<(f64, f64)>)> {
-    let Some((min, max)) = loop_bounds(loops) else {
-        return Vec::new();
-    };
     let mut rows = Vec::new();
+    scan_rows(loops, spacing, through, |y, xs| {
+        let spans: Vec<_> = chord_spans(xs).collect();
+        if !spans.is_empty() {
+            rows.push((y, spans));
+        }
+    });
+    rows
+}
+
+/// The direction search needs just the number of spans, not six sets of paths.
+pub(super) fn count_chords(loops: &[Loop], spacing: f64) -> usize {
+    let mut count = 0;
+    scan_rows(loops, spacing, None, |_, xs| {
+        count += chord_spans(xs).count()
+    });
+    count
+}
+
+fn chord_spans(xs: &[f64]) -> impl Iterator<Item = (f64, f64)> + '_ {
+    xs.chunks_exact(2)
+        .filter(|pair| pair[1] - pair[0] > 0.2)
+        .map(|pair| (pair[0], pair[1]))
+}
+
+fn scan_rows(
+    loops: &[Loop],
+    spacing: f64,
+    through: Option<f64>,
+    mut visit: impl FnMut(f64, &[f64]),
+) {
+    let Some((min, max)) = loop_bounds(loops) else {
+        return;
+    };
     let mut y = match through {
         Some(t) => t - ((t - min[1]) / spacing).floor() * spacing,
         None => min[1] + spacing * 0.5,
     };
+    let edges = || {
+        loops.iter().flat_map(|ring| {
+            ring.iter()
+                .copied()
+                .zip(ring.iter().copied().cycle().skip(1))
+        })
+    };
+    // A one-row probe or a small polygon costs less to scan directly.
+    let sweep = max[1] - y > 24.0 * spacing && loops.iter().map(Vec::len).sum::<usize>() > 8;
+    let mut pending = Vec::new();
+    if sweep {
+        pending.extend(edges().filter(|(a, b)| (b[1] - a[1]).abs() >= 1e-12));
+        pending.sort_unstable_by(|(a, b), (c, d)| a[1].min(b[1]).total_cmp(&c[1].min(d[1])));
+    }
+    let mut next = 0;
+    let mut active = Vec::new();
+    let mut xs = Vec::new();
     while y < max[1] - 0.05 {
-        let mut xs = Vec::new();
-        for loop_ in loops {
-            let n = loop_.len();
-            for i in 0..n {
-                let a = loop_[i];
-                let b = loop_[(i + 1) % n];
-                if (a[1] < y && b[1] >= y) || (b[1] < y && a[1] >= y) {
-                    let dy = b[1] - a[1];
-                    if dy.abs() < 1e-12 {
-                        continue;
-                    }
-                    let t = (y - a[1]) / dy;
-                    xs.push(a[0] + (b[0] - a[0]) * t);
+        xs.clear();
+        // Keep the original edge direction and arithmetic. Accumulating x
+        // increments instead would change which nearly coincident hits merge.
+        let mut intersect = |(a, b): ([f64; 2], [f64; 2])| {
+            let t = (y - a[1]) / (b[1] - a[1]);
+            xs.push(a[0] + (b[0] - a[0]) * t);
+        };
+        if sweep {
+            // An edge crosses exactly the rows in (lower y, upper y].
+            while let Some(&(a, b)) = pending.get(next) {
+                if a[1].min(b[1]) >= y {
+                    break;
+                }
+                active.push((a, b));
+                next += 1;
+            }
+            active.retain(|&(a, b)| a[1].max(b[1]) >= y);
+            active.iter().copied().for_each(intersect);
+        } else {
+            for (a, b) in edges() {
+                if ((a[1] < y && b[1] >= y) || (b[1] < y && a[1] >= y))
+                    && (b[1] - a[1]).abs() >= 1e-12
+                {
+                    intersect((a, b));
                 }
             }
         }
         xs.sort_by(|a, b| a.total_cmp(b));
         xs.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
-        let mut spans = Vec::new();
-        let mut i = 0;
-        while i + 1 < xs.len() {
-            if xs[i + 1] - xs[i] > 0.2 {
-                spans.push((xs[i], xs[i + 1]));
-            }
-            i += 2;
-        }
-        if !spans.is_empty() {
-            rows.push((y, spans));
-        }
+        visit(y, &xs);
         y += spacing;
     }
-    rows
 }
 
 pub(super) fn gyroid(loops: &[Loop], spacing: f64, phase_bias: f64) -> Vec<Vec<[f64; 2]>> {
@@ -263,9 +310,14 @@ pub(super) fn segment_t(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> O
 }
 
 pub(super) fn rotate_loops(loops: &[Loop], angle: f64) -> Vec<Loop> {
+    let (s, c) = (libm::sin(angle), libm::cos(angle));
     loops
         .iter()
-        .map(|l| l.iter().copied().map(|p| rot(p, angle)).collect())
+        .map(|l| {
+            l.iter()
+                .map(|p| [p[0] * c - p[1] * s, p[0] * s + p[1] * c])
+                .collect()
+        })
         .collect()
 }
 
@@ -276,4 +328,32 @@ pub(super) fn rotate_loops(loops: &[Loop], angle: f64) -> Vec<Loop> {
 pub(super) fn rot(p: [f64; 2], angle: f64) -> [f64; 2] {
     let (s, c) = (libm::sin(angle), libm::cos(angle));
     [p[0] * c - p[1] * s, p[0] * s + p[1] * c]
+}
+
+#[test]
+fn sweep_matches_independent_rows_at_vertices_and_between_them() {
+    // A hole, an empty ring and a separate island. The two sloping edges
+    // enter and leave at shared heights with the hole's horizontal edges.
+    let rings = vec![
+        vec![[0., 0.], [10., 0.], [10., 40.], [0., 40.]],
+        vec![[2., 10.], [2., 30.], [8., 30.], [8., 10.]],
+        vec![],
+        vec![[12., 10.], [20., 20.], [12., 30.]],
+    ];
+    for anchor in [None, Some(-2.)] {
+        let swept = horizontal_chords(&rings, 1., anchor);
+        let direct: Vec<_> = (0..40)
+            .flat_map(|i| {
+                let y = i as f64 + if anchor.is_some() { 0. } else { 0.5 };
+                horizontal_chords(&rings, 100., Some(y))
+            })
+            .collect();
+        assert_eq!(swept, direct);
+        if anchor.is_none() {
+            assert_eq!(
+                count_chords(&rings, 1.),
+                direct.iter().map(|(_, spans)| spans.len()).sum::<usize>()
+            );
+        }
+    }
 }

@@ -82,6 +82,24 @@ check("a path terminator still ends the path", laid.style[2 * STYLE_WORDS + 3] =
 check("nominal width is the usual bead, in mm", Math.abs(laid.nominalWidth - 0.45) < 1e-6);
 check("the source run is untouched", mixed.xyz[0] === 0 && mixed.xyz[3] === 1 && mixed.style[0] === 0);
 
+// The first and last paths together tie the middle one. In print order 250 wins,
+// even though 200 comes first after regrouping. Include the far endpoint in the bounds.
+const alternating = runOf([
+  layer({ slot: 2, points: 2, halfUm: 250 }, { slot: 0, points: 3, halfUm: 200 }),
+  layer(),
+  layer({ slot: 2, points: 2, halfUm: 250 }),
+]);
+alternating.xyz.fill(0);
+alternating.xyz.set([-5, 1, 4], 0);
+alternating.xyz.set([31, -3, 10], 18);
+alternating.style.set([2 * KIND_SHIFT + 57, 123, 250, 190], 0);
+const reordered = layoutBeads(alternating);
+eq("interrupted width runs preserve print-order ties", reordered.nominalWidth, 0.5);
+eq("all coordinates include the path endpoints", reordered.center, [13, -1, 5]);
+eq("all style words move with the bead and its terminator", Array.from(reordered.style.slice(12, 20)),
+  [2 * KIND_SHIFT + 57, 123, 250, 190, 0, 0, 0, 0]);
+eq("empty layers keep their offsets", Array.from(reordered.layouts[1].at), [3, 5, 5, 7]);
+
 const all = visibleSpans(laid.layouts, names, 0, 1, new Set(), null);
 eq("every kind visible is one draw", all, [{ from: 0, count: 16 }]);
 
