@@ -3,7 +3,8 @@
  * four-lead SMD footprint (mcp/fixtures/kicad/SW_Lime_4Lead.kicad_mod, pads asymmetric in y) against a model built
  * right, and against the same model with y not negated, moved 0.3 mm, turned 90°, lifted 0.1 mm, uncoloured, and
  * with its body past the courtyard; a THT two-pin part; the checks left without a footprint; and leads by name, on a
- * QFN whose body is flush with its terminals (mcp/fixtures/kicad/QFN_Lime_16_3x3_EP.kicad_mod). The MCP test
+ * QFN whose body is flush with its terminals (mcp/fixtures/kicad/QFN_Lime_16_3x3_EP.kicad_mod); and a named
+ * LQFP-64 turned 90° or 180°, whose pads row pairs each pad with its own pin. The MCP test
  * (mcp/kicad-check-occt.test.ts) makes the same model in the real kernel.
  */
 import { strict as assert } from "node:assert";
@@ -479,6 +480,81 @@ const checkLanded = (m: { members: KicadMember[]; pads: KicadPad[] }, pose: Affi
   assert.equal((sym.reply as Reply).pads.shiftMm, 0);
   const symMoved = checkLanded(landed(soic, [0.1, 0], 2), { m: [...IDENTITY_POSE.m], t: [0.1, 0, 0] });
   assert.equal((symMoved.reply as Reply).pads.shiftMm, 0.1);
+}
+
+// --- Named leads pair pad N with Pin N. A square LQFP turned 90° or 180° lands every foot on another pin's pad;
+// nearest-foot pairing would call that a full set of feet, a fraction of a millimetre off. An unrotated model passes.
+{
+  const lqfp = readFootprint(fixture("LQFP_Lime_64_10x10.kicad_mod")) as KicadFootprint;
+  const lqfpModel = (named: boolean): KicadMember[] => {
+    const member = (i: number, partName: string, tri: number[], colour: string): KicadMember => {
+      const positions = new Float32Array(tri);
+      return { object: `obj_${i}`, name: partName, positions, bboxMm: posedBounds(positions, IDENTITY_POSE), colour, colourFrom: "part" };
+    };
+    const pins = lqfp.pads.map((pad, i) => {
+      const xs = pad.corners.map((c) => c[0]);
+      const ys = pad.corners.map((c) => c[1]);
+      return member(i + 1, named ? `Pin ${pad.number}` : `Terminal ${pad.number}`, box([Math.min(...xs) + 0.02, Math.min(...ys) + 0.02, 0], [Math.max(...xs) - 0.02, Math.max(...ys) - 0.02, 0.2]), "#c0c0c0");
+    });
+    return [member(0, "Body", box([-5, -5, 0.1], [5, 5, 1.4]), "#1c1c1e"), ...pins];
+  };
+  const at = (members: KicadMember[], pose: Affine) => members.map((member) => {
+    const positions = posed(Array.from(member.positions), pose);
+    return { ...member, positions, bboxMm: posedBounds(positions, IDENTITY_POSE) };
+  });
+  const runLqfp = (members: KicadMember[], pose: Affine = IDENTITY_POSE) => kicadCheck({ members, kind: null, footprint: lqfp, footprintFile: "LQFP_Lime_64_10x10.kicad_mod", placeTarget: { name: "Body", pose } });
+  type PadRow = { pad: string; lead: string | null };
+
+  const right = runLqfp(lqfpModel(true));
+  const rr = right.reply as Reply;
+  assert.ok(right.passed, JSON.stringify(right.reply, null, 1));
+  assert.equal(rr.seating.leadsFrom, "name");
+  assert.equal(rr.pads.ok, true);
+  assert.match(String(rr.pads.text), /^64 feet on 64 pads/, String(rr.pads.text));
+  assert.ok(!/another pin/.test(String(rr.pads.text)), String(rr.pads.text));
+  assert.ok((rr.pads.pads as PadRow[]).every((row) => row.lead === `Pin ${row.pad}`), JSON.stringify(rr.pads.pads));
+
+  for (const deg of [90, 180]) {
+    const pose: Affine = { m: eulerOrient(0, 0, deg) as Affine["m"], t: [0, 0, 0] };
+    const turned = runLqfp(at(lqfpModel(true), pose), pose);
+    const tr = turned.reply as Reply;
+    assert.equal(tr.seating.leadsFrom, "name", String(deg));
+    assert.equal(tr.pads.ok, false, JSON.stringify(tr.pads));
+    assert.equal(tr.pads.text, "0 of 64 pads have a foot; 64 feet are on another pin's pad.", String(tr.pads.text));
+    assert.ok(!/off its pad/.test(String(tr.pads.text)), String(tr.pads.text));
+    assert.ok((tr.pads.pads as PadRow[]).every((row) => row.lead === null), `${deg}: a pad must not take the nearest foot`);
+    assert.ok((turned.reply.pins as { ok: boolean }[]).some((row) => !row.ok), String(deg));
+    assert.equal(tr.origin.ok, false, String(deg));
+  }
+
+  // The same named model moved 0.1 mm, still on its own pads: the shared shift, not a swapped pin.
+  const shiftedPose: Affine = { m: [...IDENTITY_POSE.m], t: [0.1, 0, 0] };
+  const shifted = runLqfp(at(lqfpModel(true), shiftedPose), shiftedPose);
+  const sr = shifted.reply as Reply;
+  assert.equal(sr.pads.ok, false);
+  assert.equal(sr.pads.shiftMm, 0.1, JSON.stringify(sr.pads));
+  assert.match(String(sr.pads.text), /0\.1 mm off its pad/, String(sr.pads.text));
+  assert.ok(!/another pin/.test(String(sr.pads.text)), String(sr.pads.text));
+
+  // Leads found by height keep nearest-foot pairing: a turn does not say the feet are on another pin's pad.
+  const pose90: Affine = { m: eulerOrient(0, 0, 90) as Affine["m"], t: [0, 0, 0] };
+  const unnamed = runLqfp(at(lqfpModel(false), pose90), pose90);
+  const ur = unnamed.reply as Reply;
+  assert.equal(ur.seating.leadsFrom, "height");
+  assert.ok(!/another pin/.test(String(ur.pads.text)), String(ur.pads.text));
+}
+
+// --- One named foot on another pin's pad: singular, and that pad stays paired with its own pin.
+{
+  const swapped = run(switchModel({ feetAt: [[-3, 2], [3, -1.5], [3, -1.5], [-3, -1.5]] }));
+  const r = swapped.reply as Reply;
+  assert.ok(!swapped.passed);
+  assert.equal(r.seating.leadsFrom, "name");
+  assert.equal(r.pads.ok, false);
+  assert.equal(r.pads.text, "3 of 4 pads have a foot; 1 foot is on another pin's pad.", String(r.pads.text));
+  const rows = r.pads.pads as { pad: string; lead: string | null }[];
+  assert.equal(rows.find((row) => row.pad === "2")!.lead, null);
+  assert.equal(rows.find((row) => row.pad === "3")!.lead, "Lead 3");
 }
 
 // --- The call composes with the pose the part has.

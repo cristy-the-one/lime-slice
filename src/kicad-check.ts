@@ -8,7 +8,7 @@
  *   (a) units are millimetres;
  *   (b) the seating plane: an SMD part's leads stand on z = 0, a THT part's go below it and nothing else does;
  *   the leads are the parts named after pads (Pin N, Lead N, Pad N) when they cover every pad, else found by height;
- *   (c) a lead on every pad (needs pads);
+ *   (c) a lead on every pad (needs pads); named leads pair pad N with Pin N, so a foot on another pin's pad fails;
  *   (d) the origin is the footprint anchor, with the turn and move that fixes a mismatch (a verdict needs pads);
  *   (e) every part has its own colour, none on the palette;
  *   (f) the body inside the F.CrtYd courtyard (needs a footprint);
@@ -360,6 +360,37 @@ function matchPasses(match: PadMatch, pads: readonly KicadPad[], required: reado
     && Math.hypot(match.shift[0], match.shift[1]) <= SHIFT_TOLERANCE_MM;
 }
 
+/** Feet on pad `p` that belong to the part named after that pad. Nearest-foot pairing is not used. */
+function namedFeetOnPad(p: number, feet: readonly Foot[], pads: readonly KicadPad[], geo: PadMatch, pinIds: readonly (string | null)[]): number[] {
+  const id = pads[p]!.number.toLowerCase();
+  if (!id) return [];
+  return geo.byPad[p]!.filter((f) => pinIds[feet[f]!.member]?.toLowerCase() === id);
+}
+
+/**
+ * Named leads whose feet miss every pad of their own number and sit on a lead pad of a different number.
+ * `named` is those pin ids, lowercase. A foot still on its own pad is a bridge, not this.
+ */
+function feetOnAnotherPin(feet: readonly Foot[], pads: readonly KicadPad[], geo: PadMatch, pinIds: readonly (string | null)[], tht: boolean): { count: number; named: Set<string> } {
+  const named = new Set<string>();
+  let count = 0;
+  feet.forEach((foot, f) => {
+    const id = pinIds[foot.member]?.toLowerCase();
+    if (!id) return;
+    const on = geo.byFoot[f]!;
+    const onOwn = on.some((p) => pads[p]!.number.toLowerCase() === id);
+    const onOther = on.some((p) => {
+      const num = pads[p]!.number.trim().toLowerCase();
+      return num !== "" && num !== id && isLeadPad(pads[p]!, tht);
+    });
+    if (!onOwn && onOther) {
+      count += 1;
+      named.add(id);
+    }
+  });
+  return { count, named };
+}
+
 /** (d): the turn about Z and the move that put the feet on their pads, or null when none does. */
 function findFix(feet: readonly Foot[], pads: readonly KicadPad[], tht: boolean, pinIds: readonly (string | null)[]): { turnDeg: number; move: XY } | null {
   const required = requiredLands(pads, tht);
@@ -554,9 +585,13 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
     const z = tht ? -SECTION_MM : leadMinZ + SECTION_MM;
     feet = leads.flatMap((m) => feetOf(m, sectionAt(members[m]!.positions, z)));
     const match = matchPads(feet, pads, tht);
+    // Leads found by name: pad N is paired with Pin N. A foot that has left its pad and sits on another pin's is not
+    // that pad's foot, even when it is the nearest copper.
+    const namedOn = byName ? pads.map((_, p) => namedFeetOnPad(p, feet, pads, match, pinIds)) : null;
+    const another = byName ? feetOnAnotherPin(feet, pads, match, pinIds, tht) : { count: 0, named: new Set<string>() };
     const padRows = pads.map((pad, p): { pad: string; at: XY; lead: string | null; overhangMm?: number; noLead?: true } => {
       if (!isLeadPad(pad, tht)) return { pad: pad.number, at: pad.fp, noLead: true as const, lead: null };
-      const on = match.byPad[p]!;
+      const on = namedOn ? namedOn[p]! : match.byPad[p]!;
       const overhang = on.length ? Math.max(...on.map((f) => {
         const foot = feet[f]!;
         if (tht && pad.drill !== undefined) return Math.max(0, ...foot.points.map((q) => Math.hypot(q[0] - pad.hole![0], q[1] - pad.hole![1]) - pad.drill! / 2));
@@ -572,20 +607,25 @@ export function kicadCheck(input: KicadCheckInput): { reply: Record<string, unkn
       };
     });
     const required = requiredLands(pads, tht);
-    const noFoot = required.filter((p) => !match.byPad[p]!.length).map((p) => pads[p]!.number);
+    const hasFoot = (p: number) => (namedOn ? namedOn[p]!.length : match.byPad[p]!.length) > 0;
+    const noFoot = required.filter((p) => !hasFoot(p)).map((p) => pads[p]!.number);
     const bridges = match.byFoot.flatMap((list, f) => (isBridge(list, pads) ? [{ part: name(feet[f]!.member), pads: padNumbersSaid(list, pads) }] : []));
     const offPad = match.byFoot.flatMap((list, f) => (list.length === 0 ? [{ part: name(feet[f]!.member), at: [r2(feet[f]!.centre[0]), r2(-feet[f]!.centre[1])] }] : []));
     const shiftMm = r2(Math.hypot(match.shift[0], match.shift[1]));
     padsOk = matchPasses(match, pads, required);
+    if (byName && (another.count > 0 || noFoot.length > 0)) padsOk = false;
     for (const row of padRows) {
       if (typeof row.overhangMm === "number" && (!largest || row.overhangMm > largest.mm)) largest = { mm: row.overhangMm, part: row.lead ?? "" };
     }
     const leadCount = required.length;
     const onCount = leadCount - noFoot.length;
     const parts: string[] = [];
-    if (noFoot.length) parts.push(`no ${tht ? "lead in" : "foot on"} ${noFoot.length === 1 ? "pad" : "pads"} ${noFoot.join(", ")}`);
+    // A pad whose own pin sits on a different pin's pad is that sentence, not a list of every number.
+    const listed = noFoot.filter((n) => !another.named.has(n.toLowerCase()));
+    if (listed.length) parts.push(`no ${tht ? "lead in" : "foot on"} ${listed.length === 1 ? "pad" : "pads"} ${listed.join(", ")}`);
     if (bridges.length) parts.push(bridges.map((row) => `${row.part} spans pads ${row.pads.join(" and ")}`).join("; "));
-    if (!noFoot.length && !bridges.length && shiftMm > SHIFT_TOLERANCE_MM) parts.push(`every ${tht ? "lead" : "foot"} sits ${mmSaid(shiftMm)} mm off its pad, all the same way (${mmSaid(-match.shift[0])}, ${mmSaid(match.shift[1])} in the footprint's numbers)`);
+    if (another.count) parts.push(`${plural(another.count, tht ? "lead" : "foot", tht ? "leads" : "feet")} ${another.count === 1 ? "is" : "are"} ${tht ? "in another pin's hole" : "on another pin's pad"}`);
+    else if (!noFoot.length && !bridges.length && shiftMm > SHIFT_TOLERANCE_MM) parts.push(`every ${tht ? "lead" : "foot"} sits ${mmSaid(shiftMm)} mm off its pad, all the same way (${mmSaid(-match.shift[0])}, ${mmSaid(match.shift[1])} in the footprint's numbers)`);
     const text = padsOk
       ? `${plural(onCount, tht ? "lead" : "foot", tht ? "leads" : "feet")} on ${plural(leadCount, tht ? "hole" : "pad")}${largest ? `, largest overhang ${mmSaid(largest.mm)} mm (${largest.part})` : ""}.`
       : `${onCount} of ${leadCount} ${tht ? "holes" : "pads"} have a ${tht ? "lead" : "foot"}; ${parts.join("; ")}.`;
