@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeEngine } from "./engine.ts";
 import { Session } from "./session.ts";
+import { ensureMeshes } from "./session/mesh-end.ts";
 import { bridgeFeatures, mirror } from "./bridge-client.ts";
 import { mirrorPlate, type BridgeMessage, type BridgeSeen, type MirrorObject } from "../src/bridge.ts";
 
@@ -194,6 +195,25 @@ const caught = await call("object_place", { object: dome, centreX: 60, centreY: 
 assert.equal(status(caught), "applied", "the next snapshot carries what was left out");
 assert.ok(last().plate?.some((row) => row.object === dome));
 assert.equal(((await call("session_info", {})).tandem as { notMirrored?: unknown }).notMirrored, undefined);
+
+// A recipe using mesh_at_end keeps its intermediate cuts private. Only the finished Body is mirrored.
+const body = String((await call("solid_new", { primitive: "box", name: "Body", dx: 10, dy: 10, dz: 2 })).object);
+const beforeCut = sent.length;
+session.recipeDepth += 1;
+session.meshDeferNow = true;
+const cut = await session.runCall("model_apply", {
+  object: body, op: { kind: "boolean", op: "cut", primitive: "box", corner: [1, 1, 1.5], dx: 1, dy: 1, dz: 1 }, probe: true,
+}, undefined, true);
+session.meshDeferNow = false;
+session.recipeDepth -= 1;
+assert.equal(cut.ok, true, JSON.stringify(cut));
+assert.ok(session.meshPending.has(body));
+await mirror({ test: "drain" });
+assert.equal(sent.length, beforeCut, "no intermediate snapshot with a missing Body");
+assert.equal(await ensureMeshes(session), null);
+assert.equal(status(await call("model_commit", { object: body })), "applied");
+assert.ok(!session.meshPending.has(body));
+assert.ok(last().plate?.find((row) => row.object === body)?.meshHash);
 
 // --- An older window: a Model or assembly change says so at once, a plate change still applies.
 features = "open tandem-context tandem-receipts";
