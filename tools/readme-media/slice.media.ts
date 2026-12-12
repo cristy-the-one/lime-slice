@@ -79,3 +79,33 @@ test("overhang with tree supports", async ({ page }) => {
   await page.waitForTimeout(600);
   await still(page, "settings-search.png");
 });
+
+test("support brush in Preview", async ({ page }) => {
+  await openApp(page);
+  await loadSample(page, "Overhang");
+  await page.getByRole("button", { name: "Turn on supports" }).click();
+  await page.locator("#tabPreview").click();
+  await sliced(page);
+  await zoom(page, { x: 910, y: 480 }, 10);
+  await page.keyboard.press("b");
+  const bar = page.locator("#paintBar");
+  await expect(bar).toBeVisible();
+  await page.waitForTimeout(800);
+  const clip = new Clip(page, { fps: 8, width: 860, colors: 128, clip: { x: 336, y: 40, width: 1104, height: 936 } });
+  const canvas = page.locator("#view3d");
+  await clip.frame(8);
+  for (const [kind, x, disks] of [["Block", 968, 1], ["Enforce", 1080, 2], ["Erase", 968, 1]] as const) {
+    await bar.getByRole("button", { name: kind }).click();
+    await page.mouse.move(x, 415);
+    await clip.frame(5);
+    await page.mouse.click(x, 415);
+    await expect(canvas).toHaveAttribute("data-paint-disks", String(disks));
+    await page.mouse.move(1260, 660);
+    await page.waitForTimeout(500);
+    await clip.frame(10);
+  }
+  await page.keyboard.press("Control+z");
+  await expect(canvas).toHaveAttribute("data-paint-disks", "2");
+  await clip.frame(12);
+  clip.save("clip-support-paint.gif");
+});

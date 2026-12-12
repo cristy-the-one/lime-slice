@@ -22,6 +22,7 @@ test("the cantilever painted by stress", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await openStressModel(page, CANTILEVER, { width: 1440, height: 1000 }, [100, 10, 10]);
   await page.addStyleTag({ content: ".lime-tip { display: none !important; }" });
+  await expect(page.locator("#model")).toHaveAttribute("data-faces", /.+/);
   await openStress(page);
   let faces = await facePoints(page);
   await pick(page, "Load", faces.get(5)!);

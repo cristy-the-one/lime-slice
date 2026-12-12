@@ -3,9 +3,9 @@ import { openApp, still } from "./media";
 
 /**
  * The Part card (docs/readme-media.md): an M6 nut, a 20-tooth GT2 pulley and an L-bracket, each built here, then the
- * kind select opened so its four groups show. Nothing is loaded from outside the repository.
+ * kind select opened so its six groups show. Nothing is loaded from outside the repository.
  */
-test("part card with the four groups", async ({ page }) => {
+test("part card with the six groups", async ({ page }) => {
   test.setTimeout(300_000);
   await page.addInitScript(() => localStorage.setItem("lime-slice-auto-slice", "0"));
   await openApp(page);
@@ -37,7 +37,7 @@ test("part card with the four groups", async ({ page }) => {
   await page.locator("#modelPartKind").selectOption("nut");
   await expect(page.locator("#modelPartRow")).toContainText("ISO 4032");
   const groups = await page.locator("#modelPartKind optgroup").evaluateAll((rows) => rows.map((row) => row.getAttribute("label")));
-  expect(groups).toEqual(["Fasteners", "Fittings", "Brackets", "Pulleys"]);
+  expect(groups).toEqual(["Fasteners", "Fittings", "Brackets", "Pulleys", "Springs", "Bearings"]);
   // A closed native select does not paint its groups in a headless screenshot. Opening it as a list keeps the labels
   // in the document, which is what the picture is for. The app's own select stays a one-line control.
   await page.locator("#modelPartKind").evaluate((el) => {

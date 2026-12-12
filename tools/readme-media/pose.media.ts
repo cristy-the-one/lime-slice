@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { Clip, ROOT, openApp } from "./media";
+import { Clip, ROOT, openApp, still } from "./media";
 
 /**
- * Pose: three gears that mesh (made by tools/readme-media/mechanisms.ts) are coupled with one button, then the pinion
+ * Pose: three gears that mesh (made by tools/readme-media/mcp-media.ts) are coupled with one button, then the pinion
  * is turned through a full turn by its Angle field, and the wheel and the idler follow at their tooth ratios.
  */
 test("gear train in Pose", async ({ page }) => {
@@ -20,6 +20,8 @@ test("gear train in Pose", async ({ page }) => {
   await page.mouse.move(900, 520);
   for (let i = 0; i < 6; i += 1) { await page.mouse.wheel(0, -240); await page.waitForTimeout(80); }
   await page.waitForTimeout(1500);
+  await expect(page.locator("#pose")).toHaveAttribute("data-selection-drawn", "true");
+  await still(page, "pose-selection.png");
   const clip = new Clip(page, { fps: 10, width: 800, colors: 96, clip: { x: 0, y: 0, width: 1440, height: 1000 } });
   await clip.frame(8);
   await panel.getByRole("button", { name: "Couple gears" }).click();

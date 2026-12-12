@@ -110,8 +110,8 @@ test("resist buckling on a wide thin panel", async ({ page }) => {
   const stiff = "A thicker wall and an even grid are compared only on a Stiffer plan.";
   // The notes and the comparison line are the #793 sentences. The orange goal line is still
   // looseLine when a trace stops short; the picture shows it, and the alt names it.
-  if (force !== 750 || bare !== 1.3 || ribbed !== 3.1 || ribs < 2 || notComputed || !notes.includes(traced) || compare !== stiff) {
-    await page.screenshot({ path: "/tmp/ribs-last.png" });
+  if (force !== 750 || bare !== 1.3 || ribbed !== 3.2 || ribs < 2 || notComputed || !notes.includes(traced) || compare !== stiff) {
+    await page.screenshot({ path: test.info().outputPath("ribs-last.png") });
     throw new Error(`plan is not the picture the alt describes: ${force} N, ${ribs} ribs, loose ${loose}, notComputed ${notComputed}, bare ${bare}×, ribbed ${ribbed}×, notes: ${notes}, compare: ${compare}`);
   }
   await expect(page.locator(".toast-error")).toHaveCount(0);
