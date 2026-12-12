@@ -352,7 +352,10 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     canvas.dataset.plateCreased = String(creasedParts);
   }
 
+  let sampledFrame = false;
+  let capturing = false;
   function setScene(next: PoseScene) {
+    sampledFrame = next.colors !== undefined;
     const wanted = new Set(next.parts.map((part) => part.positions));
     // Another file was opened: the camera still looks at where the last one stood, and a small part is out of view.
     if (framed && shown.size > 0 && wanted.size > 0 && ![...wanted].some((positions) => shown.has(positions))) framed = false;
@@ -658,11 +661,11 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   let still = 0;
   function kick() {
     still = 0;
-    if (running) return;
+    if (running || capturing) return;
     running = true;
     let last = performance.now();
     const loop = () => {
-      if (canvas.closest("[hidden]") != null) {
+      if (capturing || canvas.closest("[hidden]") != null) {
         running = false;
         return;
       }
@@ -776,7 +779,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       } else { delete canvas.dataset.turnHandles; delete canvas.dataset.turnCenter; delete canvas.dataset.turnKind; }
       renderViewHelper(renderer, viewHelper);
       still = moved || viewHelper.animating ? 0 : still + 1;
-      if (still > STILL_FRAMES) {
+      // Each new sample kicks the renderer. With a stationary camera a second
+      // identical draw would only spend GPU time between samples.
+      if (still > (sampledFrame && !lookFrom ? 0 : STILL_FRAMES)) {
         running = false;
         return;
       }
@@ -1156,6 +1161,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const pixels = document.createElement("canvas"); pixels.width = size; pixels.height = size;
       const context = pixels.getContext("2d", { willReadFrequently: true });
       if (!context) { offscreen.dispose(); throw new Error("Could not create an animation canvas."); }
+      // The modal export renders this same scene through its fixed camera.
+      // Keep the viewport on the chosen pose until capture ends.
+      capturing = true;
       return {
         async frame(format) {
           offscreen.setClearColor(clearColor(), 1);
@@ -1170,7 +1178,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           for (let i = 0; i < size * size; i++) { rgb[i * 3] = rgba[i * 4]!; rgb[i * 3 + 1] = rgba[i * 4 + 1]!; rgb[i * 3 + 2] = rgba[i * 4 + 2]!; }
           return rgb;
         },
-        dispose() { offscreen.dispose(); offscreen.forceContextLoss(); },
+        dispose() { capturing = false; kick(); offscreen.dispose(); offscreen.forceContextLoss(); },
       };
     },
     onPick(cb) {

@@ -7,7 +7,11 @@ export interface GifFrame { rgb: Uint8Array; delayCs: number }
 function compress(indices: Uint8Array): number[] {
   const clear = 256, stop = 257;
   let next = 258, width = 9, bits = 0, count = 0;
-  const bytes: number[] = [], dict = new Map<number, number>();
+  const bytes: number[] = [];
+  // A hold repaints one pixel and never enters the dictionary loop.
+  // At most 3838 phrases between clears. Pack a 20-bit prefix/byte pair and its
+  // 12-bit code in each slot. Zero is free because codes start at 258.
+  const dict = new Uint32Array(indices.length === 1 ? 0 : 8192);
   const emit = (code: number) => {
     bits |= code << count; count += width;
     while (count >= 8) { bytes.push(bits & 255); bits >>>= 8; count -= 8; }
@@ -15,15 +19,17 @@ function compress(indices: Uint8Array): number[] {
   emit(clear);
   let current = indices[0]!;
   for (let i = 1; i < indices.length; i++) {
-    const byte = indices[i]!, pair = current * 256 + byte, found = dict.get(pair);
-    if (found !== undefined) { current = found; continue; }
+    const byte = indices[i]!, pair = current * 256 + byte;
+    let slot = Math.imul(pair, 0x9e3779b1) >>> 19;
+    while (dict[slot] && (dict[slot]! >>> 12) !== pair) slot = (slot + 1) & 8191;
+    if (dict[slot]) { current = dict[slot]! & 4095; continue; }
     emit(current);
     if (next < 4096) {
-      dict.set(pair, next++);
+      dict[slot] = (pair << 12) | next++;
       // The decoder adds its corresponding entry after the next code, one behind the encoder.
       if (next > (1 << width) && width < 12) width++;
     } else {
-      emit(clear); dict.clear(); next = 258; width = 9;
+      emit(clear); dict.fill(0); next = 258; width = 9;
     }
     current = byte;
   }

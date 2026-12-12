@@ -39,6 +39,7 @@ import { exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-acti
 import { setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
+import { transport } from "./pose-transport.ts";
 import { PosePlayback } from "../pose-playback.ts";
 import type { AnimationResult, AnimationPart, PoseAnimation } from "../pose-anim.ts";
 import type { AnimationStage } from "../recipe/animation-run.ts";
@@ -435,7 +436,28 @@ let motionNote: { assembly: string; verdict?: string; lines: string[]; error?: b
 let motionTicket = 0;
 let progressRequest = 0;
 
+let controls: ReturnType<typeof transport> | null = null;
+function togglePlayback(): void {
+  if (!animation) return;
+  if (animation.clock.playing) {
+    animation.clock.pause(performance.now());
+    stopTicking();
+    syncPose();
+  } else {
+    animation.clock.play(performance.now());
+    animationDrawn = -1;
+    animationTick();
+  }
+}
+function seekPlayback(index: number): void {
+  if (!animation) return;
+  stopTicking();
+  animationDrawn = animation.clock.seek(index);
+  syncPose();
+}
 function stopAnimation(): void {
+  controls?.remove();
+  controls = null;
   if (animationRequest) cancelAnimationFrame(animationRequest);
   animationRequest = 0;
   animation = null;
@@ -461,10 +483,6 @@ function animationTick(): void {
     animationDrawn = frame;
     animationCycles = cycles;
     syncPose();
-    const slider = document.querySelector<HTMLInputElement>("[data-pose-animation-frame]");
-    const label = document.querySelector<HTMLElement>("[data-pose-animation-count]");
-    if (slider) slider.value = String(frame);
-    if (label) label.textContent = `Frame ${frame + 1} / ${animation.result.frames.length}`;
   }
   if (animation.clock.playing) animationRequest = requestAnimationFrame(animationTick);
   else { animationRequest = 0; renderPanel(); }
@@ -542,9 +560,7 @@ async function playAnimation(): Promise<void> {
   const missing = missingMember(rigNamesOf(row.assembly), file.memberParams, file.memberNames, file.params, animationValues(file, row.assembly));
   if (missing) { message = missing; renderPanel(); return; }
   if (animation && animation.assembly === row.assembly.id) {
-    if (animation.clock.playing) { animation.clock.pause(performance.now()); stopTicking(); syncPose(); }
-    else { animation.clock.play(performance.now()); animationDrawn = -1; animationTick(); }
-    renderPanel(); return;
+    togglePlayback(); return;
   }
   // Another assembly's animation stops: the view shows the assembly as it stands while the new one is prepared.
   stopAnimation();
@@ -588,12 +604,12 @@ async function prepareAnimation(ticket: number, signal: AbortSignal, live: Assem
   try {
     const result = await runAppAnimation(recipes, file.plugin, file.body, params, assemblySnapshot, (id) => poses.get(id), parts, { signal, transfer: true, ...(file.memberOptional ? { optional: file.memberOptional } : {}), onStage: (stage) => setPreparingStage(ticket, stage) });
     if (!current()) return;
-    const { animationStale } = await import("../pose-anim.ts");
+    const { animationStale, endsWhereItStarts } = await import("../pose-anim.ts");
     const stale = staleSince(animationStale, assemblySnapshot, poses, objects);
     if (stale) { message = `${stale} while the animation was building. Play it again.`; return; }
     if (!result.ok) { message = result.issues?.length ? result.issues.map((issue) => `${issue.line ? `line ${issue.line}: ` : ""}${issue.reason}`).join("; ") : result.reason; return; }
     preparing = null;
-    animation = { result: result.result, spec: result.spec, camera: result.camera, original: assemblySnapshot, poses, parts, clock: new PosePlayback(result.result.frames.length, result.result.fps), assembly: live.id, plugin: { sha, text: file.text, name: file.plugin, source: file.body, api: file.api, params }, used: result.used, colourOnly: result.colourOnly, ...(result.spec.background ? { background: result.spec.background.toLowerCase() } : {}) };
+    animation = { result: result.result, spec: result.spec, camera: result.camera, original: assemblySnapshot, poses, parts, clock: new PosePlayback(result.result.frames.length, result.result.fps, endsWhereItStarts(result.result.frames)), assembly: live.id, plugin: { sha, text: file.text, name: file.plugin, source: file.body, api: file.api, params }, used: result.used, colourOnly: result.colourOnly, ...(result.spec.background ? { background: result.spec.background.toLowerCase() } : {}) };
     message = result.result.warnings[0]?.reason ?? "";
     animation.clock.play(performance.now()); animationDrawn = -1; animationTick(); renderPanel();
   } catch (error) {
@@ -1221,23 +1237,18 @@ function mount(): PoseView | null {
     const input = event.target;
     if (input instanceof HTMLSelectElement && input.id === "poseAlignTo" && input.value) highlightAlign(input.value);
   });
-  document.querySelector("#posePanel")?.addEventListener("input", (event) => {
-    const slider = event.target as HTMLInputElement;
-    if (!slider.hasAttribute("data-pose-animation-frame") || !animation) return;
-    // A seek pauses playback. The slider being dragged stays on the page: only its label and the Play button change.
-    animation.clock.seek(Number(slider.value)); stopTicking(); animationDrawn = animation.clock.frame(performance.now()); syncPose();
-    const label = document.querySelector<HTMLElement>("[data-pose-animation-count]");
-    if (label) label.textContent = `Frame ${Number(slider.value) + 1} / ${animation.result.frames.length}`;
-    const play = document.querySelector<HTMLElement>("#posePanel [data-pose-action='animation-play'], #posePanel [data-pose-action='motion-play']");
-    if (play) play.textContent = "Play";
-  });
   window.addEventListener("keydown", (event) => {
     if (state.stage !== "pose") return;
+    if (event.target instanceof Element && event.target.closest("dialog")) return;
     if (event.key === "Escape" && preparing) cancelPreparation("Animation cancelled.");
     if (event.key === "Escape" && motionRunning) cancelMotion("Run cancelled: nothing changed.");
     else if (event.key === "Escape" && animation) { stopAnimation(); message = ""; syncPose(); }
     else if (event.key === "Escape") setTool("select");
-    else if (event.code === "Space" && animation && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLSelectElement)) { event.preventDefault(); void playAnimation(); }
+    else if (event.code === "Space" && animation && !event.repeat && !event.defaultPrevented &&
+      !(event.target instanceof Element && event.target.closest("button, input, select, textarea, [contenteditable=true]"))) {
+      event.preventDefault();
+      togglePlayback();
+    }
   });
   fx.syncPose = syncPose;
   return view;
@@ -1279,7 +1290,7 @@ export function syncPose(): void {
   for (const line of springState.failed) if (!message.includes(line)) message = [message, line].filter(Boolean).join(" ");
   const placed = assembledParts(bedX, bedY, sceneShift, springState.overrides);
   sceneShift ??= placed.shift;
-  if (!dragging) lastClashes = assemblies.length ? new Set(assemblyClashes(springState.overrides).flatMap((row) => [row.a, row.b])) : new Set<string>();
+  if (!dragging && !animation) lastClashes = assemblies.length ? new Set(assemblyClashes(springState.overrides).flatMap((row) => [row.a, row.b])) : new Set<string>();
   const clashing = lastClashes;
   const row = selected();
   const object = row && state.plate.objects.find((part) => part.id === row.member.object);
@@ -1319,6 +1330,7 @@ export function syncPose(): void {
   }
   const frameIdx = animation ? animation.clock.frame(performance.now()) : -1;
   const frame = animation ? animation.result.frames[frameIdx] : undefined;
+  if (animation && controls?.clock === animation.clock) controls.update(frameIdx);
   const poseCanvas = document.querySelector<HTMLCanvasElement>("#pose");
   if (poseCanvas) {
     let gap = 0;
@@ -1500,6 +1512,13 @@ function publishFromContactFacts(): void {
   setFromContactFacts({ reason: state.stage === "pose" ? fromContactBlock(joint) : "From contact is in Pose." });
 }
 function renderPanel(): void {
+  if (animation && controls?.clock !== animation.clock && state.stage === "pose") {
+    controls?.remove();
+    controls = transport(animation.clock, !!animation.motion, togglePlayback, seekPlayback, () => {
+      stopAnimation(); message = ""; syncPose();
+    });
+  }
+  if (animation) controls?.update(animation.clock.frame(performance.now()));
   publishAnimationFacts();
   const panel = document.querySelector<HTMLElement>("#posePanel");
   if (!panel || state.stage !== "pose") { publishLoopFacts(); publishPlantFacts(); publishFromContactFacts(); return; }
@@ -1609,16 +1628,14 @@ function fillPanel(panel: HTMLElement): void {
     }
     if (preparing) progressBlock(panel);
     const actions = document.createElement("div"); actions.className = "pose-buttons"; if (!preparing) panel.append(actions);
-    if (!preparing) button(actions, animation?.clock.playing && !animation.motion ? "Pause" : "Play", "animation-play");
-    if (animation && !preparing && !animation.motion) {
-      button(actions, "Stop", "animation-stop"); button(actions, "Keep this frame", "animation-keep"); button(actions, "Save animation…", "animation-save");
+    if (!preparing && !animation) button(actions, "Play", "animation-play");
+    if (animation && !preparing && !animation.motion && !animation.spin) {
+      button(actions, "Keep this frame", "animation-keep"); button(actions, "Save animation…", "animation-save");
       const exportFrame = button(actions, "Export…", "pose-export");
       exportFrame.dataset.assembly = animation.assembly;
       exportFrame.dataset.tip = "Export this frame (or the whole animation as glTF) as STEP, glTF, 3MF, STL, OBJ or Pose sheet.";
       // Code the library does not hold yet (a project's animation, an edited one): keep it there, for any assembly.
       if (!libraryShas.has(animation.plugin.sha)) button(actions, "Keep in library…", "animation-library").dataset.tip = "Keep this animation in your plugin library, so it plays on any assembly, its member names chosen there.";
-      const slider = document.createElement("input"); slider.type = "range"; slider.min = "0"; slider.max = String(animation.result.frames.length - 1); slider.value = String(animation.clock.frame(performance.now())); slider.dataset.poseAnimationFrame = ""; slider.setAttribute("aria-label", "Animation frame"); panel.append(slider);
-      const label = addText(panel, "p", `Frame ${Number(slider.value) + 1} / ${animation.result.frames.length}`); label.dataset.poseAnimationCount = "";
     }
   } else addText(panel, "p", "No animation plugins in this project or library.");
   if (message) {
@@ -2207,13 +2224,6 @@ function motionSection(panel: HTMLElement, assembly: Assembly): void {
     if (motionNote.verdict) addText(note, "p", VERDICT_WORDS[motionNote.verdict] ?? motionNote.verdict, "pose-motion-verdict").dataset.verdict = motionNote.verdict;
     for (const line of motionNote.lines) addText(note, "p", line, motionNote.error ? "pose-error" : undefined);
   }
-  if (animation?.motion && animation.assembly === assembly.id) {
-    const actions = document.createElement("div"); actions.className = "pose-buttons"; box.append(actions);
-    button(actions, animation.clock.playing ? "Pause" : "Play", "motion-play");
-    button(actions, "Stop", "animation-stop");
-    const slider = document.createElement("input"); slider.type = "range"; slider.min = "0"; slider.max = String(animation.result.frames.length - 1); slider.value = String(animation.clock.frame(performance.now())); slider.dataset.poseAnimationFrame = ""; slider.setAttribute("aria-label", "Run frame"); box.append(slider);
-    addText(box, "p", `Frame ${Number(slider.value) + 1} / ${animation.result.frames.length}`).dataset.poseAnimationCount = "";
-  }
 }
 /** The run's progress, as the animation's preparation shows its own: what runs, a bar, Cancel. */
 /** A run's verdict as the panel's heading (src/motion.ts says what each means). */
@@ -2354,7 +2364,7 @@ async function finishMotion(ticket: number, snapshot: Assembly, report: MotionRe
     const result = sampleAnimation(report.animation, snapshot, (id) => poses.get(id), parts, { interference: false });
     if ("issues" in result) lines.push(`The motion cannot be shown: ${result.issues.map((issue) => issue.reason).join("; ")}`);
     else {
-      const played: PoseAnimationState = { result, spec: report.animation, original: snapshot, poses, parts, clock: new PosePlayback(result.frames.length, result.fps), assembly: snapshot.id, plugin: { sha: "", text: "", name: "motion-run", source: "", api: RECIPE_API.join("."), params: {} }, motion: true };
+      const played: PoseAnimationState = { result, spec: report.animation, original: snapshot, poses, parts, clock: new PosePlayback(result.frames.length, result.fps, false), assembly: snapshot.id, plugin: { sha: "", text: "", name: "motion-run", source: "", api: RECIPE_API.join("."), params: {} }, motion: true };
       animation = played;
       played.clock.play(performance.now()); animationDrawn = -1; animationTick();
     }
@@ -2945,11 +2955,6 @@ function panelClick(event: Event): void {
   if (action === "animation-play") { void playAnimation(); return; }
   if (action === "motion-run") { void startMotion(); return; }
   if (action === "motion-cancel") { cancelMotion("Run cancelled: nothing changed."); return; }
-  if (action === "motion-play" && animation?.motion) {
-    if (animation.clock.playing) { animation.clock.pause(performance.now()); stopTicking(); syncPose(); }
-    else { animation.clock.play(performance.now()); animationDrawn = -1; animationTick(); }
-    renderPanel(); return;
-  }
   if (action === "animation-cancel") { cancelPreparation("Animation cancelled."); return; }
   if (action === "animation-save") {
     if (animation && view && sceneShift) {
@@ -3266,7 +3271,7 @@ function panelChange(event: Event): void {
     if (Number.isFinite(v) && Math.abs(v) > 1e-6) spinRpm = v;
     return;
   }
-  if (input.hasAttribute("data-pose-animation-frame") && animation) { animation.clock.seek(Number(input.value)); syncPose(); renderPanel(); return; }
+
   const couple = input.dataset.poseCouple as keyof CoupleDraft | undefined;
   if (couple) {
     // A new kind starts its numbers afresh: a ratio typed for one kind means something else in another.

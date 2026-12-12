@@ -35,6 +35,12 @@ for (const edge of [[0, 0, 0], [255, 255, 255], [248, 248, 255], [0x0b, 0x0d, 0x
   assert.deepEqual(pixel(readGif(animatedGif(size, size, [{ rgb: noisy, delayCs: 5 }], edge)).frames[0]!), edge);
   const decoded = readGif(animatedGif(side, side, [{ rgb: big, delayCs: 5 }], edge));
   assert.deepEqual(pixel(decoded.frames[0]!), edge, "exact after the LZW table resets");
+  const expected = new Uint8Array(big.length);
+  for (let i = 0; i < big.length; i += 3) {
+    const index = (big[i]! & 224) | ((big[i + 1]! & 224) >> 3) | (big[i + 2]! >> 6);
+    expected.set(decoded.palette[index]!, i);
+  }
+  assert.deepEqual(decoded.frames[0], expected, "collisions and clears preserve every palette index");
 }
 console.log("animation-gif: exact background in one shared palette passed");
 

@@ -37,6 +37,20 @@ assert.equal((held.frames[1]!.assembly.members[1]!.joint as {angle:number}).angl
 assert.equal((held.frames[2]!.assembly.members[1]!.joint as {angle:number}).angle, 0, "0.5 s is the hold's end");
 // At 0.75 s the move is half done in its own time (0.25 of 0.5 s), and smoothstep(0.5) is 0.5.
 assert.ok(Math.abs((held.frames[3]!.assembly.members[1]!.joint as {angle:number}).angle - 45) < 1e-5);
+// Key lookup must use the final assignment and the correct adjacent points,
+// even when the file is out of order and the displaced key was a reach.
+const unsorted = sampleAnimation({ fps: 4, keys: [
+  { t: 1, set: { Finger: 80 } },
+  { t: 0.5, set: { Finger: { reach: { at: [10, 0, 0], to: [0, 10, 0] } } } },
+  { t: 0, set: { Finger: 0 } },
+  { t: 0.5, set: { Finger: 30 } },
+] }, rig, poseOf, parts);
+if ("issues" in unsorted) throw Error(JSON.stringify(unsorted.issues));
+assert.deepEqual(unsorted.frames.map((frame) => (frame.assembly.members[1]!.joint as { angle: number }).angle), [0, 15, 30, 55, 80]);
+assert.equal(unsorted.keys[1]!.reached, undefined);
+assert.equal(unsorted.keys[1]!.goals, undefined);
+assert.equal(unsorted.warnings.filter((w) => w.reason.includes("set twice")).length, 1);
+assert.notEqual(unsorted.frames[0]!.poses, unsorted.frames[1]!.poses);
 const globalHold = sampleAnimation({ fps: 8, keys: [{ t: 0, set: { Finger: 0 } }, { t: 0.5, hold: 0.25, set: { "Finger-2": 10 } }, { t: 1, set: { Finger: 90 } }] }, rig, poseOf, parts);
 if ("issues" in globalHold) throw Error(JSON.stringify(globalHold.issues));
 const heldA = (globalHold.frames[4]!.assembly.members[1]!.joint as { angle: number }).angle;

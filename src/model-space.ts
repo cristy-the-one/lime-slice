@@ -131,14 +131,17 @@ export function seatLift(seat: number): Affine {
 
 /** The box a source box takes once `pose` is applied. Exact for turns in quarter steps, a bound otherwise. */
 export function boxUnder(source: Bounds, pose: Affine): Bounds {
-  const min: Vec3 = [Infinity, Infinity, Infinity];
-  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
-  for (let corner = 0; corner < 8; corner += 1) {
-    const q = applyPose(pose, [corner & 1 ? source.max[0] : source.min[0], corner & 2 ? source.max[1] : source.min[1], corner & 4 ? source.max[2] : source.min[2]]);
-    for (let axis = 0; axis < 3; axis += 1) {
-      min[axis] = Math.min(min[axis]!, q[axis]!);
-      max[axis] = Math.max(max[axis]!, q[axis]!);
-    }
+  // Each output coordinate is a sum of three independent terms. Take the
+  // extrema of each before adding, in applyPose order to keep its rounding.
+  const min: Vec3 = [0, 0, 0], max: Vec3 = [0, 0, 0];
+  const { m, t } = pose;
+  for (let axis = 0; axis < 3; axis++) {
+    const row = 3 * axis;
+    const x0 = m[row]! * source.min[0], x1 = m[row]! * source.max[0];
+    const y0 = m[row + 1]! * source.min[1], y1 = m[row + 1]! * source.max[1];
+    const z0 = m[row + 2]! * source.min[2], z1 = m[row + 2]! * source.max[2];
+    min[axis] = Math.min(x0, x1) + Math.min(y0, y1) + Math.min(z0, z1) + t[axis]!;
+    max[axis] = Math.max(x0, x1) + Math.max(y0, y1) + Math.max(z0, z1) + t[axis]!;
   }
   return { min, max };
 }
@@ -169,18 +172,24 @@ export function posedBounds(positions: ArrayLike<number>, pose: Affine): Bounds 
   }
   let box: Bounds | null = null;
   if (positions.length >= 3) {
-    const min: Vec3 = [Infinity, Infinity, Infinity];
-    const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+    // A rotating mesh needs a fresh scan every frame. Keep the six extrema
+    // in scalars instead of creating a coordinate array per vertex.
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity;
+    let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
     const { m, t } = pose;
     for (let i = 0; i + 2 < positions.length; i += 3) {
       const x = positions[i]!, y = positions[i + 1]!, z = positions[i + 2]!;
-      const q = [m[0] * x + m[1] * y + m[2] * z + t[0], m[3] * x + m[4] * y + m[5] * z + t[1], m[6] * x + m[7] * y + m[8] * z + t[2]];
-      for (let axis = 0; axis < 3; axis += 1) {
-        if (q[axis]! < min[axis]!) min[axis] = q[axis]!;
-        if (q[axis]! > max[axis]!) max[axis] = q[axis]!;
-      }
+      const u = m[0] * x + m[1] * y + m[2] * z + t[0];
+      const v = m[3] * x + m[4] * y + m[5] * z + t[1];
+      const w = m[6] * x + m[7] * y + m[8] * z + t[2];
+      if (u < x0) x0 = u;
+      if (v < y0) y0 = v;
+      if (w < z0) z0 = w;
+      if (u > x1) x1 = u;
+      if (v > y1) y1 = v;
+      if (w > z1) z1 = w;
     }
-    box = { min, max };
+    box = { min: [x0, y0, z0], max: [x1, y1, z1] };
   }
   keptBounds.set(key, { pose, box, read: pose, readBox: box });
   return box;

@@ -142,15 +142,26 @@ test("a seek or a pause during playback keeps the frame slider on the page", asy
   await frames(4);
   expect(await page.evaluate(() => { const el = document.querySelector<HTMLInputElement>("[data-pose-animation-frame]"); return [el?.dataset.mark, el?.value]; })).toEqual(["seek", "2"]);
   await expect(page.locator("[data-pose-action='animation-play']")).toHaveText("Play");
-  // A pause: the panel is drawn once, by the click, not again a frame later. Play runs on from frame 2 (0.75 s); a
-  // runner too slow to click Pause inside that has nothing to pause, and the check is skipped rather than raced.
-  await page.locator("[data-pose-action='animation-play']").click();
-  if ((await page.locator("[data-pose-action='animation-play']").textContent()) === "Pause") {
-    await page.locator("[data-pose-action='animation-play']").click();
-    await frame.evaluate((el: HTMLElement) => { el.dataset.mark = "paused"; });
-    await frames(4);
-    expect(await page.evaluate(() => document.querySelector<HTMLElement>("[data-pose-animation-frame]")?.dataset.mark)).toBe("paused");
-  }
+  const bar = page.locator("#poseBody .pose-transport");
+  await expect(bar).toBeVisible();
+  const loop = bar.getByRole("button", { name: "Loop" });
+  await expect(loop).toHaveAttribute("aria-pressed", "false");
+  await loop.click();
+  await expect(loop).toHaveAttribute("aria-pressed", "true");
+  await bar.getByLabel("Playback speed").selectOption("2");
+  await expect(frame).toHaveValue("2");
+  // Loop keeps the short clip playing until Pause, even on a slow runner.
+  await bar.getByRole("button", { name: "Play" }).click();
+  await bar.getByRole("button", { name: "Pause" }).click();
+  await expect(bar.getByRole("button", { name: "Play" })).toBeVisible();
+  await frames(4);
+  expect(await frame.getAttribute("data-mark")).toBe("seek");
+  // Compact mode leaves Pose. Exercise a narrow viewport within the desktop workspace.
+  await page.locator("#poseBody").evaluate(el => { el.style.width = "350px"; });
+  await expect(bar).toBeVisible();
+  await expect.poll(() => bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await bar.getByRole("button", { name: "Stop" }).click();
+  await expect(bar).toHaveCount(0);
 });
 
 test("dragging the slide arrow moves travel, and Ctrl+Z restores it", async ({ page }) => {
