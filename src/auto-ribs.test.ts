@@ -10,6 +10,8 @@ import {
   cardFromRibNet,
   cardFromStored,
   caseResultLines,
+  slicedComparison,
+  checkSetup,
   checkLines,
   clickWall,
   comparisonLines,
@@ -165,6 +167,12 @@ eq("stopped before the comparisons", comparisonLines({ ...plan, thickening: null
 eq("a stiffness plan with no comparisons says they were not computed", comparisonLines({ ...plan, thickening: null, grid: null }, 1.24), ["The comparisons were not computed."]);
 eq("a buckling plan says why there are no comparisons", comparisonLines({ ...plan, thickening: null, grid: null, bucklingFactor: { bare: 1.3, ribbed: 3.1 } }, 1.24), ["A thicker wall and an even grid are compared only on a Stiffer plan."]);
 eq("a frequency plan says why there are no comparisons", comparisonLines({ ...plan, thickening: null, grid: null, frequencyHz: { bare: 100, ribbed: 140 } }, 1.24), ["A thicker wall and an even grid are compared only on a Stiffer plan."]);
+const bareCheck = { maxDisplacementMm: 0.14, minSafetyFactor: 32, trust: "rough" as const };
+const builtCheck = { ...bareCheck, maxDisplacementMm: 0.05, minSafetyFactor: 26 };
+eq("a stiffer wall can lose safety margin", slicedComparison(bareCheck, builtCheck, { kind: "stiffer", factor: 3 }, "Floor"),
+  "Floor · Peak deflection 0.14 → 0.05 mm. Before/after 2.8×. Minimum safety factor fell 32 → 26. Estimate rough.");
+check("absolute deflection limit", slicedComparison(bareCheck, builtCheck, { kind: "maxDeflection", mm: 0.04 }).includes("Above the 0.04 mm limit"));
+check("no infinite ratio", !slicedComparison(bareCheck, { ...builtCheck, maxDisplacementMm: 0 }).includes("Before/after"));
 eq("a target not met", goalLine({ kind: "stiffer", factor: 3 }, { ...plan, goalMet: false, stiffnessFactor: 2.3 }, 1.24), "Reached 2.3× of the 3× asked: no further rib pays enough.");
 eq("a met goal says nothing", goalLine({ kind: "stiffer", factor: 3 }, plan, 1.24), "");
 eq("loose ends said with why", looseLine({ ...plan, looseEnds: [{ rib: 0, end: 1, reason: "noRibZone" }, { rib: 2, end: 0, reason: "noRibZone" }] }), "2 rib ends stop short of a wall or another rib: 2 at a keep-clear zone.");
@@ -321,6 +329,11 @@ eq("a free name skips the taken ones", freeCaseName("Case 3", ["Case 1", "Case 3
 eq("the shared name is found as ribs_plan would send it", [duplicateCaseName([{ name: "a" }, { name: " a" }]), duplicateCaseName([{ name: "Case 2" }, { name: "" }]), duplicateCaseName([{ name: "a" }, { name: "b" }])], ["a", "Case 2", null]);
 eq("the request carries the distinct names", loadRequest([], [{ name: "lid", weight: 1, loads: [pressure] }, { name: "lid", weight: 2, loads: [force] }]).loadCases?.map((row) => row.name), ["lid", "lid (2)"]);
 const kept = [{ name: "spread", weight: 1, loads: [pressure] }, { name: "point", weight: 4, loads: [force] }];
+eq("a missed load stays out of verification", checkSetup({ holds: [], loads: [force] }, substituted).loads, []);
+const verifiedCases = checkSetup({ holds: [], loads: [], cases: kept }, {
+  notOnWall: [{ ...missedRow, case: "point" }, { ...missedRow, case: "spread", dropped: false }],
+});
+eq("only the missed case falls back to pressure", verifiedCases.cases?.map(c => c.loads), [[pressure], []]);
 const back = cardFromStored({ ...newAutoRibsCard(), picked: [6], loads: [], cases: kept });
 eq("two cases come back with the card", back?.cases, kept);
 eq("two cases leave the single load empty", back?.loads, []);

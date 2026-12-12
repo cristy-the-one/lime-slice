@@ -63,7 +63,7 @@ test("four actions: open the card, click the floor, Run, Apply; one History row,
   await shot(page, "6-applied.png");
   // Check with Stress, opt-in: the sliced study before and after, through the desktop study solve.
   await page.locator("#autoRibsStress").click();
-  await expect(page.locator("#autoRibsStressResult li").first()).toHaveText("Greatest deflection 0.4 mm → 0.1 mm: 4× as stiff on the sliced part.", { timeout: 20_000 });
+  await expect(page.locator("#autoRibsStressResult li").first()).toContainText("Peak deflection 0.4 → 0.1 mm. Before/after 4×. Minimum safety factor", { timeout: 20_000 });
   const bodies = await page.evaluate(() => (window as unknown as { __limeSimBodies: string[] }).__limeSimBodies.length);
   expect(bodies, "two solves: before and after").toBe(2);
   await shot(page, "6b-stress.png");

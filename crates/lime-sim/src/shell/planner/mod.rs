@@ -1515,8 +1515,11 @@ fn resize(
         req.case_weights.clone(),
         mix.clone(),
     );
-    let bare = ev.eval(&[])?;
-    let cur = ev.eval(&design)?;
+    // Neither response depends on the other. Use the existing worker pool.
+    let [bare, cur] = ev
+        .eval_many(&[Vec::new(), design.clone()])?
+        .try_into()
+        .expect("two designs");
     let ctx = select::Ctx {
         pos: s.pos.clone(),
         thickness: s.thickness.clone(),
@@ -1609,8 +1612,27 @@ struct Clean {
     factor: f64,
     case_factors: Vec<f64>,
     case_deflection_mm: Vec<[f64; 2]>,
+    /// Keep the bare factor for modal goals, which need both factors again.
+    bare_model: Option<ShellModel>,
     /// The clean mesh's model with `design` ribs set and factored.
     model: ShellModel,
+}
+
+impl Clean {
+    /// Compare modes on the identical clean mesh, reusing the two static
+    /// factors when we have two workers. Release the bare factor afterwards.
+    fn modal_pair<T: Send>(
+        &mut self,
+        solve: impl Fn(&mut ShellModel) -> Result<T, SimError> + Sync,
+    ) -> Result<(T, T), SimError> {
+        if let Some(mut bare) = self.bare_model.take() {
+            let (before, after) = rayon::join(|| solve(&mut bare), || solve(&mut self.model));
+            Ok((before?, after?))
+        } else {
+            let before = solve(&mut self.model.clone_bare())?;
+            Ok((before, solve(&mut self.model)?))
+        }
+    }
 }
 
 fn clean_solve(
@@ -1625,7 +1647,27 @@ fn clean_solve(
     let mesh = s.to_mesh();
     let mut model = ShellModel::new(mesh.clone(), req.material, &holds, req.options.shell())?;
     model.set_threads(1);
-    let bare = model.solve_cases_light(&cases, false)?;
+    // Both responses use the same immutable shell. Only their comparison
+    // needs the bare compliance, so the two factorizations can overlap.
+    let (built, owner) = select::collect_ribs(&design, req.rules.side);
+    let parallel = req.options.workers != 1 && rayon::current_num_threads() > 1;
+    let (bare, ribbed, bare_model) = if parallel {
+        let mut bare_model = model.clone_bare();
+        let (bare, ribbed) = rayon::join(
+            || bare_model.solve_cases_light(&cases, false),
+            || {
+                model.set_ribs(built)?;
+                model.solve_cases(&cases)
+            },
+        );
+        let modal = matches!(req.goal, Goal::Frequency { .. } | Goal::Buckling { .. });
+        (bare?, ribbed?, modal.then_some(bare_model))
+    } else {
+        // With one worker reuse the factor buffer, as in candidate scoring.
+        let bare = model.solve_cases_light(&cases, false)?;
+        model.set_ribs(built)?;
+        (bare, model.solve_cases(&cases)?, None)
+    };
     let bare_cs: Vec<f64> = bare.iter().map(|r| r.compliance).collect();
     let mix = select::Mix::from_bare(
         &req.case_weights,
@@ -1633,7 +1675,7 @@ fn clean_solve(
         req.combine,
         req.options.worst_p,
     );
-    let eval = select::evaluate(&mut model, &cases, req.rules.side, &design, &mix)?;
+    let eval = select::eval_from_results(ribbed, design.len(), &owner, &mix);
     let rib_cs: Vec<f64> = eval.results.iter().map(|r| r.compliance).collect();
     let volume = select::network_volume(&s.pos, &design);
     let ends = rib_ends(&s, &held_flags(&holds, s.pos.len()), &design);
@@ -1667,6 +1709,7 @@ fn clean_solve(
         ends,
         eval,
         volume,
+        bare_model,
         model,
     })
 }

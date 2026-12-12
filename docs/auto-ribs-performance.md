@@ -92,3 +92,40 @@ short native replay:
 ```powershell
 cargo run --release --locked -p lime-sim-bridge --example ribs-bench -- wall.json
 ```
+
+## 2026-12-12 · Wall edits, planning and verification
+
+The three operations have different costs. Timings below are from Windows against d982488e. The worker cache keeps one bounded remesh, compares welded geometry, labels and settings exactly, and returns private arrays. A change to a zone still reruns intersections. No previous pressure, obstacle or load result is reused.
+
+| Repeat zone edit with fresh input buffers | Before | After | Speedup |
+| --- | ---: | ---: | ---: |
+| Floor, 3,806 triangles | 64.45 ms | 10.73 ms | 6.01× |
+| Perforated floor, 3,324 triangles | 110.81 ms | 16.20 ms | 6.84× |
+| Floor, 16,512 triangles | 236.28 ms | 57.04 ms | 4.14× |
+| Curved wall, 300 mm radius, 120° arc, 500 mm long | 1,100.82 ms | 85.13 ms | 12.93× |
+
+These are medians after one warm-up, five trials on floors and three on the curved wall. The results matched apart from elapsed time. The first read of the curved wall still took 975 ms. First reads reached 1.01–1.25× across these four fixtures.
+
+### Planner
+
+An optimized native replay on the 64 × 40 mm budget example needed 38 solves instead of 42. A protected end without a valid replacement can stay without evaluating removal. Pruning took 7.99 ms instead of 21.62 ms. The final clean comparison can factor both designs concurrently, using an extra numeric factor, and reuse both for modal goals. One worker keeps the serial path.
+
+Five alternating trials put total planning at 110.8 → 96.6 ms for the budget case and 413 → 407 ms on a 100 mm wide wall targeting 3× stiffness. Buckling took 219 → 185 ms and frequency 158 → 144 ms. Five fixtures at one and four workers retained the same geometry and physical results. Full planning remains below 2×. Profile candidate scoring and factorization on large walls next.
+
+### Did the ribs help?
+
+Run the release engine and OCCT bridge as above. These checks used the original release binaries to characterize the designs. Native planner comparisons separately checked output equivalence.
+
+```powershell
+node mcp/bench/auto-ribs-bench.ts --dx 100 --dy 60 --dz 20 --stiffer 3 --cases 1 --verify
+node mcp/bench/auto-ribs-bench.ts --dx 64 --dy 40 --dz 14 --budget 600 --cases 3 --verify
+```
+
+| Box and force | Wall stiffness ratio | Sliced peak deflection | Minimum safety factor | Estimated filament |
+| --- | ---: | ---: | ---: | ---: |
+| 100 × 60 × 20 mm, 20 N | 3.315 | 0.1375 → 0.0490 mm | 32.23 → 26.12 | 23.24 → 25.14 g |
+| 64 × 40 × 14 mm, 60 N | 2.838 | 0.1847 → 0.0593 mm | 11.73 → 8.84 | 10.19 → 10.82 g |
+
+The planner compares wall compliance. The sliced study compares the largest movement anywhere on the part. On the first box the peak fell by a factor of 2.81. Both boxes bent less in the simulation and both lost estimated safety margin. All cases were rated rough. Material data are placeholders. Physical performance remains untested.
+
+The first box built three runs adding 1,267.70 mm³. Its bounds, sampled outside surfaces, added volume check and undo passed. A single diagnostic run took 96 ms to apply without verification and 3,360 ms with verification. The plan hash and resulting volume matched. Profile the sliced solves separately before changing the planner further.

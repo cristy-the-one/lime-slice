@@ -11,7 +11,7 @@ import { posedContext } from "../../model-features";
 import { printFrame } from "../../model-check";
 import { ribNetPlan, ribNetVerify } from "../../modeling/rib-net.ts";
 import { meshToModel } from "../../plate";
-import { AUTO_RIBS_LABEL, cardFromRibNet, ribNetSource, type CheckNumbers } from "../../auto-ribs.ts";
+import { AUTO_RIBS_LABEL, cardFromRibNet, ribNetSource, type CheckNumbers, type StressNumbers } from "../../auto-ribs.ts";
 import type { AutoRibsJob, AutoRibsJobBody, AutoRibsReply } from "../../auto-ribs-worker.ts";
 import type { GroupOp, ModelOp } from "../../model-tree";
 import type { NotOnWall, RibWall, RibWallOptions } from "../../modeling/rib-wall.ts";
@@ -35,7 +35,7 @@ import { remapFaces, ribCardFor } from "../../modeling/auto-ribs.ts";
 import { beltStamp, cardsOf, selection } from "../../ui/machine-library.ts";
 import { buildStudyBody, faceTriangles, surfaceResult } from "../../sim/bridge-body.ts";
 import { solveStudy } from "../../sim/desktop-solve.ts";
-import { combineStudyBodies, studyCaseNumbers } from "../../sim/study-cases.ts";
+import { combineStudyBodies, studyCaseReport } from "../../sim/study-cases.ts";
 import { beltLayerNormal, type ObjectStudy, type StudyHold, type StudyLoad } from "../../sim/study.ts";
 import type { MaterialCard } from "../../sim/cards.ts";
 import { isTauri } from "../../platform.ts";
@@ -65,7 +65,6 @@ let beforeApply: { mesh: ReturnType<typeof stressMesh>; positions: ArrayLike<num
  * through the desktop's existing `sim_study` (the Stress panel's solve). Holds are the user's, else the faces the wall
  * joins; loads the user's, else an even pressure on the wall. Faces are found again on the ribbed part by where they lay.
  */
-type StressNumbers = { maxDisplacementMm: number; minSafetyFactor: number | null };
 
 async function stressCheck(setup: { holds: StudyHold[]; loads: StudyLoad[]; wallFaces: number[]; joinedFaces: number[]; cases?: { name: string; loads: StudyLoad[] }[] }, progress: (text: string) => void): Promise<{ before: StressNumbers; after: StressNumbers } | { cases: { name: string; before: StressNumbers; after: StressNumbers }[] } | { reason: string }> {
   const after = viewed();
@@ -84,7 +83,8 @@ async function stressCheck(setup: { holds: StudyHold[]; loads: StudyLoad[]; wall
     if (typeof body !== "string") return body;
     const parsed = surfaceResult(await solveStudy(body), "displacement");
     if ("error" in parsed) return { reason: parsed.error };
-    return { maxDisplacementMm: parsed.maxDisplacementMm ?? 0, minSafetyFactor: parsed.minSafetyFactor ?? null };
+    if (parsed.maxDisplacementMm == null) return { reason: "Stress did not report peak displacement." };
+    return { trust: parsed.trust, maxDisplacementMm: parsed.maxDisplacementMm, minSafetyFactor: parsed.minSafetyFactor ?? null };
   };
   const pair = async (loads: StudyLoad[], beforeText: string, afterText: string) => {
     const study: ObjectStudy = { holds, loads, cardId: material.card.id, printer: true, buildAxis: belt ? beltLayerNormal(belt.angleDeg) : [0, 0, 1], gravity: false, edgeMm: CHECK_CELL_MM };
@@ -126,7 +126,8 @@ async function stressCheck(setup: { holds: StudyHold[]; loads: StudyLoad[]; wall
       }
       const body = combineStudyBodies(bodies);
       if (typeof body !== "string") return body;
-      return studyCaseNumbers(await solveStudy(body), which.length);
+      const result = studyCaseReport(await solveStudy(body), which.length);
+      return "reason" in result ? result : result.cases.map(row => ({ ...row, trust: result.trust }));
     };
     progress("Slicing and solving every load case, the part as it was… (1 of 2)");
     const before = await solveCases(beforeApply.mesh, studies);

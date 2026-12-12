@@ -73,8 +73,8 @@ test("two load cases with different weights show each factor, equal to the stand
   await expect(page.locator("#autoRibsAppliedLine")).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("#autoRibsStress")).toHaveAttribute("data-tip", /Cases share the two slices/);
   await page.locator("#autoRibsStress").click();
-  await expect(page.locator("#autoRibsStressResult li").nth(0)).toHaveText("spread: greatest deflection 0.4 mm → 0.1 mm: 4× as stiff.", { timeout: 20_000 });
-  await expect(page.locator("#autoRibsStressResult li").nth(1)).toHaveText("point: greatest deflection 0.4 mm → 0.1 mm: 4× as stiff.");
+  await expect(page.locator("#autoRibsStressResult li").nth(0)).toContainText("spread · Peak deflection 0.4 → 0.1 mm. Before/after 4×. Minimum safety factor", { timeout: 20_000 });
+  await expect(page.locator("#autoRibsStressResult li").nth(1)).toContainText("point · Peak deflection 0.4 → 0.1 mm. Before/after 4×. Minimum safety factor");
   const bodies = await page.evaluate(() => (window as unknown as { __limeSimBodies: string[] }).__limeSimBodies.length);
   expect(bodies, "all cases share one slice and factor before and after").toBe(2);
   const requests = await page.evaluate(() => (window as unknown as {__limeSimBodies:string[]}).__limeSimBodies.map(text => JSON.parse(text) as {study:{loads?:unknown[];loadCases:{name:string;loads:unknown[]}[]}}));

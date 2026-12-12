@@ -2158,20 +2158,21 @@ class Remesher {
   }
 
   /** Sizes from the surface's turn per millimetre (normals along inner edges, a curve's turn at its vertices), graded. */
-  updateSizes() {
+  updateSizes(list: number[]) {
     const nv = this.P.length / 3;
     const kap = new Float64Array(nv);
-    const list = this.edgesFlat();
+    const lengths = new Float64Array(list.length / 2);
     const normalCache = new Map<number, V3>();
     const P = this.P;
     const N = this.N;
     const K = this.K;
     for (let i = 0; i < list.length; i += 2) {
       const a = list[i]!, b = list[i + 1]!;
+      const l = this.distV(a, b);
+      lengths[i / 2] = l;
       const ec = this.findEdgeTris(a, b);
       if (this.keyOfCurrent(ec) !== -1) continue;
       const label = this.L[this.et0]!;
-      const l = this.distV(a, b);
       if (!(l > 0)) continue;
       let nax: number, nay: number, naz: number;
       if (K[a] === 0) {
@@ -2229,15 +2230,17 @@ class Remesher {
       this.H[v] = k > 0 ? Math.max(this.lmin, Math.min(this.target, 0.75 * Math.sqrt((8 * this.chord) / k))) : this.target;
     }
     for (let pass = 0; pass < 3; pass += 1) {
+      let changed = false;
       for (let i = 0; i < list.length; i += 2) {
         const a = list[i]!, b = list[i + 1]!;
-        const l = this.distV(a, b);
+        const l = lengths[i / 2]!;
         const ha = this.H[a]!, hb = this.H[b]!;
         const ha2 = hb + 0.3 * l;
-        if (ha2 < ha) this.H[a] = ha2;
+        if (ha2 < ha) { this.H[a] = ha2; changed = true; }
         const hb2 = this.H[a]! + 0.3 * l;
-        if (hb2 < hb) this.H[b] = hb2;
+        if (hb2 < hb) { this.H[b] = hb2; changed = true; }
       }
+      if (!changed) break;
     }
     // The budget: the triangles these sizes come to (each triangle's area over an equilateral one of its corners' mean
     // size). Over it, every size short of the target grows by the same factor, so tight curves still get the finest
@@ -2274,6 +2277,7 @@ class Remesher {
         if (!moved) break;
       }
     }
+    return lengths;
   }
 
   private addVertex(p: V3, kind: number, key: number, h: number): number {
@@ -2324,16 +2328,17 @@ class Remesher {
   }
 
   /** Split every edge longer than 4/3 of its size, the new edges queued behind, first in first out. */
-  splitLong(): number {
+  splitLong(queue: number[], lengths: Float64Array): number {
     let total = 0;
-    const queue = this.edgesFlat();
     for (let head = 0; head < queue.length; head += 2) {
       const a = queue[head]!, b = queue[head + 1]!;
+      // Splits only add vertices. Original edge lengths stay valid.
+      const length = lengths[head / 2] ?? this.distV(a, b);
+      if (length <= (4 / 3) * ((this.H[a]! + this.H[b]!) * 0.5)) continue;
       const ec = this.findEdgeTris(a, b);
       if (ec === 0) continue;
       const key = this.keyOfCurrent(ec);
       if (key === NM) continue;
-      if (this.distV(a, b) <= (4 / 3) * ((this.H[a]! + this.H[b]!) * 0.5)) continue;
       const c0 = this.third(this.et0, a, b);
       const c1 = ec >= 2 ? this.third(this.et1, a, b) : -1;
       const m = this.split(a, b, ec, key);
@@ -2451,9 +2456,8 @@ class Remesher {
     return true;
   }
 
-  collapseShort(): number {
+  collapseShort(list: number[]): number {
     let did = 0;
-    const list = this.edgesFlat();
     for (let i = 0; i < list.length; i += 2) {
       const a = list[i]!, b = list[i + 1]!;
       if (this.K[a]! < 0 || this.K[b]! < 0) continue;
@@ -2540,11 +2544,10 @@ class Remesher {
     return true;
   }
 
-  flipValence(): number {
+  flipValence(list: number[]): number {
     let did = 0;
     const nv = this.P.length / 3;
     const targets = new Int8Array(nv);
-    const list = this.edgesFlat();
     for (let i = 0; i < list.length; i += 2) {
       const a = list[i]!, b = list[i + 1]!;
       const ec = this.findEdgeTris(a, b);
@@ -2720,10 +2723,12 @@ class Remesher {
 
   run(iterations: number, minDeg: number) {
     for (let it = 0; it < iterations; it += 1) {
-      this.updateSizes();
-      this.splitLong();
-      this.collapseShort();
-      this.flipValence();
+      // Only a topology change invalidates the first-appearance order.
+      let edges = this.edgesFlat();
+      const lengths = this.updateSizes(edges);
+      if (this.splitLong(edges, lengths)) edges = this.edgesFlat();
+      if (this.collapseShort(edges)) edges = this.edgesFlat();
+      this.flipValence(edges);
       this.relax();
     }
     for (let pass = 0; pass < 4; pass += 1) {
@@ -2867,6 +2872,52 @@ function insideRegion(region: PlaceRegion, p: V3, n: V3, thickness: number): boo
   });
 }
 
+// The worker receives fresh buffers on every edit. Reuse just the last remesh,
+// comparing its actual inputs after welding and cavity orientation. The rest
+// of the solid (e.g. a new obstacle), rays, loads and zones are always reread.
+type CompactMesh = ReturnType<Remesher["compact"]>;
+interface WallRemesh {
+  mesh: InMesh;
+  settings: number[];
+  out: CompactMesh;
+  chordMax: number;
+  coarsened: number;
+}
+let lastRemesh: WallRemesh | undefined;
+
+function sameNumbers(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+  return true;
+}
+
+// Triangle rows and face ids may be returned directly to a mutable caller.
+function copyRemesh(result: WallRemesh): WallRemesh {
+  const { P, T, L, N } = result.out;
+  return { ...result, out: { P: P.map((p) => [...p]), T: T.map((t) => [...t]), L: L.slice(), N: N.map((n) => [...n]) } };
+}
+
+function remeshWall(mesh: InMesh, target: number, chord: number, budget: number, iterations: number): WallRemesh {
+  const { cornerDeg, minAngleDeg } = RIB_WALL_DEFAULTS;
+  const settings = [target, chord, budget, iterations, cornerDeg, minAngleDeg];
+  const prev = lastRemesh;
+  if (prev && sameNumbers(prev.settings, settings) && sameNumbers(prev.mesh.L, mesh.L)
+    && sameNumbers(prev.mesh.T, mesh.T) && sameNumbers(prev.mesh.P, mesh.P)) {
+    return copyRemesh(prev);
+  }
+  const rm = new Remesher(mesh, target, chord, cornerDeg, budget);
+  rm.run(iterations, minAngleDeg);
+  const chordMax = rm.chordError();
+  const out = rm.compact();
+  const result = { mesh, settings, out, chordMax, coarsened: rm.coarsened };
+  // Do not retain oversized input meshes or custom high-resolution plans.
+  const limit = RIB_WALL_DEFAULTS.maxTriangles;
+  if (mesh.L.length <= limit && mesh.P.length <= 9 * limit && out.T.length <= limit) {
+    lastRemesh = copyRemesh(result);
+  } else lastRemesh = undefined;
+  return result;
+}
+
 // ------------------------------------------------------------------------------------------------ the whole pipeline
 
 /**
@@ -2967,11 +3018,8 @@ export function ribWall(solidIn: RibWallSolid, options: RibWallOptions): RibWall
   // One winding over the whole folded sheet, normals out of the material. A face that arrived flipped is turned
   // back even when it is the largest face, which the area vote would otherwise follow.
   if (options.folded) welded.stats.flipped += orientCavity(welded.mesh, rays);
-  const rm = new Remesher(welded.mesh, target, chordUsed, RIB_WALL_DEFAULTS.cornerDeg, maxTriangles);
-  rm.run(options.iterations ?? RIB_WALL_DEFAULTS.iterations, minDeg);
-  const chordMax = rm.chordError();
-  const out = rm.compact();
-  if (rm.coarsened > 1.05) warnings.push(`Followed to ${round(chordUsed, 2)} mm, the wall's curves and outlines (holes, footprints) would mesh past ${maxTriangles} triangles, so the mesh along them is up to ${round(rm.coarsened, 2)}× coarser.`);
+  const { out, chordMax, coarsened } = remeshWall(welded.mesh, target, chordUsed, maxTriangles, options.iterations ?? RIB_WALL_DEFAULTS.iterations);
+  if (coarsened > 1.05) warnings.push(`Followed to ${round(chordUsed, 2)} mm, the wall's curves and outlines (holes, footprints) would mesh past ${maxTriangles} triangles, so the mesh along them is up to ${round(coarsened, 2)}× coarser.`);
   const tRemesh = now();
   const V = out.P;
   const T = out.T;
