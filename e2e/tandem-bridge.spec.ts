@@ -8,6 +8,7 @@
  *   held back and needed a reload. Now MCP's shape and history apply live, as one named undo step, every time.
  */
 import { expect, test, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fnv1aHex } from "../src/slice-action.ts";
@@ -95,6 +96,19 @@ function tandemWarnings(page: Page): string[] {
   });
   return said;
 }
+
+test("a 66-part LQFP reaches the window with every Tandem receipt applied", async ({ page }) => {
+  const packets = JSON.parse(execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "e2e/tandem-lqfp.ts"], {
+    encoding: "utf8", maxBuffer: 8 * 1024 * 1024,
+  })) as { seq: number; tool: string; leftOut?: unknown[] }[];
+  await openWithBridge(page);
+  for (const packet of packets) {
+    expect(packet.leftOut ?? []).toEqual([]);
+    await emit(page, packet);
+    expect((await receipt(page, packet.seq)).outcome, `${packet.seq} ${packet.tool}`).toBe("applied");
+  }
+  await expect(page.locator("[data-plate-select]")).toHaveCount(66);
+});
 
 test("a committed Place field still focused does not move the part MCP adds", async ({ page }) => {
   const warnings = tandemWarnings(page);

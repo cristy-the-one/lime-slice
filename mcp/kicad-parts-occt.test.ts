@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { bridgeHasPlateUpdate, mirrorPlate, type BridgeMessage, type MirrorObject } from "../src/bridge.ts";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
@@ -766,12 +767,40 @@ function writeQuad(row: QfpSpec, ep?: { d2: number; e2: number }): string {
   return `${name}.kicad_mod`;
 }
 
+/** Attach a fresh window for the cold LQFP run only. The two warm runs keep their usual timing. */
+async function mirrorQfp(params: Record<string, unknown>, parts: number) {
+  const prior = session.objects.length;
+  const { recordLazyBridge, windowTakesLive } = session;
+  let plate: MirrorObject[] = [];
+  let seen = { session: "", seq: 0 };
+  let owned = new Set<string>();
+  let failure: unknown;
+  session.bridgeLink.known.clear();
+  session.windowTakesLive = () => true;
+  session.recordLazyBridge = (tool, args, reply) => {
+    const packet = session.bridgePayload(tool, args, reply).payload as BridgeMessage;
+    if (failure || !bridgeHasPlateUpdate(packet)) return;
+    const next = mirrorPlate(plate, packet, seen, owned);
+    if (!next.applied || packet.leftOut?.length) failure = { tool, seq: packet.seq, missing: next.missing, leftOut: packet.leftOut };
+    ({ plate, seen, owned } = next);
+  };
+  try {
+    const ran = await call("recipe_run", { plugin: QFP, params });
+    check("LQFP: every Tandem snapshot applies, including repeated pin edits and placements",
+      ran.ok === true && !failure && plate.length === prior + parts, failure ?? { prior, shown: plate.length, reason: ran.reason });
+    return ran;
+  } finally {
+    session.recordLazyBridge = recordLazyBridge;
+    session.windowTakesLive = windowTakesLive;
+  }
+}
+
 /** Three runs. The first pays for the build; the warm time is the quicker of the next two. */
 async function timedQfp(label: string, params: Record<string, unknown>, row: QfpSpec, calls: number) {
   const runs: { calls: number; buildMs: number; runMs: number }[] = [];
   let last: Record<string, unknown> = {};
   for (let i = 0; i < 3; i += 1) {
-    const ran = await call("recipe_run", { plugin: QFP, params });
+    const ran = i === 0 ? await mirrorQfp(params, row.pins + 2) : await call("recipe_run", { plugin: QFP, params });
     last = ran;
     runs.push({ calls: Number(ran.calls), buildMs: Number(ran.buildMs), runMs: Number(ran.runMs) });
   }

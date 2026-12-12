@@ -461,7 +461,10 @@ export class Session {
       this.followOrigins();
       let receipt: Record<string, unknown> | undefined;
       let earlier: Record<string, unknown>[] = [];
-      if (!this.isolated) {
+      // A recipe defers meshing between cuts. Mirroring this private step would
+      // report a temporary no-shape gap (or send a stale committed mesh). The
+      // next read or the run's final commit flushes the pending meshes.
+      if (!this.isolated && !(this.meshDeferNow && this.meshPending.size > 0)) {
         if (bridgeTarget()) {
           await learnBridgeFeatures();
           const { payload, carriedAll } = this.bridgePayload(name, input, value);
@@ -874,7 +877,9 @@ export class Session {
         continue;
       }
       const hash = this.meshHashOf(shown.bytes);
-      const newShape = !ctx.known.has(hash) || !ctx.objectIds.has(row.id);
+      // The window retains a mesh per object, not a global cache by hash.
+      // Pin 2 may now take Pin 1's shape even though it previously had another.
+      const newShape = kept !== hash;
       // Shape and history travel together, so the window takes both (a commit, a new part, an uncommitted edit).
       const history = plateSnapshot && (name === "plate_sync" || (name === "model_commit" && row.id === obj?.id) || newShape) ? this.bridgeHistoryOf(row, shown.live) : null;
       const needsMesh = newShape && !(hash in meshes);
