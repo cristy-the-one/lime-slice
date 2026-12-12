@@ -339,6 +339,7 @@ export async function runSlice(force = false) {
   window.clearTimeout(session.autoTimer);
   session.quietTried = hash;
   const sentPose = currentPlacement()?.pose;
+  const sentSource = state.sourcePos;
   const slicedBed: SlicedBed = {
     translation: [sentPose?.translation[0] ?? 0, sentPose?.translation[1] ?? 0],
     offset: [0, 0],
@@ -372,7 +373,7 @@ export async function runSlice(force = false) {
   const paintedAt = listed ? listed.findIndex((o) => o.id === state.plate.selectedId) : 0;
   const paintedIndex = prints(selectedObject(state.plate)) ? Math.max(0, paintedAt) : -1;
   const slicedObjects = listed?.map((o) => {
-    const obj = livePlate().find((p) => p.id === o.id)!;
+    const obj = live.find((p) => p.id === o.id)!;
     return {
       id: o.id,
       bed: {
@@ -435,6 +436,12 @@ export async function runSlice(force = false) {
     session.resultFrame = frame;
     slicedBed.offset = replyOffset(body.offset);
     session.slicedBed = slicedBed;
+    // Keep the sent geometry in reply order, even when selection or placement changes mid-job.
+    session.slicedSolids = body.objects ? body.objects.map((view) => {
+      const obj = live.find((part) => part.id === view.id);
+      const sent = listed?.find((part) => part.id === view.id);
+      return obj && sent ? { source: obj.sourcePos, scale: obj.partScale, pose: sent.pose, offset: replyOffset(view.offset) } : null;
+    }) : sentSource && sentPose ? [{ source: sentSource, scale: slicedBed.scale, pose: sentPose, offset: slicedBed.offset }] : [];
     session.slicedObjects =
       slicedObjects?.map((o) => ({ ...o, bed: { ...o.bed, offset: replyOffset(body.objects?.find((v) => v.id === o.id)?.offset) } })) ?? null;
     session.sliceHold = request.partHold ? sliceHoldOf(body, holdObjects) : null;

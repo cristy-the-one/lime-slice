@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { previewContours, type SlicedSolid } from "./preview-contours";
 import { syncBedGrid } from "./bed-grid";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { orbitGlide } from "./orbit-glide";
@@ -25,6 +26,7 @@ import { downscaleRgba, encodeRgbaPng, rgbaIsBlank } from "./png-rgba";
 import { THUMB_MAX_BYTES, THUMB_MAX_EDGE } from "./project-thumb";
 
 export interface PreviewBuffers extends PreviewGeometry {
+  solids: readonly (SlicedSolid | null)[];
   span: number;
   midZ: number;
   centerX: number;
@@ -62,6 +64,7 @@ export interface SliceView3d {
   /** A conveyor under the preview, or null for the cartesian plate. */
   setBelt(belt: BeltSettings | null): void;
   setRange(low: number, high: number): void;
+  setContours(show: boolean): void;
   setShowTravel(show: boolean): void;
   setHidden(kinds: ReadonlySet<string>): void;
   setColorMode(mode: ColorMode): void;
@@ -107,6 +110,7 @@ const noopView: SliceView3d = {
   setBed() {},
   setBelt() {},
   setRange() {},
+  setContours() {},
   setShowTravel() {},
   setHidden() {},
   setColorMode() {},
@@ -233,6 +237,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
 
   const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6);
   const clipPlanes = [clipPlane];
+  const contours = previewContours(canvas, clipPlane, requestRender);
   // Scene-space plane. Negative distance is the arrow side and is discarded in the fragment shader.
   const sectionPlane = { value: new THREE.Vector4(0, 1, 0, 1e6) };
   const sectionRig = buildSectionRig();
@@ -541,6 +546,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   }
 
   function applyFocus() {
+    contours.focus(low, high, pathUniforms.layerUp.value, hidden);
     const reveal = !lowRes && revealInterior({
       hidden,
       kindNames: kinds,
@@ -1005,6 +1011,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       const shown = new Map(chunks.map((c) => [c.chunk, c]));
       chunks = [];
       if (!buffers || buffers.chunks.length === 0) {
+        contours.set([], [], origin, objectGroup);
         dropChunks(shown.values());
         return;
       }
@@ -1037,6 +1044,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
         first += chunk.indices.length;
       }
       dropChunks(shown.values());
+      contours.set(buffers.solids, chunks, origin, objectGroup);
       pathUniforms.centre.value.set(origin.cx, origin.cy);
       for (const meshes of chunks) markStudied(meshes, stressStudied);
       const size = placeBed(buffers.span, buffers.centerX, buffers.centerY);
@@ -1052,6 +1060,11 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       updateBeadLods();
       applyFocus();
       placeSection();
+    },
+    setContours(show) {
+      contours.toggle(show);
+      contours.focus(low, high, pathUniforms.layerUp.value, hidden);
+      requestRender();
     },
     setShowTravel(show) {
       showTravel = show;

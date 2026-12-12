@@ -72,6 +72,7 @@ test("Pose draws every part solid at its assembled pose, tints the selection, an
   await expect(page.locator("#prepareBody")).toBeHidden();
   const pose = page.locator("#pose");
   await expect(pose).toHaveAttribute("data-opaque", "true");
+  await expect(pose).toHaveAttribute("data-selection-drawn", "true");
   await expect(pose).toHaveAttribute("data-selected", ledge);
   await expect(pose).toHaveAttribute("data-looks", `${ledge}:selected`);
   await expect(pose).toHaveAttribute("data-pose-color", "#f2846f");

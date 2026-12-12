@@ -46,6 +46,20 @@ async function openCube(page: Page) {
   await previewIdle(page);
 }
 
+test("Preview can hide model edges independently and isolates features without outlines", async ({ page }) => {
+  await openCube(page);
+  const canvas = page.locator("#view3d");
+  await expect(canvas).toHaveAttribute("data-contours", "1");
+  await page.locator('[data-fly="flyFeatures"]').click();
+  const edges = page.locator("#showContours");
+  await edges.uncheck();
+  await expect(canvas).toHaveAttribute("data-contours", "0");
+  await edges.check();
+  await expect(canvas).toHaveAttribute("data-contours", "1");
+  await page.locator('#legend input[data-kind="outer"]').uncheck();
+  await expect(canvas).toHaveAttribute("data-contours", "0");
+});
+
 test("middle zoom keeps the outer wall visible at a grazing angle", async ({ page }) => {
   await openCube(page);
   await page.evaluate(() => {

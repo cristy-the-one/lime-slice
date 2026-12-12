@@ -109,6 +109,7 @@ export function mountMarkup(root: HTMLElement) {
       </div>
       <div class="rail-fly" id="flyFeatures" role="dialog" aria-label="Features shown" hidden>
         <h3>Features shown</h3>
+        <label class="check"><input id="showContours" type="checkbox" checked /> Model edges</label>
         <div class="legend" id="legend"></div>
       </div>
       <div class="rail-fly" id="flyBed" role="dialog" aria-label="Bed" hidden>
