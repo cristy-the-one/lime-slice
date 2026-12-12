@@ -9,10 +9,13 @@ export async function saveBytes(bytes: ArrayBuffer | Uint8Array, name: string, e
   const tauri = (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   if (tauri) {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("save_text_file", { text: "", defaultName: name, extension, bytesB64: bytesToBase64(data) });
-    return;
+    const saved = await invoke<string | boolean | null>("save_text_file", {
+      text: "", defaultName: name, extension, bytesB64: bytesToBase64(data), returnName: extension === "step",
+    });
+    return typeof saved === "string" ? saved : saved === false ? null : undefined;
   }
   download(data, name, type);
+  return name;
 }
 
 function bytesOf(bytes: ArrayBuffer | Uint8Array): Uint8Array {

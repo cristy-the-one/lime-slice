@@ -1,5 +1,6 @@
 /** Export: the STEP and B-rep files of the open part and of its pieces. */
 import { base64ToBytes } from "../../base64";
+import { stepNames } from "../step-names.ts";
 import { saveBytes, saveBytesToFolder } from "../save-bytes";
 import { encode3mf, encodeStl } from "../../mesh-place";
 import { posedBounds, seatLift, type Affine } from "../../model-space";
@@ -44,7 +45,10 @@ export async function runExport() {
     readout(step);
     return;
   }
-  await saveStepFile(step, stepFileName(state.mesh.name));
+  const part = state.plate.objects.find(obj => obj.id === at.objectId);
+  const saved = await saveStepFile(step, stepFileName(state.mesh.name));
+  if (saved === null) return;
+  if (part && saved) stepNames.remember([part], saved);
   readout(`Saved STEP. ${about(at.solid)}`);
 }
 
@@ -234,7 +238,7 @@ export function stepFileName(name: string) {
 }
 
 export async function saveStepFile(bytes: ArrayBuffer, name: string) {
-  await saveBytes(bytes, name, "step", "application/step");
+  return saveBytes(bytes, name, "step", "application/step");
 }
 
 /** One part's exact solid, in its own frame, with no assembly product tree. */
@@ -245,9 +249,11 @@ export async function exportOneSolid(obj: PlateObject, fileName: string): Promis
   // A coloured part is written with its colour on its solid (docs/plan-kicad-parts.md, section 3); one with none as before.
   const bytes = obj.color ? await exportSolid(at.key, at.node, "step", [], [partStem(obj.name) || "Part"], [], undefined, [obj.color]) : await exportSolid(at.key, at.node, "step");
   if (typeof bytes === "string") return { ok: false, message: bytes };
-  await saveStepFile(bytes, fileName);
+  const saved = await saveStepFile(bytes, fileName);
+  if (saved === null) return { ok: false, message: "Export cancelled." };
+  if (saved) stepNames.remember([obj], saved);
   // The done line says what the file holds (docs/plan-kicad-parts.md, section 4): the part in its own frame.
   const box = posedBounds(obj.sourcePos, seatLift(meshSeat(obj.bytes) ?? 0));
   const said = exportFactsSaid(exportFacts([{ object: obj.id, name: obj.name, ...(obj.color ? { colour: obj.color } : {}), bboxMm: box }], "mm"));
-  return { ok: true, message: `Saved ${fileName}: ${said}.` };
+  return { ok: true, message: `Saved ${saved ?? fileName}: ${said}.` };
 }

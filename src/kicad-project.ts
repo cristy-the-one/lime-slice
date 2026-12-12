@@ -35,8 +35,11 @@ export function checkMember(object: string, name: string, source: Float32Array, 
 export function pluginCheck(text: string, members: readonly KicadMember[]): string {
   const footprint = readSnapshot(text);
   if ("reason" in footprint) return footprint.reason;
-  const { passed, rows } = kicadCheck({ members, kind: null, footprint });
+  const { passed, rows, reply } = kicadCheck({ members, kind: null, footprint });
   const result = passed ? "passed" : "failed";
-  const issue = rows.find(row => !row.ok && !row.warn) ?? rows.find(row => row.warn);
-  return `KiCad check ${result} for ${footprint.name || "saved footprint"} (${footprint.pads.length} pads).${issue ? " " + issue.text : ""}`;
+  const issue = rows.find(row => !row.ok && !row.warn);
+  const warning = rows.find(row => row.warn);
+  const placed = reply.asPlaced as { passed: boolean } | undefined;
+  const comparison = placed ? ` as stored. With the footprint entry applied, the model ${placed.passed ? "passed" : "failed"}.` : ".";
+  return `KiCad check ${result} for ${footprint.name || "saved footprint"} (${footprint.pads.length} pads)${comparison}${issue ? " " + issue.text : ""}${warning ? " " + warning.text : ""}`;
 }

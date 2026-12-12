@@ -3,6 +3,7 @@
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
 import { writeFileSync } from "node:fs";
+import { stepNames } from "./step-name.ts";
 import { meshKeyHex } from "../../src/slice-action.ts";
 import { plainModelError } from "../../src/app/model-error.ts";
 import { settleBy } from "../../src/mesh-place.ts";
@@ -629,6 +630,7 @@ async function exportAssemblyStep(
     colors?: ReadonlyMap<string, string>;
     colourFrom?: ReadonlyMap<string, ColourFrom>;
     bearings?: ReadonlyMap<string, FrameBearing>;
+    sampled?: boolean;
   },
 ): Promise<Record<string, unknown>> {
   const assembly = overrides?.assembly ?? assemblyOf(this.liveAssemblies(), obj.id);
@@ -676,7 +678,7 @@ async function writeAssemblyStep(
   assembly: import("../../src/assembly.ts").Assembly,
   name: string,
   flat: boolean,
-  overrides: { poses?: ReadonlyMap<string, import("../../src/model-space.ts").Affine>; colors?: ReadonlyMap<string, string>; colourFrom?: ReadonlyMap<string, ColourFrom> } | undefined,
+  overrides: { sampled?: boolean; poses?: ReadonlyMap<string, import("../../src/model-space.ts").Affine>; colors?: ReadonlyMap<string, string>; colourFrom?: ReadonlyMap<string, ColourFrom> } | undefined,
   springRows: ReadonlyMap<string, SpringExportRow>,
   springs: SpringSolids,
   bearingMap: ReadonlyMap<string, { params: BearingParams; phase: number; cageAngleDeg: number }>,
@@ -795,6 +797,7 @@ async function writeAssemblyStep(
   if (!step) return refuse("kernel-refused", typeof reply.error === "string" ? plainModelError(reply.error) : "The assembly was not exported.");
   const path = resolveWrite(name, ".step");
   writeFileSync(path, step);
+  if (!overrides?.sampled) stepNames.remember(held.map(row => row.part), path);
   // What the file holds (docs/plan-kicad-parts.md, section 4): each part's box at the pose it was written at, its
   // solids and its colour; the tree as written; the units and the colour verdict from the file's own text.
   const pieceSolids = Array.isArray(reply.pieceSolids) ? (reply.pieceSolids as unknown[]) : [];
@@ -878,6 +881,7 @@ async function exportStep(this: Session, obj: PlateObject, name: string): Promis
   if (!step) return refuse("kernel-refused", typeof reply.error === "string" ? plainModelError(reply.error) : "The solid was not exported.");
   const path = resolveWrite(name, ".step");
   writeFileSync(path, step);
+  stepNames.remember([obj], path);
   // The part in its own frame, as written (docs/plan-kicad-parts.md, section 4).
   const pieceSolids = Array.isArray(reply.pieceSolids) ? (reply.pieceSolids as unknown[]) : [];
   const facts = exportFacts([{

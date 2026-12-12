@@ -19,11 +19,12 @@ import { ProtocolError } from "../engine.ts";
 import { REFUSAL_CODES, refuse, type RefusalCode } from "../refusals.ts";
 import { resolveReadAsync } from "../workspace.ts";
 import { ensureMeshes } from "./mesh-end.ts";
+import { stepNames } from "./step-name.ts";
 import { posedPositions, shownName, type PlateObject } from "./shared.ts";
 import type { Session } from "../session.ts";
 
 /** The fields `kicad` takes. */
-const KICAD_KEYS = new Set(["footprint", "pads", "kind"]);
+const KICAD_KEYS = new Set(["footprint", "pads", "kind", "stepName", "placement"]);
 
 /** `//! kicad: smd|tht` in a recipe: the kind, a refusal sentence for any other word, or null when there is no line. */
 export function kicadHeader(source: string): { kind: FootprintKind; footprint?: string } | { reason: string } | null {
@@ -85,11 +86,15 @@ function placedMesh(part: PlateObject): Float32Array | null {
  * The check on `obj` (its whole assembly when it is in one) or on `parts` (a recipe's free parts, checked together).
  * `spec` is model_check's `kicad` object.
  */
-async function kicadModelCheck(this: Session, obj: PlateObject, spec: unknown, parts?: readonly PlateObject[], read?: { footprint: KicadFootprint; file: string }): Promise<Record<string, unknown>> {
+async function kicadModelCheck(this: Session, obj: PlateObject, spec: unknown, parts?: readonly PlateObject[], read?: { footprint: KicadFootprint; file: string }, built = false): Promise<Record<string, unknown>> {
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) return refuse("bad-argument", "kicad is {footprint} (a .kicad_mod path), or {pads, kind}, or {} for the checks that need no footprint.");
   const raw = spec as Record<string, unknown>;
   const extra = Object.keys(raw).filter((key) => !KICAD_KEYS.has(key));
-  if (extra.length) return refuse("bad-argument", `kicad takes footprint, pads and kind, not ${extra.join(", ")}.`);
+  if (extra.length) return refuse("bad-argument", `kicad takes footprint, pads, kind, stepName and placement, not ${extra.join(", ")}.`);
+  if (raw.placement !== undefined && raw.placement !== "entry") return refuse("bad-argument", 'Use placement: "entry" to apply the footprint model entry.');
+  if (raw.stepName !== undefined && (typeof raw.stepName !== "string" || !/[^/\\]\.st(?:e)?p$/i.test(raw.stepName.trim()))) {
+    return refuse("bad-argument", "stepName must name a .step or .stp file.");
+  }
   if (raw.kind !== undefined && raw.kind !== "smd" && raw.kind !== "tht") return refuse("bad-argument", "kind is smd or tht.");
   if (raw.footprint !== undefined && raw.pads !== undefined) return refuse("conflicting-arguments", "Give footprint or pads, not both: a footprint's own pads are read from its file.");
   let footprint: KicadFootprint | null = null;
@@ -111,6 +116,10 @@ async function kicadModelCheck(this: Session, obj: PlateObject, spec: unknown, p
     pads = typed;
   }
 
+  if (raw.placement === "entry" && !footprint?.models.some(model => !model.hidden)) {
+    return refuse("bad-argument", "The footprint needs a visible model entry to apply its placement.");
+  }
+
   // The model: the assembly at its poses (as interference and every export read it), or the parts given, or the part.
   const assembly = parts ? undefined : assemblyOf(this.liveAssemblies(), obj.id);
   const held = parts ?? (assembly ? assembly.members.map((row) => this.find(row.object)).filter((part): part is PlateObject => !!part) : [obj]);
@@ -127,7 +136,13 @@ async function kicadModelCheck(this: Session, obj: PlateObject, spec: unknown, p
   }
   if (!members.length) return refuse("solid-unreadable", "This part has no mesh to check.");
   const root = assembly ? this.find(assembly.members.find((row) => row.parent === null)?.object ?? "") : held.length === 1 ? held[0] : undefined;
+  // A recipe checks fresh geometry even when rebuilding an object exported earlier.
+  const source = held.length === 1 ? root?.tree?.root : undefined;
+  const stepName = built ? undefined : typeof raw.stepName === "string" ? raw.stepName.trim()
+    : stepNames.lookup(held) ?? (source?.kind === "step" ? source.name : undefined);
   const { reply } = kicadCheck({
+    stepName,
+    ...(raw.placement === "entry" ? { placement: "entry" } : {}),
     members,
     kind: (raw.kind as FootprintKind | undefined) ?? null,
     footprint,
@@ -177,7 +192,7 @@ async function recipeKicad(this: Session, source: string, object: string | undef
   }
   const inAssembly = !!assemblyOf(this.liveAssemblies(), obj.id);
   const madeParts = made.map((id) => this.find(id)).filter((part): part is PlateObject => !!part);
-  const checked = await kicadModelCheck.call(this, obj, spec, inAssembly || madeParts.length <= 1 ? undefined : madeParts, read);
+  const checked = await kicadModelCheck.call(this, obj, spec, inAssembly || madeParts.length <= 1 ? undefined : madeParts, read, true);
   if (checked.ok === false) {
     // The check's own refusal, code and all: a footprint that cannot be read is said in the run's reply.
     const code = typeof checked.code === "string" && Object.hasOwn(REFUSAL_CODES, checked.code) ? (checked.code as RefusalCode) : "bad-argument";

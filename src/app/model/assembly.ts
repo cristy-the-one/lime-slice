@@ -20,6 +20,7 @@ import type { BearingParams } from "../../model-bearing.ts";
 import type { FrameBearing } from "../../pose-anim.ts";
 import { plainModelError } from "../model-error";
 import { post, restoreShared, treeCall } from "./engine";
+import { stepNames } from "../step-names.ts";
 import { exportSolid, saveStepFile } from "./export";
 import { toolTreeOf } from "./join";
 import { unopened, type Body } from "./shared";
@@ -128,6 +129,7 @@ export async function springExportMeshes(rows: Iterable<SpringExportRow>, chordM
 export interface AssemblyStepOptions {
   /** True writes the 7.0 flat STEP (one named solid per member); default false writes an AP242 assembly tree. */
   flat?: boolean;
+  sampled?: boolean;
   /** Poses to write at instead of the plate's kept `modelPose` (e.g. a stopped animation frame). */
   poses?: ReadonlyMap<string, Affine>;
   /** Per-member `#rrggbb` colours; absent falls back to the Pose palette. */
@@ -352,8 +354,13 @@ async function writeAssemblyStep(
     options.flat ? held.map((row) => row.color) : undefined,
   );
   if (typeof bytes === "string") return { ok: false, message: bytes };
-  const file = options.fileName || `${exportStem(assembly.name)}.step`;
-  if (options.save !== false) await saveStepFile(bytes, file);
+  let file = options.fileName || `${exportStem(assembly.name)}.step`;
+  if (options.save !== false) {
+    const saved = await saveStepFile(bytes, file);
+    if (saved === null) return { ok: false, message: "Export cancelled." };
+    if (saved && !options.sampled) stepNames.remember(held.map(row => byId.get(row.object)!), saved);
+    file = saved ?? file;
+  }
   const kindText = options.flat
     ? `${held.length} parts at their assembled poses, each a solid named after its part.`
     : `${held.length} members (${distinctParts} ${distinctParts === 1 ? "part" : "parts"}) as a STEP AP242 assembly.`;

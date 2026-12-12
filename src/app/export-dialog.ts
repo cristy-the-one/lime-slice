@@ -522,7 +522,7 @@ export function showExport(preset: ExportPreset = {}): void {
 
         if (fmt === "step") {
           const flat = stepLayoutSelect.value === "flat";
-          const res = await (await loadModel()).exportAssemblyStep(exportAssembly, { flat, poses, colors, fileName, bearings: frameBearings, bearingUnwrap: currentBearingUnwrap() });
+          const res = await (await loadModel()).exportAssemblyStep(exportAssembly, { flat, poses, colors, fileName, sampled: config.kind === "frame", bearings: frameBearings, bearingUnwrap: currentBearingUnwrap() });
           pushToast(res.message, res.ok ? "info" : "error");
           if (!res.ok) {
             status.textContent = res.message;

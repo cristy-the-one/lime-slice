@@ -304,7 +304,8 @@ async fn save_text_file(
     default_name: String,
     extension: String,
     bytes_b64: Option<String>,
-) -> Result<bool, String> {
+    return_name: Option<bool>,
+) -> Result<Value, String> {
     let label = save_filter_label(&extension);
     let picked = app
         .dialog()
@@ -313,7 +314,7 @@ async fn save_text_file(
         .add_filter(label, &[&extension])
         .blocking_save_file();
     let Some(file) = picked else {
-        return Ok(false);
+        return Ok(json!(false));
     };
     let path = file.into_path().map_err(|e| e.to_string())?;
     let bytes = if let Some(b64) = bytes_b64 {
@@ -321,8 +322,12 @@ async fn save_text_file(
     } else {
         text.into_bytes()
     };
-    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
-    Ok(true)
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    // STEP checks need the basename chosen in the picker. Other callers still get a boolean.
+    if return_name == Some(true) {
+        return Ok(json!(path.file_name().and_then(|name| name.to_str())));
+    }
+    Ok(json!(true))
 }
 
 /// The save dialog's name for a file type. Anything not listed is named by its extension, never "G-code": Pose's Save
