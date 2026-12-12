@@ -55,6 +55,10 @@ export interface SketchState {
   keepReadout: boolean;
   /** The readout holds the sketch's own sentence, so closing the sketch hands it back. */
   saidLast: boolean;
+  /** When Look around turned on, so its hint can shrink to a chip. 0 while it is off. */
+  lookHintAt: number;
+  /** The timer that shrinks the hint. 0 when none is waiting. */
+  lookHintTimer: number;
   probeTimer: number;
   hud: ReturnType<typeof mountHud>;
   box: HTMLDivElement;
@@ -135,6 +139,8 @@ export const S: SketchState = {
   editCards: [],
   keepReadout: false,
   saidLast: false,
+  lookHintAt: 0,
+  lookHintTimer: 0,
   probeTimer: 0,
   hud: undefined as never,
   box: undefined as never,
