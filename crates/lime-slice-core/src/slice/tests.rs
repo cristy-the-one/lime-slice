@@ -33,6 +33,32 @@ fn square_loop(x0: f64, y0: f64, side: f64) -> Loop {
 }
 
 #[test]
+fn belt_needles_only_break_backed_exposed_strips() {
+    let strategy = resolve(pure(StrategyId::Speed), &SliceSettings::default());
+    let strip = |x: f64| vec![[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 0.4], [x, 0.4]];
+    let interface = [strip(0.0), strip(15.0), strip(30.0)];
+    let mut paths = plan_belt_support(&interface, &strategy, 0.45, 0.6, true, None);
+    paths.sort_by(|a, b| a.points[0][0].total_cmp(&b.points[0][0]));
+    assert_eq!(paths.len(), 3);
+    let mut below = paths[..2].to_vec();
+    below[0].points.reverse();
+    let mut crossing = paths[1].clone();
+    crossing.kind = PathKind::Support;
+    crossing.points = vec![[20.0, -2.0], [20.0, 2.0]];
+    let original = paths.clone();
+    super::supports::needle_contacts(&mut paths, &below, &[crossing], &interface);
+    assert_eq!(paths.len(), 8);
+    assert_eq!(paths[6].points, original[1].points);
+    assert_eq!(paths[7].points, original[2].points);
+    assert_eq!(paths[0].points[0], original[0].points[0]);
+    assert!((paths[5].points[1][0] - original[0].points[1][0]).abs() < 1e-6);
+    for pair in paths[..6].windows(2) {
+        let pitch = (pair[0].points[0][0] - pair[1].points[0][0]).abs();
+        assert!((0.9..=2.0).contains(&pitch));
+    }
+}
+
+#[test]
 fn gentle_supports_slow_and_soften_every_support_path_alike() {
     let strategy = resolve(pure(StrategyId::Speed), &SliceSettings::default());
     let disk = |x: f64, r: f64, n: u32| Disk {

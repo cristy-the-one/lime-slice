@@ -986,11 +986,17 @@ impl Demand {
             .into_par_iter()
             .map(|i| {
                 let asked = match opts.source {
-                    SupportSource::Auto if opts.floor.is_some() && opts.hold_thin => {
-                        belt_overhang_at(bands, own, i, angle, opts.line_width)
-                    }
                     SupportSource::Auto if opts.floor.is_some() => {
-                        past_hairline(overhang_at(bands, own, i, angle), bands[i].height / angle)
+                        // Never discard a free edge longer than the ordinary
+                        // bridge limit as a sliver. Holding thin strips also
+                        // picks up shorter edges. Explicit bridge rules and
+                        // paint still get the final say below.
+                        let min_run = if opts.hold_thin {
+                            opts.line_width
+                        } else {
+                            BRIDGE_SPAN_MM
+                        };
+                        belt_overhang_at(bands, own, i, angle, opts.line_width, min_run)
                     }
                     SupportSource::Auto => overhang_at(bands, own, i, angle),
                     SupportSource::Paint => Vec::new(),
@@ -1818,6 +1824,7 @@ fn belt_overhang_at(
     i: usize,
     slope: f64,
     bead: f64,
+    min_run: f64,
 ) -> Vec<Loop> {
     let Some((upper, lower, dx)) = layer_pair(bands, contours, i, slope) else {
         return Vec::new();
@@ -1832,7 +1839,8 @@ fn belt_overhang_at(
             area > 0.0
                 && loop_bounds(std::slice::from_ref(*l)).is_some_and(|(a, b)| {
                     let long = (b[0] - a[0]).max(b[1] - a[1]);
-                    long >= 2.0 * bead && (area < PAST_ANGLE_SLIVER_MM2 || area / long < dx / 8.0)
+                    long >= (2.0 * bead).max(min_run)
+                        && (area < PAST_ANGLE_SLIVER_MM2 || area / long < dx / 8.0)
                 })
         })
         .cloned()
@@ -1845,7 +1853,7 @@ fn belt_overhang_at(
         drop_slivers(boolean_union(&angle_overhang, &islands), 0.05)
     };
     let kept = past_hairline(overhang, dx);
-    let air = hair_over_air(hair, lower, dx, bead);
+    let air = hair_over_air(hair, lower, dx, bead, min_run);
     if air.is_empty() {
         kept
     } else {
@@ -1854,9 +1862,9 @@ fn belt_overhang_at(
 }
 
 /// The parts of `hair`, strips past the angle's reach `dx` from `lower`,
-/// that lie more than a bead further out and are at least a bead long,
+/// that lie more than a bead further out and are at least `min_run` long,
 /// each grown to the bead the part prints there.
-fn hair_over_air(hair: Vec<Loop>, lower: &[Loop], dx: f64, bead: f64) -> Vec<Loop> {
+fn hair_over_air(hair: Vec<Loop>, lower: &[Loop], dx: f64, bead: f64, min_run: f64) -> Vec<Loop> {
     if hair.is_empty() {
         return hair;
     }
@@ -1870,7 +1878,7 @@ fn hair_over_air(hair: Vec<Loop>, lower: &[Loop], dx: f64, bead: f64) -> Vec<Loo
         .filter(|l| {
             signed_area(l) > 0.0
                 && loop_bounds(std::slice::from_ref(l))
-                    .is_some_and(|(a, b)| (b[0] - a[0]).max(b[1] - a[1]) >= bead)
+                    .is_some_and(|(a, b)| (b[0] - a[0]).max(b[1] - a[1]) >= min_run)
         })
         .collect();
     if long.is_empty() {
@@ -2964,6 +2972,7 @@ fn is_roof(layer: usize, land: &Land<'_>) -> bool {
 }
 
 struct Pitch {
+    direct_belt_contact: bool,
     fine: f64,
     keep: f64,
     capacity: f64,
@@ -2978,6 +2987,13 @@ impl Pitch {
         let keep = tip_spacing(opts, fine);
         let tip_r = tip_radius(opts);
         Self {
+            // Direct contact needs close backing along the breakaway seam.
+            // Preserve the usual trunk and anchor spacing under gapped roofs.
+            direct_belt_contact: opts.z_gap == 0.0
+                && opts.interface_layers >= 2
+                && opts
+                    .floor
+                    .is_some_and(|floor| (floor.tan_a - 1.0).abs() < 1e-6),
             // A tighter knob than the fine grid has to actually sample tighter.
             fine: fine.min(keep),
             keep,
@@ -3014,14 +3030,63 @@ fn sample_tips(
 ) -> Vec<([f64; 2], f64, bool)> {
     let mut pts = Vec::new();
     for comp in components(region) {
-        let hit = tip_samples(&comp, carriers, held, pitch);
-        let packed = pack_by_landing(hit, &comp, pitch, land);
+        // A straight, one-bead belt contact has no neighbouring grid rows
+        // to share the load. Space its tips along the actual strip instead
+        // of letting the bed grid and the packing radius choose the gap.
+        let row = if pitch.direct_belt_contact && !stands_on(&comp, held) {
+            belt_row_tips(&comp, pitch.keep)
+        } else {
+            None
+        };
+        let packed = if let Some((hit, spacing)) = row {
+            let local = Pitch {
+                keep: spacing,
+                ..*pitch
+            };
+            pack_by_landing(hit, &comp, &local, land)
+        } else {
+            let hit = tip_samples(&comp, carriers, held, pitch);
+            pack_by_landing(hit, &comp, pitch, land)
+        };
         for tip in &packed {
             carriers.add(tip.0);
         }
         pts.extend(packed);
     }
     pts
+}
+
+/// A narrow cross-belt row can be printed as one straight strand. Put
+/// tips close to both ends and bridge at most 4.5 mm between their centres.
+/// Stay with ordinary sampling on split, notched or sloping patches.
+fn belt_row_tips(comp: &[Loop], pitch: f64) -> Option<(Vec<[f64; 2]>, f64)> {
+    let (min, max) = loop_bounds(comp)?;
+    let length = max[0] - min[0];
+    if comp.len() != 1 || length < 8.0 || max[1] - min[1] > 1.0 {
+        return None;
+    }
+    let y = (min[1] + max[1]) * 0.5;
+    let outline = &comp[0];
+    let crossings = outline
+        .iter()
+        .zip(outline.iter().cycle().skip(1))
+        .filter(|(a, b)| (a[1] > y) != (b[1] > y))
+        .count();
+    if crossings != 2 {
+        return None;
+    }
+    let run = length - 1.2;
+    let intervals = (run / pitch.min(4.5)).ceil() as usize;
+    let spacing = run / intervals as f64;
+    let mut tips = Vec::with_capacity(intervals + 1);
+    for i in 0..=intervals {
+        let x = min[0] + 0.6 + i as f64 * spacing;
+        if !in_solid(comp, x, y) {
+            return None;
+        }
+        tips.push([x, y]);
+    }
+    Some((tips, spacing))
 }
 
 /// Where a fresh sample would bear a tip on `comp`, less every sample a
@@ -4325,7 +4390,17 @@ mod tests {
         ];
         let contours = vec![vec![wall.clone()], vec![ledge]];
         let slope = slope_of(45.0);
-        let asked = belt_overhang_at(&bands, &contours, 1, slope, 0.45);
+        let asked = belt_overhang_at(&bands, &contours, 1, slope, 0.45, 0.45);
+        assert_eq!(
+            belt_overhang_at(&bands, &contours, 1, slope, 0.45, BRIDGE_SPAN_MM),
+            asked
+        );
+        let mut short = contours.clone();
+        for p in &mut short[1][0] {
+            p[0] = p[0].min(15.0);
+        }
+        assert!(belt_overhang_at(&bands, &short, 1, slope, 0.45, BRIDGE_SPAN_MM).is_empty());
+        assert!(!belt_overhang_at(&bands, &short, 1, slope, 0.45, 0.45).is_empty());
         let (min, max) = loop_bounds(&asked).expect("the ledge asks for support");
         assert!(min[0] < 9.0 && max[0] > 32.0, "{min:?} {max:?}");
         assert!(max[1] - min[1] >= 0.45, "{min:?} {max:?}");
@@ -4340,7 +4415,7 @@ mod tests {
             [0.0, 40.21],
         ];
         let lips = vec![vec![wall], vec![lip]];
-        assert!(belt_overhang_at(&bands, &lips, 1, slope, 0.45).is_empty());
+        assert!(belt_overhang_at(&bands, &lips, 1, slope, 0.45, 0.45).is_empty());
     }
 
     #[test]

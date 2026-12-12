@@ -156,7 +156,7 @@ pub(super) fn paint(
         Some(floor) => belt_lines(cut, supports, floor, settings, spread),
         None => (Vec::new(), Vec::new()),
     };
-    which
+    let mut painted: Vec<Vec<Extrusion>> = which
         .par_iter()
         .map(|&i| {
             let band = &cut.bands[i];
@@ -185,7 +185,110 @@ pub(super) fn paint(
             }
             paths
         })
-        .collect()
+        .collect();
+    if settings.support_needle_contacts && floor.is_some() {
+        debug_assert!(which.iter().copied().eq(0..cut.bands.len()));
+        // Walk down so every backing check sees the original continuous line.
+        for i in (1..painted.len().saturating_sub(1)).rev() {
+            if cut.contours[i + 1].is_empty()
+                || layers[i].interface.is_empty()
+                || layers[i - 1].interface.is_empty()
+            {
+                continue;
+            }
+            let (below, here) = painted.split_at_mut(i);
+            let (current, above) = here.split_first_mut().unwrap();
+            needle_contacts(current, &below[i - 1], &above[0], &layers[i].interface);
+        }
+    }
+    painted
+}
+
+/// A tip row must cross the full width of a thin strip and sit on an
+/// identical continuous road. Keep split lines and wider roofs intact.
+/// Check each strip locally so an unrelated tree does not veto the layer.
+pub(super) fn needle_contacts(
+    paths: &mut Vec<Extrusion>,
+    below: &[Extrusion],
+    above: &[Extrusion],
+    interface: &[Loop],
+) {
+    const MAX_WIDTH: f64 = 0.8;
+    const MIN_LENGTH: f64 = 4.0;
+    let strips: Vec<_> = interface
+        .iter()
+        .filter(|ring| crate::poly::signed_area(ring) > 0.0)
+        .filter_map(|ring| loop_bounds(std::slice::from_ref(ring)))
+        .filter(|(min, max)| max[0] - min[0] >= MIN_LENGTH && max[1] - min[1] <= 1.1 * MAX_WIDTH)
+        .collect();
+    if strips.is_empty() {
+        return;
+    }
+
+    let eligible = |row: &Extrusion| {
+        let &[a, b] = row.points.as_slice() else {
+            return false;
+        };
+        let w = row.width;
+        if row.kind != PathKind::SupportInterface
+            || w > MAX_WIDTH
+            || (a[1] - b[1]).abs() > 0.1 * w
+            || (a[0] - b[0]).abs() < MIN_LENGTH
+        {
+            return false;
+        }
+        let full_strip = strips.iter().any(|(min, max)| {
+            max[1] - min[1] <= 1.1 * w
+                && a[1] >= min[1]
+                && a[1] <= max[1]
+                && (a[0].min(b[0]) - min[0]).abs() < 0.1 * w
+                && (a[0].max(b[0]) - max[0]).abs() < 0.1 * w
+        });
+        if !full_strip
+            || !below.iter().any(|p| {
+                p.kind == PathKind::SupportInterface
+                    && p.width >= w
+                    && (p.points == [a, b] || p.points == [b, a])
+            })
+        {
+            return false;
+        }
+        // Never interrupt the load path to an upper interface or branch.
+        !above.iter().any(|p| {
+            p.points.windows(2).any(|seg| {
+                let pad = w.max(p.width);
+                (0..2).all(|d| {
+                    seg[0][d].min(seg[1][d]) <= a[d].max(b[d]) + pad
+                        && seg[0][d].max(seg[1][d]) >= a[d].min(b[d]) - pad
+                })
+            })
+        })
+    };
+    let Some(first) = paths.iter().position(&eligible) else {
+        return;
+    };
+    let tail = paths.split_off(first);
+    for row in tail {
+        if !eligible(&row) {
+            paths.push(row);
+            continue;
+        }
+        // One bead long, at most 2 mm centre to centre (45 degree belt coupon).
+        // Pin both ends so the first bead can land from either direction.
+        let [a, b] = [row.points[0], row.points[1]];
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length = dx.hypot(dy);
+        let intervals = ((length - row.width) / 2.0).ceil() as usize;
+        let at = |t: f64| [a[0] + dx * t, a[1] + dy * t];
+        paths.extend((0..=intervals).map(|k| {
+            let start = (length - row.width) * k as f64 / intervals as f64;
+            let mut tip = row.clone();
+            tip.points[0] = at(start / length);
+            tip.points[1] = at((start + row.width) / length);
+            tip.speed = tip.speed.min(20.0);
+            tip
+        }));
+    }
 }
 
 /// Paths printed from one layer's support regions and branches.
@@ -271,7 +374,7 @@ pub(super) fn support_paths(
                 Some(split),
                 line_width,
                 through,
-                settings.support_hold_thin,
+                floor.is_some() && !settings.classic,
             );
         }
         other => {
@@ -290,7 +393,7 @@ pub(super) fn support_paths(
                 None,
                 line_width,
                 through,
-                settings.support_hold_thin,
+                floor.is_some() && !settings.classic,
             );
         }
     }
@@ -446,14 +549,15 @@ pub(super) fn emit_supports(
     split: Option<RegionSplit>,
     line_width: f64,
     through: Option<[f64; 2]>,
-    hold_thin: bool,
+    belt: bool,
 ) {
     if support.is_empty() && interface.is_empty() && disks.is_empty() && feet.is_empty() {
         return;
     }
-    // `through` is set only on a belt. Asked to hold thin strips there, a
-    // patch thinner than its line spacing prints a line along it.
-    let fill = if through.is_some() && hold_thin {
+    // Hold-thin decides which extra ledges to support and which columns
+    // to widen. Once promised, every belt strip needs an actual bead:
+    // a scan can miss a column or a dense row on just one layer.
+    let fill = if belt {
         plan_belt_support
     } else {
         plan_support

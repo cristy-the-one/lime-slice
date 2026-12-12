@@ -81,7 +81,7 @@ const OWNED: Record<ControlId, readonly string[]> = {
   // Anchor lines lie on the belt; a flat bed has none.
   supportBeltAnchors: ["supportBeltAnchors", "supportBeltAnchorMm"],
   // A flat bed never cuts a flat underside in one nozzle plane, so it has no hairline edges to hold.
-  supportBeltHoldThin: ["supportBeltHoldThin"],
+  supportBeltHoldThin: ["supportBeltHoldThin", "supportBeltNeedles"],
   // Never hidden, only disabled; the request keeps the user's choice and the printer's `firmwareArcs` overrules it.
   arcFit: [],
 };

@@ -64,7 +64,10 @@ check("no flat-printer warning on a belt", !JSON.stringify(beltSet.warnings ?? [
 await call("slice_start", { cancelRunning: true });
 check("a belt slice sends both", sent().supportBeltHoldThin === true && sent().supportBridgeMm === 5 && !!sent().belt, engine.lastSlice.slice(0, 300));
 
-await call("settings_set", { values: { supportBridgeMm: 0, supportBeltHoldThin: false } });
+await call("settings_set", { values: { supportBeltNeedles: true, supportZGapMm: 0 } });
+await call("slice_start", { cancelRunning: true });
+check("a zero-gap belt slice can request needle contacts", sent().supportBeltNeedles === true, engine.lastSlice.slice(0, 300));
+await call("settings_set", { values: { supportBridgeMm: 0, supportBeltHoldThin: false, supportBeltNeedles: false, supportZGapMm: null } });
 await call("slice_start", { cancelRunning: true });
 check("turned off, neither is sent", !("supportBridgeMm" in sent()) && !("supportBeltHoldThin" in sent()));
 

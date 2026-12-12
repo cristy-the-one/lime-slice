@@ -321,10 +321,12 @@ impl SupportPlan {
         }
         let layers = &self.supports.layers;
         let shaft = shaft_scales(layers, settings.support_height_mult);
-        // A belt brim and the belt anchors reach across layers, so an edit can
-        // move the brim or an anchor of layers it did not touch.
+        // Brims and anchors span layers. Needle tips also depend on the
+        // backing and on whether another layer of support sits above.
         let across = self.supports.floor().is_some()
-            && (settings.support_tree_brim_mm.is_some() || settings.support_anchor_mm.is_some());
+            && (settings.support_needle_contacts
+                || settings.support_tree_brim_mm.is_some()
+                || settings.support_anchor_mm.is_some());
         let mut repaint: Vec<usize> = (0..shaft.len())
             .filter(|&i| across || shaft[i] != self.shaft[i])
             .chain(changed.iter().copied())

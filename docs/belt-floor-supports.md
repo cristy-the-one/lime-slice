@@ -24,3 +24,46 @@ The planner runs after the plate is rotated so the nozzle plane is horizontal. I
 ## UI
 
 There is no separate checkbox. On a belt printer, Supports sends `floorSupports: true`, because the belt is the only floor supports can stand on. Unticked, the request omits it. Belt anchor lines (Supports, simple level) are on by default, and Anchor spacing mm (advanced) is 10; the request sends `supportBeltAnchorMm` only on a belt with supports and no raft, so a flat printer's request never changes. Supports and the belt raft replace each other: ticking one clears the other in the same undo step, and a printer picked with a raft clears Supports. A `floorSupports` field in an older saved machine is dropped on load.
+
+## Keeping a contact connected
+
+Automatic belt supports recover hairline edges with at least 18 mm of free
+run past the angle allowance plus one bead. **Support thin belt edges** also
+asks for shorter strips and widens slender grid columns. A paint blocker or
+an explicit bridge rule still applies. A shaft may legitimately land on the
+part where the model blocks the route to the belt.
+
+On a belt, a planned narrow grid column now gets a line down its length on
+layers where the pinned grid misses it. Narrow interface strips get a line
+along the strip for both tree and grid. Classic uses the original scan fill.
+When combining shaft layers, the slicer finishes the stack immediately below
+an interface even if another shaft continues. This can add material and time.
+Neither fix requires needle contacts or a zero Z gap.
+
+## Experimental needle contacts on 45° belts
+
+In Advanced → Supports, enable **Belt needle contacts** for tree or grid supports.
+Use a 45° belt without a raft, set **Z gap mm** to **0** and keep at least two
+interface layers (Auto gives three). The request field is `supportBeltNeedles`.
+It defaults to off. Classic slicing, other angles and automatic or positive
+gaps leave it inactive. The switch never changes the gap.
+
+**Try a small coupon first.** Zero gap applies to the whole job. Broad or
+otherwise ineligible contacts stay continuous and can fuse to the part.
+
+The [needle experiments](plan-needles.md) motivated a row of short tips on an
+existing support. The slicer holds thin edges automatically in this mode. It
+keeps the continuous backing, tree limbs, grid columns and belt anchors. Only
+the last cross-belt line on a narrow strip at least 4 mm long with matching
+backing and no support crossing above gets tips. Each tip runs one line width
+at up to 20 mm/s. The two end tips reach the original endpoints, with at most
+2 mm between centres. Widths above 0.8 mm retain the full line.
+
+For a reproducible check, run
+`cargo test -p lime-slice-core --test integration belt_needle -- --nocapture`.
+The side ledge at 0.2 mm layers and 0.45 mm width with 10 mm anchors gives
+13 tips over 24.45 mm for both styles. Compare against holding thin edges at
+the same gap. The test checks preview and G-code. For a physical comparison,
+print both variants in the same orientation and look for missed starts,
+sag between contacts, scars and removal force. The slicer estimates cannot
+predict separation or stringing.

@@ -53,6 +53,14 @@ check("a bridge limit with supports off sends nothing", body({ ...DEFAULT_PRESET
 check("thin belt edges on a flat printer send nothing", body({ ...DEFAULT_PRESET, supports: true, supportStyle: "grid", supportBeltHoldThin: true }, null) === BEFORE.flatSupports);
 
 // Turned on, each is one key in the body.
+const needles = { ...DEFAULT_PRESET, supports: true, supportBeltNeedles: true, supportZGapMm: 0 };
+check("backed zero-gap tips are sent", JSON.parse(body(needles, BELT)).supportBeltNeedles === true);
+for (const request of [
+  body(needles, null), body(needles, { ...BELT, angleDeg: 35 }), body(needles, { ...BELT, raftLayers: 2 }),
+  body({ ...needles, supportZGapMm: null }, BELT), body({ ...needles, supportZGapMm: 0.1 }, BELT),
+  body({ ...needles, supports: false }, BELT), body({ ...needles, supportInterfaceLayers: 1 }, BELT),
+]) check("ineligible slice omits tips", !("supportBeltNeedles" in JSON.parse(request)), request);
+
 const on = JSON.parse(body({ ...DEFAULT_PRESET, supports: true, supportBeltHoldThin: true, supportBridgeMm: 5 }, BELT)) as Record<string, unknown>;
 check("thin belt edges on a belt are sent", on.supportBeltHoldThin === true, JSON.stringify(on));
 check("the bridge limit is sent", on.supportBridgeMm === 5, JSON.stringify(on));

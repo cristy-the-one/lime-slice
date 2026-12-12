@@ -66,6 +66,7 @@ export interface PresetSettings {
   supportBeltAnchorMm: number;
   /** On a belt, support the hairline first edge of a ledge and thin grid columns. Off by default; only a belt with supports sends it. */
   supportBeltHoldThin: boolean;
+  supportBeltNeedles: boolean;
   /** Millimetres. A span the part holds at both ends and no longer than this gets no support. `0` is off and omitted. */
   supportBridgeMm: number;
   infillCombine: boolean;
@@ -166,6 +167,7 @@ export const DEFAULT_PRESET: PresetSettings = {
   supportBeltAnchors: true,
   supportBeltAnchorMm: 10,
   supportBeltHoldThin: false,
+  supportBeltNeedles: false,
   supportBridgeMm: 0,
   infillCombine: true,
   shallowSkins: false,
@@ -212,7 +214,7 @@ export function presetKeys(): (keyof PresetSettings)[] {
 }
 
 /** Keys added after project and profile files were versioned. A file written before one reads its default. */
-export const LATER_KEYS: ReadonlySet<keyof PresetSettings> = new Set(["seam", "ironing", "ironingFlow", "ironingSpeed", "ironingSpacing", "fuzzySkin", "fuzzyThickness", "fuzzyPointDistance", "flow", "retractOn", "retractLength", "retractSpeed", "supportAvoidance", "supportStrictStacking", "supportPaintJoin", "shallowSkins", "supportSlowFragile", "supportGentleSpeedMmS", "supportGentleAccelMmS2", "solidUnderWalls", "supportSource", "minLayerTimeS", "minLayerSpeedMmS", "adhesion", "brimWidthMm", "brimGapMm", "skirtLoops", "topSurfacePattern", "xyHoleCompensationMm", "xyContourCompensationMm", "elephantsFootCompensationMm", "supportZGapMm", "supportXyGapMm", "supportInterfaceLayers", "supportTreeBrimMm", "supportBeltAnchors", "supportBeltAnchorMm", "supportBeltHoldThin", "supportBridgeMm", "bridgeFlowRatio", "bridgeSpeedMmS", "bridgeFanPercent"]);
+export const LATER_KEYS: ReadonlySet<keyof PresetSettings> = new Set(["seam", "ironing", "ironingFlow", "ironingSpeed", "ironingSpacing", "fuzzySkin", "fuzzyThickness", "fuzzyPointDistance", "flow", "retractOn", "retractLength", "retractSpeed", "supportAvoidance", "supportStrictStacking", "supportPaintJoin", "shallowSkins", "supportSlowFragile", "supportGentleSpeedMmS", "supportGentleAccelMmS2", "solidUnderWalls", "supportSource", "minLayerTimeS", "minLayerSpeedMmS", "adhesion", "brimWidthMm", "brimGapMm", "skirtLoops", "topSurfacePattern", "xyHoleCompensationMm", "xyContourCompensationMm", "elephantsFootCompensationMm", "supportZGapMm", "supportXyGapMm", "supportInterfaceLayers", "supportTreeBrimMm", "supportBeltAnchors", "supportBeltAnchorMm", "supportBeltHoldThin", "supportBeltNeedles", "supportBridgeMm", "bridgeFlowRatio", "bridgeSpeedMmS", "bridgeFanPercent"]);
 
 /** Settings that are Auto (`null`) until set. Before Auto existed they stored `0` for it, which `readPresetSettings` still reads that way. */
 const AUTO_KEYS: ReadonlySet<keyof PresetSettings> = new Set(["supportZGapMm", "supportXyGapMm", "supportInterfaceLayers"]);

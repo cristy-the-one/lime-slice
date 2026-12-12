@@ -384,31 +384,20 @@ fn belt_grid_ribs_rest_on_the_ribs_under_them() {
     }
 }
 
-/// Belt grid under the small hanging pad, by default: loose dashes that
-/// reach neither the belt nor the pad.
+/// The default grid used to print less than 50 mm in disconnected
+/// dashes, all floating. Both styles need a belt-to-pad load path even
+/// when no extra thin ledges have been requested.
 #[test]
-fn belt_grid_under_the_tall_pad_is_loose_dashes_by_default() {
-    let s = stability(&tall_pad(), Bed::Belt, "grid");
-    assert!(s.supports > 10, "{s:?}");
-    assert!(s.support_mm < 50.0, "{s:?}");
-    assert!(
-        s.most_slender
-            .iter()
-            .all(|c| c.stands_on == Stand::Air && c.height_mm < 3.0),
-        "{s:?}"
-    );
-}
-
-/// Holding thin strips prints a line along each strip the lab-fixed grid
-/// lines miss, so the grid under the small hanging pad is one column
-/// standing on the belt, all the way up to the pad.
-#[test]
-fn belt_grid_under_the_tall_pad_is_one_column_on_the_belt() {
-    let s = stability_with(&tall_pad(), Bed::Belt, "grid", hold_thin());
-    assert_eq!(s.supports, 1, "{s:?}");
-    let column = &s.most_slender[0];
-    assert_eq!(column.stands_on, Stand::Belt, "{column:?}");
-    assert!(column.height_mm > 75.0, "{column:?}");
+fn belt_supports_reach_the_tall_pad_from_the_belt() {
+    for style in ["grid", "tree"] {
+        for extra in [json!({}), hold_thin()] {
+            let s = stability_with(&tall_pad(), Bed::Belt, style, extra);
+            assert_eq!(s.supports, 1, "{style}: {s:?}");
+            let column = &s.most_slender[0];
+            assert_eq!(column.stands_on, Stand::Belt, "{column:?}");
+            assert!(column.height_mm > 75.0, "{column:?}");
+        }
+    }
 }
 
 /// Flat grid columns stand whole: every bead rests on the one below.
