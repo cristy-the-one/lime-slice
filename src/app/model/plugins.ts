@@ -464,6 +464,7 @@ export function recipeEnv(objectId: string, madeIt: boolean, sha256: string): Ap
   let own = madeIt;
   return {
     chordMm: state.stepTolerance,
+    assemblyNames: liveAssemblies().map(row => row.name),
     ...(keptRecipeData(sha256) ? { data: keptRecipeData(sha256)! } : {}),
     params: evaluateTable(session.parameters).values,
     printer: { id: printer?.id ?? "plate", name: printer?.name ?? state.profile.name, bedMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], nozzleMm: state.profile.nozzleDiameter, belt: printer?.kind === "belt" ? printer.belt : null },

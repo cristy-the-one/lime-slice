@@ -299,6 +299,14 @@ check("the pinned clock is in the generated-by line", plaFile.includes("2020-01-
   const wholeNames = wholeTree ? flat(wholeTree) : [];
   check("plate-assembled with no object still writes the whole plate", whole.ok === true && whole.assembly === "Plate" && wholeTree?.name === "Plate" && wholeNames.includes("Base A") && wholeNames.includes("Base B"), JSON.stringify({ assembly: whole.assembly, names: wholeNames }));
   check("the selection is unchanged", session.selected === baseA, String(session.selected));
+
+  // Projects saved before the package naming fix can have two indistinguishable labels.
+  session.assemblies = session.assemblies.map(row => ({ ...row, name: "Body assembly" }));
+  const equal = await session.call("export", { scope: "assembly", format: "glb", object: pegB, assembly: baseA, name: "equal.glb" });
+  check("same-name clash identifies both parts and assemblies", equal.code === "conflicting-arguments"
+    && ["Body assembly", "Peg B", "Base A", baseA, pegB, ...session.assemblies.map(row => row.id)].every(text => String(equal.reason).includes(text))
+    && !existsSync(join(workspace, "equal.glb")), String(equal.reason));
+
 }
 
 if (failed) {

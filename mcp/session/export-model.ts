@@ -102,6 +102,18 @@ function memberAssembly(session: Session, input: Record<string, unknown>): { mod
     return { mode: "refuse", reply: refuse("no-assembly", `No assembly matching "${assemblyText}" is on the plate.`, undefined, NEXT.assembly) };
   }
   if (fromAssembly.id !== fromObject.id) {
+    if (fromAssembly.name === fromObject.name) {
+      // Older projects can contain multiple "Body assembly" trees, even with identical part names.
+      const describe = (assembly: Assembly, handle: string) => {
+        const part = session.find(handle);
+        const id = part && assembly.members.some(m => m.object === part.id)
+          ? part.id : assembly.members.find(m => m.parent === null)?.object;
+        const member = id && session.find(id);
+        return member ? `"${member.name}" (${member.id}) in "${assembly.name}" (${assembly.id})` : `"${assembly.name}" (${assembly.id})`;
+      };
+      return { mode: "refuse", reply: refuse("conflicting-arguments",
+        `object names ${describe(fromObject, objectText)} and assembly names ${describe(fromAssembly, assemblyText)}. Pass one assembly or the same one for both.`) };
+    }
     return {
       mode: "refuse",
       reply: refuse("conflicting-arguments", `object names ${fromObject.name} and assembly names ${fromAssembly.name}, so pass one assembly or the same one for both.`),
