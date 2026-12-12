@@ -118,9 +118,25 @@ test("turned 90°, (c) fails and (d) names the call that turns it back; nothing 
 });
 
 test("typed pads stand in for a file, and with nothing selected the controls say why", async ({ page }) => {
-  await loadSwitch(page);
-  await openCheck(page);
-  await page.locator("#prepareKicadPads").fill("1 -3 -2 1.4 1\n2 3 -2 1.4 1\n3 3 1.5 1.4 1\n4 -3 1.5 1.4 1");
+  // The KiCad controls are already mounted when a slow first Check loads
+  // the separate thin-wall module. Typing before it arrives must be safe.
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/assets\/model-check-(?!worker-)[^/]*\.js$/, async route => {
+    await held;
+    await route.continue();
+  });
+  const pads = page.locator("#prepareKicadPads");
+  const text = "1 -3 -2 1.4 1\n2 3 -2 1.4 1\n3 3 1.5 1.4 1\n4 -3 1.5 1.4 1";
+  try {
+    await loadSwitch(page);
+    await openCheck(page);
+    await pads.fill(text);
+  } finally {
+    release();
+  }
+  await expect(page.locator("#prepareCheckNote")).not.toBeEmpty();
+  await expect(pads).toHaveValue(text);
   await page.locator("#prepareKicadRun").click();
   const note = page.locator("#prepareKicadNote");
   await expect(note).toContainText("KiCad model (SMD, 4 typed pads): seating plane at z = 0; 4 feet on 4 pads");

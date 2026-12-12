@@ -33,6 +33,7 @@ let timer = 0;
 let rows: CheckRow[] = [];
 let open = false;
 let mounted = false;
+let refreshKicad: (() => void) | undefined;
 
 export function modelCheckNote(): string {
   return note;
@@ -105,7 +106,10 @@ export function mountPrepareCheck() {
     <div class="model-check-list" id="prepareCheckList" role="list" aria-label="Check"></div>`;
   host.append(root);
   // docs/plan-kicad-parts.md section 8: the KiCad model section, loaded with the list, not with the app.
-  void import("./kicad-section.ts").then(({ mountKicadSection }) => mountKicadSection(root));
+  void import("./kicad-section.ts").then(({ mountKicadSection, refreshKicadSection }) => {
+    mountKicadSection(root);
+    refreshKicad = refreshKicadSection;
+  });
   root.querySelector("#prepareCheckClose")?.addEventListener("click", () => closeModelCheck());
   root.querySelector("#prepareThin")?.addEventListener("input", () => queueModelCheck(true));
   root.querySelector("#prepareThin")?.addEventListener("change", () => queueModelCheck(false));
@@ -211,6 +215,10 @@ export function openPrepareCheck(objectId?: string) {
   }
   if (state.stage !== "prepare") document.querySelector<HTMLButtonElement>("#tabPrepare")?.click();
   const root = panel();
+  // Bind an already mounted pads field to the current part before it can
+  // be edited. Waiting for checkApi() lets the first refresh erase input.
+  // If the section is still loading, its mount does the same refresh.
+  refreshKicad?.();
   if (root) root.hidden = false;
   const first = !open;
   open = true;
