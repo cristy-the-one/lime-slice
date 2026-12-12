@@ -766,6 +766,42 @@ check("a pin-1 dot that hangs off the edge is refused", qfpDot.ok === false && S
 const qfpMismatch = await call("recipe_run", { plugin: QFP, params: { size: "lqfp-64", footprint: writeQuad(QFP_SPECS.find((row) => row.size === "lqfp-48")!) } });
 check("a 48-pad footprint is refused for LQFP-64", qfpMismatch.ok === false && String(qfpMismatch.reason).includes("has no pad"), qfpMismatch.reason);
 
+/** Copy `file` and insert plated holes before its `(model` line. A hole that shares an SMD pad's number is a thermal via. */
+function withPlatedHoles(file: string, holes: { n: string; x: number; y: number; size?: number }[]): string {
+  const text = readFileSync(join(workspace, file), "utf8");
+  const lines = holes.map((hole) => {
+    const size = hole.size ?? 0.2;
+    const drill = Math.round((size / 2) * 1000) / 1000;
+    const fmt = (value: number) => {
+      const rounded = Math.round(Math.round(value * 1e9) / 1e9 * 1000) / 1000;
+      if (Object.is(rounded, -0) || rounded === 0) return "0";
+      return String(rounded);
+    };
+    return `\t(pad "${hole.n}" thru_hole circle (at ${fmt(hole.x)} ${fmt(hole.y)}) (size ${fmt(size)} ${fmt(size)}) (drill ${fmt(drill)}) (layers "*.Cu"))`;
+  });
+  const next = text.replace("\t(model ", `${lines.join("\n")}\n\t(model `);
+  const out = file.replace(/\.kicad_mod$/, "_vias.kicad_mod");
+  writeFileSync(join(workspace, out), `${next.endsWith("\n") ? next : `${next}\n`}`);
+  return out;
+}
+
+const qfnFive = [[0, 0], [0.95, 0], [-0.95, 0], [0, 0.95], [0, -0.95]].map(([x, y]) => ({ n: "17", x, y }));
+const qfnViaFile = withPlatedHoles("QFN_Lime_16_3x3_EP.kicad_mod", qfnFive);
+check("the QFN via footprint lists five plated holes numbered 17", (readFileSync(join(workspace, qfnViaFile), "utf8").match(/\(pad "17" thru_hole/g) ?? []).length === 5, qfnViaFile);
+const qfnViaRun = await call("recipe_run", { plugin: QFN_DFN, params: { size: "qfn-16", footprint: qfnViaFile } });
+const qfnViaReport = (qfnViaRun.kicad ?? {}) as Report;
+console.log(`QFN-16 thermal vias: ${JSON.stringify(qfnViaRun.ok === true ? qfnViaReport.verdict : qfnViaRun.reason ?? qfnViaRun)}`);
+check("QFN-16 with five exposed-pad thermal vias numbered 17 builds and the KiCad check passes", qfnViaRun.ok === true && qfnViaReport.passed === true && (qfnViaRun.metrics as { parts?: number } | undefined)?.parts === qfn16.pins + 3, qfnViaRun.ok === true ? qfnViaReport : qfnViaRun);
+
+const qfnStrayFile = withPlatedHoles("QFN_Lime_16_3x3_EP.kicad_mod", [...qfnFive, { n: "18", x: 0.3, y: 0.3 }]);
+const qfnStray = await call("recipe_run", { plugin: QFN_DFN, params: { size: "qfn-16", footprint: qfnStrayFile } });
+check("QFN-16 refuses a plated hole numbered 18", qfnStray.ok === false && String(qfnStray.reason).includes("pad 18 is a plated hole") && String(qfnStray.reason).includes("surface-mount"), qfnStray.reason);
+
+const htssopVias = [[0, 0], [-1.12, -2.4], [1.12, -2.4], [-1.12, 2.4], [1.12, 2.4]].map(([x, y]) => ({ n: "17", x, y, size: 0.5 }));
+await gull("HTSSOP-16 thermal vias", htssop, withPlatedHoles("HTSSOP_Lime_16_EP.kicad_mod", htssopVias));
+
+const qfpVias = [[0, 0], [2.4, 0], [-2.4, 0], [0, 2.4], [0, -2.4]].map(([x, y]) => ({ n: "65", x, y, size: 0.5 }));
+await qfpOutline("LQFP-64 thermal vias", lqfp64, withPlatedHoles(epFile, qfpVias), { size: "custom", pins: 64, npx: 16, npy: 16, D: 12, E: 12, D1: 10, E1: 10, e: 0.5, b: 0.22, c: 0.127, L: 0.6, A1: 0.1, A2: 1.4, A: 1.5, D2: 4, E2: 4 });
 
 if (process.env.LIME_KICAD_SWEEP === "1") {
   for (const row of CHIP_RC_SPECS) {

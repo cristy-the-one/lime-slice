@@ -9910,7 +9910,9 @@ pub mod kicad {
     /// sentence of the first rule that fails. `sites` is the family's computed site table (its numbers, sides and
     /// lateral positions; the outward position of a footprint's land is its own); `pitch` 0 skips the pitch check.
     ///
-    /// - M1: NPTH pads are left out; a plated hole is refused, except a thermal via under the exposed pad.
+    /// - M1: NPTH pads are left out. A plated hole that shares an SMD pad's number is a thermal via and is left
+    ///   out, wherever it sits (the same rule as the KiCad check's `requiredLands`). A plated hole with a number of
+    ///   its own is refused: this family is surface-mount.
     /// - M6: every SMD pad is turned by a quarter turn, within `ANGLE_TOL`.
     /// - M3: the exposed pad is found by where it sits, not by its number (KiCad numbers it pins + 1). A pad whose
     ///   centre is inside the body box shrunk by `EP_INSET` is a signal pad when its number is a site's and that site
@@ -10004,19 +10006,11 @@ pub mod kicad {
                 ));
             }
         }
-        // M1: plated holes. A thermal via (the exposed pad's number, inside its outline) is left out.
+        // M1: plated holes. A thermal via shares an SMD pad's number (the exposed pad's, or a signal pad's) and is
+        // left out even when it sits outside that pad. An empty number matches nothing. A hole with its own number
+        // is refused.
         for h in holes.iter() {
-            let via = match ep.as_ref() {
-                Some(e) => {
-                    let (lo, hi) = pad_box(e);
-                    h.number == e.number
-                        && h.at[0] >= lo[0]
-                        && h.at[0] <= hi[0]
-                        && h.at[1] >= lo[1]
-                        && h.at[1] <= hi[1]
-                }
-                None => false,
-            };
+            let via = !h.number.is_empty() && smd.iter().any(|p| p.number == h.number);
             if !via {
                 return Err(format!(
                     "{label} pad {} is a plated hole; this family is surface-mount.",

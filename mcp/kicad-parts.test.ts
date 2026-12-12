@@ -487,6 +487,34 @@ check(
   { lust: flushA.reason ?? flushA.stderr, rustc: flushB.reason ?? flushB.stderr, calls: flushLust.length, want: flushWantCalls, setOrigin, dotCut, dotSeat, metrics: flushMetrics },
 );
 
+/** A plated hole the host would read from a `.kicad_mod`: centre, drill and a box, in the model frame. */
+function holePad(number: string, x: number, y: number, size = 0.2) {
+  const h = size / 2;
+  return {
+    number, type: "thru_hole", shape: "circle", at: [x, y], fp: [x, -y], size: [size, size], angle: 0,
+    corners: [[x - h, y + h], [x + h, y + h], [x + h, y - h], [x - h, y - h]],
+    radius: h, drill: size / 2, hole: [x, y],
+  };
+}
+
+// Five vias numbered 17. Four sit outside the 1.68 mm exposed pad; they share its number, so they are thermal vias.
+const qfnViaAt: [number, number][] = [[0, 0], [0.95, 0], [-0.95, 0], [0, 0.95], [0, -0.95]];
+qfnPads = qfnFootprint(qfnSpec("qfn-16"));
+qfnPads.pads.push(...qfnViaAt.map(([x, y]) => holePad("17", x, y)));
+const qfnViaLust: string[] = [];
+const qfnViaRust: string[] = [];
+const qfnViaA = await host.run(qfnBuilt.exe!, { params: { size: "qfn-16" }, context: { units: "mm" } }, qfnStub(qfnViaLust));
+const qfnViaB = await host.run(qfnExe, { params: { size: "qfn-16" }, context: { units: "mm" } }, qfnStub(qfnViaRust));
+const qfnViaCalls = qfnCalls(qfnSpec("qfn-16"));
+check("qfn-16 with five exposed-pad thermal vias numbered 17 builds, lust and rustc agree", qfnViaA.ok && qfnViaB.ok && JSON.stringify(qfnViaLust) === JSON.stringify(qfnViaRust) && qfnViaLust.length === qfnViaCalls && (qfnViaA.done?.metrics as { parts?: number; pins?: number } | undefined)?.parts === 19 && (qfnViaA.done?.metrics as { pins?: number } | undefined)?.pins === 16, { lust: qfnViaA.reason ?? qfnViaA.stderr, rustc: qfnViaB.reason ?? qfnViaB.stderr, calls: qfnViaLust.length, want: qfnViaCalls });
+
+qfnPads = qfnFootprint(qfnSpec("qfn-16"));
+qfnPads.pads.push(holePad("18", 0.3, 0.3));
+const qfnHoleA = await host.run(qfnBuilt.exe!, { params: { size: "qfn-16" }, context: { units: "mm" } }, qfnStub([]));
+const qfnHoleB = await host.run(qfnExe, { params: { size: "qfn-16" }, context: { units: "mm" } }, qfnStub([]));
+const qfnHoleWords = "qfn-16.kicad_mod pad 18 is a plated hole; this family is surface-mount.";
+check("qfn-16 refuses a plated hole numbered 18, the same sentence under both", !qfnHoleA.ok && !qfnHoleB.ok && qfnHoleA.reason === qfnHoleB.reason && qfnHoleA.reason === qfnHoleWords, { lust: qfnHoleA.reason, rustc: qfnHoleB.reason });
+
 const soic = KICAD_SOURCES.find((row) => row.id === SOIC_TSOP)!;
 const soicBuilt = await host.build(soic.id, soic.body, false);
 check("kicad-soic-tsop: lust builds it (sandbox)", soicBuilt.ok, soicBuilt.diagnostics.length ? soicBuilt.diagnostics : soicBuilt.reason);
@@ -588,6 +616,17 @@ for (const [paramsOf, words, opts, outline] of soicRefusals) {
   const b = await host.run(soicExe, { params: paramsOf, context: { units: "mm" } }, soicStub([]));
   check(`${words}: refused in one sentence, the same under both`, !a.ok && !b.ok && a.reason === b.reason && String(a.reason).includes(words) && !/panicked|unwrap/.test(String(a.reason)), { lust: a.reason, rustc: b.reason });
 }
+
+const htssop = soicSpec("htssop-16");
+const htssopViaAt: [number, number][] = [[0, 0], [-1.12, -2.4], [1.12, -2.4], [-1.12, 2.4], [1.12, 2.4]];
+soicPads = soicFootprint(htssop);
+soicPads.pads.push(...htssopViaAt.map(([x, y]) => holePad("17", x, y, 0.5)));
+const htssopLust: string[] = [];
+const htssopRust: string[] = [];
+const htssopA = await host.run(soicBuilt.exe!, { params: { size: "htssop-16" }, context: { units: "mm" } }, soicStub(htssopLust));
+const htssopB = await host.run(soicExe, { params: { size: "htssop-16" }, context: { units: "mm" } }, soicStub(htssopRust));
+const htssopCalls = soicCalls(htssop);
+check("htssop-16 with exposed-pad thermal vias numbered 17 builds, lust and rustc agree", htssopA.ok && htssopB.ok && JSON.stringify(htssopLust) === JSON.stringify(htssopRust) && htssopLust.length === htssopCalls && (htssopA.done?.metrics as { parts?: number } | undefined)?.parts === htssop.pins + 3, { lust: htssopA.reason ?? htssopA.stderr, rustc: htssopB.reason ?? htssopB.stderr, calls: htssopLust.length, want: htssopCalls });
 
 const sot = KICAD_SOURCES.find((row) => row.id === SOT23)!;
 const sotBuilt = await host.build(sot.id, sot.body, false);
@@ -822,6 +861,15 @@ const epCalls = epLust.map((line) => JSON.parse(line) as QfpCall);
 const epBatches = epCalls.filter(([tool]) => tool === "model_apply_batch");
 const epCuts = epBatches.flatMap(([, args]) => (args.ops ?? []).filter((op) => op.kind === "boolean" && op.op === "cut"));
 check("a custom exposed pad is cut in the same batch as the pin-1 seat, and lust and rustc agree", epA.ok && epB.ok && JSON.stringify(epLust) === JSON.stringify(epRust) && epLust.length === qfpCalls(lqfp64, true) && epBatches.length === 1 && epCuts.length === 2 && (epA.done?.metrics as { parts?: number; D2?: number } | undefined)?.parts === 67 && (epA.done?.metrics as { D2?: number } | undefined)?.D2 === 4, { lust: epA.reason, rustc: epB.reason, calls: epLust.length, batches: epBatches.length, cuts: epCuts.length });
+
+const qfpViaAt: [number, number][] = [[0, 0], [2.4, 0], [-2.4, 0], [0, 2.4], [0, -2.4]];
+qfpPads = qfpFootprint(epRow);
+qfpPads.pads.push(...qfpViaAt.map(([x, y]) => holePad("65", x, y, 0.5)));
+const qfpViaLust: string[] = [];
+const qfpViaRust: string[] = [];
+const qfpViaA = await host.run(qfpBuilt.exe!, { params: epParams, context: { units: "mm" } }, qfpStub(qfpViaLust));
+const qfpViaB = await host.run(qfpExe, { params: epParams, context: { units: "mm" } }, qfpStub(qfpViaRust));
+check("lqfp-64 with exposed-pad thermal vias numbered 65 builds, lust and rustc agree", qfpViaA.ok && qfpViaB.ok && JSON.stringify(qfpViaLust) === JSON.stringify(qfpViaRust) && qfpViaLust.length === qfpCalls(lqfp64, true) && (qfpViaA.done?.metrics as { parts?: number; D2?: number } | undefined)?.parts === 67 && (qfpViaA.done?.metrics as { D2?: number } | undefined)?.D2 === 4, { lust: qfpViaA.reason ?? qfpViaA.stderr, rustc: qfpViaB.reason ?? qfpViaB.stderr, calls: qfpViaLust.length });
 
 qfpPads = qfpFootprint(lqfp64);
 const seatLust: string[] = [];

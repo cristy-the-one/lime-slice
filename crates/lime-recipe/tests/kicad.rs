@@ -35,6 +35,17 @@ fn pad(number: &str, x: f64, y: f64, w: f64, h: f64) -> Pad {
     }
 }
 
+/// A plated hole: the same centre as an SMD pad, with a drill. `match_pads` reads the type, not the drill.
+fn hole(number: &str, x: f64, y: f64, d: f64) -> Pad {
+    let mut p = pad(number, x, y, d, d);
+    p.pad_type = PadType::ThruHole;
+    p.shape = "circle".to_string();
+    p.radius = Some(d / 2.0);
+    p.drill = Some(d / 2.0);
+    p.hole = Some([x, y]);
+    p
+}
+
 fn footprint(file: &str, pads: Vec<Pad>) -> Footprint {
     Footprint {
         name: file.trim_end_matches(".kicad_mod").to_string(),
@@ -585,6 +596,88 @@ fn an_htssop_exposed_pad_and_its_thermal_vias() {
         .unwrap_err(),
         "HTSSOP_Lime_16_EP.kicad_mod pad 4 is a plated hole; this family is surface-mount."
     );
+}
+
+#[test]
+fn thermal_vias_that_share_an_smd_number_are_left_out() {
+    // QFN-16. Five plated vias numbered 17, the exposed pad's number, listed before it. Four sit outside the
+    // 1.68 mm pad: the centre is the rule, not the outline. A hole numbered 18, which no SMD pad carries, is refused.
+    let (sites, fp) = qfn16();
+    let body = BodyBox { dx: 3.0, dy: 3.0 };
+    let ep = fp.pads.last().unwrap().clone();
+    assert_eq!(ep.number, "17");
+    let mut vias = Vec::new();
+    for (x, y) in [(0.0, 0.0), (0.95, 0.0), (-0.95, 0.0), (0.0, 0.95), (0.0, -0.95)] {
+        vias.push(hole("17", x, y, 0.2));
+    }
+    let mut pads = fp.pads[..fp.pads.len() - 1].to_vec();
+    pads.append(&mut vias);
+    pads.push(ep);
+    let fit = match_pads(
+        &footprint("QFN_Lime_16_3x3_EP.kicad_mod", pads.clone()),
+        &body,
+        &sites,
+        0.5,
+    )
+    .unwrap();
+    assert_eq!(fit.ep_name(), Some("Pin 17".to_string()));
+    assert_eq!(fit.pads.len(), 16);
+    // A plated hole that reuses a signal pad's number is the same kind of via.
+    let mut shared = pads.clone();
+    shared.push(hole("1", 0.2, 0.2, 0.2));
+    assert!(match_pads(
+        &footprint("QFN_Lime_16_3x3_EP.kicad_mod", shared),
+        &body,
+        &sites,
+        0.5
+    )
+    .is_ok());
+    let mut stray = pads;
+    stray.push(hole("18", 0.3, 0.3, 0.2));
+    assert_eq!(
+        match_pads(
+            &footprint("QFN_Lime_16_3x3_EP.kicad_mod", stray),
+            &body,
+            &sites,
+            0.5
+        )
+        .unwrap_err(),
+        "QFN_Lime_16_3x3_EP.kicad_mod pad 18 is a plated hole; this family is surface-mount."
+    );
+
+    // HTSSOP-16. The four vias at y = ±2.4 are outside the 3 mm exposed pad and still numbered 17.
+    let soic = dual(8, 0.65, 2.9);
+    let mut soic_pads = lands(&soic, 2.9, 1.4, 0.4);
+    for (x, y) in [(0.0, 0.0), (-1.12, -2.4), (1.12, -2.4), (-1.12, 2.4), (1.12, 2.4)] {
+        soic_pads.push(hole("17", x, y, 0.5));
+    }
+    soic_pads.push(pad("17", 0.0, 0.0, 3.0, 3.0));
+    let fit = match_pads(
+        &footprint("HTSSOP_Lime_16_EP.kicad_mod", soic_pads),
+        &BodyBox { dx: 4.4, dy: 5.0 },
+        &soic,
+        0.65,
+    )
+    .unwrap();
+    assert_eq!(fit.ep_name(), Some("Pin 17".to_string()));
+    assert_eq!(fit.pads.len(), 16);
+
+    // LQFP-64. Vias numbered 65 sit outside the 4 mm exposed pad.
+    let qfp = quad(16, 16, 0.5, 0.5, 5.0, 5.0);
+    let mut qfp_pads = lands(&qfp, 5.0, 1.2, 0.3);
+    for (x, y) in [(0.0, 0.0), (2.4, 0.0), (-2.4, 0.0), (0.0, 2.4), (0.0, -2.4)] {
+        qfp_pads.push(hole("65", x, y, 0.5));
+    }
+    qfp_pads.push(pad("65", 0.0, 0.0, 4.0, 4.0));
+    let fit = match_pads(
+        &footprint("LQFP_Lime_64_EP.kicad_mod", qfp_pads),
+        &BodyBox { dx: 10.0, dy: 10.0 },
+        &qfp,
+        0.5,
+    )
+    .unwrap();
+    assert_eq!(fit.ep_name(), Some("Pin 65".to_string()));
+    assert_eq!(fit.pads.len(), 64);
 }
 
 #[test]
