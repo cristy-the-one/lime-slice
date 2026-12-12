@@ -1,6 +1,6 @@
 {
   "kicad-chip-rc": {
-    "sha256": "825f1ab1cc6f21d706e8f45945d112fc6955fc6536edb607fe1869b451fe8680",
+    "sha256": "5683ba39d172a1c34b302fdde549d328737721cd9d70a5d0ba03041ab4d23f0e",
     "params": [
       {
         "name": "footprint",
@@ -131,7 +131,7 @@
     ]
   },
   "kicad-qfn-dfn": {
-    "sha256": "eba3fd04fc5c57e9b92ff234eca31deebab94a4e6710faf154eb42cb400bef07",
+    "sha256": "c7be4993947d9162d33d45fbf81389ff91705ca00491bbcba8c964730eebcaa4",
     "params": [
       {
         "name": "footprint",
@@ -402,7 +402,7 @@
     ]
   },
   "kicad-soic-tsop": {
-    "sha256": "db18678ebdc2ecf1a5830976e81cc5fdde9f5dc738092b90c90dd9ae438ba511",
+    "sha256": "b422350b8e76512299b728133d676b8a464597f3b8af462265bf5aebd6c8b4a0",
     "params": [
       {
         "name": "footprint",
@@ -673,7 +673,7 @@
     ]
   },
   "kicad-sot23": {
-    "sha256": "6886f4331d3a59bb147242aa607bfe86c5f323606adabfd1f0bc476c5492b5f2",
+    "sha256": "bc4d30e783e85d6f3df90119e9249d2a85c0c9665c64919c09f5379f1ab223d1",
     "params": [
       {
         "name": "footprint",
@@ -909,7 +909,7 @@
     ]
   },
   "kicad-qfp": {
-    "sha256": "37f660790cdd7535fac3636f39f479739dabbf53e0db53b68e10410f51184ae2",
+    "sha256": "a170891ef170d8e383893cc201626510db126d363ce974b205d324106cc59037",
     "params": [
       {
         "name": "footprint",

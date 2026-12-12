@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { engineCandidates, loadEngineWorker } from "./engine.ts";
 import { findLust } from "./recipe.ts";
 import { Session } from "./session.ts";
+import type { ParamRow } from "../src/recipe/provenance.ts";
 import { DIODE_SMD } from "../src/plugins/kicad-diode.ts";
 import { CHIP_RC, CHIP_RC_SPECS, QFN_DFN, QFN_SPECS, QFP, QFP_SPECS, SOIC_SPECS, SOIC_TSOP, SOT23, SOT_BEND, SOT_SPECS, type QfpSpec, type SoicSpec, type SotSpec } from "../src/plugins/kicad-parts.ts";
 
@@ -67,6 +68,19 @@ function check(name: string, ok: boolean, detail: unknown = "") {
   }
   failed += 1;
   console.error(`FAIL ${name}${detail === "" ? "" : ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
+}
+
+// Inspect the public recipe_run reply rather than just the geometry or the plugin header.
+// Each drawing below belongs to a non-default row already built in this test.
+function checkDrawing(ran: Record<string, unknown>, size: string, field: string, nominal: number, tolerance: number, drawing: string) {
+  const params = (ran.params ?? []) as ParamRow[];
+  const metrics = (ran.metrics ?? {}) as Record<string, unknown>;
+  const cited = params.find(p => p.name === field);
+  const mismatch = params.filter(p => typeof metrics[p.name] === "number" && metrics[p.name] !== p.value);
+  check(`${size}: numeric parameters agree with metrics`, metrics.size === size && !mismatch.length, mismatch);
+  check(`${size}: ${field} cites ${drawing} and its limits`, metrics[field] === nominal && cited?.value === nominal
+    && !!cited.source?.includes(drawing) && !cited.estimated
+    && cited.tolerance?.[0] === -tolerance && cited.tolerance[1] === tolerance, { cited, metric: metrics[field] });
 }
 
 /** A hand-made two-pad land, the same fillet goals as mcp/fixtures/kicad/generate.mjs. Not from a library. */
@@ -144,6 +158,7 @@ check("2010 capacitor is refused, and the plate stays empty", refused.ok === fal
 
 async function built(label: string, params: Record<string, unknown>, want: [number, number, number], parts: number) {
   const ran = await call("recipe_run", { plugin: CHIP_RC, params });
+  if (params.kind === "capacitor" && params.size === "1206") checkDrawing(ran, "1206", "T", 1.6, 0.2, "CC mid-voltage");
   const report = (ran.kicad ?? {}) as Report;
   const metrics = ran.metrics as Record<string, unknown> | undefined;
   console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
@@ -324,6 +339,7 @@ await timed("TQFN-56", { size: "tqfn-56", footprint: "TQFN_Lime_56_8x8_EP.kicad_
 
 const dfnFile = writeDfn();
 const dfnRun = await call("recipe_run", { plugin: QFN_DFN, params: { size: "dfn-8", footprint: dfnFile } });
+checkDrawing(dfnRun, "dfn-8", "D2", 1.425, 0.125, "C04-123");
 const dfnReport = (dfnRun.kicad ?? {}) as Report;
 const dfnMetrics = dfnRun.metrics as Record<string, unknown> | undefined;
 console.log(`DFN-8: ${JSON.stringify(dfnRun.ok === true ? dfnReport.verdict : dfnRun.reason ?? dfnRun)}`);
@@ -512,6 +528,7 @@ function writeGull(row: SoicSpec): string {
 
 async function gull(label: string, row: SoicSpec, file: string) {
   const ran = await call("recipe_run", { plugin: SOIC_TSOP, params: { size: row.size, footprint: file } });
+  if (row.size === "hvssop-8") checkDrawing(ran, row.size, "D2", 1.76, 0.13, "DGN0008D");
   const report = (ran.kicad ?? {}) as Report;
   const metrics = ran.metrics as Record<string, unknown> | undefined;
   console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
@@ -631,6 +648,7 @@ async function exactTop(label: string, root: unknown, exported: Record<string, u
 
 async function sot(label: string, row: SotSpec, file: string) {
   const ran = await call("recipe_run", { plugin: SOT23, params: { size: row.size, footprint: file } });
+  if (row.size === "sot-23-3") checkDrawing(ran, row.size, "D", 2.9, 0.1, "CASE 318");
   const report = (ran.kicad ?? {}) as Report;
   const metrics = ran.metrics as Record<string, unknown> | undefined;
   console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
@@ -803,6 +821,7 @@ console.log(`LQFP-64 warm MCP calls ${lqfpSpeed.calls}, warm wall time ${lqfpSpe
 
 async function qfpOutline(label: string, row: QfpSpec, file: string, extra: Record<string, unknown> = {}) {
   const ran = await call("recipe_run", { plugin: QFP, params: { size: row.size, footprint: file, ...extra } });
+  if (row.size === "lqfp-48") checkDrawing(ran, row.size, "b", 0.22, 0.05, "Q48.7x7A");
   const report = (ran.kicad ?? {}) as Report;
   const metrics = ran.metrics as Record<string, unknown> | undefined;
   console.log(`${label}: ${JSON.stringify(ran.ok === true ? report.verdict : ran.reason ?? ran)}`);
