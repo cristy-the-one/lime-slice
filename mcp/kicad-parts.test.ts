@@ -68,6 +68,15 @@ const isTyped = (row: ParamRow | undefined, value: number) => !!row && near(row.
 const isCited = (row: ParamRow | undefined, value: number, citation: string) => !!row && near(row.value ?? NaN, value) && typeof row.source === "string" && row.source.includes(citation) && row.source !== "typed" && Array.isArray(row.tolerance);
 const sameParams = (a: RunWithParams, b: RunWithParams) => JSON.stringify(replyParams(a)) === JSON.stringify(replyParams(b));
 
+// A named outline must report every numeric value that reached the geometry,
+// including estimated dimensions and the derived lead exit. Compare both compilers.
+function checkNamed(a: RunWithParams, b: RunWithParams, metrics?: Record<string, unknown>) {
+  const rows = replyParams(a);
+  const mismatch = rows.filter(row => !near(row.value ?? NaN, Number(metrics?.[row.name === "top_coat" ? "topCoat" : row.name])));
+  check(String(metrics?.size) + ": every named parameter agrees with the built dimensions", rows.length > 0 && !mismatch.length && sameParams(a, b), { mismatch, metrics });
+  if (metrics?.dims === "estimated") check("an estimated chip cites no capacitor drawing", rows.every(row => row.estimated && !row.source && !row.tolerance), rows);
+}
+
 // --- The table itself, against the drawings (no lust). A wrong transcription fails here even if the recipe copies it.
 const sizes = ["0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512"];
 check("every EIA size is in the table for resistor and inductor", sizes.every((size) => CHIP_RC_SPECS.some((row) => row.size === size && row.kind === "resistor") && CHIP_RC_SPECS.some((row) => row.size === size && row.kind === "inductor")));
@@ -337,7 +346,12 @@ if (!record) {
   check("kind and size default to capacitor and 0603", byName.kind?.default === "capacitor" && byName.size?.default === "0603" && Array.isArray(sizeOptions) && sizeOptions.includes("custom"));
 }
 
-const runs: Record<string, unknown>[] = [{}, { kind: "resistor", size: "0603" }, { kind: "capacitor", size: "1206" }, { kind: "inductor", size: "0805" }, { size: "custom", kind: "capacitor", L: 1.6, W: 0.8, T: 0.8, band: 0.4 }];
+const runs: Record<string, unknown>[] = [
+  {},
+  ...CHIP_RC_SPECS.map(({ kind, size }) => ({ kind, size })),
+  { kind: "capacitor", size: "1206", T: 0.8 }, // stale custom values cannot replace the selected drawing
+  { size: "custom", kind: "capacitor", L: 1.6, W: 0.8, T: 0.8, band: 0.4 },
+];
 for (const run of runs) {
   footprintMode = "good";
   const viaLust: string[] = [];
@@ -351,6 +365,8 @@ for (const run of runs) {
   const want = custom ? { l: 1.6, w: 0.8, t: 0.8, band: 0.4, flag: "custom", note: "custom" } : spec(size, kind);
   const parts = kind === "resistor" ? 4 : 3;
   check(`${kind} ${size}: done, the same calls under lust and rustc, the table's dimensions, ${parts} parts, provenance ${want.flag}`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && JSON.stringify(a.done?.metrics) === JSON.stringify(b.done?.metrics) && metrics?.family === "chip_rc" && metrics?.pins === 2 && metrics?.parts === parts && near(Number(metrics?.L), want.l) && near(Number(metrics?.W), want.w) && near(Number(metrics?.T), want.t) && near(Number(metrics?.band), want.band) && near(Number(metrics?.topCoat), kind === "resistor" ? CHIP_TOP_COAT : 0) && metrics?.dims === want.flag && metrics?.source === want.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, metrics, want });
+  if (!custom) checkNamed(a, b, metrics);
+  if (run.T && !custom) check("the named thickness keeps its drawing even with a stale custom input", isCited(replyRow(replyParams(a), "T"), 1.6, "Yageo CC mid-voltage"), replyParams(a));
 }
 
 {
@@ -472,6 +488,7 @@ for (const row of QFN_SPECS) {
   const parts = row.pins + 2 + (row.d2 > 0 ? 1 : 0);
   const calls = qfnCalls(row);
   check(`${row.size}: done, ${calls} calls, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === calls && metrics?.family === "qfn_dfn" && metrics?.pattern === row.pattern && metrics?.pins === row.pins && metrics?.parts === parts && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.A), row.a) && near(Number(metrics?.A1), row.a1) && near(Number(metrics?.A2), row.a - row.a1) && near(Number(metrics?.D2), row.d2) && near(Number(metrics?.E2), row.e2) && near(Number(metrics?.L), row.l) && near(Number(metrics?.overhang), row.overhang) && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, calls: viaLust.length, want: calls, metrics });
+  checkNamed(a, b, metrics);
   console.log(`calls ${row.size}: ${viaLust.length}`);
 }
 
@@ -640,6 +657,7 @@ for (const row of SOIC_SPECS) {
   const parts = row.pins + 2 + ep;
   const calls = soicCalls(row);
   check(`${row.size}: done, ${calls} calls, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === calls && metrics?.family === "soic_tsop" && metrics?.pins === row.pins && metrics?.parts === parts && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.E1), row.e1) && near(Number(metrics?.e), row.pitch) && near(Number(metrics?.b), row.b) && near(Number(metrics?.c), row.c) && near(Number(metrics?.L), row.l) && near(Number(metrics?.A), row.a) && near(Number(metrics?.A1), row.a1) && near(Number(metrics?.A2), row.a2) && near(Number(metrics?.z_exit), row.a1 + row.a2 / 2) && near(Number(metrics?.R), 0.1) && near(Number(metrics?.R1), 0.1) && near(Number(metrics?.D2), row.d2) && near(Number(metrics?.E2), row.e2) && metrics?.l_ref === "gauge" && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, calls: viaLust.length, want: calls, metrics });
+  checkNamed(a, b, metrics);
   console.log(`calls ${row.size}: ${viaLust.length}`);
 }
 
@@ -788,6 +806,7 @@ for (const row of SOT_SPECS) {
   const parts = row.variant + 2;
   const calls = sotCalls(row);
   check(`${row.size}: done, ${calls} calls, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === calls && metrics?.family === "sot23" && metrics?.variant === row.variant && metrics?.pins === row.variant && metrics?.parts === parts && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.E1), row.e1) && near(Number(metrics?.e), row.pitch) && near(Number(metrics?.b), row.b) && near(Number(metrics?.c), row.c) && near(Number(metrics?.L), row.l) && near(Number(metrics?.A), row.a) && near(Number(metrics?.A1), row.a1) && near(Number(metrics?.A2), row.a2) && near(Number(metrics?.z_exit), row.a1 + row.a2 / 2) && near(Number(metrics?.R), SOT_BEND) && near(Number(metrics?.R1), SOT_BEND) && metrics?.l_ref === "gauge" && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, calls: viaLust.length, want: calls, metrics });
+  checkNamed(a, b, metrics);
   console.log(`calls ${row.size}: ${viaLust.length}`);
 }
 
@@ -934,6 +953,7 @@ for (const row of QFP_SPECS) {
   const parts = row.pins + 2;
   const calls = qfpCalls(row);
   check(`${row.size}: done, ${calls} calls, ${parts} parts, provenance ${row.flag}, lust and rustc agree`, a.ok && b.ok && JSON.stringify(viaLust) === JSON.stringify(viaRustc) && viaLust.length === calls && metrics?.family === "qfp" && metrics?.pins === row.pins && metrics?.parts === parts && near(Number(metrics?.D), row.d) && near(Number(metrics?.E), row.e) && near(Number(metrics?.D1), row.d1) && near(Number(metrics?.E1), row.e1) && near(Number(metrics?.e), row.pitch) && near(Number(metrics?.b), row.b) && near(Number(metrics?.c), row.c) && near(Number(metrics?.L), row.l) && near(Number(metrics?.A), row.a) && near(Number(metrics?.A1), row.a1) && near(Number(metrics?.A2), row.a2) && near(Number(metrics?.z_exit), row.a1 + row.a2 / 2) && near(Number(metrics?.R), 0.08) && near(Number(metrics?.R1), 0.08) && near(Number(metrics?.D2), 0) && metrics?.l_ref === "gauge" && metrics?.dims === row.flag && metrics?.source === row.note, { lust: a.reason ?? a.stderr, rustc: b.reason ?? b.stderr, calls: viaLust.length, want: calls, metrics });
+  checkNamed(a, b, metrics);
   console.log(`calls ${row.size}: ${viaLust.length}`);
 }
 
