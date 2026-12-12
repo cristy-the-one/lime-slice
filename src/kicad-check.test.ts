@@ -10,15 +10,30 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 
+import { StepNames } from "./step-name.ts";
 import { checkMember, pluginCheck } from "./kicad-project.ts";
-import { kicadCheck, placeCall, sectionAt, type KicadMember } from "./kicad-check.ts";
+import { kicadCheck, kicadModelPose, placeCall, sectionAt, type KicadMember } from "./kicad-check.ts";
 import { readFootprint, toModelFrame, type KicadFootprint, type KicadPad } from "./kicad-footprint.ts";
-import { posedBounds, IDENTITY_POSE, type Affine } from "./model-space.ts";
+import { applyPose, posedBounds, IDENTITY_POSE, type Affine } from "./model-space.ts";
 import { eulerOrient } from "./mesh-place.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../mcp/fixtures/kicad/${name}`, import.meta.url), "utf8");
 const smd = readFootprint(fixture("SW_Lime_4Lead.kicad_mod")) as KicadFootprint;
 const tht = readFootprint(fixture("THT_Lime_2Pin.kicad_mod")) as KicadFootprint;
+
+// A new pose copies the plate row. A duplicate may share its bytes, but has a different id.
+{
+  const names = new StepNames<{ id: string; bytes: ArrayBuffer }>(row => row.bytes);
+  const body = { id: "body", bytes: new ArrayBuffer(8) };
+  const pin = { id: "pin", bytes: new ArrayBuffer(8) };
+  names.remember([body, pin], "models\\\\SW_Lime_4Lead.step");
+  names.remember([pin], "Pin_Lime_1.step");
+  assert.equal(names.lookup([pin, { ...body }]), "SW_Lime_4Lead.step");
+  assert.equal(names.lookup([pin]), "Pin_Lime_1.step");
+  assert.equal(names.lookup([body]), undefined);
+  assert.equal(names.lookup([body, { ...pin, id: "other" }]), undefined);
+  assert.equal(names.lookup([body, { ...pin, bytes: new ArrayBuffer(8) }]), undefined);
+}
 
 type V3 = [number, number, number];
 /** A box as 12 triangles. */
@@ -71,6 +86,8 @@ type Reply = Record<string, Record<string, unknown> & { ok: unknown }> & Record<
     { m: IDENTITY_POSE.m, t: [x, 0, 0] }, p.colour, index));
   assert.match(pluginCheck(file, at(0)), /passed for SW_Lime_4Lead .*4 pads/);
   assert.match(pluginCheck(file, at(0.3)), /failed for SW_Lime_4Lead .*0\.3 mm/);
+  const compensated = file.replace("offset (xyz 0 0 0)", "offset (xyz -0.3 0 0)");
+  assert.match(pluginCheck(compensated, at(0.3)), /failed for SW_Lime_4Lead .*as stored.*entry applied, the model passed/);
   assert.deepEqual(parts[0]!.positions, original);
 }
 
@@ -182,6 +199,88 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   assert.equal(r.origin.hint, true, "(d) is a hint only");
 }
 
+// Entry adjustments belong to the referenced file. A recipe always checks the newly built geometry.
+{
+  const file = fixture("SW_Lime_4Lead.kicad_mod")
+    .replace("SW_Lime_4Lead.step", "Other.step")
+    .replace("offset (xyz 0 0 0)", "offset (xyz 0.3 0 0)");
+  const footprint = readFootprint(file) as KicadFootprint;
+  const parts = switchModel();
+  const recipe = run(parts, { footprint });
+  const result = recipe.reply as Reply;
+  assert.equal(recipe.passed, true);
+  assert.equal(result.asPlaced.passed, false);
+  assert.equal((result.modelEntry.warnings as string[]).length, 1);
+  assert.equal(recipe.rows.filter(row => row.warn).length, 1);
+  assert.match(String(result.modelEntry.text), /Other\.step.*offset is \(0\.3, 0, 0\).*rotation is.*scale is.*Set offset and rotation to 0 and scale to 1/);
+  assert.match(pluginCheck(file, parts), /passed.*entry applied, the model failed.*Other\.step/);
+  const stepName = "SW_Lime_4Lead.step";
+  assert.equal(run(parts, { footprint, stepName }).passed, true);
+  assert.equal(run(parts, { footprint, stepName: "Other.stl" }).passed, true);
+  assert.equal(run(parts, { footprint, stepName: "Other.stp" }).passed, true);
+  const explicit = run(parts, { footprint, stepName, placement: "entry" });
+  assert.equal(explicit.passed, false);
+  assert.equal((explicit.reply as Reply).asStored.passed, true);
+  const named = readFootprint(file.replace("Other.step", stepName)) as KicadFootprint;
+  const matched = run(parts, { footprint: named, stepName: "test\\SW_Lime_4Lead.step" });
+  assert.equal(matched.passed, false);
+  assert.equal((matched.reply as Reply).asStored.passed, true);
+  const second = run(parts, { footprint: { ...smd, models: [...smd.models, ...footprint.models] }, stepName: "/models/Other.step" });
+  assert.equal(second.passed, false);
+  assert.match(String((second.reply as Reply).modelEntry.text), /Only the matching entry \(Other\.step\)/);
+}
+
+// A synthetic footprint with non-uniform scale, three rotations and a translated anchor.
+// Measurements taken independently from KiCad CLI 10.0.8 PCB -> GLB (see plan R8).
+{
+  const file = fixture("SW_Lime_4Lead.kicad_mod")
+    .replace("offset (xyz 0 0 0)", "offset (xyz 2 -3 4)")
+    .replace("rotate (xyz 0 0 0)", "rotate (xyz 25 40 65)")
+    .replace("scale (xyz 1 1 1)", "scale (xyz 1.2 0.8 1.6)");
+  const footprint = readFootprint(file) as KicadFootprint;
+  const transform = kicadModelPose(footprint.models[0]!);
+  const measured = applyPose(transform, [0.605, 1.5, 0.575]);
+  const expected = [3.48435271, -2.68979622, 4.71690083];
+  measured.forEach((v, i) => assert.ok(Math.abs(v - expected[i]!) < 1e-6, JSON.stringify(measured)));
+
+  // Inverse of the measured GLB transform, independent of the app's rotation helpers.
+  const parts = switchModel({ pose: {
+    m: [0.26978698, -0.57856004, 0.53565634, 1.17024957, 0.17102535, -0.40468046, 0.08551268, 0.44161747, 0.43392003],
+    t: [-4.41787943, -0.20870122, -0.58185305],
+  } });
+  const before = structuredClone({ parts, footprint });
+  const placed = run(parts, { footprint, stepName: "SW_Lime_4Lead.step" });
+  const r = placed.reply as Reply;
+  assert.equal(placed.passed, true, JSON.stringify(placed.reply));
+  assert.equal(r.asStored.passed, false);
+  assert.equal(r.pads.ok, true);
+  assert.equal(r.courtyard.insideByMm, 0.5);
+  assert.equal(placed.reply.standoffMm, 0.1);
+  assert.match(String(r.modelEntry.text), /scale is \(1\.2, 0\.8, 1\.6\)/);
+  assert.ok(placed.rows.some(row => row.check === "asStored" && row.warn));
+  assert.match(pluginCheck(file, parts), /failed.*as stored.*entry applied, the model passed/);
+  assert.deepEqual({ parts, footprint }, before, "the check is read-only");
+  const invalid = run(switchModel(), { footprint, stepName: "SW_Lime_4Lead.step" });
+  assert.equal(invalid.passed, false, "the same entry spoils a correctly stored switch");
+  assert.equal((invalid.reply as Reply).asStored.passed, true);
+  const hidden = { ...footprint.models[0]!, hidden: true as const };
+  assert.equal(run(switchModel(), { footprint: { ...smd, models: [hidden, ...smd.models] } }).passed, true);
+  assert.equal(run(switchModel(), { footprint: { ...smd, models: [hidden] } }).passed, true);
+  const multiple = run(switchModel(), { footprint: { ...smd, models: [...smd.models, ...footprint.models] } });
+  assert.equal(multiple.passed, true);
+  assert.match(String((multiple.reply as Reply).modelEntry.text), /Only the first visible entry/);
+  const shifted = switchModel({ pose: { m: IDENTITY_POSE.m, t: [-0.3, 0, 0] } });
+  const corrected = run(shifted, { stepName: "SW_Lime_4Lead.step", footprint: { ...smd, models: [{ ...smd.models[0]!, offset: [0.3, 0, 0] }] } });
+  assert.equal(corrected.passed, true);
+  assert.deepEqual((corrected.reply.asStored as Reply).origin.fix, { object: "Body", x: 0.3 });
+  assert.equal((corrected.reply as Reply).origin.fix, undefined);
+  const lifted = switchModel({ pose: { m: IDENTITY_POSE.m, t: [0, 0, 0.1] } });
+  const seated = run(lifted, { stepName: "SW_Lime_4Lead.step", footprint: { ...smd, models: [{ ...smd.models[0]!, offset: [0, 0, -0.1] }] } });
+  assert.equal(seated.passed, true);
+  assert.match(String((seated.reply.asStored as Reply).seating.text), /model_place/);
+  assert.ok(seated.rows.some(row => row.check === "asStored" && row.text.includes("model_place")));
+}
+
 // --- THT: two leads through two holes, pin 1 on the anchor.
 {
   const lead = (x: number, i: number): KicadMember => {
@@ -190,21 +289,29 @@ assert.ok(cut.length >= 4, "a box cut across has at least four segments");
   };
   const body = new Float32Array(box([-1, -1, 1], [3.54, 1, 3]));
   const members = [{ object: "obj_0", name: "Housing", positions: body, bboxMm: posedBounds(body, IDENTITY_POSE), colour: "#202020", colourFrom: "part" as const }, lead(0, 1), lead(2.54, 2)];
-  const { reply, passed } = kicadCheck({ members, kind: null, footprint: tht, placeTarget: { name: "Housing", pose: IDENTITY_POSE } });
+  const { reply, passed } = kicadCheck({ members, kind: null, footprint: tht, placement: "entry", placeTarget: { name: "Housing", pose: IDENTITY_POSE } });
   const r = reply as Reply;
-  assert.ok(passed, JSON.stringify(reply, null, 1));
+  assert.equal(passed, false, "the entry turns pin 2 out of its hole");
+  assert.equal(r.asStored.passed, true);
   assert.equal(reply.kind, "tht");
-  assert.equal(r.pads.ok, true);
-  assert.equal(reply.standoffMm, 1);
+  assert.equal(r.pads.ok, false);
+  assert.equal(reply.standoffMm, 1.5);
+  assert.equal(r.origin.fix, undefined, "a placement mismatch cannot prescribe an edit to the stored model");
   assert.equal(r.modelEntry.ok, false, "(g): offset, rotation and file name are warnings");
   assert.equal((r.modelEntry.warnings as string[]).length, 3, JSON.stringify(r.modelEntry));
+  // Check the untransformed version of the same holes and housing.
+  const plain = { ...tht, models: [] };
+  const straight = kicadCheck({ members, kind: null, footprint: plain });
+  assert.equal(straight.passed, true);
+  assert.equal((straight.reply as Reply).pads.ok, true);
+  assert.equal(straight.reply.standoffMm, 1);
   // Moved by half a pitch: no lead in hole 2, and (d) finds the move.
   const shifted = members.map((m) => ({ ...m, positions: posed(Array.from(m.positions), { m: [...IDENTITY_POSE.m], t: [1.27, 0, 0] }) }));
-  const moved = kicadCheck({ members: shifted.map((m) => ({ ...m, bboxMm: posedBounds(m.positions, IDENTITY_POSE) })), kind: null, footprint: tht, placeTarget: { name: "Housing", pose: { m: [...IDENTITY_POSE.m], t: [1.27, 0, 0] } } });
+  const moved = kicadCheck({ members: shifted.map((m) => ({ ...m, bboxMm: posedBounds(m.positions, IDENTITY_POSE) })), kind: null, footprint: plain, placeTarget: { name: "Housing", pose: { m: [...IDENTITY_POSE.m], t: [1.27, 0, 0] } } });
   assert.ok(!moved.passed);
   assert.deepEqual((moved.reply as Reply).origin.fix, { object: "Housing", x: 0 }, JSON.stringify((moved.reply as Reply).origin));
   // A lead with no hole under it: the body goes below the board instead.
-  const sunk = kicadCheck({ members: [{ ...members[0]!, positions: new Float32Array(box([-1, -1, -1], [3.54, 1, 3])), bboxMm: { min: [-1, -1, -1], max: [3.54, 1, 3] } }, members[1]!, members[2]!], kind: null, footprint: tht });
+  const sunk = kicadCheck({ members: [{ ...members[0]!, positions: new Float32Array(box([-1, -1, -1], [3.54, 1, 3])), bboxMm: { min: [-1, -1, -1], max: [3.54, 1, 3] } }, members[1]!, members[2]!], kind: null, footprint: plain });
   assert.equal((sunk.reply as Reply).seating.ok, false, "a body below the board away from the holes");
 }
 

@@ -301,6 +301,7 @@ export async function writePoseAssembly(
       poses,
       colors,
       colourFrom,
+      sampled: input.frame !== undefined,
       ...(frameBearings ? { bearings: frameBearings } : {}),
     });
     if (res.ok !== true) return res;
