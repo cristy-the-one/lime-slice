@@ -2972,6 +2972,7 @@ fn is_roof(layer: usize, land: &Land<'_>) -> bool {
 }
 
 struct Pitch {
+    direct_belt_contact: bool,
     fine: f64,
     keep: f64,
     capacity: f64,
@@ -2986,6 +2987,13 @@ impl Pitch {
         let keep = tip_spacing(opts, fine);
         let tip_r = tip_radius(opts);
         Self {
+            // Direct contact needs close backing along the breakaway seam.
+            // Preserve the usual trunk and anchor spacing under gapped roofs.
+            direct_belt_contact: opts.z_gap == 0.0
+                && opts.interface_layers >= 2
+                && opts
+                    .floor
+                    .is_some_and(|floor| (floor.tan_a - 1.0).abs() < 1e-6),
             // A tighter knob than the fine grid has to actually sample tighter.
             fine: fine.min(keep),
             keep,
@@ -3022,14 +3030,63 @@ fn sample_tips(
 ) -> Vec<([f64; 2], f64, bool)> {
     let mut pts = Vec::new();
     for comp in components(region) {
-        let hit = tip_samples(&comp, carriers, held, pitch);
-        let packed = pack_by_landing(hit, &comp, pitch, land);
+        // A straight, one-bead belt contact has no neighbouring grid rows
+        // to share the load. Space its tips along the actual strip instead
+        // of letting the bed grid and the packing radius choose the gap.
+        let row = if pitch.direct_belt_contact && !stands_on(&comp, held) {
+            belt_row_tips(&comp, pitch.keep)
+        } else {
+            None
+        };
+        let packed = if let Some((hit, spacing)) = row {
+            let local = Pitch {
+                keep: spacing,
+                ..*pitch
+            };
+            pack_by_landing(hit, &comp, &local, land)
+        } else {
+            let hit = tip_samples(&comp, carriers, held, pitch);
+            pack_by_landing(hit, &comp, pitch, land)
+        };
         for tip in &packed {
             carriers.add(tip.0);
         }
         pts.extend(packed);
     }
     pts
+}
+
+/// A narrow cross-belt row can be printed as one straight strand. Put
+/// tips close to both ends and bridge at most 4.5 mm between their centres.
+/// Stay with ordinary sampling on split, notched or sloping patches.
+fn belt_row_tips(comp: &[Loop], pitch: f64) -> Option<(Vec<[f64; 2]>, f64)> {
+    let (min, max) = loop_bounds(comp)?;
+    let length = max[0] - min[0];
+    if comp.len() != 1 || length < 8.0 || max[1] - min[1] > 1.0 {
+        return None;
+    }
+    let y = (min[1] + max[1]) * 0.5;
+    let outline = &comp[0];
+    let crossings = outline
+        .iter()
+        .zip(outline.iter().cycle().skip(1))
+        .filter(|(a, b)| (a[1] > y) != (b[1] > y))
+        .count();
+    if crossings != 2 {
+        return None;
+    }
+    let run = length - 1.2;
+    let intervals = (run / pitch.min(4.5)).ceil() as usize;
+    let spacing = run / intervals as f64;
+    let mut tips = Vec::with_capacity(intervals + 1);
+    for i in 0..=intervals {
+        let x = min[0] + 0.6 + i as f64 * spacing;
+        if !in_solid(comp, x, y) {
+            return None;
+        }
+        tips.push([x, y]);
+    }
+    Some((tips, spacing))
 }
 
 /// Where a fresh sample would bear a tip on `comp`, less every sample a

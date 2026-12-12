@@ -688,6 +688,44 @@ fn belt_needle_contacts() {
             });
             let response = slice_request(&request(&stl, extra), Job::default()).unwrap();
             assert!(response.sanity.ok, "{:?}", response.sanity.notes);
+            if style == "tree" {
+                let first = response
+                    .layers
+                    .iter()
+                    .position(|l| {
+                        l.paths.iter().any(|p| {
+                            p.kind == "support-interface"
+                                && (p.pts[0][0] - p.pts[1][0]).abs() > 20.0
+                        })
+                    })
+                    .unwrap();
+                // Measure the actual branch loops just below the first long interface.
+                let mut centers: Vec<_> = response.layers[first - 1]
+                    .paths
+                    .iter()
+                    .filter(|p| {
+                        p.kind == "support" && p.pts.len() > 2 && p.pts.first() == p.pts.last()
+                    })
+                    .map(|p| {
+                        let (lo, hi) = p
+                            .pts
+                            .iter()
+                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), pt| {
+                                (lo.min(pt[0]), hi.max(pt[0]))
+                            });
+                        (lo + hi) * 0.5
+                    })
+                    .collect();
+                centers.sort_by(f64::total_cmp);
+                assert!(
+                    centers.len() >= 6 && centers.windows(2).all(|w| w[1] - w[0] <= 4.6),
+                    "{centers:?}"
+                );
+                assert!(
+                    centers[0] < 9.8 && centers[centers.len() - 1] > 31.8,
+                    "{centers:?}"
+                );
+            }
             let span = response.part_hold.unwrap().longest_span_mm;
             let lines: Vec<_> = response
                 .layers
