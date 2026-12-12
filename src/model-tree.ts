@@ -756,11 +756,13 @@ export interface ModelTree {
 
 export const ROOT: NodeId = 0;
 
-export function newTree(key: string, root: ModelRoot, label: string, fingerprint: Fingerprint | null): ModelTree {
+export function newTree(key: string, root: ModelRoot, label: string, fingerprint: Fingerprint | null, description?: unknown): ModelTree {
+  // A recipe's part description is a saved root caption, separate from the pad-matching object name.
+  const name = typeof description === "string" ? description.trim().slice(0, 80) : "";
   return {
     key,
     root,
-    nodes: new Map([[ROOT, { id: ROOT, parent: null, op: null, label, fingerprint }]]),
+    nodes: new Map([[ROOT, { id: ROOT, parent: null, op: null, label, fingerprint, ...(name ? { name } : {}) }]]),
     nextId: ROOT + 1,
     current: ROOT,
     committed: ROOT,

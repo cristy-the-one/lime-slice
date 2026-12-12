@@ -1233,5 +1233,177 @@
         ]
       }
     ]
+  },
+  "kicad-diode-smd": {
+    "sha256": "25e222a34691b35d1b00e00260706a20b9dcc10a233484b79eb74d5fb5629b47",
+    "params": [
+      {
+        "name": "footprint",
+        "kind": "text",
+        "default": "",
+        "label": "Footprint",
+        "help": "Optional .kicad_mod, with 1, K or C on the left and 2 or A on the right."
+      },
+      {
+        "name": "size",
+        "kind": "choice",
+        "default": "SOD-123",
+        "label": "Package",
+        "help": "SMA, SMB and SMC are DO-214AC, AA and AB respectively. Dimensions use estimated drawing midpoints.",
+        "options": [
+          "SOD-523",
+          "SOD-323",
+          "SOD-123",
+          "SOD-123F",
+          "SMA",
+          "SMB",
+          "SMC",
+          "custom"
+        ]
+      },
+      {
+        "name": "bidirectional",
+        "kind": "toggle",
+        "default": false,
+        "label": "Bidirectional TVS",
+        "help": "Unpolarised device: omit the cathode band."
+      },
+      {
+        "name": "form",
+        "kind": "choice",
+        "default": "bent",
+        "label": "Terminal form",
+        "help": "Custom only. Bent points out, flat meets the body edge, fold returns under the body.",
+        "options": [
+          "bent",
+          "flat",
+          "fold"
+        ]
+      },
+      {
+        "name": "D",
+        "kind": "number",
+        "default": 2.675,
+        "unit": "mm",
+        "label": "Body length",
+        "source": "estimated midpoint D, Nexperia SOD123 2022-05-27 p.2",
+        "tolerance": [
+          -0.125,
+          0.125
+        ]
+      },
+      {
+        "name": "W",
+        "kind": "number",
+        "default": 1.6,
+        "unit": "mm",
+        "label": "Body width",
+        "source": "estimated midpoint W, Nexperia SOD123 2022-05-27 p.2",
+        "tolerance": [
+          -0.1,
+          0.1
+        ]
+      },
+      {
+        "name": "A",
+        "kind": "number",
+        "default": 1.15,
+        "unit": "mm",
+        "label": "Overall height",
+        "source": "estimated midpoint A, Nexperia SOD123 2022-05-27 p.2",
+        "tolerance": [
+          -0.15,
+          0.15
+        ]
+      },
+      {
+        "name": "span",
+        "kind": "number",
+        "default": 3.6,
+        "unit": "mm",
+        "label": "Tip-to-tip span",
+        "source": "estimated midpoint span, Nexperia SOD123 2022-05-27 p.2",
+        "tolerance": [
+          -0.15,
+          0.15
+        ]
+      },
+      {
+        "name": "b",
+        "kind": "number",
+        "default": 0.625,
+        "unit": "mm",
+        "label": "Terminal width",
+        "source": "estimated midpoint b, Nexperia SOD123 2022-05-27 p.2",
+        "tolerance": [
+          -0.075,
+          0.075
+        ]
+      },
+      {
+        "name": "c",
+        "kind": "number",
+        "default": 0.175,
+        "unit": "mm",
+        "label": "Metal thickness",
+        "source": "estimated midpoint c, Nexperia SOD123 2022-05-27 p.2",
+        "tolerance": [
+          -0.075,
+          0.075
+        ]
+      },
+      {
+        "name": "foot",
+        "kind": "number",
+        "default": 0.3,
+        "unit": "mm",
+        "label": "Foot length",
+        "source": "estimated midpoint foot, Nexperia SOD123 2022-05-27 p.2",
+        "tolerance": [
+          -0.15,
+          0.15
+        ]
+      },
+      {
+        "name": "stand",
+        "kind": "number",
+        "default": 0.025,
+        "unit": "mm",
+        "label": "Body standoff",
+        "estimated": true
+      },
+      {
+        "name": "shoulder",
+        "kind": "number",
+        "default": 0.575,
+        "unit": "mm",
+        "label": "Shoulder height",
+        "estimated": true
+      },
+      {
+        "name": "band_width",
+        "kind": "number",
+        "default": 0.32099999999999995,
+        "unit": "mm",
+        "label": "Band width",
+        "estimated": true
+      },
+      {
+        "name": "band_inset",
+        "kind": "number",
+        "default": 0.32099999999999995,
+        "unit": "mm",
+        "label": "Band inset from edge",
+        "estimated": true
+      },
+      {
+        "name": "band_depth",
+        "kind": "number",
+        "default": 0.02,
+        "unit": "mm",
+        "label": "Band depth",
+        "estimated": true
+      }
+    ]
   }
 }

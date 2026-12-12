@@ -574,7 +574,7 @@ export class AppRecipeCalls {
       id: named.id,
       name,
       origin: "made",
-      tree: newTree(named.key, { kind: "primitive", solid: root }, kind, null),
+      tree: newTree(named.key, { kind: "primitive", solid: root }, kind, null, args.description),
       solid,
       body: reply,
       modelPose: IDENTITY_POSE,

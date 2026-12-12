@@ -23,6 +23,7 @@
  * and the lead exit apply to every outline: no drawing prints a nominal for them. The LQFP pin-1 dot's diameter and
  * inset do too.
  */
+import { DIODE_BODY, DIODE_SMD } from "./kicad-diode.ts";
 import KICAD_RECORD from "./kicad-parts.json" with { type: "json" };
 
 export const CHIP_RC = "kicad-chip-rc";
@@ -1619,6 +1620,13 @@ export const KICAD_SOURCES: readonly ShippedSource[] = [
     version: 1,
     body: QFP_BODY,
     description: "A gull-wing quad IC on its footprint: LQFP, with or without an exposed pad, and a pin-1 dot.",
+  },
+  {
+    id: DIODE_SMD,
+    title: "Moulded diode",
+    version: 1,
+    body: DIODE_BODY,
+    description: "SOD-523, SOD-323, SOD-123, SOD-123F or SMA/SMB/SMC with a flush band at cathode 1, K or C, or an unmarked bidirectional TVS.",
   },
 ];
 

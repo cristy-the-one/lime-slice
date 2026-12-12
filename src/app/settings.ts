@@ -1,6 +1,7 @@
 import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Plus, Printer, PrinterX, RotateCw, createElement, type IconNode } from "lucide";
 import { SHEET_OBJECT_NOTE } from "../model-sheet";
 import { BOUGHT_NOT_PRINTED, BOUGHT_PRINTED, usuallyBoughtTree } from "../bought-part";
+import { ROOT } from "../model-tree";
 import { modelTrees } from "./model-trees";
 import { fx } from "./fx";
 import { assemblyClashes, assemblyView, liveAssemblies } from "./assemblies.ts";
@@ -866,8 +867,11 @@ function plateRows() {
 }
 
 /** E3. The plate's objects for Model's Inspect: name and size, as the object list says them. */
-export function plateObjectSizes(): { id: string; name: string; size: string }[] {
-  return plateRows().rows.map(({ obj, part }) => ({ id: obj.id, name: obj.name, size: boundsSize(part.bounds) }));
+export function plateObjectSizes(): { id: string; name: string; size: string; description?: string }[] {
+  return plateRows().rows.map(({ obj, part }) => {
+    const root = modelTrees.get(obj.modelTree ?? "")?.nodes.get(ROOT);
+    return { id: obj.id, name: obj.name, size: boundsSize(part.bounds), ...(root?.plugin && root.name ? { description: root.name } : {}) };
+  });
 }
 
 /** Replace only the object list, so a study link can appear without rebuilding every field. */

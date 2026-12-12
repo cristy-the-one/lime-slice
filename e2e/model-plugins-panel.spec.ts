@@ -486,3 +486,26 @@ test("built-in KiCad plugins accept a local footprint before preview", async ({ 
   await expect(readout(page)).not.toContainText("kicad_mod:");
   await expect(readout(page)).not.toContainText("(footprint");
 });
+
+test("Moulded diode can run without a footprint and clear an optional snapshot", async ({ page }) => {
+  await pluginProject(page, { before: both });
+  await openPanel(page);
+  await card(page).locator('.pp-pick[data-key="library:kicad-diode-smd"]').click();
+  const panel = card(page);
+  const size = panel.getByLabel("Package", { exact: true });
+  await expect(size).toHaveValue("SOD-123");
+  await expect(panel.getByLabel("Body length")).toHaveCount(0);
+  await size.selectOption("custom");
+  await panel.getByLabel("Body length").fill("3.1");
+  await size.selectOption("SMB");
+  await expect(panel.getByLabel("Body length")).toHaveCount(0);
+  await expect(panel.locator("#modelPluginsPreview")).toBeEnabled();
+  await panel.getByLabel("Choose KiCad footprint").setInputFiles({
+    name: "D_Lime_CA.kicad_mod", mimeType: "text/plain",
+    buffer: Buffer.from('(footprint "D_Lime_CA" (layer "F.Cu") (attr smd) (pad "C" smd rect (at -1.7 0) (size 0.8 0.85) (layers "F.Cu")) (pad "A" smd rect (at 1.7 0) (size 0.8 0.85) (layers "F.Cu")))'),
+  });
+  await expect(panel.locator(".mh-plugin-name").filter({ hasText: "D_Lime_CA" })).toBeVisible();
+  await panel.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(panel.getByText("Footprint (optional)", { exact: true })).toBeVisible();
+  await expect(panel.locator("#modelPluginsPreview")).toBeEnabled();
+});
