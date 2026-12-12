@@ -570,7 +570,12 @@ test("@perf an 8×8 pole drag with Zebra on draws at 60 fps and commits fast", a
   await page.locator("#modelFeatureMenu [data-tool=sculpt]").click();
   await page.locator("#modelNurbsNew").click();
   await expect(page.locator("#modelNurbsOverlay [data-nurbs-iu]")).toHaveCount(64);
-  await page.locator('#modelNurbsOverlay [data-nurbs-iu="3"][data-nurbs-iv="3"]').click();
+  // The axis is already visible at the old pole. Wait for the overlay to
+  // project the selected handle before reading the axis coordinates.
+  const interior = page.locator('#modelNurbsOverlay [data-nurbs-iu="3"][data-nurbs-iv="3"]');
+  await interior.focus();
+  await page.keyboard.press("Enter");
+  await expect(interior).toHaveAttribute("aria-pressed", "true");
   const axis = page.locator("#modelNurbsOverlay [data-cv-axis=z]");
   await expect(axis).toBeVisible();
   const box = (await axis.boundingBox())!;
