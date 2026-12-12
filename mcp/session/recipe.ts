@@ -48,7 +48,8 @@ import { autosavePath } from "../autosave.ts";
 import { readFile } from "node:fs/promises";
 import { environmentOf, proofData, proofText, startContext, type RunProof } from "./run-proof.ts";
 import { recipeFootprint, type RunFootprint } from "./kicad.ts";
-import { footprintChanged, type FootprintsRead } from "../../src/recipe/footprint.ts";
+import { optionalFootprint } from "../../src/plugins/kicad-parts.ts";
+import { FOOTPRINT_NONE, footprintChanged, type FootprintsRead } from "../../src/recipe/footprint.ts";
 import { addSink, ensureMeshes, kernelRow, newSink, newTap, skipsMesh, splitOf, type KernelSink } from "./mesh-end.ts";
 
 /**
@@ -868,7 +869,13 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     if (out.reason) out.reason = out.reason.replace(`at line ${out.line}`, `at ${lineText(map, out.line)}`);
     out.line = locate(map, out.line).line;
   }
-  const refused = out.refused.map((row) => ({ ...row, ...locate(map, row.line) }));
+  // An optional family handles the missing-input reply itself. Omit only that probe from
+  // both the user report and lesson harvesting. Bad files and required reads still count.
+  const family = plugin ?? rerun?.stored.plugin;
+  const optional = family && optionalFootprint(family.id, family.sha256);
+  const refused = out.refused
+    .filter(row => !(optional && row.tool === "footprint" && row.reason === FOOTPRINT_NONE))
+    .map((row) => ({ ...row, ...locate(map, row.line) }));
   const totalCallsMs = [...timings.values()].reduce((sum, row) => sum + row.ms, 0);
   const profile = input.profile === true && tap ? {
     // The program that ran: lust's optimised build (zig cc, mcp/recipe-opt.ts) or tinycc's.

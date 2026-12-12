@@ -19,7 +19,7 @@ import { closeModelCard, modelCardOpen, openModelCard } from "./model-chrome";
 import { FOOTPRINT_MAX_BYTES, readFootprint } from "../kicad-footprint";
 import { EMBEDDED_FOOTPRINT } from "../recipe/footprint";
 import { DIODE_SMD } from "../plugins/kicad-diode";
-import { KICAD_SOURCES } from "../plugins/kicad-parts";
+import { KICAD_SOURCES, optionalFootprint } from "../plugins/kicad-parts";
 import { pushToast } from "./toasts";
 import { askSheet, confirmSheet } from "./ask-sheet";
 import { blockedTip } from "../sketch/reasons";
@@ -668,7 +668,7 @@ function runnable(plugin: PanelPlugin): string | null {
   if (plugin.file.target === "object" && !host?.partName()) return REASON.needsPart;
   if (usesFootprintPicker(plugin)) {
     const file = String(values.get("footprint") ?? "");
-    if (!file.startsWith(EMBEDDED_FOOTPRINT) && (file || plugin.file.plugin !== DIODE_SMD)) return "Choose a .kicad_mod footprint first.";
+    if (!file.startsWith(EMBEDDED_FOOTPRINT) && (file || !optionalFootprint(plugin.file.plugin))) return "Choose a .kicad_mod footprint first.";
   }
   const problem = formProblem(plugin.file.params, Object.fromEntries(values));
   if (problem) return problem;
@@ -713,7 +713,7 @@ function field(param: PluginParamInfo, editable: boolean): HTMLElement {
     const input = Object.assign(document.createElement("input"), { type: "file", accept: ".kicad_mod", disabled: ro });
     input.setAttribute("aria-label", "Choose KiCad footprint");
     input.className = "mh-plugin-control mh-footprint-file";
-    const optional = current()?.file.plugin === DIODE_SMD;
+    const optional = optionalFootprint(current()!.file.plugin);
     row.dataset.tip = optional ? "Optional. Without a file, pad fit and polarity cannot be checked." : "Choose a .kicad_mod file. A copy is saved with the part for offline rebuilds.";
     if (optional) name.textContent = "Footprint (optional)";
     if (typeof value === "string" && value.startsWith(EMBEDDED_FOOTPRINT)) {
