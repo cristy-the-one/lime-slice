@@ -262,6 +262,22 @@ try {
     JSON.stringify({ task: planDone.result?.result, wait: planWait.result }).slice(0, 800),
   );
 
+  // The main and private plates both have job_1. Only the task UUID comes back on tasks/get, and the
+  // version negotiated at initialize applies even when this message carries only the capability.
+  const caps = { "io.modelcontextprotocol/clientCapabilities": { extensions: { [TASKS]: {} } } };
+  const { session } = await tool(tasks, "call", { tool: "session_open" }, caps);
+  const privatePlan = await callRaw(tasks, "call", { session, tool: "ribs_plan", args: { wall: { faces: [0] } } }, caps);
+  const privateTask = privatePlan.result?.taskId ?? "";
+  const privateDone = privateTask ? await pollTask(tasks, privateTask, caps) : {};
+  check("a private session's native task stays reachable by UUID", typeof session === "string" && privateTask !== planTask
+    && privateDone.result?.status === "completed" && nestedJob(privateDone) === "job_1", JSON.stringify(privateDone).slice(0, 400));
+  await tool(tasks, "session_close", { session }, caps);
+  const goneId = tasks.id();
+  tasks.send(rpc(goneId, "tasks/get", { taskId: privateTask, _meta: caps }));
+  const gone = await untilId(tasks, goneId);
+  check("closing the private session forgets its task alone", gone.error?.code === -32602
+    && (await pollTask(tasks, planTask, caps)).result?.status === "completed");
+
   const made = await tool(tasks, "solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 }, taskMeta);
   const object = String(made.object ?? "");
   check("solid_new answers directly", made.ok === true && object !== "", JSON.stringify(made).slice(0, 300));

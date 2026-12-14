@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildRecipe, builtText, DEFAULT_LIMITS, lfOnly, MARK_UNREAD_FN, RECIPE_MEMORY_BYTES, runRecipe, type BuildResult, type RecipeCompile, type RecipeCall, type RecipeLimits, type RecipeSpawn, type RunOutcome } from "../src/recipe/host.ts";
 import { crateApiOf, type ApiLevel } from "../src/recipe/api-level.ts";
-import { workspaceRoot } from "./workspace.ts";
+import { inputRoot, workspaceRoot } from "./workspace.ts";
 import { refuse } from "./refusals.ts";
 import { builtWith, daemonEnvTag, distrustRunning, dropUntrusted, optBuild, withEnv } from "./recipe-opt.ts";
 import { rootState, sharedRoot, slotDir, sweepStaleRootsOnce, writeWhole, type RootState } from "./recipe-root.ts";
@@ -530,6 +530,7 @@ const DATA_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$
 
 /** A regular file under `root`, by its real path, or null when it is missing or leaves the root. */
 function fileUnder(root: string, rel: string): string | null {
+  root = inputRoot(root, rel);
   const full = resolve(root, rel);
   let real: string;
   try {

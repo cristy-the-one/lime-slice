@@ -5,10 +5,11 @@ import { randomUUID } from "node:crypto";
 import { writeSync } from "node:fs";
 
 import { AREA_NAMES, AREAS } from "./catalog.ts";
+import type { ClientSessions } from "./client-sessions.ts";
 import { GROUP_NAMES } from "./groups.ts";
 import { GUIDES } from "./guides.ts";
 import { imagesOf } from "./inline.ts";
-import { annotationsFor, listedTools } from "./schema.ts";
+import { annotationsFor, listedTools, validateTool } from "./schema.ts";
 import type { CallMeta, Session } from "./session.ts";
 import { getSkill, listSkills, readSkillFile, readSkillResource, SKILLS_EXTENSION } from "./skills.ts";
 import { appVersion } from "./version.ts";
@@ -458,7 +459,7 @@ function pingReply(session: Session, message: RpcMessage): Record<string, unknow
   return result(id, {});
 }
 
-export async function handleRpc(session: Session, message: RpcMessage, meta?: CallMeta): Promise<Record<string, unknown> | null> {
+export async function handleRpc(session: Session, message: RpcMessage, meta?: CallMeta, clients?: ClientSessions): Promise<Record<string, unknown> | null> {
   const id = message.id ?? null;
   const method = message.method ?? "";
   const params = message.params ?? {};
@@ -476,6 +477,11 @@ export async function handleRpc(session: Session, message: RpcMessage, meta?: Ca
   if (metaVersion !== undefined && !supportedVersion(metaVersion)) return unsupportedVersion(id, metaVersion);
   if (metaVersion === MODERN_VERSION) modernClients.add(session);
   const modern = (metaVersion ?? negotiatedVersion.get(session)) === MODERN_VERSION;
+  // A worker didn't see this connection's initialize. Keep a negotiated revision for tasks as well as tools.
+  const forWorker = (fields: Record<string, unknown>): RpcMessage => {
+    if (modern && !metaVersion) fields = { ...fields, _meta: { ...metaFields, [META_PROTOCOL]: MODERN_VERSION } };
+    return { ...message, params: fields };
+  };
   try {
     if (method === "initialize") {
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
@@ -495,6 +501,8 @@ export async function handleRpc(session: Session, message: RpcMessage, meta?: Ca
     }
     if (method === "ping") return pingReply(session, message);
     if (method === "tasks/get" || method === "tasks/update" || method === "tasks/cancel") {
+      const owner = clients?.taskOwner(params.taskId);
+      if (clients && owner) return await clients.forward(owner, forWorker(params), meta);
       return await taskMethod(session, id, method, params, metaFields, modern);
     }
     if (method === "server/discover") {
@@ -521,6 +529,24 @@ export async function handleRpc(session: Session, message: RpcMessage, meta?: Ca
       const name = String(params.name ?? "");
       const args = params.arguments ?? {};
       try {
+        const tool = namedTool(name, args);
+        const wrapper = name === "call" ? args as { session?: string; args?: unknown } : undefined;
+        const lifecycle = tool === "session_open" || tool === "session_close";
+        if (wrapper?.session !== undefined || lifecycle) {
+          if (!clients) throw new Error("Open and close sessions on the main MCP connection.");
+          const invalid = wrapper && validateTool("call", args);
+          if (invalid) throw new Error(invalid);
+          if (wrapper?.session !== undefined) {
+            if (lifecycle) throw new Error("Manage sessions on the main connection. Put the session to close in args.session.");
+            const { session: target, ...inner } = wrapper;
+            return await clients.forward(target, forWorker({ ...params, arguments: inner }), meta);
+          }
+          const input = wrapper ? wrapper.args ?? {} : args;
+          const problem = validateTool(tool, input);
+          if (problem) throw new Error(problem);
+          const reply = tool === "session_open" ? await clients.open(meta?.signal) : await clients.close((input as { session: string }).session);
+          return result(id, toolReply(reply));
+        }
         const value = await session.call(name, args, meta);
         if (declaresTasks(metaFields, modern)) {
           const job = jobAnswer(session, name, args, value);
@@ -647,7 +673,7 @@ export function nextProgress(last: number, reported: number | null): number {
   return last + (1 - last) * 0.02;
 }
 
-export function serve(session: Session, input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): void {
+export function serve(session: Session, input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout, clients?: ClientSessions): void {
   const inflight = new Map<number | string, AbortController>();
   const earlyCancel = new Set<number | string>();
   let buffer = Buffer.alloc(0);
@@ -709,7 +735,7 @@ export function serve(session: Session, input: NodeJS.ReadableStream = process.s
       if (beat) clearInterval(beat);
       if (token !== undefined) sent.delete(token);
     };
-    void handleRpc(session, message, { progressToken: token, signal: controller.signal }).then((reply) => {
+    void handleRpc(session, message, { progressToken: token, signal: controller.signal }, clients).then((reply) => {
       done();
       if (reply) send(reply);
     }).catch((err: unknown) => {

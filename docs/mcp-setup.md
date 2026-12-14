@@ -65,6 +65,28 @@ The setup is the same. Only the paths differ:
 
 Paths use forward slashes. Set `LIME_MCP_WORKSPACE` the same way. Recipes on Linux need the C headers of `libc6-dev`: the `.deb` installs it, and an AppImage user runs `sudo apt install libc6-dev`. Both macOS apps ship lust, so recipes run there as on Linux and Windows.
 
+### Parallel agents
+
+**When agents share one MCP connection**, each agent opens its own plate with `call {tool:"session_open"}`. Keep the returned `session` and `workspace`. Put that session on every subsequent `call`, including reads, plans, waits and cancellations. A call without a session still uses the default plate.
+
+For example, two agents can run the following sequence concurrently. Replace `<id>` with each agent's own session and use its own recipe path.
+
+```text
+call {tool:"session_open"}
+call {session:"<id>", tool:"recipe_run", args:{path:"parts/switch.rs", name:"part"}}
+call {session:"<id>", tool:"export", args:{scope:"plate-assembled", format:"step", name:"part.step"}}
+call {session:"<id>", tool:"project_save", args:{name:"part.lime"}}
+call {tool:"session_close", args:{session:"<id>"}}
+```
+
+If a call returns a running job, use `call {session:"<id>", tool:"slice_wait", args:{job:"job_1"}}` with its job handle until it finishes. A whole plan goes in `call {session:"<id>", tool:"plan_run", args:{steps:[...]}}`. Steps inherit the session.
+
+**When each agent starts its own MCP process**, set `LIME_MCP_ISOLATED=1` in the server's environment for those clients. Each gets a private default plate automatically and can use the usual tool calls. Read `session_info.workspace` to find its files.
+
+With either method, set `LIME_MCP_WORKSPACE` to the common project folder. Each private session writes to a new `lime-session-*` subfolder. It looks for inputs such as recipes, plans, data and KiCad footprints in its own folder first, then the common folder. Give shared inputs distinct paths or put each agent's sources in its private folder. Both agents can use `obj_1`, the same draft name and the same export filename. Use the returned absolute paths to collect the results.
+
+Private sessions run headless. Only the default non-isolated session can mirror to Tandem or use `app_open`. To review a result, save a project and open its returned path there. Closing a private session keeps its files and releases the workers. A handle lasts for one connection. After a reconnect, open a fresh session and use `project_open` on a saved file. The default limit is eight private sessions per connection. Set `LIME_MCP_MAX_SESSIONS` to a positive integer to change it.
+
 ### What it does
 
 The server drives the same plate, settings, paint, and Model operations the window commits. The builders are shared (`src/modeling`, `src/model-request`): extrude, revolve, loft, sweep, shell, push/pull (`faceExtrude`, `moveFaces`), holes, fillet, chamfer, split, scale, boolean, pocket, boss, texture, pattern, mirror, text, array, and ribs, plus history edit, parameters, and STEP export. An LLM session therefore builds the same solids and the same G-code. The interactive sketch and its constraint solver stay in the window. The server takes numeric profiles and the feature operations, not pointer drags. There is no send-to-printer tool. `render_view` and `layer_image` give the client a picture of the solid or a layer.
