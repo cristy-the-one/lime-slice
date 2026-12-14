@@ -11,7 +11,9 @@ import { serve } from "./protocol.ts";
 import { Session } from "./session.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-if (PRIVATE_SESSION) privateWorkspace();
+// A worker creates its directory in the open request so the client sees any filesystem error.
+const worker = PRIVATE_SESSION && process.send !== undefined && process.argv[2] === "--session-worker";
+if (PRIVATE_SESSION && !worker) privateWorkspace();
 const engine = process.env.LIME_MCP_FAKE === "1" ? fakeEngine() : loadEngineWorker(root);
 const session = new Session(engine);
 
@@ -25,7 +27,7 @@ process.on("uncaughtException", (err) => {
   session.flushAutosave();
 });
 
-if (process.send && process.argv[2] === "--session-worker") {
+if (worker) {
   servePrivate(session);
 } else {
   const clients = new ClientSessions(new URL(import.meta.url), session);

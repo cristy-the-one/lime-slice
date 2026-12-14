@@ -1,9 +1,9 @@
 /** Two agents using the same stdio connection. Exercise the four-tool discovery interface through the MCP SDK. */
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -13,6 +13,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const server = process.env.LIME_MCP_SERVER || join(root, "mcp", "server.ts");
 const real = process.argv.includes("--occt");
 const workspace = mkdtempSync(join(tmpdir(), "lime-parallel-"));
+const sessionsDir = join(realpathSync(workspace), "sessions");
 let visits = 0;
 const desktop = createServer((req, res) => {
   visits++;
@@ -77,6 +78,36 @@ async function open() {
   return reply.session;
 }
 
+async function emptySessions() {
+  const elsewhere = mkdtempSync(join(workspace, "elsewhere-"));
+  symlinkSync(elsewhere, sessionsDir, "junction");
+  await assert.rejects(open, /sessions folder/i);
+  assert.deepEqual(readdirSync(elsewhere), []);
+  unlinkSync(sessionsDir);
+
+  const empty = await call("session_open");
+  assert.equal(dirname(String(empty.workspace)), sessionsDir);
+  assert.ok(existsSync(String(empty.workspace)));
+  const closed = await call("session_close", { session: empty.session });
+  assert.equal(closed.ok, true);
+  assert.deepEqual(closed.files, []);
+  assert.ok(!existsSync(String(empty.workspace)), "close removes the empty directory before replying");
+
+  const standalone = new Client({ name: "standalone", version: "1" });
+  let dir: string;
+  try {
+    await standalone.connect(transport(true));
+    const info = await standalone.callTool({ name: "session_info", arguments: {} });
+    dir = (JSON.parse((info.content as { text: string }[])[0]!.text) as { workspace: string }).workspace;
+    assert.equal(dirname(dir), sessionsDir);
+    assert.ok(existsSync(dir));
+  } finally {
+    await standalone.close();
+  }
+  assert.ok(!existsSync(dir), "disconnect removes an unused standalone directory");
+  console.log("Private sessions refuse a linked parent and remove empty directories on close and disconnect.");
+}
+
 // Hosts that launch a server per agent can use ordinary direct tools with automatic isolation.
 async function separateClients() {
   const agents = ["Diode", "Switch"].map((name) => new Client({ name, version: "1" }));
@@ -92,7 +123,7 @@ async function separateClients() {
         return JSON.parse(text) as Record<string, unknown>;
       };
       const info = await direct("session_info");
-      assert.notEqual(info.workspace, workspace);
+      assert.equal(dirname(String(info.workspace)), sessionsDir);
       dirs.push(String(info.workspace));
       assert.equal((await direct("solid_new", { primitive: "box", dx: 4, dy: 2, dz: 1 })).object, "obj_1");
       const file = await direct("project_save", { name: "same" });
@@ -133,8 +164,13 @@ fn main() {
     let ran = await call("recipe_run", { path: session === a ? join(workspace, path) : path, name: "switch" }, session);
     for (let poll = 0; ran.status === "running" && poll < 10; poll++) ran = await call("slice_wait", { job: ran.job }, session);
     assert.ok(ran.ok && (ran.kicad as { passed: boolean })?.passed, JSON.stringify(ran).slice(0, 1000));
-    const out = await call("export", { scope: "assembly", object: "Case", format: "step", name: "switch.step" }, session);
+    const name = "kicad-test/ZBOE.3dshapes/switch.step";
+    const out = await call("export", { scope: "assembly", object: "Case", format: "step", name }, session);
     assert.ok(out.ok && existsSync(String(out.path)), JSON.stringify(out));
+    const closed = await call("session_close", { session });
+    assert.equal(out.path, join(String(closed.workspace), name));
+    assert.ok((closed.files as string[]).includes(String(out.path)));
+    assert.ok(!existsSync(join(workspace, name)));
     return String(out.path);
   };
   const paths = await Promise.all([run(a, 2), run(b, 4)]);
@@ -151,6 +187,7 @@ fn main() {
 
 try {
   await client.connect(transport());
+  if (!real) await emptySessions();
   const [a, b] = await Promise.all([open(), open()]);
   assert.notEqual(a, b);
   await assert.rejects(open, /2 private sessions/);
@@ -175,8 +212,13 @@ try {
   if (!real) await concurrentJobs(a, b);
   const names = async (session?: string) => ((await call("plate_list", {}, session)).objects as { name: string }[]).map((obj) => obj.name);
   assert.deepEqual(await Promise.all([names(a), names(b), names()]), [["Diode"], ["Switch"], []]);
-  assert.equal((await call("session_close", { session: a })).ok, true);
-  assert.ok(readdirSync(left!).some((file) => /^autosave-\d+\.lime$/.test(file)));
+  // A directory link in one agent's workspace must not bring the other agent's files into the reply.
+  symlinkSync(right!, join(left!, "other"), "junction");
+  const closed = await call("session_close", { session: a });
+  assert.equal(closed.ok, true);
+  const autosave = readdirSync(left!).find((file) => /^autosave-\d+\.lime$/.test(file));
+  assert.ok(autosave);
+  assert.deepEqual(closed.files, [join(left!, autosave), join(left!, "part.lime")]);
   assert.ok(existsSync(join(left!, "part.lime")));
   await assert.rejects(() => box(a, "Stale"), /session/i);
   await assert.rejects(() => box("missing", "Typo"), /session/i);

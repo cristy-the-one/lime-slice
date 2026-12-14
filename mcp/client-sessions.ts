@@ -10,7 +10,7 @@ import { delimiter, join } from "node:path";
 import { extraLibraries, pluginsDir } from "./plugins.ts";
 import { handleRpc, type RpcMessage } from "./protocol.ts";
 import type { CallMeta, Session } from "./session.ts";
-import { createPrivateWorkspace } from "./workspace.ts";
+import { closePrivateWorkspace, createPrivateWorkspace } from "./workspace.ts";
 
 type Reply = Record<string, unknown>;
 type Request = { kind: "open" | "close" } | { kind: "rpc"; message: RpcMessage; clientName?: string; token?: string | number };
@@ -27,6 +27,8 @@ const childEnv = { ...process.env, LIME_MCP_ISOLATED: "1" };
 /** Once, at startup in the private process. Never switch directories or environment around an asynchronous call. */
 export function privateWorkspace(): void {
   const dir = createPrivateWorkspace();
+  // Covers an isolated stdio process, a lost connection and a cancelled session_open.
+  process.once("exit", () => closePrivateWorkspace());
   // Keep the existing libraries available for reading. A recipe's keep, its presets and lessons write here only.
   process.env.LIME_PLUGINS_EXTRA = [pluginsDir(), ...extraLibraries().map((row) => row.dir)].join(delimiter);
   process.env.LIME_PLUGINS_DIR = join(dir, "plugins");
@@ -159,6 +161,12 @@ export class ClientSessions {
 /** Only the forked process runs this. Reuse the normal RPC path for validation, inline images and native tasks. */
 export function servePrivate(session: Session): void {
   const active = new Map<number, { controller: AbortController; done: ReturnType<typeof handleRpc> }>();
+  let workspace = "";
+  const finish = async (listFiles: boolean) => {
+    session.flushAutosave();
+    await session.autosaveSettled();
+    return closePrivateWorkspace(listFiles);
+  };
   const send = (data: Outgoing) => { if (process.connected) process.send?.(data); };
   session.onProgress = (job, fraction, stage, token) => {
     if (token !== undefined) send({ progress: [job, fraction, stage, token] });
@@ -179,16 +187,14 @@ export function servePrivate(session: Session): void {
       } finally {
         active.delete(seq);
       }
+    } else if (request.kind === "open") {
+      privateWorkspace();
+      workspace = process.env.LIME_MCP_WORKSPACE ?? "";
+      send({ seq, reply: { ok: true, workspace } });
+    } else if (session.inflight || session.running || session.workJobs.some((job) => !job.done)) {
+      send({ seq, reply: { ok: false, code: "job-running", reason: "Wait for or cancel this session's work before closing it." } });
     } else {
-      if (request.kind === "close") {
-        if (session.inflight || session.running || session.workJobs.some((job) => !job.done)) {
-          send({ seq, reply: { ok: false, code: "job-running", reason: "Wait for or cancel this session's work before closing it." } });
-          return;
-        }
-        session.flushAutosave();
-        await session.autosaveSettled();
-      }
-      send({ seq, reply: { ok: true, workspace: process.env.LIME_MCP_WORKSPACE ?? "" } });
+      send({ seq, reply: { ok: true, workspace, files: await finish(true) } });
     }
   };
   process.on("message", (request: Incoming) => {
@@ -202,8 +208,7 @@ export function servePrivate(session: Session): void {
     const jobs = session.workJobs.filter((job) => !job.done);
     for (const job of jobs) job.stop.abort();
     await Promise.allSettled(jobs.map((job) => job.settled));
-    session.flushAutosave();
-    await session.autosaveSettled();
+    await finish(false);
   };
   process.once("disconnect", () => { void shutdown().finally(() => process.exit(0)); });
 }
