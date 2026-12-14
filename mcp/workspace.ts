@@ -1,21 +1,48 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import { mkdir, stat as statFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ProtocolError } from "./engine.ts";
+import { filesUnder } from "./files.ts";
 
 const MESH_EXT = new Set([".stl", ".3mf", ".step", ".stp", ".skp"]);
 
 // Private processes write exclusively in a fresh subdirectory, but can run the caller's existing scripts and plans.
 // The original directory is never a fallback for resolveWrite, plugin writes or autosave recovery.
 let sharedInputs: string | null = null;
+let privateDir: string | undefined;
 
 export function createPrivateWorkspace(): string {
   sharedInputs = workspaceRoot();
-  const dir = mkdtempSync(join(sharedInputs ?? tmpdir(), "lime-session-"));
-  if (sharedInputs) process.env.LIME_MCP_WORKSPACE = dir;
-  return dir;
+  const parent = sharedInputs ? join(sharedInputs, "sessions") : realpathSync(tmpdir());
+  if (sharedInputs) {
+    mkdirSync(parent, { recursive: true });
+    if (!lstatSync(parent).isDirectory()) throw new ProtocolError("The workspace's sessions folder is a link. Choose a workspace with a regular sessions directory.");
+  }
+  privateDir = mkdtempSync(join(parent, "lime-session-"));
+  if (sharedInputs) process.env.LIME_MCP_WORKSPACE = privateDir;
+  return privateDir;
+}
+
+/** Once after autosave. Only rmdir the directory this process created, never its contents or the shared parent. */
+export function closePrivateWorkspace(listFiles = false): string[] {
+  const dir = privateDir;
+  privateDir = undefined;
+  if (!dir) return [];
+  try {
+    // The operator may have moved the directory or replaced it with a link during the session.
+    if (relative(dir, realpathSync(dir)) !== "") return [];
+  } catch {
+    return [];
+  }
+  try {
+    rmdirSync(dir);
+    return [];
+  } catch {
+    // A nonempty directory stays. Disconnects have no caller to collect a file list.
+    return listFiles ? filesUnder(dir).sort() : [];
+  }
 }
 
 /** For a workspace input, prefer a private file (including the session's own exports) over a shared one. */

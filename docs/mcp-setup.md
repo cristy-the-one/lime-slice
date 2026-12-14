@@ -83,9 +83,13 @@ If a call returns a running job, use `call {session:"<id>", tool:"slice_wait", a
 
 **When each agent starts its own MCP process**, set `LIME_MCP_ISOLATED=1` in the server's environment for those clients. Each gets a private default plate automatically and can use the usual tool calls. Read `session_info.workspace` to find its files.
 
-With either method, set `LIME_MCP_WORKSPACE` to the common project folder. Each private session writes to a new `lime-session-*` subfolder. It looks for inputs such as recipes, plans, data and KiCad footprints in its own folder first, then the common folder. Give shared inputs distinct paths or put each agent's sources in its private folder. Both agents can use `obj_1`, the same draft name and the same export filename. Use the returned absolute paths to collect the results.
+With either method, set `LIME_MCP_WORKSPACE` to the common project folder. Each private session writes to a new `sessions/lime-session-*` subfolder. It looks for inputs such as recipes, plans, data and KiCad footprints in its own folder first, then the common folder. Give shared inputs distinct paths or put each agent's sources in its private folder. Both agents can use `obj_1`, the same draft name and the same export filename.
 
-Private sessions run headless. Only the default non-isolated session can mirror to Tandem or use `app_open`. To review a result, save a project and open its returned path there. Closing a private session keeps its files and releases the workers. A handle lasts for one connection. After a reconnect, open a fresh session and use `project_open` on a saved file. The default limit is eight private sessions per connection. Set `LIME_MCP_MAX_SESSIONS` to a positive integer to change it.
+**Collecting files.** If the private workspace is `sessions/lime-session-x7Qr2L`, exporting `kicad-test/ZBOE.3dshapes/X.step` writes `sessions/lime-session-x7Qr2L/kicad-test/ZBOE.3dshapes/X.step` under the common folder. Use the export's absolute `path` or the `workspace` returned by `session_open`. The folder suffix is independent of the session handle.
+
+Closing a private session releases its workers and removes its folder only if empty. The `session_close` reply lists the absolute paths of regular files left in that folder under `files`, including nested exports and autosaves. It skips links and shared inputs. A handle lasts for one connection. After a reconnect, open a fresh session and use `project_open` on a saved file.
+
+Private sessions run headless. Only the default non-isolated session can mirror to Tandem or use `app_open`. To review a result, save a project and open its returned path there. The default limit is eight private sessions per connection. Each active session can load its own Open CASCADE workers. Set `LIME_MCP_MAX_SESSIONS=4` for a lower memory budget, or choose another positive integer.
 
 ### What it does
 

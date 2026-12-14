@@ -10,6 +10,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { filesUnder } from "./files.ts";
+
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 /** SEP-2640 §Limits: hosts must support up to 512 entries and 16 MiB per skill; servers should not exceed them. */
 export const MAX_RESOURCES_PER_SKILL = 512;
@@ -105,23 +107,6 @@ function validateFrontmatter(raw: Record<string, unknown> | null, dirName: strin
 
 function sha256(bytes: Buffer): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-}
-
-function filesUnder(dir: string): string[] {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const found: string[] = [];
-  for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) found.push(...filesUnder(path));
-    else if (entry.isFile()) found.push(path);
-  }
-  return found;
 }
 
 /** Recursively discovers every directory under `root` containing a regular `SKILL.md` file. */

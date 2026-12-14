@@ -1540,7 +1540,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "session_close",
-    description: "Release a private session after saving or exporting. Keeps its files and refuses while work is running. Use the session returned by session_open.",
+    description: "Release the private session returned by session_open. Refuses while work is running. Returns workspace and files (absolute paths, including autosaves). Keeps all files and removes an empty session directory.",
     inputSchema: { type: "object", additionalProperties: false, required: ["session"], properties: { session: { type: "string", minLength: 1, description: "The private session to close." } } },
   },
   {
