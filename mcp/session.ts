@@ -48,7 +48,7 @@ import type { Assembly } from "../src/assembly.ts";
 import type { BearingUnwrapState } from "../src/pose-bearings.ts";
 import { ExprError, resolveNumbers, resolveTexts, substituteNames } from "../src/modeling/expr.ts";
 import { textsNeedingFonts, UserFontShelf } from "../src/modeling/user-fonts.ts";
-import { type CallMeta, DETACHABLE, type Job, LONG_CALLS, type PickRow, type PlateObject, type PlateSnap, type Recipe, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT, type WorkJob, changedValues, changesPlate, domainRefusal, edgePicksAsTyped, shownName, startsAsJob, stlFileName, withPicks } from "./session/shared.ts";
+import { type CallMeta, DETACHABLE, type Job, LONG_CALLS, type PickRow, type PlateObject, type PlateSnap, type Recipe, type RustRecipe, type ToolHandler, UNKNOWN_OBJECT, WHILE_BUSY, type WorkJob, changedValues, changesPlate, domainRefusal, edgePicksAsTyped, shownName, startsAsJob, stlFileName, withPicks } from "./session/shared.ts";
 import { workMethods } from "./session/work.ts";
 import { recipeMethods, recipeHandlers } from "./session/recipe.ts";
 import { pluginMethods, pluginHandlers } from "./session/plugin.ts";
@@ -87,6 +87,14 @@ export type { CallMeta, PlateObject, RustRecipe, Recipe } from "./session/shared
 
 /** The tools whose `commit: true` runs model_commit after them, in the same call. model_build commits by default. */
 const COMMIT_AFTER = new Set(["model_apply", "model_apply_batch"]);
+
+/** A plan or script owns the plate until it answers or becomes a job. Includes checks on save and animated exports. */
+function runsScript(tool: string, args: unknown): boolean {
+  const fields = args as Record<string, unknown> | null;
+  if (tool === "plugin" || tool === "nugget") return fields?.action === "save";
+  if (tool === "pose_export" || tool === "export") return fields?.animation !== undefined || fields?.frame !== undefined;
+  return tool === "plan_run" || tool === "recipe_run" || tool === "pose_animate";
+}
 
 const HANDLERS: Record<string, ToolHandler> = {
   ...recipeHandlers,
@@ -310,6 +318,8 @@ export class Session {
   /** A new plate or another project was opened since the last write: that write first keeps a file of the old project. */
   autosaveShelf = false;
   inflight = 0;
+  private foregroundScript = "";
+  private foregroundCalls = 0;
   /** The progress token and cancel signal of the call each piece of work belongs to. */
   readonly callContext = new AsyncLocalStorage<CallMeta>();
   /** --- I8. The faces each call's selectors resolved to, for its reply and its refusal. */
@@ -341,20 +351,28 @@ export class Session {
       });
     }
     await this.startupScan;
-    if (name === "call") {
-      // call {tool, args}: any tool, for a client that only calls the tools in its list (docs/plan-mcp-discovery.md D3).
-      // It runs as a direct call would, but never opens a group, so the client's tool list does not change.
-      const inner = unwrapCall(args);
-      const busy = this.busyRefusal(inner.tool);
-      if (busy) return Promise.resolve(busy);
-      if (inner.tool === "plan_run") return this.planRun(inner.args, meta);
-      return this.runOpenCall(inner.tool, inner.args, meta, false);
+    // A wrapped call never opens a tool group. Both forms take the same guard, before a build or the first
+    // plan step can yield. Once the call detaches busyRefusal takes over. Nested steps run under their caller.
+    const wrapped = name === "call";
+    const input = wrapped ? unwrapCall(args) : { tool: name, args };
+    const { tool } = input;
+    if (!toolByName(tool)) throw new ProtocolError(unknownTool(tool));
+    const busy = this.busyRefusal(tool);
+    if (busy) return busy;
+    const guarded = !WHILE_BUSY.has(tool);
+    const script = runsScript(tool, input.args);
+    if (guarded && (this.foregroundScript || (script && this.foregroundCalls))) {
+      return refuse("job-running", `${this.foregroundScript || "Another call"} is using this plate. Wait for it to finish or use session_open for parallel work.`);
     }
-    if (!toolByName(name)) throw new ProtocolError(unknownTool(name));
-    const busy = this.busyRefusal(name);
-    if (busy) return Promise.resolve(busy);
-    if (name === "plan_run") return this.planRun(args, meta);
-    return this.runCall(name, args, meta, false);
+    if (guarded) this.foregroundCalls++;
+    if (script) this.foregroundScript = tool;
+    try {
+      if (tool === "plan_run") return await this.planRun(input.args, meta);
+      return await (wrapped ? this.runOpenCall(tool, input.args, meta, false) : this.runCall(tool, input.args, meta, false));
+    } finally {
+      if (guarded) this.foregroundCalls--;
+      if (script) this.foregroundScript = "";
+    }
   }
 
   /**
@@ -399,6 +417,7 @@ export class Session {
   }
 
   runOpenCall(name: string, args: unknown, meta: CallMeta | undefined, inPlan: boolean, nested = false): Promise<Record<string, unknown>> {
+    if (name === "session_open" || name === "session_close") throw new ProtocolError(`${name} must be a separate MCP call outside a plan or recipe.`);
     // --- docs/plan-kicad-parts.md D8. A boolean typed new is placed by centre or corner; origin, which means a box's
     // corner but a sphere's centre, is refused here and kept wherever it is stored (a build's own ops, a patch, a recipe
     // run, which judges its own by the API it declares).
@@ -1175,6 +1194,7 @@ function meshCost(mesh: ShownMesh): number {
 function unwrapCall(args: unknown): { tool: string; args: Record<string, unknown> } {
   const problem = validateTool("call", args ?? {});
   if (problem) throw new ProtocolError(problem.replace(/^input\./, "call: "));
+  if (Object.hasOwn(args as object, "session")) throw new ProtocolError("Pass session on the outer MCP call, never on a plan step or recipe call.");
   const { tool, args: inner } = args as { tool: string; args?: Record<string, unknown> };
   if (tool === "call") throw new ProtocolError("call runs another tool; name that tool in tool.");
   if (!toolByName(tool)) throw new ProtocolError(unknownTool(tool));

@@ -29,6 +29,7 @@ import type { Workplane } from "../../src/workplane.ts";
 import { plateFileIsVersion2 } from "../../src/plate.ts";
 import { adoptProfile, enginePrinter } from "../../src/ui/machine-library.ts";
 import { openInApp } from "../app-open.ts";
+import { PRIVATE_SESSION } from "../bridge-client.ts";
 import { appVersion } from "../export-gcode.ts";
 import { renderMesh } from "../render.ts";
 import { isSlug, olderVersions, parsePlugin, pluginsDir, readPlugin } from "../plugins.ts";
@@ -757,6 +758,7 @@ async function projectSave(this: Session, name: string, refuseExisting = false):
  * is in the workspace, otherwise under a free name from its first object, so no other file is replaced.
  */
 async function appOpen(this: Session, path?: string): Promise<Record<string, unknown>> {
+  if (PRIVATE_SESSION) return refuse("tandem-unavailable", "Private sessions run headless. Use project_save, then open its path from the default session.");
   if (path !== undefined) return openInApp(resolveWorkspaceFile(path), this.appOpener, false);
   if (this.objects.length === 0) return refuse("plate-empty", "The plate is empty. Build or import a part first, or pass a workspace file as path.", undefined, NEXT.empty);
   let name = "";

@@ -9,6 +9,12 @@ Lime Slice is a filament slicer **and** an Open CASCADE solid modeler behind one
 tools: `guide` (find/read docs), `call` (run any tool by name), `plan_run {steps:[{tool, args}]}` (up to 250 steps in
 one round trip), `session_info`. Everything else (≈100 tools) is reached through `call`.
 
+**Parallel modeling on a shared connection.** Open one private plate per agent with `call {tool:"session_open"}`.
+Keep its `session` and `workspace`. Use `call {session:"<id>", tool:"recipe_run", args:{path:"part.rs"}}` and the
+same outer `session` for every tool, including `plan_run`, `session_info`, `slice_wait` and `slice_cancel`. Write
+sources in that workspace or read distinct paths from the common workspace. Save or export there, report the
+absolute paths, then `call {tool:"session_close", args:{session:"<id>"}}`. Private plates stay off the desktop.
+
 The user's standing preferences (also in project memory) — follow them unless told otherwise:
 - Build models as **lust recipes** (`.rs`, a Rust subset) run with `recipe_run`, never Python.
 - Detail must look **real, period-correct, crafted**. Blocky toy shapes get rejected.

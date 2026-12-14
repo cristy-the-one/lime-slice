@@ -1502,6 +1502,7 @@ const READ_ONLY = new Set([
 ]);
 
 const DESTRUCTIVE = new Set([
+  "session_close",
   "project_save",
   // Saves the plate (over the project it came from, when that is in the workspace) and starts the desktop app.
   "app_open",
@@ -1533,6 +1534,16 @@ export const TOOLS: ToolSpec[] = [
     inputSchema: empty,
   },
   {
+    name: "session_open",
+    description: "Start a private headless plate for one agent on this MCP connection. Returns session and workspace. Pass the session on every call, including plan_run, recipe_run, slice_wait and session_info. Save or export before session_close. Other agents can use the same object, recipe and file names.",
+    inputSchema: empty,
+  },
+  {
+    name: "session_close",
+    description: "Release a private session after saving or exporting. Keeps its files and refuses while work is running. Use the session returned by session_open.",
+    inputSchema: { type: "object", additionalProperties: false, required: ["session"], properties: { session: { type: "string", minLength: 1, description: "The private session to close." } } },
+  },
+  {
     name: "session_info",
     description: "Server version, engine, Open CASCADE, the window bridge; on the first call the Model ops, primitives and guides. Nothing is sent to a printer.",
     inputSchema: { type: "object", additionalProperties: false, properties: { verbose: { type: "boolean", description: "The first reply again." } } },
@@ -1557,14 +1568,15 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "call",
-    description: "Run any tool of this server by name, with its arguments: the way to reach a tool that is not in your tool list. The reply is that tool's own reply. guide {query} or guide {tool} tells you which tool and which fields; a wrong field is refused with the fields the tool takes.",
+    description: "Run any tool by name, including unlisted tools. guide {tool} gives its fields. For parallel agents, call session_open once per agent and pass its session on each call.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       required: ["tool"],
       properties: {
         tool: { type: "string", minLength: 1, maxLength: 64, description: "The tool's name, e.g. mesh_import." },
-        args: { type: "object", description: "The tool's arguments, as guide {tool} lists them, e.g. {\"path\":\"part.stl\"}. Leave out for a tool that takes none." },
+        args: { type: "object", description: "Tool arguments, e.g. {\"path\":\"part.stl\"}." },
+        session: { type: "string", minLength: 1, description: "Private plate from session_open. Omit for the default plate." },
       },
     },
   },

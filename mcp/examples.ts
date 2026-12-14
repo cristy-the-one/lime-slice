@@ -5,6 +5,8 @@
 export const EXAMPLES: Record<string, Record<string, unknown>[]> = {
   tandem_pull: [{}],
   session_info: [{}, { verbose: true }],
+  session_open: [{}],
+  session_close: [{ session: "<session from session_open>" }],
   guide: [{ query: "couple gears" }, { tool: "mesh_import" }, { kind: "hole" }, { topic: "slice" }],
   call: [{ tool: "mesh_import", args: { path: "samples/calibration_cube_20mm.stl" } }, { tool: "slice_wait", args: { job: "job_1" } }],
   project_open: [{ path: "prints/bracket.lime" }],

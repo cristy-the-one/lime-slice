@@ -347,7 +347,7 @@ Negotiate the MCP protocol version the client offers. The server speaks `2024-11
 
 ### Session and handles
 
-One stdio connection is one session. A streamable HTTP connection uses the MCP session id as the session.
+The shipped stdio server has one default session per connection. Hosts that share a connection among agents can open independent private sessions with `session_open`. Each returns a connection-local UUID and a workspace path. Use `call {session, tool, args}` to address one, including for `plan_run`, `session_info`, `slice_wait` and `slice_cancel`. Direct tool calls and resources address the default session. `session_close {session}` refuses a busy session and flushes its autosave before releasing it. Unknown or closed handles are refused. See [parallel agents](mcp-setup.md#parallel-agents) for an example and the automatic per-process option.
 
 The session holds:
 
@@ -364,6 +364,12 @@ Handles returned to the model are short strings: `obj_1`, `node_4`, `job_3`, `gc
 A forgotten engine (restart of `serve`) answers `{error: "unknown"}` on a tree call and `unknownMeshRef` on a slice. The server repeats the UI's recovery: send `dataB64` once, and `open` the tree with the saved nodes (`docs/step-modeler.md`, "A forgetful engine"). That retry is internal. The tool result says the engine restarted and the retry worked, or it says the retry failed.
 
 ### Concurrency
+
+Each private session runs in its own Node process (`mcp/client-sessions.ts`). It has independent Model and slice workers, plate, undo, drafts, settings, job handles and recipe checkpoints. The parent forwards progress and cancellation over IPC and routes native tasks back to the worker that issued the task UUID. Closing the transport ends the private sessions. Builds retain the shared lust cache and daemon described below. Each process leases its own build slots, so a cold compile can queue while the programs and native modeling run independently.
+
+Private processes create fresh subdirectories under the configured workspace. Their projects, exports, autosaves and writable plugin libraries stay there. The common workspace supplies inputs, and the original plugin library is available as an extra read-only library. The normal rules for reading external meshes and projects still apply. This separates work for cooperating local agents. It does not sandbox untrusted clients. Private processes neither send snapshots to the single desktop plate nor open the desktop app.
+
+While a plan or script runs on one plate, conflicting calls there return `job-running`, including during compilation before the call has detached. The usual progress, status and cancellation calls remain available. No guard is shared between plates.
 
 One slice runs at a time in a session. A second `slice_start` returns a refusal that names the running job, unless the call sets `cancelRunning: true`. That is stricter than the engine. `Job::start` and `POST /api/cancel` stale whatever else is in that process (`docs/slice-progress.md`). The private child makes the stricter rule safe. Sharing a `serve` with the UI would let the UI's auto-slice cancel the model's job, which is a reason not to share it.
 

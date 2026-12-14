@@ -1,10 +1,29 @@
-import { lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, statSync } from "node:fs";
 import { mkdir, stat as statFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { ProtocolError } from "./engine.ts";
 
 const MESH_EXT = new Set([".stl", ".3mf", ".step", ".stp", ".skp"]);
+
+// Private processes write exclusively in a fresh subdirectory, but can run the caller's existing scripts and plans.
+// The original directory is never a fallback for resolveWrite, plugin writes or autosave recovery.
+let sharedInputs: string | null = null;
+
+export function createPrivateWorkspace(): string {
+  sharedInputs = workspaceRoot();
+  const dir = mkdtempSync(join(sharedInputs ?? tmpdir(), "lime-session-"));
+  if (sharedInputs) process.env.LIME_MCP_WORKSPACE = dir;
+  return dir;
+}
+
+/** For a workspace input, prefer a private file (including the session's own exports) over a shared one. */
+export function inputRoot(root: string, path: string): string {
+  if (!sharedInputs) return root;
+  if (isAbsolute(path)) return inside(root, path) ? root : sharedInputs;
+  return existsSync(resolve(root, path)) ? root : sharedInputs;
+}
 
 export function meshByteLimit(): number {
   const raw = Number(process.env.LIME_MCP_MESH_MAX_BYTES);
@@ -48,10 +67,10 @@ function extensionOf(path: string): string {
 
 type ReadKind = "mesh" | "lime" | "profile" | "machine" | "footprint";
 
-function resolveInput(path: string): string {
+function resolveInput(path: string, shared = true): string {
   if (!path || path.includes("\0")) throw new ProtocolError("That path is not a file this server can read.");
   const root = process.env.LIME_MCP_WORKSPACE;
-  return !isAbsolute(path) && root ? resolve(root, path) : resolve(path);
+  return !isAbsolute(path) && root ? resolve(shared ? inputRoot(root, path) : root, path) : resolve(path);
 }
 
 function resolvedFile(full: string, stat: { isFile(): boolean; size: number }, kind: ReadKind): string {
@@ -83,10 +102,14 @@ export function resolveRead(path: string, kind: ReadKind): string {
 
 /** mesh_import's stat, on the thread pool, so a slow stat does not hold the stdio loop. */
 export async function resolveReadAsync(path: string, kind: ReadKind): Promise<string> {
-  const full = resolveInput(path);
+  let full = resolveInput(path, false);
   let stat;
   try {
-    stat = await statFile(full);
+    stat = await statFile(full).catch((err: unknown) => {
+      if (!sharedInputs || isAbsolute(path)) throw err;
+      full = resolve(sharedInputs, path);
+      return statFile(full);
+    });
   } catch {
     throw new ProtocolError(`That file was not found: ${full}`);
   }
@@ -95,9 +118,7 @@ export async function resolveReadAsync(path: string, kind: ReadKind): Promise<st
 
 /** A font file for a text: a .ttf, .otf or .ttc, at most 40 MB (the engine's own limit). Read like a mesh, not confined to the workspace. */
 export function resolveFont(path: string): string {
-  if (!path || path.includes("\0")) throw new ProtocolError("That path is not a file this server can read.");
-  const root = process.env.LIME_MCP_WORKSPACE;
-  const full = !isAbsolute(path) && root ? resolve(root, path) : resolve(path);
+  const full = resolveInput(path);
   let stat;
   try {
     stat = statSync(full);
@@ -130,8 +151,8 @@ export function resolveWorkspaceFile(path: string): string {
 
 /** A data file inside the workspace (a plan's steps, say), read as text by the caller. Any extension; at most maxBytes. */
 export function resolveWorkspaceData(path: string, maxBytes: number): string {
-  const root = requireWorkspace();
   if (!path || path.includes("\0")) throw new ProtocolError("That path is not a file this server can read.");
+  const root = inputRoot(requireWorkspace(), path);
   const full = isAbsolute(path) ? resolve(path) : resolve(root, path);
   let real = "";
   try {

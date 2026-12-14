@@ -21,6 +21,9 @@ let queue: Promise<void> = Promise.resolve();
 let instance = "";
 const SEND_TIMEOUT_MS = 30_000;
 
+/** A private agent must never drive the one desktop plate, even when the installed app publishes a token file. */
+export const PRIVATE_SESSION = process.env.LIME_MCP_ISOLATED === "1";
+
 /** Recent desktop outcomes, queried on demand; null means the desktop cannot provide receipts. */
 export async function bridgeReceipts(): Promise<unknown[] | null> {
   const target = bridgeTarget();
@@ -133,6 +136,7 @@ async function fetchBridge(target: { url: string; token: string }, path: string 
 
 /** The mirror's address and token, or null when the mirror is off: the environment, else the app's token file. */
 export function bridgeTarget(): { url: string; token: string } | null {
+  if (PRIVATE_SESSION) return null;
   const fromEnv = process.env.LIME_MCP_BRIDGE && process.env.LIME_MCP_BRIDGE_TOKEN ? { url: process.env.LIME_MCP_BRIDGE, token: process.env.LIME_MCP_BRIDGE_TOKEN } : null;
   const found = fromEnv ?? fromTokenFile();
   if (!found) return null;
@@ -253,6 +257,7 @@ export interface BridgeStatus {
  * closed or was started without the bridge), or the token refused.
  */
 export async function bridgeStatus(): Promise<BridgeStatus> {
+  if (PRIVATE_SESSION) return { bridge: "absent", why: "Private sessions run headless." };
   const target = bridgeTarget();
   const turnOn = "start the app with the bridge launcher, or turn the bridge on with the Tandem light in the app's top bar";
   if (!target) return { bridge: "absent", why: `not configured: LIME_MCP_BRIDGE and LIME_MCP_BRIDGE_TOKEN are not set${bridgeTokenFile() ? " and the app has not turned the bridge on" : ""}; ${turnOn}` };

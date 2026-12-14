@@ -449,6 +449,7 @@ jobs:
           node --experimental-strip-types mcp/step-frame-occt.test.ts
           # The KiCad model check (milestone 7): a four-lead switch on a hand-made footprint, right, moved, turned, lifted, uncoloured and past its courtyard; a recipe's //! kicad: header (needs this job's lust).
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-check-occt.test.ts
+          node --experimental-strip-types mcp/parallel-sessions.test.ts --occt
           # KiCad blocks (L2): a 0603 chip and a QFN-16 with an exposed pad, built from the blocks and checked, plus one refusal. Prints the QFN-16 call count and build time.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/kicad-blocks-occt.test.ts
           # Epson FA-128 from the blocks alone (no family): typed pads, the KiCad check, the box, and the MCP call count.
