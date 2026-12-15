@@ -334,7 +334,8 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     const row = spec?.rings[ring];
     const label = row?.field ? document.querySelector(row.field)?.closest("label") : null;
     const lights = row?.lights ?? row?.field;
-    if (lights) for (const one of document.querySelectorAll(lights)) { const more = one.closest("label"); if (more) lit.add(more); }
+    // forEach, not for-of: the MCP build's lib has no DOM.Iterable.
+    if (lights) document.querySelectorAll(lights).forEach((one) => { const more = one.closest("label"); if (more) lit.add(more); });
     for (const old of litNow) if (!lit.has(old)) { old.classList.remove("gizmo-lit"); (old as HTMLElement).style.removeProperty("--gizmo-lit"); }
     for (const one of lit) { one.classList.add("gizmo-lit"); (one as HTMLElement).style.setProperty("--gizmo-lit", row!.color); }
     litNow = lit;
