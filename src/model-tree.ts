@@ -8,6 +8,7 @@ import { primitiveLabel, type PrimitiveSpec } from "./model-primitive.ts";
 import type { Affine } from "./model-space.ts";
 import type { CutInput, Labels, Target } from "./modeling/partition.ts";
 import type { SketchData } from "./sketch/model.ts";
+import { ROOT, pathTo } from "./model-tree-path.ts";
 import { EXPORT_PRINTERS } from "./ui/machine-library.ts";
 import type { ReinforceRegion } from "./reinforcement.ts";
 import type { SeamDisk } from "./seam-paint.ts";
@@ -754,7 +755,8 @@ export interface ModelTree {
   rebuilt?: true;
 }
 
-export const ROOT: NodeId = 0;
+/** Kept in `model-tree-path.ts`, so the first chunk reads them without this module and every primitive it labels. */
+export { ROOT, pathTo };
 
 export function newTree(key: string, root: ModelRoot, label: string, fingerprint: Fingerprint | null, description?: unknown): ModelTree {
   // A recipe's part description is a saved root caption, separate from the pad-matching object name.
@@ -773,13 +775,6 @@ export function newTree(key: string, root: ModelRoot, label: string, fingerprint
 /** A fresh id for the next Apply. Taken even if the Apply fails, so the engine never sees one id twice. */
 export function reserveId(tree: ModelTree): [ModelTree, NodeId] {
   return [{ ...tree, nextId: tree.nextId + 1 }, tree.nextId];
-}
-
-/** The ids from the root down to `id`. Empty when `id` is not in the tree. */
-export function pathTo(tree: ModelTree, id: NodeId): NodeId[] {
-  const path: NodeId[] = [];
-  for (let at = tree.nodes.get(id); at; at = at.parent === null ? undefined : tree.nodes.get(at.parent)) path.push(at.id);
-  return path.reverse();
 }
 
 export function childrenOf(tree: ModelTree, id: NodeId): NodeId[] {
