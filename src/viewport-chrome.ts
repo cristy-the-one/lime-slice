@@ -100,12 +100,52 @@ export function mountStudioLights(scene: THREE.Scene, up: ViewportUp): void {
   scene.add(hemi, key, fill);
 }
 
-/** The corner orientation cube. Labels follow the scene axes of this view. */
-export function mountViewHelper(camera: THREE.Camera, canvas: HTMLElement): ViewHelper {
+/** A sphere of the corner triad, named as three's ViewHelper names it: the scene side it sits on. */
+export type TriadSide = "posX" | "posY" | "posZ" | "negX" | "negY" | "negZ";
+type Vec3 = [number, number, number];
+
+/** A unit print axis, `axis` 0 X, 1 Y, 2 Z, its positive way or not, in this view's scene. */
+function sceneUnit(up: ViewportUp, axis: number, positive = true): Vec3 {
+  const p: Vec3 = [0, 0, 0];
+  p[axis] = positive ? 1 : -1;
+  return printToScene(up, ...p).map((v) => v + 0) as Vec3;
+}
+
+/** Which print axis (0 X, 1 Y, 2 Z) a scene direction runs along, either way. */
+export function triadPrintAxis(up: ViewportUp, dir: Vec3): number {
+  const p = sceneToPrint(up, ...dir).map(Math.abs);
+  return p.indexOf(Math.max(...p));
+}
+
+/**
+ * Where each sphere of the corner triad goes so its letter names a print axis: X right, Y depth, Z up, in every
+ * view. A sphere keeps its letter and colour and moves to its print axis's end in this view's scene, and it takes
+ * the name of the side it now sits on, so a click on it still turns the camera to look from that side. Z-up views
+ * keep three's layout; Prepare's Y-up scene puts the blue Z on top and the green Y at the back.
+ */
+export function triadLayout(up: ViewportUp): Record<TriadSide, { at: Vec3; side: TriadSide }> {
+  const out = {} as Record<TriadSide, { at: Vec3; side: TriadSide }>;
+  for (const name of ["posX", "posY", "posZ", "negX", "negY", "negZ"] as const) {
+    const at = sceneUnit(up, "XYZ".indexOf(name[3]!), name.startsWith("pos"));
+    const k = at.findIndex((v) => v !== 0);
+    out[name] = { at, side: `${at[k]! > 0 ? "pos" : "neg"}${"XYZ"[k]}` as TriadSide };
+  }
+  return out;
+}
+
+/** The corner orientation cube. Its letters, colours and shafts name print axes, whichever way this view's scene is up. */
+export function mountViewHelper(camera: THREE.Camera, canvas: HTMLElement, up: ViewportUp = "z-up"): ViewHelper {
   const helper = new ViewHelper(camera, canvas as HTMLCanvasElement);
   helper.setLabels("X", "Y", "Z");
   helper.setLabelStyle("600 22px sans-serif", "#10140c", 13);
-  muteViewHelper(helper);
+  const layout = triadLayout(up);
+  for (const child of helper.children) {
+    const place = layout[child.userData.type as TriadSide];
+    if (!(child as THREE.Sprite).isSprite || !place) continue;
+    child.position.set(...place.at);
+    child.userData.type = place.side;
+  }
+  muteViewHelper(helper, up);
   return helper;
 }
 
@@ -261,15 +301,21 @@ function addLines(root: THREE.Group, pts: number[], color: number, opacity: numb
   root.add(lines);
 }
 
-function muteViewHelper(helper: THREE.Object3D) {
+/**
+ * Mute the triad's colours. Each shaft is coloured by the print axis it runs along and turned to point that axis's
+ * positive way. three adds the shafts X, Z, Y, so colouring them in order swapped Y's and Z's.
+ */
+function muteViewHelper(helper: THREE.Object3D, up: ViewportUp) {
   const shaft = [0xb85a52, 0x6eae78, 0x6a92c4];
-  let meshN = 0;
+  const along = new THREE.Vector3(1, 0, 0);
   helper.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.isMesh) {
+      const dir = along.clone().applyQuaternion(mesh.quaternion);
+      const axis = triadPrintAxis(up, [dir.x, dir.y, dir.z]);
+      mesh.quaternion.setFromUnitVectors(along, new THREE.Vector3(...sceneUnit(up, axis)));
       const mat = mesh.material as THREE.MeshBasicMaterial;
-      mat.color?.setHex(shaft[meshN % shaft.length]!);
-      meshN += 1;
+      mat.color?.setHex(shaft[axis]!);
     }
     const sprite = obj as THREE.Sprite;
     if (sprite.isSprite) sprite.material.color.setRGB(0.55, 0.55, 0.55);

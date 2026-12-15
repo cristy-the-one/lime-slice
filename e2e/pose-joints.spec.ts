@@ -239,6 +239,33 @@ test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => 
   await expect(caption).toBeHidden();
 });
 
+test("a hinge ring keeps one screen size as the camera zooms out and in, as a ball's rings do", async ({ page }) => {
+  const { knee } = await setup(page);
+  const panel = page.locator("#posePanel");
+  await panel.locator(`[data-object='${knee}']`).click();
+  await panel.getByLabel("Joint kind").selectOption("hinge");
+  await page.locator("[data-pose-tool='turn']").click();
+  // From Top the hinge's Z ring faces the camera, so its handle's distance from the centre is its radius on screen.
+  await page.locator("[data-pose-view='top']").click();
+  const canvas = page.locator("#pose");
+  await expect(canvas).toHaveAttribute("data-turn-handles", /0:/);
+  const box = (await canvas.boundingBox())!;
+  const limit = Math.min(230, Math.min(box.width, box.height) * 0.34);
+  const least = Math.min(96, limit);
+  const radius = async () => {
+    const handle = numbers((await canvas.getAttribute("data-turn-handles"))!.split(":")[1] ?? "");
+    const centre = numbers(await canvas.getAttribute("data-turn-center"));
+    return Math.hypot(handle[0] - centre[0], handle[1] - centre[1]);
+  };
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 400);
+  await settled(page);
+  await expect.poll(radius, { message: "zoomed out, the ring stays big enough to grab" }).toBeGreaterThan(least - 1);
+  for (let i = 0; i < 14; i++) await page.mouse.wheel(0, -400);
+  await settled(page);
+  await expect.poll(radius, { message: "zoomed in, the ring stays inside the view" }).toBeLessThan(limit + 1);
+});
+
 
 test("posing and undo leave a current slice current", async ({ page }) => {
   const { knee } = await setup(page);
