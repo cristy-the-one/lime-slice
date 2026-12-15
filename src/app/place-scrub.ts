@@ -85,6 +85,7 @@ function endDrag() {
   drag = null;
   stopTracking();
   if (ended?.mode === "scrub" && !ended.label.closest("label.setting")) swallowNextClick();
+  if (ended && rotAxis(ended.axis)) fx.prepare?.scrubTurn(null);
   if (!ended?.opened) return;
   flushEdit();
   state.poseHud = "";
@@ -138,8 +139,9 @@ function onMove(ev: PointerEvent) {
     state.poseHud = hud(current.axis, total);
     fx.paintGizmoReadout?.();
   } else if (rotate) {
-    state.poseHud = `R${rotate.toUpperCase()} ${total >= 0 ? "+" : ""}${total.toFixed(1)}°`;
-    fx.paintGizmoReadout?.();
+    // The field's ring shows the scrub: hot, with the total as its wedge and readout (decision D4).
+    fx.holdTurn?.(`${rotate.toUpperCase()} ${total >= 0 ? "+" : ""}${total.toFixed(1)}°`);
+    fx.prepare?.scrubTurn(rotate, total);
   }
   if (next === current.written) return;
   current.written = next;

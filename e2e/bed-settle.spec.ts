@@ -24,6 +24,8 @@ async function ringGrip(page: Page, axis: "x" | "y" | "z"): Promise<Grip> {
 }
 
 const field = (page: Page, id: "placeRx" | "placeRy" | "placeRz") => page.locator(`#${id}`);
+/** The contact with the bed, under the ring readout at the grip (docs/plan-rotation-gizmo.md, step R3). */
+const contact = (page: Page) => page.locator("#prepareBody .ring-note");
 
 async function rotation(page: Page) {
   return {
@@ -87,12 +89,12 @@ test("with Settle on, a drag that ends near flat comes to rest flat, and the con
   await page.locator("#settleOn").check();
   const axis = await pickRing(page);
   await holdRing(page, axis, 1);
-  await expect(page.locator("#contactReadout")).toBeVisible();
-  await expect(page.locator("#contactReadout")).toHaveText("Contact 400 mm²");
+  await expect(contact(page)).toBeVisible();
+  await expect(contact(page)).toHaveText("Contact 400 mm²");
   await expect(page.locator("#prepare")).toHaveAttribute("data-contact", /^[1-9]/);
   if (process.env.LIME_SHOTS) await page.locator("#prepareBody").screenshot({ path: `${process.env.LIME_SHOTS}/bed-settle/mid-drag.png` });
   await page.mouse.up();
-  await expect(page.locator("#contactReadout")).toBeHidden();
+  await expect(contact(page)).toBeHidden();
   await expect(page.locator("#prepare")).toHaveAttribute("data-contact", "0");
   const rest = await rotation(page);
   expect(rest).toEqual({ x: 0, y: 0, z: 0 });
@@ -104,9 +106,9 @@ test("with Settle off, the same drag keeps the angle and still shows the contact
   await loadCube(page);
   const axis = await pickRing(page);
   await holdRing(page, axis, 1);
-  await expect(page.locator("#contactReadout")).toBeVisible();
-  await expect(page.locator("#contactReadout")).toHaveText(/^Contact \d+ mm²$/);
-  const text = (await page.locator("#contactReadout").textContent()) ?? "";
+  await expect(contact(page)).toBeVisible();
+  await expect(contact(page)).toHaveText(/^Contact \d+ mm²$/);
+  const text = (await contact(page).textContent()) ?? "";
   expect(Number(/\d+/.exec(text)![0])).toBeLessThan(100);
   if (process.env.LIME_SHOTS) await page.locator("#prepareBody").screenshot({ path: `${process.env.LIME_SHOTS}/bed-settle/mid-drag-free.png` });
   await page.mouse.up();

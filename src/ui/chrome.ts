@@ -118,10 +118,10 @@ function mountToolRail(hooks: ChromeHooks) {
   rail.dataset.tool = "all";
 
   const move = toolButton("move", Move3d, "Move", "Drag the part on the bed, or an arrow. Shift snaps 1 mm.");
-  const rotate = toolButton("rotate", Rotate3d, "Rotate", "Drag a ring. Shift snaps 15°.");
+  const rotate = toolButton("rotate", Rotate3d, "Turn", "Turn (R)");
   const scale = toolButton("scale", Scaling, "Scale", "Drag the scale handle or an axis knob. Shift snaps 5%.");
   scale.setAttribute("aria-pressed", "false");
-  const pivot = toolButton("pivot", Crosshair, "Pivot", "Click the part to place the pivot. Shift snaps to a corner, the centre, or a vertex. Rotate and scale use it.");
+  const pivot = toolButton("pivot", Crosshair, "Pivot", "Click the part to place the pivot. Shift snaps to a corner, the centre, or a vertex. Turn and Scale use it.");
   pivot.setAttribute("aria-pressed", "false");
   const lay = toolButton("layflat", ArrowDownToLine, "Lay flat", "Drop the flattest face onto the bed.");
   lay.classList.add("is-disabled");
@@ -639,7 +639,7 @@ function toolButton(id: string, node: IconNode, label: string, tip: string) {
 /** The short name under a rail icon (chrome.css draws it from `data-cap`). The aria-label keeps the full name. */
 const RAIL_CAPTIONS: Record<string, string> = {
   move: "Move",
-  rotate: "Rotate",
+  rotate: "Turn",
   scale: "Scale",
   pivot: "Pivot",
   layflat: "Flat",

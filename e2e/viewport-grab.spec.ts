@@ -145,7 +145,7 @@ test("Shift while grabbing snaps the move to whole millimetres", async ({ page }
   expect(Math.abs(moved.y - Math.round(moved.y))).toBeLessThan(0.06);
 });
 
-test("a Ctrl-right-drag turns the part about Z with the gizmo's label, and it stays on the bed", async ({ page }) => {
+test("a Ctrl-right-drag turns the part about Z with the readout at the grip, and it stays on the bed", async ({ page }) => {
   const ledge = await twoObjects(page);
   const centre = await ledgeGrey(page, ledge);
   await page.keyboard.down("Control");
@@ -154,7 +154,8 @@ test("a Ctrl-right-drag turns the part about Z with the gizmo's label, and it st
   await page.mouse.move(centre.x, centre.y);
   await page.mouse.down({ button: "right" });
   await page.mouse.move(centre.x + 180, centre.y, { steps: 12 });
-  await expect(page.locator("#gizmoReadout")).toHaveText("Z +90°");
+  await expect(page.locator("#prepareBody .ring-readout")).toHaveText("Z +90°");
+  await expect(page.locator("#gizmoReadout")).toBeHidden();
   await page.mouse.up({ button: "right" });
   await page.keyboard.up("Control");
   await expect.poll(() => size(page)).toMatch(/24\.0 × 48\.0 × 16\.0 mm/);
@@ -171,7 +172,7 @@ test("X, Y and Z during a turn pick the axis", async ({ page }) => {
   await page.mouse.down({ button: "right" });
   await page.keyboard.press("x");
   await page.mouse.move(centre.x + 180, centre.y, { steps: 12 });
-  await expect(page.locator("#gizmoReadout")).toHaveText("X +90°");
+  await expect(page.locator("#prepareBody .ring-readout")).toHaveText("X +90°");
   await page.mouse.up({ button: "right" });
   await expect.poll(() => size(page)).toMatch(/48\.0 × 16\.0 × 24\.0 mm/);
   expect(await placeText(page)).toContain("bed Z 0.0");
@@ -180,7 +181,7 @@ test("X, Y and Z during a turn pick the axis", async ({ page }) => {
   await page.mouse.down({ button: "right" });
   await page.keyboard.press("y");
   await page.mouse.move(centre.x + 180, centre.y, { steps: 12 });
-  await expect(page.locator("#gizmoReadout")).toHaveText("Y +90°");
+  await expect(page.locator("#prepareBody .ring-readout")).toHaveText("Y +90°");
   await page.mouse.up({ button: "right" });
   await page.keyboard.up("Control");
   await expect.poll(() => size(page)).toMatch(/24\.0 × 16\.0 × 48\.0 mm/);

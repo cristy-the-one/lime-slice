@@ -604,8 +604,8 @@ export function noteSubgroupToggle(id: string, open: boolean) {
 
 /** What the folded header says: the turn, or that there is none. */
 function poseSummary(euler: { rx: number; ry: number; rz: number }): string {
-  const turns = (["rx", "ry", "rz"] as const).filter((axis) => Math.abs(euler[axis]) >= 0.05).map((axis) => `${axis.toUpperCase().replace("R", "R")}${formatDeg(euler[axis])}°`);
-  return turns.length ? turns.join(" ") : "Rotate, Align to…";
+  const turns = (["rx", "ry", "rz"] as const).filter((axis) => Math.abs(euler[axis]) >= 0.05).map((axis) => `${axis.slice(1).toUpperCase()} ${formatDeg(euler[axis])}°`);
+  return turns.length ? `Turn ${turns.join(", ")}` : "Turn, Align to…";
 }
 
 export function noteGroupToggle(id: string, open: boolean) {
@@ -741,7 +741,7 @@ function objectToolsHtml(): string {
     return `<button class="tool-btn" id="${id}" type="button" data-tip="${escapeHtml(said)}" aria-label="${escapeHtml(aria)}"${keys}${extra}>${icon(node)}</button>`;
   };
   const spin = (axis: "X" | "Y" | "Z") =>
-    `<button class="tool-btn" id="rot${axis}" type="button" data-tip="Rotate 90° around ${axis}" aria-label="Rotate 90 degrees around ${axis}">${icon(RotateCw)}<sub>${axis.toLowerCase()}</sub></button>`;
+    `<button class="tool-btn" id="rot${axis}" type="button" data-tip="Turn 90° about ${axis}" aria-label="Turn 90 degrees about ${axis}">${icon(RotateCw)}<sub>${axis.toLowerCase()}</sub></button>`;
   return `<div class="obj-tools" id="objTools" role="toolbar" aria-label="Object tools">
     ${tool("plateAdd", Plus, "Add object from a file")}
     ${tool("plateDuplicate", Copy, "Duplicate")}
@@ -1026,12 +1026,12 @@ function objectPlaceHtml(): string {
       <label class="setting" data-label="scale %" data-keywords="placement size percent"><span class="scrub-label" data-scrub="scale">Scale %</span><input id="partScale" type="number" min="10" max="400" step="5" value="${scaleShown}" /></label>
     </div>
     <details class="subgroup" id="objPoseGroup" data-sub="object-pose"${subgroupOpen("object-pose") ? " open" : ""}>
-      <summary><span>Rotation and alignment</span><span class="subgroup-sum">${poseSummary(euler)}</span></summary>
+      <summary><span>Turn and align</span><span class="subgroup-sum">${poseSummary(euler)}</span></summary>
       <div class="subgroup-body">
     <div class="grid3" id="placeRot">
-      <label class="setting" data-label="rotation x" data-keywords="turn angle degrees gizmo"><span class="scrub-label" data-scrub="rx">Rx °</span><input id="placeRx" type="number" step="0.1" value="${formatDeg(euler.rx)}" aria-label="Rotation X" /></label>
-      <label class="setting" data-label="rotation y" data-keywords="turn angle degrees gizmo"><span class="scrub-label" data-scrub="ry">Ry °</span><input id="placeRy" type="number" step="0.1" value="${formatDeg(euler.ry)}" aria-label="Rotation Y" /></label>
-      <label class="setting" data-label="rotation z" data-keywords="turn angle degrees gizmo"><span class="scrub-label" data-scrub="rz">Rz °</span><input id="placeRz" type="number" step="0.1" value="${formatDeg(euler.rz)}" aria-label="Rotation Z" /></label>
+      <label class="setting" data-label="turn x" data-keywords="rotation rotate angle degrees gizmo"><span class="scrub-label" data-scrub="rx">Turn X °</span><input id="placeRx" type="number" step="0.1" value="${formatDeg(euler.rx)}" aria-label="Turn X" /></label>
+      <label class="setting" data-label="turn y" data-keywords="rotation rotate angle degrees gizmo"><span class="scrub-label" data-scrub="ry">Turn Y °</span><input id="placeRy" type="number" step="0.1" value="${formatDeg(euler.ry)}" aria-label="Turn Y" /></label>
+      <label class="setting" data-label="turn z" data-keywords="rotation rotate angle degrees gizmo"><span class="scrub-label" data-scrub="rz">Turn Z °</span><input id="placeRz" type="number" step="0.1" value="${formatDeg(euler.rz)}" aria-label="Turn Z" /></label>
     </div>
     ${alignHtml(state.plate.objects.filter((obj) => obj.id !== state.plate.selectedId).map((obj) => ({ id: obj.id, name: obj.name })))}
     <div id="orientSection" class="orient" role="group" aria-label="Orient"></div>

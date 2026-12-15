@@ -46,6 +46,18 @@
   font-variant-numeric: tabular-nums;
 }
 .ring-readout.is-typing { text-decoration: underline 2px; text-underline-offset: 3px; }
+/* What the turn measures where it stands, under the readout: Prepare's contact with the bed, in the patch's teal. */
+.ring-note {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--stage) 82%, transparent);
+  color: var(--teal);
+  font: 600 12px/15px var(--font-mono);
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
 .ring-badge {
   position: absolute;
   transform: translate(-50%, -50%);
