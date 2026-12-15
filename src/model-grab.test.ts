@@ -1,5 +1,5 @@
 import { applyPose, IDENTITY_POSE, poseScale } from "./model-space.ts";
-import { axisTurn, rayAtHeight, turnPoseAbout, turnPoseAboutDir } from "./model-grab.ts";
+import { axisTurn, turnPoseAbout, turnPoseAboutDir } from "./model-grab.ts";
 
 let failed = 0;
 
@@ -9,18 +9,6 @@ function near(name: string, actual: readonly number[], expected: readonly number
   failed += 1;
   console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
 }
-
-function eq<T>(name: string, actual: T, expected: T): void {
-  if (JSON.stringify(actual) === JSON.stringify(expected)) return;
-  failed += 1;
-  console.error(`FAIL ${name}: got ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`);
-}
-
-near("a ray looking straight down meets the plane under the eye", rayAtHeight([10, 20, 100], [0, 0, -1], 5)!, [10, 20, 5]);
-near("a slanted ray carries along its slope", rayAtHeight([0, 0, 100], [1, 0, -1], 0)!, [100, 0, 0]);
-eq("a level ray meets nothing a part could follow", rayAtHeight([0, 0, 10], [1, 0, 0], 0), null);
-eq("a ray climbing away from the plane meets nothing", rayAtHeight([0, 0, 10], [0, 0, 1], 0), null);
-eq("a nearly level ray is refused", rayAtHeight([0, 0, 10], [1, 0, -0.02], 0), null);
 
 near("a quarter turn about Z takes X to Y", [axisTurn("z", 90)[0]!, axisTurn("z", 90)[3]!], [0, 1]);
 near("a quarter turn about X takes Y to Z", [axisTurn("x", 90)[4]!, axisTurn("x", 90)[7]!], [0, 1]);

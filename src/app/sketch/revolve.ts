@@ -7,9 +7,10 @@ import { endLoft } from "./loft";
 import { featureBlocked } from "./starts";
 import { endSweep } from "./sweep";
 import { drawingFrame, publish } from "./view";
+import { fx } from "../fx";
 import { GHOST_PROBE_WAIT_MS, revolveGhost } from "../../interact/ghosts";
 import { type ModelOp } from "../../model-tree";
-import { type SketchData, type Vec3 } from "../../sketch/model";
+import { type SketchData } from "../../sketch/model";
 import { type SketchStroke } from "../../sketch/draw";
 import { rayOnPlane, toWorld, planeWindow } from "../../sketch/frame";
 import { activeSketch } from "../../sketch/session";
@@ -18,11 +19,12 @@ import { REASON } from "../../sketch/reasons";
 import { withExprs } from "../../modeling/params.ts";
 import { chooseRegions, sketchTouchesSolid, resolveExtrudeMode, modeLabel, sampleLoop, regionsCentroid, solidFrameOf } from "../../sketch/extrude";
 import { toLoops } from "../../sketch/regions";
-import { type RevolvePreset, regionsForEdit, defaultAxis, regionCrossesAxis, typedAngle, buildSketchRevolve, type RevolveAxis, pickAxis, sketchAxes, edgeAxes, planeAxes, dragAngle, axisWorld, perpPixels, clipAxis, dashSegment, revolveRing } from "../../sketch/revolve";
+import { type RevolvePreset, regionsForEdit, defaultAxis, regionCrossesAxis, typedAngle, buildSketchRevolve, type RevolveAxis, pickAxis, sketchAxes, edgeAxes, planeAxes, axisWorld, clipAxis, dashSegment, reachFromAxis, revolveRing } from "../../sketch/revolve";
 
-// --- F2. Revolve from the open sketch. The ring is drawn; the angle is this pointer, because the
-// sketch camera looks along the plane and a view-ring drag cannot measure a turn in that plane. ---
+// --- F2. Revolve from the open sketch. The angle is the Angle ring on the axis, on the shared rotation gizmo; the
+// sketch camera looks along the plane, so the ring is seen edge-on and its drag follows its arc on screen. ---
 export function beginRevolve(preset?: RevolvePreset) {
+  fx.revolveRingDrag = revolveRingDrag;
   if (S.host.sketchHolesArmed()) S.host.endSketchHoles();
   if (S.gesture) endExtrude();
   if (S.loft) endLoft();
@@ -60,6 +62,32 @@ export function endRevolve() {
   S.host.view.setGhost(null);
   S.host.clearExtrudePreview();
   publish("open");
+}
+
+/** Whether the axis followed the pointer when the ring was pressed. */
+let followAtPress: boolean | null = null;
+
+/**
+ * The Angle ring moved (src/model-view/rings.ts): the revolve takes the angle and the axis stays where it is. A drag put
+ * back with Esc (`cancel`) leaves the angle it began with. The kernel is asked once the ring is let go.
+ */
+function revolveRingDrag(value: number, phase: "move" | "end" | "cancel") {
+  if (!S.revolve || !Number.isFinite(value)) return;
+  S.revolveNote = "";
+  if (phase === "move") {
+    // The axis stops following the pointer while the ring turns; Esc lets it follow again if it did before.
+    if (!S.revolve.dragging) followAtPress = S.revolve.follow;
+    S.revolve = { ...S.revolve, angle: value, follow: false, dragging: true };
+    S.host.clearExtrudePreview();
+    publish("values");
+    return;
+  }
+  const follow = phase === "cancel" ? followAtPress ?? S.revolve.follow : S.revolve.follow;
+  followAtPress = null;
+  S.revolve = { ...S.revolve, angle: value, follow, dragging: false };
+  publish("open");
+  // The preview went while the ring turned: it is asked again, for the kept angle or the one put back.
+  armRevolveProbe();
 }
 
 export function takeRevolveAngle(value: number) {
@@ -175,17 +203,8 @@ export function revolvePointer(ev: { phase: "down" | "move" | "up"; x: number; y
     S.revolve = { ...S.revolve, down: { x: ev.x, y: ev.y, angle: S.revolve.angle }, dragging: false };
     return;
   }
-  if (ev.phase === "move" && S.revolve.down) {
-    const moved = Math.hypot(ev.x - S.revolve.down.x, ev.y - S.revolve.down.y);
-    if (moved < 3 && !S.revolve.dragging) return;
-    const delta: [number, number] = [ev.x - S.revolve.down.x, ev.y - S.revolve.down.y];
-    const snap = ev.ctrl ? "step" : ev.shift ? "fine" : "none";
-    const angle = dragAngle(S.revolve.down.angle, perpOf(frame, S.revolve.axis, delta), snap);
-    S.revolve = { ...S.revolve, dragging: true, follow: false, angle };
-    S.host.clearExtrudePreview();
-    publish("values");
-    return;
-  }
+  // A press and a drag in the open turns nothing: the Angle ring on the axis does (`revolveRingDrag`).
+  if (ev.phase === "move" && S.revolve.down) return;
   if (ev.phase === "move") {
     if (S.revolve.follow) {
       const sketch = activeSketch(S.editor);
@@ -218,16 +237,6 @@ export function revolvePointer(ev: { phase: "down" | "move" | "up"; x: number; y
     publish("open");
     armRevolveProbe();
   }
-}
-
-function perpOf(frame: NonNullable<ReturnType<typeof drawingFrame>>, axis: RevolveAxis, delta: [number, number]): number {
-  const origin = toWorld(frame, axis.origin);
-  const world = axisWorld(frame, axis);
-  const tip: Vec3 = [origin[0] + world[0], origin[1] + world[1], origin[2] + world[2]];
-  const start = S.host.view.projectPoint(origin);
-  const end = S.host.view.projectPoint(tip);
-  const screen: [number, number] = start && end ? [end.x - start.x, end.y - start.y] : [0, -1];
-  return perpPixels(screen, delta);
 }
 
 export function revolveStrokes(frame: NonNullable<ReturnType<typeof drawingFrame>>): SketchStroke[] {
@@ -278,7 +287,8 @@ export function paintRevolve() {
     return;
   }
   const centre = toWorld(frame, regionsCentroid(S.revolve.regions));
-  S.host.view.setHandles([revolveRing(centre, axisWorld(frame, S.revolve.axis), S.revolve.angle)]);
+  const axis = S.revolve.axis;
+  S.host.view.setHandles([revolveRing(centre, toWorld(frame, axis.origin), axisWorld(frame, axis), S.revolve.angle, reachFromAxis(S.revolve.regions, axis))]);
   if (S.revolve.crossing) {
     S.host.view.setGhost(null);
     return;

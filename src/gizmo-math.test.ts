@@ -1,4 +1,4 @@
-import { DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, dockOutline, dockSeat, readoutText, snapTurn } from "./gizmo-math.ts";
+import { DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, dockOutline, dockSeat, readoutText, snapTurn, typedAngleChar, typedAngleMinus, unwrapTurn, wrapTurn } from "./gizmo-math.ts";
 
 let failed = 0;
 
@@ -50,6 +50,28 @@ eq("a drag snaps its total to 15", snapTurn(22, 15), 15);
 eq("a drag snaps a negative total too", snapTurn(-23, 15), -30);
 eq("an absolute snap lands the value on a step, from 4 degrees", snapTurn(20, 15, 4), 26);
 eq("no step leaves the total alone", snapTurn(7.3, 0), 7.3);
+
+// A field that wraps to (−180, 180] (Model's Turn fields): the readout wraps, the drag keeps counting.
+eq("a wrapped value stays when inside", wrapTurn(30), 30);
+eq("past 180 wraps to the negative side", wrapTurn(190), -170);
+eq("-180 is shown as 180", wrapTurn(-180), 180);
+eq("a whole turn and more wraps back", wrapTurn(-370), -10);
+eq("zero is never negative", Object.is(wrapTurn(-360), -0), false);
+eq("an absolute readout can wrap", readoutText("X", 190, false, true), "X −170°");
+eq("a wrapped readout rounds first, so it never reads -180", readoutText("X", -180.04, false, true), "X 180°");
+eq("a wrapped readout keeps one decimal", readoutText("Z", 539.94, false, true), "Z 179.9°");
+eq("without wrap the readout keeps the value", readoutText("H", 190, false), "H 190°");
+eq("a drag from 170 to a field reading -170 turned +20", unwrapTurn(-170, 170, 20), 20);
+eq("and still counts on past a whole half turn", unwrapTurn(-10, 170, 180), 180);
+eq("a drag back the other way the same", unwrapTurn(170, -170, -20), -20);
+eq("a field held at its value reads back the plain turn", unwrapTurn(40, 10, 30), 30);
+eq("a value the app held back reads back where it stopped", unwrapTurn(85, 80, 12), 5);
+eq("a digit types itself", typedAngleChar({ key: "5", code: "Digit5", shiftKey: false }), "5");
+eq("with Shift held, the digit key's place gives the digit", typedAngleChar({ key: "%", code: "Digit5", shiftKey: true }), "5");
+eq("a point and a comma are the decimal point", [typedAngleChar({ key: ".", code: "Period", shiftKey: false }), typedAngleChar({ key: ",", code: "Comma", shiftKey: false })], [".", "."]);
+eq("any other key types nothing", typedAngleChar({ key: "a", code: "KeyA", shiftKey: false }), null);
+eq("with Shift held, the point key's place gives the point", typedAngleChar({ key: ">", code: "Period", shiftKey: true }), ".");
+eq("minus flips the sign, and its place does with Shift held", [typedAngleMinus({ key: "-", code: "Minus", shiftKey: false }), typedAngleMinus({ key: "_", code: "Minus", shiftKey: true }), typedAngleMinus({ key: "_", code: "Minus", shiftKey: false })], [true, true, false]);
 if (failed) {
   console.error(`${failed} failed`);
   throw new Error(`${failed} failed`);

@@ -149,7 +149,7 @@ async function facePoint(page: Page, want: (normal: number[]) => boolean): Promi
   return found!;
 }
 
-/** Drag the extrude arrow until Ctrl snaps the distance near `target`. Release does not apply. */
+/** Drag the extrude arrow until Shift snaps the distance near `target`. Release does not apply. */
 async function dragExtrude(page: Page, target: number) {
   const canvas = page.locator("#model");
   const read = async () => Number((await canvas.getAttribute("data-extrude-depth")) ?? "NaN");
@@ -161,7 +161,7 @@ async function dragExtrude(page: Page, target: number) {
     x: Math.min(box.x + box.width - 8, Math.max(box.x + 8, point.x)),
     y: Math.min(box.y + box.height - 8, Math.max(box.y + 8, point.y)),
   });
-  await page.keyboard.down("Control");
+  await page.keyboard.down("Shift");
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
   const probe = clamp({ x: at.x, y: at.y - 90 });
@@ -186,7 +186,7 @@ async function dragExtrude(page: Page, target: number) {
   const final = await read();
   expect(final, `extrude drag (${seen.join(" ")})`).toBeCloseTo(target, 0);
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
 }
 
 test("a rectangle on the bed extrudes 20 into a new object, and History Edit changes the depth", async ({ page }) => {

@@ -2,16 +2,16 @@
 import * as THREE from "three";
 import { ARROW_HEAD } from "./constants";
 import type { ActiveDrag, HandlePart } from "./types";
-import { type DragHandle, axisValues, dragValue, lineParam, moveFine, planeValues, startFine, wrapDegrees } from "../model-drag";
+import { type DragHandle, axisValues, lineParam, moveFine, planeValues, startFine } from "../model-drag";
 import { EDGE_KNOB_ID } from "../interact/edge-drag";
-import { HANDLE_KNOB_PICK, HANDLE_RING_RADIUS } from "../gizmo-math";
+import { HANDLE_KNOB_PICK } from "../gizmo-math";
 import { aspectTip } from "../handle-emphasis";
 import { hexToThree } from "../theme";
 import { localPoint } from "../workplane";
 import type { ViewCtx } from "./ctx";
 
 export function installHandles(ctx: ViewCtx): void {
-  const { camera, canvas, handleGroup, pointer, raycaster, tip, yAxis, zAxis } = ctx;
+  const { camera, canvas, handleGroup, pointer, raycaster, tip, yAxis } = ctx;
   ctx.aspectHandle = aspectHandle;
   ctx.beginDrag = beginDrag;
   ctx.buildHandles = buildHandles;
@@ -35,7 +35,10 @@ export function installHandles(ctx: ViewCtx): void {
     return ctx.accent;
   }
 
-  function buildHandles(next: DragHandle[]) {
+  /** The tool's handles. Its rings go to the shared rotation gizmo (./rings.ts); arrows, knobs and dots are drawn here. */
+  function buildHandles(all: DragHandle[]) {
+    const next = all.filter((handle) => handle.kind !== "ring");
+    ctx.setRingHandles(all.filter((handle) => handle.kind === "ring"));
     const same = ctx.handleParts.length === next.length && next.every((handle, index) => {
       const held = ctx.handleParts[index]!.handle;
       return held.id === handle.id && held.look === handle.look && held.kind === handle.kind;
@@ -93,13 +96,6 @@ export function installHandles(ctx: ViewCtx): void {
       place(pick, yAxis, 0);
       shown.push(knob);
       picks.push(pick);
-    } else if (handle.look === "ring") {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(HANDLE_RING_RADIUS, 0.03, 10, 64), material);
-      const pick = new THREE.Mesh(new THREE.TorusGeometry(HANDLE_RING_RADIUS, 0.09, 8, 32), hidden);
-      place(ring, zAxis, 0);
-      place(pick, zAxis, 0);
-      shown.push(ring);
-      picks.push(pick);
     } else {
       const dot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 10), material);
       const pick = new THREE.Mesh(new THREE.SphereGeometry(0.26, 10, 8), hidden);
@@ -109,7 +105,7 @@ export function installHandles(ctx: ViewCtx): void {
       picks.push(pick);
     }
     for (const mesh of [...shown, ...picks]) {
-      mesh.renderOrder = handle.look === "ring" ? 6 : 7;
+      mesh.renderOrder = 7;
       mesh.frustumCulled = false;
     }
     return { handle, root, material, picks, built: dir.clone() };
@@ -127,7 +123,8 @@ export function installHandles(ctx: ViewCtx): void {
       const on = part.handle.id === lit || (ctx.edgeDrag != null && part.handle.id === EDGE_KNOB_ID);
       part.material.color.setHex(on ? hot : handleColor(part.handle.color));
     }
-    canvas.style.cursor = ctx.sketchCapture ? "crosshair" : ctx.drag || ctx.edgeDrag || ctx.faceDown?.moved ? "grabbing" : ctx.overHandle || (ctx.faceDrag && ctx.hover?.kind === "face") ? "grab" : "";
+    // A ring under the pointer or held sets its own cursor (the shared gizmo's grab and grabbing).
+    if (!ctx.ringBusy()) canvas.style.cursor = ctx.sketchCapture ? "crosshair" : ctx.drag || ctx.edgeDrag || ctx.faceDown?.moved ? "grabbing" : ctx.overHandle || (ctx.faceDrag && ctx.hover?.kind === "face") ? "grab" : "";
     ctx.paintAspect();
     ctx.kick();
   }
@@ -194,25 +191,11 @@ export function installHandles(ctx: ViewCtx): void {
     for (const part of parts) {
       const hit = raycaster.intersectObjects(part.picks, false)[0];
       if (!hit) continue;
-      // Knobs and dots sit on arrows, and arrows inside rings, so the smaller target wins an overlap.
-      const rank = part.handle.look === "ring" ? 2 : part.handle.look === "arrow" ? 1 : 0;
+      // Knobs and dots sit on arrows, so the smaller target wins an overlap. A ring's band ranks after both (./rings.ts).
+      const rank = part.handle.look === "arrow" ? 1 : 0;
       if (!best || rank < best.rank || (rank === best.rank && hit.distance < best.distance)) best = { part, rank, distance: hit.distance };
     }
     return best?.part ?? null;
-  }
-
-  function ringAngle(active: ActiveDrag, x: number, y: number): number | null {
-    const ray = rayAt(x, y);
-    const normal = new THREE.Vector3(...active.handle.dir).normalize();
-    const origin = active.anchor;
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin);
-    if (Math.abs(ray.direction.dot(normal)) < 0.05) return null;
-    const hit = ray.intersectPlane(plane, new THREE.Vector3());
-    if (!hit) return null;
-    const u = Math.abs(normal.z) < 0.9 ? new THREE.Vector3(0, 0, 1).cross(normal).normalize() : new THREE.Vector3(1, 0, 0).cross(normal).normalize();
-    const v = normal.clone().cross(u);
-    const offset = hit.sub(origin);
-    return (Math.atan2(offset.dot(v), offset.dot(u)) * 180) / Math.PI;
   }
 
   /** Where the pointer's ray meets the plane square to a `plane` handle's `dir` through where it was grabbed; null edge-on. */
@@ -237,16 +220,12 @@ export function installHandles(ctx: ViewCtx): void {
       handle,
       anchor: part.root.position.clone(),
       pointerId: ev.pointerId,
-      fine: startFine(ev.clientX, ev.clientY, ev.shiftKey),
+      fine: startFine(ev.clientX, ev.clientY, ev.ctrlKey || ev.metaKey),
       values: [...handle.values],
       startParam: null,
-      lastAngle: null,
-      turned: 0,
     };
     ctx.struck = null;
-    if (handle.kind === "axis" && handle.id.startsWith("place-")) ctx.beginSnap();
     if (handle.kind === "axis") active.startParam = axisParam(active, ev.clientX, ev.clientY);
-    if (handle.kind === "ring") active.lastAngle = ringAngle(active, ev.clientX, ev.clientY);
     if (handle.kind === "plane") active.startHit = planeHit(active, ev.clientX, ev.clientY);
     ctx.drag = active;
     paintHandles();
@@ -256,8 +235,8 @@ export function installHandles(ctx: ViewCtx): void {
   function moveDrag(ev: PointerEvent) {
     const current = ctx.drag;
     if (!current) return;
-    const fine = ev.shiftKey;
-    const snap = ev.ctrlKey || ev.metaKey;
+    const fine = ev.ctrlKey || ev.metaKey;
+    const snap = ev.shiftKey;
     current.fine = moveFine(current.fine, ev.clientX, ev.clientY, fine);
     const { x, y } = current.fine;
     const handle = current.handle;
@@ -272,13 +251,6 @@ export function installHandles(ctx: ViewCtx): void {
         const moved = hit.clone().sub(current.startHit);
         next = planeValues(handle, handle.values, axes.map((axis) => moved.dot(new THREE.Vector3(...axis))), snap, fine);
       }
-    } else if (handle.kind === "ring") {
-      const angle = ringAngle(current, x, y);
-      if (angle != null) {
-        if (current.lastAngle != null) current.turned += wrapDegrees(angle - current.lastAngle);
-        current.lastAngle = angle;
-        next = [wrapDegrees(dragValue(handle, handle.values[0] ?? 0, current.turned, snap, fine))];
-      }
     } else {
       let point = ctx.surfacePoint(x, y, snap, handle.id.startsWith("measure"), !ev.altKey);
       ctx.showSnapMark();
@@ -286,7 +258,6 @@ export function installHandles(ctx: ViewCtx): void {
       const places = ctx.snappedTo ? 1000 : fine ? 100 : 10;
       if (point) next = point.map((value) => Math.round(value * places) / places);
     }
-    if (next && handle.kind === "axis" && handle.id.startsWith("place-")) next = ctx.snapPlaceArrow(handle, next, !(ev.altKey || snap || fine));
     if (next && next.some((value, i) => value !== current.values[i])) {
       current.values = next;
       ctx.handleCb({ handle, values: next, phase: "move", ...(handle.id.startsWith("measure") ? { snap: ctx.struck } : {}) });
@@ -301,7 +272,7 @@ export function installHandles(ctx: ViewCtx): void {
       return;
     }
     const text = aspectTip(handle, values);
-    placeTip(ev, ctx.snapLabel && handle.id.startsWith("place-") ? `${text} · ${ctx.snapLabel}` : text);
+    placeTip(ev, text);
   }
 
   /** The short label that follows the pointer. */

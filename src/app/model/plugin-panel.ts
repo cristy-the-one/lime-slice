@@ -57,7 +57,6 @@ import { dropInEngine, mm, post, treeCall } from "./engine";
 import { noteMadeObject } from "./history";
 import { noteParametersBuilt } from "./parameters";
 import { about, readout } from "./pick";
-import { forgetPlaceSteps } from "./place";
 import { foldHead, keepRunTrees, keptIngredients, platePlaceOf, rebuildPluginRow, recipeEnv } from "./plugins";
 import { sentence } from "./run-edit";
 import { type Opened, STILL_WORKING, VIEW_ONLY } from "./shared";
@@ -264,7 +263,6 @@ interface MadeRow {
  */
 function addMadeObjects(rows: readonly MadeRow[], show: MadeRow, title: string, assemblies: readonly Assembly[] = []): Opened {
   commitModel();
-  forgetPlaceSteps();
   forgetWorkplaneSteps();
   flushEdit();
   noteEdit();

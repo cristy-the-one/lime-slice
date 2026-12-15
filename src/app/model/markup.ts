@@ -171,11 +171,6 @@ const DOCK = `
               <kbd class="model-panel-key" aria-hidden="true">Esc</kbd>
             </div>
             <div class="model-panel-body" id="modelPanelBody">
-              <!-- Assemblies M11: which frame this member's Model numbers are in, as model_place {frame} sets it. -->
-              <div class="modes model-plane-modes" id="modelPlaceFrame" data-for="place" data-member role="group" aria-label="Numbers in" hidden>
-                <button class="btn mode" type="button" data-place-frame="part" aria-pressed="false" data-tip="Numbers in this part's own frame, as its drawing gives them. Model draws the part as it was modelled.">Part frame</button>
-                <button class="btn mode" type="button" data-place-frame="model" aria-pressed="false" data-tip="Numbers in model space, where the assembly puts the part.">Model frame</button>
-              </div>
               <div class="modes model-plane-modes" id="modelWpModes" data-for="workplane" role="group" aria-label="Workplane">
                 <button class="btn mode on" id="modelWpGlobal" type="button" data-wp="global" aria-pressed="true" data-tip="Model space: U is X, V is Y, W is Z">Global</button>
                 <button class="btn mode" id="modelWpBed" type="button" data-wp="bed" aria-pressed="false" data-tip="Under the middle of the part, W up">Bed</button>
@@ -386,17 +381,6 @@ const DOCK = `
                 <label data-for="measure" data-snap="1"><span class="scrub-label" data-scrub>B X</span><input id="modelBx" type="number" step="0.1" value="0" aria-label="Point B x"></label>
                 <label data-for="measure" data-snap="1"><span class="scrub-label" data-scrub>B Y</span><input id="modelBy" type="number" step="0.1" value="0" aria-label="Point B y"></label>
                 <label data-for="measure" data-snap="1"><span class="scrub-label" data-scrub>B Z</span><input id="modelBz" type="number" step="0.1" value="0" aria-label="Point B z"></label>
-                <label data-for="place" data-snap="1"><span class="scrub-label" data-scrub>X</span><input id="modelPlaceX" type="number" step="0.1" value="0" aria-label="Move in model space x"></label>
-                <label data-for="place" data-snap="1"><span class="scrub-label" data-scrub>Y</span><input id="modelPlaceY" type="number" step="0.1" value="0" aria-label="Move in model space y"></label>
-                <label data-for="place" data-snap="1"><span class="scrub-label" data-scrub>Z</span><input id="modelPlaceZ" type="number" step="0.1" value="0" aria-label="Move in model space z"></label>
-                <label data-for="place" data-snap="15"><span class="scrub-label" data-scrub>Turn X</span><input id="modelPlaceRx" type="number" step="1" value="0" aria-label="Turn in model space about x, degrees"></label>
-                <label data-for="place" data-snap="15"><span class="scrub-label" data-scrub>Turn Y</span><input id="modelPlaceRy" type="number" step="1" value="0" aria-label="Turn in model space about y, degrees"></label>
-                <label data-for="place" data-snap="15"><span class="scrub-label" data-scrub>Turn Z</span><input id="modelPlaceRz" type="number" step="1" value="0" aria-label="Turn in model space about z, degrees"></label>
-                <div class="model-align" id="modelAlign" data-for="place">
-                  <label><span class="scrub-label">Align to…</span><select id="modelAlignTo" aria-label="Align to"></select></label>
-                  <label><span class="scrub-label">How</span><select id="modelAlignHow" aria-label="Align how"></select></label>
-                  <button class="btn" id="modelAlignGo" type="button" data-tip="Move the open part to line up with the pick, as one Place step.">Align</button>
-                </div>
                 <label data-for="workplane" data-snap="1"><span class="scrub-label" data-scrub>X</span><input id="modelWpX" type="number" step="0.1" value="0" aria-label="Workplane origin, model x"></label>
                 <label data-for="workplane" data-snap="1"><span class="scrub-label" data-scrub>Y</span><input id="modelWpY" type="number" step="0.1" value="0" aria-label="Workplane origin, model y"></label>
                 <label data-for="workplane" data-snap="1"><span class="scrub-label" data-scrub>Z</span><input id="modelWpZ" type="number" step="0.1" value="0" aria-label="Workplane origin, model z"></label>
@@ -477,7 +461,6 @@ const DOCK = `
                 <button class="btn mode" id="modelCut" type="button" aria-pressed="false">Cut</button>
                 <button class="btn mode" id="modelCommon" type="button" aria-pressed="false">Common</button>
               </div>
-              <label class="model-keep" data-for="place" data-tip="While you turn the part with the rings, snap it to the flat face that touches most, near the angle you hold, resting where it stood. Prepare's switch too."><input id="modelSettleOn" type="checkbox"> Settle on the bed</label>
               <label class="model-keep" data-for="boolean" data-with="object"><input id="modelKeepTool" type="checkbox"> Keep the tool object</label>
               <!-- --- F4. One hole per sketch point. The origin fields stay in the markup for a single hole. --- -->
               <p class="model-note" id="modelHolePoints" data-for="hole" data-hole="points" hidden></p>

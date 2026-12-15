@@ -18,7 +18,6 @@ import { dropEdit } from "./edit";
 import { post } from "./engine";
 import { writeSteps } from "./export";
 import { readout } from "./pick";
-import { forgetPlaceSteps } from "./place";
 import {
   answers,
   engineHeld,
@@ -74,7 +73,6 @@ export function leaveModel() {
   // A Check or a Split to print asked for and not yet open is dropped with the visit, so it cannot open on a later one.
   S.checkQueued = null;
   S.splitQueued = null;
-  forgetPlaceSteps();
   forgetWorkplaneSteps();
   commitModel();
   dropEdit();
@@ -130,9 +128,6 @@ export function forgetModelTrees() {
   S.seenIds = null;
   S.addedIds.clear();
   // The edit history went with the old plate, so a move still under way is dropped, not kept as a step.
-  window.clearTimeout(S.placeTimer);
-  S.placeBefore = null;
-  forgetPlaceSteps();
   window.clearTimeout(S.wpTimer);
   S.wpBefore = null;
   forgetWorkplaneSteps();
@@ -144,11 +139,11 @@ export function forgetModelTrees() {
 
 /**
  * The plate object a person is editing in Model right now, or null: a tool open on it, a step running or being jumped
- * to, a rebuild, a Place or workplane gesture, a sketch. A Tandem snapshot that changes that object's shape waits for it.
+ * to, a rebuild, a workplane gesture, a sketch. A Tandem snapshot that changes that object's shape waits for it.
  */
 export function modelEditingPart(): string | null {
   if (state.stage !== "model" || !S.shownFor) return null;
-  const busy = S.busy || S.jumping || !!S.editing || S.rebuilding || !!S.placeBefore || !!S.wpBefore || S.sketchRootEdit;
+  const busy = S.busy || S.jumping || !!S.editing || S.rebuilding || !!S.wpBefore || S.sketchRootEdit;
   return busy ? S.shownFor : null;
 }
 
@@ -171,10 +166,7 @@ export function showModel() {
   S.jumping = false;
   S.parked = null;
   const objectId = state.plate.selectedId;
-  if (objectId !== S.shownFor) {
-    forgetPlaceSteps();
-    forgetWorkplaneSteps();
-  }
+  if (objectId !== S.shownFor) forgetWorkplaneSteps();
   flushEdit();
   S.open = null;
   syncUndo();

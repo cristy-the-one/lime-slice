@@ -68,9 +68,10 @@
   height: 26px;
   font: 700 14px/22px var(--font-mono);
   text-align: center;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--stage) 70%, transparent), 0 2px 6px #0008;
+  /* The halo every ring has (rotation-gizmo.ts): the axis colour reads over a part of the same colour. */
+  box-shadow: 0 0 0 2px var(--stage), 0 2px 6px #0008;
 }
-.ring-badge.hot { background: var(--stage); box-shadow: 0 0 0 2px var(--gizmo-hot), 0 2px 8px #0009; }
+.ring-badge.hot { background: var(--stage); box-shadow: 0 0 0 2px var(--gizmo-hot), 0 0 0 3px var(--stage), 0 2px 8px #0009; }
 .ring-badge.muted { opacity: .48; }
 .ring-badge.hot::before, .ring-badge.hot::after {
   content: "";

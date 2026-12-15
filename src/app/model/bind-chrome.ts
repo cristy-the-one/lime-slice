@@ -7,7 +7,7 @@ import { isFeatureTool } from "../../model-features";
 import { throughLength } from "../../model-hole";
 import { primitiveBounds } from "../../model-primitive";
 import { isRepeatTool, repeatSourceIds, setRepeatSources } from "../../model-repeat";
-import { applyPose, boxUnder, inversePose, isIdentity, placeFields, thenPose, turnDir } from "../../model-space";
+import { applyPose, boxUnder, inversePose, isIdentity, thenPose, turnDir } from "../../model-space";
 import { toSolidOp } from "../../model-solid-op";
 import { LetteringOp, ROOT } from "../../model-tree";
 import { ModelPick } from "../../model-view";
@@ -41,7 +41,7 @@ import { sayJoin, solidObject } from "./join";
 import { holeSizesNow } from "./ops";
 import { currentParams } from "./parameters";
 import { about, onPick, paintContextBar, readout } from "./pick";
-import { alignOpenTo, endPlace, grabCancel, grabEnd, grabMove, grabReady, grabStart, placeFrame, placeMoved, placeStep, setPlaceFrame, turnHint } from "./place";
+import { placeFrame } from "./place";
 import { scheduleProbe, sendPending } from "./probe";
 import { repeatNow } from "./repeat";
 import { editJoinGhost } from "./run-edit";
@@ -53,8 +53,8 @@ import { setMode, step } from "./tree";
 import { syncUndo } from "./undo";
 import { openMeshInModel } from "./open-mesh";
 import { treeCall } from "./engine";
-import { boxOf, frameModel, ghostId, inView, objectPose, openBox, openPose, pivotOf, present, refreshModelContext, viewFrame, viewed } from "./view";
-import { endWorkplane, faceWorkplane, plateObjectOpen, printWUp, sameMat, workplaneMoved, workplaneOfOpen, workplaneStep } from "./workplane";
+import { boxOf, frameModel, ghostId, inView, openBox, openPose, present, refreshModelContext, viewFrame, viewed } from "./view";
+import { cancelWorkplane, endWorkplane, faceWorkplane, plateObjectOpen, printWUp, sameMat, workplaneMoved, workplaneOfOpen, workplaneStep } from "./workplane";
 
 /** The readout says why the sketch holes' sizes cannot drill, so it is put back once they can. */
 let holeRefused = false;
@@ -114,7 +114,7 @@ export function bindToolbar() {
       });
     });
   });
-  // While Place is open, Undo and Redo step its moves; the solid's history waits until it closes.
+  // While Workplane is open, Undo and Redo step its moves; the solid's history waits until it closes.
   document.querySelector("#modelUndo")?.addEventListener("click", () => {
     // --- S2: an open sketch has its own undo, separate from the solid. ---
     if (sketchHistoryButtons()) {
@@ -133,8 +133,7 @@ export function bindToolbar() {
     if (!modelActionsEnabled()) return;
     const picks = parallelStep()?.undo;
     if (picks) return setParallelPicks(picks);
-    if (openModelTool() === "place") placeStep("undo");
-    else if (openModelTool() === "workplane") workplaneStep("undo");
+    if (openModelTool() === "workplane") workplaneStep("undo");
     else void step("undo");
   });
   document.querySelector("#modelRedo")?.addEventListener("click", () => {
@@ -153,8 +152,7 @@ export function bindToolbar() {
     if (!modelActionsEnabled()) return;
     const picks = parallelStep()?.redo;
     if (picks) return setParallelPicks(picks);
-    if (openModelTool() === "place") placeStep("redo");
-    else if (openModelTool() === "workplane") workplaneStep("redo");
+    if (openModelTool() === "workplane") workplaneStep("redo");
     else void step("redo");
   });
   document.querySelector("#modelResetView")?.addEventListener("click", (ev) => frameModel((ev as MouseEvent).shiftKey));
@@ -206,8 +204,7 @@ export function bindChrome() {
         const shown = viewed();
         if (shown) readout(about(shown));
       }
-      // Place closed while a typed move was settling: that move is its step now, before Undo means the solid again.
-      if (S.placeBefore && openModelTool() !== "place") endPlace();
+      // Workplane closed while a typed move was settling: that move is its step now, before Undo means the solid again.
       if (S.wpBefore && openModelTool() !== "workplane") endWorkplane();
       if (ghostId() !== S.ghosted) refreshModelContext();
       sayJoin();
@@ -280,24 +277,7 @@ export function bindChrome() {
       });
       return { marks };
     },
-    placeFields() {
-      if (!S.open) return null;
-      const fields = placeFields(objectPose(), pivotOf(S.open.solid), turnHint());
-      S.shownTurn = { id: S.open.objectId, turn: { rx: fields.rx, ry: fields.ry, rz: fields.rz } };
-      return fields;
-    },
-    placeMoved,
     placeFrame,
-    setPlaceFrame,
-    placeAxes() {
-      const frame = viewFrame();
-      return isIdentity(frame) ? null : frame;
-    },
-    grabReady,
-    grabStart,
-    grabMove,
-    grabEnd,
-    grabCancel,
     // Ctrl-click: the camera stays. Selecting here would frame the object it opens, as a first look does.
     openObject: (id) => {
       S.keepViewFor = id;
@@ -313,12 +293,12 @@ export function bindChrome() {
       const at = S.open;
       return at ? livePlate().filter((obj) => obj.id !== at.objectId && obj.sourcePos.length >= 9).map((obj) => ({ id: obj.id, name: obj.name })) : [];
     },
-    alignTo: alignOpenTo,
     objectName(id) {
       return livePlate().find((obj) => obj.id === (id ?? S.open?.objectId))?.name ?? "";
     },
     workplane: workplaneOfOpen,
     workplaneMoved,
+    workplaneCancel: cancelWorkplane,
     faceWorkplane,
     workplaneSet(plane) {
       endWorkplane();

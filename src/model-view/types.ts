@@ -5,7 +5,6 @@ import type { Bounds } from "../mesh-place";
 import type { ContextPart } from "../model-context";
 import type { CutTrace } from "../cut-trace";
 import type { DragHandle, FinePointer, Vec3 } from "../model-drag";
-import type { GrabAxis, GrabIntent } from "../viewport-grab";
 import type { LookState } from "../model-look";
 import type { MeasureKind } from "../measure-snap";
 import type { Box } from "../measure";
@@ -133,31 +132,24 @@ export interface FacePointer {
   y: number;
 }
 
-/** A handle moved. `values` go into the handle's fields in order. */
+/**
+ * A handle moved. `values` go into the handle's fields in order. `cancel` is a ring drag put back with Esc or a lost
+ * pointer: `values` are the ones it began with, and the drag leaves no step.
+ */
 export interface HandleDrag {
   handle: DragHandle;
   values: number[];
-  phase: "move" | "end";
+  phase: "move" | "end" | "cancel";
   /** A Measure point: what it landed on. `object` is a grey object's id; a point on the open solid has none. Null off every object. */
   snap?: { kind: MeasureKind | "surface"; object?: string; face?: number; tri?: number } | null;
 }
 
-/**
- * A Ctrl-drag on the open solid, as the app records it. The view works out the pose from the pointer and the snaps; the
- * app puts it on the object and keeps the undo step. `ready` is false while a tool other than Place is open, a step is
- * being edited, or the solid is busy: the press then goes on to whatever it did before.
- */
+/** Ctrl-clicks on objects in the view, as the app handles them. Design-space moves are Pose's Move, not Model's. */
 export interface ModelGrabHooks {
-  ready(): boolean;
   /** Ctrl-click on a grey object: it becomes the open one, and the camera stays. */
   select(id: string): void;
   /** Ctrl+double-click: frame that object (opened first when it is grey), or with null the open one. */
   frame(id: string | null): void;
-  /** The pointer has moved past the slop: open Place and begin one step. False refuses, and the press does nothing. */
-  start(): boolean;
-  move(pose: Affine): void;
-  end(): void;
-  cancel(): void;
 }
 
 /** P2. A press, move, or release on the edge knob. `x` and `y` are client pixels. */
@@ -213,10 +205,8 @@ export interface ModelView {
   setPreview(shape: ModelSolid | null): void;
   /** The other plate objects, drawn grey behind the open solid. They are never picked, framed, or measured. */
   setContext(parts: ContextPart[]): void;
-  /** Ctrl-drag on the open solid moves it, Ctrl-right-drag turns it, Ctrl-click on a grey object opens that one without moving the camera, and Ctrl+double-click frames it. Null turns it off. */
+  /** Ctrl-click on a grey object opens that one without moving the camera, and Ctrl+double-click frames it. Null turns it off. */
   onGrab(hooks: ModelGrabHooks | null): void;
-  /** Tints the grey object Align to... has picked, or clears it with null. A snap in a drag tints its own target meanwhile. */
-  markAlignTarget(id: string | null): void;
   /** --- Split to print, Explode (D12). Short labels pinned to points in model space, such as each piece's number. */
   setTags(tags: readonly { text: string; at: [number, number, number] }[]): void;
   /** The active printer's build volume, in millimetres. The bed plane is Z = 0. */
@@ -373,8 +363,6 @@ export interface ActiveDrag {
   fine: FinePointer;
   values: number[];
   startParam: number | null;
-  lastAngle: number | null;
-  turned: number;
   /** A `plane` handle: where the pointer met its plane when it was grabbed. */
   startHit?: THREE.Vector3 | null;
 }
@@ -386,25 +374,3 @@ export interface FaceHit {
   local: Vec3;
 }
 
-// --- Ctrl-drag: move or turn the open solid, as Place does. ---
-export type Grab =
-  | { phase: "pending"; pointerId: number; intent: GrabIntent; x: number; y: number; axis: GrabAxis }
-  | {
-      phase: "go";
-      pointerId: number;
-      intent: "move";
-      start: Affine;
-      height: number;
-      from: [number, number, number];
-      offset: [number, number, number];
-    }
-  | {
-      phase: "go";
-      pointerId: number;
-      intent: "rotate";
-      start: Affine;
-      centre: Vec3;
-      axis: GrabAxis;
-      lastX: number;
-      total: number;
-    };

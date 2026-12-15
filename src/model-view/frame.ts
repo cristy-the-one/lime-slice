@@ -190,6 +190,8 @@ export function installFrame(ctx: ViewCtx): void {
       ctx.sizeHandles();
       viewHelper.center.copy(controls.target);
       renderer.render(scene, camera);
+      // The rings' marks, grips and readout are drawn over the frame just made.
+      ctx.projectRings();
       ctx.hoverPaint(renderer, camera);
       renderViewHelper(renderer, viewHelper);
       ctx.drawMeasure();

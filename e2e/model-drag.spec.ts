@@ -169,7 +169,7 @@ async function grip(page: Page, id: string) {
 }
 
 async function drag(page: Page, id: string, dx: number, dy: number, keys: string[] = []) {
-  // Hold Shift or Ctrl before the button goes down. A modifier pressed mid-drag can drop the
+  // Hold Ctrl or Shift before the button goes down. A modifier pressed mid-drag can drop the
   // pointer on a busy runner, and the plane then stays where it was.
   for (const key of keys) await page.keyboard.down(key);
   const from = await grip(page, id);
@@ -182,7 +182,7 @@ async function drag(page: Page, id: string, dx: number, dy: number, keys: string
 
 const value = async (page: Page, id: string) => Number(await page.locator(`#${id}`).inputValue());
 
-test("the split plane drags inside the part, Shift is fine, and Ctrl snaps", async ({ page }) => {
+test("the split plane drags inside the part, Ctrl is fine, and Shift snaps", async ({ page }) => {
   await openSolid(page, []);
   await page.locator("#modelToolSplit").click();
   await expect(page.locator("#modelPlane")).toHaveValue("5");
@@ -194,7 +194,7 @@ test("the split plane drags inside the part, Shift is fine, and Ctrl snaps", asy
   await page.locator("#modelPlane").fill("5");
   await page.locator("#modelPlane").dispatchEvent("input");
   await page.locator("#modelPlane").blur();
-  await drag(page, "plane", 0, -40, ["Shift"]);
+  await drag(page, "plane", 0, -40, ["Control"]);
   const fine = (await value(page, "modelPlane")) - 5;
   expect(fine).toBeGreaterThan(0);
   expect(fine).toBeLessThan(coarse / 3);
@@ -205,7 +205,7 @@ test("the split plane drags inside the part, Shift is fine, and Ctrl snaps", asy
   await page.locator("#modelPlane").fill("5");
   await page.locator("#modelPlane").dispatchEvent("input");
   await page.locator("#modelPlane").blur();
-  await drag(page, "plane", 0, -40, ["Control"]);
+  await drag(page, "plane", 0, -40, ["Shift"]);
   expect(Number.isInteger(await value(page, "modelPlane"))).toBe(true);
   await expect(page.locator("#modelApply")).toBeEnabled();
 });
@@ -246,8 +246,12 @@ test("the dock stays put through orbit, zoom, pan, a tool change, and a number t
   await still("a typed X");
   await page.locator("#modelToolScale").click();
   await still("the Scale tool");
+  // Split's tilt rings sit on its plane's pivot (R4), and its arrow on the plane: nothing of it is docked.
   await page.locator("#modelToolSplit").click();
-  await still("the Split tool's tilt rings");
+  await expect.poll(async () => Object.keys(await grips(page))).toContain("tilt-a");
+  await expect(page.locator("#model")).not.toHaveAttribute("data-gizmo-at", /.+/);
+  await page.locator("#modelToolScale").click();
+  await still("the Scale tool again");
   await page.locator("#modelToolMeasure").click();
   await expect(page.locator("#model")).not.toHaveAttribute("data-gizmo-at", /.+/);
 });
@@ -276,9 +280,11 @@ for (const [width, height] of [[1440, 900], [1280, 720], [1024, 768]] as const) 
     await expect.poll(async () => Object.keys(await grips(page))).toContain("size-0");
     await expect(page.locator("#model")).not.toHaveAttribute("data-gizmo-at", /.+/);
     await seatsOnGhost(page, "boolean");
-    await page.locator("#modelToolSplit").click();
-    await expect.poll(async () => Object.keys(await grips(page))).toContain("tilt-a");
-    await inside("the split's tilt rings");
+    const hole = page.locator("#modelToolHole");
+    if (!(await hole.isVisible())) await page.locator('.rail-group[data-group="features"] .rail-fold').click();
+    await hole.click();
+    await expect.poll(async () => Object.keys(await grips(page))).toContain("hole-depth");
+    await inside("the hole's docked arrows and knobs");
     const start = await dock(page);
     const empty = { x: canvas.x + canvas.width * 0.4, y: canvas.y + canvas.height * 0.85 };
     await page.mouse.move(empty.x, empty.y);
@@ -328,7 +334,7 @@ test("a boolean primitive moves, resizes, and turns from the ghost, in sync with
   expect(await value(page, "modelDz")).toBeGreaterThan(dz0);
 
   await page.screenshot({ path: path.join(out, "boolean-handles.png") });
-  await drag(page, "turn-modelRz", -140, -90, ["Control"]);
+  await drag(page, "turn-modelRz", -140, -90, ["Shift"]);
   const rz = await value(page, "modelRz");
   expect(rz).not.toBe(0);
   expect(Math.abs(rz % 15)).toBe(0);

@@ -9,7 +9,7 @@ import { mountStudioLights, mountViewHelper, renderViewHelper, viewHelperHit } f
 import { syncBedGrid } from "./bed-grid";
 import { poseAffine, type Bounds, type PlacedPart } from "./mesh-place";
 import { buildCutPlane, disposeTree, prepareFrame, splitDragAt, type PrintFrame } from "./cut-plane";
-import { GIZMO_NUDGE_DEG, GIZMO_NUDGE_MM, SCALE_NUDGE_PERCENT, SCALE_PERCENT_PER_MM, SCALE_SNAP_PERCENT, gizmoRadiusForPixels, parkLeftCameraSpace, snapStep, wheelNotch } from "./gizmo-math";
+import { GIZMO_NUDGE_DEG, GIZMO_NUDGE_MM, SCALE_NUDGE_PERCENT, SCALE_PERCENT_PER_MM, SCALE_SNAP_PERCENT, gizmoRadiusForPixels, parkLeftCameraSpace, snapStep, typedAngleChar, typedAngleMinus, wheelNotch } from "./gizmo-math";
 import { nudgeBrushRadius } from "./ui/brush-radius";
 import { clampSplit, roundSplit, type SplitAxis } from "./split-at";
 import { createModifierScene } from "./modifier-scene";
@@ -1950,8 +1950,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     if (ev.key === "Shift") { if (!ev.repeat) emitRing(true); return; }
     if (ev.key === "Enter") { emitRing(ev.shiftKey); finishRing(true, false); return; }
     let text = ringDrag.typed;
-    if (/^[0-9]$/.test(ev.key) || ev.key === "." || ev.key === ",") text = (text ?? "") + (ev.key === "," ? "." : ev.key);
-    else if (ev.key === "-") text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
+    const char = typedAngleChar(ev);
+    if (char !== null) text = (text ?? "") + char;
+    else if (typedAngleMinus(ev)) text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
     else if (ev.key === "Backspace" && text !== null) text = text.slice(0, -1) || null;
     else return;
     ringDrag.typed = text;

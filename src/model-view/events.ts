@@ -19,7 +19,6 @@ export function installEvents(ctx: ViewCtx): void {
   let sketchRoll: { pointerId: number; x: number } | null = null;
 
   canvas.addEventListener("pointerdown", (ev) => {
-    if (ev.button === 2 && !ctx.drag && !ctx.edgeDrag && !edgePress && !ctx.grab && grabIntent(ev) === "rotate" && ctx.beginGrab(ev, "rotate")) return;
     if (ev.button !== 0 || ctx.drag || ctx.edgeDrag || edgePress) {
       // --- S2: right-drag rolls about the plane normal while the sketch view is locked. ---
       if (ctx.sketchLock && ev.button === 2 && !ctx.drag && !ctx.edgeDrag) {
@@ -36,6 +35,8 @@ export function installEvents(ctx: ViewCtx): void {
       ctx.kick();
       return;
     }
+    // A ring's grip, or its band where no knob, dot or arrow is: before the drawing, so Revolve's ring wins (./rings.ts).
+    if (ctx.ringPress(ev)) return;
     // --- S2: drawing owns the left button before a face push or an orbit. ---
     if (ctx.sketchCapture) {
       ev.preventDefault();
@@ -47,9 +48,6 @@ export function installEvents(ctx: ViewCtx): void {
       return;
     }
     const part = ctx.handleAt(ev.clientX, ev.clientY);
-    // A Ctrl press on the open solid is a grab, ahead of a face push, an edge knob or an orbit. The section and stress arrows keep their presses.
-    const idle = !part || part.handle.id === PULL_HANDLE_ID || part.handle.id === EDGE_KNOB_ID;
-    if (idle && !ctx.grab && grabIntent(ev) === "move" && !ctx.stressArrowHit(ev.clientX, ev.clientY) && !ctx.sectionHit(ev.clientX, ev.clientY) && ctx.beginGrab(ev, "move")) return;
     // P2. The knob sits on the edge, in front of a face push. A click still selects that edge; the fillet starts once the pointer moves.
     if (part?.handle.id === EDGE_KNOB_ID) {
       ev.stopImmediatePropagation();
@@ -104,11 +102,14 @@ export function installEvents(ctx: ViewCtx): void {
       sketchRoll = { pointerId: ev.pointerId, x: ev.clientX };
       return;
     }
+    if (ctx.ringMove(ev)) return;
     if (ctx.sketchPointerId != null && ev.pointerId === ctx.sketchPointerId) {
       ctx.sketchCb(ctx.sketchPointerEvent("move", ev));
       return;
     }
     if (ctx.sketchCapture && ev.buttons === 0) {
+      // A ring under the pointer lights while the drawing still follows it.
+      ctx.ringHover(ev, !!ctx.handleAt(ev.clientX, ev.clientY));
       ctx.sketchCb(ctx.sketchPointerEvent("move", ev));
       return;
     }
@@ -153,6 +154,13 @@ export function installEvents(ctx: ViewCtx): void {
     }
     if (ctx.down) return;
     const over = ctx.handleAt(ev.clientX, ev.clientY);
+    // A ring's grip lights before a knob, dot or arrow under it; its band after them.
+    if (ctx.ringHover(ev, !!over)) {
+      ctx.setOverHandle(null);
+      ctx.setHover(null);
+      tip.hidden = true;
+      return;
+    }
     if (ctx.edgeHoverOn) ctx.updateEdgeHover(ev, over);
     // --- P1: a face hover still runs while an edge can light, so both idle gestures share the view. ---
     if (ctx.faceDrag && ctx.mode === "face") {
@@ -186,6 +194,7 @@ export function installEvents(ctx: ViewCtx): void {
     ctx.setHover(ctx.pickAt(ev));
   });
   const finishDrag = (ev: PointerEvent) => {
+    if (ctx.ringUp(ev)) return;
     if (stressGesture && ev.pointerId === stressGesture.pointerId) {
       const dir = ctx.stressDragDir(ev.clientX, ev.clientY);
       ctx.stressDirCb(dir ?? [0, 0, -1], "end", { x: ev.clientX, y: ev.clientY });
@@ -245,14 +254,13 @@ export function installEvents(ctx: ViewCtx): void {
     ctx.showSnapMark();
     const measured = done.handle.id.startsWith("measure");
     const landed = ctx.struck;
-    ctx.snapRun = null;
-    ctx.showSnap(null);
     ctx.handleCb({ handle: done.handle, values: done.values, phase: "end", ...(measured ? { snap: landed } : {}) });
     ctx.paintHandles();
   };
   canvas.addEventListener("pointerup", finishDrag, { capture: true });
   canvas.addEventListener("pointercancel", finishDrag, { capture: true });
   canvas.addEventListener("pointerleave", (ev) => {
+    ctx.ringHover(null);
     ctx.setHover(null);
     ctx.seatHit = null;
     if (ctx.faceDrag && !ctx.faceDown) ctx.faceCb(ctx.faceEvent("hover", ev, null));

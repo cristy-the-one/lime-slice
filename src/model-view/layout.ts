@@ -1,11 +1,14 @@
 /** Handle layout: screen boxes, the ghost's bounds, and the size and seat of each grip. */
 import * as THREE from "three";
 import { ARROW_HEAD, HANDLE_PX } from "./constants";
-import { type DockSeat, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, dockSeat, gizmoRadiusForPixels } from "../gizmo-math";
+import { type DockSeat, HANDLE_KNOB_PICK, dockSeat, gizmoRadiusForPixels } from "../gizmo-math";
 import type { DragHandle } from "../model-drag";
 import type { ModelSolid } from "./types";
 import { faceTable } from "../interact/face-table";
 import type { ViewCtx } from "./ctx";
+
+/** An arrow seated with the rings is this much of their radius in handle units: its tip lands at 0.78 of the radius. */
+const RING_ARROW_SCALE = 0.8;
 
 export function installLayout(ctx: ViewCtx): void {
   const { INSIDE, body, camera, canvas, context, controls, dockAt, ghosts, scene } = ctx;
@@ -173,6 +176,9 @@ export function installLayout(ctx: ViewCtx): void {
     publishScreenBoxes(width, height);
     publishFaces(width, height);
     camera.updateMatrixWorld();
+    // The rings keep one size on screen (./rings.ts); arrows seated with them take that size.
+    ctx.rings.resize();
+    const ringRadius = ctx.ringRadius();
     const needsGhost = ctx.drawnHandles().some((part) => part.handle.seat.at === "ghost");
     const ghostNow = needsGhost ? readGhost(width, height) : null;
     const onGhost = ghostNow != null && ghostNow.hits && ghostNow.span >= 24;
@@ -209,7 +215,8 @@ export function installLayout(ctx: ViewCtx): void {
         size = ghostNow.size;
       } else if (seat.at === "feature") {
         part.root.position.set(...seat.origin);
-        size = gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, HANDLE_PX, camera.zoom);
+        // Inside the rings, as Prepare's arrows are: the tip at about four fifths of their radius.
+        size = seat.unit === "rings" && ringRadius ? ringRadius * RING_ARROW_SCALE : gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, HANDLE_PX, camera.zoom);
       } else {
         const reach = seat.at === "dock" ? seat.reach : seat.fallback;
         part.root.position.copy(dockAt).addScaledVector(dir, reach * dockSize);
@@ -220,6 +227,10 @@ export function installLayout(ctx: ViewCtx): void {
       const at = gripPoint(part.handle, part.root.position, size).project(camera);
       grips.push(`${part.handle.id}:${Math.round((at.x * 0.5 + 0.5) * width)},${Math.round((-at.y * 0.5 + 0.5) * height)}`);
     }
+    // The rings' grips and their pivot, under their handles' ids, as the other handles publish theirs.
+    const rings = ctx.ringEntries(width, height);
+    grips.push(...rings.grips);
+    seats.push(...rings.seats);
     const seatText = seats.join(" ");
     if (canvas.dataset.handleSeat !== seatText) canvas.dataset.handleSeat = seatText;
     const text = grips.join(" ");
@@ -251,18 +262,10 @@ export function installLayout(ctx: ViewCtx): void {
     }
   }
 
-  /** Where a pointer grabs a handle: an arrow's head, a ring's rim, or a knob or dot itself. */
+  /** Where a pointer grabs a handle: an arrow's head, or a knob or dot itself. Rings are the shared gizmo's (./rings.ts). */
   function gripPoint(handle: DragHandle, at: THREE.Vector3, size: number): THREE.Vector3 {
     const origin = at.clone();
-    const dir = new THREE.Vector3(...handle.dir).normalize();
-    if (handle.look === "arrow") return origin.addScaledVector(dir, ARROW_HEAD * size);
-    if (handle.look !== "ring") return origin;
-    const toCamera = camera.position.clone().sub(origin);
-    let rim = toCamera.sub(dir.clone().multiplyScalar(toCamera.dot(dir)));
-    if (rim.lengthSq() < 1e-9) rim = Math.abs(dir.z) < 0.9 ? new THREE.Vector3(0, 0, 1).cross(dir) : new THREE.Vector3(1, 0, 0).cross(dir);
-    const side = rim.normalize().cross(dir);
-    // Arrows point to +X, +Y and +Z, so the rim's grip is on the other side of the ring from them.
-    if (side.x + side.y + side.z > 0) side.negate();
-    return origin.addScaledVector(side, HANDLE_RING_RADIUS * size);
+    if (handle.look !== "arrow") return origin;
+    return origin.addScaledVector(new THREE.Vector3(...handle.dir).normalize(), ARROW_HEAD * size);
   }
 }

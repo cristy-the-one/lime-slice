@@ -329,8 +329,8 @@ export function mountPull(view: ModelView, hooks: PullHooks): PullController {
     // The ray moved back along the drag by the lead: its distance along the line is then counted from the press.
     const ray = { origin: add(ev.ray.origin, scale(normalize(drag.dir), -drag.lead)), direction: ev.ray.direction };
     const dragged = pullDrag(ray, drag.origin, drag.dir, {
-      round: ev.ctrl,
-      fine: ev.shift,
+      round: ev.shift,
+      fine: ev.ctrl,
       faces: drag.levels,
       mmPerPx: mmPerPx(drag.origin, drag.dir),
     });

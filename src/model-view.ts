@@ -17,8 +17,8 @@ import { installSketch } from "./model-view/sketch";
 import { installHandles } from "./model-view/handles";
 import { installAspect } from "./model-view/aspect";
 import { installLayout } from "./model-view/layout";
-import { installSnap } from "./model-view/snap";
-import { installGrab } from "./model-view/grab";
+import { installMeasureWarm } from "./model-view/measure-warm";
+import { installRings } from "./model-view/rings";
 import { buildApi } from "./model-view/api";
 export type { ModelPick, ModelSolid, ModelGhost, FacePointer, HandleDrag, ModelGrabHooks, EdgeKnobEvent, StressDraw, ModelView, SketchDraw, SketchViewPointer, SketchCameraCommand, SketchViewState } from "./model-view/types";
 
@@ -42,8 +42,7 @@ export function createModelView(canvas: HTMLCanvasElement): ModelView {
   installHandles(ctx);
   installAspect(ctx);
   installLayout(ctx);
-  installSnap(ctx);
-  installGrab(ctx);
-  ctx.mountGrabListeners();
+  installMeasureWarm(ctx);
+  installRings(ctx);
   return buildApi(ctx);
 }

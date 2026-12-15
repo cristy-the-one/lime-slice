@@ -16,7 +16,7 @@ import { createIsoMaterial, createZebraMaterial, syncZebraMaterial } from "./ana
 import type { ViewCtx } from "./ctx";
 
 export function installMesh(ctx: ViewCtx): void {
-  const { body, canvas, datumLines, fatLines, ghosts, marks, renderer, snapLineMat } = ctx;
+  const { body, canvas, datumLines, fatLines, ghosts, marks, renderer } = ctx;
   ctx.applyScale = applyScale;
   ctx.clearBody = clearBody;
   ctx.clearGhosts = clearGhosts;
@@ -508,7 +508,7 @@ export function installMesh(ctx: ViewCtx): void {
 
   function syncLineResolution() {
     const resolution = lineResolution();
-    for (const material of [...fatLines, ...datumLines, snapLineMat]) material.resolution.copy(resolution);
+    for (const material of [...fatLines, ...datumLines]) material.resolution.copy(resolution);
   }
 
   function applyScale() {

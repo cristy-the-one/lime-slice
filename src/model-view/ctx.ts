@@ -1,6 +1,6 @@
 /** The view's shared context: every binding more than one module reads, written by the module that owns it. */
 import type * as THREE from "three";
-import type { ActiveDrag, EdgeKnobEvent, FaceHit, FacePointer, Grab, HandleDrag, HandlePart, ModelGhost, ModelGrabHooks, ModelPick, ModelSolid, SketchViewPointer, StressDraw, SurfaceInspectBuffers } from "./types";
+import type { ActiveDrag, EdgeKnobEvent, FaceHit, FacePointer, HandleDrag, HandlePart, ModelGhost, ModelGrabHooks, ModelPick, ModelSolid, SketchViewPointer, StressDraw, SurfaceInspectBuffers } from "./types";
 import type { Affine } from "../model-space";
 import type { BedReference, BuildVolume } from "../viewport-chrome";
 import type { Bounds } from "../mesh-place";
@@ -10,8 +10,6 @@ import type { ContextPart } from "../model-context";
 import type { CutTrace } from "../cut-trace";
 import type { DragHandle, Vec3 } from "../model-drag";
 import type { FaceOutlines } from "../model-select";
-import type { Footprint, Screen, SnapAxis, SnapHit, SnapTarget } from "../place-snap";
-import type { GrabIntent } from "../viewport-grab";
 import type { HandleAspect } from "../handle-emphasis";
 import type { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { LineSegments2 } from "three/addons/lines/LineSegments2.js";
@@ -20,6 +18,7 @@ import type { MeasureKind } from "../measure-snap";
 import type { MeasureOverlay } from "../measure-overlay";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { PrimitiveSpec } from "../model-primitive";
+import type { RotationGizmo } from "../rotation-gizmo";
 import type { ThemeColors } from "../theme";
 import type { ViewHelper } from "three/addons/helpers/ViewHelper.js";
 import type { Workplane } from "../workplane";
@@ -138,14 +137,8 @@ export interface ViewCtx {
   struck: { kind: MeasureKind | "surface"; object?: string; face?: number; tri?: number; } | null;
   poseNow: Affine;
   contextList: ContextPart[];
-  markedTarget: string | null;
-  alignMark: string | null;
   grabHooks: ModelGrabHooks | null;
   measureOpen: boolean;
-  snapRun: { moving: Footprint; targets: SnapTarget[]; screen: Screen; } | null;
-  snapLabel: string | null;
-  snapGroup: THREE.Group<THREE.Object3DEventMap>;
-  snapLineMat: LineMaterial;
   aspectLabel: HTMLDivElement;
   raycaster: THREE.Raycaster;
   pointer: THREE.Vector2;
@@ -178,7 +171,6 @@ export interface ViewCtx {
   applyScale: () => void;
   ghostMaterial: (opacity: number, flat?: boolean) => THREE.MeshStandardMaterial;
   contextMat: THREE.MeshStandardMaterial;
-  targetMat: THREE.MeshStandardMaterial;
   objectPicking: boolean;
   objectPickCb: (id: string) => void;
   contextHeld: (positions: Float32Array) => { geometry: THREE.BufferGeometry; box: Bounds; edges?: THREE.EdgesGeometry; };
@@ -232,7 +224,6 @@ export interface ViewCtx {
   stressArrowHit: (x: number, y: number) => boolean;
   stressDragDir: (x: number, y: number) => Vec3 | null;
   stressHitLocal: (x: number, y: number) => Vec3 | null;
-  grab: Grab | null;
   currentSketchPose: () => CameraPose;
   applySketchPose: (pose: CameraPose) => void;
   applySketchLock: (on: boolean) => void;
@@ -269,19 +260,29 @@ export interface ViewCtx {
   showSnapMark: () => void;
   greyHit: () => THREE.Intersection | null;
   surfacePoint: (x: number, y: number, snap: boolean, feature?: boolean, featureSnap?: boolean) => Vec3 | null;
-  warmSnap: () => void;
-  beginSnap: () => void;
-  snapAt: (axes: SnapAxis[], offset: [number, number, number]) => SnapHit | null;
-  snapPlaceArrow: (handle: DragHandle, next: number[], on: boolean) => number[];
-  markTarget: (id: string | null) => void;
-  showSnap: (hit: SnapHit | null) => void;
-  beginGrab: (ev: PointerEvent, intent: GrabIntent) => boolean;
-  cancelGrab: (began: boolean) => void;
-  seatSnapGuides: () => void;
-  setGrabHint: (over: boolean) => void;
-  mountGrabListeners: () => void;
+  warmMeasure: () => void;
   beginDrag: (part: HandlePart, ev: PointerEvent) => void;
   moveDrag: (ev: PointerEvent) => void;
   showTip: (ev: PointerEvent, handle: DragHandle, values: readonly number[]) => void;
   placeTip: (ev: { clientX: number; clientY: number; }, text: string) => void;
+  /** The tools' rings, on the one shared rotation gizmo (src/model-view/rings.ts). */
+  rings: RotationGizmo;
+  /** The ring handles the gizmo draws now; the other handles are `handleParts`. */
+  ringHandles: DragHandle[];
+  setRingHandles: (next: DragHandle[]) => void;
+  syncRings: () => void;
+  /** The rings' radius in scene units as drawn, or null with none: the Workplane's arrows take it as their size. */
+  ringRadius: () => number | null;
+  /** A press on a ring's grip, or on its band where no other handle is: true when the rings took it. */
+  ringPress: (ev: PointerEvent) => boolean;
+  ringMove: (ev: PointerEvent) => boolean;
+  ringUp: (ev: PointerEvent) => boolean;
+  /** Light the ring under the pointer, ranked below knobs, dots and arrows but for its grip; true when one is. */
+  ringHover: (ev: PointerEvent | null, overHandle?: boolean) => boolean;
+  /** A ring is under the pointer or held: it owns the cursor. */
+  ringBusy: () => boolean;
+  /** After the frame is drawn: the rings' marks, grips and readout follow it. */
+  projectRings: () => void;
+  /** Each ring's grip and seat for `data-handles` and `data-handle-seat`, in canvas pixels. */
+  ringEntries: (width: number, height: number) => { grips: string[]; seats: string[] };
 }

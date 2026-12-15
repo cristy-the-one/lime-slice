@@ -52,7 +52,6 @@ function makeCtx(): ViewCtx {
     ghosts: [],
     marks: [],
     renderer: null,
-    snapLineMat: null,
     mesh: new THREE.Mesh(geometry),
     solid,
     preview: null,

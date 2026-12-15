@@ -16,8 +16,6 @@ export function installContext(ctx: ViewCtx): void {
 
   const contextMat = contextMaterial(ctx.colors.context);
   ctx.contextMat = contextMat;
-  const targetMat = contextMaterial(ctx.colors.amber);
-  ctx.targetMat = targetMat;
   /**
    * One geometry per source array, so a pose change or a new neighbour never re-uploads a mesh that did not change. A
    * join's ghost draws its tool from the same geometry, and its outline, built the first time, stays with it.
@@ -52,7 +50,7 @@ export function installContext(ctx: ViewCtx): void {
     const published: string[] = [];
     for (const part of parts) {
       const held = contextHeld(part.positions);
-      const mesh = new THREE.Mesh(held.geometry, part.id === ctx.markedTarget ? targetMat : contextMat);
+      const mesh = new THREE.Mesh(held.geometry, contextMat);
       const { m, t } = part.matrix;
       mesh.matrixAutoUpdate = false;
       mesh.matrix.set(m[0], m[1], m[2], t[0], m[3], m[4], m[5], t[1], m[6], m[7], m[8], t[2], 0, 0, 0, 1);
@@ -65,7 +63,7 @@ export function installContext(ctx: ViewCtx): void {
     canvas.dataset.contextCount = String(parts.length);
     if (published.length > 0) canvas.dataset.context = published.join(" ");
     else delete canvas.dataset.context;
-    if (ctx.grabHooks && parts.length > 0) ctx.warmSnap();
+    if (parts.length > 0) ctx.warmMeasure();
     ctx.hoverRefresh();
     ctx.kick();
   }

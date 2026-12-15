@@ -18,13 +18,12 @@ import {
   clipAxis,
   dashSegment,
   defaultAxis,
-  dragAngle,
   edgeAxes,
   featureRevolve,
   flipAxis,
-  perpPixels,
   pickAxis,
   planeAxes,
+  reachFromAxis,
   regionCrossesAxis,
   regionsForEdit,
   resolveExtrudeMode,
@@ -75,6 +74,9 @@ check("a rectangle that starts on V only touches it", chooseRegions(touching, []
 const across = rect(-2, 0, 6, 4);
 check("a rectangle across V is refused", chooseRegions(across, [], null)[0] != null && regionCrossesAxis(chooseRegions(across, [], null)[0]!, defaultAxis()));
 
+near("a rectangle from 2 to 6 off V reaches 6 from it: the Angle ring's size", reachFromAxis(regions, defaultAxis()), 6);
+near("about U it reaches as high as it goes", reachFromAxis(regions, planeAxes()[0]!), 6);
+
 const made = buildSketchRevolve({ sketch: beside, regions, axis: defaultAxis(), angleDeg: FULL_TURN, mode: "new" });
 check("a rectangle revolved 360 builds", "op" in made);
 const op = "op" in made ? made.op : null;
@@ -105,10 +107,6 @@ eq("a zero angle is refused", "error" in buildSketchRevolve({ sketch: beside, re
 eq("typing 360 snaps to a full turn", typedAngle(360), { angle: 360 });
 eq("typing 90 keeps 90", typedAngle(90), { angle: 90 });
 eq("typing 400 is refused", typedAngle(400), { error: ANGLE_REFUSAL });
-eq("a drag past a full turn stays there", dragAngle(350, 20), 360);
-eq("a drag of one pixel is one degree", dragAngle(360, -15), 345);
-eq("ctrl snaps the drag to 15 degrees", dragAngle(10, 20, "step"), 30);
-near("motion to the left of an upward axis lowers the angle", perpPixels([0, -1], [-8, 0]), -8);
 
 let bulged = addLine(emptySketch(), [1, -2], [1, 2]).sketch;
 bulged = addArc(bulged, [1, 2], [1, -2], [-1, 0]).sketch;
@@ -177,8 +175,13 @@ if (op?.kind === "revolve") {
   check("the first revolve of a group is the one an edit opens", featureRevolve(op)?.kind === "revolve");
 }
 
-const handle = revolveRing([1, 2, 3], [0, 2, 0], 360);
-eq("the ring sits on the region and turns about the axis", { kind: handle.kind, look: handle.look, at: handle.seat, dir: handle.dir, angle: handle.values }, { kind: "ring", look: "ring", at: { at: "feature", origin: [1, 2, 3] }, dir: [0, 1, 0], angle: [360] });
+const handle = revolveRing([1, 2, 3], [0, 0, 3], [0, 2, 0], 360, 4);
+eq("the ring sits on the axis, at the foot of the regions' centre, and turns about it", { kind: handle.kind, look: handle.look, at: handle.seat, dir: handle.dir, angle: handle.values, pivot: handle.turn?.pivot }, { kind: "ring", look: "ring", at: { at: "feature", origin: [0, 2, 3] }, dir: [0, 1, 0], angle: [360], pivot: [0, 2, 3] });
+eq("it is the joint's ring: the letter is the angle sign, the colour the joint's, and it runs from 0.1° to a full turn", { letter: handle.turn?.letter, frame: handle.turn?.frame, color: handle.color, min: handle.min, max: handle.max, size: handle.turn?.size, wrap: handle.turn?.wrap }, { letter: "∠", frame: "joint", color: "accent", min: 0.1, max: 360, size: 4, wrap: undefined });
+const quarter = revolveRing([1, 2, 3], [0, 0, 3], [0, 1, 0], 90).turn!.arm;
+// The regions sit along +X from the axis; a quarter turn right-handed about +Y carries +X to -Z, as the ghost turns.
+check("the grip stands where the revolve ends, turned right-handed about the axis", Math.abs(quarter[0]) < 1e-9 && Math.abs(quarter[1]) < 1e-9 && Math.abs(quarter[2] + 1) < 1e-9);
+check("with no angle yet the grip stands on the regions", (() => { const arm = revolveRing([1, 2, 3], [0, 0, 3], [0, 1, 0], 0).turn!.arm; return Math.abs(arm[0] - 1) < 1e-9; })());
 eq("the axis direction follows the plane", axisWorld({ u: [1, 0, 0], v: [0, 1, 0] }, defaultAxis()), [0, 1, 0]);
 
 const fp = { volumeMm3: 1, faces: 6, edges: 12 };

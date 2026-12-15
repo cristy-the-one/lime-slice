@@ -13,6 +13,7 @@ import {
   moveFine,
   planeValues,
   startFine,
+  turnArms,
   turnGimbal,
   turnedAxes,
   wrapDegrees,
@@ -20,7 +21,7 @@ import {
   type DragHandle,
   type Vec3,
 } from "./model-drag.ts";
-import { extentAlong, planeFor, splitBase } from "./model-plane.ts";
+import { extentAlong, planeFor, splitBase, tiltedNormal } from "./model-plane.ts";
 import { PRIMITIVES } from "./model-primitive.ts";
 import { GLOBAL_WORKPLANE, axesOf, workplaneOnFace } from "./workplane.ts";
 
@@ -57,9 +58,7 @@ const numberFields = [...markup.matchAll(/<label data-for="([\w ]+)"[^>]*>.*?<in
   id: match[2]!,
 }));
 check("the Model panel has number fields", numberFields.length >= 20);
-// Place left the toolbar for Pose's Move. Its number fields and dock handles are still in the markup.
-const dragTools = [...MODEL_TOOLS, "place" as const];
-for (const tool of dragTools) {
+for (const tool of MODEL_TOOLS) {
   const shown = numberFields.filter((field) => field.tools.includes(tool)).map((field) => field.id);
   for (const id of shown) check(`${tool} drags ${id}`, DRAG_FIELDS[tool].includes(id));
   for (const id of DRAG_FIELDS[tool]) check(`${tool} shows ${id} as a number`, shown.includes(id));
@@ -88,7 +87,7 @@ function context(primitive: DragContext["primitive"], extra: Partial<DragContext
     ...extra,
   };
 }
-for (const tool of dragTools) {
+for (const tool of MODEL_TOOLS) {
   const dragged = new Set<string>();
   // A hole's counterbore fields show only with its box ticked, and have handles then.
   // A feature's circle and polygon sizes show only for that shape, and have handles then.
@@ -138,7 +137,12 @@ eq("the box size knobs sit on the ghost's faces", box.filter((handle) => handle.
   { at: "ghost", role: "face", fallback: DOCK_KNOB_REACH },
   { at: "ghost", role: "face", fallback: DOCK_KNOB_REACH },
 ]);
-eq("the box turn rings sit at the ghost's centre", box.filter((handle) => handle.kind === "ring").every((handle) => handle.seat.at === "ghost" && handle.seat.role === "centre"), true);
+eq("the box turn rings sit on the solid's centre when the primitive's own is not known", box.filter((handle) => handle.kind === "ring").map((handle) => [originOf(handle), handle.turn?.pivot]), [[[5, 5, 5], [5, 5, 5]], [[5, 5, 5], [5, 5, 5]], [[5, 5, 5], [5, 5, 5]]]);
+const pivoted = handlesFor("boolean", context("box", { turnPivot: [4, 6, 14] })).filter((handle) => handle.kind === "ring");
+eq("and on the point the primitive turns about when it is (D1)", pivoted.map((handle) => handle.turn?.pivot), [[4, 6, 14], [4, 6, 14], [4, 6, 14]]);
+eq("each is one field of a gimbal, lettered and coloured by its axis, in model space, wrapping as a Turn field does", pivoted.map((handle) => [handle.fields[0], handle.turn?.letter, handle.color, handle.turn?.frame, handle.turn?.wrap]), [["modelRx", "X", "x", "model", true], ["modelRy", "Y", "y", "model", true], ["modelRz", "Z", "z", "model", true]]);
+const onPlane = handlesFor("boolean", context("box", { frame: workplaneOnFace({ point: [20, 5, 4], normal: [1, 0, 0] }) })).filter((handle) => handle.kind === "ring");
+eq("on a workplane its rings are U, V, W, under the workplane's glyph", onPlane.map((handle) => [handle.turn?.letter, handle.turn?.frame]), [["U", "workplane"], ["V", "workplane"], ["W", "workplane"]]);
 const turnedBox = handlesFor("boolean", context("box", { read: (field) => (field === "modelRz" ? 90 : values[field] ?? 0) }));
 check("a box turned a quarter about Z has its Width X knob along world Y", nearVec(turnedBox.find((handle) => handle.id === "size-0")!.dir, [0, 1, 0]));
 const sizeZ = box.find((handle) => handle.id === "size-2")!;
@@ -175,7 +179,12 @@ const plane = handlesFor("split", context("box"))[0]!;
 eq("the split arrow keeps the plane inside the part", [plane.min!, plane.max!, originOf(plane)![2]].map((value) => Math.round(value * 1e4) / 1e4), [0.251, 9.749, 5]);
 eq("it points up Z and moves the plane one for one", [plane.dir, plane.rate, plane.label], [[0, 0, 1], 1, "Plane Z"]);
 const tiltRingsOf = handlesFor("split", context("box")).filter((handle) => handle.kind === "ring");
-eq("the split's two tilt rings are docked, about X and Y for a Z plane", tiltRingsOf.map((handle) => [handle.fields[0], docked(handle), handle.dir]), [["modelTiltA", true, [1, 0, 0]], ["modelTiltB", true, [0, 1, 0]]]);
+eq("the split's two tilt rings sit on the plane's pivot, about X and Y for a Z plane", tiltRingsOf.map((handle) => [handle.fields[0], originOf(handle), handle.dir, handle.turn?.letter, handle.color]), [["modelTiltA", [5, 5, 5], [1, 0, 0], "A", "x"], ["modelTiltB", [5, 5, 5], [0, 1, 0], "B", "y"]]);
+eq("each stops at ±85°", tiltRingsOf.map((handle) => [handle.min, handle.max, handle.turn?.wrap]), [[-85, 85, undefined], [-85, 85, undefined]]);
+const tiltedRings = handlesFor("split", context("box", { split: splitAt("z", 5, [20, 30]) })).filter((handle) => handle.kind === "ring");
+eq("a tilted plane's rings keep the colours of the axes they started on", tiltedRings.map((handle) => handle.color), ["x", "y"]);
+const faceRings = handlesFor("split", context("box", { split: planeFor(splitBase("face", [5, 5, 5], { point: [5, 5, 10], normal: [0, Math.SQRT1_2, Math.SQRT1_2] })!, 2, [0, 0], (n) => extentAlong(cubeCorners, n), cube) })).filter((handle) => handle.kind === "ring");
+eq("a ring about an axis that is no frame axis takes the joint colour", faceRings.map((handle) => handle.color), ["accent", "x"]);
 const onX = handlesFor("split", context("box", { split: splitAt("x", 7) }))[0]!;
 eq("an X plane's arrow sits on the pivot and points along X", [originOf(onX), onX.dir, onX.color, onX.label], [[7, 5, 5], [1, 0, 0], "x", "Plane X"]);
 const intoFace = handlesFor("split", context("box", { split: splitAt("face", 2) }))[0]!;
@@ -196,8 +205,9 @@ check("measure has two surface points", handlesFor("measure", context("box")).ev
 
 // Every docked handle sits on the dock; only handles that edit a picked feature stay on the solid.
 const everyTool = MODEL_TOOLS.flatMap((tool) => handlesFor(tool, context("box")));
-eq("the origin dot, the blend knob, the split plane, the measure dots, the new origin's dot, the pull arrow, the feature dots and the mirror point stay on the feature", everyTool.filter((handle) => handle.seat.at === "feature").map((handle) => handle.id), ["plane", "blend", "blend", "hole-origin", "measure-a", "measure-b", "origin-point", "pull", "feat-at", "feat-at", "feat-at", "mir-origin"]);
-check("boolean and new solid sit on the ghost, and Place stays on the dock", box.every(ghosted) && handlesFor("create", context("box")).every(ghosted) && handlesFor("place", context("box")).every(docked));
+eq("the origin dot, the blend knob, the split plane, the measure dots, the new origin's dot, the pull arrow, the feature dots, the mirror point and the workplane's arrows stay on the feature", everyTool.filter((handle) => handle.seat.at === "feature" && handle.kind !== "ring").map((handle) => handle.id), ["plane", "blend", "blend", "hole-origin", "measure-a", "measure-b", "wp-u", "wp-v", "wp-w", "origin-point", "pull", "feat-at", "feat-at", "feat-at", "mir-origin"]);
+check("every ring sits on its pivot, drawn by the shared gizmo", everyTool.filter((handle) => handle.kind === "ring").every((handle) => handle.turn && nearVec(originOf(handle)!, handle.turn.pivot)));
+check("boolean's arrows and knobs and new solid's knobs sit on the ghost", box.filter((handle) => handle.kind !== "ring").every(ghosted) && handlesFor("create", context("box")).every(ghosted));
 const pocket = handlesFor("pocket", context("box"));
 eq("a pocket's position stays on the face and its depth knob points into it", [pocket.find((handle) => handle.id === "feat-at")!.seat.at, pocket.find((handle) => handle.id === "feat-depth")!.dir], ["feature", [0, 0, -1]]);
 eq("texture pitch knobs are docked", handlesFor("texture", context("box")).filter((handle) => handle.id.startsWith("feat-pitch")).every(docked), true);
@@ -223,14 +233,14 @@ eq("the hole's origin dot stays on the feature", originOf(holeDown.find((handle)
 // Sliding a point.
 const slideAt45 = { fields: ["modelX", "modelY", "modelZ"], dir: [Math.SQRT1_2, Math.SQRT1_2, 0] as Vec3, rate: 1, step: 1 };
 eq("ten millimetres along a 45 degree in-plane arrow moves X and Y by 7.0711 and not Z", axisValues(slideAt45, [2, 3, 10], 10, false, false), [9.0711, 10.0711, 10]);
-eq("Ctrl snaps the travel to whole millimetres", axisValues(slideAt45, [0, 0, 5], 3.4, true, false), [2.1213, 2.1213, 5]);
+eq("Shift snaps the travel to whole millimetres", axisValues(slideAt45, [0, 0, 5], 3.4, true, false), [2.1213, 2.1213, 5]);
 eq("one field slides like dragValue", axisValues({ fields: ["modelDx"], dir: [1, 0, 0], rate: 1, step: 1, min: 0.1 }, [4], -9, false, false), [0.1]);
 
-// Shift is fine, Ctrl snaps.
+// Ctrl is fine, Shift snaps (D2).
 const mm: Pick<DragHandle, "rate" | "step" | "min" | "max"> = { rate: 1, step: 1, min: 0.1 };
 eq("a free drag rounds to a tenth", dragValue(mm, 5, 1.234, false, false), 6.2);
 eq("a fine drag rounds to a hundredth", dragValue(mm, 5, 0.1234, false, true), 5.12);
-eq("ctrl snaps to whole steps", dragValue(mm, 5, 1.6, true, false), 7);
+eq("Shift snaps to whole steps", dragValue(mm, 5, 1.6, true, false), 7);
 eq("a size stops at its minimum", dragValue(mm, 1, -5, false, false), 0.1);
 eq("a limit off the tenths holds exactly", dragValue({ rate: 1, step: 1, min: 0.25, max: 9.75 }, 5, 40, false, false), 9.75);
 eq("the scale knob snaps to tenths", dragValue({ rate: 0.2, step: 0.1, min: 0.1, max: 20 }, 2, 1.3, true, false), 2.3);
@@ -240,12 +250,12 @@ let pointer = startFine(100, 100, false);
 pointer = moveFine(pointer, 150, 100, false);
 eq("a plain drag follows the pointer", [pointer.x, pointer.y], [150, 100]);
 pointer = moveFine(pointer, 150, 100, true);
-eq("pressing Shift does not jump", [pointer.x, pointer.y], [150, 100]);
+eq("pressing Ctrl does not jump", [pointer.x, pointer.y], [150, 100]);
 pointer = moveFine(pointer, 250, 100, true);
-eq("Shift moves a tenth as far", [pointer.x, pointer.y], [160, 100]);
+eq("Ctrl moves a tenth as far", [pointer.x, pointer.y], [160, 100]);
 pointer = moveFine(pointer, 250, 100, false);
 pointer = moveFine(pointer, 260, 100, false);
-eq("releasing Shift goes back to full speed from where it was", [pointer.x, pointer.y], [170, 100]);
+eq("releasing Ctrl goes back to full speed from where it was", [pointer.x, pointer.y], [170, 100]);
 
 const t = lineParam([0, 0, 0], [1, 0, 0], [3, -5, 2], [0, 1, 0]);
 check("the axis point under a ray", t != null && near(t, 3));
@@ -258,6 +268,39 @@ check("a quarter turn about X puts Z on -Y", nearVec(tipped[2], [0, -1, 0]));
 const both = turnedAxes([0, 30, 40]);
 check("the X ring follows the Y and Z turns", nearVec(turnGimbal([0, 30, 40])[0], both[0]));
 
+/** `v` turned `deg` right-handed about the unit `axis`. */
+function spin(v: Vec3, axis: Vec3, deg: number): Vec3 {
+  const t = (deg * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const d = axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2];
+  const x: Vec3 = [axis[1] * v[2] - axis[2] * v[1], axis[2] * v[0] - axis[0] * v[2], axis[0] * v[1] - axis[1] * v[0]];
+  return [0, 1, 2].map((i) => v[i]! * c + x[i]! * s + axis[i]! * d * (1 - c)) as Vec3;
+}
+const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// Study 1.3: each ring's arm lies in its ring's plane and turns with its own angle, right-handed about the ring's axis,
+// so the grip and the readout stand where the value does, and a drag that way grows it.
+for (const turn of [[0, 0, 0], [20, 30, 40], [-120, 75, 170], [10, -60, -90]] as Vec3[]) {
+  const axes = turnGimbal(turn);
+  const arms = turnArms(turn);
+  for (let i = 0; i < 3; i++) {
+    check(`turn ${turn}: ring ${"XYZ"[i]}'s arm is in its plane`, near(dot3(arms[i]!, axes[i]!), 0));
+    const more = [...turn] as Vec3;
+    more[i] += 7;
+    check(`turn ${turn}: ${"XYZ"[i]} up 7° turns its arm 7° right-handed about its ring`, nearVec(turnArms(more)[i]!, spin(arms[i]!, axes[i]!, 7)));
+    check(`turn ${turn}: ${"XYZ"[i]}'s ring stays put while its own angle turns`, nearVec(turnGimbal(more)[i]!, axes[i]!));
+  }
+}
+// The split's tilts, the same way: A turns the normal about A's ring, B the untilted-by-A normal about B's.
+for (const [ta, tb] of [[0, 0], [20, 30], [-60, 45], [80, -80]] as [number, number][]) {
+  const plan = splitAt("face", 2, [ta, tb]);
+  const [ringA, ringB] = handlesFor("split", context("box", { split: plan })).filter((handle) => handle.kind === "ring");
+  check(`tilt ${ta},${tb}: A's arm is the plane's normal`, nearVec(ringA!.turn!.arm, plan.normal));
+  check(`tilt ${ta},${tb}: A up 5° turns the normal right-handed about A's ring`, nearVec(tiltedNormal(plan.base.normal, ta + 5, tb), spin(plan.normal, ringA!.dir, 5)));
+  check(`tilt ${ta},${tb}: B's arm is in its plane`, near(dot3(ringB!.turn!.arm, ringB!.dir), 0));
+  check(`tilt ${ta},${tb}: B up 5° turns its arm right-handed about B's ring`, nearVec(tiltedNormal(plan.base.normal, 0, tb + 5), spin(ringB!.turn!.arm, ringB!.dir, 5)));
+}
+
 const anchor = edgeAnchor(new Float32Array([0, 0, 10, 10, 0, 10]), [5, 5, 5]);
 check("an edge anchors at its middle", !!anchor && nearVec(anchor.point, [5, 0, 10]));
 check("the anchor points out of the solid, square to the edge", !!anchor && nearVec(anchor.out, [0, -Math.SQRT1_2, Math.SQRT1_2]));
@@ -268,8 +311,8 @@ eq("a length label", dragLabel({ label: "Width X", unit: "mm" }, [12.345]), "Wid
 eq("a turn label", dragLabel({ label: "Turn Z", unit: "°" }, [45]), "Turn Z 45°");
 // --- Split to print's connector dot: a `plane` handle writes two fields, each snapped and rounded as one field is.
 eq("a plane handle moves both fields by the travel along its axes", planeValues({ step: 1 }, [-24, 0], [3.456, -1.234], false, false), [-20.5, -1.2]);
-eq("Ctrl snaps each to whole millimetres", planeValues({ step: 1 }, [-24, 0], [3.456, -1.734], true, false), [-21, -2]);
-eq("Shift keeps hundredths", planeValues({ step: 1 }, [0, 0], [0.1234, 0.5678], false, true), [0.12, 0.57]);
+eq("Shift snaps each to whole millimetres", planeValues({ step: 1 }, [-24, 0], [3.456, -1.734], true, false), [-21, -2]);
+eq("Ctrl keeps hundredths", planeValues({ step: 1 }, [0, 0], [0.1234, 0.5678], false, true), [0.12, 0.57]);
 eq("its label names both numbers", dragLabel({ label: "Dowel 2", unit: "mm" }, [6, -3]), "Dowel 2 6, -3 mm");
 eq("a factor label", dragLabel({ label: "Factor", unit: "×" }, [1.5]), "Factor 1.5×");
 eq("a point label", dragLabel({ label: "A", unit: "mm" }, [1, 2, 3]), "A 1, 2, 3 mm");
@@ -277,8 +320,11 @@ eq("a hole radius knob reads as the diameter", dragLabel({ label: "Diameter", un
 const a: Vec3 = [0, 0, 0];
 eq("the measure note", measureNote(a, [3, 4, 0]), "Distance 5 mm. ΔX 3, ΔY 4, ΔZ 0 mm.");
 
-const wp = handlesFor("workplane", context("box"));
-eq("the workplane drags from the dock", wp.map(docked), [true, true, true, true, true, true]);
+const wp = handlesFor("workplane", context("box", { frame: { source: "bed", origin: [10, 20, 0], turn: [0, 0, 0] } }));
+eq("the workplane's arrows and rings sit on its origin, the arrows inside the rings", wp.map((handle) => [originOf(handle), handle.seat.at === "feature" && handle.seat.unit === "rings" ? "rings" : "own"]), [[[10, 20, 0], "rings"], [[10, 20, 0], "rings"], [[10, 20, 0], "rings"], [[10, 20, 0], "own"], [[10, 20, 0], "own"], [[10, 20, 0], "own"]]);
+eq("its rings are model X, Y, Z", wp.filter((handle) => handle.kind === "ring").map((handle) => [handle.turn?.letter, handle.turn?.frame, handle.turn?.wrap]), [["X", "model", true], ["Y", "model", true], ["Z", "model", true]]);
+const newOrigin = handlesFor("origin", context("box", { read: (field) => ({ modelOriginX: 1, modelOriginY: 2, modelOriginZ: 3 })[field] ?? 0 })).filter((handle) => handle.kind === "ring");
+eq("Set origin's rings sit on the new origin, in the part's own frame", newOrigin.map((handle) => [originOf(handle), handle.turn?.frame, handle.turn?.letter]), [[[1, 2, 3], "part", "X"], [[1, 2, 3], "part", "Y"], [[1, 2, 3], "part", "Z"]]);
 eq("on the global frame its arrows slide the origin along X, Y, Z", wp.filter((handle) => handle.kind === "axis").map((handle) => [handle.fields, handle.dir, handle.label]), [
   [["modelWpX", "modelWpY", "modelWpZ"], [1, 0, 0], "Move U"],
   [["modelWpX", "modelWpY", "modelWpZ"], [0, 1, 0], "Move V"],

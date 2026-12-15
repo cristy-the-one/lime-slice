@@ -241,7 +241,7 @@ test("Clear cuts empties the list and Apply is refused; Add cut puts one in the 
   await expect(labels(page)).toHaveText(["bar.step"]);
 });
 
-test("typing At X moves the plane, dragging it changes the field with Ctrl snapping, and hover lights only that plane", async ({ page }) => {
+test("typing At X moves the plane, dragging it changes the field with Shift snapping, and hover lights only that plane", async ({ page }) => {
   const tree = await openBar(page);
   await openCard(page);
   const before = await grip(page, "cut-1");
@@ -261,9 +261,9 @@ test("typing At X moves the plane, dragging it changes the field with Ctrl snapp
   await settled(page);
   await shot(page, "plane-hovered");
 
-  // Drag cut 2's arrow: the field follows, the kernel waits for the release, and Ctrl snaps to whole millimetres.
+  // Drag cut 2's arrow: the field follows, the kernel waits for the release, and Shift snaps to whole millimetres.
   const probes = tree.of("probe").length;
-  await page.keyboard.down("Control");
+  await page.keyboard.down("Shift");
   await page.mouse.down();
   for (let i = 1; i <= 8; i += 1) await page.mouse.move(second.x + 5 * i, second.y);
   await expect(page.locator(".interact-hud:not([hidden])"), "the heads-up field is up while the plane moves").toBeVisible();
@@ -271,10 +271,10 @@ test("typing At X moves the plane, dragging it changes the field with Ctrl snapp
   expect(tree.of("probe").length, "no kernel call while the mouse moves").toBe(probes);
   await shot(page, "plane-drag");
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
   const dragged = Number(await at(page, 2).inputValue());
   expect(dragged, "the drag moved the plane").not.toBe(333.33);
-  expect(Number.isInteger(dragged), `Ctrl snaps to whole millimetres, got ${dragged}`).toBe(true);
+  expect(Number.isInteger(dragged), `Shift snaps to whole millimetres, got ${dragged}`).toBe(true);
   await expect.poll(() => probedAt(tree).at(-1)?.[1], "the release checks the dragged cut").toBe(dragged);
 
   // The heads-up field takes typing, and Tab goes on to Tilt A.
@@ -284,6 +284,51 @@ test("typing At X moves the plane, dragging it changes the field with Ctrl snapp
   await page.keyboard.press("Enter");
   await expect(page.locator(".interact-hud:not([hidden])")).toHaveCount(0);
   await expect(at(page, 2)).toHaveValue("300");
+});
+
+test("a tilt ring turns the selected cut on its pivot; its heads-up field opens on release, and Esc puts the tilt back", async ({ page }) => {
+  await openBar(page);
+  await openCard(page);
+  const model = page.locator("#model");
+  const hud = page.locator(".interact-hud:not([hidden])");
+  const tiltB = async () => Number(await page.locator("#modelPartTiltB").inputValue());
+  /** Ring B's grip, and its point 9 steps of 96 on from the grip: a turn of +33.75° about the ring's axis. */
+  const ringB = async () => {
+    await settled(page);
+    const from = await grip(page, "tilt-b");
+    const to = ((await page.locator("#modelBody .rotation-gizmo").getAttribute("data-ring-points")) ?? "").split(" ")[1]!.slice(2).split(",").map(Number);
+    return { from, to: { x: to[0]!, y: to[1]! } };
+  };
+  await expect(page.locator("#modelBody .ring-badge:visible")).toHaveText(["A", "B"]);
+  // The rings sit on the selected cut's pivot.
+  await expect(model).toHaveAttribute("data-ring-hub", /\d/);
+  const [hx, hy] = ((await model.getAttribute("data-ring-hub")) ?? "").split(",").map(Number);
+  const seat = /(?:^| )tilt-b:(-?\d+),(-?\d+)/.exec((await model.getAttribute("data-handle-seat")) ?? "")!.slice(1).map(Number);
+  expect(Math.hypot(seat[0]! - hx!, seat[1]! - hy!)).toBeLessThan(2);
+  let { from, to } = await ringB();
+  await page.mouse.move(from.x, from.y);
+  await expect(model).toHaveAttribute("data-turn-hover", "1");
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await expect.poll(tiltB).toBeGreaterThan(10);
+  await expect(hud, "digits go to the ring while it is held, so no heads-up field yet").toHaveCount(0);
+  await page.mouse.up();
+  await expect(hud, "the heads-up field opens on release").toBeVisible();
+  const kept = await tiltB();
+  await page.keyboard.press("Enter");
+  await expect(hud).toHaveCount(0);
+  // A second turn, put back with Esc while the ring is held: the first one stays, and the card stays open.
+  ({ from, to } = await ringB());
+  await page.mouse.move(from.x, from.y);
+  await expect(model).toHaveAttribute("data-turn-hover", "1");
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await expect.poll(tiltB).toBeGreaterThan(kept + 10);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(tiltB).toBe(kept);
+  await expect(hud).toHaveCount(0);
+  await expect(page.locator("#modelPanelTitle"), "Esc put the ring back and left the card open").toHaveText("Split to print");
 });
 
 test("Apply makes the row and the pieces, the pencil reopens the card filled, and Update rebuilds the pieces in one Prepare undo", async ({ page }) => {
@@ -1435,16 +1480,16 @@ async function normalOnScreen(page: Page): Promise<{ x: number; y: number }> {
   return { x: (head.x - seat.x) / length, y: (head.y - seat.y) / length };
 }
 
-/** Drag handle `id` by `dx`, `dy` pixels in eight moves, Ctrl held to snap to whole millimetres. */
+/** Drag handle `id` by `dx`, `dy` pixels in eight moves, Shift held to snap to whole millimetres. */
 async function dragHandle(page: Page, id: string, dx: number, dy: number) {
   const from = await grip(page, id);
   await page.mouse.move(from.x, from.y);
-  await page.keyboard.down("Control");
+  await page.keyboard.down("Shift");
   await page.mouse.down();
   for (let i = 1; i <= 8; i += 1) await page.mouse.move(from.x + (dx * i) / 8, from.y + (dy * i) / 8);
   await expect(page.locator(".interact-hud:not([hidden])"), "the heads-up field is up while the handle moves").toBeVisible();
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
 }
 
 const hud = (page: Page) => page.locator(".interact-hud:not([hidden])");
@@ -1469,7 +1514,7 @@ test("a lap's depth knob drags along the cut's normal, writes Depth, and one Und
   await dragHandle(page, "joint-depth", way.x * 40, way.y * 40);
   const dragged = Number(await page.locator("#modelPartProfileDepth").inputValue());
   expect(dragged, "the drag changed the depth").not.toBe(8);
-  expect(Number.isInteger(dragged), `Ctrl snaps to whole millimetres, got ${dragged}`).toBe(true);
+  expect(Number.isInteger(dragged), `Shift snaps to whole millimetres, got ${dragged}`).toBe(true);
   await expect.poll(() => lastProfile(tree).depth, "the release checks the dragged depth").toBe(dragged);
   expect(tree.of("probe").length - probes, "one kernel check, at the release").toBe(1);
   await expect(hud(page).locator("input").first()).toHaveAttribute("data-field", "modelPartProfileDepth");
@@ -1510,7 +1555,7 @@ test("dragging a dowel across the cut places the cut's dowels by hand: their U a
   await expect(page.locator("#modelPartJointPoints")).toBeVisible();
   const moved = await pointOf(page, 2);
   expect(moved, "the middle dowel moved").not.toEqual([0, 0]);
-  expect(moved.every(Number.isInteger), `Ctrl snaps to whole millimetres, got ${moved}`).toBe(true);
+  expect(moved.every(Number.isInteger), `Shift snaps to whole millimetres, got ${moved}`).toBe(true);
   expect(await pointOf(page, 1), "the others stay where Fit put them").toEqual([-24, 0]);
   expect(await pointOf(page, 3)).toEqual([24, 0]);
   await expect(page.locator("#modelPartJointCount")).toHaveAttribute("placeholder", "By hand");
@@ -1768,14 +1813,14 @@ test("a zig-zag's shift: Auto keeps the thin walls, a typed shift flattens the t
   expect(lastProfile(tree).u0).toBeCloseTo(-15.45, 6);
   await settled(page);
   await shot(page, "shift-typed-0-flattened");
-  // The arrow on the teeth drags the shift along the cut; Ctrl snaps it to whole millimetres.
+  // The arrow on the teeth drags the shift along the cut; Shift snaps it to whole millimetres.
   const head = await grip(page, "profile-shift");
   const seat = (await seatsOf(page))["profile-shift"]!;
   const length = Math.hypot(head.x - seat.x, head.y - seat.y) || 1;
   await dragHandle(page, "profile-shift", ((head.x - seat.x) / length) * 30, ((head.y - seat.y) / length) * 30);
   const dragged = Number(await shiftField(page).inputValue());
   expect(dragged, "the drag typed a shift").toBeGreaterThan(0);
-  expect(Number.isInteger(dragged), `Ctrl snaps to whole millimetres, got ${dragged}`).toBe(true);
+  expect(Number.isInteger(dragged), `Shift snaps to whole millimetres, got ${dragged}`).toBe(true);
   await expect.poll(() => (lastProfile(tree) as ShiftedProfile).shift, "the release checks the dragged shift").toBe(dragged);
   await expect(hud(page).locator("input").first()).toHaveAttribute("data-field", "modelPartProfileShift");
   await page.keyboard.press("Enter");

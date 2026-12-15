@@ -17,7 +17,7 @@ import type { ViewCtx } from "./ctx";
 import { createZebraMaterial, syncZebraMaterial } from "./analysis-shaders";
 
 export function buildApi(ctx: ViewCtx): ModelView {
-  const { alignLine, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, handleGroup, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, snapLineMat, solidMaterial, targetMat } = ctx;
+  const { alignLine, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, handleGroup, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
   // --- S6. The live NURBS preview: one Zebra mesh in the open part's frame (inside `posed`), drawn by the frame loop
   // like everything else. A drag rewrites its arrays in place; a new knot layout gets a new geometry, the old one disposed.
   const nurbsMaterial = createZebraMaterial();
@@ -137,7 +137,6 @@ export function buildApi(ctx: ViewCtx): ModelView {
     },
     setPose(next) {
       ctx.setPosedMatrix(next);
-      ctx.seatSnapGuides();
       ctx.seatHit = null;
       ctx.rebuildGhost();
       ctx.kick();
@@ -236,14 +235,6 @@ export function buildApi(ctx: ViewCtx): ModelView {
     setContext: ctx.setContext,
     onGrab(hooks) {
       ctx.grabHooks = hooks;
-      if (!hooks) {
-        ctx.cancelGrab(false);
-        ctx.setGrabHint(false);
-      }
-    },
-    markAlignTarget(id) {
-      ctx.alignMark = id;
-      ctx.markTarget(id);
     },
     setTags: ctx.setTags,
     setBed(x, y, z) {
@@ -259,10 +250,9 @@ export function buildApi(ctx: ViewCtx): ModelView {
       ctx.accent = readAccent();
       ctx.paintBedColors();
       contextMat.color.setHex(hexToThree(ctx.colors.context));
-      targetMat.color.setHex(hexToThree(ctx.colors.amber));
-      snapLineMat.color.setHex(hexToThree(ctx.colors.amber));
       renderer.setClearColor(hexToThree(ctx.colors.stage), 1);
       ctx.hoverTheme();
+      ctx.syncRings();
       ctx.paintFaces();
       ctx.paintLines();
       if (ctx.preview) ctx.showPreview(ctx.preview.shape);
@@ -288,7 +278,7 @@ export function buildApi(ctx: ViewCtx): ModelView {
       const measuring = next.some((handle) => handle.id.startsWith("measure"));
       if (measuring !== ctx.measureOpen) {
         ctx.measureOpen = measuring;
-        if (measuring) ctx.warmSnap();
+        if (measuring) ctx.warmMeasure();
       }
       ctx.kick();
     },

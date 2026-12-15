@@ -311,14 +311,19 @@ export function mountHud(parent: HTMLElement): HudMount {
     if (!shown) return;
     // A box whose stage was hidden under it is not on screen, and must not take the app's keys.
     if (parent.closest("[hidden]") || !element.isConnected) return;
+    // A Model ring held: its digits, Enter and Esc are the ring's (src/model-view/rings.ts), so the box steps aside.
+    if (document.getElementById("model")?.dataset.turnActive != null) return;
     // --- S4. A driving-dimension label is its own editor. Leave its keys alone. ---
     if (ev.target instanceof HTMLElement && ev.target.dataset.sketchDimInput != null) return;
     // A card field marked `data-own-keys` (the sweep's corner radius) keeps its typing; Enter and Esc still apply or
     // cancel through the box, so they act on what the field says.
     if (ev.target instanceof HTMLElement && ev.target.dataset.ownKeys != null && ev.key !== "Enter" && ev.key !== "Escape") return;
-    const key = keyName(ev.key);
-    const held = ev.ctrlKey || ev.metaKey || ev.altKey;
-    // Ctrl snaps and Alt adds material through a drag, so Esc, Enter and a typed number still reach the box.
+    // Shift is the snap key, which turns a digit, the minus or the point into a symbol: read the physical key then.
+    const shifted = shiftedNumberKey(ev);
+    const key = shifted ?? keyName(ev.key);
+    // Alt adds material through a drag, Ctrl gives fine control and Shift snaps, so Esc, Enter and a typed number still
+    // reach the box, also while its own field has the focus (the browser would type the symbol there).
+    const held = ev.ctrlKey || ev.metaKey || ev.altKey || shifted !== null;
     if (held && key !== "Escape" && key !== "Enter" && !HELD_EDITABLE.test(key)) return;
     const command = key === "Tab" || key === "Enter" || key === "Escape";
     const inside = element.contains(ev.target as Node);
@@ -450,6 +455,16 @@ export function mountHud(parent: HTMLElement): HudMount {
 const EDITABLE = /^[0-9A-Za-z_+\-*/^(). ]$/;
 /** What the box still takes while Ctrl, Cmd or Alt is down: a number, not a letter that may be a shortcut. */
 const HELD_EDITABLE = /^[0-9.\-]$/;
+
+/** With Shift held, the digit, minus or point a key types bare (Shift+5 is "%"); otherwise null. */
+export function shiftedNumberKey(ev: { key: string; code: string; shiftKey: boolean }): string | null {
+  if (!ev.shiftKey) return null;
+  const digit = /^(?:Digit|Numpad)([0-9])$/.exec(ev.code);
+  if (digit) return digit[1]!;
+  if (ev.code === "Minus" || ev.code === "NumpadSubtract") return "-";
+  if (ev.code === "Period" || ev.code === "NumpadDecimal") return ".";
+  return null;
+}
 
 function keyName(key: string): string {
   if (key === "NumpadEnter") return "Enter";

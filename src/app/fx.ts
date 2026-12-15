@@ -64,6 +64,8 @@ export interface Fx {
   drawPaint: () => void;
   // pose.ts: redraw the Pose stage when the plate or the assemblies change. Set once Pose has been opened.
   syncPose?: () => void;
+  // sketch/revolve.ts: the open revolve's Angle ring was dragged. Set once a revolve has been opened.
+  revolveRingDrag?: (value: number, phase: "move" | "end" | "cancel") => void;
   // The Model workspace (model.ts registers them)
   commitModel: Commit["commitModel"];
   exportedPart: SplitPrint["exportedPart"];

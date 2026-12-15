@@ -1,20 +1,20 @@
 /**
  * Viewport handles for every Model tool. Each handle edits the same number fields the panel shows.
- * Shift slows the pointer to a tenth for fine control. Ctrl (Cmd on a Mac) snaps to the handle's step.
+ * Ctrl (Cmd on a Mac) slows the pointer to a tenth for fine control. Shift snaps to the handle's step.
  */
 
 import { DOCK_KNOB_REACH } from "./gizmo-math.ts";
-import { SPLIT_TILT_MAX_DEG, type SplitPlan } from "./model-plane.ts";
+import { SPLIT_TILT_MAX_DEG, inPlaneAxes, type SplitPlan } from "./model-plane.ts";
 import type { PrimitiveKind } from "./model-primitive.ts";
 import { springMinClearLength, type SpringEnds } from "./model-spring.ts";
-import { turnDir, type Affine } from "./model-space.ts";
+import { turnDir } from "./model-space.ts";
 import { axesOf, framePose, isIdentityFrame, planePoint, workplaneOnFace, type Workplane } from "./workplane.ts";
 
 export type Vec3 = [number, number, number];
 
-export type ModelTool = "create" | "boolean" | "split" | "fillet" | "chamfer" | "hole" | "shell" | "scale" | "origin" | "measure" | "place" | "workplane" | "check" | "pushpull" | "pocket" | "boss" | "texture" | "array" | "ribs" | "text" | "pattern" | "mirror" | "draft" | "patch" | "blend" | "sculpt";
+export type ModelTool = "create" | "boolean" | "split" | "fillet" | "chamfer" | "hole" | "shell" | "scale" | "origin" | "measure" | "workplane" | "check" | "pushpull" | "pocket" | "boss" | "texture" | "array" | "ribs" | "text" | "pattern" | "mirror" | "draft" | "patch" | "blend" | "sculpt";
 
-/** Every tool on the Model toolbar. A tool that is not here has no drag, and the checklist test fails. Place is not one of them: design-space move is Pose's Move, and its dock handles stay behind `handlesFor("place")`. */
+/** Every tool on the Model toolbar. A tool that is not here has no drag, and the checklist test fails. Design-space move is Pose's Move, not a Model tool. */
 export const MODEL_TOOLS: readonly ModelTool[] = ["create", "boolean", "split", "fillet", "chamfer", "hole", "shell", "scale", "measure", "workplane", "origin", "check", "pushpull", "pocket", "boss", "texture", "array", "ribs", "text", "pattern", "mirror", "draft", "patch", "blend", "sculpt"];
 
 // --- A3 composite features: one drag entry per feature, behind the single Features button. ---
@@ -42,7 +42,6 @@ export const DRAG_FIELDS: Record<ModelTool, readonly string[]> = {
   // --- docs/plan-kicad-parts.md D7. Set origin: the new origin, in the part's own frame, and the turn about it.
   origin: ["modelOriginX", "modelOriginY", "modelOriginZ", "modelOriginRx", "modelOriginRy", "modelOriginRz"],
   measure: ["modelAx", "modelAy", "modelAz", "modelBx", "modelBy", "modelBz"],
-  place: ["modelPlaceX", "modelPlaceY", "modelPlaceZ", "modelPlaceRx", "modelPlaceRy", "modelPlaceRz"],
   workplane: ["modelWpX", "modelWpY", "modelWpZ", "modelWpRx", "modelWpRy", "modelWpRz"],
   // Check's threshold is typed in Prepare's list, not on this dock.
   check: [],
@@ -84,7 +83,7 @@ export interface DragHandle {
   seat: HandleSeat;
   dir: Vec3;
   rate: number;
-  /** Ctrl snaps to whole multiples of this. */
+  /** Shift snaps to whole multiples of this. */
   step: number;
   /** The field holds whole numbers only, such as a polygon's sides. */
   whole?: boolean;
@@ -105,16 +104,40 @@ export interface DragHandle {
   cutIndex?: number;
   /** A `plane` handle's two fields move along these unit directions, in the plane square to `dir`. */
   axes?: [Vec3, Vec3];
+  /** A ring: what the shared rotation gizmo draws it with (docs/plan-rotation-gizmo.md, step R4). Every ring has one. */
+  turn?: RingTurn;
 }
 
 /**
- * Where a handle is drawn. A `feature` handle edits a picked feature, so it sits on the solid at `origin`.
- * A `ghost` handle edits the Boolean or New solid primitive: arrows and rings at its centre, size knobs on its
+ * A ring on the shared rotation gizmo. It sits on the pivot its tool turns about (decision D1) and is one field, a
+ * gimbal (D7): `arm` is a direction in its plane that turns with its value, where that value stands now.
+ */
+export interface RingTurn {
+  pivot: Vec3;
+  /** The frame the hub's glyph names. */
+  frame: "model" | "part" | "workplane" | "joint";
+  /** The grip's letter: the letter its field uses. */
+  letter: string;
+  arm: Vec3;
+  /** The field the ring writes, as a selector, when it is not the handle's own `#field` (Revolve's heads-up field). */
+  field?: string;
+  /** Every field the ring lights, as a selector list, when there are more (a card field and its heads-up twin). */
+  lights?: string;
+  /** The value wraps to (−180, 180], as a Turn field does. */
+  wrap?: boolean;
+  /** How large what turns is about the pivot, in model units, when the tool knows better than the solid's box. */
+  size?: number;
+}
+
+/**
+ * Where a handle is drawn. A `feature` handle edits a picked feature, so it sits on the solid at `origin`; with `unit`
+ * "rings" it sits on the rings' pivot and takes the rings' drawn radius as its size, so it stays inside them.
+ * A `ghost` handle edits the Boolean or New solid primitive: arrows at its centre, size knobs on its
  * faces. `fallback` is the dock reach used when that ghost is off screen or smaller than 24 px.
  * A `dock` handle edits the tool's object, so it sits at the fixed dock, `reach` handle units out along `dir`.
  */
 export type HandleSeat =
-  | { at: "feature"; origin: Vec3 }
+  | { at: "feature"; origin: Vec3; unit?: "rings" }
   | { at: "dock"; reach: number }
   | { at: "ghost"; role: "centre" | "face"; fallback: number };
 
@@ -151,6 +174,8 @@ export interface DragContext {
    * Absent is the global frame. The Workplane tool's own arrows slide its origin along U, V, W.
    */
   frame?: Workplane;
+  /** Boolean's primitive turns about this point, in model space: its rings sit there. Absent is the solid's centre. */
+  turnPivot?: Vec3;
   /**
    * A feature tool's face. Absent (the drag checklist's plain box) is a rect on the top face, W up.
    * `shape` and `cell` hide the sizes the panel hides for the other shapes.
@@ -180,11 +205,6 @@ export interface DragContext {
   chamfer?: "equal" | "two" | "angle";
   /** S3 (U5): A fillet's profile and variable-radius mode, adding Conic ρ or start/mid/end edge knobs. */
   fillet?: { continuity: "g1" | "g2" | "conic"; variable: boolean };
-  /**
-   * --- Assemblies M10. Model space's axes as the view draws them, for a part open in its own frame: Place moves and turns
-   * the part in model space, so its arrows and rings point along model X, Y, Z. Absent while the view is model space.
-   */
-  placeAxes?: Affine;
 }
 
 const X: Vec3 = [1, 0, 0];
@@ -208,7 +228,6 @@ function specsFor(tool: ModelTool | null, ctx: DragContext): Spec[] {
   if (tool === "scale") return scaleHandles(ctx);
   if (tool === "origin") return originHandles(ctx);
   if (tool === "measure") return measureHandles(ctx);
-  if (tool === "place") return placeHandles(ctx);
   if (tool === "workplane") return workplaneHandles(ctx);
   // --- A7 model check ---
   if (tool === "check") return checkHandles();
@@ -288,15 +307,55 @@ function moveArrows(fields: readonly [string, string, string], prefix: string, f
   return fields.map((field, i) => axisHandle(`${prefix}-${"xyz"[i]}`, "arrow", field, seat, axes[i]!, (["x", "y", "z"] as const)[i]!, `Move ${names[i]}`));
 }
 
-/** Three rings, each about the axis that changes only its own angle, named by the frame's axes. */
-function turnRings(fields: readonly [string, string, string], turn: Vec3, frame?: Workplane, seat: HandleSeat = onDock(0)): Spec[] {
-  const names = frameAxes(frame).local ? "UVW" : "XYZ";
+/**
+ * Three rings on `pivot`, each about the axis that changes only its own angle (a gimbal, D7), named by the frame's
+ * axes. `glyph` is the frame the hub shows: model space, the part's own, or a workplane's U, V, W.
+ */
+function turnRings(fields: readonly [string, string, string], turn: Vec3, pivot: Vec3, glyph: "model" | "part", frame?: Workplane, size?: number): Spec[] {
+  const local = frameAxes(frame).local;
+  const names = local ? "UVW" : "XYZ";
   const gimbal = turnGimbal(turn).map((dir) => alongFrame(frame, dir)) as [Vec3, Vec3, Vec3];
+  const arms = turnArms(turn).map((dir) => alongFrame(frame, dir)) as [Vec3, Vec3, Vec3];
   const colors = ["x", "y", "z"] as const;
   return fields.map((field, i): Spec => ({
-    id: `turn-${field}`, kind: "ring", look: "ring", fields: [field], seat, dir: gimbal[i]!, rate: 1, step: 15,
+    id: `turn-${field}`, kind: "ring", look: "ring", fields: [field], seat: onFeature(pivot), dir: gimbal[i]!, rate: 1, step: 15,
     color: colors[i]!, label: `Turn ${names[i]}`, unit: "°",
+    turn: { pivot, frame: local ? "workplane" : glyph, letter: names[i]!, arm: arms[i]!, wrap: true, ...(size ? { size } : {}) },
   }));
+}
+
+/**
+ * Half the primitive's own diagonal, from its size fields: it does not change as the primitive turns, so the rings keep
+ * their size through a turn. Undefined for a kind without size fields; the view then sizes the rings from the ghost.
+ */
+function primitiveReach(ctx: DragContext): number | undefined {
+  const r = ctx.read;
+  const reach = (() => {
+    switch (ctx.primitive) {
+      case "box":
+      case "wedge":
+      case "ellipsoid":
+        return Math.hypot(r("modelDx"), r("modelDy"), r("modelDz")) / 2;
+      case "cylinder":
+        return Math.hypot(2 * r("modelRadius"), r("modelHeight")) / 2;
+      case "cone":
+        return Math.hypot(2 * Math.max(r("modelRadius"), r("modelTopR")), r("modelHeight")) / 2;
+      case "torus":
+        return r("modelRadius") + r("modelTube");
+      default:
+        return undefined;
+    }
+  })();
+  return reach !== undefined && Number.isFinite(reach) && reach > 0 ? reach : undefined;
+}
+
+/**
+ * Where each Turn angle stands on its own ring, for R = Rz·Ry·Rx: a direction in the ring's plane that a positive
+ * turn of that angle carries round right-handed. X's ring (Rz·Ry·X) holds R·Y; Y's (Rz·Y) holds Rz·Ry·X; Z's holds Rz·X.
+ */
+export function turnArms(turn: Vec3): [Vec3, Vec3, Vec3] {
+  const c = (turn[2] * Math.PI) / 180;
+  return [turnedAxes(turn)[1], turnGimbal(turn)[0], [Math.cos(c), Math.sin(c), 0]];
 }
 
 function booleanHandles(ctx: DragContext): Spec[] {
@@ -305,7 +364,8 @@ function booleanHandles(ctx: DragContext): Spec[] {
   const sizes = turnedAxes(turn).map((dir) => alongFrame(ctx.frame, dir)) as [Vec3, Vec3, Vec3];
   const centre = onGhost("centre");
   const out: Spec[] = [...moveArrows(["modelX", "modelY", "modelZ"], "move", ctx.frame, centre), ...sizeKnobs(ctx, sizes)];
-  if (ctx.primitive !== "sphere") out.push(...turnRings(["modelRx", "modelRy", "modelRz"], turn, ctx.frame, centre));
+  // The rings sit where the primitive turns about (D1), which is not always its box's middle (a wedge, a part).
+  if (ctx.primitive !== "sphere") out.push(...turnRings(["modelRx", "modelRy", "modelRz"], turn, ctx.turnPivot ?? ctx.center, "model", ctx.frame, primitiveReach(ctx)));
   return out;
 }
 
@@ -484,61 +544,69 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
 }
 
 /**
- * The workplane's origin and turn, in model space. Each arrow slides the origin, all three of its fields, along the
- * frame's own U, V, or W; the rings turn it as Place's turn the part.
+ * The workplane's origin and turn, in model space, all on the frame's origin. Each arrow slides the origin, all three
+ * of its fields, along the frame's own U, V, or W, inside the rings; each ring turns one of its angles, about the axis
+ * that changes only that angle.
  */
 function workplaneHandles(ctx: DragContext): Spec[] {
   const r = ctx.read;
   const { axes } = frameAxes(ctx.frame);
+  const origin: Vec3 = ctx.frame ? [...ctx.frame.origin] : [0, 0, 0];
+  const seat: HandleSeat = { at: "feature", origin, unit: "rings" };
   const slides = axes.map((dir, i): Spec => ({
-    id: `wp-${"uvw"[i]}`, kind: "axis", look: "arrow", fields: ["modelWpX", "modelWpY", "modelWpZ"], seat: onDock(0), dir, rate: 1, step: 1,
+    id: `wp-${"uvw"[i]}`, kind: "axis", look: "arrow", fields: ["modelWpX", "modelWpY", "modelWpZ"], seat, dir, rate: 1, step: 1,
     color: (["x", "y", "z"] as const)[i]!, label: `Move ${"UVW"[i]}`, unit: "mm",
   }));
-  return [...slides, ...turnRings(["modelWpRx", "modelWpRy", "modelWpRz"], [r("modelWpRx"), r("modelWpRy"), r("modelWpRz")])];
+  return [...slides, ...turnRings(["modelWpRx", "modelWpRy", "modelWpRz"], [r("modelWpRx"), r("modelWpRy"), r("modelWpRz")], origin, "model")];
 }
 
-/** Place moves and turns the open object in model space, from the dock like a primitive. */
-function placeHandles(ctx: DragContext): Spec[] {
-  const r = ctx.read;
-  const axes = ctx.placeAxes;
-  if (axes) {
-    const along = (dir: Vec3) => turnDir(axes, dir);
-    const gimbal = turnGimbal([r("modelPlaceRx"), r("modelPlaceRy"), r("modelPlaceRz")]).map(along);
-    const arrows = (["modelPlaceX", "modelPlaceY", "modelPlaceZ"] as const).map((field, i) =>
-      axisHandle(`place-${"xyz"[i]}`, "arrow", field, onDock(0), along([X, Y, Z][i]!), (["x", "y", "z"] as const)[i]!, `Move ${"XYZ"[i]}`));
-    const rings = (["modelPlaceRx", "modelPlaceRy", "modelPlaceRz"] as const).map((field, i): Spec => ({
-      id: `turn-${field}`, kind: "ring", look: "ring", fields: [field], seat: onDock(0), dir: gimbal[i]!, rate: 1, step: 15,
-      color: (["x", "y", "z"] as const)[i]!, label: `Turn ${"XYZ"[i]}`, unit: "°",
-    }));
-    return [...arrows, ...rings];
-  }
-  return [
-    ...moveArrows(["modelPlaceX", "modelPlaceY", "modelPlaceZ"], "place"),
-    ...turnRings(["modelPlaceRx", "modelPlaceRy", "modelPlaceRz"], [r("modelPlaceRx"), r("modelPlaceRy"), r("modelPlaceRz")]),
-  ];
+/**
+ * The two tilt rings of a split plane, on its pivot: A about u turned by B, B about v (`plan.rings`), each one field
+ * held within ±85°. A's value stands on the plane's normal; B's on that normal with its A tilt taken out. Each takes the
+ * colour of the frame axis its untilted u or v is (`axes`: model X, Y, Z or a workplane's U, V, W), else the joint
+ * colour, so a ring keeps its colour while the other one turns it.
+ */
+export function tiltRingHandles(
+  plan: Pick<SplitPlan, "origin" | "normal" | "rings"> & { base: { normal: Vec3 } },
+  fields: readonly [string, string],
+  axes: readonly [Vec3, Vec3, Vec3],
+  local: boolean,
+): Omit<DragHandle, "values">[] {
+  const n = normalize(plan.normal);
+  const v = normalize(plan.rings[1]);
+  const armB = normalize(sub(n, scale(v, dot(n, v))));
+  const untilted = inPlaneAxes(plan.base.normal);
+  return fields.map((field, i): Spec => ({
+    id: `tilt-${"ab"[i]}`, kind: "ring", look: "ring", fields: [field], seat: onFeature(plan.origin), dir: plan.rings[i]!, rate: 1, step: 15,
+    min: -SPLIT_TILT_MAX_DEG, max: SPLIT_TILT_MAX_DEG, color: frameColor(untilted[i]!, axes), label: `Tilt ${"AB"[i]}`, unit: "°",
+    turn: { pivot: plan.origin, frame: local ? "workplane" : "model", letter: "AB"[i]!, arm: i === 0 ? n : armB },
+  }));
+}
+
+/** The colour of the frame axis `dir` lies along, or the accent (the view draws a ring of it in the joint colour). */
+function frameColor(dir: Vec3, axes: readonly [Vec3, Vec3, Vec3]): DragHandle["color"] {
+  const along = axes.map((axis) => Math.abs(dot(normalize(dir), axis)));
+  const index = along.indexOf(Math.max(...along));
+  return along[index]! < 0.9 ? "accent" : (["x", "y", "z"] as const)[index]!;
 }
 
 /**
  * The plane arrow sits on the pivot and points along the plane's normal, the way the panel's number
  * grows, so a drag moves the plane along its normal. The number moves the pivot along the base line,
- * so one millimetre of the plane is `1 / cos` of the tilt in the number. The tilt rings are docked.
+ * so one millimetre of the plane is `1 / cos` of the tilt in the number. The tilt rings sit on the pivot too.
  */
 function splitHandles(ctx: DragContext): Spec[] {
   const plan = ctx.split;
-  const rings = (axes: [Vec3, Vec3]): Spec[] =>
-    (["modelTiltA", "modelTiltB"] as const).map((field, i) => ({
-      id: `tilt-${"ab"[i]}`, kind: "ring", look: "ring", fields: [field], seat: onDock(0), dir: axes[i]!, rate: 1, step: 15,
-      min: -SPLIT_TILT_MAX_DEG, max: SPLIT_TILT_MAX_DEG, color: nearestAxisColor(axes[i]!), label: `Tilt ${"AB"[i]}`, unit: "°",
-    }));
   if (!plan) return [];
   const along = dot(plan.base.dir, plan.normal);
   const arrow = along < 0 ? scale(plan.normal, -1) : plan.normal;
-  const names = frameAxes(ctx.frame).local ? "UVW" : "XYZ";
+  const { axes, local } = frameAxes(ctx.frame);
+  const names = local ? "UVW" : "XYZ";
   const label = plan.base.mode === "face" ? "Offset" : `Plane ${names["xyz".indexOf(plan.base.mode)]}`;
   const limits = plan.range ? { min: plan.range.min, max: plan.range.max } : {};
   return [
     axisHandle("plane", "arrow", "modelPlane", onFeature(plan.origin), arrow, nearestAxisColor(arrow), label, { rate: 1 / Math.max(Math.abs(along), 1e-6), ...limits }),
-    ...rings(plan.rings),
+    ...tiltRingHandles(plan, ["modelTiltA", "modelTiltB"], axes, local),
   ];
 }
 
@@ -838,14 +906,14 @@ function scaleHandles(ctx: DragContext): Spec[] {
 
 /**
  * --- docs/plan-kicad-parts.md D7. Set origin: a dot that drops the new origin on the solid under the pointer, and the
- * three docked rings of its turn. The numbers are the part's own frame.
+ * three rings of its turn on that new origin, in the part's own frame. The numbers are the part's own frame.
  */
 function originHandles(ctx: DragContext): Spec[] {
   const r = ctx.read;
   const at: Vec3 = [r("modelOriginX"), r("modelOriginY"), r("modelOriginZ")];
   return [
     { id: "origin-point", kind: "surface", look: "dot", fields: ["modelOriginX", "modelOriginY", "modelOriginZ"], seat: onFeature(at), dir: Z, rate: 1, step: 1, color: "accent", label: "New origin", unit: "mm" },
-    ...turnRings(["modelOriginRx", "modelOriginRy", "modelOriginRz"], [r("modelOriginRx"), r("modelOriginRy"), r("modelOriginRz")]),
+    ...turnRings(["modelOriginRx", "modelOriginRy", "modelOriginRz"], [r("modelOriginRx"), r("modelOriginRy"), r("modelOriginRz")], at, "part"),
   ];
 }
 
@@ -926,7 +994,7 @@ export function edgeAnchor(points: ArrayLike<number>, center: Vec3): { point: Ve
 }
 
 /**
- * A pointer that moves a tenth as far while Shift is held. Pressing or releasing Shift mid-drag
+ * A pointer that moves a tenth as far while Ctrl is held. Pressing or releasing Ctrl mid-drag
  * re-anchors, so the handle never jumps.
  */
 export interface FinePointer {
@@ -949,7 +1017,7 @@ export function moveFine(prev: FinePointer, x: number, y: number, fine: boolean)
 }
 
 /**
- * The field value for a drag: start plus travel times rate, Ctrl-snapped to the handle's step,
+ * The field value for a drag: start plus travel times rate, Shift-snapped to the handle's step,
  * rounded to a tenth (a hundredth while fine), then clamped so a limit like 9.75 holds exactly.
  */
 export function dragValue(handle: Pick<DragHandle, "rate" | "step" | "min" | "max" | "whole">, start: number, travel: number, snap: boolean, fine: boolean): number {

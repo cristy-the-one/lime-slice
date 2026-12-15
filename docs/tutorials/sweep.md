@@ -12,7 +12,7 @@ The profile plane has to face the start of the path. A profile whose plane lies 
 
 A sharp corner in a route drawn in the open sketch is rounded for you: the card shows **Round corners**, pressed, with **Radius** filled in (the smallest the profile can follow, never less than its own radius), and the ghost follows the rounded route. Apply adds the arcs to the sketch, as Fillet corner would, and makes the sweep in one go, so an L-shaped route is: draw the circle and the two lines, W, Enter. Type a larger radius for a wider bend. With Round corners off, or on a corner it can't round (one at an arc, or a route from another sketch), a corner that turns more than 25° is refused, and a red dot marks it ("The route turns sharply at the red dot"). Fillet the corner, or draw the bend as a tangent arc. Shift+A starts an arc tangent to the last line: type a radius and a sweep angle. G is Fillet corner: click the two lines and type a radius.
 
-End scale is the profile's size at the end of the path. It opens at 1. Drag up to grow it, drag down to shrink it. 100 pixels is a factor of 1. Ctrl snaps to 0.1. Type the number in the same field.
+End scale is the profile's size at the end of the path. It opens at 1. Drag up to grow it, drag down to shrink it. 100 pixels is a factor of 1. Shift snaps to 0.1. Type the number in the same field.
 
 History stores the sweep as a loft of sections along the path, and the row reads "Sweep along N points".
 
@@ -60,9 +60,9 @@ Profile: a slot, 14 mm long and 8 mm wide, on YZ. Path: 12 mm straight, then a t
 
 ![The handle path: a short straight start so the profile sits square to +X, then the arc.](../screenshots/tutorials/sweep/handle-03-path.png)
 
-**Sweep**. Drag downward with Ctrl held. Dragging down shrinks the end, and Ctrl snaps to a tenth. The field lands on **0.6**.
+**Sweep**. Drag downward with Shift held. Dragging down shrinks the end, and Shift snaps to a tenth. The field lands on **0.6**.
 
-![Ctrl-drag set the end scale to 0.6. The ghost is already thinner at the far end.](../screenshots/tutorials/sweep/handle-04-scale.png)
+![A Shift-drag set the end scale to 0.6. The ghost is already thinner at the far end.](../screenshots/tutorials/sweep/handle-04-scale.png)
 
 Type **0.6** in the same field so the value is exact. Look around to see the taper in depth.
 

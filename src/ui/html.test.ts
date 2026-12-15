@@ -5,7 +5,7 @@
  */
 import { escapeHtml, html, raw } from "./html.ts";
 import { inspectRowsHtml, profileOptionsHtml } from "./name-lists.ts";
-import { modelAlignToHtml, alignHtml } from "../app/align-ui.ts";
+import { alignHtml } from "../app/align-ui.ts";
 import { builtinLibrary, heatNoteHtml, machinePickHtml } from "./machine-library.ts";
 
 let failed = 0;
@@ -73,7 +73,6 @@ sameShape("Filament list", (name) => String(machinePickHtml({ ...library, filame
 sameShape("Heat note", (name) => String(heatNoteHtml({ nozzleC: 250, bedC: 60, nozzleAskC: 260, bedAskC: 100 }, name, "note")));
 
 // The Align to… lists (object names).
-sameShape("Model Align to", (name) => String(modelAlignToHtml([{ id: "o1", name }, { id: "o2", name: "Other" }])));
 sameShape("Place Align to", (name) => String(alignHtml([{ id: "o1", name }])));
 
 if (failed) throw new Error(`${failed} html checks failed`);

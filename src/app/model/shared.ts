@@ -1,6 +1,6 @@
 /** Shared state of the Model view: the types, constants, and the module-level values more than one model module reads or writes. */
 import { type Bounds, type Mat3 } from "../../mesh-place";
-import { type Affine, type ObjectFrame, type Turn } from "../../model-space";
+import { type Affine } from "../../model-space";
 import { type EditPanel, type ToolLink } from "../../model-edit";
 import type { ModelPick } from "../../model-view";
 import { type ParsedSolid } from "../../model-reply";
@@ -67,10 +67,7 @@ export const seeds = new Map<string, Seed>();
 /** Solids the engine answered from a seed's STEP-read step: shown only while that seed stands alone. */
 export const readSolids = new WeakSet<ParsedSolid>();
 
-/** A Place step: the pose, and since M11 the frame, the open object had before it. */
-type PlaceStep = { pose: Affine; frame: ObjectFrame };
-
-/** A typed or scrubbed Place number is one step once it rests this long. A drag ends its own step. */
+/** A typed or scrubbed Workplane number is one step once it rests this long. A drag ends its own step. */
 export const PLACE_SETTLE_MS = 400;
 
 /**
@@ -204,14 +201,6 @@ export const S = {
   seenIds: null as Set<string> | null,
   /** Objects added while Model was open, whose first look reveals them (the least camera move) instead of framing them. */
   addedIds: new Set<string>(),
-  /** Place moves of the open object in this visit, for Undo and Redo while Place is open. One gesture is one step. */
-  placeUndo: [] as PlaceStep[],
-  placeRedo: [] as PlaceStep[],
-  /** The turn the Place fields last showed or took, so they read the same turn the same way (`steadyTurn`). */
-  shownTurn: null as { id: string; turn: Turn } | null,
-  /** The pose a Place gesture started from, while it is under way. */
-  placeBefore: null as Affine | null,
-  placeTimer: 0 as number,
   wpUndo: [] as WorkplaneStep[],
   wpRedo: [] as WorkplaneStep[],
   /** Where a workplane gesture started, while it is under way. */

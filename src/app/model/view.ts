@@ -4,7 +4,6 @@ import {
   IDENTITY_POSE,
   applyPose,
   boxUnder,
-  inversePose,
   isIdentity,
   posedBounds,
   thenPose,
@@ -31,7 +30,6 @@ import {
   setModelLocked,
   syncModelChrome,
   syncModelSolid,
-  syncPlaceFields,
   syncWorkplaneFields,
 } from "../../ui/model-chrome";
 import { explodeLook, lookState, mountModelLook, onExplode, onSurfaceNeed, showExplode } from "../../ui/model-look";
@@ -204,7 +202,6 @@ export function present(parsed: ParsedSolid, message: string, view: Lens | null 
       if (box) fx.model?.reveal(box);
     } else frameModel(false);
   }
-  syncPlaceFields();
   syncWorkplaneFields();
   refreshModelContext();
   fx.model?.highlight([]);
@@ -396,12 +393,6 @@ export function inView(pose: Affine): Affine {
 export function partsInView(parts: ContextPart[]): ContextPart[] {
   const frame = viewFrame();
   return isIdentity(frame) ? parts : parts.map((part) => ({ ...part, matrix: thenPose(part.matrix, frame) }));
-}
-
-/** A direction in the view, as a direction in model space. */
-export function modelDirection(d: Vec3): Vec3 {
-  const frame = viewFrame();
-  return isIdentity(frame) ? d : applyPose({ m: inversePose(frame).m, t: [0, 0, 0] }, d);
 }
 
 /** The pose of the solid on screen, in the view: a tool's step where its joins put it, else the open object's. */

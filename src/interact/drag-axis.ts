@@ -1,6 +1,6 @@
 /**
  * One distance along a 3D line, from a pointer ray. The same closest approach as a dock arrow
- * (`lineParam`), then a snap: Ctrl snaps to a step, and otherwise a nearby face height wins so the view can draw a dotted line to that face.
+ * (`lineParam`), then a snap: Shift snaps to a step, and otherwise a nearby face height wins so the view can draw a dotted line to that face.
  */
 
 import { add, dragValue, lineParam, scale, type Vec3 } from "../model-drag.ts";
@@ -25,9 +25,9 @@ export interface FaceLevel {
 }
 
 export interface AxisDragInput {
-  /** Ctrl (Cmd on a Mac): snap to `step` and ignore face heights. */
+  /** Shift: snap to `step` and ignore face heights. */
   round?: boolean;
-  /** Shift: a free drag keeps hundredths instead of tenths. */
+  /** Ctrl (Cmd on a Mac): a free drag keeps hundredths instead of tenths. */
   fine?: boolean;
   /** Whole steps for a round drag. Default 1 mm. */
   step?: number;

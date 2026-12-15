@@ -129,6 +129,26 @@ export function endWorkplane() {
   syncUndo();
 }
 
+/**
+ * A ring put back with Esc: the frame goes back exactly as the gesture found it (no round trip through model space,
+ * which a posed part would miss by a hair), and the gesture ends with no step.
+ */
+export function cancelWorkplane() {
+  window.clearTimeout(S.wpTimer);
+  const before = S.wpBefore;
+  S.wpBefore = null;
+  const at = S.open;
+  if (!before || !at) return;
+  state.plate = withWorkplane(state.plate, at.objectId, before.plane);
+  if (!sameMat(before.orient, state.orient)) {
+    state.orient = [...before.orient] as Mat3;
+    place();
+  }
+  flushEdit();
+  syncWorkplaneFields(true);
+  syncUndo();
+}
+
 /** Undo or Redo one workplane step. A gesture still settling becomes a step first, so Undo takes it back. */
 export function workplaneStep(way: "undo" | "redo") {
   endWorkplane();

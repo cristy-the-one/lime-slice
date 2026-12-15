@@ -20,9 +20,6 @@ export interface AlignPick {
 /** What the row holds. It outlives a re-render of the panel. */
 export const alignPick: AlignPick = { to: "bed", how: "centre" };
 
-/** What Model's row holds. Model space has no fixed bed to align to, so its target is always an object; "" is none yet. */
-export const modelAlignPick: AlignPick = { to: "", how: "centre" };
-
 export interface AlignTarget {
   id: string;
   name: string;
@@ -34,25 +31,15 @@ export function settleAlignPick(others: readonly AlignTarget[]): void {
   if (alignPick.to === "bed" && !relationFitsBed(alignPick.how)) alignPick.how = "centre";
 }
 
-/** Model's pick stays on an object that is still there, else the first one, else none. */
-export function settleModelPick(others: readonly AlignTarget[]): void {
-  if (!others.some((o) => o.id === modelAlignPick.to)) modelAlignPick.to = others[0]?.id ?? "";
-}
-
-/** The relations as option groups. With `pick` on the bed, only those a bed has a side for. */
-export function alignHowHtml(pick: AlignPick = alignPick): Html {
+/** The relations as option groups. With the pick on the bed, only those a bed has a side for. */
+export function alignHowHtml(): Html {
+  const pick = alignPick;
   const bed = pick.to === "bed";
   return html`${GROUPS.map((group) => {
     const shown = group.relations.filter((r) => ALIGN_RELATIONS.includes(r) && (!bed || relationFitsBed(r)));
     if (shown.length === 0) return "";
     return html`<optgroup label="${group.label}">${shown.map((r) => html`<option value="${r}" title="${ALIGN_TIPS[r] ?? ALIGN_LABELS[r]}"${r === pick.how ? raw(" selected") : ""}>${ALIGN_LABELS[r]}</option>`)}</optgroup>`;
   })}`;
-}
-
-/** The options of Model's Align to... select: the other objects, their names escaped. */
-export function modelAlignToHtml(others: readonly AlignTarget[]): Html {
-  settleModelPick(others);
-  return html`${others.map((t) => html`<option value="${t.id}" title="${t.name}"${t.id === modelAlignPick.to ? raw(" selected") : ""}>${t.name}</option>`)}`;
 }
 
 export function alignHtml(others: readonly AlignTarget[]): Html {

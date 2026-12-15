@@ -131,18 +131,11 @@ export function aspectFor(handle: DragHandle, ctx: AspectContext = {}): HandleAs
     const local = travelLocal(handle, values, tip, ctx);
     if (local) return done(local, "world");
   }
-  if (handle.id === "revolve") {
-    const local = arcLocal(seatOf(handle) ?? ctx.anchor ?? [0, 0, 0], handle.dir, values[0] ?? 0, ctx.extent ?? 24, tip);
-    if (local) return done(local, "world");
-  }
   if (ctx.measure && (handle.id === "measure-a" || handle.id === "measure-b")) {
     return done(measureLocal(ctx.measure, handle, tip), "world");
   }
   if (ctx.plane && (handle.id === "plane" || handle.id.startsWith("cut-") || field === "modelPlane")) {
     return done(planeLocal(ctx.plane, handle, tip), "world");
-  }
-  if ((handle.id.startsWith("tilt-") || field === "modelTiltA" || field === "modelTiltB") && ctx.plane) {
-    return done(arcLocal(ctx.plane.origin, handle.dir, values[0] ?? 0, ctx.plane.span ?? ctx.extent ?? 24, tip), "world");
   }
   if (field === "modelShell" || handle.id === "shell") {
     const local = shellLocal(handle, values, tip, ctx.extent ?? 20);
@@ -159,12 +152,14 @@ export function aspectFor(handle: DragHandle, ctx: AspectContext = {}): HandleAs
     const local = faceLocal(ctx.frame, ctx.at, field, handle, values, ctx.siblings ?? {}, tip, ctx.extent ?? 20);
     if (local) return done(local, "world");
   }
-  if (handle.unit === "°" || handle.kind === "ring") {
+  // An angle on a knob. Rings are the shared rotation gizmo's, which reads out at its grip (src/model-view/rings.ts).
+  if (handle.unit === "°") {
     const at = seatOf(handle) ?? ctx.anchor;
     if (at) return done(arcLocal(at, handle.dir, values[0] ?? 0, ctx.extent ?? 24, tip), "world");
   }
   if (handle.look === "arrow" && handle.kind === "axis") {
-    const at = ctx.anchor ?? seatOf(handle);
+    // An arrow on a point of its own (Workplane's, on the frame's origin) guides through it; the others through the anchor.
+    const at = seatOf(handle) ?? ctx.anchor;
     if (at) return done(axisGuide(at, handle.dir, ctx.extent ?? 20, tip), "world");
   }
   if (handle.kind === "surface" || handle.kind === "plane") {

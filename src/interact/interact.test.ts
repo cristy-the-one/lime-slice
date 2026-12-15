@@ -15,7 +15,7 @@ import {
   triangulate,
   type PlaneFrame,
 } from "./ghosts.ts";
-import { emptyHud, formatDimension, hudKey, hudSetValues, hudText, HUD_MAX_FIELDS, placeHud, placeHudNear } from "./hud.ts";
+import { emptyHud, formatDimension, hudKey, hudSetValues, hudText, HUD_MAX_FIELDS, placeHud, placeHudNear, shiftedNumberKey } from "./hud.ts";
 import { inPlaceArrow } from "./in-place-arrow.ts";
 import { GRID_MIN_PX, gridSpacing, SNAP_PX, snapHint, snapPoint, type Pt } from "./snap.ts";
 
@@ -179,14 +179,14 @@ eq("a free drag rounds to a tenth", free && free.distance, 4);
 eq("a free drag names no snap", free && free.snap, "none");
 
 const fine = dragAxis({ origin: [1.234, 5, 0], direction: [0, -1, 0] }, line, { fine: true });
-eq("Shift keeps a hundredth", fine && fine.distance, 1.23);
+eq("fine (Ctrl) keeps a hundredth", fine && fine.distance, 1.23);
 
 const rounded = dragAxis({ origin: [3.4, 5, 0], direction: [0, -1, 0] }, line, {
   round: true,
   faces: [{ distance: 3.6, at: [3.6, 0, 4], id: 2 }],
   toleranceMm: 1,
 });
-eq("Ctrl snaps to a whole step and ignores a nearer face", rounded && [rounded.snap, rounded.distance, rounded.face], ["round", 3, null]);
+eq("round (Shift) snaps to a whole step and ignores a nearer face", rounded && [rounded.snap, rounded.distance, rounded.face], ["round", 3, null]);
 
 const faced = dragAxis({ origin: [9.4, 5, 0], direction: [0, -1, 0] }, line, {
   faces: [
@@ -409,6 +409,10 @@ const nearEnd = snapPoint([19.6, Math.sin(40 / 8) + 0.05], { mmPerPx: 0.1, sketc
 eq("near a spline's end, the end is the snap", [nearEnd.kind, nearEnd.at], ["endpoint", spline[40]]);
 const between = snapPoint([5.1, Math.sin(10 / 8) + 0.02], { mmPerPx: 0.1, sketch: [{ kind: "polyline", points: spline }], grid: false });
 eq("an inner sample is on the curve, not an endpoint", between.kind, "on-curve");
+
+eq("Shift+7 types 7 in the box", shiftedNumberKey({ key: "&", code: "Digit7", shiftKey: true }), "7");
+eq("Shift+minus and Shift+point type themselves", [shiftedNumberKey({ key: "_", code: "Minus", shiftKey: true }), shiftedNumberKey({ key: ">", code: "Period", shiftKey: true })], ["-", "."]);
+eq("without Shift, or on a letter, the key is the browser's", [shiftedNumberKey({ key: "7", code: "Digit7", shiftKey: false }), shiftedNumberKey({ key: "A", code: "KeyA", shiftKey: true })], [null, null]);
 
 if (failed) {
   console.error(`${failed} failed`);

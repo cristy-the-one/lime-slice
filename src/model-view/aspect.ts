@@ -134,7 +134,7 @@ export function installAspect(ctx: ViewCtx): void {
     };
   }
 
-  /** --- Split to print. The one plane a cut's arrow or its tilt rings change, so only that plane's outline lights. */
+  /** --- Split to print. The one plane a cut's arrow changes, so only that plane's outline lights. */
   function cutOf(current: ModelGhost | null, handle: DragHandle): { origin: Vec3; normal: Vec3; span: number } | null {
     const plane = current?.kind === "cuts" && handle.cutIndex != null ? current.planes[handle.cutIndex] : undefined;
     return plane ? { ...cutSquare(plane), normal: plane.normal } : null;

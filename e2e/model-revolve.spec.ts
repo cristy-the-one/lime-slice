@@ -91,10 +91,28 @@ test("a rectangle off the axis revolves, the ring drag sets the angle, and Histo
   expect(await tools.evaluate((bar) => bar.scrollHeight <= bar.clientHeight + 1), "revolve adds no toolbar button").toBe(true);
 
   const read = async () => Number((await canvas.getAttribute("data-revolve-angle")) ?? "NaN");
-  const at = { x: box.x + box.width * 0.4, y: box.y + box.height * 0.55 };
-  await page.mouse.move(at.x, at.y);
+  // A click locks the axis where it is; the Angle ring on that axis sets the angle (R4: no drag anywhere).
+  await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.55);
+  await expect.poll(() => canvas.getAttribute("data-handles")).toMatch(/revolve:/);
+  const [gx, gy] = /revolve:(-?\d+),(-?\d+)/.exec((await canvas.getAttribute("data-handles")) ?? "")!.slice(1).map(Number);
+  const grip = { x: box.x + gx!, y: box.y + gy! };
+  // The sketch looks along its plane, so the ring is seen edge-on: a line, and its drag runs along it.
+  const layer = page.locator("#modelBody .rotation-gizmo");
+  const [px, py] = /0:(-?[\d.]+),(-?[\d.]+)/.exec((await layer.getAttribute("data-ring-points")) ?? "")!.slice(1).map(Number);
+  const length = Math.hypot(px! - grip.x, py! - grip.y) || 1;
+  const along = { x: (px! - grip.x) / length, y: (py! - grip.y) / length };
+  await page.mouse.move(grip.x, grip.y);
+  await expect(canvas, "the Angle ring lights under the pointer").toHaveAttribute("data-turn-hover", "0");
+  // The angle's own letter, in the joint colour, on the axis's glyph: the axis is the drawing's, not a frame axis.
+  const badge = page.locator("#modelBody .ring-badge").first();
+  await expect(badge).toHaveText("∠");
+  await expect(layer).toHaveAttribute("data-frame", "joint");
+  const pose = await page.evaluate(() => { const probe = document.createElement("span"); probe.style.color = "var(--pose)"; document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; });
+  await expect(badge).toHaveCSS("color", pose);
   await page.mouse.down();
-  await page.mouse.move(at.x - 40, at.y);
+  await page.mouse.move(grip.x + along.x * 40, grip.y + along.y * 40, { steps: 5 });
+  // A full turn cannot grow: if this way grew it, the other way shrinks it.
+  if ((await read()) >= 360) await page.mouse.move(grip.x - along.x * 40, grip.y - along.y * 40, { steps: 10 });
   await expect.poll(read).toBeLessThan(360);
   await page.mouse.up();
   await expect(canvas).toHaveAttribute("data-revolve", "aim");
