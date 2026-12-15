@@ -1271,11 +1271,18 @@ test.describe("Preview Section", () => {
     const foot = numbers(((await view(page).getAttribute("data-section-arrow")) ?? "").split(":")[0]);
     expect(Math.hypot(hub[0] - foot[0], hub[1] - foot[1])).toBeLessThan(3);
     expect(hub[0] / box.width, "on the part, not parked at the left edge").toBeGreaterThan(0.34);
-    // Each ring in its axis's colour, by pixel, and no corner chip.
+    // Each ring in its axis's colour, by pixel: there with Section on, and not with it off (the outer wall's orange is
+    // near X's red), and no corner chip.
     const points = (await layer(page).getAttribute("data-ring-points"))!.split(" ").map((entry) => numbers(entry.slice(2)));
+    const hexes = [await cssVar(page, "--axis-x"), await cssVar(page, "--axis-y")];
+    const seen = [await hueCount(page, points[0]!, hexes[0]!), await hueCount(page, points[1]!, hexes[1]!)];
+    await page.locator('#toolRail [data-tool="section"]').click();
+    await expect(page.locator("#sectionOn")).not.toBeChecked();
+    await previewStill(page);
     for (const [i, axis] of ["x", "y"].entries()) {
-      const hex = await cssVar(page, `--axis-${axis}`);
-      expect(await hueCount(page, points[i]!, hex), `ring ${axis} shows ${hex}`).toBeGreaterThanOrEqual(3);
+      const without = await hueCount(page, points[i]!, hexes[i]!);
+      expect(seen[i]!, `ring ${axis} shows ${hexes[i]}`).toBeGreaterThanOrEqual(3);
+      expect(seen[i]! - without, `and the colour is the ring's, not the part's under it`).toBeGreaterThanOrEqual(3);
     }
     await expect(page.locator("#sectionReadout")).toHaveCount(0);
   });
@@ -1292,11 +1299,15 @@ test.describe("Preview Section", () => {
     await page.keyboard.press("Escape");
     await expect(readout(page)).toBeHidden();
     await expect.poll(() => normal(page)).toBe("z");
+    await previewStill(page);
+    const hub = await view(page).getAttribute("data-ring-hub");
     const box = (await view(page).boundingBox())!;
-    await page.mouse.move(box.x + 40, box.y + 40, { steps: 4 });
+    await page.mouse.move(box.x + 40, box.y + 40, { steps: 8 });
     await page.mouse.up();
     await page.keyboard.up("Shift");
-    await expect.poll(() => normal(page), { message: "nor did the moves after Esc" }).toBe("z");
+    await previewStill(page);
+    await expect(view(page), "an orbit would move the hub on screen").toHaveAttribute("data-ring-hub", hub!);
+    expect(await normal(page), "nor did the moves after Esc turn the plane").toBe("z");
   });
 
   test("digits typed during a drag set the turn and Enter keeps it; the tilted plane's other ring is its own V, in the joint colour", async ({ page }) => {

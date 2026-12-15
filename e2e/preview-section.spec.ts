@@ -249,7 +249,8 @@ async function ringAnchor(page: Page): Promise<{ x: number; n: number }> {
     if (!ctx) return { x: 1, n: 0 };
     ctx.drawImage(img, 0, 0);
     const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    const rings: number[][] = [[0xe8, 0x5d, 0x4c], [0x8f, 0xce, 0x6a], [0x6a, 0xa7, 0xff]];
+    // X's red and Y's green: the rings of a plane square to Z. (The toolpath's blues sit near Z's.)
+    const rings: number[][] = [[0xe8, 0x5d, 0x4c], [0x8f, 0xce, 0x6a]];
     let n = 0;
     let sum = 0;
     for (let i = 0; i < px.length; i += 4) {
@@ -307,6 +308,7 @@ test("section plane clips 3D beads, travels, and the solid ghost", async ({ page
   // The drag orbits the view; once its glide stops, any move of the plane would have landed.
   await previewStill(page);
   const afterDrag = await sectionOffsetOf(page);
+  await expect(page.locator("#sectionAxis"), "the orbit turned no ring").toHaveValue("z");
   await setOffset(page, "min");
   const ghostCut = await colorBuckets(page, "ghost-cut");
 
