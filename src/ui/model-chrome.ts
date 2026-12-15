@@ -2,15 +2,11 @@
  * Model mode's toolbar, the tool that is open, and the ghost that follows its numbers.
  * Apply still lives in `app/model.ts`. This file only decides what is on screen.
  */
-import { Axis3d, Box, Boxes, ChevronRight, CircleDot, Cog, Cone, Copy, Cylinder, Disc, Download, Egg, Eye, FlipHorizontal2, Focus, Globe, Grid2x2, Grid3x3, Hash, Hexagon, Layers, ListChecks, LocateFixed, Move3d, MoveVertical, Plus, Radius, Redo2, Rows3, Ruler, Scaling, SquareArrowUp, SquareSplitHorizontal, SquareSquare, SquaresUnite, Torus, Triangle, TriangleRight, Type, Undo2, createElement, type IconNode } from "lucide";
+import { Axis3d, Box, Boxes, ChevronRight, CircleDot, Cog, Cone, Copy, Cylinder, Disc, Download, Egg, Eye, FlipHorizontal2, Focus, Globe, Grid2x2, Grid3x3, Hash, Hexagon, Layers, ListChecks, LocateFixed, MoveVertical, Plus, Radius, Redo2, Rows3, Ruler, Scaling, SquareArrowUp, SquareSplitHorizontal, SquareSquare, SquaresUnite, Torus, Triangle, TriangleRight, Type, Undo2, createElement, type IconNode } from "lucide";
 import type { HandleDrag, ModelGhost, ModelGrabHooks, ModelSolid } from "../model-view";
 import type { ContextPart } from "../model-context";
 import { edgeAnchor, fieldText, handlesFor, measureNote, type DragContext, type DragHandle, type ModelTool, type Vec3 } from "../model-drag";
-import type { Affine, ObjectFrame, PlaceFields } from "../model-space";
-import { setSettleOn, settleOn } from "../bed-rest-pref";
-import { isAlignRelation, type AlignRelation } from "../place-snap";
-import { alignHowHtml, modelAlignPick, modelAlignToHtml } from "../app/align-ui";
-import { setHtml } from "./html";
+import type { Affine, ObjectFrame } from "../model-space";
 import { showLessonsFor } from "./lessons-note";
 import { endsText, type PickedPoint } from "../measure-points";
 import { gapSentence, pairSentence, readMeshClick, readPartGap, readSolidClick } from "../measure-feature.ts";
@@ -90,31 +86,14 @@ interface ModelChromeHooks {
   holeAxis(): Vec3;
   /** How long a through hole from `origin` along `dir`, both in model space, runs: as the kernel works it out, from the solid's own box. */
   throughLength(origin: Vec3, dir: Vec3): number | null;
-  /** Where the open object sits in model space, as the Place fields show it. Null with nothing open. */
-  placeFields(): PlaceFields | null;
-  /** A Place field changed: the object moves, or turns, in model space. */
-  placeMoved(field: keyof PlaceFields, value: number, phase: PlacePhase): void;
-  /** --- Assemblies M10. Model space into the view while the open part stands in its own frame, else null. */
-  placeAxes(): Affine | null;
-  /** --- Assemblies M11. The open part's frame for the Place tool's switch; null for a part in no assembly, which has none. */
+  /** --- Assemblies M11. The open part's frame; null for a part in no assembly, which has none. Set origin refuses a member. */
   placeFrame(): ObjectFrame | null;
-  /** The switch was pressed: the part's frame becomes `frame`, as one Place step. */
-  setPlaceFrame(frame: ObjectFrame): void;
-  /** --- Ctrl-drag in the viewport. `grabStart` opens Place and begins the one step the whole grab makes. --- */
-  grabReady(): boolean;
-  grabStart(): boolean;
-  grabMove(pose: Affine): void;
-  grabEnd(): void;
-  /** Esc: the pose goes back and no step lands. */
-  grabCancel(): void;
   /** Ctrl-click on a grey object: it becomes the open one, and the camera stays. */
   openObject(id: string): void;
   /** Ctrl+double-click: frame that object (opened first when it is another), or with null the open one. */
   frameObject(id: string | null): void;
-  /** The other objects Align to... can line the open one up with. */
+  /** The other objects on the plate, beside the open one: with any, a Measure point names the object it is on. */
   alignChoices(): JoinChoice[];
-  /** Line the open object up with another, as one Place step. False when nothing moved. */
-  alignTo(id: string, relation: AlignRelation): boolean;
   /** What object `id` is called; the open one when none. */
   objectName(id?: string): string;
   /** The open object's workplane in model space. The global frame when it has none. */
@@ -219,7 +198,6 @@ const TOOLS: { id: ModelTool; icon: IconNode; label: string }[] = [
   { id: "shell", icon: Layers, label: "Shell" },
   { id: "scale", icon: Scaling, label: "Scale" },
   { id: "measure", icon: Ruler, label: "Measure" },
-  { id: "place", icon: Move3d, label: "Place" },
   { id: "workplane", icon: Axis3d, label: "Workplane" },
   // --- docs/plan-kicad-parts.md D7. The id is modelToolOrigin, from this label; the button reads Set origin.
   { id: "origin", icon: LocateFixed, label: "Origin" },
@@ -241,7 +219,6 @@ const TOOL_TITLES: Partial<Record<ModelTool, string>> = {
   shell: "Shell",
   scale: "Scale",
   measure: "Measure",
-  place: "Place",
   workplane: "Workplane",
   origin: "Set origin",
   check: "Check",
@@ -314,11 +291,9 @@ function paintOpenTool(next: string | null, cardTitle?: string) {
   }
 }
 
-const PLACE_FIELDS = ["modelPlaceX", "modelPlaceY", "modelPlaceZ", "modelPlaceRx", "modelPlaceRy", "modelPlaceRz"] as const;
-const PLACE_KEYS = ["x", "y", "z", "rx", "ry", "rz"] as const satisfies readonly (keyof PlaceFields)[];
 const BED_KEY = "lime-slice-model-bed";
 /** Tools that leave the open solid as it is, so they run on surfaces with no closed solid too. */
-const KEEPS_SOLID: ReadonlySet<string> = new Set(["create", "measure", "place", "workplane", "check"]);
+const KEEPS_SOLID: ReadonlySet<string> = new Set(["create", "measure", "workplane", "check"]);
 /** Patch and blend run on an open sheet, which is not an editable solid. */
 const SHEET_TOOLS: ReadonlySet<string> = new Set(["patch", "blend", "sculpt"]);
 let sheetMode = false;
@@ -471,10 +446,6 @@ export function mountModelChrome(next: ModelChromeHooks) {
   document.addEventListener("click", (ev) => {
     const target = ev.target instanceof Element ? ev.target : null;
     if (!target?.closest("[data-model-ui], #modelBar")) return;
-    if (target.closest("#modelAlignGo")) {
-      alignNow();
-      return;
-    }
     // --- Text milestone 4: Add font file…, and taking an added font out of the list.
     if (target?.closest("#modelTextAddFont")) {
       document.querySelector<HTMLInputElement>("#modelTextFontFile")?.click();
@@ -634,11 +605,6 @@ export function mountModelChrome(next: ModelChromeHooks) {
     const named = target?.closest<HTMLButtonElement>("#modelWpPlanes [data-wp-plane]")?.dataset.wpPlane;
     if (isPlaneName(named)) setWpPlane(named, document.querySelector("#modelWpFlip")?.getAttribute("aria-pressed") === "true");
     if (target?.closest("#modelWpFlip")) flipWpPlane();
-    const frame = target?.closest<HTMLButtonElement>("#modelPlaceFrame [data-place-frame]")?.dataset.placeFrame;
-    if (frame === "part" || frame === "model") {
-      hooks?.setPlaceFrame(frame);
-      syncPlaceFields(true);
-    }
     // --- A5. ---
     const edgeMode = target?.closest<HTMLButtonElement>("#modelEdgeModes [data-edge-mode]")?.dataset.edgeMode;
     if (edgeMode === "picked" || edgeMode === "step") setEdgeSource(edgeMode);
@@ -654,17 +620,6 @@ export function mountModelChrome(next: ModelChromeHooks) {
   document.querySelector("#modelPanel")?.addEventListener("change", (ev) => {
     // An open card hears its own fields.
     if (card) return;
-    if (ev.target instanceof HTMLSelectElement && ev.target.closest("#modelAlign")) {
-      alignPicked(ev.target);
-      return;
-    }
-    // Settle on the bed is Prepare's preference: one switch in two places.
-    if (ev.target instanceof HTMLInputElement && ev.target.id === "modelSettleOn") {
-      setSettleOn(ev.target.checked);
-      const prepare = document.querySelector<HTMLInputElement>("#settleOn");
-      if (prepare) prepare.checked = ev.target.checked;
-      return;
-    }
     // --- A5. The step list and the step number are the same step. ---
     if (ev.target instanceof HTMLSelectElement && ev.target.id === "modelEdgeStep") {
       const id = Number(ev.target.value);
@@ -746,7 +701,6 @@ export function mountModelChrome(next: ModelChromeHooks) {
   });
   document.querySelector("#modelPanel")?.addEventListener("input", (ev) => {
     if (card) return;
-    if (ev.target instanceof Element && ev.target.closest("#modelAlign")) return;
     const typed = ev.target instanceof HTMLElement ? ev.target.id : "";
     if (typed === "modelAx" || typed === "modelAy" || typed === "modelAz") {
       measureEnds.A = null;
@@ -768,10 +722,6 @@ export function mountModelChrome(next: ModelChromeHooks) {
     }
     if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartLength" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartBore" || ev.target.id === "modelPartFreeLength" || ev.target.id === "modelPartPrintLength")) ev.target.dataset.touched = "1";
     if (ev.target instanceof HTMLInputElement && (ev.target.id === "modelPartWire" || ev.target.id === "modelPartDiameter" || ev.target.id === "modelPartCoils")) syncSpringDefaultFree();
-    if (tool === "place") {
-      placeChanged(ev.target instanceof HTMLElement ? ev.target.id : "", "typed");
-      return;
-    }
     if (tool === "workplane") {
       const id = ev.target instanceof HTMLElement ? ev.target.id : "";
       if ((WP_FIELDS as readonly string[]).includes(id)) workplaneChanged([id], [num(`#${id}`)], "typed");
@@ -806,20 +756,10 @@ export function mountModelChrome(next: ModelChromeHooks) {
   bindExpressions();
   fx.model?.onHandleDrag(onHandleDrag);
   const grab: ModelGrabHooks = {
-    ready: () => tool === "place" && !card && !edit && !!hooks?.grabReady(),
     select: (id) => hooks?.openObject(id),
     frame: (id) => hooks?.frameObject(id),
-    start: () => !!hooks?.grabStart(),
-    move: (pose) => hooks?.grabMove(pose),
-    end: () => hooks?.grabEnd(),
-    cancel: () => hooks?.grabCancel(),
   };
   fx.model?.onGrab(grab);
-  const alignRow = document.querySelector<HTMLElement>("#modelAlign");
-  alignRow?.addEventListener("focusin", () => fx.model?.markAlignTarget(modelAlignPick.to || null));
-  alignRow?.addEventListener("focusout", (ev) => {
-    if (!(ev.relatedTarget instanceof Node && alignRow.contains(ev.relatedTarget))) fx.model?.markAlignTarget(null);
-  });
   fx.model?.onObjectPick((id: string) => {
     if (!pickJoinTool(id)) hooks?.notATool(id);
   });
@@ -1164,11 +1104,11 @@ function toggleTool(next: ModelTool, editing = false) {
     seatedWpFace = lastFace(picks);
     syncWorkplaneFields(true);
   }
-  // Place, the workplane, and Check change nothing on Apply, so the button only closes the tool. NURBS commits each
+  // The workplane and Check change nothing on Apply, so the button only closes the tool. NURBS commits each
   // drag on release, so there is nothing left to apply or to cancel either: its one button is Done, and Undo takes a
   // drag back.
   const cancel = document.querySelector("#modelCancel");
-  if (cancel) cancel.textContent = next === "place" || next === "workplane" || next === "check" || next === "sculpt" ? "Done" : "Cancel";
+  if (cancel) cancel.textContent = next === "workplane" || next === "check" || next === "sculpt" ? "Done" : "Cancel";
   const apply = document.querySelector("#modelApply");
   if (apply) apply.textContent = editing ? "Update" : next === "create" ? "Create" : "Apply";
   // --- A5. A fillet opened fresh starts on picked edges. An edit fills its own mode next. ---
@@ -1179,7 +1119,6 @@ function toggleTool(next: ModelTool, editing = false) {
   syncFields();
   renderJoinChoices();
   fx.model?.setObjectPicking(picksObject());
-  syncPlaceFields();
   refreshTools();
   refreshApply();
   refreshNote();
@@ -1383,7 +1322,6 @@ function closeTool() {
   preview = null;
   fx.model?.setPreview(null);
   fx.model?.setRemovedFaces(false);
-  fx.model?.markAlignTarget(null);
   refreshNote();
   fx.model?.setObjectPicking(false);
   fx.model?.setGhost(null);
@@ -1402,11 +1340,6 @@ export function joinOpen(): boolean {
 /** The object Boolean takes as its tool, while it is open on an object and one is picked. An edited join keeps its own. */
 export function joinPick(): string | null {
   return picksObject() ? joinTool : null;
-}
-
-/** The History panel's Position row: Place opens, or stays open. */
-export function openPlaceTool() {
-  if (tool !== "place") document.querySelector<HTMLButtonElement>("#modelToolPlace:not(:disabled)")?.click();
 }
 
 /** Shift+G: Boolean, on another object. */
@@ -1590,8 +1523,6 @@ function syncFields() {
     // --- F4. One hole per point hides the origin and shows the points line. A single hole does the opposite. ---
     const pointsHoles = document.querySelector<HTMLElement>("#modelPanel")?.dataset.holes === "points";
     const holeOk = !node.dataset.hole || (node.dataset.hole === "points" ? pointsHoles : !pointsHoles);
-    // --- Assemblies M11. The frame switch is for a member of an assembly.
-    const memberOk = node.dataset.member === undefined || hooks?.placeFrame() != null;
     // --- A gear's Flat is for a D bore.
     const gearBoreOk = (!node.dataset.gearBore || (node.dataset.gearBore === gearBoreShape() && gearKind() === "external")) && (!node.dataset.gearKind || node.dataset.gearKind.split(" ").includes(gearKind()));
     const partOk = !node.dataset.partKind || node.dataset.partKind.split(" ").includes(partKindNow());
@@ -1599,7 +1530,7 @@ function syncFields() {
     const bearingKindOk = !node.dataset.bearingKind || node.dataset.bearingKind.split(" ").includes(bearingTypeNow());
     const bearingSeatOk = (!node.dataset.bearingSeat || (node.dataset.bearingSeat === "on" && bearingSeatOnNow()))
       && !(partKindNow() === "bearing" && node.querySelector("#modelPartAllowance") && !bearingSeatOnNow());
-    node.toggleAttribute("hidden", !(forOk && primOk && withOk && editOk && boreOk && shapeOk && cellOk && chamferOk && filletProfileOk && filletVarOk && whenOk && modeOk && holeOk && memberOk && fontOk && roundOk && flatOk && gearBoreOk && partOk && springPrintOk && bearingKindOk && bearingSeatOk));
+    node.toggleAttribute("hidden", !(forOk && primOk && withOk && editOk && boreOk && shapeOk && cellOk && chamferOk && filletProfileOk && filletVarOk && whenOk && modeOk && holeOk && fontOk && roundOk && flatOk && gearBoreOk && partOk && springPrintOk && bearingKindOk && bearingSeatOk));
   });
   // --- A3 composite features ---
   // --- Text with real fonts: what the font picked allows, and the sample line, whenever the card shows.
@@ -3033,8 +2964,6 @@ function refreshNote() {
     text = "About the centre. Placement scale becomes 100%.";
   } else if (tool === "measure") {
     text = [measureNote(point("A"), point("B")), endsText(measureEnds.A, measureEnds.B), measureHit.A?.text, measureHit.B?.text, measureHit.pair].filter(Boolean).join(" ");
-  } else if (tool === "place") {
-    text = "From where it started, turning about its centre. The plate does not move.";
   } else if (tool === "workplane") {
     ({ text, bad } = wpProblem ?? { text: workplaneNote(openPlane()), bad: false });
   } else if (tool === "create") {
@@ -3175,7 +3104,7 @@ function refreshGhost() {
     return;
   }
   view.setGhost(ghostFor(tool));
-  // The tool object is moved by Place, on its own; nothing here drags it.
+  // The tool object is moved in Pose, on its own; nothing here drags it.
   view.setHandles(joinOpen() ? [] : handlesFor(tool, dragContext()));
   // --- A2 shell: picked faces that will open are drawn as removed. A closed shell ignores them. ---
   view.setRemovedFaces(tool === "shell" && !shellClosed() && selectedFaces(picks).length > 0);
@@ -3217,7 +3146,6 @@ function dragContext(): DragContext {
     ...(tool === "pattern" ? { repeat: { mode: repeatModeNow() } } : {}),
     ...(tool === "chamfer" ? { chamfer: chamferChoice().form } : {}),
     ...(tool === "fillet" ? { fillet: filletChoice() } : {}),
-    ...(tool === "place" && hooks?.placeAxes() ? { placeAxes: hooks.placeAxes()! } : {}),
   };
 }
 
@@ -3229,10 +3157,6 @@ function onHandleDrag(drag: HandleDrag) {
   }
   if (!tool) return;
   writeFields(drag.handle.fields, drag.values);
-  if (tool === "place") {
-    placeChanged(drag.handle.fields[0]!, drag.phase === "end" ? "end" : "drag");
-    return;
-  }
   if (tool === "workplane") {
     const slide = drag.handle.fields.length === 3;
     if (slide && !wpGrab) wpGrab = [...wpExact.origin];
@@ -3287,95 +3211,6 @@ function keepNewSolidInView() {
   const spec = fieldPrimitive();
   const placed = hooks?.newSolidAt(spec);
   if (placed && fx.model && !fx.model.inView(primitiveBounds(placed))) hooks?.frameNewSolid(spec);
-}
-
-/** A Place field changed by typing, a scrub, or a drag. Only that field moves the object. */
-function placeChanged(id: string, phase: PlacePhase) {
-  const field = PLACE_KEYS[PLACE_FIELDS.indexOf(id as (typeof PLACE_FIELDS)[number])];
-  const input = document.querySelector<HTMLInputElement>(`#${id}`);
-  // A field cleared, or half typed ("-"), is no number yet: the part stays where it is. A ring's 81.6° is off the
-  // field's 1° step and is still a number: the part turns to it, so the field never shows a turn the part lacks.
-  if (!field || !input || input.value.trim() === "" || input.validity.badInput) return;
-  hooks?.placeMoved(field, num(`#${id}`), phase);
-  refreshGhost();
-}
-
-let alignPainted = "";
-
-/**
- * The Align to... row lists the other objects and the ways to line up. It is painted again only when that changes, so a
- * drag that moves the part leaves a select under the hand alone.
- */
-function paintAlignRow() {
-  const to = document.querySelector<HTMLSelectElement>("#modelAlignTo");
-  const how = document.querySelector<HTMLSelectElement>("#modelAlignHow");
-  const go = document.querySelector<HTMLButtonElement>("#modelAlignGo");
-  if (!to || !how || !go) return;
-  const others = hooks?.alignChoices() ?? [];
-  const targets = modelAlignToHtml(others);
-  const ways = alignHowHtml(modelAlignPick);
-  const key = `${targets}|${ways}`;
-  if (key !== alignPainted) {
-    alignPainted = key;
-    setHtml(to, targets);
-    setHtml(how, ways);
-  }
-  const none = others.length === 0;
-  to.disabled = none;
-  how.disabled = none;
-  go.disabled = none;
-  document.querySelector("#modelAlign")?.setAttribute("data-empty", none ? "1" : "0");
-}
-
-function alignPicked(select: HTMLSelectElement) {
-  if (select.id === "modelAlignTo") {
-    modelAlignPick.to = select.value;
-    fx.model?.markAlignTarget(select.value || null);
-  } else if (isAlignRelation(select.value)) {
-    modelAlignPick.how = select.value;
-  }
-}
-
-function alignNow() {
-  const to = modelAlignPick.to;
-  const how: AlignRelation = modelAlignPick.how;
-  if (!to) return;
-  const moved = hooks?.alignTo(to, how) ?? false;
-  fx.model?.markAlignTarget(null);
-  if (!moved) pushToast("Already lined up that way.", "info");
-}
-
-/**
- * The Place fields follow the open object's pose: on opening the tool, and after another object opens. The field
- * being typed in keeps its text, unless `all`: an undo or redo moves every field, the focused one too.
- */
-export function syncPlaceFields(all = false) {
-  if (tool !== "place") return;
-  paintAlignRow();
-  paintPlaceFrame();
-  const settle = document.querySelector<HTMLInputElement>("#modelSettleOn");
-  if (settle) settle.checked = settleOn();
-  const fields = hooks?.placeFields();
-  if (!fields) return;
-  const active = document.activeElement;
-  PLACE_FIELDS.forEach((field, i) => {
-    const input = document.querySelector<HTMLInputElement>(`#${field}`);
-    if (input && (all || input !== active)) input.value = fieldText(fields[PLACE_KEYS[i]!]);
-  });
-  refreshGhost();
-}
-
-/** --- Assemblies M11. The Part frame | Model frame switch: shown for a member of an assembly, pressed on its frame. */
-function paintPlaceFrame() {
-  const frame = hooks?.placeFrame() ?? null;
-  const row = document.querySelector<HTMLElement>("#modelPlaceFrame");
-  if (!row) return;
-  row.hidden = frame === null;
-  row.querySelectorAll<HTMLButtonElement>("[data-place-frame]").forEach((button) => {
-    const on = button.dataset.placeFrame === frame;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("on", on);
-  });
 }
 
 function openPlane(): Workplane {
@@ -3652,7 +3487,7 @@ function ghostFor(current: ModelTool): ModelGhost | null {
   }
   if (current === "scale") return { kind: "scale", factor: num("#modelFactor") };
   // --- A2 shell / A7 model check / P1: no stand-in. The dry-run's shape is the hollow, and the open faces are outlined as removed. The push/pull prism is drawn by the gesture. ---
-  if (current === "place" || current === "workplane" || current === "check" || current === "shell" || current === "pushpull") return null;
+  if (current === "workplane" || current === "check" || current === "shell" || current === "pushpull") return null;
   // --- A3 composite features: every piece, shaded (expansion stops at 400, so no ghost needs outlines only). A failed step is named for the view. ---
   if (isFeatureTool(current)) {
     const view = hooks?.featureView();

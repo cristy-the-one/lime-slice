@@ -2,12 +2,6 @@
 import { HANDLE_ARROW_TIP } from "../gizmo-math";
 
 
-/** A press on the open solid becomes a grab only once the pointer has moved this far, so a Ctrl-click stays a click. */
-export const GRAB_SLOP_PX = 4;
-export const GRAB_ROTATE_SNAP_DEG = 15;
-export const GRAB_MOVE_SNAP_MM = 1;
-/** A snapped move is sent for any change this size or more, so it lands exactly instead of stopping 0.02 mm short. */
-export const SNAP_EXACT_MM = 1e-9;
 /** P2. The edge drag's ghost is rebuilt when its size changes by this much. */
 export const BLEND_GHOST_STEP_MM = 0.05;
 

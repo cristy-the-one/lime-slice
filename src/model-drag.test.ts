@@ -57,9 +57,7 @@ const numberFields = [...markup.matchAll(/<label data-for="([\w ]+)"[^>]*>.*?<in
   id: match[2]!,
 }));
 check("the Model panel has number fields", numberFields.length >= 20);
-// Place left the toolbar for Pose's Move. Its number fields and dock handles are still in the markup.
-const dragTools = [...MODEL_TOOLS, "place" as const];
-for (const tool of dragTools) {
+for (const tool of MODEL_TOOLS) {
   const shown = numberFields.filter((field) => field.tools.includes(tool)).map((field) => field.id);
   for (const id of shown) check(`${tool} drags ${id}`, DRAG_FIELDS[tool].includes(id));
   for (const id of DRAG_FIELDS[tool]) check(`${tool} shows ${id} as a number`, shown.includes(id));
@@ -88,7 +86,7 @@ function context(primitive: DragContext["primitive"], extra: Partial<DragContext
     ...extra,
   };
 }
-for (const tool of dragTools) {
+for (const tool of MODEL_TOOLS) {
   const dragged = new Set<string>();
   // A hole's counterbore fields show only with its box ticked, and have handles then.
   // A feature's circle and polygon sizes show only for that shape, and have handles then.
@@ -197,7 +195,7 @@ check("measure has two surface points", handlesFor("measure", context("box")).ev
 // Every docked handle sits on the dock; only handles that edit a picked feature stay on the solid.
 const everyTool = MODEL_TOOLS.flatMap((tool) => handlesFor(tool, context("box")));
 eq("the origin dot, the blend knob, the split plane, the measure dots, the new origin's dot, the pull arrow, the feature dots and the mirror point stay on the feature", everyTool.filter((handle) => handle.seat.at === "feature").map((handle) => handle.id), ["plane", "blend", "blend", "hole-origin", "measure-a", "measure-b", "origin-point", "pull", "feat-at", "feat-at", "feat-at", "mir-origin"]);
-check("boolean and new solid sit on the ghost, and Place stays on the dock", box.every(ghosted) && handlesFor("create", context("box")).every(ghosted) && handlesFor("place", context("box")).every(docked));
+check("boolean and new solid sit on the ghost", box.every(ghosted) && handlesFor("create", context("box")).every(ghosted));
 const pocket = handlesFor("pocket", context("box"));
 eq("a pocket's position stays on the face and its depth knob points into it", [pocket.find((handle) => handle.id === "feat-at")!.seat.at, pocket.find((handle) => handle.id === "feat-depth")!.dir], ["feature", [0, 0, -1]]);
 eq("texture pitch knobs are docked", handlesFor("texture", context("box")).filter((handle) => handle.id.startsWith("feat-pitch")).every(docked), true);

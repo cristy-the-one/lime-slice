@@ -284,13 +284,13 @@ function dragDistance(ev: { x: number; y: number; ctrl: boolean; shift: boolean 
   let distance: number | null = null;
   // A ray along W cannot measure a distance on W. The screen mapping is the drag then.
   if (!endOn && parallel < 0.85) {
-    distance = dragAxis(ray, { origin, direction: dir }, { round: ev.ctrl, fine: ev.shift, mmPerPx: mm })?.distance ?? null;
+    distance = dragAxis(ray, { origin, direction: dir }, { round: ev.shift, fine: ev.ctrl, mmPerPx: mm })?.distance ?? null;
   }
   if (distance == null) {
     const delta = screenAlong(origin, dir, down, ev, mm);
     distance = down.distance + delta;
-    if (ev.ctrl) distance = Math.round(distance);
-    else if (ev.shift) distance = Math.round(distance * 100) / 100;
+    if (ev.shift) distance = Math.round(distance);
+    else if (ev.ctrl) distance = Math.round(distance * 100) / 100;
     else distance = Math.round(distance * 10) / 10;
   }
   return Number.isFinite(distance) ? distance : null;

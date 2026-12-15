@@ -1,25 +1,12 @@
 /**
- * The pose math of a Ctrl-drag in Model: where the pointer ray meets the grab height, and a pose turned about a world
- * axis through the part's middle. Pure, in model space (Z up), so a test can reach it. The pointer handling is in
- * `model-view.ts`.
+ * The pose math of a turn by hand: a pose turned about a world axis, or any axis, through a centre. Pure, in model space
+ * (Z up), so a test can reach it. Pose's Move turns with it.
  */
 import type { Affine } from "./model-space.ts";
 import { rotAbout, type Mat3 } from "./mesh-place.ts";
 import type { GrabAxis } from "./viewport-grab.ts";
 
 export type Point3 = readonly [number, number, number];
-
-/** A ray this close to level meets a horizontal plane too far away, and too unsteadily, to steer a part by. */
-const MIN_RISE = 0.04;
-
-/** Where a ray from `origin` along `dir` meets the plane Z = `z`. Null when it runs level or away from it. */
-export function rayAtHeight(origin: Point3, dir: Point3, z: number): [number, number, number] | null {
-  const length = Math.hypot(dir[0], dir[1], dir[2]);
-  if (!(length > 0) || Math.abs(dir[2]) / length < MIN_RISE) return null;
-  const t = (z - origin[2]) / dir[2];
-  if (!(t > 0)) return null;
-  return [origin[0] + dir[0] * t, origin[1] + dir[1] * t, z];
-}
 
 /** The rotation of `deg` degrees about a world axis, counter-clockwise seen from the axis tip, as rows. */
 export function axisTurn(axis: GrabAxis, deg: number): Mat3 {

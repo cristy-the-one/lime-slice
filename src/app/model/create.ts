@@ -40,7 +40,6 @@ import { stlName } from "./geometry";
 import { noteMadeObject } from "./history";
 import { syncOpenMeshButton } from "./open-mesh";
 import { about, readout } from "./pick";
-import { forgetPlaceSteps } from "./place";
 import type { Opened } from "./shared";
 import { syncUndo } from "./undo";
 import { boxOf, openBox, openPose, present, settleSplitPrint, viewFrame } from "./view";
@@ -121,7 +120,6 @@ async function finishNewSolid(made: {
   // The open object's edits reach the plate first. The new object then joins the visit's Prepare step, as an edit does.
   const others = plateBoxes();
   commitModel();
-  forgetPlaceSteps();
   forgetWorkplaneSteps();
   flushEdit();
   noteEdit();

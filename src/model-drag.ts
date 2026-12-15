@@ -1,20 +1,20 @@
 /**
  * Viewport handles for every Model tool. Each handle edits the same number fields the panel shows.
- * Shift slows the pointer to a tenth for fine control. Ctrl (Cmd on a Mac) snaps to the handle's step.
+ * Ctrl (Cmd on a Mac) slows the pointer to a tenth for fine control. Shift snaps to the handle's step.
  */
 
 import { DOCK_KNOB_REACH } from "./gizmo-math.ts";
 import { SPLIT_TILT_MAX_DEG, type SplitPlan } from "./model-plane.ts";
 import type { PrimitiveKind } from "./model-primitive.ts";
 import { springMinClearLength, type SpringEnds } from "./model-spring.ts";
-import { turnDir, type Affine } from "./model-space.ts";
+import { turnDir } from "./model-space.ts";
 import { axesOf, framePose, isIdentityFrame, planePoint, workplaneOnFace, type Workplane } from "./workplane.ts";
 
 export type Vec3 = [number, number, number];
 
-export type ModelTool = "create" | "boolean" | "split" | "fillet" | "chamfer" | "hole" | "shell" | "scale" | "origin" | "measure" | "place" | "workplane" | "check" | "pushpull" | "pocket" | "boss" | "texture" | "array" | "ribs" | "text" | "pattern" | "mirror" | "draft" | "patch" | "blend" | "sculpt";
+export type ModelTool = "create" | "boolean" | "split" | "fillet" | "chamfer" | "hole" | "shell" | "scale" | "origin" | "measure" | "workplane" | "check" | "pushpull" | "pocket" | "boss" | "texture" | "array" | "ribs" | "text" | "pattern" | "mirror" | "draft" | "patch" | "blend" | "sculpt";
 
-/** Every tool on the Model toolbar. A tool that is not here has no drag, and the checklist test fails. Place is not one of them: design-space move is Pose's Move, and its dock handles stay behind `handlesFor("place")`. */
+/** Every tool on the Model toolbar. A tool that is not here has no drag, and the checklist test fails. Design-space move is Pose's Move, not a Model tool. */
 export const MODEL_TOOLS: readonly ModelTool[] = ["create", "boolean", "split", "fillet", "chamfer", "hole", "shell", "scale", "measure", "workplane", "origin", "check", "pushpull", "pocket", "boss", "texture", "array", "ribs", "text", "pattern", "mirror", "draft", "patch", "blend", "sculpt"];
 
 // --- A3 composite features: one drag entry per feature, behind the single Features button. ---
@@ -42,7 +42,6 @@ export const DRAG_FIELDS: Record<ModelTool, readonly string[]> = {
   // --- docs/plan-kicad-parts.md D7. Set origin: the new origin, in the part's own frame, and the turn about it.
   origin: ["modelOriginX", "modelOriginY", "modelOriginZ", "modelOriginRx", "modelOriginRy", "modelOriginRz"],
   measure: ["modelAx", "modelAy", "modelAz", "modelBx", "modelBy", "modelBz"],
-  place: ["modelPlaceX", "modelPlaceY", "modelPlaceZ", "modelPlaceRx", "modelPlaceRy", "modelPlaceRz"],
   workplane: ["modelWpX", "modelWpY", "modelWpZ", "modelWpRx", "modelWpRy", "modelWpRz"],
   // Check's threshold is typed in Prepare's list, not on this dock.
   check: [],
@@ -84,7 +83,7 @@ export interface DragHandle {
   seat: HandleSeat;
   dir: Vec3;
   rate: number;
-  /** Ctrl snaps to whole multiples of this. */
+  /** Shift snaps to whole multiples of this. */
   step: number;
   /** The field holds whole numbers only, such as a polygon's sides. */
   whole?: boolean;
@@ -180,11 +179,6 @@ export interface DragContext {
   chamfer?: "equal" | "two" | "angle";
   /** S3 (U5): A fillet's profile and variable-radius mode, adding Conic ρ or start/mid/end edge knobs. */
   fillet?: { continuity: "g1" | "g2" | "conic"; variable: boolean };
-  /**
-   * --- Assemblies M10. Model space's axes as the view draws them, for a part open in its own frame: Place moves and turns
-   * the part in model space, so its arrows and rings point along model X, Y, Z. Absent while the view is model space.
-   */
-  placeAxes?: Affine;
 }
 
 const X: Vec3 = [1, 0, 0];
@@ -208,7 +202,6 @@ function specsFor(tool: ModelTool | null, ctx: DragContext): Spec[] {
   if (tool === "scale") return scaleHandles(ctx);
   if (tool === "origin") return originHandles(ctx);
   if (tool === "measure") return measureHandles(ctx);
-  if (tool === "place") return placeHandles(ctx);
   if (tool === "workplane") return workplaneHandles(ctx);
   // --- A7 model check ---
   if (tool === "check") return checkHandles();
@@ -485,7 +478,7 @@ function sizeKnobs(ctx: DragContext, axes: [Vec3, Vec3, Vec3]): Spec[] {
 
 /**
  * The workplane's origin and turn, in model space. Each arrow slides the origin, all three of its fields, along the
- * frame's own U, V, or W; the rings turn it as Place's turn the part.
+ * frame's own U, V, or W; each ring turns one of its angles, about the axis that changes only that angle.
  */
 function workplaneHandles(ctx: DragContext): Spec[] {
   const r = ctx.read;
@@ -495,27 +488,6 @@ function workplaneHandles(ctx: DragContext): Spec[] {
     color: (["x", "y", "z"] as const)[i]!, label: `Move ${"UVW"[i]}`, unit: "mm",
   }));
   return [...slides, ...turnRings(["modelWpRx", "modelWpRy", "modelWpRz"], [r("modelWpRx"), r("modelWpRy"), r("modelWpRz")])];
-}
-
-/** Place moves and turns the open object in model space, from the dock like a primitive. */
-function placeHandles(ctx: DragContext): Spec[] {
-  const r = ctx.read;
-  const axes = ctx.placeAxes;
-  if (axes) {
-    const along = (dir: Vec3) => turnDir(axes, dir);
-    const gimbal = turnGimbal([r("modelPlaceRx"), r("modelPlaceRy"), r("modelPlaceRz")]).map(along);
-    const arrows = (["modelPlaceX", "modelPlaceY", "modelPlaceZ"] as const).map((field, i) =>
-      axisHandle(`place-${"xyz"[i]}`, "arrow", field, onDock(0), along([X, Y, Z][i]!), (["x", "y", "z"] as const)[i]!, `Move ${"XYZ"[i]}`));
-    const rings = (["modelPlaceRx", "modelPlaceRy", "modelPlaceRz"] as const).map((field, i): Spec => ({
-      id: `turn-${field}`, kind: "ring", look: "ring", fields: [field], seat: onDock(0), dir: gimbal[i]!, rate: 1, step: 15,
-      color: (["x", "y", "z"] as const)[i]!, label: `Turn ${"XYZ"[i]}`, unit: "°",
-    }));
-    return [...arrows, ...rings];
-  }
-  return [
-    ...moveArrows(["modelPlaceX", "modelPlaceY", "modelPlaceZ"], "place"),
-    ...turnRings(["modelPlaceRx", "modelPlaceRy", "modelPlaceRz"], [r("modelPlaceRx"), r("modelPlaceRy"), r("modelPlaceRz")]),
-  ];
 }
 
 /**
@@ -926,7 +898,7 @@ export function edgeAnchor(points: ArrayLike<number>, center: Vec3): { point: Ve
 }
 
 /**
- * A pointer that moves a tenth as far while Shift is held. Pressing or releasing Shift mid-drag
+ * A pointer that moves a tenth as far while Ctrl is held. Pressing or releasing Ctrl mid-drag
  * re-anchors, so the handle never jumps.
  */
 export interface FinePointer {
@@ -949,7 +921,7 @@ export function moveFine(prev: FinePointer, x: number, y: number, fine: boolean)
 }
 
 /**
- * The field value for a drag: start plus travel times rate, Ctrl-snapped to the handle's step,
+ * The field value for a drag: start plus travel times rate, Shift-snapped to the handle's step,
  * rounded to a tenth (a hundredth while fine), then clamped so a limit like 9.75 holds exactly.
  */
 export function dragValue(handle: Pick<DragHandle, "rate" | "step" | "min" | "max" | "whole">, start: number, travel: number, snap: boolean, fine: boolean): number {

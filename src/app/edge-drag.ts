@@ -355,8 +355,8 @@ export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(
     lastAt = { x: ev.x, y: ev.y };
     setKind(ev.alt);
     const radius = blendRadius(host.ray(ev.x, ev.y), live.point, live.dir, {
-      round: ev.ctrl || ev.meta,
-      fine: ev.shift,
+      round: ev.shift,
+      fine: ev.ctrl || ev.meta,
       max: live.maxMm,
     });
     if (radius == null) return;

@@ -197,12 +197,30 @@ export function wheelNotch(
   return { notches: next > 0 ? -1 : 1, accum: 0 };
 }
 
-/** "Z +30°" for a drag's total, "H 25°" for an absolute value: one decimal at most, and a true minus sign. */
-export function readoutText(letter: string, value: number, signed: boolean): string {
+/**
+ * "Z +30°" for a drag's total, "H 25°" for an absolute value: one decimal at most, and a true minus sign. `wrap` shows
+ * the value as a field that wraps to (−180, 180] does, after the rounding, so 539.98 reads "X 180°".
+ */
+export function readoutText(letter: string, value: number, signed: boolean, wrap = false): string {
   const rounded = Math.round(value * 10) / 10;
-  const n = Object.is(rounded, -0) ? 0 : rounded;
+  const n = wrap ? Math.round(wrapTurn(rounded) * 10) / 10 : Object.is(rounded, -0) ? 0 : rounded;
   const body = Math.abs(n).toFixed(Number.isInteger(n) ? 0 : 1);
   return `${letter} ${n < 0 ? "−" : signed ? "+" : ""}${body}°`;
+}
+
+/** An angle in (−180, 180], as a field that wraps (Model's Turn fields) shows it. */
+export function wrapTurn(deg: number): number {
+  const out = (((deg + 180) % 360) + 360) % 360 - 180;
+  return out === -180 ? 180 : out + 0;
+}
+
+/**
+ * The turn from `from` to `to` for a value that wraps, taken whole turns from `near` (what the drag asked): a drag on a
+ * wrapped field past ±180 keeps counting, so its wedge does not flip and no stop shows that is not there.
+ */
+export function unwrapTurn(to: number, from: number, near: number): number {
+  const turn = to - from;
+  return turn + 360 * Math.round((near - turn) / 360);
 }
 
 /** The drag total Shift gives: a whole number of steps of the number the readout shows. */
@@ -210,4 +228,15 @@ export function snapTurn(total: number, step: number, absoluteFrom?: number): nu
   if (!(step > 0)) return total;
   if (absoluteFrom === undefined) return Math.round(total / step) * step;
   return Math.round((absoluteFrom + total) / step) * step - absoluteFrom;
+}
+
+/**
+ * The character a key adds to an angle typed during a ring drag (decision D5): a digit, or "." for "." and ",".
+ * With Shift held (the snap) a digit key gives a symbol ("5" is "%"), so the digit is read from the key's place.
+ */
+export function typedAngleChar(ev: { key: string; code: string; shiftKey: boolean }): string | null {
+  if (/^[0-9]$/.test(ev.key)) return ev.key;
+  if (ev.shiftKey && /^(?:Digit|Numpad)[0-9]$/.test(ev.code)) return ev.code.slice(-1);
+  if (ev.key === "." || ev.key === ",") return ".";
+  return null;
 }

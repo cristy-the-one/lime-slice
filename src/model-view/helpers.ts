@@ -252,11 +252,6 @@ export function holeOf(target: EventTarget | null): number | null {
   return Number.isInteger(index) ? index : null;
 }
 
-export function signed(value: number): string {
-  const rounded = Math.round(value * 10) / 10;
-  return `${rounded >= 0 ? "+" : ""}${rounded.toFixed(1)}`;
-}
-
 
 /** R = Rz·Ry·Rx for degrees, the order the kernel turns a primitive. */
 export function turnQuaternion(turn: Vec3 | undefined): THREE.Quaternion {

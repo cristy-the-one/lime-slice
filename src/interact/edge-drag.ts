@@ -21,7 +21,7 @@ export type { Ray, Vec3 };
 export const EDGE_KNOB_ID = "edge-blend";
 /** Below this the drag was a click, and nothing is applied. The fillet handle uses the same floor. */
 export const EDGE_MIN_MM = 0.05;
-/** Ctrl snaps the radius to this, as the fillet handle does. */
+/** Shift snaps the radius to this, as the fillet handle does. */
 export const EDGE_STEP_MM = 0.5;
 /** A face boundary this close to the edge's midpoint, in millimetres, is one of the edge's faces. */
 export const EDGE_FACE_MM = 0.05;
@@ -275,7 +275,7 @@ export function knobAt(point: Vec3, dir: Vec3, size: number): Vec3 {
 
 /**
  * The radius under the pointer: how far the ray's closest point is along the bisector, measured
- * from the edge. Ctrl snaps to `step`. A ray that runs along the bisector has no single distance.
+ * from the edge. Shift snaps to `step`. A ray that runs along the bisector has no single distance.
  */
 export function blendRadius(
   ray: Ray,

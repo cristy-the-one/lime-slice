@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { gizmoRadiusForPixels, readoutText, snapTurn } from "./gizmo-math";
+import { gizmoRadiusForPixels, readoutText, snapTurn, unwrapTurn, wrapTurn } from "./gizmo-math";
 import type { Bounds } from "./mesh-place";
 import "./rotation-gizmo.css";
 
@@ -25,10 +25,22 @@ export interface GizmoRing {
    * `field`: a fixed axis can change several Euler fields and leave its own alone.
    */
   lights?: string;
+  /**
+   * Absolute only: this ring's own value, arm, stops and typed-from value, as the spec's are (a gimbal's ring is one
+   * field, D7). The first ring falls back to the spec's for each one it does not set.
+   */
+  angle?: number;
+  arm?: THREE.Vector3;
+  min?: number;
+  max?: number;
+  flashFrom?: number;
 }
 
 export interface GizmoSpec {
-  /** What the rings turn. The same key across rebuilds keeps the hover. */
+  /**
+   * What the rings turn. The same key across rebuilds keeps the hover and a drag: the other rings may turn meanwhile
+   * (a gimbal), but the dragged ring's axis must not, since its drag follows the axis it began with.
+   */
   key: string;
   pivot: THREE.Vector3;
   /** The radius in scene units before the screen clamp. */
@@ -37,18 +49,27 @@ export interface GizmoSpec {
   rings: GizmoRing[];
   /** The step Shift snaps to, in degrees. */
   snapDeg: number;
-  /** "delta": the readout counts the drag's total. "absolute": it shows `angle`, and the snap rounds that. */
+  /**
+   * "delta": the readout counts the drag's total. "absolute": it shows the dragged ring's `angle`, and the snap rounds
+   * that. A ring with no angle (its own, or the spec's for the first ring) counts its drag.
+   */
   readout: "delta" | "absolute";
-  /** Absolute only: the value now. */
+  /** Absolute only: the first ring's value now, unless it has its own. */
   angle?: number;
   /** Absolute only: a scene direction in the first ring's plane that turns with the part, where `angle` stands. */
   arm?: THREE.Vector3;
-  /** Absolute only: the stops, in the units of `angle`. */
+  /** Absolute only: the first ring's stops, in the units of `angle`. */
   min?: number;
   max?: number;
+  /**
+   * Absolute only: the values wrap to (−180, 180], as Model's Turn fields do. The readout shows the wrapped value;
+   * the drag keeps counting past ±180, so its wedge, snap and stops never jump a turn. The angles given may be
+   * either wrapped or not.
+   */
+  wrap?: boolean;
   /** A ball's cone: where the part's arm rests and points now (scene directions), and its half-angle. */
   cone?: { rest: THREE.Vector3; arm: THREE.Vector3; deg: number };
-  /** Absolute only: the value a typed field just replaced, so the change is drawn as a wedge for a moment. */
+  /** Absolute only: the value the first ring's typed field just replaced, so the change is drawn as a wedge for a moment. */
   flashFrom?: number;
   /** Delta only: the last drag step was held back (a ball's cone, a spring), so the wedge holds where it was. */
   stopped?: boolean;
@@ -243,12 +264,20 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
   }
   const radians = (deg: number) => deg * Math.PI / 180;
-  const absolute = () => spec?.readout === "absolute" && spec.angle !== undefined;
-  /** The ring-local angle where an absolute value stands on the first ring, from the arm that turns with the part. */
-  function valueAngle(value: number): number | null {
-    const ring = rings[0];
-    if (!ring || !spec?.arm || spec.angle === undefined) return null;
-    return localAngle(ring, spec.arm) + radians(value - spec.angle);
+  /** Ring `i`'s value, arm, stops and typed-from value: its own, or for the first ring the spec's. */
+  function valueOf(i: number): { angle?: number; arm?: THREE.Vector3; min?: number; max?: number; flashFrom?: number } {
+    const row = spec?.rings[i], first = i === 0 ? spec : null;
+    return { angle: row?.angle ?? first?.angle, arm: row?.arm ?? first?.arm, min: row?.min ?? first?.min, max: row?.max ?? first?.max, flashFrom: row?.flashFrom ?? first?.flashFrom };
+  }
+  /** Whether ring `i` shows an absolute value. */
+  const absolute = (i: number) => spec?.readout === "absolute" && valueOf(i).angle !== undefined;
+  /** The ring a snap or a typed number is for: the dragged one, else the hot one, else the first. */
+  const ringNow = () => Math.max(0, current());
+  /** The ring-local angle where an absolute value stands on ring `i`, from the arm that turns with the part. */
+  function valueAngle(i: number, value: number): number | null {
+    const ring = rings[i], own = valueOf(i);
+    if (!ring || !own.arm || own.angle === undefined) return null;
+    return localAngle(ring, own.arm) + radians(value - own.angle);
   }
 
   function emphasise(next: number) {
@@ -360,25 +389,31 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       badges[i]!.textContent = row.letter;
       badges[i]!.style.color = row.color;
     });
-    // What the drag asked and what the scene now holds: an absolute value reads back; a cone stops a ball's turn.
+    // What the drag asked and what the scene now holds: an absolute value reads back (a wrapped one whole turns from
+    // the ask, so a drag past ±180 keeps counting); a cone stops a ball's turn.
     if (drag) {
-      if (absolute()) {
-        drag.shown = next.angle! - drag.angle0;
+      if (absolute(drag.axis)) {
+        const { angle, min, max } = valueOf(drag.axis);
+        drag.shown = next.wrap ? unwrapTurn(angle!, drag.angle0, drag.asked) : angle! - drag.angle0;
         const missed = Math.abs(drag.asked - drag.shown) > 0.05;
-        drag.stop = !missed ? "" : next.max !== undefined && Math.abs(next.angle! - next.max) < 0.05 ? "max" : next.min !== undefined && Math.abs(next.angle! - next.min) < 0.05 ? "min" : "limit";
+        drag.stop = !missed ? "" : max !== undefined && Math.abs(angle! - max) < 0.05 ? "max" : min !== undefined && Math.abs(angle! - min) < 0.05 ? "min" : "limit";
       } else {
         // What the app held back (a cone, a spring) leaves the wedge where the last free step put it.
         if (!next.stopped) drag.shown = drag.asked;
         drag.stop = next.stopped ? "limit" : "";
       }
-    } else if (next.flashFrom !== undefined && absolute() && before?.key === next.key && Math.abs(next.angle! - next.flashFrom) > 1e-6) {
-      const ring = rings[0];
-      const from = ring ? valueAngle(next.flashFrom) : null;
-      if (ring && from !== null) {
-        const sweep = next.angle! - next.flashFrom;
-        fade = { axis: 0, basis: basisOf(ring, from), sweep, start: performance.now(), hold: 500 };
+    } else if (before?.key === next.key) {
+      // A typed value on a ring's field: its change, drawn from where the value stood (the short way for a wrap).
+      for (let i = 0; i < rings.length; i++) {
+        const { angle, flashFrom } = valueOf(i);
+        if (flashFrom === undefined || !absolute(i)) continue;
+        const sweep = next.wrap ? wrapTurn(angle! - flashFrom) : angle! - flashFrom;
+        const from = valueAngle(i, flashFrom);
+        if (Math.abs(sweep) <= 1e-6 || from === null) continue;
+        fade = { axis: i, basis: basisOf(rings[i]!, from), sweep, start: performance.now(), hold: 500 };
         // For a test: the last typed change drawn, which stays after the wedge has faded.
         layer.dataset.flash = sweep.toFixed(1);
+        break;
       }
     }
     // The depth clear rides on the first ring (its own render order still puts it before them all), so callers
@@ -409,7 +444,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   function begin(axis: number, from?: THREE.Vector3) {
     const ring = rings[axis];
     if (!ring) return;
-    drag = { axis, basis: from ? basisOf(ring, localAngle(ring, from)) : null, angle0: spec?.angle ?? 0, asked: 0, shown: 0, typed: null, stop: "" };
+    drag = { axis, basis: from ? basisOf(ring, localAngle(ring, from)) : null, angle0: valueOf(axis).angle ?? 0, asked: 0, shown: 0, typed: null, stop: "" };
     fade = null;
     emphasise(axis);
   }
@@ -417,7 +452,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   function update(asked: number) {
     if (!drag) return;
     drag.asked = asked;
-    if (!absolute() && !spec?.stopped) drag.shown = asked;
+    if (!absolute(drag.axis) && !spec?.stopped) drag.shown = asked;
     kick();
   }
   /** The digits typed during the drag, or null when the pointer leads (decision D5). */
@@ -445,13 +480,20 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     emphasise(current());
     kick();
   }
-  /** The drag total a typed number asks for: the number itself, or for an absolute readout the turn to reach it. */
+  /**
+   * The drag total a typed number asks for: the number itself, or for an absolute readout the turn to reach it (the
+   * short way, for values that wrap).
+   */
   function typedTurn(value: number): number {
-    return absolute() ? value - (drag?.angle0 ?? spec!.angle!) : value;
+    const i = ringNow();
+    if (!absolute(i)) return value;
+    const turn = value - (drag?.angle0 ?? valueOf(i).angle!);
+    return spec?.wrap ? wrapTurn(turn) : turn;
   }
-  /** Shift's snap for the current rings: a whole number of steps of what the readout shows. */
+  /** Shift's snap for the dragged ring: a whole number of steps of what the readout shows. */
   function snap(total: number): number {
-    return snapTurn(total, spec?.snapDeg ?? 0, absolute() ? (drag?.angle0 ?? spec!.angle) : undefined);
+    const i = ringNow();
+    return snapTurn(total, spec?.snapDeg ?? 0, absolute(i) ? (drag?.angle0 ?? valueOf(i).angle) : undefined);
   }
 
   function arcPath(ring: THREE.Object3D, from: number, sweep: number, scale: number, rect: DOMRect): string {
@@ -563,7 +605,9 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     if (drag && !rings[drag.axis]) drag = null;
     if (!drag && !fade && !ring && !fieldCone && !painted) return;
     painted = !!(drag || fade || ring || fieldCone);
-    const abs = absolute();
+    // The hot ring's absolute value (a drag's own ring), and where it stands now: past a wrap, where the drag counts.
+    const abs = absolute(hotIndex), own = valueOf(hotIndex);
+    const valueNow = drag?.axis === hotIndex && abs && spec!.wrap ? drag.angle0 + drag.shown : own.angle;
     const centre = `M${px.toFixed(1)} ${py.toFixed(1)}`;
     // The wedge: the drag's turn so far, or a moment's after-image of a drag or a typed value.
     let wedge: { axis: number; basis: Basis; sweep: number; alpha: number } | null = null;
@@ -610,13 +654,13 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       const basis = drag?.basis && drag.axis === hotIndex ? drag.basis : basisOf(ring, 2 * Math.PI * Math.max(0, anchors[hotIndex]!) / steps);
       for (let k = 0; k < n; k++) {
         let theta: number, value: number, on: boolean, tick: Basis = basis;
-        if (abs && hotIndex === 0 && spec!.arm) {
+        if (abs && own.arm) {
           // At whole steps of the value, within half a turn of where it stands.
-          const v = (Math.round(spec!.angle! / step) + k - Math.floor(n / 2)) * step;
+          const v = (Math.round(valueNow! / step) + k - Math.floor(n / 2)) * step;
           tick = basisOf(ring, 0);
-          theta = valueAngle(v)!;
+          theta = valueAngle(hotIndex, v)!;
           value = v;
-          const from = drag ? drag.angle0 : spec!.angle!, to = spec!.angle!;
+          const from = drag ? drag.angle0 : valueNow!, to = valueNow!;
           on = !!drag && v >= Math.min(from, to) - 1e-6 && v <= Math.max(from, to) + 1e-6;
         } else {
           theta = radians(k * step);
@@ -637,21 +681,22 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     }
     attr(ticksNear, "d", near); attr(ticksFar, "d", far); attr(ticksLit, "d", lit);
     data("ticks", count ? String(count) : undefined);
-    // A hinge's stops: a bar at each, the arc it cannot reach hatched. At a stop the bar turns amber.
+    // A hinge's or a tilt's stops: a bar at each, the arc it cannot reach hatched. At a stop the bar turns amber.
     let bars = "", stops = "", hatch = "";
-    if (ring && hotIndex === 0 && abs && spec!.arm && (spec!.min !== undefined || spec!.max !== undefined)) {
-      for (const [value, which] of [[spec!.min, "min"], [spec!.max, "max"]] as const) {
+    const { min, max } = own;
+    if (ring && abs && own.arm && (min !== undefined || max !== undefined)) {
+      for (const [value, which] of [[min, "min"], [max, "max"]] as const) {
         if (value === undefined) continue;
-        const d = radial(ring, valueAngle(value)!, 0.8, 1.2, rect);
+        const d = radial(ring, valueAngle(hotIndex, value)!, 0.8, 1.2, rect);
         if (drag?.stop === which) stops += d; else bars += d;
       }
-      if (spec!.min !== undefined && spec!.max !== undefined && spec!.max - spec!.min < 360) {
-        hatch = arcPath(ring, valueAngle(spec!.max)!, radians(360 - (spec!.max - spec!.min)), 1, rect);
+      if (min !== undefined && max !== undefined && max - min < 360) {
+        hatch = arcPath(ring, valueAngle(hotIndex, max)!, radians(360 - (max - min)), 1, rect);
       }
-      attr(barsMark, "style", `stroke:${spec!.rings[0]!.color}`);
+      attr(barsMark, "style", `stroke:${spec!.rings[hotIndex]!.color}`);
     }
     attr(barsMark, "d", bars); attr(stopMark, "d", stops); attr(hatchMark, "d", hatch);
-    const shownStops = bars + stops ? [spec!.min !== undefined ? "min" : "", spec!.max !== undefined ? "max" : ""].filter(Boolean).join(" ") : "";
+    const shownStops = bars + stops ? [min !== undefined ? "min" : "", max !== undefined ? "max" : ""].filter(Boolean).join(" ") : "";
     data("stops", shownStops || undefined);
     // A ball's cone: its rim and four lines from the pivot, and a dot where the part's arm points.
     const cone = spec!.cone;
@@ -686,9 +731,10 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       badge.hidden = false;
       badge.style.left = grip.x + "px";
       badge.style.top = grip.y + "px";
-      const value = abs ? spec.angle! : drag.shown;
+      // The drag's own ring is the hot one, so `abs` and `own` are its.
+      const value = abs ? own.angle! : drag.shown;
       const typedText = drag.typed === null ? null : drag.typed.startsWith("-") ? "−" + drag.typed.slice(1) : (abs ? "" : "+") + drag.typed;
-      const text = typedText !== null ? `${row.letter} ${typedText}°` : readoutText(row.letter, value, !abs);
+      const text = typedText !== null ? `${row.letter} ${typedText}°` : readoutText(row.letter, value, !abs, abs && !!spec.wrap);
       if (readout.textContent !== text) readout.textContent = text;
       readout.classList.toggle("is-typing", drag.typed !== null);
       readout.style.color = drag.stop ? "var(--amber)" : row.color;
@@ -725,14 +771,24 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     }
   }
 
-  function pick(x: number, y: number) {
+  /**
+   * The ring under the page point (x, y): a grip within 14 px wins outright, else the band within 7 px, the arc in
+   * front first. "grip" or "band" asks for only the one, for a view that ranks its own handles between them.
+   */
+  function pick(x: number, y: number, mode?: "grip" | "band") {
     if (!rings.length) return;
     const rect = canvas.getBoundingClientRect();
     x -= rect.left; y -= rect.top;
+    if (mode !== "band") {
+      for (let i = 0; i < rings.length; i++) {
+        const anchor = paths[i]![anchors[i]!];
+        if (anchor && Math.hypot(anchor.x - x, anchor.y - y) <= 14) return rings[i];
+      }
+    }
+    if (mode === "grip") return;
     let distance = 7, depth = Infinity, chosen: THREE.Mesh | undefined;
     for (let i = 0; i < rings.length; i++) {
-      const path = paths[i]!, anchor = path[anchors[i]!];
-      if (anchor && Math.hypot(anchor.x - x, anchor.y - y) <= 14) return rings[i];
+      const path = paths[i]!;
       // A constant pixel hit area lets the visible tube stay slim at any zoom.
       for (let j = 0; j < steps; j++) {
         const a = path[j]!, b = path[(j + 1) % steps]!;
@@ -809,7 +865,14 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   function radius(): number | null {
     return rings[0]?.scale.x ?? null;
   }
-  return { set, highlight, resize, project, pick, follow, begin, update, typed, typedTurn, end, flash, snap, setSnapping, dragging, setNote, radius };
+  /** For a view's test data: each ring's grip where a press picks it, in canvas pixels as last projected; null if hidden. */
+  function grips(): ({ x: number; y: number } | null)[] {
+    return rings.map((_, i) => {
+      const at = paths[i]![anchors[i]!];
+      return at ? { x: at.x, y: at.y } : null;
+    });
+  }
+  return { set, highlight, resize, project, pick, follow, begin, update, typed, typedTurn, end, flash, snap, setSnapping, dragging, setNote, radius, grips };
 }
 
 export type RotationGizmo = ReturnType<typeof rotationGizmo>;

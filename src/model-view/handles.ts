@@ -237,7 +237,7 @@ export function installHandles(ctx: ViewCtx): void {
       handle,
       anchor: part.root.position.clone(),
       pointerId: ev.pointerId,
-      fine: startFine(ev.clientX, ev.clientY, ev.shiftKey),
+      fine: startFine(ev.clientX, ev.clientY, ev.ctrlKey || ev.metaKey),
       values: [...handle.values],
       startParam: null,
       lastAngle: null,
@@ -256,8 +256,8 @@ export function installHandles(ctx: ViewCtx): void {
   function moveDrag(ev: PointerEvent) {
     const current = ctx.drag;
     if (!current) return;
-    const fine = ev.shiftKey;
-    const snap = ev.ctrlKey || ev.metaKey;
+    const fine = ev.ctrlKey || ev.metaKey;
+    const snap = ev.shiftKey;
     current.fine = moveFine(current.fine, ev.clientX, ev.clientY, fine);
     const { x, y } = current.fine;
     const handle = current.handle;

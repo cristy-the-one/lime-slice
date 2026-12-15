@@ -26,7 +26,7 @@ export const PICK_FACE = "Pick a flat face to aim this cut at.";
 /** The card's steps, in the How popover. */
 export const SPLIT_PRINT_STEPS: readonly string[] = [
   "Fit the bed proposes the cuts a part too large for the printer needs. Add cut puts one in the middle of the largest piece.",
-  "Drag a plane's arrow, or type its At X, Y, or Z. Ctrl snaps to whole millimetres; while dragging, type a number and Tab to the tilts.",
+  "Drag a plane's arrow, or type its At X, Y, or Z. Shift snaps to whole millimetres; while dragging, type a number and Tab to the tilts.",
   "Tilt A and Tilt B turn the selected cut. Face aims it at a picked flat face, an offset into the part.",
   "A shaped cut's knob drags its depth, and its arrow slides the profile along the cut; Shift's Auto picks the slide that keeps every wall thick. A connector's dot slides it across the cut; Refit spreads them again. Undo takes back one drag.",
   "Apply cuts the part. Each piece becomes an object on the plate; Lay out on the bed places the new ones around the others.",

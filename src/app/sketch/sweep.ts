@@ -346,7 +346,7 @@ export function sweepPointer(ev: { phase: "down" | "move" | "up"; x: number; y: 
     // A pipe's size is its diameter, typed in the box; a drag doesn't scale it.
     if ((moved < 4 && !S.sweep.dragging) || S.sweep.pipe) return;
     let scale = S.sweep.down.scale + (S.sweep.down.y - ev.y) / 100;
-    if (ev.ctrl) scale = Math.round(scale * 10) / 10;
+    if (ev.shift) scale = Math.round(scale * 10) / 10;
     else scale = Math.round(scale * 100) / 100;
     scale = Math.max(0.05, scale);
     S.sweep = { ...S.sweep, dragging: true, scale, note: "" };
@@ -356,7 +356,8 @@ export function sweepPointer(ev: { phase: "down" | "move" | "up"; x: number; y: 
   }
   if (ev.phase === "up" && S.sweep.down) {
     const moved = Math.hypot(ev.x - S.sweep.down.x, ev.y - S.sweep.down.y);
-    const shifted = ev.shift;
+    // Shift while the scale was being dragged snaps it; only a Shift press without that drag adds an edge.
+    const shifted = ev.shift && !S.sweep.dragging;
     S.sweep = { ...S.sweep, down: null, dragging: false };
     if (shifted) {
       addSweepEdge(ev.x, ev.y);

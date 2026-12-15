@@ -1,6 +1,6 @@
 /** The view's shared context: every binding more than one module reads, written by the module that owns it. */
 import type * as THREE from "three";
-import type { ActiveDrag, EdgeKnobEvent, FaceHit, FacePointer, Grab, HandleDrag, HandlePart, ModelGhost, ModelGrabHooks, ModelPick, ModelSolid, SketchViewPointer, StressDraw, SurfaceInspectBuffers } from "./types";
+import type { ActiveDrag, EdgeKnobEvent, FaceHit, FacePointer, HandleDrag, HandlePart, ModelGhost, ModelGrabHooks, ModelPick, ModelSolid, SketchViewPointer, StressDraw, SurfaceInspectBuffers } from "./types";
 import type { Affine } from "../model-space";
 import type { BedReference, BuildVolume } from "../viewport-chrome";
 import type { Bounds } from "../mesh-place";
@@ -11,7 +11,6 @@ import type { CutTrace } from "../cut-trace";
 import type { DragHandle, Vec3 } from "../model-drag";
 import type { FaceOutlines } from "../model-select";
 import type { Footprint, Screen, SnapAxis, SnapHit, SnapTarget } from "../place-snap";
-import type { GrabIntent } from "../viewport-grab";
 import type { HandleAspect } from "../handle-emphasis";
 import type { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { LineSegments2 } from "three/addons/lines/LineSegments2.js";
@@ -232,7 +231,6 @@ export interface ViewCtx {
   stressArrowHit: (x: number, y: number) => boolean;
   stressDragDir: (x: number, y: number) => Vec3 | null;
   stressHitLocal: (x: number, y: number) => Vec3 | null;
-  grab: Grab | null;
   currentSketchPose: () => CameraPose;
   applySketchPose: (pose: CameraPose) => void;
   applySketchLock: (on: boolean) => void;
@@ -275,11 +273,6 @@ export interface ViewCtx {
   snapPlaceArrow: (handle: DragHandle, next: number[], on: boolean) => number[];
   markTarget: (id: string | null) => void;
   showSnap: (hit: SnapHit | null) => void;
-  beginGrab: (ev: PointerEvent, intent: GrabIntent) => boolean;
-  cancelGrab: (began: boolean) => void;
-  seatSnapGuides: () => void;
-  setGrabHint: (over: boolean) => void;
-  mountGrabListeners: () => void;
   beginDrag: (part: HandlePart, ev: PointerEvent) => void;
   moveDrag: (ev: PointerEvent) => void;
   showTip: (ev: PointerEvent, handle: DragHandle, values: readonly number[]) => void;

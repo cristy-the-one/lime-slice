@@ -137,7 +137,6 @@ export function buildApi(ctx: ViewCtx): ModelView {
     },
     setPose(next) {
       ctx.setPosedMatrix(next);
-      ctx.seatSnapGuides();
       ctx.seatHit = null;
       ctx.rebuildGhost();
       ctx.kick();
@@ -236,14 +235,6 @@ export function buildApi(ctx: ViewCtx): ModelView {
     setContext: ctx.setContext,
     onGrab(hooks) {
       ctx.grabHooks = hooks;
-      if (!hooks) {
-        ctx.cancelGrab(false);
-        ctx.setGrabHint(false);
-      }
-    },
-    markAlignTarget(id) {
-      ctx.alignMark = id;
-      ctx.markTarget(id);
     },
     setTags: ctx.setTags,
     setBed(x, y, z) {

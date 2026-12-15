@@ -148,7 +148,7 @@ async function facePoint(page: Page, want: (normal: number[]) => boolean): Promi
 }
 
 /**
- * Drag from `at` until Ctrl snaps the distance to `target`. The arrow on the hovered face is the
+ * Drag from `at` until Shift snaps the distance to `target`. The arrow on the hovered face is the
  * outward normal, so the pointer walks that way on screen (and the other way if that pushes).
  */
 async function dragFace(page: Page, at: { x: number; y: number }, target: number, alt = false) {
@@ -176,7 +176,7 @@ async function dragFace(page: Page, at: { x: number; y: number }, target: number
     y: Math.min(box.y + box.height - 4, Math.max(box.y + 4, at.y + dy * step)),
   });
 
-  await page.keyboard.down("Control");
+  await page.keyboard.down("Shift");
   if (alt) await page.keyboard.down("Alt");
   await page.mouse.down();
   const probe = place(48);
@@ -202,7 +202,7 @@ async function dragFace(page: Page, at: { x: number; y: number }, target: number
   const final = await read();
   expect(final, `push/pull along the arrow (${seen.join(" ")})`).toBeCloseTo(target, 0);
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
   if (alt) await page.keyboard.up("Alt");
 }
 
@@ -246,7 +246,7 @@ async function openPushBox(page: Page) {
   return { applied, tree };
 }
 
-test("a typed distance replaces the live one, with Ctrl held through the drag, and Esc cancels with Ctrl held", async ({ page }) => {
+test("a typed distance replaces the live one, with Shift held through the drag, and Esc cancels with Shift held", async ({ page }) => {
   const { applied } = await openPushBox(page);
   const hud = page.locator(".interact-hud input").first();
 
@@ -258,7 +258,7 @@ test("a typed distance replaces the live one, with Ctrl held through the drag, a
   await expect(hud, "the first key replaces the live distance").toHaveValue("7");
   await page.keyboard.press("Enter");
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
   await expect(page.locator("#modelHistoryTree")).toContainText("Pull face 7 mm");
   await expect.poll(() => applied.at(-1)?.faces?.[0]?.distance).toBe(7);
 
@@ -277,15 +277,15 @@ test("a typed distance replaces the live one, with Ctrl held through the drag, a
   await pressAndPull(page, again, 40);
   await expect(hud).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(hud, "Esc closes the box with Ctrl still down").toBeHidden();
+  await expect(hud, "Esc closes the box with Shift still down").toBeHidden();
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
   // Kept: proves an absence (no apply after a cancelled drag); gives a wrong apply time to be sent.
   await page.waitForTimeout(300);
   expect(applied, "a cancelled drag applies nothing").toHaveLength(count);
 });
 
-/** Press a face with Ctrl held and move `px` along its arrow. The button and Ctrl stay down. */
+/** Press a face with Shift held and move `px` along its arrow. The button and Shift stay down. */
 async function pressAndPull(page: Page, at: { x: number; y: number }, px: number) {
   const canvas = page.locator("#model");
   // Leave whatever the pointer lit last (an edge knob from the step before), then come back to the face.
@@ -303,7 +303,7 @@ async function pressAndPull(page: Page, at: { x: number; y: number }, px: number
   const dx = box.x + Number(grip[1]) - at.x;
   const dy = box.y + Number(grip[2]) - at.y;
   const length = Math.hypot(dx, dy);
-  await page.keyboard.down("Control");
+  await page.keyboard.down("Shift");
   await page.mouse.down();
   for (let step = 8; step <= px; step += 8) await page.mouse.move(at.x + (dx / length) * step, at.y + (dy / length) * step);
 }
@@ -323,7 +323,7 @@ test("a pointer the system cancels mid-drag applies nothing", async ({ page }) =
     canvas.dispatchEvent(new PointerEvent("pointercancel", { pointerId, bubbles: true }));
   });
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
   await expect(page.locator(".interact-hud input").first()).toBeHidden();
   // Kept: proves an absence (the cancelled push is never applied); gives a wrong apply time to be sent.
   await page.waitForTimeout(400);
@@ -428,7 +428,7 @@ test("a push as deep as the part is refused in its own words, and nothing is app
   await expect(hud).toHaveValue("-20");
   await page.keyboard.press("Enter");
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
   await expect(page.locator("#modelReadout")).toContainText("That push goes through the part: it is 20 mm deep there.");
   // Kept: proves an absence (the refused push is not applied); gives a wrong apply time to be sent.
   await page.waitForTimeout(300);
@@ -472,7 +472,7 @@ test("a drag that rests three times waits for each dry-run before it sends the n
   await page.waitForTimeout(2000);
   await page.keyboard.press("Escape");
   await page.mouse.up();
-  await page.keyboard.up("Control");
+  await page.keyboard.up("Shift");
   expect(sent, "the drag asked the engine").toBeGreaterThan(1);
   expect(most, "one dry-run at a time").toBe(1);
 });

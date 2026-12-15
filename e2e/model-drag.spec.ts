@@ -169,7 +169,7 @@ async function grip(page: Page, id: string) {
 }
 
 async function drag(page: Page, id: string, dx: number, dy: number, keys: string[] = []) {
-  // Hold Shift or Ctrl before the button goes down. A modifier pressed mid-drag can drop the
+  // Hold Ctrl or Shift before the button goes down. A modifier pressed mid-drag can drop the
   // pointer on a busy runner, and the plane then stays where it was.
   for (const key of keys) await page.keyboard.down(key);
   const from = await grip(page, id);
@@ -182,7 +182,7 @@ async function drag(page: Page, id: string, dx: number, dy: number, keys: string
 
 const value = async (page: Page, id: string) => Number(await page.locator(`#${id}`).inputValue());
 
-test("the split plane drags inside the part, Shift is fine, and Ctrl snaps", async ({ page }) => {
+test("the split plane drags inside the part, Ctrl is fine, and Shift snaps", async ({ page }) => {
   await openSolid(page, []);
   await page.locator("#modelToolSplit").click();
   await expect(page.locator("#modelPlane")).toHaveValue("5");
@@ -194,7 +194,7 @@ test("the split plane drags inside the part, Shift is fine, and Ctrl snaps", asy
   await page.locator("#modelPlane").fill("5");
   await page.locator("#modelPlane").dispatchEvent("input");
   await page.locator("#modelPlane").blur();
-  await drag(page, "plane", 0, -40, ["Shift"]);
+  await drag(page, "plane", 0, -40, ["Control"]);
   const fine = (await value(page, "modelPlane")) - 5;
   expect(fine).toBeGreaterThan(0);
   expect(fine).toBeLessThan(coarse / 3);
@@ -205,7 +205,7 @@ test("the split plane drags inside the part, Shift is fine, and Ctrl snaps", asy
   await page.locator("#modelPlane").fill("5");
   await page.locator("#modelPlane").dispatchEvent("input");
   await page.locator("#modelPlane").blur();
-  await drag(page, "plane", 0, -40, ["Control"]);
+  await drag(page, "plane", 0, -40, ["Shift"]);
   expect(Number.isInteger(await value(page, "modelPlane"))).toBe(true);
   await expect(page.locator("#modelApply")).toBeEnabled();
 });
@@ -328,7 +328,7 @@ test("a boolean primitive moves, resizes, and turns from the ghost, in sync with
   expect(await value(page, "modelDz")).toBeGreaterThan(dz0);
 
   await page.screenshot({ path: path.join(out, "boolean-handles.png") });
-  await drag(page, "turn-modelRz", -140, -90, ["Control"]);
+  await drag(page, "turn-modelRz", -140, -90, ["Shift"]);
   const rz = await value(page, "modelRz");
   expect(rz).not.toBe(0);
   expect(Math.abs(rz % 15)).toBe(0);

@@ -84,7 +84,6 @@ export function syncUndo() {
   const tree = treeOf(S.open);
   const undo = document.querySelector<HTMLButtonElement>("#modelUndo");
   const redo = document.querySelector<HTMLButtonElement>("#modelRedo");
-  const placing = openModelTool() === "place";
   const framing = openModelTool() === "workplane";
   const show = modelActionsShownBusy();
   // While a step is edited, Cancel is the way back. A build shows as disabled only after it has lasted.
@@ -110,8 +109,8 @@ export function syncUndo() {
       undo.disabled = !stressHist.undo;
       paintBusyTip(undo, "Undo the last hold or load", false);
     } else {
-      undo.disabled = !(unmake && !placing && !framing) && (held || (placing ? S.placeUndo.length === 0 && !S.placeBefore : framing ? S.wpUndo.length === 0 && !S.wpBefore : undoNode(tree!) == null));
-      paintBusyTip(undo, placing ? "Undo the last move" : framing ? "Undo the last workplane move" : "Undo the last solid edit", show);
+      undo.disabled = !(unmake && !framing) && (held || (framing ? S.wpUndo.length === 0 && !S.wpBefore : undoNode(tree!) == null));
+      paintBusyTip(undo, framing ? "Undo the last workplane move" : "Undo the last solid edit", show);
     }
   }
   if (redo) {
@@ -128,8 +127,8 @@ export function syncUndo() {
       redo.disabled = !stressHist.redo;
       paintBusyTip(redo, "Redo the last hold or load", false);
     } else {
-      redo.disabled = !(remake && !placing && !framing) && (held || (placing ? S.placeRedo.length === 0 : framing ? S.wpRedo.length === 0 : redoNode(tree!) == null));
-      paintBusyTip(redo, placing ? "Redo the last move" : framing ? "Redo the last workplane move" : "Redo the last solid edit", show);
+      redo.disabled = !(remake && !framing) && (held || (framing ? S.wpRedo.length === 0 : redoNode(tree!) == null));
+      paintBusyTip(redo, framing ? "Redo the last workplane move" : "Redo the last solid edit", show);
     }
   }
   const stepButton = document.querySelector<HTMLButtonElement>("#modelStep");
@@ -170,7 +169,7 @@ export function modelHistoryName(way: "undo" | "redo"): string | null {
   if (openMesh) return openMesh;
   if (splitPrintHistory()) return null;
   if (stressOpen() && !openModelTool() && (stressUndoState().undo || stressUndoState().redo)) return null;
-  if (openModelTool() === "place" || openModelTool() === "workplane") return null;
+  if (openModelTool() === "workplane") return null;
   if (S.sculptHistory?.can(way)) return null;
   const tree = treeOf(S.open);
   if (!tree || S.busy || S.jumping || S.editing) return null;

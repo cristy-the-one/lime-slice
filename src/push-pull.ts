@@ -163,7 +163,7 @@ export function pullOp(faces: readonly PullFace[], distance: number, alt: boolea
 }
 
 /**
- * Distance along `line` under the pointer. Other faces' heights snap, Ctrl snaps to a step,
+ * Distance along `line` under the pointer. Other faces' heights snap, Shift snaps to a step,
  * and a double-click repeats `previous`. Null when the ray runs along the line.
  */
 export function pullDrag(

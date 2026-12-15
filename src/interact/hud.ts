@@ -316,9 +316,11 @@ export function mountHud(parent: HTMLElement): HudMount {
     // A card field marked `data-own-keys` (the sweep's corner radius) keeps its typing; Enter and Esc still apply or
     // cancel through the box, so they act on what the field says.
     if (ev.target instanceof HTMLElement && ev.target.dataset.ownKeys != null && ev.key !== "Enter" && ev.key !== "Escape") return;
-    const key = keyName(ev.key);
+    // Shift is the snap key, which turns a digit into a symbol: read the digit from the physical key then.
+    const shiftDigit = ev.shiftKey ? /^(?:Digit|Numpad)([0-9])$/.exec(ev.code) : null;
+    const key = shiftDigit ? shiftDigit[1]! : keyName(ev.key);
     const held = ev.ctrlKey || ev.metaKey || ev.altKey;
-    // Ctrl snaps and Alt adds material through a drag, so Esc, Enter and a typed number still reach the box.
+    // Alt adds material through a drag, and Ctrl gives fine control, so Esc, Enter and a typed number still reach the box.
     if (held && key !== "Escape" && key !== "Enter" && !HELD_EDITABLE.test(key)) return;
     const command = key === "Tab" || key === "Enter" || key === "Escape";
     const inside = element.contains(ev.target as Node);

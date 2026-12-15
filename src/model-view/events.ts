@@ -19,7 +19,6 @@ export function installEvents(ctx: ViewCtx): void {
   let sketchRoll: { pointerId: number; x: number } | null = null;
 
   canvas.addEventListener("pointerdown", (ev) => {
-    if (ev.button === 2 && !ctx.drag && !ctx.edgeDrag && !edgePress && !ctx.grab && grabIntent(ev) === "rotate" && ctx.beginGrab(ev, "rotate")) return;
     if (ev.button !== 0 || ctx.drag || ctx.edgeDrag || edgePress) {
       // --- S2: right-drag rolls about the plane normal while the sketch view is locked. ---
       if (ctx.sketchLock && ev.button === 2 && !ctx.drag && !ctx.edgeDrag) {
@@ -47,9 +46,6 @@ export function installEvents(ctx: ViewCtx): void {
       return;
     }
     const part = ctx.handleAt(ev.clientX, ev.clientY);
-    // A Ctrl press on the open solid is a grab, ahead of a face push, an edge knob or an orbit. The section and stress arrows keep their presses.
-    const idle = !part || part.handle.id === PULL_HANDLE_ID || part.handle.id === EDGE_KNOB_ID;
-    if (idle && !ctx.grab && grabIntent(ev) === "move" && !ctx.stressArrowHit(ev.clientX, ev.clientY) && !ctx.sectionHit(ev.clientX, ev.clientY) && ctx.beginGrab(ev, "move")) return;
     // P2. The knob sits on the edge, in front of a face push. A click still selects that edge; the fillet starts once the pointer moves.
     if (part?.handle.id === EDGE_KNOB_ID) {
       ev.stopImmediatePropagation();
