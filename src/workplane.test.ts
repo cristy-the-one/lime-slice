@@ -15,7 +15,6 @@ import {
   readWorkplane,
   sameWorkplane,
   workplaneIn,
-  workplaneNote,
   workplaneOnBed,
   workplaneOnFace,
   workplaneOwn,
@@ -134,11 +133,7 @@ for (const normal of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0.6, 0.8, 0
 eq("a front face (−Y) reads U along X and V up Z", axesOf(workplaneOnFace({ point: [0, 0, 0], normal: [0, -1, 0] })).slice(0, 2).map((a) => a.map((x) => Math.round(x * 1e9) / 1e9 + 0)), [[1, 0, 0], [0, 0, 1]]);
 eq("a top face keeps Split's in-plane axes, X and Y", axesOf(workplaneOnFace({ point: [0, 0, 0], normal: [0, 0, 1] })).slice(0, 2), [[1, 0, 0], [0, 1, 0]]);
 
-// The note.
-eq("the global note names the axes", workplaneNote(GLOBAL_WORKPLANE), "U, V, W are X, Y, Z. Pick Bed or Face, or type a frame.");
-eq("the face note says where W points", workplaneNote(side), "Set on a face, W out of it. Hole, Boolean, and Split use this frame.");
-eq("the bed note says W is up", workplaneNote(bed), "Under the part, W up. Hole, Boolean, and Split use this frame.");
-eq("a bed frame a turn of the part tipped is no longer said to be under it", workplaneNote(workplaneIn(bed, { m: eulerOrient(90, 0, 0), t: [0, 0, 0] })), "Hole, Boolean, and Split use this frame.");
+// The refusal a workplane gives.
 check("Split's curved-face sentence is the one a workplane refuses with", CURVED_FACE === "Pick a flat face. This one is curved.");
 eq("a saved frame reads", readWorkplane({ source: "bed", origin: [1, 2, 3], turn: [0, 0, 0] }), { source: "bed", origin: [1, 2, 3], turn: [0, 0, 0] });
 eq("a short origin is damaged", readWorkplane({ source: "face", origin: [1, 2], turn: [0, 0, 0] }), null);

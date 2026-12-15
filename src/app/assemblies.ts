@@ -43,7 +43,7 @@ function poseOf(id: string): Affine | undefined {
 /**
  * `id` was put at `pose` by hand. Its root carries the assembly (D9); a member's offset becomes the one that keeps it
  * there. Writes the other members' poses and says whether any moved. With seated springs in the assembly (the Move tool,
- * the rail's nudge, Model's Place), the move goes through their stop first (docs/plan-spring.md §3): a seated spring is
+ * the rail's nudge, Model's Position Reset), the move goes through their stop first (docs/plan-spring.md §3): a seated spring is
  * not moved by hand, and a move that would close one past its stop is held there. The part is then put where the move
  * was allowed to take it, and `takeSpringLine` gives the sentence.
  */

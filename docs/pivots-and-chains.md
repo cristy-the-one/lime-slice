@@ -8,9 +8,9 @@ The project version stays 4. The new keys are omitted when they are absent, so a
 
 The pivot is in the source mesh, in millimetres. Leave it empty and the object turns about its bounds centre, which is what it already did. Type X Y Z, or use the Pivot tool on the Prepare rail: click the part, drag to move the point, Shift snaps to a corner, the centre, or a nearby vertex. Reset clears it.
 
-Rotate and scale keep a custom pivot where it is on the bed. The app does that by the same orientation and scale plus a bed offset, so the mesh the slicer sees is still produced by `placeMesh`. The slice pose's `pivot` stays the bounds centre (`docs/part-frame.md`). A project that never sets a pivot does not change that pose, the mesh bytes, or the G-code.
+Turn and Scale keep a custom pivot where it is on the bed. The app does that by the same orientation and scale plus a bed offset, so the mesh the slicer sees is still produced by `placeMesh`. The slice pose's `pivot` stays the bounds centre (`docs/part-frame.md`). A project that never sets a pivot does not change that pose, the mesh bytes, or the G-code.
 
-Model's Place rotation uses the same point, lifted by the mesh seat when the open solid is that plate object. Model's Scale solid is a kernel operation and does not read the pivot.
+Model does not turn a plate object: its Position row opens Pose's Move. Model's Scale solid is a kernel operation and does not read the pivot.
 
 ## Chains
 

@@ -13,7 +13,8 @@ import { serveSliceJob } from "./serve-job";
  * its frame glyph, the readout at the grip, a 15° snap, Esc and one undo. Step R1 is Pose Turn; step R2 adds the grabs,
  * Pose Move's right-drag and Prepare's Ctrl+right-drag; step R3 adds Prepare's Turn tool and default widget, on the
  * pivot, and one ring thickness on screen at every size; step R4 adds Model's Workplane, Set origin, Boolean and Split
- * rings, on their pivots, as gimbals. Later steps add rows.
+ * rings, on their pivots, as gimbals; step R5 adds Preview's Section, two rings in the plane; step R6 adds Turn shown
+ * disabled with its reason where it cannot run.
  */
 
 interface TestObject { id: string; name: string; modelPose?: Affine; [key: string]: unknown }
@@ -139,6 +140,44 @@ async function ringColours(page: Page, vars: string[]) {
     expect(bare.sat < 0.3 || hueGap(bare.hue, hueOf(hex)) >= 25, `without the rings, point ${i} is not ${hex} (hue ${bare.hue.toFixed(0)}, saturation ${bare.sat.toFixed(2)})`).toBe(true);
   }
 }
+
+test.describe("Turn when it cannot run", () => {
+  test("Pose Turn is disabled with its reason on a part with no joint and on the root, and opens once the part has one", async ({ page }) => {
+    const ledge = await posed(page);
+    const turn = page.locator("[data-pose-tool='turn']");
+    await expect(turn).toHaveAttribute("aria-disabled", "true");
+    await expect(turn).toHaveAttribute("data-tip", "Turn.\nGive it a joint: Joint (J).");
+    await turn.click({ force: true });
+    // The rail's Pose clicks wait for Pose's code; a view button pressed after runs after the refused Turn.
+    await page.locator("[data-pose-view='top']").click();
+    await settled(page);
+    await expect(turn, "a disabled Turn does not open").toHaveAttribute("aria-pressed", "false");
+    await expect(canvas(page), "and draws no ring").not.toHaveAttribute("data-turn-handles", /\d:/);
+    await panel(page).locator("[data-object='part']").click();
+    await expect(turn).toHaveAttribute("data-tip", "Turn.\nThe root is fixed. Turn it with Move (M).");
+    await panel(page).locator(`[data-object='${ledge}']`).click();
+    await panel(page).getByLabel("Joint kind").selectOption("hinge");
+    await expect(turn).toHaveAttribute("aria-disabled", "false");
+    await expect(turn).toHaveAttribute("data-tip", "Turn");
+    await turn.click();
+    await expect(turn).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas(page)).toHaveAttribute("data-turn-handles", /0:/);
+  });
+
+  test("Prepare Turn is disabled with its reason until a part is on the plate", async ({ page }) => {
+    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto("/");
+    await autoSliceOff(page);
+    const turn = page.locator('#toolRail [data-tool="rotate"]');
+    await expect(turn).toHaveAttribute("aria-disabled", "true");
+    await expect(turn).toHaveAttribute("data-tip", "Turn.\nSelect a part.");
+    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
+    await expect(page.locator("#objectList .obj")).toHaveCount(1);
+    await expect(turn).toHaveAttribute("aria-disabled", "false");
+    await expect(turn).toHaveAttribute("data-tip", "Turn (R)");
+  });
+});
 
 test.describe("Pose Turn, hinge", () => {
   async function hinge(page: Page) {

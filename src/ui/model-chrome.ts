@@ -15,7 +15,7 @@ import { isProbed, probeAllowsApply, probeNote, toolAvailable, toolBlockedTip, t
 import { pushToast } from "./toasts";
 import type { ChamferChoice, EditPanel, FilletChoice } from "../model-edit";
 import { clampTilt, splitNote, type PlaneMode, type SplitPlan, type SplitState } from "../model-plane";
-import { CURVED_FACE, GLOBAL_WORKPLANE, isGlobalFrame, isIdentityFrame, isPlaneName, localPoint, namedPlaneTurn, planeNameOf, planePoint, workplaneNote, workplaneOnBed, type PlaneName, type Workplane, type WorkplaneSource } from "../workplane";
+import { CURVED_FACE, GLOBAL_WORKPLANE, isGlobalFrame, isIdentityFrame, isPlaneName, localPoint, namedPlaneTurn, planeNameOf, planePoint, workplaneOnBed, type PlaneName, type Workplane, type WorkplaneSource } from "../workplane";
 import { planePrimitive, turnCentre } from "../model-solid-op";
 import { lastFace, selectedEdges, selectedFaces } from "../model-blend";
 import { edgeOfText, isEdgeFilter, type EdgeSource } from "../model-edge-step";
@@ -2967,7 +2967,8 @@ function refreshNote() {
   } else if (tool === "measure") {
     text = [measureNote(point("A"), point("B")), endsText(measureEnds.A, measureEnds.B), measureHit.A?.text, measureHit.B?.text, measureHit.pair].filter(Boolean).join(" ");
   } else if (tool === "workplane") {
-    ({ text, bad } = wpProblem ?? { text: workplaneNote(openPlane()), bad: false });
+    // Only a refusal is written: the U, V, W triad and the workplane glyph show the frame (docs/plan-rotation-gizmo.md, section 7).
+    ({ text, bad } = wpProblem ?? { text: "", bad: false });
   } else if (tool === "create") {
     text = state.plate.objects.length === 0 ? "Lands at the origin, on Z 0." : "Lands beside the other objects, as a new object.";
   // --- P1: the panel's note. The hover sentence lives in the readout. ---

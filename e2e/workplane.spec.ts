@@ -120,7 +120,8 @@ test("the frame is typed and dragged, moves no plate pose, and steps back with U
   await expect(apply(page)).toBeHidden();
   await expect(canvas(page)).toHaveAttribute("data-workplane", "global:0.00,0.00,0.00:0.00,0.00,0.00");
   await expect(canvas(page)).toHaveAttribute("data-datum-pick", "1");
-  await expect(note(page)).toHaveText("U, V, W are X, Y, Z. Pick Bed or Face, or type a frame.");
+  // The triad and the workplane glyph show the frame; the panel writes no note (docs/plan-rotation-gizmo.md, section 7).
+  await expect(note(page)).toHaveText("");
   for (const [id, text] of [["modelWpX", "X"], ["modelWpRz", "Turn Z"]]) await expect(label(page, id!)).toHaveText(text!);
   await expect(page.locator("#modelWpPrint"), "the file's own way up already prints W up").toBeDisabled();
 
@@ -158,7 +159,7 @@ test("on a side face, Hole drills into it and Boolean grows out of it, and the p
   const tree = await openModel(page);
   const turn = await plateTurn(page);
   await onSide(page);
-  await expect(note(page)).toHaveText("Set on a face, W out of it. Hole, Boolean, and Split use this frame.");
+  await expect(note(page)).toHaveText("");
   expect(await plateTurn(page), "a frame on a face does not turn the part").toEqual(turn);
 
   await page.locator("#modelToolHole").click();

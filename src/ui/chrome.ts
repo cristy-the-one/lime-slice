@@ -119,6 +119,10 @@ function mountToolRail(hooks: ChromeHooks) {
 
   const move = toolButton("move", Move3d, "Move", "Drag the part on the bed, or an arrow. Shift snaps 1 mm.");
   const rotate = toolButton("rotate", Rotate3d, "Turn", "Turn (R)");
+  // Until a part is on the plate there is nothing to turn; the plate's draw enables it (src/app/files.ts).
+  rotate.classList.add("is-disabled");
+  rotate.setAttribute("aria-disabled", "true");
+  rotate.dataset.tip = "Turn.\nSelect a part.";
   const scale = toolButton("scale", Scaling, "Scale", "Drag the scale handle or an axis knob. Shift snaps 5%.");
   scale.setAttribute("aria-pressed", "false");
   const pivot = toolButton("pivot", Crosshair, "Pivot", "Click the part to place the pivot. Shift snaps to a corner, the centre, or a vertex. Turn and Scale use it.");
@@ -218,7 +222,8 @@ function mountToolRail(hooks: ChromeHooks) {
 
   rail.addEventListener("click", (ev) => {
     const button = (ev.target as Element | null)?.closest<HTMLButtonElement>("button");
-    if (!button || button.classList.contains("is-disabled")) return;
+    // A disabled tool does nothing, except that one left pressed (Turn after the last part went) can still be shut.
+    if (!button || (button.classList.contains("is-disabled") && button.getAttribute("aria-pressed") !== "true")) return;
     // Model's tools are the Model code's (its Scale is not the gizmo's).
     if (button.closest("#railModel, #railModelFoot")) return;
     const id = button.dataset.tool;

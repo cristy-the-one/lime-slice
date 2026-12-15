@@ -28,7 +28,8 @@ test("the second Orient row turns the part, and undo restores the first", async 
   const rows = page.locator("#orientSection [data-orient-row]");
   await expect(rows).toHaveCount(6, { timeout: 15_000 });
   await expect(rows.first()).toHaveAttribute("aria-pressed", "true");
-  await expect(rows.nth(1)).toContainText("estimate");
+  // "≈" marks the time and the grams as estimates (docs/plan-rotation-gizmo.md, section 7).
+  await expect(rows.nth(1)).toContainText(/≈ \d+ s · ≈ \d+\.\d+ g/);
 
   const angle = async (row: number, axis: "x" | "y" | "z") => formatDeg(Number(await rows.nth(row).getAttribute(`data-rot-${axis}`)));
   const first = { x: await angle(0, "x"), y: await angle(0, "y"), z: await angle(0, "z") };

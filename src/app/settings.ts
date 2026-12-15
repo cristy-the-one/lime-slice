@@ -9,6 +9,7 @@ import { modelExportReason } from "./export-availability.ts";
 import { assemblyOf } from "../assembly.ts";
 import { settleOn } from "../bed-rest-pref";
 import { state, session, STEP_TOLERANCE_DEFAULT, type CardId, type SliceResponse } from "./state";
+import { paintPrepareTurn } from "./command-reasons.ts";
 import { currentApiTarget, authHeaders, engineDownMessage } from "../ui/api-base";
 import { layerWeight, resolved, type ResolvedCard } from "../strategy";
 import { paintSettingMarks, syncEmptyState } from "../ui/shell";
@@ -254,6 +255,7 @@ export function renderChrome() {
   fitObjectTools();
   applyFilter();
   syncFindStuck();
+  paintPrepareTurn();
 
   const live = resolved(currentWeight(), state.layerHeight, undefined, undefined, state.profile.speeds);
   const section = (title: string, body: string, tier?: Tier, id?: string) => `<section class="res"${id ? ` id="${id}"` : ""}${tier ? ` data-level="${tier}"` : ""}><h4>${title}</h4>${body}</section>`;
@@ -1001,7 +1003,7 @@ function pivotChainHtml(obj: ReturnType<typeof selectedObject>): string {
           <label class="setting" data-label="pivot z" data-keywords="pivot origin joint">Pivot Z<input id="pivotZ" type="number" step="0.1" placeholder="${pivotMm(centre[2])}" value="${value(obj.pivot?.[2])}" aria-label="Pivot Z" /></label>
         </div>
         <button class="btn" id="pivotReset" type="button">Reset pivot</button>
-        <p class="meta">Source millimetres. Empty is the centre the part already turns about. Rotate and scale keep a custom pivot still. Shift-click with the Pivot tool snaps to a corner, the centre, or a vertex.</p>
+        <p class="meta">Source millimetres. Empty is the centre the part already turns about. Turn and Scale keep a custom pivot still. Shift-click with the Pivot tool snaps to a corner, the centre, or a vertex.</p>
       </div>
     </details>`;
 }
