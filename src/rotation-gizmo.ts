@@ -20,8 +20,11 @@ export interface GizmoRing {
   color: string;
   /** The panel field this ring writes, as a selector: hovering one lights the other. */
   field?: string;
-  /** More fields a turn on this ring changes as well (a selector list), lit with `field` while the ring is hot. */
-  also?: string;
+  /**
+   * The fields a turn on this ring changes (a selector list), lit while the ring is hot, when that is not simply
+   * `field`: a fixed axis can change several Euler fields and leave its own alone.
+   */
+  lights?: string;
 }
 
 export interface GizmoSpec {
@@ -88,10 +91,6 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   const geometry = new THREE.TorusGeometry(1, BUILT_TUBE, 12, 128);
   const materials = [0, 1, 2].map(() => new THREE.ShaderMaterial({
     transparent: true,
-    // Drawn over the scene: a ring on a pivot inside a part (Prepare turns about the part's middle) must not vanish
-    // into it once the part outgrows the 230 px cap. The near arc solid and the far one faint is the depth cue.
-    depthTest: false,
-    depthWrite: false,
     uniforms: { tint: { value: new THREE.Color() }, emphasis: { value: 0 }, tube: { value: BUILT_TUBE } },
     // The tube's radius is set each frame (rule 1: one thickness in pixels at any ring size): a vertex sits on the
     // centre circle plus the tube radius along its normal, and the built radius is taken back out.
@@ -121,6 +120,18 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
         #include <colorspace_fragment>
       }`,
   }));
+  // The rings are drawn over the scene: a ring on a pivot inside a part (Prepare turns about the part's middle) must
+  // not vanish into it once the part outgrows the 230 px cap; the near arc solid and the far one faint is the depth
+  // cue. This draw, just before them, clears the depth the scene wrote, so the rings still hide each other where they
+  // cross, nearest in front.
+  const clearDepth = new THREE.Mesh(
+    new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3)),
+    new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false, depthTest: false }),
+  );
+  clearDepth.renderOrder = 9.5;
+  clearDepth.frustumCulled = false;
+  clearDepth.raycast = () => {};
+  clearDepth.onBeforeRender = (renderer) => renderer.clearDepth();
   const layer = document.createElement("div");
   layer.className = "rotation-gizmo";
   layer.hidden = true;
@@ -159,6 +170,8 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   note.className = "ring-note";
   note.hidden = true;
   let noteText = "";
+  /** The readout's size for the text it shows (a typed one has its own frame). */
+  let readoutBox = { text: "", w: 0, h: 0 };
   const guide = document.createElement("div");
   guide.className = "ring-axis";
   guide.hidden = true;
@@ -268,8 +281,8 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     const ring = current();
     const row = spec?.rings[ring];
     const label = row?.field ? document.querySelector(row.field)?.closest("label") : null;
-    if (label) lit.add(label);
-    if (row?.also) for (const other of document.querySelectorAll(row.also)) { const more = other.closest("label"); if (more) lit.add(more); }
+    const lights = row?.lights ?? row?.field;
+    if (lights) for (const one of document.querySelectorAll(lights)) { const more = one.closest("label"); if (more) lit.add(more); }
     for (const old of litNow) if (!lit.has(old)) { old.classList.remove("gizmo-lit"); (old as HTMLElement).style.removeProperty("--gizmo-lit"); }
     for (const one of lit) { one.classList.add("gizmo-lit"); (one as HTMLElement).style.setProperty("--gizmo-lit", row!.color); }
     litNow = lit;
@@ -326,7 +339,9 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     spec = next;
     layer.hidden = !next;
     rings = [];
-    if (!next) { lightFields(); return rings; }
+    if (!next) { lightFields(); data("ringAxes", undefined); return rings; }
+    // For a test: each ring's axis in the scene.
+    data("ringAxes", next.rings.map((row) => row.direction.toArray().map((v) => (Math.abs(v) < 5e-3 ? 0 : v).toFixed(2)).join(",")).join(" "));
     if (layer.dataset.frame !== next.frame) {
       layer.dataset.frame = next.frame;
       glyph.replaceChildren(glyphSvg(next.frame));
@@ -366,6 +381,9 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
         layer.dataset.flash = sweep.toFixed(1);
       }
     }
+    // The depth clear rides on the first ring (its own render order still puts it before them all), so callers
+    // that read the rings' group see only rings.
+    rings[0]?.add(clearDepth);
     emphasise(current());
     lightFields();
     return rings;
@@ -406,6 +424,18 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   function typed(text: string | null) {
     if (!drag) return;
     drag.typed = text;
+    kick();
+  }
+  /**
+   * A turn made away from the rings (a typed value, a 90° button, a nudge): its wedge shows on ring `axis` for a
+   * moment, from the grip, then fades (docs/plan-rotation-gizmo.md, section 3, rule 9).
+   */
+  function flash(axis: number, sweep: number) {
+    const ring = rings[axis];
+    if (!ring || drag || Math.abs(sweep) < 1e-6) return;
+    fade = { axis, basis: basisOf(ring, 2 * Math.PI * Math.max(0, anchors[axis]!) / steps), sweep, start: performance.now(), hold: 500 };
+    // For a test: the last change drawn, which stays after the wedge has faded.
+    layer.dataset.flash = sweep.toFixed(1);
     kick();
   }
   /** The drag is over: a kept one leaves its wedge to fade, a cancelled one takes it away at once. */
@@ -668,7 +698,11 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       // beside the grip clears the badge as a short one above it does.
       const dx = grip.x - px, dy = grip.y - py, length = Math.hypot(dx, dy) || 1;
       const ux = dx / length, uy = dy / length;
-      const reach = 19 + Math.abs(ux) * readout.offsetWidth / 2 + Math.abs(uy) * readout.offsetHeight / 2;
+      // The box is measured once per text: a layout read after the style writes above would force a layout a frame.
+      const boxKey = text + (drag.typed !== null ? "\u0000typed" : "");
+      if (readoutBox.text !== boxKey) readoutBox = { text: boxKey, w: readout.offsetWidth, h: readout.offsetHeight };
+      const { w, h } = readoutBox;
+      const reach = 19 + Math.abs(ux) * w / 2 + Math.abs(uy) * h / 2;
       const x = THREE.MathUtils.clamp(grip.x + ux * reach, 40, rect.width - 40);
       const y = THREE.MathUtils.clamp(grip.y + uy * reach, 16, rect.height - 16);
       readout.style.left = x + "px";
@@ -676,14 +710,15 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       if (note.textContent !== noteText) note.textContent = noteText;
       note.hidden = !noteText;
       if (noteText) {
-        // Under the readout (over it when the readout stands above the grip), flush with its outer edge: the line
-        // runs away from the grip, never back over its badge.
-        const w = readout.offsetWidth, h = readout.offsetHeight;
+        // Under the readout (over it when the readout stands above the grip, or at the canvas's foot), flush with its
+        // outer edge: the line runs away from the grip, never back over its badge, and stays in the canvas.
+        const below = uy >= -0.3 && y + h / 2 + 18 <= rect.height;
         note.style.left = (ux >= 0 ? x - w / 2 : x + w / 2) + "px";
-        note.style.top = (uy >= -0.3 ? y + h / 2 + 10 : y - h / 2 - 10) + "px";
+        note.style.top = (below ? y + h / 2 + 10 : y - h / 2 - 10) + "px";
         note.style.transform = `translate(${ux >= 0 ? "0" : "-100%"}, -50%)`;
       }
     } else if (!readout.hidden) {
+      readoutBox = { text: "", w: 0, h: 0 };
       readout.hidden = true;
       note.hidden = true;
       delete readout.dataset.stopped;
@@ -774,7 +809,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   function radius(): number | null {
     return rings[0]?.scale.x ?? null;
   }
-  return { set, highlight, resize, project, pick, follow, begin, update, typed, typedTurn, end, snap, setSnapping, dragging, setNote, radius };
+  return { set, highlight, resize, project, pick, follow, begin, update, typed, typedTurn, end, flash, snap, setSnapping, dragging, setNote, radius };
 }
 
 export type RotationGizmo = ReturnType<typeof rotationGizmo>;

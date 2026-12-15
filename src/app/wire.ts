@@ -388,9 +388,10 @@ export function wireApp() {
     if (t.id === "separateShells") { separateShells(); return; }
     if (t.id === "closeHoles") { void closeObjectHoles(); return; }
     if (t.id === "layflat" && state.sourcePos) { noteEdit(); state.orient = layFlatMatrix(state.sourcePos, state.orient, state.partScale); place(); }
-    if (t.id === "rotX") { noteEdit(); state.orient = matMul(rotX(90), state.orient); place(); }
-    if (t.id === "rotY") { noteEdit(); state.orient = matMul(rotY(90), state.orient); place(); }
-    if (t.id === "rotZ") { noteEdit(); state.orient = matMul(rotZ(90), state.orient); place(); }
+    // A 90° turn is drawn on the rings showing, as a wedge that fades.
+    if (t.id === "rotX") { noteEdit(); state.orient = matMul(rotX(90), state.orient); place(); fx.prepare.flashTurn("x", 90); }
+    if (t.id === "rotY") { noteEdit(); state.orient = matMul(rotY(90), state.orient); place(); fx.prepare.flashTurn("y", 90); }
+    if (t.id === "rotZ") { noteEdit(); state.orient = matMul(rotZ(90), state.orient); place(); fx.prepare.flashTurn("z", 90); }
     if (t.id === "heightAdd") {
       addHeightRange();
       return;

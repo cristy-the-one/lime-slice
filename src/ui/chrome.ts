@@ -121,7 +121,7 @@ function mountToolRail(hooks: ChromeHooks) {
   const rotate = toolButton("rotate", Rotate3d, "Turn", "Turn (R)");
   const scale = toolButton("scale", Scaling, "Scale", "Drag the scale handle or an axis knob. Shift snaps 5%.");
   scale.setAttribute("aria-pressed", "false");
-  const pivot = toolButton("pivot", Crosshair, "Pivot", "Click the part to place the pivot. Shift snaps to a corner, the centre, or a vertex. Rotate and scale use it.");
+  const pivot = toolButton("pivot", Crosshair, "Pivot", "Click the part to place the pivot. Shift snaps to a corner, the centre, or a vertex. Turn and Scale use it.");
   pivot.setAttribute("aria-pressed", "false");
   const lay = toolButton("layflat", ArrowDownToLine, "Lay flat", "Drop the flattest face onto the bed.");
   lay.classList.add("is-disabled");

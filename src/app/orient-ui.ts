@@ -38,7 +38,7 @@ function fixed(value: number, digits: number): string {
 }
 
 function rowButton(row: OrientScore, current: boolean, reason: string | null) {
-  const angles = `Rx ${fixed(row.rotX, 0)}  Ry ${fixed(row.rotY, 0)}  Rz ${fixed(row.rotZ, 0)}`;
+  const angles = `Turn X ${fixed(row.rotX, 0)}  Y ${fixed(row.rotY, 0)}  Z ${fixed(row.rotZ, 0)}`;
   const scores = `${fixed(row.unheldLengthMm, 1)} mm unheld · ${fixed(row.overhangAreaMm2, 1)} mm² overhang · ${row.seconds} s, estimate · ${fixed(row.grams, 2)} g, estimate`;
   return html`<button type="button" class="${reason ? "btn orient-row is-disabled" : "btn orient-row"}" data-orient-row data-rot-x="${row.rotX}" data-rot-y="${row.rotY}" data-rot-z="${row.rotZ}" aria-pressed="${current ? "true" : "false"}" aria-label="${`Orient ${angles}`}"${reason ? html` aria-disabled="true" data-tip="${reason}"` : ""}><span class="orient-angles">${angles}</span><span class="orient-scores">${scores}</span></button>`;
 }

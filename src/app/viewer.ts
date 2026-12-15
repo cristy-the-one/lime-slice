@@ -760,6 +760,7 @@ export function stepGizmo(axis: "x" | "y" | "z", sign: number) {
     const spin = axis === "x" ? rotX : axis === "y" ? rotY : rotZ;
     turnTo(matMul(spin(nudge.amount), heldOrient()));
     endTurn();
+    prepare.flashTurn(axis, nudge.amount);
   } else if (nudge.kind === "scale") {
     applyScaleDelta(nudge.amount);
     state.poseHud = "";

@@ -1,5 +1,5 @@
 import { fnv1aHex } from "./slice-action.ts";
-import { boundsOf, encodeStl, eulerOrient, matMul, orientEuler, parseStl, placeMesh, poseAffine, readStl, settle, settleBy, rotX, rotY, rotZ, scaledCanonical, transformPositions, turnFields, type Mat3, type MeshShift } from "./mesh-place.ts";
+import { boundsOf, encodeStl, eulerOrient, matMul, orientEuler, parseStl, placeMesh, poseAffine, readStl, settle, settleBy, rotX, rotY, rotZ, rotAbout, scaledCanonical, transformPositions, turnFields, gimbalAxes, type Mat3, type MeshShift } from "./mesh-place.ts";
 
 let failed = 0;
 
@@ -130,6 +130,18 @@ eq("a turn about Z always changes Rz alone", turnFields(eulerOrient(25, -40, 70)
 eq("tipped about X alone, a turn about Y changes Ry alone", turnFields(eulerOrient(30, 0, 0), "y"), ["y"]);
 eq("turned about Z, a turn about X changes all three", turnFields(eulerOrient(0, 0, 30), "x"), ["x", "y", "z"]);
 eq("tipped every way, a turn about X changes all three", turnFields(eulerOrient(20, 30, 40), "x"), ["x", "y", "z"]);
+eq("turned to Z 90, a turn about X changes Ry alone", turnFields(eulerOrient(0, 0, 90), "x"), ["y"]);
+
+// A field's own axis: one more degree in a field is a degree about that axis, whatever the other two are.
+const near = (a: Mat3, b: Mat3) => a.every((v, i) => Math.abs(v - b[i]!) < 1e-9);
+for (const [rx, ry, rz] of [[0, 0, 0], [20, 30, 40], [-35, 60, 110]] as const) {
+  const axes = gimbalAxes(eulerOrient(rx, ry, rz));
+  const one = Math.PI / 180;
+  eq(`at ${rx} ${ry} ${rz} a degree more of Rx turns about its X`, near(eulerOrient(rx + 1, ry, rz), matMul(rotAbout(axes.x, one), eulerOrient(rx, ry, rz))), true);
+  eq(`at ${rx} ${ry} ${rz} a degree more of Ry turns about its Y`, near(eulerOrient(rx, ry + 1, rz), matMul(rotAbout(axes.y, one), eulerOrient(rx, ry, rz))), true);
+  eq(`at ${rx} ${ry} ${rz} a degree more of Rz turns about Z`, near(eulerOrient(rx, ry, rz + 1), matMul(rotAbout(axes.z, one), eulerOrient(rx, ry, rz))), true);
+}
+eq("at Z 90 the X field turns about print Y", gimbalAxes(eulerOrient(0, 0, 90)).x.map((v) => Math.round(v * 1e6) / 1e6 + 0), [0, 1, 0]);
 
 if (failed) throw new Error(`${failed} mesh-place check(s) failed`);
 console.log("mesh-place: ok");

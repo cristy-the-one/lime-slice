@@ -103,8 +103,16 @@ export interface PrepareView {
   onRotateCancel(cb: (() => void) | null): void;
   /** A line under the ring readout while a turn is held (the contact with the bed), or none. */
   setTurnNote(text: string | null): void;
-  /** For each ring, the Turn fields its turn changes, so the hot ring lights them all. */
-  setTurnFields(fields: Record<Axis, Axis[]>): void;
+  /**
+   * For each ring, the Turn fields its turn changes, so the hot ring lights them all; and the print axis each Turn
+   * field turns about now, where a field's scrub and a typed value draw their wedge.
+   */
+  setTurnFields(fields: Record<Axis, Axis[]>, gimbal: Record<Axis, [number, number, number]>): void;
+  /**
+   * A turn made away from the rings, drawn on them for a moment: a 90° button or a nudge about print `axis` on the
+   * rings showing, or with `field` a typed Turn value, shown as a short scrub of that field.
+   */
+  flashTurn(axis: Axis, deg: number, field?: boolean): void;
   /** A Turn field's scrub: its ring hot with the scrub's total as the wedge, or `null` when the scrub ends. */
   scrubTurn(axis: Axis | null, totalDeg?: number): void;
   onMove(cb: ((axis: Axis, deltaMm: number, totalMm: number) => void) | null): void;
@@ -531,6 +539,18 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   let ringsKey = "";
   /** The Turn fields each ring's turn changes, from the app. */
   let ringFields: Record<Axis, Axis[]> = { x: ["x"], y: ["y"], z: ["z"] };
+  /** The print axis each Turn field turns about now (Rz·Ry·X, Rz·Y, Z): a field's scrub draws its ring there. */
+  let ringGimbal: Record<Axis, [number, number, number]> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+  /** A typed Turn value shown as a short scrub of its field, until the wedge has faded. */
+  let fieldFlash: { axis: Axis; timer: number } | null = null;
+  /** A wedge to draw once the rings have been placed on screen, so it starts at the grip. */
+  let pendingFlash: { index: number; deg: number } | null = null;
+  // A burst of wheel notches on one handle is one step (see the wheel listener).
+  let gizmoWheel = 0;
+  let gizmoWheelKind: "ring" | "move" | "scale" | null = null;
+  let gizmoWheelTimer = 0;
+  let gizmoWheelRing = -1;
+  let gizmoWheelTotal = 0;
   /** A drag on a ring: its total follows the pointer, or the digits typed meanwhile (decision D5). */
   let ringDrag: { axis: Axis; pointer: number; follow: (x: number, y: number) => number; total: number; applied: number; typed: string | null } | null = null;
   /** A ring drag Esc or Enter ended with the button still down: the camera waits for the release. */
@@ -604,7 +624,13 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       for (const node of hidden) node.visible = true;
     } else renderer.render(scene, camera);
     outline.paint(renderer, camera);
-    if (ringGroup.children.length) rings.project(canvas.getBoundingClientRect());
+    if (ringGroup.children.length) {
+      rings.project(canvas.getBoundingClientRect());
+      if (pendingFlash) {
+        rings.flash(pendingFlash.index, pendingFlash.deg);
+        pendingFlash = null;
+      }
+    }
     publishContextScreen();
     publishModifierMarker();
     publishReinforceVolMarker();
@@ -914,6 +940,16 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     return ringsFor === "turn" && gizmo.visible;
   }
 
+  /**
+   * The ring a press here would turn. The default widget's arrows lie inside its rings, and a ring seen edge-on runs
+   * along an arrow: there the arrow, the smaller target, wins, as Model's handles do.
+   */
+  function ringAt(ev: { clientX: number; clientY: number }) {
+    if (!ringsLive()) return undefined;
+    if (gizmoTool === "all" && hitHandle(ev)) return undefined;
+    return rings.pick(ev.clientX, ev.clientY);
+  }
+
   function syncPivotMarks() {
     while (pivotGroup.children.length) {
       const child = pivotGroup.children[0]!;
@@ -982,7 +1018,11 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   }
 
   /** Three rings about print X, Y and Z on the pivot, in the bed's frame; each lights every Turn field it changes. */
-  function turnSpec(seat: { centre: THREE.Vector3; radius: number }): GizmoSpec {
+  /**
+   * The rings: about the print axes, each lighting every Turn field its turn changes; or, for a field's scrub, about
+   * the axis each Turn field turns the part about now, each lighting its own field.
+   */
+  function turnSpec(seat: { centre: THREE.Vector3; radius: number }, fieldAxes: boolean): GizmoSpec {
     const field = (axis: Axis) => `#placeR${axis}`;
     return {
       key: "turn",
@@ -990,13 +1030,13 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       radius: seat.radius,
       frame: "bed",
       rings: AXES.map((axis) => {
-        const also = ringFields[axis].filter((other) => other !== axis).map(field).join(", ");
+        const [x, y, z] = ringGimbal[axis];
         return {
-          direction: sceneAxis(axis),
+          direction: fieldAxes ? new THREE.Vector3(x, z, -y).normalize() : sceneAxis(axis),
           letter: axis.toUpperCase(),
           color: axis === "x" ? colors.axisX : axis === "y" ? colors.axisY : colors.axisZ,
           field: field(axis),
-          ...(also ? { also } : {}),
+          lights: fieldAxes ? field(axis) : ringFields[axis].map(field).join(", "),
         };
       }),
       snapDeg: ROTATE_SNAP_DEG,
@@ -1010,8 +1050,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
    * steered.
    */
   function syncRings() {
-    const next = !meshBounds || assembled ? null : rotateGrab ? "grab" : scrubAxis ? "scrub" : gizmo.visible && onPivot() ? "turn" : null;
-    const held = !!ringDrag || !!rotateGrab || scrubAxis !== null;
+    const next = !meshBounds || assembled ? null : rotateGrab ? "grab" : scrubAxis || fieldFlash ? "scrub" : gizmo.visible && onPivot() ? "turn" : null;
+    const held = !!ringDrag || !!rotateGrab || scrubAxis !== null || !!fieldFlash || gizmoWheelKind === "ring";
     if (!next) ringSeat = null;
     else if (!held || !ringSeat) {
       const { centre, half } = turnCentre(meshBounds!);
@@ -1019,7 +1059,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     }
     ringsFor = next;
     const key = next && ringSeat
-      ? [...ringSeat.centre.toArray().map((v) => v.toFixed(3)), ringSeat.radius.toFixed(3), colors.axisX, colors.axisY, colors.axisZ, AXES.map((axis) => ringFields[axis].join("")).join("/")].join("|")
+      ? [next === "scrub" ? AXES.map((axis) => ringGimbal[axis].map((v) => v.toFixed(4)).join(",")).join("/") : "bed", ...ringSeat.centre.toArray().map((v) => v.toFixed(3)), ringSeat.radius.toFixed(3), colors.axisX, colors.axisY, colors.axisZ, AXES.map((axis) => ringFields[axis].join("")).join("/")].join("|")
       : "";
     if (key !== ringsKey) {
       ringsKey = key;
@@ -1027,7 +1067,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       if (!next || !ringSeat) {
         rings.set(null, null);
         rings.setSnapping(false);
-      } else for (const ring of rings.set(turnSpec(ringSeat), sceneBox(meshBounds!))) ringGroup.add(ring);
+      } else for (const ring of rings.set(turnSpec(ringSeat, next === "scrub"), sceneBox(meshBounds!))) ringGroup.add(ring);
     }
     rings.resize();
   }
@@ -1037,6 +1077,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
    * Move and Scale keep the screen-anchored left-edge park.
    */
   function fitGizmoScreen() {
+    // The rings' size is read from the camera as it stands this frame, after a glide or a view preset moved it.
+    camera.updateMatrixWorld();
     syncRings();
     if (!gizmo.visible) {
       delete canvas.dataset.scaleGrips;
@@ -1085,7 +1127,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     canvas.dataset.ringHub = `${((hub.x * 0.5 + 0.5) * rect.width).toFixed(1)},${((-hub.y * 0.5 + 0.5) * rect.height).toFixed(1)}`;
     if (mesh) {
       // Where the drawn mesh's own box middle lands, read from its geometry, so a test can compare it with the hub.
-      mesh.geometry.computeBoundingBox();
+      // The geometry is replaced, never edited in place (the pose is the matrix): its box is read once.
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       const mid = mesh.geometry.boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(mesh.matrix).project(camera);
       canvas.dataset.partMid = `${((mid.x * 0.5 + 0.5) * rect.width).toFixed(1)},${((-mid.y * 0.5 + 0.5) * rect.height).toFixed(1)}`;
     }
@@ -1185,19 +1228,20 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   function hitHandle(ev: { clientX: number; clientY: number }): HandleHit | null {
     // A hidden widget's picks are still in the scene (a raycast does not skip them): they take nothing.
     if (!meshBounds || gizmoTool === "pivot" || !gizmo.visible) return null;
-    ndc(ev);
-    const hit = raycaster.intersectObjects(handlePicks, false)[0];
-    const kind = hit?.object.userData.kind as HandleHit["kind"] | undefined;
-    const axis = hit?.object.userData.axis as ScaleAxis | undefined;
-    if (kind !== "move" && kind !== "scale") return null;
-    if (axis !== "x" && axis !== "y" && axis !== "z" && axis !== "u") return null;
-    if (gizmoTool === "move" && kind !== "move") return null;
     if (gizmoTool === "rotate") return null;
-    if (gizmoTool === "scale" && kind !== "scale") return null;
-    if (gizmoTool !== "scale" && kind === "scale") return null;
-    if (kind === "scale") return { kind, axis };
-    if (axis === "u") return null;
-    return { kind, axis };
+    ndc(ev);
+    // The nearest pick the tool draws: Scale's knobs are hidden under Move's arrow heads, and take nothing there.
+    for (const hit of raycaster.intersectObjects(handlePicks, false)) {
+      const kind = hit.object.userData.kind as HandleHit["kind"] | undefined;
+      const axis = hit.object.userData.axis as ScaleAxis | undefined;
+      if (kind !== "move" && kind !== "scale") continue;
+      if (axis !== "x" && axis !== "y" && axis !== "z" && axis !== "u") continue;
+      if ((gizmoTool === "scale") !== (kind === "scale")) continue;
+      if (kind === "scale") return { kind, axis };
+      if (axis === "u") continue;
+      return { kind, axis };
+    }
+    return null;
   }
 
   /** Millimetres along a scale handle. The uniform knob uses camera-up, so dragging up grows the part. */
@@ -1846,8 +1890,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
 
   /** Press on a Turn ring: the drag follows the pointer round the ring from there. */
   function beginRingDrag(ev: PointerEvent): boolean {
-    if (!ringsLive() || widgetAside() || ev.button !== 0) return false;
-    const ring = rings.pick(ev.clientX, ev.clientY);
+    if (widgetAside() || ev.button !== 0) return false;
+    const ring = ringAt(ev);
     if (!ring) return false;
     const follow = rings.follow(ring, ev.clientX, ev.clientY);
     if (!follow) return false;
@@ -1927,6 +1971,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     }
     const intent = grabIntent(ev);
     if (ev.button !== 0 && !(ev.button === 2 && intent === "rotate")) return;
+    // A wheel burst still counting ends here, so a press starts its own step.
+    flushWheel();
     if (ev.button === 2) {
       if (!brush && !pointMeasure?.isOn()) beginGrab(ev, "rotate");
       return;
@@ -1939,6 +1985,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     }
     // Point-to-point Measure takes the clicks; a drag still orbits.
     if (pointMeasure?.isOn()) return;
+    // Ctrl+drag moves the part freely on the bed, as anywhere else, now that the widget sits on it.
+    if (intent === "move" && !brush && onPivot() && gizmo.visible && beginGrab(ev, intent)) return;
     if (beginRingDrag(ev)) return;
     const handle = hitHandle(ev);
     const rVol = !handle ? hitReinforceVol(ev) : null;
@@ -2161,9 +2209,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     }
     if (!drag) {
       if (pointMeasure?.isOn()) return;
-      // A ring under the pointer is hot and lights its field. It comes before the arrows inside it.
+      // A ring under the pointer is hot and lights its field; an arrow over it comes first.
       if (ringsLive()) {
-        const ring = ev.buttons ? undefined : rings.pick(ev.clientX, ev.clientY);
+        const ring = ev.buttons ? undefined : ringAt(ev);
         rings.highlight((ring?.userData.axis as number | undefined) ?? -1);
         if (ring) {
           if (hover) {
@@ -2318,11 +2366,6 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
 
   // Touchpad scroll on the handle the pointer is already over steps 0.1 mm or 1°.
   // The pick size is unchanged; a miss still zooms the camera.
-  let gizmoWheel = 0;
-  let gizmoWheelKind: "ring" | "move" | "scale" | null = null;
-  let gizmoWheelTimer = 0;
-  let gizmoWheelRing = -1;
-  let gizmoWheelTotal = 0;
   let brushWheel = 0;
   canvas.addEventListener("wheel", (ev) => {
     // Plain wheel still orbits. Alt or Shift sizes the open brush, in step with its number.
@@ -2361,19 +2404,22 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     else moveCb?.(handle!.axis, turned.notches * GIZMO_NUDGE_MM, turned.notches * GIZMO_NUDGE_MM);
     gizmoWheelKind = ring ? "ring" : handle!.kind;
     window.clearTimeout(gizmoWheelTimer);
-    gizmoWheelTimer = window.setTimeout(() => {
-      const kind = gizmoWheelKind;
-      gizmoWheelKind = null;
-      gizmoWheel = 0;
-      gizmoWheelRing = -1;
-      if (kind === "ring") {
-        rings.end(true);
-        rotateEndCb?.();
-      }
-      else if (kind === "scale") scaleEndCb?.();
-      else if (kind === "move") moveEndCb?.();
-    }, 280);
+    gizmoWheelTimer = window.setTimeout(flushWheel, 280);
   }, { passive: false, capture: true });
+  /** End a wheel burst now: its turn, move or size is one step. */
+  function flushWheel() {
+    window.clearTimeout(gizmoWheelTimer);
+    const kind = gizmoWheelKind;
+    gizmoWheelKind = null;
+    gizmoWheel = 0;
+    gizmoWheelRing = -1;
+    if (kind === "ring") {
+      rings.end(true);
+      rotateEndCb?.();
+    }
+    else if (kind === "scale") scaleEndCb?.();
+    else if (kind === "move") moveEndCb?.();
+  }
   // A two-finger touchpad scroll orbits; a pinch zooms. After the handle nudge, which keeps a scroll over a handle.
   mountTrackpadOrbit(canvas, controls);
 
@@ -2583,8 +2629,19 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     onRotateEnd(cb) { rotateEndCb = cb; },
     onRotateCancel(cb) { rotateCancelCb = cb; },
     setTurnNote(text) { rings.setNote(text); },
-    setTurnFields(fields) {
+    setTurnFields(fields, gimbal) {
       ringFields = { x: [...fields.x], y: [...fields.y], z: [...fields.z] };
+      ringGimbal = { x: [...gimbal.x], y: [...gimbal.y], z: [...gimbal.z] };
+      requestRender();
+    },
+    flashTurn(axis, deg, field = false) {
+      if (Math.abs(deg) < 1e-6 || ringDrag || rotateGrab || scrubAxis) return;
+      if (field) {
+        // A typed value: its field's ring, as a scrub draws it, until the wedge has faded (500 ms held, 300 ms fade).
+        if (fieldFlash) window.clearTimeout(fieldFlash.timer);
+        fieldFlash = { axis, timer: window.setTimeout(() => { fieldFlash = null; requestRender(); }, 900) };
+      } else if (ringsFor !== "turn") return;
+      pendingFlash = { index: AXES.indexOf(axis), deg };
       requestRender();
     },
     scrubTurn(axis, totalDeg = 0) {

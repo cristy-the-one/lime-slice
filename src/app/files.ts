@@ -4,7 +4,7 @@ import { sheetPartNote } from "../model-sheet";
 import { fx } from "./fx";
 import { warmHull } from "./bed-rest";
 import { state, session, STEP_TOLERANCE_DEFAULT } from "./state";
-import { centeringShift, eulerOrient, formatDeg, ID_MATRIX, orientEuler, readStl, settleBy, placeMesh, encodeStl, scaledCanonical, encode3mf, turnFields, type PlacedPart, type Placement } from "../mesh-place";
+import { centeringShift, eulerOrient, formatDeg, ID_MATRIX, orientEuler, readStl, settleBy, placeMesh, encodeStl, scaledCanonical, encode3mf, turnFields, gimbalAxes, wrapDeg, type PlacedPart, type Placement } from "../mesh-place";
 import { meshKeyHex } from "../slice-action";
 import { bytesToBase64 } from "../base64";
 import { saveBytes } from "./save-bytes";
@@ -246,7 +246,7 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
   fx.realignSplit(sync);
   warmHull(state.sourcePos);
   fx.prepare.setMesh(state.placed, sync === "load");
-  fx.prepare.setTurnFields({ x: turnFields(state.orient, "x"), y: turnFields(state.orient, "y"), z: turnFields(state.orient, "z") });
+  fx.prepare.setTurnFields({ x: turnFields(state.orient, "x"), y: turnFields(state.orient, "y"), z: turnFields(state.orient, "z") }, gimbalAxes(state.orient));
   publishPivots();
   fx.syncCut();
   fx.drawPaint?.();
@@ -322,11 +322,14 @@ export function setPlaceCenter(axis: "x" | "y", mm: number) {
 export function setOrientAngle(axis: "x" | "y" | "z", deg: number) {
   if (!state.sourcePos || !Number.isFinite(deg)) return;
   const euler = orientEuler(state.orient);
+  const before = axis === "x" ? euler.rx : axis === "y" ? euler.ry : euler.rz;
   if (axis === "x") euler.rx = deg;
   else if (axis === "y") euler.ry = deg;
   else euler.rz = deg;
   state.orient = eulerOrient(euler.rx, euler.ry, euler.rz);
   applyPlace(false);
+  // The change is drawn on the part: the field's ring and its wedge, for a moment.
+  fx.prepare?.flashTurn(axis, wrapDeg(deg - before), true);
 }
 
 function paintPlaceFields() {
