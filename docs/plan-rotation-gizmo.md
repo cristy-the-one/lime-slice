@@ -1,6 +1,6 @@
 # Plan: one rotation gizmo
 
-Status: approved by the owner on 2026-12-15, with the recommended pick for all seven decisions in section 8. Nothing is built yet; the migration order is in section 10.
+Status: approved by the owner on 2026-12-15, with the recommended pick for all seven decisions in section 8. Built in the seven steps of section 10: R0 #1077, R1 #1078, R2 #1079, R3 #1080, R4 #1081, R5 #1082 and R6 #R6_PR. Section 1 is the app before them, at `5f5bafc8`; each finding in section 1.5 is answered by the step section 10 names for it.
 
 The owner sees every place that turns a part draw its own gizmo, name it its own way and behave its own way. The newest one, Pose's rings (`67b110a7`, "Give Pose rings depth, local axis grips, a target caption and edge-on dragging"), is the promising direction, but it does not yet agree with the rest.
 
@@ -236,9 +236,9 @@ What it draws, layer by layer:
 | Frame | Glyph | Grip letters | Used by |
 |---|---|---|---|
 | bed (print layout) | a bed plate | X Y Z | Prepare, Section |
-| model space | a cube on a grid | X Y Z | Pose Move (Model frame), Model's global frame |
+| model space | a cube on a grid | X Y Z | Pose Move (Model frame), Model's global frame, Workplane itself (it turns the plane in model space) |
 | the part's own | a cube with its own small triad | X Y Z | Pose ball, Pose Move (Part frame), Set origin |
-| workplane | a square with W up | U V W | Boolean and Split in a workplane, Workplane itself |
+| workplane | a square with W up | U V W | Boolean and Split in a workplane |
 | joint | a hinge pin | H | Pose hinge |
 
 A grip's letter is always the letter its field uses. Split's grips read A and B until its fields are renamed, so the ring and the field always say the same thing.

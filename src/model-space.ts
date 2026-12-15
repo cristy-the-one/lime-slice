@@ -195,7 +195,7 @@ export function posedBounds(positions: ArrayLike<number>, pose: Affine): Bounds 
   return box;
 }
 
-/** What the Place tool shows: how far the part's centre moved from where its file put it, and the turn about it. */
+/** What Pose Move's fields show: how far the part's centre moved from where its file put it, and the turn about it. */
 export interface PlaceFields {
   x: number;
   y: number;

@@ -140,7 +140,7 @@ export function mountMarkup(root: HTMLElement) {
           <p class="pose-empty" id="poseEmpty" hidden>Open a project or add a part to pose it.</p>
         </div>
         <div class="stage-body" id="previewBody" role="tabpanel" aria-labelledby="tabPreview">
-          <div class="stage-chip section-chip" id="sectionChip" role="group" aria-label="Section" hidden data-tip="Section: clip the preview on the arrow side of a free plane. Offset slides the plane, the rings aim it, and the axis keeps it square to the bed. Does not change the slice.">
+          <div class="stage-chip section-chip" id="sectionChip" role="group" aria-label="Section" hidden data-tip="Section (C)">
             <input id="sectionOn" type="checkbox" aria-label="Section" hidden />
             <label class="chip-field" id="sectionAxisField" data-tip="Align the section plane with a bed axis. Custom means the rings have tilted it.">
               Axis

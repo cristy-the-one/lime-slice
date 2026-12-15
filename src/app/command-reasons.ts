@@ -42,6 +42,19 @@ export function setLoopFacts(next: LoopFacts): void {
   loopFacts = next;
 }
 
+/** Why Turn cannot run on the selected part, published by Pose. */
+export interface TurnFacts {
+  reason: string | null;
+}
+
+const EMPTY_TURN: TurnFacts = { reason: "Select a part." };
+let turnFacts: TurnFacts = { ...EMPTY_TURN };
+
+/** Pose publishes this whenever its panel is rebuilt. */
+export function setTurnFacts(next: TurnFacts): void {
+  turnFacts = next;
+}
+
 /** Why Seat spring cannot run, published by Pose. */
 export interface SpringSeatFacts {
   reason: string | null;
@@ -172,6 +185,11 @@ export function bindModelActionReason(read: (id: string) => string | null): void
   modelBuildingReason = read;
 }
 
+/** Why Prepare's Turn cannot run: it turns the selected part. */
+export function prepareTurnReason(): string | null {
+  return state.plate.selectedId && state.plate.objects.length ? null : "Select a part.";
+}
+
 /** The sentence for `id`, or null when this command can run (or is not one of these). */
 export function actionReason(id: string): string | null {
   const building = modelBuildingReason(id);
@@ -181,6 +199,12 @@ export function actionReason(id: string): string | null {
   switch (id) {
     case "pose-move":
       return state.stage === "pose" ? null : "Move is in Pose.";
+    case "pose-turn":
+      if (state.stage !== "pose") return "Turn joint is in Pose.";
+      return turnFacts.reason;
+    case "tool-rotate":
+      if (state.stage !== "prepare") return "Turn is in Prepare.";
+      return prepareTurnReason();
     case "model-transition":
       if (state.stage !== "model") return "Print transition is in Model.";
       if (!printTransitionSolid()) return "Open a solid to add a print transition.";

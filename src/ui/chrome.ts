@@ -119,6 +119,10 @@ function mountToolRail(hooks: ChromeHooks) {
 
   const move = toolButton("move", Move3d, "Move", "Drag the part on the bed, or an arrow. Shift snaps 1 mm.");
   const rotate = toolButton("rotate", Rotate3d, "Turn", "Turn (R)");
+  // Until a part is on the plate there is nothing to turn; the plate's draw enables it (src/app/files.ts).
+  rotate.classList.add("is-disabled");
+  rotate.setAttribute("aria-disabled", "true");
+  rotate.dataset.tip = "Turn.\nSelect a part.";
   const scale = toolButton("scale", Scaling, "Scale", "Drag the scale handle or an axis knob. Shift snaps 5%.");
   scale.setAttribute("aria-pressed", "false");
   const pivot = toolButton("pivot", Crosshair, "Pivot", "Click the part to place the pivot. Shift snaps to a corner, the centre, or a vertex. Turn and Scale use it.");

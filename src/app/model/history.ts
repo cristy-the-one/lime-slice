@@ -230,7 +230,7 @@ export function bindHistory() {
     },
     exportable: exportsRow,
     exportPieces: (row) => void exportPieceFiles(row),
-    openPlace: () => {
+    openMove: () => {
       fx.setStage("pose");
       void import("../pose").then(({ pickPoseTool }) => pickPoseTool("move"));
     },

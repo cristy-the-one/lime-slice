@@ -1001,7 +1001,7 @@ function pivotChainHtml(obj: ReturnType<typeof selectedObject>): string {
           <label class="setting" data-label="pivot z" data-keywords="pivot origin joint">Pivot Z<input id="pivotZ" type="number" step="0.1" placeholder="${pivotMm(centre[2])}" value="${value(obj.pivot?.[2])}" aria-label="Pivot Z" /></label>
         </div>
         <button class="btn" id="pivotReset" type="button">Reset pivot</button>
-        <p class="meta">Source millimetres. Empty is the centre the part already turns about. Rotate and scale keep a custom pivot still. Shift-click with the Pivot tool snaps to a corner, the centre, or a vertex.</p>
+        <p class="meta">Source millimetres. Empty is the centre the part already turns about. Turn and Scale keep a custom pivot still. Shift-click with the Pivot tool snaps to a corner, the centre, or a vertex.</p>
       </div>
     </details>`;
 }

@@ -36,7 +36,7 @@ import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
 import { exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
-import { setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts } from "./command-reasons.ts";
+import { setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts, setTurnFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
 import { transport } from "./pose-transport.ts";
@@ -169,6 +169,26 @@ function publishLoopFacts(): void {
   setSpringSeatFacts({ reason: springSeatCommandReason(state.plate.selectedId) });
   setBearingSeatFacts({ reason: bearingSeatCommandReason(state.plate.selectedId) });
   setSpinFacts({ reason: spinCommandReason(state.plate.selectedId) });
+  paintTurnTool();
+}
+/** Why Turn cannot turn the selected part: it turns a joint, so a part with none has nothing to turn (R5). */
+function turnCommandReason(): string | null {
+  if (!state.plate.selectedId) return "Select a part.";
+  const row = selected();
+  if (!row) return "This part is not linked. Link it to a parent first.";
+  if (row.member.parent === null && !turnsOnPlate(row.member)) return "The assembly's root has no joint. Move turns it.";
+  if (!row.member.joint) return "This part has no joint. Joint sets one.";
+  return null;
+}
+/** Turn's rail button, disabled with its reason in the tip while the selected part has no joint to turn. */
+function paintTurnTool(): void {
+  const reason = state.stage === "pose" ? turnCommandReason() : null;
+  setTurnFacts({ reason });
+  const button = document.querySelector<HTMLButtonElement>('#toolRail [data-pose-tool="turn"]');
+  if (!button) return;
+  button.classList.toggle("is-disabled", !!reason);
+  button.setAttribute("aria-disabled", reason ? "true" : "false");
+  button.dataset.tip = reason ? `Turn.\n${reason}` : "Turn";
 }
 const bearingUnwrap: BearingUnwrapState = new Map();
 /** Session-local unwrap angles for seated bearings, read by frame/still exports. */
@@ -282,8 +302,8 @@ export async function runPoseSpin(rpmOverride?: number): Promise<void> {
     spin: { member: target.member, rpm, turnsWith: followers.all, periods },
   };
   animation = played;
-  const withText = followers.all.length ? ` with ${followers.all.join(", ")}` : "";
-  message = `Spinning ${loopNames(target.member)} at ${rpm} RPM${withText}. Stop restores it.`;
+  // The transport's playing state and its Stop spin show a spin; the sentence is pose_spin's reply's (MCP).
+  message = "";
   played.clock.play(performance.now());
   animationDrawn = -1;
   animationCycles = -1;
@@ -1275,6 +1295,8 @@ function mount(): PoseView | null {
 export function pickPoseTool(value: string): void {
   if (state.stage !== "pose") return;
   if (!view) showPose();
+  // A disabled Turn does not open; its tip says why. Turn already open stays, so a click on a jointed part finds it.
+  if (value === "turn" && tool !== "turn" && turnCommandReason()) { paintTurnTool(); return; }
   if (value === "select" || value === "turn" || value === "joint" || value === "link" || value === "reach" || value === "move") setTool(value);
 }
 /** A press on one of Pose's view buttons (Top, Front, Iso), or its key. The same holds: the view needs its parts first. */
