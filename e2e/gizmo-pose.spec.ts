@@ -127,53 +127,59 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
   expect(home).toContain("bed Z 0.0");
 
   const prepare = page.locator("#prepare");
+  // Scale parks the widget at the left edge, a fixed size on screen, and publishes where its knobs are: the uniform
+  // knob at the widget's centre. With no tool chosen the widget sits on the part instead (docs/plan-rotation-gizmo.md,
+  // D1), which e2e/rotation-gizmo.spec.ts covers.
+  await page.locator('#toolRail .tool[data-tool="scale"]').click();
   await prepare.hover();
   await settled(page);
-  const fit = await shotBox(page, "zoom-fit.png");
-  expect(fit.gizmo, JSON.stringify(fit)).toBeGreaterThan(80);
-  expect(fit.mesh).toBeGreaterThan(fit.gizmo);
-  expect(fit.midX, JSON.stringify(fit)).toBeLessThan(fit.cssW * 0.34);
-  expect(fit.midX).toBeGreaterThan(fit.cssW * 0.02);
-  expect(Math.abs(fit.midY - fit.cssH / 2)).toBeLessThan(fit.cssH * 0.14);
+  const fit = { ...await shotBox(page, "zoom-fit.png"), ...await knobs(page) };
+  expect(fit.mesh, JSON.stringify(fit)).toBeGreaterThan(1000);
+  expect(fit.hubX, JSON.stringify(fit)).toBeLessThan(fit.cssW * 0.34);
+  expect(fit.hubX).toBeGreaterThan(fit.cssW * 0.02);
+  expect(Math.abs(fit.hubY - fit.cssH / 2)).toBeLessThan(fit.cssH * 0.14);
   expect(fit.meshMidX).toBeGreaterThan(fit.cssW * 0.38);
-  expect(fit.meshMidX - fit.midX).toBeGreaterThan(fit.cssW * 0.12);
+  expect(fit.meshMidX - fit.hubX).toBeGreaterThan(fit.cssW * 0.12);
 
   await wheel(page, -120, 12);
-  const zoomedIn = await shotBox(page, "zoom-in.png");
+  const zoomedIn = { ...await shotBox(page, "zoom-in.png"), ...await knobs(page) };
   expect(zoomedIn.mesh).toBeGreaterThan(fit.mesh * 1.6);
-  expect(ratio(zoomedIn.span, fit.span)).toBeGreaterThan(0.88);
-  expect(ratio(zoomedIn.span, fit.span)).toBeLessThan(1.12);
-  expect(Math.abs(zoomedIn.midX - fit.midX)).toBeLessThan(28);
-  expect(Math.abs(zoomedIn.midY - fit.midY)).toBeLessThan(28);
+  expect(ratio(zoomedIn.span, fit.span)).toBeGreaterThan(0.97);
+  expect(ratio(zoomedIn.span, fit.span)).toBeLessThan(1.03);
+  expect(Math.abs(zoomedIn.hubX - fit.hubX)).toBeLessThan(28);
+  expect(Math.abs(zoomedIn.hubY - fit.hubY)).toBeLessThan(28);
 
   await wheel(page, 120, 24);
-  const zoomedOut = await shotBox(page, "zoom-out.png");
+  const zoomedOut = { ...await shotBox(page, "zoom-out.png"), ...await knobs(page) };
   expect(zoomedOut.mesh).toBeLessThan(fit.mesh * 0.7);
-  expect(ratio(zoomedOut.span, fit.span)).toBeGreaterThan(0.88);
-  expect(ratio(zoomedOut.span, fit.span)).toBeLessThan(1.12);
-  expect(Math.abs(zoomedOut.midX - fit.midX)).toBeLessThan(28);
-  expect(Math.abs(zoomedOut.midY - fit.midY)).toBeLessThan(28);
+  expect(ratio(zoomedOut.span, fit.span)).toBeGreaterThan(0.97);
+  expect(ratio(zoomedOut.span, fit.span)).toBeLessThan(1.03);
+  expect(Math.abs(zoomedOut.hubX - fit.hubX)).toBeLessThan(28);
+  expect(Math.abs(zoomedOut.hubY - fit.hubY)).toBeLessThan(28);
 
   const poseBeforeOrbit = await placeText(page);
   const box = (await prepare.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // Off the part and off the knobs, so the press orbits. An orbit turns by the drag, not by where it starts.
+  const from = { x: box.x + box.width * 0.75, y: box.y + box.height * 0.22 };
+  await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   // OrbitControls turns per pixel of canvas height; the drag below was tuned at 726.5 px, and the arrow aim needs that pose.
   const turn = box.height / 726.5;
-  await page.mouse.move(box.x + box.width / 2 + 140 * turn, box.y + box.height / 2 - 30 * turn, { steps: 12 });
+  await page.mouse.move(from.x + 140 * turn, from.y - 30 * turn, { steps: 12 });
   await page.mouse.up();
   await settled(page);
-  const orbited = await shotBox(page, "orbit.png");
+  const orbited = { ...await shotBox(page, "orbit.png"), ...await knobs(page) };
   expect(await placeText(page)).toBe(poseBeforeOrbit);
-  expect(Math.abs(orbited.midX - zoomedOut.midX)).toBeLessThan(36);
-  expect(Math.abs(orbited.midY - zoomedOut.midY)).toBeLessThan(36);
-  expect(orbited.meshMidX - orbited.midX).toBeGreaterThan(orbited.cssW * 0.1);
+  expect(Math.abs(orbited.hubX - zoomedOut.hubX)).toBeLessThan(36);
+  expect(Math.abs(orbited.hubY - zoomedOut.hubY)).toBeLessThan(36);
+  expect(orbited.meshMidX - orbited.hubX).toBeGreaterThan(orbited.cssW * 0.1);
+  // Move draws the same widget's arrows, aimed from its centre.
+  await page.locator('#toolRail .tool[data-tool="move"]').click();
+  await settled(page);
+  const hub = { x: orbited.hubX, y: orbited.hubY };
 
   const before = parsePlace(await placeText(page));
-  // Rings cover the arrow heads once the stage is wide enough to change the orbit. Move hides them.
-  // The hub is the ring center from the orbit shot; hiding the rings would pull that center onto an arrow.
-  await page.locator('#toolRail [data-tool="move"]').click();
-  const arrow = await arrowHandle(page, { x: orbited.midX, y: orbited.midY });
+  const arrow = await arrowHandle(page, hub);
   await drag(page, arrow.x, arrow.y, arrow.x + arrow.dx, arrow.y + arrow.dy);
   await page.locator("#prepare").screenshot({ path: path.join(out, "translated.png") });
   const after = parsePlace(await placeText(page));
@@ -198,7 +204,7 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
   await page.locator("#center").click();
   await expect.poll(() => placeText(page)).toBe(home);
 
-  const again = await arrowHandle(page, { x: orbited.midX, y: orbited.midY });
+  const again = await arrowHandle(page, hub);
   await page.keyboard.down("Shift");
   await drag(page, again.x, again.y, again.x + again.dx, again.y + again.dy);
   await page.keyboard.up("Shift");
@@ -212,6 +218,19 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
 
 function ratio(a: number, b: number) {
   return a / b;
+}
+
+/** Where Scale's parked knobs are on the canvas: the uniform knob is the widget's centre; `span` reaches the farthest axis knob. */
+async function knobs(page: Page) {
+  await expect.poll(() => page.locator("#prepare").getAttribute("data-scale-grips")).toBeTruthy();
+  const at = Object.fromEntries(((await page.locator("#prepare").getAttribute("data-scale-grips")) ?? "").split(" ").map((item) => {
+    const [axis, xy] = item.split(":");
+    const [x, y] = xy!.split(",").map(Number);
+    return [axis!, { x: x!, y: y! }];
+  }));
+  const u = at.u!;
+  const span = Math.max(...["x", "y", "z"].map((axis) => Math.hypot(at[axis]!.x - u.x, at[axis]!.y - u.y)));
+  return { hubX: u.x, hubY: u.y, span };
 }
 
 async function wheel(page: Page, deltaY: number, times: number) {

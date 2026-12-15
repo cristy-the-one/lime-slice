@@ -179,7 +179,7 @@ function plated(row: PlateSnapObject, placement = snap(1).placement): EditSnap {
   );
   check("a design-space move is Move", namePlateChange(still, moved) === "Move");
   check("a print-layout move is Move", namePlateChange(still, shifted) === "Move");
-  check("a turn is Rotate", namePlateChange(still, turned) === "Rotate");
+  check("a turn is Turn", namePlateChange(still, turned) === "Turn");
   check("a scale is Scale", namePlateChange(still, scaled) === "Scale");
   check("a new name is Rename", namePlateChange(still, plated({ ...plateRow("a"), name: "Hook" })) === "Rename");
   const left = plated({ ...plateRow("a"), dontPrint: true });

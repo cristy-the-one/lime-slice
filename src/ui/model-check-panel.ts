@@ -326,7 +326,7 @@ function setNote(next: string) {
 const FIX: Record<CheckRow["kind"], { command: string; label: string } | null> = {
   overhang: { command: "paint-supports", label: "Paint supports" },
   ceiling: { command: "paint-supports", label: "Paint supports" },
-  island: { command: "tool-rotate", label: "Rotate" },
+  island: { command: "tool-rotate", label: "Turn" },
   fit: { command: "tool-scale", label: "Scale" },
   thin: { command: "model-split-print", label: "Split to print" },
 };

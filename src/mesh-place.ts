@@ -172,6 +172,17 @@ export function orientEuler(orient: Mat3): EulerDeg {
   };
 }
 
+/**
+ * The Rx, Ry and Rz fields a turn about print `axis` changes, from `orient`: a ring lights them all while it is hot
+ * (docs/plan-rotation-gizmo.md, section 6). A turn about Z changes Rz alone; one about X or Y can change all three.
+ */
+export function turnFields(orient: Mat3, axis: "x" | "y" | "z"): ("x" | "y" | "z")[] {
+  const spin = axis === "x" ? rotX : axis === "y" ? rotY : rotZ;
+  const before = orientEuler(orient);
+  const after = orientEuler(matMul(spin(1), orient));
+  return (["x", "y", "z"] as const).filter((key) => Math.abs(wrapDeg(after[`r${key}`] - before[`r${key}`])) > 1e-3);
+}
+
 /** Rotate `from` onto `to`. Both should be unit vectors. */
 export function align(from: [number, number, number], to: [number, number, number]): Mat3 {
   const dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2];

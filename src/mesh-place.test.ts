@@ -1,5 +1,5 @@
 import { fnv1aHex } from "./slice-action.ts";
-import { boundsOf, encodeStl, eulerOrient, matMul, orientEuler, parseStl, placeMesh, poseAffine, readStl, settle, settleBy, rotX, rotY, rotZ, scaledCanonical, transformPositions, type Mat3, type MeshShift } from "./mesh-place.ts";
+import { boundsOf, encodeStl, eulerOrient, matMul, orientEuler, parseStl, placeMesh, poseAffine, readStl, settle, settleBy, rotX, rotY, rotZ, scaledCanonical, transformPositions, turnFields, type Mat3, type MeshShift } from "./mesh-place.ts";
 
 let failed = 0;
 
@@ -122,6 +122,14 @@ eq("a part above the bed comes down by its seat", [settleBy(lifted), lifted[2], 
 eq("a part on the bed stays and has seat 0", settleBy(new Float32Array([0, 0, 0, 1, 0, 2, 0, 1, 3])), 0);
 const ascii = new TextEncoder().encode("solid t\nvertex 0 0 712.5\nvertex 1 0 713\nvertex 0 1 720\nendsolid t\n").buffer;
 eq("readStl keeps the file's own Z, parseStl lowers it", [readStl(ascii)?.[2], parseStl(ascii)?.[2]], [712.5, 0]);
+
+// The fields a ring's turn changes: at rest each ring changes its own; once the part is turned, X and Y can change more.
+eq("at rest a turn about X changes Rx alone", turnFields(eulerOrient(0, 0, 0), "x"), ["x"]);
+eq("at rest a turn about Y changes Ry alone", turnFields(eulerOrient(0, 0, 0), "y"), ["y"]);
+eq("a turn about Z always changes Rz alone", turnFields(eulerOrient(25, -40, 70), "z"), ["z"]);
+eq("tipped about X alone, a turn about Y changes Ry alone", turnFields(eulerOrient(30, 0, 0), "y"), ["y"]);
+eq("turned about Z, a turn about X changes all three", turnFields(eulerOrient(0, 0, 30), "x"), ["x", "y", "z"]);
+eq("tipped every way, a turn about X changes all three", turnFields(eulerOrient(20, 30, 40), "x"), ["x", "y", "z"]);
 
 if (failed) throw new Error(`${failed} mesh-place check(s) failed`);
 console.log("mesh-place: ok");

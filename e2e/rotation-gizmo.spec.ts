@@ -9,7 +9,8 @@ import { settled } from "./settle";
 /**
  * The one rotation gizmo (docs/plan-rotation-gizmo.md, section 10): for each use, its letters, its ring colours by pixel,
  * its frame glyph, the readout at the grip, a 15° snap, Esc and one undo. Step R1 is Pose Turn; step R2 adds the grabs,
- * Pose Move's right-drag and Prepare's Ctrl+right-drag; later steps add rows.
+ * Pose Move's right-drag and Prepare's Ctrl+right-drag; step R3 adds Prepare's Turn tool and default widget, on the
+ * pivot, and one ring thickness on screen at every size. Later steps add rows.
  */
 
 interface TestObject { id: string; name: string; modelPose?: Affine; [key: string]: unknown }
@@ -330,18 +331,18 @@ async function hueCount(page: Page, at: [number, number], hex: string): Promise<
 }
 
 /**
- * A grab's ring colours, read off the screen: each ring's axis colour is there at a point on it, read while the next
- * axis's key has lit that other ring (a lit ring is drawn brightened toward white, a dimmed one keeps its hue). The same
- * points are read again once `hide` has ended the grab: the colour drops, so it was the ring's and not what lies under
- * it (a selection outline or the bed grid can carry a little of a hue).
+ * Three rings' colours, read off the screen: each ring's axis colour is there at a point on it, read while `light` has
+ * lit the next ring (a lit ring is drawn brightened toward white, a dimmed one keeps its hue). The same points are read
+ * again once `hide` has taken the rings away: the colour drops, so it was the ring's and not what lies under it (a
+ * selection outline or the bed grid can carry a little of a hue).
  */
-async function grabColours(page: Page, scope: string, canvasId: string, hide: () => Promise<void>) {
+async function litColours(page: Page, scope: string, canvasId: string, light: (ring: number) => Promise<void>, hide: () => Promise<void>) {
   const layer = page.locator(`${scope} .rotation-gizmo`);
   const badges = page.locator(`${scope} .ring-badge`);
   const read: { at: [number, number]; hex: string; axis: string; seen: number }[] = [];
   for (const [i, axis] of ["x", "y", "z"].entries()) {
     const lit = (i + 1) % 3;
-    await page.keyboard.press("xyz"[lit]!);
+    await light(lit);
     await expect(page.locator(canvasId)).toHaveAttribute("data-turn-hover", String(lit));
     await settled(page);
     const at = numbers((await layer.getAttribute("data-ring-points"))!.split(" ")[i]!.slice(2));
@@ -358,6 +359,11 @@ async function grabColours(page: Page, scope: string, canvasId: string, hide: ()
   for (const { at, hex, axis, seen } of read) {
     expect(await hueCount(page, at, hex), `without the rings, ring ${axis}'s point has less ${hex}`).toBeLessThanOrEqual(seen - 3);
   }
+}
+
+/** A grab's ring colours: its X, Y and Z keys light the rings in turn. */
+async function grabColours(page: Page, scope: string, canvasId: string, hide: () => Promise<void>) {
+  await litColours(page, scope, canvasId, (ring) => page.keyboard.press("xyz"[ring]!), hide);
 }
 
 /** The frame glyph is a chip large enough to read at a glance (the review of #1078: 10 px was too small). */
@@ -489,14 +495,14 @@ test.describe("Prepare Ctrl+right-drag", () => {
     await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
     for (let i = 0; i < 12; i += 1) await page.mouse.wheel(0, 300);
     await settled(page);
-    // Rotate publishes the part's middle on screen; off again, no tool is open, as a grab is used.
-    const rotate = page.locator('#toolRail .tool[data-tool="rotate"]');
-    await rotate.click();
+    // The default widget's rings publish the part's middle on screen. Move draws none (its arrows park at the left
+    // edge), so a grab's rings are the only ones then.
     await expect.poll(() => prepare(page).getAttribute("data-part-mid")).toBeTruthy();
     await settled(page);
     const [x, y] = numbers(await prepare(page).getAttribute("data-part-mid"));
-    await rotate.click();
-    await expect(rotate).toHaveAttribute("aria-pressed", "false");
+    const move = page.locator('#toolRail .tool[data-tool="move"]');
+    await move.click();
+    await expect(move).toHaveAttribute("aria-pressed", "true");
     await page.mouse.move(5, 500);
     await settled(page);
     const box = (await prepare(page).boundingBox())!;
@@ -561,5 +567,255 @@ test.describe("Prepare Ctrl+right-drag", () => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("Control+z");
     await expect.poll(() => orient(page)).toEqual(rest);
+  });
+});
+
+test.describe("Prepare Turn", () => {
+  const prepare = (page: Page) => page.locator("#prepare");
+  const layer = (page: Page) => page.locator("#prepareBody .rotation-gizmo");
+  const ringReadout = (page: Page) => page.locator("#prepareBody .ring-readout");
+  const turnTool = (page: Page) => page.locator('#toolRail .tool[data-tool="rotate"]');
+  const orient = async (page: Page) => Promise.all(["#placeRx", "#placeRy", "#placeRz"].map(async (id) => Number(await page.locator(id).inputValue())));
+  const shown = async (page: Page) => Number((await ringReadout(page).textContent())!.replace("−", "-").replace(/[^0-9.+-]/g, ""));
+
+  /** The calibration cube on the bed, dark theme, the Turn fields open; seen from `view`, pulled back so the 96 px rings clear it. */
+  async function placed(page: Page, view: "iso" | "top" = "iso") {
+    await page.addInitScript(() => {
+      localStorage.setItem("lime-slice-theme", "dark");
+      localStorage.setItem("lime-slice-open-subgroups", '["object-pose"]');
+    });
+    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto("/");
+    await autoSliceOff(page);
+    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
+    await expect(page.locator("[data-plate-id='part']")).toBeVisible();
+    if (view === "top") await page.locator("#viewPresets button", { hasText: "Top" }).click();
+    await settled(page);
+    const box = (await prepare(page).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 12; i += 1) await page.mouse.wheel(0, 300);
+    await page.mouse.move(5, 500);
+    await settled(page);
+  }
+
+  /** The rings' hub and ring `axis`'s grip with the point 10° on round it (a positive turn), on the page. */
+  async function grip(page: Page, axis: "x" | "y" | "z") {
+    await expect.poll(() => prepare(page).getAttribute("data-ring-grips")).toBeTruthy();
+    const box = (await prepare(page).boundingBox())!;
+    const page2 = (p: [number, number]): [number, number] => [box.x + p[0], box.y + p[1]];
+    const hub = page2(numbers(await prepare(page).getAttribute("data-ring-hub")));
+    const item = (await prepare(page).getAttribute("data-ring-grips"))!.split(" ").find((entry) => entry.startsWith(`${axis}:`))!.split(":");
+    return { hub, from: page2(numbers(item[1])), to: page2(numbers(item[2])) };
+  }
+
+  /** Seen from the top the Z ring is a circle: its grip turned `deg` round the hub on screen, positive as a turn is. */
+  async function onZ(page: Page, deg: number): Promise<[number, number]> {
+    const { hub, from, to } = await grip(page, "z");
+    const a = [from[0] - hub[0], from[1] - hub[1]], b = [to[0] - hub[0], to[1] - hub[1]];
+    const sign = Math.sign(a[0]! * b[1]! - a[1]! * b[0]!);
+    const t = sign * deg * Math.PI / 180;
+    return [hub[0] + a[0]! * Math.cos(t) - a[1]! * Math.sin(t), hub[1] + a[0]! * Math.sin(t) + a[1]! * Math.cos(t)];
+  }
+
+  /**
+   * How wide the Z ring is drawn, in pixels across it at its grip: the run of its axis colour along the line from the
+   * hub. Seen from the top the ring faces the camera, so the line crosses the tube square on.
+   */
+  async function tubeAcross(page: Page): Promise<{ width: number; radius: number }> {
+    await page.mouse.move(5, 500);
+    await settled(page);
+    const { hub, from } = await grip(page, "z");
+    const radius = Math.hypot(from[0] - hub[0], from[1] - hub[1]);
+    const dir: [number, number] = [(from[0] - hub[0]) / radius, (from[1] - hub[1]) / radius];
+    const clip = { x: Math.round(from[0]) - 20, y: Math.round(from[1]) - 20, width: 41, height: 41 };
+    const png = await page.screenshot({ clip });
+    const width = await page.evaluate(async ({ bytes, want, at, dir }) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
+      const c = document.createElement("canvas"); c.width = bitmap.width; c.height = bitmap.height;
+      const g = c.getContext("2d")!; g.drawImage(bitmap, 0, 0);
+      const data = g.getImageData(0, 0, c.width, c.height).data;
+      let hits = 0;
+      for (let t = -14; t <= 14; t += 0.25) {
+        const x = Math.round(at[0] + dir[0] * t), y = Math.round(at[1] + dir[1] * t);
+        const i = (y * c.width + x) * 4;
+        const r = data[i]! / 255, gr = data[i + 1]! / 255, b = data[i + 2]! / 255;
+        const max = Math.max(r, gr, b), min = Math.min(r, gr, b), d = max - min;
+        if (d < 1e-6 || d / max < 0.25 || max < 0.2) continue;
+        const hue = (max === r ? ((gr - b) / d + 6) % 6 : max === gr ? (b - r) / d + 2 : (r - gr) / d + 4) * 60;
+        if (Math.min(Math.abs(hue - want), 360 - Math.abs(hue - want)) < 25) hits += 1;
+      }
+      return hits * 0.25;
+    }, { bytes: [...png], want: hueOf(await cssVar(page, "--axis-z")), at: [from[0] - clip.x, from[1] - clip.y], dir });
+    return { width, radius };
+  }
+
+  test("the default widget and Turn put three rings on the pivot, X, Y and Z in the axis colours, on the bed's frame", async ({ page }) => {
+    await placed(page);
+    // No tool chosen: the default widget, its rings on the part (decision D1).
+    await expect(layer(page)).toBeVisible();
+    await expect(page.locator("#prepareBody .ring-badge")).toHaveText(["X", "Y", "Z"]);
+    await expect(layer(page)).toHaveAttribute("data-frame", "bed");
+    await expect(prepare(page)).toHaveAttribute("data-gizmo-at", "part");
+    await glyphReadable(page, "#prepareBody");
+    const onPart = async () => {
+      const hub = numbers(await prepare(page).getAttribute("data-ring-hub"));
+      const mid = numbers(await prepare(page).getAttribute("data-part-mid"));
+      return Math.hypot(hub[0] - mid[0], hub[1] - mid[1]);
+    };
+    expect(await onPart(), "the hub sits on the part's middle").toBeLessThan(4);
+    // A ring under the pointer is lit; the colours are read with the next ring lit, and again with Move on (no rings).
+    const points = async () => (await layer(page).getAttribute("data-ring-points"))!.split(" ").map((entry) => numbers(entry.slice(2)));
+    const at = await points();
+    await litColours(page, "#prepareBody", "#prepare", async (ring) => {
+      await page.mouse.move(...at[ring]!);
+    }, async () => {
+      await page.mouse.move(5, 500);
+      await page.locator('#toolRail .tool[data-tool="move"]').click();
+    });
+    // Turn draws the same rings on the same pivot, and no arrows.
+    await turnTool(page).click();
+    await expect(turnTool(page)).toHaveAttribute("aria-label", "Turn");
+    await expect(turnTool(page)).toHaveAttribute("data-tip", "Turn (R)");
+    await expect(layer(page)).toBeVisible();
+    await expect(page.locator("#prepareBody .ring-badge")).toHaveText(["X", "Y", "Z"]);
+    expect(await onPart()).toBeLessThan(4);
+    await expect(page.locator("#gizmoReadout")).toBeHidden();
+  });
+
+  test("a drag reads out at the grip with the contact under it, Shift snaps it to 15°, Esc puts it back, one undo step", async ({ page }) => {
+    await placed(page, "top");
+    await turnTool(page).click();
+    await settled(page);
+    const rest = await orient(page);
+    const [start, near, far] = [await onZ(page, 0), await onZ(page, 17), await onZ(page, 40)];
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...near, { steps: 8 });
+    await expect(ringReadout(page)).toHaveText(/^Z \+\d+(\.\d)?°$/);
+    expect(Math.abs(await shown(page) - 17)).toBeLessThan(1.5);
+    await expect(page.locator("#prepareBody .ring-note")).toHaveText("Contact 400 mm²");
+    // No corner chip: the angle is at the grip (decision D4).
+    await expect(page.locator("#gizmoReadout")).toBeHidden();
+    await expect(page.locator("#contactReadout")).toHaveCount(0);
+    // Shift alone snaps the turn, with no pointer move, and shows the ticks.
+    await page.keyboard.down("Shift");
+    await expect(ringReadout(page)).toHaveText("Z +15°");
+    await expect(layer(page)).toHaveAttribute("data-ticks", "24");
+    await expect.poll(async () => (await orient(page))[2]).toBe(15);
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect(ringReadout(page)).toBeHidden();
+    await expect(page.locator("#prepareBody .ring-note")).toBeHidden();
+    const turned = await orient(page);
+    expect(turned).toEqual([0, 0, 15]);
+    // A second drag put back with Esc leaves the first one where it was, and no step.
+    const [again, further] = [await onZ(page, 0), await onZ(page, 40)];
+    await page.mouse.move(...again);
+    await page.mouse.down();
+    await page.mouse.move(...further, { steps: 8 });
+    expect(Math.abs((await orient(page))[2] - 55)).toBeLessThan(2);
+    await page.keyboard.press("Escape");
+    await expect(ringReadout(page)).toBeHidden();
+    await expect.poll(() => orient(page)).toEqual(turned);
+    // The button is still down after Esc: moving on does not orbit the camera.
+    const cam = await prepare(page).getAttribute("data-cam");
+    await page.mouse.move(far[0] + 60, far[1] + 60, { steps: 4 });
+    await page.mouse.up();
+    await settled(page);
+    expect(await prepare(page).getAttribute("data-cam")).toBe(cam);
+    expect(await orient(page)).toEqual(turned);
+    // The kept drag is one step.
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => orient(page)).toEqual(rest);
+  });
+
+  test("digits typed during a drag set the angle exactly, and Enter keeps it", async ({ page }) => {
+    await placed(page, "top");
+    await turnTool(page).click();
+    await settled(page);
+    const [start, near] = [await onZ(page, 0), await onZ(page, 12)];
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...near, { steps: 6 });
+    await page.keyboard.press("4");
+    await page.keyboard.press("5");
+    await expect(ringReadout(page)).toHaveText("Z +45°");
+    await page.keyboard.press("Enter");
+    await expect(ringReadout(page)).toBeHidden();
+    await page.mouse.up();
+    await expect.poll(() => orient(page)).toEqual([0, 0, 45]);
+  });
+
+  test("a wheel on a ring seen open turns it a degree a notch; over the part's middle, across the edge-on rings, it zooms", async ({ page }) => {
+    await placed(page, "top");
+    // The pull-back above scrolled over the hub, where X and Y are seen edge-on: the part did not turn.
+    expect(await orient(page)).toEqual([0, 0, 0]);
+    await turnTool(page).click();
+    await settled(page);
+    await page.mouse.move(...await onZ(page, 0));
+    await page.mouse.wheel(0, -100);
+    await page.mouse.wheel(0, -100);
+    await expect(ringReadout(page)).toHaveText(/^Z [+−]2°$/);
+    await expect.poll(async () => Math.abs((await orient(page))[2])).toBe(2);
+    await expect(ringReadout(page)).toBeHidden();
+    expect((await orient(page)).slice(0, 2)).toEqual([0, 0]);
+  });
+
+  test("the hot ring lights every Turn field its turn changes", async ({ page }) => {
+    await placed(page);
+    await page.locator("#placeRz").fill("30");
+    await page.locator("#placeRz").press("Tab");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await turnTool(page).click();
+    await settled(page);
+    const lit = page.locator("#placeRot label.gizmo-lit");
+    // Turned about Z, a turn about print X moves all three angles; one about Z moves Turn Z alone.
+    await page.mouse.move(...(await grip(page, "x")).from);
+    await expect(prepare(page)).toHaveAttribute("data-turn-hover", "0");
+    await expect(lit).toHaveCount(3);
+    await page.mouse.move(...(await grip(page, "z")).from);
+    await expect(prepare(page)).toHaveAttribute("data-turn-hover", "2");
+    await expect(lit).toHaveCount(1);
+    await expect(lit.locator("#placeRz")).toHaveCount(1);
+    await expect(lit.locator(".scrub-label")).toHaveText("Turn Z °");
+  });
+
+  test("a Turn field's scrub lights its ring and draws its wedge, with no corner chip", async ({ page }) => {
+    await placed(page);
+    const label = page.locator('[data-scrub="ry"]');
+    await expect(label).toHaveText("Turn Y °");
+    const box = (await label.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2, { steps: 16 });
+    await expect(prepare(page)).toHaveAttribute("data-turn-hover", "1");
+    await expect(ringReadout(page)).toHaveText(/^Y \+\d+(\.\d)?°$/);
+    await expect(layer(page)).toHaveAttribute("data-wedge", /^[1-9]/);
+    await expect(page.locator("#gizmoReadout")).toBeHidden();
+    await page.mouse.up();
+    await expect(ringReadout(page)).toBeHidden();
+    expect((await orient(page))[1]).toBeGreaterThan(1);
+  });
+
+  test("a ring is as thick on screen at its 230 px cap as at 96 px (rule 1)", async ({ page }) => {
+    await placed(page, "top");
+    await turnTool(page).click();
+    const small = await tubeAcross(page);
+    expect(small.radius).toBeLessThan(100);
+    // Closer in, the rings grow with the part until the cap.
+    let big = small;
+    for (let i = 0; i < 24 && big.radius < 229; i += 1) {
+      const { hub } = await grip(page, "z");
+      await page.mouse.move(...hub);
+      await page.mouse.wheel(0, -300);
+      big = await tubeAcross(page);
+    }
+    expect(big.radius).toBeGreaterThan(228);
+    expect(small.width).toBeGreaterThan(1.5);
+    // At the cap the part is wider than the rings: they are drawn over it, not lost inside it.
+    expect(big.width).toBeGreaterThan(1.5);
+    expect(Math.abs(big.width - small.width), `${small.width} px across at ${small.radius.toFixed(0)} px, ${big.width} px at ${big.radius.toFixed(0)} px`).toBeLessThanOrEqual(1.5);
   });
 });

@@ -4,7 +4,7 @@ import { sheetPartNote } from "../model-sheet";
 import { fx } from "./fx";
 import { warmHull } from "./bed-rest";
 import { state, session, STEP_TOLERANCE_DEFAULT } from "./state";
-import { centeringShift, eulerOrient, formatDeg, ID_MATRIX, orientEuler, readStl, settleBy, placeMesh, encodeStl, scaledCanonical, encode3mf, type PlacedPart, type Placement } from "../mesh-place";
+import { centeringShift, eulerOrient, formatDeg, ID_MATRIX, orientEuler, readStl, settleBy, placeMesh, encodeStl, scaledCanonical, encode3mf, turnFields, type PlacedPart, type Placement } from "../mesh-place";
 import { meshKeyHex } from "../slice-action";
 import { bytesToBase64 } from "../base64";
 import { saveBytes } from "./save-bytes";
@@ -246,6 +246,7 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
   fx.realignSplit(sync);
   warmHull(state.sourcePos);
   fx.prepare.setMesh(state.placed, sync === "load");
+  fx.prepare.setTurnFields({ x: turnFields(state.orient, "x"), y: turnFields(state.orient, "y"), z: turnFields(state.orient, "z") });
   publishPivots();
   fx.syncCut();
   fx.drawPaint?.();

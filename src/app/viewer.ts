@@ -668,6 +668,16 @@ export function syncSplitField(force = false) {
 let moveHud = "";
 let snapNote = "";
 
+/** The text a turn holds in `state.poseHud`: the gesture holds snapshots back, and its readout is at the grip, not here. */
+let turnHud = "";
+
+/** Mark a turn under way (a ring, a grab, a Turn field's scrub). The readout is drawn at the ring's grip (decision D4). */
+export function holdTurn(text: string) {
+  state.poseHud = text;
+  turnHud = text;
+  paintGizmoReadout();
+}
+
 export function paintGizmoReadout() {
   const tool = document.querySelector<HTMLElement>("#toolRail")?.dataset.tool;
   const rotate = tool === "rotate";
@@ -675,14 +685,10 @@ export function paintGizmoReadout() {
   paintGizmoNudge(rotate, scale, tool === "move" || rotate || scale);
   const el = document.querySelector<HTMLElement>("#gizmoReadout");
   if (!el) return;
-  const hud = state.stage === "prepare" && state.placed ? state.poseHud : "";
+  // A move or a scale reads out here; a turn reads out at its grip.
+  const hud = state.stage === "prepare" && state.placed && state.poseHud !== turnHud ? state.poseHud : "";
   el.hidden = !hud;
   el.textContent = hud;
-  const contact = document.querySelector<HTMLElement>("#contactReadout");
-  if (!contact) return;
-  const text = hud ? contactReadout() : "";
-  contact.hidden = !text;
-  contact.textContent = text;
 }
 
 /** The fine nudge row belongs to Move, Rotate, and Scale; with none of them on, the rail stays icons only. */
@@ -1585,15 +1591,24 @@ export function mountViews() {
     beginEdit();
     const spin = axis === "x" ? rotX : axis === "y" ? rotY : rotZ;
     turnTo(matMul(spin(deltaDeg), heldOrient()));
-    state.poseHud = `${axis.toUpperCase()} ${totalDeg >= 0 ? "+" : ""}${totalDeg.toFixed(0)}°`;
-    paintGizmoReadout();
+    // The contact the turn makes with the bed sits under the readout at the grip.
+    prepare.setTurnNote(contactReadout() || null);
+    holdTurn(`${axis.toUpperCase()} ${totalDeg >= 0 ? "+" : ""}${totalDeg.toFixed(0)}°`);
   });
-  prepare.onRotateEnd(() => {
-    flushEdit();
+  const turnOver = () => {
     endTurn();
+    prepare.setTurnNote(null);
     state.poseHud = "";
     paintGizmoReadout();
     renderChrome();
+  };
+  prepare.onRotateEnd(() => {
+    flushEdit();
+    turnOver();
+  });
+  prepare.onRotateCancel(() => {
+    cancelEdit();
+    turnOver();
   });
   prepare.onMove((axis, deltaMm, totalMm) => {
     if (!state.sourcePos) return;
@@ -1621,9 +1636,7 @@ export function mountViews() {
     start: () => holdEdit(),
     cancel: () => {
       cancelEdit();
-      state.poseHud = "";
-      paintGizmoReadout();
-      renderChrome();
+      turnOver();
     },
   });
   prepare.onScale((deltaPercent) => {
@@ -1657,4 +1670,4 @@ export function mountViews() {
   view3d.onPlane((at) => commitSplit(splitOnBed(at)));
 }
 
-Object.assign(fx, { paintLegend, paintSlider, loadGcode, layerGcode, pathsOf, movesNow, paintPlayback, paintGcode, syncGcodeHighlight, paintSpark, stopPlay, togglePlay, scrub, setView, setStage, setHelp, placedAxisBounds, realignSplit, syncCut, commitSplit, syncSplitField, paintGizmoReadout, syncPlanes, paintRegionOverlay, previewMap, canvasPx, resize, previewCenter, sectionLimit, activeSection, sectionKeeps, paintSectionChrome, draw, segmentStart, applyGeom, dropShownPreview, sync3d, fitNarrow, stepGizmo, syncPreviewPending });
+Object.assign(fx, { paintLegend, paintSlider, loadGcode, layerGcode, pathsOf, movesNow, paintPlayback, paintGcode, syncGcodeHighlight, paintSpark, stopPlay, togglePlay, scrub, setView, setStage, setHelp, placedAxisBounds, realignSplit, syncCut, commitSplit, syncSplitField, paintGizmoReadout, holdTurn, syncPlanes, paintRegionOverlay, previewMap, canvasPx, resize, previewCenter, sectionLimit, activeSection, sectionKeeps, paintSectionChrome, draw, segmentStart, applyGeom, dropShownPreview, sync3d, fitNarrow, stepGizmo, syncPreviewPending });

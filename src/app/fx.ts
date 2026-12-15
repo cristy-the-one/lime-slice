@@ -33,6 +33,7 @@ export interface Fx {
   loadGcode: Viewer["loadGcode"];
   paintGcode: Viewer["paintGcode"];
   paintGizmoReadout: Viewer["paintGizmoReadout"];
+  holdTurn: Viewer["holdTurn"];
   paintLegend: Viewer["paintLegend"];
   paintPlayback: Viewer["paintPlayback"];
   paintSectionChrome: Viewer["paintSectionChrome"];

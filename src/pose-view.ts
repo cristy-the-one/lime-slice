@@ -1006,7 +1006,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const raycaster = new THREE.Raycaster();
   let press: { x: number; y: number; id: number } | null = null;
   /** A ring or arrow drag. `typed` holds digits typed during a ring drag (decision D5); while it does, they set the angle. */
-  let turnDrag: { pointer: number; axis: number; handle: string; normal: THREE.Vector3; pivot: THREE.Vector3; from: THREE.Vector3; previous: number; total: number; emitted: number; typed: string | null; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number; edge?: { x: number; y: number; tangent: THREE.Vector2 } } | null = null;
+  let turnDrag: { pointer: number; axis: number; handle: string; normal: THREE.Vector3; pivot: THREE.Vector3; total: number; emitted: number; typed: string | null; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number; follow?: (x: number, y: number) => number } | null = null;
   /** The part and joint kind the drawn handle belongs to: a drag ends when it changes. */
   let sceneHandle = "";
   /** The rings are a Move grab's, shown during its gesture: they are not handles to press. */
@@ -1038,28 +1038,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const normal = slidePlane(direction);
       const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, pivot), new THREE.Vector3());
       if (!point) return;
-      turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, handle: sceneHandle, normal, pivot, from: new THREE.Vector3(), previous: 0, total: 0, emitted: 0, typed: null, slide: true, axisDir: direction, startAlong: point.sub(pivot).dot(direction) };
+      turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, handle: sceneHandle, normal, pivot, total: 0, emitted: 0, typed: null, slide: true, axisDir: direction, startAlong: point.sub(pivot).dot(direction) };
     } else {
-      const eye = camera.position.clone().sub(pivot).normalize();
-      const drag = { pointer: ev.pointerId, axis: ring.userData.axis as number, handle: sceneHandle, normal: direction, pivot, previous: 0, total: 0, emitted: 0, typed: null };
-      if (Math.abs(direction.dot(eye)) < 0.15) {
-        // Edge-on, intersecting the ring plane is unstable. Follow the projected
-        // tangent of the near arc, scaled in screen pixels per radian.
-        const rect = canvas.getBoundingClientRect();
-        const centre = pivot.clone().project(camera);
-        const tip = direction.clone().cross(eye).normalize().multiplyScalar(ring.scale.x).add(pivot).project(camera);
-        const tangent = new THREE.Vector2((tip.x - centre.x) * rect.width / 2, (centre.y - tip.y) * rect.height / 2);
-        if (tangent.lengthSq() < 1) return;
-        turnDrag = { ...drag, from: eye, edge: { x: ev.clientX, y: ev.clientY, tangent } };
-        // The wedge starts on the near arc, the ring's point closest to the eye.
-        rings.begin(drag.axis, eye.clone().addScaledVector(direction, -eye.dot(direction)).normalize());
-      } else {
-        const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(direction, pivot), new THREE.Vector3());
-        if (!point || point.distanceToSquared(pivot) < 1e-12) return;
-        turnDrag = { ...drag, from: point.sub(pivot).normalize() };
-        rings.begin(drag.axis, turnDrag.from);
-      }
-      rings.highlight(drag.axis, true);
+      // The shared gizmo follows the pointer round the ring (edge-on, along its near arc) and begins the drag there.
+      const follow = rings.follow(ring, ev.clientX, ev.clientY);
+      if (!follow) return;
+      turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, handle: sceneHandle, normal: direction, pivot, total: 0, emitted: 0, typed: null, follow };
+      rings.highlight(turnDrag.axis, true);
     }
     controls.enabled = false;
     canvas.setPointerCapture(ev.pointerId);
@@ -1082,21 +1067,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       ev.stopImmediatePropagation();
       return;
     }
-    const edge = turnDrag.edge;
-    if (edge) {
-      const travel = new THREE.Vector2(ev.clientX - edge.x, ev.clientY - edge.y);
-      turnDrag.total = THREE.MathUtils.radToDeg(travel.dot(edge.tangent) / edge.tangent.lengthSq());
-    } else {
-      const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(turnDrag.normal, turnDrag.pivot), new THREE.Vector3());
-      if (!point || point.distanceToSquared(turnDrag.pivot) <= 1e-12) return;
-      const to = point.sub(turnDrag.pivot).normalize();
-      const raw = Math.atan2(turnDrag.normal.dot(new THREE.Vector3().crossVectors(turnDrag.from, to)), turnDrag.from.dot(to)) * 180 / Math.PI;
-      let step = raw - turnDrag.previous;
-      if (step > 180) step -= 360;
-      if (step < -180) step += 360;
-      turnDrag.previous = raw;
-      turnDrag.total += step;
-    }
+    if (turnDrag.follow) turnDrag.total = turnDrag.follow(ev.clientX, ev.clientY);
     emitTurn(ev.shiftKey);
     ev.preventDefault();
     ev.stopImmediatePropagation();

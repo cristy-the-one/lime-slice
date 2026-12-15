@@ -251,17 +251,17 @@ function poseRest(row: PlateSnap["objects"][number]): string {
   return stable({ ...keep, hasBrep: brep != null });
 }
 
-function objectPoseChange(before: PlateSnap["objects"][number], after: PlateSnap["objects"][number]): "same" | "Rename" | "Don't print" | "Print" | "Move" | "Rotate" | "Scale" | "mixed" | "other" {
+function objectPoseChange(before: PlateSnap["objects"][number], after: PlateSnap["objects"][number]): "same" | "Rename" | "Don't print" | "Print" | "Move" | "Turn" | "Scale" | "mixed" | "other" {
   if (poseRest(before) !== poseRest(after)) return "other";
   const pose = stable(before.modelPose) !== stable(after.modelPose);
   const offset = stable(before.offset) !== stable(after.offset) || before.centered !== after.centered;
   const orient = stable(before.orient) !== stable(after.orient);
   const scale = before.partScale !== after.partScale;
   if (pose && offset) return "mixed";
-  const kinds = [...new Set([before.name !== after.name ? "Rename" : "", prints(before) === prints(after) ? "" : prints(after) ? "Print" : "Don't print", pose || offset ? "Move" : "", orient ? "Rotate" : "", scale ? "Scale" : ""].filter(Boolean))];
+  const kinds = [...new Set([before.name !== after.name ? "Rename" : "", prints(before) === prints(after) ? "" : prints(after) ? "Print" : "Don't print", pose || offset ? "Move" : "", orient ? "Turn" : "", scale ? "Scale" : ""].filter(Boolean))];
   if (kinds.length === 0) return "same";
   if (kinds.length > 1) return "mixed";
-  return kinds[0] as "Rename" | "Don't print" | "Print" | "Move" | "Rotate" | "Scale";
+  return kinds[0] as "Rename" | "Don't print" | "Print" | "Move" | "Turn" | "Scale";
 }
 
 /** The selected object's print layout and the snap's placement move together, or neither does. */
