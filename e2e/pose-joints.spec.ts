@@ -192,14 +192,17 @@ test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => 
   await page.mouse.up(); await page.keyboard.up("Shift");
   const angle = Number(await panel.getByLabel("Angle °").inputValue());
   expect(Math.abs(angle)).toBeGreaterThan(5);
-  expect(angle / 5).toBeCloseTo(Math.round(angle / 5), 6);
+  // Shift snaps the hinge's angle itself to 15° (docs/plan-rotation-gizmo.md, decision D2).
+  expect(angle / 15).toBeCloseTo(Math.round(angle / 15), 6);
   await panel.getByLabel("Joint kind").selectOption("ball");
   await panel.getByLabel("Cone °").fill("25"); await panel.getByLabel("Cone °").press("Tab");
   await expect(canvas).toHaveAttribute("data-turn-handles", /0:.* 1:.* 2:/);
   const badges = page.locator("#poseBody .ring-badge");
   await expect(badges).toHaveText(["X", "Y", "Z"]);
-  const caption = page.locator(".ring-caption");
-  await expect(caption).toContainText(/Rotate overhang_ledge\.stl.* relative to calibration_cube/);
+  // The frame is drawn, not written: the part's own cube glyph at the pivot, and no caption.
+  const gizmo = page.locator("#poseBody .rotation-gizmo");
+  await expect(gizmo).toHaveAttribute("data-frame", "part");
+  await expect(page.locator(".ring-caption")).toHaveCount(0);
   const handles = (await canvas.getAttribute("data-turn-handles"))!.split(" ");
   handle = numbers(handles.find((entry) => entry.startsWith("2:"))!.slice(2));
   centre = numbers(await canvas.getAttribute("data-turn-center"));
@@ -207,7 +210,7 @@ test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => 
   // Start away from the crossings with the other two rings.
   const qx = (x - y) / Math.sqrt(2), qy = (x + y) / Math.sqrt(2);
   await page.mouse.move(centre[0] + qx, centre[1] + qy);
-  await expect(caption).toContainText("Local Z");
+  await expect(canvas).toHaveAttribute("data-turn-hover", "2");
   const before = await downloadProject(page);
   await page.mouse.move(centre[0] + qx, centre[1] + qy); await page.mouse.down();
   await page.mouse.move(centre[0] - qy, centre[1] + qx, { steps: 12 }); await page.mouse.up();
@@ -221,7 +224,7 @@ test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => 
   if (!grip) throw new Error("Missing X grip");
   const cx = grip.x + grip.width / 2, cy = grip.y + grip.height / 2;
   await page.mouse.move(cx, cy);
-  await expect(caption).toContainText("Local X");
+  await expect(canvas).toHaveAttribute("data-turn-hover", "0");
   await page.mouse.down();
   await expect(canvas).toHaveAttribute("data-turn-active", "0");
   await page.mouse.move(cx + 18, cy + 18, { steps: 4 });
@@ -233,10 +236,10 @@ test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => 
   const yGrip = await badges.nth(1).boundingBox();
   if (!yGrip) throw new Error("Missing Y grip");
   await page.mouse.move(yGrip.x + yGrip.width / 2, yGrip.y + yGrip.height / 2);
-  await expect(caption).toContainText("Local Y");
+  await expect(canvas).toHaveAttribute("data-turn-hover", "1");
   await expect(page.locator(".ring-axis")).toBeVisible();
   await page.locator("[data-pose-tool='select']").click();
-  await expect(caption).toBeHidden();
+  await expect(gizmo).toBeHidden();
 });
 
 test("a hinge ring keeps one screen size as the camera zooms out and in, as a ball's rings do", async ({ page }) => {

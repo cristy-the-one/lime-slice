@@ -196,3 +196,18 @@ export function wheelNotch(
   if (Math.abs(next) < threshold) return { notches: 0, accum: next };
   return { notches: next > 0 ? -1 : 1, accum: 0 };
 }
+
+/** "Z +30°" for a drag's total, "H 25°" for an absolute value: one decimal at most, and a true minus sign. */
+export function readoutText(letter: string, value: number, signed: boolean): string {
+  const rounded = Math.round(value * 10) / 10;
+  const n = Object.is(rounded, -0) ? 0 : rounded;
+  const body = Math.abs(n).toFixed(Number.isInteger(n) ? 0 : 1);
+  return `${letter} ${n < 0 ? "−" : signed ? "+" : ""}${body}°`;
+}
+
+/** The drag total Shift gives: a whole number of steps of the number the readout shows. */
+export function snapTurn(total: number, step: number, absoluteFrom?: number): number {
+  if (!(step > 0)) return total;
+  if (absoluteFrom === undefined) return Math.round(total / step) * step;
+  return Math.round((absoluteFrom + total) / step) * step - absoluteFrom;
+}

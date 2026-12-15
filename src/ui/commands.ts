@@ -291,7 +291,7 @@ export const MOUSE_HINTS: { gesture: string; label: string; stages: readonly str
   { gesture: "Drag", label: "Move (M) drags a part in design space. It snaps to the other parts; Alt turns snap off.", stages: ["Pose"] },
   { gesture: "Right-drag", label: "Move's right-drag turns the part in design space. X, Y or Z picks the axis; Esc cancels.", stages: ["Pose"] },
   { gesture: "Shift + drag", label: "Snap a move to 1 mm, a rotation to 15°", stages: ["Prepare", "Pose"] },
-  { gesture: "Shift + drag a ring", label: "Turn's joint rings snap to 5°", stages: ["Pose"] },
+  { gesture: "Type while dragging a ring", label: "Set the angle: Enter keeps it, Esc puts the part back", stages: ["Pose"] },
   { gesture: "Ctrl + drag a handle", label: "Snap to the handle's step: 1 mm on a move arrow, 15° on a ring", stages: ["Model"] },
   { gesture: "Shift + drag a handle", label: "Fine control: the handle moves a tenth as far", stages: ["Model"] },
   { gesture: "Scroll a handle", label: "Nudge 0.1 mm, or 1° on a ring", stages: ["Prepare", "Model"] },

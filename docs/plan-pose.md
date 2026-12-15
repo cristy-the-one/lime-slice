@@ -155,7 +155,7 @@ The rail gets a **Pose** set, as Prepare and Model have their own sets:
 | Tool | What it does |
 |---|---|
 | **Select** (default) | Click a part to select it. Click again to select its chain, and Esc goes back to the part. Orbit and pan as Model does. |
-| **Turn** | Rings on the selected member's joint: one ring about a hinge's axis, three about a ball's pivot. Drag to turn it (forward kinematics), Shift snaps to 5°. |
+| **Turn** | Rings on the selected member's joint: one ring about a hinge's axis, three about a ball's pivot. Drag to turn it (forward kinematics), Shift snaps to 15°. The rings are the shared rotation gizmo (`docs/plan-rotation-gizmo.md`). |
 | **Reach** | Drag any point on a part: IK turns the chain up to its anchor. |
 | **Joint** | Click a part, then click the hole it turns on. On a solid, a cylindrical face gives the pivot (the axis midpoint inside the part) and the axis. On a mesh, Shift-click snaps to a vertex, an edge midpoint, or the box centre, and the axis is typed. |
 | **Link** | Click the parent, then the child. |
@@ -245,7 +245,7 @@ M1 to M4 are the owner's request. M5 tidies Prepare once Pose can do the job. M6
 
 ### As built: M3
 
-The Pose rail has Select, Turn, Joint and Link. The left dock shows the assembly tree and the selected member's typed joint fields. Link chooses a parent and child already in one assembly and keeps their poses; free parts are attached in Prepare first. Turn draws one ring for a hinge or three for a ball, and Shift snaps the drag to 5°. Each field, link, rest action or ring drag is one Undo step. Rest turns the selected chain's hinges toward zero within their limits. Make rest leaves the parts where they are, resets the hinge angles and shifts their limits by the same amount; ball rest orientations are reset as well. The assembled view keeps one framing shift during the Pose visit, so the fixed body does not slide as a limb moves. None of these edits changes the print layout or the slice key. Cylindrical-face picking remains M6.
+The Pose rail has Select, Turn, Joint and Link. The left dock shows the assembly tree and the selected member's typed joint fields. Link chooses a parent and child already in one assembly and keeps their poses; free parts are attached in Prepare first. Turn draws one ring for a hinge or three for a ball, and Shift snaps the drag to 15° (5° until the shared rotation gizmo, `docs/plan-rotation-gizmo.md` decision D2). Each field, link, rest action or ring drag is one Undo step. Rest turns the selected chain's hinges toward zero within their limits. Make rest leaves the parts where they are, resets the hinge angles and shifts their limits by the same amount; ball rest orientations are reset as well. The assembled view keeps one framing shift during the Pose visit, so the fixed body does not slide as a limb moves. None of these edits changes the print layout or the slice key. Cylindrical-face picking remains M6.
 
 ### As built: M4
 

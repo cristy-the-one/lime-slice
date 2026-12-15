@@ -1,0 +1,74 @@
+/* The one rotation gizmo's screen layer (docs/plan-rotation-gizmo.md, section 5). The rings are WebGL; the hub,
+   grips, ticks, stops, wedge and readout are drawn here, in screen pixels, so they keep one size at any zoom. */
+.rotation-gizmo { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.rotation-gizmo .gizmo-marks { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.gizmo-marks path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.gizmo-marks .gizmo-wedge { fill-opacity: .25; stroke: none; }
+.gizmo-marks .gizmo-wedge-edge { stroke-width: 2.5; filter: drop-shadow(0 1px 2px #000a); }
+.gizmo-marks .gizmo-ticks { stroke-width: 2; filter: drop-shadow(0 1px 1px #000c); }
+.gizmo-marks .gizmo-ticks.gizmo-far { opacity: .38; }
+.gizmo-marks .gizmo-bars { stroke-width: 4; filter: drop-shadow(0 1px 2px #000c); }
+.gizmo-marks .gizmo-bars.gizmo-stop { stroke: var(--amber); stroke-width: 5; }
+/* The arc a hinge cannot reach: a dark hatch over its ring. */
+.gizmo-marks .gizmo-hatch { stroke: var(--stage); stroke-width: 7; stroke-dasharray: 2 4; opacity: .8; }
+.gizmo-marks .gizmo-cone { stroke: var(--pose); stroke-width: 1.5; opacity: .55; stroke-dasharray: 5 4; }
+.gizmo-marks .gizmo-arm { fill: var(--pose); stroke: var(--stage); stroke-width: 1.5; }
+.gizmo-marks .gizmo-stopped { stroke: var(--amber); opacity: 1; }
+.gizmo-marks .gizmo-arm.gizmo-stopped { fill: var(--amber); }
+/* The hub: the pivot dot with a white rim, and the frame's glyph beside it. */
+.gizmo-marks .gizmo-pivot { fill: var(--stage); stroke: var(--gizmo-hot); stroke-width: 2; filter: drop-shadow(0 1px 2px #000c); }
+.gizmo-glyph {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  transform: translate(9px, 7px);
+  color: var(--on-stage);
+  filter: drop-shadow(0 0 1px #000) drop-shadow(0 1px 2px #000c);
+}
+.gizmo-glyph svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.ring-readout {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--stage) 82%, transparent);
+  box-shadow: 0 0 0 1px currentColor, 0 2px 6px #0009;
+  font: 700 13px/16px var(--font-mono);
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+.ring-readout.is-typing { text-decoration: underline 2px; text-underline-offset: 3px; }
+.ring-badge {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 2px solid currentColor;
+  background: var(--stage-chip);
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  font: 700 14px/22px var(--font-mono);
+  text-align: center;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--stage) 70%, transparent), 0 2px 6px #0008;
+}
+.ring-badge.hot { background: var(--stage); box-shadow: 0 0 0 2px var(--gizmo-hot), 0 2px 8px #0009; }
+.ring-badge.muted { opacity: .48; }
+.ring-badge.hot::before, .ring-badge.hot::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 9px;
+  height: 9px;
+  border-top: 3px solid var(--gizmo-hot);
+  border-right: 3px solid var(--gizmo-hot);
+  transform: translate(-50%, -50%) rotate(var(--tangent)) translateX(24px) rotate(45deg);
+  filter: drop-shadow(0 1px 2px #000);
+}
+.ring-badge.hot::after { transform: translate(-50%, -50%) rotate(var(--tangent)) translateX(-24px) rotate(225deg); }
+.ring-axis {
+  position: absolute;
+  border-top: 2px dashed currentColor;
+  filter: drop-shadow(0 1px 2px #000);
+}
+/* The panel field a hot ring writes, in the ring's colour. */
+.gizmo-lit input, .gizmo-lit select { outline: 2px solid var(--gizmo-lit); outline-offset: 1px; }
+.gizmo-lit > span { color: var(--gizmo-lit); }

@@ -4,9 +4,9 @@ In Pose, choose an animation and press Play. The controls appear under the scene
 
 ## Turning a joint
 
-Choose Turn on a ball joint. The red X, green Y and blue Z grips follow the selected part's local axes. Hover a grip to see the axis through the pivot and the direction to drag. The caption identifies the part and its parent. Drag along the ring or pull an edge-on grip along the arrows. Hold Shift to snap in five-degree steps. A hinge has a single H grip.
+Choose Turn on a ball joint. The red X, green Y and blue Z grips follow the selected part's local axes, and the cube glyph at the pivot says so. Hover a grip to see the axis through the pivot and the direction to drag, and its cone if it has one. Drag along the ring or pull an edge-on grip along the arrows: a wedge fills the turn so far, and the readout beside the grip counts it ("Z +30°"). Hold Shift to see the ticks and snap in 15° steps. Type digits while dragging to set the angle exactly; Enter keeps it and Esc puts the part back. A hinge has a single H grip with a hinge glyph; its readout shows the hinge angle ("H 25°"), and its stops are bars on the ring that turn amber when the drag reaches one. These are the shared rotation gizmo's rules (`docs/plan-rotation-gizmo.md`).
 
-![Top and isometric views with the Z and Y grips highlighted on the right](screenshots/pose-rotation.png)
+![A ball joint's rings in the isometric view: on hover the part-frame glyph and the 25° cone; dragging Z with Shift, the ticks, the wedge and "Z +15°" at the grip](screenshots/pose-rotation.png)
 
 ## Focused measurements
 

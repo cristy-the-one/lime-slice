@@ -8,7 +8,7 @@
  * The view draws and picks. It changes nothing: what a click selects is the app's call (`src/app/pose.ts`).
  */
 import * as THREE from "three";
-import { rotationRings } from "./pose-rings";
+import { rotationGizmo, type GizmoSpec } from "./rotation-gizmo";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
@@ -44,7 +44,7 @@ export interface PoseScene extends PoseLooks {
   partColors?: ReadonlyMap<string, string>;
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
   background?: string;
-  gizmo?: { pivot: [number, number, number]; axes: [number, number, number][]; radius: number; target?: string; slide?: boolean };
+  gizmo?: PoseGizmo;
   /** `plant` is a Reach plant mark. A click on it removes that plant; it is not a joint mark. */
   marks?: { pivot: [number, number, number]; axis?: [number, number, number]; plant?: number }[];
   /** Per-length spring meshes kept in a small LRU cache across drags and animation frames instead of disposed each tick. */
@@ -59,7 +59,29 @@ export type ReachEvent =
   | { phase: "end" }
   | { phase: "cancel" };
 
-export type TurnEvent = { phase: "start"; axis: number } | { phase: "end"; axis: number } | { phase: "change"; axis: number; delta: number };
+/**
+ * Turn's handle on the selected joint (docs/plan-rotation-gizmo.md, section 6): a ball's three rings in the part's own
+ * frame, a hinge's one ring, or a slide's arrow. Directions are in the scene.
+ */
+export interface PoseGizmo {
+  /** The part it turns: the same key across rebuilds keeps the hover. */
+  key: string;
+  kind: "ball" | "hinge" | "slide";
+  pivot: [number, number, number];
+  axes: [number, number, number][];
+  radius: number;
+  /** A hinge: its angle, a direction in its ring's plane that turns with the part, its stops, and the angle a typed field just replaced. */
+  angle?: number;
+  arm?: [number, number, number];
+  min?: number;
+  max?: number;
+  flashFrom?: number;
+  /** A ball with a cone: where the part's arm rests and points now, and the cone's half-angle. */
+  cone?: { rest: [number, number, number]; arm: [number, number, number]; deg: number };
+}
+
+/** A ring or arrow drag. "cancel" (Esc) puts the joint back and leaves no undo step. */
+export type TurnEvent = { phase: "start"; axis: number } | { phase: "end"; axis: number } | { phase: "cancel"; axis: number } | { phase: "change"; axis: number; delta: number };
 
 export type MoveAxis = "x" | "y" | "z";
 
@@ -268,7 +290,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const markLine = new THREE.LineBasicMaterial({ color: hexToThree(colors.pose), depthTest: false });
   const markBall = new THREE.MeshBasicMaterial({ color: hexToThree(colors.pose), depthTest: false });
   const markSphere = new THREE.SphereGeometry(1.5, 10, 8);
-  const rings = rotationRings(canvas, camera, kick);
+  const rings = rotationGizmo(canvas, camera, kick);
   // The slide arrow uses its own material so a hover can light it without recolouring a hinge's ring.
   const slideMaterial = new THREE.MeshBasicMaterial({ color: hexToThree(colors.pose), transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide });
   const slidePickMaterial = new THREE.MeshBasicMaterial({ visible: false, depthTest: false, side: THREE.DoubleSide });
@@ -523,13 +545,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       }
     }
     gizmos.clear();
-    rings.reset(next.gizmo?.target ?? "", selectedBox);
+    if (next.gizmo?.kind !== "ball" && next.gizmo?.kind !== "hinge") rings.set(null, selectedBox);
     for (const geometry of arrowGeometries) geometry.dispose();
     arrowGeometries = [];
     if (next.gizmo) {
       const { pivot, axes, radius } = next.gizmo;
       const at = new THREE.Vector3(...pivot);
-      if (next.gizmo.slide) {
+      if (next.gizmo.kind === "slide") {
         const dir = new THREE.Vector3(...axes[0]!).normalize();
         const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
         const back = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().negate());
@@ -579,9 +601,30 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         place(new THREE.Mesh(headGeo, slideMaterial), -(half - headLen / 2), back);
         place(new THREE.Mesh(pickGeo, slidePickMaterial), 0, quat);
       } else {
-        for (const axis of axes) {
-          gizmos.add(rings.add(new THREE.Vector3(...axis).normalize(), at, radius, colors, axes.length === 3));
-        }
+        const g = next.gizmo, ball = g.kind === "ball";
+        const vector = (v: [number, number, number]) => new THREE.Vector3(...v).normalize();
+        // A ball turns in the part's own frame and counts the drag; a hinge turns about its pin and shows its angle.
+        const spec: GizmoSpec = {
+          key: g.key,
+          pivot: at,
+          radius,
+          frame: ball ? "part" : "joint",
+          rings: axes.map((axis, i) => ({
+            direction: vector(axis),
+            letter: ball ? "XYZ"[i]! : "H",
+            color: ball ? [colors.axisX, colors.axisY, colors.axisZ][i]! : colors.pose,
+            field: `#posePanel [data-pose-field="${ball ? "cone" : "angle"}"]`,
+          })),
+          snapDeg: 15,
+          readout: ball ? "delta" : "absolute",
+          ...(g.angle !== undefined ? { angle: g.angle } : {}),
+          ...(g.arm ? { arm: vector(g.arm) } : {}),
+          ...(g.min !== undefined ? { min: g.min } : {}),
+          ...(g.max !== undefined ? { max: g.max } : {}),
+          ...(g.flashFrom !== undefined ? { flashFrom: g.flashFrom } : {}),
+          ...(g.cone ? { cone: { rest: vector(g.cone.rest), arm: vector(g.cone.arm), deg: g.cone.deg } } : {}),
+        };
+        for (const ring of rings.set(spec, selectedBox)) gizmos.add(ring);
       }
       gizmos.updateMatrixWorld(true);
     }
@@ -905,7 +948,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   // A click picks; a drag orbits. The press position tells them apart.
   const raycaster = new THREE.Raycaster();
   let press: { x: number; y: number; id: number } | null = null;
-  let turnDrag: { pointer: number; axis: number; normal: THREE.Vector3; pivot: THREE.Vector3; from: THREE.Vector3; previous: number; total: number; emitted: number; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number; edge?: { x: number; y: number; tangent: THREE.Vector2 } } | null = null;
+  /** A ring or arrow drag. `typed` holds digits typed during a ring drag (decision D5); while it does, they set the angle. */
+  let turnDrag: { pointer: number; axis: number; normal: THREE.Vector3; pivot: THREE.Vector3; from: THREE.Vector3; previous: number; total: number; emitted: number; typed: string | null; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number; edge?: { x: number; y: number; tangent: THREE.Vector2 } } | null = null;
   /** A plane that contains `axis` and faces the camera, so a drag along the arrow reads as millimetres. */
   const slidePlane = (axis: THREE.Vector3): THREE.Vector3 => {
     const view = camera.getWorldDirection(new THREE.Vector3());
@@ -933,10 +977,10 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const normal = slidePlane(direction);
       const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, pivot), new THREE.Vector3());
       if (!point) return;
-      turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal, pivot, from: new THREE.Vector3(), previous: 0, total: 0, emitted: 0, slide: true, axisDir: direction, startAlong: point.sub(pivot).dot(direction) };
+      turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal, pivot, from: new THREE.Vector3(), previous: 0, total: 0, emitted: 0, typed: null, slide: true, axisDir: direction, startAlong: point.sub(pivot).dot(direction) };
     } else {
       const eye = camera.position.clone().sub(pivot).normalize();
-      const drag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal: direction, pivot, previous: 0, total: 0, emitted: 0 };
+      const drag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal: direction, pivot, previous: 0, total: 0, emitted: 0, typed: null };
       if (Math.abs(direction.dot(eye)) < 0.15) {
         // Edge-on, intersecting the ring plane is unstable. Follow the projected
         // tangent of the near arc, scaled in screen pixels per radian.
@@ -946,10 +990,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         const tangent = new THREE.Vector2((tip.x - centre.x) * rect.width / 2, (centre.y - tip.y) * rect.height / 2);
         if (tangent.lengthSq() < 1) return;
         turnDrag = { ...drag, from: eye, edge: { x: ev.clientX, y: ev.clientY, tangent } };
+        // The wedge starts on the near arc, the ring's point closest to the eye.
+        rings.begin(drag.axis, eye.clone().addScaledVector(direction, -eye.dot(direction)).normalize());
       } else {
         const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(direction, pivot), new THREE.Vector3());
         if (!point || point.distanceToSquared(pivot) < 1e-12) return;
         turnDrag = { ...drag, from: point.sub(pivot).normalize() };
+        rings.begin(drag.axis, turnDrag.from);
       }
       rings.highlight(drag.axis, true);
     }
@@ -989,30 +1036,67 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       turnDrag.previous = raw;
       turnDrag.total += step;
     }
-    const target = ev.shiftKey ? Math.round(turnDrag.total / 5) * 5 : turnDrag.total;
-    if (Math.abs(target - turnDrag.emitted) > 1e-8) { turnDrag.emitted = target; turnCb?.({ phase: "change", axis: turnDrag.axis, delta: target }); }
+    emitTurn(ev.shiftKey);
     ev.preventDefault();
     ev.stopImmediatePropagation();
   }, true);
-  const endTurn = (ev: PointerEvent) => {
-    if (!turnDrag || turnDrag.pointer !== ev.pointerId) return;
-    const axis = turnDrag.axis;
+  /** Send a ring drag's total: the typed number if there is one, else the pointer's, snapped while Shift is held. */
+  const emitTurn = (shift: boolean) => {
+    if (!turnDrag || turnDrag.slide) return;
+    rings.setSnapping(shift);
+    const typed = turnDrag.typed === null ? null : Number.parseFloat(turnDrag.typed);
+    const target = typed !== null ? rings.typedTurn(Number.isFinite(typed) ? typed : 0) : shift ? rings.snap(turnDrag.total) : turnDrag.total;
+    rings.update(target);
+    if (Math.abs(target - turnDrag.emitted) > 1e-8) { turnDrag.emitted = target; turnCb?.({ phase: "change", axis: turnDrag.axis, delta: target }); }
+  };
+  /** End a drag: kept (let go, Enter) leaves one undo step; not kept (Esc) puts the joint back and leaves none. */
+  const finishTurn = (kept: boolean, ev?: PointerEvent) => {
+    if (!turnDrag) return;
+    const { axis, pointer } = turnDrag;
     const wasSlide = !!turnDrag.slide;
     turnDrag = null;
     delete canvas.dataset.turnActive;
     controls.enabled = true;
-    if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+    if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
     if (wasSlide) {
-      rayAt(ev.clientX, ev.clientY);
-      paintSlide(!!raycaster.intersectObjects(gizmos.children, false)[0]?.object.userData.slide);
+      if (ev) rayAt(ev.clientX, ev.clientY);
+      paintSlide(!!ev && !!raycaster.intersectObjects(gizmos.children, false)[0]?.object.userData.slide);
+    } else {
+      rings.end(kept);
+      rings.highlight(-1);
     }
-    if (!wasSlide) rings.highlight(-1);
-    turnCb?.({ phase: "end", axis });
+    turnCb?.({ phase: kept ? "end" : "cancel", axis });
+  };
+  const endTurn = (ev: PointerEvent) => {
+    if (!turnDrag || turnDrag.pointer !== ev.pointerId) return;
+    finishTurn(true, ev);
     ev.preventDefault();
     ev.stopImmediatePropagation();
   };
   canvas.addEventListener("pointerup", endTurn, true);
   canvas.addEventListener("pointercancel", endTurn, true);
+  // While a ring or arrow is held: Esc puts it back, Shift snaps at once, and digits set the angle, Enter keeps it
+  // (decision D5). No other key acts mid-drag, so a shortcut cannot leave a drag half done.
+  window.addEventListener("keydown", (ev) => {
+    if (!turnDrag || ev.key === "Control" || ev.key === "Alt" || ev.key === "Meta") return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (ev.key === "Escape") { finishTurn(false); return; }
+    if (turnDrag.slide) return;
+    if (ev.key === "Shift") { if (!ev.repeat) emitTurn(true); return; }
+    if (ev.key === "Enter") { emitTurn(ev.shiftKey); finishTurn(true); return; }
+    let text = turnDrag.typed;
+    if (/^[0-9]$/.test(ev.key) || ev.key === "." || ev.key === ",") text = (text ?? "") + (ev.key === "," ? "." : ev.key);
+    else if (ev.key === "-") text = text?.startsWith("-") ? text.slice(1) : "-" + (text ?? "");
+    else if (ev.key === "Backspace" && text !== null) text = text.slice(0, -1) || null;
+    else return;
+    turnDrag.typed = text;
+    rings.typed(text);
+    emitTurn(ev.shiftKey);
+  }, true);
+  window.addEventListener("keyup", (ev) => {
+    if (turnDrag && !turnDrag.slide && ev.key === "Shift") emitTurn(false);
+  }, true);
   canvas.addEventListener("pointermove", (ev) => {
     if (!turnDrag && gizmos.children.length && !gizmos.children[0]!.userData.slide) {
       const ring = ev.buttons ? undefined : rings.pick(ev.clientX, ev.clientY);

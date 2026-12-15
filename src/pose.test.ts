@@ -1,7 +1,7 @@
 import { memberPose, movedTo, readJoint, rotationQuaternion, solveAssembly, withoutMember, type Assembly, type Member } from "./assembly.ts";
 import { eulerOrient } from "./mesh-place.ts";
 import { applyPose, IDENTITY_POSE, thenPose, turnDir, type Affine } from "./model-space.ts";
-import { alignedHinge, linked, poseChain, restOf, solvePose, turnBall, turnHinge } from "./pose.ts";
+import { alignedHinge, ballRestArm, hingeArm, linked, poseChain, restOf, solvePose, turnBall, turnHinge } from "./pose.ts";
 
 let failed = 0;
 function check(label: string, ok: boolean): void { if (!ok) { failed++; console.error(`FAIL ${label}`); } }
@@ -165,5 +165,16 @@ check("a slide held at its limit cannot reach past the hinge", !("reason" in stu
 const capped = solvePose(slideLeg, poseBody, "ram", [0, 0, 0], [50, 0, 0]);
 const cappedTravel = !("reason" in capped) ? capped.assembly.members.find((row) => row.object === "ram")!.joint : undefined;
 check("reach stops a slide at its travel limit", !("reason" in capped) && !capped.reached && cappedTravel?.kind === "slide" && cappedTravel.travel === 30 && near(capped.point, [40, 0, 0], 1e-4));
+// The rotation gizmo's hinge arm and ball cone (docs/plan-rotation-gizmo.md, section 5).
+check("a hinge arm points at the part, square to the axis", near(hingeArm([0, 0, 2], [1, 0, 0], [4, 0, 5])!, [1, 0, 0]));
+const onAxis = hingeArm([0, 0, 1], [0, 0, 0], [0, 0, 9]);
+check("a part on its hinge axis still gets a square arm", !!onAxis && Math.abs(onAxis[2]) < 1e-12 && Math.abs(Math.hypot(...onAxis) - 1) < 1e-12);
+check("a hinge arm needs an axis", hingeArm([0, 0, 0], [0, 0, 0], [1, 0, 0]) === null);
+const ballRest: Member = { object: "ball", parent: "body", offset: [0, 0, 0], turn: [0, 0, 0], joint: { kind: "ball", pivot: [0, 0, 0], rest: rotationQuaternion(memberPose({ offset: [0, 0, 0], turn: [0, 0, 0] }).m), cone: 30 } };
+check("a ball at rest rests where its arm points", near(ballRestArm(ballRest, [0, 0, 4])!, [0, 0, 1]));
+const swung = member(turnBall(ballRest, [1, 0, 0], 20, [0, 0, 4]));
+const restArm = ballRestArm(swung, [0, 0, 4])!;
+check("a swung ball's rest is 20 degrees from its arm", Math.abs(Math.acos(restArm[2]) * 180 / Math.PI - 20) < 1e-6);
+check("a hinge has no ball rest", ballRestArm(knee, [1, 0, 0]) === null);
 if (failed) throw new Error(`${failed} pose checks failed`);
 console.log("pose: joints, limits, children, links and rest ok");

@@ -32,6 +32,34 @@ export function restOf(member: Member): Affine {
   return aroundPivot(pose, joint.pivot, rotation);
 }
 
+/**
+ * Where a ball's part would point at rest, in the member's own frame as it stands now: the cone is drawn about it
+ * (docs/plan-rotation-gizmo.md, section 5). `arm` is the pivot-to-part direction in that frame. Null for a joint that
+ * is not a ball, or an arm of no length.
+ */
+export function ballRestArm(member: Member, arm: Vec3): Vec3 | null {
+  const joint = readJoint(member.joint);
+  const local = unit(arm);
+  if (!joint || joint.kind !== "ball" || !local) return null;
+  const now = memberPose(member).m;
+  const atRest = direction(restOf(member).m, local);
+  // The transpose of a rotation undoes it: the parent-frame rest direction, back in the member's frame.
+  return unit([now[0] * atRest[0] + now[3] * atRest[1] + now[6] * atRest[2], now[1] * atRest[0] + now[4] * atRest[1] + now[7] * atRest[2], now[2] * atRest[0] + now[5] * atRest[1] + now[8] * atRest[2]]);
+}
+
+/**
+ * A member-local direction square to a hinge's axis that turns with the part: towards the part from its pivot, or any
+ * square direction when the part sits on the axis. The hinge's stops are drawn from it.
+ */
+export function hingeArm(axis: Vec3, pivot: Vec3, centre: Vec3): Vec3 | null {
+  const a = unit(axis);
+  if (!a) return null;
+  const v: Vec3 = [centre[0] - pivot[0], centre[1] - pivot[1], centre[2] - pivot[2]];
+  const along = dot(v, a);
+  const square = unit([v[0] - a[0] * along, v[1] - a[1] * along, v[2] - a[2] * along]);
+  return square ?? unit(cross(a, Math.abs(a[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0]));
+}
+
 /** Angle that removes the member's twist about its hinge axis, relative to its parent. */
 export function alignedHinge(member: Member): number | null {
   const joint = readJoint(member.joint);

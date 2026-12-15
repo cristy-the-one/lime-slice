@@ -1,4 +1,4 @@
-import { DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, dockOutline, dockSeat } from "./gizmo-math.ts";
+import { DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, dockOutline, dockSeat, readoutText, snapTurn } from "./gizmo-math.ts";
 
 let failed = 0;
 
@@ -41,6 +41,15 @@ check("a small canvas shrinks the dock instead of cutting it", tight.handlePx < 
 const flat = 1 - (2 * (MODEL_DOCK_CLEAR.right + DOCK_REACH * 92)) / 1100;
 check("the seat leaves room for the near side of the dock", dockSeat(1100, 820, 40, 92).ndcX < flat);
 
+// The rotation gizmo's readout and snap (docs/plan-rotation-gizmo.md, rules 7 and 8).
+eq("a drag's total is signed", readoutText("Z", 30, true), "Z +30\u00b0");
+eq("a negative total has a true minus", readoutText("X", -12.34, true), "X \u221212.3\u00b0");
+eq("an absolute value has no plus", readoutText("H", 25, false), "H 25\u00b0");
+eq("a total that rounds to zero is not negative", readoutText("Y", -0.04, true), "Y +0\u00b0");
+eq("a drag snaps its total to 15", snapTurn(22, 15), 15);
+eq("a drag snaps a negative total too", snapTurn(-23, 15), -30);
+eq("an absolute snap lands the value on a step, from 4 degrees", snapTurn(20, 15, 4), 26);
+eq("no step leaves the total alone", snapTurn(7.3, 0), 7.3);
 if (failed) {
   console.error(`${failed} failed`);
   throw new Error(`${failed} failed`);
