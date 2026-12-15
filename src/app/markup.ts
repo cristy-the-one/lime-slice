@@ -187,7 +187,6 @@ export function mountMarkup(root: HTMLElement) {
             <div class="pane" id="pane3d">
               <div class="viewport-bands" id="viewportBands" hidden></div>
               <canvas id="view3d" aria-label="3D toolpath"></canvas>
-              <div class="section-readout" id="sectionReadout" hidden></div>
             </div>
           </div>
         </div>

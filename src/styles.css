@@ -242,24 +242,6 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 .stage-tools { flex-shrink: 0; color: var(--on-stage-dim); }
 /* WebView2 keeps a native list's first colors across a theme switch; an option with its own colors never shows stale ones. */
 select option, select optgroup { background: var(--surface-1); color: var(--text); }
-.section-readout {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
-  max-width: calc(100% - 20px);
-  padding: var(--space-1) var(--space-2);
-  border-radius: 4px;
-  background: var(--panel);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-pop);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-2);
-  pointer-events: none;
-  z-index: 2;
-}
-.section-readout[hidden] { display: none; }
 /* Segmented controls: the stage tabs, the camera presets and the tool panels' choices. */
 .modes {
   display: inline-flex;

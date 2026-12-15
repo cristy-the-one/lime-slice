@@ -1092,10 +1092,6 @@ export function paintSectionChrome() {
   slider.min = (-reach).toFixed(2);
   slider.max = reach.toFixed(2);
   if (document.activeElement !== slider) slider.value = String(state.sectionOffset);
-  const readout = document.querySelector<HTMLElement>("#sectionReadout")!;
-  const hud = preview && on ? state.sectionHud : "";
-  readout.hidden = !hud;
-  readout.textContent = hud;
 }
 
 /** A bead is drawn at this share of its width, so the dark stage shows between neighbours. */
@@ -1487,10 +1483,9 @@ export function mountViews() {
   fx.view3d = view3d;
   fx.canvas = canvas;
   fx.ctx = ctx;
-  view3d.onSection((spec, hud) => {
+  view3d.onSection((spec) => {
     state.sectionNormal = spec.normal;
     state.sectionOffset = spec.offset;
-    state.sectionHud = hud;
     paintSectionChrome();
     draw();
   });

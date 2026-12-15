@@ -698,13 +698,11 @@ export function wireApp() {
   });
   document.querySelector("#sectionOn")!.addEventListener("change", (ev) => {
     state.sectionOn = (ev.target as HTMLInputElement).checked;
-    state.sectionHud = "";
     paintSectionChrome();
     draw();
   });
   document.querySelector("#sectionOffset")!.addEventListener("input", (ev) => {
     state.sectionOffset = clampOffset(Number((ev.target as HTMLInputElement).value), sectionLimit());
-    state.sectionHud = "";
     paintSectionChrome();
     draw();
   });
@@ -712,7 +710,6 @@ export function wireApp() {
     const value = (ev.target as HTMLSelectElement).value;
     if (value !== "x" && value !== "y" && value !== "z") return;
     state.sectionNormal = axisNormal(value, state.sectionNormal);
-    state.sectionHud = "";
     paintSectionChrome();
     draw();
   });
@@ -720,7 +717,6 @@ export function wireApp() {
     const next = flipSection({ normal: state.sectionNormal, offset: state.sectionOffset });
     state.sectionNormal = next.normal;
     state.sectionOffset = next.offset;
-    state.sectionHud = "";
     paintSectionChrome();
     draw();
   });

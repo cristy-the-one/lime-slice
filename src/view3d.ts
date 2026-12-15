@@ -7,15 +7,16 @@ import { orbitGlide } from "./orbit-glide";
 import type { StressCells } from "./sim/stress-cells";
 import { featureColor, OTHER_COLOR, SAFETY_RAMP, SAFETY_RANGE, SPEED_RAMP, SPEED_RANGE_MM_S, STRESS_RAMP, WEIGHT_RAMP, type ColorMode, type Ramp } from "./colors";
 import { buildCutPlane, disposeTree, previewFrame, splitDragAt } from "./cut-plane";
-import { GIZMO_SCREEN_PX, gizmoRadiusForPixels, parkLeftCameraSpace, snapStep } from "./gizmo-math";
+import { snapStep, typedAngleChar, typedAngleMinus } from "./gizmo-math";
+import type { GizmoRing, RotationGizmo } from "./rotation-gizmo";
 import { clampSplit, roundSplit, type AxisBounds } from "./split-at";
 import { fillHiddenKindMask, INNER_HALF_SCALE, KIND_SHIFT, layerUp, MARGIN_SHADE, MAX_KINDS, meshCenter, ODD_LAYER_BIT, scenePoint, STYLE_WORDS, WEIGHT_STEPS, type PointRun, type PreviewChunk, type PreviewGeometry } from "./preview-geom";
 import { beadLod, beadWidthPx, interiorWindow, layerKindsOf, layoutBeads, revealInterior, shellEnclosed, shellFromLayerKinds, visibleSpans, type BeadLod, type InteriorWindow, type KindLayout, type LayerKinds } from "./preview-draw";
-import { aimSection, anchor, clampOffset, normalize, sectionReach, threeClip, type SectionSpec, type Vec3 } from "./section-plane";
+import { aimSection, anchor, clampOffset, normalize, sectionReach, sectionRings, threeClip, type SectionRing, type SectionSpec, type Vec3 } from "./section-plane";
 import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltPlaneHeight, beltStripLength, tiltPose, type BeltSettings } from "./belt";
 import { planeLean } from "./belt-scene";
 import { hexToThree, themeColors, type ThemeColors } from "./theme";
-import { poseAffine, type PlacedPart } from "./mesh-place";
+import { poseAffine, type Bounds, type PlacedPart } from "./mesh-place";
 import type { CoverageGap, TiltedGap } from "./support-edits";
 import { replyFrameRay, sceneShift } from "./bed-offset";
 import type { Ray } from "./support-pick";
@@ -79,7 +80,7 @@ export interface SliceView3d extends PreviewPaint {
   onPlane(cb: ((at: number) => void) | null): void;
   setBedOpacity(opacity: number): void;
   setSection(section: SectionSpec | null): void;
-  onSection(cb: ((section: SectionSpec, hud: string) => void) | null): void;
+  onSection(cb: ((section: SectionSpec) => void) | null): void;
   setTheme(): void;
   setPlayhead(seg: { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number } | null): void;
   /** Reply-frame geometry plus this bed offset, as a group matrix. Buffers stay put. */
@@ -247,6 +248,34 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   const sectionRig = buildSectionRig();
   previewShift.add(sectionRig.root);
   scene.add(sectionRig.gizmo);
+  // The aim rings: the shared gizmo, two rings about the plane's own in-plane axes, on the part centre the plane turns
+  // about (docs/plan-rotation-gizmo.md D1, D6). The arrow stands on the plane, where it passes closest to that centre.
+  // The gizmo loads the first time Section is on, so it stays out of the first chunk.
+  let rings: RotationGizmo | null = null;
+  let ringsLoading = false;
+  const ringGroup = new THREE.Group();
+  scene.add(ringGroup);
+  /** The rings drawn, in print space: a drag keeps the ones it began on, as the plane turns under them. */
+  let ringRows: SectionRing[] = [];
+  let ringsKey = "";
+  // An arrow drag's offset reads at the arrow's head, as a ring's turn reads at its grip (made with the gizmo, whose
+  // stylesheet it uses).
+  const arrowReadout = document.createElement("div");
+  arrowReadout.className = "ring-readout";
+  arrowReadout.hidden = true;
+  function loadRings() {
+    if (rings || ringsLoading) return;
+    ringsLoading = true;
+    void import("./rotation-gizmo").then(({ rotationGizmo }) => {
+      rings = rotationGizmo(canvas, camera, requestRender);
+      const arrowLayer = document.createElement("div");
+      arrowLayer.className = "rotation-gizmo";
+      arrowLayer.append(arrowReadout);
+      canvas.parentElement?.append(arrowLayer);
+      ringsKey = "";
+      requestRender();
+    }, () => { ringsLoading = false; });
+  }
 
   let ghost: THREE.Mesh | null = null;
   let ghostSig = "";
@@ -302,7 +331,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   let planeSpec: { axis: "x" | "y"; at: number } | null = null;
   let planeCb: ((at: number) => void) | null = null;
   let section: SectionSpec | null = null;
-  let sectionCb: ((section: SectionSpec, hud: string) => void) | null = null;
+  let sectionCb: ((section: SectionSpec) => void) | null = null;
   let origin = { cx: 0, cy: 0 };
   let regionDrag = false;
   let sectionDrag: SectionDrag = null;
@@ -345,6 +374,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     updateBeadLods();
     fitSection();
     renderer.render(scene, camera);
+    paintSectionMarks();
     drawMeasure();
     const host = window as unknown as {
       __previewPerf?: { ms: number; calls: number; instances: number; low: boolean }[];
@@ -682,21 +712,95 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     writeClip(placed.normal[0], placed.normal[1], placed.normal[2], placed.constant);
   }
 
-  const park = new THREE.Vector3();
-
+  /** The rings on the part centre, sized for the screen, and the arrow on the plane, sized to them. */
   function fitSection() {
-    if (!sectionRig.gizmo.visible) return;
-    const rect = canvas.getBoundingClientRect();
     camera.updateMatrixWorld();
-    const distance = Math.max(8, camera.position.distanceTo(controls.target));
-    const radius = gizmoRadiusForPixels(distance, camera.fov, rect.height, GIZMO_SCREEN_PX, camera.zoom);
-    sectionRig.rings.scale.setScalar(radius);
-    sectionRig.arrow.scale.setScalar(radius * 0.72);
-    const [x, y, z] = parkLeftCameraSpace(rect.width, distance, camera.fov, camera.aspect, camera.zoom);
-    park.set(x, y, z);
-    park.applyMatrix4(camera.matrixWorld);
-    sectionRig.gizmo.position.copy(park);
+    syncRings();
+    if (!sectionRig.gizmo.visible) return;
+    sectionRig.root.updateMatrixWorld(true);
+    sectionRig.root.getWorldPosition(sectionRig.gizmo.position);
+    sectionRig.arrow.scale.setScalar((rings?.radius() ?? reach() * 1.08) * 0.72);
     sectionRig.gizmo.updateMatrixWorld(true);
+  }
+
+  /** A print point, in the scene. */
+  function scenePointOf(p: readonly number[]): THREE.Vector3 {
+    return previewShift.localToWorld(new THREE.Vector3(p[0]! - origin.cx, p[2]!, -(p[1]! - origin.cy)));
+  }
+
+  /** Draw the aim rings for the section now, unless they already are. */
+  function syncRings() {
+    const center = partCenter();
+    if (!section || !center || !sectionRig.gizmo.visible || !model || !rings) {
+      if (section && center && sectionRig.gizmo.visible) loadRings();
+      if (ringsKey) {
+        ringsKey = "";
+        ringRows = [];
+        ringGroup.clear();
+        rings?.set(null, null);
+        rings?.setSnapping(false);
+      }
+      return;
+    }
+    previewShift.updateWorldMatrix(true, false);
+    if (sectionDrag?.kind !== "ring") ringRows = sectionRings(section.normal);
+    const pivot = scenePointOf(center);
+    const rows: GizmoRing[] = ringRows.map((row, i) => ({
+      direction: new THREE.Vector3(row.axis[0], row.axis[2], -row.axis[1]).transformDirection(previewShift.matrixWorld),
+      // A ring on a bed axis is that axis, in its colour; on a tilted plane it is the plane's own U or V (rule 2).
+      letter: row.letter ?? (i === 0 ? "U" : "V"),
+      color: row.letter === "X" ? colors.axisX : row.letter === "Y" ? colors.axisY : row.letter === "Z" ? colors.axisZ : colors.pose,
+      // A hot ring lights the Axis select, which reads Custom once the ring has tilted the plane.
+      lights: "#sectionAxis",
+    }));
+    const radius = reach() * 1.08;
+    const a = scenePointOf(model.min), b = scenePointOf(model.max);
+    const bounds: Bounds = { min: [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.min(a.z, b.z)], max: [Math.max(a.x, b.x), Math.max(a.y, b.y), Math.max(a.z, b.z)] };
+    const key = ["section", ...pivot.toArray().map((v) => v.toFixed(3)), radius.toFixed(3),
+      ...rows.map((row) => `${row.letter}:${row.color}:${row.direction.toArray().map((v) => v.toFixed(4)).join(",")}`)].join("|");
+    if (key !== ringsKey) {
+      ringsKey = key;
+      ringGroup.clear();
+      // One spec key for the part's centre: rings built again for the turned plane keep the wedge fading from the drag.
+      const spec = { key: `section|${pivot.toArray().map((v) => v.toFixed(3)).join(",")}`, pivot, radius, frame: "bed" as const, rings: rows, snapDeg: 15, readout: "delta" as const };
+      for (const mesh of rings.set(spec, bounds)) ringGroup.add(mesh);
+    }
+    rings.resize();
+  }
+
+  /**
+   * After a frame: the rings' grips and readout follow it, and an arrow drag's offset sits at the arrow's head. For a
+   * test, the hub and each grip, and the arrow's foot and head, in canvas pixels.
+   */
+  function paintSectionMarks() {
+    const rect = canvas.getBoundingClientRect();
+    const px = (v: THREE.Vector3): [number, number] => {
+      const p = v.clone().project(camera);
+      return [(p.x + 1) * rect.width / 2, (1 - p.y) * rect.height / 2];
+    };
+    const text = (p: [number, number]) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+    if (!rings || !ringGroup.children.length || !sectionRig.gizmo.visible) {
+      for (const key of ["ringHub", "ringGrips", "sectionArrow"] as const) delete canvas.dataset[key];
+      arrowReadout.hidden = true;
+      return;
+    }
+    rings.project(rect);
+    canvas.dataset.ringHub = text(px(ringGroup.children[0]!.position));
+    canvas.dataset.ringGrips = rings.grips().map((grip, i) => grip ? `${ringGroup.children[i]?.userData.axis ?? i}:${grip.x.toFixed(1)},${grip.y.toFixed(1)}` : "").filter(Boolean).join(" ");
+    const foot = sectionRig.gizmo.getWorldPosition(new THREE.Vector3());
+    const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(sectionRig.arrow.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    const head = px(foot.clone().addScaledVector(dir, sectionRig.arrow.scale.x * 0.9));
+    canvas.dataset.sectionArrow = `${text(px(foot))}:${text(head)}`;
+    if (sectionDrag?.kind === "arrow" && section) {
+      const offset = section.offset;
+      arrowReadout.textContent = `${offset >= 0 ? "+" : "−"}${Math.abs(offset).toFixed(1)} mm`;
+      arrowReadout.style.color = colors.amber;
+      const footPx = px(foot);
+      const away = Math.hypot(head[0] - footPx[0], head[1] - footPx[1]) || 1;
+      arrowReadout.style.left = `${head[0] + (head[0] - footPx[0]) / away * 34}px`;
+      arrowReadout.style.top = `${head[1] + (head[1] - footPx[1]) / away * 22}px`;
+      arrowReadout.hidden = false;
+    } else arrowReadout.hidden = true;
   }
 
   function placeSection() {
@@ -720,74 +824,111 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     requestRender();
   }
 
-  function emitSection(hud: string) {
+  function emitSection() {
     if (!section) return;
     sectionCb?.({
       normal: [section.normal[0], section.normal[1], section.normal[2]],
       offset: section.offset,
-    }, hud);
+    });
   }
 
-  function sectionPick(): SectionHit | null {
+  /** A ring's grip under the pointer, else the arrow (`raycaster` aimed there), else a ring's band. */
+  function sectionPick(x: number, y: number): SectionHit | null {
     if (!sectionRig.gizmo.visible) return null;
-    const hits = raycaster.intersectObjects(sectionRig.picks, false);
-    let ring: Axis | null = null;
-    let ringDist = Infinity;
-    for (const hit of hits) {
-      const kind = hit.object.userData.section as string | undefined;
-      // The arrow is drawn over the rings, so where they cross it takes the press.
-      if (kind === "arrow") return { kind: "arrow", distance: hit.distance };
-      if (kind === "ring" && hit.distance < ringDist) {
-        const axis = hit.object.userData.axis as Axis;
-        if (axis === "x" || axis === "y" || axis === "z") {
-          ring = axis;
-          ringDist = hit.distance;
-        }
-      }
-    }
-    return ring ? { kind: "ring", axis: ring, distance: ringDist } : null;
+    const live = rings && ringGroup.children.length ? rings : null;
+    const grip = live?.pick(x, y, "grip");
+    if (grip) return { kind: "ring", ring: grip, distance: 0 };
+    // The arrow is the smaller target: where a ring's band runs along it, it takes the press.
+    const arrow = raycaster.intersectObjects(sectionRig.picks, false)[0];
+    if (arrow) return { kind: "arrow", distance: arrow.distance };
+    const band = live?.pick(x, y, "band");
+    return band ? { kind: "ring", ring: band, distance: 0 } : null;
   }
 
-  function angleOn(axis: Axis): number | null {
-    if (!sectionRig.gizmo.visible) return null;
-    const originV = sectionRig.gizmo.getWorldPosition(new THREE.Vector3());
-    const dir = sceneAxis(axis);
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(dir, originV);
-    const hit = new THREE.Vector3();
-    if (!raycaster.ray.intersectPlane(plane, hit)) return null;
-    const v = new THREE.Vector3(hit.x - originV.x, -(hit.z - originV.z), hit.y - originV.y);
-    const ax = printAxis(axis);
-    const along = v.x * ax.x + v.y * ax.y + v.z * ax.z;
-    v.addScaledVector(ax, -along);
-    if (v.lengthSq() < 1e-8) return null;
-    const u = new THREE.Vector3();
-    if (Math.abs(ax.x) < 0.9) u.crossVectors(ax, new THREE.Vector3(1, 0, 0));
-    else u.crossVectors(ax, new THREE.Vector3(0, 1, 0));
-    u.normalize();
-    const w = new THREE.Vector3().crossVectors(ax, u);
-    return Math.atan2(v.dot(w), v.dot(u));
-  }
-
-  let gizmoHot: SectionHot = null;
-  function paintRings(active: SectionHot) {
-    if (active === gizmoHot) return;
-    gizmoHot = active;
-    for (const [axis, mat] of sectionRig.ringMats) {
-      mat.color.setHex(active === axis ? hexToThree(colors.gizmoHot) : ringHex(axis));
-    }
-    sectionRig.arrowMat.color.setHex(hexToThree(active === "arrow" ? colors.gizmoHot : colors.amber));
+  let arrowHot = false;
+  function paintArrow(hot: boolean) {
+    if (hot === arrowHot) return;
+    arrowHot = hot;
+    sectionRig.arrowMat.color.setHex(hexToThree(hot ? colors.gizmoHot : colors.amber));
     requestRender();
   }
 
-  function hotOf(hit: SectionHit | null): SectionHot {
-    if (!hit) return null;
-    return hit.kind === "arrow" ? "arrow" : hit.axis;
+  /**
+   * Send a ring drag's turn: the typed number if there is one, else the pointer's, snapped to 15° while Shift is held.
+   * The plane turns about the ring's axis through the part centre, from where the drag found it.
+   */
+  function emitRing(shift: boolean) {
+    const d = sectionDrag;
+    if (d?.kind !== "ring" || !rings) return;
+    rings.setSnapping(shift);
+    // Until a digit is typed ("-" or "." alone), the pointer still leads.
+    const typed = d.typed !== null && /\d/.test(d.typed) ? Number.parseFloat(d.typed) : null;
+    const exact = typed !== null && Number.isFinite(typed);
+    const target = exact ? rings.typedTurn(typed) : shift ? rings.snap(d.total) : d.total;
+    rings.update(target);
+    if (Math.abs(target - d.applied) < (exact || shift ? 1e-6 : 0.04)) return;
+    d.applied = target;
+    const next = aimSection(d.base, ringRows[d.index]!.axis, target * Math.PI / 180);
+    section = { normal: next.normal, offset: clampOffset(next.offset, reach()) };
+    placeSection();
+    emitSection();
   }
+
+  /**
+   * End a section drag by a key: Enter keeps it, Esc puts the plane back where the press found it. The button is
+   * still down, so the pointer stays captured until it is let go and the camera does not orbit.
+   */
+  function endSectionByKey(kept: boolean) {
+    const d = sectionDrag;
+    if (!d) return;
+    sectionDrag = null;
+    heldPointer = d.pointer;
+    if (d.kind === "ring") {
+      rings?.end(kept);
+      rings?.highlight(-1);
+    }
+    paintArrow(false);
+    if (!kept) {
+      section = { normal: [...d.base.normal], offset: d.base.offset };
+      placeSection();
+    }
+    emitSection();
+    requestRender();
+  }
+
+  /** While the plane is held: Esc puts it back. On a ring, Shift snaps at once, digits set the turn and Enter keeps it (D5). */
+  window.addEventListener("keydown", (ev) => {
+    const d = sectionDrag;
+    if (!d || ev.key === "Control" || ev.key === "Alt" || ev.key === "Meta") return;
+    if (d.kind === "arrow" && ev.key !== "Escape") return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (ev.key === "Escape") { endSectionByKey(false); return; }
+    if (d.kind !== "ring") return;
+    if (ev.key === "Shift") { if (!ev.repeat) emitRing(true); return; }
+    if (ev.key === "Enter") { emitRing(ev.shiftKey); endSectionByKey(true); return; }
+    let text = d.typed;
+    const char = typedAngleChar(ev);
+    if (char !== null) text = (text ?? "") + char;
+    else if (typedAngleMinus(ev)) text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
+    else if (ev.key === "Backspace" && text !== null) text = text.slice(0, -1) || null;
+    else return;
+    d.typed = text;
+    rings?.typed(text);
+    emitRing(ev.shiftKey);
+  }, true);
+  window.addEventListener("keyup", (ev) => {
+    if (sectionDrag?.kind === "ring" && ev.key === "Shift") emitRing(false);
+  }, true);
+  /** A drag ended by a key with the button still down: its pointer, until it is let go. */
+  let heldPointer: number | null = null;
 
   canvas.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0 || !model) return;
+    // One drag at a time: a second finger, or a press while a key-ended drag's button is still down, is not another.
+    if (heldPointer !== null || sectionDrag) return;
     pointerNdc(ev);
-    const sectionHit = sectionPick();
+    const sectionHit = sectionPick(ev.clientX, ev.clientY);
     const regionHit = planeSpec ? raycaster.intersectObjects(cutPicks, false)[0] : undefined;
     const takeSection = !!sectionHit && (!regionHit || sectionHit.distance <= regionHit.distance);
     if (takeSection && section && sectionHit) {
@@ -797,11 +938,15 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
         const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(sectionRig.arrow.getWorldQuaternion(new THREE.Quaternion())).normalize();
         const start = alongLine(origin, dir, raycaster.ray);
         if (start == null) return;
-        sectionDrag = { kind: "arrow", base, origin, dir, start };
+        sectionDrag = { kind: "arrow", base, origin, dir, start, pointer: ev.pointerId };
+        paintArrow(true);
       } else {
-        sectionDrag = { kind: "ring", axis: sectionHit.axis, last: angleOn(sectionHit.axis) ?? 0, total: 0, applied: 0, base };
+        const follow = rings?.follow(sectionHit.ring, ev.clientX, ev.clientY);
+        if (!follow || !rings) return;
+        const index = sectionHit.ring.userData.axis as number;
+        sectionDrag = { kind: "ring", index, follow, total: 0, applied: 0, typed: null, base, pointer: ev.pointerId };
+        rings.highlight(index, true);
       }
-      paintRings(hotOf(sectionHit));
       controls.enabled = false;
       canvas.setPointerCapture(ev.pointerId);
       canvas.style.cursor = "grabbing";
@@ -820,11 +965,13 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   canvas.addEventListener("pointermove", (ev) => {
     if (!model) return;
     if (!regionDrag && !sectionDrag) {
+      if (heldPointer !== null) return;
       pointerNdc(ev);
-      const sectionHit = sectionPick();
+      const sectionHit = sectionPick(ev.clientX, ev.clientY);
       const regionHot = !!planeSpec && raycaster.intersectObjects(cutPicks, false).length > 0;
+      if (rings && ringGroup.children.length) rings.highlight(sectionHit?.kind === "ring" ? sectionHit.ring.userData.axis as number : -1);
+      paintArrow(sectionHit?.kind === "arrow");
       canvas.style.cursor = sectionHit || regionHot ? "grab" : restCursor();
-      paintRings(hotOf(sectionHit));
       return;
     }
     canvas.style.cursor = "grabbing";
@@ -837,28 +984,12 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       if (Math.abs(offset - section.offset) < 0.05) return;
       section = { normal: section.normal, offset };
       placeSection();
-      emitSection(`Offset ${offset >= 0 ? "+" : ""}${offset.toFixed(1)} mm`);
+      emitSection();
       return;
     }
     if (sectionDrag?.kind === "ring" && section) {
-      const angle = angleOn(sectionDrag.axis);
-      if (angle == null) return;
-      let step = angle - sectionDrag.last;
-      while (step > Math.PI) step -= Math.PI * 2;
-      while (step < -Math.PI) step += Math.PI * 2;
-      sectionDrag.last = angle;
-      sectionDrag.total += step * (180 / Math.PI);
-      const target = snapStep(sectionDrag.total, ev.shiftKey, 15);
-      if (Math.abs(target - sectionDrag.applied) < 0.04) return;
-      sectionDrag.applied = target;
-      const axis = printAxis(sectionDrag.axis);
-      const next = aimSection(sectionDrag.base, [axis.x, axis.y, axis.z], target * Math.PI / 180);
-      section = { normal: next.normal, offset: clampOffset(next.offset, reach()) };
-      placeSection();
-      const sign = target >= 0 ? "+" : "";
-      emitSection(`${sectionDrag.axis.toUpperCase()} ${sign}${target.toFixed(0)}°`);
-      const rebased = angleOn(sectionDrag.axis);
-      if (rebased != null) sectionDrag.last = rebased;
+      sectionDrag.total = sectionDrag.follow(ev.clientX, ev.clientY);
+      emitRing(ev.shiftKey);
       return;
     }
     if (!planeSpec || !regionDrag) return;
@@ -878,19 +1009,52 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     placePlane();
     planeCb?.(at);
   });
-  const endDrag = () => {
+  const endDrag = (ev: PointerEvent) => {
+    if (heldPointer !== null && ev.pointerId === heldPointer) {
+      heldPointer = null;
+      controls.enabled = true;
+      if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
+      canvas.style.cursor = restCursor();
+      return;
+    }
     const spun = sectionDrag;
+    // Another pointer's release (a second finger) does not end this drag.
+    if (spun && ev.pointerId !== spun.pointer) return;
     regionDrag = false;
     sectionDrag = null;
     controls.enabled = true;
+    if (spun?.kind === "ring") {
+      rings?.end(ev.type === "pointerup");
+      rings?.highlight(-1);
+    }
     canvas.style.cursor = restCursor();
-    paintRings(null);
-    if (spun) emitSection("");
+    paintArrow(false);
+    // A pointer the system took away puts the plane back, as Esc does.
+    if (spun && ev.type !== "pointerup") {
+      section = { normal: [...spun.base.normal], offset: spun.base.offset };
+      placeSection();
+    }
+    if (spun) emitSection();
+    requestRender();
   };
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
+  // Capture lost under a drag (a window switch, a pen out of range): put back, as a cancelled pointer is.
+  canvas.addEventListener("lostpointercapture", (ev) => {
+    if (heldPointer === ev.pointerId) {
+      heldPointer = null;
+      controls.enabled = true;
+      return;
+    }
+    if (sectionDrag?.pointer === ev.pointerId) endDrag(ev);
+  });
   canvas.addEventListener("pointerleave", (ev) => {
-    if (!regionDrag && !sectionDrag) canvas.style.cursor = restCursor();
+    if (!regionDrag && !sectionDrag && heldPointer === null) {
+      // Leaving the view lets go of the hover, as in Prepare and Pose.
+      if (rings && ringGroup.children.length) rings.highlight(-1);
+      paintArrow(false);
+      canvas.style.cursor = restCursor();
+    }
     emitPick("leave", ev);
   });
 
@@ -961,6 +1125,11 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     const clear = renderer.getClearColor(new THREE.Color());
     const clearAlpha = renderer.getClearAlpha();
     const aspectBefore = camera.aspect;
+    // A thumbnail is of the print: the aim rings and the arrow stay out of it.
+    const ringsShown = ringGroup.visible;
+    const arrowShown = sectionRig.gizmo.visible;
+    ringGroup.visible = false;
+    sectionRig.gizmo.visible = false;
     try {
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
@@ -983,6 +1152,8 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     } catch {
       return null;
     } finally {
+      ringGroup.visible = ringsShown;
+      sectionRig.gizmo.visible = arrowShown;
       camera.aspect = aspectBefore;
       camera.updateProjectionMatrix();
       renderer.setRenderTarget(previous);
@@ -1134,9 +1305,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       (sectionRig.sheet.material as THREE.MeshBasicMaterial).color.setHex(hexToThree(colors.sheet));
       const sheetEdge = sectionRig.sheet.children[0] as THREE.LineLoop;
       (sheetEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.sheet));
-      for (const [axis, mat] of sectionRig.ringMats) {
-        mat.color.setHex(hexToThree(axis === "x" ? colors.axisX : axis === "y" ? colors.axisY : colors.axisZ));
-      }
+      ringsKey = "";
       (bedEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.teal));
       (playLine.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.amber));
       (volume.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.teal));
@@ -1639,13 +1808,23 @@ function pathMaterial(
   return material;
 }
 
-type Axis = "x" | "y" | "z";
-type SectionHit = { kind: "ring"; axis: Axis; distance: number } | { kind: "arrow"; distance: number };
+type SectionHit = { kind: "ring"; ring: THREE.Object3D; distance: number } | { kind: "arrow"; distance: number };
 type SectionDrag =
-  | { kind: "ring"; axis: Axis; last: number; total: number; applied: number; base: SectionSpec }
-  | { kind: "arrow"; base: SectionSpec; origin: THREE.Vector3; dir: THREE.Vector3; start: number }
+  | {
+    kind: "ring";
+    /** The ring, in the gizmo's order. */
+    index: number;
+    /** The drag's total turn, in degrees, for a page point (the shared gizmo's `follow`). */
+    follow: (x: number, y: number) => number;
+    total: number;
+    applied: number;
+    /** Digits typed during the drag (D5), or null. */
+    typed: string | null;
+    base: SectionSpec;
+    pointer: number;
+  }
+  | { kind: "arrow"; base: SectionSpec; origin: THREE.Vector3; dir: THREE.Vector3; start: number; pointer: number }
   | null;
-type SectionHot = Axis | "arrow" | null;
 
 /** Scene millimetres along the line `origin + t·dir` to where the ray passes closest; null when the ray runs along it. */
 function alongLine(origin: THREE.Vector3, dir: THREE.Vector3, ray: THREE.Ray): number | null {
@@ -1654,12 +1833,6 @@ function alongLine(origin: THREE.Vector3, dir: THREE.Vector3, ray: THREE.Ray): n
   const denom = 1 - b * b;
   if (denom < 1e-6) return null;
   return (b * ray.direction.dot(w) - dir.dot(w)) / denom;
-}
-
-function ringHex(axis: Axis): number {
-  const colors = themeColors();
-  const hex = axis === "x" ? colors.axisX : axis === "y" ? colors.axisY : colors.axisZ;
-  return hexToThree(hex);
 }
 
 function sameSection(a: SectionSpec | null, b: SectionSpec | null) {
@@ -1681,23 +1854,6 @@ function applyPlateOpacity(mat: THREE.MeshBasicMaterial, mesh: THREE.Object3D, o
   }
   mat.opacity = o;
   mesh.visible = o > 0.004;
-}
-
-function sceneAxis(axis: Axis) {
-  if (axis === "x") return new THREE.Vector3(1, 0, 0);
-  if (axis === "y") return new THREE.Vector3(0, 0, -1);
-  return new THREE.Vector3(0, 1, 0);
-}
-
-function printAxis(axis: Axis) {
-  if (axis === "x") return new THREE.Vector3(1, 0, 0);
-  if (axis === "y") return new THREE.Vector3(0, 1, 0);
-  return new THREE.Vector3(0, 0, 1);
-}
-
-function orientRing(mesh: THREE.Mesh, axis: Axis) {
-  if (axis === "x") mesh.rotation.y = Math.PI / 2;
-  else if (axis === "z") mesh.rotation.x = Math.PI / 2;
 }
 
 function buildSectionRig() {
@@ -1739,32 +1895,13 @@ function buildSectionRig() {
   arrowPick.frustumCulled = false;
   arrowPick.userData.section = "arrow";
   arrow.add(arrowPick);
+  // The arrow stands on the plane: `gizmo` follows the plane's anchor in the scene, `arrow` points along its normal.
   const gizmo = new THREE.Group();
   gizmo.visible = false;
-  const rings = new THREE.Group();
-  const ringMats = new Map<Axis, THREE.MeshBasicMaterial>();
   const picks: THREE.Object3D[] = [arrowPick];
-  const ringGeo = new THREE.TorusGeometry(1, 0.046, 10, 64);
-  const pickGeo = new THREE.TorusGeometry(1, 0.11, 8, 24);
-  for (const axis of ["x", "y", "z"] as const) {
-    const mat = new THREE.MeshBasicMaterial({ color: ringHex(axis), depthTest: false, transparent: true, opacity: 0.95, toneMapped: false });
-    const show = new THREE.Mesh(ringGeo, mat);
-    const pick = new THREE.Mesh(pickGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
-    orientRing(show, axis);
-    orientRing(pick, axis);
-    show.renderOrder = 6;
-    show.frustumCulled = false;
-    show.raycast = () => undefined;
-    pick.frustumCulled = false;
-    pick.userData.section = "ring";
-    pick.userData.axis = axis;
-    rings.add(show, pick);
-    picks.push(pick);
-    ringMats.set(axis, mat);
-  }
   root.add(sheet);
-  gizmo.add(arrow, rings);
-  return { root, gizmo, sheet, arrow, arrowMat, rings, ringMats, picks };
+  gizmo.add(arrow);
+  return { root, gizmo, sheet, arrow, arrowMat, picks };
 }
 
 /** How far the highlight sits outside a limb's mean radius, so it wraps the printed ribbon. */
