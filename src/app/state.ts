@@ -320,7 +320,6 @@ export const state = {
   sectionOn: false,
   sectionNormal: [0, 0, 1] as Vec3,
   sectionOffset: 0,
-  sectionHud: "",
   /** Kept across setting and pose changes; the engine replays them and flags the ones that no longer match. */
   supportEdits: [] as EditEntry[],
   /** The selected object's enforce and block disks, in its source frame. Sent with every slice. */

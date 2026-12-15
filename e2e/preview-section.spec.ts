@@ -13,6 +13,7 @@ import {
   layerCut,
   printToScene,
   sectionReach,
+  sectionRings,
   threeClip,
   type SectionSpec,
   type Vec3,
@@ -41,6 +42,24 @@ test("aiming keeps the distance from the part center", () => {
   expect(keepsPoint([10, 16, 30], center, aimed)).toBe(true);
   expect(keepsPoint([10, 25, 30], center, aimed)).toBe(true);
   expect(keepsPoint([10, 10, 30], center, aimed)).toBe(false);
+});
+
+test("the aim rings turn the plane about its own in-plane axes: bed axes where it is square, U and V where it is tilted", () => {
+  const letters = (normal: Vec3) => sectionRings(normal).map((ring) => ring.letter);
+  expect(letters([0, 0, 1])).toEqual(["X", "Y"]);
+  expect(letters([0, 0, -1])).toEqual(["X", "Y"]);
+  expect(letters([1, 0, 0])).toEqual(["Y", "Z"]);
+  expect(letters([0, 1, 0])).toEqual(["X", "Z"]);
+  // Square to Z, each ring is its bed axis pointing the positive way.
+  expect(sectionRings([0, 0, 1]).map((ring) => ring.axis)).toEqual([[1, 0, 0], [0, 1, 0]]);
+  // Turned 30° about X, X is still in the plane; the other ring lies on no bed axis.
+  const tilted = aimSection({ normal: [0, 0, 1], offset: 0 }, [1, 0, 0], Math.PI / 6);
+  const [u, v] = sectionRings(tilted.normal);
+  expect(u.letter).toBe("X");
+  expect(v.letter).toBeNull();
+  // Both rings lie in the plane and square to each other.
+  for (const ring of [u, v]) expect(Math.abs(ring.axis[0] * tilted.normal[0] + ring.axis[1] * tilted.normal[1] + ring.axis[2] * tilted.normal[2])).toBeLessThan(1e-9);
+  expect(Math.abs(u.axis[0] * v.axis[0] + u.axis[1] * v.axis[1] + u.axis[2] * v.axis[2])).toBeLessThan(1e-9);
 });
 
 test("three.js clip distance matches the print-space keep test", () => {
@@ -115,14 +134,14 @@ test("section controls are Preview chrome, and bed opacity is a rail flyout", as
   await expect(page.locator("#sectionOn")).toBeChecked();
   await expect(page.locator("#sectionOffset")).toBeVisible();
   await expect(page.locator("#sectionFlip")).toBeVisible();
-  await expect(page.locator("#sectionReadout")).toBeHidden();
+  await expect(page.locator("#sectionReadout"), "no corner chip: a turn reads at its grip").toHaveCount(0);
   await page.locator("#sectionOffset").evaluate((el) => {
     const input = el as HTMLInputElement;
     input.value = "0";
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await expect.poll(async () => Math.abs(await sectionOffsetOf(page))).toBeLessThan(0.05);
-  await expect(page.locator("#sectionReadout")).toBeHidden();
+  await expect(page.locator("#sectionReadout")).toHaveCount(0);
   await previewStill(page);
   fs.mkdirSync(out, { recursive: true });
   await page.locator("#view3d").screenshot({ path: path.join(out, "section-plus-z.png") });
@@ -132,7 +151,7 @@ test("section controls are Preview chrome, and bed opacity is a rail flyout", as
   await page.locator("#view3d").screenshot({ path: path.join(out, "section-off.png") });
   await page.locator('#toolRail [data-tool="section"]').click();
   await page.locator("#sectionFlip").click();
-  await expect(page.locator("#sectionReadout")).toBeHidden();
+  await expect(page.locator("#sectionReadout")).toHaveCount(0);
   await page.locator("#bedOpacity").evaluate((el) => {
     const input = el as HTMLInputElement;
     input.value = "0";
@@ -277,9 +296,10 @@ test("section plane clips 3D beads, travels, and the solid ghost", async ({ page
   await setOffset(page, "0");
   const ghostHalf = await colorBuckets(page, "ghost-half");
   const beforeDrag = await sectionOffsetOf(page);
+  // A drag off the part and its rings orbits the view.
   const box = (await page.locator("#view3d").boundingBox())!;
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
+  const x = box.x + box.width * 0.85;
+  const y = box.y + box.height * 0.3;
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x, y + 48, { steps: 8 });
@@ -314,6 +334,8 @@ test("section plane clips 3D beads, travels, and the solid ghost", async ({ page
   const beadsHalf = await colorBuckets(page, "beads-half");
   // Before a slice the view is blurred, which washes the rings out.
   const rings = await ringAnchor(page);
+  const hub = ((await page.locator("#view3d").getAttribute("data-ring-hub")) ?? "").split(",").map(Number);
+  const view = (await page.locator("#view3d").boundingBox())!;
   await setOffset(page, "min");
   const beadsCut = await colorBuckets(page, "beads-cut");
 
@@ -321,7 +343,9 @@ test("section plane clips 3D beads, travels, and the solid ghost", async ({ page
   expect(ghostHalf.lime).toBeGreaterThan(ghostFull.lime * 0.15);
   expect(ghostHalf.lime).toBeLessThan(ghostFull.lime * 0.75);
   expect(rings.n).toBeGreaterThan(200);
-  expect(rings.x).toBeLessThan(0.34);
+  // The rings sit on the part centre (docs/plan-rotation-gizmo.md D1), no longer parked at the left edge.
+  expect(Math.abs(rings.x - hub[0]! / view.width), "the rings are drawn round their hub").toBeLessThan(0.1);
+  expect(hub[0]! / view.width, "the hub is on the part, not the left edge").toBeGreaterThan(0.34);
   expect(Math.abs(afterDrag - beforeDrag)).toBeLessThan(0.2);
   expect(ghostCut.lime).toBeLessThan(ghostFull.lime * 0.05);
   expect(beadsFull.pigment).toBeGreaterThan(4000);

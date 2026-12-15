@@ -67,6 +67,39 @@ export function anchor(center: Vec3, spec: SectionSpec): Vec3 {
   ];
 }
 
+/** A section aim ring: an axis in the plane, and the bed axis it lies on, if it lies on one. */
+export interface SectionRing {
+  axis: Vec3;
+  letter: "X" | "Y" | "Z" | null;
+}
+
+/**
+ * The plane's two in-plane axes, which its aim rings turn it about (docs/plan-rotation-gizmo.md D6), in print space.
+ * The first is the bed axis that lies most in the plane, the second the normal crossed with it; each points its largest
+ * part the positive way, so a ring on a bed axis turns as that axis's own does. A plane square to Z has X and Y.
+ */
+export function sectionRings(normal: Vec3): [SectionRing, SectionRing] {
+  const n = normalize(normal);
+  const bed: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  let most = 0;
+  for (let i = 1; i < 3; i += 1) if (Math.abs(n[i]!) < Math.abs(n[most]!) - 1e-9) most = i;
+  const along = n[most]!;
+  const u = positive(normalize([bed[most]![0] - along * n[0], bed[most]![1] - along * n[1], bed[most]![2] - along * n[2]]));
+  const v = positive(normalize([n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]]));
+  const ring = (axis: Vec3): SectionRing => {
+    const on = axis.findIndex((part) => Math.abs(part) > 0.9999);
+    return { axis, letter: on < 0 ? null : (["X", "Y", "Z"] as const)[on]! };
+  };
+  return [ring(u), ring(v)];
+}
+
+/** `v`, or its opposite, so that its largest part is positive. */
+function positive(v: Vec3): Vec3 {
+  let big = 0;
+  for (let i = 1; i < 3; i += 1) if (Math.abs(v[i]!) > Math.abs(v[big]!) + 1e-9) big = i;
+  return v[big]! < 0 ? [-v[0], -v[1], -v[2]] : v;
+}
+
 /** Rotate the normal. Offset stays put, so the plane keeps its distance from the part center. */
 export function aimSection(spec: SectionSpec, axis: Vec3, deltaRad: number): SectionSpec {
   return { normal: normalize(rotateAround(spec.normal, axis, deltaRad)), offset: spec.offset };

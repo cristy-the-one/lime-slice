@@ -11,16 +11,23 @@ const out = path.resolve("test-results/preview-section-arrow");
 
 const AMBER: [number, number, number] = [0xf5, 0xa5, 0x24];
 const HOT: [number, number, number] = [0xff, 0xff, 0xff];
-const RINGS: [number, number, number][] = [[0xe8, 0x5d, 0x4c], [0x8f, 0xce, 0x6a], [0x6a, 0xa7, 0xff]];
 
-type Gizmo = { ringX: number; ringY: number; amber: number; amberX: number; amberY: number; hot: number };
+type Gizmo = { foot: [number, number]; head: [number, number]; amber: number; hot: number };
 
-/** The parked aim gizmo on the left of the 3D view: the rings' centre, and the arrow's amber and hot pixels near it. CSS px in the view. */
+/**
+ * The section arrow, which stands on the plane where it passes closest to the part centre: its foot and head from the
+ * view's test data, in page px, and its amber and hot pixels on screen around it.
+ */
 async function gizmo(page: Page, name = ""): Promise<Gizmo> {
-  const png = name
-    ? await page.locator("#view3d").screenshot({ path: path.join(out, `${name}.png`) })
-    : await page.locator("#view3d").screenshot();
-  return page.evaluate(async ({ data, amber, hot, rings }) => {
+  const view = page.locator("#view3d");
+  await expect(view).toHaveAttribute("data-section-arrow", /:/);
+  const box = (await view.boundingBox())!;
+  const [foot, head] = ((await view.getAttribute("data-section-arrow")) ?? "").split(":").map((p) => {
+    const [x, y] = p.split(",").map(Number);
+    return [x!, y!] as [number, number];
+  }) as [[number, number], [number, number]];
+  const png = name ? await view.screenshot({ path: path.join(out, `${name}.png`) }) : await view.screenshot();
+  const counts = await page.evaluate(async ({ data, amber, hot, foot, head }) => {
     const img = new Image();
     img.src = `data:image/png;base64,${data}`;
     await img.decode();
@@ -32,27 +39,23 @@ async function gizmo(page: Page, name = ""): Promise<Gizmo> {
     const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     const near = (i: number, c: number[], tol: number) =>
       Math.abs(px[i] - c[0]) + Math.abs(px[i + 1] - c[1]) + Math.abs(px[i + 2] - c[2]) < tol;
-    const left = Math.floor(canvas.width * 0.34);
-    let rn = 0, rx = 0, ry = 0;
-    for (let y = 0; y < canvas.height; y++) {
-      for (let x = 0; x < left; x++) {
+    // Within a few pixels of the shaft from the foot to the head.
+    const dx = head[0] - foot[0], dy = head[1] - foot[1];
+    const len = Math.hypot(dx, dy) || 1;
+    let an = 0, hn = 0;
+    for (let y = Math.max(0, Math.floor(Math.min(foot[1], head[1]) - 16)); y < Math.min(canvas.height, Math.max(foot[1], head[1]) + 16); y++) {
+      for (let x = Math.max(0, Math.floor(Math.min(foot[0], head[0]) - 16)); x < Math.min(canvas.width, Math.max(foot[0], head[0]) + 16); x++) {
+        const t = ((x - foot[0]) * dx + (y - foot[1]) * dy) / (len * len);
+        const off = Math.abs((x - foot[0]) * dy - (y - foot[1]) * dx) / len;
+        if (t < 0.15 || t > 1.05 || off > 12) continue;
         const i = (y * canvas.width + x) * 4;
-        if (rings.some((c) => near(i, c, 50))) { rn++; rx += x; ry += y; }
-      }
-    }
-    const ringX = rn ? rx / rn : 0;
-    const ringY = rn ? ry / rn : 0;
-    let an = 0, ax = 0, ay = 0, hn = 0;
-    const reach = 150;
-    for (let y = Math.max(0, Math.floor(ringY - reach)); y < Math.min(canvas.height, ringY + reach); y++) {
-      for (let x = Math.max(0, Math.floor(ringX - reach)); x < Math.min(canvas.width, ringX + reach); x++) {
-        const i = (y * canvas.width + x) * 4;
-        if (near(i, amber, 60)) { an++; ax += x; ay += y; }
+        if (near(i, amber, 60)) an++;
         if (near(i, hot, 24)) hn++;
       }
     }
-    return { ringX, ringY, amber: an, amberX: an ? ax / an : 0, amberY: an ? ay / an : 0, hot: hn };
-  }, { data: png.toString("base64"), amber: AMBER, hot: HOT, rings: RINGS });
+    return { amber: an, hot: hn };
+  }, { data: png.toString("base64"), amber: AMBER, hot: HOT, foot, head });
+  return { foot: [box.x + foot[0], box.y + foot[1]], head: [box.x + head[0], box.y + head[1]], ...counts };
 }
 
 async function offsetOf(page: Page) {
@@ -97,15 +100,22 @@ async function openSection(page: Page, belt: boolean) {
 
 for (const belt of [false, true]) {
   const name = belt ? "ir3" : "flat";
-  test(`the clip plane's arrow lights on hover and its drag moves the plane (${name})`, async ({ page }) => {
+  test(`the clip plane's arrow stands on the plane, lights on hover, and its drag moves the plane (${name})`, async ({ page }) => {
     fs.mkdirSync(out, { recursive: true });
     const logs = await openSection(page, belt);
-    const box = (await page.locator("#view3d").boundingBox())!;
     const rest = await gizmo(page, `${name}-rest`);
-    expect(rest.amber, "the arrow is drawn amber beside the rings").toBeGreaterThan(80);
-    // The arrow starts at the rings' centre and points along the normal: grab it halfway out.
-    const grabX = box.x + (rest.ringX + rest.amberX) / 2 + (rest.amberX - rest.ringX) * 0.4;
-    const grabY = box.y + (rest.ringY + rest.amberY) / 2 + (rest.amberY - rest.ringY) * 0.4;
+    expect(rest.amber, "the arrow is drawn amber").toBeGreaterThan(80);
+    // On a plane through the part centre the arrow springs from the rings' hub (docs/plan-rotation-gizmo.md D1).
+    const hub = ((await page.locator("#view3d").getAttribute("data-ring-hub")) ?? "").split(",").map(Number);
+    const box = (await page.locator("#view3d").boundingBox())!;
+    expect(Math.hypot(box.x + hub[0]! - rest.foot[0], box.y + hub[1]! - rest.foot[1]), "the arrow's foot is on the hub").toBeLessThan(3);
+    const along = { x: rest.head[0] - rest.foot[0], y: rest.head[1] - rest.foot[1] };
+    const length = Math.hypot(along.x, along.y);
+    const ux = along.x / length;
+    const uy = along.y / length;
+    // Grab it most of the way out, clear of the hub's glyph.
+    const grabX = rest.foot[0] + along.x * 0.65;
+    const grabY = rest.foot[1] + along.y * 0.65;
     await page.mouse.move(grabX, grabY, { steps: 4 });
     await expect(page.locator("#view3d")).toHaveCSS("cursor", "grab");
     await previewStill(page);
@@ -116,27 +126,30 @@ for (const belt of [false, true]) {
     await expect(page.locator("#view3d")).toHaveCSS("cursor", "grab");
 
     const before = await offsetOf(page);
-    const along = { x: rest.amberX - rest.ringX, y: rest.amberY - rest.ringY };
-    const length = Math.hypot(along.x, along.y);
-    const ux = along.x / length;
-    const uy = along.y / length;
+    const readout = page.locator("#pane3d .ring-readout").last();
     await page.mouse.down();
     await page.mouse.move(grabX - ux * 60, grabY - uy * 60, { steps: 10 });
-    const during = await gizmo(page, `${name}-drag`);
+    // The offset reads at the arrow's head while it moves; there is no corner chip.
+    await expect(readout).toBeVisible();
+    await expect(readout).toHaveText(/^[+−]\d+\.\d mm$/);
+    await page.screenshot({ path: path.join(out, `${name}-page-drag.png`) });
     await page.mouse.up();
+    await expect(readout).toBeHidden();
     await expect.poll(() => offsetOf(page), { message: "dragging the arrow back lowers the plane" }).toBeLessThan(before - 1);
     const lowered = await offsetOf(page);
-    expect(lowered, "dragging the arrow back lowers the plane").toBeLessThan(before - 1);
-    expect(during.hot).toBeGreaterThan(rest.hot + 60);
 
-    // The gizmo stays parked at the edge while the plane moves, so the next grab is in the same place.
-    await page.mouse.move(grabX, grabY, { steps: 4 });
+    // The arrow moved with the plane: the next grab is where it stands now.
+    await page.mouse.move(1430, 990);
+    await previewStill(page);
+    const moved = await gizmo(page);
+    expect(Math.hypot(moved.foot[0] - rest.foot[0], moved.foot[1] - rest.foot[1]), "the arrow's foot moved with the plane").toBeGreaterThan(5);
+    const nextX = moved.foot[0] + (moved.head[0] - moved.foot[0]) * 0.65;
+    const nextY = moved.foot[1] + (moved.head[1] - moved.foot[1]) * 0.65;
+    await page.mouse.move(nextX, nextY, { steps: 4 });
     await page.mouse.down();
-    await page.mouse.move(grabX + ux * 30, grabY + uy * 30, { steps: 10 });
+    await page.mouse.move(nextX + ux * 30, nextY + uy * 30, { steps: 10 });
     await page.mouse.up();
     await expect.poll(() => offsetOf(page), { message: "dragging the arrow out raises the plane" }).toBeGreaterThan(lowered + 1);
-    const raised = await offsetOf(page);
-    expect(raised, "dragging the arrow out raises the plane").toBeGreaterThan(lowered + 1);
     await page.mouse.move(1430, 990);
     await previewStill(page);
     const after = await gizmo(page, `${name}-after`);

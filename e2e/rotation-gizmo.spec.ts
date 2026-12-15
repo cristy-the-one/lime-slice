@@ -5,7 +5,8 @@ import { linkInPose } from "./link-in-pose";
 import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import type { Member } from "../src/assembly.ts";
 import type { Affine } from "../src/model-space.ts";
-import { settled } from "./settle";
+import { previewStill, settled } from "./settle";
+import { serveSliceJob } from "./serve-job";
 
 /**
  * The one rotation gizmo (docs/plan-rotation-gizmo.md, section 10): for each use, its letters, its ring colours by pixel,
@@ -1206,5 +1207,116 @@ test.describe("Model rings", () => {
     await page.keyboard.up("Shift");
     await expect.poll(() => value(page, "modelTiltA")).toBe(30);
     await expect(page.locator("#modelUndo")).toBeDisabled();
+  });
+});
+
+test.describe("Preview Section", () => {
+  const view = (page: Page) => page.locator("#view3d");
+  const layer = (page: Page) => page.locator("#pane3d .rotation-gizmo").first();
+  const readout = (page: Page) => layer(page).locator(".ring-readout");
+  const badges = (page: Page) => layer(page).locator(".ring-badge:visible");
+  const sliced = JSON.parse(fs.readFileSync("e2e/fixtures/cube-speed.json", "utf8"));
+
+  /** The sliced cube in Preview's 3D view, dark theme, with Section on: a plane through its centre, square to Z. */
+  async function opened(page: Page) {
+    await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
+    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+    await serveSliceJob(page, sliced);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto("/");
+    await autoSliceOff(page);
+    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
+    await expect(page.locator("#objectList .obj").first()).toBeVisible();
+    await page.locator("#slice").click();
+    await expect(page.locator("#estimate")).toContainText("g");
+    await page.getByRole("tab", { name: "Preview", exact: true }).click();
+    await page.getByRole("button", { name: "3D", exact: true }).click();
+    await expect(view(page)).toHaveAttribute("data-preview-token", "");
+    await page.locator('#toolRail [data-tool="section"]').click();
+    await expect(page.locator("#sectionAxis")).toHaveValue("z");
+    await page.mouse.move(1430, 990);
+    await previewStill(page);
+  }
+  /** Ring `index`'s grip, in page pixels. */
+  async function grip(page: Page, index: number): Promise<[number, number]> {
+    await expect(view(page)).toHaveAttribute("data-ring-grips", new RegExp(`(^| )${index}:`));
+    const box = (await view(page).boundingBox())!;
+    const entry = ((await view(page).getAttribute("data-ring-grips")) ?? "").split(" ").find((one) => one.startsWith(`${index}:`))!;
+    const [x, y] = numbers(entry.slice(entry.indexOf(":") + 1));
+    return [box.x + x, box.y + y];
+  }
+  /** Ring `index`'s point 33.75° on from its grip, in page pixels. */
+  async function along(page: Page, index: number): Promise<[number, number]> {
+    return numbers((await layer(page).getAttribute("data-ring-points"))!.split(" ")[index]!.slice(2));
+  }
+  /** Press ring `index`'s grip and drag to its point 33.75° on. */
+  async function turn(page: Page, index: number) {
+    const from = await grip(page, index);
+    const to = await along(page, index);
+    await page.mouse.move(...from);
+    await expect(view(page)).toHaveAttribute("data-turn-hover", String(index));
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i += 1) await page.mouse.move(from[0] + ((to[0] - from[0]) * i) / 8, from[1] + ((to[1] - from[1]) * i) / 8);
+  }
+  const normal = async (page: Page) => page.locator("#sectionAxis").inputValue();
+
+  test("two rings on the part centre about the plane's own axes: X and Y for a plane square to Z, in their colours, under the bed glyph", async ({ page }) => {
+    await opened(page);
+    await expect(badges(page)).toHaveText(["X", "Y"]);
+    await expect(layer(page)).toHaveAttribute("data-frame", "bed");
+    await glyphReadable(page, "#pane3d");
+    // The plane passes through the part centre, so the arrow springs from the hub.
+    const box = (await view(page).boundingBox())!;
+    const hub = numbers(await view(page).getAttribute("data-ring-hub"));
+    const foot = numbers(((await view(page).getAttribute("data-section-arrow")) ?? "").split(":")[0]);
+    expect(Math.hypot(hub[0] - foot[0], hub[1] - foot[1])).toBeLessThan(3);
+    expect(hub[0] / box.width, "on the part, not parked at the left edge").toBeGreaterThan(0.34);
+    // Each ring in its axis's colour, by pixel, and no corner chip.
+    const points = (await layer(page).getAttribute("data-ring-points"))!.split(" ").map((entry) => numbers(entry.slice(2)));
+    for (const [i, axis] of ["x", "y"].entries()) {
+      const hex = await cssVar(page, `--axis-${axis}`);
+      expect(await hueCount(page, points[i]!, hex), `ring ${axis} shows ${hex}`).toBeGreaterThanOrEqual(3);
+    }
+    await expect(page.locator("#sectionReadout")).toHaveCount(0);
+  });
+
+  test("a drag reads out at the grip, Shift snaps it to 15° with ticks, and Esc puts the plane back", async ({ page }) => {
+    await opened(page);
+    await turn(page, 0);
+    await expect(readout(page)).toHaveText(/^X \+3[2-5](\.\d)?°$/);
+    await expect.poll(() => normal(page), { message: "the plane tilts with the drag" }).toBe("custom");
+    await page.keyboard.down("Shift");
+    await expect(readout(page)).toHaveText("X +30°");
+    await expect(layer(page)).toHaveAttribute("data-ticks", "24");
+    // Esc puts the plane back square to Z, with the button still down: the camera does not orbit.
+    await page.keyboard.press("Escape");
+    await expect(readout(page)).toBeHidden();
+    await expect.poll(() => normal(page)).toBe("z");
+    const box = (await view(page).boundingBox())!;
+    await page.mouse.move(box.x + 40, box.y + 40, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect.poll(() => normal(page), { message: "nor did the moves after Esc" }).toBe("z");
+  });
+
+  test("digits typed during a drag set the turn and Enter keeps it; the tilted plane's other ring is its own V, in the joint colour", async ({ page }) => {
+    await opened(page);
+    await turn(page, 0);
+    await page.keyboard.type("30");
+    await expect(readout(page)).toHaveText("X +30°");
+    await expect(readout(page)).toHaveClass(/is-typing/);
+    await page.keyboard.press("Enter");
+    await expect(readout(page)).toBeHidden();
+    await page.mouse.up();
+    await expect.poll(() => normal(page)).toBe("custom");
+    // Turned about X, X is still in the plane; the other ring lies on no bed axis.
+    await page.mouse.move(1430, 990);
+    await previewStill(page);
+    await expect(badges(page)).toHaveText(["X", "V"]);
+    const pose = await page.evaluate(() => { const probe = document.createElement("span"); probe.style.color = "var(--pose)"; document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; });
+    await expect(badges(page).nth(1)).toHaveCSS("color", pose);
+    // The Axis select squares it again, and the rings follow.
+    await page.locator("#sectionAxis").selectOption("z");
+    await expect(badges(page)).toHaveText(["X", "Y"]);
   });
 });
