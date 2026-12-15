@@ -12,7 +12,7 @@
 import * as THREE from "three";
 import { rotationGizmo, type GizmoRing, type GizmoSpec } from "../rotation-gizmo";
 import { type DragHandle, type FinePointer, moveFine, startFine, wrapDegrees } from "../model-drag";
-import { typedAngleChar, wrapTurn } from "../gizmo-math";
+import { typedAngleChar, typedAngleMinus, wrapTurn } from "../gizmo-math";
 import type { Bounds } from "../mesh-place";
 import type { ViewCtx } from "./ctx";
 
@@ -83,7 +83,10 @@ export function installRings(ctx: ViewCtx): void {
   }, true);
   // The system took the pointer away (a window switch, a pen out of range): the drag is put back, as Esc puts it.
   canvas.addEventListener("lostpointercapture", (ev) => {
-    if (held === ev.pointerId) held = null;
+    if (held === ev.pointerId) {
+      held = null;
+      release(ev.pointerId);
+    }
     if (drag?.pointerId !== ev.pointerId) return;
     if (drag.follow) finish(false, true);
     else {
@@ -98,8 +101,13 @@ export function installRings(ctx: ViewCtx): void {
 
   function setRingHandles(next: DragHandle[]) {
     ctx.ringHandles = next;
-    // A tool that closed under a drag takes its rings with it: the drag is over, and the release waits.
-    if (drag && !next.some((handle) => idOf(handle) === idOf(drag!.handle))) abandon(drag);
+    // A tool that closed under a drag takes its rings with it: the drag is over, put back as Esc puts it (so the tool
+    // forgets the gesture it was holding), and the release waits.
+    if (drag && !next.some((handle) => idOf(handle) === idOf(drag!.handle))) {
+      const d = drag;
+      abandon(d);
+      if (d.moved) ctx.handleCb({ handle: d.handle, values: [d.start], phase: "cancel" });
+    }
     syncRings();
   }
 
@@ -202,10 +210,13 @@ export function installRings(ctx: ViewCtx): void {
     if (index < 0) ctx.paintHandles();
   }
 
-  /** The ring under the page point: its grip first, then its band where no other handle is (`overHandle`). */
+  /** The section and stress arrows are controls of their own: a ring's band gives way to them as to a handle. */
+  const overArrow = (x: number, y: number) => ctx.stressArrowHit(x, y) || ctx.sectionHit(x, y);
+
+  /** The ring under the page point: its grip first, then its band where no other handle is (`overHandle`) or arrow. */
   function ringAt(x: number, y: number, overHandle: () => boolean): THREE.Object3D | undefined {
     if (!group.children.length) return undefined;
-    return rings.pick(x, y, "grip") ?? (overHandle() ? undefined : rings.pick(x, y, "band"));
+    return rings.pick(x, y, "grip") ?? (overHandle() || overArrow(x, y) ? undefined : rings.pick(x, y, "band"));
   }
 
   function ringHover(ev: PointerEvent | null, overHandle = false): boolean {
@@ -223,7 +234,7 @@ export function installRings(ctx: ViewCtx): void {
   function ringPress(ev: PointerEvent): boolean {
     if (ev.button !== 0 || drag || held !== null || !group.children.length) return false;
     const grip = rings.pick(ev.clientX, ev.clientY, "grip");
-    const ring = grip ?? (ctx.handleAt(ev.clientX, ev.clientY) ? undefined : rings.pick(ev.clientX, ev.clientY, "band"));
+    const ring = grip ?? (ctx.handleAt(ev.clientX, ev.clientY) || overArrow(ev.clientX, ev.clientY) ? undefined : rings.pick(ev.clientX, ev.clientY, "band"));
     const index = ring?.userData.axis as number | undefined;
     const handle = index === undefined ? undefined : shown[index];
     if (!handle || index === undefined || !pivot) return false;
@@ -325,7 +336,8 @@ export function installRings(ctx: ViewCtx): void {
     if (d.follow) rings.end(kept);
     rings.highlight(-1);
     hot = -1;
-    if (kept && d.follow) ctx.handleCb({ handle: d.handle, values: [d.sent], phase: "end" });
+    // A grip pressed and let go without a move changes nothing: no step, and no field rewritten from its rounded text.
+    if (kept && d.follow && d.moved) ctx.handleCb({ handle: d.handle, values: [d.sent], phase: "end" });
     else if (!kept && d.moved) {
       // The value goes back where it was: no wedge for it.
       lastValues.set(idOf(d.handle), d.start);
@@ -391,7 +403,7 @@ export function installRings(ctx: ViewCtx): void {
     let text = d.typed;
     const char = typedAngleChar(ev);
     if (char !== null) text = (text ?? "") + char;
-    else if (ev.key === "-") text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
+    else if (typedAngleMinus(ev)) text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
     else if (ev.key === "Backspace" && text !== null) text = text.slice(0, -1) || null;
     else return;
     if (!d.follow && !begin(d)) {

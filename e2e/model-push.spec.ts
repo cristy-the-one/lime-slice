@@ -254,7 +254,8 @@ test("a typed distance replaces the live one, with Shift held through the drag, 
   await pressAndPull(page, top, 40);
   await expect(hud).toBeVisible();
   await expect(hud).not.toHaveValue("0");
-  await page.keyboard.type("7");
+  // Shift is held, so the key arrives as "&": the box reads the digit from the key's place.
+  await page.keyboard.press("Digit7");
   await expect(hud, "the first key replaces the live distance").toHaveValue("7");
   await page.keyboard.press("Enter");
   await page.mouse.up();
@@ -424,7 +425,8 @@ test("a push as deep as the part is refused in its own words, and nothing is app
   const top = await facePoint(page, (normal) => normal[2]! > 0.5);
   await pressAndPull(page, top, 40);
   await expect(hud).toBeVisible();
-  await page.keyboard.type("-20");
+  // Under Shift the keys arrive as "_", "@" and ")": the box reads them from their places.
+  for (const code of ["Minus", "Digit2", "Digit0"]) await page.keyboard.press(code);
   await expect(hud).toHaveValue("-20");
   await page.keyboard.press("Enter");
   await page.mouse.up();

@@ -311,7 +311,7 @@ function moveArrows(fields: readonly [string, string, string], prefix: string, f
  * Three rings on `pivot`, each about the axis that changes only its own angle (a gimbal, D7), named by the frame's
  * axes. `glyph` is the frame the hub shows: model space, the part's own, or a workplane's U, V, W.
  */
-function turnRings(fields: readonly [string, string, string], turn: Vec3, pivot: Vec3, glyph: "model" | "part", frame?: Workplane): Spec[] {
+function turnRings(fields: readonly [string, string, string], turn: Vec3, pivot: Vec3, glyph: "model" | "part", frame?: Workplane, size?: number): Spec[] {
   const local = frameAxes(frame).local;
   const names = local ? "UVW" : "XYZ";
   const gimbal = turnGimbal(turn).map((dir) => alongFrame(frame, dir)) as [Vec3, Vec3, Vec3];
@@ -320,8 +320,33 @@ function turnRings(fields: readonly [string, string, string], turn: Vec3, pivot:
   return fields.map((field, i): Spec => ({
     id: `turn-${field}`, kind: "ring", look: "ring", fields: [field], seat: onFeature(pivot), dir: gimbal[i]!, rate: 1, step: 15,
     color: colors[i]!, label: `Turn ${names[i]}`, unit: "°",
-    turn: { pivot, frame: local ? "workplane" : glyph, letter: names[i]!, arm: arms[i]!, wrap: true },
+    turn: { pivot, frame: local ? "workplane" : glyph, letter: names[i]!, arm: arms[i]!, wrap: true, ...(size ? { size } : {}) },
   }));
+}
+
+/**
+ * Half the primitive's own diagonal, from its size fields: it does not change as the primitive turns, so the rings keep
+ * their size through a turn. Undefined for a kind without size fields; the view then sizes the rings from the ghost.
+ */
+function primitiveReach(ctx: DragContext): number | undefined {
+  const r = ctx.read;
+  const reach = (() => {
+    switch (ctx.primitive) {
+      case "box":
+      case "wedge":
+      case "ellipsoid":
+        return Math.hypot(r("modelDx"), r("modelDy"), r("modelDz")) / 2;
+      case "cylinder":
+        return Math.hypot(2 * r("modelRadius"), r("modelHeight")) / 2;
+      case "cone":
+        return Math.hypot(2 * Math.max(r("modelRadius"), r("modelTopR")), r("modelHeight")) / 2;
+      case "torus":
+        return r("modelRadius") + r("modelTube");
+      default:
+        return undefined;
+    }
+  })();
+  return reach !== undefined && Number.isFinite(reach) && reach > 0 ? reach : undefined;
 }
 
 /**
@@ -340,7 +365,7 @@ function booleanHandles(ctx: DragContext): Spec[] {
   const centre = onGhost("centre");
   const out: Spec[] = [...moveArrows(["modelX", "modelY", "modelZ"], "move", ctx.frame, centre), ...sizeKnobs(ctx, sizes)];
   // The rings sit where the primitive turns about (D1), which is not always its box's middle (a wedge, a part).
-  if (ctx.primitive !== "sphere") out.push(...turnRings(["modelRx", "modelRy", "modelRz"], turn, ctx.turnPivot ?? ctx.center, "model", ctx.frame));
+  if (ctx.primitive !== "sphere") out.push(...turnRings(["modelRx", "modelRy", "modelRz"], turn, ctx.turnPivot ?? ctx.center, "model", ctx.frame, primitiveReach(ctx)));
   return out;
 }
 

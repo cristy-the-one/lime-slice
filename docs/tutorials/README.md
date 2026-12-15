@@ -7,7 +7,7 @@ The tools are buttons on the sketch card in the left dock, and keys while a sket
 | | Example | What it shows |
 | --- | --- | --- |
 | [Revolve](revolve.md) | Cup | A closed wall on the XZ plane, spun 360° about V |
-| | Grooved pulley | A bored profile, the angle dragged with Ctrl, then typed back to 360° |
+| | Grooved pulley | A bored profile, the angle set on its ring, then typed back to 360° |
 | | Half bowl | A construction line as an offset axis, and a 180° turn |
 | [Loft](loft.md) | Square-to-round duct | A 40 mm square on the bed and a circle 50 mm up, ruled |
 | | Bottle | Three circles, smooth, from the body up through the neck |

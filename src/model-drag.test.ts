@@ -233,14 +233,14 @@ eq("the hole's origin dot stays on the feature", originOf(holeDown.find((handle)
 // Sliding a point.
 const slideAt45 = { fields: ["modelX", "modelY", "modelZ"], dir: [Math.SQRT1_2, Math.SQRT1_2, 0] as Vec3, rate: 1, step: 1 };
 eq("ten millimetres along a 45 degree in-plane arrow moves X and Y by 7.0711 and not Z", axisValues(slideAt45, [2, 3, 10], 10, false, false), [9.0711, 10.0711, 10]);
-eq("Ctrl snaps the travel to whole millimetres", axisValues(slideAt45, [0, 0, 5], 3.4, true, false), [2.1213, 2.1213, 5]);
+eq("Shift snaps the travel to whole millimetres", axisValues(slideAt45, [0, 0, 5], 3.4, true, false), [2.1213, 2.1213, 5]);
 eq("one field slides like dragValue", axisValues({ fields: ["modelDx"], dir: [1, 0, 0], rate: 1, step: 1, min: 0.1 }, [4], -9, false, false), [0.1]);
 
-// Shift is fine, Ctrl snaps.
+// Ctrl is fine, Shift snaps (D2).
 const mm: Pick<DragHandle, "rate" | "step" | "min" | "max"> = { rate: 1, step: 1, min: 0.1 };
 eq("a free drag rounds to a tenth", dragValue(mm, 5, 1.234, false, false), 6.2);
 eq("a fine drag rounds to a hundredth", dragValue(mm, 5, 0.1234, false, true), 5.12);
-eq("ctrl snaps to whole steps", dragValue(mm, 5, 1.6, true, false), 7);
+eq("Shift snaps to whole steps", dragValue(mm, 5, 1.6, true, false), 7);
 eq("a size stops at its minimum", dragValue(mm, 1, -5, false, false), 0.1);
 eq("a limit off the tenths holds exactly", dragValue({ rate: 1, step: 1, min: 0.25, max: 9.75 }, 5, 40, false, false), 9.75);
 eq("the scale knob snaps to tenths", dragValue({ rate: 0.2, step: 0.1, min: 0.1, max: 20 }, 2, 1.3, true, false), 2.3);
@@ -250,12 +250,12 @@ let pointer = startFine(100, 100, false);
 pointer = moveFine(pointer, 150, 100, false);
 eq("a plain drag follows the pointer", [pointer.x, pointer.y], [150, 100]);
 pointer = moveFine(pointer, 150, 100, true);
-eq("pressing Shift does not jump", [pointer.x, pointer.y], [150, 100]);
+eq("pressing Ctrl does not jump", [pointer.x, pointer.y], [150, 100]);
 pointer = moveFine(pointer, 250, 100, true);
-eq("Shift moves a tenth as far", [pointer.x, pointer.y], [160, 100]);
+eq("Ctrl moves a tenth as far", [pointer.x, pointer.y], [160, 100]);
 pointer = moveFine(pointer, 250, 100, false);
 pointer = moveFine(pointer, 260, 100, false);
-eq("releasing Shift goes back to full speed from where it was", [pointer.x, pointer.y], [170, 100]);
+eq("releasing Ctrl goes back to full speed from where it was", [pointer.x, pointer.y], [170, 100]);
 
 const t = lineParam([0, 0, 0], [1, 0, 0], [3, -5, 2], [0, 1, 0]);
 check("the axis point under a ray", t != null && near(t, 3));
@@ -311,8 +311,8 @@ eq("a length label", dragLabel({ label: "Width X", unit: "mm" }, [12.345]), "Wid
 eq("a turn label", dragLabel({ label: "Turn Z", unit: "°" }, [45]), "Turn Z 45°");
 // --- Split to print's connector dot: a `plane` handle writes two fields, each snapped and rounded as one field is.
 eq("a plane handle moves both fields by the travel along its axes", planeValues({ step: 1 }, [-24, 0], [3.456, -1.234], false, false), [-20.5, -1.2]);
-eq("Ctrl snaps each to whole millimetres", planeValues({ step: 1 }, [-24, 0], [3.456, -1.734], true, false), [-21, -2]);
-eq("Shift keeps hundredths", planeValues({ step: 1 }, [0, 0], [0.1234, 0.5678], false, true), [0.12, 0.57]);
+eq("Shift snaps each to whole millimetres", planeValues({ step: 1 }, [-24, 0], [3.456, -1.734], true, false), [-21, -2]);
+eq("Ctrl keeps hundredths", planeValues({ step: 1 }, [0, 0], [0.1234, 0.5678], false, true), [0.12, 0.57]);
 eq("its label names both numbers", dragLabel({ label: "Dowel 2", unit: "mm" }, [6, -3]), "Dowel 2 6, -3 mm");
 eq("a factor label", dragLabel({ label: "Factor", unit: "×" }, [1.5]), "Factor 1.5×");
 eq("a point label", dragLabel({ label: "A", unit: "mm" }, [1, 2, 3]), "A 1, 2, 3 mm");

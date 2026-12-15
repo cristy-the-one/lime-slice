@@ -64,6 +64,9 @@ export function endRevolve() {
   publish("open");
 }
 
+/** Whether the axis followed the pointer when the ring was pressed. */
+let followAtPress: boolean | null = null;
+
 /**
  * The Angle ring moved (src/model-view/rings.ts): the revolve takes the angle and the axis stays where it is. A drag put
  * back with Esc (`cancel`) leaves the angle it began with. The kernel is asked once the ring is let go.
@@ -72,13 +75,18 @@ function revolveRingDrag(value: number, phase: "move" | "end" | "cancel") {
   if (!S.revolve || !Number.isFinite(value)) return;
   S.revolveNote = "";
   if (phase === "move") {
+    // The axis stops following the pointer while the ring turns; Esc lets it follow again if it did before.
+    if (!S.revolve.dragging) followAtPress = S.revolve.follow;
     S.revolve = { ...S.revolve, angle: value, follow: false, dragging: true };
     S.host.clearExtrudePreview();
     publish("values");
     return;
   }
-  S.revolve = { ...S.revolve, angle: value, dragging: false };
+  const follow = phase === "cancel" ? followAtPress ?? S.revolve.follow : S.revolve.follow;
+  followAtPress = null;
+  S.revolve = { ...S.revolve, angle: value, follow, dragging: false };
   publish("open");
+  // The preview went while the ring turned: it is asked again, for the kept angle or the one put back.
   armRevolveProbe();
 }
 

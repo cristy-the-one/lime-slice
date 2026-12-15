@@ -318,11 +318,12 @@ export function mountHud(parent: HTMLElement): HudMount {
     // A card field marked `data-own-keys` (the sweep's corner radius) keeps its typing; Enter and Esc still apply or
     // cancel through the box, so they act on what the field says.
     if (ev.target instanceof HTMLElement && ev.target.dataset.ownKeys != null && ev.key !== "Enter" && ev.key !== "Escape") return;
-    // Shift is the snap key, which turns a digit into a symbol: read the digit from the physical key then.
-    const shiftDigit = ev.shiftKey ? /^(?:Digit|Numpad)([0-9])$/.exec(ev.code) : null;
-    const key = shiftDigit ? shiftDigit[1]! : keyName(ev.key);
-    const held = ev.ctrlKey || ev.metaKey || ev.altKey;
-    // Alt adds material through a drag, and Ctrl gives fine control, so Esc, Enter and a typed number still reach the box.
+    // Shift is the snap key, which turns a digit, the minus or the point into a symbol: read the physical key then.
+    const shifted = shiftedNumberKey(ev);
+    const key = shifted ?? keyName(ev.key);
+    // Alt adds material through a drag, Ctrl gives fine control and Shift snaps, so Esc, Enter and a typed number still
+    // reach the box, also while its own field has the focus (the browser would type the symbol there).
+    const held = ev.ctrlKey || ev.metaKey || ev.altKey || shifted !== null;
     if (held && key !== "Escape" && key !== "Enter" && !HELD_EDITABLE.test(key)) return;
     const command = key === "Tab" || key === "Enter" || key === "Escape";
     const inside = element.contains(ev.target as Node);
@@ -454,6 +455,16 @@ export function mountHud(parent: HTMLElement): HudMount {
 const EDITABLE = /^[0-9A-Za-z_+\-*/^(). ]$/;
 /** What the box still takes while Ctrl, Cmd or Alt is down: a number, not a letter that may be a shortcut. */
 const HELD_EDITABLE = /^[0-9.\-]$/;
+
+/** With Shift held, the digit, minus or point a key types bare (Shift+5 is "%"); otherwise null. */
+export function shiftedNumberKey(ev: { key: string; code: string; shiftKey: boolean }): string | null {
+  if (!ev.shiftKey) return null;
+  const digit = /^(?:Digit|Numpad)([0-9])$/.exec(ev.code);
+  if (digit) return digit[1]!;
+  if (ev.code === "Minus" || ev.code === "NumpadSubtract") return "-";
+  if (ev.code === "Period" || ev.code === "NumpadDecimal") return ".";
+  return null;
+}
 
 function keyName(key: string): string {
   if (key === "NumpadEnter") return "Enter";

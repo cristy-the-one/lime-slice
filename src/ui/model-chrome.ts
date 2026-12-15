@@ -102,6 +102,8 @@ interface ModelChromeHooks {
   workplaneMoved(plane: Workplane, phase: PlacePhase): void;
   /** Global, Bed, or a face set the whole frame at once: a step of its own. */
   workplaneSet(plane: Workplane): void;
+  /** A ring drag put back with Esc: the frame as the gesture found it, exactly, and no step. */
+  workplaneCancel(): void;
   /** A step is being edited, from before its panel opens, so the frame is not drawn over its own numbers. */
   editing(): boolean;
   /** The frame on the last picked face, in model space, or why that face cannot take one. */
@@ -374,8 +376,6 @@ let seatedWpFace: number | null = null;
 let wpExact: Workplane = GLOBAL_WORKPLANE;
 /** Where the origin was when an arrow was grabbed: the arrow moves it by how far it slid, not to the rounded fields. */
 let wpGrab: readonly number[] | null = null;
-/** The frame as a drag found it, exact: Esc on a ring puts this back, not the rounded fields. */
-let wpBefore: Workplane | null = null;
 
 /** Put each tool's shortcut in its tip. A tool with no shortcut keeps the name and no empty key slot. */
 export function refreshModelRailTips() {
@@ -3175,15 +3175,12 @@ function onHandleDrag(drag: HandleDrag) {
   // A ring put back with Esc: its field is back as it was, and the release asks as a let-go does, with no step.
   const phase = drag.phase === "cancel" ? "end" : drag.phase;
   if (tool === "workplane") {
+    // Esc on a ring: the app puts the frame back exactly as the gesture found it, not the rounded fields.
     if (drag.phase === "cancel") {
-      const before = wpBefore ?? wpExact;
-      wpBefore = null;
       wpGrab = null;
-      writeFields(WP_FIELDS, [...before.origin, ...before.turn]);
-      workplaneChanged(WP_FIELDS, [...before.origin, ...before.turn], "end");
+      hooks?.workplaneCancel();
       return;
     }
-    wpBefore = phase === "end" ? null : wpBefore ?? { source: wpExact.source, origin: [...wpExact.origin], turn: [...wpExact.turn] };
     const slide = drag.handle.fields.length === 3;
     if (slide && !wpGrab) wpGrab = [...wpExact.origin];
     const values = slide ? drag.values.map((value, i) => wpGrab![i]! + value - drag.handle.values[i]!) : drag.values;

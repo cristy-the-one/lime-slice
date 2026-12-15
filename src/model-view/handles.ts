@@ -225,7 +225,6 @@ export function installHandles(ctx: ViewCtx): void {
       startParam: null,
     };
     ctx.struck = null;
-    if (handle.kind === "axis" && handle.id.startsWith("place-")) ctx.beginSnap();
     if (handle.kind === "axis") active.startParam = axisParam(active, ev.clientX, ev.clientY);
     if (handle.kind === "plane") active.startHit = planeHit(active, ev.clientX, ev.clientY);
     ctx.drag = active;
@@ -259,7 +258,6 @@ export function installHandles(ctx: ViewCtx): void {
       const places = ctx.snappedTo ? 1000 : fine ? 100 : 10;
       if (point) next = point.map((value) => Math.round(value * places) / places);
     }
-    if (next && handle.kind === "axis" && handle.id.startsWith("place-")) next = ctx.snapPlaceArrow(handle, next, !(ev.altKey || snap || fine));
     if (next && next.some((value, i) => value !== current.values[i])) {
       current.values = next;
       ctx.handleCb({ handle, values: next, phase: "move", ...(handle.id.startsWith("measure") ? { snap: ctx.struck } : {}) });
@@ -274,7 +272,7 @@ export function installHandles(ctx: ViewCtx): void {
       return;
     }
     const text = aspectTip(handle, values);
-    placeTip(ev, ctx.snapLabel && handle.id.startsWith("place-") ? `${text} · ${ctx.snapLabel}` : text);
+    placeTip(ev, text);
   }
 
   /** The short label that follows the pointer. */

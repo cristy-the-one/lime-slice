@@ -58,7 +58,7 @@ check("the knob moves out along the bisector by the radius", nearPt(knobAt([5, 0
 
 const ray = { origin: [3, 5, 0] as Vec3, direction: [0, -1, 0] as Vec3 };
 eq("the radius is the distance along the line from the edge", blendRadius(ray, [0, 0, 0], [1, 0, 0]), 3);
-eq("Ctrl snaps that distance to the blend step", blendRadius(ray, [0, 0, 0], [1, 0, 0], { round: true }), 3);
+eq("Shift snaps that distance to the blend step", blendRadius(ray, [0, 0, 0], [1, 0, 0], { round: true }), 3);
 eq("a size past the largest that fits is clamped", blendRadius({ origin: [4, 5, 0], direction: [0, -1, 0] }, [0, 0, 0], [1, 0, 0], { max: 1 }), 1);
 eq("the far side of the edge is no radius", blendRadius({ origin: [-2, 5, 0], direction: [0, -1, 0] }, [0, 0, 0], [1, 0, 0]), 0);
 eq("a ray along the bisector has no radius", blendRadius({ origin: [0, 0, 5], direction: [1, 0, 0] }, [0, 0, 0], [1, 0, 0]), null);

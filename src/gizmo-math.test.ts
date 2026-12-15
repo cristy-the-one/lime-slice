@@ -1,4 +1,4 @@
-import { DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, dockOutline, dockSeat, readoutText, snapTurn, typedAngleChar, unwrapTurn, wrapTurn } from "./gizmo-math.ts";
+import { DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, dockOutline, dockSeat, readoutText, snapTurn, typedAngleChar, typedAngleMinus, unwrapTurn, wrapTurn } from "./gizmo-math.ts";
 
 let failed = 0;
 
@@ -70,6 +70,8 @@ eq("a digit types itself", typedAngleChar({ key: "5", code: "Digit5", shiftKey: 
 eq("with Shift held, the digit key's place gives the digit", typedAngleChar({ key: "%", code: "Digit5", shiftKey: true }), "5");
 eq("a point and a comma are the decimal point", [typedAngleChar({ key: ".", code: "Period", shiftKey: false }), typedAngleChar({ key: ",", code: "Comma", shiftKey: false })], [".", "."]);
 eq("any other key types nothing", typedAngleChar({ key: "a", code: "KeyA", shiftKey: false }), null);
+eq("with Shift held, the point key's place gives the point", typedAngleChar({ key: ">", code: "Period", shiftKey: true }), ".");
+eq("minus flips the sign, and its place does with Shift held", [typedAngleMinus({ key: "-", code: "Minus", shiftKey: false }), typedAngleMinus({ key: "_", code: "Minus", shiftKey: true }), typedAngleMinus({ key: "_", code: "Minus", shiftKey: false })], [true, true, false]);
 if (failed) {
   console.error(`${failed} failed`);
   throw new Error(`${failed} failed`);

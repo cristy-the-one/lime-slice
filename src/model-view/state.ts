@@ -1,13 +1,11 @@
 /** The view's shared state: what the open solid, picks, ghost, handles, sketch and stress code all read and write. */
 import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
-import { hexToThree } from "../theme";
 import { idleLook } from "../model-look";
 import type { ViewCtx } from "./ctx";
 
 export function installState(ctx: ViewCtx): void {
-  const { canvas, scene } = ctx;
-
+  const { canvas } = ctx;
 
   ctx.solid = null;
   /** The open solid's box in model space. */
@@ -140,21 +138,9 @@ export function installState(ctx: ViewCtx): void {
   /** The open solid's pose, as the app last set it. */
   ctx.poseNow = { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] };
   ctx.contextList = [];
-  /** The grey object a snap or Align to... has picked: its grey is swapped for the amber of the snap guides. */
-  ctx.markedTarget = null;
-  ctx.alignMark = null;
-  canvas.dataset.snapTarget = "";
   ctx.grabHooks = null;
   /** Whether the Measure tool's points are on screen, so its features are worth building ahead. */
   ctx.measureOpen = false;
-  /** What a move snaps on, built when the drag starts: where the part stands, its neighbours, and how big a millimetre is on screen. */
-  ctx.snapRun = null;
-  ctx.snapLabel = null;
-  const snapGroup = new THREE.Group();
-  ctx.snapGroup = snapGroup;
-  const snapLineMat = new LineMaterial({ color: hexToThree(ctx.colors.amber), linewidth: 2.5, transparent: true, depthTest: false, worldUnits: false, toneMapped: false });
-  ctx.snapLineMat = snapLineMat;
-  scene.add(snapGroup);
   const aspectLabel = document.createElement("div");
   ctx.aspectLabel = aspectLabel;
   aspectLabel.className = "model-aspect-label";

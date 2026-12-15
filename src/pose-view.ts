@@ -9,7 +9,7 @@
  */
 import * as THREE from "three";
 import { rotationGizmo, type GizmoSpec } from "./rotation-gizmo";
-import { typedAngleChar } from "./gizmo-math";
+import { typedAngleChar, typedAngleMinus } from "./gizmo-math";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
@@ -1128,7 +1128,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     let text = turnDrag.typed;
     const char = typedAngleChar(ev);
     if (char !== null) text = (text ?? "") + char;
-    else if (ev.key === "-") text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
+    else if (typedAngleMinus(ev)) text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
     else if (ev.key === "Backspace" && text !== null) text = text.slice(0, -1) || null;
     else return;
     turnDrag.typed = text;

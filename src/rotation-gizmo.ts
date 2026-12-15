@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { gizmoRadiusForPixels, readoutText, snapTurn, unwrapTurn, wrapTurn } from "./gizmo-math";
 import type { Bounds } from "./mesh-place";
+import { themeColors } from "./theme";
 import "./rotation-gizmo.css";
 
 /**
@@ -105,6 +106,8 @@ function glyphSvg(frame: GizmoFrame): SVGSVGElement {
 const BUILT_TUBE = 0.018;
 /** The tube radius on screen, in pixels, at every ring size: Pose's ring at about 100 px, as R1 drew it. */
 const TUBE_PX = 1.8;
+/** The dark halo around each tube, in pixels: the axis colour reads over a part of the same colour. */
+const HALO_PX = 1;
 
 // Keep the same unit mesh throughout a drag. A tube's normal gives it a rounded
 // highlight and camera-space depth separates the near arc from the far one.
@@ -153,6 +156,25 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   clearDepth.frustumCulled = false;
   clearDepth.raycast = () => {};
   clearDepth.onBeforeRender = (renderer) => renderer.clearDepth();
+  // A halo of the stage's colour behind each ring: the same torus a pixel wider each side, drawn before the rings and
+  // writing no depth, so it shows only round a ring's edge. It fades with its ring's far arc and when the ring mutes.
+  const haloMaterials = materials.map(() => new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { tint: { value: new THREE.Color() }, emphasis: { value: 0 }, tube: { value: BUILT_TUBE } },
+    vertexShader: materials[0]!.vertexShader,
+    fragmentShader: `
+      uniform vec3 tint;
+      uniform float emphasis;
+      varying float front;
+      varying vec3 n;
+      void main() {
+        float alpha = emphasis > 0. ? .9 : mix(.34, .9, smoothstep(-.32, .20, front));
+        if (emphasis < 0.) alpha *= .32;
+        gl_FragColor = vec4(tint, alpha);
+        #include <colorspace_fragment>
+      }`,
+  }));
   const layer = document.createElement("div");
   layer.className = "rotation-gizmo";
   layer.hidden = true;
@@ -285,6 +307,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     active = next;
     materials.forEach((material, i) => {
       material.uniforms.emphasis!.value = next < 0 ? 0 : next === i ? 1 : -1;
+      haloMaterials[i]!.uniforms.emphasis!.value = material.uniforms.emphasis!.value;
       badges[i]!.classList.toggle("hot", next === i);
       badges[i]!.classList.toggle("muted", next >= 0 && next !== i);
     });
@@ -384,8 +407,13 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       ring.userData.axis = i;
       ring.userData.direction = row.direction;
       ring.renderOrder = 10;
+      const halo = new THREE.Mesh(geometry, haloMaterials[i]!);
+      halo.renderOrder = 9.75;
+      halo.raycast = () => {};
+      ring.add(halo);
       rings.push(ring);
       materials[i]!.uniforms.tint!.value.set(row.color);
+      haloMaterials[i]!.uniforms.tint!.value.set(themeColors().stage);
       badges[i]!.textContent = row.letter;
       badges[i]!.style.color = row.color;
     });
@@ -435,6 +463,8 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     for (const mesh of rings) mesh.scale.setScalar(radius);
     const tube = TUBE_PX * px / radius;
     for (const material of materials) material.uniforms.tube!.value = tube;
+    const halo = (TUBE_PX + HALO_PX) * px / radius;
+    for (const material of haloMaterials) material.uniforms.tube!.value = halo;
   }
 
   /**

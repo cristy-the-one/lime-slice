@@ -238,5 +238,11 @@ export function typedAngleChar(ev: { key: string; code: string; shiftKey: boolea
   if (/^[0-9]$/.test(ev.key)) return ev.key;
   if (ev.shiftKey && /^(?:Digit|Numpad)[0-9]$/.test(ev.code)) return ev.code.slice(-1);
   if (ev.key === "." || ev.key === ",") return ".";
+  if (ev.shiftKey && /^(?:Period|Comma|NumpadDecimal)$/.test(ev.code)) return ".";
   return null;
+}
+
+/** Whether a key is the minus that flips a typed angle's sign: "-", or the minus key's place with Shift held ("_"). */
+export function typedAngleMinus(ev: { key: string; code: string; shiftKey: boolean }): boolean {
+  return ev.key === "-" || (ev.shiftKey && (ev.code === "Minus" || ev.code === "NumpadSubtract"));
 }

@@ -535,7 +535,9 @@ test.describe("phone", () => {
     const canvas = (await page.locator("#model").boundingBox())!;
     const fit = (await page.locator("#modelFitWarn").boundingBox())!;
     const text = (await readout(page).boundingBox())!;
-    const grips = ((await page.locator("#model").getAttribute("data-handles")) ?? "").split(" ").filter(Boolean).map((item) => canvas.x + Number(item.split(":")[1]!.split(",")[0]));
+    // The arrows and size knobs of a primitive this small dock at the right edge; its rings stand on its turn centre
+    // (docs/plan-rotation-gizmo.md D1), so only the docked handles are the dock.
+    const grips = ((await page.locator("#model").getAttribute("data-handles")) ?? "").split(" ").filter((item) => item && !item.startsWith("turn-")).map((item) => canvas.x + Number(item.split(":")[1]!.split(",")[0]));
     expect(grips.length, "the Boolean tool's dock is up").toBeGreaterThan(0);
     for (const box of [fit, text]) expect(box.x + box.width, "the chip and the readout end left of the dock").toBeLessThan(Math.min(...grips) - 8);
     await page.locator("#modelCancel").click();

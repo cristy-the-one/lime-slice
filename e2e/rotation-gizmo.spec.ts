@@ -1101,6 +1101,36 @@ test.describe("Model rings", () => {
     await expect.poll(() => value(page, "modelWpRx")).toBe(160);
   });
 
+  test("Workplane: a grip pressed and let go without a move changes nothing; digits typed with Shift held reach the ring", async ({ page }) => {
+    await opened(page);
+    await page.locator("#modelToolWorkplane").click();
+    // A turn off the field's hundredths, as a face's frame has: once Redo writes the field back it shows it rounded.
+    await page.locator("#modelWpRz").fill("35.2644");
+    await page.locator("#modelWpRz").dispatchEvent("input");
+    await expect(page.locator("#modelUndo")).toBeEnabled();
+    await page.locator("#modelUndo").click();
+    await expect(model(page)).toHaveAttribute("data-workplane", /:0\.00,0\.00,0\.00$/);
+    await page.locator("#modelRedo").click();
+    await expect.poll(() => page.locator("#modelWpRz").inputValue()).toBe("35.26");
+    // A still click on Z's grip writes nothing back from the rounded field, so it is no step: one Undo goes to 0.
+    await settled(page);
+    await page.mouse.move(...(await gripOf(page, "turn-modelWpRz")));
+    await expect(model(page)).toHaveAttribute("data-turn-hover", "2");
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.mouse.move(5, 500);
+    await page.locator("#modelUndo").click();
+    await expect(model(page)).toHaveAttribute("data-workplane", /:0\.00,0\.00,0\.00$/);
+    // Shift held for the snap turns "-", "4" and "5" into "_", "$" and "%": the ring reads them from their keys.
+    await turn(page, "turn-modelWpRx", 0, ["Shift"]);
+    for (const code of ["Minus", "Digit4", "Digit5"]) await page.keyboard.press(code);
+    await expect(ringReadout(page)).toHaveText("X −45°");
+    await page.keyboard.press("Enter");
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect.poll(() => value(page, "modelWpRx")).toBe(-45);
+  });
+
   test("Set origin: X, Y and Z on the new origin, in the part's own frame", async ({ page }) => {
     await opened(page);
     await page.locator("#modelToolOrigin").click();

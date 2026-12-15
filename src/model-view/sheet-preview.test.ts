@@ -30,7 +30,6 @@ const ctx = {
   ghosts: [],
   marks: [],
   renderer: null,
-  snapLineMat: null,
   mesh: null,
   solid: null,
   preview: null,

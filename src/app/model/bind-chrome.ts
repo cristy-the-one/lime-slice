@@ -54,7 +54,7 @@ import { syncUndo } from "./undo";
 import { openMeshInModel } from "./open-mesh";
 import { treeCall } from "./engine";
 import { boxOf, frameModel, ghostId, inView, openBox, openPose, present, refreshModelContext, viewFrame, viewed } from "./view";
-import { endWorkplane, faceWorkplane, plateObjectOpen, printWUp, sameMat, workplaneMoved, workplaneOfOpen, workplaneStep } from "./workplane";
+import { cancelWorkplane, endWorkplane, faceWorkplane, plateObjectOpen, printWUp, sameMat, workplaneMoved, workplaneOfOpen, workplaneStep } from "./workplane";
 
 /** The readout says why the sketch holes' sizes cannot drill, so it is put back once they can. */
 let holeRefused = false;
@@ -298,6 +298,7 @@ export function bindChrome() {
     },
     workplane: workplaneOfOpen,
     workplaneMoved,
+    workplaneCancel: cancelWorkplane,
     faceWorkplane,
     workplaneSet(plane) {
       endWorkplane();

@@ -254,8 +254,6 @@ export function installEvents(ctx: ViewCtx): void {
     ctx.showSnapMark();
     const measured = done.handle.id.startsWith("measure");
     const landed = ctx.struck;
-    ctx.snapRun = null;
-    ctx.showSnap(null);
     ctx.handleCb({ handle: done.handle, values: done.values, phase: "end", ...(measured ? { snap: landed } : {}) });
     ctx.paintHandles();
   };
