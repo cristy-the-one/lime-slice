@@ -407,7 +407,6 @@ test("Ctrl in Model no longer moves the part in design space", async ({ page }) 
   await openSmall(page);
   await topView(page);
   const solid = await rect(page, "data-solid-screen");
-  const hint = page.locator("#grabHint");
   await page.mouse.move(solid.cx, solid.cy);
   await page.keyboard.down("Control");
   await page.mouse.move(solid.cx + 40, solid.cy, { steps: 6 });
@@ -415,7 +414,6 @@ test("Ctrl in Model no longer moves the part in design space", async ({ page }) 
   await page.mouse.move(solid.cx + 80, solid.cy, { steps: 6 });
   await page.mouse.up();
   await page.keyboard.up("Control");
-  await expect(hint).toBeHidden();
   await expect(page.locator("#model")).toHaveAttribute("data-solid", "0.00,0.00,0.00,20.00,20.00,10.00");
 });
 

@@ -49,13 +49,15 @@ export interface GizmoSpec {
   stopped?: boolean;
 }
 
-/** Each frame's glyph, drawn with the DOM (no markup): an 18 px outline in the stage's ink, the part's triad in axis colours. */
+/** Each frame's glyph, drawn with the DOM (no markup): an outline in the stage's ink, a part's own triad in axis colours. */
 type GlyphMark = [tag: "path" | "rect", attrs: Record<string, string>];
 const cube: GlyphMark[] = [["path", { d: "M9 1.8 14.5 4.6v5.6L9 13 3.5 10.2V4.6z" }], ["path", { d: "M3.5 4.6 9 7.4l5.5-2.8M9 7.4V13" }]];
 const GLYPHS: Record<GizmoFrame, GlyphMark[]> = {
   bed: [["path", { d: "M1.5 12.5 5.5 7.5h11l-4 5z" }], ["path", { d: "M5.2 10h9.3", opacity: ".6" }]],
-  model: [...cube, ["path", { d: "M1 16.2h16", opacity: ".6" }]],
-  part: [...cube, ["path", { d: "M2 16.5h4.2", stroke: "var(--axis-x)" }], ["path", { d: "M2 16.5l2.6-2.4", stroke: "var(--axis-y)" }], ["path", { d: "M2 16.5v-4.4", stroke: "var(--axis-z)" }]],
+  // Model space: the world's own axes standing on a grid, with no part in it.
+  model: [["path", { d: "M1.5 13.5 6 10.5h10.5L12 13.5z", opacity: ".6" }], ["path", { d: "M9 12V2.5M7 4.5 9 2.5l2 2M9 12l6.2-.2M9 12 4.2 15.4" }]],
+  // The part's own frame: a cube carrying its own coloured axes.
+  part: [...cube, ["path", { d: "M9 7.4h5.8", stroke: "var(--axis-x)", "stroke-width": "2" }], ["path", { d: "M9 7.4 12.6 4", stroke: "var(--axis-y)", "stroke-width": "2" }], ["path", { d: "M9 7.4V1.2", stroke: "var(--axis-z)", "stroke-width": "2" }]],
   workplane: [["path", { d: "M1.5 12 9 15.5 16.5 12 9 8.5z" }], ["path", { d: "M9 12V2.2M6.6 4.6 9 2.2l2.4 2.4" }]],
   joint: [["path", { d: "M9 1v16" }], ["rect", { x: "6.6", y: "2.4", width: "4.8", height: "5", rx: "1.6" }], ["rect", { x: "6.6", y: "10.6", width: "4.8", height: "5", rx: "1.6" }],
     ["path", { d: "M6.6 4.9H2v8.2h4.6M11.4 13.1H16V4.9h-4.6", opacity: ".7" }]],
@@ -120,6 +122,8 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   const coneMark = mark("gizmo-cone");
   const hatchMark = mark("gizmo-hatch");
   const wedgeMark = mark("gizmo-wedge");
+  const sweepMark = mark("gizmo-sweep");
+  const startMark = mark("gizmo-wedge-start");
   const edgeMark = mark("gizmo-wedge-edge");
   const ticksFar = mark("gizmo-ticks gizmo-far");
   const ticksNear = mark("gizmo-ticks");
@@ -165,7 +169,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
    */
   type Basis = { from: THREE.Vector3; side: THREE.Vector3 };
   /** The drag: its ring, its basis, the value then, what was asked and what holds. */
-  let drag: { axis: number; basis: Basis; angle0: number; asked: number; shown: number; typed: string | null; stop: "" | "min" | "max" | "limit" } | null = null;
+  let drag: { axis: number; basis: Basis | null; angle0: number; asked: number; shown: number; typed: string | null; stop: "" | "min" | "max" | "limit" } | null = null;
   /** A wedge that stays a moment after a drag or a typed value, then fades. */
   let fade: { axis: number; basis: Basis; sweep: number; start: number; hold: number } | null = null;
   const FADE_MS = 300;
@@ -356,11 +360,14 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     for (const mesh of rings) mesh.scale.setScalar(radius);
   }
 
-  /** A drag on ring `axis` begins where `from`, a scene direction in its plane, points. */
-  function begin(axis: number, from: THREE.Vector3) {
+  /**
+   * A drag on ring `axis` begins where `from`, a scene direction in its plane, points; without one, at the ring's grip
+   * (a grab turns the part with no point on a ring under the pointer).
+   */
+  function begin(axis: number, from?: THREE.Vector3) {
     const ring = rings[axis];
     if (!ring) return;
-    drag = { axis, basis: basisOf(ring, localAngle(ring, from)), angle0: spec?.angle ?? 0, asked: 0, shown: 0, typed: null, stop: "" };
+    drag = { axis, basis: from ? basisOf(ring, localAngle(ring, from)) : null, angle0: spec?.angle ?? 0, asked: 0, shown: 0, typed: null, stop: "" };
     fade = null;
     emphasise(axis);
   }
@@ -379,7 +386,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   }
   /** The drag is over: a kept one leaves its wedge to fade, a cancelled one takes it away at once. */
   function end(kept: boolean) {
-    if (drag && kept && Math.abs(drag.shown) > 1e-6) fade = { axis: drag.axis, basis: drag.basis, sweep: drag.shown, start: performance.now(), hold: 0 };
+    if (drag?.basis && kept && Math.abs(drag.shown) > 1e-6) fade = { axis: drag.axis, basis: drag.basis, sweep: drag.shown, start: performance.now(), hold: 0 };
     drag = null;
     emphasise(current());
     kick();
@@ -466,9 +473,12 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       badge.style.top = p.y + "px";
       badge.style.setProperty("--tangent", Math.atan2(b.y - a.y, b.x - a.x) + "rad");
     }
-    // For a test: a point on each ring's near arc, a little along from its grip, where the ring's own colour shows.
+    // A drag begun at the grip starts where the grip stands now.
+    if (drag && !drag.basis && rings[drag.axis]) drag.basis = basisOf(rings[drag.axis]!, 2 * Math.PI * Math.max(0, anchors[drag.axis]!) / steps);
+    // For a test: a point on each ring's near arc, along from its grip and clear of a hot grip's chevrons, where the
+    // ring's own colour shows.
     data("ringPoints", rings.map((_, i) => {
-      const at = paths[i]![(Math.max(0, anchors[i]!) + 6) % steps]!;
+      const at = paths[i]![(Math.max(0, anchors[i]!) + 9) % steps]!;
       return `${i}:${(rect.left + at.x).toFixed(1)},${(rect.top + at.y).toFixed(1)}`;
     }).join(" "));
     // A panel drawn again since the ring lit has lost the lit field: light the new one.
@@ -476,6 +486,13 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     paintMarks(rect, px, py);
   }
 
+  /** Where the glyph's chip sits off the pivot, written only when it changes; empty keeps the stylesheet's place. */
+  let chip = "";
+  function chipAt(transform: string) {
+    if (chip === transform) return;
+    chip = transform;
+    glyph.style.transform = transform;
+  }
   /** A data attribute of the layer, written only when it changes; undefined removes it. */
   function data(name: string, value: string | undefined) {
     if (layer.dataset[name] === value) return;
@@ -496,7 +513,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     const centre = `M${px.toFixed(1)} ${py.toFixed(1)}`;
     // The wedge: the drag's turn so far, or a moment's after-image of a drag or a typed value.
     let wedge: { axis: number; basis: Basis; sweep: number; alpha: number } | null = null;
-    if (drag) wedge = { axis: drag.axis, basis: drag.basis, sweep: radians(drag.shown), alpha: 1 };
+    if (drag?.basis) wedge = { axis: drag.axis, basis: drag.basis, sweep: radians(drag.shown), alpha: 1 };
     else if (fade) {
       const t = (now - fade.start - fade.hold) / FADE_MS;
       if (t >= 1) fade = null;
@@ -505,17 +522,30 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     if (wedge && Math.abs(wedge.sweep) > 1e-4) {
       const sweep = THREE.MathUtils.clamp(wedge.sweep, -2 * Math.PI, 2 * Math.PI);
       const count = Math.max(2, Math.ceil(Math.abs(sweep) / radians(3)));
-      let d = centre;
-      for (let k = 0; k <= count; k++) { const p = basisAt(wedge.basis, sweep * k / count, 1, rect); d += `L${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }
-      attr(wedgeMark, "d", d + "Z");
-      const end = basisAt(wedge.basis, sweep, 1, rect);
+      // A filled sector, the arc it sweeps drawn bold along the ring, and both of its edges: readable on either theme.
+      let arc = "";
+      for (let k = 0; k <= count; k++) { const p = basisAt(wedge.basis, sweep * k / count, 1, rect); arc += `${k ? "L" : "M"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }
+      attr(wedgeMark, "d", centre + arc.replace(/^M/, "L") + "Z");
+      attr(sweepMark, "d", arc);
+      const start = basisAt(wedge.basis, 0, 1, rect), end = basisAt(wedge.basis, sweep, 1, rect);
       attr(edgeMark, "d", `${centre}L${end.x.toFixed(1)} ${end.y.toFixed(1)}`);
+      attr(startMark, "d", `${centre}L${start.x.toFixed(1)} ${start.y.toFixed(1)}`);
       const color = spec!.rings[wedge.axis]?.color ?? "";
-      attr(wedgeMark, "style", `fill:${color};opacity:${wedge.alpha.toFixed(3)}`);
-      attr(edgeMark, "style", `stroke:${drag?.stop ? "var(--amber)" : color};opacity:${wedge.alpha.toFixed(3)}`);
+      const alpha = wedge.alpha.toFixed(3);
+      attr(wedgeMark, "style", `fill:${color};opacity:${alpha}`);
+      attr(sweepMark, "style", `stroke:${color};opacity:${alpha}`);
+      attr(startMark, "style", `stroke:${color};opacity:${alpha}`);
+      attr(edgeMark, "style", `stroke:${drag?.stop ? "var(--amber)" : color};opacity:${alpha}`);
+      // The glyph's chip steps to the far side of the pivot from the wedge, so neither hides the other.
+      const bx = (start.x + end.x) / 2 - px, by = (start.y + end.y) / 2 - py;
+      const len = Math.hypot(bx, by);
+      const ux = len > 4 ? -bx / len : -Math.cos(Math.atan2(end.y - py, end.x - px) + Math.PI / 2);
+      const uy = len > 4 ? -by / len : -Math.sin(Math.atan2(end.y - py, end.x - px) + Math.PI / 2);
+      chipAt(`translate(${(ux * 30 - 15).toFixed(0)}px, ${(uy * 30 - 15).toFixed(0)}px)`);
       data("wedge", (wedge.sweep * 180 / Math.PI).toFixed(1));
     } else {
-      attr(wedgeMark, "d", null); attr(edgeMark, "d", null);
+      attr(wedgeMark, "d", null); attr(edgeMark, "d", null); attr(sweepMark, "d", null); attr(startMark, "d", null);
+      chipAt("");
       data("wedge", undefined);
     }
     // Snap ticks on the hot ring while Shift is held, every step and longer every 90°; the ones the wedge passed light.
@@ -523,7 +553,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     if (ring && snapping && spec!.snapDeg > 0) {
       const step = spec!.snapDeg, n = Math.round(360 / step);
       // A drag's own ticks count from where it began; a hover's from the grip; an absolute value's from its zero.
-      const basis = drag && drag.axis === hotIndex ? drag.basis : basisOf(ring, 2 * Math.PI * Math.max(0, anchors[hotIndex]!) / steps);
+      const basis = drag?.basis && drag.axis === hotIndex ? drag.basis : basisOf(ring, 2 * Math.PI * Math.max(0, anchors[hotIndex]!) / steps);
       for (let k = 0; k < n; k++) {
         let theta: number, value: number, on: boolean, tick: Basis = basis;
         if (abs && hotIndex === 0 && spec!.arm) {
@@ -595,7 +625,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       data("cone", undefined);
     }
     // The readout rides beside the dragged grip, and the grip rides the drag's angle.
-    if (drag && spec) {
+    if (drag?.basis && spec) {
       const row = spec.rings[drag.axis]!;
       const grip = basisAt(drag.basis, radians(drag.shown), 1, rect);
       const badge = badges[drag.axis]!;
@@ -644,7 +674,11 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     }
     return chosen;
   }
-  return { set, highlight, resize, project, pick, begin, update, typed, typedTurn, end, snap, setSnapping };
+  /** The ring being dragged, or -1. */
+  function dragging(): number {
+    return drag ? drag.axis : -1;
+  }
+  return { set, highlight, resize, project, pick, begin, update, typed, typedTurn, end, snap, setSnapping, dragging };
 }
 
 export type RotationGizmo = ReturnType<typeof rotationGizmo>;

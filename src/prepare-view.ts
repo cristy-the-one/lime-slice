@@ -38,6 +38,7 @@ import { scanThinWall, thinMmOf, wallThresholdMm } from "./measure-walls";
 import { mountPointMeasure, type PointMeasure } from "./prepare-measure";
 import { onMeasureChange } from "./measure-pref";
 import { grabAxisForKey, grabDegrees, grabIntent, nearerHit, type GrabAxis, type GrabIntent } from "./viewport-grab";
+import { rotationGizmo, type GizmoSpec } from "./rotation-gizmo";
 import { mountTrackpadOrbit } from "./trackpad-orbit";
 
 type Axis = "x" | "y" | "z";
@@ -75,7 +76,6 @@ export interface GrabHooks {
   select(id: string): void;
   start(): void;
   cancel(): void;
-  hint(over: boolean): void;
 }
 
 /** The reinforce brush's Along edge strips, as the app records them. */
@@ -307,6 +307,10 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   const gizmo = new THREE.Group();
   gizmo.visible = false;
   scene.add(gizmo);
+  // Ctrl+right-drag's rings: the shared gizmo, drawn only during the gesture (docs/plan-rotation-gizmo.md, step R2).
+  const grabRings = rotationGizmo(canvas, camera, requestRender);
+  const grabRingGroup = new THREE.Group();
+  scene.add(grabRingGroup);
   const ringGeo = new THREE.TorusGeometry(1, 0.046, 12, 72);
   const ringPickGeo = new THREE.TorusGeometry(1, 0.1, 8, 28);
   const shaftGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.3, 10);
@@ -610,6 +614,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     glide(now);
     stampCamera();
     fitGizmoScreen();
+    // A grab whose part went away (MCP) or that the assembly view now hides keeps no rings.
+    if (grabRingGroup.children.length && (!meshBounds || assembled)) hideGrabRings();
+    grabRings.resize();
     viewHelper.center.copy(controls.target);
     renderer.getSize(drawSize);
     renderer.setViewport(0, 0, drawSize.x, drawSize.y);
@@ -621,6 +628,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       for (const node of hidden) node.visible = true;
     } else renderer.render(scene, camera);
     outline.paint(renderer, camera);
+    if (grabRingGroup.children.length) grabRings.project(canvas.getBoundingClientRect());
     publishContextScreen();
     publishModifierMarker();
     publishReinforceVolMarker();
@@ -912,8 +920,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   layoutBed();
   frameBed();
 
+  /** During a grab turn its rings are the one handle drawn: the tool's own widget waits. */
   function placeGizmo() {
-    gizmo.visible = !!meshBounds && !pointMeasure?.isOn() && gizmoTool !== "pivot";
+    gizmo.visible = !!meshBounds && !pointMeasure?.isOn() && gizmoTool !== "pivot" && !grabRingGroup.children.length;
     fitGizmoScreen();
   }
 
@@ -965,6 +974,16 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     else delete canvas.dataset.platePivots;
   }
 
+  /** Where a turn turns the part: the custom pivot picked, or its box middle; and half the box's diagonal. */
+  function turnCentre(bounds: Bounds): { centre: THREE.Vector3; half: number } {
+    const { min, max } = bounds;
+    const mark = pivotMarks.find((row) => row.id === pivotSelected);
+    const centre = mark?.custom
+      ? frame.toScene(mark.at[0], mark.at[1], mark.at[2])
+      : frame.toScene((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+    return { centre, half: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 };
+  }
+
   /**
    * Move and Scale keep the screen-anchored left-edge park (the part moves under a drag, so the widget must not).
    * Rotate sits on the part: the rings are centred on the box middle the part turns about and sized to its box.
@@ -982,13 +1001,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     if (gizmoTool === "rotate" && meshBounds) {
       // While a turn is under way the rings keep the seat they had: the box of a turning part breathes and its
       // middle drops with the bed rest, and a ring that moves under the pointer cannot be steered.
-      if (!(drag?.kind === "ring" || rotateGrab) || !ringSeat) {
-        const { min, max } = meshBounds;
-        const mark = pivotMarks.find((row) => row.id === pivotSelected);
-        const centre = mark?.custom
-          ? frame.toScene(mark.at[0], mark.at[1], mark.at[2])
-          : frame.toScene((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
-        const half = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2;
+      if (drag?.kind !== "ring" || !ringSeat) {
+        const { centre, half } = turnCentre(meshBounds);
         const perPx = gizmoRadiusForPixels(Math.max(8, camera.position.distanceTo(centre)), camera.fov, rect.height, 1, camera.zoom);
         // Hug the part (a little clear of its corners), never smaller than the parked size, never past the canvas.
         ringSeat = { centre, radius: Math.min(Math.max(half * 1.08, perPx * gizmoPx), perPx * rect.height * 0.46) };
@@ -1665,8 +1679,6 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   let grabHooks: GrabHooks | null = null;
   let grabPointer: number | null = null;
   let rotateGrab: { axis: GrabAxis; lastX: number; total: number; applied: number } | null = null;
-  let grabHint = false;
-  let lastPointer: { clientX: number; clientY: number } | null = null;
   const contextHits: THREE.Intersection[] = [];
 
   /** What a press here would grab: the selected part, a grey object's id, or nothing. The ray is already set. */
@@ -1700,16 +1712,54 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       drag = { kind: "xy", lastX: xy[0], lastY: xy[1], totalX: 0, totalY: 0, appliedX: 0, appliedY: 0 };
     } else {
       rotateGrab = { axis: "z", lastX: ev.clientX, total: 0, applied: 0 };
+      showGrabRings();
     }
     grabPointer = ev.pointerId;
     controls.enabled = false;
     canvas.setPointerCapture(ev.pointerId);
     canvas.style.cursor = "grabbing";
-    setGrabHint(false);
     grabHooks.start();
     ev.preventDefault();
     ev.stopPropagation();
     return true;
+  }
+
+  /** The grab's three rings on the turn centre, in the bed's frame, the keyed axis hot, from the moment it starts. */
+  function showGrabRings() {
+    if (!rotateGrab || !meshBounds) return;
+    const { centre, half } = turnCentre(meshBounds);
+    const unit = (axis: GrabAxis) => frame.toScene(axis === "x" ? 1 : 0, axis === "y" ? 1 : 0, axis === "z" ? 1 : 0);
+    const spec: GizmoSpec = {
+      key: "grab",
+      pivot: centre,
+      radius: Math.max(half * 1.08, 1),
+      frame: "bed",
+      rings: (["x", "y", "z"] as const).map((axis) => ({
+        direction: unit(axis),
+        letter: axis.toUpperCase(),
+        color: axis === "x" ? colors.axisX : axis === "y" ? colors.axisY : colors.axisZ,
+        field: `#placeR${axis}`,
+      })),
+      snapDeg: ROTATE_SNAP_DEG,
+      readout: "delta",
+    };
+    const { min, max } = meshBounds;
+    const a = frame.toScene(min[0], min[1], min[2]), b = frame.toScene(max[0], max[1], max[2]);
+    const box: Bounds = { min: [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.min(a.z, b.z)], max: [Math.max(a.x, b.x), Math.max(a.y, b.y), Math.max(a.z, b.z)] };
+    grabRingGroup.clear();
+    for (const ring of grabRings.set(spec, box)) grabRingGroup.add(ring);
+    grabRings.begin("xyz".indexOf(rotateGrab.axis));
+    placeGizmo();
+    requestRender();
+  }
+
+  function hideGrabRings() {
+    if (!grabRingGroup.children.length) return;
+    grabRingGroup.clear();
+    grabRings.set(null, null);
+    grabRings.setSnapping(false);
+    placeGizmo();
+    requestRender();
   }
 
   function cancelGrab() {
@@ -1718,6 +1768,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     grabPointer = null;
     drag = null;
     rotateGrab = null;
+    hideGrabRings();
     controls.enabled = true;
     canvas.style.cursor = "";
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
@@ -1725,13 +1776,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     grabHooks?.cancel();
   }
 
-  function setGrabHint(over: boolean) {
-    if (grabHint === over) return;
-    grabHint = over;
-    grabHooks?.hint(over);
-  }
-
-  /** Ctrl held with the pointer over an object, with no drag going: say so, and show the grab cursor. */
+  /** Ctrl held with the pointer over an object, with no drag going: show the grab cursor. */
   function grabOver(ev: { clientX: number; clientY: number; ctrlKey: boolean; metaKey: boolean; altKey: boolean }): boolean {
     const held = (ev.ctrlKey || ev.metaKey) && !ev.altKey;
     if (!held || !grabHooks || !meshBounds) return false;
@@ -1755,33 +1800,43 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     draw: outline.draw,
   });
 
-  canvas.addEventListener("pointermove", (ev) => {
-    lastPointer = { clientX: ev.clientX, clientY: ev.clientY };
-  });
-  canvas.addEventListener("pointerleave", () => {
-    lastPointer = null;
-    setGrabHint(false);
-  });
+  /** A grab turned to its drag total, Shift snapping it: from a pointer move, or from Shift pressed or let go. */
+  function turnGrab(shift: boolean) {
+    if (!rotateGrab) return;
+    const target = snapStep(rotateGrab.total, shift, ROTATE_SNAP_DEG);
+    grabRings.setSnapping(shift);
+    grabRings.update(target);
+    const send = target - rotateGrab.applied;
+    if (Math.abs(send) < 0.04) return;
+    rotateGrab.applied = target;
+    rotateCb?.(rotateGrab.axis, send, target);
+  }
+
   const onGrabKey = (ev: KeyboardEvent) => {
     if (grabPointer !== null) {
+      if (rotateGrab && ev.key === "Shift") {
+        // Shift snaps at once, as the ticks it shows say; a held Shift repeats, and one turn is enough.
+        if (!ev.repeat) turnGrab(true);
+        return;
+      }
       const axis = rotateGrab ? grabAxisForKey(ev.key) : null;
       if (ev.key !== "Escape" && !axis) return;
       if (ev.key === "Escape") cancelGrab();
-      else if (rotateGrab && axis) rotateGrab = { axis, lastX: rotateGrab.lastX, total: 0, applied: 0 };
+      else if (rotateGrab && axis && axis !== rotateGrab.axis) {
+        // A new axis turns from where the part stands now: its ring lights and its wedge starts at nought.
+        rotateGrab = { axis, lastX: rotateGrab.lastX, total: 0, applied: 0 };
+        grabRings.begin("xyz".indexOf(axis));
+      }
       ev.preventDefault();
       ev.stopPropagation();
       ev.stopImmediatePropagation();
-      return;
-    }
-    if (ev.key === "Control" || ev.key === "Meta") {
-      if (lastPointer && !drag && !brush && stroke === null) setGrabHint(grabOver({ ...lastPointer, ctrlKey: true, metaKey: false, altKey: ev.altKey }));
     }
   };
   if (keys) keys.grabKey(onGrabKey);
   else window.addEventListener("keydown", onGrabKey, true);
   window.addEventListener("keyup", (ev) => {
-    if (ev.key === "Control" || ev.key === "Meta") setGrabHint(false);
-  });
+    if (rotateGrab && ev.key === "Shift") turnGrab(false);
+  }, true);
 
   canvas.addEventListener("pointerdown", (ev) => {
     if (assembled) {
@@ -1993,11 +2048,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       canvas.style.cursor = "grabbing";
       rotateGrab.total += grabDegrees(ev.clientX - rotateGrab.lastX);
       rotateGrab.lastX = ev.clientX;
-      const target = snapStep(rotateGrab.total, ev.shiftKey, ROTATE_SNAP_DEG);
-      const send = target - rotateGrab.applied;
-      if (Math.abs(send) < 0.04) return;
-      rotateGrab.applied = target;
-      rotateCb?.(rotateGrab.axis, send, target);
+      turnGrab(ev.shiftKey);
       return;
     }
     if (stroke !== null) {
@@ -2032,7 +2083,6 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       const overReinforce = !handle && !overPart && hitReinforceVol(ev);
       const overMod = !handle && !overPart && !overReinforce && hitModifier(ev);
       const overGrab = !handle && grabOver(ev);
-      setGrabHint(overGrab);
       canvas.style.cursor = handle || overPart || overReinforce || overMod || overGrab || hitCut(ev) ? "grab" : "";
       if (!sameHit(handle, hover)) {
         hover = handle;
@@ -2148,6 +2198,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     const editedReinforce = reinforceVolDrag;
     const turned = rotateGrab;
     rotateGrab = null;
+    if (turned) hideGrabRings();
     grabPointer = null;
     drag = null;
     snapRun = null;

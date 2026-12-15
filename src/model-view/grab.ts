@@ -174,7 +174,6 @@ export function installGrab(ctx: ViewCtx): void {
     if (grabHint === over) return;
     grabHint = over;
     canvas.style.cursor = over ? "grab" : "";
-    ctx.grabHooks?.hint(over);
   }
 
   /** Called once, before the view is returned: the helpers here are declarations, but a listener is a statement and has to run. */

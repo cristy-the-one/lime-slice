@@ -11,7 +11,6 @@ import { setSettleOn, settleOn } from "../bed-rest-pref";
 import { isAlignRelation, type AlignRelation } from "../place-snap";
 import { alignHowHtml, modelAlignPick, modelAlignToHtml } from "../app/align-ui";
 import { setHtml } from "./html";
-import { paintGrabHint } from "../app/grab-hint";
 import { showLessonsFor } from "./lessons-note";
 import { endsText, type PickedPoint } from "../measure-points";
 import { gapSentence, pairSentence, readMeshClick, readPartGap, readSolidClick } from "../measure-feature.ts";
@@ -814,7 +813,6 @@ export function mountModelChrome(next: ModelChromeHooks) {
     move: (pose) => hooks?.grabMove(pose),
     end: () => hooks?.grabEnd(),
     cancel: () => hooks?.grabCancel(),
-    hint: (over) => paintGrabHint(over),
   };
   fx.model?.onGrab(grab);
   const alignRow = document.querySelector<HTMLElement>("#modelAlign");

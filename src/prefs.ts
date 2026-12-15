@@ -30,7 +30,6 @@ export const PREF_REGISTRY = {
   "lime-slice-auto-slice": { type: "bool", default: true, purpose: "Auto-slice switch in the gear menu." },
   "lime-slice-settle": { type: "bool", default: false, purpose: "Bed-rest settle switch." },
   "lime-slice-measure": { type: "bool", default: true, purpose: "Measure tool switch." },
-  "lime-slice-grab-hint": { type: "bool", default: false, purpose: "The grab hint was shown once." },
   "lime-slice-open-subgroups": { type: "json", default: [], purpose: "Folded parts inside a settings card the user opened (list of ids), e.g. the Objects card's rotation and alignment." },
   "lime-slice-rail-captions": { type: "bool", default: true, purpose: "Short names under the rail icons in every stage." },
   "lime-slice-api": { type: "string", default: "", purpose: "Engine URL override from the gear menu." },
