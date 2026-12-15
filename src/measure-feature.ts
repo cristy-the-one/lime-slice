@@ -8,6 +8,7 @@ import type { Affine } from "./model-space.ts";
 import type { ParsedSolid } from "./model-reply.ts";
 import { cylinderJoint } from "./pose-cylinder.ts";
 import { cylinderKind, oppositeGap } from "./pose-loop-pick.ts";
+import { notePrintedScale, printedScaleOf } from "./printed-scale.ts";
 
 /** A Measure point snaps to a feature this close to the pointer on screen. */
 export const MEASURE_SNAP_PX = 10;
@@ -283,7 +284,6 @@ export function holeDiameters(solid: ParsedSolid): number[] {
 }
 
 const holesByPart = new Map<string, readonly number[]>();
-const printedScale = new Map<string, number>();
 let shownDiameters: readonly number[] = [];
 
 /** Remember this part's hole diameters, and show them on the open solid. */
@@ -298,17 +298,15 @@ export function showSolidHoles(solid: ParsedSolid): void {
   shownDiameters = holeDiameters(solid);
 }
 
-/** The plate scale applied to a part's remembered diameters. Model's own callouts stay in model millimetres. */
-export function notePrintedScale(objectId: string, factor: number): void {
-  if (Number.isFinite(factor) && factor > 0) printedScale.set(objectId, factor);
-}
+/** The plate notes a part's scale in `printed-scale.ts`, off the first chunk; this module reads it there. */
+export { notePrintedScale };
 
 /** Hole diameters for the selected plate part, in printed millimetres. Empty when that part has no noted holes. */
 export function holeDiametersOf(objectId: string | null): readonly number[] {
   if (!objectId) return [];
   const raw = holesByPart.get(objectId);
   if (!raw) return [];
-  const factor = printedScale.get(objectId) ?? 1;
+  const factor = printedScaleOf(objectId);
   return factor === 1 ? raw : raw.map((diameter) => diameter * factor);
 }
 

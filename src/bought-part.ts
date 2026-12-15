@@ -3,7 +3,8 @@
  * with "Don't print" on, once, where it is made: in Model, by `solid_new` or `model_build`, by a recipe. No later edit
  * changes the switch. A bearing with `variant: "print"` is made to be printed, and people do print nuts and spacers.
  */
-import { pathTo, type ModelTree } from "./model-tree.ts";
+import type { ModelTree } from "./model-tree.ts";
+import { pathTo } from "./model-tree-path.ts";
 
 /** The row's line for such a part that is switched off. */
 export const BOUGHT_NOT_PRINTED = "Usually bought, so it is not printed.";

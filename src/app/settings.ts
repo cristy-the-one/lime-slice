@@ -1,7 +1,7 @@
 import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Plus, Printer, PrinterX, RotateCw, createElement, type IconNode } from "lucide";
 import { SHEET_OBJECT_NOTE } from "../model-sheet";
 import { BOUGHT_NOT_PRINTED, BOUGHT_PRINTED, usuallyBoughtTree } from "../bought-part";
-import { ROOT } from "../model-tree";
+import { ROOT } from "../model-tree-path";
 import { modelTrees } from "./model-trees";
 import { fx } from "./fx";
 import { assemblyClashes, assemblyView, liveAssemblies } from "./assemblies.ts";

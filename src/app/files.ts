@@ -1,4 +1,4 @@
-import { notePrintedScale } from "../measure-feature.ts";
+import { notePrintedScale } from "../printed-scale.ts";
 import { dropProjectFonts } from "./user-fonts-hook.ts";
 import { sheetPartNote } from "../model-sheet";
 import { fx } from "./fx";
