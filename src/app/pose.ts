@@ -1338,7 +1338,7 @@ export function syncPose(): void {
   // Move's right-drag draws the rings during the gesture, in the frame its switch sets, the keyed axis hot (step R2).
   const grab = tool === "move" && sceneShift ? moveTurnHandle() : null;
   if (grab && sceneShift) {
-    gizmo = { key: grab.object, kind: "grab", frame: grab.frame, pivot: applyPose(sceneShift, grab.centre), axes: grab.axes, radius: grab.radius, hot: "xyz".indexOf(grab.axis), turned: grab.turned };
+    gizmo = { key: grab.object, kind: "grab", frame: grab.frame, pivot: applyPose(sceneShift, grab.centre), axes: grab.axes, radius: grab.radius, hot: "xyz".indexOf(grab.axis), turned: grab.turned, fields: grab.object === state.plate.selectedId };
   }
   angleFlash = null;
   const chain = poseChain(assemblies, state.plate.selectedId);

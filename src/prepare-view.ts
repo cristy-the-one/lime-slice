@@ -614,6 +614,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     glide(now);
     stampCamera();
     fitGizmoScreen();
+    // A grab whose part went away (MCP) or that the assembly view now hides keeps no rings.
+    if (grabRingGroup.children.length && (!meshBounds || assembled)) hideGrabRings();
     grabRings.resize();
     viewHelper.center.copy(controls.target);
     renderer.getSize(drawSize);
@@ -972,10 +974,6 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     else delete canvas.dataset.platePivots;
   }
 
-  /**
-   * Move and Scale keep the screen-anchored left-edge park (the part moves under a drag, so the widget must not).
-   * Rotate sits on the part: the rings are centred on the box middle the part turns about and sized to its box.
-   */
   /** Where a turn turns the part: the custom pivot picked, or its box middle; and half the box's diagonal. */
   function turnCentre(bounds: Bounds): { centre: THREE.Vector3; half: number } {
     const { min, max } = bounds;
@@ -986,6 +984,10 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     return { centre, half: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 };
   }
 
+  /**
+   * Move and Scale keep the screen-anchored left-edge park (the part moves under a drag, so the widget must not).
+   * Rotate sits on the part: the rings are centred on the box middle the part turns about and sized to its box.
+   */
   function fitGizmoScreen() {
     if (!gizmo.visible) {
       delete canvas.dataset.scaleGrips;
@@ -999,7 +1001,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     if (gizmoTool === "rotate" && meshBounds) {
       // While a turn is under way the rings keep the seat they had: the box of a turning part breathes and its
       // middle drops with the bed rest, and a ring that moves under the pointer cannot be steered.
-      if (!(drag?.kind === "ring" || rotateGrab) || !ringSeat) {
+      if (drag?.kind !== "ring" || !ringSeat) {
         const { centre, half } = turnCentre(meshBounds);
         const perPx = gizmoRadiusForPixels(Math.max(8, camera.position.distanceTo(centre)), camera.fov, rect.height, 1, camera.zoom);
         // Hug the part (a little clear of its corners), never smaller than the parked size, never past the canvas.
@@ -1798,8 +1800,25 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     draw: outline.draw,
   });
 
+  /** A grab turned to its drag total, Shift snapping it: from a pointer move, or from Shift pressed or let go. */
+  function turnGrab(shift: boolean) {
+    if (!rotateGrab) return;
+    const target = snapStep(rotateGrab.total, shift, ROTATE_SNAP_DEG);
+    grabRings.setSnapping(shift);
+    grabRings.update(target);
+    const send = target - rotateGrab.applied;
+    if (Math.abs(send) < 0.04) return;
+    rotateGrab.applied = target;
+    rotateCb?.(rotateGrab.axis, send, target);
+  }
+
   const onGrabKey = (ev: KeyboardEvent) => {
     if (grabPointer !== null) {
+      if (rotateGrab && ev.key === "Shift") {
+        // Shift snaps at once, as the ticks it shows say; a held Shift repeats, and one turn is enough.
+        if (!ev.repeat) turnGrab(true);
+        return;
+      }
       const axis = rotateGrab ? grabAxisForKey(ev.key) : null;
       if (ev.key !== "Escape" && !axis) return;
       if (ev.key === "Escape") cancelGrab();
@@ -1815,6 +1834,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   };
   if (keys) keys.grabKey(onGrabKey);
   else window.addEventListener("keydown", onGrabKey, true);
+  window.addEventListener("keyup", (ev) => {
+    if (rotateGrab && ev.key === "Shift") turnGrab(false);
+  }, true);
 
   canvas.addEventListener("pointerdown", (ev) => {
     if (assembled) {
@@ -2026,13 +2048,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       canvas.style.cursor = "grabbing";
       rotateGrab.total += grabDegrees(ev.clientX - rotateGrab.lastX);
       rotateGrab.lastX = ev.clientX;
-      const target = snapStep(rotateGrab.total, ev.shiftKey, ROTATE_SNAP_DEG);
-      grabRings.setSnapping(ev.shiftKey);
-      grabRings.update(target);
-      const send = target - rotateGrab.applied;
-      if (Math.abs(send) < 0.04) return;
-      rotateGrab.applied = target;
-      rotateCb?.(rotateGrab.axis, send, target);
+      turnGrab(ev.shiftKey);
       return;
     }
     if (stroke !== null) {

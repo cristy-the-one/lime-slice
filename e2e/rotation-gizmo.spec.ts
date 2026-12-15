@@ -532,14 +532,15 @@ test.describe("Prepare Ctrl+right-drag", () => {
     await page.mouse.move(at.x + 40, at.y, { steps: 8 });
     await expect(ringReadout(page)).toHaveText("Z +20°");
     await expect(layer(page)).toHaveAttribute("data-wedge", "20.0");
+    // Shift alone snaps the turn, with no pointer move, and letting go puts the 20° back.
     await page.keyboard.down("Shift");
-    await page.mouse.move(at.x + 44, at.y, { steps: 2 });
     await expect(ringReadout(page)).toHaveText("Z +15°");
     await expect(layer(page)).toHaveAttribute("data-ticks", "24");
     await page.keyboard.up("Shift");
+    await expect(ringReadout(page)).toHaveText("Z +20°");
     await page.keyboard.press("x");
     await expect(prepare(page)).toHaveAttribute("data-turn-hover", "0");
-    await page.mouse.move(at.x + 104, at.y, { steps: 8 });
+    await page.mouse.move(at.x + 100, at.y, { steps: 8 });
     await expect(ringReadout(page)).toHaveText("X +30°");
     await page.mouse.up({ button: "right" });
     await page.keyboard.up("Control");

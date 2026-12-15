@@ -113,24 +113,27 @@ function clearSnap() {
  * A Move drag: its part, where it began, the box middle it turns about, and, once a right-drag turns, the axis keyed now
  * and the snapped degrees so far. A new axis turns from where the part then stands, as Prepare's and Model's grabs do.
  */
-let drag: { id: string; start: Affine; pivot: Vec3; turn: Turn; turning?: GrabAxis; turned?: number } | null = null;
+let drag: { id: string; start: Affine; pivot: Vec3; turn: Turn; turning?: GrabAxis; turned?: number; radius?: number } | null = null;
 
 const AXES: Record<GrabAxis, Vec3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+/** The frame a right-drag turns in: the part's own, only for an assembly member whose switch says so (the switch shows for members only). */
+function turnFrame(obj: PlateObject): "model" | "part" {
+  return obj.frame === "part" && assemblyOf(liveAssemblies(), obj.id) ? "part" : "model";
+}
 
 /**
  * A Move right-drag under way, for the rings Pose draws during it (docs/plan-rotation-gizmo.md, step R2): the part, the
  * axis keyed, the frame the switch sets, the box middle it turns about and the axes it can turn about, in model space.
  */
 export function moveTurnHandle(): { object: string; axis: GrabAxis; frame: "model" | "part"; centre: Vec3; axes: Vec3[]; radius: number; turned: number } | null {
-  if (!drag?.turning) return null;
+  if (!drag?.turning || drag.radius === undefined) return null;
   const obj = objectOf(drag.id);
-  const box = obj ? boundsOf(obj.sourcePos) : null;
-  if (!obj || !box) return null;
-  const pose = modelPoseOf(obj);
-  const frame = obj.frame === "part" ? "part" : "model";
-  const axes = (["x", "y", "z"] as const).map((axis) => (frame === "part" ? turnDir(pose, AXES[axis]) : AXES[axis]));
-  const radius = Math.max(8, Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) * 0.55);
-  return { object: obj.id, axis: drag.turning, frame, centre: applyPose(pose, drag.pivot), axes, radius, turned: drag.turned ?? 0 };
+  if (!obj) return null;
+  // Seated where the turn about this axis began, as the turn itself is: a settle that drops the part does not move them.
+  const frame = turnFrame(obj);
+  const axes = (["x", "y", "z"] as const).map((axis) => (frame === "part" ? turnDir(drag!.start, AXES[axis]) : AXES[axis]));
+  return { object: obj.id, axis: drag.turning, frame, centre: applyPose(drag.start, drag.pivot), axes, radius: drag.radius, turned: drag.turned ?? 0 };
 }
 
 /**
@@ -217,19 +220,24 @@ function applyTurn(obj: PlateObject, axis: GrabAxis, degrees: number, shift: boo
     drag.start = modelPoseOf(obj);
     drag.turn = turnOf(placeFields(drag.start, drag.pivot, shownTurnFor(obj.id, drag.start)));
   }
+  if (drag.radius === undefined) {
+    const box = boundsOf(obj.sourcePos);
+    drag.radius = box ? Math.max(8, Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) * 0.55) : 8;
+  }
   drag.turning = axis;
   const angle = snapStep(degrees, shift, 15);
   drag.turned = angle;
   const centre = applyPose(drag.start, drag.pivot);
   // The rings turn in the frame the switch sets (plan rule 6): the part's own axes in the Part frame, else model space.
-  const own = obj.frame === "part";
+  const own = turnFrame(obj) === "part";
   let next = own ? turnPoseAboutDir(drag.start, centre, turnDir(drag.start, AXES[axis]), angle) : turnPoseAbout(drag.start, centre, axis, angle);
   const hull = settleOn() ? solidHull(obj.sourcePos) : null;
   if (hull) {
     const floor = lowestZ(hull, drag.start);
     next = settledPose(hull, next, drag.pivot, floor).pose;
   }
-  const fields = placeFields(next, drag.pivot, hull || own ? undefined : { ...drag.turn, [axis === "x" ? "rx" : axis === "y" ? "ry" : "rz"]: angle });
+  // About its own axis no single field holds the angle; the fields stay near the turn they showed, never its twin.
+  const fields = placeFields(next, drag.pivot, hull ? undefined : own ? drag.turn : { ...drag.turn, [axis === "x" ? "rx" : axis === "y" ? "ry" : "rz"]: angle });
   writePose(obj.id, next, turnOf(fields));
 }
 

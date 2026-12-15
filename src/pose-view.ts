@@ -73,6 +73,8 @@ export interface PoseGizmo {
   hot?: number;
   /** A grab's snapped degrees so far, for its wedge and readout. */
   turned?: number;
+  /** A grab on the selected part: its rings light the Move card's Turn fields, which are that part's. */
+  fields?: boolean;
   pivot: [number, number, number];
   axes: [number, number, number][];
   radius: number;
@@ -416,6 +418,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     const looks: string[] = [];
     let union: Bounds | null = null;
     let selectedBox: Bounds | null = null;
+    let grabBox: Bounds | null = null;
     partMatrixWorld.clear();
     const bearingById = new Map((next.bearings ?? []).map((b) => [b.id, b]));
     type ElemBucket = {
@@ -508,6 +511,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           : one;
       }
       if (part.id === next.selectedId && one) selectedBox = one;
+      if (next.gizmo?.kind === "grab" && part.id === next.gizmo.key && one) grabBox = one;
       if (look !== "part") looks.push(`${part.id}:${look}`);
     }
     // Emit one InstancedMesh per element geometry bucket (zero-allocation matrix write per bearing).
@@ -622,7 +626,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         const vector = (v: [number, number, number]) => new THREE.Vector3(...v).normalize();
         // A ball turns in the part's own frame and counts the drag; a hinge turns about its pin and shows its angle. A
         // Move grab counts the drag in its switch's frame; in model space a ring writes the Turn field of its letter.
-        const field = (i: number) => grab ? (g.frame === "part" ? undefined : `#poseMoveR${"xyz"[i]}`) : `#posePanel [data-pose-field="${ball ? "cone" : "angle"}"]`;
+        const field = (i: number) => grab ? (g.frame === "part" || !g.fields ? undefined : `#poseMoveR${"xyz"[i]}`) : `#posePanel [data-pose-field="${ball ? "cone" : "angle"}"]`;
         const spec: GizmoSpec = {
           key: g.key,
           pivot: at,
@@ -644,7 +648,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           ...(g.cone ? { cone: { rest: vector(g.cone.rest), arm: vector(g.cone.arm), deg: g.cone.deg } } : {}),
           ...(g.stopped ? { stopped: true } : {}),
         };
-        for (const ring of rings.set(spec, selectedBox)) gizmos.add(ring);
+        for (const ring of rings.set(spec, grab ? grabBox : selectedBox)) gizmos.add(ring);
         // The keyed axis's ring carries the grab's wedge and readout, from its grip.
         if (grab && g.hot !== undefined) {
           if (rings.dragging() !== g.hot) rings.begin(g.hot);
@@ -973,8 +977,11 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       return;
     }
     if (ev.key === "Shift" && moveDrag?.kind === "turn") {
-      moveDrag.shift = true;
-      emitMoveTurn();
+      // Held Shift repeats; one change is enough.
+      if (!ev.repeat) {
+        moveDrag.shift = true;
+        emitMoveTurn();
+      }
       return;
     }
     const axis = ev.key.toLowerCase();
