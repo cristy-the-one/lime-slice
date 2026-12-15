@@ -1,6 +1,6 @@
 # Plan: one rotation gizmo
 
-Status: proposal, awaiting the owner's decisions in section 8. Nothing is built yet.
+Status: approved by the owner on 2026-12-15, with the recommended pick for all seven decisions in section 8. Nothing is built yet; the migration order is in section 10.
 
 The owner sees every place that turns a part draw its own gizmo, name it its own way and behave its own way. The newest one, Pose's rings (`67b110a7`, "Give Pose rings depth, local axis grips, a target caption and edge-on dragging"), is the promising direction, but it does not yet agree with the rest.
 
@@ -285,53 +285,67 @@ A grip's letter is always the letter its field uses. Split's grips read A and B 
 
 Tips that name a tool and its key stay. A tip is read on demand; a caption is always on screen.
 
-## 8. Decisions for the owner
+## 8. Decisions
 
-**D1. Where the rings sit.**
-- (a) **On the pivot, always**, thin as Pose's, with the pivot dot. Prepare's default widget, Model's dock and Section's park move onto their pivots.
-- (b) Docked away from the part, with a dashed leader to a pivot dot.
-- (c) As today, per stage.
+All seven were decided on 2026-12-15, approved by the owner, each with the recommended option. The approval is a comment on PR #1076.
 
-*Pick: (a).* It is the only choice that shows the pivot without a second mark. Pose's thin tubes are what make it workable: the 2026-10-14 move off the solid (#289, #290) answered thick rings covering the part, and Prepare's Rotate already moved back onto the part in #606.
+**D1. Where the rings sit. Decided: on the pivot, always.**
+The rings are thin, as Pose's are, and the hub carries a pivot dot. Prepare's default widget, Model's dock and Section's parked rings all move onto their pivots.
 
-**D2. The snap.**
-- (a) **Shift snaps to 15° on every ring.** Model swaps its two keys on every handle: Shift snaps, and Ctrl gives fine control (a tenth of the speed). Alt stays "keep off the features", as it is today. No other stage gains a fine key; an exact angle is typed.
-- (b) Shift, but 5° on joints and 15° elsewhere.
-- (c) Keep each stage's key, and only draw the ticks.
+*Why:* it is the only choice that shows the pivot without a second mark. Pose's thin tubes are what make it workable. The 2026-10-14 move off the solid (#289, #290) was an answer to thick rings covering the part, and Prepare's Rotate had already moved back onto the part in #606.
 
-*Pick: (a).* It is one key and one step, and it makes the shortcut sheet true. The cost falls on Model, whose move and size handles swap keys too, so that Model agrees with itself.
+*Rejected:*
+- Docked away from the part, with a dashed leader to a pivot dot.
+- As today, per stage.
 
-**D3. The word.**
-- (a) **Turn**: Prepare's Rotate tool becomes Turn (still R), Rx/Ry/Rz become Turn X/Y/Z, and `object_place rotX` stays as an alias.
-- (b) Rotate: Pose's Turn, Model's and Pose Move's fields, and the MCP's `turn` all change.
+**D2. The snap. Decided: Shift snaps to 15° on every ring.**
+Model swaps its two keys on every handle: Shift snaps, and Ctrl gives fine control (a tenth of the speed). Alt stays "keep off the features", as it is today. No other stage gains a fine key; an exact angle is typed.
 
-*Pick: (a).* The MCP already standardised on `turn` and redirects `rotate` to it. Most of the window already says Turn. A joint's Angle stays Angle, because it names the joint's state rather than the act.
+*Why:* it is one key and one step, and it makes the shortcut sheet true. The cost falls on Model. Its move and size handles swap keys too, so that Model agrees with itself.
 
-**D4. Where the angle is shown.**
-- (a) **At the grip**, moving with it.
-- (b) One fixed corner chip, as Prepare and Preview do today.
-- (c) Both.
+*Rejected:*
+- Shift, but 5° on joints and 15° elsewhere.
+- Keep each stage's key, and only draw the ticks.
 
-*Pick: (a).* The eyes are on the grip, and the owner asked for fast response.
+**D3. The word. Decided: Turn.**
+Prepare's Rotate tool becomes Turn and stays on R. Rx, Ry and Rz become Turn X, Turn Y and Turn Z. `object_place rotX` stays as an alias.
 
-**D5. Typing during a drag.**
-- (a) **Yes.** Digits typed while a ring is held set its angle exactly; Enter keeps it and Esc puts it back.
-- (b) No; the fields are the only place to type.
+*Why:* the MCP has already standardised on `turn` and redirects `rotate` to it, and most of the window already says Turn. A joint's Angle stays Angle, because it names the joint's state rather than the act.
 
-*Pick: (a)*, as a late milestone. Blender, Fusion and Onshape do this, and it saves a trip to the panel.
+*Rejected:*
+- Rotate, which would change Pose's Turn, the fields in Model and Pose Move, and the MCP's `turn`.
 
-**D6. Section's rings.**
-- (a) **Two, about the plane's in-plane axes**, like Split.
-- (b) Three about print X, Y, Z, as today.
+**D4. Where the angle is shown. Decided: at the grip, moving with it.**
 
-*Pick: (a).* Today the ring about the normal does nothing on a square plane, and a ring that does nothing is a "try and see".
+*Why:* the eyes are on the grip, and the owner asked for fast response.
 
-**D7. What a ring means.**
-- (a) **Per use, as today**: a fixed axis in Prepare, Pose and Preview, one Euler field in Model.
-- (b) A fixed axis everywhere.
-- (c) A field everywhere.
+*Rejected:*
+- One fixed corner chip, as Prepare and Preview have today.
+- Both.
 
-*Pick: (a).* Model's turn is stored as numbers that a person edits again later, so a Model ring must change exactly one of them. In Prepare and Pose the part is what is being placed. The frame glyph and the lit field make the difference visible.
+**D5. Typing during a drag. Decided: yes, as a late milestone.**
+Digits typed while a ring is held set its angle exactly. Enter keeps the angle and Esc puts the drag back.
+
+*Why:* Blender, Fusion and Onshape do this, and it saves a trip to the panel.
+
+*Rejected:*
+- No, so the fields are the only place to type.
+
+**D6. Section's rings. Decided: two, about the plane's own in-plane axes, as Split has.**
+
+*Why:* today the ring about the normal does nothing on a square plane, and a ring that does nothing is a "try and see".
+
+*Rejected:*
+- Three, about print X, Y and Z, as today.
+
+**D7. What a ring means. Decided: it depends on the use, as today.**
+A ring is a fixed axis in Prepare, Pose and Preview, and one Euler field in Model.
+
+*Why:* Model's turn is stored as numbers that a person edits again later, so a Model ring must change exactly one of them. In Prepare and Pose the part is what is being placed. The frame glyph and the lit field make the difference visible.
+
+*Rejected:*
+- A fixed axis everywhere.
+- A field everywhere.
 
 ## 9. The six questions
 
