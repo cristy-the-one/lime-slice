@@ -69,6 +69,8 @@ let dragStart: Member | null = null;
 let dragAssembly: Assembly | null = null;
 /** A hinge angle just typed in the panel: the next Turn gizmo draws the change as a wedge for a moment. */
 let angleFlash: { object: string; from: number } | null = null;
+/** The last step of a ball drag was held back by its cone or a spring: the gizmo holds its wedge there. */
+let turnStopped = false;
 /** The Couplings form (docs/plan-coupling-kinds.md): what is typed, kept while the panel is drawn again. */
 type CoupleKind = DeclaredKind;
 /**
@@ -996,9 +998,11 @@ function pick(id: string | null, hit?: PoseHit): void {
 }
 function turn(event: TurnEvent): void {
   // Esc during a drag: the joint goes back to where the drag began, and no undo step is left.
-  if (event.phase === "cancel") { if (dragging) cancelEdit(); dragging = false; dragStart = null; dragAssembly = null; message = ""; refreshPoseConsumers(); syncPose(); return; }
-  if (event.phase === "start") { const row = selected(); if (!row?.member.joint) return; holdEdit(); dragging = true; dragStart = structuredClone(row.member); dragAssembly = structuredClone(row.assembly); return; }
-  if (event.phase === "end") { if (dragging) flushEdit(); dragging = false; dragStart = null; dragAssembly = null; refreshPoseConsumers(); return; }
+  if (event.phase === "cancel") { if (dragging) cancelEdit(); dragging = false; dragStart = null; dragAssembly = null; turnStopped = false; message = ""; refreshPoseConsumers(); return; }
+  if (event.phase === "start") { const row = selected(); if (!row?.member.joint) return; turnStopped = false; holdEdit(); dragging = true; dragStart = structuredClone(row.member); dragAssembly = structuredClone(row.assembly); return; }
+  if (event.phase === "end") { if (dragging) flushEdit(); dragging = false; dragStart = null; dragAssembly = null; turnStopped = false; refreshPoseConsumers(); return; }
+  // Only Turn's handles turn a joint: a drag the tool outlived does nothing more.
+  if (tool !== "turn") return;
   const row = selected();
   if (!row?.member.joint || !dragStart?.joint || dragStart.object !== row.member.object) return;
   const joint = dragStart.joint;
@@ -1017,6 +1021,12 @@ function turn(event: TurnEvent): void {
   }
   const turned = joint.kind === "hinge" ? turnHinge(dragStart, event.delta) : turnBall(dragStart, axis, event.delta, centre(row.member.object));
   if ("reason" in turned) { message = turned.reason; renderPanel(); return; }
+  // A ball held at its cone: the same turn without the cone would have gone further.
+  if (joint.kind === "ball" && joint.cone !== undefined) {
+    const { cone: _cone, ...open } = joint;
+    const free = turnBall({ ...dragStart, joint: open }, axis, event.delta, centre(row.member.object));
+    turnStopped = !("reason" in free) && [...free.offset, ...free.turn].some((value, i) => Math.abs(value - [...turned.offset, ...turned.turn][i]!) > 1e-6);
+  } else turnStopped = false;
   const next = withMember(row.assembly, turned);
   if ("reason" in next) { message = next.reason; return; }
   if (dragAssembly?.springs?.length) {
@@ -1031,6 +1041,7 @@ function turn(event: TurnEvent): void {
     }, row.member.object, springCtx());
     if ("reason" in gated) { message = gated.reason; renderPanel(); return; }
     message = [gated.stopped, ...gated.lines].filter(Boolean).join(" ");
+    if (gated.stopped) turnStopped = true;
     writeAssembly(gated.assembly, undefined, true);
     return;
   }
@@ -1321,7 +1332,7 @@ export function syncPose(): void {
     } else {
       const local: Vec3 = [here[0] - joint.pivot[0], here[1] - joint.pivot[1], here[2] - joint.pivot[2]];
       const rest = joint.cone !== undefined ? ballRestArm(row.member, local) : null;
-      gizmo = { key: object.id, kind: "ball", pivot, axes, radius, ...(rest ? { cone: { rest: turnDir(pose, rest), arm: turnDir(pose, local), deg: joint.cone! } } : {}) };
+      gizmo = { key: object.id, kind: "ball", pivot, axes, radius, ...(rest ? { cone: { rest: turnDir(pose, rest), arm: turnDir(pose, local), deg: joint.cone! } } : {}), ...(dragging && turnStopped ? { stopped: true } : {}) };
     }
   }
   angleFlash = null;

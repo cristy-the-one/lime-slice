@@ -78,6 +78,8 @@ export interface PoseGizmo {
   flashFrom?: number;
   /** A ball with a cone: where the part's arm rests and points now, and the cone's half-angle. */
   cone?: { rest: [number, number, number]; arm: [number, number, number]; deg: number };
+  /** A ball's drag whose last step the cone or a spring held back. */
+  stopped?: boolean;
 }
 
 /** A ring or arrow drag. "cancel" (Esc) puts the joint back and leaves no undo step. */
@@ -546,6 +548,14 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     }
     gizmos.clear();
     if (next.gizmo?.kind !== "ball" && next.gizmo?.kind !== "hinge") rings.set(null, selectedBox);
+    // A drag whose handle went away or now belongs to another part or joint (the tool changed, MCP or Tandem selected
+    // another part) is over, kept as far as it went. After this scene is built, so the end does not draw into it.
+    const handle = next.gizmo ? `${next.gizmo.key}:${next.gizmo.kind}` : "";
+    if (turnDrag && turnDrag.handle !== handle) {
+      const stale = turnDrag;
+      queueMicrotask(() => { if (turnDrag === stale) finishTurn(true); });
+    }
+    sceneHandle = handle;
     for (const geometry of arrowGeometries) geometry.dispose();
     arrowGeometries = [];
     if (next.gizmo) {
@@ -623,6 +633,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           ...(g.max !== undefined ? { max: g.max } : {}),
           ...(g.flashFrom !== undefined ? { flashFrom: g.flashFrom } : {}),
           ...(g.cone ? { cone: { rest: vector(g.cone.rest), arm: vector(g.cone.arm), deg: g.cone.deg } } : {}),
+          ...(g.stopped ? { stopped: true } : {}),
         };
         for (const ring of rings.set(spec, selectedBox)) gizmos.add(ring);
       }
@@ -949,7 +960,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const raycaster = new THREE.Raycaster();
   let press: { x: number; y: number; id: number } | null = null;
   /** A ring or arrow drag. `typed` holds digits typed during a ring drag (decision D5); while it does, they set the angle. */
-  let turnDrag: { pointer: number; axis: number; normal: THREE.Vector3; pivot: THREE.Vector3; from: THREE.Vector3; previous: number; total: number; emitted: number; typed: string | null; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number; edge?: { x: number; y: number; tangent: THREE.Vector2 } } | null = null;
+  let turnDrag: { pointer: number; axis: number; handle: string; normal: THREE.Vector3; pivot: THREE.Vector3; from: THREE.Vector3; previous: number; total: number; emitted: number; typed: string | null; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number; edge?: { x: number; y: number; tangent: THREE.Vector2 } } | null = null;
+  /** The part and joint kind the drawn handle belongs to: a drag ends when it changes. */
+  let sceneHandle = "";
   /** A plane that contains `axis` and faces the camera, so a drag along the arrow reads as millimetres. */
   const slidePlane = (axis: THREE.Vector3): THREE.Vector3 => {
     const view = camera.getWorldDirection(new THREE.Vector3());
@@ -977,10 +990,10 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const normal = slidePlane(direction);
       const point = raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, pivot), new THREE.Vector3());
       if (!point) return;
-      turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal, pivot, from: new THREE.Vector3(), previous: 0, total: 0, emitted: 0, typed: null, slide: true, axisDir: direction, startAlong: point.sub(pivot).dot(direction) };
+      turnDrag = { pointer: ev.pointerId, axis: ring.userData.axis as number, handle: sceneHandle, normal, pivot, from: new THREE.Vector3(), previous: 0, total: 0, emitted: 0, typed: null, slide: true, axisDir: direction, startAlong: point.sub(pivot).dot(direction) };
     } else {
       const eye = camera.position.clone().sub(pivot).normalize();
-      const drag = { pointer: ev.pointerId, axis: ring.userData.axis as number, normal: direction, pivot, previous: 0, total: 0, emitted: 0, typed: null };
+      const drag = { pointer: ev.pointerId, axis: ring.userData.axis as number, handle: sceneHandle, normal: direction, pivot, previous: 0, total: 0, emitted: 0, typed: null };
       if (Math.abs(direction.dot(eye)) < 0.15) {
         // Edge-on, intersecting the ring plane is unstable. Follow the projected
         // tangent of the near arc, scaled in screen pixels per radian.
@@ -1044,8 +1057,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const emitTurn = (shift: boolean) => {
     if (!turnDrag || turnDrag.slide) return;
     rings.setSnapping(shift);
-    const typed = turnDrag.typed === null ? null : Number.parseFloat(turnDrag.typed);
-    const target = typed !== null ? rings.typedTurn(Number.isFinite(typed) ? typed : 0) : shift ? rings.snap(turnDrag.total) : turnDrag.total;
+    // Until a digit is typed ("-" or "." alone), the pointer still leads.
+    const typed = turnDrag.typed !== null && /\d/.test(turnDrag.typed) ? Number.parseFloat(turnDrag.typed) : null;
+    const target = typed !== null && Number.isFinite(typed) ? rings.typedTurn(typed) : shift ? rings.snap(turnDrag.total) : turnDrag.total;
     rings.update(target);
     if (Math.abs(target - turnDrag.emitted) > 1e-8) { turnDrag.emitted = target; turnCb?.({ phase: "change", axis: turnDrag.axis, delta: target }); }
   };
@@ -1074,7 +1088,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     ev.stopImmediatePropagation();
   };
   canvas.addEventListener("pointerup", endTurn, true);
-  canvas.addEventListener("pointercancel", endTurn, true);
+  // A pointer the system took away (a pen lifted out of range, capture lost) is no choice to keep: put the drag back.
+  canvas.addEventListener("pointercancel", (ev) => {
+    if (!turnDrag || turnDrag.pointer !== ev.pointerId) return;
+    finishTurn(false);
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
   // While a ring or arrow is held: Esc puts it back, Shift snaps at once, and digits set the angle, Enter keeps it
   // (decision D5). No other key acts mid-drag, so a shortcut cannot leave a drag half done.
   window.addEventListener("keydown", (ev) => {
@@ -1087,7 +1107,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (ev.key === "Enter") { emitTurn(ev.shiftKey); finishTurn(true); return; }
     let text = turnDrag.typed;
     if (/^[0-9]$/.test(ev.key) || ev.key === "." || ev.key === ",") text = (text ?? "") + (ev.key === "," ? "." : ev.key);
-    else if (ev.key === "-") text = text?.startsWith("-") ? text.slice(1) : "-" + (text ?? "");
+    else if (ev.key === "-") text = text?.startsWith("-") ? text.slice(1) || null : "-" + (text ?? "");
     else if (ev.key === "Backspace" && text !== null) text = text.slice(0, -1) || null;
     else return;
     turnDrag.typed = text;

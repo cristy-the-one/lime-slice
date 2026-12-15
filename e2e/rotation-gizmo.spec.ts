@@ -107,19 +107,31 @@ const hueOf = (hex: string) => {
 const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
 const cssVar = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
 
-/** Each ring's colour, read off the screen and off its grip: the axis colour, or the joint colour for a hinge. */
+/**
+ * Each ring's colour, read off the screen and off its grip: the axis colour, or the joint colour for a hinge. The same
+ * points are read again with the rings gone (the Select tool), so the colour is the ring's and not the part's under it.
+ */
 async function ringColours(page: Page, vars: string[]) {
   await page.mouse.move(5, 500);
   await settled(page);
-  const points = (await gizmo(page).getAttribute("data-ring-points"))!.split(" ");
+  const points = (await gizmo(page).getAttribute("data-ring-points"))!.split(" ").map((entry) => numbers(entry.slice(2)));
   const badges = page.locator("#poseBody .ring-badge");
+  const hexes: string[] = [];
   for (const [i, name] of vars.entries()) {
     const hex = await cssVar(page, name);
-    const seen = await vivid(page, numbers(points[i]!.slice(2)));
+    hexes.push(hex);
+    const seen = await vivid(page, points[i]!);
     expect(seen.sat, `ring ${i} is coloured`).toBeGreaterThan(0.3);
     expect(hueGap(seen.hue, hueOf(hex)), `ring ${i} is ${name} (${hex}), seen at hue ${seen.hue.toFixed(0)}`).toBeLessThan(25);
     const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
     await expect(badges.nth(i)).toHaveCSS("color", `rgb(${r}, ${g}, ${b})`);
+  }
+  await page.locator("[data-pose-tool='select']").click();
+  await expect(gizmo(page)).toBeHidden();
+  await settled(page);
+  for (const [i, hex] of hexes.entries()) {
+    const bare = await vivid(page, points[i]!);
+    expect(bare.sat < 0.3 || hueGap(bare.hue, hueOf(hex)) >= 25, `without the rings, point ${i} is not ${hex} (hue ${bare.hue.toFixed(0)}, saturation ${bare.sat.toFixed(2)})`).toBe(true);
   }
 }
 
@@ -145,9 +157,9 @@ test.describe("Pose Turn, hinge", () => {
     await expect(gizmo(page).locator(".gizmo-glyph svg")).toBeVisible();
     await expect(gizmo(page).locator(".gizmo-pivot")).toBeVisible();
     await expect(page.locator(".ring-caption")).toHaveCount(0);
-    await ringColours(page, ["--pose"]);
     // The tip is the name; the key is its cap.
     await expect(page.locator("#toolRail [data-pose-tool='turn']")).toHaveAttribute("data-tip", "Turn");
+    await ringColours(page, ["--pose"]);
   });
 
   test("the readout rides the grip, Shift snaps the angle to 15° with ticks, and a stop turns amber", async ({ page }) => {
@@ -231,7 +243,7 @@ test.describe("Pose Turn, hinge", () => {
     await panel(page).getByLabel("Angle °").hover();
     await expect(canvas(page)).toHaveAttribute("data-turn-hover", "0");
     await field(page, "Angle °", "30");
-    await expect(gizmo(page)).toHaveAttribute("data-wedge", "42.5");
+    await expect(gizmo(page)).toHaveAttribute("data-flash", "42.5");
     await expect(gizmo(page)).not.toHaveAttribute("data-wedge", /./, { timeout: 3000 });
   });
 });

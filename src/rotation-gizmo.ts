@@ -45,6 +45,8 @@ export interface GizmoSpec {
   cone?: { rest: THREE.Vector3; arm: THREE.Vector3; deg: number };
   /** Absolute only: the value a typed field just replaced, so the change is drawn as a wedge for a moment. */
   flashFrom?: number;
+  /** Delta only: the last drag step was held back (a ball's cone, a spring), so the wedge holds where it was. */
+  stopped?: boolean;
 }
 
 const GLYPHS: Record<GizmoFrame, string> = {
@@ -143,10 +145,15 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   let snapping = false;
   const partCentre = new THREE.Vector3();
   let hasPart = false;
-  /** The drag: its ring, where it began on that ring (ring-local radians), the value then, what was asked and what holds. */
-  let drag: { axis: number; theta0: number; angle0: number; asked: number; shown: number; typed: string | null; stop: "" | "min" | "max" | "limit" } | null = null;
+  /**
+   * Where a drag's wedge is drawn: the scene direction it began at and the one a quarter turn on, about the ring's axis
+   * then. Kept in the scene, so a ring that tilts during the drag (a ball held at its cone) does not move the wedge.
+   */
+  type Basis = { from: THREE.Vector3; side: THREE.Vector3 };
+  /** The drag: its ring, its basis, the value then, what was asked and what holds. */
+  let drag: { axis: number; basis: Basis; angle0: number; asked: number; shown: number; typed: string | null; stop: "" | "min" | "max" | "limit" } | null = null;
   /** A wedge that stays a moment after a drag or a typed value, then fades. */
-  let fade: { axis: number; theta0: number; sweep: number; start: number; hold: number } | null = null;
+  let fade: { axis: number; basis: Basis; sweep: number; start: number; hold: number } | null = null;
   const FADE_MS = 300;
   const steps = 96;
   const circle = Array.from({ length: steps }, (_, i) => new THREE.Vector3(Math.cos(2 * Math.PI * i / steps), Math.sin(2 * Math.PI * i / steps), 0));
@@ -164,6 +171,26 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     const p = scratch.set(Math.cos(theta) * scale, Math.sin(theta) * scale, 0).applyMatrix4(ring.matrixWorld).project(camera);
     const near = new THREE.Vector3(Math.cos(theta), Math.sin(theta), 0).applyQuaternion(ring.quaternion).transformDirection(camera.matrixWorldInverse).z;
     return { x: (1 + p.x) * rect.width / 2, y: (1 - p.y) * rect.height / 2, near };
+  }
+  /** The basis of ring-local angle `theta` on `ring`, in the scene. */
+  function basisOf(ring: THREE.Object3D, theta: number): Basis {
+    const from = new THREE.Vector3(Math.cos(theta), Math.sin(theta), 0).applyQuaternion(ring.quaternion);
+    return { from, side: (ring.userData.direction as THREE.Vector3).clone().cross(from).normalize() };
+  }
+  /** Where angle `theta` of a basis, at `scale` of the radius, falls on screen. */
+  function basisAt(basis: Basis, theta: number, scale: number, rect: DOMRect): { x: number; y: number; near: number } {
+    const dir = basis.from.clone().multiplyScalar(Math.cos(theta)).addScaledVector(basis.side, Math.sin(theta));
+    const p = scratch.copy(spec!.pivot).addScaledVector(dir, rings[0]!.scale.x * scale).project(camera);
+    return { x: (1 + p.x) * rect.width / 2, y: (1 - p.y) * rect.height / 2, near: dir.transformDirection(camera.matrixWorldInverse).z };
+  }
+  /** Attributes written only when they change: the marks are painted every frame the view draws. */
+  const written = new Map<Element, Map<string, string | null>>();
+  function attr(el: Element, name: string, value: string | null) {
+    let row = written.get(el);
+    if (!row) written.set(el, row = new Map());
+    if (row.get(name) === value) return;
+    row.set(name, value);
+    if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
   }
   const radians = (deg: number) => deg * Math.PI / 180;
   const absolute = () => spec?.readout === "absolute" && spec.angle !== undefined;
@@ -208,25 +235,30 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     for (const row of lit) row.classList.add("gizmo-lit");
     litLabel = label ?? null;
   }
-  /** A field hovered or focused lights its ring; the ball's cone field shows the cone. */
-  function fieldEvent(target: EventTarget | null, on: boolean) {
-    if (!spec || !(target instanceof Element)) return;
-    let ring = -1, cone = false;
-    if (on) {
-      const matches = spec.rings.map((row, i) => (row.field && target.closest(row.field) ? i : -1)).filter((i) => i >= 0);
-      ring = matches.length === 1 ? matches[0]! : -1;
-      cone = matches.length > 1 || (!!spec.cone && matches.length > 0);
-    }
+  /** A field hovered or focused lights its ring; the ball's cone field shows the cone. The whole field row counts. */
+  const none = { ring: -1, cone: false };
+  let fieldHover = none, fieldFocus = none;
+  function fieldMatch(target: EventTarget | null): { ring: number; cone: boolean } {
+    if (!spec || !(target instanceof Element)) return none;
+    const row = target.closest("label");
+    const matches = spec.rings.map((ring, i) => (ring.field && (target.closest(ring.field) || row?.querySelector(ring.field)) ? i : -1)).filter((i) => i >= 0);
+    return { ring: matches.length === 1 ? matches[0]! : -1, cone: matches.length > 1 || (!!spec.cone && matches.length > 0) };
+  }
+  function fieldEvent(hover: { ring: number; cone: boolean } | null, focus: { ring: number; cone: boolean } | null) {
+    if (hover) fieldHover = hover;
+    if (focus) fieldFocus = focus;
+    const ring = fieldHover.ring >= 0 ? fieldHover.ring : fieldFocus.ring;
+    const cone = fieldHover.cone || fieldFocus.cone;
     if (ring === fieldRing && cone === fieldCone) return;
     fieldRing = ring;
     fieldCone = cone;
     emphasise(current());
     kick();
   }
-  document.addEventListener("pointerover", (ev) => fieldEvent(ev.target, true));
-  document.addEventListener("pointerout", (ev) => { if (!(ev.relatedTarget instanceof Element) || !spec?.rings.some((row) => row.field && (ev.relatedTarget as Element).closest(row.field))) fieldEvent(ev.target, false); });
-  document.addEventListener("focusin", (ev) => fieldEvent(ev.target, true));
-  document.addEventListener("focusout", (ev) => fieldEvent(ev.target, false));
+  document.addEventListener("pointerover", (ev) => fieldEvent(fieldMatch(ev.target), null));
+  document.addEventListener("pointerout", (ev) => { if (!ev.relatedTarget) fieldEvent(none, null); });
+  document.addEventListener("focusin", (ev) => fieldEvent(null, fieldMatch(ev.target)));
+  document.addEventListener("focusout", () => fieldEvent(null, none));
   const shiftKey = (ev: KeyboardEvent) => { if (ev.key === "Shift") setSnapping(ev.type === "keydown"); };
   window.addEventListener("keydown", shiftKey, true);
   window.addEventListener("keyup", shiftKey, true);
@@ -242,18 +274,23 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     hasPart = !!bounds;
     if (bounds) partCentre.fromArray(bounds.min).lerp(new THREE.Vector3(...bounds.max), 0.5);
     if (!next || next.key !== spec?.key) {
-      hover = -1; fieldRing = -1; fieldCone = false; fade = null;
-      if (!next) drag = null;
+      hover = -1; fieldRing = -1; fieldCone = false; fieldHover = none; fieldFocus = none; fade = null;
+      // Another part, or none: a drag on the old one is over (the view ends it too).
+      drag = null;
+      delete layer.dataset.flash;
       emphasise(-1);
       anchors.fill(-1);
     }
+    if (drag && next && drag.axis >= next.rings.length) drag = null;
     const before = spec;
     spec = next;
     layer.hidden = !next;
     rings = [];
     if (!next) { lightFields(); return rings; }
-    layer.dataset.frame = next.frame;
-    glyph.innerHTML = `<svg viewBox="0 0 18 18">${GLYPHS[next.frame]}</svg>`;
+    if (layer.dataset.frame !== next.frame) {
+      layer.dataset.frame = next.frame;
+      glyph.innerHTML = `<svg viewBox="0 0 18 18">${GLYPHS[next.frame]}</svg>`;
+    }
     next.rings.slice(0, materials.length).forEach((row, i) => {
       const ring = new THREE.Mesh(geometry, materials[i]!);
       ring.position.copy(next.pivot);
@@ -274,15 +311,20 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
         drag.shown = next.angle! - drag.angle0;
         const missed = Math.abs(drag.asked - drag.shown) > 0.05;
         drag.stop = !missed ? "" : next.max !== undefined && Math.abs(next.angle! - next.max) < 0.05 ? "max" : next.min !== undefined && Math.abs(next.angle! - next.min) < 0.05 ? "min" : "limit";
-      } else if (next.cone) {
-        const stopped = next.cone.arm.angleTo(next.cone.rest) >= radians(next.cone.deg) - 1e-3;
-        if (!stopped) drag.shown = drag.asked;
-        drag.stop = stopped && Math.abs(drag.asked - drag.shown) > 0.05 ? "limit" : "";
-      } else drag.shown = drag.asked;
+      } else {
+        // What the app held back (a cone, a spring) leaves the wedge where the last free step put it.
+        if (!next.stopped) drag.shown = drag.asked;
+        drag.stop = next.stopped ? "limit" : "";
+      }
     } else if (next.flashFrom !== undefined && absolute() && before?.key === next.key && Math.abs(next.angle! - next.flashFrom) > 1e-6) {
       const ring = rings[0];
       const from = ring ? valueAngle(next.flashFrom) : null;
-      if (from !== null) fade = { axis: 0, theta0: from, sweep: next.angle! - next.flashFrom, start: performance.now(), hold: 500 };
+      if (ring && from !== null) {
+        const sweep = next.angle! - next.flashFrom;
+        fade = { axis: 0, basis: basisOf(ring, from), sweep, start: performance.now(), hold: 500 };
+        // For a test: the last typed change drawn, which stays after the wedge has faded.
+        layer.dataset.flash = sweep.toFixed(1);
+      }
     }
     emphasise(current());
     lightFields();
@@ -304,7 +346,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   function begin(axis: number, from: THREE.Vector3) {
     const ring = rings[axis];
     if (!ring) return;
-    drag = { axis, theta0: localAngle(ring, from), angle0: spec?.angle ?? 0, asked: 0, shown: 0, typed: null, stop: "" };
+    drag = { axis, basis: basisOf(ring, localAngle(ring, from)), angle0: spec?.angle ?? 0, asked: 0, shown: 0, typed: null, stop: "" };
     fade = null;
     emphasise(axis);
   }
@@ -312,7 +354,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   function update(asked: number) {
     if (!drag) return;
     drag.asked = asked;
-    if (!absolute() && !spec?.cone) drag.shown = asked;
+    if (!absolute() && !spec?.stopped) drag.shown = asked;
     kick();
   }
   /** The digits typed during the drag, or null when the pointer leads (decision D5). */
@@ -323,7 +365,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   }
   /** The drag is over: a kept one leaves its wedge to fade, a cancelled one takes it away at once. */
   function end(kept: boolean) {
-    if (drag && kept && Math.abs(drag.shown) > 1e-6) fade = { axis: drag.axis, theta0: drag.theta0, sweep: drag.shown, start: performance.now(), hold: 0 };
+    if (drag && kept && Math.abs(drag.shown) > 1e-6) fade = { axis: drag.axis, basis: drag.basis, sweep: drag.shown, start: performance.now(), hold: 0 };
     drag = null;
     emphasise(current());
     kick();
@@ -358,8 +400,8 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     centrePx.y = (1 - centrePx.y) * rect.height / 2;
     const pivot = spec.pivot.clone().project(camera);
     const px = (pivot.x + 1) * rect.width / 2, py = (1 - pivot.y) * rect.height / 2;
-    pivotMark.setAttribute("cx", px.toFixed(1));
-    pivotMark.setAttribute("cy", py.toFixed(1));
+    attr(pivotMark, "cx", px.toFixed(1));
+    attr(pivotMark, "cy", py.toFixed(1));
     glyph.style.left = px + "px";
     glyph.style.top = py + "px";
     const hotIndex = current();
@@ -411,78 +453,92 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       badge.style.setProperty("--tangent", Math.atan2(b.y - a.y, b.x - a.x) + "rad");
     }
     // For a test: a point on each ring's near arc, a little along from its grip, where the ring's own colour shows.
-    layer.dataset.ringPoints = rings.map((_, i) => {
+    data("ringPoints", rings.map((_, i) => {
       const at = paths[i]![(Math.max(0, anchors[i]!) + 6) % steps]!;
       return `${i}:${(rect.left + at.x).toFixed(1)},${(rect.top + at.y).toFixed(1)}`;
-    }).join(" ");
+    }).join(" "));
     // A panel drawn again since the ring lit has lost the lit field: light the new one.
     if (hotIndex >= 0 && spec.rings[hotIndex]?.field && !litLabel?.isConnected) lightFields();
     paintMarks(rect, px, py);
   }
+
+  /** A data attribute of the layer, written only when it changes; undefined removes it. */
+  function data(name: string, value: string | undefined) {
+    if (layer.dataset[name] === value) return;
+    if (value === undefined) delete layer.dataset[name]; else layer.dataset[name] = value;
+  }
+  /** Whether any mark is on screen, so a frame with nothing to draw and nothing drawn does no work. */
+  let painted = false;
 
   /** The wedge, the ticks, the stops, the cone and the readout: what a drag or a hover adds to the rings. */
   function paintMarks(rect: DOMRect, px: number, py: number) {
     const now = performance.now();
     const hotIndex = current();
     const ring = rings[hotIndex];
+    if (drag && !rings[drag.axis]) drag = null;
+    if (!drag && !fade && !ring && !fieldCone && !painted) return;
+    painted = !!(drag || fade || ring || fieldCone);
     const abs = absolute();
+    const centre = `M${px.toFixed(1)} ${py.toFixed(1)}`;
     // The wedge: the drag's turn so far, or a moment's after-image of a drag or a typed value.
-    let wedge: { axis: number; theta0: number; sweep: number; alpha: number } | null = null;
-    if (drag) wedge = { axis: drag.axis, theta0: drag.theta0, sweep: radians(drag.shown), alpha: 1 };
+    let wedge: { axis: number; basis: Basis; sweep: number; alpha: number } | null = null;
+    if (drag) wedge = { axis: drag.axis, basis: drag.basis, sweep: radians(drag.shown), alpha: 1 };
     else if (fade) {
       const t = (now - fade.start - fade.hold) / FADE_MS;
       if (t >= 1) fade = null;
-      else { wedge = { axis: fade.axis, theta0: fade.theta0, sweep: radians(fade.sweep), alpha: Math.min(1, 1 - t) }; kick(); }
+      else { wedge = { axis: fade.axis, basis: fade.basis, sweep: radians(fade.sweep), alpha: Math.min(1, 1 - t) }; kick(); }
     }
-    const wedgeRing = wedge ? rings[wedge.axis] : undefined;
-    if (wedge && wedgeRing && Math.abs(wedge.sweep) > 1e-4) {
+    if (wedge && Math.abs(wedge.sweep) > 1e-4) {
       const sweep = THREE.MathUtils.clamp(wedge.sweep, -2 * Math.PI, 2 * Math.PI);
-      const scale = 1;
-      wedgeMark.setAttribute("d", `M${px.toFixed(1)} ${py.toFixed(1)}` + arcPath(wedgeRing, wedge.theta0, sweep, scale, rect).replace(/^M/, "L") + "Z");
-      const end = screenAt(wedgeRing, wedge.theta0 + sweep, scale, rect);
-      edgeMark.setAttribute("d", `M${px.toFixed(1)} ${py.toFixed(1)}L${end.x.toFixed(1)} ${end.y.toFixed(1)}`);
+      const count = Math.max(2, Math.ceil(Math.abs(sweep) / radians(3)));
+      let d = centre;
+      for (let k = 0; k <= count; k++) { const p = basisAt(wedge.basis, sweep * k / count, 1, rect); d += `L${p.x.toFixed(1)} ${p.y.toFixed(1)}`; }
+      attr(wedgeMark, "d", d + "Z");
+      const end = basisAt(wedge.basis, sweep, 1, rect);
+      attr(edgeMark, "d", `${centre}L${end.x.toFixed(1)} ${end.y.toFixed(1)}`);
       const color = spec!.rings[wedge.axis]?.color ?? "";
-      wedgeMark.setAttribute("style", `fill:${color};opacity:${wedge.alpha.toFixed(3)}`);
-      edgeMark.setAttribute("style", `stroke:${drag?.stop ? "var(--amber)" : color};opacity:${wedge.alpha.toFixed(3)}`);
-      layer.dataset.wedge = (wedge.sweep * 180 / Math.PI).toFixed(1);
+      attr(wedgeMark, "style", `fill:${color};opacity:${wedge.alpha.toFixed(3)}`);
+      attr(edgeMark, "style", `stroke:${drag?.stop ? "var(--amber)" : color};opacity:${wedge.alpha.toFixed(3)}`);
+      data("wedge", (wedge.sweep * 180 / Math.PI).toFixed(1));
     } else {
-      wedgeMark.removeAttribute("d"); edgeMark.removeAttribute("d");
-      delete layer.dataset.wedge;
+      attr(wedgeMark, "d", null); attr(edgeMark, "d", null);
+      data("wedge", undefined);
     }
     // Snap ticks on the hot ring while Shift is held, every step and longer every 90°; the ones the wedge passed light.
     let near = "", far = "", lit = "", count = 0;
     if (ring && snapping && spec!.snapDeg > 0) {
       const step = spec!.snapDeg, n = Math.round(360 / step);
+      // A drag's own ticks count from where it began; a hover's from the grip; an absolute value's from its zero.
+      const basis = drag && drag.axis === hotIndex ? drag.basis : basisOf(ring, 2 * Math.PI * Math.max(0, anchors[hotIndex]!) / steps);
       for (let k = 0; k < n; k++) {
-        let theta: number, value: number, on: boolean;
+        let theta: number, value: number, on: boolean, tick: Basis = basis;
         if (abs && hotIndex === 0 && spec!.arm) {
           // At whole steps of the value, within half a turn of where it stands.
           const v = (Math.round(spec!.angle! / step) + k - Math.floor(n / 2)) * step;
+          tick = basisOf(ring, 0);
           theta = valueAngle(v)!;
           value = v;
           const from = drag ? drag.angle0 : spec!.angle!, to = spec!.angle!;
           on = !!drag && v >= Math.min(from, to) - 1e-6 && v <= Math.max(from, to) + 1e-6;
         } else {
-          const base = drag && drag.axis === hotIndex ? drag.theta0 : 2 * Math.PI * Math.max(0, anchors[hotIndex]!) / steps;
-          theta = base + radians(k * step);
+          theta = radians(k * step);
           value = k * step;
           const back = (n - k) % n;
           on = !!drag && drag.axis === hotIndex && (drag.shown >= 0 ? k * step <= drag.shown + 1e-6 : back * step <= -drag.shown + 1e-6);
         }
         const long = Math.abs(value % 90) < 1e-6;
-        const d = radial(ring, theta, long ? 0.84 : 0.91, long ? 1.16 : 1.09, rect);
-        const p = screenAt(ring, theta, 1, rect);
+        const a = basisAt(tick, theta, long ? 0.84 : 0.91, rect), b = basisAt(tick, theta, long ? 1.16 : 1.09, rect);
+        const d = `M${a.x.toFixed(1)} ${a.y.toFixed(1)}L${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
         if (on) lit += d;
-        else if (p.near < -0.1) far += d;
+        else if (a.near < -0.1) far += d;
         else near += d;
         count++;
       }
-      for (const el of [ticksNear, ticksFar, ticksLit]) el.setAttribute("style", `stroke:${spec!.rings[hotIndex]!.color}`);
-      ticksLit.setAttribute("style", "stroke:var(--gizmo-hot)");
+      const color = `stroke:${spec!.rings[hotIndex]!.color}`;
+      attr(ticksNear, "style", color); attr(ticksFar, "style", color); attr(ticksLit, "style", "stroke:var(--gizmo-hot)");
     }
-    ticksNear.setAttribute("d", near); ticksFar.setAttribute("d", far); ticksLit.setAttribute("d", lit);
-    if (count) layer.dataset.ticks = String(count);
-    else delete layer.dataset.ticks;
+    attr(ticksNear, "d", near); attr(ticksFar, "d", far); attr(ticksLit, "d", lit);
+    data("ticks", count ? String(count) : undefined);
     // A hinge's stops: a bar at each, the arc it cannot reach hatched. At a stop the bar turns amber.
     let bars = "", stops = "", hatch = "";
     if (ring && hotIndex === 0 && abs && spec!.arm && (spec!.min !== undefined || spec!.max !== undefined)) {
@@ -494,11 +550,11 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       if (spec!.min !== undefined && spec!.max !== undefined && spec!.max - spec!.min < 360) {
         hatch = arcPath(ring, valueAngle(spec!.max)!, radians(360 - (spec!.max - spec!.min)), 1, rect);
       }
-      barsMark.setAttribute("style", `stroke:${spec!.rings[0]!.color}`);
+      attr(barsMark, "style", `stroke:${spec!.rings[0]!.color}`);
     }
-    barsMark.setAttribute("d", bars); stopMark.setAttribute("d", stops); hatchMark.setAttribute("d", hatch);
-    layer.dataset.stops = [spec!.min !== undefined && bars + stops ? "min" : "", spec!.max !== undefined && bars + stops ? "max" : ""].filter(Boolean).join(" ");
-    if (!layer.dataset.stops) delete layer.dataset.stops;
+    attr(barsMark, "d", bars); attr(stopMark, "d", stops); attr(hatchMark, "d", hatch);
+    const shownStops = bars + stops ? [spec!.min !== undefined ? "min" : "", spec!.max !== undefined ? "max" : ""].filter(Boolean).join(" ") : "";
+    data("stops", shownStops || undefined);
     // A ball's cone: its rim and four lines from the pivot, and a dot where the part's arm points.
     const cone = spec!.cone;
     if (cone && (hotIndex >= 0 || fieldCone) && cone.deg < 180) {
@@ -511,30 +567,30 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       const rim = (phi: number) => spec!.pivot.clone().addScaledVector(rest, r * Math.cos(half)).addScaledVector(u, r * Math.sin(half) * Math.cos(phi)).addScaledVector(v, r * Math.sin(half) * Math.sin(phi));
       let d = "";
       for (let k = 0; k <= 48; k++) d += (k ? "L" : "M") + toScreen(rim(2 * Math.PI * k / 48));
-      for (let k = 0; k < 4; k++) d += `M${px.toFixed(1)} ${py.toFixed(1)}L` + toScreen(rim(Math.PI * k / 2));
-      coneMark.setAttribute("d", d);
+      for (let k = 0; k < 4; k++) d += `${centre}L` + toScreen(rim(Math.PI * k / 2));
+      attr(coneMark, "d", d);
       const arm = toScreen(spec!.pivot.clone().addScaledVector(cone.arm.clone().normalize(), r)).split(" ");
-      armMark.setAttribute("cx", arm[0]!); armMark.setAttribute("cy", arm[1]!);
-      armMark.removeAttribute("display");
-      const stopped = !!drag?.stop;
-      coneMark.classList.toggle("gizmo-stopped", stopped);
-      armMark.classList.toggle("gizmo-stopped", stopped);
-      layer.dataset.cone = String(cone.deg);
+      attr(armMark, "cx", arm[0]!); attr(armMark, "cy", arm[1]!);
+      attr(armMark, "display", null);
+      const stopped = drag?.stop ? "" : null;
+      attr(coneMark, "data-stopped", stopped); attr(armMark, "data-stopped", stopped);
+      data("cone", String(cone.deg));
     } else {
-      coneMark.removeAttribute("d");
-      armMark.setAttribute("display", "none");
-      delete layer.dataset.cone;
+      attr(coneMark, "d", null);
+      attr(armMark, "display", "none");
+      data("cone", undefined);
     }
     // The readout rides beside the dragged grip, and the grip rides the drag's angle.
     if (drag && spec) {
-      const row = spec.rings[drag.axis]!, dragRing = rings[drag.axis]!;
-      const grip = screenAt(dragRing, drag.theta0 + radians(drag.shown), 1, rect);
+      const row = spec.rings[drag.axis]!;
+      const grip = basisAt(drag.basis, radians(drag.shown), 1, rect);
       const badge = badges[drag.axis]!;
       badge.hidden = false;
       badge.style.left = grip.x + "px";
       badge.style.top = grip.y + "px";
       const value = abs ? spec.angle! : drag.shown;
-      const text = drag.typed !== null ? `${row.letter} ${drag.typed.replace("-", "−")}°` : readoutText(row.letter, value, !abs);
+      const typedText = drag.typed === null ? null : drag.typed.startsWith("-") ? "−" + drag.typed.slice(1) : (abs ? "" : "+") + drag.typed;
+      const text = typedText !== null ? `${row.letter} ${typedText}°` : readoutText(row.letter, value, !abs);
       if (readout.textContent !== text) readout.textContent = text;
       readout.classList.toggle("is-typing", drag.typed !== null);
       readout.style.color = drag.stop ? "var(--amber)" : row.color;

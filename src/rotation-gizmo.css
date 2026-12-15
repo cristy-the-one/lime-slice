@@ -13,8 +13,8 @@
 .gizmo-marks .gizmo-hatch { stroke: var(--stage); stroke-width: 7; stroke-dasharray: 2 4; opacity: .8; }
 .gizmo-marks .gizmo-cone { stroke: var(--pose); stroke-width: 1.5; opacity: .55; stroke-dasharray: 5 4; }
 .gizmo-marks .gizmo-arm { fill: var(--pose); stroke: var(--stage); stroke-width: 1.5; }
-.gizmo-marks .gizmo-stopped { stroke: var(--amber); opacity: 1; }
-.gizmo-marks .gizmo-arm.gizmo-stopped { fill: var(--amber); }
+.gizmo-marks [data-stopped] { stroke: var(--amber); opacity: 1; }
+.gizmo-marks .gizmo-arm[data-stopped] { fill: var(--amber); }
 /* The hub: the pivot dot with a white rim, and the frame's glyph beside it. */
 .gizmo-marks .gizmo-pivot { fill: var(--stage); stroke: var(--gizmo-hot); stroke-width: 2; filter: drop-shadow(0 1px 2px #000c); }
 .gizmo-glyph {
