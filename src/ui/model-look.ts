@@ -30,7 +30,7 @@ let state: LookState = idleLook();
 let view: ModelLookView | null = null;
 let dragOffset = 0;
 let note = "";
-/** The picked section face in the solid's frame, so the plane moves with the part when Place moves it. */
+/** The picked section face in the solid's frame, so the plane moves with the part when Move moves it. */
 let ownFace: Plane | null = null;
 /** Face was just chosen: the next face pick is the plane. A pick for another tool leaves the plane alone. */
 let faceArmed = false;

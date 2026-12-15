@@ -20,6 +20,7 @@ import { authHeaders, engineDownMessage } from "../ui/api-base";
 import { type SplitSync } from "../split-at";
 import { confirmDiscard, markProjectDirty } from "../project-dirty";
 import { modelApi } from "./workspaces.ts";
+import { paintPrepareTurn } from "./command-reasons.ts";
 import { setProjectTitle } from "./project-title";
 import { pushToast } from "../ui/toasts";
 import { clearEdits } from "../support-edit-list";
@@ -239,6 +240,7 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
     fx.prepare.setMesh(null);
     fx.prepare.setPlate?.([], []);
     publishPivots();
+    paintPrepareTurn();
     syncAssemblyView();
     if (rerender) renderChrome();
     return;
@@ -248,6 +250,7 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
   fx.prepare.setMesh(state.placed, sync === "load");
   fx.prepare.setTurnFields({ x: turnFields(state.orient, "x"), y: turnFields(state.orient, "y"), z: turnFields(state.orient, "z") }, gimbalAxes(state.orient));
   publishPivots();
+  paintPrepareTurn();
   fx.syncCut();
   fx.drawPaint?.();
   fx.prepare.setBed(state.profile.bedX, state.profile.bedY, state.profile.bedZ);

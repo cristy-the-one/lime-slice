@@ -141,15 +141,6 @@ function sideAxes(w: Vec3): [Vec3, Vec3] {
   return [[vn[1] * w[2] - vn[2] * w[1], vn[2] * w[0] - vn[0] * w[2], vn[0] * w[1] - vn[1] * w[0]], vn];
 }
 
-/** What the panel says about the frame, in model space. A bed frame a turn of the part has tipped is no longer under it. */
-export function workplaneNote(plane: Workplane): string {
-  const uses = "Hole, Boolean, and Split use this frame.";
-  if (plane.source === "face") return `Set on a face, W out of it. ${uses}`;
-  if (plane.source === "bed" && Math.abs(axesOf(plane)[2][2] - 1) < 1e-9) return `Under the part, W up. ${uses}`;
-  if (isIdentityFrame(plane)) return "U, V, W are X, Y, Z. Pick Bed or Face, or type a frame.";
-  return uses;
-}
-
 export const CURVED_FACE = "Pick a flat face. This one is curved.";
 
 /** A workplane as `.lime` stores it. Null when the value is damaged. */

@@ -1,5 +1,5 @@
 /**
- * Settle on the bed in Model's Place tool: the rest pose Prepare's rotate rings settle to (`restPose` in
+ * Settle on the bed in Pose's Move: the rest pose Prepare's Turn rings settle to (`restPose` in
  * `src/bed-rest.ts`), for a part posed in model space. Model draws the bed under the part's lowest point, so the floor
  * a turn settles onto is the height that point had when the turn began.
  */

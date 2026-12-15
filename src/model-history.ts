@@ -494,9 +494,9 @@ export function historyKey(ev: HistoryKey, tree: ModelTree, layout: HistoryLayou
 }
 
 /**
- * The Position row above the tree: the open object's pose as Place's fields read it, X, Y and Z from where its file put
+ * The Position row above the tree: the open object's pose as Pose Move's fields read it, X, Y and Z from where its file put
  * it and the turns about its centre, each shown only when it is not 0 at the panel's precision. "Placed as in the file"
- * for none. Place moves are not steps (a pose is the plate object's, not a kernel op), so the row is not a node.
+ * for none. Moves are not steps of the tree (a pose is the plate object's, not a kernel op), so the row is not a node.
  */
 export function positionText(fields: PlaceFields): string {
   const parts: string[] = [];

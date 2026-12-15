@@ -390,10 +390,15 @@ test("each Pose tool has its own icon and key, and the panel saves the pose as o
   expect(new Set(icons).size, "Select and Reach no longer share an icon").toBe(5);
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  for (const [key, tool] of [["g", "reach"], ["r", "turn"], ["j", "joint"], ["l", "link"], ["v", "select"]] as const) {
+  for (const [key, tool] of [["g", "reach"], ["j", "joint"], ["l", "link"], ["v", "select"]] as const) {
     await page.keyboard.press(key);
     await expect(rail.locator(`[data-pose-tool='${tool}']`), `${key} picks ${tool}`).toHaveAttribute("aria-pressed", "true");
   }
+  // R picks Turn only for a part with a joint to turn; here it stays shut and its tip says why (docs/plan-rotation-gizmo.md R6).
+  await page.keyboard.press("r");
+  await expect(rail.locator("[data-pose-tool='turn']"), "r leaves Turn shut on a part with no joint").toHaveAttribute("aria-pressed", "false");
+  await expect(rail.locator("[data-pose-tool='turn']")).toHaveAttribute("data-tip", /^Turn\.\n\S/);
+  await expect(rail.locator("[data-pose-tool='select']")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#posePanel")).not.toContainText("Choose the parent");
 
   // The parts here are meshes, so the export answers that a STEP assembly holds solids only: the button reached it.

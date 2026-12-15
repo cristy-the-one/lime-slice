@@ -39,7 +39,8 @@ function fixed(value: number, digits: number): string {
 
 function rowButton(row: OrientScore, current: boolean, reason: string | null) {
   const angles = `Turn X ${fixed(row.rotX, 0)}  Y ${fixed(row.rotY, 0)}  Z ${fixed(row.rotZ, 0)}`;
-  const scores = `${fixed(row.unheldLengthMm, 1)} mm unheld · ${fixed(row.overhangAreaMm2, 1)} mm² overhang · ${row.seconds} s, estimate · ${fixed(row.grams, 2)} g, estimate`;
+  // "≈" marks the time and the grams as estimates (docs/plan-rotation-gizmo.md, section 7): Orient does not slice.
+  const scores = `${fixed(row.unheldLengthMm, 1)} mm unheld · ${fixed(row.overhangAreaMm2, 1)} mm² overhang · ≈ ${row.seconds} s · ≈ ${fixed(row.grams, 2)} g`;
   return html`<button type="button" class="${reason ? "btn orient-row is-disabled" : "btn orient-row"}" data-orient-row data-rot-x="${row.rotX}" data-rot-y="${row.rotY}" data-rot-z="${row.rotZ}" aria-pressed="${current ? "true" : "false"}" aria-label="${`Orient ${angles}`}"${reason ? html` aria-disabled="true" data-tip="${reason}"` : ""}><span class="orient-angles">${angles}</span><span class="orient-scores">${scores}</span></button>`;
 }
 
@@ -57,7 +58,6 @@ export function paintOrient(): void {
   const rows = orientRows(state.sourcePos, state.partScale, printerOf(), state.layerHeight, state.profile.nozzleDiameter, state.profile.filamentDensityGCm3);
   setHtml(host, html`
     <div class="orient-head">Orient</div>
-    <p class="meta">Time and grams are estimates. Orient does not slice.</p>
     <div class="orient-rows">${rows.map((row) => rowButton(row, sameTurn(state.orient, row.orient), reason))}</div>
   `);
 }
@@ -74,7 +74,7 @@ export function applyOrientTurn(turn: OrientTurn): void {
   place();
 }
 
-/** The palette's Orient: Rotate, with this section open. Opening the list is not a step. */
+/** The palette's Orient: Turn, with this section open. Opening the list is not a step. */
 export function openOrient(): void {
   noteGroupToggle("objects", true);
   noteSubgroupToggle("object-pose", true);

@@ -1,7 +1,7 @@
 /**
  * Seated springs in the window (docs/plan-spring.md §3, §4), in a chunk of their own: each spring at the length its
  * seats give it, for the view, the clash list and the object list, and the stop on a hand move of a part (the Move tool,
- * the rail's nudge, Model's Place). `src/app/assemblies.ts` loads this when a project has a seated spring and Pose has
+ * the rail's nudge, Model's Position Reset). `src/app/assemblies.ts` loads this when a project has a seated spring and Pose has
  * not loaded it yet, so the first chunk does not carry the spring solver, and a project opened from disk is checked at
  * its springs' lengths before Pose is ever opened.
  */
@@ -94,7 +94,7 @@ export function solveSeated(assembly: Assembly): Assembly {
 }
 
 /**
- * A hand move of `id` to `pose` (the Move tool and its fields, the rail's nudge, Model's Place) through the seated
+ * A hand move of `id` to `pose` (the Move tool and its fields, the rail's nudge, Model's Position Reset) through the seated
  * springs' stop, the same as a drag in Pose: a seated spring itself follows its seats and is not moved; a move that
  * would close a spring past its stop is bisected back along the move. A move that also turns the part cannot be shared
  * out along the way, so it stays where it was. `from` is where the part stood.

@@ -34,9 +34,9 @@ interface ModelHistoryHooks {
   exportable?(row: RowKey): boolean;
   /** Export… on that row: the save dialog for the pieces it left in Model. */
   exportPieces?(row: RowKey): void;
-  /** The Position row was clicked: Place opens. */
-  openPlace(): void;
-  /** The Position row's Reset: the open object goes back to where its file put it, as one Place step. */
+  /** The Position row was clicked: Pose opens with Move, where a part's pose in model space is set. */
+  openMove(): void;
+  /** The Position row's Reset: the open object goes back to where its file put it, as one step. */
   resetPosition(): void;
   /** --- A10. The row under the pointer or focus, so its faces can tint. Null when neither is on a row. */
   highlight?(id: number | null): void;
@@ -249,7 +249,7 @@ export function mountModelHistory(next: ModelHistoryHooks) {
   if (reset && !reset.querySelector(".ico")) reset.append(icon(RotateCcw));
   position?.addEventListener("click", () => {
     if (isMobileLayout()) setSheet(false, false);
-    hooks?.openPlace();
+    hooks?.openMove();
   });
   reset?.addEventListener("click", () => hooks?.resetPosition());
   menu = buildMenu();
@@ -388,11 +388,11 @@ function same(was: readonly unknown[] | null, now: readonly unknown[]): boolean 
 }
 
 /**
- * The Position row: the open object's pose as Place reads it, and Reset while it is not where its file put it. Only the
- * row's own text changes, so a Place drag never repaints the tree. Null with nothing open.
+ * The Position row: the open object's pose as Pose's Move reads it, and Reset while it is not where its file put it. Only
+ * the row's own text changes, so a Move drag never repaints the tree. Null with nothing open.
  */
 export function syncModelPosition(fields: PlaceFields | null, atFile: boolean, frame: ObjectFrame | null = null) {
-  // --- Assemblies M11. The row is the pose in model space, as the Place fields are; a member's tip names its frame.
+  // --- Assemblies M11. The row is the pose in model space, as Move's fields are; a member's tip names its frame.
   const text = fields ? positionText(fields) : "";
   const label = document.querySelector("#modelPositionText");
   const open = document.querySelector<HTMLElement>("#modelPositionOpen");
