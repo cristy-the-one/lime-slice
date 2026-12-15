@@ -109,8 +109,9 @@ export function rotationRings(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     if (!ball || i === 2) highlight(active, canvas.dataset.turnActive !== undefined);
     return ring;
   }
+  /** Every ring count keeps one screen size: a hinge's single ring as a ball's three (docs/plan-rotation-gizmo.md, step 1). */
   function resize() {
-    if (rings.length !== 3) return;
+    if (!rings.length) return;
     const ring = rings[0]!;
     const depth = -ring.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
     const height = canvas.clientHeight;

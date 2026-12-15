@@ -302,7 +302,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   // Dark olive creases: a pale line on the mid-tone body would melt into its lit faces.
   const outlineMat = new THREE.LineBasicMaterial({ color: 0x1b2608, transparent: true, opacity: 0.9 });
   mountStudioLights(scene, "y-up");
-  const viewHelper = mountViewHelper(camera, canvas);
+  const viewHelper = mountViewHelper(camera, canvas, "y-up");
 
   const gizmo = new THREE.Group();
   gizmo.visible = false;

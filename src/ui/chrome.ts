@@ -153,7 +153,7 @@ function mountToolRail(hooks: ChromeHooks) {
   for (const [id, icon, label, tip] of [
     ["move", Move3d, "Move", "Move a part in design space, including a free part. It snaps to the other parts; Alt turns that off. Shift snaps to 1 mm and 15°. Right-drag turns it."],
     ["select", MousePointer2, "Select", "Select a part in the view. A drag here turns the camera."],
-    ["turn", Rotate3d, "Turn", "Drag a joint ring. Hold Shift to snap to 5 degrees."],
+    ["turn", Rotate3d, "Turn", "Drag a joint's ring or slide arrow. Shift snaps a ring to 5°."],
     ["reach", Grab, "Reach", "Drag a point on a part to move its jointed chain (inverse kinematics)."],
     ["joint", Crosshair, "Joint", "Select a member and enter its joint in the Pose panel."],
     ["link", Waypoints, "Link", "Link two parts to pose them together. Click a parent, then a child."],

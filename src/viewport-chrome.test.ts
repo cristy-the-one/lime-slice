@@ -1,4 +1,4 @@
-import { bedForBox, fitSentence, formatOuter, liveBox, outerMm, printToScene, sceneToPrint } from "./viewport-chrome.ts";
+import { bedForBox, fitSentence, formatOuter, liveBox, outerMm, printToScene, sceneToPrint, triadLayout, triadPrintAxis } from "./viewport-chrome.ts";
 
 let failed = 0;
 
@@ -37,6 +37,26 @@ eq("an origin-centred plate sits on its own base", bedForBox(bed, { min: [-110, 
   y1: 110,
   z0: -2.55,
 });
+
+// The corner triad names print axes in every view (docs/plan-rotation-gizmo.md, step 1).
+const zUp = triadLayout("z-up");
+for (const side of ["posX", "posY", "posZ", "negX", "negY", "negZ"] as const) {
+  eq(`a Z-up triad keeps three's ${side}`, zUp[side].side, side);
+}
+eq("a Z-up triad keeps Z on top", zUp.posZ.at, [0, 0, 1]);
+const yUp = triadLayout("y-up");
+eq("Prepare's blue Z sits on top", yUp.posZ, { at: [0, 1, 0], side: "posY" });
+eq("Prepare's green Y sits at the back", yUp.posY, { at: [0, 0, -1], side: "negZ" });
+eq("Prepare's X stays right", yUp.posX, { at: [1, 0, 0], side: "posX" });
+eq("Prepare's -Y sits at the front", yUp.negY, { at: [0, 0, 1], side: "posZ" });
+eq("Prepare's -Z sits underneath", yUp.negZ, { at: [0, -1, 0], side: "negY" });
+eq("every Y-up side is used once", new Set(Object.values(yUp).map((place) => place.side)).size, 6);
+// three adds its shafts X, Z, Y: each is coloured by the print axis it runs along, not by that order.
+eq("a Z-up shaft along scene Z is print Z", triadPrintAxis("z-up", [0, 0, 1]), 2);
+eq("a Z-up shaft along scene Y is print Y", triadPrintAxis("z-up", [0, 1, 0]), 1);
+eq("a Y-up shaft along scene Y is print Z", triadPrintAxis("y-up", [0, 1, 0]), 2);
+eq("a Y-up shaft along scene Z is print Y", triadPrintAxis("y-up", [0, 0, 1]), 1);
+eq("a shaft a hair off its axis still reads it", triadPrintAxis("z-up", [1e-16, -1e-16, 1]), 2);
 
 if (failed) {
   console.error(`${failed} failed`);
