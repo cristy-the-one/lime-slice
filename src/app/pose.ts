@@ -11,9 +11,9 @@ import { meshSeat, meshToModel, modelPoseOf, withColor } from "../plate.ts";
 import { readPartColour } from "../part-colour.ts";
 import { themeColors } from "../theme.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
-import { poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
+import { ballRestArm, hingeArm, poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
 import { solvePlanted, type Plant } from "../pose-plant.ts";
-import { createPoseView, type MoveEvent, type PoseCamera, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
+import { createPoseView, type MoveEvent, type PoseCamera, type PoseGizmo, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
 import { cylinderJoint } from "../pose-cylinder.ts";
 import { coaxialPinAt, loopPickStatus, pickLoopFace, pickSeatFace } from "../pose-loop-pick.ts";
 import { closeLoop, closureGapMm, removeLoop } from "../pose-loops.ts";
@@ -67,6 +67,10 @@ let dragging = false;
 let dragStart: Member | null = null;
 /** The assembly at the start of a hinge drag: a gear train turns from it, so a drag never drifts. */
 let dragAssembly: Assembly | null = null;
+/** A hinge angle just typed in the panel: the next Turn gizmo draws the change as a wedge for a moment. */
+let angleFlash: { object: string; from: number } | null = null;
+/** The last step of a ball drag was held back by its cone or a spring: the gizmo holds its wedge there. */
+let turnStopped = false;
 /** The Couplings form (docs/plan-coupling-kinds.md): what is typed, kept while the panel is drawn again. */
 type CoupleKind = DeclaredKind;
 /**
@@ -993,8 +997,12 @@ function pick(id: string | null, hit?: PoseHit): void {
   else if (tool === "select") { chainSelected = !chainSelected; syncPose(); }
 }
 function turn(event: TurnEvent): void {
-  if (event.phase === "start") { const row = selected(); if (!row?.member.joint) return; holdEdit(); dragging = true; dragStart = structuredClone(row.member); dragAssembly = structuredClone(row.assembly); return; }
-  if (event.phase === "end") { if (dragging) flushEdit(); dragging = false; dragStart = null; dragAssembly = null; refreshPoseConsumers(); return; }
+  // Esc during a drag: the joint goes back to where the drag began, and no undo step is left.
+  if (event.phase === "cancel") { if (dragging) cancelEdit(); dragging = false; dragStart = null; dragAssembly = null; turnStopped = false; message = ""; refreshPoseConsumers(); return; }
+  if (event.phase === "start") { const row = selected(); if (!row?.member.joint) return; turnStopped = false; holdEdit(); dragging = true; dragStart = structuredClone(row.member); dragAssembly = structuredClone(row.assembly); return; }
+  if (event.phase === "end") { if (dragging) flushEdit(); dragging = false; dragStart = null; dragAssembly = null; turnStopped = false; refreshPoseConsumers(); return; }
+  // Only Turn's handles turn a joint: a drag the tool outlived does nothing more.
+  if (tool !== "turn") return;
   const row = selected();
   if (!row?.member.joint || !dragStart?.joint || dragStart.object !== row.member.object) return;
   const joint = dragStart.joint;
@@ -1013,6 +1021,12 @@ function turn(event: TurnEvent): void {
   }
   const turned = joint.kind === "hinge" ? turnHinge(dragStart, event.delta) : turnBall(dragStart, axis, event.delta, centre(row.member.object));
   if ("reason" in turned) { message = turned.reason; renderPanel(); return; }
+  // A ball held at its cone: the same turn without the cone would have gone further.
+  if (joint.kind === "ball" && joint.cone !== undefined) {
+    const { cone: _cone, ...open } = joint;
+    const free = turnBall({ ...dragStart, joint: open }, axis, event.delta, centre(row.member.object));
+    turnStopped = !("reason" in free) && [...free.offset, ...free.turn].some((value, i) => Math.abs(value - [...turned.offset, ...turned.turn][i]!) > 1e-6);
+  } else turnStopped = false;
   const next = withMember(row.assembly, turned);
   if ("reason" in next) { message = next.reason; return; }
   if (dragAssembly?.springs?.length) {
@@ -1027,6 +1041,7 @@ function turn(event: TurnEvent): void {
     }, row.member.object, springCtx());
     if ("reason" in gated) { message = gated.reason; renderPanel(); return; }
     message = [gated.stopped, ...gated.lines].filter(Boolean).join(" ");
+    if (gated.stopped) turnStopped = true;
     writeAssembly(gated.assembly, undefined, true);
     return;
   }
@@ -1294,17 +1309,33 @@ export function syncPose(): void {
   const clashing = lastClashes;
   const row = selected();
   const object = row && state.plate.objects.find((part) => part.id === row.member.object);
-  let gizmo: { pivot: Vec3; axes: Vec3[]; radius: number; target?: string; slide?: boolean } | undefined;
-  // A slide shows an arrow along its axis. A hinge shows its ring, a ball its three rings.
+  let gizmo: PoseGizmo | undefined;
+  // A slide shows an arrow along its axis. A hinge shows its ring with its stops, a ball its three rings with its cone
+  // (docs/plan-rotation-gizmo.md, section 6). The frame and the pivot are drawn, not written.
   if (tool === "turn" && (row?.member.parent || turnsOnPlate(row?.member)) && row?.member.joint && object && sceneShift) {
     const pose = modelPoseOf(object), joint = row.member.joint;
     const pivot = applyPose(sceneShift, applyPose(pose, joint.pivot));
-    const slide = joint.kind === "slide";
     const axes: Vec3[] = joint.kind === "ball" ? [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((axis) => turnDir(pose, axis)) : [turnDir(pose, joint.axis)];
     const b = boundsOf(object.sourcePos);
-    const parent = state.plate.objects.find((item) => item.id === row.member.parent)?.name ?? "plate";
-    gizmo = { pivot, axes, target: slide ? undefined : `Rotate ${object.name} relative to ${parent}`, radius: Math.max(8, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 0.55), ...(slide ? { slide: true } : {}) };
+    const radius = Math.max(8, Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) * 0.55);
+    const here = centre(object.id);
+    if (joint.kind === "slide") gizmo = { key: object.id, kind: "slide", pivot, axes, radius };
+    else if (joint.kind === "hinge") {
+      const arm = hingeArm(joint.axis, joint.pivot, here);
+      gizmo = {
+        key: object.id, kind: "hinge", pivot, axes, radius, angle: joint.angle ?? 0,
+        ...(arm ? { arm: turnDir(pose, arm) } : {}),
+        ...(joint.min !== undefined ? { min: joint.min } : {}),
+        ...(joint.max !== undefined ? { max: joint.max } : {}),
+        ...(angleFlash?.object === object.id ? { flashFrom: angleFlash.from } : {}),
+      };
+    } else {
+      const local: Vec3 = [here[0] - joint.pivot[0], here[1] - joint.pivot[1], here[2] - joint.pivot[2]];
+      const rest = joint.cone !== undefined ? ballRestArm(row.member, local) : null;
+      gizmo = { key: object.id, kind: "ball", pivot, axes, radius, ...(rest ? { cone: { rest: turnDir(pose, rest), arm: turnDir(pose, local), deg: joint.cone! } } : {}), ...(dragging && turnStopped ? { stopped: true } : {}) };
+    }
   }
+  angleFlash = null;
   const chain = poseChain(assemblies, state.plate.selectedId);
   const marks: { pivot: Vec3; axis?: Vec3; plant?: number }[] = [];
   if (sceneShift) for (const id of chain) {
@@ -3334,6 +3365,7 @@ function panelChange(event: Event): void {
     editAssembly(next.assembly); return;
   }
   if (name === "angle" && old.kind === "hinge") {
+    angleFlash = { object: row.member.object, from: old.angle ?? 0 };
     const next = turnWithSprings(row.assembly, row.member.object, value! - (old.angle ?? 0));
     if ("reason" in next) { message = next.reason; renderPanel(); return; }
     message = next.note;
