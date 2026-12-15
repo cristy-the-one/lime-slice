@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { linkInPose } from "./link-in-pose";
+import { mockModelTree, type MockSolid } from "./model-tree-mock";
 import type { Member } from "../src/assembly.ts";
 import type { Affine } from "../src/model-space.ts";
 import { settled } from "./settle";
@@ -10,7 +11,8 @@ import { settled } from "./settle";
  * The one rotation gizmo (docs/plan-rotation-gizmo.md, section 10): for each use, its letters, its ring colours by pixel,
  * its frame glyph, the readout at the grip, a 15° snap, Esc and one undo. Step R1 is Pose Turn; step R2 adds the grabs,
  * Pose Move's right-drag and Prepare's Ctrl+right-drag; step R3 adds Prepare's Turn tool and default widget, on the
- * pivot, and one ring thickness on screen at every size. Later steps add rows.
+ * pivot, and one ring thickness on screen at every size; step R4 adds Model's Workplane, Set origin, Boolean and Split
+ * rings, on their pivots, as gimbals. Later steps add rows.
  */
 
 interface TestObject { id: string; name: string; modelPose?: Affine; [key: string]: unknown }
@@ -907,5 +909,272 @@ test.describe("Prepare Turn", () => {
     // At the cap the part is wider than the rings: they are drawn over it, not lost inside it.
     expect(big.width).toBeGreaterThan(1.5);
     expect(Math.abs(big.width - small.width), `${small.width} px across at ${small.radius.toFixed(0)} px, ${big.width} px at ${big.radius.toFixed(0)} px`).toBeLessThanOrEqual(1.5);
+  });
+});
+
+/** A 20 × 20 × 10 mm box as the modeler sends it: one face id per triangle, twelve straight edges. */
+function modelBox(size: [number, number, number] = [20, 20, 10]): MockSolid {
+  const [sx, sy, sz] = size;
+  const c = (x: number, y: number, z: number): [number, number, number] => [x * sx, y * sy, z * sz];
+  const quads = [
+    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
+    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
+    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
+    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
+    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
+    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
+  ];
+  const positions: number[] = [];
+  const triangles: number[] = [];
+  quads.forEach((q, face) => {
+    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
+      for (const i of tri) positions.push(...q[i]!);
+      triangles.push(face);
+    }
+  });
+  const corners = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
+  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const edges = pairs.map(([a, b], id) => ({ id, lengthMm: Math.hypot(...corners[a!]!.map((v, k) => v - corners[b!]![k]!)), points: [...corners[a!]!, ...corners[b!]!] }));
+  return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges };
+}
+
+test.describe("Model rings", () => {
+  const model = (page: Page) => page.locator("#model");
+  const layer = (page: Page) => page.locator("#modelBody .rotation-gizmo");
+  const ringReadout = (page: Page) => page.locator("#modelBody .ring-readout");
+  const badges = (page: Page) => page.locator("#modelBody .ring-badge:visible");
+  const value = async (page: Page, id: string) => Number(await page.locator(`#${id}`).inputValue());
+  const amber = (page: Page) => page.evaluate(() => { const probe = document.createElement("span"); probe.style.color = "var(--amber)"; document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; });
+
+  /** The box open in Model, dark theme, every Apply and dry-run kept. */
+  async function opened(page: Page) {
+    const applied: Record<string, unknown>[] = [];
+    const probes: Record<string, unknown>[] = [];
+    await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: modelBox().positions } }));
+    await mockModelTree(page, {
+      open: () => modelBox(),
+      apply: (request) => { applied.push(request.op as Record<string, unknown>); return modelBox(); },
+      probe: (request) => { probes.push(request.op as Record<string, unknown>); return { ok: true }; },
+    });
+    await page.goto("/");
+    await autoSliceOff(page);
+    await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
+    await expect(page.locator("#objectList .obj").first()).toBeVisible();
+    await page.locator("#tabModel").click();
+    await expect(page.locator("#modelReadout")).toContainText("Volume");
+    return { applied, probes };
+  }
+
+  /** Each handle's grip, or with `seat` its seat, in page pixels, by handle id. */
+  async function points(page: Page, seat = false): Promise<Record<string, [number, number]>> {
+    const box = (await model(page).boundingBox())!;
+    const text = (await model(page).getAttribute(seat ? "data-handle-seat" : "data-handles")) ?? "";
+    const out: Record<string, [number, number]> = {};
+    for (const item of text.split(" ").filter(Boolean)) {
+      const [id, at] = item.split(":");
+      const [x, y] = numbers(at);
+      out[id!] = [box.x + x, box.y + y];
+    }
+    return out;
+  }
+  async function gripOf(page: Page, id: string): Promise<[number, number]> {
+    await expect.poll(async () => Object.keys(await points(page))).toContain(id);
+    return (await points(page))[id]!;
+  }
+  async function hub(page: Page): Promise<[number, number]> {
+    await expect(model(page)).toHaveAttribute("data-ring-hub", /\d/);
+    const box = (await model(page).boundingBox())!;
+    const [x, y] = numbers(await model(page).getAttribute("data-ring-hub"));
+    return [box.x + x, box.y + y];
+  }
+  /** Ring `index`'s point 9 steps of 96 on from its grip: a turn of +33.75° right-handed about the ring's axis. */
+  async function along(page: Page, index: number): Promise<[number, number]> {
+    return numbers((await layer(page).getAttribute("data-ring-points"))!.split(" ")[index]!.slice(2));
+  }
+  const near = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  /** Press ring `id`'s grip (index `index`) and drag to its point 33.75° on; `keys` are held from before the press. */
+  async function turn(page: Page, id: string, index: number, keys: string[] = []) {
+    await settled(page);
+    const from = await gripOf(page, id);
+    const to = await along(page, index);
+    for (const key of keys) await page.keyboard.down(key);
+    await page.mouse.move(...from);
+    await expect(model(page)).toHaveAttribute("data-turn-hover", String(index));
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 8 });
+    return { from, to };
+  }
+
+  test("Workplane: X, Y and Z on the frame's origin in the axis colours, under the model glyph, its arrows inside them", async ({ page }) => {
+    await opened(page);
+    await page.locator("#modelToolWorkplane").click();
+    await page.locator("#modelWpBed").click();
+    await expect(model(page)).toHaveAttribute("data-workplane", /^bed:/);
+    await expect(layer(page)).toBeVisible();
+    await expect(badges(page)).toHaveText(["X", "Y", "Z"]);
+    await expect(layer(page)).toHaveAttribute("data-frame", "model");
+    await glyphReadable(page, "#modelBody");
+    // The hub is the frame's origin (D1), where the move arrows sit too; no part of the tool is docked.
+    const centre = await hub(page);
+    const seats = await points(page, true);
+    for (const id of ["wp-u", "wp-v", "wp-w", "turn-modelWpRx", "turn-modelWpRy", "turn-modelWpRz"]) expect(near(seats[id]!, centre), `${id} sits on the origin`).toBeLessThan(2);
+    await expect(model(page)).not.toHaveAttribute("data-gizmo-at", /.+/);
+    // The arrows are sized to the rings: their heads inside the rings' screen cap.
+    const grips = await points(page);
+    for (const id of ["wp-u", "wp-v", "wp-w"]) expect(near(grips[id]!, centre), `${id} is inside the rings`).toBeLessThan(230 * 0.8);
+    const at = (await layer(page).getAttribute("data-ring-points"))!.split(" ").map((entry) => numbers(entry.slice(2)));
+    await litColours(page, "#modelBody", "#model", async (ring) => {
+      await page.mouse.move(...at[ring]!);
+    }, async () => {
+      await page.mouse.move(5, 500);
+      await page.locator("#modelCancel").click();
+    });
+  });
+
+  test("Workplane: the readout rides the grip, Shift snaps to 15° with ticks, Ctrl is fine, Esc puts it back, one step a drag", async ({ page }) => {
+    await opened(page);
+    await page.locator("#modelToolWorkplane").click();
+    await expect(page.locator("#modelUndo")).toBeDisabled();
+    await turn(page, "turn-modelWpRz", 2);
+    // An absolute readout at the grip: the field's own value, as it turns.
+    await expect(ringReadout(page)).toHaveText(/^Z 3[2-5](\.\d)?°$/);
+    await expect.poll(() => value(page, "modelWpRz")).toBeGreaterThan(31);
+    const coarse = await value(page, "modelWpRz");
+    // Shift alone snaps the value to whole 15° steps, with the ticks.
+    await page.keyboard.down("Shift");
+    await expect(ringReadout(page)).toHaveText("Z 30°");
+    await expect(layer(page)).toHaveAttribute("data-ticks", "24");
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect(ringReadout(page)).toBeHidden();
+    await expect.poll(() => value(page, "modelWpRz")).toBe(30);
+    await expect(model(page)).toHaveAttribute("data-workplane", /:0\.00,0\.00,30\.00$/);
+    await expect(page.locator("#modelUndo"), "a kept drag is a step").toBeEnabled();
+    // A second drag put back with Esc: the frame is where the first one left it, the tool stays, and no step.
+    await turn(page, "turn-modelWpRz", 2);
+    await expect.poll(() => value(page, "modelWpRz")).toBeGreaterThan(55);
+    await page.keyboard.press("Escape");
+    await expect(ringReadout(page)).toBeHidden();
+    await expect(model(page)).not.toHaveAttribute("data-turn-active", /./);
+    await expect.poll(() => value(page, "modelWpRz")).toBe(30);
+    await page.mouse.up();
+    await expect(page.locator("#modelBar")).toHaveAttribute("data-tool", "workplane");
+    await expect(model(page)).toHaveAttribute("data-workplane", /:0\.00,0\.00,30\.00$/);
+    // Ctrl turns it a tenth as far.
+    await turn(page, "turn-modelWpRz", 2, ["Control"]);
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+    const fine = (await value(page, "modelWpRz")) - 30;
+    expect(fine).toBeGreaterThan(0);
+    expect(fine).toBeLessThan(coarse / 3);
+    // One undo takes back the Ctrl drag, the next the first drag: Esc left none.
+    await page.locator("#modelUndo").click();
+    await expect.poll(() => value(page, "modelWpRz")).toBe(30);
+    await page.locator("#modelUndo").click();
+    await expect.poll(() => value(page, "modelWpRz")).toBe(0);
+  });
+
+  test("Workplane: the readout wraps past 180 as the field does, and digits typed during a drag set it, Enter keeps it", async ({ page }) => {
+    await opened(page);
+    await page.locator("#modelToolWorkplane").click();
+    await page.locator("#modelWpRz").fill("170");
+    await page.locator("#modelWpRz").dispatchEvent("input");
+    await expect(model(page)).toHaveAttribute("data-workplane", /:0\.00,0\.00,170\.00$/);
+    // A typed value draws its change on its ring a moment.
+    await expect(layer(page)).toHaveAttribute("data-flash", "170.0");
+    await turn(page, "turn-modelWpRz", 2);
+    await expect(ringReadout(page)).toHaveText(/^Z −15[5-8](\.\d)?°$/);
+    await page.mouse.up();
+    await expect.poll(() => value(page, "modelWpRz")).toBeLessThan(-150);
+    await turn(page, "turn-modelWpRx", 0);
+    await page.keyboard.type("-200");
+    await expect(ringReadout(page)).toHaveText("X −200°");
+    await expect(ringReadout(page)).toHaveClass(/is-typing/);
+    await page.keyboard.press("Enter");
+    await expect(ringReadout(page)).toBeHidden();
+    await page.mouse.up();
+    await expect.poll(() => value(page, "modelWpRx")).toBe(160);
+  });
+
+  test("Set origin: X, Y and Z on the new origin, in the part's own frame", async ({ page }) => {
+    await opened(page);
+    await page.locator("#modelToolOrigin").click();
+    await expect(badges(page)).toHaveText(["X", "Y", "Z"]);
+    await expect(layer(page)).toHaveAttribute("data-frame", "part");
+    const centre = await hub(page);
+    expect(near((await points(page, true))["origin-point"]!, centre), "the hub is the new origin's dot").toBeLessThan(2);
+    await turn(page, "turn-modelOriginRz", 2, ["Shift"]);
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect.poll(() => value(page, "modelOriginRz")).toBe(30);
+    await expect(page.locator("#modelUndo"), "the turn is a step on Apply, not before").toBeDisabled();
+  });
+
+  test("Boolean: X, Y and Z on the primitive's turn centre; U, V and W on a moved workplane; a step on Apply", async ({ page }) => {
+    const { applied } = await opened(page);
+    await page.locator("#modelToolBoolean").click();
+    await expect(badges(page)).toHaveText(["X", "Y", "Z"]);
+    await expect(layer(page)).toHaveAttribute("data-frame", "model");
+    // A box turns about its middle: the hub is the ghost's middle, where its move arrows sit, not the solid's.
+    await expect.poll(async () => Object.keys(await points(page, true))).toContain("move-x");
+    const seats = await points(page, true);
+    expect(near(await hub(page), seats["move-x"]!), "the hub is the box's turn centre").toBeLessThan(2);
+    expect(near(seats["turn-modelRx"]!, seats["move-x"]!)).toBeLessThan(2);
+    await turn(page, "turn-modelRy", 1, ["Shift"]);
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect.poll(() => value(page, "modelRy")).toBe(30);
+    await expect(page.locator("#modelUndo")).toBeDisabled();
+    await page.locator("#modelApply").click();
+    await expect.poll(() => (applied.at(-1)?.turn as number[] | undefined)?.[1]).toBe(30);
+    await expect(page.locator("#modelUndo")).toBeEnabled();
+    // On a workplane moved to the bed, the Boolean is typed in U, V, W, and its rings say so.
+    await page.locator("#modelToolWorkplane").click();
+    await page.locator("#modelWpBed").click();
+    await page.locator("#modelToolBoolean").click();
+    await expect(badges(page)).toHaveText(["U", "V", "W"]);
+    await expect(layer(page)).toHaveAttribute("data-frame", "workplane");
+  });
+
+  test("Split: A and B on the plane's pivot in the colours of the axes they start on; ±85° stops in amber; Esc puts it back", async ({ page }) => {
+    await opened(page);
+    await page.locator("#modelToolSplit").click();
+    await expect(badges(page)).toHaveText(["A", "B"]);
+    await expect(layer(page)).toHaveAttribute("data-frame", "model");
+    const centre = await hub(page);
+    expect(near((await points(page, true))["plane"]!, centre), "the hub is the plane's pivot, where its arrow sits").toBeLessThan(2);
+    // A Z plane tilts about X (A) and Y (B): each ring in that axis's colour, on screen and on its grip.
+    for (const [i, axis] of ["x", "y"].entries()) {
+      const hex = await cssVar(page, `--axis-${axis}`);
+      const [r, g, b] = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
+      await expect(badges(page).nth(i)).toHaveCSS("color", `rgb(${r}, ${g}, ${b})`);
+      await page.mouse.move(...await along(page, 1 - i));
+      await settled(page);
+      expect(await hueCount(page, await along(page, i), hex), `ring ${"AB"[i]} shows ${hex}`).toBeGreaterThanOrEqual(3);
+    }
+    // Hovering a ring shows its stops; typed past 85 it stops there, in amber.
+    await turn(page, "tilt-b", 1);
+    await expect(layer(page)).toHaveAttribute("data-stops", "min max");
+    await page.keyboard.type("90");
+    await expect(ringReadout(page)).toHaveAttribute("data-stopped", "max");
+    await expect(ringReadout(page)).toHaveCSS("color", await amber(page));
+    await expect.poll(() => value(page, "modelTiltB")).toBe(85);
+    // Esc puts the tilt back where the press found it.
+    await page.keyboard.press("Escape");
+    await expect(ringReadout(page)).toBeHidden();
+    await page.mouse.up();
+    await expect.poll(() => value(page, "modelTiltB")).toBe(0);
+    await expect(page.locator("#modelBar")).toHaveAttribute("data-tool", "split");
+    // A kept tilt waits for Apply.
+    await turn(page, "tilt-a", 0, ["Shift"]);
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await expect.poll(() => value(page, "modelTiltA")).toBe(30);
+    await expect(page.locator("#modelUndo")).toBeDisabled();
   });
 });

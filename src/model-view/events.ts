@@ -35,6 +35,8 @@ export function installEvents(ctx: ViewCtx): void {
       ctx.kick();
       return;
     }
+    // A ring's grip, or its band where no knob, dot or arrow is: before the drawing, so Revolve's ring wins (./rings.ts).
+    if (ctx.ringPress(ev)) return;
     // --- S2: drawing owns the left button before a face push or an orbit. ---
     if (ctx.sketchCapture) {
       ev.preventDefault();
@@ -100,11 +102,14 @@ export function installEvents(ctx: ViewCtx): void {
       sketchRoll = { pointerId: ev.pointerId, x: ev.clientX };
       return;
     }
+    if (ctx.ringMove(ev)) return;
     if (ctx.sketchPointerId != null && ev.pointerId === ctx.sketchPointerId) {
       ctx.sketchCb(ctx.sketchPointerEvent("move", ev));
       return;
     }
     if (ctx.sketchCapture && ev.buttons === 0) {
+      // A ring under the pointer lights while the drawing still follows it.
+      ctx.ringHover(ev, !!ctx.handleAt(ev.clientX, ev.clientY));
       ctx.sketchCb(ctx.sketchPointerEvent("move", ev));
       return;
     }
@@ -149,6 +154,13 @@ export function installEvents(ctx: ViewCtx): void {
     }
     if (ctx.down) return;
     const over = ctx.handleAt(ev.clientX, ev.clientY);
+    // A ring's grip lights before a knob, dot or arrow under it; its band after them.
+    if (ctx.ringHover(ev, !!over)) {
+      ctx.setOverHandle(null);
+      ctx.setHover(null);
+      tip.hidden = true;
+      return;
+    }
     if (ctx.edgeHoverOn) ctx.updateEdgeHover(ev, over);
     // --- P1: a face hover still runs while an edge can light, so both idle gestures share the view. ---
     if (ctx.faceDrag && ctx.mode === "face") {
@@ -182,6 +194,7 @@ export function installEvents(ctx: ViewCtx): void {
     ctx.setHover(ctx.pickAt(ev));
   });
   const finishDrag = (ev: PointerEvent) => {
+    if (ctx.ringUp(ev)) return;
     if (stressGesture && ev.pointerId === stressGesture.pointerId) {
       const dir = ctx.stressDragDir(ev.clientX, ev.clientY);
       ctx.stressDirCb(dir ?? [0, 0, -1], "end", { x: ev.clientX, y: ev.clientY });
@@ -249,6 +262,7 @@ export function installEvents(ctx: ViewCtx): void {
   canvas.addEventListener("pointerup", finishDrag, { capture: true });
   canvas.addEventListener("pointercancel", finishDrag, { capture: true });
   canvas.addEventListener("pointerleave", (ev) => {
+    ctx.ringHover(null);
     ctx.setHover(null);
     ctx.seatHit = null;
     if (ctx.faceDrag && !ctx.faceDown) ctx.faceCb(ctx.faceEvent("hover", ev, null));

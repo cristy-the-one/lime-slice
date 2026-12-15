@@ -254,6 +254,7 @@ export function buildApi(ctx: ViewCtx): ModelView {
       snapLineMat.color.setHex(hexToThree(ctx.colors.amber));
       renderer.setClearColor(hexToThree(ctx.colors.stage), 1);
       ctx.hoverTheme();
+      ctx.syncRings();
       ctx.paintFaces();
       ctx.paintLines();
       if (ctx.preview) ctx.showPreview(ctx.preview.shape);

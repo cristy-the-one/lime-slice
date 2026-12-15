@@ -245,33 +245,6 @@ export function dashSegment(a: Pt, b: Pt, dash: number, gap: number): [Pt, Pt][]
   return out;
 }
 
-/**
- * Screen pixels to the right of the axis direction. `axisScreen` is the axis in pixels, y down.
- * Dragging left of an upward axis is negative, so the angle falls from a full turn.
- * A degenerate projection uses horizontal motion, so an axis aimed at the camera still drags.
- */
-export function perpPixels(axisScreen: Pt, delta: Pt): number {
-  const length = Math.hypot(axisScreen[0], axisScreen[1]);
-  if (length < 1e-6) return delta[0];
-  const px = -axisScreen[1] / length;
-  const py = axisScreen[0] / length;
-  return delta[0] * px + delta[1] * py;
-}
-
-/**
- * One pixel of that motion is one degree. Past a full turn stays a full turn, which is what
- * typing 360 snaps to. The drag does not go through 0.
- */
-export function dragAngle(start: number, deltaPx: number, snap: "none" | "step" | "fine" = "none"): number {
-  let next = start + deltaPx;
-  if (snap === "step") next = Math.round(next / 15) * 15;
-  else if (snap === "fine") next = Math.round(next * 100) / 100;
-  else next = Math.round(next * 10) / 10;
-  if (next >= FULL_TURN) return FULL_TURN;
-  if (next < 0.1) return 0.1;
-  return next;
-}
-
 /** A typed angle. 360, and a value within 1e-6 of it, is the full turn. Anything else outside (0, 360] is refused. */
 export function typedAngle(value: number): { angle: number } | { error: string } {
   if (!Number.isFinite(value)) return { error: ANGLE_REFUSAL };
@@ -365,26 +338,65 @@ export function regionsForEdit(sketch: SketchData, outlines: readonly ProfileLoo
   return found.length > 0 ? found : chooseRegions(sketch, [], null);
 }
 
-/** The ring handle, seated at the region's centre, turning about the axis. It is not the dock gizmo. */
-export function revolveRing(at: Vec3, dir: Vec3, angle: number): DragHandle {
+/**
+ * The Angle ring, on the shared rotation gizmo (docs/plan-rotation-gizmo.md, step R4): it sits on the axis, at the foot
+ * of the regions' centre `at`, and turns about it, its grip where the revolve's far end stands. Its letter is ∠, in the
+ * joint colour: an axis of the drawing, not of the frame. `reach` is how far the regions reach from the axis, so the ring
+ * is about the size of what it sweeps. The value runs from 0.1° to a full turn and does not wrap.
+ */
+export function revolveRing(at: Vec3, origin: Vec3, dir: Vec3, angle: number, reach?: number): DragHandle {
   const length = Math.hypot(dir[0], dir[1], dir[2]);
-  const unitDir: Vec3 = length > 1e-9 ? [dir[0] / length, dir[1] / length, dir[2] / length] : [0, 0, 1];
+  const d: Vec3 = length > 1e-9 ? [dir[0] / length, dir[1] / length, dir[2] / length] : [0, 0, 1];
+  const along = (at[0] - origin[0]) * d[0] + (at[1] - origin[1]) * d[1] + (at[2] - origin[2]) * d[2];
+  const foot: Vec3 = [origin[0] + d[0] * along, origin[1] + d[1] * along, origin[2] + d[2] * along];
+  const value = Number.isFinite(angle) ? angle : FULL_TURN;
+  const radial = unit3(sub3(at, foot)) ?? unit3(cross3(d, Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]))!;
+  // Turned right-handed about the axis by the angle, as the revolve's ghost turns its outline.
+  const t = (value * Math.PI) / 180;
+  const side = cross3(d, radial);
+  const arm: Vec3 = [0, 1, 2].map((i) => radial[i]! * Math.cos(t) + side[i]! * Math.sin(t)) as Vec3;
   return {
     id: "revolve",
     kind: "ring",
     look: "ring",
     fields: ["angle"],
-    seat: { at: "feature", origin: [at[0], at[1], at[2]] },
-    dir: unitDir,
+    seat: { at: "feature", origin: foot },
+    dir: d,
     rate: 1,
     step: 15,
-    min: 0,
+    min: 0.1,
     max: FULL_TURN,
     color: "accent",
     label: "Angle",
     unit: "°",
-    values: [Number.isFinite(angle) ? angle : FULL_TURN],
+    values: [value],
+    turn: { pivot: foot, frame: "joint", letter: "∠", arm, field: ".interact-hud input[data-field='angle']", ...(reach && reach > 0 ? { size: reach } : {}) },
   };
+}
+
+/** How far `regions` reach from `axis`, in the drawing's units: the radius of what a revolve sweeps. */
+export function reachFromAxis(regions: readonly Region[], axis: RevolveAxis): number {
+  const d = unit(axis.dir) ?? [0, 1];
+  let reach = 0;
+  for (const region of regions) {
+    const outer = toLoops(region)[0];
+    if (!outer) continue;
+    for (const p of sampleLoop(outer)) reach = Math.max(reach, Math.abs((p[0] - axis.origin[0]) * d[1] - (p[1] - axis.origin[1]) * d[0]));
+  }
+  return reach;
+}
+
+function sub3(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function cross3(a: Vec3, b: Vec3): Vec3 {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+function unit3(v: Vec3): Vec3 | null {
+  const length = Math.hypot(v[0], v[1], v[2]);
+  return length > 1e-9 ? [v[0] / length, v[1] / length, v[2] / length] : null;
 }
 
 /** The axis direction in the frame's space, for the ring. */

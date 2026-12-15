@@ -246,8 +246,12 @@ test("the dock stays put through orbit, zoom, pan, a tool change, and a number t
   await still("a typed X");
   await page.locator("#modelToolScale").click();
   await still("the Scale tool");
+  // Split's tilt rings sit on its plane's pivot (R4), and its arrow on the plane: nothing of it is docked.
   await page.locator("#modelToolSplit").click();
-  await still("the Split tool's tilt rings");
+  await expect.poll(async () => Object.keys(await grips(page))).toContain("tilt-a");
+  await expect(page.locator("#model")).not.toHaveAttribute("data-gizmo-at", /.+/);
+  await page.locator("#modelToolScale").click();
+  await still("the Scale tool again");
   await page.locator("#modelToolMeasure").click();
   await expect(page.locator("#model")).not.toHaveAttribute("data-gizmo-at", /.+/);
 });
@@ -276,9 +280,11 @@ for (const [width, height] of [[1440, 900], [1280, 720], [1024, 768]] as const) 
     await expect.poll(async () => Object.keys(await grips(page))).toContain("size-0");
     await expect(page.locator("#model")).not.toHaveAttribute("data-gizmo-at", /.+/);
     await seatsOnGhost(page, "boolean");
-    await page.locator("#modelToolSplit").click();
-    await expect.poll(async () => Object.keys(await grips(page))).toContain("tilt-a");
-    await inside("the split's tilt rings");
+    const hole = page.locator("#modelToolHole");
+    if (!(await hole.isVisible())) await page.locator('.rail-group[data-group="features"] .rail-fold').click();
+    await hole.click();
+    await expect.poll(async () => Object.keys(await grips(page))).toContain("hole-depth");
+    await inside("the hole's docked arrows and knobs");
     const start = await dock(page);
     const empty = { x: canvas.x + canvas.width * 0.4, y: canvas.y + canvas.height * 0.85 };
     await page.mouse.move(empty.x, empty.y);

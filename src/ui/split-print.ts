@@ -4,7 +4,7 @@
  * pinned at the card's foot. It edits the card state (`src/split-print.ts`); `app/model.ts` checks, applies and edits.
  */
 import type { HandleDrag, ModelGhost, ModelView } from "../model-view";
-import type { DragHandle } from "../model-drag";
+import { tiltRingHandles, type DragHandle } from "../model-drag";
 import { mountHud, type HudMount } from "../interact/hud.ts";
 import type { Params } from "../modeling/expr.ts";
 import { formatMm, type FacePlane, type SplitBase, type SplitPlan } from "../model-plane";
@@ -1186,7 +1186,7 @@ function axisColor(dir: Vec3): DragHandle["color"] {
 
 /**
  * Each cut's arrow on its plane, along its normal, moving that cut's number as Split's plane arrow moves its own; the
- * selected cut's two tilt rings on the dock. Ctrl snaps the number to whole millimetres and a tilt to 15°. The selected
+ * selected cut's two tilt rings on its pivot. Shift snaps the number to whole millimetres and a tilt to 15°. The selected
  * cut's joint has a knob along its normal for its depth, and each of its connectors a dot that slides it across the cut,
  * in the cut's U and V, onto whichever flat lies under it.
  */
@@ -1217,23 +1217,16 @@ function handles(): DragHandle[] {
       cutIndex: index,
     });
     if (index !== card.selected) return;
-    (["modelPartTiltA", "modelPartTiltB"] as const).forEach((field, i) => {
+    // The card field and its heads-up twin both light while a tilt ring is hot.
+    const axes: [Vec3, Vec3, Vec3] = frame ? frame.axes : [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    const local = !!frame && !axes.every((axis, i) => Math.abs(axis[i]! - 1) < 1e-9);
+    tiltRingHandles(plan, ["modelPartTiltA", "modelPartTiltB"], axes, local).forEach((ring, i) => {
+      const field = ring.fields[0]!;
       out.push({
-        id: `tilt-${"ab"[i]}`,
-        kind: "ring",
-        look: "ring",
-        fields: [field],
-        seat: { at: "dock", reach: 0 },
-        dir: plan.rings[i]!,
-        rate: 1,
-        step: 15,
-        min: -85,
-        max: 85,
-        color: axisColor(plan.rings[i]!),
-        label: `Tilt ${"AB"[i]}`,
-        unit: "°",
+        ...ring,
         values: [i === 0 ? cut.tiltA : cut.tiltB],
         cutIndex: index,
+        turn: { ...ring.turn!, lights: `#${field}, .interact-hud input[data-field='${field}']` },
       });
     });
     const depth = jointDepth(index);
@@ -1378,11 +1371,24 @@ function connectorPoints(index: number): { k: number; uv: UV; at: Vec3; u: Vec3;
   return marks.filter((mark) => !built || built.includes(mark.id)).map((mark, k) => ({ k, uv: mark.uv, at: mark.at, u: mark.u, v: mark.v }));
 }
 
-/** A handle moved: its cut takes the number, the view follows, and the kernel waits for the release. */
+/**
+ * A handle moved: its cut takes the number, the view follows, and the kernel waits for the release. A ring drag put back
+ * with Esc (`cancel`) leaves the card as the press found it, and no step.
+ */
 function drag(event: HandleDrag) {
   const index = event.handle.cutIndex ?? card.selected;
   if (!card.cuts[index]) return;
   const id = event.handle.id;
+  if (event.phase === "cancel") {
+    if (!moving || dragging?.index !== index || dragging.handle !== id) return;
+    card = dragging.before;
+    dragging = null;
+    moving = false;
+    hud?.close();
+    writeFields(index);
+    changed(0);
+    return;
+  }
   // A new press is a new drag: the one before it, with what its heads-up field typed, settles as its own undo step.
   if (!moving || !dragging || dragging.index !== index || dragging.handle !== id) {
     if (hud?.shown) {
@@ -1413,10 +1419,12 @@ function drag(event: HandleDrag) {
     if (!auto || Math.abs(value - (event.handle.values[0] ?? value)) > 1e-9) card = withProfileField(card, index, { shift: tidyShift(value) });
     showHud(index, "shift");
   } else {
+    const tilt = id === "tilt-a" || id === "tilt-b";
     const patch: Partial<CardCut> = id === "tilt-a" ? { tiltA: value } : id === "tilt-b" ? { tiltB: value } : { value };
     card = withCutChanged(card, index, patch);
     writeFields(index);
-    showHud(index, "plane");
+    // A tilt ring takes digits typed while it is held (D5): its heads-up field opens once it is let go.
+    if (!tilt || event.phase === "end") showHud(index, "plane");
   }
   if (event.phase === "end") {
     changed(0);

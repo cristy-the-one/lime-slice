@@ -208,26 +208,23 @@ test("Split opens untilted, and in Face mode it picks faces again after Edge pic
   await expect(note(page)).toHaveText("From 0.25 to 9.75 mm into the part. The middle is 5.");
 });
 
-test("a drag on a docked tilt ring changes the tilt, turns the plane ghost, and is one Apply", async ({ page }) => {
+test("a drag on a tilt ring, on the plane's pivot, changes the tilt, turns the plane ghost, and is one Apply", async ({ page }) => {
   const tree = await openModel(page);
   await page.locator("#modelToolSplit").click();
   const ghost = async () => ((await page.locator("#model").getAttribute("data-ghost")) ?? "").split(" ").map(Number);
   const flat = await ghost();
   const ring = await grip(page, "tilt-b");
-  const [cx, cy] = ((await page.locator("#model").getAttribute("data-gizmo-at")) ?? "").split(",").map(Number);
-  const canvas = (await page.locator("#model").boundingBox())!;
-  const off = { x: ring.x - canvas.x - cx!, y: ring.y - canvas.y - cy! };
-  const length = Math.hypot(off.x, off.y);
-  // The default camera looks along +Y from below it, X to the right and Z up, so a right-handed turn
-  // about +Y runs clockwise on screen: at the grip, along (−y, x) in screen pixels.
-  const along = { x: (-off.y / length) * 6, y: (off.x / length) * 6 };
+  await expect(page.locator("#model")).toHaveAttribute("data-ring-hub", /\d/);
+  // Ring B's point 9 steps of 96 on from its grip is a turn of +33.75° about its axis, +Y: on twice as far, about +67°.
+  const [px, py] = ((await page.locator("#modelBody .rotation-gizmo").getAttribute("data-ring-points")) ?? "").split(" ")[1]!.slice(2).split(",").map(Number);
   await page.mouse.move(ring.x, ring.y);
-  await expect(page.locator("#model")).toHaveAttribute("data-aspect-tip", /Tilt B/);
+  await expect(page.locator("#model"), "the B ring lights under the pointer").toHaveAttribute("data-turn-hover", "1");
   await page.mouse.down();
-  for (let i = 1; i <= 8; i += 1) await page.mouse.move(ring.x + along.x * i, ring.y + along.y * i);
+  await page.mouse.move(px!, py!, { steps: 8 });
+  await page.mouse.move(2 * px! - ring.x, 2 * py! - ring.y, { steps: 8 });
   await page.mouse.up();
   const tilt = Number(await page.locator("#modelTiltB").inputValue());
-  expect(tilt, "dragged clockwise, the B ring turns right-handed about +Y: B grows").toBeGreaterThan(0);
+  expect(tilt, "turned right-handed about +Y, B grows").toBeGreaterThan(20);
   await expect.poll(async () => (await ghost())[5], "the ghost turns out of the flat").toBeGreaterThan(flat[5]! + 1);
   expect(tree.of("apply")).toHaveLength(0);
   const op = await applySplit(page, tree);

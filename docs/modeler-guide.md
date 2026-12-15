@@ -16,7 +16,7 @@ The solver is in-house (`src/sketch/solve.ts`): Levenberg-Marquardt over the ske
 Those five are sketch operations. They are buttons on the sketch card, and keys while a sketch is being edited. There is no rail button for them.
 
 - **Extrude** (E) takes the selected region, or the only outer region, and a signed distance. Join, cut, intersect, or a new object.
-- **Revolve** (V) spins that region about the line, construction line, or projected edge under the pointer, or about the plane's U or V axis. The angle runs from a tenth of a degree to a full turn. A profile that crosses the axis is refused.
+- **Revolve** (V) spins that region about the line, construction line, or projected edge under the pointer, or about the plane's U or V axis. Drag the ∠ ring on the axis, or type the angle. The angle runs from a tenth of a degree to a full turn. A profile that crosses the axis is refused.
 - **Loft** (Shift+L) blends two or more sections: regions of the open sketch, a pinned sketch, or a flat face. Ruled is a straight blend.
 - **Sweep** (W) carries the profile along a path sketch.
 - **Holes** (H) only on a sketch drawn on a face. Select points or circle centres and Apply drills one hole at each, with one radius, depth, through, and optional counterbore for the whole set. With no sketch open, H is still the single Hole tool.

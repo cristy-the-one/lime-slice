@@ -150,12 +150,12 @@ check("a pull outlines the moved face", pulled.mapped && pulled.lines.length >= 
 const cap = capOutline(soup, [0, 0, 1], 10, 0.5);
 eq("the cap outline is the four edges of that face", cap.length, 24);
 
-const revolve: DragHandle = {
-  id: "revolve", kind: "ring", look: "ring", fields: ["angle"], seat: { at: "feature", origin: [1, 2, 3] },
+const angleKnob: DragHandle = {
+  id: "angle", kind: "axis", look: "knob", fields: ["angle"], seat: { at: "feature", origin: [1, 2, 3] },
   dir: [0, 0, 1], rate: 1, step: 15, color: "accent", label: "Angle", unit: "°", values: [90],
 };
-const arc = aspectFor(revolve, { extent: 20 });
-check("a revolve draws the arc", arc.mapped && arc.tip === "Angle 90°");
+const arc = aspectFor(angleKnob, { extent: 20 });
+check("an angle knob draws its arc", arc.mapped && arc.tip === "Angle 90°");
 
 const thin = handlesFor("check", context("box"))[0]!;
 const unmapped = aspectFor(thin, {});

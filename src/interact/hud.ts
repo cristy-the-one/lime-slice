@@ -311,6 +311,8 @@ export function mountHud(parent: HTMLElement): HudMount {
     if (!shown) return;
     // A box whose stage was hidden under it is not on screen, and must not take the app's keys.
     if (parent.closest("[hidden]") || !element.isConnected) return;
+    // A Model ring held: its digits, Enter and Esc are the ring's (src/model-view/rings.ts), so the box steps aside.
+    if (document.getElementById("model")?.dataset.turnActive != null) return;
     // --- S4. A driving-dimension label is its own editor. Leave its keys alone. ---
     if (ev.target instanceof HTMLElement && ev.target.dataset.sketchDimInput != null) return;
     // A card field marked `data-own-keys` (the sweep's corner radius) keeps its typing; Enter and Esc still apply or

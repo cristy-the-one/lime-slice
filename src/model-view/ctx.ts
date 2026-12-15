@@ -19,6 +19,7 @@ import type { MeasureKind } from "../measure-snap";
 import type { MeasureOverlay } from "../measure-overlay";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { PrimitiveSpec } from "../model-primitive";
+import type { RotationGizmo } from "../rotation-gizmo";
 import type { ThemeColors } from "../theme";
 import type { ViewHelper } from "three/addons/helpers/ViewHelper.js";
 import type { Workplane } from "../workplane";
@@ -277,4 +278,24 @@ export interface ViewCtx {
   moveDrag: (ev: PointerEvent) => void;
   showTip: (ev: PointerEvent, handle: DragHandle, values: readonly number[]) => void;
   placeTip: (ev: { clientX: number; clientY: number; }, text: string) => void;
+  /** The tools' rings, on the one shared rotation gizmo (src/model-view/rings.ts). */
+  rings: RotationGizmo;
+  /** The ring handles the gizmo draws now; the other handles are `handleParts`. */
+  ringHandles: DragHandle[];
+  setRingHandles: (next: DragHandle[]) => void;
+  syncRings: () => void;
+  /** The rings' radius in scene units as drawn, or null with none: the Workplane's arrows take it as their size. */
+  ringRadius: () => number | null;
+  /** A press on a ring's grip, or on its band where no other handle is: true when the rings took it. */
+  ringPress: (ev: PointerEvent) => boolean;
+  ringMove: (ev: PointerEvent) => boolean;
+  ringUp: (ev: PointerEvent) => boolean;
+  /** Light the ring under the pointer, ranked below knobs, dots and arrows but for its grip; true when one is. */
+  ringHover: (ev: PointerEvent | null, overHandle?: boolean) => boolean;
+  /** A ring is under the pointer or held: it owns the cursor. */
+  ringBusy: () => boolean;
+  /** After the frame is drawn: the rings' marks, grips and readout follow it. */
+  projectRings: () => void;
+  /** Each ring's grip and seat for `data-handles` and `data-handle-seat`, in canvas pixels. */
+  ringEntries: (width: number, height: number) => { grips: string[]; seats: string[] };
 }

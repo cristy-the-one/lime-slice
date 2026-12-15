@@ -16,7 +16,7 @@ import { pushToast } from "./toasts";
 import type { ChamferChoice, EditPanel, FilletChoice } from "../model-edit";
 import { clampTilt, splitNote, type PlaneMode, type SplitPlan, type SplitState } from "../model-plane";
 import { CURVED_FACE, GLOBAL_WORKPLANE, isGlobalFrame, isIdentityFrame, isPlaneName, localPoint, namedPlaneTurn, planeNameOf, planePoint, workplaneNote, workplaneOnBed, type PlaneName, type Workplane, type WorkplaneSource } from "../workplane";
-import { planePrimitive } from "../model-solid-op";
+import { planePrimitive, turnCentre } from "../model-solid-op";
 import { lastFace, selectedEdges, selectedFaces } from "../model-blend";
 import { edgeOfText, isEdgeFilter, type EdgeSource } from "../model-edge-step";
 import type { EdgeFilter } from "../model-tree";
@@ -374,6 +374,8 @@ let seatedWpFace: number | null = null;
 let wpExact: Workplane = GLOBAL_WORKPLANE;
 /** Where the origin was when an arrow was grabbed: the arrow moves it by how far it slid, not to the rounded fields. */
 let wpGrab: readonly number[] | null = null;
+/** The frame as a drag found it, exact: Esc on a ring puts this back, not the rounded fields. */
+let wpBefore: Workplane | null = null;
 
 /** Put each tool's shortcut in its tip. A tool with no shortcut keeps the name and no empty key slot. */
 export function refreshModelRailTips() {
@@ -3139,6 +3141,8 @@ function dragContext(): DragContext {
     // --- A2 shell ---
     shell: hooks?.shellSeat() ?? null,
     frame: tool === "workplane" ? openPlane() : toolFrame(),
+    // The Boolean's rings sit where its primitive turns, as the ghost is drawn (D1).
+    ...(tool === "boolean" ? { turnPivot: primitivePivot(planePrimitive(fieldPrimitive(), toolFrame())) } : {}),
     // --- A3 composite features ---
     ...(isFeatureTool(tool) ? { feature: featureDrag(tool) } : {}),
     // --- end A3 ---
@@ -3149,26 +3153,48 @@ function dragContext(): DragContext {
   };
 }
 
+/** The point a primitive turns about, in model space: its origin plus its own centre. */
+function primitivePivot(spec: PrimitiveSpec): Vec3 {
+  const centre = turnCentre(spec);
+  return [spec.origin[0] + centre[0], spec.origin[1] + centre[1], spec.origin[2] + centre[2]];
+}
+
 /** A viewport handle moved. Its fields change as if typed, so the ghost, the dry-run, and Apply follow. */
 function onHandleDrag(drag: HandleDrag) {
+  // The open sketch's Revolve ring: the angle is the revolve's, not a panel field's.
+  if (drag.handle.id === "revolve") {
+    fx.revolveRingDrag?.(drag.values[0] ?? Number.NaN, drag.phase);
+    return;
+  }
   if (card) {
     card.drag(drag);
     return;
   }
   if (!tool) return;
   writeFields(drag.handle.fields, drag.values);
+  // A ring put back with Esc: its field is back as it was, and the release asks as a let-go does, with no step.
+  const phase = drag.phase === "cancel" ? "end" : drag.phase;
   if (tool === "workplane") {
+    if (drag.phase === "cancel") {
+      const before = wpBefore ?? wpExact;
+      wpBefore = null;
+      wpGrab = null;
+      writeFields(WP_FIELDS, [...before.origin, ...before.turn]);
+      workplaneChanged(WP_FIELDS, [...before.origin, ...before.turn], "end");
+      return;
+    }
+    wpBefore = phase === "end" ? null : wpBefore ?? { source: wpExact.source, origin: [...wpExact.origin], turn: [...wpExact.turn] };
     const slide = drag.handle.fields.length === 3;
     if (slide && !wpGrab) wpGrab = [...wpExact.origin];
     const values = slide ? drag.values.map((value, i) => wpGrab![i]! + value - drag.handle.values[i]!) : drag.values;
-    if (drag.phase === "end") wpGrab = null;
-    workplaneChanged(drag.handle.fields, values, drag.phase === "end" ? "end" : "drag");
+    if (phase === "end") wpGrab = null;
+    workplaneChanged(drag.handle.fields, values, phase === "end" ? "end" : "drag");
     return;
   }
   if (tool === "measure" && (drag.handle.id === "measure-a" || drag.handle.id === "measure-b")) {
     const which = drag.handle.id === "measure-a" ? "A" : "B";
     measureEnds[which] = drag.snap ? endOf(drag.snap) : null;
-    if (drag.phase === "end") {
+    if (phase === "end") {
       measureHit[which] = hitOf(drag.snap);
       void settleMeasurePair();
     } else clearMeasureHit(which);
@@ -3194,7 +3220,7 @@ function onHandleDrag(drag: HandleDrag) {
   }
   document.querySelector("#modelPanel")?.dispatchEvent(new Event("input", { bubbles: true }));
   if (tool === "measure") refreshNote();
-  if (drag.phase === "end") {
+  if (phase === "end") {
     hooks?.probeNow();
     keepNewSolidInView();
     // --- A7 model check --- a drag's last value runs now, not after the typing wait.
@@ -3315,9 +3341,11 @@ function putPlane(plane: Workplane) {
  * frame's exact ones, not the rounded ones shown, so a move never nudges the turn. A field cleared or half typed moves nothing.
  */
 function workplaneChanged(fields: readonly string[], values: readonly number[], phase: PlacePhase) {
+  // A field still being typed ("-", empty) waits. A value off the field's whole-number step does not: a ring drag and a
+  // typed 12.5 write tenths.
   const pending = fields.some((id) => {
     const input = document.querySelector<HTMLInputElement>(`#${id}`);
-    return !input || input.value.trim() === "" || !input.validity.valid;
+    return !input || input.value.trim() === "" || (!input.validity.valid && !input.validity.stepMismatch);
   });
   if (pending) return;
   const next: Workplane = { source: wpExact.source, origin: [...wpExact.origin], turn: [...wpExact.turn] };
@@ -3765,12 +3793,12 @@ function onScrubMove(ev: PointerEvent) {
   }
   if (current.mode !== "scrub") return;
   ev.preventDefault();
-  // Shift is fine, a tenth of a step. Ctrl (Cmd) snaps to the field's increment.
-  const fine = ev.shiftKey;
+  // Ctrl (Cmd) is fine, a tenth of a step. Shift snaps to the field's increment (D2: one meaning for each key).
+  const fine = ev.ctrlKey || ev.metaKey;
   const quantum = fine ? current.step / 10 : current.step;
   const total = scrubTarget(dx, false, quantum, quantum);
   let next = current.origin + total;
-  if (ev.ctrlKey || ev.metaKey) next = snapStep(next, true, current.snap);
+  if (ev.shiftKey) next = snapStep(next, true, current.snap);
   if (current.input.dataset.whole !== undefined) next = Math.round(next);
   if (current.input.min !== "") {
     const min = Number(current.input.min);

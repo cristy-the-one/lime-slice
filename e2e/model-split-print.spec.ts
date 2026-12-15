@@ -286,6 +286,51 @@ test("typing At X moves the plane, dragging it changes the field with Shift snap
   await expect(at(page, 2)).toHaveValue("300");
 });
 
+test("a tilt ring turns the selected cut on its pivot; its heads-up field opens on release, and Esc puts the tilt back", async ({ page }) => {
+  await openBar(page);
+  await openCard(page);
+  const model = page.locator("#model");
+  const hud = page.locator(".interact-hud:not([hidden])");
+  const tiltB = async () => Number(await page.locator("#modelPartTiltB").inputValue());
+  /** Ring B's grip, and its point 9 steps of 96 on from the grip: a turn of +33.75° about the ring's axis. */
+  const ringB = async () => {
+    await settled(page);
+    const from = await grip(page, "tilt-b");
+    const to = ((await page.locator("#modelBody .rotation-gizmo").getAttribute("data-ring-points")) ?? "").split(" ")[1]!.slice(2).split(",").map(Number);
+    return { from, to: { x: to[0]!, y: to[1]! } };
+  };
+  await expect(page.locator("#modelBody .ring-badge:visible")).toHaveText(["A", "B"]);
+  // The rings sit on the selected cut's pivot.
+  await expect(model).toHaveAttribute("data-ring-hub", /\d/);
+  const [hx, hy] = ((await model.getAttribute("data-ring-hub")) ?? "").split(",").map(Number);
+  const seat = /(?:^| )tilt-b:(-?\d+),(-?\d+)/.exec((await model.getAttribute("data-handle-seat")) ?? "")!.slice(1).map(Number);
+  expect(Math.hypot(seat[0]! - hx!, seat[1]! - hy!)).toBeLessThan(2);
+  let { from, to } = await ringB();
+  await page.mouse.move(from.x, from.y);
+  await expect(model).toHaveAttribute("data-turn-hover", "1");
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await expect.poll(tiltB).toBeGreaterThan(10);
+  await expect(hud, "digits go to the ring while it is held, so no heads-up field yet").toHaveCount(0);
+  await page.mouse.up();
+  await expect(hud, "the heads-up field opens on release").toBeVisible();
+  const kept = await tiltB();
+  await page.keyboard.press("Enter");
+  await expect(hud).toHaveCount(0);
+  // A second turn, put back with Esc while the ring is held: the first one stays, and the card stays open.
+  ({ from, to } = await ringB());
+  await page.mouse.move(from.x, from.y);
+  await expect(model).toHaveAttribute("data-turn-hover", "1");
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await expect.poll(tiltB).toBeGreaterThan(kept + 10);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(tiltB).toBe(kept);
+  await expect(hud).toHaveCount(0);
+  await expect(page.locator("#modelPanelTitle"), "Esc put the ring back and left the card open").toHaveText("Split to print");
+});
+
 test("Apply makes the row and the pieces, the pencil reopens the card filled, and Update rebuilds the pieces in one Prepare undo", async ({ page }) => {
   const tree = await openBar(page);
   await openCard(page);

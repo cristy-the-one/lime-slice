@@ -132,11 +132,14 @@ export interface FacePointer {
   y: number;
 }
 
-/** A handle moved. `values` go into the handle's fields in order. */
+/**
+ * A handle moved. `values` go into the handle's fields in order. `cancel` is a ring drag put back with Esc or a lost
+ * pointer: `values` are the ones it began with, and the drag leaves no step.
+ */
 export interface HandleDrag {
   handle: DragHandle;
   values: number[];
-  phase: "move" | "end";
+  phase: "move" | "end" | "cancel";
   /** A Measure point: what it landed on. `object` is a grey object's id; a point on the open solid has none. Null off every object. */
   snap?: { kind: MeasureKind | "surface"; object?: string; face?: number; tri?: number } | null;
 }
@@ -360,8 +363,6 @@ export interface ActiveDrag {
   fine: FinePointer;
   values: number[];
   startParam: number | null;
-  lastAngle: number | null;
-  turned: number;
   /** A `plane` handle: where the pointer met its plane when it was grabbed. */
   startHit?: THREE.Vector3 | null;
 }

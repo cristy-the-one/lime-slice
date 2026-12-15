@@ -18,6 +18,7 @@ import { installHandles } from "./model-view/handles";
 import { installAspect } from "./model-view/aspect";
 import { installLayout } from "./model-view/layout";
 import { installSnap } from "./model-view/snap";
+import { installRings } from "./model-view/rings";
 import { buildApi } from "./model-view/api";
 export type { ModelPick, ModelSolid, ModelGhost, FacePointer, HandleDrag, ModelGrabHooks, EdgeKnobEvent, StressDraw, ModelView, SketchDraw, SketchViewPointer, SketchCameraCommand, SketchViewState } from "./model-view/types";
 
@@ -42,5 +43,6 @@ export function createModelView(canvas: HTMLCanvasElement): ModelView {
   installAspect(ctx);
   installLayout(ctx);
   installSnap(ctx);
+  installRings(ctx);
   return buildApi(ctx);
 }
