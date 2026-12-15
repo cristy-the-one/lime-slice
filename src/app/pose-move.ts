@@ -6,7 +6,7 @@ import { assemblyOf, samePose } from "../assembly.ts";
 import { setSettleOn, settleOn } from "../bed-rest-pref.ts";
 import { snapStep } from "../gizmo-math.ts";
 import { boundsOf } from "../mesh-place.ts";
-import { turnPoseAbout } from "../model-grab.ts";
+import { turnPoseAbout, turnPoseAboutDir } from "../model-grab.ts";
 import { lowestZ, settledPose, solidHull } from "../model-settle.ts";
 import {
   applyPose,
@@ -14,6 +14,7 @@ import {
   poseFromPlace,
   seatLift,
   thenPose,
+  turnDir,
   type Affine,
   type ObjectFrame,
   type PlaceFields,
@@ -108,7 +109,29 @@ function clearSnap() {
   paintSnap("", "");
 }
 
-let drag: { id: string; start: Affine; pivot: Vec3; turn: Turn } | null = null;
+/**
+ * A Move drag: its part, where it began, the box middle it turns about, and, once a right-drag turns, the axis keyed now
+ * and the snapped degrees so far. A new axis turns from where the part then stands, as Prepare's and Model's grabs do.
+ */
+let drag: { id: string; start: Affine; pivot: Vec3; turn: Turn; turning?: GrabAxis; turned?: number } | null = null;
+
+const AXES: Record<GrabAxis, Vec3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+/**
+ * A Move right-drag under way, for the rings Pose draws during it (docs/plan-rotation-gizmo.md, step R2): the part, the
+ * axis keyed, the frame the switch sets, the box middle it turns about and the axes it can turn about, in model space.
+ */
+export function moveTurnHandle(): { object: string; axis: GrabAxis; frame: "model" | "part"; centre: Vec3; axes: Vec3[]; radius: number; turned: number } | null {
+  if (!drag?.turning) return null;
+  const obj = objectOf(drag.id);
+  const box = obj ? boundsOf(obj.sourcePos) : null;
+  if (!obj || !box) return null;
+  const pose = modelPoseOf(obj);
+  const frame = obj.frame === "part" ? "part" : "model";
+  const axes = (["x", "y", "z"] as const).map((axis) => (frame === "part" ? turnDir(pose, AXES[axis]) : AXES[axis]));
+  const radius = Math.max(8, Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) * 0.55);
+  return { object: obj.id, axis: drag.turning, frame, centre: applyPose(pose, drag.pivot), axes, radius, turned: drag.turned ?? 0 };
+}
 
 /**
  * A Move tool pose for `id`, through the seated springs' stop (`followAssemblyMove`, src/app/assemblies.ts): it may put
@@ -190,15 +213,23 @@ function applyMove(obj: PlateObject, raw: Vec3, shift: boolean, alt: boolean, sc
 
 function applyTurn(obj: PlateObject, axis: GrabAxis, degrees: number, shift: boolean) {
   if (!drag) return;
+  if (drag.turning && drag.turning !== axis) {
+    drag.start = modelPoseOf(obj);
+    drag.turn = turnOf(placeFields(drag.start, drag.pivot, shownTurnFor(obj.id, drag.start)));
+  }
+  drag.turning = axis;
   const angle = snapStep(degrees, shift, 15);
+  drag.turned = angle;
   const centre = applyPose(drag.start, drag.pivot);
-  let next = turnPoseAbout(drag.start, centre, axis, angle);
+  // The rings turn in the frame the switch sets (plan rule 6): the part's own axes in the Part frame, else model space.
+  const own = obj.frame === "part";
+  let next = own ? turnPoseAboutDir(drag.start, centre, turnDir(drag.start, AXES[axis]), angle) : turnPoseAbout(drag.start, centre, axis, angle);
   const hull = settleOn() ? solidHull(obj.sourcePos) : null;
   if (hull) {
     const floor = lowestZ(hull, drag.start);
     next = settledPose(hull, next, drag.pivot, floor).pose;
   }
-  const fields = placeFields(next, drag.pivot, hull ? undefined : { ...drag.turn, [axis === "x" ? "rx" : axis === "y" ? "ry" : "rz"]: angle });
+  const fields = placeFields(next, drag.pivot, hull || own ? undefined : { ...drag.turn, [axis === "x" ? "rx" : axis === "y" ? "ry" : "rz"]: angle });
   writePose(obj.id, next, turnOf(fields));
 }
 

@@ -237,7 +237,7 @@ test("ball ring turns in its cone and Shift snaps a hinge", async ({ page }) => 
   if (!yGrip) throw new Error("Missing Y grip");
   await page.mouse.move(yGrip.x + yGrip.width / 2, yGrip.y + yGrip.height / 2);
   await expect(canvas).toHaveAttribute("data-turn-hover", "1");
-  await expect(page.locator(".ring-axis")).toBeVisible();
+  await expect(page.locator("#poseBody .ring-axis")).toBeVisible();
   await page.locator("[data-pose-tool='select']").click();
   await expect(gizmo).toBeHidden();
 });

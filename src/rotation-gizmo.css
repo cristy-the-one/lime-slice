@@ -3,7 +3,10 @@
 .rotation-gizmo { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .rotation-gizmo .gizmo-marks { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .gizmo-marks path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.gizmo-marks .gizmo-wedge { fill-opacity: .25; stroke: none; }
+/* The wedge: a sector at 40 %, its swept arc bold on the ring, its edges drawn. 25 % alone was lost on the dark stage. */
+.gizmo-marks .gizmo-wedge { fill-opacity: .4; stroke: none; }
+.gizmo-marks .gizmo-sweep { stroke-width: 6; filter: drop-shadow(0 1px 2px #000c); }
+.gizmo-marks .gizmo-wedge-start { stroke-width: 1.5; stroke-dasharray: 4 3; }
 .gizmo-marks .gizmo-wedge-edge { stroke-width: 2.5; filter: drop-shadow(0 1px 2px #000a); }
 .gizmo-marks .gizmo-ticks { stroke-width: 2; filter: drop-shadow(0 1px 1px #000c); }
 .gizmo-marks .gizmo-ticks.gizmo-far { opacity: .38; }
@@ -17,15 +20,20 @@
 .gizmo-marks .gizmo-arm[data-stopped] { fill: var(--amber); }
 /* The hub: the pivot dot with a white rim, and the frame's glyph beside it. */
 .gizmo-marks .gizmo-pivot { fill: var(--stage); stroke: var(--gizmo-hot); stroke-width: 2; filter: drop-shadow(0 1px 2px #000c); }
+/* The frame's glyph sits in its own chip beside the pivot, large enough to tell part, model and joint frames apart. */
 .gizmo-glyph {
   position: absolute;
-  width: 18px;
-  height: 18px;
-  transform: translate(9px, 7px);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  transform: translate(10px, 8px);
+  border-radius: 50%;
+  background: var(--stage-chip);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--on-stage) 45%, transparent), 0 2px 6px #0009;
   color: var(--on-stage);
-  filter: drop-shadow(0 0 1px #000) drop-shadow(0 1px 2px #000c);
 }
-.gizmo-glyph svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.gizmo-glyph svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .ring-readout {
   position: absolute;
   transform: translate(-50%, -50%);

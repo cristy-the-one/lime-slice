@@ -66,7 +66,13 @@ export type ReachEvent =
 export interface PoseGizmo {
   /** The part it turns: the same key across rebuilds keeps the hover. */
   key: string;
-  kind: "ball" | "hinge" | "slide";
+  /** "grab": Move's right-drag, its three rings shown only during the gesture with `hot` the keyed axis. */
+  kind: "ball" | "hinge" | "slide" | "grab";
+  /** A grab's frame: the part's own axes or model space, as Move's switch says. */
+  frame?: "model" | "part";
+  hot?: number;
+  /** A grab's snapped degrees so far, for its wedge and readout. */
+  turned?: number;
   pivot: [number, number, number];
   axes: [number, number, number][];
   radius: number;
@@ -547,7 +553,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       }
     }
     gizmos.clear();
-    if (next.gizmo?.kind !== "ball" && next.gizmo?.kind !== "hinge") rings.set(null, selectedBox);
+    if (next.gizmo?.kind !== "ball" && next.gizmo?.kind !== "hinge" && next.gizmo?.kind !== "grab") rings.set(null, selectedBox);
     // A drag whose handle went away or now belongs to another part or joint (the tool changed, MCP or Tandem selected
     // another part) is over, kept as far as it went. After this scene is built, so the end does not draw into it.
     const handle = next.gizmo ? `${next.gizmo.key}:${next.gizmo.kind}` : "";
@@ -556,6 +562,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       queueMicrotask(() => { if (turnDrag === stale) finishTurn(true); });
     }
     sceneHandle = handle;
+    sceneGrab = next.gizmo?.kind === "grab";
     for (const geometry of arrowGeometries) geometry.dispose();
     arrowGeometries = [];
     if (next.gizmo) {
@@ -611,19 +618,21 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         place(new THREE.Mesh(headGeo, slideMaterial), -(half - headLen / 2), back);
         place(new THREE.Mesh(pickGeo, slidePickMaterial), 0, quat);
       } else {
-        const g = next.gizmo, ball = g.kind === "ball";
+        const g = next.gizmo, grab = g.kind === "grab", ball = g.kind === "ball" || grab;
         const vector = (v: [number, number, number]) => new THREE.Vector3(...v).normalize();
-        // A ball turns in the part's own frame and counts the drag; a hinge turns about its pin and shows its angle.
+        // A ball turns in the part's own frame and counts the drag; a hinge turns about its pin and shows its angle. A
+        // Move grab counts the drag in its switch's frame; in model space a ring writes the Turn field of its letter.
+        const field = (i: number) => grab ? (g.frame === "part" ? undefined : `#poseMoveR${"xyz"[i]}`) : `#posePanel [data-pose-field="${ball ? "cone" : "angle"}"]`;
         const spec: GizmoSpec = {
           key: g.key,
           pivot: at,
           radius,
-          frame: ball ? "part" : "joint",
+          frame: grab ? g.frame ?? "model" : ball ? "part" : "joint",
           rings: axes.map((axis, i) => ({
             direction: vector(axis),
             letter: ball ? "XYZ"[i]! : "H",
             color: ball ? [colors.axisX, colors.axisY, colors.axisZ][i]! : colors.pose,
-            field: `#posePanel [data-pose-field="${ball ? "cone" : "angle"}"]`,
+            ...(field(i) ? { field: field(i)! } : {}),
           })),
           snapDeg: 15,
           readout: ball ? "delta" : "absolute",
@@ -636,6 +645,11 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           ...(g.stopped ? { stopped: true } : {}),
         };
         for (const ring of rings.set(spec, selectedBox)) gizmos.add(ring);
+        // The keyed axis's ring carries the grab's wedge and readout, from its grip.
+        if (grab && g.hot !== undefined) {
+          if (rings.dragging() !== g.hot) rings.begin(g.hot);
+          rings.update(g.turned ?? 0);
+        }
       }
       gizmos.updateMatrixWorld(true);
     }
@@ -861,7 +875,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   // Move: a drag on a part translates it on a horizontal plane; a right-drag turns it. A short press still picks.
   type MovePending = { pointer: number; x: number; y: number; button: number; object: string; point: THREE.Vector3; axis: MoveAxis };
   let movePending: MovePending | null = null;
-  let moveDrag: { pointer: number; kind: "move" | "turn"; object: string; point: THREE.Vector3; plane: THREE.Plane; axis: MoveAxis; x0: number } | null = null;
+  let moveDrag: { pointer: number; kind: "move" | "turn"; object: string; point: THREE.Vector3; plane: THREE.Plane; axis: MoveAxis; x0: number; x: number; shift: boolean } | null = null;
+  /** A turn grab's change: the degrees from where the current axis began, with Shift's snap shown on the rings. */
+  const emitMoveTurn = () => {
+    if (moveDrag?.kind !== "turn") return;
+    rings.setSnapping(moveDrag.shift);
+    moveCb?.({ phase: "change", kind: "turn", axis: moveDrag.axis, degrees: grabDegrees(moveDrag.x - moveDrag.x0), shift: moveDrag.shift });
+  };
   const screenBasis = (at: THREE.Vector3): Screen => {
     const rect = canvas.getBoundingClientRect();
     const project = (point: THREE.Vector3) => {
@@ -881,6 +901,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     movePending = null;
     moveDrag = null;
     controls.enabled = true;
+    rings.setSnapping(false);
     const pointer = active?.pointer ?? pending?.pointer;
     if (pointer !== undefined && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
     if (active) moveCb?.({ phase: cancel ? "cancel" : "end" });
@@ -906,12 +927,15 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const pending = movePending;
       movePending = null;
       const kind = pending.button === 2 ? "turn" : "move";
-      moveDrag = { pointer: pending.pointer, kind, object: pending.object, point: pending.point, plane: new THREE.Plane(new THREE.Vector3(0, 0, 1), -pending.point.z), axis: pending.axis, x0: pending.x };
+      moveDrag = { pointer: pending.pointer, kind, object: pending.object, point: pending.point, plane: new THREE.Plane(new THREE.Vector3(0, 0, 1), -pending.point.z), axis: pending.axis, x0: pending.x, x: ev.clientX, shift: ev.shiftKey };
       moveCb?.({ phase: "start", kind, object: pending.object });
     }
     if (!moveDrag || moveDrag.pointer !== ev.pointerId) return;
-    if (moveDrag.kind === "turn") moveCb?.({ phase: "change", kind: "turn", axis: moveDrag.axis, degrees: grabDegrees(ev.clientX - moveDrag.x0), shift: ev.shiftKey });
-    else {
+    if (moveDrag.kind === "turn") {
+      moveDrag.x = ev.clientX;
+      moveDrag.shift = ev.shiftKey;
+      emitMoveTurn();
+    } else {
       rayAt(ev.clientX, ev.clientY);
       const point = raycaster.ray.intersectPlane(moveDrag.plane, new THREE.Vector3());
       if (point) {
@@ -948,12 +972,27 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       ev.stopImmediatePropagation();
       return;
     }
+    if (ev.key === "Shift" && moveDrag?.kind === "turn") {
+      moveDrag.shift = true;
+      emitMoveTurn();
+      return;
+    }
     const axis = ev.key.toLowerCase();
     if (axis !== "x" && axis !== "y" && axis !== "z") return;
     if (movePending) movePending.axis = axis;
-    if (moveDrag?.kind === "turn") moveDrag.axis = axis;
+    // A new axis turns from where the part stands now: its ring lights and its wedge starts at nought.
+    if (moveDrag?.kind === "turn" && moveDrag.axis !== axis) {
+      moveDrag.axis = axis;
+      moveDrag.x0 = moveDrag.x;
+      emitMoveTurn();
+    }
     ev.preventDefault();
     ev.stopImmediatePropagation();
+  }, true);
+  window.addEventListener("keyup", (ev) => {
+    if (ev.key !== "Shift" || moveDrag?.kind !== "turn") return;
+    moveDrag.shift = false;
+    emitMoveTurn();
   }, true);
 
   // A click picks; a drag orbits. The press position tells them apart.
@@ -963,6 +1002,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   let turnDrag: { pointer: number; axis: number; handle: string; normal: THREE.Vector3; pivot: THREE.Vector3; from: THREE.Vector3; previous: number; total: number; emitted: number; typed: string | null; slide?: boolean; axisDir?: THREE.Vector3; startAlong?: number; edge?: { x: number; y: number; tangent: THREE.Vector2 } } | null = null;
   /** The part and joint kind the drawn handle belongs to: a drag ends when it changes. */
   let sceneHandle = "";
+  /** The rings are a Move grab's, shown during its gesture: they are not handles to press. */
+  let sceneGrab = false;
   /** A plane that contains `axis` and faces the camera, so a drag along the arrow reads as millimetres. */
   const slidePlane = (axis: THREE.Vector3): THREE.Vector3 => {
     const view = camera.getWorldDirection(new THREE.Vector3());
@@ -978,7 +1019,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     raycaster.setFromCamera(new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1), camera);
   };
   canvas.addEventListener("pointerdown", (ev) => {
-    if (ev.button !== 0 || !turnCb || !gizmos.children.length) return;
+    if (ev.button !== 0 || !turnCb || !gizmos.children.length || sceneGrab) return;
     rayAt(ev.clientX, ev.clientY);
     const ring = gizmos.children[0]?.userData.slide
       ? raycaster.intersectObjects(gizmos.children, false)[0]?.object

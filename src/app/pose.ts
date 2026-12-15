@@ -30,7 +30,7 @@ import type { Vec3 } from "../model-tree.ts";
 import { assembledParts, assemblyClashes, liveAssemblies, measureClashes, setSpringSolver, syncAssemblyView, takeSpringLine } from "./assemblies.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
-import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, onPoseMove, poseSettleChanged, setMoveFrame } from "./pose-move.ts";
+import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, setMoveFrame } from "./pose-move.ts";
 import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
@@ -766,7 +766,7 @@ function setTool(next: Tool): void {
   // Esc (Select) and any other tool leave a half-picked seat as it was, but stop waiting for its next click.
   if (springDraft?.end) springDraft = { ...springDraft, end: null };
   if (bearingDraft?.picking) bearingDraft = { ...bearingDraft, picking: false };
-  message = next === "link" ? "Choose the parent, then its child." : next === "reach" ? (plantArmed ? "Click a point to plant." : "Drag a point on a jointed part.") : next === "joint" ? "Select a linked part, then click its cylindrical face. Shift-click a mesh to snap its pivot." : next === "move" ? "Drag a part in design space. Right-drag turns it. Alt turns snap off. Shift snaps to 1 mm and 15°." : "";
+  message = next === "link" ? "Choose the parent, then its child." : next === "reach" ? (plantArmed ? "Click a point to plant." : "Drag a point on a jointed part.") : next === "joint" ? "Select a linked part, then click its cylindrical face. Shift-click a mesh to snap its pivot." : "";
   const nudge = document.querySelector<HTMLElement>("#gizmoNudge");
   if (nudge && state.stage === "pose") nudge.hidden = next !== "move" || !state.plate.selectedId;
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-pose-tool]")) button.setAttribute("aria-pressed", String(button.dataset.poseTool === tool));
@@ -1334,6 +1334,11 @@ export function syncPose(): void {
       const rest = joint.cone !== undefined ? ballRestArm(row.member, local) : null;
       gizmo = { key: object.id, kind: "ball", pivot, axes, radius, ...(rest ? { cone: { rest: turnDir(pose, rest), arm: turnDir(pose, local), deg: joint.cone! } } : {}), ...(dragging && turnStopped ? { stopped: true } : {}) };
     }
+  }
+  // Move's right-drag draws the rings during the gesture, in the frame its switch sets, the keyed axis hot (step R2).
+  const grab = tool === "move" && sceneShift ? moveTurnHandle() : null;
+  if (grab && sceneShift) {
+    gizmo = { key: grab.object, kind: "grab", frame: grab.frame, pivot: applyPose(sceneShift, grab.centre), axes: grab.axes, radius: grab.radius, hot: "xyz".indexOf(grab.axis), turned: grab.turned };
   }
   angleFlash = null;
   const chain = poseChain(assemblies, state.plate.selectedId);

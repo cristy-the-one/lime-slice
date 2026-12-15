@@ -4,7 +4,7 @@
  * `model-view.ts`.
  */
 import type { Affine } from "./model-space.ts";
-import type { Mat3 } from "./mesh-place.ts";
+import { rotAbout, type Mat3 } from "./mesh-place.ts";
 import type { GrabAxis } from "./viewport-grab.ts";
 
 export type Point3 = readonly [number, number, number];
@@ -33,7 +33,18 @@ export function axisTurn(axis: GrabAxis, deg: number): Mat3 {
 
 /** `pose` followed by a turn of `deg` degrees about the world axis through `centre`. The scale folded into the pose stays. */
 export function turnPoseAbout(pose: Affine, centre: Point3, axis: GrabAxis, deg: number): Affine {
-  const r = axisTurn(axis, deg);
+  return turnWith(pose, centre, axisTurn(axis, deg));
+}
+
+/**
+ * `pose` followed by a turn of `deg` degrees about any axis `dir` through `centre`, counter-clockwise seen from its tip:
+ * a part's own axis, as Pose Move's right-drag turns in the Part frame (docs/plan-rotation-gizmo.md, step R2).
+ */
+export function turnPoseAboutDir(pose: Affine, centre: Point3, dir: Point3, deg: number): Affine {
+  return turnWith(pose, centre, rotAbout([dir[0], dir[1], dir[2]], (deg * Math.PI) / 180));
+}
+
+function turnWith(pose: Affine, centre: Point3, r: Mat3): Affine {
   const m = pose.m;
   const next: Mat3 = [
     r[0] * m[0] + r[1] * m[3] + r[2] * m[6], r[0] * m[1] + r[1] * m[4] + r[2] * m[7], r[0] * m[2] + r[1] * m[5] + r[2] * m[8],

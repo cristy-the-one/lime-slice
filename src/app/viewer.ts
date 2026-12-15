@@ -21,7 +21,6 @@ import { bedToSourcePoint, snapPivotPoint } from "../pivot.ts";
 import { renderChrome, layerReadout, paramTable, currentWeight, markStale, touch, stale, previewFeatureRows, earlyOnScreen } from "./settings";
 import { cycleLayerAction, layerMarkerText } from "../layer-actions";
 import { beginEdit, beginModelVisit, cancelEdit, flushEdit, holdEdit, modelVisitChanged, noteEdit } from "./history";
-import { paintGrabHint } from "./grab-hint";
 import { currentRules } from "./rules";
 import { beginModifierEdit, endModifierEdit, nudgeModifier, selectModifier } from "./override-actions";
 import { bandFractions } from "../overrides";
@@ -1626,7 +1625,6 @@ export function mountViews() {
       paintGizmoReadout();
       renderChrome();
     },
-    hint: (over) => paintGrabHint(over),
   });
   prepare.onScale((deltaPercent) => {
     if (!state.sourcePos) return 0;

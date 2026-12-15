@@ -265,28 +265,6 @@ test("a plain drag still orbits, over an object or off it", async ({ page }) => 
   expect(await xy(page)).toEqual(placed);
 });
 
-test("the first Ctrl over an object says what a drag does, and only the first time", async ({ page }) => {
-  const ledge = await twoObjects(page);
-  const centre = await ledgeGrey(page, ledge);
-  const hint = page.locator("#grabHint");
-  await page.mouse.move(centre.x, centre.y);
-  await expect(hint).toBeHidden();
-  await page.keyboard.down("Control");
-  await page.mouse.move(centre.x + 3, centre.y + 2);
-  await expect(hint).toBeVisible();
-  await expect(hint).toContainText("Drag to move");
-  await expect(hint).toContainText("Right-drag to turn");
-  await page.keyboard.up("Control");
-  await expect(hint).toBeHidden();
-
-  await page.keyboard.down("Control");
-  await page.mouse.move(centre.x, centre.y);
-  // Kept: proves an absence (the hint does not show a second time); it needs time to appear if it would.
-  await page.waitForTimeout(150);
-  await expect(hint).toBeHidden();
-  await page.keyboard.up("Control");
-});
-
 test("Ctrl-drag and Ctrl-right-drag off every object still move the camera and touch no object", async ({ page }) => {
   const ledge = await twoObjects(page);
   await ledgeGrey(page, ledge);

@@ -1,5 +1,5 @@
 import { applyPose, IDENTITY_POSE, poseScale } from "./model-space.ts";
-import { axisTurn, rayAtHeight, turnPoseAbout } from "./model-grab.ts";
+import { axisTurn, rayAtHeight, turnPoseAbout, turnPoseAboutDir } from "./model-grab.ts";
 
 let failed = 0;
 
@@ -37,6 +37,17 @@ near("turning back undoes the turn", [...again.m, ...again.t], [...moved.m, ...m
 const scaled = { m: [2, 0, 0, 0, 2, 0, 0, 0, 2] as const, t: [0, 0, 0] as [number, number, number] };
 const scaledTurn = turnPoseAbout({ m: [...scaled.m] as never, t: scaled.t }, [0, 0, 0], "y", 40);
 near("a turn keeps the scale folded into the pose", [poseScale(scaledTurn)], [2], 1e-9);
+
+// Any axis: the world axes give the same turn, and a part's own axis is fixed by a turn about it.
+const somePose = { m: [0, -1, 0, 1, 0, 0, 0, 0, 1] as never, t: [5, 6, 7] as [number, number, number] };
+for (const [axis, dir] of [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]] as const) {
+  const a = turnPoseAbout(somePose, [1, 2, 3], axis, 35), b = turnPoseAboutDir(somePose, [1, 2, 3], dir, 35);
+  near(`a turn about ${axis} by direction matches the axis turn`, [...b.m, ...b.t], [...a.m, ...a.t], 1e-12);
+}
+// The part's own X is the pose's first column (rows are stored): here it points along world Y.
+const ownX: [number, number, number] = [somePose.m[0], somePose.m[3], somePose.m[6]];
+const ownTurn = turnPoseAboutDir(somePose, [5, 6, 7], ownX, 50);
+near("the axis a part turns about keeps its direction", [ownTurn.m[0], ownTurn.m[3], ownTurn.m[6]], ownX, 1e-12);
 
 if (failed > 0) process.exit(1);
 console.log("model-grab ok");

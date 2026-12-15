@@ -158,8 +158,6 @@ export interface ModelGrabHooks {
   move(pose: Affine): void;
   end(): void;
   cancel(): void;
-  /** Ctrl is held over the open solid with nothing going on. */
-  hint(over: boolean): void;
 }
 
 /** P2. A press, move, or release on the edge knob. `x` and `y` are client pixels. */
