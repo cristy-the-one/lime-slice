@@ -9,6 +9,7 @@ import { modelExportReason } from "./export-availability.ts";
 import { assemblyOf } from "../assembly.ts";
 import { settleOn } from "../bed-rest-pref";
 import { state, session, STEP_TOLERANCE_DEFAULT, type CardId, type SliceResponse } from "./state";
+import { paintPrepareTurn } from "./command-reasons.ts";
 import { currentApiTarget, authHeaders, engineDownMessage } from "../ui/api-base";
 import { layerWeight, resolved, type ResolvedCard } from "../strategy";
 import { paintSettingMarks, syncEmptyState } from "../ui/shell";
@@ -254,6 +255,7 @@ export function renderChrome() {
   fitObjectTools();
   applyFilter();
   syncFindStuck();
+  paintPrepareTurn();
 
   const live = resolved(currentWeight(), state.layerHeight, undefined, undefined, state.profile.speeds);
   const section = (title: string, body: string, tier?: Tier, id?: string) => `<section class="res"${id ? ` id="${id}"` : ""}${tier ? ` data-level="${tier}"` : ""}><h4>${title}</h4>${body}</section>`;

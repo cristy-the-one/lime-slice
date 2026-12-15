@@ -222,7 +222,8 @@ function mountToolRail(hooks: ChromeHooks) {
 
   rail.addEventListener("click", (ev) => {
     const button = (ev.target as Element | null)?.closest<HTMLButtonElement>("button");
-    if (!button || button.classList.contains("is-disabled")) return;
+    // A disabled tool does nothing, except that one left pressed (Turn after the last part went) can still be shut.
+    if (!button || (button.classList.contains("is-disabled") && button.getAttribute("aria-pressed") !== "true")) return;
     // Model's tools are the Model code's (its Scale is not the gizmo's).
     if (button.closest("#railModel, #railModelFoot")) return;
     const id = button.dataset.tool;

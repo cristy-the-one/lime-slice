@@ -20,7 +20,7 @@ import { authHeaders, engineDownMessage } from "../ui/api-base";
 import { type SplitSync } from "../split-at";
 import { confirmDiscard, markProjectDirty } from "../project-dirty";
 import { modelApi } from "./workspaces.ts";
-import { prepareTurnReason } from "./command-reasons.ts";
+import { paintPrepareTurn } from "./command-reasons.ts";
 import { setProjectTitle } from "./project-title";
 import { pushToast } from "../ui/toasts";
 import { clearEdits } from "../support-edit-list";
@@ -240,7 +240,7 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
     fx.prepare.setMesh(null);
     fx.prepare.setPlate?.([], []);
     publishPivots();
-    paintTurnTool();
+    paintPrepareTurn();
     syncAssemblyView();
     if (rerender) renderChrome();
     return;
@@ -250,7 +250,7 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
   fx.prepare.setMesh(state.placed, sync === "load");
   fx.prepare.setTurnFields({ x: turnFields(state.orient, "x"), y: turnFields(state.orient, "y"), z: turnFields(state.orient, "z") }, gimbalAxes(state.orient));
   publishPivots();
-  paintTurnTool();
+  paintPrepareTurn();
   fx.syncCut();
   fx.drawPaint?.();
   fx.prepare.setBed(state.profile.bedX, state.profile.bedY, state.profile.bedZ);
@@ -269,16 +269,6 @@ export function applyPlace(rerender: boolean, sync: SplitSync = "transform") {
  * selected object is always shown: selecting a hidden one shows it.
  */
 /** The pivots the Prepare view draws, and the dataset a test reads. The centre is published too, marked not custom. */
-/** Prepare's Turn, disabled with its reason in the tip while there is no part to turn (R5). */
-function paintTurnTool() {
-  const button = document.querySelector<HTMLButtonElement>('#toolRail [data-tool="rotate"]');
-  if (!button) return;
-  const reason = prepareTurnReason();
-  button.classList.toggle("is-disabled", !!reason);
-  button.setAttribute("aria-disabled", reason ? "true" : "false");
-  button.dataset.tip = reason ? `Turn.\n${reason}` : "Turn (R)";
-}
-
 function publishPivots() {
   const bedX = state.profile.bedX;
   const bedY = state.profile.bedY;

@@ -146,11 +146,15 @@ test.describe("Turn when it cannot run", () => {
     const ledge = await posed(page);
     const turn = page.locator("[data-pose-tool='turn']");
     await expect(turn).toHaveAttribute("aria-disabled", "true");
-    await expect(turn).toHaveAttribute("data-tip", "Turn.\nThis part has no joint. Joint sets one.");
+    await expect(turn).toHaveAttribute("data-tip", "Turn.\nGive it a joint: Joint (J).");
     await turn.click({ force: true });
+    // The rail's Pose clicks wait for Pose's code; a view button pressed after runs after the refused Turn.
+    await page.locator("[data-pose-view='top']").click();
+    await settled(page);
     await expect(turn, "a disabled Turn does not open").toHaveAttribute("aria-pressed", "false");
+    await expect(canvas(page), "and draws no ring").not.toHaveAttribute("data-turn-handles", /\d:/);
     await panel(page).locator("[data-object='part']").click();
-    await expect(turn).toHaveAttribute("data-tip", "Turn.\nThe assembly's root has no joint. Move turns it.");
+    await expect(turn).toHaveAttribute("data-tip", "Turn.\nThe root is fixed. Turn it with Move (M).");
     await panel(page).locator(`[data-object='${ledge}']`).click();
     await panel(page).getByLabel("Joint kind").selectOption("hinge");
     await expect(turn).toHaveAttribute("aria-disabled", "false");

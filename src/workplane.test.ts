@@ -133,7 +133,7 @@ for (const normal of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0.6, 0.8, 0
 eq("a front face (−Y) reads U along X and V up Z", axesOf(workplaneOnFace({ point: [0, 0, 0], normal: [0, -1, 0] })).slice(0, 2).map((a) => a.map((x) => Math.round(x * 1e9) / 1e9 + 0)), [[1, 0, 0], [0, 0, 1]]);
 eq("a top face keeps Split's in-plane axes, X and Y", axesOf(workplaneOnFace({ point: [0, 0, 0], normal: [0, 0, 1] })).slice(0, 2), [[1, 0, 0], [0, 1, 0]]);
 
-// The note.
+// The refusal a workplane gives.
 check("Split's curved-face sentence is the one a workplane refuses with", CURVED_FACE === "Pick a flat face. This one is curved.");
 eq("a saved frame reads", readWorkplane({ source: "bed", origin: [1, 2, 3], turn: [0, 0, 0] }), { source: "bed", origin: [1, 2, 3], turn: [0, 0, 0] });
 eq("a short origin is damaged", readWorkplane({ source: "face", origin: [1, 2], turn: [0, 0, 0] }), null);

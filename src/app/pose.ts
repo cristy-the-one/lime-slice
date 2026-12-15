@@ -171,13 +171,20 @@ function publishLoopFacts(): void {
   setSpinFacts({ reason: spinCommandReason(state.plate.selectedId) });
   paintTurnTool();
 }
-/** Why Turn cannot turn the selected part: it turns a joint, so a part with none has nothing to turn (R5). */
+/**
+ * Why Turn cannot turn the selected part: it turns a joint, so a part with none has nothing to turn (R5). The sentences
+ * are docs/plan-rotation-gizmo.md section 9's, and agree with when `syncPose` draws Turn's rings.
+ */
 function turnCommandReason(): string | null {
   if (!state.plate.selectedId) return "Select a part.";
   const row = selected();
-  if (!row) return "This part is not linked. Link it to a parent first.";
-  if (row.member.parent === null && !turnsOnPlate(row.member)) return "The assembly's root has no joint. Move turns it.";
-  if (!row.member.joint) return "This part has no joint. Joint sets one.";
+  if (!row) return "Link it to a parent first: Link (L).";
+  if (row.member.parent === null && !turnsOnPlate(row.member)) return "The root is fixed. Turn it with Move (M).";
+  if (!row.member.joint) {
+    // A seated spring takes no joint: it follows its seats, so what turns it is the part that drives them.
+    const seated = springSeatOf(row.assembly, row.member.object);
+    return seated ? springKeySentence(row.assembly, seated, loopNames, poseOf, "drive") : "Give it a joint: Joint (J).";
+  }
   return null;
 }
 /** Turn's rail button, disabled with its reason in the tip while the selected part has no joint to turn. */
@@ -1317,6 +1324,8 @@ export function showPose(): void {
 }
 export function syncPose(): void {
   if (!view || state.stage !== "pose") return;
+  // Turn's rail state follows the selection even while an animation holds the panel still.
+  paintTurnTool();
   const { bedX, bedY, bedZ } = state.profile;
   const assemblies = liveAssemblies();
   const springState = currentSpringOverrides(assemblies);

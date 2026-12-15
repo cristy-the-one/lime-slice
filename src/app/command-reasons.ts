@@ -190,6 +190,19 @@ export function prepareTurnReason(): string | null {
   return state.plate.selectedId && state.plate.objects.length ? null : "Select a part.";
 }
 
+/**
+ * Prepare's Turn on the rail, disabled with its reason in the tip while there is no part to turn (R5). Run by each plate
+ * draw and by `renderChrome`, which New project and a file that did not open run without one.
+ */
+export function paintPrepareTurn(): void {
+  const button = typeof document === "undefined" ? null : document.querySelector<HTMLButtonElement>('#toolRail [data-tool="rotate"]');
+  if (!button) return;
+  const reason = prepareTurnReason();
+  button.classList.toggle("is-disabled", !!reason);
+  button.setAttribute("aria-disabled", reason ? "true" : "false");
+  button.dataset.tip = reason ? `Turn.\n${reason}` : "Turn (R)";
+}
+
 /** The sentence for `id`, or null when this command can run (or is not one of these). */
 export function actionReason(id: string): string | null {
   const building = modelBuildingReason(id);

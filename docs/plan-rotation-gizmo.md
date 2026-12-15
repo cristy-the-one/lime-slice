@@ -1,6 +1,6 @@
 # Plan: one rotation gizmo
 
-Status: approved by the owner on 2026-12-15, with the recommended pick for all seven decisions in section 8. Built in the seven steps of section 10: R0 #1077, R1 #1078, R2 #1079, R3 #1080, R4 #1081, R5 #1082 and R6 #R6_PR. Section 1 is the app before them, at `5f5bafc8`; each finding in section 1.5 is answered by the step section 10 names for it.
+Status: approved by the owner on 2026-12-15, with the recommended pick for all seven decisions in section 8. Built in the seven steps of section 10: R0 #1077, R1 #1078, R2 #1079, R3 #1080, R4 #1081, R5 #1082, and R6, the PR that records this line. Section 1 is the app before them, at `5f5bafc8`; each finding in section 1.5 is answered by the step section 10 names for it.
 
 The owner sees every place that turns a part draw its own gizmo, name it its own way and behave its own way. The newest one, Pose's rings (`67b110a7`, "Give Pose rings depth, local axis grips, a target caption and edge-on dragging"), is the promising direction, but it does not yet agree with the rest.
 
