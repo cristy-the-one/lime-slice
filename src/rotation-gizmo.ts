@@ -49,15 +49,29 @@ export interface GizmoSpec {
   stopped?: boolean;
 }
 
-const GLYPHS: Record<GizmoFrame, string> = {
-  bed: `<path d="M1.5 12.5 5.5 7.5h11l-4 5z"/><path d="M5.2 10h9.3" opacity=".6"/>`,
-  model: `<path d="M9 1.8 14.5 4.6v5.6L9 13 3.5 10.2V4.6z"/><path d="M3.5 4.6 9 7.4l5.5-2.8M9 7.4V13"/><path d="M1 16.2h16" opacity=".6"/>`,
-  part: `<path d="M9 1.8 14.5 4.6v5.6L9 13 3.5 10.2V4.6z"/><path d="M3.5 4.6 9 7.4l5.5-2.8M9 7.4V13"/>`
-    + `<path d="M2 16.5h4.2" stroke="var(--axis-x)"/><path d="M2 16.5l2.6-2.4" stroke="var(--axis-y)"/><path d="M2 16.5v-4.4" stroke="var(--axis-z)"/>`,
-  workplane: `<path d="M1.5 12 9 15.5 16.5 12 9 8.5z"/><path d="M9 12V2.2M6.6 4.6 9 2.2l2.4 2.4"/>`,
-  joint: `<path d="M9 1v16"/><rect x="6.6" y="2.4" width="4.8" height="5" rx="1.6"/><rect x="6.6" y="10.6" width="4.8" height="5" rx="1.6"/>`
-    + `<path d="M6.6 4.9H2v8.2h4.6M11.4 13.1H16V4.9h-4.6" opacity=".7"/>`,
+/** Each frame's glyph, drawn with the DOM (no markup): an 18 px outline in the stage's ink, the part's triad in axis colours. */
+type GlyphMark = [tag: "path" | "rect", attrs: Record<string, string>];
+const cube: GlyphMark[] = [["path", { d: "M9 1.8 14.5 4.6v5.6L9 13 3.5 10.2V4.6z" }], ["path", { d: "M3.5 4.6 9 7.4l5.5-2.8M9 7.4V13" }]];
+const GLYPHS: Record<GizmoFrame, GlyphMark[]> = {
+  bed: [["path", { d: "M1.5 12.5 5.5 7.5h11l-4 5z" }], ["path", { d: "M5.2 10h9.3", opacity: ".6" }]],
+  model: [...cube, ["path", { d: "M1 16.2h16", opacity: ".6" }]],
+  part: [...cube, ["path", { d: "M2 16.5h4.2", stroke: "var(--axis-x)" }], ["path", { d: "M2 16.5l2.6-2.4", stroke: "var(--axis-y)" }], ["path", { d: "M2 16.5v-4.4", stroke: "var(--axis-z)" }]],
+  workplane: [["path", { d: "M1.5 12 9 15.5 16.5 12 9 8.5z" }], ["path", { d: "M9 12V2.2M6.6 4.6 9 2.2l2.4 2.4" }]],
+  joint: [["path", { d: "M9 1v16" }], ["rect", { x: "6.6", y: "2.4", width: "4.8", height: "5", rx: "1.6" }], ["rect", { x: "6.6", y: "10.6", width: "4.8", height: "5", rx: "1.6" }],
+    ["path", { d: "M6.6 4.9H2v8.2h4.6M11.4 13.1H16V4.9h-4.6", opacity: ".7" }]],
 };
+function glyphSvg(frame: GizmoFrame): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 18 18");
+  for (const [tag, attrs] of GLYPHS[frame]) {
+    const el = document.createElementNS(ns, tag);
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+    svg.append(el);
+  }
+  return svg;
+}
+
 
 // Keep the same unit mesh throughout a drag. A tube's normal gives it a rounded
 // highlight and camera-space depth separates the near arc from the far one.
@@ -289,7 +303,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     if (!next) { lightFields(); return rings; }
     if (layer.dataset.frame !== next.frame) {
       layer.dataset.frame = next.frame;
-      glyph.innerHTML = `<svg viewBox="0 0 18 18">${GLYPHS[next.frame]}</svg>`;
+      glyph.replaceChildren(glyphSvg(next.frame));
     }
     next.rings.slice(0, materials.length).forEach((row, i) => {
       const ring = new THREE.Mesh(geometry, materials[i]!);
