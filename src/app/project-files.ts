@@ -17,7 +17,7 @@ export function forgetSavedThumbnail(): void {
 
 export async function openPickedFile(file: File): Promise<void> {
   if (/\.lime$/i.test(file.name)) {
-    await (await loadProjectIo()).openPickedFile(file);
+    await (await loadProjectIo()).openProjectFile(file);
     return;
   }
   await adoptBytes(file.name, await file.arrayBuffer());
@@ -29,7 +29,7 @@ export function mountProjectFiles(): void {
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
-    void loadProjectIo().then((mod) => mod.openPickedFile(file));
+    void loadProjectIo().then((mod) => mod.openProjectFile(file));
   });
   window.addEventListener("beforeunload", (ev) => {
     if (!session.projectDirty) return;

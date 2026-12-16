@@ -51,6 +51,13 @@ const hashes = new WeakMap<ArrayBuffer, string>();
 let refreshHumanContext: (() => void) | undefined;
 const activity = new Map<string, { tool: string; object?: string; timer: ReturnType<typeof setTimeout> }>();
 
+function syncBridgeBusy() {
+  const busy = activity.size > 0 || processing || waiting.length > 0;
+  if (busy === session.bridgeBusy) return;
+  session.bridgeBusy = busy;
+  fx.syncAuto();
+}
+
 function showActivity(): void {
   const element = document.querySelector<HTMLElement>("#tandemActivity");
   if (!element) return;
@@ -65,12 +72,14 @@ function receiveActivity(value: NonNullable<BridgeMessage["activity"]>): void {
     const old = activity.get(value.id);
     if (old) clearTimeout(old.timer);
     activity.delete(value.id);
+    syncBridgeBusy();
     showActivity();
   } else if (value.phase === "start" && typeof value.tool === "string" && !activity.has(value.id)) {
     if (activity.size >= 64) return;
     // Expire a lost end message. Names are text, never markup.
-    const timer = setTimeout(() => { activity.delete(value.id); showActivity(); }, 120_000);
+    const timer = setTimeout(() => { activity.delete(value.id); syncBridgeBusy(); showActivity(); }, 120_000);
     activity.set(value.id, { tool: value.tool.slice(0, 80), ...(typeof value.object === "string" ? { object: value.object.slice(0, 120) } : {}), timer });
+    syncBridgeBusy();
     setTimeout(() => { if (activity.has(value.id)) showActivity(); }, 250);
   }
 }
@@ -149,6 +158,9 @@ function receipt(message: BridgeMessage, outcome: Outcome, extra: { held?: reado
 async function flush(): Promise<void> {
   if (processing) return;
   processing = true;
+  // Reads such as plate_list also interrupt the quiet period. They leave any running slice alone.
+  if (waiting.some(bridgeHasPlateUpdate)) syncBridgeBusy();
+  else fx.syncAuto();
   try {
   // Load before taking messages out of the queue: the document or a gesture can change while loading.
   if (waiting.some((message) => message.modelHistories && bridgeHasPlateUpdate(message))) await loadModel();
@@ -181,6 +193,7 @@ async function flush(): Promise<void> {
     pushToast(`The MCP mirror could not load Model: ${err instanceof Error ? err.message : String(err)}`, "error");
   } finally {
     processing = false;
+    syncBridgeBusy();
     if (waiting.length && !waitReason() && timer === undefined) void flush();
   }
 }
@@ -630,6 +643,7 @@ export function resetBridgeMirror(): void {
   touched.clear();
   for (const item of activity.values()) clearTimeout(item.timer);
   activity.clear();
+  syncBridgeBusy();
   showActivity();
   if (timer !== undefined) clearTimeout(timer);
   timer = undefined;

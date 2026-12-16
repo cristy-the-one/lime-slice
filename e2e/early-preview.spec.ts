@@ -61,11 +61,11 @@ test("an edit draws the new toolpaths while the tour orders them, then the reply
   await page.locator("#fileMenu > summary").click();
   await page.locator("#samples > summary").click();
   await page.getByRole("button", { name: "20 mm cube" }).click();
+  await expect(page.locator("#objectList .obj").first()).toBeVisible();
+  await page.locator("#tabPreview").click();
   await expect.poll(() => jobs.bodies.length).toBe(1);
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
   expect(jobs.bodies[0].earlyPreview, "nothing on screen yet to draw early").toBeUndefined();
-  await page.locator("#tabPreview").click();
-
   const release = jobs.hold();
   await page.locator("#tabPrepare").click();
   await page.locator("#rotZ").click();

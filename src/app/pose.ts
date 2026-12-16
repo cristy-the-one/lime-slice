@@ -35,7 +35,7 @@ import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
-import { exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
+import { clearPlateSelection, exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
 import { setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts, setTurnFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
@@ -422,32 +422,6 @@ let plants: Plant[] = [];
 let plantArmed = false;
 let lastClashes = new Set<string>();
 let lastClashRows: Clash[] = [];
-let lastClashSig = "";
-const meshIds = new WeakMap<Float32Array, number>();
-let nextMeshId = 1;
-function meshId(arr: Float32Array): number {
-  let id = meshIds.get(arr);
-  if (id === undefined) { id = nextMeshId++; meshIds.set(arr, id); }
-  return id;
-}
-function clashSignature(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, { positions?: Float32Array; pose?: Affine; failed?: boolean }> | undefined): string {
-  if (!assemblies.length) return "";
-  const byId = new Map(state.plate.objects.map((o) => [o.id, o]));
-  let sig = "";
-  for (const a of assemblies) {
-    sig += `#${a.id}:`;
-    for (const m of a.members) {
-      const obj = byId.get(m.object);
-      if (!obj) continue;
-      const over = overrides?.get(m.object);
-      if (over?.failed) { sig += `${m.object}=x;`; continue; }
-      const pos = over?.positions ?? obj.sourcePos;
-      const p = over?.pose ?? modelPoseOf(obj);
-      sig += `${m.object}=${meshId(pos)}@${p.m[0]},${p.m[1]},${p.m[2]},${p.m[3]},${p.m[4]},${p.m[5]},${p.m[6]},${p.m[7]},${p.m[8]},${p.t[0]},${p.t[1]},${p.t[2]};`;
-    }
-  }
-  return sig;
-}
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
 let animationChoice = "";
@@ -1364,10 +1338,9 @@ export function syncPose(): void {
   const placed = assembledParts(bedX, bedY, sceneShift, springState.overrides);
   sceneShift ??= placed.shift;
   if (!dragging && !animation) {
-    const sig = clashSignature(assemblies, springState.overrides);
-    if (sig !== lastClashSig) {
-      lastClashSig = sig;
-      lastClashRows = assemblies.length ? assemblyClashes(springState.overrides) : [];
+    const clashes = assemblies.length ? assemblyClashes(springState.overrides, assemblies) : [];
+    if (clashes !== lastClashRows) {
+      lastClashRows = clashes;
       lastClashes = new Set(lastClashRows.flatMap((row) => [row.a, row.b]));
     }
   }
@@ -3142,8 +3115,7 @@ function panelClick(event: Event): void {
       loopDraft = null;
       springDraft = null;
       bearingDraft = null;
-      state.plate = { ...state.plate, selectedId: null };
-      syncPose();
+      clearPlateSelection();
     }
     return;
   }

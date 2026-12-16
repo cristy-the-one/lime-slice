@@ -53,7 +53,7 @@ export interface Fx {
   lineWidth: SliceRun["lineWidth"];
   paintForceButton: SliceRun["paintForceButton"];
   paintSliceButton: SliceRun["paintSliceButton"];
-  quietRefreshing: SliceRun["quietRefreshing"];
+  syncAuto: SliceRun["syncAuto"];
   runSlice: SliceRun["runSlice"];
   scheduleAuto: SliceRun["scheduleAuto"];
   // plate-actions.ts, shell-actions.ts, main.ts

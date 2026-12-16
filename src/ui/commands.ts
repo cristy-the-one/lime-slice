@@ -233,6 +233,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "tool-layflat", label: "Lay flat", group: "Tools", keys: ["F"], when: "prepare", target: '#layflat, #toolRail [data-tool="layflat"]', keywords: "bed face" },
   { id: "pose-move", label: "Move", group: "Tools", keys: ["M"], when: ["pose"], target: '#toolRail [data-pose-tool="move"]', layouts: ["desktop"], keywords: "pose move design space place snap align" },
   { id: "pose-select", label: "Select", group: "Tools", keys: ["V"], when: ["pose"], target: '#toolRail [data-pose-tool="select"]', layouts: ["desktop"], keywords: "pose pick orbit" },
+  { id: "pose-deselect", label: "Deselect", group: "Tools", when: ["pose"], target: "[data-pose-deselect]", layouts: ["desktop"], keywords: "pose clear selection" },
   { id: "pose-turn", label: "Turn joint", group: "Tools", keys: ["R"], when: ["pose"], target: '#toolRail [data-pose-tool="turn"]', layouts: ["desktop"], keywords: "pose hinge ring forward kinematics angle" },
   { id: "pose-reach", label: "Reach", group: "Tools", keys: ["G"], when: ["pose"], target: '#toolRail [data-pose-tool="reach"]', layouts: ["desktop"], keywords: "pose ik inverse kinematics drag grab chain" },
   { id: "pose-plant", label: "Plant", group: "Tools", when: ["pose"], target: '[data-pose-action="plant"]', layouts: ["desktop"], keywords: "pose plant reach hold" },

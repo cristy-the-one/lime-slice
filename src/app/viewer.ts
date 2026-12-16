@@ -18,7 +18,7 @@ import { replyOffset, shownBedOffset } from "../bed-offset";
 import { applyPlace, fetchStoredGcode, livePlate, nudgePlacement, objectPlacement } from "./files";
 import { movePivot } from "./plate-actions";
 import { bedToSourcePoint, snapPivotPoint } from "../pivot.ts";
-import { renderChrome, layerReadout, paramTable, currentWeight, markStale, touch, stale, previewFeatureRows, earlyOnScreen } from "./settings";
+import { renderChrome, layerReadout, paramTable, currentWeight, markStale, touch, previewFeatureRows, earlyOnScreen } from "./settings";
 import { cycleLayerAction, layerMarkerText } from "../layer-actions";
 import { beginEdit, beginModelVisit, cancelEdit, flushEdit, holdEdit, modelVisitChanged, noteEdit } from "./history";
 import { currentRules } from "./rules";
@@ -586,7 +586,7 @@ export function setStage(stage: "prepare" | "preview" | "gcode" | "model" | "pos
     showModelPause(false);
     paintStatus();
   }
-  if (stage === "preview") resumeAuto();
+  fx.syncAuto();
 }
 
 /** How long the "Slicing paused" line stays before it becomes the dot beside Slice. */
@@ -610,13 +610,6 @@ function showModelPause(on: boolean) {
     chip?.setAttribute("hidden", "");
     if (state.stage === "model") dot?.removeAttribute("hidden");
   }, MODEL_PAUSE_MS);
-}
-
-/** Leaving the Model tab: the change made there slices once, as if it had just happened. */
-function resumeAuto() {
-  if (!session.autoDeferred) return;
-  session.autoDeferred = false;
-  if (stale() || !state.result) fx.scheduleAuto();
 }
 
 export function setHelp(open: boolean) {

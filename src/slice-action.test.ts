@@ -1,4 +1,4 @@
-import { autoSliceAllowed, autoSliceDeferred, coverageWarning, feed, fnv1aHex, inAirWarning, meshKeyHex, partFrameKey, quietRefresh, recipeKey, sliceAction, sliceBusyLabel, sliceErrorRetryable, storesReply } from "./slice-action.ts";
+import { autoSliceAllowed, autoSliceDeferred, coverageWarning, feed, fnv1aHex, inAirWarning, meshKeyHex, partFrameKey, recipeKey, sliceAction, sliceBusyLabel, sliceErrorRetryable, storesReply } from "./slice-action.ts";
 
 let failed = 0;
 
@@ -64,6 +64,7 @@ const speed = { mode: "single", strategy: "speed" };
 const keyA = recipeKey({ layerHeight: 0.2, reslice: true, blend: speed, dataB64: "abc" }, "mesh-a");
 const keyB = recipeKey({ blend: { strategy: "speed", mode: "single" }, layerHeight: 0.2 }, "mesh-a");
 eq("recipe key ignores reslice, dataB64, and key order", keyA, keyB);
+eq("warming the cache is independent of the recipe", recipeKey({ layerHeight: 0.2, blend: speed, warmCache: false }, "mesh-a"), keyB);
 check("layer height changes the recipe", recipeKey({ layerHeight: 0.28, blend: speed }, "mesh-a") !== keyA);
 check("mesh bytes change the recipe", recipeKey({ layerHeight: 0.2, blend: speed }, "mesh-b") !== keyA);
 eq(
@@ -108,11 +109,6 @@ eq("the same recipe again is stored", storesReply(before, before), true);
 
 eq("Preview allows automatic slices", autoSliceDeferred("preview"), false);
 eq("other tabs defer automatic slices until Preview", ["model", "pose", "prepare", "gcode"].map(autoSliceDeferred), [true, true, true, true]);
-
-eq("a fresh result needs no refresh", quietRefresh({ stale: false, cached: true, sameFrame: true }), false);
-eq("an X/Y move refreshes on its own, after a disk-cache load too", quietRefresh({ stale: true, cached: false, sameFrame: true }), true);
-eq("a stored recipe refreshes on its own", quietRefresh({ stale: true, cached: true, sameFrame: false }), true);
-eq("a new recipe waits for Slice", quietRefresh({ stale: true, cached: false, sameFrame: false }), false);
 
 eq("feed sorts object keys and writes no commas", feed({ b: 1, a: true }), '{"a":true"b":1}');
 eq("feed keeps array order and a trailing comma", feed([1, 2]), "[1,2,]");

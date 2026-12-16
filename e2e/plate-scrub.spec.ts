@@ -121,7 +121,9 @@ test("dragging X moves the centre by tenths, once, and a typed tenth is one undo
   const home = bodies[0]!;
   const moved = await dragLabel(page, "x", scrubTravel(14), 0);
   await moved.up();
-  // An X move re-emits by itself. The mesh bytes and the rotation stay.
+  // With Auto-slice off, moving leaves a stale result until Slice. The mesh bytes and rotation stay.
+  await expect(page.locator("#stage")).toHaveClass(/stale/);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(2);
   const next = bodies[1]!;
   expect(next.dataB64).toBe(home.dataB64);

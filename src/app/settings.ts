@@ -26,7 +26,7 @@ import { shellCount } from "../mesh-shells";
 import { openEdgesOf } from "./hole-count";
 import { separateBy, stepSolidHint } from "../step-solids";
 import { formatDeg, offBed, orientEuler } from "../mesh-place";
-import { boundsSize, nothingPrints, NOTHING_PRINTS, objectMarks, overlapPairs, placeObject, printedObjects, prints, selectedObject, setSelectedOverride, settingsEmpty, sourceFrame } from "../plate";
+import { boundsSize, meshTokenOf, nothingPrints, NOTHING_PRINTS, objectMarks, overlapPairs, placeObject, printedObjects, prints, selectedObject, setSelectedOverride, settingsEmpty, sourceFrame } from "../plate";
 import { componentIds } from "../chain.ts";
 import { centreOf, usingCustomPivot } from "../pivot.ts";
 import { hiddenCount, isHidden } from "../model-hidden";
@@ -88,11 +88,11 @@ export function stale() {
 }
 
 /** The out-of-date chip: shown with the dimmed preview, and an Updating note while a slice replaces it. */
-function paintStaleChip() {
+function paintStaleChip(isStale: boolean) {
   const chip = document.querySelector<HTMLElement>("#staleChip");
   if (!chip) return;
   const ordering = earlyOnScreen();
-  const show = staleWarning() || ordering;
+  const show = isStale || ordering;
   chip.hidden = !show;
   document.querySelector("#staleChipText")!.textContent = ordering ? "Ordering…" : state.busy ? "Updating…" : "Out of date";
   document.querySelector<HTMLElement>("#staleReslice")!.hidden = state.busy;
@@ -103,18 +103,13 @@ export function earlyOnScreen() {
   return state.busy && session.earlyShown !== 0 && session.earlyShown === session.job;
 }
 
-/** Stale and waiting on the user. A quiet refresh hides the warning while it runs; export still waits for its reply. */
-export function staleWarning() {
-  return stale() && !fx.quietRefreshing();
-}
-
 export function settingsHash() {
   const shift = state.offset;
   // The part the fields below belong to. With nothing selected, they are still the last selected part's.
   const held = state.plate.objects.find((obj) => obj.id === state.plate.selectedId) ?? state.plate.objects.find((obj) => obj.bytes === state.mesh?.bytes);
   const heldPrints = prints(held);
-  const mesh = state.mesh && heldPrints ? `${state.mesh.name}:${state.mesh.bytes.byteLength}:${state.partScale}:${state.centered}:${shift.x.toFixed(3)},${shift.y.toFixed(3)},${shift.z.toFixed(3)}:${state.orient.join(",")}` : "";
-  const { result: _r, slicedHash: _h, busy: _b, progress: _p, error: _e, notice: _n, engine: _g, hidden: _hid, layer: _l, rangeLow: _lo, viewMode: _v, query: _q, showTravel: _t, colorMode: _c, paBands: _pb, paGcode: _pg, flowBands: _fb, flowGcode: _fg, tempBands: _tb, tempGcode: _tg, retractBands: _rb, retractGcode: _rg, retractStart: _rs, retractEnd: _re, retractStep: _rp, retractOn: _ron, retractLength: _rl, retractSpeed: _rsp, printOrder: _printOrder, sequentialClearance: _sequentialClearance, sequentialGantry: _sequentialGantry, pricePerKg: _price, move: _mv, stage: _st, playing: _play, sourcePos: _sp, placed: _pl, pareto: _pa, help: _hp, splitCustom: _sc, poseHud: _ph, offset: _off, bedOpacity: _bo, sectionOn: _so, sectionNormal: _sn, sectionOffset: _sf, selectedVolumeId: _sel, modifierTool: _mt, plate: _plate, profile: _profile, ironing: _ironing, ironingFlow: _ironingFlow, ironingSpeed: _ironingSpeed, ironingSpacing: _ironingSpacing, fuzzySkin: _fuzzy, fuzzyThickness: _fuzzyThickness, fuzzyPointDistance: _fuzzyDistance, reinforcement: _reinforcement, ...rest } = state;
+  const mesh = state.mesh && heldPrints ? `${state.mesh.name}:${meshTokenOf(state.mesh.bytes)}:${state.partScale}:${state.centered}:${shift.x.toFixed(3)},${shift.y.toFixed(3)},${shift.z.toFixed(3)}:${state.orient.join(",")}` : "";
+  const { result: _r, slicedHash: _h, busy: _b, autoSlice: _auto, progress: _p, error: _e, notice: _n, engine: _g, hidden: _hid, layer: _l, rangeLow: _lo, viewMode: _v, query: _q, showTravel: _t, colorMode: _c, paBands: _pb, paGcode: _pg, flowBands: _fb, flowGcode: _fg, tempBands: _tb, tempGcode: _tg, retractBands: _rb, retractGcode: _rg, retractStart: _rs, retractEnd: _re, retractStep: _rp, retractOn: _ron, retractLength: _rl, retractSpeed: _rsp, printOrder: _printOrder, sequentialClearance: _sequentialClearance, sequentialGantry: _sequentialGantry, pricePerKg: _price, move: _mv, stage: _st, playing: _play, sourcePos: _sp, placed: _pl, pareto: _pa, help: _hp, splitCustom: _sc, poseHud: _ph, offset: _off, bedOpacity: _bo, sectionOn: _so, sectionNormal: _sn, sectionOffset: _sf, selectedVolumeId: _sel, modifierTool: _mt, plate: _plate, profile: _profile, ironing: _ironing, ironingFlow: _ironingFlow, ironingSpeed: _ironingSpeed, ironingSpacing: _ironingSpacing, fuzzySkin: _fuzzy, fuzzyThickness: _fuzzyThickness, fuzzyPointDistance: _fuzzyDistance, reinforcement: _reinforcement, ...rest } = state;
   // Price and density only weigh the estimate, which the UI computes from the reply.
   const { filamentDensityGCm3: _density, filamentCostPerKg: _cost, ...profile } = state.profile;
   // Only the parts that print are in the recipe. The fields above are the held part's, so a part set to Don't print
@@ -175,7 +170,7 @@ export function settingsHash() {
       .join("|");
     return JSON.stringify({
       ...hashed,
-      plate: printed.map((obj) => `${obj.id}:${obj.partScale}:${obj.offset.x.toFixed(3)},${obj.offset.y.toFixed(3)},${obj.offset.z.toFixed(3)}:${obj.orient.join(",")}:${obj.sourcePos.length}`).join("|"),
+      plate: printed.map((obj) => `${obj.id}:${obj.partScale}:${obj.offset.x.toFixed(3)},${obj.offset.y.toFixed(3)},${obj.offset.z.toFixed(3)}:${obj.orient.join(",")}:${meshTokenOf(obj.bytes)}`).join("|"),
       ...(objectReinforce ? { objectReinforce } : {}),
     });
   }
@@ -282,9 +277,8 @@ export function renderChrome() {
   paintFitError(sliceBtn, document.querySelector("#export"));
   syncSendButtons();
   paintTiming();
-  const warn = staleWarning();
-  document.querySelector("#stage")!.classList.toggle("stale", warn && !earlyOnScreen());
-  paintStaleChip();
+  document.querySelector("#stage")!.classList.toggle("stale", isStale && !earlyOnScreen());
+  paintStaleChip(isStale);
   paintBanner();
   fx.paintLegend();
   fx.paintSlider();
@@ -1963,9 +1957,8 @@ export function markStale() {
   paintExport(exp, isStale);
   paintFitError(sliceBtn ?? null, exp);
   syncSendButtons();
-  const warn = staleWarning();
-  document.querySelector("#stage")?.classList.toggle("stale", warn);
-  paintStaleChip();
+  document.querySelector("#stage")?.classList.toggle("stale", isStale && !earlyOnScreen());
+  paintStaleChip(isStale);
   paintBanner();
   paintGroupSummaries();
   paintSettingMarks(currentPreset());
@@ -2002,4 +1995,4 @@ export async function probe() {
   paintBanner();
 }
 
-Object.assign(fx, { apiBase, apiToken, card, stale, settingsHash, blend, currentWeight, renderChrome, markEngineDown, markEngineUp, paintEngineLink, markBusy, busyText, bannerLine, toastTransient, takeTransient, paintBanner, paramLine, paramTable, layerReadout, triangleLine, triangleMeta, stageHtml, estimateHtml, isStepName, needsEngine, paretoHtml, chips, pct, signed, currentPreset, applyPreset, applyFilter, onBlend, onSettings, pickStrategy, touch, markStale, staleWarning, escapeHtml, probe, fieldRow, revealPrinterDetails, setCalibrate });
+Object.assign(fx, { apiBase, apiToken, card, stale, settingsHash, blend, currentWeight, renderChrome, markEngineDown, markEngineUp, paintEngineLink, markBusy, busyText, bannerLine, toastTransient, takeTransient, paintBanner, paramLine, paramTable, layerReadout, triangleLine, triangleMeta, stageHtml, estimateHtml, isStepName, needsEngine, paretoHtml, chips, pct, signed, currentPreset, applyPreset, applyFilter, onBlend, onSettings, pickStrategy, touch, markStale, escapeHtml, probe, fieldRow, revealPrinterDetails, setCalibrate });

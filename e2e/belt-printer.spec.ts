@@ -50,7 +50,6 @@ test("a belt printer sends belt settings and a cartesian printer does not", asyn
   // Sub-fields of an unticked box are not on the page, rather than disabled.
   await expect(page.locator("#beltRaftLayers")).toHaveCount(0);
   await expect(page.locator("#beltLength")).toHaveCount(0);
-  // Before any slice, so a toggle back to a sliced recipe cannot refresh it by itself.
   await setSupports(page, "auto");
   await expect(page.locator("#beltRaft")).toBeEnabled();
   await setSupports(page, "off");
@@ -87,6 +86,7 @@ test("a belt printer sends belt settings and a cartesian printer does not", asyn
   await expect.poll(() => bodies.length).toBe(2);
   expect((bodies[1].belt as Record<string, unknown>).floorSupports).toBe(true);
   await setSupports(page, "off");
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(3);
   expect(bodies[2].belt).not.toHaveProperty("floorSupports");
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
@@ -230,8 +230,7 @@ test("a belt hides elephant's foot and keeps the support brim, and a flat printe
   await expect(page.locator("#efoot")).toHaveValue("0.3");
   await expect(page.locator("#stbrim")).toHaveValue("4");
   await page.locator("#slice").click();
-  // Back on the first recipe, a quiet refresh may land before the click and send its own request.
-  await expect.poll(() => bodies.length).toBeGreaterThanOrEqual(3);
+  await expect.poll(() => bodies.length).toBe(3);
   const flat = bodies[bodies.length - 1];
   expect(flat.belt).toBeFalsy();
   expect(flat.elephantsFootCompensationMm).toBe(0.3);

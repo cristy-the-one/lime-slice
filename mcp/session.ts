@@ -131,6 +131,7 @@ export class Session {
   library: MachineLibrary = builtinLibrary();
   jobs: Job[] = [];
   running: Job | null = null;
+  private sliceActivity?: string;
   latest: Job | null = null;
   /** Long calls that went on in the background, newest last; a few finished ones are kept for their wait. */
   workJobs: WorkJob[] = [];
@@ -341,6 +342,20 @@ export class Session {
     this.isolated = options.isolated === true;
   }
 
+  /** A non-blocking slice_start can return long before slice_wait or slice_cancel finishes its job. */
+  private finishActivity(tool: string, id: string | null): void {
+    if (this.sliceActivity && !this.running) {
+      void mirror({ activity: { id: this.sliceActivity, phase: "end" } });
+      this.sliceActivity = undefined;
+    }
+    if (!id) return;
+    if (tool === "slice_start" && this.running && !this.sliceActivity) {
+      this.sliceActivity = id;
+      return;
+    }
+    void mirror({ activity: { id, phase: "end" } });
+  }
+
   async call(name: string, args: unknown, meta?: CallMeta): Promise<Record<string, unknown>> {
     if (!this.startupScan) {
       this.startupChecked = true;
@@ -454,7 +469,9 @@ export class Session {
     const input = (args ?? {}) as Record<string, unknown>;
     // model_params changes the plate when it sets names (an assembly that reads them moves) or rebuilds; a bare read does not.
     const changes = !annotationsFor(name).readOnlyHint && (changesPlate(name) || (name === "model_params" && (input.rebuild === true || input.set !== undefined || input.about !== undefined || input.clear === true)));
-    const activity = changes && !this.isolated ? crypto.randomUUID() : null;
+    // Let Preview stand down while MCP runs or waits for a requested slice, in any desktop view.
+    // These messages are fire-and-forget and independent of autosave and plate receipts.
+    const activity = !this.isolated && (changes || name === "slice_start" || name === "slice_wait") ? crypto.randomUUID() : null;
     if (activity) void mirror({ activity: { id: activity, phase: "start", tool: name, ...(typeof input.object === "string" ? { object: input.object } : {}) } });
     // The plate as it stood before a call that can run long is on disk before it starts; others rely on the save after.
     const long = LONG_CALLS.has(name) || (name === "model_apply" && isComposite((input.op as { kind?: unknown } | undefined)?.kind));
@@ -473,7 +490,7 @@ export class Session {
       result = this.callContext.run(ctx, () => this.pickLog.run(picks, () => this.dispatch(name, input, ctx)));
     } catch (err) {
       this.inflight -= 1;
-      if (activity) void mirror({ activity: { id: activity, phase: "end" } });
+      this.finishActivity(name, activity);
       throw err;
     }
     const work = Promise.resolve(result).then(async (value) => {
@@ -512,7 +529,7 @@ export class Session {
       throw err;
     }).finally(() => {
       this.inflight -= 1;
-      if (activity) void mirror({ activity: { id: activity, phase: "end" } });
+      this.finishActivity(name, activity);
       if (changes && !this.isolated) {
         this.autosaveDirty = true;
         this.scheduleAutosave();

@@ -120,6 +120,8 @@ test("block paint on the ledge drops its supports, and undo brings them back", a
   await page.mouse.up();
   const painted = Number(await canvas.getAttribute("data-paint-disks"));
   expect(painted).toBeGreaterThan(0);
+  expect(replies).toHaveLength(sent);
+  await page.locator("#slice").click();
   await expect.poll(() => replies.length, { timeout: SLICE_MS }).toBeGreaterThan(sent);
   await sliced(page);
   const blocked = replies.at(-1)!;

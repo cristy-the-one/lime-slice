@@ -61,7 +61,9 @@ The UI draws the preview group, the support overlay, the section rig, and the re
 
 `previewToken` does not include the offset. After an X/Y-only change, a request that names the previous token gets a `previewPatch` with no changed layers and the new `offset`. Only the G-code emit runs again.
 
-The app sends that request by itself 200 ms after the move ends, whether auto-slice is on or off, and does the same for a recipe the engine already stores (`quietRefresh` in `src/slice-action.ts`). Export stays off until the reply lands. This holds after a result loaded from the disk cache too. After a cache hit, the engine plans the same request again in the background, so the kept stages and the shown preview match the loaded reply. A move that arrives before that plan finishes supersedes it and plans in full, reusing the stages the background plan already finished.
+The app marks the previous result out of date as soon as the part moves. With Auto-slice enabled, a visible Preview waits for two seconds without edits or MCP activity and an idle browser before requesting the latest placement. Cached recipes and X/Y moves follow the same rules as other changes. Slice, Export and an explicit MCP `slice_start` can still request a slice in any view.
+
+The app sends `warmCache: false` so loading a disk entry does not start a second plan in the background. The next requested slice can reuse any stages still in memory. Clients that omit the option retain the engine's background warm-up.
 
 ## Where the engine reads absolute X/Y
 

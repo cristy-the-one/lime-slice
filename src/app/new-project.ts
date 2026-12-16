@@ -85,9 +85,7 @@ export function blankProject() {
   cancelSlice();
   dropWorkerMesh();
   stopPlay();
-  window.clearTimeout(session.autoTimer);
   window.clearTimeout(session.stepTimer);
-  session.autoDeferred = false;
   session.askSlice = false;
   session.paintUi?.stop();
   session.seamUi?.stop();
@@ -162,7 +160,6 @@ export function blankProject() {
   session.chosenZ = null;
   session.shownRecipe = null;
   session.slicedFrame = null;
-  session.quietTried = "";
   session.slicedEdits = [];
   session.slicedPaint = [];
   session.slicedBed = null;

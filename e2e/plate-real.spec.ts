@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
+import { autoSliceOnState, ORIGIN } from "../playwright.config";
 
 /**
  * A two-object plate against a real engine, which slices each object in its own
@@ -10,6 +10,7 @@ import { autoSliceOff } from "./auto-slice";
 const api = process.env.LIME_EDIT_API;
 
 test.skip(!api, "set LIME_EDIT_API to a running lime-slice serve");
+test.use({ storageState: autoSliceOnState(ORIGIN) });
 test.setTimeout(300_000);
 
 const SLICE_MS = 120_000;
@@ -67,11 +68,10 @@ async function commitX(page: Page, value: string) {
   await field.press("Tab");
 }
 
-test("moving one plate object re-emits only its G-code, without a click", async ({ page }) => {
+test("moving one plate object re-emits only its G-code in idle Preview", async ({ page }) => {
   const replies = await proxy(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  await autoSliceOff(page);
   await page.locator("#file").setInputFiles("samples/dragon_2_5.stl");
   await expect(page.locator("#objectList .obj").first()).toBeVisible({ timeout: 30_000 });
   await page.locator("#plateDuplicate").click();
@@ -81,7 +81,7 @@ test("moving one plate object re-emits only its G-code, without a click", async 
 
   await page.locator("#slice").click();
   await sliced(page);
-  // A disk-cache hit leaves the kept plan to a background warm-up, so plan this one.
+  // Force a plan so the kept stages are available even after a disk-cache hit.
   await page.locator("#sliceMore").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
   await page.locator("#force").click();
   await sliced(page);
@@ -100,6 +100,7 @@ test("moving one plate object re-emits only its G-code, without a click", async 
   const count = replies.length;
   const committed = Date.now();
   await commitX(page, String(fromX + 25));
+  await page.locator("#tabPreview").click();
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current", { timeout: SLICE_MS });
   await expect.poll(() => replies.length, { timeout: SLICE_MS }).toBe(count + 1);
   console.log(`plate move: commit to export enabled ${Date.now() - committed} ms`);

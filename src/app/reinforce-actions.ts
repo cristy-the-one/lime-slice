@@ -102,10 +102,8 @@ export function drawReinforce() {
 
 function changed() {
   syncPlateFromState();
-  markProjectDirty();
   drawReinforce();
-  if (state.result) void fx.runSlice(false);
-  else touch();
+  touch();
 }
 
 const DISKS_FULL = `One object holds at most ${MAX_PAINT_DISKS} reinforcement disks. Clear some to add more.`;
@@ -119,7 +117,7 @@ function warnFull() {
   pushToast(msg, "warn");
 }
 
-/** One drag of the reinforce brush: one undo step, then one slice. */
+/** One brush drag makes one undo step. Preview refreshes when idle. */
 export function reinforceStroke(
   radius: number,
   defaults: { depthMm: number; fillThrough: boolean },
@@ -161,7 +159,7 @@ export function reinforceStroke(
 }
 
 /**
- * An Along edge strip: its already spaced disks join the active paint region as one undo step and one slice.
+ * The spaced disks in an Along edge strip join the active paint region as one undo step.
  * A strip that would pass `MAX_PAINT_DISKS` adds nothing.
  */
 export function addReinforceStrip(
