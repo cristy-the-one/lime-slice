@@ -26,7 +26,7 @@ import { shellCount } from "../mesh-shells";
 import { openEdgesOf } from "./hole-count";
 import { separateBy, stepSolidHint } from "../step-solids";
 import { formatDeg, offBed, orientEuler } from "../mesh-place";
-import { boundsSize, meshTokenOf, nothingPrints, NOTHING_PRINTS, objectMarks, overlapPairs, placeObject, printedObjects, prints, selectedObject, setSelectedOverride, settingsEmpty, sourceFrame } from "../plate";
+import { boundsSize, meshTokenOf, nothingPrints, NOTHING_PRINTS, objectMarks, overlapPairs, placeObject, printedObjects, prints, selectedObject, setSelectedOverride, settingsEmpty, sourceFrame, withLivePose, type PlateObject } from "../plate";
 import { componentIds } from "../chain.ts";
 import { centreOf, usingCustomPivot } from "../pivot.ts";
 import { hiddenCount, isHidden } from "../model-hidden";
@@ -103,25 +103,53 @@ export function earlyOnScreen() {
   return state.busy && session.earlyShown !== 0 && session.earlyShown === session.job;
 }
 
+/**
+ * The plate's parts as the slice request reads them: the selected one with the live fields of the pose tools (`livePlate`
+ * in files.ts), and its mesh as the window holds it.
+ */
+function hashedParts(): { obj: PlateObject; bytes: ArrayBuffer }[] {
+  const objects = state.sourcePos && state.mesh
+    ? withLivePose(state.plate, {
+        fileName: state.mesh.name,
+        sourcePos: state.sourcePos,
+        orient: state.orient,
+        partScale: state.partScale,
+        centered: state.centered,
+        offset: state.offset,
+        stepTolerance: state.stepTolerance,
+        supportEdits: state.supportEdits,
+        supportPaint: state.supportPaint,
+        seamPaint: state.seamPaint,
+        reinforcement: state.reinforcement,
+      })
+    : state.plate.objects;
+  return printedObjects(objects).map((obj) => ({ obj, bytes: obj.id === state.plate.selectedId && state.mesh ? state.mesh.bytes : obj.bytes }));
+}
+
 export function settingsHash() {
   const shift = state.offset;
   // The part the fields below belong to. With nothing selected, they are still the last selected part's.
   const held = state.plate.objects.find((obj) => obj.id === state.plate.selectedId) ?? state.plate.objects.find((obj) => obj.bytes === state.mesh?.bytes);
   const heldPrints = prints(held);
-  const mesh = state.mesh && heldPrints ? `${state.mesh.name}:${meshTokenOf(state.mesh.bytes)}:${state.partScale}:${state.centered}:${shift.x.toFixed(3)},${shift.y.toFixed(3)},${shift.z.toFixed(3)}:${state.orient.join(",")}` : "";
+  // A plate of several parts sends each part with its own fields, so they are hashed part by part below, never as the
+  // held part's: choosing another part changes nothing that prints, and the slice stays current.
+  const onPlate = state.plate.objects.length > 1;
+  const mesh = state.mesh && heldPrints && !onPlate ? `${state.mesh.name}:${meshTokenOf(state.mesh.bytes)}:${state.partScale}:${state.centered}:${shift.x.toFixed(3)},${shift.y.toFixed(3)},${shift.z.toFixed(3)}:${state.orient.join(",")}` : "";
   const { result: _r, slicedHash: _h, busy: _b, autoSlice: _auto, progress: _p, error: _e, notice: _n, engine: _g, hidden: _hid, layer: _l, rangeLow: _lo, viewMode: _v, query: _q, showTravel: _t, colorMode: _c, paBands: _pb, paGcode: _pg, flowBands: _fb, flowGcode: _fg, tempBands: _tb, tempGcode: _tg, retractBands: _rb, retractGcode: _rg, retractStart: _rs, retractEnd: _re, retractStep: _rp, retractOn: _ron, retractLength: _rl, retractSpeed: _rsp, printOrder: _printOrder, sequentialClearance: _sequentialClearance, sequentialGantry: _sequentialGantry, pricePerKg: _price, move: _mv, stage: _st, playing: _play, sourcePos: _sp, placed: _pl, pareto: _pa, help: _hp, splitCustom: _sc, poseHud: _ph, offset: _off, bedOpacity: _bo, sectionOn: _so, sectionNormal: _sn, sectionOffset: _sf, selectedVolumeId: _sel, modifierTool: _mt, plate: _plate, profile: _profile, ironing: _ironing, ironingFlow: _ironingFlow, ironingSpeed: _ironingSpeed, ironingSpacing: _ironingSpacing, fuzzySkin: _fuzzy, fuzzyThickness: _fuzzyThickness, fuzzyPointDistance: _fuzzyDistance, reinforcement: _reinforcement, ...rest } = state;
   // Price and density only weigh the estimate, which the UI computes from the reply.
   const { filamentDensityGCm3: _density, filamentCostPerKg: _cost, ...profile } = state.profile;
   // Only the parts that print are in the recipe. The fields above are the held part's, so a part set to Don't print
   // gives them up: moving it or painting it leaves the slice current.
   const printed = printedObjects(state.plate.objects);
-  if (!heldPrints) Object.assign(rest, { orient: null, partScale: null, centered: null, stepTolerance: null, supportEdits: [], supportPaint: [], seamPaint: [] });
+  // On a plate the step tolerance stays: the request sends the held part's at its top.
+  if (onPlate) Object.assign(rest, { mesh: null, orient: null, partScale: null, centered: null, supportEdits: [], supportPaint: [], seamPaint: [] });
+  else if (!heldPrints) Object.assign(rest, { orient: null, partScale: null, centered: null, stepTolerance: null, supportEdits: [], supportPaint: [], seamPaint: [] });
   // Ironing counts as it is sent, so a number changed while it is off stales nothing.
   const ironing = ironingRequest({ on: state.ironing, flow: state.ironingFlow, speed: state.ironingSpeed, spacing: state.ironingSpacing });
   // Fuzzy skin counts as it is sent, so a number changed while it is off stales nothing.
   const fuzzy = fuzzyRequest({ on: state.fuzzySkin, thickness: state.fuzzyThickness, pointDistance: state.fuzzyPointDistance });
   // Reinforcement counts as it is sent, so regions at or below the normal density stale nothing.
-  const reinforcement = state.sourcePos && heldPrints
+  const reinforcement = state.sourcePos && heldPrints && !onPlate
     ? reinforcementRequestFields(
         state.reinforcement,
         sourceFrame(state.sourcePos, state.partScale),
@@ -150,9 +178,10 @@ export function settingsHash() {
     .join("|");
   // The printer's firmware decides whether arcs are written, so turning it over stales a slice.
   const hashed = { mesh, profile: rules.coerce(profile), firmwareArcs: rules.firmwareArcs, rest: rules.coerce(rest), ...ironing, ...fuzzy, ...reinforcement, ...retract, ...order, ...(belt ? { belt } : {}), ...(objectSettings ? { objectSettings } : {}) };
-  if (state.plate.objects.length > 1) {
-    const objectReinforce = printed
-      .map((obj) => {
+  if (onPlate) {
+    const parts = hashedParts();
+    const objectReinforce = parts
+      .map(({ obj }) => {
         if (!obj.reinforcement?.length) return "";
         const rf = reinforcementRequestFields(
           obj.reinforcement,
@@ -170,7 +199,9 @@ export function settingsHash() {
       .join("|");
     return JSON.stringify({
       ...hashed,
-      plate: printed.map((obj) => `${obj.id}:${obj.partScale}:${obj.offset.x.toFixed(3)},${obj.offset.y.toFixed(3)},${obj.offset.z.toFixed(3)}:${obj.orient.join(",")}:${meshTokenOf(obj.bytes)}`).join("|"),
+      plate: parts.map(({ obj, bytes }) => `${obj.id}:${obj.fileName}:${meshTokenOf(bytes)}:${obj.partScale}:${obj.centered}:${obj.offset.x.toFixed(3)},${obj.offset.y.toFixed(3)},${obj.offset.z.toFixed(3)}:${obj.orient.join(",")}`).join("|"),
+      // Support edits and paint, part by part, as the held part's were above.
+      marks: parts.map(({ obj }) => [obj.supportEdits, obj.supportPaint, obj.seamPaint]),
       ...(objectReinforce ? { objectReinforce } : {}),
     });
   }
