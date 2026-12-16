@@ -90,6 +90,7 @@ pub struct ElementOut {
     pub ke: Mat<f64>,
     pub fe: Vec<f64>,
     pub me: Option<Mat<f64>>,
+    pub volume: f64,
 }
 
 impl ElementOut {
@@ -98,7 +99,26 @@ impl ElementOut {
             ke: Mat::zeros(nd, nd),
             fe: vec![0.0; nd],
             me: Some(Mat::zeros(nd, nd)),
+            volume: 0.0,
         }
+    }
+
+    pub fn stiffness_only(nd: usize) -> Self {
+        Self {
+            ke: Mat::zeros(nd, nd),
+            fe: vec![0.0; nd],
+            me: None,
+            volume: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.ke.fill(0.0);
+        self.fe.fill(0.0);
+        if let Some(me) = self.me.as_mut() {
+            me.fill(0.0);
+        }
+        self.volume = 0.0;
     }
 }
 
@@ -347,6 +367,7 @@ fn contribute(elem: &dyn Element, at: &GaussPoint, ctx: &mut GaussContext, out: 
         return;
     };
     let scale = at.weight * det;
+    out.volume += scale;
     let nnode = elem.nodes();
     let nd = nnode * 3;
     let mut strain = [0.0; 6];
@@ -361,43 +382,60 @@ fn contribute(elem: &dyn Element, at: &GaussPoint, ctx: &mut GaussContext, out: 
         strain[5] += g[0] * u[2] + g[2] * u[0];
     }
     let (stress, tangent) = ctx.material.stress_tangent(&strain, ctx.state, ctx.mat_ctx);
-    let mut b = vec![0.0; 6 * nd];
+    let c = &tangent.c;
+    // Exploit B's 3-nonzero-per-column structure without materializing dense B or heap-allocating CB.
+    // Column 3a+0 has (0: gx, 3: gy, 5: gz); 3a+1 has (1: gy, 3: gx, 4: gz); 3a+2 has (2: gz, 4: gy, 5: gx).
+    let mut cb_stack = [[0.0f64; 6]; 30];
+    let mut cb_heap;
+    let cb: &mut [[f64; 6]] = if nd <= 30 {
+        &mut cb_stack[..nd]
+    } else {
+        cb_heap = vec![[0.0; 6]; nd];
+        &mut cb_heap
+    };
+    let s = &stress.v;
     for a in 0..nnode {
-        let g = grad[a];
+        let [gx, gy, gz] = grad[a];
         let c0 = 3 * a;
-        // xx, yy, zz, xy, yz, zx
-        b[0 * nd + c0] = g[0];
-        b[1 * nd + c0 + 1] = g[1];
-        b[2 * nd + c0 + 2] = g[2];
-        b[3 * nd + c0] = g[1];
-        b[3 * nd + c0 + 1] = g[0];
-        b[4 * nd + c0 + 1] = g[2];
-        b[4 * nd + c0 + 2] = g[1];
-        b[5 * nd + c0] = g[2];
-        b[5 * nd + c0 + 2] = g[0];
-    }
-    let mut cb = vec![0.0; 6 * nd];
-    for i in 0..6 {
-        for j in 0..nd {
-            let mut s = 0.0;
-            for k in 0..6 {
-                s += tangent.c[i][k] * b[k * nd + j];
-            }
-            cb[i * nd + j] = s;
+        out.fe[c0] += scale * (gx * s[0] + gy * s[3] + gz * s[5]);
+        out.fe[c0 + 1] += scale * (gy * s[1] + gx * s[3] + gz * s[4]);
+        out.fe[c0 + 2] += scale * (gz * s[2] + gy * s[4] + gx * s[5]);
+        for i in 0..6 {
+            let ci = &c[i];
+            cb[c0][i] = ci[0] * gx + ci[3] * gy + ci[5] * gz;
+            cb[c0 + 1][i] = ci[1] * gy + ci[3] * gx + ci[4] * gz;
+            cb[c0 + 2][i] = ci[2] * gz + ci[4] * gy + ci[5] * gx;
         }
     }
-    for i in 0..nd {
-        let mut f = 0.0;
-        for k in 0..6 {
-            f += b[k * nd + i] * stress.v[k];
-        }
-        out.fe[i] += scale * f;
-        for j in 0..nd {
-            let mut s = 0.0;
-            for k in 0..6 {
-                s += b[k * nd + i] * cb[k * nd + j];
+    // Symmetric tangent: compute upper triangle only (3 FMAs/entry instead of 6) and mirror.
+    for a in 0..nnode {
+        let [gx, gy, gz] = grad[a];
+        let i0 = 3 * a;
+        let i1 = i0 + 1;
+        let i2 = i0 + 2;
+        for j in i0..nd {
+            let cbj = &cb[j];
+            let v0 = scale * (gx * cbj[0] + gy * cbj[3] + gz * cbj[5]);
+            out.ke[(i0, j)] += v0;
+            if j != i0 {
+                out.ke[(j, i0)] += v0;
             }
-            out.ke[(i, j)] += scale * s;
+        }
+        for j in i1..nd {
+            let cbj = &cb[j];
+            let v1 = scale * (gy * cbj[1] + gx * cbj[3] + gz * cbj[4]);
+            out.ke[(i1, j)] += v1;
+            if j != i1 {
+                out.ke[(j, i1)] += v1;
+            }
+        }
+        for j in i2..nd {
+            let cbj = &cb[j];
+            let v2 = scale * (gz * cbj[2] + gy * cbj[4] + gx * cbj[5]);
+            out.ke[(i2, j)] += v2;
+            if j != i2 {
+                out.ke[(j, i2)] += v2;
+            }
         }
     }
     if let Some(me) = out.me.as_mut() {

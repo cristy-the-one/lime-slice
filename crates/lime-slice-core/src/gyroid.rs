@@ -41,25 +41,61 @@ pub fn section(loops: &[Loop], period: f64, z: f64, tol: f64) -> Vec<Vec<[f64; 2
     if nx < 2 || ny < 2 {
         return Vec::new();
     }
+    // Precompute 1D trig tables once per layer instead of calling sin/cos at every (ix, iy) grid cell.
+    let sin_x: Vec<f64> = (0..nx).map(|ix| ((min[0] + ix as f64 * step) * k).sin()).collect();
+    let cos_x: Vec<f64> = (0..nx).map(|ix| ((min[0] + ix as f64 * step) * k).cos()).collect();
+    let sin_y: Vec<f64> = (0..ny).map(|iy| ((min[1] + iy as f64 * step) * k).sin()).collect();
+    let cos_y: Vec<f64> = (0..ny).map(|iy| ((min[1] + iy as f64 * step) * k).cos()).collect();
     // Rows `r0..=r1` of the layer's grid. A wide layer is sampled one band at
     // a time so memory stays bounded; bands share their edge row, so the
     // segments of neighbouring bands meet exactly.
     let band_segments = |r0: i32, r1: i32| -> Vec<[[f64; 2]; 2]> {
     let rows = r1 - r0 + 1;
-    let nxy = (nx * rows) as usize;
+    let nx_u = nx as usize;
+    let nxy = nx_u * rows as usize;
     let mut samples = vec![0.0f64; nxy];
     let mut inside = vec![false; nxy];
     samples
-        .par_iter_mut()
-        .zip(inside.par_iter_mut())
+        .par_chunks_mut(nx_u)
+        .zip(inside.par_chunks_mut(nx_u))
         .enumerate()
-        .for_each(|(id, (sample, inn))| {
-            let ix = id as i32 % nx;
-            let iy = r0 + id as i32 / nx;
-            let x = min[0] + ix as f64 * step;
+        .for_each_init(Vec::<f64>::new, |crossings, (ly, (s_row, in_row))| {
+            let iy = (r0 + ly as i32) as usize;
             let y = min[1] + iy as f64 * step;
-            *sample = field(x, y);
-            *inn = in_solid(loops, x, y);
+            let sy = sin_y[iy];
+            let cy = cos_y[iy];
+            let sy_cos_z = sy * cos_z;
+            for ix in 0..nx_u {
+                s_row[ix] = sin_x[ix] * cy + sy_cos_z + sin_z * cos_x[ix];
+            }
+            // Scanline parity for `in_solid` along row `y`: matches `point_in_loop` (x < x_cross).
+            crossings.clear();
+            for loop_ in loops {
+                let n = loop_.len();
+                if n < 3 {
+                    continue;
+                }
+                let mut prev = loop_[n - 1];
+                for &cur in loop_ {
+                    if (cur[1] > y) != (prev[1] > y) {
+                        let x_cross = cur[0] + (y - cur[1]) * (prev[0] - cur[0]) / (prev[1] - cur[1]);
+                        crossings.push(x_cross);
+                    }
+                    prev = cur;
+                }
+            }
+            if !crossings.is_empty() {
+                crossings.sort_unstable_by(|a, b| a.total_cmp(b));
+                let total = crossings.len();
+                let mut c = 0usize;
+                for (ix, cell) in in_row.iter_mut().enumerate() {
+                    let x = min[0] + ix as f64 * step;
+                    while c < total && crossings[c] <= x {
+                        c += 1;
+                    }
+                    *cell = (total - c) & 1 == 1;
+                }
+            }
         });
 
     (0..rows - 1)
@@ -107,30 +143,32 @@ pub fn section(loops: &[Loop], period: f64, z: f64, tol: f64) -> Vec<Vec<[f64; 2
                 2 => cross(3, 2),
                 _ => cross(0, 3),
             };
-            let mut pairs: Vec<(u8, u8)> = Vec::new();
+            let mut pairs = [(0u8, 0u8); 2];
+            let mut npairs = 0usize;
             match mask {
-                1 | 14 => pairs.push((3, 0)),
-                2 | 13 => pairs.push((0, 1)),
-                3 | 12 => pairs.push((3, 1)),
-                4 | 11 => pairs.push((1, 2)),
-                6 | 9 => pairs.push((0, 2)),
-                7 | 8 => pairs.push((3, 2)),
+                1 | 14 => { pairs[0] = (3, 0); npairs = 1; }
+                2 | 13 => { pairs[0] = (0, 1); npairs = 1; }
+                3 | 12 => { pairs[0] = (3, 1); npairs = 1; }
+                4 | 11 => { pairs[0] = (1, 2); npairs = 1; }
+                6 | 9 => { pairs[0] = (0, 2); npairs = 1; }
+                7 | 8 => { pairs[0] = (3, 2); npairs = 1; }
                 5 | 10 => {
                     let cx = (pts[0][0] + pts[2][0]) * 0.5;
                     let cy = (pts[0][1] + pts[2][1]) * 0.5;
                     let center = field(cx, cy);
                     if (mask == 5 && center >= 0.0) || (mask == 10 && center < 0.0) {
-                        pairs.push((3, 0));
-                        pairs.push((1, 2));
+                        pairs[0] = (3, 0);
+                        pairs[1] = (1, 2);
                     } else {
-                        pairs.push((0, 1));
-                        pairs.push((3, 2));
+                        pairs[0] = (0, 1);
+                        pairs[1] = (3, 2);
                     }
+                    npairs = 2;
                 }
                 _ => {}
             }
             let fully_in = corners.iter().all(|&c| inside[c]);
-            for (ea, eb) in pairs {
+            for &(ea, eb) in &pairs[..npairs] {
                 let a = edge_pt(ea);
                 let b = edge_pt(eb);
                 if fully_in {

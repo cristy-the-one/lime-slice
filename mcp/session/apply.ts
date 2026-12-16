@@ -2,7 +2,7 @@
  * Applying ops: model_apply, model_apply_batch, and model_build, with the links and expressions they carry.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
-import { plainModelError } from "../../src/app/model-error.ts";
+import { plainModelError } from "../../src/modeling/model-error.ts";
 import { probeKey } from "../../src/model-feasibility.ts";
 import { rootSpec } from "../../src/model-primitive.ts";
 import { applyRequest, gotoRequest } from "../../src/model-request.ts";

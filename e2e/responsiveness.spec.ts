@@ -349,7 +349,8 @@ test("auto-slice runs after a structural toggle", async ({ page }) => {
   await page.locator("#autoslice").check();
   await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = false; });
   await page.locator("#adaptive").check();
-  await expect.poll(() => slices.length, { timeout: 3000 }).toBe(2);
+  await page.locator("#tabPreview").click();
+  await expect.poll(() => slices.length).toBe(2);
   expect((slices[1] as { adaptive: boolean }).adaptive).toBe(true);
 });
 
@@ -364,6 +365,7 @@ test("auto-slice picks up an edit made while a slice was running", async ({ page
   await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = false; });
   // Arc fit is locked off on the default Klipper printer, so the edit is Travel and seam.
   await page.locator("#travelopt").uncheck();
+  await page.locator("#tabPreview").click();
   await expect.poll(() => slices.length, { timeout: 5000 }).toBe(2);
   expect((slices[1] as { travelOpt: boolean }).travelOpt).toBe(false);
   await expect(page.locator("#slice")).toHaveText("Slice");
@@ -418,10 +420,12 @@ test("the slice button names a cache hit, a real recompute, and a forced recompu
   expect(Math.abs(resliceBox.x - sliceBox.x)).toBeLessThan(1);
   await slice.click();
   await expect.poll(() => slices.length).toBe(4);
-  // Returning to a stored recipe refreshes on its own only once this reply has landed, which a loaded runner can take seconds to do.
+  // With Auto-slice off, returning to a stored recipe offers it on the Slice button.
   await expect(slice).toBeEnabled({ timeout: 20_000 });
   await expect(slice).toHaveText("Slice");
   await page.locator("#lh").fill("0.2");
+  await expect(slice).toHaveAttribute("data-slice-action", "cached");
+  await slice.click();
   await expect.poll(() => slices.length).toBe(5);
   await expect(slice).toBeEnabled({ timeout: 20_000 });
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");

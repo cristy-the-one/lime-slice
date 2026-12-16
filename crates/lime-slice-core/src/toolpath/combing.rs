@@ -1,4 +1,3 @@
-use super::bridges::point_seg_dist;
 use super::island_order::island_loops;
 use super::outline::Outline;
 use super::scarf::polyline_len;
@@ -168,11 +167,12 @@ pub(super) fn comb_between(comb: &Combing, from: [f64; 2], to: [f64; 2]) -> Comb
     // way left to reach its node. A plate with a hundred holes has thousands of
     // nodes, and the holes away from the travel are never tested.
     let span = |i: usize, j: usize| dist2(nodes[i], nodes[j]).sqrt();
+    let heuristic: Vec<f64> = (0..n).map(|i| span(i, goal)).collect();
     let mut dist = vec![f64::INFINITY; n];
     let mut prev = vec![usize::MAX; n];
     let mut open = BinaryHeap::new();
     open.push(Reverse(CombStep {
-        f: span(start, goal),
+        f: heuristic[start],
         node: start,
         from: usize::MAX,
     }));
@@ -192,10 +192,11 @@ pub(super) fn comb_between(comb: &Combing, from: [f64; 2], to: [f64; 2]) -> Comb
         if v == goal {
             break;
         }
+        let dv = dist[v];
         for w in 0..n {
             if !dist[w].is_finite() {
                 open.push(Reverse(CombStep {
-                    f: dist[v] + span(v, w) + span(w, goal),
+                    f: dv + span(v, w) + heuristic[w],
                     node: w,
                     from: v,
                 }));
@@ -307,9 +308,28 @@ pub(super) fn chain_crosses(
     if leaves {
         return true;
     }
-    chain.windows(2).any(|w| {
-        printed
-            .iter()
-            .any(|&(a, b)| point_seg_dist(w[0], a, b) < 0.5 || point_seg_dist(w[1], a, b) < 0.5)
-    })
+    const THRESH: f64 = 0.5;
+    const THRESH2: f64 = THRESH * THRESH;
+    let near = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| -> bool {
+        let min_x = a[0].min(b[0]) - THRESH;
+        let max_x = a[0].max(b[0]) + THRESH;
+        if p[0] < min_x || p[0] > max_x {
+            return false;
+        }
+        let min_y = a[1].min(b[1]) - THRESH;
+        let max_y = a[1].max(b[1]) + THRESH;
+        if p[1] < min_y || p[1] > max_y {
+            return false;
+        }
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 < 1e-12 {
+            0.0
+        } else {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+        };
+        let (qx, qy) = (p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t));
+        qx * qx + qy * qy < THRESH2
+    };
+    chain.iter().any(|&p| printed.iter().any(|&(a, b)| near(p, a, b)))
 }

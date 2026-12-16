@@ -7,7 +7,7 @@ import { type EdgeRef, type ModelOp, type NodeId } from "../../model-tree";
 import { probeRequest } from "../../model-request";
 import { modelCardOpen, openModelTool } from "../../ui/model-chrome";
 import { rowKey } from "../../model-history";
-import { plainModelError } from "../model-error";
+import { plainModelError } from "../../modeling/model-error";
 import { sketchOccupiesView } from "../sketch";
 import { state } from "../state";
 import { stressPicking } from "../../ui/stress.ts";

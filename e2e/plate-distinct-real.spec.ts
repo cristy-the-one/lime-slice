@@ -113,6 +113,9 @@ test("a cube and a ledge slice as two meshes, and a forgotten ref sends the byte
   const field = page.locator("#placeX");
   await field.fill(String(Number(await field.inputValue()) + 15));
   await field.press("Tab");
+  // With Auto-slice off a move waits for Slice.
+  await expect(page.locator("#export")).toHaveAttribute("data-slice", "first");
+  await page.locator("#slice").click();
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current", { timeout: SLICE_MS });
   await expect.poll(() => seen.bodies.length, { timeout: SLICE_MS }).toBeGreaterThan(before);
   const again = seen.bodies.filter((body) => body.objects?.every((obj) => obj.dataB64));

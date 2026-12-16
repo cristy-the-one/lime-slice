@@ -2,7 +2,7 @@
  * Which Model tools the current selection can run, and how a kernel dry-run reads.
  * The kernel probe itself stays off this module.
  */
-import { plainModelError } from "./app/model-error.ts";
+import { plainModelError } from "./modeling/model-error.ts";
 import { locatedBoxes, type LocatedBox } from "./model-check.ts";
 import { bearingSeatToolVolume, type PartSpec } from "./model-part.ts";
 import { formatMm } from "./model-plane.ts";

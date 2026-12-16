@@ -3,7 +3,6 @@
  * and Plugins, with their markup. `mountModelWorkspace` does what the app did for Model at start, in the same order:
  * the markup, the view, its bindings, then the parts the always-loaded code had bound around them.
  */
-import "./modeling";
 import { createModelView } from "../model-view";
 import { mountModelMarkup } from "./model/markup";
 import { bindModelView, noteParametersBuilt, requestModelCheck, showModel } from "./model";

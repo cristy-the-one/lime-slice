@@ -161,29 +161,42 @@ struct Seg {
 /// Follow directed segments head to tail by edge key. Closed rings come back as
 /// loops. Runs broken by mesh holes or flipped faces come back as open chains.
 fn trace(segs: &[Seg]) -> (Vec<Loop>, Vec<Loop>) {
-    let mut starts: HashMap<EdgeKey, Vec<u32>> = HashMap::with_capacity(segs.len());
-    let mut ends: HashMap<EdgeKey, u32> = HashMap::with_capacity(segs.len());
-    for (i, s) in segs.iter().enumerate() {
-        starts.entry(s.ka).or_default().push(i as u32);
-        *ends.entry(s.kb).or_default() += 1;
+    let n = segs.len();
+    // Intrusive linked list per start EdgeKey: zero per-segment Vec heap allocations.
+    let mut head: HashMap<EdgeKey, u32> = HashMap::with_capacity(n);
+    let mut next = vec![u32::MAX; n];
+    let mut ends: std::collections::HashSet<EdgeKey> = std::collections::HashSet::with_capacity(n);
+    // Insert in reverse so traversing `head -> next` visits indices in ascending order.
+    for (i, s) in segs.iter().enumerate().rev() {
+        let prev = head.insert(s.ka, i as u32).unwrap_or(u32::MAX);
+        next[i] = prev;
+        ends.insert(s.kb);
     }
-    let mut used = vec![false; segs.len()];
+    let mut used = vec![false; n];
     let (mut closed, mut open) = (Vec::new(), Vec::new());
-    // Start at dangling keys first so an open run is traced from its real head.
-    let heads = (0..segs.len()).filter(|i| !ends.contains_key(&segs[*i].ka));
-    for start in heads.chain(0..segs.len()).collect::<Vec<_>>() {
+    let mut trace_from = |start: usize| {
         if used[start] {
-            continue;
+            return;
         }
         used[start] = true;
         let first = segs[start].ka;
         let mut pts = vec![segs[start].a, segs[start].b];
         let mut key = segs[start].kb;
         let mut is_closed = false;
-        while let Some(ni) = starts
-            .get(&key)
-            .and_then(|c| c.iter().map(|i| *i as usize).find(|i| !used[*i]))
-        {
+        while let Some(&h) = head.get(&key) {
+            let mut cur = h;
+            let mut found = u32::MAX;
+            while cur != u32::MAX {
+                if !used[cur as usize] {
+                    found = cur;
+                    break;
+                }
+                cur = next[cur as usize];
+            }
+            if found == u32::MAX {
+                break;
+            }
+            let ni = found as usize;
             used[ni] = true;
             key = segs[ni].kb;
             if key == first {
@@ -197,6 +210,15 @@ fn trace(segs: &[Seg]) -> (Vec<Loop>, Vec<Loop>) {
         } else {
             open.push(pts);
         }
+    };
+    // Start at dangling keys first so an open run is traced from its real head.
+    for (i, seg) in segs.iter().enumerate() {
+        if !ends.contains(&seg.ka) {
+            trace_from(i);
+        }
+    }
+    for i in 0..n {
+        trace_from(i);
     }
     (closed, open)
 }
@@ -383,7 +405,7 @@ fn weld_key(v: [f64; 3], mode: Weld) -> [u64; 3] {
 /// Edges owned by one welded face. A closed shell has none. An edge shared by
 /// three or four faces is left alone, so an internal wall does not turn welding on.
 fn boundary_edges(faces: &[[u32; 3]]) -> usize {
-    let mut uses: HashMap<EdgeKey, u32> = HashMap::new();
+    let mut uses: HashMap<EdgeKey, u32> = HashMap::with_capacity(faces.len() * 3 / 2);
     for face in faces {
         for (a, b) in [(face[0], face[1]), (face[1], face[2]), (face[2], face[0])] {
             *uses.entry(edge_key(a, b)).or_default() += 1;

@@ -17,7 +17,14 @@
 //! takes 24 iterations where that took 38, with no large factor anywhere.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+
+struct CycleScratch {
+    scratch: Vec<f64>,
+    e: Vec<f64>,
+    d: Vec<f64>,
+    rc: Vec<f64>,
+    ec: Vec<f64>,
+}
 
 use rayon::prelude::*;
 
@@ -168,20 +175,18 @@ impl PMultigridPcg {
     }
 
     /// `P K_c⁻¹ Pᵀ t`: a fine residual's correction through the corners.
-    fn correction(&self, t: &[f64], e: &mut [f64]) -> Result<(), SimError> {
+    fn correction(&self, t: &[f64], e: &mut [f64], rc: &mut [f64], ec: &mut [f64]) -> Result<(), SimError> {
         let (p, pt) = (self.p.as_ref().unwrap(), self.pt.as_ref().unwrap());
-        let mut rc = vec![0.0; self.coarse_n];
-        pt.apply(t, &mut rc);
-        let mut ec = vec![0.0; self.coarse_n];
-        self.coarse.solve(&rc, &mut ec)?;
-        p.apply(&ec, e);
+        pt.apply(t, rc);
+        self.coarse.solve(rc, ec)?;
+        p.apply(ec, e);
         Ok(())
     }
 
     /// The map from coarse free dofs to fine free dofs. A corner's dof is
     /// free on the coarse grid when it is on the fine one.
     fn map(&self, fine: &DofMap) -> (Csr, usize) {
-        let mut coarse_col: HashMap<(u32, usize), u32> = HashMap::new();
+        let mut coarse_col = vec![[u32::MAX; 3]; self.corners];
         let mut node_of_corner = vec![0usize; self.corners];
         for (node, c) in self.corner_of.iter().enumerate() {
             if let Some(c) = c {
@@ -192,7 +197,7 @@ impl PMultigridPcg {
         for (c, &node) in node_of_corner.iter().enumerate() {
             for local in 0..3 {
                 if fine.column(node, local).is_some() {
-                    coarse_col.insert((c as u32, local), nc);
+                    coarse_col[c][local] = nc;
                     nc += 1;
                 }
             }
@@ -207,7 +212,8 @@ impl PMultigridPcg {
                     if corner == u32::MAX {
                         continue;
                     }
-                    if let Some(&col) = coarse_col.get(&(corner, local)) {
+                    let col = coarse_col[corner as usize][local];
+                    if col != u32::MAX {
                         rows[row].push((col, w));
                     }
                 }
@@ -217,26 +223,23 @@ impl PMultigridPcg {
     }
 
     /// `z = M⁻¹ r`: smooth, correct through the corners, smooth again.
-    fn cycle(&self, r: &[f64], z: &mut [f64]) -> Result<(), SimError> {
+    fn cycle(&self, r: &[f64], z: &mut [f64], buf: &mut CycleScratch) -> Result<(), SimError> {
         #[cfg(feature = "gpu")]
         if let Some(gpu) = &self.gpu {
             return gpu.cycle(r, z, |t| {
                 let mut e = vec![0.0; t.len()];
-                self.correction(t, &mut e)?;
+                self.correction(t, &mut e, &mut buf.rc, &mut buf.ec)?;
                 Ok(e)
             });
         }
         let a = self.a.as_ref().unwrap();
-        let n = r.len();
-        let mut scratch = vec![0.0; n];
-        let mut e = vec![0.0; n];
-        z.iter_mut().for_each(|v| *v = 0.0);
-        chebyshev(a, &self.inv_diag, self.lambda, CPU_DEGREE, r, z, &mut scratch, true);
-        a.apply(z, &mut scratch);
-        scratch.par_iter_mut().zip(r).for_each(|(t, r)| *t = r - *t);
-        self.correction(&scratch, &mut e)?;
-        z.par_iter_mut().zip(e.par_iter()).for_each(|(z, e)| *z += e);
-        chebyshev(a, &self.inv_diag, self.lambda, CPU_DEGREE, r, z, &mut scratch, false);
+        z.fill(0.0);
+        chebyshev(a, &self.inv_diag, self.lambda, CPU_DEGREE, r, z, &mut buf.scratch, &mut buf.d, true);
+        a.apply(z, &mut buf.scratch);
+        buf.scratch.par_iter_mut().zip(r).for_each(|(t, r)| *t = r - *t);
+        self.correction(&buf.scratch, &mut buf.e, &mut buf.rc, &mut buf.ec)?;
+        z.par_iter_mut().zip(buf.e.par_iter()).for_each(|(z, e)| *z += e);
+        chebyshev(a, &self.inv_diag, self.lambda, CPU_DEGREE, r, z, &mut buf.scratch, &mut buf.d, false);
         Ok(())
     }
 
@@ -384,7 +387,14 @@ impl LinearSolver for PMultigridPcg {
             .a
             .as_ref()
             .ok_or_else(|| SimError::new("The matrix has not been factored."))?;
-        let (iterations, _) = pcg(a, b, x, |r, z| self.cycle(r, z))?;
+        let mut buf = CycleScratch {
+            scratch: vec![0.0; b.len()],
+            e: vec![0.0; b.len()],
+            d: vec![0.0; b.len()],
+            rc: vec![0.0; self.coarse_n],
+            ec: vec![0.0; self.coarse_n],
+        };
+        let (iterations, _) = pcg(a, b, x, |r, z| self.cycle(r, z, &mut buf))?;
         self.iterations.set(iterations);
         Ok(())
     }

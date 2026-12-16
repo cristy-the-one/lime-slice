@@ -53,6 +53,8 @@ test("reinforcement brush creates regions, edits depth/fill-through/density, and
   await expect(page.locator("#reinforceRegions .pb-region-select").first()).toContainText("Paint 1 (5 mm)");
   await expect(page.locator("#reinforceRegions .pb-region-out").first()).toHaveText("100%");
 
+  expect(bodies).toHaveLength(1);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(2);
   const firstReinforce = bodies[1].reinforcement as {
     kind: string;
@@ -72,6 +74,8 @@ test("reinforcement brush creates regions, edits depth/fill-through/density, and
   await page.locator("#reinforceDepth").fill("8");
   await page.locator("#reinforceDepth").dispatchEvent("change");
   await expect(page.locator("#reinforceRegions .pb-region-select").first()).toContainText("Paint 1 (8 mm)");
+  expect(bodies).toHaveLength(2);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(3);
   expect((bodies[2].reinforcement as { depthMm: number }[])[0].depthMm).toBe(8);
 
@@ -79,6 +83,8 @@ test("reinforcement brush creates regions, edits depth/fill-through/density, and
   await page.locator("#reinforceFillThrough").check();
   await expect(page.locator("#reinforceDepthField")).toBeHidden();
   await expect(page.locator("#reinforceRegions .pb-region-select").first()).toContainText("Paint 1 (through)");
+  expect(bodies).toHaveLength(3);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(4);
   expect((bodies[3].reinforcement as { fillThrough?: boolean }[])[0].fillThrough).toBe(true);
 
@@ -96,6 +102,8 @@ test("reinforcement brush creates regions, edits depth/fill-through/density, and
   await densitySlider.fill(minVal);
   await densitySlider.dispatchEvent("change");
   await expect(page.locator("#reinforceRegions .pb-region-out").first()).toHaveText("Normal");
+  expect(bodies).toHaveLength(4);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(5);
   expect(bodies[4]).not.toHaveProperty("reinforcement");
 
@@ -132,6 +140,8 @@ test("reinforcement box and cylinder volumes can be placed, moved, scaled, and h
   const canvas = page.locator("#prepare");
   await expect(canvas).toHaveAttribute("data-reinforce-volumes", "1");
   await expect(canvas).toHaveAttribute("data-reinforce-gizmo", "move");
+  expect(bodies).toHaveLength(1);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(2);
 
   const initialBox = (bodies[1].reinforcement as { kind: string; center: number[]; size: number[]; density: number }[])[0];
@@ -150,6 +160,8 @@ test("reinforcement box and cylinder volumes can be placed, moved, scaled, and h
   await page.mouse.down();
   await page.mouse.move(startX + 60, startY, { steps: 8 });
   await page.mouse.up();
+  expect(bodies).toHaveLength(2);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(3);
   const movedBox = (bodies[2].reinforcement as { center: number[] }[])[0];
   expect(movedBox.center[0]).not.toBe(initialBox.center[0]);
@@ -167,6 +179,8 @@ test("reinforcement box and cylinder volumes can be placed, moved, scaled, and h
   await page.mouse.down();
   await page.mouse.move(scaleX + 50, scaleY, { steps: 8 });
   await page.mouse.up();
+  expect(bodies).toHaveLength(3);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(4);
   const scaledBox = (bodies[3].reinforcement as { size: number[] }[])[0];
   expect(scaledBox.size[0]).not.toBe(10);
@@ -176,12 +190,16 @@ test("reinforcement box and cylinder volumes can be placed, moved, scaled, and h
   await expect(page.locator("#reinforceRegions .pb-region-row")).toHaveCount(2);
   await expect(page.locator("#reinforceRegions .pb-region-select").nth(1)).toHaveText("Cylinder 2");
   await expect(canvas).toHaveAttribute("data-reinforce-volumes", "2");
+  expect(bodies).toHaveLength(4);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(5);
 
   const cylSlider = page.locator("#reinforceRegions .pb-region-density").nth(1);
   await cylSlider.fill("0.8");
   await cylSlider.dispatchEvent("change");
   await expect(page.locator("#reinforceRegions .pb-region-out").nth(1)).toHaveText("80%");
+  expect(bodies).toHaveLength(5);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(6);
   const sentVols = bodies[5].reinforcement as { kind: string; density: number }[];
   expect(sentVols).toHaveLength(2);

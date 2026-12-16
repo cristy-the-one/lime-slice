@@ -71,7 +71,7 @@ export function mountMarkup(root: HTMLElement) {
         <button class="btn" id="cancel" type="button" hidden>Cancel</button>
         <button class="btn" id="sendPrinter" type="button" hidden disabled>Send</button>
         <div class="split" id="sliceSplit">
-          <span id="slicePauseDot" class="slice-pause-dot" hidden data-tip="Slicing waits until you leave Model, then slices once"></span>
+          <span id="slicePauseDot" class="slice-pause-dot" hidden data-tip="Auto-slice waits until Preview is open and editing has stopped."></span>
           <button class="btn primary" id="slice" type="button" data-slice-action="none">Slice</button>
           <details class="menu split-more" id="sliceMore">
             <summary class="btn primary" aria-label="Slice options" data-tip="More slice actions"><span class="caret" aria-hidden="true"></span></summary>
@@ -88,7 +88,7 @@ export function mountMarkup(root: HTMLElement) {
             <option value="light">Light</option>
           </select>
         </label>
-        <label class="row setting" data-label="auto-slice when a slice takes under 20 s" data-tip="Slice again by itself after a change, while the last slice took under 20 seconds."><span class="row-label">Auto-slice when a slice takes under 20 s</span><input id="autoslice" type="checkbox" class="switch" role="switch" /></label>
+        <label class="row setting" data-label="auto-slice when a slice takes under 20 s" data-tip="Refresh Preview once editing and MCP activity have stopped for two seconds. Slow slices still wait for Slice."><span class="row-label">Auto-slice when a slice takes under 20 s</span><input id="autoslice" type="checkbox" class="switch" role="switch" /></label>
         <label class="row setting" data-label="names on tool buttons" data-keywords="tool labels rail labels captions names" data-tip="A short name under each tool icon, in every stage. A short window folds a tool group first, then drops the names."><span class="row-label">Names on tool buttons</span><input id="railCaptions" type="checkbox" class="switch" role="switch" checked /></label>
         <label class="row setting" data-label="plugin author" data-tip="The name a plugin you keep is signed with, in the app and through the MCP. Never filled from your account."><span class="row-label">Plugin author</span><input id="pluginAuthor" type="text" maxlength="60" placeholder="unknown" spellcheck="false" autocomplete="off" /></label>
       </div>
@@ -157,10 +157,6 @@ export function mountMarkup(root: HTMLElement) {
             </label>
             <button class="btn" id="sectionFlip" type="button" data-tip="Hide the other side of the section plane">Flip</button>
           </div>
-          <div class="stale-chip" id="staleChip" role="status" hidden>
-            <span id="staleChipText"></span>
-            <button class="btn" id="staleReslice" type="button" data-tip="Slice again (Ctrl+Enter)" hidden>Re-slice</button>
-          </div>
           <div class="vslider" id="vslider">
             <div class="readout" id="readHigh"></div>
             <button class="layer-step" id="layerNext" type="button" aria-label="Next layer" disabled></button>
@@ -190,6 +186,10 @@ export function mountMarkup(root: HTMLElement) {
             </div>
           </div>
         </div>
+        <div class="stale-chip" id="staleChip" role="status" hidden>
+          <span id="staleChipText"></span>
+          <button class="btn" id="staleReslice" type="button" data-tip="Slice again (Ctrl+Enter)" hidden>Re-slice</button>
+        </div>
         <div class="gcode-pane" id="gcodePane" role="tabpanel" aria-labelledby="tabGcode" tabindex="-1" hidden></div>
         <div class="stage-tools">
           <div class="playback">
@@ -207,7 +207,7 @@ export function mountMarkup(root: HTMLElement) {
         <div class="panel right" id="right"></div>
       </aside>
     </div>
-    <footer class="status"><span class="model-paused" id="modelPaused" hidden data-tip="Slicing waits until you leave Model, then slices once">Slicing paused while modeling</span><div id="modelReadout" class="model-readout"></div><button class="model-fit-warn" id="modelFitWarn" type="button" hidden data-tip="Past the build volume. Inspect has the sizes.">Too large</button><span class="status-text" id="statusText" aria-live="polite"></span><span class="status-hint" id="statusHint" hidden>Settings are in the drawer (Ctrl+B)</span><div id="sliceMeter" class="slice-meter" hidden></div><div id="engineLink" class="engine-link" data-state="pending">Engine …</div></footer>
+    <footer class="status"><span class="model-paused" id="modelPaused" hidden data-tip="Auto-slice waits until Preview is open and editing has stopped.">Slicing paused while modeling</span><div id="modelReadout" class="model-readout"></div><button class="model-fit-warn" id="modelFitWarn" type="button" hidden data-tip="Past the build volume. Inspect has the sizes.">Too large</button><span class="status-text" id="statusText" aria-live="polite"></span><span class="status-hint" id="statusHint" hidden>Settings are in the drawer (Ctrl+B)</span><div id="sliceMeter" class="slice-meter" hidden></div><div id="engineLink" class="engine-link" data-state="pending">Engine …</div></footer>
   </div>
   <div id="calibrate" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="calibrateTitle">
     <div class="sheet-card cal-card">

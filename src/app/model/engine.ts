@@ -4,7 +4,7 @@ import { unpackModelReply } from "../../model-reply";
 import { applyRequest, isBrep, openRequest, probeRequest, wholeTreeRequest } from "../../model-request";
 import { remapBlendFromNode } from "../../model-edge-step";
 import { authHeaders } from "../../ui/api-base";
-import { modelerFailure } from "../model-error";
+import { modelerFailure } from "../../modeling/model-error";
 import { modelTrees } from "../model-trees";
 import { apiBase, apiToken } from "../settings";
 import { session, state } from "../state";

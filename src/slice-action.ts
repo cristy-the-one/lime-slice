@@ -105,7 +105,7 @@ export function inAirWarning(air: { islands: number; overhangs: number } | undef
 }
 
 /** Fields the slicer strips or that the UI replaces before comparing recipes. */
-const SKIPPED = new Set(["reslice", "dataB64", "meshRef", "previewBase"]);
+const SKIPPED = new Set(["reslice", "dataB64", "meshRef", "previewBase", "warmCache"]);
 
 /**
  * Identity of one slice request. `meshFingerprint` stands in for `dataB64`
@@ -145,19 +145,9 @@ export function autoSliceAllowed(input: { lastSliceMs: number | null; triangles:
   return input.lastSliceMs === null ? input.triangles < AUTO_SLICE_FIRST_TRIANGLES : input.lastSliceMs <= AUTO_SLICE_MAX_MS;
 }
 
-/** The Model tab edits the solid in steps: a change there waits to slice until the user leaves the tab. */
+/** Automatic slicing runs only in Preview; edits made in other stages wait until Preview is opened. */
 export function autoSliceDeferred(stage: string): boolean {
-  return stage === "model";
-}
-
-/**
- * A stale result the engine refreshes without planning: a stored recipe, or a
- * move in X/Y only. Those run by themselves after a pause, even with auto-slice off.
- * After a result loaded from the disk cache, the engine plans it again in the
- * background, so a move re-emits from that plan once it is ready.
- */
-export function quietRefresh(input: { stale: boolean; cached: boolean; sameFrame: boolean }): boolean {
-  return input.stale && (input.cached || input.sameFrame);
+  return stage !== "preview";
 }
 
 /**

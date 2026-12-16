@@ -1684,7 +1684,11 @@ impl Writer {
         };
         let flow = path_flow(layer, path, self.flow_scale);
         if !self.quiet {
-            self.comment(&format!("TYPE:{}", path.kind.as_str().to_ascii_uppercase()));
+            self.out.push_str("; TYPE:");
+            for b in path.kind.as_str().bytes() {
+                self.out.push(b.to_ascii_uppercase() as char);
+            }
+            self.out.push('\n');
         }
         if path.points.is_empty() {
             return;
@@ -1698,19 +1702,28 @@ impl Writer {
             print_accel = self.first.accel(print_accel);
         }
         self.set_accel(travel_accel);
-        let (hop, (retract_mm, min_travel), z_hop) = match entry {
+        let single_hop = [path.points[0]];
+        let hop_buf: Vec<[f64; 2]>;
+        let (hop, (retract_mm, min_travel), z_hop): (&[[f64; 2]], (f64, f64), f64) = match entry {
             Entry::AsPlanned => {
-                let mut hop = path.lead_in.clone();
-                hop.push(path.points[0]);
-                (hop, path.travel_retract(self.retract_length), path.z_hop)
+                let slice: &[[f64; 2]] = if path.lead_in.is_empty() {
+                    &single_hop
+                } else {
+                    let mut v = Vec::with_capacity(path.lead_in.len() + 1);
+                    v.extend_from_slice(&path.lead_in);
+                    v.push(path.points[0]);
+                    hop_buf = v;
+                    &hop_buf
+                };
+                (slice, path.travel_retract(self.retract_length), path.z_hop)
             }
             Entry::Cross { z_hop } => {
                 let mm = self.retract_length.unwrap_or(path.retract_mm);
-                (vec![path.points[0]], (mm, 0.0), z_hop)
+                (&single_hop, (mm, 0.0), z_hop)
             }
         };
         self.travel_chain(
-            &hop,
+            hop,
             path.travel_speed,
             retract_mm,
             min_travel,
@@ -2153,7 +2166,6 @@ impl Writer {
             let mut a = w[0];
             while left > 1e-4 {
                 let dist = walked;
-                let z_here = hop_height(dist, total, ramp, layer_z, z_hop);
                 let next_mark = if dist < ramp {
                     ramp
                 } else if dist < total - ramp {
@@ -2162,7 +2174,6 @@ impl Writer {
                     total
                 };
                 let step = (next_mark - dist).max(0.05).min(left);
-                let _ = z_here;
                 let b = [
                     a[0] + (w[1][0] - a[0]) * (step / left),
                     a[1] + (w[1][1] - a[1]) * (step / left),

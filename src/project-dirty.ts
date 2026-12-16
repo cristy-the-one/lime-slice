@@ -14,7 +14,7 @@ export function markProjectClean() {
 /**
  * `true` when the user is willing to drop unsaved work, including when there is none: the app's question sheet asks.
  * New project uses this same `session.projectDirty` flag, with Save / Don't save / Cancel. Closing the window keeps
- * the browser's own `beforeunload` prompt (project-io.ts), the only question a page may ask while it unloads.
+ * the browser's own `beforeunload` prompt (project-files.ts), the only question a page may ask while it unloads.
  */
 export async function confirmDiscard(): Promise<boolean> {
   if (!session.projectDirty) return true;

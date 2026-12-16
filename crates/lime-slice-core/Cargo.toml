@@ -25,5 +25,3 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 earcutr = "0.4"
-serde_json.workspace = true
-zip = { version = "2", default-features = false, features = ["deflate"] }

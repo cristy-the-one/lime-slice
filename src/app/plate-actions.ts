@@ -3,7 +3,7 @@ import { arrangedObjects, addedCopy, freshPlateId, laidFlat, placeObject, plateU
 import { selection } from "../ui/machine-library.ts";
 import { loadMachineLibrary } from "./machine-library.ts";
 import { componentIds, copyName, duplicateChain, linkedTo, refreshLinks, removedChain, removedMember, unlinked } from "../chain.ts";
-import { bedToSourcePoint, centreOf, snapPivotPoint, usingCustomPivot, type Vec3 } from "../pivot.ts";
+import { centreOf, usingCustomPivot, type Vec3 } from "../pivot.ts";
 import { fx } from "./fx.ts";
 import { applyPlace, place, syncPlateView } from "./files.ts";
 import { isHidden, isolate, setHidden, showAll } from "../model-hidden.ts";
@@ -74,27 +74,6 @@ export function removePlateObject(id: string) {
   flushEdit();
   modelApi()?.followSelection();
   if (state.plate.objects.length === 1) frameSelection();
-}
-
-/**
- * --- Assemblies M5. Attach: `id` sits on the selected object where it stands, in its assembly or a new one with the
- * selected object as its root. A member's typed Model numbers are read in its own frame (D2). Null, or why not.
- */
-export function attachPlateObject(id: string): string | null {
-  const parent = state.plate.selectedId;
-  if (!parent || parent === id) return null;
-  modelApi()?.commitModel();
-  noteEdit();
-  syncPlateFromState();
-  const refused = attachTo(id, parent);
-  if (refused) {
-    flushEdit();
-    return refused;
-  }
-  state.plate = { ...state.plate, objects: state.plate.objects.map((obj) => (obj.id === id ? { ...obj, frame: "part" as const } : obj)) };
-  place();
-  flushEdit();
-  return null;
 }
 
 /**
@@ -466,15 +445,6 @@ export function movePivot(id: string, point: Vec3) {
   state.plate = { ...state.plate, objects: withPivot(state.plate.objects, id, point) };
   applySelectedToState(state.plate);
   applyPlace(false);
-}
-
-/** A click on the bed, optionally snapped to a corner, the centre, or a vertex. */
-export function placePivotAt(id: string, bedPoint: Vec3, snap: boolean) {
-  const obj = state.plate.objects.find((row) => row.id === id);
-  if (!obj) return;
-  const source = bedToSourcePoint(obj.sourcePos, bedPoint, obj.orient, obj.partScale, obj.centered, obj.offset, state.profile.bedX, state.profile.bedY);
-  const point = snap ? snapPivotPoint(obj.sourcePos, source, 8, obj.pivot ? [obj.pivot] : []) : source;
-  setObjectPivot(id, point);
 }
 
 /** The three pivot fields. Empty clears a custom pivot. A half-filled row is left alone. */

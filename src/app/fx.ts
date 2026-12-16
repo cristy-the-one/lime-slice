@@ -53,7 +53,7 @@ export interface Fx {
   lineWidth: SliceRun["lineWidth"];
   paintForceButton: SliceRun["paintForceButton"];
   paintSliceButton: SliceRun["paintSliceButton"];
-  quietRefreshing: SliceRun["quietRefreshing"];
+  syncAuto: SliceRun["syncAuto"];
   runSlice: SliceRun["runSlice"];
   scheduleAuto: SliceRun["scheduleAuto"];
   // plate-actions.ts, shell-actions.ts, main.ts
@@ -62,6 +62,8 @@ export interface Fx {
   notePivotTriple: PlateActions["notePivotTriple"];
   separateShells: ShellActions["separateShells"];
   drawPaint: () => void;
+  // bridge-mount.ts: registered when Tauri bridge mounts.
+  resetBridgeMirror?: () => void;
   // pose.ts: redraw the Pose stage when the plate or the assemblies change. Set once Pose has been opened.
   syncPose?: () => void;
   // sketch/revolve.ts: the open revolve's Angle ring was dragged. Set once a revolve has been opened.

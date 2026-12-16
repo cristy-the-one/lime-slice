@@ -216,6 +216,8 @@ function loadEngine() {
 }
 
 const clashCache = new Map<string, PairResult>();
+// Reuse the full list between redraws. Pair results remain useful after a rename or an exact measurement.
+let clashList: { signature: string; rows: Clash[] } | undefined;
 const arrayIds = new WeakMap<Float32Array, number>();
 let nextArrayId = 1;
 const arrayId = (positions: Float32Array) => {
@@ -287,12 +289,23 @@ function currentOverrides(): ReadonlyMap<string, MeshOverride> | undefined {
  * different assemblies, or in none, are not checked. Each answer is kept until a mesh or a pose of the pair changes. A
  * seated spring is its mesh at its solved length, wherever the list is read (Pose, the object list, Measure).
  */
-export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | undefined = currentOverrides()): Clash[] {
+export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | undefined = currentOverrides(), assemblies = liveAssemblies()): Clash[] {
+  if (!engine) {
+    if (assemblies.some((assembly) => assembly.members.length > 1)) loadEngine();
+    return [];
+  }
   const out: Clash[] = [];
   const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
-  if (clashCache.size > 512) clashCache.clear();
-  for (const assembly of liveAssemblies()) {
-    const members = assembly.members.flatMap((row) => {
+  // Evict oldest entries rather than wiping the whole cache on large assemblies (>32 parts = >512 pairs).
+  if (clashCache.size > 8192) {
+    let drop = clashCache.size - 4096;
+    for (const k of clashCache.keys()) {
+      clashCache.delete(k);
+      if (--drop <= 0) break;
+    }
+  }
+  const groups = assemblies.map((assembly) =>
+    assembly.members.flatMap((row) => {
       const obj = objects.get(row.object);
       if (!obj) return [];
       const over = overrides?.get(row.object);
@@ -300,28 +313,45 @@ export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | u
       if (over?.failed) return [];
       const positions = over?.positions ?? obj.sourcePos;
       if (positions.length < 9) return [];
-      return [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }];
-    });
-    if (members.length > 1 && !engine) {
-      loadEngine();
-      continue;
-    }
+      const pose = over?.pose ?? meshToModel(obj);
+      const sig = `${arrayId(positions)}|${pose.m.join(",")}|${pose.t.join(",")}`;
+      return [{ obj, positions, pose, sig }];
+    }),
+  );
+  const signature = JSON.stringify(groups.map((group) => group.map(({ obj, sig }) => [obj.id, obj.name, sig])));
+  if (clashList?.signature === signature) return clashList.rows;
+  const tol = engine.MESH_TOLERANCE_MM;
+  for (const group of groups) {
+    if (group.length < 2) continue;
+    const members = group.map((member) => ({ ...member, bounds: posedBounds(member.positions, member.pose) }));
     for (let i = 0; i < members.length; i += 1) {
+      const a = members[i]!;
+      const ab = a.bounds;
       for (let j = i + 1; j < members.length; j += 1) {
-        const a = members[i]!;
         const b = members[j]!;
-        const key = `${arrayId(a.positions)}|${arrayId(b.positions)}|${JSON.stringify(a.pose)}|${JSON.stringify(b.pose)}`;
+        const bb = b.bounds;
+        // Broad-phase AABB rejection: skip disjoint pairs without hashing, caching, or running triangle interference.
+        if (
+          ab && bb && (
+            ab.max[0] + tol < bb.min[0] || bb.max[0] + tol < ab.min[0] ||
+            ab.max[1] + tol < bb.min[1] || bb.max[1] + tol < ab.min[1] ||
+            ab.max[2] + tol < bb.min[2] || bb.max[2] + tol < ab.min[2]
+          )
+        ) {
+          continue;
+        }
+        const key = `${a.sig}||${b.sig}`;
         let result = clashCache.get(key);
         if (!result) {
           // At the kernel's mesh chord, as model_check {interference} and pose_animate read the same pair: faces that
           // touch in the solids (an axle in a hole of its size) overlap up to that much in their meshes.
-          result = engine!.interference({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose }, { toleranceMm: engine!.MESH_TOLERANCE_MM });
+          result = engine.interference({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose }, { toleranceMm: tol });
           clashCache.set(key, result);
         }
         if (result.verdict !== "crossing" && !result.nested) continue;
         const exact = measured.get(key);
         // The kernel's answer wins over the mesh's: a sliver under D11's threshold is a touch, so no clash.
-        if (typeof exact === "number" && engine!.exactVerdict(exact, [engine!.meshVolume(a.positions), engine!.meshVolume(b.positions)]) === "touch") continue;
+        if (typeof exact === "number" && engine.exactVerdict(exact, [engine.meshVolume(a.positions), engine.meshVolume(b.positions)]) === "touch") continue;
         const volume = typeof exact === "number" ? `: ${exact.toFixed(1)} mm³` : "";
         const kind = result.verdict === "crossing" ? "crossing" : "nested";
         const line = kind === "crossing" ? `${a.obj.name} crosses ${b.obj.name}${volume}` : `${a.obj.name} and ${b.obj.name}: one sits inside the other${volume}`;
@@ -329,6 +359,7 @@ export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | u
       }
     }
   }
+  clashList = { signature, rows: out };
   return out;
 }
 
@@ -337,11 +368,15 @@ export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | u
  * the list and the tint again. A pair whose meshes or poses changed since is measured afresh next time.
  */
 export async function measureClashes(volume: (a: string, b: string, springs: ReadonlyMap<string, MeshOverride>) => Promise<number | string>) {
-  if (measured.size > 512) measured.clear();
+  if (measured.size > 512) {
+    measured.clear();
+    clashList = undefined;
+  }
   const overrides = currentOverrides() ?? new Map<string, MeshOverride>();
   for (const clash of assemblyClashes(overrides)) {
     if (measured.has(clash.key)) continue;
     measured.set(clash.key, await volume(clash.a, clash.b, overrides));
+    clashList = undefined;
   }
   syncAssemblyView();
   refreshObjectList();
@@ -359,13 +394,6 @@ export function syncAssemblyView() {
   document.querySelector("#assemblyViewChip")?.remove();
   fx.prepare?.setAssembled?.(null, state.plate.selectedId, new Set());
   fx.syncPose?.();
-}
-
-export function setAssemblyView(on: boolean) {
-  // Pose is the assembly view, so Prepare stays on the print layout either way.
-  void on;
-  syncAssemblyView();
-  refreshObjectList();
 }
 
 /** --- In the assembly view a move nudge moves the selected part in model space, carrying what sits on it. */

@@ -2,7 +2,7 @@
 import { planFilePick } from "../file-pick.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { addMeshBytes, plateHasMesh } from "./files.ts";
-import { openPickedFile } from "./project-io.ts";
+import { openPickedFile } from "./project-files.ts";
 import { state } from "./state.ts";
 
 /**

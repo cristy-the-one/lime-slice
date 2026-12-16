@@ -12,7 +12,7 @@ use lime_sim::shell::{
     cluster_count, IsotropicShell, Rib, RibSide, ShellLoad, ShellMesh, ShellModel, ShellOptions,
     CLUSTER_GAP,
 };
-use shell_common::{material, rectangle_holds, rigidity, Edge};
+use shell_common::{material, rectangle_holds, rigidity, solve_reference, Edge};
 
 #[path = "shell_common/mod.rs"]
 mod shell_common;
@@ -617,7 +617,13 @@ fn a_stiffness_plan_json_is_unchanged() {
     assert!(plan.frequency_factor.is_none());
     assert!(plan.notes.is_empty());
     let stamp = stiffness_stamp(&plan);
-    assert_eq!(stamp, include_str!("one_case_stamp_v6110.json"));
+    // The Windows stamp comes from 8486f501 with the same single load case.
+    // Git can check out either file with CRLF. Keep every other byte exact.
+    let reference = solve_reference(
+        include_str!("one_case_stamp_v6110.json"),
+        include_str!("one_case_stamp_v6110_windows_msvc.json"),
+    );
+    assert_eq!(stamp, reference.replace("\r\n", "\n"));
 }
 
 fn r6(x: f64) -> f64 {

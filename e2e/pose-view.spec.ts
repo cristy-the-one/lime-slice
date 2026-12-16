@@ -58,6 +58,23 @@ async function clickPose(page: Page, fx: number, fy: number): Promise<string> {
   return (await page.locator("#pose").getAttribute("data-picked")) ?? "";
 }
 
+test("Deselect clears Pose and Prepare together and can be undone", async ({ page }) => {
+  const ledge = await cubeAndLedge(page);
+  await page.locator("#tabPose").click();
+  await expect(page.locator("#pose")).toHaveAttribute("data-selected", ledge);
+  await page.keyboard.press("Control+k");
+  await page.locator("#paletteInput").fill("Deselect");
+  await expect(page.locator("#paletteList")).toContainText("Deselect");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-pose-deselect]")).toBeDisabled();
+  await expect(page.locator("#pose")).not.toHaveAttribute("data-selected");
+  await page.locator("#tabPrepare").click();
+  await expect(page.locator("#prepare")).toHaveAttribute("data-plate-selected", "");
+  await expect(page.locator('[data-plate-select][aria-pressed="true"]')).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(page.locator("#prepare")).toHaveAttribute("data-plate-selected", ledge);
+});
+
 test("Pose draws every part solid at its assembled pose, tints the selection, and leaves the print layout", async ({ page }) => {
   fs.mkdirSync(shots, { recursive: true });
   const ledge = await cubeAndLedge(page);

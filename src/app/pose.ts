@@ -27,7 +27,7 @@ import type { SpringParams } from "../model-spring.ts";
 import { loadModel } from "./workspaces.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import type { Vec3 } from "../model-tree.ts";
-import { assembledParts, assemblyClashes, liveAssemblies, measureClashes, setSpringSolver, syncAssemblyView, takeSpringLine } from "./assemblies.ts";
+import { assembledParts, assemblyClashes, liveAssemblies, measureClashes, setSpringSolver, syncAssemblyView, takeSpringLine, type Clash } from "./assemblies.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
 import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, setMoveFrame } from "./pose-move.ts";
@@ -35,7 +35,7 @@ import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
 import { refreshObjectList } from "./settings.ts";
-import { exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
+import { clearPlateSelection, exportAssembly, linkAssemblyParts, ungroupAssembly } from "./plate-actions.ts";
 import { setAnimationFacts, setBearingSeatFacts, setFromContactFacts, setLoopFacts, setPlantFacts, setSpinFacts, setSpringSeatFacts, setTurnFacts } from "./command-reasons.ts";
 import { FROM_CONTACT_JOINT, FROM_CONTACT_NO_LIMIT, fromContactBlock, limitsFromSides, slideSideBlock } from "../pose-from-contact.ts";
 import { session, state } from "./state.ts";
@@ -421,6 +421,7 @@ let reachStopped: string | null = null;
 let plants: Plant[] = [];
 let plantArmed = false;
 let lastClashes = new Set<string>();
+let lastClashRows: Clash[] = [];
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
 let animationChoice = "";
@@ -1336,7 +1337,13 @@ export function syncPose(): void {
   for (const line of springState.failed) if (!message.includes(line)) message = [message, line].filter(Boolean).join(" ");
   const placed = assembledParts(bedX, bedY, sceneShift, springState.overrides);
   sceneShift ??= placed.shift;
-  if (!dragging && !animation) lastClashes = assemblies.length ? new Set(assemblyClashes(springState.overrides).flatMap((row) => [row.a, row.b])) : new Set<string>();
+  if (!dragging && !animation) {
+    const clashes = assemblies.length ? assemblyClashes(springState.overrides, assemblies) : [];
+    if (clashes !== lastClashRows) {
+      lastClashRows = clashes;
+      lastClashes = new Set(lastClashRows.flatMap((row) => [row.a, row.b]));
+    }
+  }
   const clashing = lastClashes;
   const row = selected();
   const object = row && state.plate.objects.find((part) => part.id === row.member.object);
@@ -1601,13 +1608,22 @@ function renderPanel(): void {
   publishFromContactFacts();
 }
 function fillPanel(panel: HTMLElement): void {
-  addText(panel, "h3", "Parts");
+  const partsHead = document.createElement("div");
+  partsHead.className = "pose-assembly";
+  addText(partsHead, "h3", "Parts");
+  const deselectBtn = button(partsHead, "Deselect", "deselect");
+  deselectBtn.dataset.poseDeselect = "";
+  const hasSelection = state.plate.selectedId !== null;
+  deselectBtn.disabled = !hasSelection;
+  deselectBtn.dataset.tip = hasSelection ? "Clear the current part selection." : "Nothing is selected.";
+  panel.append(partsHead);
   addText(panel, "p", "Link two parts to pose them together.");
   const tree = document.createElement("div"); tree.className = "pose-tree"; panel.append(tree);
   const assemblies = liveAssemblies();
   const listed = new Set<string>();
+  const objectsById = new Map(state.plate.objects.map((object) => [object.id, object]));
   const addPart = (id: string, depth: number) => {
-    const part = state.plate.objects.find((object) => object.id === id); if (!part || listed.has(id)) return;
+    const part = objectsById.get(id); if (!part || listed.has(id)) return;
     listed.add(id); const entry = button(tree, part.name, "select"); entry.dataset.object = id; entry.dataset.tip = `${part.name} · Double-click to rename (F2)`; entry.style.paddingLeft = `${8 + depth * 16}px`; entry.setAttribute("aria-pressed", String(state.plate.selectedId === id));
   };
   for (const assembly of assemblies) {
@@ -1623,7 +1639,17 @@ function fillPanel(panel: HTMLElement): void {
     exp.dataset.assembly = assembly.id; exp.setAttribute("aria-label", `Export ${assembly.name}`);
     exp.dataset.tip = "Open Export on this assembly, as STEP.";
     head.append(title, actions); tree.append(head);
-    const walk = (parent: string | null, depth: number) => { for (const member of assembly.members.filter((item) => item.parent === parent)) { if (listed.has(member.object)) continue; addPart(member.object, depth); walk(member.object, depth + 1); } };
+    const childrenByParent = new Map<string | null, typeof assembly.members>();
+    for (const member of assembly.members) {
+      let bucket = childrenByParent.get(member.parent);
+      if (!bucket) { bucket = []; childrenByParent.set(member.parent, bucket); }
+      bucket.push(member);
+    }
+    const walk = (parent: string | null, depth: number) => {
+      const children = childrenByParent.get(parent);
+      if (!children) return;
+      for (const member of children) { if (listed.has(member.object)) continue; addPart(member.object, depth); walk(member.object, depth + 1); }
+    };
     walk(null, 0);
   }
   const free = state.plate.objects.filter((part) => !listed.has(part.id));
@@ -1635,7 +1661,7 @@ function fillPanel(panel: HTMLElement): void {
   colourCard(panel);
   if (tool === "move") appendMoveCard(panel);
   if (tool === "reach") plantSection(panel);
-  const clashRows = assemblyClashes();
+  const clashRows = lastClashRows;
   if (clashRows.length) {
     const interference = document.createElement("div");
     interference.className = "meta warn-text";
@@ -3078,6 +3104,19 @@ function panelClick(event: Event): void {
         showExport({ scope: "assembly", format: "step", explicitFormat: true, assemblyId, fileName: `${exportStem(name)}.step` });
       });
     });
+    return;
+  }
+  if (action === "deselect") {
+    if (state.plate.selectedId !== null) {
+      pickSerial++;
+      chainSelected = false;
+      listPicked = null;
+      linkParent = null;
+      loopDraft = null;
+      springDraft = null;
+      bearingDraft = null;
+      clearPlateSelection();
+    }
     return;
   }
   if (action === "select" && target.dataset.object) {

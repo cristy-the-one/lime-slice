@@ -6,7 +6,6 @@ import { syncPlateFromState } from "./plate-sync";
 import { renderChrome, touch } from "./settings";
 import { setSupportMode } from "./machine-actions";
 import { sourceFrame } from "../plate";
-import { markProjectDirty } from "../project-dirty";
 import { addDisk, eraseDisks, diskFromHit, inMeshFrame, MAX_PAINT_DISKS, strokeTakes, tallyText, type PaintDisk, type SupportBrush, type PaintTally } from "../support-paint";
 import type { BrushHooks } from "../prepare-view";
 import { pushToast } from "../ui/toasts";
@@ -21,16 +20,14 @@ export function drawPaint() {
   session.paintUi?.refresh();
 }
 
-/** After paint changed: keep it on the plate and slice, as a support edit does. */
+/** Keep paint on the plate and let Preview refresh when idle. */
 function painted() {
   syncPlateFromState();
-  markProjectDirty();
   drawPaint();
-  if (state.result) void fx.runSlice(false);
-  else touch();
+  touch();
 }
 
-/** One drag of the brush: one undo step, then one slice. */
+/** One brush drag makes one undo step. */
 export function paintStroke(kind: SupportBrush, radius: number): BrushHooks {
   const before = state.supportPaint;
   let last: PaintDisk | undefined;

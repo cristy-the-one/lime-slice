@@ -83,6 +83,16 @@ fn a_disk_hit_warms_the_kept_plan_and_a_tweak_but_not_a_move_is_stored() {
     let t0 = slice(&cache, &request(100.0, json!({})), Job::default());
 
     restart();
+    let hit_only = slice(
+        &cache,
+        &request(100.0, json!({"warmCache": false})),
+        Job::default(),
+    );
+    assert_eq!(hit_only["fromCache"], json!(true));
+    let after_hit_only = slice(&cache, &request(125.0, json!({})), Job::default());
+    assert!(reused(&after_hit_only).is_empty(), "no speculative plan");
+
+    restart();
     let superseded = Job::start();
     Job::start();
     let stale_hit = slice(&cache, &request(100.0, json!({})), superseded);

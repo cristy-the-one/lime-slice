@@ -212,7 +212,7 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 }
 .previews { transition: opacity 150ms ease, filter 150ms ease; }
 .stage.stale .previews { opacity: 0.5; filter: grayscale(0.7); }
-#previewBody { position: relative; }
+#previewBody, .stage { position: relative; }
 .stale-chip {
   position: absolute;
   top: var(--space-2);
@@ -233,7 +233,9 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
   white-space: nowrap;
 }
 .stale-chip[hidden] { display: none; }
-#previewBody:has(#sectionChip:not([hidden])) .stale-chip { top: calc(var(--space-2) + 36px); }
+.stage:has(#previewBody[hidden]):not(.tab-gcode) > .stale-chip { display: none; }
+.stage:has(#previewBody:not([hidden]) #sectionChip:not([hidden])) > .stale-chip { top: calc(var(--space-2) + 36px); }
+.stage.tab-gcode > .stale-chip { position: static; transform: none; align-self: center; margin-top: var(--space-2); }
 .stale-chip .btn { height: calc(var(--control-h-sm) - 6px); padding: 0 var(--space-2); background: var(--stage-chip-on); border-color: var(--stage-chip-line); color: var(--on-stage); }
 .stale-chip .btn[hidden] { display: none; }
 .stale-chip:has(.btn[hidden]) { padding-right: var(--space-3); }

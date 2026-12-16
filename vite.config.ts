@@ -74,6 +74,9 @@ export default defineConfig({
     host: devHost,
     port: 43117,
     strictPort: true,
+    watch: {
+      ignored: ["**/target/**", "**/src-tauri/target/**"],
+    },
   },
   preview: {
     host: devHost,

@@ -22,7 +22,7 @@ import { stepLabel } from "../../model-history";
 import { arrangedObjects, withPieceMesh, withoutObject } from "../../plate";
 import { place } from "../files";
 import { flushEdit, markModelEdit, noteEdit } from "../history";
-import { plainModelError } from "../model-error";
+import { plainModelError } from "../../modeling/model-error";
 import { freshTreeKey, modelTrees } from "../model-trees";
 import { applySelectedToState, syncPlateFromState } from "../plate-sync";
 import { state } from "../state";

@@ -636,7 +636,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     publishReinforceVolMarker();
     drawMeasure();
     pointMeasure?.paint();
-    if (canvas.clientWidth > 2 && canvas.clientHeight > 2) renderViewHelper(renderer, viewHelper);
+    if (drawSize.x > 2 && drawSize.y > 2) renderViewHelper(renderer, viewHelper);
     if (viewHelper.animating) requestRender();
   }
   controls.addEventListener("change", requestRender);
@@ -1221,15 +1221,16 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     fitGizmoScreen();
-    scene.updateMatrixWorld(true);
+    gizmo.updateMatrixWorld(true);
+    scene.updateMatrixWorld(false);
     raycaster.setFromCamera(pointer, camera);
   }
 
-  function hitHandle(ev: { clientX: number; clientY: number }): HandleHit | null {
+  function hitHandle(ev: { clientX: number; clientY: number }, reuseRay = false): HandleHit | null {
     // A hidden widget's picks are still in the scene (a raycast does not skip them): they take nothing.
     if (!meshBounds || gizmoTool === "pivot" || !gizmo.visible) return null;
     if (gizmoTool === "rotate") return null;
-    ndc(ev);
+    if (!reuseRay) ndc(ev);
     // The nearest pick the tool draws: Scale's knobs are hidden under Move's arrow heads, and take nothing there.
     for (const hit of raycaster.intersectObjects(handlePicks, false)) {
       const kind = hit.object.userData.kind as HandleHit["kind"] | undefined;
@@ -1253,23 +1254,26 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     return axisCoord(axis);
   }
 
-  function hitModifier(ev: PointerEvent): { id: string; kind: "move" | "scale"; axis: Axis } | { volumeId: string } | null {
-    ndc(ev);
-    const handle = raycaster.intersectObjects(modifiers.handlePicks(), false)[0];
+  function hitModifier(ev: PointerEvent, reuseRay = false): { id: string; kind: "move" | "scale"; axis: Axis } | { volumeId: string } | null {
+    const hPicks = modifiers.handlePicks();
+    const vPicks = modifiers.volumePicks();
+    if (hPicks.length === 0 && vPicks.length === 0) return null;
+    if (!reuseRay) ndc(ev);
+    const handle = hPicks.length ? raycaster.intersectObjects(hPicks, false)[0] : undefined;
     const kind = handle?.object.userData.modHandle as "move" | "scale" | undefined;
     const axis = handle?.object.userData.axis as Axis | undefined;
     if ((kind === "move" || kind === "scale") && (axis === "x" || axis === "y" || axis === "z") && modifierSelected) {
       return { id: modifierSelected, kind, axis };
     }
-    const body = raycaster.intersectObjects(modifiers.volumePicks(), false)[0];
+    const body = vPicks.length ? raycaster.intersectObjects(vPicks, false)[0] : undefined;
     const volumeId = body?.object.userData.volumeId;
     if (typeof volumeId === "string") return { volumeId };
     return null;
   }
 
-  function hitReinforceVol(ev: PointerEvent): { index: number; kind: "move" | "scale"; axis: Axis } | { volumeIndex: number } | null {
+  function hitReinforceVol(ev: PointerEvent, reuseRay = false): { index: number; kind: "move" | "scale"; axis: Axis } | { volumeIndex: number } | null {
     if (!mesh || reinforceVolList.length === 0) return null;
-    ndc(ev);
+    if (!reuseRay) ndc(ev);
     const handle = raycaster.intersectObjects(reinforceVols.handlePicks(), false)[0];
     const kind = handle?.object.userData.reinforceHandle as "move" | "scale" | undefined;
     const axis = handle?.object.userData.axis as Axis | undefined;
@@ -1627,9 +1631,9 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     requestRender();
   }
 
-  function hitCut(ev: PointerEvent): boolean {
+  function hitCut(ev: PointerEvent, reuseRay = false): boolean {
     if (!split || cutPicks.length === 0) return false;
-    ndc(ev);
+    if (!reuseRay) ndc(ev);
     return raycaster.intersectObjects(cutPicks, false).length > 0;
   }
 
@@ -2222,12 +2226,13 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
           return;
         }
       }
-      const handle = hitHandle(ev);
+      ndc(ev);
+      const handle = hitHandle(ev, true);
       const overPart = !handle && gizmoTool === "move" && hitPart();
-      const overReinforce = !handle && !overPart && hitReinforceVol(ev);
-      const overMod = !handle && !overPart && !overReinforce && hitModifier(ev);
+      const overReinforce = !handle && !overPart && hitReinforceVol(ev, true);
+      const overMod = !handle && !overPart && !overReinforce && hitModifier(ev, true);
       const overGrab = !handle && grabOver(ev);
-      canvas.style.cursor = handle || overPart || overReinforce || overMod || overGrab || hitCut(ev) ? "grab" : "";
+      canvas.style.cursor = handle || overPart || overReinforce || overMod || overGrab || hitCut(ev, true) ? "grab" : "";
       if (!sameHit(handle, hover)) {
         hover = handle;
         paintHandles(null, handle);

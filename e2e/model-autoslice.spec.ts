@@ -65,8 +65,10 @@ async function openModel(page: Page, slices: unknown[], autoOn: boolean) {
   if (!autoOn) await autoSliceOff(page);
   await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
-  if (autoOn) await expect.poll(() => slices.length).toBe(1);
-  else await sliceNow(page, slices, 1);
+  if (autoOn) {
+    await page.locator("#tabPreview").click();
+    await expect.poll(() => slices.length).toBe(1);
+  } else await sliceNow(page, slices, 1);
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
   await page.locator("#tabModel").click();
   await expect(page.locator("#modelReadout")).toContainText("Volume 4000 mm³");
@@ -85,16 +87,15 @@ async function applyThreeAndUndo(page: Page) {
   await expect(page.locator("#modelReadout")).toContainText("Edit undone");
 }
 
-/** Longer than the 300 ms auto-slice pause and the 200 ms quiet refresh together. */
-// Kept: every use proves an absence (no slice is sent); a slice needs the pause and the quiet refresh to go out.
-const settle = (page: Page) => page.waitForTimeout(900);
+// Wait past the idle delay to prove there is no extra request.
+const settle = (page: Page) => page.waitForTimeout(2300);
 
 const chip = (page: Page) => page.locator("#modelPaused");
 
 test.describe("auto-slice on", () => {
   test.use({ storageState: autoSliceOnState(ORIGIN) });
 
-  test("edits in Model send no slice, and leaving sends exactly one", async ({ page }) => {
+  test("edits in Model wait through Prepare and send exactly one slice in idle Preview", async ({ page }) => {
     const slices = await mockEngine(page);
     await openModel(page, slices, true);
     await expect(chip(page)).toBeVisible();
@@ -107,6 +108,9 @@ test.describe("auto-slice on", () => {
 
     await page.locator("#tabPrepare").click();
     await expect(page.locator("#statusText")).toHaveText("Slice again to include your changes");
+    await settle(page);
+    expect(slices).toHaveLength(1);
+    await page.locator("#tabPreview").click();
     await expect.poll(() => slices.length).toBe(2);
     await settle(page);
     expect(slices).toHaveLength(2);
@@ -122,7 +126,7 @@ test.describe("auto-slice on", () => {
   await expect(chip(page), "the line is gone five seconds after Model opens").toBeHidden();
   const dot = page.locator("#slicePauseDot");
   await expect(dot).toBeVisible();
-  await expect(dot).toHaveAttribute("data-tip", "Slicing waits until you leave Model, then slices once");
+  await expect(dot).toHaveAttribute("data-tip", "Auto-slice waits until Preview is open and editing has stopped.");
   if (process.env.LIME_SHOTS) await page.screenshot({ path: `${process.env.LIME_SHOTS}/ux10-after-pause-dot.png` });
   await page.locator("#tabPrepare").click();
   await expect(page.locator("#statusText")).not.toHaveText("Slice again to include your changes");
@@ -142,7 +146,7 @@ test("switching tabs without a Model change slices nothing", async ({ page }) =>
     expect(slices).toHaveLength(1);
   });
 
-  test("a Prepare change still waiting out its pause when Model opens slices on leaving", async ({ page }) => {
+  test("a Prepare change waits through Model, Prepare and G-code until Preview", async ({ page }) => {
     const slices = await mockEngine(page);
     await openModel(page, slices, true);
     await page.locator("#tabPrepare").click();
@@ -156,6 +160,11 @@ test("switching tabs without a Model change slices nothing", async ({ page }) =>
     await settle(page);
     expect(slices).toHaveLength(1);
     await page.locator("#tabPrepare").click();
+    await page.locator("#tabGcode").click();
+    await expect(page.locator("#staleChip")).toBeVisible();
+    await settle(page);
+    expect(slices).toHaveLength(1);
+    await page.locator("#tabPreview").click();
     await expect.poll(() => slices.length).toBe(2);
   });
 
@@ -184,7 +193,7 @@ test.describe("auto-slice off", () => {
     expect(slices).toHaveLength(1);
   });
 
-  test("a refresh from the cache waits for leaving Model", async ({ page }) => {
+  test("a cached recipe also waits for an explicit slice when Auto-slice is off", async ({ page }) => {
     const slices = await mockEngine(page);
     await openModel(page, slices, false);
     await page.locator("#modelToolBoolean").click();
@@ -197,9 +206,10 @@ test.describe("auto-slice off", () => {
     await settle(page);
     expect(slices).toHaveLength(2);
     await page.locator("#tabPreview").click();
-    await expect.poll(() => slices.length).toBe(3);
     await settle(page);
-    expect(slices).toHaveLength(3);
+    expect(slices).toHaveLength(2);
+    await expect(page.locator("#staleChip")).toBeVisible();
+    await sliceNow(page, slices, 3);
   });
 
   test("Slice in Model sends one request", async ({ page }) => {

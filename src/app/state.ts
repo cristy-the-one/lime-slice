@@ -340,9 +340,8 @@ export const state = {
 
 export const session = {
   job: 0,
-  autoTimer: 0,
-  /** A change was made in the Model tab, where automatic slices wait for the user to leave. */
-  autoDeferred: false,
+  /** MCP is editing the plate or the window still has snapshots to apply. */
+  bridgeBusy: false,
   /** Prepare should ask for another slice after a Model visit changed the plate. */
   askSlice: false,
   stepTimer: 0,
@@ -362,8 +361,6 @@ export const session = {
   shownRecipe: null as string | null,
   /** `partFrameKey` of the request behind `state.result`. */
   slicedFrame: null as string | null,
-  /** `settingsHash` a quiet refresh last ran for, so a failed or cancelled one does not retry until the next change. */
-  quietTried: "",
   /** Support edits the request behind `state.result` carried. */
   slicedEdits: [] as readonly EditEntry[],
   /** The selected object's paint the request behind `state.result` carried. */

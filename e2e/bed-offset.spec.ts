@@ -5,7 +5,7 @@ import { placeText } from "./place";
 import { autoSliceOff } from "./auto-slice";
 import { settled } from "./settle";
 
-test("an X/Y move slides the preview, re-emits by itself, and the reply offset replaces that slide", async ({ page }) => {
+test("an X/Y move slides the preview, flags stale G-code and re-emits on request with Auto-slice off", async ({ page }) => {
   const calls: { previewBase?: string; pose?: { translation: number[] }; offset?: unknown; objects?: unknown }[] = [];
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -40,10 +40,15 @@ test("an X/Y move slides the preview, re-emits by itself, and the reply offset r
   await commitX(page, "122");
   await expect.poll(() => placeText(page)).toContain("X 122.0");
   await expect(page.locator("#view3d")).toHaveAttribute("data-bed-offset", "12.000,0.000");
-  await expect.poll(() => calls.length).toBe(2);
+  await page.locator("#tabGcode").click();
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "first");
-  await expect(page.locator("#stage")).not.toHaveClass(/stale/);
-  await expect(page.locator("#stage")).not.toHaveClass(/stale/);
+  await expect(page.locator("#stage")).toHaveClass(/stale/);
+  await expect(page.locator("#staleChip")).toBeVisible();
+  await expect(page.locator("#staleChip")).toContainText("Out of date");
+  expect(calls).toHaveLength(1);
+  await page.locator("#staleReslice").click();
+  await expect.poll(() => calls.length).toBe(2);
+  await expect(page.locator("#staleChip")).toContainText("Updating");
 
   release();
   await expect(page.locator("#view3d")).toHaveAttribute("data-bed-offset", "40.000,-5.000");
@@ -52,7 +57,7 @@ test("an X/Y move slides the preview, re-emits by itself, and the reply offset r
   expect(again.previewBase).toBe("bed-1");
   expect(again.offset).toBeUndefined();
   expect(again.objects).toBeUndefined();
-  await page.locator("#tabGcode").click();
+  await expect(page.locator("#staleChip")).toBeHidden();
   await expect(page.locator("#gcodePane")).toContainText("G1 X40 Y-5");
   await expect(page.locator("#gcodePane")).not.toContainText("; first");
 
@@ -166,7 +171,7 @@ test("Move drags the part in X/Y and Shift snaps to 1 mm", async ({ page }) => {
   expect(Math.abs(afterY - Math.round(afterY))).toBeLessThan(0.05);
 });
 
-test("a Move drag sends one refresh, after the drag ends", async ({ page }) => {
+test("a Move drag sends one refresh after entering idle Preview", async ({ page }) => {
   const calls: { previewBase?: string }[] = [];
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/slice", async (route) => {
@@ -182,6 +187,9 @@ test("a Move drag sends one refresh, after the drag ends", async ({ page }) => {
   await page.getByRole("button", { name: "20 mm cube" }).click();
   await page.locator("#slice").click();
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
+  await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = true; });
+  await page.locator("#autoslice").check();
+  await page.locator("#gear").evaluate((el) => { (el as HTMLDetailsElement).open = false; });
   await page.getByRole("button", { name: "Top", exact: true }).click();
   await page.locator("#toolRail [data-tool=move]").click();
   const box = (await page.locator("#prepare").boundingBox())!;
@@ -193,12 +201,15 @@ test("a Move drag sends one refresh, after the drag ends", async ({ page }) => {
   // Kept: proves an absence (no refresh while the drag is held), so a request gets time to show up.
   await page.waitForTimeout(500);
   expect(calls).toHaveLength(1);
-  await expect(page.locator("#stage")).not.toHaveClass(/stale/);
+  await expect(page.locator("#stage")).toHaveClass(/stale/);
   await page.mouse.move(x + 90, y + 36, { steps: 8 });
   await page.mouse.up();
+  await page.waitForTimeout(2300);
+  expect(calls).toHaveLength(1);
+  await page.locator("#tabPreview").click();
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
   // Kept: proves an absence (one refresh, no second), so a duplicate gets time to show up.
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(2300);
   expect(calls).toHaveLength(2);
   expect(calls[1]!.previewBase).toBe("bed-1");
 });

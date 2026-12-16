@@ -11,7 +11,7 @@ import { exactFrom, shownFingerprint } from "../model-reply.ts";
 import { editRequest, gotoRequest, keepSketch } from "../model-request.ts";
 import { forked, stepIds, type ForkStep } from "../model-edit.ts";
 import { jumped, pathTo, renumberedSteps, reserveId, withNode, type ModelOp, type ModelTree, type NodeId, type PluginStamp, type PluginValue } from "../model-tree.ts";
-import { plainModelError } from "../app/model-error.ts";
+import { plainModelError } from "../modeling/model-error.ts";
 import { readBroken, readBuilt, solidView, type SolidView } from "../modeling/model-calls.ts";
 import { markedRun, sameFingerprint, sameValues, stampValue, type StampedRun } from "../plugin-step.ts";
 import { AppRecipeCalls, runSteps, type AppEngine, type AppRecipePart, type AppRunEnv, type RunPart } from "./app-calls.ts";

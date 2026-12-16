@@ -29,7 +29,7 @@ type Body = { reinforcement?: { disks: Disk[] }[] };
 const toTopEdge = (p: number[]) => Math.min(p[0]! - box.min[0]!, box.max[0]! - p[0]!, p[1]! - box.min[1]!, box.max[1]! - p[1]!);
 
 /**
- * Open the cube in Prepare from the top, with one slice done so every reinforce edit slices again, and the
+ * Open the cube in Prepare from the top, with an initial slice and the
  * Reinforce bar open. `toScreen` maps a print X/Y on the cube's top face to page pixels.
  */
 async function openTop(page: Page, url = "/") {
@@ -104,6 +104,8 @@ test("Along edge lays a whole-loop strip at the inset, undoes in one step, and a
   await expect(canvas, "the face centre is not near an edge").toHaveAttribute("data-edge-hover", "");
 
   await page.mouse.dblclick(rightEdge.x, rightEdge.y);
+  expect(bodies).toHaveLength(1);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(2);
   const loop = bodies[1]!.reinforcement![0]!.disks;
   // Inset path 4 x (20 - 2 x 3) = 56 mm at a 1.5 mm step.
@@ -121,6 +123,8 @@ test("Along edge lays a whole-loop strip at the inset, undoes in one step, and a
 
   await page.keyboard.press("Control+z");
   await expect(canvas).toHaveAttribute("data-reinforce-disks", "0");
+  expect(bodies).toHaveLength(2);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(3);
   expect(bodies[2]).not.toHaveProperty("reinforcement");
 
@@ -136,6 +140,8 @@ test("Along edge lays a whole-loop strip at the inset, undoes in one step, and a
   await expect(canvas).toHaveAttribute("data-edge-preview", "7");
   await page.mouse.down();
   await page.mouse.up();
+  expect(bodies).toHaveLength(3);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(4);
   const arc = bodies[3]!.reinforcement![0]!.disks;
   // 8 mm along one edge at a 1.5 mm step, both ends included.
@@ -171,12 +177,16 @@ test("Shift+click in Brush mode paints a straight line from the last dab", async
   const start = toScreen(-6, -5);
   const end = toScreen(6, 5);
   await page.mouse.click(start.x, start.y);
+  expect(bodies).toHaveLength(1);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(2);
   expect(bodies[1]!.reinforcement![0]!.disks).toHaveLength(1);
 
   await page.keyboard.down("Shift");
   await page.mouse.click(end.x, end.y);
   await page.keyboard.up("Shift");
+  expect(bodies).toHaveLength(2);
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBe(3);
   const disks = bodies[2]!.reinforcement![0]!.disks;
   const first = disks[0]!.p;
@@ -209,6 +219,8 @@ test.describe("Along edge on a touch screen", () => {
     await page.touchscreen.tap(edge.x, edge.y);
     await expect(canvas).toHaveAttribute("data-edge-start", "1");
     await page.touchscreen.tap(edge.x, edge.y);
+    expect(bodies).toHaveLength(1);
+    await page.locator("#slice").click();
     await expect.poll(() => bodies.length).toBe(2);
     expect(bodies[1]!.reinforcement![0]!.disks).toHaveLength(38);
   });

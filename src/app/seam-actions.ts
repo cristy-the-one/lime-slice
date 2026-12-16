@@ -5,7 +5,6 @@ import { beginEdit, flushEdit } from "./history";
 import { syncPlateFromState } from "./plate-sync";
 import { touch } from "./settings";
 import { sourceFrame } from "../plate";
-import { markProjectDirty } from "../project-dirty";
 import { addSeamDisk, MAX_PAINT_DISKS, seamDiskFromHit, seamInMeshFrame, strokeTakes, type SeamDisk } from "../seam-paint";
 import type { BrushHooks } from "../prepare-view";
 import { pushToast } from "../ui/toasts";
@@ -20,13 +19,11 @@ export function drawSeam() {
 
 function painted() {
   syncPlateFromState();
-  markProjectDirty();
   drawSeam();
-  if (state.result) void fx.runSlice(false);
-  else touch();
+  touch();
 }
 
-/** One drag of the brush: one undo step, then one slice. */
+/** One brush drag makes one undo step. */
 export function seamStroke(radius: number): BrushHooks {
   const before = state.seamPaint;
   let last: SeamDisk | undefined;

@@ -1,7 +1,7 @@
 import { fx } from "./fx";
 import { sheetPartNote } from "../model-sheet";
 import { state, session, worker, cachedRecipes, type ParetoPoint, type SliceResponse } from "./state";
-import { autoSliceAllowed, autoSliceDeferred, meshKeyHex, partFrameKey, quietRefresh, recipeKey, type SliceAction, sliceAction, sliceBusyLabel, sliceErrorRetryable, storesReply, FORCE_LABEL } from "../slice-action";
+import { autoSliceAllowed, autoSliceDeferred, meshKeyHex, partFrameKey, recipeKey, type SliceAction, sliceAction, sliceBusyLabel, sliceErrorRetryable, storesReply, FORCE_LABEL } from "../slice-action";
 import { currentPlacement, livePlate, meshBase64, meshBytes, fail, isTauri, objectBase64, objectFingerprint, objectPlacement, slicedKey, withMeshData } from "./files";
 import { MeshRefs, sendWithMeshes, unknownMeshRef, type MeshFields, type SentMesh } from "../mesh-refs";
 import { adoptPatch, dropEarly, paintStatus, previewBase, showEarly } from "./viewer";
@@ -111,58 +111,77 @@ export function paintForceButton(button: HTMLButtonElement) {
   button.setAttribute("aria-label", FORCE_LABEL);
 }
 
-function quietEligible(): boolean {
-  if (!state.mesh || nothingPrints(state.plate.objects)) return false;
-  const request = payload();
-  const fingerprint = meshFingerprint();
-  return quietRefresh({
-    stale: stale(),
-    cached: cachedRecipes.has(recipeKey(request, fingerprint)),
-    sameFrame: session.slicedFrame === partFrameKey(request, fingerprint),
+// Keep only the intent. The request (including the latest meshes and placements) is built once, at idle.
+const AUTO_IDLE_MS = 2_000;
+let autoPending = false;
+let autoJob: number | undefined;
+let timer: number | undefined;
+let idle: number | undefined;
+const heldPointers = new Set<number>();
+
+function clearAutoWait() {
+  window.clearTimeout(timer);
+  if (idle !== undefined) window.cancelIdleCallback(idle);
+  timer = idle = undefined;
+}
+
+function autoBlocked() {
+  return !state.autoSlice || autoSliceDeferred(state.stage) || document.hidden || session.bridgeBusy;
+}
+
+/** An edit replaces the previous pending refresh, even if a slice is still in flight. */
+export function scheduleAuto() {
+  autoPending = state.autoSlice && !!state.mesh;
+  syncAuto();
+}
+
+/** Recheck both when activity changes and when the browser actually offers idle time. */
+export function syncAuto() {
+  clearAutoWait();
+  if (autoBlocked()) {
+    // Leaving Preview or resuming MCP work must never cancel an explicit slice or export.
+    if (autoJob === session.job && state.busy) {
+      cancelSlice();
+      autoPending = state.autoSlice && !!state.mesh;
+    }
+    return;
+  }
+  if (!autoPending) return;
+  timer = window.setTimeout(() => {
+    timer = undefined;
+    if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(sliceWhenIdle);
+    else sliceWhenIdle();
+  }, AUTO_IDLE_MS);
+}
+
+function sliceWhenIdle() {
+  idle = undefined;
+  if (!autoPending || autoBlocked()) return;
+  if (state.busy || state.poseHud || heldPointers.size || session.projectRestoring) {
+    syncAuto();
+    return;
+  }
+  autoPending = false;
+  if (!state.mesh || nothingPrints(state.plate.objects) || (state.result && !stale())) return;
+  if (!autoSliceAllowed({ lastSliceMs: state.result?.coreMs ?? null, triangles: Math.max(0, (state.mesh.bytes.byteLength - 84) / 50) })) return;
+  void runSlice(false, true);
+}
+
+export function watchAutoSlice() {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) heldPointers.clear();
+    syncAuto();
   });
-}
-
-/** The stale result is refreshing by itself: waiting out the pause, or its request is in flight. */
-export function quietRefreshing(): boolean {
-  return quietEligible() && (state.busy || session.quietTried !== settingsHash());
-}
-
-function runQuiet() {
-  if (state.busy || !quietEligible()) return;
-  session.quietTried = settingsHash();
-  void runSlice();
-}
-
-/** A change re-slices by itself: auto-slice is on and the plate has been quick to slice. */
-function autoSliceApplies(): boolean {
-  if (!state.mesh || !state.autoSlice || nothingPrints(state.plate.objects)) return false;
-  return autoSliceAllowed({ lastSliceMs: state.result?.coreMs ?? null, triangles: Math.max(0, (state.mesh.bytes.byteLength - 84) / 50) });
-}
-
-/** A pause that ends inside the Model tab leaves its slice for the moment the user leaves the tab. */
-function unlessModeling(run: () => void): () => void {
-  return () => {
-    if (autoSliceDeferred(state.stage)) session.autoDeferred = true;
-    else run();
-  };
-}
-
-/** `waitMs` is the pause before an automatic slice; a change made during a slice passes 0. */
-export function scheduleAuto(waitMs = 300) {
-  window.clearTimeout(session.autoTimer);
-  if (autoSliceDeferred(state.stage)) {
-    session.autoDeferred = true;
-    return;
+  // A long drag, typing and scrubbing should not leave a timer running between edits.
+  const active = () => { if (autoPending) syncAuto(); };
+  document.addEventListener("pointerdown", (event) => { heldPointers.add(event.pointerId); active(); }, true);
+  const release = (event: PointerEvent) => { heldPointers.delete(event.pointerId); active(); };
+  document.addEventListener("pointerup", release, true);
+  document.addEventListener("pointercancel", release, true);
+  window.addEventListener("blur", () => { heldPointers.clear(); active(); });
+  for (const event of ["keydown", "input", "wheel"]) {
+    document.addEventListener(event, active, { capture: true, passive: true });
   }
-  if (!state.mesh || state.busy) return;
-  if (quietEligible() && session.quietTried !== settingsHash()) {
-    // A gizmo drag refreshes once, at drag end.
-    if (!state.poseHud) session.autoTimer = window.setTimeout(unlessModeling(runQuiet), 200);
-    return;
-  }
-  if (!autoSliceApplies()) return;
-  if (waitMs === 0) void runSlice();
-  else session.autoTimer = window.setTimeout(unlessModeling(() => void runSlice()), waitMs);
 }
 
 export function payload() {
@@ -305,9 +324,11 @@ function attachMeshes(req: Record<string, unknown>, named: MeshRefs | null): { b
 }
 
 /** `force` plans again even when this recipe is already cached. */
-export async function runSlice(force = false) {
+export async function runSlice(force = false, automatic = false) {
   // A slice asked for inside Model slices the solid on screen.
   fx.commitModel?.();
+  clearAutoWait();
+  autoPending = false;
   if (nothingPrints(state.plate.objects)) {
     state.error = NOTHING_PRINTS;
     renderChrome();
@@ -333,11 +354,8 @@ export async function runSlice(force = false) {
     return;
   }
   const id = ++session.job;
+  autoJob = automatic ? id : undefined;
   const hash = settingsHash();
-  // This slice is the refresh a pending pause was waiting for: without this, a quiet refresh timed
-  // before a Slice click fires after it lands and sends the same request again.
-  window.clearTimeout(session.autoTimer);
-  session.quietTried = hash;
   const sentPose = currentPlacement()?.pose;
   const sentSource = state.sourcePos;
   const slicedBed: SlicedBed = {
@@ -356,6 +374,8 @@ export async function runSlice(force = false) {
   const frame = `${session.meshEpoch}:${state.partScale}`;
   const request: Record<string, unknown> = { ...payload(), reslice: action.reslice };
   const partFrame = partFrameKey(request, meshFingerprint());
+  // Loading a cached reply should never start a second plan outside the idle scheduler.
+  request.warmCache = false;
   const base = previewBase();
   if (base) request.previewBase = base.token;
   // With a preview on screen, the engine draws this slice's toolpaths before ordering them.
@@ -474,12 +494,13 @@ export async function runSlice(force = false) {
     if (!landed) dropEarly(id);
     else if (session.earlyShown === id) session.earlyShown = 0;
     if (id === session.job) {
+      autoJob = undefined;
       state.busy = false;
       state.progress = 0;
       renderChrome();
       fx.draw();
       session.supportUi?.landed(landed);
-      if (landed && stale()) scheduleAuto(0);
+      if (landed && stale()) scheduleAuto();
     }
   }
 }
@@ -635,6 +656,9 @@ export function dropWorkerMesh() {
 }
 
 export function cancelSlice() {
+  clearAutoWait();
+  autoPending = false;
+  autoJob = undefined;
   const http = activeHttp && activeHttp.uiId === session.job ? activeHttp : null;
   http?.stop();
   worker.postMessage({ id: session.job, cancel: true });
@@ -842,4 +866,4 @@ export async function runRetractCal() {
   }
 }
 
-Object.assign(fx, { lineWidth, meshFingerprint, currentRecipeKey, currentSliceAction, setButtonLabel, paintSliceButton, paintForceButton, quietRefreshing, scheduleAuto, payload, printer, runSlice, layerNear, postSlice, parseInWorker, cancelSlice, runPaCal, runFlowCal, runTempCal, runRetractCal, applyPareto, runPareto });
+Object.assign(fx, { lineWidth, meshFingerprint, currentRecipeKey, currentSliceAction, setButtonLabel, paintSliceButton, paintForceButton, syncAuto, scheduleAuto, payload, printer, runSlice, layerNear, postSlice, parseInWorker, cancelSlice, runPaCal, runFlowCal, runTempCal, runRetractCal, applyPareto, runPareto });

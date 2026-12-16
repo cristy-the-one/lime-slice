@@ -2,7 +2,7 @@
  * Baking and probing an op before it is applied.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
-import { plainModelError } from "../../src/app/model-error.ts";
+import { plainModelError } from "../../src/modeling/model-error.ts";
 import { probeFromBody, probeKey } from "../../src/model-feasibility.ts";
 import { plateUp, readPartition, storedPartition } from "../partition.ts";
 import { formatMm } from "../../src/model-plane.ts";

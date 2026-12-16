@@ -18,7 +18,7 @@ import { solveSprings, springLaterSteps, springParamsOfTree } from "../../pose-s
 import { bearingParamsOfTree, solveBearings } from "../../pose-bearings.ts";
 import type { BearingParams } from "../../model-bearing.ts";
 import type { FrameBearing } from "../../pose-anim.ts";
-import { plainModelError } from "../model-error";
+import { plainModelError } from "../../modeling/model-error";
 import { post, restoreShared, treeCall } from "./engine";
 import { stepNames } from "../step-names.ts";
 import { exportSolid, saveStepFile } from "./export";

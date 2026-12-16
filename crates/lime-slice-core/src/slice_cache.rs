@@ -245,7 +245,7 @@ impl Shared {
 ///
 /// A new slice is returned first and written to `cache` afterwards, on a
 /// background thread, unless it only moves the request before it in X/Y.
-/// A reply loaded from `cache` is followed by a warm-up
+/// Unless the caller sends `"warmCache": false`, a reply loaded from `cache` is followed by a warm-up
 /// that plans it into the kept stages under `job`, so a move or a tweak after
 /// it reuses them as after a planned slice. Call `SliceCache::flush` to wait
 /// for both.
@@ -279,6 +279,13 @@ pub fn slice_payload_watched(
     park: impl FnOnce(GcodeText) -> String,
 ) -> Result<String, PayloadError> {
     let mut value: Value = serde_json::from_str(payload).map_err(|e| e.to_string())?;
+    // The interactive app schedules its own work. Serving a cached reply must not start
+    // a second, unrequested plan. This preference never changes the recipe on disk.
+    let warm_cache = value
+        .as_object_mut()
+        .and_then(|o| o.remove("warmCache"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     let reslice = value
         .as_object_mut()
         .and_then(|o| o.remove("reslice"))
@@ -356,7 +363,7 @@ pub fn slice_payload_watched(
     })
     .map_err(|e| e.to_string())?;
     text_sample.reply(wire.len() as u64);
-    if let Some((cache, _)) = cache.filter(|_| from_cache) {
+    if let Some((cache, _)) = cache.filter(|_| from_cache && warm_cache) {
         cache.warm_later(req, job);
     }
     Ok(wire)

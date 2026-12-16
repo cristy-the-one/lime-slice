@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { placementOthers } from "../../src/recipe/place-scope.ts";
-import { plainModelError } from "../../src/app/model-error.ts";
+import { plainModelError } from "../../src/modeling/model-error.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 import { evaluateMember, memberFields, memberPose, samePose } from "../../src/assembly.ts";
 import { applyPose, IDENTITY_POSE, posedBounds, relativePose, seatLift, thenPose } from "../../src/model-space.ts";

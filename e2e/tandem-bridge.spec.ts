@@ -8,6 +8,7 @@
  *   held back and needed a reload. Now MCP's shape and history apply live, as one named undo step, every time.
  */
 import { expect, test, type Page } from "@playwright/test";
+import { autoSliceOnState, ORIGIN } from "../playwright.config";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -40,6 +41,7 @@ async function openWithBridge(page: Page, slice?: string) {
     let next = 1;
     w.__receipts = [];
     w.__contexts = [];
+    w.__slices = [];
     w.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
       transformCallback(callback: (value: unknown) => void) {
@@ -63,7 +65,10 @@ async function openWithBridge(page: Page, slice?: string) {
         if (cmd === "bridge_receipt") (w.__receipts as unknown[]).push(args);
         else if (cmd === "bridge_human_context") (w.__contexts as unknown[]).push(args.context);
         else if (cmd === "take_launch_file") return Promise.resolve(null);
-        else if (cmd === "slice_model" && reply) return Promise.resolve(reply);
+        else if (cmd === "slice_model" && reply) {
+          (w.__slices as unknown[]).push(JSON.parse(args.payload as string));
+          return Promise.resolve(reply);
+        }
         else if (cmd !== "bridge_ready") return Promise.reject(new Error(`No ${cmd} in this test.`));
         return Promise.resolve(null);
       },
@@ -96,6 +101,110 @@ function tandemWarnings(page: Page): string[] {
   });
   return said;
 }
+
+const requests = (page: Page) => page.evaluate(() => (window as unknown as { __slices: { pose: { translation: number[] } }[] }).__slices);
+async function moveBox(page: Page, seq: number, x: number, scalePercent = 100) {
+  await emit(page, { tool: seq === 1 ? "plate_sync" : "object_place", session: "s1", seq, ok: true, objectId: "obj_1",
+    plate: [{ ...row("obj_1", "Box", x), scalePercent }], meshes });
+  expect((await receipt(page, seq)).outcome).toBe("applied");
+}
+
+test.describe("automatic slicing with Tandem", () => {
+  test.use({ storageState: autoSliceOnState(ORIGIN) });
+
+  test("Preview waits for all MCP calls and the last edit, then slices the final placement once", async ({ page }) => {
+    await openWithBridge(page, sliceReply);
+    await moveBox(page, 1, 0);
+    const activity = (id: string, phase: string) => emit(page, { activity: { id, phase, tool: "model_build" } });
+    await activity("first", "start");
+    await page.locator("#tabPreview").click();
+    await activity("second", "start");
+    await moveBox(page, 2, 4, 110);
+    await activity("first", "end");
+    // Longer than the idle delay. One MCP call is still active.
+    await page.waitForTimeout(2300);
+    expect(await requests(page)).toHaveLength(0);
+    await activity("second", "end");
+    await page.waitForTimeout(1100);
+    await moveBox(page, 3, 10);
+    await page.waitForTimeout(1100);
+    expect(await requests(page)).toHaveLength(0);
+    await moveBox(page, 4, 15);
+    // A read between edits is still MCP activity, even without a plate snapshot.
+    await page.waitForTimeout(1100);
+    await emit(page, { tool: "plate_list", session: "s1", seq: 5, ok: true });
+    await page.waitForTimeout(1100);
+    expect(await requests(page)).toHaveLength(0);
+    await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
+    const calls = await requests(page);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toHaveProperty("warmCache", false);
+    expect(calls[0]!.pose.translation[0]).toBeCloseTo(125);
+  });
+
+  test("a quiet timer alone cannot slice and new MCP activity cancels the pending idle callback", async ({ page }) => {
+    await openWithBridge(page, sliceReply);
+    await moveBox(page, 1, 0);
+    await page.locator("#tabPreview").click();
+    // Withhold browser idle time until another tool takes over. Allow timed prefetch callbacks through.
+    await page.evaluate(() => {
+      const request = window.requestIdleCallback;
+      const cancel = window.cancelIdleCallback;
+      window.requestIdleCallback = (callback, options) => {
+        if (options?.timeout !== undefined) return request.call(window, callback, options);
+        document.body.dataset.waitingForIdle = "yes";
+        return -1;
+      };
+      window.cancelIdleCallback = (handle) => {
+        if (handle !== -1) return cancel.call(window, handle);
+        window.requestIdleCallback = request;
+        window.cancelIdleCallback = cancel;
+        document.body.dataset.waitingForIdle = "cancelled";
+      };
+    });
+    await expect(page.locator("body")).toHaveAttribute("data-waiting-for-idle", "yes");
+    expect(await requests(page)).toHaveLength(0);
+    await emit(page, { activity: { id: "moving", phase: "start", tool: "object_place" } });
+    await expect(page.locator("body")).toHaveAttribute("data-waiting-for-idle", "cancelled");
+    await moveBox(page, 2, 9);
+    await emit(page, { activity: { id: "moving", phase: "end", tool: "object_place" } });
+    await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
+    const calls = await requests(page);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.pose.translation[0]).toBeCloseTo(119);
+  });
+
+  test("a hidden Preview defers work and an explicit Slice consumes the pending refresh", async ({ page }) => {
+    await openWithBridge(page, sliceReply);
+    await moveBox(page, 1, 0);
+    await page.locator("#tabPreview").click();
+    const hide = (hidden: boolean) => page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+    await hide(true);
+    await moveBox(page, 2, 7);
+    await page.waitForTimeout(2300);
+    expect(await requests(page)).toHaveLength(0);
+    await hide(false);
+    await page.locator("#slice").click();
+    await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
+    await page.waitForTimeout(2300);
+    expect(await requests(page)).toHaveLength(1);
+  });
+});
+
+test("Auto-slice off also defers MCP placement changes in Preview", async ({ page }) => {
+  await openWithBridge(page, sliceReply);
+  await moveBox(page, 1, 0);
+  await page.locator("#slice").click();
+  await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
+  await page.locator("#tabPreview").click();
+  await moveBox(page, 2, 12);
+  await expect(page.locator("#staleChip")).toContainText("Out of date");
+  await page.waitForTimeout(2300);
+  expect(await requests(page)).toHaveLength(1);
+});
 
 test("a 66-part LQFP reaches the window with every Tandem receipt applied", async ({ page }) => {
   const packets = JSON.parse(execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "e2e/tandem-lqfp.ts"], {
@@ -433,7 +542,7 @@ for (const stage of ["model", "pose", "prepare", "preview", "gcode"] as const) {
       // Preview and G-code: the slice on screen is marked out of date, nothing else.
       await expect(page.locator(stage === "preview" ? "#previewBody" : "#tabGcode")).toBeVisible();
       await expect(page.locator("#export")).toHaveAttribute("data-slice", "first");
-      if (stage === "preview") await expect(page.locator("#staleChip")).toBeVisible();
+      await expect(page.locator("#staleChip")).toBeVisible();
     }
     expect((await context(page)).humanChanges).toEqual([]);
     expect(warnings).toEqual([]);

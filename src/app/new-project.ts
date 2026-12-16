@@ -9,9 +9,8 @@ import { clearEdits } from "../support-edit-list.ts";
 import { applyActivePrinter, launchSettingsLevel } from "./machine-actions.ts";
 import { beginModelVisit, clearEditHistory } from "./history.ts";
 import { modelApi } from "./workspaces.ts";
-import { forgetSavedThumbnail, saveCurrentProject } from "./project-io.ts";
+import { forgetSavedThumbnail, saveCurrentProject } from "./project-files.ts";
 import { setProjectTitle } from "./project-title.ts";
-import { resetBridgeMirror } from "./bridge-mount.ts";
 import { cancelSlice, dropWorkerMesh } from "./slice-run.ts";
 import { renderChrome } from "./settings.ts";
 import { setSettingsLevel } from "../ui/settings-panel.ts";
@@ -86,9 +85,7 @@ export function blankProject() {
   cancelSlice();
   dropWorkerMesh();
   stopPlay();
-  window.clearTimeout(session.autoTimer);
   window.clearTimeout(session.stepTimer);
-  session.autoDeferred = false;
   session.askSlice = false;
   session.paintUi?.stop();
   session.seamUi?.stop();
@@ -163,7 +160,6 @@ export function blankProject() {
   session.chosenZ = null;
   session.shownRecipe = null;
   session.slicedFrame = null;
-  session.quietTried = "";
   session.slicedEdits = [];
   session.slicedPaint = [];
   session.slicedBed = null;
@@ -179,7 +175,7 @@ export function blankProject() {
   clearEditHistory();
   if (stayInModel) beginModelVisit();
   forgetSavedThumbnail();
-  resetBridgeMirror();
+  fx.resetBridgeMirror?.();
   setProjectTitle(null);
   markProjectClean();
   const rail = document.querySelector<HTMLElement>("#toolRail");

@@ -32,7 +32,7 @@ import { seatedSpringMesh } from "../pose-springs.ts";
 import { freshAssemblyId, type Assembly } from "../assembly.ts";
 import { typedView } from "../modeling/typed-view.ts";
 import { cutPlanes, MAX_SECTION_POINTS, pointsIn } from "../modeling/sections.ts";
-import { plainModelError } from "../app/model-error.ts";
+import { plainModelError } from "../modeling/model-error.ts";
 import { dataMissingInApp } from "./plugin-data.ts";
 import { FOOTPRINT_FILE_IN_APP, FOOTPRINT_NONE, embeddedFootprint, footprintSource, padsFootprint } from "./footprint.ts";
 import { probeKey } from "../model-feasibility.ts";

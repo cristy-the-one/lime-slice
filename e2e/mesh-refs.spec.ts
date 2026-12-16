@@ -60,10 +60,13 @@ async function load(page: Page, file: string) {
   await expect(page.locator("#objectList .obj").first()).toBeVisible({ timeout: 30_000 });
 }
 
+/** Move the part, then ask for the slice: with Auto-slice off a move waits for Slice. */
 async function moveX(page: Page, by: number) {
   const field = page.locator("#placeX");
   await field.fill(String(Number(await field.inputValue()) + by));
   await field.press("Tab");
+  await expect(page.locator("#export")).toHaveAttribute("data-slice", "first");
+  await page.locator("#slice").click();
   await expect(page.locator("#export")).toHaveAttribute("data-slice", "current", { timeout: SLICE_MS });
 }
 

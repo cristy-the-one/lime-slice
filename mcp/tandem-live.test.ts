@@ -26,6 +26,8 @@ delete process.env.LIME_MCP_BRIDGE_FILE;
 /** How the stand-in window answers the next snapshot: a receipt after `delayMs`, or none. */
 let answer: { outcome: string; delayMs: number; replaced?: unknown[]; reason?: string } | null = { outcome: "applied", delayMs: 20 };
 const receipts: Record<string, unknown>[] = [];
+let stage = "prepare";
+const activity: { id: string; phase: string; tool?: string }[] = [];
 const window: Server = createServer((request, response) => {
   response.setHeader("x-lime-bridge-instance", "test-window");
   response.setHeader("x-lime-bridge-features", "open tandem-context tandem-receipts");
@@ -34,7 +36,8 @@ const window: Server = createServer((request, response) => {
     return;
   }
   if (request.method === "GET") {
-    response.end(request.url === "/tandem-receipts" ? JSON.stringify(receipts) : request.url === "/tandem-context" ? "null" : "ok");
+    const human = { stage, selected: "Box", gesture: false, editing: false };
+    response.end(request.url === "/tandem-receipts" ? JSON.stringify(receipts) : request.url === "/tandem-context" ? JSON.stringify(human) : "ok");
     return;
   }
   const chunks: Buffer[] = [];
@@ -42,6 +45,7 @@ const window: Server = createServer((request, response) => {
   request.on("end", () => {
     response.writeHead(204).end();
     const body = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+    if (body.activity) activity.push(body.activity as typeof activity[number]);
     const now = answer;
     if (!now || typeof body.seq !== "number" || !Array.isArray(body.plate)) return;
     setTimeout(() => receipts.push({ session: body.session, seq: body.seq, outcome: now.outcome, ...(now.replaced ? { replaced: now.replaced } : {}), ...(now.reason ? { reason: now.reason } : {}) }), now.delayMs);
@@ -108,6 +112,31 @@ assert.deepEqual((next.tandemEarlier as { seq: number; status: string }[]).map((
 assert.equal(session.tandemPending.length, 0);
 const info = await session.call("session_info", {});
 assert.equal((info.tandem as { bridge: string }).bridge, "connected");
+
+// Explicit work runs in every view. Preview needs its activity notifications to avoid competing for the engine.
+await mirror({ test: "drain" });
+for (stage of ["prepare", "model", "pose", "gcode", "preview"]) {
+  const context = (await session.call("session_info", {})).tandem as { human: { stage: string } };
+  assert.equal(context.human.stage, stage);
+  activity.length = 0;
+  const started = await session.call("slice_start", { scope: "object" });
+  assert.equal(started.ok, true, stage);
+  await mirror({ test: "drain" });
+  assert.deepEqual(activity.map((row) => row.phase), ["start"], "the engine is still running between calls");
+  const done = await session.call("slice_wait", { job: started.job });
+  assert.equal(done.ok, true, stage);
+  await mirror({ test: "drain" });
+  const starts = activity.filter((row) => row.phase === "start");
+  assert.deepEqual(starts.map((row) => row.tool), ["slice_start", "slice_wait"]);
+  const ended = activity.filter((row) => row.phase === "end").map((row) => row.id);
+  assert.deepEqual(ended.sort(), starts.map((row) => row.id).sort());
+}
+activity.length = 0;
+const cancelled = await session.call("slice_start", { scope: "plate" });
+assert.equal((await session.call("slice_cancel", { job: cancelled.job })).ok, true);
+await mirror({ test: "drain" });
+assert.deepEqual(activity.map((row) => row.phase), ["start", "end"]);
+assert.equal(activity[0]!.id, activity[1]!.id);
 
 // --- Section 3: the window went away. The snapshot is no-bridge at once, never pending forever.
 await new Promise<void>((resolve, reject) => window.close((error) => (error ? reject(error) : resolve())));

@@ -5,7 +5,7 @@
 import { writeFileSync } from "node:fs";
 import { stepNames } from "./step-name.ts";
 import { meshKeyHex } from "../../src/slice-action.ts";
-import { plainModelError } from "../../src/app/model-error.ts";
+import { plainModelError } from "../../src/modeling/model-error.ts";
 import { settleBy } from "../../src/mesh-place.ts";
 import { orientAfterOrigin, originTurnBetween } from "../../src/model-set-origin.ts";
 import { probeFromBody, probeKey, probeNote, type ProbedTool } from "../../src/model-feasibility.ts";

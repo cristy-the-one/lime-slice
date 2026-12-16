@@ -1,6 +1,6 @@
 /** Save and open a `.lime` project against the live session. */
 import { saveProjectText } from "../platform.ts";
-import { confirmDiscard, markProjectClean } from "../project-dirty.ts";
+import { markProjectClean } from "../project-dirty.ts";
 import { emptyOverrides, projectOverrides } from "../overrides.ts";
 import {
   assemblePlate,
@@ -122,8 +122,8 @@ export async function saveCurrentProject() {
   }
 }
 
+/** Read and open a project file. The caller has asked whether to discard unsaved work (`openProject` in project-files.ts). */
 export async function openProjectFile(file: File) {
-  if (!(await confirmDiscard())) return;
   const parsed = await readProjectText(await file.text());
   if (!parsed.ok) {
     pushToast(parsed.message, "error", { label: "Retry", run: openProjectPicker });
@@ -150,30 +150,6 @@ async function readProjectText(text: string): Promise<ProjectResult> {
 
 export function forgetSavedThumbnail() {
   keptThumb = undefined;
-}
-
-/** A file from File > Open, a launch argument, or the MCP bridge: a project, or a mesh that replaces the plate. */
-export async function openPickedFile(file: File) {
-  if (/\.lime$/i.test(file.name)) {
-    await openProjectFile(file);
-    return;
-  }
-  await adoptBytes(file.name, await file.arrayBuffer());
-}
-
-export function mountProjectFiles() {
-  document.querySelector("#projectFile")?.addEventListener("change", (ev) => {
-    const input = ev.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
-    void openProjectFile(file);
-  });
-  window.addEventListener("beforeunload", (ev) => {
-    if (!session.projectDirty) return;
-    ev.preventDefault();
-    ev.returnValue = "";
-  });
 }
 
 /** A project saved before fan settings opens with the active filament's fan. */
