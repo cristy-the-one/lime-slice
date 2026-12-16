@@ -475,36 +475,49 @@ fn bridged_runs(mm: &[f64], held: &[bool], closed: bool, anchor: f64) -> Vec<boo
 
 /// The layers with the most unheld bead, most first.
 fn worst_layers(bad: &[Unheld], layers: &[HoldLayer], rule: &HoldRule) -> Vec<HoldLayerSum> {
-    let mut sums: Vec<HoldLayerSum> = Vec::new();
-    let mut kinds: Vec<Vec<(PathKind, f64)>> = Vec::new();
-    for b in bad {
-        if sums.last().is_none_or(|s| s.layer != layers[b.li].index) {
-            sums.push(HoldLayerSum {
-                layer: layers[b.li].index,
-                at: rule.plate(b.x, b.y, layers[b.li].z),
-                ..HoldLayerSum::default()
-            });
-            kinds.push(Vec::new());
-        }
-        let (sum, kind) = (sums.last_mut().unwrap(), kinds.last_mut().unwrap());
-        sum.mm += b.mm;
-        if b.bridged {
-            sum.bridged_mm += b.mm;
-        }
-        match kind.iter_mut().find(|k| k.0 == b.kind) {
-            Some(k) => k.1 += b.mm,
-            None => kind.push((b.kind, b.mm)),
-        }
+    // Samples arrive in layer order. Only the five reported layers need
+    // a breakdown by bead kind and a position in the plate frame.
+    type Row<'a> = (f64, usize, &'a [Unheld]);
+    let mut rows: Vec<Row> = bad
+        .chunk_by(|a, b| a.li == b.li)
+        .map(|row| {
+            let mm = row.iter().map(|b| b.mm).sum::<f64>();
+            (mm, layers[row[0].li].index, row)
+        })
+        .collect();
+    let rank = |a: &Row, b: &Row| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1));
+    if rows.len() > HOLD_LAYERS_KEPT {
+        rows.select_nth_unstable_by(HOLD_LAYERS_KEPT, rank);
+        rows.truncate(HOLD_LAYERS_KEPT);
     }
-    for (sum, kind) in sums.iter_mut().zip(&kinds) {
-        sum.kind = kind
-            .iter()
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map_or("", |k| k.0.as_str());
-    }
-    sums.sort_by(|a, b| b.mm.total_cmp(&a.mm).then(a.layer.cmp(&b.layer)));
-    sums.truncate(HOLD_LAYERS_KEPT);
-    sums
+    rows.sort_unstable_by(rank);
+    let mut kinds: Vec<(PathKind, f64)> = Vec::new();
+    rows.into_iter()
+        .map(|(mm, layer, row)| {
+            let first = &row[0];
+            let mut bridged_mm = 0.0;
+            kinds.clear();
+            for b in row {
+                if b.bridged {
+                    bridged_mm += b.mm;
+                }
+                match kinds.iter_mut().find(|k| k.0 == b.kind) {
+                    Some(k) => k.1 += b.mm,
+                    None => kinds.push((b.kind, b.mm)),
+                }
+            }
+            HoldLayerSum {
+                layer,
+                at: rule.plate(first.x, first.y, layers[first.li].z),
+                mm,
+                bridged_mm,
+                kind: kinds
+                    .iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map_or("", |k| k.0.as_str()),
+            }
+        })
+        .collect()
 }
 
 /// The check on a plate's emitted layers. Later belt copies repeat the
@@ -1701,6 +1714,16 @@ mod tests {
         );
         assert!(hold.unheld_mm > 2.0, "{hold:?}");
         assert_eq!(hold.bridged_mm, 0.0, "{hold:?}");
+    }
+
+    #[test]
+    fn equally_unheld_layers_keep_the_earliest_five() {
+        let stack: Vec<_> = (0..12)
+            .map(|i| vec![(PathKind::Outer, line(5.0 * i as f64))])
+            .collect();
+        let hold = check(&stack, false);
+        let ids: Vec<_> = hold.worst_layers.iter().map(|row| row.layer).collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5]);
     }
 
     #[test]

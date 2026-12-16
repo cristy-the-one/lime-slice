@@ -124,9 +124,13 @@ pub(crate) fn belt_feet(
         let step = floor.fall(bands[j].height);
         let y_below = floor.y_max(bands[j - 1].z);
         for d in &stood[j].disks {
-            let landed = d.xy[1] + step - d.r > y_below && !below.iter().any(|b| b.node == d.node);
             let y = d.xy[1] + fall;
-            if landed && d.r < spread && meets(y, spread) {
+            // Stood disks keep the walk's ascending node order.
+            if d.r < spread
+                && meets(y, spread)
+                && d.xy[1] + step - d.r > y_below
+                && below.binary_search_by_key(&d.node, |b| b.node).is_err()
+            {
                 feet.push(Foot {
                     xy: [d.xy[0], y],
                     r: d.r,
@@ -205,6 +209,30 @@ mod tests {
             }
         }
         (min_r, max_r)
+    }
+
+    #[test]
+    fn a_spread_foot_continues_down_only_when_its_node_is_absent_below() {
+        let bands = [0, 1].map(|index| LayerBand {
+            index,
+            z: (index + 1) as f64 * 0.2,
+            height: 0.2,
+        });
+        let layer = |ids: &[u32], y| SupportLayer {
+            disks: ids
+                .iter()
+                .map(|&id| Disk {
+                    node: NodeId(id),
+                    xy: [id as f64, y],
+                    r: 0.1,
+                })
+                .collect(),
+            ..SupportLayer::default()
+        };
+        let stood = [layer(&[1, 3, 5], 0.0), layer(&[1, 2, 3, 4, 5], 0.2)];
+        let feet = belt_feet(&stood, &bands, FloorPlane::new(1.0, 0.0, 0.0), 0, 0.5);
+        let ids: Vec<_> = feet.iter().map(|foot| foot.node.0).collect();
+        assert_eq!(ids, [1, 3, 5, 2, 4]);
     }
 
     #[test]

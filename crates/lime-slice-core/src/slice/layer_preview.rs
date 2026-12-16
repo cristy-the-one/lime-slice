@@ -27,12 +27,15 @@ pub(super) fn preview(
     layer_slow: &[f64],
     tilt: Option<&patch::BeltTilt>,
 ) -> (Vec<PreviewLayer>, Option<String>, Option<PreviewPatch>) {
-    let Some(kept) = kept else {
+    let whole = || {
         let mut layers = preview_of(planned, profile, blends, layer_seconds, layer_slow);
         if let Some(tilt) = tilt {
             tilt_preview(&mut layers, planned, tilt);
         }
-        return (layers, None, None);
+        layers
+    };
+    let Some(kept) = kept else {
+        return (whole(), None, None);
     };
     let mut emitted = 0;
     let mut slow = Vec::with_capacity(planned.len());
@@ -56,7 +59,7 @@ pub(super) fn preview(
             && shown.belt == kept.belt
             && shown.sequential == kept.sequential
     });
-    let (mut layers, mut patched) = match base {
+    let (layers, patched) = match base {
         Some((joined, shown)) => {
             let shown_blends: Vec<&BlendMode> = shown.blends.iter().collect();
             let restyled: Vec<bool> = (0..blends.len())
@@ -70,21 +73,25 @@ pub(super) fn preview(
             let changed = planned
                 .par_iter()
                 .enumerate()
-                .filter_map(|(i, layer)| {
+                .filter_map(|(i, plate)| {
                     let now = seconds[i]?;
                     let was = joined.get(i);
                     let held = was.is_some() && shown.seconds.get(i).is_some_and(Option::is_some);
-                    let same = was.is_some_and(|w| w.same(layer))
-                        && layer.runs.iter().all(|r| !restyled[r.object as usize]);
+                    let same = was.is_some_and(|w| w.same(plate))
+                        && plate.runs.iter().all(|r| !restyled[r.object as usize]);
                     if held && same {
                         return None;
                     }
-                    let layer = preview_layer(layer, profile, blends, now, slow[i]);
+                    let layer = preview_layer(plate, profile, blends, now, slow[i]);
                     let was = match was.filter(|_| held) {
                         Some(was) => preview_layer(was, profile, &shown_blends, 0.0, 1.0).paths,
                         None => Vec::new(),
                     };
-                    Some(patch::diff_layer(&was, layer))
+                    let mut changed = patch::diff_layer(&was, layer);
+                    if let Some(tilt) = tilt {
+                        tilt_layer(&mut changed.layer, plate, tilt);
+                    }
+                    Some(changed)
                 })
                 .collect();
             let patch = PreviewPatch {
@@ -113,22 +120,8 @@ pub(super) fn preview(
             };
             (Vec::new(), Some(patch))
         }
-        None => (
-            preview_of(planned, profile, blends, layer_seconds, layer_slow),
-            None,
-        ),
+        None => (whole(), None),
     };
-    if let Some(tilt) = tilt {
-        if let Some(patch) = patched.as_mut() {
-            for changed in &mut patch.changed {
-                if let Some(plate) = planned.iter().find(|l| l.index == changed.layer.index) {
-                    tilt_layer(&mut changed.layer, plate, tilt);
-                }
-            }
-        } else {
-            tilt_preview(&mut layers, planned, tilt);
-        }
-    }
     kept::show(
         planned,
         patch::Shown {

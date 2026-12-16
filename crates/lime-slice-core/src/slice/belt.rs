@@ -355,7 +355,7 @@ pub(super) fn tilt_preview(
     planned: &[PlateLayer],
     tilt: &patch::BeltTilt,
 ) {
-    let printed: Vec<&PlateLayer> = planned.iter().filter(|layer| !layer.is_empty()).collect();
+    let printed = planned.iter().filter(|layer| !layer.is_empty());
     for (view, layer) in preview.iter_mut().zip(printed) {
         tilt_layer(view, layer, tilt);
     }
@@ -379,21 +379,13 @@ pub(super) fn tilt_layer(view: &mut PreviewLayer, layer: &PlateLayer, tilt: &pat
             .flatten()
             .unwrap_or([0.0, 0.0]);
         let shift = -tilt.belt.direction * layer.belt_shift;
-        let mut pts = Vec::with_capacity(path.pts.len());
-        let mut zs = Vec::with_capacity(path.pts.len());
-        for (i, pt) in path.pts.iter().enumerate() {
-            let slice_z = path
-                .zs
-                .get(i)
-                .copied()
-                .filter(|z| z.is_finite())
-                .unwrap_or(layer.z);
+        path.zs.resize(path.pts.len(), f64::NAN);
+        for (pt, z) in path.pts.iter_mut().zip(&mut path.zs) {
+            let slice_z = if z.is_finite() { *z } else { layer.z };
             let lab = tilt.belt.frame.lab(pt[0], pt[1], slice_z);
-            pts.push([lab[0] - dx, lab[1] - dy + shift]);
-            zs.push(lab[2]);
+            *pt = [lab[0] - dx, lab[1] - dy + shift];
+            *z = lab[2];
         }
-        path.pts = pts;
-        path.zs = zs;
     }
     view.z = tilt.belt.position(layer.z, layer.belt_shift);
 }

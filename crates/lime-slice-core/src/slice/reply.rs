@@ -159,24 +159,23 @@ pub(super) fn sliced_beads(
     flow: f64,
     frame: [[f64; 4]; 4],
 ) -> SlicedBeads {
-    let beads = crate::gcode::emitted_beads(layers, offsets, flow).collect::<Vec<_>>();
-    let mut rows: Vec<BeadLayer> = Vec::new();
-    for (k, bead) in beads.iter().enumerate() {
-        match rows.last_mut() {
-            Some(row) if row.index == bead.layer => row.bead_count += 1,
-            _ => {
-                let layer = layers
-                    .iter()
-                    .find(|l| l.index == bead.layer)
-                    .expect("a bead's layer is emitted");
-                rows.push(BeadLayer {
-                    index: layer.index,
-                    z_mm: layer.z,
-                    height_mm: layer.height,
-                    bead_start: k,
-                    bead_count: 1,
-                });
-            }
+    let mut beads = Vec::new();
+    let mut rows = Vec::with_capacity(layers.len());
+    for layer in layers {
+        let start = beads.len();
+        beads.extend(crate::gcode::emitted_beads(
+            std::slice::from_ref(layer),
+            offsets,
+            flow,
+        ));
+        if beads.len() > start {
+            rows.push(BeadLayer {
+                index: layer.index,
+                z_mm: layer.z,
+                height_mm: layer.height,
+                bead_start: start,
+                bead_count: beads.len() - start,
+            });
         }
     }
     let layer_normal = [frame[0][2], frame[1][2], frame[2][2]];
