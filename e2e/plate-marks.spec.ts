@@ -81,6 +81,8 @@ test("a row states seam and walls, and a plain row stays one size line", async (
   expect(hit, "the brush meets the cube").not.toBe("");
   await expect(page.locator(".obj-marks")).toHaveText("seam · walls 4");
   await page.screenshot({ path: path.join(shots, "after-marks.png") });
+  // A stroke waits for Slice, as every Prepare change does with Auto-slice off.
+  await page.locator("#slice").click();
   await expect.poll(() => bodies.length).toBeGreaterThan(1);
   const sent = bodies.at(-1)!;
   expect(sent).not.toHaveProperty("marks");
