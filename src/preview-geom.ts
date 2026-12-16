@@ -1,6 +1,7 @@
 /** Compact point records for the 3D preview. Built off the main thread, expanded into beads by the shader. */
 
 import type { PathColumns } from "./preview-wire";
+import type { BeadLayout } from "./preview-draw";
 
 /** One preview layer as the engine sends it: paths in columns, not one object per point. */
 export interface WireLayer {
@@ -107,6 +108,8 @@ export interface PreviewChunk {
   /** Engine index of each layer, in order. */
   indices: number[];
   beads: PointRun;
+  /** Kind-grouped bead layout precomputed in the geometry worker when available. */
+  laid?: BeadLayout;
   travel: PointRun;
 }
 

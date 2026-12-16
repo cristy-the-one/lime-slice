@@ -445,10 +445,12 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   });
   frameEmptyPerspective();
 
+  let canvasHeight = 1;
   function resize() {
     requestRender();
     const rect = canvas.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return;
+    canvasHeight = rect.height;
     applyPixelRatio(renderer, lowRes);
     renderer.setSize(rect.width, rect.height, false);
     camera.aspect = rect.width / rect.height;
@@ -496,7 +498,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
         geometry.setAttribute("segA", new THREE.InterleavedBufferAttribute(draw.xyz, 3, span.from * 3));
         geometry.setAttribute("segB", new THREE.InterleavedBufferAttribute(draw.xyz, 3, (span.from + 1) * 3));
         geometry.setAttribute("segStyle", new THREE.InterleavedBufferAttribute(draw.style, STYLE_WORDS, span.from * STYLE_WORDS));
-        geometry.setAttribute("segValue", new THREE.InterleavedBufferAttribute(draw.values, 2, span.from * 2));
+        geometry.setAttribute("segValue", draw.values);
       }
     }
   }
@@ -507,7 +509,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   /** Boxes while a bead is wide, a silhouette quad in the middle, lines once it is thin. The choice sticks per chunk. */
   function updateBeadLods() {
     let flipped = false;
-    const height = canvas.clientHeight || 1;
+    const height = canvasHeight;
     for (const c of chunks) {
       const draw = c.beads;
       if (!(draw.nominalWidth > 0) || !draw.group) continue;
@@ -768,34 +770,46 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     rings.resize();
   }
 
+  let sectionMarksVisible = false;
+  const markProj = new THREE.Vector3();
+  const markFoot = new THREE.Vector3();
+  const markDir = new THREE.Vector3();
+  const markHead = new THREE.Vector3();
+  const markQuat = new THREE.Quaternion();
+
   /**
    * After a frame: the rings' grips and readout follow it, and an arrow drag's offset sits at the arrow's head. For a
    * test, the hub and each grip, and the arrow's foot and head, in canvas pixels.
    */
   function paintSectionMarks() {
-    const rect = canvas.getBoundingClientRect();
-    const px = (v: THREE.Vector3): [number, number] => {
-      const p = v.clone().project(camera);
-      return [(p.x + 1) * rect.width / 2, (1 - p.y) * rect.height / 2];
-    };
-    const text = (p: [number, number]) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     if (!rings || !ringGroup.children.length || !sectionRig.gizmo.visible) {
-      for (const key of ["ringHub", "ringGrips", "sectionArrow"] as const) delete canvas.dataset[key];
-      arrowReadout.hidden = true;
+      if (sectionMarksVisible) {
+        sectionMarksVisible = false;
+        for (const key of ["ringHub", "ringGrips", "sectionArrow"] as const) delete canvas.dataset[key];
+        arrowReadout.hidden = true;
+      }
       return;
     }
+    sectionMarksVisible = true;
+    const rect = canvas.getBoundingClientRect();
+    const px = (v: THREE.Vector3): [number, number] => {
+      markProj.copy(v).project(camera);
+      return [(markProj.x + 1) * rect.width / 2, (1 - markProj.y) * rect.height / 2];
+    };
+    const text = (p: [number, number]) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
     rings.project(rect);
     canvas.dataset.ringHub = text(px(ringGroup.children[0]!.position));
     canvas.dataset.ringGrips = rings.grips().map((grip, i) => grip ? `${ringGroup.children[i]?.userData.axis ?? i}:${grip.x.toFixed(1)},${grip.y.toFixed(1)}` : "").filter(Boolean).join(" ");
-    const foot = sectionRig.gizmo.getWorldPosition(new THREE.Vector3());
-    const dir = new THREE.Vector3(0, 1, 0).applyQuaternion(sectionRig.arrow.getWorldQuaternion(new THREE.Quaternion())).normalize();
-    const head = px(foot.clone().addScaledVector(dir, sectionRig.arrow.scale.x * 0.9));
-    canvas.dataset.sectionArrow = `${text(px(foot))}:${text(head)}`;
+    sectionRig.gizmo.getWorldPosition(markFoot);
+    markDir.set(0, 1, 0).applyQuaternion(sectionRig.arrow.getWorldQuaternion(markQuat)).normalize();
+    markHead.copy(markFoot).addScaledVector(markDir, sectionRig.arrow.scale.x * 0.9);
+    const footPx = px(markFoot);
+    const head = px(markHead);
+    canvas.dataset.sectionArrow = `${text(footPx)}:${text(head)}`;
     if (sectionDrag?.kind === "arrow" && section) {
       const offset = section.offset;
       arrowReadout.textContent = `${offset >= 0 ? "+" : "−"}${Math.abs(offset).toFixed(1)} mm`;
       arrowReadout.style.color = colors.amber;
-      const footPx = px(foot);
       const away = Math.hypot(head[0] - footPx[0], head[1] - footPx[1]) || 1;
       arrowReadout.style.left = `${head[0] + (head[0] - footPx[0]) / away * 34}px`;
       arrowReadout.style.top = `${head[1] + (head[1] - footPx[1]) / away * 22}px`;
@@ -1441,8 +1455,8 @@ interface BeadDraw {
   layouts: KindLayout[];
   xyz: THREE.InstancedInterleavedBuffer;
   style: THREE.InstancedInterleavedBuffer;
-  /** Stress and safety factor of the segment starting at each point; −1 has no reading. */
-  values: THREE.InstancedInterleavedBuffer;
+  /** Per-chunk studied flag (+1 studied, −1 unstudied), shared across the box corners. */
+  values: THREE.Float32BufferAttribute;
   /** Full bead, drawn when the bead is wide. Hidden in the middle band. */
   box: THREE.Mesh[];
   /** Bright crown with the box, or the silhouette in the middle band. */
@@ -1464,8 +1478,8 @@ interface PointDraw {
   meshes: (THREE.Mesh | THREE.LineSegments)[];
   xyz: THREE.InstancedInterleavedBuffer;
   style: THREE.InstancedInterleavedBuffer;
-  /** Stress and safety factor of the segment starting at each point; −1 has no reading. */
-  values: THREE.InstancedInterleavedBuffer;
+  /** Per-chunk studied flag (+1 studied, −1 unstudied), shared across the box corners. */
+  values: THREE.Float32BufferAttribute;
   /** Point the instance attributes start at. */
   from: number;
 }
@@ -1482,12 +1496,12 @@ const FACE_INDEX = [1, 3, 2, 1, 2, 0];
 const LINE_CORNERS = [0, 0, 0, 1, 0, 0];
 
 function chunkMeshes(chunk: PreviewChunk, sphere: THREE.Sphere, travel: THREE.Material): ChunkMeshes {
-  const laid = layoutBeads(chunk.beads);
+  const laid = chunk.laid ?? layoutBeads(chunk.beads);
   const beads: BeadDraw = {
     layouts: laid.layouts,
     xyz: new THREE.InstancedInterleavedBuffer(laid.xyz, 3),
     style: new THREE.InstancedInterleavedBuffer(laid.style, STYLE_WORDS),
-    values: new THREE.InstancedInterleavedBuffer(new Float32Array((laid.xyz.length / 3) * 2).fill(-1), 2),
+    values: new THREE.Float32BufferAttribute(new Float32Array(8).fill(-1), 1),
     box: [],
     face: [],
     line: [],
@@ -1506,7 +1520,7 @@ function pointDraw(run: PointRun, meshes: (THREE.Mesh | THREE.LineSegments)[]): 
     meshes,
     xyz: new THREE.InstancedInterleavedBuffer(run.xyz, 3),
     style: new THREE.InstancedInterleavedBuffer(run.style, STYLE_WORDS),
-    values: new THREE.InstancedInterleavedBuffer(new Float32Array((run.xyz.length / 3) * 2).fill(-1), 2),
+    values: new THREE.Float32BufferAttribute(new Float32Array(8).fill(-1), 1),
     from: -1,
   };
 }
@@ -1630,7 +1644,7 @@ function showLayers(draw: PointDraw, run: PointRun, lo: number, hi: number) {
     geometry.setAttribute("segA", new THREE.InterleavedBufferAttribute(draw.xyz, 3, from * 3));
     geometry.setAttribute("segB", new THREE.InterleavedBufferAttribute(draw.xyz, 3, (from + 1) * 3));
     geometry.setAttribute("segStyle", new THREE.InterleavedBufferAttribute(draw.style, STYLE_WORDS, from * STYLE_WORDS));
-    geometry.setAttribute("segValue", new THREE.InterleavedBufferAttribute(draw.values, 2, from * 2));
+    geometry.setAttribute("segValue", draw.values);
   }
 }
 
@@ -1674,7 +1688,7 @@ attribute vec3 corner;
 attribute vec3 segA;
 attribute vec3 segB;
 attribute vec4 segStyle;
-attribute vec2 segValue;
+attribute float segValue;
 uniform vec3 palette[${MAX_KINDS}];
 uniform float hiddenKinds[${MAX_KINDS}];
 uniform int mode;
@@ -1725,7 +1739,7 @@ void main() {
   if (mode == 2) color = ${rampGlsl(SPEED_RAMP, `clamp((speed - ${SPEED_LO.toFixed(1)}) / ${(SPEED_HI - SPEED_LO).toFixed(1)}, 0.0, 1.0)`)};
   // Stress and safety are looked up per fragment; scene [x − cx, z, −(y − cy)] is part (x, y, z).
   vPart = vec3(point.x + centre.x, centre.y - point.z, point.y);
-  vStudied = segValue.x;
+  vStudied = segValue;
   // A bead is a rounded roll: the crown (corner z 0) tilts outward toward its edge, the flank (z 1) faces sideways.
   vec3 outward = side * sign(corner.y);
   float tilt = mix(abs(corner.y) * ${CROWN_TILT.toFixed(2)}, 1.0, corner.z);
