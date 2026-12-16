@@ -422,6 +422,32 @@ let plants: Plant[] = [];
 let plantArmed = false;
 let lastClashes = new Set<string>();
 let lastClashRows: Clash[] = [];
+let lastClashSig = "";
+const meshIds = new WeakMap<Float32Array, number>();
+let nextMeshId = 1;
+function meshId(arr: Float32Array): number {
+  let id = meshIds.get(arr);
+  if (id === undefined) { id = nextMeshId++; meshIds.set(arr, id); }
+  return id;
+}
+function clashSignature(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, { positions?: Float32Array; pose?: Affine; failed?: boolean }> | undefined): string {
+  if (!assemblies.length) return "";
+  const byId = new Map(state.plate.objects.map((o) => [o.id, o]));
+  let sig = "";
+  for (const a of assemblies) {
+    sig += `#${a.id}:`;
+    for (const m of a.members) {
+      const obj = byId.get(m.object);
+      if (!obj) continue;
+      const over = overrides?.get(m.object);
+      if (over?.failed) { sig += `${m.object}=x;`; continue; }
+      const pos = over?.positions ?? obj.sourcePos;
+      const p = over?.pose ?? modelPoseOf(obj);
+      sig += `${m.object}=${meshId(pos)}@${p.m[0]},${p.m[1]},${p.m[2]},${p.m[3]},${p.m[4]},${p.m[5]},${p.m[6]},${p.m[7]},${p.m[8]},${p.t[0]},${p.t[1]},${p.t[2]};`;
+    }
+  }
+  return sig;
+}
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
 let animationChoice = "";
@@ -1338,8 +1364,12 @@ export function syncPose(): void {
   const placed = assembledParts(bedX, bedY, sceneShift, springState.overrides);
   sceneShift ??= placed.shift;
   if (!dragging && !animation) {
-    lastClashRows = assemblies.length ? assemblyClashes(springState.overrides) : [];
-    lastClashes = new Set(lastClashRows.flatMap((row) => [row.a, row.b]));
+    const sig = clashSignature(assemblies, springState.overrides);
+    if (sig !== lastClashSig) {
+      lastClashSig = sig;
+      lastClashRows = assemblies.length ? assemblyClashes(springState.overrides) : [];
+      lastClashes = new Set(lastClashRows.flatMap((row) => [row.a, row.b]));
+    }
   }
   const clashing = lastClashes;
   const row = selected();
@@ -1618,8 +1648,9 @@ function fillPanel(panel: HTMLElement): void {
   const tree = document.createElement("div"); tree.className = "pose-tree"; panel.append(tree);
   const assemblies = liveAssemblies();
   const listed = new Set<string>();
+  const objectsById = new Map(state.plate.objects.map((object) => [object.id, object]));
   const addPart = (id: string, depth: number) => {
-    const part = state.plate.objects.find((object) => object.id === id); if (!part || listed.has(id)) return;
+    const part = objectsById.get(id); if (!part || listed.has(id)) return;
     listed.add(id); const entry = button(tree, part.name, "select"); entry.dataset.object = id; entry.dataset.tip = `${part.name} · Double-click to rename (F2)`; entry.style.paddingLeft = `${8 + depth * 16}px`; entry.setAttribute("aria-pressed", String(state.plate.selectedId === id));
   };
   for (const assembly of assemblies) {
@@ -1635,7 +1666,17 @@ function fillPanel(panel: HTMLElement): void {
     exp.dataset.assembly = assembly.id; exp.setAttribute("aria-label", `Export ${assembly.name}`);
     exp.dataset.tip = "Open Export on this assembly, as STEP.";
     head.append(title, actions); tree.append(head);
-    const walk = (parent: string | null, depth: number) => { for (const member of assembly.members.filter((item) => item.parent === parent)) { if (listed.has(member.object)) continue; addPart(member.object, depth); walk(member.object, depth + 1); } };
+    const childrenByParent = new Map<string | null, typeof assembly.members>();
+    for (const member of assembly.members) {
+      let bucket = childrenByParent.get(member.parent);
+      if (!bucket) { bucket = []; childrenByParent.set(member.parent, bucket); }
+      bucket.push(member);
+    }
+    const walk = (parent: string | null, depth: number) => {
+      const children = childrenByParent.get(parent);
+      if (!children) return;
+      for (const member of children) { if (listed.has(member.object)) continue; addPart(member.object, depth); walk(member.object, depth + 1); }
+    };
     walk(null, 0);
   }
   const free = state.plate.objects.filter((part) => !listed.has(part.id));
