@@ -12,7 +12,7 @@ use lime_sim::shell::planner::{
     RibPlan, RibPlanRequest,
 };
 use lime_sim::shell::{Rib, ShellHold, ShellLoad, ShellMesh, ShellModel, ShellOptions};
-use shell_common::{cylinder_segment, material};
+use shell_common::{cylinder_segment, material, solve_reference};
 
 const E: f64 = 2000.0;
 const NU: f64 = 0.35;
@@ -606,7 +606,10 @@ const ONE_CASE_BUDGET_V6110: &str = include_str!("one_case_budget_v6110.txt");
 
 /// v6.11.0 `Goal::Balanced` on a cylinder segment, baselines off. Same
 /// commit as the flat snapshots.
-const ONE_CASE_CURVED_V6110: &str = include_str!("one_case_curved_v6110.txt");
+const ONE_CASE_CURVED_V6110: &str = solve_reference(
+    include_str!("one_case_curved_v6110.txt"),
+    include_str!("one_case_curved_v6110_windows_msvc.txt"),
+);
 
 struct LockSnap {
     factor: f64,
@@ -742,13 +745,19 @@ fn a_budget_plan_matches_v6_11_0() {
     within_1e_12(plan.bare.compliance, snap.bare, "bare compliance");
     within_1e_12(plan.ribbed.compliance, snap.ribbed, "ribbed compliance");
     let (tv, tt) = snap.thick.expect("thickening in the snapshot");
+    // Only these two baseline volumes from 8486f501 differ by more than
+    // 1e-12 on Windows. The rib geometry uses the same snapshot everywhere.
+    let (tv, grid_volume) = solve_reference(
+        (tv, snap.grid_volume.unwrap()),
+        (9148.68717386909, 2449.7364562718085),
+    );
     let th = plan.thickening.expect("thickening");
     within_1e_12(th.added_volume_mm3, tv, "thickening volume");
     within_1e_12(th.added_thickness_mm, tt, "thickening thickness");
     let grid = plan.grid.expect("grid");
     let gv = grid.volume_mm3.expect("grid volume");
     within_1e_12(grid.pitch_mm, snap.grid_pitch.unwrap(), "grid pitch");
-    within_1e_12(gv, snap.grid_volume.unwrap(), "grid volume");
+    within_1e_12(gv, grid_volume, "grid volume");
     same_ribs(&plan, &snap);
 }
 

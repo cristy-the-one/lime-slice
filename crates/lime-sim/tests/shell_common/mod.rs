@@ -13,6 +13,21 @@ use lime_sim::shell::{
 use lime_sim::solve_request;
 use lime_sim::study::{Request, Step};
 
+/// Match a historical solve on its own target. Even v6.11.0 traced a different
+/// path on the curved wall on x86_64-pc-windows-msvc (rustc 1.88.0). Select
+/// by target before comparing, so a change cannot pass by fitting either run.
+pub const fn solve_reference<T: Copy>(original: T, windows_x64_msvc: T) -> T {
+    if cfg!(all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        target_env = "msvc"
+    )) {
+        windows_x64_msvc
+    } else {
+        original
+    }
+}
+
 /// A structured TET10 brick grid with the bricks whose centre fails `keep`
 /// taken out, and unused nodes dropped.
 pub fn solid(
