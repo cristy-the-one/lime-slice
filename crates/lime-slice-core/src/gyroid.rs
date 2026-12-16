@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use rayon::prelude::*;
+use smallvec::SmallVec;
 
 use crate::poly::{in_solid, loop_bounds, Loop};
 use crate::toolpath::clip_open_segment;
@@ -394,13 +395,16 @@ fn circle_center(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<[f64; 2]> {
     ])
 }
 
+// A crossing normally joins two segments. Rounding can combine more.
+type Endpoints = HashMap<(i32, i32), SmallVec<[usize; 2]>>;
+
 fn chain(segs: Vec<[[f64; 2]; 2]>) -> Vec<Vec<[f64; 2]>> {
     if segs.is_empty() {
         return Vec::new();
     }
     let q = 1.0e3_f64;
     let key = |p: [f64; 2]| ((p[0] * q).round() as i32, (p[1] * q).round() as i32);
-    let mut at: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    let mut at = Endpoints::with_capacity(segs.len());
     for (i, seg) in segs.iter().enumerate() {
         at.entry(key(seg[0])).or_default().push(i);
         at.entry(key(seg[1])).or_default().push(i);
@@ -433,7 +437,7 @@ fn extend(
     path: &mut Vec<[f64; 2]>,
     segs: &[[[f64; 2]; 2]],
     used: &mut [bool],
-    at: &HashMap<(i32, i32), Vec<usize>>,
+    at: &Endpoints,
     key: &impl Fn([f64; 2]) -> (i32, i32),
 ) {
     loop {

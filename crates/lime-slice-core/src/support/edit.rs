@@ -1026,13 +1026,16 @@ fn held_interface(
     for (k, n) in live.iter().enumerate() {
         grid.insert(k, n.xy);
     }
-    let mut near = Vec::new();
+    let mut rivals = Vec::new();
     let cells: Vec<(Loop, u32)> = pruned
         .iter()
         .filter_map(|&(t, by)| {
-            grid.near(t, reach, &mut near);
-            let mut rivals: Vec<[f64; 2]> = near.iter().map(|&k| live[k].xy).collect();
-            rivals.sort_by(|a, b| dist(*a, t).total_cmp(&dist(*b, t)));
+            rivals.clear();
+            rivals.extend(grid.around(t, reach).map(|k| {
+                let xy = live[k].xy;
+                (dist(xy, t), xy)
+            }));
+            rivals.sort_by(|a, b| a.0.total_cmp(&b.0));
             nearest_cell(t, &rivals, hold).map(|cell| (cell, by))
         })
         .collect();
@@ -1178,7 +1181,7 @@ fn host_within(
 /// The square of half-width `hold` around `t`, cut down to the points
 /// nearer `t` than any of `rivals`, which come nearest first. `None` when
 /// nothing is left.
-fn nearest_cell(t: [f64; 2], rivals: &[[f64; 2]], hold: f64) -> Option<Loop> {
+fn nearest_cell(t: [f64; 2], rivals: &[(f64, [f64; 2])], hold: f64) -> Option<Loop> {
     let mut cell: Loop = vec![
         [t[0] - hold, t[1] - hold],
         [t[0] + hold, t[1] - hold],
@@ -1186,8 +1189,7 @@ fn nearest_cell(t: [f64; 2], rivals: &[[f64; 2]], hold: f64) -> Option<Loop> {
         [t[0] - hold, t[1] + hold],
     ];
     let mut far = std::f64::consts::SQRT_2 * hold;
-    for &s in rivals {
-        let d = dist(s, t);
+    for &(d, s) in rivals {
         // The bisector is d / 2 from `t`, past every corner left.
         if d >= 2.0 * far {
             break;

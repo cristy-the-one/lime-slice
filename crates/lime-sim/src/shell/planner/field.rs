@@ -31,6 +31,8 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use smallvec::SmallVec;
+
 use crate::shell::ShellResult;
 use crate::units::{cross, dot, normalize, scale, sub};
 
@@ -77,6 +79,9 @@ const ITERATIONS: usize = 400;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct C(pub f64, pub f64);
+
+// One neighbor per edge on a manifold triangle. T-junctions can add more.
+type Neighbours = SmallVec<[(u32, C); 3]>;
 
 impl C {
     fn polar(r: f64, a: f64) -> Self {
@@ -194,16 +199,18 @@ impl Field {
         for z in &mut data {
             *z = z.scale(norm_by);
         }
-        let mut sorted = density.clone();
-        sorted.sort_by(f64::total_cmp);
-        let density_p90 = sorted[((nt - 1) as f64 * 0.9) as usize];
+        let p90 = ((nt - 1) as f64 * 0.9) as usize;
+        let density_p90 = *density
+            .clone()
+            .select_nth_unstable_by(p90, f64::total_cmp)
+            .1;
 
         // Dual graph with the frame rotations. Every triangle on an edge
         // is a neighbour, so a T-junction's third face joins the smooth;
         // a two-triangle edge still contributes the one `neighbour` did.
         // With creases off: one neighbour per edge and the plain
         // projection, as v6.12 built it.
-        let mut nbrs: Vec<Vec<(u32, C)>> = vec![Vec::new(); nt];
+        let mut nbrs = vec![Neighbours::new(); nt];
         for t in 0..nt as u32 {
             for k in 0..3 {
                 if !surface.creases {
@@ -221,11 +228,11 @@ impl Field {
         }
         let z = smooth(&data, &nbrs, alpha);
         let mags: Vec<C> = data.iter().map(|z| C(z.abs(), 0.0)).collect();
-        let ones: Vec<Vec<(u32, C)>> = nbrs
-            .iter()
-            .map(|l| l.iter().map(|&(o, _)| (o, C(1.0, 0.0))).collect())
-            .collect();
-        let m = smooth(&mags, &ones, alpha);
+        // Magnitudes use the same graph with no frame rotation.
+        for (_, rotation) in nbrs.iter_mut().flatten() {
+            *rotation = C(1.0, 0.0);
+        }
+        let m = smooth(&mags, &nbrs, alpha);
         let confident: Vec<bool> = (0..nt)
             .map(|t| {
                 let coherence = if m[t].0 > 0.0 {
@@ -446,7 +453,7 @@ fn fan_angles(surface: &Surface, frames: &[TFrame], v: u32) -> HashMap<u32, (f64
 }
 
 /// Gauss–Seidel on `(1 − α)(zᵢ − dᵢ) + α Σⱼ (zᵢ − Rᵢⱼ zⱼ) = 0`.
-fn smooth(data: &[C], nbrs: &[Vec<(u32, C)>], alpha: f64) -> Vec<C> {
+fn smooth(data: &[C], nbrs: &[Neighbours], alpha: f64) -> Vec<C> {
     let mut z = data.to_vec();
     let scale_of = data.iter().map(|d| d.abs()).fold(0.0, f64::max);
     for _ in 0..ITERATIONS {

@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use rayon::prelude::*;
 
-use super::select::{network_volume, CandChain, DRib};
+use super::select::{network_volume, rank_candidates, CandChain, DRib};
 use super::trace;
 use super::{
     draft_lost_notes, edge_caps, restrictions, Clean, FrequencyHz, GRib, Goal, LooseEnd,
@@ -585,13 +585,7 @@ fn grow(
         if pool.is_empty() {
             break;
         }
-        pool.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        let keep = if shortlist == 0 {
-            pool.len()
-        } else {
-            shortlist.min(pool.len())
-        };
-        pool.truncate(keep);
+        rank_candidates(&mut pool, shortlist);
         let base_ribs: Vec<Rib> = design.iter().flat_map(|r| r.solver_ribs(side)).collect();
         let trials: Vec<(usize, f64, DRib, Vec<Rib>)> = pool
             .iter()

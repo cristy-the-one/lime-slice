@@ -10,7 +10,7 @@ use super::polish::{insert_at, oriented_ends, walk_cost, Walk};
 use super::scarf::scarf_path;
 use super::seams::{aligned_seam, dist2, orient_path, rear_seam};
 use super::support_emit::{circle_pts, plan_tree_support};
-use super::tour::hilbert_d;
+use super::tour::{hilbert_curve, hilbert_d};
 use super::void_fill::{net_area, outside_area, sliver_spine, OverlapIndex};
 use super::{emit_loops, extrusion, Extrusion, PathKind, TravelIn};
 use crate::poly::{boolean_diff, loop_bounds, signed_area, Loop};
@@ -749,6 +749,16 @@ fn travel_order_is_deterministic() {
 #[test]
 fn hilbert_of_the_origin_is_zero() {
     assert_eq!(hilbert_d(0, 0), 0);
+}
+
+#[test]
+fn hilbert_order_keeps_input_order_within_a_cell() {
+    let lines = [(5.0, 5.0), (0.0, 0.0), (5.0, 5.0), (0.0, 0.0)];
+    let paths: Vec<_> = lines
+        .into_iter()
+        .map(|(x, y)| path(PathKind::Sparse, vec![[x, y], [x + 1.0, y]]))
+        .collect();
+    assert_eq!(hilbert_curve(&paths), [1, 3, 0, 2]);
 }
 
 /// A V-shaped membrane 0.15 mm thick. Tip to heel (3.2 mm) is farther than

@@ -12,6 +12,8 @@
 
 use std::collections::HashMap;
 
+use smallvec::SmallVec;
+
 use crate::shell::ShellMesh;
 use crate::units::{add, cross, dot, norm, normalize, scale, sub};
 
@@ -117,7 +119,8 @@ pub(crate) struct Surface {
     /// The input triangle each triangle was cut from.
     pub parent: Vec<u32>,
     pub vert_tris: Vec<Vec<u32>>,
-    edge_tris: HashMap<(u32, u32), Vec<u32>>,
+    /// Boundary and interior edges fit inline. T-junctions can have more faces.
+    edge_tris: HashMap<(u32, u32), SmallVec<[u32; 2]>>,
     /// Embedded paths, as vertex chains, kept whole through later cuts.
     pub chains: Vec<Vec<u32>>,
     edge_chains: HashMap<(u32, u32), Vec<usize>>,
@@ -187,7 +190,9 @@ impl Surface {
 
     /// The triangles on edge `a`–`b`.
     pub fn edge_triangles(&self, a: u32, b: u32) -> &[u32] {
-        self.edge_tris.get(&key(a, b)).map_or(&[], Vec::as_slice)
+        self.edge_tris
+            .get(&key(a, b))
+            .map_or(&[], SmallVec::as_slice)
     }
 
     /// The triangle across local edge `k` (corner `k` to corner `k + 1`) of
@@ -204,7 +209,7 @@ impl Surface {
     /// Every other triangle on local edge `k`, in the order they were
     /// stored. The first is what [`Self::neighbour`] returns, so a
     /// two-triangle edge is that one triangle and nothing else.
-    pub fn neighbours(&self, t: u32, k: usize) -> Vec<u32> {
+    pub fn neighbours(&self, t: u32, k: usize) -> SmallVec<[u32; 2]> {
         let tri = self.tris[t as usize];
         self.edge_triangles(tri[k], tri[(k + 1) % 3])
             .iter()

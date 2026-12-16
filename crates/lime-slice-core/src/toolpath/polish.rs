@@ -2,7 +2,7 @@ use super::layout::TRAVEL_WIN_MM;
 use super::nearest::dist_mm;
 use super::seams::{dist2, edge_start, nearest_seam, orient_path};
 use super::{Extrusion, Seam};
-use std::collections::HashMap;
+use smallvec::SmallVec;
 
 pub(super) fn stripe_orders(paths: &[Extrusion]) -> Vec<Vec<usize>> {
     let n = paths.len();
@@ -142,8 +142,9 @@ pub(super) fn polish_order(
     if !(3..=160).contains(&n) {
         return order.to_vec();
     }
-    let neighbors = k_nearest(paths, 8);
+    let mut neighbors = None;
     let mut order = order.to_vec();
+    let mut trial = Vec::new();
     let mut walk = Walk::new(paths, &order, cursor, has, rotate, to);
     let mut cost = walk.total;
     for _ in 0..24 {
@@ -165,6 +166,7 @@ pub(super) fn polish_order(
         if hot.is_empty() {
             break;
         }
+        let neighbors = neighbors.get_or_insert_with(|| Neighbors::new(paths));
         hot.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         hot.dedup_by(|a, b| a.1 == b.1);
         hot.truncate(24);
@@ -175,30 +177,33 @@ pub(super) fn polish_order(
         let mut accepted = None;
         'search: for (_, t) in hot {
             let idx = dirs[t].index;
-            for &nb in &neighbors[idx] {
+            for &nb in neighbors.of(idx) {
                 let t2 = pos[nb];
                 for raw_at in [t2, t2 + 1] {
-                    let mut trial = order.clone();
-                    let item = trial.remove(t);
-                    let at = insert_at(raw_at, t, trial.len());
+                    let at = insert_at(raw_at, t, n - 1);
                     if at == t {
                         continue;
                     }
-                    trial.insert(at, item);
+                    trial.clone_from(&order);
                     let span = (t.min(at), t.max(at));
+                    if at < t {
+                        trial[at..=t].rotate_right(1);
+                    } else {
+                        trial[t..=at].rotate_left(1);
+                    }
                     let next = walk.cost_of(paths, &trial, span, TRAVEL_WIN_MM, cost);
                     if let Some(next) = next.filter(|next| next + TRAVEL_WIN_MM < cost) {
-                        accepted = Some((trial, next));
+                        accepted = Some(next);
                         break 'search;
                     }
                 }
             }
         }
-        let Some((trial, next)) = accepted else {
+        let Some(next) = accepted else {
             break;
         };
-        walk = Walk::new(paths, &trial, cursor, has, rotate, to);
-        order = trial;
+        std::mem::swap(&mut order, &mut trial);
+        walk = Walk::new(paths, &order, cursor, has, rotate, to);
         cost = next;
     }
     order
@@ -209,98 +214,61 @@ pub(super) fn insert_at(raw_at: usize, removed: usize, len_after_remove: usize) 
     at.min(len_after_remove)
 }
 
-pub(super) fn k_nearest(paths: &[Extrusion], k: usize) -> Vec<Vec<usize>> {
-    let n = paths.len();
-    let k = k.min(n.saturating_sub(1));
-    let reps: Vec<Vec<[f64; 2]>> = paths.iter().map(rep_points).collect();
-    if k == 0 {
-        return vec![Vec::new(); n];
-    }
-    if n <= 400 {
-        return brute_nearest(&reps, k);
-    }
-    grid_nearest(&reps, k)
+/// Only paths next to a long travel need a row. A relocation changes the
+/// order but not the samples or the distances, so each row is built once.
+/// The search in polish_order is capped at 160 paths.
+struct Neighbors {
+    reps: Vec<RepPoints>,
+    rows: Vec<Option<Vec<usize>>>,
+    distances: Vec<(f64, usize)>,
 }
 
-pub(super) fn brute_nearest(reps: &[Vec<[f64; 2]>], k: usize) -> Vec<Vec<usize>> {
-    let n = reps.len();
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let mut best: Vec<(f64, usize)> = Vec::new();
-        for j in 0..n {
-            if i == j {
-                continue;
-            }
-            best.push((rep_dist2(&reps[i], &reps[j]), j));
+impl Neighbors {
+    fn new(paths: &[Extrusion]) -> Self {
+        Self {
+            reps: paths.iter().map(rep_points).collect(),
+            rows: vec![None; paths.len()],
+            distances: Vec::with_capacity(paths.len()),
         }
-        best.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        best.truncate(k);
-        out.push(best.into_iter().map(|(_, j)| j).collect());
     }
-    out
-}
 
-pub(super) fn grid_nearest(reps: &[Vec<[f64; 2]>], k: usize) -> Vec<Vec<usize>> {
-    let n = reps.len();
-    let cell = 4.0_f64;
-    let key = |p: [f64; 2]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
-    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for (i, pts) in reps.iter().enumerate() {
-        for p in pts {
-            grid.entry(key(*p)).or_default().push(i);
-        }
-    }
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let mut best: Vec<(f64, usize)> = Vec::new();
-        let mut seen = vec![false; n];
-        seen[i] = true;
-        for ring in 0..=6 {
-            for p in &reps[i] {
-                let (cx, cy) = key(*p);
-                for gx in cx - ring..=cx + ring {
-                    for gy in cy - ring..=cy + ring {
-                        let Some(ids) = grid.get(&(gx, gy)) else {
-                            continue;
-                        };
-                        for &j in ids {
-                            if seen[j] {
-                                continue;
-                            }
-                            seen[j] = true;
-                            best.push((rep_dist2(&reps[i], &reps[j]), j));
-                        }
-                    }
+    fn of(&mut self, i: usize) -> &[usize] {
+        const KEEP: usize = 8;
+        self.rows[i].get_or_insert_with(|| {
+            let best = &mut self.distances;
+            best.clear();
+            for (j, points) in self.reps.iter().enumerate() {
+                if i != j {
+                    best.push((rep_dist2(&self.reps[i], points), j));
                 }
             }
-            if best.len() >= k {
-                break;
+            // Include the index in the partition as well as the final sort:
+            // a tie at the cutoff must keep the same eight neighbors.
+            let rank = |a: &(f64, usize), b: &(f64, usize)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+            if best.len() > KEEP {
+                best.select_nth_unstable_by(KEEP, rank);
+                best.truncate(KEEP);
             }
-        }
-        best.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        best.truncate(k);
-        out.push(best.into_iter().map(|(_, j)| j).collect());
+            best.sort_unstable_by(rank);
+            best.iter().map(|&(_, j)| j).collect()
+        })
     }
-    out
 }
 
-pub(super) fn rep_points(path: &Extrusion) -> Vec<[f64; 2]> {
+/// Open lines use just their start, middle and end. Rings can spill.
+type RepPoints = SmallVec<[[f64; 2]; 3]>;
+
+pub(super) fn rep_points(path: &Extrusion) -> RepPoints {
     let pts = &path.points;
     if pts.len() < 2 {
-        return pts.clone();
+        return RepPoints::from_slice(pts);
     }
     if geom_closed(path) {
         let ring = pts.len() - 1;
         let step = (ring / 12).max(1);
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i < ring {
-            out.push(pts[i]);
-            i += step;
-        }
-        out
+        pts[..ring].iter().step_by(step).copied().collect()
     } else {
-        vec![pts[0], pts[pts.len() / 2], *pts.last().unwrap()]
+        RepPoints::from_buf([pts[0], pts[pts.len() / 2], *pts.last().unwrap()])
     }
 }
 

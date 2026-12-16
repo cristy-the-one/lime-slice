@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use smallvec::SmallVec;
 
 use super::{preview_of, PreviewLayer, PreviewPath};
 use crate::gcode::PlateLayer;
@@ -200,7 +201,8 @@ pub struct PatchLayer {
 /// `now` as a patch on `base`: every path of `now` that `base` already has
 /// becomes a reference to it.
 pub(super) fn diff_layer(base: &[PreviewPath], mut now: PreviewLayer) -> PatchLayer {
-    let mut index: HashMap<u64, Vec<usize>> = HashMap::new();
+    // Most paths have a unique hash. Still check duplicates and collisions.
+    let mut index: HashMap<u64, SmallVec<[usize; 1]>> = HashMap::with_capacity(base.len());
     for (k, path) in base.iter().enumerate() {
         index.entry(path_hash(path)).or_default().push(k);
     }
