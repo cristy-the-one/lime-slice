@@ -15,7 +15,7 @@ import { faceRows as geometryFaceRows } from "../../modeling/solid-geometry";
 import type { SketchChoice } from "../../ui/pick-field";
 import { sectionFacePicked } from "../../ui/model-look";
 import { fx } from "../fx";
-import { plainModelError } from "../model-error";
+import { plainModelError } from "../../modeling/model-error";
 import { sketchTakesPick } from "../sketch";
 import { modelTrees } from "../model-trees";
 import { state } from "../state";

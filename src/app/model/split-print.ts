@@ -6,7 +6,7 @@ import { decodeSolid, type ParsedSolid } from "../../model-reply";
 import { pathTo, type ModelTree, type NodeId, type PartitionModelOp, type Vec3 } from "../../model-tree";
 import { probeRequest } from "../../model-request";
 import { addMeshBytes } from "../files";
-import { plainModelError } from "../model-error";
+import { plainModelError } from "../../modeling/model-error";
 import { freshTreeKey, modelTrees } from "../model-trees";
 import { printedObjects } from "../../plate";
 import { state } from "../state";

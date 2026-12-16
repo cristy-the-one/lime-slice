@@ -9,7 +9,7 @@ import { rowKey } from "../../model-history";
 import { type PlateObject } from "../../plate";
 import { livePlate, slicedKey } from "../files";
 import { fx } from "../fx";
-import { plainModelError } from "../model-error";
+import { plainModelError } from "../../modeling/model-error";
 import { modelTrees } from "../model-trees";
 import { refreshObjectList, stale } from "../settings";
 import { session, state } from "../state";

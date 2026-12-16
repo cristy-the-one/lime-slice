@@ -2153,7 +2153,6 @@ impl Writer {
             let mut a = w[0];
             while left > 1e-4 {
                 let dist = walked;
-                let z_here = hop_height(dist, total, ramp, layer_z, z_hop);
                 let next_mark = if dist < ramp {
                     ramp
                 } else if dist < total - ramp {
@@ -2162,7 +2161,6 @@ impl Writer {
                     total
                 };
                 let step = (next_mark - dist).max(0.05).min(left);
-                let _ = z_here;
                 let b = [
                     a[0] + (w[1][0] - a[0]) * (step / left),
                     a[1] + (w[1][1] - a[1]) * (step / left),

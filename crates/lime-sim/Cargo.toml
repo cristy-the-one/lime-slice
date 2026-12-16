@@ -20,9 +20,6 @@ wgpu = { version = "27", optional = true, default-features = false, features = [
 # on the CPU. Off here so the solver's own tests stay quick to build.
 gpu = ["dep:wgpu", "dep:pollster"]
 
-[dev-dependencies]
-serde_json.workspace = true
-
 [[bin]]
 name = "lime-sim"
 path = "src/bin/lime-sim.rs"

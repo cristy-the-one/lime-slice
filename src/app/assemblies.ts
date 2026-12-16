@@ -361,13 +361,6 @@ export function syncAssemblyView() {
   fx.syncPose?.();
 }
 
-export function setAssemblyView(on: boolean) {
-  // Pose is the assembly view, so Prepare stays on the print layout either way.
-  void on;
-  syncAssemblyView();
-  refreshObjectList();
-}
-
 /** --- In the assembly view a move nudge moves the selected part in model space, carrying what sits on it. */
 export function nudgeAssembled(axis: "x" | "y" | "z", mm: number): boolean {
   const obj = state.plate.objects.find((item) => item.id === state.plate.selectedId);

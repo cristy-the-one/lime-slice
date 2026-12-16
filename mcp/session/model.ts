@@ -3,7 +3,7 @@
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
 import { base64ToBytes } from "../../src/base64.ts";
-import { plainModelError } from "../../src/app/model-error.ts";
+import { plainModelError } from "../../src/modeling/model-error.ts";
 import { ID_MATRIX } from "../../src/mesh-place.ts";
 import { disjointBoolean } from "../../src/model-feasibility.ts";
 import { facePlane, formatMm } from "../../src/model-plane.ts";

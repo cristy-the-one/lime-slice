@@ -1,4 +1,4 @@
-import { modelerFailure, plainModelError } from "./model-error.ts";
+import { modelerFailure, plainModelError } from "../modeling/model-error.ts";
 
 let failed = 0;
 

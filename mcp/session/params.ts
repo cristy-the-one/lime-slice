@@ -2,7 +2,7 @@
  * Parameters, parts, and anchors: model_params, model_define, model_anchors, and the rebuild from parameters.
  * The methods run with this: Session; session.ts installs them on the Session prototype.
  */
-import { plainModelError } from "../../src/app/model-error.ts";
+import { plainModelError } from "../../src/modeling/model-error.ts";
 import { builtBranch, forked, stepIds, type ForkStep } from "../../src/model-edit.ts";
 import { editRequest, keepSketch } from "../../src/model-request.ts";
 import { readBroken, readBuilt, nodeHandle } from "../../src/modeling/model-calls.ts";

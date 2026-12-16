@@ -11,7 +11,7 @@ import { readAssemblies, type Assembly } from "../assembly.ts";
 import type { ModelTree, NodeId, PluginPins, PluginStamp, PluginValue } from "../model-tree.ts";
 import { runNestedInApp, topNested, type AppPluginSources } from "./app-nested.ts";
 import { pinsOf, type PluginCode } from "./nested.ts";
-import { plainModelError } from "../app/model-error.ts";
+import { plainModelError } from "../modeling/model-error.ts";
 import { solidView, type SolidView } from "../modeling/model-calls.ts";
 import { markedRun, stampValue } from "../plugin-step.ts";
 import { AppRecipeCalls, runSteps, type AppEngine, type AppRecipePart, type AppRunEnv, type RunPart } from "./app-calls.ts";

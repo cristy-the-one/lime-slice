@@ -209,24 +209,6 @@ export function noteFirmwareArcs(on: boolean) {
   fx.markStale?.();
 }
 
-export function noteNozzle(mm: number) {
-  const library = loadMachineLibrary();
-  const next = selectIn(library, library.printerId, library.filamentId, mm);
-  if (typeof next === "string") return;
-  storeMachineLibrary(next);
-  const picked = selection(next);
-  if (!picked) return;
-  const printer = enginePrinter(picked.printer, picked.filament, mm);
-  state.pressureAdvance = printer.pressureAdvance;
-  state.linearAdvance = printer.linearAdvance;
-  state.profile.pressureAdvance = printer.pressureAdvance;
-  state.profile.linearAdvance = printer.linearAdvance;
-  saveProfile(state.profile);
-  syncAdvanceInputs(printer.pressureAdvance, printer.linearAdvance);
-  const nozzle = document.querySelector<HTMLSelectElement>("#machineNozzle");
-  if (nozzle) nozzle.value = String(Math.round(mm * 1000) / 1000);
-}
-
 /** The controls whose change shows or hides others, so the panel is built again. */
 const STRUCTURAL_BELT_FIELDS = new Set(["machineKind", "beltUnlimited", "beltRaft"]);
 
