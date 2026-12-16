@@ -1,7 +1,7 @@
 import { Box, createElement, Layers, MoreHorizontal, Printer, Ruler, Search, SlidersHorizontal, type IconNode } from "lucide";
 import { syncSendButtons, uploadToPrusaLink } from "../../app/prusa-actions";
 import { newProject } from "../../app/new-project";
-import { saveCurrentProject } from "../../app/project-io";
+import { saveCurrentProject } from "../../app/project-files";
 import { engineMode, pickModelFile, pickProjectFile, saveGcode, saveLayoutChoice, type LayoutChoice } from "../../platform";
 import { currentApiTarget } from "../api-base";
 import { haptic } from "../haptics";

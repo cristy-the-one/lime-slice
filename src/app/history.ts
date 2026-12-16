@@ -5,7 +5,7 @@ import { KLIPPER_NUMBERS, saveProfile } from "../profiles";
 import { restoreFan, snapFan, withFan } from "../fan";
 import { emptyOverrides } from "../overrides";
 import { emptyPlate, meshTokenOf, pinPlateMeshes, prints, recallPlateMeshes, revivePlate, snapPlate, type MeshPin, type PlateSnap } from "../plate";
-import { bridgeTouched, type BridgeTouchRow } from "../bridge";
+import { bridgeTouched, type BridgeTouchRow } from "../bridge-touch";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync";
 import { loadMachineLibrary, storeMachineLibrary } from "./machine-library";
 import { beltStamp, selectIn, selection, setActiveBelt, setActiveFirmware, setActiveFirmwareArcs, setAdvance, setFan, setNozzleTemp, setRetract, setTemps } from "../ui/machine-library";

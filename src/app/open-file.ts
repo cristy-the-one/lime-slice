@@ -8,7 +8,7 @@ import { isTauri } from "../platform.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { fail } from "./files.ts";
 import { fx } from "./fx.ts";
-import { openPickedFile } from "./project-io.ts";
+import { openPickedFile } from "./project-files.ts";
 import { state } from "./state.ts";
 
 interface ShellFile {

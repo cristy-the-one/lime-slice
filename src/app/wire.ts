@@ -17,7 +17,7 @@ import { commitSplit, draw, layerGcode, paintPlayback, paintSectionChrome, prepa
 import { applyPareto, cancelSlice, runFlowCal, runPaCal, runPareto, runRetractCal, runSlice, runTempCal } from "./slice-run";
 import { planFileDrop } from "../file-drop";
 import { addDroppedFiles, adoptBytes, exportGcode, fail, loadNamed, pickAddedMesh, place, plateHasMesh, saveText, setOrientAngle, setPlaceCenter, withPrinterGcode } from "./files";
-import { mountProjectFiles, saveCurrentProject } from "./project-io";
+import { mountProjectFiles, saveCurrentProject } from "./project-files";
 import { newProject } from "./new-project";
 import { pickModelFile } from "../platform";
 import { dismissMeshWarning, noteGroupToggle, noteSubgroupToggle, noteObjectOverride, noteSequential, onSettings, pickStrategy, refreshObjectList, revealPrinterDetails, setCalibrate, settleAutoField, syncFindStuck, touch } from "./settings";

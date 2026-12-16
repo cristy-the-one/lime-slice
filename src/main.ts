@@ -9,7 +9,7 @@ import { storedSettingsLevel } from "./ui/settings-panel";
 import { mountCompact } from "./ui/compact/mount";
 import { mountConnection } from "./ui/connection";
 import { mountPlatform } from "./platform";
-import { mountBridge } from "./app/bridge-mount";
+import { isTauri } from "./app/files";
 import { mountOpenFile } from "./app/open-file";
 import { mountToasts } from "./ui/toasts";
 import { session, state } from "./app/state";
@@ -207,7 +207,7 @@ mountConnection(() => {
   void probe();
 });
 mountPlatform();
-mountBridge();
+if (isTauri()) void import("./app/bridge-mount").then((m) => m.mountBridge());
 mountOpenFile();
 mountCompact();
 mountToasts();

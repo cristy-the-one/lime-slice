@@ -19,7 +19,7 @@ import {
 import { assemblyCommandReason, removePlateObject, runEditInPose, runUngroupAssembly, toggleDontPrint } from "../app/plate-actions";
 import { pickAddedMesh } from "../app/files";
 import { newProject } from "../app/new-project";
-import { saveCurrentProject } from "../app/project-io";
+import { saveCurrentProject } from "../app/project-files";
 import { clearSettingsSearch, commitTypedFields, focusSettingsSearch, revealPrinterDetails } from "../app/settings";
 import { modelExportReason } from "../app/export-availability.ts";
 import { actionReason } from "../app/command-reasons.ts";

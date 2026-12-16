@@ -638,6 +638,7 @@ export function resetBridgeMirror(): void {
 
 export function mountBridge(): void {
   if (!isTauri()) return;
+  fx.resetBridgeMirror = resetBridgeMirror;
   let contextTimer: ReturnType<typeof setTimeout> | undefined;
   let lastContext = "";
   const publishContext = () => {
