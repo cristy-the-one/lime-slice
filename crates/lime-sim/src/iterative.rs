@@ -59,12 +59,12 @@ impl Csr {
             }
             rows.into_par_iter()
                 .zip(kept.par_iter_mut())
-                .for_each(|((c, v), kept)| {
-                    let mut pairs: Vec<(u32, f64)> =
-                        c.iter().copied().zip(v.iter().copied()).collect();
+                .for_each_init(Vec::<(u32, f64)>::new, |pairs, ((c, v), kept)| {
+                    pairs.clear();
+                    pairs.extend(c.iter().copied().zip(v.iter().copied()));
                     pairs.sort_unstable_by_key(|p| p.0);
                     let mut out = 0;
-                    for (col, val) in pairs {
+                    for &(col, val) in pairs.iter() {
                         if out > 0 && c[out - 1] == col {
                             v[out - 1] += val;
                         } else {
@@ -160,6 +160,7 @@ pub(crate) fn chebyshev(
     b: &[f64],
     x: &mut [f64],
     scratch: &mut [f64],
+    d: &mut [f64],
     start_zero: bool,
 ) {
     let (lo, hi) = lambda;
@@ -167,18 +168,20 @@ pub(crate) fn chebyshev(
     let delta = 0.5 * (hi - lo);
     let sigma = theta / delta;
     let mut rho = 1.0 / sigma;
-    let n = b.len();
-    let mut d = vec![0.0; n];
+    let inv_theta = 1.0 / theta;
     if start_zero {
-        scratch.copy_from_slice(b);
+        d.par_iter_mut()
+            .zip(b.par_iter())
+            .zip(inv_diag.par_iter())
+            .for_each(|((d, r), w)| *d = r * w * inv_theta);
     } else {
         a.apply(x, scratch);
-        scratch.par_iter_mut().zip(b).for_each(|(r, b)| *r = b - *r);
+        d.par_iter_mut()
+            .zip(scratch.par_iter())
+            .zip(b.par_iter())
+            .zip(inv_diag.par_iter())
+            .for_each(|(((d, ax), b), w)| *d = (b - ax) * w * inv_theta);
     }
-    d.par_iter_mut()
-        .zip(scratch.par_iter())
-        .zip(inv_diag.par_iter())
-        .for_each(|((d, r), w)| *d = r * w / theta);
     for step in 0..degree {
         x.par_iter_mut().zip(d.par_iter()).for_each(|(x, d)| *x += d);
         if step + 1 == degree {
@@ -204,10 +207,10 @@ pub(crate) fn pcg(
     a: &Csr,
     b: &[f64],
     x: &mut [f64],
-    precondition: impl Fn(&[f64], &mut [f64]) -> Result<(), SimError>,
+    mut precondition: impl FnMut(&[f64], &mut [f64]) -> Result<(), SimError>,
 ) -> Result<(usize, f64), SimError> {
     let n = b.len();
-    x.iter_mut().for_each(|v| *v = 0.0);
+    x.fill(0.0);
     let b_norm = dot(b, b).sqrt();
     if b_norm == 0.0 {
         return Ok((0, 0.0));
@@ -227,22 +230,28 @@ pub(crate) fn pcg(
         }
         let alpha = rz / pap;
         x.par_iter_mut().zip(p.par_iter()).for_each(|(x, p)| *x += alpha * p);
-        r.par_iter_mut().zip(ap.par_iter()).for_each(|(r, ap)| *r -= alpha * ap);
-        let rel = dot(&r, &r).sqrt() / b_norm;
+        let rr: f64 = r
+            .par_iter_mut()
+            .zip(ap.par_iter())
+            .map(|(r, &ap)| {
+                *r -= alpha * ap;
+                *r * *r
+            })
+            .sum();
+        let rel = rr.sqrt() / b_norm;
         if rel < TOLERANCE {
             return Ok((it, rel));
         }
+        std::mem::swap(&mut z, &mut z_last);
         precondition(&r, &mut z)?;
-        let rz_next = dot(&r, &z);
-        let r_dz = r
+        let (rz_next, r_dz) = r
             .par_iter()
             .zip(&z)
             .zip(&z_last)
-            .map(|((r, z), l)| r * (z - l))
-            .sum::<f64>();
+            .map(|((&r, &z), &l)| (r * z, r * (z - l)))
+            .reduce(|| (0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
         let beta = r_dz / rz;
         rz = rz_next;
-        z_last.copy_from_slice(&z);
         p.par_iter_mut().zip(z.par_iter()).for_each(|(p, z)| *p = z + beta * *p);
     }
     Err(SimError::new(format!(

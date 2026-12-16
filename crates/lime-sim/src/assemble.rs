@@ -337,41 +337,46 @@ pub fn assemble(
         .map(|(c, (chunk, out))| {
             let mut piece = Piece::default();
             let mut at = 0;
+            let nnode = elem.nodes();
+            let nd_fixed = nnode * 3;
+            let mut coords = vec![[0.0; 3]; nnode];
+            let mut displacement = vec![0.0; nd_fixed];
+            let mut el = ElementOut::stiffness_only(nd_fixed);
+            let mut qs = vec![[[0.0; 3]; 3]; nnode];
+            let mut du_p = vec![0.0; nd_fixed];
+            let mut held = vec![false; nd_fixed];
+            let has_prescribed = !prescribed.is_empty();
             for (offset, cell) in chunk.iter().enumerate() {
                 let ei = c * ASSEMBLY_CHUNK + offset;
                 let made_of = cells.get(ei).copied().unwrap_or(CellMaterial::smeared(1.0));
                 let fraction = made_of.volume_fraction;
-                let coords: Vec<[f64; 3]> = cell.nodes.iter().map(|n| mesh.nodes[*n]).collect();
                 let nd = cell.nodes.len() * 3;
-                let mut displacement = vec![0.0; nd];
-                for (a, node) in cell.nodes.iter().enumerate() {
-                    for k in 0..3 {
-                        displacement[a * 3 + k] = u[*node][k];
-                    }
+                for (a, &node) in cell.nodes.iter().enumerate() {
+                    coords[a] = mesh.nodes[node];
+                    let un = u[node];
+                    displacement[a * 3] = un[0];
+                    displacement[a * 3 + 1] = un[1];
+                    displacement[a * 3 + 2] = un[2];
                 }
                 let mat_ctx = made_of.context(build_axis);
                 let mut state = MatState::default();
                 let mut ctx = GaussContext {
-                    coords: &coords,
-                    displacement: &displacement,
+                    coords: &coords[..cell.nodes.len()],
+                    displacement: &displacement[..nd],
                     material,
                     mat_ctx: &mat_ctx,
                     state: &mut state,
                     density_g_per_mm3: density / 1000.0 * fraction,
                 };
-                let mut el = ElementOut::zeros(nd);
+                el.reset();
                 for gp in elem.quadrature() {
                     elem.contribute(gp, &mut ctx, &mut el);
-                    let shape = elem.shape(gp.xi);
-                    if let Some((_, det)) = gradients(&shape.dn_dxi, &coords) {
-                        let dv = gp.weight * det;
-                        piece.solid_volume += dv;
-                        piece.printed_volume += dv * fraction;
-                    }
                 }
+                piece.solid_volume += el.volume;
+                piece.printed_volume += el.volume * fraction;
                 if let Some(g) = gravity_mm_s2 {
                     let weight = specific_weight_n_per_mm3(density, g) * fraction;
-                    let body = body_force(mesh.kind, &coords, [0.0, 0.0, -weight]);
+                    let body = body_force(mesh.kind, &coords[..cell.nodes.len()], [0.0, 0.0, -weight]);
                     for (a, node) in cell.nodes.iter().enumerate() {
                         let f = body[a];
                         piece
@@ -379,22 +384,43 @@ pub fn assemble(
                             .push((*node, [f[0] * load_level, f[1] * load_level, f[2] * load_level]));
                     }
                 }
-                symmetrize(&mut el.ke);
-                let qs: Vec<[[f64; 3]; 3]> = cell.nodes.iter().map(|n| dof.bases[*n].q).collect();
-                let (ke, fe) = rotate_element(&el.ke, &el.fe, &qs);
-                let mut du_p = vec![0.0; nd];
-                let mut held = vec![false; nd];
-                for (a, node) in cell.nodes.iter().enumerate() {
-                    let u_l = to_local(&dof.bases[*node].q, u[*node]);
-                    for local in 0..3 {
-                        if let Some(value) = prescribed.get(&(*node, local)) {
-                            du_p[a * 3 + local] = value - u_l[local];
-                            held[a * 3 + local] = true;
+                let all_identity = cell.nodes.iter().all(|&n| {
+                    let q = dof.bases[n].q;
+                    q[0][0] == 1.0 && q[1][1] == 1.0 && q[2][2] == 1.0
+                        && q[0][1] == 0.0 && q[0][2] == 0.0
+                        && q[1][0] == 0.0 && q[1][2] == 0.0
+                        && q[2][0] == 0.0 && q[2][1] == 0.0
+                });
+                let rotated;
+                let (ke, fe): (&Mat<f64>, &[f64]) = if all_identity {
+                    (&el.ke, &el.fe)
+                } else {
+                    for (a, &n) in cell.nodes.iter().enumerate() {
+                        qs[a] = dof.bases[n].q;
+                    }
+                    rotated = rotate_element(&el.ke, &el.fe, &qs[..cell.nodes.len()]);
+                    (&rotated.0, &rotated.1)
+                };
+                let mut any_held = false;
+                if has_prescribed {
+                    du_p[..nd].fill(0.0);
+                    held[..nd].fill(false);
+                    for (a, &node) in cell.nodes.iter().enumerate() {
+                        let mut node_u_l = None;
+                        for local in 0..3 {
+                            if dof.column(node, local).is_none() {
+                                if let Some(value) = prescribed.get(&(node, local)) {
+                                    let u_l = *node_u_l.get_or_insert_with(|| to_local(&dof.bases[node].q, u[node]));
+                                    du_p[a * 3 + local] = value - u_l[local];
+                                    held[a * 3 + local] = true;
+                                    any_held = true;
+                                }
+                            }
                         }
                     }
                 }
                 for i in 0..nd {
-                    if held[i] {
+                    if any_held && held[i] {
                         continue;
                     }
                     let (na, la) = (i / 3, i % 3);
@@ -402,14 +428,16 @@ pub fn assemble(
                         continue;
                     };
                     let mut r = -fe[i];
-                    for j in 0..nd {
-                        if held[j] {
-                            r -= ke[(i, j)] * du_p[j];
+                    if any_held {
+                        for j in 0..nd {
+                            if held[j] {
+                                r -= ke[(i, j)] * du_p[j];
+                            }
                         }
                     }
                     piece.residual.push((ci, r));
                     for j in i..nd {
-                        if held[j] {
+                        if any_held && held[j] {
                             continue;
                         }
                         let (nb, lb) = (j / 3, j % 3);
@@ -497,17 +525,6 @@ fn to_global(q: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
         }
     }
     o
-}
-
-fn symmetrize(ke: &mut Mat<f64>) {
-    let n = ke.nrows();
-    for i in 0..n {
-        for j in i..n {
-            let s = 0.5 * (ke[(i, j)] + ke[(j, i)]);
-            ke[(i, j)] = s;
-            ke[(j, i)] = s;
-        }
-    }
 }
 
 fn rotate_element(ke: &Mat<f64>, fe: &[f64], qs: &[[[f64; 3]; 3]]) -> (Mat<f64>, Vec<f64>) {
