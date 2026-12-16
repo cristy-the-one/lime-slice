@@ -151,15 +151,18 @@ impl<'a> Scan<'a> {
     }
 
     fn skip_ws(&mut self) -> bool {
-        loop {
-            if self.timed_out() {
+        if self.timed_out() {
+            return false;
+        }
+        let mut steps = 0usize;
+        while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.peek() {
+            self.at += 1;
+            steps += 1;
+            if steps & 4095 == 0 && self.timed_out() {
                 return false;
             }
-            match self.peek() {
-                Some(b' ' | b'\n' | b'\r' | b'\t') => self.at += 1,
-                _ => return true,
-            }
         }
+        true
     }
 
     fn eat(&mut self, byte: u8) -> bool {

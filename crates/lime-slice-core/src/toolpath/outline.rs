@@ -120,11 +120,7 @@ impl<'a> Outline<'a> {
         if self.loops.is_empty() {
             return false;
         }
-        let meets = self.touching(a, b).any(|l| {
-            let n = l.len();
-            n >= 2 && (0..n).any(|i| segment_meets(a, b, l[i], l[(i + 1) % n]))
-        });
-        !meets && self.contains([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5])
+        !self.meets(a, b) && self.contains([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5])
     }
 
     /// `a..b` shares a point with the boundary other than its own ends.

@@ -147,28 +147,31 @@ fn weld(positions: &[f32]) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
 /// way, when no other triangle runs it at all. An edge that three triangles meet, or that two run the same way, joins
 /// nothing.
 fn neighbours(tris: &[[u32; 3]]) -> Vec<[Option<u32>; 3]> {
+    const NONE: u32 = u32::MAX - 1;
     const MANY: u32 = u32::MAX;
-    let mut runs: HashMap<(u32, u32), u32> = HashMap::with_capacity(tris.len() * 3);
-    let mut uses: HashMap<(u32, u32), u8> = HashMap::with_capacity(tris.len() * 3);
+    // Keyed by undirected (min, max): (owner of min→max, owner of max→min).
+    let mut edges: HashMap<(u32, u32), (u32, u32)> = HashMap::with_capacity(tris.len() * 3 / 2);
     for (t, tri) in tris.iter().enumerate() {
+        let tid = t as u32;
         for side in 0..3 {
             let (a, b) = (tri[side], tri[(side + 1) % 3]);
-            runs.entry((a, b)).and_modify(|owner| *owner = MANY).or_insert(t as u32);
-            let count = uses.entry((a.min(b), a.max(b))).or_insert(0);
-            *count = count.saturating_add(1);
+            let (key, fwd) = if a < b { ((a, b), true) } else { ((b, a), false) };
+            let entry = edges.entry(key).or_insert((NONE, NONE));
+            let slot = if fwd { &mut entry.0 } else { &mut entry.1 };
+            *slot = if *slot == NONE { tid } else { MANY };
         }
     }
     tris.iter()
         .enumerate()
         .map(|(t, tri)| {
+            let tid = t as u32;
             let mut out = [None; 3];
             for (side, slot) in out.iter_mut().enumerate() {
                 let (a, b) = (tri[side], tri[(side + 1) % 3]);
-                if uses.get(&(a.min(b), a.max(b))) != Some(&2) || runs.get(&(a, b)) != Some(&(t as u32)) {
-                    continue;
-                }
-                if let Some(&other) = runs.get(&(b, a)) {
-                    if other != MANY {
+                let (key, fwd) = if a < b { ((a, b), true) } else { ((b, a), false) };
+                if let Some(&(f, r)) = edges.get(&key) {
+                    let (mine, other) = if fwd { (f, r) } else { (r, f) };
+                    if mine == tid && other != NONE && other != MANY {
                         *slot = Some(other);
                     }
                 }

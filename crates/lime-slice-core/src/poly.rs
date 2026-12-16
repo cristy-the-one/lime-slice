@@ -272,46 +272,71 @@ pub fn principal_axis(loop_: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
 
 /// Outers are CCW, holes are CW. Tiny loops are dropped.
 pub fn orient_loops(mut loops: Vec<Loop>) -> Vec<Loop> {
-    for loop_ in &mut loops {
-        *loop_ = drop_collinear(loop_);
+    let mut kept = Vec::with_capacity(loops.len());
+    let mut areas = Vec::with_capacity(loops.len());
+    let mut boxes = Vec::with_capacity(loops.len());
+    for loop_ in loops.drain(..) {
+        let cleaned = drop_collinear(&loop_);
+        if cleaned.len() < 3 {
+            continue;
+        }
+        let area = signed_area(&cleaned);
+        if area.abs() <= 0.02 {
+            continue;
+        }
+        let mut mn = cleaned[0];
+        let mut mx = cleaned[0];
+        for &p in &cleaned[1..] {
+            mn[0] = mn[0].min(p[0]);
+            mn[1] = mn[1].min(p[1]);
+            mx[0] = mx[0].max(p[0]);
+            mx[1] = mx[1].max(p[1]);
+        }
+        kept.push(cleaned);
+        areas.push(area);
+        boxes.push((mn, mx));
     }
-    loops.retain(|l| l.len() >= 3 && signed_area(l).abs() > 0.02);
-    let centers: Vec<[f64; 2]> = loops.iter().map(|l| interior_point(l)).collect();
-    let areas: Vec<f64> = loops.iter().map(|l| signed_area(l)).collect();
-    let mut depth = vec![0usize; loops.len()];
-    for i in 0..loops.len() {
-        for j in 0..loops.len() {
-            if i == j || areas[j].abs() <= areas[i].abs() + 1e-6 {
+    let centers: Vec<[f64; 2]> = kept.iter().map(|l| interior_point(l)).collect();
+    let mut depth = vec![0usize; kept.len()];
+    for i in 0..kept.len() {
+        let [cx, cy] = centers[i];
+        let area_i = areas[i].abs() + 1e-6;
+        for j in 0..kept.len() {
+            if i == j || areas[j].abs() <= area_i {
                 continue;
             }
-            if point_in_loop(&loops[j], centers[i][0], centers[i][1]) {
+            let (mn, mx) = boxes[j];
+            if cx < mn[0] || cx > mx[0] || cy < mn[1] || cy > mx[1] {
+                continue;
+            }
+            if point_in_loop(&kept[j], cx, cy) {
                 depth[i] += 1;
             }
         }
     }
-    for i in 0..loops.len() {
+    for i in 0..kept.len() {
         let want_ccw = depth[i].is_multiple_of(2);
         let is_ccw = areas[i] > 0.0;
         if want_ccw != is_ccw {
-            loops[i].reverse();
+            kept[i].reverse();
         }
     }
-    loops
+    kept
 }
 
 /// Distance from `p` to the nearest edge of any loop.
 pub fn distance_to_outline(loops: &[Loop], p: [f64; 2]) -> f64 {
-    let mut best = f64::MAX;
+    let mut best2 = f64::MAX;
     for l in loops {
         let n = l.len();
         for i in 0..n {
-            best = best.min(segment_distance(p, l[i], l[(i + 1) % n]));
+            best2 = best2.min(segment_distance_sq(p, l[i], l[(i + 1) % n]));
         }
     }
-    best
+    if best2 == f64::MAX { f64::MAX } else { best2.sqrt() }
 }
 
-fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+fn segment_distance_sq(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (abx, aby) = (b[0] - a[0], b[1] - a[1]);
     let len2 = abx * abx + aby * aby;
     let t = if len2 < 1e-12 {
@@ -319,7 +344,13 @@ fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     } else {
         (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2).clamp(0.0, 1.0)
     };
-    (p[0] - a[0] - abx * t).hypot(p[1] - a[1] - aby * t)
+    let dx = p[0] - a[0] - abx * t;
+    let dy = p[1] - a[1] - aby * t;
+    dx * dx + dy * dy
+}
+
+fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    segment_distance_sq(p, a, b).sqrt()
 }
 
 pub fn loop_bounds(loops: &[Loop]) -> Option<([f64; 2], [f64; 2])> {
