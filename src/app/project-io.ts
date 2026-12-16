@@ -1,6 +1,6 @@
 /** Save and open a `.lime` project against the live session. */
 import { saveProjectText } from "../platform.ts";
-import { confirmDiscard, markProjectClean } from "../project-dirty.ts";
+import { markProjectClean } from "../project-dirty.ts";
 import { emptyOverrides, projectOverrides } from "../overrides.ts";
 import {
   assemblePlate,
@@ -122,8 +122,8 @@ export async function saveCurrentProject() {
   }
 }
 
+/** Read and open a project file. The caller has asked whether to discard unsaved work (`openProject` in project-files.ts). */
 export async function openProjectFile(file: File) {
-  if (!(await confirmDiscard())) return;
   const parsed = await readProjectText(await file.text());
   if (!parsed.ok) {
     pushToast(parsed.message, "error", { label: "Retry", run: openProjectPicker });
