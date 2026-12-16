@@ -58,7 +58,7 @@ impl Doc {
     pub(super) fn insert(&mut self, id: NodeId, parent: NodeId, op: Op) -> Result<&mut Node, Failure> {
         root_placement(parent, &op).map_err(Failure::Message)?;
         let depth = self.node(parent)?.depth + 1;
-        let node = self.nodes.entry(id).or_insert(Node {
+        let node = self.nodes.entry(id).or_insert_with(|| Node {
             parent: Some(parent),
             op: Some(op),
             shape: None,

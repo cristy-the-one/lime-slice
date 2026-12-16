@@ -118,12 +118,12 @@ pub(crate) struct Surface {
     pub tris: Vec<[u32; 3]>,
     /// The input triangle each triangle was cut from.
     pub parent: Vec<u32>,
-    pub vert_tris: Vec<Vec<u32>>,
+    pub vert_tris: Vec<SmallVec<[u32; 8]>>,
     /// Boundary and interior edges fit inline. T-junctions can have more faces.
     edge_tris: HashMap<(u32, u32), SmallVec<[u32; 2]>>,
     /// Embedded paths, as vertex chains, kept whole through later cuts.
     pub chains: Vec<Vec<u32>>,
-    edge_chains: HashMap<(u32, u32), Vec<usize>>,
+    edge_chains: HashMap<(u32, u32), SmallVec<[usize; 2]>>,
     /// Unfold the direction field and the traces across creases (over
     /// 20°) and let every triangle on an edge be a neighbour. Off, the
     /// field and the traces take one neighbour per edge and project onto
@@ -142,7 +142,7 @@ impl Surface {
             origin: vec![Origin::Input; n],
             tris: mesh.triangles.clone(),
             parent: (0..mesh.triangles.len() as u32).collect(),
-            vert_tris: vec![Vec::new(); n],
+            vert_tris: vec![SmallVec::new(); n],
             edge_tris: HashMap::new(),
             chains: Vec::new(),
             edge_chains: HashMap::new(),
@@ -309,7 +309,7 @@ impl Surface {
         self.thickness.push(thickness);
         self.clearance.push(clearance);
         self.origin.push(origin);
-        self.vert_tris.push(Vec::new());
+        self.vert_tris.push(SmallVec::new());
         (self.pos.len() - 1) as u32
     }
 

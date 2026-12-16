@@ -11,6 +11,8 @@
 
 use std::cell::Cell;
 
+use smallvec::SmallVec;
+
 use crate::assemble::{Hold, NodeHold};
 use crate::element::{shape_of, ElementKind};
 use crate::fields::GaussSample;
@@ -101,7 +103,7 @@ pub fn recover_nodal(mesh: &Mesh, gauss: &[GaussSample]) -> Vec<[f64; 6]> {
     let n = mesh.nodes.len();
     let mut sum = vec![[0.0; 6]; n];
     let mut weight = vec![0.0; n];
-    let mut by_element: Vec<Vec<usize>> = vec![Vec::new(); mesh.elements.len()];
+    let mut by_element: Vec<SmallVec<[usize; 4]>> = vec![SmallVec::new(); mesh.elements.len()];
     for (i, sample) in gauss.iter().enumerate() {
         if let Some(list) = by_element.get_mut(sample.element) {
             list.push(i);
@@ -118,7 +120,13 @@ pub fn recover_nodal(mesh: &Mesh, gauss: &[GaussSample]) -> Vec<[f64; 6]> {
             .sum::<f64>()
             .max(1e-300);
         let corners = if samples.len() >= 4 && cell.nodes.len() >= 4 {
-            extrapolate(&samples[..4].iter().map(|&i| &gauss[i]).collect::<Vec<_>>())
+            let quad = [
+                &gauss[samples[0]],
+                &gauss[samples[1]],
+                &gauss[samples[2]],
+                &gauss[samples[3]],
+            ];
+            extrapolate(&quad)
         } else {
             None
         };

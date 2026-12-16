@@ -435,14 +435,26 @@ pub(crate) fn positive_rays(
         if !(ray.is_finite() && ray > 0.0) {
             continue;
         }
-        found.push(ShellMode {
-            omega2: ray,
-            hz: ray.sqrt() / std::f64::consts::TAU,
-            vector: v,
-        });
+        found.push((
+            j,
+            ShellMode {
+                omega2: ray,
+                hz: ray.sqrt() / std::f64::consts::TAU,
+                vector: v,
+            },
+        ));
     }
-    found.sort_by(|a, b| a.omega2.total_cmp(&b.omega2));
-    found.truncate(count);
+    let cmp = |a: &(usize, ShellMode), b: &(usize, ShellMode)| {
+        a.1.omega2.total_cmp(&b.1.omega2).then(a.0.cmp(&b.0))
+    };
+    if count < found.len() {
+        if count > 0 {
+            found.select_nth_unstable_by(count, cmp);
+        }
+        found.truncate(count);
+    }
+    found.sort_unstable_by(cmp);
+    let found = found.into_iter().map(|(_, mode)| mode).collect();
     Ok((found, seconds))
 }
 

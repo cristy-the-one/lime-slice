@@ -16,6 +16,8 @@
 //! curved mid-edge nodes do not move the band, which is a fraction of a wall
 //! thickness on any mesh fine enough to resolve the curve.
 
+use smallvec::SmallVec;
+
 use crate::mesh::{boundary_faces, Mesh};
 use crate::units::{dot, sub};
 
@@ -35,7 +37,7 @@ pub struct SurfaceBands {
     origin: [f64; 3],
     cell: f64,
     dims: [usize; 3],
-    buckets: Vec<Vec<u32>>,
+    buckets: Vec<SmallVec<[u32; 4]>>,
 }
 
 impl SurfaceBands {
@@ -90,7 +92,8 @@ impl SurfaceBands {
             }
             cell *= 1.5;
         };
-        let mut buckets = vec![Vec::new(); dims[0] * dims[1] * dims[2]];
+        let mut buckets: Vec<SmallVec<[u32; 4]>> =
+            vec![SmallVec::new(); dims[0] * dims[1] * dims[2]];
         let mut this = Self {
             bands,
             origin: min,

@@ -3611,14 +3611,11 @@ pub mod geom2d {
                     continue;
                 }
                 let key = (u.min(v), u.max(v));
-                let g = match group_of.get(&key) {
-                    Some(g) => *g,
-                    None => {
-                        groups.push(Group { u: key.0, v: key.1, net: [0, 0], edges: Vec::new() });
-                        group_of.insert(key, groups.len() - 1);
-                        groups.len() - 1
-                    }
-                };
+                let g = *group_of.entry(key).or_insert_with(|| {
+                    let idx = groups.len();
+                    groups.push(Group { u: key.0, v: key.1, net: [0, 0], edges: Vec::new() });
+                    idx
+                });
                 groups[g].net[e.side] += if u < v { 1 } else { -1 };
                 groups[g].edges.push(i);
             }
@@ -3716,7 +3713,7 @@ pub mod geom2d {
             };
             let mut left = [0i32; 2];
             let mut test_edge = |k: usize| {
-                if g.edges.contains(&k) {
+                if g.edges.binary_search(&k).is_ok() {
                     return;
                 }
                 let e = &edges[k];
@@ -4010,14 +4007,11 @@ pub mod geom2d {
                     continue;
                 }
                 let key = (u.min(v), u.max(v));
-                let g = match group_of.get(&key) {
-                    Some(g) => *g,
-                    None => {
-                        groups.push(Group { u: key.0, v: key.1, net: [0, 0], edges: Vec::new() });
-                        group_of.insert(key, groups.len() - 1);
-                        groups.len() - 1
-                    }
-                };
+                let g = *group_of.entry(key).or_insert_with(|| {
+                    let idx = groups.len();
+                    groups.push(Group { u: key.0, v: key.1, net: [0, 0], edges: Vec::new() });
+                    idx
+                });
                 groups[g].net[e.side] += if u < v { 1 } else { -1 };
                 groups[g].edges.push(i);
             }
@@ -4030,7 +4024,7 @@ pub mod geom2d {
             let n_vec = [-d[1], d[0]];
             let mut left = [0i32; 2];
             for (k, e) in edges.iter().enumerate() {
-                if g.edges.contains(&k) {
+                if g.edges.binary_search(&k).is_ok() {
                     continue;
                 }
                 let sa = cross(n_vec, sub(e.p, m));

@@ -62,6 +62,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use smallvec::SmallVec;
+
 use crate::error::SimError;
 use crate::units::{dot, norm, sub};
 
@@ -1185,7 +1187,7 @@ pub fn plan_ribs_with(req: &RibPlanRequest, control: PlanControl) -> Result<RibP
             // pocket.rib indexes the ribs this plan returns. A piece that did not embed is named, not dropped.
             let mut placed = Vec::new();
             for p in pockets {
-                match clean.kept.iter().position(|&i| i == p.rib) {
+                match clean.kept.binary_search(&p.rib).ok() {
                     Some(rib) => placed.push(vents::VentPocket { rib, at: p.at, size_mm: p.size_mm }),
                     None => found.unvented.push(vents::VentUnvented {
                         at: p.at,
@@ -1936,14 +1938,21 @@ fn held_flags(holds: &[ShellHold], n: usize) -> Vec<bool> {
 
 /// Loads on the input mesh, carried to the triangles cut from it.
 fn remap_cases(s: &surface::Surface, cases: &[LoadCase], input_triangles: usize) -> Vec<LoadCase> {
-    let mut children: Vec<Vec<u32>> = vec![Vec::new(); input_triangles];
+    let mut children: Vec<SmallVec<[u32; 4]>> = vec![SmallVec::new(); input_triangles];
     for (t, &p) in s.parent.iter().enumerate() {
         children[p as usize].push(t as u32);
     }
     let map = |list: &[u32]| -> Vec<u32> {
         let mut out: Vec<u32> = list
             .iter()
-            .flat_map(|&t| children.get(t as usize).cloned().unwrap_or_default())
+            .flat_map(|&t| {
+                children
+                    .get(t as usize)
+                    .map(SmallVec::as_slice)
+                    .unwrap_or(&[])
+                    .iter()
+                    .copied()
+            })
             .collect();
         out.sort_unstable();
         out

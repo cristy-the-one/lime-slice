@@ -528,8 +528,10 @@ impl Store {
             }
         }
         if loose.len() > self.limits.shapes {
-            loose.sort_unstable_by_key(|(used, _, _)| *used);
             let excess = loose.len() - self.limits.shapes;
+            if excess < loose.len() {
+                loose.select_nth_unstable_by_key(excess, |(used, _, _)| *used);
+            }
             for (_, key, id) in loose.into_iter().take(excess) {
                 if let Some(node) = self
                     .docs
@@ -541,9 +543,12 @@ impl Store {
             }
         }
         if self.replies.len() > self.limits.replies {
-            self.replies
-                .sort_unstable_by_key(|reply| std::cmp::Reverse(reply.used));
-            self.replies.truncate(self.limits.replies);
+            let keep = self.limits.replies;
+            if keep > 0 {
+                self.replies
+                    .select_nth_unstable_by_key(keep, |reply| std::cmp::Reverse(reply.used));
+            }
+            self.replies.truncate(keep);
         }
     }
 }
