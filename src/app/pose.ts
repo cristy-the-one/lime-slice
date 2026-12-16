@@ -27,7 +27,7 @@ import type { SpringParams } from "../model-spring.ts";
 import { loadModel } from "./workspaces.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import type { Vec3 } from "../model-tree.ts";
-import { assembledParts, assemblyClashes, liveAssemblies, measureClashes, setSpringSolver, syncAssemblyView, takeSpringLine } from "./assemblies.ts";
+import { assembledParts, assemblyClashes, liveAssemblies, measureClashes, setSpringSolver, syncAssemblyView, takeSpringLine, type Clash } from "./assemblies.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
 import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, setMoveFrame } from "./pose-move.ts";
@@ -421,6 +421,7 @@ let reachStopped: string | null = null;
 let plants: Plant[] = [];
 let plantArmed = false;
 let lastClashes = new Set<string>();
+let lastClashRows: Clash[] = [];
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
 let animationChoice = "";
@@ -1336,7 +1337,10 @@ export function syncPose(): void {
   for (const line of springState.failed) if (!message.includes(line)) message = [message, line].filter(Boolean).join(" ");
   const placed = assembledParts(bedX, bedY, sceneShift, springState.overrides);
   sceneShift ??= placed.shift;
-  if (!dragging && !animation) lastClashes = assemblies.length ? new Set(assemblyClashes(springState.overrides).flatMap((row) => [row.a, row.b])) : new Set<string>();
+  if (!dragging && !animation) {
+    lastClashRows = assemblies.length ? assemblyClashes(springState.overrides) : [];
+    lastClashes = new Set(lastClashRows.flatMap((row) => [row.a, row.b]));
+  }
   const clashing = lastClashes;
   const row = selected();
   const object = row && state.plate.objects.find((part) => part.id === row.member.object);
@@ -1601,7 +1605,15 @@ function renderPanel(): void {
   publishFromContactFacts();
 }
 function fillPanel(panel: HTMLElement): void {
-  addText(panel, "h3", "Parts");
+  const partsHead = document.createElement("div");
+  partsHead.className = "pose-assembly";
+  addText(partsHead, "h3", "Parts");
+  const deselectBtn = button(partsHead, "Deselect", "deselect");
+  deselectBtn.dataset.poseDeselect = "";
+  const hasSelection = state.plate.selectedId !== null;
+  deselectBtn.disabled = !hasSelection;
+  deselectBtn.dataset.tip = hasSelection ? "Clear the current part selection." : "Nothing is selected.";
+  panel.append(partsHead);
   addText(panel, "p", "Link two parts to pose them together.");
   const tree = document.createElement("div"); tree.className = "pose-tree"; panel.append(tree);
   const assemblies = liveAssemblies();
@@ -1635,7 +1647,7 @@ function fillPanel(panel: HTMLElement): void {
   colourCard(panel);
   if (tool === "move") appendMoveCard(panel);
   if (tool === "reach") plantSection(panel);
-  const clashRows = assemblyClashes();
+  const clashRows = lastClashRows;
   if (clashRows.length) {
     const interference = document.createElement("div");
     interference.className = "meta warn-text";
@@ -3078,6 +3090,20 @@ function panelClick(event: Event): void {
         showExport({ scope: "assembly", format: "step", explicitFormat: true, assemblyId, fileName: `${exportStem(name)}.step` });
       });
     });
+    return;
+  }
+  if (action === "deselect") {
+    if (state.plate.selectedId !== null) {
+      pickSerial++;
+      chainSelected = false;
+      listPicked = null;
+      linkParent = null;
+      loopDraft = null;
+      springDraft = null;
+      bearingDraft = null;
+      state.plate = { ...state.plate, selectedId: null };
+      syncPose();
+    }
     return;
   }
   if (action === "select" && target.dataset.object) {

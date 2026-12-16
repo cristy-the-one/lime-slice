@@ -586,7 +586,7 @@ export function setStage(stage: "prepare" | "preview" | "gcode" | "model" | "pos
     showModelPause(false);
     paintStatus();
   }
-  if (leavingModel) resumeAuto();
+  if (stage === "preview") resumeAuto();
 }
 
 /** How long the "Slicing paused" line stays before it becomes the dot beside Slice. */

@@ -290,7 +290,14 @@ function currentOverrides(): ReadonlyMap<string, MeshOverride> | undefined {
 export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | undefined = currentOverrides()): Clash[] {
   const out: Clash[] = [];
   const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
-  if (clashCache.size > 512) clashCache.clear();
+  // Evict oldest entries rather than wiping the whole cache on large assemblies (>32 parts = >512 pairs).
+  if (clashCache.size > 8192) {
+    let drop = clashCache.size - 4096;
+    for (const k of clashCache.keys()) {
+      clashCache.delete(k);
+      if (--drop <= 0) break;
+    }
+  }
   for (const assembly of liveAssemblies()) {
     const members = assembly.members.flatMap((row) => {
       const obj = objects.get(row.object);
@@ -300,22 +307,38 @@ export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | u
       if (over?.failed) return [];
       const positions = over?.positions ?? obj.sourcePos;
       if (positions.length < 9) return [];
-      return [{ obj, positions, pose: over?.pose ?? meshToModel(obj) }];
+      const pose = over?.pose ?? meshToModel(obj);
+      const bounds = posedBounds(positions, pose);
+      const sig = `${arrayId(positions)}|${pose.m[0]},${pose.m[1]},${pose.m[2]},${pose.m[3]},${pose.m[4]},${pose.m[5]},${pose.m[6]},${pose.m[7]},${pose.m[8]}|${pose.t[0]},${pose.t[1]},${pose.t[2]}`;
+      return [{ obj, positions, pose, bounds, sig }];
     });
     if (members.length > 1 && !engine) {
       loadEngine();
       continue;
     }
+    const tol = engine ? engine.MESH_TOLERANCE_MM : 0;
     for (let i = 0; i < members.length; i += 1) {
+      const a = members[i]!;
+      const ab = a.bounds;
       for (let j = i + 1; j < members.length; j += 1) {
-        const a = members[i]!;
         const b = members[j]!;
-        const key = `${arrayId(a.positions)}|${arrayId(b.positions)}|${JSON.stringify(a.pose)}|${JSON.stringify(b.pose)}`;
+        const bb = b.bounds;
+        // Broad-phase AABB rejection: skip disjoint pairs without hashing, caching, or running triangle interference.
+        if (
+          ab && bb && (
+            ab.max[0] + tol < bb.min[0] || bb.max[0] + tol < ab.min[0] ||
+            ab.max[1] + tol < bb.min[1] || bb.max[1] + tol < ab.min[1] ||
+            ab.max[2] + tol < bb.min[2] || bb.max[2] + tol < ab.min[2]
+          )
+        ) {
+          continue;
+        }
+        const key = `${a.sig}||${b.sig}`;
         let result = clashCache.get(key);
         if (!result) {
           // At the kernel's mesh chord, as model_check {interference} and pose_animate read the same pair: faces that
           // touch in the solids (an axle in a hole of its size) overlap up to that much in their meshes.
-          result = engine!.interference({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose }, { toleranceMm: engine!.MESH_TOLERANCE_MM });
+          result = engine!.interference({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose }, { toleranceMm: tol });
           clashCache.set(key, result);
         }
         if (result.verdict !== "crossing" && !result.nested) continue;

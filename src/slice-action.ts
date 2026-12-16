@@ -145,9 +145,9 @@ export function autoSliceAllowed(input: { lastSliceMs: number | null; triangles:
   return input.lastSliceMs === null ? input.triangles < AUTO_SLICE_FIRST_TRIANGLES : input.lastSliceMs <= AUTO_SLICE_MAX_MS;
 }
 
-/** The Model tab edits the solid in steps: a change there waits to slice until the user leaves the tab. */
+/** Automatic slicing runs only in Preview; edits made in other stages wait until Preview is opened. */
 export function autoSliceDeferred(stage: string): boolean {
-  return stage === "model";
+  return stage !== "preview";
 }
 
 /**

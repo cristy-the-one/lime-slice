@@ -106,8 +106,8 @@ eq("a pure move is not stored", storesReply(before, { frame: "frame-a", recipe: 
 eq("a tweak is stored", storesReply(before, { frame: "frame-b", recipe: "recipe-b1" }), true);
 eq("the same recipe again is stored", storesReply(before, before), true);
 
-eq("the Model tab defers automatic slices", autoSliceDeferred("model"), true);
-eq("the other tabs slice as they change", ["prepare", "preview", "gcode"].map(autoSliceDeferred), [false, false, false]);
+eq("Preview allows automatic slices", autoSliceDeferred("preview"), false);
+eq("other tabs defer automatic slices until Preview", ["model", "pose", "prepare", "gcode"].map(autoSliceDeferred), [true, true, true, true]);
 
 eq("a fresh result needs no refresh", quietRefresh({ stale: false, cached: true, sameFrame: true }), false);
 eq("an X/Y move refreshes on its own, after a disk-cache load too", quietRefresh({ stale: true, cached: false, sameFrame: true }), true);
