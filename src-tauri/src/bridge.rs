@@ -24,7 +24,7 @@
 //! so the server knows a page that has none of the meshes it sent before.
 
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -515,7 +515,7 @@ fn serve(listener: TcpListener, token: String, app: AppHandle, stop: Arc<AtomicB
                     .lock()
                     .map(|items| serde_json::json!(&*items).to_string())
                     .unwrap_or_else(|_| "[]".into());
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nX-Lime-Bridge-Instance: {}\r\nX-Lime-Bridge-Features: {FEATURES}\r\nConnection: close\r\n\r\n{body}", body.len(), instance());
+                let _ = write_json(&mut stream, &body);
             }
             Ok(request)
                 if request.method.eq_ignore_ascii_case("GET")
@@ -528,7 +528,7 @@ fn serve(listener: TcpListener, token: String, app: AppHandle, stop: Arc<AtomicB
                     .and_then(|context| context.clone())
                     .unwrap_or(Value::Null)
                     .to_string();
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nX-Lime-Bridge-Instance: {}\r\nX-Lime-Bridge-Features: {FEATURES}\r\nConnection: close\r\n\r\n{body}", body.len(), instance());
+                let _ = write_json(&mut stream, &body);
             }
             Ok(request) => match decide(&request, &token) {
                 (status, Some(Event::Mirror(mut value))) => {
@@ -685,7 +685,7 @@ fn strip_secrets(value: &mut Value) {
     map.remove("LIME_BRIDGE_TOKEN");
 }
 
-fn write_status(stream: &mut TcpStream, status: u16, instance: &str) -> std::io::Result<()> {
+fn write_status(stream: &mut impl Write, status: u16, instance: &str) -> std::io::Result<()> {
     let (code, body) = match status {
         200 => ("200 OK", "ok"),
         204 => ("204 No Content", ""),
@@ -694,25 +694,55 @@ fn write_status(stream: &mut TcpStream, status: u16, instance: &str) -> std::io:
         _ => ("400 Bad Request", ""),
     };
     // Only an authorised answer names the instance.
-    let named = if status == 200 || status == 204 {
-        format!("X-Lime-Bridge-Instance: {instance}\r\nX-Lime-Bridge-Features: {FEATURES}\r\n")
-    } else {
-        String::new()
-    };
-    write!(
+    let named = matches!(status, 200 | 204).then_some(instance);
+    write_response(stream, code, None, named, body)
+}
+
+fn write_json(stream: &mut impl Write, body: &str) -> std::io::Result<()> {
+    write_response(
         stream,
-        "HTTP/1.1 {code}\r\nContent-Length: {}\r\n{named}Connection: close\r\n\r\n{body}",
-        body.len()
+        "200 OK",
+        Some("application/json"),
+        Some(&instance()),
+        body,
     )
 }
 
 /// An open the window refused, with the reason as the body for the server to pass on.
-fn write_not_found(stream: &mut TcpStream, reason: &str) -> std::io::Result<()> {
-    write!(
+fn write_not_found(stream: &mut impl Write, reason: &str) -> std::io::Result<()> {
+    write_response(
         stream,
-        "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reason}",
-        reason.len()
+        "404 Not Found",
+        Some("text/plain; charset=utf-8"),
+        None,
+        reason,
     )
+}
+
+/// Batch the header fragments and small bodies. Flush before the caller
+/// delivers any event to the window or waits for the next request.
+fn write_response(
+    stream: &mut impl Write,
+    code: &str,
+    content_type: Option<&str>,
+    instance: Option<&str>,
+    body: &str,
+) -> std::io::Result<()> {
+    let mut out = BufWriter::new(stream);
+    write!(out, "HTTP/1.1 {code}\r\n")?;
+    if let Some(mime) = content_type {
+        write!(out, "Content-Type: {mime}\r\n")?;
+    }
+    write!(out, "Content-Length: {}\r\n", body.len())?;
+    if let Some(name) = instance {
+        write!(
+            out,
+            "X-Lime-Bridge-Instance: {name}\r\nX-Lime-Bridge-Features: {FEATURES}\r\n"
+        )?;
+    }
+    out.write_all(b"Connection: close\r\n\r\n")?;
+    out.write_all(body.as_bytes())?;
+    out.flush()
 }
 
 #[cfg(test)]
@@ -726,6 +756,61 @@ mod tests {
             authorization: format!("Bearer {token}"),
             body: body.as_bytes().to_vec(),
         }
+    }
+
+    #[test]
+    fn a_small_json_reply_writes_once_and_reports_flush_errors() {
+        #[derive(Default)]
+        struct Sink {
+            writes: usize,
+            bytes: Vec<u8>,
+        }
+
+        impl Write for Sink {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.writes += 1;
+                self.bytes.write(data)
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+
+        let mut sink = Sink::default();
+        let err = write_json(&mut sink, "[]").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+        assert_eq!(sink.writes, 1);
+        let text = String::from_utf8(sink.bytes).unwrap();
+        assert!(text.starts_with(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
+        ));
+        assert!(text.ends_with("Connection: close\r\n\r\n[]"));
+    }
+
+    #[test]
+    fn bridge_replies_keep_their_headers_and_count_body_bytes() {
+        let mut reply = Vec::new();
+        write_status(&mut reply, 204, "window").unwrap();
+        assert_eq!(
+            String::from_utf8(reply).unwrap(),
+            format!("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nX-Lime-Bridge-Instance: window\r\nX-Lime-Bridge-Features: {FEATURES}\r\nConnection: close\r\n\r\n")
+        );
+
+        let mut reply = Vec::new();
+        write_status(&mut reply, 401, "window").unwrap();
+        assert_eq!(
+            reply,
+            b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+
+        let mut reply = Vec::new();
+        let body = "é".repeat(8192);
+        write_not_found(&mut reply, &body).unwrap();
+        assert_eq!(
+            String::from_utf8(reply).unwrap(),
+            format!("HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 16384\r\nConnection: close\r\n\r\n{body}")
+        );
     }
 
     #[test]
