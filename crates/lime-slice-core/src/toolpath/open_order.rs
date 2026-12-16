@@ -1,6 +1,7 @@
 use super::outline::Outline;
 use super::seams::dist2;
 use crate::poly::Loop;
+use smallvec::SmallVec;
 use std::collections::HashMap;
 
 pub(super) fn serpentine(segments: Vec<Vec<[f64; 2]>>, solid: &[Loop]) -> Vec<Vec<[f64; 2]>> {
@@ -31,16 +32,21 @@ pub(super) fn chain_ends(
     let mut pos: Vec<usize> = (0..segs.len()).collect();
     let cell = join.max(1e-3);
     let key = |p: [f64; 2]| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
-    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    type Grid = HashMap<(i64, i64), SmallVec<[usize; 2]>>;
+    let mut grid = Grid::new();
     for (id, seg) in segs.iter().enumerate() {
         let seg = seg.as_ref().unwrap();
         grid.entry(key(seg[0])).or_default().push(id);
         grid.entry(key(*seg.last().unwrap())).or_default().push(id);
     }
-    let unlink = |grid: &mut HashMap<(i64, i64), Vec<usize>>, seg: &[[f64; 2]], id: usize| {
+    let unlink = |grid: &mut Grid, seg: &[[f64; 2]], id: usize| {
+        // One entry per endpoint, even when both share a cell. The candidate
+        // list is sorted below, so the order within a bucket is immaterial.
         for p in [seg[0], *seg.last().unwrap()] {
             if let Some(ids) = grid.get_mut(&key(p)) {
-                ids.retain(|x| *x != id);
+                if let Some(at) = ids.iter().position(|&x| x == id) {
+                    ids.swap_remove(at);
+                }
             }
         }
     };
@@ -138,42 +144,42 @@ pub(super) fn chain_ends(
 /// that stays inside, unless that one is more than twice as far. Ties go to
 /// the earlier polyline, then its first point, so the order is deterministic.
 pub(super) fn order_open(paths: Vec<Vec<[f64; 2]>>, solid: &[Loop]) -> Vec<Vec<[f64; 2]>> {
-    let mut pending: Vec<Option<Vec<[f64; 2]>>> = paths
-        .into_iter()
-        .filter(|p| p.len() >= 2)
-        .map(Some)
-        .collect();
-    if pending.len() < 2 {
-        return pending.into_iter().flatten().collect();
+    let mut paths = paths.into_iter().filter(|p| p.len() >= 2);
+    let Some(mut current) = paths.next() else {
+        return Vec::new();
+    };
+    // Keep the original order for ties while swap_remove keeps the scan dense.
+    let mut pending: Vec<_> = paths.enumerate().collect();
+    if pending.is_empty() {
+        return vec![current];
     }
     let outline = Outline::new(solid);
-    let mut out = Vec::with_capacity(pending.len());
-    let mut current = pending[0].take().unwrap();
-    let mut left = pending.len() - 1;
-    // (gap², index, reversed)
+    let mut out = Vec::with_capacity(pending.len() + 1);
+    // (gap², pending slot, reversed)
     let mut near: Vec<(f64, usize, bool)> = Vec::new();
-    while left > 0 {
+    while !pending.is_empty() {
         let end = *current.last().unwrap();
-        let mut best = f64::INFINITY;
-        for p in pending.iter().flatten() {
-            best = best
-                .min(dist2(end, p[0]))
-                .min(dist2(end, *p.last().unwrap()));
-        }
         near.clear();
-        let reach = best * 4.0 + 1e-12;
-        for (i, p) in pending.iter().enumerate() {
-            let Some(p) = p else { continue };
+        // The radius only shrinks as closer endpoints turn up. Check the
+        // final radius on the candidates instead of scanning all paths twice.
+        let mut reach = f64::INFINITY;
+        for (i, (_, p)) in pending.iter().enumerate() {
             for (rev, tip) in [(false, p[0]), (true, *p.last().unwrap())] {
                 let d2 = dist2(end, tip);
                 if d2 <= reach {
+                    reach = reach.min(d2 * 4.0 + 1e-12);
                     near.push((d2, i, rev));
                 }
             }
         }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        near.retain(|c| c.0 <= reach);
+        near.sort_unstable_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then_with(|| pending[a.1].0.cmp(&pending[b.1].0))
+                .then(a.2.cmp(&b.2))
+        });
         let tip = |&(_, i, rev): &(f64, usize, bool)| {
-            let p = pending[i].as_ref().unwrap();
+            let p = &pending[i].1;
             if rev {
                 *p.last().unwrap()
             } else {
@@ -185,7 +191,7 @@ pub(super) fn order_open(paths: Vec<Vec<[f64; 2]>>, solid: &[Loop]) -> Vec<Vec<[
             .find(|c| c.0 < 1e-8 || outline.link_stays(end, tip(c)))
             .copied()
             .unwrap_or(near[0]);
-        let mut next = pending[i].take().unwrap();
+        let (_, mut next) = pending.swap_remove(i);
         if rev {
             next.reverse();
         }
@@ -194,7 +200,6 @@ pub(super) fn order_open(paths: Vec<Vec<[f64; 2]>>, solid: &[Loop]) -> Vec<Vec<[
         } else {
             out.push(std::mem::replace(&mut current, next));
         }
-        left -= 1;
     }
     out.push(current);
     out
@@ -276,6 +281,18 @@ mod order_open_tests {
         // Same beads: same segments either way round, same length, no links.
         assert_eq!(segments(&ordered), segments(&raw));
         assert!((bead_len(&ordered) - bead_len(&raw)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn equal_hops_prefer_the_earlier_input_after_a_weld() {
+        let paths = vec![
+            vec![[0.0, 0.0], [1.0, 0.0]],
+            vec![[1.0, 0.0], [3.0, 0.0]],
+            vec![[3.0, 2.0], [3.0, 3.0]],
+            vec![[3.0, -2.0], [3.0, -3.0]],
+        ];
+        let out = order_open(paths, &[rect(-1.0, -4.0, 4.0, 4.0)]);
+        assert_eq!(out[1][0], [3.0, 2.0]);
     }
 
     #[test]

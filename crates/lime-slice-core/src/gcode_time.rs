@@ -3,6 +3,10 @@
 //! written. It is the engine's side of `tools/klipper_time.py`, and the check
 //! that the estimate a slice writes is the time of the moves it wrote.
 
+use std::borrow::Cow;
+
+use smallvec::SmallVec;
+
 use crate::gcode::{hypot, plan_klipper, KinMove, KlipperCfg};
 use crate::strategy::PrinterProfile;
 
@@ -23,8 +27,8 @@ pub fn estimate_gcode_seconds(text: &str, profile: &PrinterProfile) -> f64 {
             continue;
         }
         let mut words = code.split_whitespace();
-        let cmd = words.next().unwrap_or("").to_ascii_uppercase();
-        match cmd.as_str() {
+        let cmd = uppercase(words.next().unwrap_or(""));
+        match cmd.as_ref() {
             "G0" | "G1" => {
                 let w = Words::of(words);
                 run.feed(&w);
@@ -85,7 +89,16 @@ pub fn estimate_gcode_seconds(text: &str, profile: &PrinterProfile) -> f64 {
     run.seconds
 }
 
-struct Words(Vec<(char, f64)>);
+fn uppercase(s: &str) -> Cow<'_, str> {
+    if s.as_bytes().iter().any(u8::is_ascii_lowercase) {
+        Cow::Owned(s.to_ascii_uppercase())
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+// X, Y, Z, E and F cover a linear move. Longer commands keep every word.
+struct Words(SmallVec<[(char, f64); 5]>);
 
 impl Words {
     fn of<'a>(words: impl Iterator<Item = &'a str>) -> Self {
@@ -175,7 +188,7 @@ impl Run {
             let Ok(value) = value.parse::<f64>() else {
                 continue;
             };
-            match key.to_ascii_uppercase().as_str() {
+            match uppercase(key).as_ref() {
                 "VELOCITY" => self.max_velocity = value,
                 "ACCEL" => self.accel = value,
                 "SQUARE_CORNER_VELOCITY" => corner = value,
@@ -352,6 +365,16 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_long_move_uses_the_last_axis_word_even_in_lowercase() {
+        let expected = estimate_gcode_seconds("G1 X10 Y5 Z0 E0 F600", &ir3());
+        assert!(expected > 0.0);
+        assert_eq!(
+            estimate_gcode_seconds("g1 x90 y5 z0 e0 f600 x10", &ir3()),
+            expected
+        );
     }
 
     // The numbers are `tools/klipper_time.py` on the same text, written out by

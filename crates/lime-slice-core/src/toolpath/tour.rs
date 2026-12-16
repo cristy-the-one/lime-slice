@@ -285,7 +285,7 @@ pub(super) fn island_order(
 
 pub(super) fn islands(paths: &[Extrusion]) -> Vec<Vec<usize>> {
     let n = paths.len();
-    let reps: Vec<Vec<[f64; 2]>> = paths.iter().map(rep_points).collect();
+    let reps: Vec<_> = paths.iter().map(rep_points).collect();
     let mut parent: Vec<usize> = (0..n).collect();
     let gap2 = ISLAND_GAP_MM * ISLAND_GAP_MM;
     let cell = ISLAND_GAP_MM;
@@ -409,11 +409,8 @@ pub(super) fn hilbert_curve(paths: &[Extrusion]) -> Vec<usize> {
     }
     let span = (max[0] - min[0]).max(max[1] - min[1]).max(1e-9);
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| {
-        hilbert_key(cents[a], min, span)
-            .cmp(&hilbert_key(cents[b], min, span))
-            .then(a.cmp(&b))
-    });
+    // The stable sort keeps path index order when centroids share a cell.
+    order.sort_by_cached_key(|&i| hilbert_key(cents[i], min, span));
     order
 }
 
