@@ -76,7 +76,7 @@ impl Pattern {
     /// `below[b]`: node b's neighbours a ≤ b (b itself included), sorted.
     /// `dof[6 b + k]`: the free index of node b's dof k, or [`HELD`]. Free
     /// indices rise with the node, then the dof.
-    pub fn build(below: &[Vec<u32>], dof: &[usize], n: usize) -> Self {
+    pub fn build<T: AsRef<[u32]>>(below: &[T], dof: &[usize], n: usize) -> Self {
         let mut col_ptr = Vec::with_capacity(n + 1);
         col_ptr.push(0);
         let mut row_idx = Vec::new();
@@ -86,7 +86,7 @@ impl Pattern {
                 if c == HELD {
                     continue;
                 }
-                for &a in near {
+                for &a in near.as_ref() {
                     for q in 0..6 {
                         let r = dof[6 * a as usize + q];
                         if r != HELD && r <= c {
@@ -108,10 +108,11 @@ impl Pattern {
     /// This pattern with more columns after its own: `extra[k]` holds the
     /// sorted rows of column `n + k`, each at most `n + k`. The existing
     /// columns, and so the positions of their values, do not move.
-    pub fn extend(&self, extra: &[Vec<usize>]) -> Self {
+    pub fn extend<T: AsRef<[usize]>>(&self, extra: &[T]) -> Self {
         let mut col_ptr = self.col_ptr.clone();
         let mut row_idx = self.row_idx.clone();
         for (k, rows) in extra.iter().enumerate() {
+            let rows = rows.as_ref();
             debug_assert!(rows.iter().all(|&r| r <= self.n + k));
             row_idx.extend_from_slice(rows);
             col_ptr.push(row_idx.len());
@@ -124,16 +125,17 @@ impl Pattern {
     }
 
     /// Whether `self` is already `base.extend(extra)` without allocating.
-    pub fn matches_extended(&self, base: &Self, extra: &[Vec<usize>]) -> bool {
+    pub fn matches_extended<T: AsRef<[usize]>>(&self, base: &Self, extra: &[T]) -> bool {
         if self.n != base.n + extra.len() {
             return false;
         }
         let mut offset = base.nnz();
         for (k, rows) in extra.iter().enumerate() {
+            let rows = rows.as_ref();
             let c = base.n + k;
             let lo = self.col_ptr[c];
             let hi = self.col_ptr[c + 1];
-            if lo != offset || hi - lo != rows.len() || &self.row_idx[lo..hi] != rows.as_slice() {
+            if lo != offset || hi - lo != rows.len() || &self.row_idx[lo..hi] != rows {
                 return false;
             }
             offset = hi;

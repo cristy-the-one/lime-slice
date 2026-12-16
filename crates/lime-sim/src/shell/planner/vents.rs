@@ -13,6 +13,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use smallvec::SmallVec;
+
 use crate::shell::{RibSide, ShellMesh};
 use crate::units::{dot, norm, sub};
 
@@ -169,7 +171,7 @@ struct Graph {
     xyz: Vec<[f64; 3]>,
     edges: Vec<Edge>,
     gap: Vec<bool>,
-    out: Vec<Vec<Half>>,
+    out: Vec<SmallVec<[Half; 4]>>,
 }
 
 /// At least [`RESIN_VENT_MM`], rounded up to `pixel_mm` when that is positive.
@@ -729,16 +731,33 @@ fn build_graph(pieces: &[Seg]) -> Option<Graph> {
         edges.push(Edge { a, b, kind: seg.kind, rib: seg.rib, a3: xyz[a], b3: xyz[b], width: seg.width });
     }
     gap.resize(xy.len(), false);
-    let mut out = vec![Vec::new(); xy.len()];
+    let mut out: Vec<SmallVec<[Half; 4]>> = vec![SmallVec::new(); xy.len()];
     for (i, edge) in edges.iter().enumerate() {
         out[edge.a].push(Half { from: edge.a, to: edge.b, edge: i, kind: edge.kind });
         out[edge.b].push(Half { from: edge.b, to: edge.a, edge: i, kind: edge.kind });
     }
+    #[derive(Clone, Copy)]
+    struct TotalF64(f64);
+    impl PartialEq for TotalF64 {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.total_cmp(&other.0).is_eq()
+        }
+    }
+    impl Eq for TotalF64 {}
+    impl PartialOrd for TotalF64 {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for TotalF64 {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            self.0.total_cmp(&other.0)
+        }
+    }
     for list in &mut out {
-        list.sort_by(|p, q| {
-            let ap = (xy[p.to][1] - xy[p.from][1]).atan2(xy[p.to][0] - xy[p.from][0]);
-            let aq = (xy[q.to][1] - xy[q.from][1]).atan2(xy[q.to][0] - xy[q.from][0]);
-            ap.total_cmp(&aq).then(p.edge.cmp(&q.edge))
+        list.sort_by_cached_key(|p| {
+            let a = (xy[p.to][1] - xy[p.from][1]).atan2(xy[p.to][0] - xy[p.from][0]);
+            (TotalF64(a), p.edge)
         });
     }
     Some(Graph { xy, xyz, edges, gap, out })
@@ -860,27 +879,25 @@ fn inside(poly: &[[f64; 2]], q: [f64; 2]) -> bool {
 }
 
 fn drain_through_gaps(faces: &mut [Face], graph: &Graph) {
-    let mut users: Vec<Vec<usize>> = vec![Vec::new(); graph.edges.len()];
+    let mut users: Vec<SmallVec<[usize; 2]>> = vec![SmallVec::new(); graph.edges.len()];
     for face in faces.iter() {
-        let mut seen = vec![false; graph.edges.len()];
         for half in &face.halves {
-            if seen[half.edge] {
-                continue;
+            let list = &mut users[half.edge];
+            if !list.contains(&face.id) {
+                list.push(face.id);
             }
-            seen[half.edge] = true;
-            users[half.edge].push(face.id);
         }
     }
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
+    let mut adj: Vec<SmallVec<[usize; 4]>> = vec![SmallVec::new(); faces.len()];
     for (index, edge) in graph.edges.iter().enumerate() {
         if !graph.gap[edge.a] && !graph.gap[edge.b] {
             continue;
         }
-        let mut ids = users[index].clone();
+        let ids = &mut users[index];
         ids.sort_unstable();
         ids.dedup();
-        for &a in &ids {
-            for &b in &ids {
+        for &a in ids.iter() {
+            for &b in ids.iter() {
                 if a != b {
                     adj[a].push(b);
                 }
@@ -912,31 +929,28 @@ fn drain_through_gaps(faces: &mut [Face], graph: &Graph) {
     }
 }
 
-fn adjacency(faces: &[Face], edges: &[Edge]) -> Vec<Vec<Link>> {
-    let mut users: Vec<Vec<usize>> = vec![Vec::new(); edges.len()];
+fn adjacency(faces: &[Face], edges: &[Edge]) -> Vec<SmallVec<[Link; 4]>> {
+    let mut users: Vec<SmallVec<[usize; 2]>> = vec![SmallVec::new(); edges.len()];
     for face in faces {
-        let mut seen = vec![false; edges.len()];
         for half in &face.halves {
-            if seen[half.edge] {
-                continue;
+            let list = &mut users[half.edge];
+            if !list.contains(&face.id) {
+                list.push(face.id);
             }
-            seen[half.edge] = true;
-            users[half.edge].push(face.id);
         }
     }
-    let mut adj = vec![Vec::new(); faces.len()];
-    for (edge, ids) in users.iter().enumerate() {
+    let mut adj: Vec<SmallVec<[Link; 4]>> = vec![SmallVec::new(); faces.len()];
+    for (edge, ids) in users.iter_mut().enumerate() {
         if edges[edge].rib < 0 || edges[edge].kind != Kind::Rib {
             continue;
         }
-        let mut unique = ids.clone();
-        unique.sort_unstable();
-        unique.dedup();
-        if unique.len() < 2 {
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() < 2 {
             continue;
         }
-        for &a in &unique {
-            for &b in &unique {
+        for &a in ids.iter() {
+            for &b in ids.iter() {
                 if a != b {
                     adj[a].push(Link { face: b, edge, rib: edges[edge].rib });
                 }
@@ -946,7 +960,7 @@ fn adjacency(faces: &[Face], edges: &[Edge]) -> Vec<Vec<Link>> {
     adj
 }
 
-fn reachable(roots: &[usize], adj: &[Vec<Link>]) -> Vec<bool> {
+fn reachable(roots: &[usize], adj: &[SmallVec<[Link; 4]>]) -> Vec<bool> {
     let mut seen = vec![false; adj.len()];
     let mut queue = VecDeque::new();
     for &id in roots {

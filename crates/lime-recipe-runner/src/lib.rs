@@ -10,7 +10,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -128,7 +128,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct Shared {
     child: Mutex<Child>,
-    stdin: Mutex<Option<ChildStdin>>,
+    stdin: Mutex<Option<BufWriter<ChildStdin>>>,
     reason: Mutex<Option<String>>,
     #[cfg(windows)]
     _job: Option<win::Job>,
@@ -185,7 +185,7 @@ impl RecipeRun {
         let job = win::Job::attach(&child, limits.memory_bytes.saturating_mul(2));
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let stdin = child.stdin.take();
+        let stdin = child.stdin.take().map(BufWriter::new);
         let shared = Arc::new(Shared {
             child: Mutex::new(child),
             stdin: Mutex::new(stdin),

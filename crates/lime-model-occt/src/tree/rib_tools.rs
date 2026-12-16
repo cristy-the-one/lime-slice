@@ -14,7 +14,7 @@ pub(super) fn compact_rib_tools(steps: &[Op]) -> Vec<Op> {
         while i < out.len() {
             if let Some(merged) = merge_rib_tools(&next, &out[i]) {
                 next = merged;
-                out.remove(i);
+                out.swap_remove(i);
                 i = 0;
             } else {
                 i += 1;

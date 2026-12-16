@@ -3611,14 +3611,11 @@ pub mod geom2d {
                     continue;
                 }
                 let key = (u.min(v), u.max(v));
-                let g = match group_of.get(&key) {
-                    Some(g) => *g,
-                    None => {
-                        groups.push(Group { u: key.0, v: key.1, net: [0, 0], edges: Vec::new() });
-                        group_of.insert(key, groups.len() - 1);
-                        groups.len() - 1
-                    }
-                };
+                let g = *group_of.entry(key).or_insert_with(|| {
+                    let idx = groups.len();
+                    groups.push(Group { u: key.0, v: key.1, net: [0, 0], edges: Vec::new() });
+                    idx
+                });
                 groups[g].net[e.side] += if u < v { 1 } else { -1 };
                 groups[g].edges.push(i);
             }
@@ -3716,7 +3713,7 @@ pub mod geom2d {
             };
             let mut left = [0i32; 2];
             let mut test_edge = |k: usize| {
-                if g.edges.contains(&k) {
+                if g.edges.binary_search(&k).is_ok() {
                     return;
                 }
                 let e = &edges[k];
@@ -4010,14 +4007,11 @@ pub mod geom2d {
                     continue;
                 }
                 let key = (u.min(v), u.max(v));
-                let g = match group_of.get(&key) {
-                    Some(g) => *g,
-                    None => {
-                        groups.push(Group { u: key.0, v: key.1, net: [0, 0], edges: Vec::new() });
-                        group_of.insert(key, groups.len() - 1);
-                        groups.len() - 1
-                    }
-                };
+                let g = *group_of.entry(key).or_insert_with(|| {
+                    let idx = groups.len();
+                    groups.push(Group { u: key.0, v: key.1, net: [0, 0], edges: Vec::new() });
+                    idx
+                });
                 groups[g].net[e.side] += if u < v { 1 } else { -1 };
                 groups[g].edges.push(i);
             }
@@ -4030,7 +4024,7 @@ pub mod geom2d {
             let n_vec = [-d[1], d[0]];
             let mut left = [0i32; 2];
             for (k, e) in edges.iter().enumerate() {
-                if g.edges.contains(&k) {
+                if g.edges.binary_search(&k).is_ok() {
                     continue;
                 }
                 let sa = cross(n_vec, sub(e.p, m));
@@ -6186,45 +6180,52 @@ pub mod horology {
         }
     }
 
-    /// The order `train_options` gives: the smaller largest stage (a balanced train), then the larger smallest pinion
-    /// (more leaves run smoother), then fewer teeth in all, then stage by stage the larger wheel.
-    fn rank(a: &[(u32, u32)], b: &[(u32, u32)]) -> std::cmp::Ordering {
-        use std::cmp::Ordering;
-        let (x, y) = (a[0].0 as u64 * b[0].1 as u64, b[0].0 as u64 * a[0].1 as u64);
-        if x != y {
-            return if x < y { Ordering::Less } else { Ordering::Greater };
+    /// Cached ranking key for a train: smaller largest stage (exact rational comparison), then larger smallest
+    /// pinion, then fewer total teeth, then stage-by-stage larger wheel/pinion.
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    struct Ratio(u32, u32);
+
+    impl Ord for Ratio {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            (self.0 as u64 * other.1 as u64).cmp(&(other.0 as u64 * self.1 as u64))
         }
-        let mut pa = u32::MAX;
-        let mut pb = u32::MAX;
-        let mut ta = 0u32;
-        let mut tb = 0u32;
-        for s in a.iter() {
-            pa = pa.min(s.1);
-            ta += s.0 + s.1;
-        }
-        for s in b.iter() {
-            pb = pb.min(s.1);
-            tb += s.0 + s.1;
-        }
-        if pa != pb {
-            return pb.cmp(&pa);
-        }
-        if ta != tb {
-            return ta.cmp(&tb);
-        }
-        for k in 0..a.len().min(b.len()) {
-            if a[k] != b[k] {
-                return b[k].0.cmp(&a[k].0).then(b[k].1.cmp(&a[k].1));
-            }
-        }
-        Ordering::Equal
     }
 
-    /// Every train of `stages` stages (1 to 4) within `limits` whose ratio gives `period_s` with an escape wheel of
-    /// `escape_teeth` exactly (the ratio `3600 / (period × teeth)`, which must be a fraction with a denominator up to
-    /// 10000), best first in `count_train`'s order. Each train lists its stages largest ratio first, as they run from
-    /// the centre arbor. The same input gives the same list, in the same order.
-    pub fn train_options(period_s: f64, escape_teeth: u32, stages: u32, limits: &TrainLimits) -> Result<Vec<Train>, String> {
+    impl PartialOrd for Ratio {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+    struct TrainRank {
+        largest: Ratio,
+        min_pinion: std::cmp::Reverse<u32>,
+        teeth: u32,
+        stages: [std::cmp::Reverse<(u32, u32)>; 4],
+    }
+
+    fn rank_key(train: &[(u32, u32)]) -> TrainRank {
+        use std::cmp::Reverse;
+        let mut min_p = u32::MAX;
+        let mut teeth = 0u32;
+        let mut stages = [Reverse((0u32, 0u32)); 4];
+        for (k, &s) in train.iter().enumerate() {
+            min_p = min_p.min(s.1);
+            teeth += s.0 + s.1;
+            if k < 4 {
+                stages[k] = Reverse(s);
+            }
+        }
+        TrainRank {
+            largest: Ratio(train[0].0, train[0].1),
+            min_pinion: Reverse(min_p),
+            teeth,
+            stages,
+        }
+    }
+
+    fn find_trains(period_s: f64, escape_teeth: u32, stages: u32, limits: &TrainLimits) -> Result<Vec<Vec<(u32, u32)>>, String> {
         if !(1..=4).contains(&stages) {
             return Err("A going train has 1 to 4 stages.".to_string());
         }
@@ -6261,8 +6262,17 @@ pub mod horology {
                 limits.wheel_min, limits.wheel_max, limits.pinion_min, limits.pinion_max
             ));
         }
-        found.sort_by(|a, b| rank(a, b));
-        let mut trains: Vec<Train> = Vec::new();
+        Ok(found)
+    }
+
+    /// Every train of `stages` stages (1 to 4) within `limits` whose ratio gives `period_s` with an escape wheel of
+    /// `escape_teeth` exactly (the ratio `3600 / (period × teeth)`, which must be a fraction with a denominator up to
+    /// 10000), best first in `count_train`'s order. Each train lists its stages largest ratio first, as they run from
+    /// the centre arbor. The same input gives the same list, in the same order.
+    pub fn train_options(period_s: f64, escape_teeth: u32, stages: u32, limits: &TrainLimits) -> Result<Vec<Train>, String> {
+        let mut found = find_trains(period_s, escape_teeth, stages, limits)?;
+        found.sort_by_cached_key(|t| rank_key(t));
+        let mut trains: Vec<Train> = Vec::with_capacity(found.len());
         for stages in found.into_iter() {
             trains.push(Train { stages, escape_teeth });
         }
@@ -6273,8 +6283,12 @@ pub mod horology {
     /// smallest pinion, then with the fewest teeth. 0.75 s on 30 teeth in 3 stages of wheels 40 to 64 and pinions 8 to
     /// 10 is 160:1; the note's 64/8 × 50/10 × 40/10 is one of the options.
     pub fn count_train(period_s: f64, escape_teeth: u32, stages: u32, limits: &TrainLimits) -> Result<Train, String> {
-        let mut trains = train_options(period_s, escape_teeth, stages, limits)?;
-        Ok(trains.remove(0))
+        let found = find_trains(period_s, escape_teeth, stages, limits)?;
+        let best = found
+            .into_iter()
+            .min_by_key(|t| rank_key(t))
+            .expect("find_trains returns non-empty");
+        Ok(Train { stages: best, escape_teeth })
     }
 
     // ---- The Graham escapement. ----

@@ -8,13 +8,13 @@
 //! - `calls <n>`: writes `n` call lines without waiting for replies;
 //! - `env`: writes how many environment variables it got.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufWriter, Write};
 use std::time::Duration;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let n = |i: usize| args.get(i).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
-    let mut out = std::io::stdout().lock();
+    let mut out = BufWriter::new(std::io::stdout().lock());
     match args.first().map(String::as_str) {
         Some("echo") => {
             for line in std::io::stdin().lock().lines() {

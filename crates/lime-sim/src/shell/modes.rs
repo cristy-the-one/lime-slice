@@ -441,8 +441,14 @@ pub(crate) fn positive_rays(
             vector: v,
         });
     }
-    found.sort_by(|a, b| a.omega2.total_cmp(&b.omega2));
-    found.truncate(count);
+    let cmp = |a: &ShellMode, b: &ShellMode| a.omega2.total_cmp(&b.omega2);
+    if count < found.len() {
+        if count > 0 {
+            found.select_nth_unstable_by(count, cmp);
+        }
+        found.truncate(count);
+    }
+    found.sort_by(cmp);
     Ok((found, seconds))
 }
 

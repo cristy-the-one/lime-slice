@@ -10,6 +10,8 @@
 
 use std::collections::HashMap;
 
+use smallvec::SmallVec;
+
 /// A mesh's flat faces over one list of welded corners.
 #[derive(Clone, Debug, Default)]
 pub struct FlatFaces {
@@ -218,7 +220,7 @@ fn face_of(
         [dot(q, u), dot(q, v)]
     };
     // The region's edges that no other triangle of it shares, from each corner.
-    let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut out: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::new();
     let mut edges = 0usize;
     for &t in members {
         for side in 0..3 {
@@ -234,7 +236,7 @@ fn face_of(
     let mut starts: Vec<u32> = out.keys().copied().collect();
     starts.sort_unstable();
     for start in starts {
-        while let Some(next) = out.get_mut(&start).and_then(Vec::pop) {
+        while let Some(next) = out.get_mut(&start).and_then(SmallVec::pop) {
             let mut ring = vec![start];
             let (mut from, mut at) = (start, next);
             let mut steps = 0usize;

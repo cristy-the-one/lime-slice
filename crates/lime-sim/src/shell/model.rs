@@ -386,7 +386,7 @@ struct ShellCore {
     on_crease: Vec<bool>,
     /// Triangles on each undirected edge, in triangle-index order.
     edge_faces: EdgeFaces,
-    neighbours: Vec<Vec<u32>>,
+    neighbours: Vec<SmallVec<[u32; 8]>>,
     dof: Vec<usize>,
     prescribed: Vec<f64>,
     /// The pattern of the shell's free dofs alone.
@@ -675,7 +675,7 @@ impl ShellModel {
         };
         pairs.sort_unstable();
         pairs.dedup();
-        let mut neighbours: Vec<Vec<u32>> = vec![Vec::new(); n];
+        let mut neighbours: Vec<SmallVec<[u32; 8]>> = vec![SmallVec::new(); n];
         for (a, b) in pairs {
             neighbours[a as usize].push(b);
         }
@@ -714,7 +714,7 @@ impl ShellModel {
                 free += 1;
             }
         }
-        let below: Vec<Vec<u32>> = neighbours
+        let below: Vec<SmallVec<[u32; 4]>> = neighbours
             .iter()
             .enumerate()
             .map(|(b, near)| near.iter().copied().filter(|&a| a as usize <= b).collect())
@@ -1019,7 +1019,7 @@ impl ShellModel {
         // Columns of the free web rotations, rows from every rib element
         // that touches them.
         let n_free = layout.free.iter().filter(|&&f| f != HELD).count();
-        let mut extra: Vec<Vec<usize>> = vec![Vec::new(); n_free];
+        let mut extra: Vec<SmallVec<[usize; 16]>> = vec![SmallVec::new(); n_free];
         for edges in &layout.edges {
             for &(pa, pb) in edges {
                 let ids = rib_ids(&layout, pa, pb, base);
