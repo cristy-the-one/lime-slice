@@ -653,6 +653,18 @@ fn push_worst(worst: bool, scale: &[f64], bare_cs: &[f64], e: &Eval, trace: &mut
     });
 }
 
+/// Rank by descending score, breaking ties by candidate ID even at the
+/// cutoff. A zero shortlist asks for an exact solve of every candidate.
+pub(super) fn rank_candidates(pool: &mut Vec<(f64, usize, f64)>, limit: usize) {
+    let rank =
+        |a: &(f64, usize, f64), b: &(f64, usize, f64)| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1));
+    if limit != 0 && limit < pool.len() {
+        pool.select_nth_unstable_by(limit, rank);
+        pool.truncate(limit);
+    }
+    pool.sort_unstable_by(rank);
+}
+
 pub(crate) fn run(
     ev: &mut Evaluator,
     ctx: &Ctx,
@@ -762,13 +774,8 @@ pub(crate) fn run(
             if pool.is_empty() {
                 break;
             }
-            pool.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-            let k = if ctx.shortlist == 0 {
-                pool.len()
-            } else {
-                ctx.shortlist.min(pool.len())
-            };
-            let trials: Vec<Vec<DRib>> = pool[..k]
+            rank_candidates(&mut pool, ctx.shortlist);
+            let trials: Vec<Vec<DRib>> = pool
                 .iter()
                 .map(|&(_, i, _)| with(&design, &cands[i], i, ctx))
                 .collect();
@@ -778,7 +785,7 @@ pub(crate) fn run(
                 break;
             }
             let mut best: Option<(f64, usize, Eval)> = None;
-            for (&(_, i, dv), e) in pool[..k].iter().zip(evals) {
+            for (&(_, i, dv), e) in pool.iter().zip(evals) {
                 let eff = (cur.compliance - e.compliance) / dv;
                 let better = match &best {
                     None => true,
@@ -1123,8 +1130,7 @@ pub(crate) fn size(
             if ranked.is_empty() {
                 break;
             }
-            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-            ranked.truncate(workers);
+            rank_candidates(&mut ranked, workers);
             let trials: Vec<Vec<DRib>> = ranked
                 .iter()
                 .map(|&(_, i, h2)| {
@@ -1247,8 +1253,21 @@ fn join(pos: &[[f64; 3]], a: &DRib, b: &DRib) -> Option<(Vec<u32>, Vec<f64>)> {
 }
 
 #[cfg(test)]
-mod mix_tests {
-    use super::{LoadCombine, Mix};
+mod tests {
+    use super::{rank_candidates, LoadCombine, Mix};
+
+    #[test]
+    fn shortlist_breaks_cutoff_ties_by_candidate_and_zero_keeps_all() {
+        let mut pool = vec![(3.0, 7, 1.0), (3.0, 4, 2.0), (5.0, 9, 3.0), (3.0, 1, 4.0)];
+        let expected = [(5.0, 9, 3.0), (3.0, 1, 4.0), (3.0, 4, 2.0), (3.0, 7, 1.0)];
+        for limit in [0, 4, 5] {
+            let mut all = pool.clone();
+            rank_candidates(&mut all, limit);
+            assert_eq!(all, expected);
+        }
+        rank_candidates(&mut pool, 2);
+        assert_eq!(pool, expected[..2]);
+    }
 
     #[test]
     fn one_case_is_the_compliance_and_a_heavy_case_is_normalised() {

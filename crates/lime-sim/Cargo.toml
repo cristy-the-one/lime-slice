@@ -12,6 +12,7 @@ pollster = { version = "0.4", optional = true }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+smallvec = "1"
 wgpu = { version = "27", optional = true, default-features = false, features = ["wgsl", "dx12", "vulkan", "metal"] }
 
 [features]

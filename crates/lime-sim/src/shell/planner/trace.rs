@@ -296,8 +296,7 @@ fn next_triangle(
             }
             let others = s.neighbours(t, k);
             if others.len() <= 1 {
-                // The same triangle `neighbour` has always returned.
-                s.neighbour(t, k)
+                others.first().copied()
             } else {
                 continue_across(s, t, k, q, d, &others)
             }

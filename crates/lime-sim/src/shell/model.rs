@@ -8,6 +8,7 @@ use std::time::Instant;
 use faer::sparse::linalg::cholesky::SymbolicCholesky;
 use faer::Mat;
 use rayon::prelude::*;
+use smallvec::SmallVec;
 
 use super::beam::{self, BeamSection, RibEnd, K14};
 use super::geometry::{triangle, Frame, Tri};
@@ -384,7 +385,7 @@ struct ShellCore {
     /// True on a vertex of an edge whose faces turn more than 20°.
     on_crease: Vec<bool>,
     /// Triangles on each undirected edge, in triangle-index order.
-    edge_faces: HashMap<(u32, u32), Vec<u32>>,
+    edge_faces: EdgeFaces,
     neighbours: Vec<Vec<u32>>,
     dof: Vec<usize>,
     prescribed: Vec<f64>,
@@ -553,7 +554,7 @@ pub struct ShellModel {
 }
 
 /// Triangles on one undirected edge, in triangle-index order.
-type EdgeFaces = HashMap<(u32, u32), Vec<u32>>;
+type EdgeFaces = HashMap<(u32, u32), SmallVec<[u32; 2]>>;
 
 /// Crease vertices, and the triangles on each undirected edge. A vertex
 /// is a crease when two triangles on one of its edges turn more than 20°.
