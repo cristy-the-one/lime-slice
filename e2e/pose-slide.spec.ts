@@ -48,7 +48,8 @@ async function scriptSlide(page: Page): Promise<void> {
   });
 }
 
-async function loadSlide(page: Page, plugin: boolean): Promise<void> {
+/** The press with a slide joint on `ram`; its axis runs along X through `pivot`, in model space (the ram spans 40–60, 0–20, 0–20). */
+async function loadSlide(page: Page, plugin: boolean, pivot: [number, number, number] = [0, 0, 0]): Promise<void> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
@@ -69,7 +70,7 @@ async function loadSlide(page: Page, plugin: boolean): Promise<void> {
   ];
   doc.assemblies = [{ id: "press", name: "Press", members: [
     { object: "body", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
-    { object: "ram", parent: "body", offset: [40, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot: [0, 0, 0], axis: [1, 0, 0], travel: 0, min: -40, max: 80 } },
+    { object: "ram", parent: "body", offset: [40, 0, 0], turn: [0, 0, 0], joint: { kind: "slide", pivot, axis: [1, 0, 0], travel: 0, min: -40, max: 80 } },
   ] }];
   if (plugin) {
     const body = "fn main() {}\n", hash = createHash("sha256").update(body).digest("hex");
@@ -194,4 +195,93 @@ test("dragging the slide arrow moves travel, and Ctrl+Z restores it", async ({ p
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("Control+z");
   await expect(panel.getByLabel("Travel mm")).toHaveValue("0");
+});
+
+/** One pixel of the page, as red, green and blue. */
+async function rgbAt(page: Page, at: [number, number]): Promise<[number, number, number]> {
+  const png = await page.screenshot({ clip: { x: Math.round(at[0]), y: Math.round(at[1]), width: 1, height: 1 } });
+  return page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
+    const c = document.createElement("canvas"); c.width = 1; c.height = 1;
+    const g = c.getContext("2d")!; g.drawImage(bitmap, 0, 0);
+    const d = g.getImageData(0, 0, 1, 1).data;
+    return [d[0]!, d[1]!, d[2]!] as [number, number, number];
+  }, [...png]);
+}
+
+function hueOf([r, g, b]: [number, number, number]): number {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min || 1;
+  return ((max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60);
+}
+
+test("the slide arrow keeps one size on screen, both ways from its seat, and keeps the joint colour when hot", async ({ page }) => {
+  // The axis through the ram's middle, so the arrow lies across the part and not along its outlined edge.
+  await loadSlide(page, false, [0, 10, 10]);
+  await page.locator("#posePanel [data-object='ram']").click();
+  await page.locator("[data-pose-tool='turn']").click();
+  await page.locator("[data-pose-view='iso']").click();
+  const canvas = page.locator("#pose");
+  await expect(canvas).toHaveAttribute("data-turn-kind", "slide");
+  await page.mouse.move(5, 500);
+  /** The seat and both tips on the page, once the view has stopped moving. */
+  const arrow = async () => {
+    let last = "";
+    await expect.poll(async () => {
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const now = (await canvas.getAttribute("data-slide-arrow")) ?? "";
+      const still = now === last && now.includes(":");
+      last = now;
+      return still;
+    }).toBe(true);
+    const [seat, plus, minus] = last.split(":").map((p) => numbers(p));
+    const reach = (tip: [number, number]) => Math.hypot(tip[0] - seat![0], tip[1] - seat![1]);
+    return { seat: seat!, plus: plus!, minus: minus!, length: reach(plus!) + reach(minus!), plusReach: reach(plus!), minusReach: reach(minus!) };
+  };
+  const fit = await arrow();
+  // Double-headed: the same arrow both ways from its seat, a Move arrow's reach each way (0.78 of 96 px, foreshortened).
+  expect(Math.abs(fit.plusReach - fit.minusReach) / fit.plusReach).toBeLessThan(0.15);
+  expect(fit.plusReach).toBeLessThan(0.78 * 96 + 4);
+  expect(fit.plusReach).toBeGreaterThan(30);
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.12, box.y + box.height * 0.15);
+  for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, -200);
+  await page.mouse.move(5, 500);
+  const near = await arrow();
+  // Zoomed in, the part grows on screen; the arrow keeps its length (it used to grow with the part's box).
+  expect(near.length / fit.length, `${fit.length} px at fit, ${near.length} px zoomed in`).toBeGreaterThan(0.9);
+  expect(near.length / fit.length).toBeLessThan(1.1);
+  // A hot slide keeps the joint colour, lighter, and never turns white.
+  const head: [number, number] = [near.seat[0] + (near.plus[0] - near.seat[0]) * (0.63 / 0.78), near.seat[1] + (near.plus[1] - near.seat[1]) * (0.63 / 0.78)];
+  const want = hueOf((await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pose").trim())).match(/[0-9a-f]{2}/gi)!.map((h) => parseInt(h, 16)) as [number, number, number]);
+  const cold = await rgbAt(page, head);
+  await page.mouse.move(...head);
+  await expect(canvas).toHaveAttribute("data-handle-hot", "slide");
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const hot = await rgbAt(page, head);
+  const gap = (a: number) => Math.min(Math.abs(a - want), 360 - Math.abs(a - want));
+  expect(gap(hueOf(cold)), `the slide is drawn in the joint colour (${cold})`).toBeLessThan(14);
+  expect(gap(hueOf(hot)), `the hot slide keeps its hue (${hot})`).toBeLessThan(14);
+  expect(Math.min(...hot), `the hot slide is not white (${hot})`).toBeLessThan(200);
+  expect(hot[0] + hot[1] + hot[2], `the hot slide is lighter (${cold} to ${hot})`).toBeGreaterThan(cold[0] + cold[1] + cold[2] + 15);
+});
+
+test("a slide arrow along the part's outlined edge stays over the selection outline", async ({ page }) => {
+  // The axis runs along the ram's bottom edge, which the cyan selection outline traces: the arrow lies on it.
+  await loadSlide(page, false);
+  await page.locator("#posePanel [data-object='ram']").click();
+  await page.locator("[data-pose-tool='turn']").click();
+  await page.locator("[data-pose-view='iso']").click();
+  const canvas = page.locator("#pose");
+  await expect(canvas).toHaveAttribute("data-slide-arrow", /:/);
+  await page.mouse.move(5, 500);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const [seat, plus, minus] = ((await canvas.getAttribute("data-slide-arrow")) ?? "").split(":").map((p) => numbers(p));
+  const want = hueOf((await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pose").trim())).match(/[0-9a-f]{2}/gi)!.map((h) => parseInt(h, 16)) as [number, number, number]);
+  const gap = (a: number) => Math.min(Math.abs(a - want), 360 - Math.abs(a - want));
+  // Points on the shaft each way from the seat, where the outline runs under it: the joint colour, not cyan.
+  for (const [tip, t] of [[plus!, 0.3], [minus!, 0.3], [plus!, 0.45]] as const) {
+    const at: [number, number] = [seat![0] + (tip[0] - seat![0]) * t, seat![1] + (tip[1] - seat![1]) * t];
+    const rgb = await rgbAt(page, at);
+    expect(gap(hueOf(rgb)), `the shaft at ${at.map(Math.round)} reads the joint colour (${rgb}), not the outline's cyan`).toBeLessThan(14);
+  }
 });

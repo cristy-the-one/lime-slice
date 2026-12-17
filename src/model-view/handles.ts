@@ -1,10 +1,11 @@
 /** Drag handles: building and painting them, the edge knob, hit tests, and the drag itself. */
 import * as THREE from "three";
-import { ARROW_HEAD } from "./constants";
 import type { ActiveDrag, HandlePart } from "./types";
 import { type DragHandle, axisValues, lineParam, moveFine, planeValues, startFine } from "../model-drag";
 import { EDGE_KNOB_ID } from "../interact/edge-drag";
-import { HANDLE_KNOB_PICK } from "../gizmo-math";
+import { HANDLE_HALO_PX, HANDLE_KNOB_PICK, gizmoRadiusForPixels } from "../gizmo-math";
+import { DOT_RADIUS, KNOB_SIZE, handleSpan, standardArrow } from "./constants";
+import { arrowGeometry, dotGeometry, handleMaterial, haloMaterial, haloMesh, knobGeometry, paintHandle, setHaloTint } from "../gizmo-handle";
 import { aspectTip } from "../handle-emphasis";
 import { hexToThree } from "../theme";
 import { localPoint } from "../workplane";
@@ -68,10 +69,15 @@ export function installHandles(ctx: ViewCtx): void {
     paintHandles();
   }
 
+  /**
+   * A handle drawn the way Prepare draws its own (../gizmo-handle.ts): a flat colour with an outline. An arrow inside
+   * the rings is Prepare's arrow, from 0.2 to 0.78 of a unit; a docked or feature arrow is longer, to 0.97.
+   */
   function handlePart(handle: DragHandle): HandlePart {
     const root = new THREE.Group();
     const dir = new THREE.Vector3(...handle.dir).normalize();
-    const material = new THREE.MeshBasicMaterial({ color: handleColor(handle.color), depthTest: false, transparent: true, opacity: 0.95, toneMapped: false });
+    const material = handleMaterial(handleColor(handle.color), { transparent: true, opacity: 0.95 });
+    const halo = haloMaterial(ctx.colors.stage, true);
     const hidden = new THREE.MeshBasicMaterial({ visible: false });
     const shown: THREE.Mesh[] = [];
     const picks: THREE.Mesh[] = [];
@@ -80,35 +86,36 @@ export function installHandles(ctx: ViewCtx): void {
       mesh.position.copy(dir).multiplyScalar(offset);
       root.add(mesh);
     };
+    const look = (built: { body: THREE.BufferGeometry; halo: THREE.BufferGeometry }, offset: number) => {
+      const mesh = new THREE.Mesh(built.body, material);
+      place(haloMesh(built.halo, halo, 7), yAxis, offset);
+      place(mesh, yAxis, offset);
+      shown.push(mesh);
+    };
     if (handle.look === "arrow") {
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.55, 10), material);
-      const head = new THREE.Mesh(new THREE.ConeGeometry(0.098, 0.3, 14), material);
-      const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.85, 8), hidden);
-      place(shaft, yAxis, 0.4);
-      place(head, yAxis, ARROW_HEAD);
-      place(pick, yAxis, 0.55);
-      shown.push(shaft, head);
+      const standard = standardArrow(handle);
+      const { from, tip } = handleSpan(handle);
+      look(arrowGeometry(from, tip), 0);
+      // Prepare's pick for a standard arrow, else the dock's: each a little longer than its arrow.
+      const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, standard ? 0.68 : 0.85, 8), hidden);
+      place(pick, yAxis, standard ? 0.5 : 0.55);
       picks.push(pick);
     } else if (handle.look === "knob") {
-      const knob = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.13), material);
+      look(knobGeometry(KNOB_SIZE), 0);
       const pick = new THREE.Mesh(new THREE.SphereGeometry(HANDLE_KNOB_PICK, 10, 8), hidden);
-      place(knob, yAxis, 0);
       place(pick, yAxis, 0);
-      shown.push(knob);
       picks.push(pick);
     } else {
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 10), material);
+      look(dotGeometry(DOT_RADIUS), 0);
       const pick = new THREE.Mesh(new THREE.SphereGeometry(0.26, 10, 8), hidden);
-      place(dot, yAxis, 0);
       place(pick, yAxis, 0);
-      shown.push(dot);
       picks.push(pick);
     }
     for (const mesh of [...shown, ...picks]) {
       mesh.renderOrder = 7;
       mesh.frustumCulled = false;
     }
-    return { handle, root, material, picks, built: dir.clone() };
+    return { handle, root, material, halo, picks, built: dir.clone() };
   }
 
   /** Tool handles plus the edge knob, when one is showing. */
@@ -116,13 +123,19 @@ export function installHandles(ctx: ViewCtx): void {
     return ctx.edgeKnobPart ? [...ctx.handleParts, ctx.edgeKnobPart] : ctx.handleParts;
   }
 
+  /** A hot handle keeps its colour, brightened as a hot ring's is (docs/plan-rotation-gizmo.md, rule 2). */
   function paintHandles() {
-    const hot = hexToThree(ctx.colors.gizmoHot);
     const lit = aspectHandle()?.id ?? null;
+    const hot: string[] = [];
     for (const part of drawnHandles()) {
       const on = part.handle.id === lit || (ctx.edgeDrag != null && part.handle.id === EDGE_KNOB_ID);
-      part.material.color.setHex(on ? hot : handleColor(part.handle.color));
+      paintHandle(part.material, handleColor(part.handle.color), on);
+      setHaloTint(part.halo, ctx.colors.stage);
+      if (on) hot.push(part.handle.id);
     }
+    // For a test: the handles drawn hot.
+    const hotText = hot.join(" ");
+    if (canvas.dataset.handleHot !== hotText) canvas.dataset.handleHot = hotText;
     // A ring under the pointer or held sets its own cursor (the shared gizmo's grab and grabbing).
     if (!ctx.ringBusy()) canvas.style.cursor = ctx.sketchCapture ? "crosshair" : ctx.drag || ctx.edgeDrag || ctx.faceDown?.moved ? "grabbing" : ctx.overHandle || (ctx.faceDrag && ctx.hover?.kind === "face") ? "grab" : "";
     ctx.paintAspect();
@@ -272,7 +285,50 @@ export function installHandles(ctx: ViewCtx): void {
       return;
     }
     const text = aspectTip(handle, values);
-    placeTip(ev, text);
+    const part = drawnHandles().find((row) => row.handle.id === handle.id);
+    if (!part || !placeTipBeside(part, text)) placeTip(ev, text);
+  }
+
+  /**
+   * The tip beside the handle it names, clear of it, so the hot handle stays in sight: past an arrow's tip along the
+   * arrow, or past a knob along its axis; to the right of one seen end-on. False when the handle is off the canvas.
+   */
+  function placeTipBeside(part: HandlePart, text: string): boolean {
+    const parent = canvas.parentElement?.getBoundingClientRect();
+    if (!parent) return false;
+    const rect = canvas.getBoundingClientRect();
+    const size = part.root.scale.x;
+    const dir = new THREE.Vector3(...part.handle.dir).normalize();
+    const at = (units: number) => {
+      const p = part.root.position.clone().addScaledVector(dir, units * size).project(camera);
+      return { x: rect.left - parent.left + (p.x * 0.5 + 0.5) * rect.width, y: rect.top - parent.top + (-p.y * 0.5 + 0.5) * rect.height, z: p.z };
+    };
+    const span = handleSpan(part.handle);
+    const end = at(span.tip);
+    if (end.z > 1 || end.x < 0 || end.y < 0 || end.x > parent.width || end.y > parent.height) return false;
+    const unitPx = size / gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, canvas.clientHeight, 1, camera.zoom);
+    const ahead = at(span.tip + 0.3);
+    let ux = ahead.x - end.x;
+    let uy = ahead.y - end.y;
+    const length = Math.hypot(ux, uy);
+    if (length < 0.3 * unitPx * 0.25) {
+      ux = 1;
+      uy = 0;
+    } else {
+      ux /= length;
+      uy /= length;
+    }
+    tip.textContent = text;
+    tip.hidden = false;
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
+    // Past the handle's own half-width and its outline, then a gap, then half the tip's extent along the way out.
+    const out = span.half * unitPx + HANDLE_HALO_PX + 8 + Math.abs(ux) * (w / 2) + Math.abs(uy) * (h / 2);
+    const x = Math.max(4, Math.min(parent.width - w - 4, end.x + ux * out - w / 2));
+    const y = Math.max(4, Math.min(parent.height - h - 4, end.y + uy * out - h / 2));
+    tip.style.left = `${x}px`;
+    tip.style.top = `${y}px`;
+    return true;
   }
 
   /** The short label that follows the pointer. */

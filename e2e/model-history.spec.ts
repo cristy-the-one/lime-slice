@@ -528,18 +528,27 @@ test.describe("phone", () => {
     expect(meets(fit, text), "which do not overlap each other").toBe(false);
   });
 
-  test("on a short landscape phone the sheet shrinks below the warning, and the readout stays short of the dock", async ({ page }) => {
+  test("on a short landscape phone the sheet shrinks below the warning, and the readout and chip stay clear of the handles", async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await openBig(page, "/?layout=compact");
     await longStack(page);
     const canvas = (await page.locator("#model").boundingBox())!;
     const fit = (await page.locator("#modelFitWarn").boundingBox())!;
     const text = (await readout(page).boundingBox())!;
-    // The arrows and size knobs of a primitive this small dock at the right edge; its rings stand on its turn centre
-    // (docs/plan-rotation-gizmo.md D1), so only the docked handles are the dock.
-    const grips = ((await page.locator("#model").getAttribute("data-handles")) ?? "").split(" ").filter((item) => item && !item.startsWith("turn-")).map((item) => canvas.x + Number(item.split(":")[1]!.split(",")[0]));
-    expect(grips.length, "the Boolean tool's dock is up").toBeGreaterThan(0);
-    for (const box of [fit, text]) expect(box.x + box.width, "the chip and the readout end left of the dock").toBeLessThan(Math.min(...grips) - 8);
+    // The Boolean tool's handles stand on its ghost, or take the dock at the right where the phone's readout or chip
+    // would cover them (docs/plan-rotation-gizmo.md, rule 5); its rings stand on its turn centre. Either way the size
+    // chip and the readout cover none of them: each stays 8 px clear of every grip.
+    const grips = ((await page.locator("#model").getAttribute("data-handles")) ?? "").split(" ").filter(Boolean).map((item) => {
+      const [id, at] = item.split(":");
+      const [x, y] = at!.split(",").map(Number);
+      return { id: id!, x: canvas.x + x!, y: canvas.y + y! };
+    });
+    expect(grips.length, "the Boolean tool's handles are up").toBeGreaterThan(0);
+    const clearOf = (box: { x: number; y: number; width: number; height: number }, p: { x: number; y: number }) =>
+      Math.hypot(Math.max(box.x - p.x, 0, p.x - box.x - box.width), Math.max(box.y - p.y, 0, p.y - box.y - box.height));
+    for (const [name, box] of [["the size chip", fit], ["the readout", text]] as const) {
+      for (const grip of grips) expect(clearOf(box, grip), `${name} stays 8 px clear of ${grip.id} at ${Math.round(grip.x)},${Math.round(grip.y)}`).toBeGreaterThanOrEqual(8);
+    }
     await page.locator("#modelCancel").click();
     await page.locator("#modelHistoryOpen").click();
     await expect(rows(page)).toHaveCount(4);

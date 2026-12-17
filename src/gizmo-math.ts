@@ -1,40 +1,29 @@
-/** Screen-constant gizmo sizing, edge parking, the Model dock, and drag snapping. Pure math, no Three.js. */
-
-/** Vertical pixels the rotate ring should occupy, regardless of camera distance. */
-export const GIZMO_SCREEN_PX = 88;
-
-/** Pixels from the left edge to a parked widget's center, so the rings stay on canvas. */
-export const PARK_MARGIN_PX = GIZMO_SCREEN_PX + 18;
+/** Screen-constant gizmo sizing, the Model dock, and drag snapping. Pure math, no Three.js. */
 
 /**
- * Horizontal NDC (−1 left, +1 right) for a widget parked just inside the left edge.
- * Clamped so a narrow view stays on screen and a wide one does not drift toward the mesh.
+ * The rings' largest radius on a canvas, in pixels: 230, or 0.34 of the canvas's smaller side when that is less
+ * (docs/plan-rotation-gizmo.md, rule 5).
  */
-export function parkLeftNdcX(viewportWidthPx: number, marginPx = PARK_MARGIN_PX): number {
-  const ndcX = (marginPx / Math.max(viewportWidthPx, 1)) * 2 - 1;
-  return Math.max(-0.92, Math.min(-0.42, ndcX));
+export function ringCapPx(widthPx: number, heightPx: number): number {
+  return Math.min(230, Math.min(Math.max(1, widthPx), Math.max(1, heightPx)) * 0.34);
 }
 
+/** The rings' smallest radius on a roomy canvas, in pixels, and the arrows' unit there. */
+export const ARROW_UNIT_PX = 96;
+
 /**
- * Camera-space point for a widget parked on the left, vertically centered, on the
- * plane `distance` in front of the camera. Three.js cameras look down −Z.
- * Multiply by the camera world matrix to place it in the scene. The same depth
- * sizes the widget, so it stays a fixed size at that screen position.
+ * Pixels one handle unit spans, for every arrow and knob that moves or sizes a part: the same for a big part and a
+ * small one. It is the rings' smallest radius on this canvas, so an arrow inside the rings never reaches past them.
  */
-export function parkLeftCameraSpace(
-  viewportWidthPx: number,
-  distance: number,
-  fovDeg: number,
-  aspect: number,
-  zoom = 1,
-  marginPx = PARK_MARGIN_PX,
-): readonly [number, number, number] {
-  const depth = Math.max(1e-4, distance);
-  const ndcX = parkLeftNdcX(viewportWidthPx, marginPx);
-  const halfH = Math.tan((fovDeg * Math.PI) / 360) * depth / Math.max(zoom, 1e-4);
-  const halfW = halfH * Math.max(aspect, 1e-4);
-  return [ndcX * halfW, 0, -depth];
+export function arrowUnitPx(widthPx: number, heightPx: number): number {
+  return Math.min(ARROW_UNIT_PX, ringCapPx(widthPx, heightPx));
 }
+
+/** The dark outline round every arrow and knob, in pixels: wide enough to read a pale arrow over a pale part. */
+export const HANDLE_HALO_PX = 2;
+
+/** How far a hot handle's colour moves toward white: as a hot ring's does, so it keeps its axis colour. */
+export const HOT_LIFT = 0.2;
 
 /**
  * The Model dock: one fixed seat on the right edge for every handle that edits the tool's object.
@@ -150,6 +139,67 @@ export function gizmoRadiusForPixels(
   return pixels * worldPerPx;
 }
 
+/** A point in screen pixels. */
+export type Px = readonly [number, number];
+
+/** Pixels from (`x`, `y`) to the segment `a`–`b`. */
+export function segmentDistance(x: number, y: number, a: Px, b: Px): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const length = dx * dx + dy * dy;
+  const t = length > 1e-9 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / length)) : 0;
+  return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+}
+
+/** A screen box, in pixels. */
+export interface PxBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Pixels between the segment `a`–`b` and `box`: 0 where they meet. */
+export function segmentBoxDistance(a: Px, b: Px, box: PxBox): number {
+  const inside = (p: Px) => p[0] >= box.left && p[0] <= box.right && p[1] >= box.top && p[1] <= box.bottom;
+  if (inside(a) || inside(b)) return 0;
+  const corners: Px[] = [[box.left, box.top], [box.right, box.top], [box.right, box.bottom], [box.left, box.bottom]];
+  const cross = (o: Px, p: Px, q: Px) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  for (let i = 0; i < 4; i += 1) {
+    const c = corners[i]!, d = corners[(i + 1) % 4]!;
+    if (cross(a, b, c) * cross(a, b, d) <= 0 && cross(c, d, a) * cross(c, d, b) <= 0) return 0;
+  }
+  const outside = (p: Px) => Math.hypot(Math.max(box.left - p[0], 0, p[0] - box.right), Math.max(box.top - p[1], 0, p[1] - box.bottom));
+  return Math.min(outside(a), outside(b), ...corners.map((c) => segmentDistance(c[0], c[1], a, b)));
+}
+
+/** A handle drawn on screen from `a` to `b`, `r` wide: an arrow, or a knob with `a` = `b`. */
+export interface PxShape {
+  a: Px;
+  b: Px;
+  r: number;
+}
+
+/**
+ * The least shift that leaves `box` `room` pixels clear of every one of `shapes`: none for a box already clear, else
+ * the shortest of 16 ways out in 4 px steps, kept inside `bounds` when given. Null when no shift within 200 px does.
+ */
+export function shiftClear(box: PxBox, shapes: readonly PxShape[], room = 4, bounds?: PxBox): { dx: number; dy: number } | null {
+  const clear = (dx: number, dy: number) => {
+    const moved = { left: box.left + dx, top: box.top + dy, right: box.right + dx, bottom: box.bottom + dy };
+    if (bounds && (dx !== 0 || dy !== 0) && (moved.left < bounds.left || moved.top < bounds.top || moved.right > bounds.right || moved.bottom > bounds.bottom)) return false;
+    return shapes.every((shape) => segmentBoxDistance(shape.a, shape.b, moved) >= shape.r + room);
+  };
+  if (clear(0, 0)) return { dx: 0, dy: 0 };
+  for (let step = 4; step <= 200; step += 4) {
+    for (let k = 0; k < 16; k += 1) {
+      const angle = (k / 16) * Math.PI * 2;
+      const dx = Math.round(Math.cos(angle) * step), dy = Math.round(Math.sin(angle) * step);
+      if (clear(dx, dy)) return { dx, dy };
+    }
+  }
+  return null;
+}
+
 /** Free drag, or a snapped multiple of `step` while Shift is held. */
 export function snapStep(total: number, shift: boolean, step: number): number {
   if (!shift || !(step > 0) || !Number.isFinite(total)) return total;
@@ -164,7 +214,7 @@ export function snapStep(total: number, shift: boolean, step: number): number {
 export const GIZMO_NUDGE_MM = 0.1;
 export const GIZMO_NUDGE_DEG = 1;
 
-/** One percentage point of part scale per millimetre of travel along a parked scale handle. */
+/** One percentage point of part scale per millimetre of travel along a scale handle. */
 export const SCALE_PERCENT_PER_MM = 2;
 /** Shift snap for a scale drag, matching the Scale % field step. */
 export const SCALE_SNAP_PERCENT = 5;

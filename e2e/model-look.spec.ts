@@ -100,6 +100,74 @@ test("colour by step shows two colours, and a section offset is typed or dragged
   await expect(page.locator("#model")).not.toHaveAttribute("data-section", "10.00 10.00 8.00 0.00 0.00 1.00");
 });
 
+/** One pixel of the page, as red, green and blue. */
+async function rgbAt(page: Page, at: [number, number]): Promise<[number, number, number]> {
+  const png = await page.screenshot({ clip: { x: Math.round(at[0]), y: Math.round(at[1]), width: 1, height: 1 } });
+  return page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
+    const c = document.createElement("canvas"); c.width = 1; c.height = 1;
+    const g = c.getContext("2d")!; g.drawImage(bitmap, 0, 0);
+    const d = g.getImageData(0, 0, 1, 1).data;
+    return [d[0]!, d[1]!, d[2]!] as [number, number, number];
+  }, [...png]);
+}
+
+function hueOf([r, g, b]: [number, number, number]): number {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min || 1;
+  return ((max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60);
+}
+
+test("the section arrow keeps one size on screen and keeps its colour, lighter, when hot", async ({ page }) => {
+  await openModel(page);
+  await page.locator("#modelLookOpen").click();
+  await page.locator("#modelSection").check();
+  await page.locator("#modelSectionOffset").fill("3");
+  const model = page.locator("#model");
+  await expect(model).toHaveAttribute("data-section-arrow", /:/);
+  const box = (await model.boundingBox())!;
+  /** The arrow's foot and tip on the page, its length, and its head's middle, once the view is still. */
+  const arrow = async () => {
+    let last = "";
+    await expect.poll(async () => {
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const now = (await model.getAttribute("data-section-arrow")) ?? "";
+      const still = now === last && now.includes(":");
+      last = now;
+      return still;
+    }).toBe(true);
+    const [foot, tip] = last.split(":").map((p) => p.split(",").map(Number) as [number, number]);
+    const [hx, hy] = ((await model.getAttribute("data-section-handle")) ?? "").split(" ").map(Number);
+    return {
+      length: Math.hypot(tip![0] - foot![0], tip![1] - foot![1]),
+      head: [box.x + hx!, box.y + hy!] as [number, number],
+    };
+  };
+  await page.mouse.move(box.x + 8, box.y + box.height - 8);
+  const rest = await arrow();
+  // The standard arrow: its tip 0.78 of the 96 px unit from the plane, foreshortened as it leans.
+  expect(rest.length).toBeLessThan(0.78 * 96 + 4);
+  expect(rest.length).toBeGreaterThan(20);
+  // In the inside colour, lighter while hot, never white (docs/plan-rotation-gizmo.md, rule 2).
+  const want = hueOf([0xcd, 0x46, 0x3c]);
+  const gap = (a: number) => Math.min(Math.abs(a - want), 360 - Math.abs(a - want));
+  const cold = await rgbAt(page, rest.head);
+  expect(gap(hueOf(cold)), `the arrow is drawn in the inside colour (${cold})`).toBeLessThan(14);
+  await page.mouse.move(...rest.head);
+  await expect(model).toHaveAttribute("data-section-hot", "1");
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const hot = await rgbAt(page, rest.head);
+  expect(gap(hueOf(hot)), `the hot arrow keeps its hue (${hot})`).toBeLessThan(14);
+  expect(Math.min(...hot), `the hot arrow is not white (${hot})`).toBeLessThan(200);
+  expect(hot[0] + hot[1] + hot[2], `the hot arrow is lighter (${cold} to ${hot})`).toBeGreaterThan(cold[0] + cold[1] + cold[2] + 15);
+  // Zoomed in, the part grows on screen and the arrow keeps its length.
+  await page.mouse.move(box.x + box.width * 0.12, box.y + box.height * 0.2);
+  for (let i = 0; i < 5; i += 1) await page.mouse.wheel(0, -200);
+  await page.mouse.move(box.x + 8, box.y + box.height - 8);
+  await expect(model).toHaveAttribute("data-section-hot", "");
+  const near = await arrow();
+  expect(Math.abs(near.length - rest.length), `${rest.length} px, then ${near.length} px zoomed in`).toBeLessThan(3);
+});
+
 test("a section face is taken only right after Face, and another object starts the View menu over", async ({ page }) => {
   await openModel(page);
   await page.locator("#modelLookOpen").click();

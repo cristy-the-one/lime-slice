@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { autoSliceOff } from "./auto-slice";
 import { settled } from "./settle";
+import { bodyPoint } from "./body-point";
 
 const shots = path.resolve("test-results/place-snap");
 fs.mkdirSync(shots, { recursive: true });
@@ -37,7 +38,8 @@ async function twoObjects(page: Page): Promise<string> {
   return id!;
 }
 
-async function greyCentre(page: Page, id: string): Promise<{ x: number; y: number }> {
+/** A grey object's screen box on the page, once the camera has stopped. */
+async function greyBox(page: Page, id: string): Promise<{ x: number; y: number; w: number; h: number }> {
   const canvas = page.locator("#prepare");
   const read = async () => {
     const raw = (await canvas.getAttribute("data-plate-context-screen")) ?? "";
@@ -53,13 +55,16 @@ async function greyCentre(page: Page, id: string): Promise<{ x: number; y: numbe
   }).toBe(true);
   const [x, y, w, h] = (await read())!;
   const box = (await canvas.boundingBox())!;
-  return { x: box.x + x! + w! / 2, y: box.y + y! + h! / 2 };
+  return { x: box.x + x!, y: box.y + y!, w: w!, h: h! };
 }
 
 const field = async (page: Page, id: string) => Number(await page.locator(id).inputValue());
 const snapOf = (page: Page) => page.locator("#prepare").getAttribute("data-snap");
 
-/** Select the cube and arm Move; the cube's body is the thing to drag. Returns where its middle is on the page. */
+/**
+ * Select the cube and arm Move; the cube's body is the thing to drag. Returns a point on its body clear of Move's
+ * arrows, which sit on its middle.
+ */
 async function armCube(page: Page): Promise<{ x: number; y: number }> {
   await page.locator("#viewPresets button").nth(0).click();
   await settled(page);
@@ -67,11 +72,12 @@ async function armCube(page: Page): Promise<{ x: number; y: number }> {
   await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2);
   for (let i = 0; i < 4; i += 1) await page.mouse.wheel(0, 200);
   await settled(page);
-  const at = await greyCentre(page, "part");
+  const box = await greyBox(page, "part");
   await page.locator("[data-plate-select='part']").click();
   await expect(page.locator("#prepare")).toHaveAttribute("data-plate-selected", "part");
   await page.locator('#toolRail .tool[data-tool="move"]').click();
-  return at;
+  await settled(page);
+  return bodyPoint(page, box);
 }
 
 /** Drag right in small steps until `stop` says so. The mouse stays down; the caller releases it. */

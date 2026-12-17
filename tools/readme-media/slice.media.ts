@@ -40,8 +40,10 @@ async function zoom(page: Page, at: { x: number; y: number }, ticks: number) {
 test("overhang with tree supports", async ({ page }) => {
   await openApp(page);
   await loadSample(page, "Overhang");
-  await page.getByRole("button", { name: "Turn on supports" }).click();
+  // Auto-slice runs in Preview only, so the banner's button appears after the first slice there.
   await page.locator("#tabPreview").click();
+  await page.getByRole("button", { name: "Turn on supports" }).click();
+  await page.waitForTimeout(2000);
   await sliced(page);
   await page.locator("#tabPrepare").click();
   await page.mouse.move(1100, 900);
@@ -83,8 +85,10 @@ test("overhang with tree supports", async ({ page }) => {
 test("support brush in Preview", async ({ page }) => {
   await openApp(page);
   await loadSample(page, "Overhang");
-  await page.getByRole("button", { name: "Turn on supports" }).click();
+  // Auto-slice runs in Preview only, so the banner's button appears after the first slice there.
   await page.locator("#tabPreview").click();
+  await page.getByRole("button", { name: "Turn on supports" }).click();
+  await page.waitForTimeout(2000);
   await sliced(page);
   await zoom(page, { x: 910, y: 480 }, 10);
   await page.keyboard.press("b");

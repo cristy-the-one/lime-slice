@@ -7,7 +7,8 @@ import { orbitGlide } from "./orbit-glide";
 import type { StressCells } from "./sim/stress-cells";
 import { featureColor, OTHER_COLOR, SAFETY_RAMP, SAFETY_RANGE, SPEED_RAMP, SPEED_RANGE_MM_S, STRESS_RAMP, WEIGHT_RAMP, type ColorMode, type Ramp } from "./colors";
 import { buildCutPlane, disposeTree, previewFrame, splitDragAt } from "./cut-plane";
-import { snapStep, typedAngleChar, typedAngleMinus } from "./gizmo-math";
+import { arrowUnitPx, gizmoRadiusForPixels, snapStep, typedAngleChar, typedAngleMinus } from "./gizmo-math";
+import { RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import type { GizmoRing, RotationGizmo } from "./rotation-gizmo";
 import { clampSplit, roundSplit, type AxisBounds } from "./split-at";
 import { fillHiddenKindMask, INNER_HALF_SCALE, KIND_SHIFT, layerUp, MARGIN_SHADE, MAX_KINDS, meshCenter, ODD_LAYER_BIT, scenePoint, STYLE_WORDS, WEIGHT_STEPS, type PointRun, type PreviewChunk, type PreviewGeometry } from "./preview-geom";
@@ -714,14 +715,20 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     writeClip(placed.normal[0], placed.normal[1], placed.normal[2], placed.constant);
   }
 
-  /** The rings on the part centre, sized for the screen, and the arrow on the plane, sized to them. */
+  /**
+   * The rings on the part centre, sized for the screen, and the arrow on the plane: one size on screen, a unit of
+   * `arrowUnitPx` at its foot's depth, as every move arrow is (docs/plan-rotation-gizmo.md, rule 5).
+   */
   function fitSection() {
     camera.updateMatrixWorld();
     syncRings();
     if (!sectionRig.gizmo.visible) return;
     sectionRig.root.updateMatrixWorld(true);
     sectionRig.root.getWorldPosition(sectionRig.gizmo.position);
-    sectionRig.arrow.scale.setScalar((rings?.radius() ?? reach() * 1.08) * 0.72);
+    const depth = -sectionRig.gizmo.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
+    const unitPx = arrowUnitPx(canvas.clientWidth, canvas.clientHeight);
+    sectionRig.arrow.scale.setScalar(gizmoRadiusForPixels(depth, camera.fov, canvas.clientHeight, unitPx, camera.zoom));
+    setHaloPixels(sectionRig.arrowHalo, unitPx);
     sectionRig.gizmo.updateMatrixWorld(true);
   }
 
@@ -802,7 +809,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     canvas.dataset.ringGrips = rings.grips().map((grip, i) => grip ? `${ringGroup.children[i]?.userData.axis ?? i}:${grip.x.toFixed(1)},${grip.y.toFixed(1)}` : "").filter(Boolean).join(" ");
     sectionRig.gizmo.getWorldPosition(markFoot);
     markDir.set(0, 1, 0).applyQuaternion(sectionRig.arrow.getWorldQuaternion(markQuat)).normalize();
-    markHead.copy(markFoot).addScaledVector(markDir, sectionRig.arrow.scale.x * 0.9);
+    markHead.copy(markFoot).addScaledVector(markDir, sectionRig.arrow.scale.x * RINGED_ARROW_TIP);
     const footPx = px(markFoot);
     const head = px(markHead);
     canvas.dataset.sectionArrow = `${text(footPx)}:${text(head)}`;
@@ -860,10 +867,12 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   }
 
   let arrowHot = false;
+  /** A hot arrow keeps its amber, brightened as a hot ring's is (rule 2). */
   function paintArrow(hot: boolean) {
     if (hot === arrowHot) return;
     arrowHot = hot;
-    sectionRig.arrowMat.color.setHex(hexToThree(hot ? colors.gizmoHot : colors.amber));
+    paintHandle(sectionRig.arrowMat, hexToThree(colors.amber), hot);
+    canvas.dataset.handleHot = hot ? "section" : "";
     requestRender();
   }
 
@@ -1313,7 +1322,8 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       cutKey = "";
       placePlane();
       cursorMat.color.setHex(hexToThree(colors.amber));
-      sectionRig.arrowMat.color.setHex(hexToThree(colors.amber));
+      paintHandle(sectionRig.arrowMat, hexToThree(colors.amber), arrowHot);
+      setHaloTint(sectionRig.arrowHalo, colors.stage);
       bedPlateMat.color.setHex(hexToThree(colors.bed));
       ghostMat.color.setHex(hexToThree(colors.mesh));
       (sectionRig.sheet.material as THREE.MeshBasicMaterial).color.setHex(hexToThree(colors.sheet));
@@ -1888,24 +1898,23 @@ function buildSectionRig() {
   border.renderOrder = 4;
   border.raycast = () => undefined;
   sheet.add(border);
-  const arrowMat = new THREE.MeshBasicMaterial({ color: hexToThree(themeColors().amber), depthTest: false, toneMapped: false });
+  // The standard arrow (./gizmo-handle.ts) from just off the plane, in amber with the stage-coloured outline.
+  const arrowMat = handleMaterial(hexToThree(themeColors().amber));
+  const arrowHalo = haloMaterial(themeColors().stage);
   const arrow = new THREE.Group();
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.55, 10), arrowMat);
-  shaft.position.y = 0.38;
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.28, 12), arrowMat);
-  head.position.y = 0.76;
-  for (const part of [shaft, head]) {
-    part.renderOrder = 6;
-    part.frustumCulled = false;
-    part.raycast = () => undefined;
-    arrow.add(part);
-  }
+  const built = arrowGeometry(SECTION_ARROW_FOOT, RINGED_ARROW_TIP);
+  const body = new THREE.Mesh(built.body, arrowMat);
+  body.renderOrder = 6;
+  body.frustumCulled = false;
+  body.raycast = () => undefined;
+  arrow.add(haloMesh(built.halo, arrowHalo, 6), body);
   arrow.renderOrder = 6;
+  // A little longer than the arrow at each end.
   const arrowPick = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.14, 0.86, 8),
+    new THREE.CylinderGeometry(0.14, 0.14, RINGED_ARROW_TIP + 0.04 - SECTION_ARROW_FOOT / 2, 8),
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
   );
-  arrowPick.position.y = 0.5;
+  arrowPick.position.y = (RINGED_ARROW_TIP + 0.04 + SECTION_ARROW_FOOT / 2) / 2;
   arrowPick.frustumCulled = false;
   arrowPick.userData.section = "arrow";
   arrow.add(arrowPick);
@@ -1915,8 +1924,11 @@ function buildSectionRig() {
   const picks: THREE.Object3D[] = [arrowPick];
   root.add(sheet);
   gizmo.add(arrow);
-  return { root, gizmo, sheet, arrow, arrowMat, picks };
+  return { root, gizmo, sheet, arrow, arrowMat, arrowHalo, picks };
 }
+
+/** Where the Section arrow's shaft starts off the plane, in arrow units: a little clear of it, as before. */
+const SECTION_ARROW_FOOT = 0.1;
 
 /** How far the highlight sits outside a limb's mean radius, so it wraps the printed ribbon. */
 const WRAP_MM = 0.12;

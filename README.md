@@ -1,6 +1,6 @@
 # Lime Slice
 
-**Version 8.5.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
+**Version 8.5.1** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
 
 Lime Slice brings solid modelling, mechanical assemblies and filament slicing into one window. Sketch a part or open an STL, 3MF or STEP file. Check how it moves in **Pose**, arrange the print in **Prepare**, then inspect the toolpaths in **Preview** before exporting G-code for a flat bed or a 45° belt.
 
@@ -38,7 +38,7 @@ Model edits a STEP solid, or starts one from a primitive, a gear, a part, or a s
 
 <img alt="Raised Inter Bold letters wrapped round a 44 mm cylinder, with History showing the cylinder and the text step." src="docs/screenshots/model-text.png" width="720">
 
-<img alt="Split to print on a 320 mm bar: the card says the Lime 220 bed fits 210 mm and proposes one cut; the two pieces are coloured on either side of the plane." src="docs/screenshots/model-split.png" width="720">
+<img alt="Split to print on a 320 mm bar: the card says the Lime 220 bed fits 210 mm and proposes one cut; the two pieces are coloured on either side of the plane, which has its arrow and two tilt rings (A and B)." src="docs/screenshots/model-split.png" width="720">
 
 The desktop release includes the Open CASCADE libraries. A build without them still slices an unedited STEP file, and Model stays off. Every tool, with its keys and limits, is in [docs/modeler-guide.md](docs/modeler-guide.md). Step-by-step revolves, lofts and sweeps are in [docs/tutorials](docs/tutorials/README.md).
 
@@ -95,7 +95,7 @@ A recipe is a short Rust program that builds a part or a whole assembly. The des
 
 **Prepare** puts parts on the plate. Move, turn and scale them, lay a face flat, snap one part against another, and choose a strategy: speed, efficiency, toughness, or a blend of them by weight, by layer, or by region. Each strategy is a real set of walls, infill, speeds, acceleration, seam and retraction. **Preview** draws the toolpaths in 2D, 3D, or both, with the time and filament by feature, and the G-code tab shows the file. The stage tabs follow the work: Model is 1, Pose is 2, then Prepare is 3, Preview is 4 and G-code is 5.
 
-<img alt="Prepare. The overhang sample on the Lime 220, with the strategy list and the Objects card in the settings dock." src="docs/screenshots/prepare.png" width="720">
+<img alt="Prepare. The overhang sample on the Lime 220, turned by its three rings (X, Y and Z) with the Move arrows on the part, beside the strategy list and the Objects card in the settings dock." src="docs/screenshots/prepare.png" width="720">
 
 ![Scrubbing the sliced overhang from the first layer to the top. The tree supports grow from filled feet on the bed.](docs/screenshots/clip-slice.gif)
 
@@ -145,7 +145,7 @@ The filled feet, the height-against-width limit and the two settings above were 
 
 On a 45° belt printer the part rides along the belt, and the layer readout's Z is the position along the belt. The library has the Ideaformer IR3 V2 (Klipper) and a generic 45° belt. Belt supports stand on the belt and are tied to it with anchor lines across it. **Support thin belt edges** (Advanced, belt printers only, off by default) supports a flat-bottomed ledge under its first bead and prints belt grid supports under a thin strip as a continuous column. The IR3 V2's start G-code lays a line across the belt that the first layer prints into.
 
-<img alt="The overhang sample sliced on the Ideaformer IR3 V2 belt with supports: 6 min 20 s, 2.99 g, 127 layers along the belt." src="docs/screenshots/belt-preview.png" width="720">
+<img alt="The overhang sample sliced on the Ideaformer IR3 V2 belt with supports: 6 min 39 s, 127 layers along the belt." src="docs/screenshots/belt-preview.png" width="720">
 
 ![Scrubbing the belt slice from the first layer to the last, along the belt.](docs/screenshots/clip-belt.gif)
 
@@ -262,7 +262,7 @@ These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, a
 | `TAURI_SIGNING_PRIVATE_KEY` | Updater minisign private key |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 
-A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (8.5.0). Publishing that draft is a separate step.
+A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (8.5.1). Publishing that draft is a separate step.
 
 ## Samples
 

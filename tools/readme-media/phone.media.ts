@@ -8,6 +8,10 @@ test("phone layout", async ({ page }) => {
   await openApp(page, "layout=compact");
   await openFile(page, "samples/overhang_ledge.stl");
   await expect(page.locator("#objectList .obj").first()).toBeAttached({ timeout: 30_000 });
+  // Auto-slice runs in Preview only: slice there once, then come back to Prepare for the banner.
+  await page.locator("#compactTabs [data-tab=preview]").click();
+  await page.locator("[data-banner-action=supports]").waitFor({ state: "attached", timeout: 120_000 });
+  await page.locator("#compactTabs [data-tab=prepare]").click();
   // The canvas lies over the banner in the compact layout; the button takes the click itself.
   await page.locator("[data-banner-action=supports]").dispatchEvent("click");
   await page.waitForTimeout(2500);
