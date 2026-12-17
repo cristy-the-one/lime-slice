@@ -975,11 +975,12 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      # A pre-check: tsgo (TypeScript 7's native compiler, @typescript/native-preview pinned in package.json) fails a
-      # type error in about 2 seconds. tsc stays the judge and runs next, unchanged: a clean pre-check is not proof,
-      # and the two compilers are compared side by side before anyone drops tsc. tools/ci/typecheck-precheck.test.mjs
-      # keeps the pin exact and both tsc steps in place.
-      - name: Typecheck (fast pre-check, tsgo)
+      # A pre-check: TypeScript 7.0.2's native compiler (its platform packages, pinned in package.json's
+      # optionalDependencies, run by tools/typecheck-fast.mjs) fails a type error in about 2 seconds. tsc (TypeScript 5)
+      # stays the judge and runs next, unchanged: a clean pre-check is not proof, and the two compilers are compared side
+      # by side before anyone drops tsc. tools/ci/typecheck-precheck.test.mjs keeps the pins exact, `tsc` on
+      # TypeScript 5, and both tsc steps in place.
+      - name: Typecheck (fast pre-check, TypeScript 7)
         run: npm run typecheck:fast
 
       - name: Typecheck
@@ -1213,8 +1214,8 @@ jobs:
         timeout-minutes: 5
         run: echo "LIME_LUST=$(tools/lust/install.sh "$RUNNER_TEMP/lust")" >> "$GITHUB_ENV"
 
-      # The same pre-check for the server; tsc below stays the judge (see "Typecheck (fast pre-check, tsgo)").
-      - name: Typecheck the server (fast pre-check, tsgo)
+      # The same pre-check for the server; tsc below stays the judge (see "Typecheck (fast pre-check, TypeScript 7)").
+      - name: Typecheck the server (fast pre-check, TypeScript 7)
         run: npm run typecheck:fast:mcp
 
       - name: Typecheck the server
