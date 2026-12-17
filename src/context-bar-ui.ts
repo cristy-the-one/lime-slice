@@ -74,7 +74,7 @@ function pageBox(node: Element): ContextBox | null {
 }
 
 function hidden(node: Element): boolean {
-  return node instanceof HTMLElement && node.hidden;
+  return node instanceof HTMLElement && node.hidden !== false;
 }
 
 /** Chrome and messages, in page pixels, inflated a little so the bar is not flush against them. */

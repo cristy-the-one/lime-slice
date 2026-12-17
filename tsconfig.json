@@ -11,7 +11,9 @@
     "noEmit": true,
     "isolatedModules": true,
     "noUnusedLocals": true,
-    "noUnusedParameters": true
+    "noUnusedParameters": true,
+    "types": ["node"],
+    "noUncheckedSideEffectImports": false
   },
   "include": ["src"]
 }
