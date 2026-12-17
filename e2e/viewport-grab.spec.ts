@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { autoSliceOff } from "./auto-slice";
 import { placeText } from "./place";
+import { bodyPoint } from "./body-point";
+import { settled } from "./settle";
 
 async function commit(page: Page, id: "#placeX" | "#placeY", value: number) {
   await page.locator(id).fill(String(value));
@@ -37,7 +39,7 @@ async function selectedId(page: Page) {
 }
 
 /** Where a grey object sits on the page, once the camera has stopped. */
-async function greyCentre(page: Page, id: string): Promise<{ x: number; y: number }> {
+async function greyCentre(page: Page, id: string): Promise<{ x: number; y: number; box: { x: number; y: number; w: number; h: number } }> {
   const canvas = page.locator("#prepare");
   const read = async () => {
     const raw = (await canvas.getAttribute("data-plate-context-screen")) ?? "";
@@ -53,7 +55,7 @@ async function greyCentre(page: Page, id: string): Promise<{ x: number; y: numbe
   }).toBe(true);
   const [x, y, w, h] = (await read())!;
   const box = (await canvas.boundingBox())!;
-  return { x: box.x + x! + w! / 2, y: box.y + y! + h! / 2 };
+  return { x: box.x + x! + w! / 2, y: box.y + y! + h! / 2, box: { x: box.x + x!, y: box.y + y!, w: w!, h: h! } };
 }
 
 /** Make the cube the selection, so the ledge is grey, and return where the ledge is on screen. */
@@ -115,9 +117,12 @@ test("a Ctrl-drag moves the part by what the move gizmo's drag moves it", async 
   await expect(page.locator("#prepare")).toHaveAttribute("data-plate-selected", ledge);
 
   await page.locator('#toolRail [data-tool="move"]').click();
-  await page.mouse.move(centre.x, centre.y);
+  await settled(page);
+  // Move's arrows sit on the part's middle: the body drag presses on the part clear of them, and so does the grab.
+  const body = await bodyPoint(page, centre.box);
+  await page.mouse.move(body.x, body.y);
   await page.mouse.down();
-  await page.mouse.move(centre.x + 150, centre.y + 60, { steps: 8 });
+  await page.mouse.move(body.x + 150, body.y + 60, { steps: 8 });
   await page.mouse.up();
   const viaGizmo = await xy(page);
   expect(Math.abs(viaGizmo.x - 150)).toBeGreaterThan(10);
@@ -127,7 +132,7 @@ test("a Ctrl-drag moves the part by what the move gizmo's drag moves it", async 
   await commit(page, "#placeY", 100);
   await page.locator('#toolRail [data-tool="move"]').click();
   await blurFocus(page);
-  await dragWith(page, centre, { dx: 150, dy: 60 });
+  await dragWith(page, body, { dx: 150, dy: 60 });
   const viaGrab = await xy(page);
   expect(Math.abs(viaGrab.x - viaGizmo.x)).toBeLessThan(0.1);
   expect(Math.abs(viaGrab.y - viaGizmo.y)).toBeLessThan(0.1);
