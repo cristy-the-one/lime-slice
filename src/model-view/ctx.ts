@@ -271,8 +271,6 @@ export interface ViewCtx {
   ringHandles: DragHandle[];
   setRingHandles: (next: DragHandle[]) => void;
   syncRings: () => void;
-  /** The rings' radius in scene units as drawn, or null with none: the Workplane's arrows take it as their size. */
-  ringRadius: () => number | null;
   /** A press on a ring's grip, or on its band where no other handle is: true when the rings took it. */
   ringPress: (ev: PointerEvent) => boolean;
   ringMove: (ev: PointerEvent) => boolean;

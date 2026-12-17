@@ -9,7 +9,8 @@ import { mountStudioLights, mountViewHelper, renderViewHelper, viewHelperHit } f
 import { syncBedGrid } from "./bed-grid";
 import { poseAffine, type Bounds, type PlacedPart } from "./mesh-place";
 import { buildCutPlane, disposeTree, prepareFrame, splitDragAt, type PrintFrame } from "./cut-plane";
-import { GIZMO_NUDGE_DEG, GIZMO_NUDGE_MM, SCALE_NUDGE_PERCENT, SCALE_PERCENT_PER_MM, SCALE_SNAP_PERCENT, gizmoRadiusForPixels, parkLeftCameraSpace, snapStep, typedAngleChar, typedAngleMinus, wheelNotch } from "./gizmo-math";
+import { GIZMO_NUDGE_DEG, GIZMO_NUDGE_MM, HANDLE_HALO_PX, SCALE_NUDGE_PERCENT, SCALE_PERCENT_PER_MM, SCALE_SNAP_PERCENT, arrowUnitPx, gizmoRadiusForPixels, snapStep, typedAngleChar, typedAngleMinus, wheelNotch } from "./gizmo-math";
+import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_FROM, RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, knobGeometry, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import { nudgeBrushRadius } from "./ui/brush-radius";
 import { clampSplit, roundSplit, type SplitAxis } from "./split-at";
 import { createModifierScene } from "./modifier-scene";
@@ -28,7 +29,7 @@ import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltArrowRun, beltPlaneHeight, beltSt
 import { arrowHeading, beltArrowGeometry, planeLean } from "./belt-scene";
 import { hexToThree, themeColors } from "./theme";
 import { hoverDrawer, mountHover } from "./hover";
-import { frameFactor, frameGizmoPx, frameLookShift, framePanPx } from "./frame-fit";
+import { frameFactor } from "./frame-fit";
 import { featureCalloutTexts, unionBox } from "./measure";
 import { perspectiveMeasure } from "./measure-camera";
 import { holeDiametersOf } from "./measure-feature";
@@ -140,7 +141,7 @@ export interface PrepareView {
   setTheme(): void;
   /** Show move arrows, rotate rings, the scale knobs, or move and rotate together. Pivot hides the widget. */
   setGizmoTool(tool: "all" | "move" | "rotate" | "scale" | "pivot"): void;
-  /** Translucent height slabs and modifier volumes. The part gizmo stays parked on the left. */
+  /** Translucent height slabs and modifier volumes. A selected volume's handles stand in for the part's widget meanwhile. */
   setModifiers(doc: OverrideDocument, selectedId: string | null, tool: "move" | "scale"): void;
   /**
    * The plate's objects. `entries` are the boxes: the selected object's, and the amber one of every object in an overlap.
@@ -329,9 +330,10 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   const rings = rotationGizmo(canvas, camera, requestRender);
   const ringGroup = new THREE.Group();
   scene.add(ringGroup);
-  const shaftGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.3, 10);
-  const headGeo = new THREE.ConeGeometry(0.098, 0.3, 14);
+  const arrowGeo = arrowGeometry(RINGED_ARROW_FROM, RINGED_ARROW_TIP);
   const movePickGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.68, 8);
+  /** One outline for every arrow and knob: the stage's colour, a constant width in pixels. */
+  const handleHalo = haloMaterial(colors.stage);
   const handles = new Map<Axis, { moveMats: THREE.MeshBasicMaterial[] }>();
   const scaleMats = new Map<ScaleAxis, THREE.MeshBasicMaterial>();
   const handlePicks: THREE.Object3D[] = [];
@@ -388,44 +390,49 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   const contextGeometry = new Map<Float32Array, THREE.BufferGeometry>();
   const axisHex = (axis: Axis) => hexToThree(axis === "x" ? colors.axisX : axis === "y" ? colors.axisY : colors.axisZ);
   for (const axis of ["x", "y", "z"] as const) {
-    const moveMat = new THREE.MeshBasicMaterial({ color: axisHex(axis), depthTest: false, toneMapped: false });
-    const shaft = new THREE.Mesh(shaftGeo, moveMat);
-    const head = new THREE.Mesh(headGeo, moveMat);
+    const moveMat = handleMaterial(axisHex(axis));
+    const arrow = new THREE.Mesh(arrowGeo.body, moveMat);
+    const halo = haloMesh(arrowGeo.halo, handleHalo, 7);
     const movePick = new THREE.Mesh(movePickGeo, ghostMat());
-    along(shaft, axis, 0.35);
-    along(head, axis, 0.63);
+    along(arrow, axis, 0);
+    along(halo, axis, 0);
     along(movePick, axis, 0.5);
-    for (const part of [shaft, head, movePick]) {
+    for (const part of [arrow, movePick]) {
       part.renderOrder = 7;
       part.frustumCulled = false;
-      gizmo.add(part);
     }
+    gizmo.add(halo, arrow, movePick);
     tagHandle(movePick, "move", axis);
     handlePicks.push(movePick);
-    handleNodes.push({ kind: "move", nodes: [shaft, head, movePick] });
+    handleNodes.push({ kind: "move", nodes: [arrow, halo, movePick] });
     handles.set(axis, { moveMats: [moveMat] });
   }
-  const scaleBox = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+  const scaleBox = knobGeometry(0.16);
   const scalePickGeo = new THREE.SphereGeometry(0.22, 10, 8);
-  const uniformBox = new THREE.BoxGeometry(0.26, 0.26, 0.26);
+  const uniformBox = knobGeometry(0.26);
   const uniformPickGeo = new THREE.SphereGeometry(0.34, 10, 8);
   const addScaleHandle = (axis: ScaleAxis, color: string) => {
-    const mat = new THREE.MeshBasicMaterial({ color: hexToThree(color), depthTest: false, toneMapped: false });
-    const show = new THREE.Mesh(axis === "u" ? uniformBox : scaleBox, mat);
+    const mat = handleMaterial(hexToThree(color));
+    const box = axis === "u" ? uniformBox : scaleBox;
+    const show = new THREE.Mesh(box.body, mat);
+    const halo = haloMesh(box.halo, handleHalo, 8);
     const pick = new THREE.Mesh(axis === "u" ? uniformPickGeo : scalePickGeo, ghostMat());
     if (axis !== "u") {
       along(show, axis, 0.78);
+      along(halo, axis, 0.78);
       along(pick, axis, 0.78);
     }
     for (const part of [show, pick]) {
       part.renderOrder = 8;
       part.frustumCulled = false;
+    }
+    for (const part of [halo, show, pick]) {
       part.visible = false;
       gizmo.add(part);
     }
     tagHandle(pick, "scale", axis);
     handlePicks.push(pick);
-    handleNodes.push({ kind: "scale", nodes: [show, pick] });
+    handleNodes.push({ kind: "scale", nodes: [show, halo, pick] });
     scaleMats.set(axis, mat);
   };
   addScaleHandle("x", colors.axisX);
@@ -531,7 +538,6 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   stripSpots.raycast = () => undefined;
   scene.add(stripSpots);
 
-  const park = new THREE.Vector3();
   /** Where the rings sit: the pivot, and their radius before the screen clamp. A turn, a grab or a scrub keeps it. */
   let ringSeat: { centre: THREE.Vector3; radius: number } | null = null;
   /** What the rings are drawn for now: Turn or the default widget, a grab, a Turn field's scrub, or nothing. */
@@ -923,11 +929,11 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   frameBed();
 
   /**
-   * During a grab turn its rings are the one handle drawn: the tool's own widget waits. A widget on the pivot also
+   * During a grab turn its rings are the one handle drawn: the tool's own widget waits. The widget on the part also
    * steps aside while the part belongs to something else: a brush, or a selected volume with its own handles.
    */
   function placeGizmo() {
-    gizmo.visible = !!meshBounds && !pointMeasure?.isOn() && gizmoTool !== "pivot" && !rotateGrab && !(onPivot() && widgetAside());
+    gizmo.visible = !!meshBounds && !pointMeasure?.isOn() && gizmoTool !== "pivot" && !rotateGrab && !widgetAside();
     fitGizmoScreen();
   }
 
@@ -1008,7 +1014,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     return { centre, half: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 };
   }
 
-  /** Turn and the default widget sit on the pivot (decision D1); Move and Scale are parked at the left edge. */
+  /** Turn and the default widget draw the rings on the pivot (decision D1). Move and Scale sit there too, without them. */
   const onPivot = () => gizmoTool === "rotate" || gizmoTool === "all";
 
   /** The part's box in the scene's frame. */
@@ -1073,42 +1079,60 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   }
 
   /**
-   * Turn and the default widget sit on the pivot: the shared gizmo's rings, and the default's arrows inside them.
-   * Move and Scale keep the screen-anchored left-edge park.
+   * Every tool's widget sits on the part, on the pivot the rings turn about (the custom pivot, or the box middle):
+   * Turn and the default widget with the rings, Move and Scale without them. Arrows and knobs keep one size on
+   * screen whatever the part's size: one unit is `arrowUnitPx`, the rings' smallest radius, so the default widget's
+   * arrows stay inside its rings.
    */
   function fitGizmoScreen() {
     // The rings' size is read from the camera as it stands this frame, after a glide or a view preset moved it.
     camera.updateMatrixWorld();
     syncRings();
-    if (!gizmo.visible) {
+    if (!gizmo.visible || !meshBounds) {
       delete canvas.dataset.scaleGrips;
+      delete canvas.dataset.moveGrips;
+      rings.keepClear([]);
       publishRingGrips();
       return;
     }
-    const rect = canvas.getBoundingClientRect();
-    if (rect.height < 2 || rect.width < 2) return;
-    camera.updateMatrixWorld();
-    if (onPivot() && ringSeat) {
-      // The arrows' unit is the rings' radius as drawn, so they stay inside the rings at any zoom.
-      gizmo.scale.setScalar(rings.radius() ?? ringSeat.radius);
-      gizmo.position.copy(ringSeat.centre);
-      gizmo.updateMatrixWorld(true);
-      canvas.dataset.gizmoAt = "part";
-      publishScaleGrips();
-      publishRingGrips();
-      return;
-    }
-    const distance = Math.max(8, camera.position.distanceTo(controls.target));
-    const gizmoPx = frameGizmoPx(rect.width);
-    canvas.dataset.gizmoAt = "park";
-    gizmo.scale.setScalar(gizmoRadiusForPixels(distance, camera.fov, rect.height, gizmoPx, camera.zoom));
-    const [x, y, z] = parkLeftCameraSpace(rect.width, distance, camera.fov, camera.aspect, camera.zoom, gizmoPx + 18);
-    park.set(x, y, z);
-    park.applyMatrix4(camera.matrixWorld);
-    gizmo.position.copy(park);
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (height < 2 || width < 2) return;
+    const seat = ringSeat?.centre ?? turnCentre(meshBounds).centre;
+    const depth = -seat.clone().applyMatrix4(camera.matrixWorldInverse).z;
+    const unitPx = arrowUnitPx(width, height);
+    gizmo.scale.setScalar(gizmoRadiusForPixels(depth, camera.fov, height, unitPx, camera.zoom));
+    gizmo.position.copy(seat);
     gizmo.updateMatrixWorld(true);
+    setHaloPixels(handleHalo, unitPx);
+    canvas.dataset.gizmoAt = "part";
+    canvas.dataset.gizmoPx = String(Math.round(unitPx * 10) / 10);
     publishScaleGrips();
+    publishMoveGrips();
     publishRingGrips();
+  }
+
+  /**
+   * Each shown arrow's foot, head middle and tip, in canvas pixels: for a test as `x:fx,fy:hx,hy:tx,ty`, and for the
+   * rings, whose glyph chip at the hub keeps clear of them.
+   */
+  function publishMoveGrips() {
+    if (gizmoTool !== "move" && gizmoTool !== "all") {
+      delete canvas.dataset.moveGrips;
+      rings.keepClear([]);
+      return;
+    }
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const px = (t: number, axis: Axis): [number, number] => {
+      const p = gizmo.localToWorld(sceneAxis(axis).multiplyScalar(t)).project(camera);
+      return [(p.x * 0.5 + 0.5) * width, (-p.y * 0.5 + 0.5) * height];
+    };
+    const stops = [RINGED_ARROW_FROM, RINGED_ARROW_TIP - ARROW_HEAD_LENGTH / 2, RINGED_ARROW_TIP];
+    const points = AXES.map((axis) => stops.map((t) => px(t, axis)));
+    canvas.dataset.moveGrips = AXES.map((axis, i) => [axis, ...points[i]!.map((p) => p.map(Math.round).join(","))].join(":")).join(" ");
+    const r = ARROW_HEAD_RADIUS * arrowUnitPx(width, height) + HANDLE_HALO_PX;
+    rings.keepClear(points.map((p) => ({ a: p[0]!, b: p[2]!, r })));
   }
 
   /** For each rotate ring, a point on it and the point 10° further round, in canvas pixels, and how squarely the ring faces the camera. */
@@ -1173,7 +1197,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     canvas.dataset.ringGrips = bits.join(" ");
   }
 
-  /** Screen position of each scale knob, so a drag can grab the parked widget instead of the part. */
+  /** Screen position of each scale knob, so a test can grab a knob. */
   function publishScaleGrips() {
     if (gizmoTool !== "scale" || !gizmo.visible) {
       delete canvas.dataset.scaleGrips;
@@ -1249,7 +1273,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   function scaleCoord(axis: ScaleAxis): number | null {
     if (axis === "u") {
       const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-      return axisCoordAtDir(gizmo.position, up);
+      return axisCoordAtDir(dragOrigin ?? gizmo.position, up);
     }
     return axisCoord(axis);
   }
@@ -1637,7 +1661,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     return raycaster.intersectObjects(cutPicks, false).length > 0;
   }
 
-  /** Scalar along the scene axis, in millimetres. The drag plane faces the camera through the parked widget. */
+  /** Scalar along the scene axis, in millimetres. The drag plane faces the camera through where the drag began. */
   function axisCoord(axis: Axis): number | null {
     const origin = dragOrigin ?? gizmo.position;
     const dir = sceneAxis(axis);
@@ -1728,17 +1752,19 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     return a?.kind === b?.kind && a?.axis === b?.axis;
   }
 
+  /** A hot arrow or knob keeps its colour, brightened as a hot ring's is (docs/plan-rotation-gizmo.md, rule 2). */
   function paintHandles(active: HandleHit | null, over: HandleHit | null) {
     for (const [axis, { moveMats }] of handles) {
       const moveHot = (active?.kind === "move" && active.axis === axis) || (over?.kind === "move" && over.axis === axis);
-      const hot = hexToThree(colors.gizmoHot);
-      for (const mat of moveMats) mat.color.setHex(moveHot ? hot : axisHex(axis));
+      for (const mat of moveMats) paintHandle(mat, axisHex(axis), moveHot);
     }
     for (const [axis, mat] of scaleMats) {
       const hot = (active?.kind === "scale" && active.axis === axis) || (over?.kind === "scale" && over.axis === axis);
-      const base = axis === "u" ? hexToThree(colors.teal) : axisHex(axis);
-      mat.color.setHex(hot ? hexToThree(colors.gizmoHot) : base);
+      paintHandle(mat, axis === "u" ? hexToThree(colors.teal) : axisHex(axis), hot);
     }
+    // For a test: the handle drawn hot, by kind and axis.
+    const lit = active ?? over;
+    canvas.dataset.handleHot = lit ? `${lit.kind}:${lit.axis}` : "";
     requestRender();
   }
 
@@ -2056,12 +2082,13 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       drag = handle;
       controls.enabled = false;
       canvas.setPointerCapture(ev.pointerId);
+      // The drag measures from where the widget stood at the press: the widget follows the part meanwhile.
+      dragOrigin = gizmo.position.clone();
       if (handle.kind === "scale") {
         lastScaleCoord = scaleCoord(handle.axis) ?? 0;
         scaleTotal = 0;
         scaleApplied = 0;
       } else {
-        dragOrigin = gizmo.position.clone();
         lastCoord = axisCoord(handle.axis) ?? 0;
         totalMm = 0;
         appliedMm = 0;
@@ -2455,10 +2482,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   function stampCamera() {
     canvas.dataset.cam = `${camera.position.x.toFixed(2)} ${camera.position.y.toFixed(2)} ${camera.position.z.toFixed(2)}`;
     const rect = canvas.getBoundingClientRect();
-    if (rect.width >= 2) {
-      canvas.dataset.gizmoPx = String(frameGizmoPx(rect.width));
-      canvas.dataset.framePan = String(framePanPx(rect.width));
-    }
+    if (rect.width >= 2) canvas.dataset.gizmoPx = String(Math.round(arrowUnitPx(canvas.clientWidth, canvas.clientHeight) * 10) / 10);
   }
 
   function frameBox(min: [number, number, number], max: [number, number, number]) {
@@ -2466,9 +2490,8 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     const span = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 28);
     const rect = canvas.getBoundingClientRect();
     const dist = span * frameFactor(span, camera.fov, { width: rect.width, height: rect.height });
-    const [sx, sy, sz] = frameLookShift(framePanPx(rect.width), dist, camera.fov, rect.height);
-    camera.position.set(mid.x + sx + dist * 0.85, mid.y + sy + dist * 0.62, mid.z + sz + dist * 0.9);
-    controls.target.set(mid.x + sx, mid.y + sy, mid.z + sz);
+    camera.position.set(mid.x + dist * 0.85, mid.y + dist * 0.62, mid.z + dist * 0.9);
+    controls.target.copy(mid);
     controls.update();
     stampCamera();
     canvas.dataset.framed = `${((min[0] + max[0]) / 2).toFixed(1)} ${((min[1] + max[1]) / 2).toFixed(1)} ${((min[2] + max[2]) / 2).toFixed(1)}`;
@@ -2791,6 +2814,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
       colors = themeColors();
       outline.recolor();
       renderer.setClearColor(hexToThree(colors.stage), 1);
+      setHaloTint(handleHalo, colors.stage);
       plateMat.color.setHex(hexToThree(colors.bed));
       material.color.setHex(hexToThree(colors.mesh));
       (bedEdge.material as THREE.LineBasicMaterial).color.setHex(hexToThree(colors.teal));

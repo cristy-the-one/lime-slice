@@ -350,6 +350,10 @@ export interface HandlePart {
   handle: DragHandle;
   root: THREE.Group;
   material: THREE.MeshBasicMaterial;
+  /** The handle's outline (../gizmo-handle.ts): its width is set from the handle's size on screen. */
+  halo: THREE.ShaderMaterial;
+  /** Where it was last drawn, in canvas pixels: foot to tip (a knob's are one point) and its half-width with the outline. */
+  screen?: { a: readonly [number, number]; b: readonly [number, number]; r: number };
   picks: THREE.Mesh[];
   /** The axis the geometry was built along. */
   built: THREE.Vector3;

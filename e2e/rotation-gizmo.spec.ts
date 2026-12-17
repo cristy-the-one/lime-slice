@@ -111,6 +111,24 @@ const hueOf = (hex: string) => {
   return (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
 };
 const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+/** Pixels from point `p` to the segment `a`–`b`. */
+function toSegment(p: [number, number], a: [number, number], b: [number, number]): number {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / Math.max(1e-9, dx * dx + dy * dy)));
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+/** One pixel of the page, as red, green and blue. */
+async function rgbAt(page: Page, at: [number, number]): Promise<[number, number, number]> {
+  const png = await page.screenshot({ clip: { x: Math.round(at[0]), y: Math.round(at[1]), width: 1, height: 1 } });
+  return page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: "image/png" }));
+    const c = document.createElement("canvas"); c.width = 1; c.height = 1;
+    const g = c.getContext("2d")!; g.drawImage(bitmap, 0, 0);
+    const d = g.getImageData(0, 0, 1, 1).data;
+    return [d[0]!, d[1]!, d[2]!] as [number, number, number];
+  }, [...png]);
+}
+const hueOfRgb = ([r, g, b]: [number, number, number]) => hueOf(`#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`);
 const cssVar = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
 
 /**
@@ -730,18 +748,21 @@ test.describe("Prepare Turn", () => {
     const at = async () => Promise.all(["#placeX", "#placeY"].map(async (id) => Number(await page.locator(id).inputValue())));
     const [x0, y0] = await at();
     // From the top the Y ring is seen edge-on, a line along print X; the X arrow lies on it, on one side of the hub.
-    // There the arrow, the smaller target, takes the pointer.
+    // There the arrow, the smaller target, takes the pointer. The arrow keeps one size, whatever the rings' (rule 5):
+    // its head is read from where Prepare draws it.
     const { hub, from } = await grip(page, "y");
     const r = Math.hypot(from[0] - hub[0], from[1] - hub[1]);
     const u = [(from[0] - hub[0]) / r, (from[1] - hub[1]) / r];
-    let press: [number, number] | null = null;
-    for (const side of [1, -1]) {
-      const p: [number, number] = [hub[0] + side * u[0]! * r * 0.5, hub[1] + side * u[1]! * r * 0.5];
-      await page.mouse.move(...p);
-      const ring = await prepare(page).getAttribute("data-turn-hover");
-      const cursor = await prepare(page).evaluate((el) => (el as HTMLElement).style.cursor);
-      if (ring === null && cursor === "grab") press = p;
-    }
+    const box = (await prepare(page).boundingBox())!;
+    const xArrow = ((await prepare(page).getAttribute("data-move-grips")) ?? "").split(" ").find((entry) => entry.startsWith("x:"))!.split(":");
+    const head = numbers(xArrow[2]);
+    const onRing = Math.abs((box.x + head[0] - hub[0]) * u[1]! - (box.y + head[1] - hub[1]) * u[0]!);
+    expect(onRing, "the X arrow lies along the edge-on Y ring").toBeLessThan(4);
+    let press: [number, number] | null = [box.x + head[0], box.y + head[1]];
+    await page.mouse.move(...press);
+    const ring = await prepare(page).getAttribute("data-turn-hover");
+    const cursor = await prepare(page).evaluate((el) => (el as HTMLElement).style.cursor);
+    if (ring !== null || cursor !== "grab") press = null;
     expect(press, "the X arrow on the edge-on Y ring takes the pointer").not.toBeNull();
     await page.mouse.move(...press!);
     await page.mouse.down();
@@ -978,6 +999,89 @@ function modelBox(size: [number, number, number] = [20, 20, 10]): MockSolid {
   return { volumeMm3: sx * sy * sz, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 0 })), edges };
 }
 
+test.describe("Prepare arrows and rings on any part size", () => {
+  const prepare = (page: Page) => page.locator("#prepare");
+  const layer = (page: Page) => page.locator("#prepareBody .rotation-gizmo");
+
+  /** The calibration cube in Prepare, dark theme. */
+  async function cube(page: Page) {
+    await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
+    await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+    await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
+    await page.route("**/api/slice", (route) => route.fulfill({ status: 404, json: { error: "off" } }));
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto("/");
+    await autoSliceOff(page);
+    await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="calibration_cube_20mm.stl"]')?.click());
+    await expect(page.locator("#partScale")).toHaveValue("100");
+    await page.locator("#tabPrepare").click();
+  }
+  /** The part at `percent`, the camera left where it is: the part grows on screen, the arrows must not. */
+  async function scaled(page: Page, percent: string) {
+    await page.locator("#partScale").fill(percent);
+    await page.locator("#partScale").press("Tab");
+    await expect(page.locator("#partScale")).toHaveValue(percent);
+    await page.mouse.move(5, 500);
+    await settled(page);
+  }
+  /** Each arrow's foot, head middle and tip on the page, from where Prepare draws them. */
+  async function arrows(page: Page): Promise<Record<string, { foot: [number, number]; head: [number, number]; tip: [number, number] }>> {
+    await expect(prepare(page)).toHaveAttribute("data-move-grips", /^x:/);
+    const box = (await prepare(page).boundingBox())!;
+    const on = (raw: string | undefined): [number, number] => { const [x, y] = numbers(raw); return [box.x + x, box.y + y]; };
+    return Object.fromEntries(((await prepare(page).getAttribute("data-move-grips")) ?? "").split(" ").map((entry) => {
+      const [axis, foot, head, tip] = entry.split(":");
+      return [axis!, { foot: on(foot), head: on(head), tip: on(tip) }];
+    }));
+  }
+  /** The hub's glyph is clear of every arrow, by its own radius and an arrow head's. */
+  async function glyphClear(page: Page) {
+    const box = (await prepare(page).boundingBox())!;
+    const [cx, cy, cr] = ((await layer(page).getAttribute("data-chip")) ?? "").split(",").map(Number);
+    for (const [axis, at] of Object.entries(await arrows(page))) {
+      expect(toSegment([box.x + cx!, box.y + cy!], at.foot, at.tip), `the glyph is clear of the ${axis} arrow`).toBeGreaterThan(cr! + 9);
+    }
+  }
+
+  test("arrows keep one size on a small and a big part; a hot arrow keeps its colour", async ({ page }) => {
+    await cube(page);
+    await scaled(page, "35");
+    await expect(prepare(page)).toHaveAttribute("data-gizmo-at", "part");
+    const small = await arrows(page);
+    const unit = await prepare(page).getAttribute("data-gizmo-px");
+    await glyphClear(page);
+    await scaled(page, "150");
+    const big = await arrows(page);
+    await glyphClear(page);
+    // The same camera: the part grew on screen, the arrows kept their length (rule 5). The unit is the same; what is
+    // left is perspective, the seat having risen with the part (the old arrows grew four times over).
+    await expect(prepare(page)).toHaveAttribute("data-gizmo-px", unit!);
+    for (const axis of ["x", "y", "z"]) {
+      const length = (at: { foot: [number, number]; tip: [number, number] }) => Math.hypot(at.tip[0] - at.foot[0], at.tip[1] - at.foot[1]);
+      expect(length(big[axis]!) / length(small[axis]!), `the ${axis} arrow is one size`).toBeGreaterThan(0.9);
+      expect(length(big[axis]!) / length(small[axis]!), `the ${axis} arrow is one size`).toBeLessThan(1.1);
+    }
+    // Move and Scale sit on the part too.
+    await page.locator('#toolRail .tool[data-tool="scale"]').click();
+    await expect(prepare(page)).toHaveAttribute("data-gizmo-at", "part");
+    await page.locator('#toolRail .tool[data-tool="move"]').click();
+    await expect(prepare(page)).toHaveAttribute("data-gizmo-at", "part");
+    await settled(page);
+    // A hot arrow keeps its axis colour, a little lighter, and never turns white (rule 2).
+    const y = (await arrows(page)).y!;
+    const cold = await rgbAt(page, y.head);
+    const want = hueOf(await cssVar(page, "--axis-y"));
+    expect(hueGap(hueOfRgb(cold), want), `the Y arrow is drawn in its colour (${cold})`).toBeLessThan(12);
+    await page.mouse.move(...y.head);
+    await expect(prepare(page)).toHaveAttribute("data-handle-hot", "move:y");
+    await settled(page);
+    const hot = await rgbAt(page, y.head);
+    expect(hueGap(hueOfRgb(hot), want), `the hot Y arrow keeps its hue (${hot})`).toBeLessThan(12);
+    expect(Math.min(...hot), `the hot Y arrow is not white (${hot})`).toBeLessThan(200);
+    expect(hot[0] + hot[1] + hot[2], `the hot Y arrow is lighter (${cold} to ${hot})`).toBeGreaterThan(cold[0] + cold[1] + cold[2] + 15);
+  });
+});
+
 test.describe("Model rings", () => {
   const model = (page: Page) => page.locator("#model");
   const layer = (page: Page) => page.locator("#modelBody .rotation-gizmo");
@@ -1064,9 +1168,33 @@ test.describe("Model rings", () => {
     const seats = await points(page, true);
     for (const id of ["wp-u", "wp-v", "wp-w", "turn-modelWpRx", "turn-modelWpRy", "turn-modelWpRz"]) expect(near(seats[id]!, centre), `${id} sits on the origin`).toBeLessThan(2);
     await expect(model(page)).not.toHaveAttribute("data-gizmo-at", /.+/);
-    // The arrows are sized to the rings: their heads inside the rings' screen cap.
+    // The arrows keep Prepare's one size, inside the rings' smallest radius: their heads within 0.63 of 96 px.
     const grips = await points(page);
-    for (const id of ["wp-u", "wp-v", "wp-w"]) expect(near(grips[id]!, centre), `${id} is inside the rings`).toBeLessThan(230 * 0.8);
+    for (const id of ["wp-u", "wp-v", "wp-w"]) expect(near(grips[id]!, centre), `${id} is inside the rings`).toBeLessThan(96 * 0.63 + 2);
+    // Each arrow on screen, its foot to its tip (0.2 to 0.78 of a unit; the grip is the head's middle, 0.63).
+    const arrow = (id: string) => {
+      const along = (t: number): [number, number] => [centre[0] + (grips[id]![0] - centre[0]) * t / 0.63, centre[1] + (grips[id]![1] - centre[1]) * t / 0.63];
+      return { a: along(0.2), b: along(0.78) };
+    };
+    // The hub's glyph stays off every arrow.
+    const canvasBox = (await model(page).boundingBox())!;
+    const [cx, cy, cr] = ((await layer(page).getAttribute("data-chip")) ?? "").split(",").map(Number);
+    for (const id of ["wp-u", "wp-v", "wp-w"]) {
+      const { a, b } = arrow(id);
+      expect(toSegment([canvasBox.x + cx!, canvasBox.y + cy!], a, b), `the glyph is clear of ${id}`).toBeGreaterThan(cr! + 6);
+    }
+    // A hot arrow's label steps off it: the arrow stays in sight.
+    await page.mouse.move(...grips["wp-v"]!);
+    await expect(model(page)).toHaveAttribute("data-handle-hot", "wp-v");
+    await settled(page);
+    const label = (await page.locator(".model-aspect-label:visible, .model-drag-tip:visible").first().boundingBox())!;
+    const { a, b } = arrow("wp-v");
+    for (let t = 0; t <= 1; t += 0.1) {
+      const [x, y] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      const inside = x > label.x - 3 && x < label.x + label.width + 3 && y > label.y - 3 && y < label.y + label.height + 3;
+      expect(inside, `the label is off the hot V arrow at ${t.toFixed(1)} of its length`).toBe(false);
+    }
+    await page.mouse.move(5, 500);
     const at = (await layer(page).getAttribute("data-ring-points"))!.split(" ").map((entry) => numbers(entry.slice(2)));
     await litColours(page, "#modelBody", "#model", async (ring) => {
       await page.mouse.move(...at[ring]!);

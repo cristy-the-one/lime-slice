@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { canvasShare } from "../src/ui/compact/viewport-share.ts";
+import { arrowUnitPx } from "../src/gizmo-math.ts";
 import { autoSliceOff } from "./auto-slice";
 
 const shots = path.resolve("/opt/cursor/artifacts/compact-gizmo");
@@ -26,10 +27,29 @@ async function share(page: Page) {
   return canvasShare({ width: box.width, height: box.height }, { width: box.viewW, height: box.viewH });
 }
 
+/** The arrows' unit for the canvas as it is now: the rings' smallest radius there. */
+async function unit(page: Page) {
+  const size = await page.locator("#prepare").evaluate((el) => [el.clientWidth, el.clientHeight]);
+  return String(Math.round(arrowUnitPx(size[0]!, size[1]!) * 10) / 10);
+}
+
+/** The ring hub and the drawn part's middle, in canvas pixels: the widget sits on the part (docs/plan-rotation-gizmo.md). */
+async function hubOnPart(page: Page) {
+  await expect.poll(async () => {
+    const hub = ((await page.locator("#prepare").getAttribute("data-ring-hub")) ?? "").split(",").map(Number);
+    const mid = ((await page.locator("#prepare").getAttribute("data-part-mid")) ?? "").split(",").map(Number);
+    return hub.length === 2 && mid.length === 2 ? Math.round(Math.hypot(hub[0]! - mid[0]!, hub[1]! - mid[1]!)) : -1;
+  }).toBeLessThan(4);
+  const width = await page.locator("#prepare").evaluate((el) => el.clientWidth);
+  const hubX = Number(((await page.locator("#prepare").getAttribute("data-ring-hub")) ?? "0").split(",")[0]);
+  // The frame stays centred: no strip is kept on the left for a parked widget.
+  expect(Math.abs(hubX - width / 2)).toBeLessThan(width * 0.12);
+}
+
 test.describe("phone prepare", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("the gizmo shrinks and the solid sits clear of it", async ({ page }) => {
+  test("the widget sits on the part at the arrows' one size, and the frame stays centred", async ({ page }) => {
     await quiet(page);
     await page.goto("/?layout=compact");
     await autoSliceOff(page);
@@ -37,25 +57,25 @@ test.describe("phone prepare", () => {
     await loadCube(page);
     await expect(page.locator("#compactSheet")).toHaveAttribute("data-detent", "peek");
     await expect.poll(async () => share(page), { timeout: 3_000 }).toBeGreaterThanOrEqual(0.7);
-    await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-px", "56");
-    const pan = Number(await page.locator("#prepare").getAttribute("data-frame-pan"));
-    expect(pan).toBeGreaterThan(0);
+    await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-px", await unit(page));
+    await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-at", "part");
+    await hubOnPart(page);
     await page.screenshot({ path: path.join(shots, "after-phone.png") });
   });
 });
 
-test("a desktop prepare keeps the 88px gizmo and a centred frame", async ({ page }) => {
+test("a desktop prepare draws the arrows at their one size and frames the part in the middle", async ({ page }) => {
   await quiet(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await autoSliceOff(page);
   await loadCube(page);
-  await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-px", "88");
-  await expect(page.locator("#prepare")).toHaveAttribute("data-frame-pan", "0");
+  await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-px", "96");
+  await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-at", "part");
+  await hubOnPart(page);
   const home = await page.locator("#prepare").getAttribute("data-cam");
   await page.locator("#viewPresets button").nth(0).click();
   await expect.poll(() => page.locator("#prepare").getAttribute("data-cam")).not.toBe(home);
-  await expect(page.locator("#prepare")).toHaveAttribute("data-frame-pan", "0");
   await page.locator("[data-plate-frame=part]").click();
   await expect.poll(() => page.locator("#prepare").getAttribute("data-cam")).toBe(home);
 });

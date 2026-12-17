@@ -1,14 +1,16 @@
 /** Handle layout: screen boxes, the ghost's bounds, and the size and seat of each grip. */
 import * as THREE from "three";
-import { ARROW_HEAD, HANDLE_PX } from "./constants";
-import { type DockSeat, HANDLE_KNOB_PICK, dockSeat, gizmoRadiusForPixels } from "../gizmo-math";
+import { HANDLE_PX, handleSpan } from "./constants";
+import { type DockSeat, HANDLE_HALO_PX, HANDLE_KNOB_PICK, arrowUnitPx, dockSeat, gizmoRadiusForPixels } from "../gizmo-math";
+import { ARROW_HEAD_LENGTH, setHaloPixels } from "../gizmo-handle";
+import type { ChipClear } from "../rotation-gizmo";
 import type { DragHandle } from "../model-drag";
 import type { ModelSolid } from "./types";
 import { faceTable } from "../interact/face-table";
 import type { ViewCtx } from "./ctx";
 
-/** An arrow seated with the rings is this much of their radius in handle units: its tip lands at 0.78 of the radius. */
-const RING_ARROW_SCALE = 0.8;
+/** Whether a handle is an arrow inside the rings, built as Prepare's (./handles.ts). */
+const ringed = (handle: DragHandle) => handle.look === "arrow" && handle.seat.at === "feature" && handle.seat.unit === "rings";
 
 export function installLayout(ctx: ViewCtx): void {
   const { INSIDE, body, camera, canvas, context, controls, dockAt, ghosts, scene } = ctx;
@@ -176,9 +178,10 @@ export function installLayout(ctx: ViewCtx): void {
     publishScreenBoxes(width, height);
     publishFaces(width, height);
     camera.updateMatrixWorld();
-    // The rings keep one size on screen (./rings.ts); arrows seated with them take that size.
+    // The rings keep one size on screen (./rings.ts). Arrows inside them keep one too, the rings' smallest radius,
+    // whatever size the rings are drawn at: the same arrow as Prepare's.
     ctx.rings.resize();
-    const ringRadius = ctx.ringRadius();
+    const unitPx = arrowUnitPx(width, height);
     const needsGhost = ctx.drawnHandles().some((part) => part.handle.seat.at === "ghost");
     const ghostNow = needsGhost ? readGhost(width, height) : null;
     const onGhost = ghostNow != null && ghostNow.hits && ghostNow.span >= 24;
@@ -204,6 +207,7 @@ export function installLayout(ctx: ViewCtx): void {
     }
     const grips: string[] = [];
     const seats: string[] = [];
+    const clear: ChipClear[] = [];
     for (const part of ctx.drawnHandles()) {
       const seat = part.handle.seat;
       const dir = new THREE.Vector3(...part.handle.dir).normalize();
@@ -215,18 +219,30 @@ export function installLayout(ctx: ViewCtx): void {
         size = ghostNow.size;
       } else if (seat.at === "feature") {
         part.root.position.set(...seat.origin);
-        // Inside the rings, as Prepare's arrows are: the tip at about four fifths of their radius.
-        size = seat.unit === "rings" && ringRadius ? ringRadius * RING_ARROW_SCALE : gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, HANDLE_PX, camera.zoom);
+        // Inside the rings, as Prepare's arrows are, sized by the depth the rings are sized by.
+        size = ringed(part.handle)
+          ? gizmoRadiusForPixels(-part.root.position.clone().applyMatrix4(camera.matrixWorldInverse).z, camera.fov, height, unitPx, camera.zoom)
+          : gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, HANDLE_PX, camera.zoom);
       } else {
         const reach = seat.at === "dock" ? seat.reach : seat.fallback;
         part.root.position.copy(dockAt).addScaledVector(dir, reach * dockSize);
       }
       part.root.scale.setScalar(size);
+      // The outline's width in handle units, from the pixels one unit spans where the handle stands.
+      const partPx = size / gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, 1, camera.zoom);
+      setHaloPixels(part.halo, partPx);
+      // Its shape on screen, which the rings' glyph chip keeps clear of.
+      const span = handleSpan(part.handle);
+      const foot = canvasPoint(part.root.position.clone().addScaledVector(dir, span.from * size), width, height);
+      const end = canvasPoint(part.root.position.clone().addScaledVector(dir, span.tip * size), width, height);
+      part.screen = { a: [foot.x, foot.y], b: [end.x, end.y], r: span.half * partPx + HANDLE_HALO_PX };
+      clear.push(part.screen);
       const seatAt = canvasPoint(part.root.position, width, height);
       seats.push(`${part.handle.id}:${Math.round(seatAt.x)},${Math.round(seatAt.y)}`);
       const at = gripPoint(part.handle, part.root.position, size).project(camera);
       grips.push(`${part.handle.id}:${Math.round((at.x * 0.5 + 0.5) * width)},${Math.round((-at.y * 0.5 + 0.5) * height)}`);
     }
+    ctx.rings.keepClear(clear);
     // The rings' grips and their pivot, under their handles' ids, as the other handles publish theirs.
     const rings = ctx.ringEntries(width, height);
     grips.push(...rings.grips);
@@ -266,6 +282,6 @@ export function installLayout(ctx: ViewCtx): void {
   function gripPoint(handle: DragHandle, at: THREE.Vector3, size: number): THREE.Vector3 {
     const origin = at.clone();
     if (handle.look !== "arrow") return origin;
-    return origin.addScaledVector(new THREE.Vector3(...handle.dir).normalize(), ARROW_HEAD * size);
+    return origin.addScaledVector(new THREE.Vector3(...handle.dir).normalize(), (handleSpan(handle).tip - ARROW_HEAD_LENGTH / 2) * size);
   }
 }

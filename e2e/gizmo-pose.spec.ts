@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { GIZMO_SCREEN_PX, gizmoRadiusForPixels, parkLeftCameraSpace, parkLeftNdcX, snapStep } from "../src/gizmo-math";
+import { ARROW_UNIT_PX, gizmoRadiusForPixels, snapStep } from "../src/gizmo-math";
 import { applyRigidPose, boundsOf, centeringShift, ID_MATRIX, placeMesh, rotX, rotZ, scaledCanonical, transformPositions, type Mat3, type MeshShift, type RigidPose } from "../src/mesh-place";
 import { encodePaths } from "../src/preview-wire";
 import { placeText } from "./place";
@@ -18,11 +18,11 @@ test("screen radius tracks camera distance and shift snaps the drag", () => {
     return radius / worldPerPx;
   };
   for (const distance of [40, 90, 180, 420]) {
-    const radius = gizmoRadiusForPixels(distance, 40, 720, GIZMO_SCREEN_PX, 1);
-    expect(project(radius, distance, 40, 720)).toBeCloseTo(GIZMO_SCREEN_PX, 4);
+    const radius = gizmoRadiusForPixels(distance, 40, 720, ARROW_UNIT_PX, 1);
+    expect(project(radius, distance, 40, 720)).toBeCloseTo(ARROW_UNIT_PX, 4);
   }
-  const near = gizmoRadiusForPixels(100, 40, 720, GIZMO_SCREEN_PX);
-  const far = gizmoRadiusForPixels(250, 40, 720, GIZMO_SCREEN_PX);
+  const near = gizmoRadiusForPixels(100, 40, 720, ARROW_UNIT_PX);
+  const far = gizmoRadiusForPixels(250, 40, 720, ARROW_UNIT_PX);
   expect(far / near).toBeCloseTo(2.5, 5);
   expect(project(gizmoRadiusForPixels(80, 40, 600, 90, 2), 80, 40, 600, 2)).toBeCloseTo(90, 4);
 
@@ -32,21 +32,6 @@ test("screen radius tracks camera distance and shift snaps the drag", () => {
   expect(snapStep(1.4, true, 1)).toBe(1);
   expect(snapStep(-1.6, true, 1)).toBe(-2);
   expect(snapStep(0.4, true, 1)).toBe(0);
-});
-
-test("left park stays in the left third, on the camera-depth plane", () => {
-  for (const width of [280, 640, 960, 1440, 2400]) {
-    const ndc = parkLeftNdcX(width);
-    expect(ndc).toBeGreaterThanOrEqual(-0.92);
-    expect(ndc).toBeLessThanOrEqual(-0.42);
-    expect((ndc + 1) / 2).toBeLessThan(0.34);
-  }
-  const [x, y, z] = parkLeftCameraSpace(960, 120, 40, 1.5, 1);
-  const halfH = Math.tan((40 * Math.PI) / 360) * 120;
-  expect(y).toBe(0);
-  expect(z).toBeCloseTo(-120, 6);
-  expect(x).toBeCloseTo(parkLeftNdcX(960) * halfH * 1.5, 5);
-  expect(x).toBeLessThan(0);
 });
 
 test("a manual shift matches Center, and an extra Z lift is what gets placed", () => {
@@ -127,35 +112,29 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
   expect(home).toContain("bed Z 0.0");
 
   const prepare = page.locator("#prepare");
-  // Scale parks the widget at the left edge, a fixed size on screen, and publishes where its knobs are: the uniform
-  // knob at the widget's centre. With no tool chosen the widget sits on the part instead (docs/plan-rotation-gizmo.md,
-  // D1), which e2e/rotation-gizmo.spec.ts covers.
+  // Scale's widget sits on the part, one size on screen whatever the zoom, and publishes where its knobs are: the
+  // uniform knob at the part's middle (docs/plan-rotation-gizmo.md, rules).
   await page.locator('#toolRail .tool[data-tool="scale"]').click();
+  await expect(prepare).toHaveAttribute("data-gizmo-at", "part");
   await prepare.hover();
   await settled(page);
   const fit = { ...await shotBox(page, "zoom-fit.png"), ...await knobs(page) };
   expect(fit.mesh, JSON.stringify(fit)).toBeGreaterThan(1000);
-  expect(fit.hubX, JSON.stringify(fit)).toBeLessThan(fit.cssW * 0.34);
-  expect(fit.hubX).toBeGreaterThan(fit.cssW * 0.02);
-  expect(Math.abs(fit.hubY - fit.cssH / 2)).toBeLessThan(fit.cssH * 0.14);
-  expect(fit.meshMidX).toBeGreaterThan(fit.cssW * 0.38);
-  expect(fit.meshMidX - fit.hubX).toBeGreaterThan(fit.cssW * 0.12);
+  await onPart(page, fit);
 
   await wheel(page, -120, 12);
   const zoomedIn = { ...await shotBox(page, "zoom-in.png"), ...await knobs(page) };
   expect(zoomedIn.mesh).toBeGreaterThan(fit.mesh * 1.6);
   expect(ratio(zoomedIn.span, fit.span)).toBeGreaterThan(0.97);
   expect(ratio(zoomedIn.span, fit.span)).toBeLessThan(1.03);
-  expect(Math.abs(zoomedIn.hubX - fit.hubX)).toBeLessThan(28);
-  expect(Math.abs(zoomedIn.hubY - fit.hubY)).toBeLessThan(28);
+  await onPart(page, zoomedIn);
 
   await wheel(page, 120, 24);
   const zoomedOut = { ...await shotBox(page, "zoom-out.png"), ...await knobs(page) };
   expect(zoomedOut.mesh).toBeLessThan(fit.mesh * 0.7);
   expect(ratio(zoomedOut.span, fit.span)).toBeGreaterThan(0.97);
   expect(ratio(zoomedOut.span, fit.span)).toBeLessThan(1.03);
-  expect(Math.abs(zoomedOut.hubX - fit.hubX)).toBeLessThan(28);
-  expect(Math.abs(zoomedOut.hubY - fit.hubY)).toBeLessThan(28);
+  await onPart(page, zoomedOut);
 
   const poseBeforeOrbit = await placeText(page);
   const box = (await prepare.boundingBox())!;
@@ -170,16 +149,14 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
   await settled(page);
   const orbited = { ...await shotBox(page, "orbit.png"), ...await knobs(page) };
   expect(await placeText(page)).toBe(poseBeforeOrbit);
-  expect(Math.abs(orbited.hubX - zoomedOut.hubX)).toBeLessThan(36);
-  expect(Math.abs(orbited.hubY - zoomedOut.hubY)).toBeLessThan(36);
-  expect(orbited.meshMidX - orbited.hubX).toBeGreaterThan(orbited.cssW * 0.1);
-  // Move draws the same widget's arrows, aimed from its centre.
+  await onPart(page, orbited);
+  expect(ratio(orbited.span, fit.span)).toBeLessThan(1.3);
+  // Move draws arrows on the same seat, in their axis colours.
   await page.locator('#toolRail .tool[data-tool="move"]').click();
   await settled(page);
-  const hub = { x: orbited.hubX, y: orbited.hubY };
 
   const before = parsePlace(await placeText(page));
-  const arrow = await arrowHandle(page, hub);
+  const arrow = await arrowHandle(page);
   await drag(page, arrow.x, arrow.y, arrow.x + arrow.dx, arrow.y + arrow.dy);
   await page.locator("#prepare").screenshot({ path: path.join(out, "translated.png") });
   const after = parsePlace(await placeText(page));
@@ -204,7 +181,7 @@ test("zoom keeps the gizmo the same size and an arrow move is what gets sliced",
   await page.locator("#center").click();
   await expect.poll(() => placeText(page)).toBe(home);
 
-  const again = await arrowHandle(page, hub);
+  const again = await arrowHandle(page);
   await page.keyboard.down("Shift");
   await drag(page, again.x, again.y, again.x + again.dx, again.y + again.dy);
   await page.keyboard.up("Shift");
@@ -220,7 +197,22 @@ function ratio(a: number, b: number) {
   return a / b;
 }
 
-/** Where Scale's parked knobs are on the canvas: the uniform knob is the widget's centre; `span` reaches the farthest axis knob. */
+/**
+ * The widget sits on the part: the uniform knob on the drawn part's middle. Scale draws no rings, so the middle the
+ * default widget publishes is read from it: Scale off for a frame, then on again.
+ */
+async function onPart(page: Page, at: { hubX: number; hubY: number }) {
+  const scale = page.locator('#toolRail .tool[data-tool="scale"]');
+  await scale.click();
+  await expect(page.locator("#prepare")).toHaveAttribute("data-part-mid", /\d/);
+  const [x, y] = ((await page.locator("#prepare").getAttribute("data-part-mid")) ?? "").split(",").map(Number);
+  expect(Math.hypot(at.hubX - x!, at.hubY - y!), `the knobs' hub ${at.hubX},${at.hubY} on the part's middle ${x},${y}`).toBeLessThan(3);
+  await scale.click();
+  await expect(scale).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => page.locator("#prepare").getAttribute("data-scale-grips")).toBeTruthy();
+}
+
+/** Where Scale's knobs are on the canvas: the uniform knob is the widget's centre; `span` reaches the farthest axis knob. */
 async function knobs(page: Page) {
   await expect.poll(() => page.locator("#prepare").getAttribute("data-scale-grips")).toBeTruthy();
   const at = Object.fromEntries(((await page.locator("#prepare").getAttribute("data-scale-grips")) ?? "").split(" ").map((item) => {
@@ -233,9 +225,10 @@ async function knobs(page: Page) {
   return { hubX: u.x, hubY: u.y, span };
 }
 
+/** Wheel notches over an empty corner of the canvas: over the widget, on the part now, a notch nudges its knob. */
 async function wheel(page: Page, deltaY: number, times: number) {
   const box = (await page.locator("#prepare").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width * 0.15, box.y + box.height * 0.15);
   for (let i = 0; i < times; i++) await page.mouse.wheel(0, deltaY);
   await settled(page);
 }
@@ -254,7 +247,7 @@ async function shotBox(page: Page, name: string) {
   const img = decodePng(png);
   const scale = img.width / box.width;
   const sampled = samplePrepare(img);
-  const focus = gizmoFocus(sampled.gizmo, 1.6 * GIZMO_SCREEN_PX * scale);
+  const focus = gizmoFocus(sampled.gizmo, 1.6 * ARROW_UNIT_PX * scale);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -1;
@@ -279,87 +272,32 @@ async function shotBox(page: Page, name: string) {
   };
 }
 
-async function arrowHandle(page: Page, hub?: { x: number; y: number }): Promise<{ axis: "x" | "y" | "z"; x: number; y: number; dx: number; dy: number }> {
-  const png = await page.locator("#prepare").screenshot();
+/**
+ * The arrow to drag: the one longest on screen, from the arrows' published foot, head and tip (`data-move-grips`). Its
+ * head is drawn in its axis colour, and the drag runs 110 px along it, outward.
+ */
+async function arrowHandle(page: Page): Promise<{ axis: "x" | "y" | "z"; x: number; y: number; dx: number; dy: number }> {
+  await expect.poll(() => page.locator("#prepare").getAttribute("data-move-grips")).toBeTruthy();
+  const rows = ((await page.locator("#prepare").getAttribute("data-move-grips")) ?? "").split(" ").map((entry) => {
+    const [axis, ...points] = entry.split(":");
+    const [foot, head, tip] = points.map((p) => p.split(",").map(Number) as [number, number]);
+    return { axis: axis as "x" | "y" | "z", foot: foot!, head: head!, tip: tip! };
+  });
+  const best = rows.reduce((a, b) => (Math.hypot(b.tip[0] - b.foot[0], b.tip[1] - b.foot[1]) > Math.hypot(a.tip[0] - a.foot[0], a.tip[1] - a.foot[1]) ? b : a));
   const box = (await page.locator("#prepare").boundingBox())!;
+  const png = await page.locator("#prepare").screenshot();
   const img = decodePng(png);
   const scale = img.width / box.width;
-  const sampled = samplePrepare(img);
-  const focus = gizmoFocus(sampled.gizmo, 1.6 * GIZMO_SCREEN_PX * scale);
-  const aimed = aimArrow(focus.kept, hub ? hub.x * scale : focus.cx, hub ? hub.y * scale : focus.cy, GIZMO_SCREEN_PX * scale);
-  expect(aimed.margin, "no translate arrow stood out from its ring").toBeGreaterThan(8);
-  const len = Math.hypot(aimed.ox, aimed.oy) || 1;
+  const i = (Math.round(best.head[1] * scale) * img.width + Math.round(best.head[0] * scale)) * 4;
+  expect(gizmoFamily(img.data[i]!, img.data[i + 1]!, img.data[i + 2]!), `the ${best.axis} arrow's head is drawn in its colour`).toBe(best.axis);
+  const len = Math.hypot(best.tip[0] - best.foot[0], best.tip[1] - best.foot[1]) || 1;
   return {
-    axis: aimed.axis,
-    x: box.x + aimed.hitX / scale,
-    y: box.y + aimed.hitY / scale,
-    dx: (aimed.ox / len) * 110,
-    dy: (aimed.oy / len) * 110,
+    axis: best.axis,
+    x: box.x + best.head[0],
+    y: box.y + best.head[1],
+    dx: ((best.tip[0] - best.foot[0]) / len) * 110,
+    dy: ((best.tip[1] - best.foot[1]) / len) * 110,
   };
-}
-
-/**
- * Translate arrows sit inside the ring and stop before it. An edge-on rotate ring
- * is a diameter that reaches the torus, so a wedge with pixels on the torus is a ring.
- */
-function aimArrow(pts: { x: number; y: number; family: "x" | "y" | "z" }[], cx: number, cy: number, radius: number) {
-  const bins = 36;
-  const inner = radius * 0.28;
-  const outer = radius * 0.82;
-  const ringInner = radius * 0.92;
-  const ringOuter = radius * 1.12;
-  let axis: "x" | "y" | "z" = "x";
-  let margin = -1;
-  let reach = 0;
-  let sx = 0;
-  let sy = 0;
-  let n = 0;
-  for (const key of ["x", "y", "z"] as const) {
-    const near = Array.from({ length: bins }, () => ({ n: 0, sx: 0, sy: 0 }));
-    const onRing = new Array(bins).fill(0);
-    for (const p of pts) {
-      if (p.family !== key) continue;
-      const d = Math.hypot(p.x - cx, p.y - cy);
-      const ang = Math.atan2(p.y - cy, p.x - cx);
-      const bin = Math.floor(((ang + Math.PI) / (2 * Math.PI)) * bins) % bins;
-      if (d >= inner && d <= outer) {
-        near[bin].n += 1;
-        near[bin].sx += p.x;
-        near[bin].sy += p.y;
-      } else if (d >= ringInner && d <= ringOuter) onRing[bin] += 1;
-    }
-    for (let bin = 0; bin < bins; bin++) {
-      let count = 0;
-      let px = 0;
-      let py = 0;
-      let ring = 0;
-      for (const delta of [-2, -1, 0, 1, 2]) {
-        const i = (bin + delta + bins) % bins;
-        count += near[i].n;
-        px += near[i].sx;
-        py += near[i].sy;
-        ring += onRing[i];
-      }
-      if (ring > 0) continue;
-      const opposite = (bin + bins / 2) % bins;
-      let opp = 0;
-      for (const delta of [-2, -1, 0, 1, 2]) opp += near[(opposite + delta + bins) % bins].n;
-      const score = count - opp;
-      if (count === 0 || score < 8) continue;
-      const dist = Math.hypot(px / count - cx, py / count - cy);
-      // The axis pointing at the camera collapses onto the hub. Prefer the arrow that stands out on screen.
-      if (dist < radius * 0.3 || dist < reach) continue;
-      reach = dist;
-      margin = score;
-      axis = key;
-      sx = px;
-      sy = py;
-      n = count;
-    }
-  }
-  const hitX = n ? sx / n : cx + radius * 0.55;
-  const hitY = n ? sy / n : cy;
-  return { axis, margin, ox: hitX - cx, oy: hitY - cy, hitX, hitY };
 }
 
 function parsePlace(text: string) {

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { gizmoRadiusForPixels, readoutText, snapTurn, unwrapTurn, wrapTurn } from "./gizmo-math";
+import { arrowUnitPx, gizmoRadiusForPixels, readoutText, ringCapPx, segmentDistance, snapTurn, unwrapTurn, wrapTurn } from "./gizmo-math";
 import type { Bounds } from "./mesh-place";
 import { themeColors } from "./theme";
 import "./rotation-gizmo.css";
@@ -75,6 +75,25 @@ export interface GizmoSpec {
   /** Delta only: the last drag step was held back (a ball's cone, a spring), so the wedge holds where it was. */
   stopped?: boolean;
 }
+
+/**
+ * A handle the view draws at the rings' pivot, which the hub's glyph chip keeps clear of: an arrow from `a` (its foot)
+ * to `b` (its tip), or a knob at `a` = `b`, with its half-width `r`, all in canvas pixels.
+ */
+export interface ChipClear {
+  a: readonly [number, number];
+  b: readonly [number, number];
+  r: number;
+}
+
+/** The glyph chip's radius on screen with its ring, and a margin kept round it; a ring's letter grip's, with its halo. */
+const CHIP_R = 16.5;
+const BADGE_R = 15;
+const CHIP_MARGIN = 2;
+/** The chip's centre off the pivot when nothing is in its way: the stylesheet's place (translate 10, 8 of a 30 px chip). */
+const CHIP_HOME = { x: 25, y: 23 };
+/** How far out the chip may step to clear the handles, nearest first; the last is past an arrow's tip. */
+const CHIP_REACH = [34, 48, 64, 82, 100];
 
 /** Each frame's glyph, drawn with the DOM (no markup): an outline in the stage's ink, a part's own triad in axis colours. */
 type GlyphMark = [tag: "path" | "rect", attrs: Record<string, string>];
@@ -459,8 +478,9 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     const depth = -ring.position.clone().applyMatrix4(camera.matrixWorldInverse).z;
     const height = canvas.clientHeight;
     const px = gizmoRadiusForPixels(depth, camera.fov, height, 1, camera.zoom);
-    const limit = Math.min(230, Math.min(canvas.clientWidth, height) * 0.34);
-    const radius = THREE.MathUtils.clamp(ring.userData.radius, Math.min(96, limit) * px, limit * px);
+    const limit = ringCapPx(canvas.clientWidth, height);
+    // The smallest radius is the arrows' unit: an arrow inside the rings never reaches past them.
+    const radius = THREE.MathUtils.clamp(ring.userData.radius, arrowUnitPx(canvas.clientWidth, height) * px, limit * px);
     for (const mesh of rings) mesh.scale.setScalar(radius);
     const tube = TUBE_PX * px / radius;
     for (const material of materials) material.uniforms.tube!.value = tube;
@@ -610,7 +630,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     }).join(" "));
     // A panel drawn again since the ring lit has lost the lit field: light the new one.
     if (hotIndex >= 0 && spec.rings[hotIndex]?.field && !litLabel?.isConnected) lightFields();
-    paintMarks(rect, px, py);
+    placeChip(px, py, paintMarks(rect, px, py));
   }
 
   /** Where the glyph's chip sits off the pivot, written only when it changes; empty keeps the stylesheet's place. */
@@ -620,6 +640,76 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     chip = transform;
     glyph.style.transform = transform;
   }
+
+  /**
+   * The handles the view draws at the pivot (`keepClear`), or null for a view that never said: its chip keeps the
+   * stylesheet's place. And the angle the chip last stood at among them.
+   */
+  let clearOf: readonly ChipClear[] | null = null;
+  let chipAngle: number | null = null;
+  /**
+   * The view's arrows and knobs at the pivot, in canvas pixels, set each frame before `project`: the chip stays off
+   * them and off the rings' letter grips. An empty list still keeps it off the grips.
+   */
+  function keepClear(shapes: readonly ChipClear[]) {
+    clearOf = shapes;
+  }
+
+  /**
+   * The glyph's chip: off the pivot, clear of the view's handles (`keepClear`), and during a drag on the far side of
+   * the pivot from the wedge (`away`, a unit vector). With no handles it keeps the stylesheet's place. Among the
+   * handles it takes the nearest reach with room, and there the place nearest where it stood, so it moves only when a
+   * handle comes into its way: an arrow drag or an orbit does not make it wander.
+   */
+  function placeChip(px: number, py: number, away: { x: number; y: number } | null) {
+    let x: number, y: number;
+    if (!clearOf) {
+      chipAngle = null;
+      if (away) {
+        chipAt(`translate(${(away.x * 30 - 15).toFixed(0)}px, ${(away.y * 30 - 15).toFixed(0)}px)`);
+        x = away.x * 30;
+        y = away.y * 30;
+      } else {
+        chipAt("");
+        x = CHIP_HOME.x;
+        y = CHIP_HOME.y;
+      }
+    } else {
+      // The rings' letter grips, where they stand this frame, are in its way too.
+      const shapes: ChipClear[] = [...clearOf];
+      badges.forEach((badge, i) => {
+        const at = anchors[i]! >= 0 && !badge.hidden ? paths[i]?.[anchors[i]!] : undefined;
+        if (at) shapes.push({ a: [at.x, at.y], b: [at.x, at.y], r: BADGE_R });
+      });
+      const prefer = away ? Math.atan2(away.y, away.x) : chipAngle ?? Math.atan2(CHIP_HOME.y, CHIP_HOME.x);
+      const reaches = away ? [30, ...CHIP_REACH] : CHIP_REACH;
+      let found: { angle: number; reach: number } | null = null;
+      let roomiest = { angle: prefer, reach: reaches[0]!, room: -Infinity };
+      for (const reach of reaches) {
+        let turn = Infinity;
+        for (let k = -1; k < 72; k += 1) {
+          const angle = k < 0 ? prefer : (k / 72) * Math.PI * 2;
+          const cx = px + Math.cos(angle) * reach, cy = py + Math.sin(angle) * reach;
+          let room = Infinity;
+          for (const shape of shapes) room = Math.min(room, segmentDistance(cx, cy, shape.a, shape.b) - shape.r - CHIP_R - CHIP_MARGIN);
+          if (room > roomiest.room) roomiest = { angle, reach, room };
+          const off = Math.abs(Math.atan2(Math.sin(angle - prefer), Math.cos(angle - prefer)));
+          if (room >= 0 && off < turn) {
+            turn = off;
+            found = { angle, reach };
+          }
+        }
+        if (found) break;
+      }
+      const spot = found ?? roomiest;
+      if (!away) chipAngle = spot.angle;
+      x = Math.cos(spot.angle) * spot.reach;
+      y = Math.sin(spot.angle) * spot.reach;
+      chipAt(`translate(${(x - 15).toFixed(0)}px, ${(y - 15).toFixed(0)}px)`);
+    }
+    // For a test: the chip's centre and radius in canvas pixels.
+    data("chip", `${(px + x).toFixed(1)},${(py + y).toFixed(1)},${CHIP_R}`);
+  }
   /** A data attribute of the layer, written only when it changes; undefined removes it. */
   function data(name: string, value: string | undefined) {
     if (layer.dataset[name] === value) return;
@@ -628,13 +718,17 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   /** Whether any mark is on screen, so a frame with nothing to draw and nothing drawn does no work. */
   let painted = false;
 
-  /** The wedge, the ticks, the stops, the cone and the readout: what a drag or a hover adds to the rings. */
-  function paintMarks(rect: DOMRect, px: number, py: number) {
+  /**
+   * The wedge, the ticks, the stops, the cone and the readout: what a drag or a hover adds to the rings. Returns the
+   * way from the pivot away from a drawn wedge (a unit vector), where the glyph's chip goes, or null with none.
+   */
+  function paintMarks(rect: DOMRect, px: number, py: number): { x: number; y: number } | null {
     const now = performance.now();
     const hotIndex = current();
     const ring = rings[hotIndex];
     if (drag && !rings[drag.axis]) drag = null;
-    if (!drag && !fade && !ring && !fieldCone && !painted) return;
+    let away: { x: number; y: number } | null = null;
+    if (!drag && !fade && !ring && !fieldCone && !painted) return away;
     painted = !!(drag || fade || ring || fieldCone);
     // The hot ring's absolute value (a drag's own ring), and where it stands now: past a wrap, where the drag counts.
     const abs = absolute(hotIndex), own = valueOf(hotIndex);
@@ -670,11 +764,10 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       const len = Math.hypot(bx, by);
       const ux = len > 4 ? -bx / len : -Math.cos(Math.atan2(end.y - py, end.x - px) + Math.PI / 2);
       const uy = len > 4 ? -by / len : -Math.sin(Math.atan2(end.y - py, end.x - px) + Math.PI / 2);
-      chipAt(`translate(${(ux * 30 - 15).toFixed(0)}px, ${(uy * 30 - 15).toFixed(0)}px)`);
+      away = { x: ux, y: uy };
       data("wedge", (wedge.sweep * 180 / Math.PI).toFixed(1));
     } else {
       attr(wedgeMark, "d", null); attr(edgeMark, "d", null); attr(sweepMark, "d", null); attr(startMark, "d", null);
-      chipAt("");
       data("wedge", undefined);
     }
     // Snap ticks on the hot ring while Shift is held, every step and longer every 90°; the ones the wedge passed light.
@@ -799,7 +892,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       readout.hidden = true;
       note.hidden = true;
       delete readout.dataset.stopped;
-    }
+    }    return away;
   }
 
   /**
@@ -903,7 +996,7 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
       return at ? { x: at.x, y: at.y } : null;
     });
   }
-  return { set, highlight, resize, project, pick, follow, begin, update, typed, typedTurn, end, flash, snap, setSnapping, dragging, setNote, radius, grips };
+  return { set, highlight, resize, project, pick, follow, begin, update, typed, typedTurn, end, flash, snap, setSnapping, dragging, setNote, radius, grips, keepClear };
 }
 
 export type RotationGizmo = ReturnType<typeof rotationGizmo>;

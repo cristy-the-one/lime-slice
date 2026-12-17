@@ -1,4 +1,4 @@
-import { DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, dockOutline, dockSeat, readoutText, snapTurn, typedAngleChar, typedAngleMinus, unwrapTurn, wrapTurn } from "./gizmo-math.ts";
+import { ARROW_UNIT_PX, DOCK_KNOB_REACH, DOCK_MIN_PX, DOCK_REACH, HANDLE_ARROW_TIP, HANDLE_KNOB_PICK, HANDLE_RING_RADIUS, MODEL_DOCK_CLEAR, arrowUnitPx, dockOutline, dockSeat, readoutText, ringCapPx, segmentBoxDistance, segmentDistance, shiftClear, snapTurn, typedAngleChar, typedAngleMinus, unwrapTurn, wrapTurn } from "./gizmo-math.ts";
 
 let failed = 0;
 
@@ -72,8 +72,22 @@ eq("a point and a comma are the decimal point", [typedAngleChar({ key: ".", code
 eq("any other key types nothing", typedAngleChar({ key: "a", code: "KeyA", shiftKey: false }), null);
 eq("with Shift held, the point key's place gives the point", typedAngleChar({ key: ">", code: "Period", shiftKey: true }), ".");
 eq("minus flips the sign, and its place does with Shift held", [typedAngleMinus({ key: "-", code: "Minus", shiftKey: false }), typedAngleMinus({ key: "_", code: "Minus", shiftKey: true }), typedAngleMinus({ key: "_", code: "Minus", shiftKey: false })], [true, true, false]);
+// Arrows and knobs: one unit on screen, the rings' smallest radius (docs/plan-rotation-gizmo.md, rule 5).
+eq("a roomy canvas caps the rings at 230 px", ringCapPx(1440, 1000), 230);
+eq("a narrow canvas takes a third of its smaller side", Math.round(ringCapPx(390, 720) * 10) / 10, 132.6);
+eq("a roomy canvas draws the arrows at 96 px", arrowUnitPx(1440, 1000), ARROW_UNIT_PX);
+eq("a small canvas draws them no bigger than its rings", Math.round(arrowUnitPx(240, 200) * 10) / 10, 68);
+check("the arrow unit never exceeds the rings' cap", [[200, 120], [390, 844], [2560, 1440]].every(([w, h]) => arrowUnitPx(w!, h!) <= ringCapPx(w!, h!)));
+eq("a point beside a segment", segmentDistance(5, 3, [0, 0], [10, 0]), 3);
+eq("a point past its end", segmentDistance(13, 4, [0, 0], [10, 0]), 5);
+eq("a segment through a box touches it", segmentBoxDistance([0, 5], [20, 5], { left: 5, top: 0, right: 9, bottom: 10 }), 0);
+eq("a segment beside a box keeps its gap", segmentBoxDistance([0, 20], [20, 20], { left: 5, top: 0, right: 9, bottom: 10 }), 10);
+eq("a box already clear stays put", shiftClear({ left: 0, top: 0, right: 10, bottom: 10 }, [{ a: [40, 0], b: [40, 40], r: 4 }]), { dx: 0, dy: 0 });
+const moved = shiftClear({ left: 0, top: 0, right: 10, bottom: 10 }, [{ a: [5, -20], b: [5, 30], r: 3 }]);
+check("a box over an arrow steps off it, by the least shift", !!moved && Math.abs(moved.dx) <= 16 && segmentBoxDistance([5, -20], [5, 30], { left: moved.dx, top: moved.dy, right: 10 + moved.dx, bottom: 10 + moved.dy }) >= 3 + 4);
+
 if (failed) {
   console.error(`${failed} failed`);
   throw new Error(`${failed} failed`);
 }
-console.log("gizmo-math: dock layout ok");
+console.log("gizmo-math: dock layout and handle sizes ok");

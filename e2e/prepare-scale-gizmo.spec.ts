@@ -14,6 +14,22 @@ async function grips(page: Page): Promise<Record<string, { x: number; y: number 
   return map;
 }
 
+/**
+ * Where the drawn part's middle lands on the page. Scale draws no rings, so the hub the default widget publishes is
+ * read from it: back to the default widget for a frame, then Scale again.
+ */
+async function partMid(page: Page): Promise<{ x: number; y: number }> {
+  const scale = page.locator('#toolRail .tool[data-tool="scale"]');
+  await scale.click();
+  await expect(page.locator("#prepare")).toHaveAttribute("data-part-mid", /\d/);
+  const box = (await page.locator("#prepare").boundingBox())!;
+  const [x, y] = ((await page.locator("#prepare").getAttribute("data-part-mid")) ?? "0,0").split(",").map(Number);
+  await scale.click();
+  await expect(scale).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(async () => (await grips(page)).u).toBeTruthy();
+  return { x: box.x + x!, y: box.y + y! };
+}
+
 async function drag(page: Page, from: { x: number; y: number }, dx: number, dy: number, shift = false) {
   if (shift) await page.keyboard.down("Shift");
   await page.mouse.move(from.x, from.y);
@@ -23,7 +39,7 @@ async function drag(page: Page, from: { x: number; y: number }, dx: number, dy: 
   if (shift) await page.keyboard.up("Shift");
 }
 
-test("the prepare scale gizmo stays parked off the part and writes Scale %", async ({ page }) => {
+test("the prepare scale gizmo sits on the part, keeps one size, and writes Scale %", async ({ page }) => {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/slice", (route) => route.fulfill({ status: 404, json: { error: "off" } }));
@@ -41,21 +57,23 @@ test("the prepare scale gizmo stays parked off the part and writes Scale %", asy
   await expect(page.locator("#gizmoNudge")).toBeVisible();
   await expect.poll(async () => (await grips(page)).u).toBeTruthy();
 
-  const canvas = (await page.locator("#prepare").boundingBox())!;
+  // On the part: the uniform knob at the part's middle, as the default widget's hub is (no left-edge park).
+  await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-at", "part");
   const home = await grips(page);
-  expect(home.u!.x - canvas.x).toBeLessThan(canvas.width * 0.34);
-  expect(home.u!.x - canvas.x).toBeGreaterThan(canvas.width * 0.02);
-  expect(home.x!.x - canvas.x).toBeLessThan(canvas.width * 0.5);
+  const mid = await partMid(page);
+  expect(Math.hypot(home.u!.x - mid.x, home.u!.y - mid.y)).toBeLessThan(3);
+  const reach = (at: Record<string, { x: number; y: number }>) => Math.max(...["x", "y", "z"].map((axis) => Math.hypot(at[axis]!.x - at.u!.x, at[axis]!.y - at.u!.y)));
 
   await drag(page, home.u!, 0, -90);
   const grown = Number(await page.locator("#partScale").inputValue());
   expect(grown).toBeGreaterThan(100);
   expect(grown).toBeLessThanOrEqual(400);
   await expect(page.locator("#gizmoReadout")).toBeHidden();
-  const parked = await grips(page);
-  expect(Math.abs(parked.u!.x - home.u!.x)).toBeLessThan(30);
-  expect(Math.abs(parked.u!.y - home.u!.y)).toBeLessThan(30);
-  expect(parked.u!.x - canvas.x).toBeLessThan(canvas.width * 0.34);
+  // The part grew; the knobs stay on its middle, and the same distance out on screen.
+  const grownAt = await grips(page);
+  const grownMid = await partMid(page);
+  expect(Math.hypot(grownAt.u!.x - grownMid.x, grownAt.u!.y - grownMid.y)).toBeLessThan(3);
+  expect(Math.abs(reach(grownAt) - reach(home))).toBeLessThan(reach(home) * 0.06);
   if (process.env.LIME_SHOTS) await page.screenshot({ path: `${process.env.LIME_SHOTS}/after-scale-gizmo.png` });
 
   await page.locator("#partScale").fill("100");

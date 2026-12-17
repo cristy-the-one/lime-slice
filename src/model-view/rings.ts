@@ -50,7 +50,6 @@ export function installRings(ctx: ViewCtx): void {
   ctx.ringHandles = [];
   ctx.setRingHandles = setRingHandles;
   ctx.syncRings = syncRings;
-  ctx.ringRadius = () => (group.children.length ? rings.radius() : null);
   ctx.ringPress = ringPress;
   ctx.ringMove = ringMove;
   ctx.ringUp = ringUp;

@@ -10,6 +10,7 @@ import type { ModelGhost } from "./types";
 import type { Workplane } from "../workplane";
 import { darkenHex, fieldOf, holeOf, writeAspectDescription } from "./helpers";
 import { hexToThree } from "../theme";
+import { shiftClear } from "../gizmo-math";
 import { turnCentre } from "../model-primitive";
 import type { ViewCtx } from "./ctx";
 
@@ -537,14 +538,33 @@ export function installAspect(ctx: ViewCtx): void {
     aspectLabel.dataset.color = ctx.aspectNow?.color ?? "accent";
     const x = rect.left + (projectedAt.x * 0.5 + 0.5) * rect.width - parent.left;
     const y = rect.top + (-projectedAt.y * 0.5 + 0.5) * rect.height - parent.top;
-    aspectLabel.style.left = `${Math.round(x)}px`;
-    aspectLabel.style.top = `${Math.round(y)}px`;
+    // The label steps off the handle it names, the least it has to, so the hot arrow or knob stays in sight.
+    const shift = labelOffHandle(x - (rect.left - parent.left), y - (rect.top - parent.top));
+    aspectLabel.style.left = `${Math.round(x + shift.dx)}px`;
+    aspectLabel.style.top = `${Math.round(y + shift.dy)}px`;
     const moved = Math.hypot(x - labelPlaced.x, y - labelPlaced.y) > 2 || aspectKey !== labelPlaced.key;
     labelPlaced = { x, y, key: aspectKey };
     if (moved && aspectGapSign === 1 && labelCoversKnob(x - (rect.left - parent.left), y - (rect.top - parent.top))) {
       aspectGapSign = -1;
       paintAspect();
     }
+  }
+
+  /**
+   * How far the label at (`lx`, `ly`), canvas pixels, moves to keep clear of the lit handle as last drawn, and of the
+   * other handles when it can: the least shift that does.
+   */
+  function labelOffHandle(lx: number, ly: number): { dx: number; dy: number } {
+    const handle = ctx.aspectHandle();
+    const lit = handle ? ctx.drawnHandles().find((item) => item.handle.id === handle.id)?.screen : undefined;
+    if (!lit) return { dx: 0, dy: 0 };
+    // The label's box as the stylesheet draws it: centred on the point, above it (translate(-50%, -140%)).
+    const left = lx - labelMeasure.width / 2;
+    const top = ly - 1.4 * labelMeasure.height;
+    const box = { left, top, right: left + labelMeasure.width, bottom: top + labelMeasure.height };
+    const bounds = { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight };
+    const all = ctx.drawnHandles().flatMap((item) => (item.screen ? [item.screen] : []));
+    return shiftClear(box, all, 4, bounds) ?? shiftClear(box, [lit], 4, bounds) ?? { dx: 0, dy: 0 };
   }
 
   /** The label's cached box against the knob's grip, both in canvas pixels. */

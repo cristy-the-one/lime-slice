@@ -64,9 +64,10 @@ for (const [label, printer] of [["flat bed", null], ["IR3 V2 belt", "ideaformer-
     await ringsOnPart(page);
     if (shots) await page.screenshot({ path: path.join(shots, `rotate-${printer ? "belt" : "flat"}.png`) });
 
-    // Other tools keep the parked widget; coming back to Rotate re-seats the rings on the part.
+    // Move sits on the part too, at the same seat (no left-edge park); coming back to Rotate re-seats the rings there.
     await page.locator('#toolRail .tool[data-tool="move"]').click();
-    await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-at", "park");
+    await expect(page.locator("#prepare")).toHaveAttribute("data-gizmo-at", "part");
+    await expect(page.locator("#prepare")).toHaveAttribute("data-move-grips", /^x:/);
     await page.locator('#toolRail .tool[data-tool="rotate"]').click();
     await ringsOnPart(page);
 
