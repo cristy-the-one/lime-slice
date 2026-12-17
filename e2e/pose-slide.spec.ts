@@ -264,3 +264,24 @@ test("the slide arrow keeps one size on screen, both ways from its seat, and kee
   expect(Math.min(...hot), `the hot slide is not white (${hot})`).toBeLessThan(200);
   expect(hot[0] + hot[1] + hot[2], `the hot slide is lighter (${cold} to ${hot})`).toBeGreaterThan(cold[0] + cold[1] + cold[2] + 15);
 });
+
+test("a slide arrow along the part's outlined edge stays over the selection outline", async ({ page }) => {
+  // The axis runs along the ram's bottom edge, which the cyan selection outline traces: the arrow lies on it.
+  await loadSlide(page, false);
+  await page.locator("#posePanel [data-object='ram']").click();
+  await page.locator("[data-pose-tool='turn']").click();
+  await page.locator("[data-pose-view='iso']").click();
+  const canvas = page.locator("#pose");
+  await expect(canvas).toHaveAttribute("data-slide-arrow", /:/);
+  await page.mouse.move(5, 500);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  const [seat, plus, minus] = ((await canvas.getAttribute("data-slide-arrow")) ?? "").split(":").map((p) => numbers(p));
+  const want = hueOf((await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pose").trim())).match(/[0-9a-f]{2}/gi)!.map((h) => parseInt(h, 16)) as [number, number, number]);
+  const gap = (a: number) => Math.min(Math.abs(a - want), 360 - Math.abs(a - want));
+  // Points on the shaft each way from the seat, where the outline runs under it: the joint colour, not cyan.
+  for (const [tip, t] of [[plus!, 0.3], [minus!, 0.3], [plus!, 0.45]] as const) {
+    const at: [number, number] = [seat![0] + (tip[0] - seat![0]) * t, seat![1] + (tip[1] - seat![1]) * t];
+    const rgb = await rgbAt(page, at);
+    expect(gap(hueOf(rgb)), `the shaft at ${at.map(Math.round)} reads the joint colour (${rgb}), not the outline's cyan`).toBeLessThan(14);
+  }
+});

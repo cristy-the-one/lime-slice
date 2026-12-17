@@ -10,7 +10,7 @@
 import * as THREE from "three";
 import { rotationGizmo, type GizmoSpec } from "./rotation-gizmo";
 import { arrowUnitPx, gizmoRadiusForPixels, typedAngleChar, typedAngleMinus } from "./gizmo-math";
-import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
+import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_TIP, arrowGeometry, drawOnTop, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
@@ -747,6 +747,9 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       viewHelper.center.copy(controls.target);
       rings.resize();
       fitSlide();
+      // The rings and the slide arrow draw last, over the selection and hover outlines (drawOnTop).
+      const handles = gizmos.visible && gizmos.children.length > 0;
+      if (handles) gizmos.visible = false;
       renderer.render(scene, camera);
       selection.paint(renderer, camera);
       outline.paint(renderer, camera);
@@ -756,6 +759,10 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           pairOutline.paint(renderer, camera);
         }
         canvas.dataset.collisionPair ??= pair.map((hit) => hit.id).join(" ");
+      }
+      if (handles) {
+        gizmos.visible = true;
+        drawOnTop(renderer, gizmos, camera);
       }
       // For a test: where the camera stands, to a tenth of a millimetre, so a select can be shown to leave it alone.
       const eye = camera.position, look = controls.target;

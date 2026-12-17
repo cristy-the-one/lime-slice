@@ -10,7 +10,7 @@ import { syncBedGrid } from "./bed-grid";
 import { poseAffine, type Bounds, type PlacedPart } from "./mesh-place";
 import { buildCutPlane, disposeTree, prepareFrame, splitDragAt, type PrintFrame } from "./cut-plane";
 import { GIZMO_NUDGE_DEG, GIZMO_NUDGE_MM, HANDLE_HALO_PX, SCALE_NUDGE_PERCENT, SCALE_PERCENT_PER_MM, SCALE_SNAP_PERCENT, arrowUnitPx, gizmoRadiusForPixels, snapStep, typedAngleChar, typedAngleMinus, wheelNotch } from "./gizmo-math";
-import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_FROM, RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, knobGeometry, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
+import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_FROM, RINGED_ARROW_TIP, arrowGeometry, drawOnTop, handleMaterial, haloMaterial, haloMesh, knobGeometry, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import { nudgeBrushRadius } from "./ui/brush-radius";
 import { clampSplit, roundSplit, type SplitAxis } from "./split-at";
 import { createModifierScene } from "./modifier-scene";
@@ -322,14 +322,17 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   mountStudioLights(scene, "y-up");
   const viewHelper = mountViewHelper(camera, canvas, "y-up");
 
+  // The widget and the rings sit in one layer, drawn after the hover outline so it never hides a handle (drawOnTop).
+  const handleLayer = new THREE.Group();
+  scene.add(handleLayer);
   const gizmo = new THREE.Group();
   gizmo.visible = false;
-  scene.add(gizmo);
+  handleLayer.add(gizmo);
   // The rings: the shared gizmo on the pivot (docs/plan-rotation-gizmo.md, D1). Turn and the default widget show them;
   // Ctrl+right-drag and a Turn field's scrub show them for the gesture when the tool has none (steps R2, R3).
   const rings = rotationGizmo(canvas, camera, requestRender);
   const ringGroup = new THREE.Group();
-  scene.add(ringGroup);
+  handleLayer.add(ringGroup);
   const arrowGeo = arrowGeometry(RINGED_ARROW_FROM, RINGED_ARROW_TIP);
   const movePickGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.68, 8);
   /** One outline for every arrow and knob: the stage's colour, a constant width in pixels. */
@@ -622,14 +625,17 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     viewHelper.center.copy(controls.target);
     renderer.getSize(drawSize);
     renderer.setViewport(0, 0, drawSize.x, drawSize.y);
-    if (assembled) {
-      // The print layout's nodes keep their own visibility rules; the assembly view only hides them for this frame.
-      const hidden = ([mesh, gizmo, contextGroup, plateGroup, ghosts, paintSpots, stripSpots, snapGroup, modifiers.group, reinforceVols.group, cursor, edgeLine] as (THREE.Object3D | null)[]).filter((node): node is THREE.Object3D => !!node && node.visible);
-      for (const node of hidden) node.visible = false;
-      renderer.render(scene, camera);
-      for (const node of hidden) node.visible = true;
-    } else renderer.render(scene, camera);
+    // The print layout's nodes keep their own visibility rules; the assembly view only hides them for this frame.
+    const hidden = assembled
+      ? ([mesh, gizmo, contextGroup, plateGroup, ghosts, paintSpots, stripSpots, snapGroup, modifiers.group, reinforceVols.group, cursor, edgeLine] as (THREE.Object3D | null)[]).filter((node): node is THREE.Object3D => !!node && node.visible)
+      : [];
+    for (const node of hidden) node.visible = false;
+    handleLayer.visible = false;
+    renderer.render(scene, camera);
     outline.paint(renderer, camera);
+    handleLayer.visible = true;
+    if (gizmo.visible || ringGroup.children.length) drawOnTop(renderer, handleLayer, camera);
+    for (const node of hidden) node.visible = true;
     if (ringGroup.children.length) {
       rings.project(canvas.getBoundingClientRect());
       if (pendingFlash) {

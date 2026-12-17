@@ -185,3 +185,15 @@ export function haloMesh(geometry: THREE.BufferGeometry, material: THREE.ShaderM
   mesh.raycast = () => undefined;
   return mesh;
 }
+
+/**
+ * Draw `layer` (a stage's handles and rings) over what is on screen, after the selection and hover outlines: an
+ * outline painted along an edge must not hide an arrow lying on it. The layer is kept out of the scene's own draw
+ * (hidden there) and drawn here, with the colour and depth already drawn left in place.
+ */
+export function drawOnTop(renderer: THREE.WebGLRenderer, layer: THREE.Object3D, camera: THREE.Camera): void {
+  const auto = renderer.autoClear;
+  renderer.autoClear = false;
+  renderer.render(layer, camera);
+  renderer.autoClear = auto;
+}
