@@ -91,7 +91,10 @@ export interface ViewCtx {
   sectionDragCb: (mm: number, phase: "start" | "move" | "end") => void;
   highlightStep: number | null;
   sectionPlaneWorld: { origin: THREE.Vector3; normal: THREE.Vector3; } | null;
-  sectionArrow: THREE.ArrowHelper | null;
+  /** The section plane's arrow: the standard arrow (../gizmo-handle.ts), its body and outline, built on first use. */
+  sectionArrow: THREE.Group | null;
+  /** Light the section arrow (hovered or dragged): it keeps its colour, brightened. */
+  paintSectionArrow: (hot: boolean) => void;
   stressSeat: THREE.Vector3;
   stressHold: Set<number>;
   stressLoad: Set<number>;

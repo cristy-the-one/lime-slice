@@ -79,6 +79,7 @@ export function installEvents(ctx: ViewCtx): void {
         controls.enabled = false;
         canvas.setPointerCapture(ev.pointerId);
         sectionGesture = { pointerId: ev.pointerId, base, origin, normal };
+        ctx.paintSectionArrow(true);
         ctx.sectionDragCb(0, "start");
         return;
       }
@@ -153,6 +154,8 @@ export function installEvents(ctx: ViewCtx): void {
       return;
     }
     if (ctx.down) return;
+    // The section arrow lights under the pointer, as a handle does.
+    ctx.paintSectionArrow(ctx.sectionHit(ev.clientX, ev.clientY));
     const over = ctx.handleAt(ev.clientX, ev.clientY);
     // A ring's grip lights before a knob, dot or arrow under it; its band after them.
     if (ctx.ringHover(ev, !!over)) {
@@ -207,6 +210,7 @@ export function installEvents(ctx: ViewCtx): void {
       const at = ctx.sectionTravel(sectionGesture.origin, sectionGesture.normal, ev.clientX, ev.clientY);
       ctx.sectionDragCb((at ?? sectionGesture.base) - sectionGesture.base, "end");
       sectionGesture = null;
+      ctx.paintSectionArrow(ctx.sectionHit(ev.clientX, ev.clientY));
       controls.enabled = true;
       if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
       return;

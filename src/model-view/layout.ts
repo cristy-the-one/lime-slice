@@ -2,13 +2,15 @@
 import * as THREE from "three";
 import { HANDLE_PX, handleSpan, standardArrow } from "./constants";
 import { type DockSeat, HANDLE_HALO_PX, HANDLE_KNOB_PICK, arrowUnitPx, dockSeat, gizmoRadiusForPixels, segmentDistance } from "../gizmo-math";
-import { ARROW_HEAD_LENGTH, setHaloPixels } from "../gizmo-handle";
+import { ARROW_HEAD_LENGTH, RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "../gizmo-handle";
 import type { ChipClear } from "../rotation-gizmo";
 import type { DragHandle } from "../model-drag";
 import type { ModelSolid } from "./types";
 import { faceTable } from "../interact/face-table";
 import type { ViewCtx } from "./ctx";
 
+/** Where the section arrow's shaft starts off the plane, in arrow units, as Preview's does (../view3d.ts). */
+const SECTION_ARROW_FOOT = 0.1;
 /** Grips never stand closer than this on screen; the Model specs ask for 14 px. */
 const GRIP_GAP_PX = 16;
 /** How far a size knob on a ghost steps out at a time, and at most, to clear the other handles. */
@@ -20,6 +22,21 @@ export function installLayout(ctx: ViewCtx): void {
   ctx.ghostBounds = ghostBounds;
   ctx.gripPoint = gripPoint;
   ctx.sizeHandles = sizeHandles;
+  ctx.paintSectionArrow = paintSectionArrow;
+
+  /** The section arrow's look: the inside colour, a transparent pass as the other Model handles, and its outline. */
+  const sectionMat = handleMaterial(INSIDE, { transparent: true, opacity: 0.95 });
+  const sectionHalo = haloMaterial(ctx.colors.stage, true);
+  let sectionHot = false;
+  let sectionTint = "";
+  function paintSectionArrow(hot: boolean) {
+    if (hot === sectionHot) return;
+    sectionHot = hot;
+    paintHandle(sectionMat, INSIDE, hot);
+    // For a test: the arrow is drawn hot.
+    canvas.dataset.sectionHot = hot ? "1" : "";
+    ctx.kick();
+  }
 
   /** The dock's seat for the canvas size it was worked out for: it changes only when the canvas does. */
   let seated: { width: number; height: number; seat: DockSeat } | null = null;
@@ -262,25 +279,44 @@ export function installLayout(ctx: ViewCtx): void {
       // The sample is for a still view. Raycasting the solid on every drag frame dominates the frame.
       if (!ctx.drag) ctx.publishAspectSample();
     } else if (canvas.dataset.aspectSample) delete canvas.dataset.aspectSample;
-    // --- A10. The section arrow, sized like a handle, drawn in model space.
+    // --- A10. The section arrow: the standard arrow on the plane, one size on screen (docs/plan-rotation-gizmo.md, rule 5).
     if (ctx.sectionPlaneWorld) {
       if (!ctx.sectionArrow) {
-        ctx.sectionArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(), 1, INSIDE);
-        ctx.sectionArrow.raycast = () => undefined;
+        const built = arrowGeometry(SECTION_ARROW_FOOT, RINGED_ARROW_TIP);
+        const body = new THREE.Mesh(built.body, sectionMat);
+        body.renderOrder = 7;
+        body.frustumCulled = false;
+        body.raycast = () => undefined;
+        ctx.sectionArrow = new THREE.Group();
+        ctx.sectionArrow.add(haloMesh(built.halo, sectionHalo, 7), body);
         scene.add(ctx.sectionArrow);
       }
-      ctx.sectionArrowLength = gizmoRadiusForPixels(camera.position.distanceTo(ctx.sectionPlaneWorld.origin), camera.fov, height, HANDLE_PX, camera.zoom);
-      ctx.sectionArrow.position.copy(ctx.sectionPlaneWorld.origin);
-      ctx.sectionArrow.setDirection(ctx.sectionPlaneWorld.normal);
-      ctx.sectionArrow.setLength(ctx.sectionArrowLength, ctx.sectionArrowLength * 0.28, ctx.sectionArrowLength * 0.16);
+      if (sectionTint !== ctx.colors.stage) {
+        sectionTint = ctx.colors.stage;
+        setHaloTint(sectionHalo, sectionTint);
+      }
+      const { origin, normal } = ctx.sectionPlaneWorld;
+      const size = gizmoRadiusForPixels(-origin.clone().applyMatrix4(camera.matrixWorldInverse).z, camera.fov, height, unitPx, camera.zoom);
+      ctx.sectionArrow.position.copy(origin);
+      ctx.sectionArrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+      ctx.sectionArrow.scale.setScalar(size);
       ctx.sectionArrow.visible = true;
-      const head = ctx.sectionPlaneWorld.origin.clone().addScaledVector(ctx.sectionPlaneWorld.normal, ctx.sectionArrowLength * 0.85);
+      setHaloPixels(sectionHalo, unitPx);
+      // Where the pick reaches: the arrow's tip.
+      ctx.sectionArrowLength = size * RINGED_ARROW_TIP;
+      const head = origin.clone().addScaledVector(normal, size * (RINGED_ARROW_TIP - ARROW_HEAD_LENGTH / 2));
       const at = head.clone().project(camera);
       const handle = `${Math.round((at.x * 0.5 + 0.5) * width)} ${Math.round((-at.y * 0.5 + 0.5) * height)}`;
       if (canvas.dataset.sectionHandle !== handle) canvas.dataset.sectionHandle = handle;
+      // For a test: the arrow's foot (on the plane) and tip, in canvas pixels.
+      const foot = canvasPoint(origin, width, height);
+      const tip = canvasPoint(origin.clone().addScaledVector(normal, size * RINGED_ARROW_TIP), width, height);
+      const arrowText = `${foot.x.toFixed(1)},${foot.y.toFixed(1)}:${tip.x.toFixed(1)},${tip.y.toFixed(1)}`;
+      if (canvas.dataset.sectionArrow !== arrowText) canvas.dataset.sectionArrow = arrowText;
     } else if (ctx.sectionArrow) {
       ctx.sectionArrow.visible = false;
       delete canvas.dataset.sectionHandle;
+      delete canvas.dataset.sectionArrow;
     }
   }
 
