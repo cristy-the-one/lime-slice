@@ -12,11 +12,12 @@ const out = path.resolve("test-results/preview-section-arrow");
 const AMBER: [number, number, number] = [0xf5, 0xa5, 0x24];
 const HOT: [number, number, number] = [0xff, 0xff, 0xff];
 
-type Gizmo = { foot: [number, number]; head: [number, number]; amber: number; hot: number };
+type Gizmo = { foot: [number, number]; head: [number, number]; amber: number; hot: number; hued: number; light: number };
 
 /**
- * The section arrow, which stands on the plane where it passes closest to the part centre: its foot and head from the
- * view's test data, in page px, and its amber and hot pixels on screen around it.
+ * The section arrow, which stands on the plane where it passes closest to the part centre: its foot and head (its tip)
+ * from the view's test data, in page px, and its pixels on screen around it: amber ones, white ones, and those of
+ * amber's hue at any lightness (`hued`, with their mean lightness `light`).
  */
 async function gizmo(page: Page, name = ""): Promise<Gizmo> {
   const view = page.locator("#view3d");
@@ -42,7 +43,12 @@ async function gizmo(page: Page, name = ""): Promise<Gizmo> {
     // Within a few pixels of the shaft from the foot to the head.
     const dx = head[0] - foot[0], dy = head[1] - foot[1];
     const len = Math.hypot(dx, dy) || 1;
-    let an = 0, hn = 0;
+    let an = 0, hn = 0, hued = 0, light = 0;
+    const amberHue = (() => {
+      const [r, g, b] = amber.map((v: number) => v / 255);
+      const max = Math.max(r!, g!, b!), min = Math.min(r!, g!, b!);
+      return ((g! - b!) / (max - min)) * 60;
+    })();
     for (let y = Math.max(0, Math.floor(Math.min(foot[1], head[1]) - 16)); y < Math.min(canvas.height, Math.max(foot[1], head[1]) + 16); y++) {
       for (let x = Math.max(0, Math.floor(Math.min(foot[0], head[0]) - 16)); x < Math.min(canvas.width, Math.max(foot[0], head[0]) + 16); x++) {
         const t = ((x - foot[0]) * dx + (y - foot[1]) * dy) / (len * len);
@@ -51,9 +57,15 @@ async function gizmo(page: Page, name = ""): Promise<Gizmo> {
         const i = (y * canvas.width + x) * 4;
         if (near(i, amber, 60)) an++;
         if (near(i, hot, 24)) hn++;
+        const r = px[i]! / 255, g = px[i + 1]! / 255, b = px[i + 2]! / 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        if (max === r && max - min > 0.25 && Math.abs(((g - b) / (max - min)) * 60 - amberHue) < 14) {
+          hued++;
+          light += r + g + b;
+        }
       }
     }
-    return { amber: an, hot: hn };
+    return { amber: an, hot: hn, hued, light: hued ? light / hued : 0 };
   }, { data: png.toString("base64"), amber: AMBER, hot: HOT, foot, head });
   return { foot: [box.x + foot[0], box.y + foot[1]], head: [box.x + head[0], box.y + head[1]], ...counts };
 }
@@ -121,8 +133,11 @@ for (const belt of [false, true]) {
     await previewStill(page);
     const hovered = await gizmo(page, `${name}-hover`);
     await page.screenshot({ path: path.join(out, `${name}-page-hover.png`) });
-    expect(hovered.amber, "a hovered arrow is no longer amber").toBeLessThan(rest.amber * 0.3);
-    expect(hovered.hot, "a hovered arrow takes the hot colour").toBeGreaterThan(rest.hot + 60);
+    expect(hovered.amber, "a hovered arrow is no longer its resting amber").toBeLessThan(rest.amber * 0.3);
+    // It keeps amber's hue, lighter, and never turns white (docs/plan-rotation-gizmo.md, rule 2).
+    expect(hovered.hued, "a hovered arrow keeps amber's hue").toBeGreaterThan(rest.hued * 0.8);
+    expect(hovered.light, "a hovered arrow is lighter").toBeGreaterThan(rest.light + 0.1);
+    expect(hovered.hot, "a hovered arrow does not turn white").toBeLessThanOrEqual(rest.hot + 10);
     await expect(page.locator("#view3d")).toHaveCSS("cursor", "grab");
 
     const before = await offsetOf(page);
@@ -155,6 +170,15 @@ for (const belt of [false, true]) {
     const after = await gizmo(page, `${name}-after`);
     expect(after.amber).toBeGreaterThan(rest.amber * 0.6);
     await page.screenshot({ path: path.join(out, `${name}-page-after.png`) });
+    // Zoomed in, the part grows on screen and the arrow keeps its length: one size, as every move arrow (rule 5).
+    const span = (at: Gizmo) => Math.hypot(at.head[0] - at.foot[0], at.head[1] - at.foot[1]);
+    const view = (await page.locator("#view3d").boundingBox())!;
+    await page.mouse.move(view.x + view.width * 0.1, view.y + view.height * 0.2);
+    for (let i = 0; i < 5; i += 1) await page.mouse.wheel(0, -200);
+    await page.mouse.move(1430, 990);
+    await previewStill(page);
+    const zoomed = await gizmo(page, `${name}-zoomed`);
+    expect(Math.abs(span(zoomed) - span(after)), `${span(after)} px, then ${span(zoomed)} px zoomed in`).toBeLessThan(3);
     expect(logs).toEqual([]);
   });
 }

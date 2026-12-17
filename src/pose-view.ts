@@ -9,7 +9,8 @@
  */
 import * as THREE from "three";
 import { rotationGizmo, type GizmoSpec } from "./rotation-gizmo";
-import { typedAngleChar, typedAngleMinus } from "./gizmo-math";
+import { arrowUnitPx, gizmoRadiusForPixels, typedAngleChar, typedAngleMinus } from "./gizmo-math";
+import { ARROW_HEAD_LENGTH, ARROW_HEAD_RADIUS, RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { ContextPart } from "./model-context";
 import { affineRows } from "./model-context";
@@ -300,21 +301,38 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   const markBall = new THREE.MeshBasicMaterial({ color: hexToThree(colors.pose), depthTest: false });
   const markSphere = new THREE.SphereGeometry(1.5, 10, 8);
   const rings = rotationGizmo(canvas, camera, kick);
-  // The slide arrow uses its own material so a hover can light it without recolouring a hinge's ring.
-  const slideMaterial = new THREE.MeshBasicMaterial({ color: hexToThree(colors.pose), transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide });
+  // The slide arrow is the standard arrow, both ways from its seat, in the joint colour with the stage-coloured outline
+  // (docs/plan-rotation-gizmo.md, rule 5). It uses its own material so a hover can light it without recolouring a
+  // hinge's ring. Transparent, so it draws after a see-through part, over it.
+  const slideMaterial = handleMaterial(hexToThree(colors.pose), { transparent: true, opacity: 0.95 });
+  const slideHalo = haloMaterial(colors.stage, true);
   const slidePickMaterial = new THREE.MeshBasicMaterial({ visible: false, depthTest: false, side: THREE.DoubleSide });
+  /** The built arrow, both heads, in handle units: shared by every slide joint. */
+  const slideArrow = arrowGeometry(0, RINGED_ARROW_TIP);
+  const slidePick = new THREE.CylinderGeometry(ARROW_HEAD_RADIUS * 1.35, ARROW_HEAD_RADIUS * 1.35, RINGED_ARROW_TIP * 2, 10);
+  /** Where the drawn slide arrow stands and points, and its +head's middle on it (kept for a test), when one is drawn. */
+  let slideSeat: { at: THREE.Vector3; dir: THREE.Vector3; tip: THREE.Vector3 } | null = null;
   let slideHot = false;
-  /** The slide turns white and opaque on hover. */
+  /** A hot or dragged slide keeps the joint colour, brightened as a hot ring's is (rule 2). */
   function paintSlide(hot: boolean): void {
-    const color = hexToThree(hot ? colors.gizmoHot : colors.pose);
-    if (slideHot === hot && slideMaterial.color.getHex() === color && slideMaterial.opacity === (hot ? 1 : 0.85)) return;
+    if (slideHot === hot) return;
     slideHot = hot;
-    slideMaterial.color.setHex(color);
-    slideMaterial.opacity = hot ? 1 : 0.85;
+    paintHandle(slideMaterial, hexToThree(colors.pose), hot);
+    canvas.dataset.handleHot = hot ? "slide" : "";
     if (!reachEnabled) canvas.style.cursor = hot ? "grab" : "";
     kick();
   }
-  let arrowGeometries: THREE.BufferGeometry[] = [];
+  /** One size on screen: a unit of `arrowUnitPx` pixels at the seat's depth, the same as a Move arrow's. */
+  function fitSlide(): void {
+    if (!slideSeat) return;
+    camera.updateMatrixWorld();
+    const depth = -slideSeat.at.clone().applyMatrix4(camera.matrixWorldInverse).z;
+    const unitPx = arrowUnitPx(canvas.clientWidth, canvas.clientHeight);
+    const size = gizmoRadiusForPixels(depth, camera.fov, canvas.clientHeight, unitPx, camera.zoom);
+    for (const mesh of gizmos.children) if (mesh.userData.slide) mesh.scale.setScalar(size);
+    setHaloPixels(slideHalo, unitPx);
+    slideSeat.tip.copy(slideSeat.at).addScaledVector(slideSeat.dir, (RINGED_ARROW_TIP - ARROW_HEAD_LENGTH / 2) * size);
+  }
 
   function geometryOf(positions: Float32Array, keep = false) {
     if (keep) {
@@ -566,8 +584,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     }
     sceneHandle = handle;
     sceneGrab = next.gizmo?.kind === "grab";
-    for (const geometry of arrowGeometries) geometry.dispose();
-    arrowGeometries = [];
+    slideSeat = null;
     if (next.gizmo) {
       const { pivot, axes, radius } = next.gizmo;
       const at = new THREE.Vector3(...pivot);
@@ -584,42 +601,28 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           && projected.y >= selectedBox.min[1] - 1e-4 && projected.y <= selectedBox.max[1] + 1e-4
           && projected.z >= selectedBox.min[2] - 1e-4 && projected.z <= selectedBox.max[2] + 1e-4;
         const origin = onPart ? projected : at.clone();
-        let minAlong = 0, maxAlong = 0;
-        if (selectedBox) {
-          minAlong = Infinity; maxAlong = -Infinity;
-          for (const x of [selectedBox.min[0], selectedBox.max[0]]) for (const y of [selectedBox.min[1], selectedBox.max[1]]) for (const z of [selectedBox.min[2], selectedBox.max[2]]) {
-            const along = dir.dot(new THREE.Vector3(x, y, z).sub(origin));
-            minAlong = Math.min(minAlong, along); maxAlong = Math.max(maxAlong, along);
-          }
-        }
-        const span = Math.max(maxAlong - minAlong, radius);
-        // Past the box by at least 20% of its extent on each side, so both heads clear the part.
-        const half = Math.max(Math.abs(minAlong), Math.abs(maxAlong)) + span * 0.2;
-        const shaftR = Math.max(1.8, span * 0.07);
-        const headR = shaftR * 2.8;
-        const headLen = Math.min(half * 0.34, Math.max(span * 0.18, headR * 1.4));
-        const shaftLen = Math.max(half - headLen, half * 0.4) * 2;
-        const shaftGeo = new THREE.CylinderGeometry(shaftR, shaftR, shaftLen, 12);
-        const headGeo = new THREE.ConeGeometry(headR, headLen, 16);
-        const pickGeo = new THREE.CylinderGeometry(headR * 1.35, headR * 1.35, half * 2, 10);
-        arrowGeometries.push(shaftGeo, headGeo, pickGeo);
-        const tip = origin.clone().add(dir.clone().multiplyScalar(half - headLen * 0.35));
-        const place = (mesh: THREE.Mesh, along: number, turn: THREE.Quaternion) => {
+        // The arrow keeps one size on screen whatever the part's size (`fitSlide`), its tips as far out as a Move arrow's.
+        const tip = new THREE.Vector3();
+        slideSeat = { at: origin, dir, tip };
+        const place = (mesh: THREE.Mesh, turn: THREE.Quaternion, order: number) => {
           mesh.quaternion.copy(turn);
-          mesh.position.copy(origin).add(dir.clone().multiplyScalar(along));
+          mesh.position.copy(origin);
           mesh.userData.axis = 0;
           mesh.userData.direction = dir;
           mesh.userData.slide = true;
           mesh.userData.pivot = at;
           mesh.userData.tip = tip;
-          mesh.renderOrder = 10;
+          mesh.renderOrder = order;
           mesh.frustumCulled = false;
           gizmos.add(mesh);
         };
-        place(new THREE.Mesh(shaftGeo, slideMaterial), 0, quat);
-        place(new THREE.Mesh(headGeo, slideMaterial), half - headLen / 2, quat);
-        place(new THREE.Mesh(headGeo, slideMaterial), -(half - headLen / 2), back);
-        place(new THREE.Mesh(pickGeo, slidePickMaterial), 0, quat);
+        for (const turn of [quat, back]) {
+          place(haloMesh(slideArrow.halo, slideHalo, 10), turn, 9.75);
+          place(new THREE.Mesh(slideArrow.body, slideMaterial), turn, 10);
+        }
+        // The pick runs the whole drawn arrow, head to head.
+        place(new THREE.Mesh(slidePick, slidePickMaterial), quat, 10);
+        fitSlide();
       } else {
         const g = next.gizmo, grab = g.kind === "grab", ball = g.kind === "ball" || grab;
         const vector = (v: [number, number, number]) => new THREE.Vector3(...v).normalize();
@@ -743,6 +746,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       const moved = glide(now);
       viewHelper.center.copy(controls.target);
       rings.resize();
+      fitSlide();
       renderer.render(scene, camera);
       selection.paint(renderer, camera);
       outline.paint(renderer, camera);
@@ -847,7 +851,14 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         }
         canvas.dataset.turnHandles = [...handles.values()].join(" ");
         canvas.dataset.turnKind = gizmos.children.some((ring) => ring.userData.slide) ? "slide" : "ring";
-      } else { delete canvas.dataset.turnHandles; delete canvas.dataset.turnCenter; delete canvas.dataset.turnKind; }
+        // For a test: the slide arrow's seat and both tips, on the page.
+        if (slideSeat) {
+          const size = gizmos.children.find((mesh) => mesh.userData.slide)?.scale.x ?? 0;
+          const onPage = (p: THREE.Vector3) => { const q = p.clone().project(camera); return `${(rect.left + (q.x + 1) * rect.width / 2).toFixed(1)},${(rect.top + (1 - q.y) * rect.height / 2).toFixed(1)}`; };
+          const end = (sign: number) => onPage(slideSeat!.at.clone().addScaledVector(slideSeat!.dir, sign * RINGED_ARROW_TIP * size));
+          canvas.dataset.slideArrow = `${onPage(slideSeat.at)}:${end(1)}:${end(-1)}`;
+        } else delete canvas.dataset.slideArrow;
+      } else { delete canvas.dataset.turnHandles; delete canvas.dataset.turnCenter; delete canvas.dataset.turnKind; delete canvas.dataset.slideArrow; }
       renderViewHelper(renderer, viewHelper);
       still = moved || viewHelper.animating ? 0 : still + 1;
       // Each new sample kicks the renderer. With a stationary camera a second
@@ -1291,7 +1302,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     pairOutline?.setColor(colors.amber);
     for (const entry of ownMaterials.values()) paintOwn(entry);
     outline.recolor();
-    slideMaterial.color.setHex(hexToThree(slideHot ? colors.gizmoHot : colors.pose));
+    paintHandle(slideMaterial, hexToThree(colors.pose), slideHot);
+    setHaloTint(slideHalo, colors.stage);
     markLine.color.setHex(hexToThree(colors.pose));
     markBall.color.setHex(hexToThree(colors.pose));
     canvas.dataset.poseColor = colors.pose;
