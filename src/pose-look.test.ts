@@ -14,12 +14,12 @@ function check(name: string, cond: boolean, detail = ""): void {
 }
 
 // --- Looks ---
-const scene = { selectedId: "a", chain: new Set(["b", "a"]), clashing: new Set(["c"]) };
+const scene = { selectedId: "a", chain: new Set(["b", "a"]) };
 check("the selected part is drawn selected", lookOf("a", scene) === "selected");
 check("a chain member is drawn in the chain colour", lookOf("b", scene) === "chain");
-check("a clash wins over the selection", lookOf("c", { ...scene, selectedId: "c" }) === "clash");
+check("changing selection keeps the previous member in the chain", lookOf("a", { ...scene, selectedId: "c" }) === "chain");
 check("any other part keeps the plain look", lookOf("d", scene) === "part");
-check("no selection leaves every part plain", lookOf("a", { selectedId: null, chain: new Set(), clashing: new Set() }) === "part");
+check("no selection leaves every part plain", lookOf("a", { selectedId: null, chain: new Set() }) === "part");
 
 // --- Colours ---
 const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
@@ -80,7 +80,7 @@ for (const scheme of ["dark", "light"] as const) {
   check(`the pose colour stands out on the stage (${scheme})`, contrast(pose, stage) >= 3, `${where}: ${contrast(pose, stage).toFixed(2)}`);
   check(`the chain colour stands out on the stage (${scheme})`, contrast(chain, stage) >= 3, `${where}: ${contrast(chain, stage).toFixed(2)}`);
   check(`the selection and its chain are told apart (${scheme})`, deltaE(pose, chain) >= 12, `${where}: ΔE ${deltaE(pose, chain).toFixed(1)}`);
-  // The colours a part can stand beside in Pose: plain parts, the clash tint, the part green, and the error red.
+  // The colours a part can stand beside in Pose: plain parts, the collision outline, the part green, and the error red.
   for (const other of ["context", "amber", "mesh"]) {
     const value = token(scheme, other);
     check(`the pose colour is not --${other} (${scheme})`, deltaE(pose, value) >= 30, `${pose} vs ${value}: ΔE ${deltaE(pose, value).toFixed(1)}`);

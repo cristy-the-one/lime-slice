@@ -27,6 +27,7 @@ export const PREF_REGISTRY = {
   "lime-slice-settings-profiles": { type: "json", default: null, purpose: "Named settings profiles library (JSON text)." },
   "lime-slice-machines": { type: "json", default: null, purpose: "Printer, filament and nozzle library (JSON text)." },
   "lime-slice.profile.v1": { type: "json", default: null, purpose: "The current printer profile." },
+  "lime-slice-pose-auto-check": { type: "bool", default: false, purpose: "Automatically check resting assemblies for collisions in Pose." },
   "lime-slice-auto-slice": { type: "bool", default: true, purpose: "Auto-slice switch in the gear menu." },
   "lime-slice-settle": { type: "bool", default: false, purpose: "Bed-rest settle switch." },
   "lime-slice-measure": { type: "bool", default: true, purpose: "Measure tool switch." },

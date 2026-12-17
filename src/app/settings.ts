@@ -4,7 +4,7 @@ import { BOUGHT_NOT_PRINTED, BOUGHT_PRINTED, usuallyBoughtTree } from "../bought
 import { ROOT } from "../model-tree-path";
 import { modelTrees } from "./model-trees";
 import { fx } from "./fx";
-import { assemblyClashes, assemblyView, liveAssemblies } from "./assemblies.ts";
+import { assemblyView, liveAssemblies } from "./assemblies.ts";
 import { modelExportReason } from "./export-availability.ts";
 import { assemblyOf } from "../assembly.ts";
 import { settleOn } from "../bed-rest-pref";
@@ -995,17 +995,10 @@ function objectListHtml(): Html | "" {
       </div>${members.map(row)}`;
   });
   const overlap = pairs.map((pair) => pair.line).join("; ");
-  // --- Assemblies M6 (D5). In the assembly view the bed's row gives way to the parts that cross in an assembly.
-  const clashRows = assemblyView.on ? assemblyClashes() : [];
-  const clashes = clashRows.map((row) => (row.unmeasured ? `${row.line} (mesh only: ${row.unmeasured})` : row.line)).join("; ");
-  const measure = clashRows.some((row) => row.volumeMm3 === undefined && row.unmeasured === undefined)
-    ? html` <button class="btn" type="button" data-assembly-measure data-tip="Ask the kernel for each pair's common volume. Under 0.01 mm³ is a touch.">Measure</button>`
-    : "";
   return html`
     <div class="object-list" id="objectList"><div role="list">${rows.length ? list : html`<div class="obj" role="listitem"><b>${state.mesh?.name ?? "part"}</b><span>${boundsSize(state.placed.bounds)} mm</span></div>`}</div></div>
     ${many && hiddenCount() > 0 ? html`<div class="meta obj-hidden-note" id="plateHiddenNote"><span>${hiddenCount()} hidden in the 3D view. ${rows.some(({ obj }) => isHidden(obj.id) && prints(obj)) ? "Hidden parts are still sliced and printed." : ""}</span> <button class="btn" type="button" data-prep-showall>Show all</button></div>` : ""}
-    ${overlap ? html`<div class="meta warn-text" id="plateOverlap">${overlap} <button class="btn" type="button" data-plate-arrange>Arrange</button></div>` : ""}
-    ${clashes ? html`<div class="meta warn-text" id="assemblyInterference" data-tip="Checked at the assembled poses. It never blocks a slice: a press fit is meant to cross.">${clashes}${measure}</div>` : ""}`;
+    ${overlap ? html`<div class="meta warn-text" id="plateOverlap">${overlap} <button class="btn" type="button" data-plate-arrange>Arrange</button></div>` : ""}`;
 }
 
 function pivotMm(n: number): string {

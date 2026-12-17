@@ -133,7 +133,9 @@ A fifth tab, **Pose**, after Model (`#tabPose`, key `5`), in `Stage` (`src/ui/ch
 | The **selected part** | The pose colour (`--pose`, below), same shading | One part. |
 | The **rest of its chain** (the joints up to its anchor) | `--pose-chain`, a quieter step of the same hue | Shows what an IK drag will turn before the drag. |
 | Joints | A short line along each hinge axis through its pivot, and a dot for a ball, in `--pose`, drawn only for the selected chain | What #626 drew as amber crosses on the bed. |
-| Interference | Amber, as the Assembly view tints it (M6 of `docs/plan-assemblies.md`) | Unchanged meaning. A pose that drives a pin into a hole shows at once. |
+| Interference | Amber outlines on the pair selected in **Collisions → Review** | Parts keep their colours. Closing Review clears the outlines. |
+
+**Check** runs the resting mesh check once. **Auto** is a local preference, off by default. A change to the checked meshes, poses or assembly members clears the manual result or updates it when Auto is on. The sidebar reserves a single row for the count and controls. The pair list scrolls separately, with **Measure** at the top. MCP's `model_check` and the animation checks run independently of this preference.
 
 The plate meshes are used, not each solid's B-rep tessellation, so a design of 86 parts opens without opening 86 trees. Each mesh's geometry is built once per source array and kept, as `contextHeld` does. A pose change then rewrites matrices and uploads no vertices.
 
@@ -222,7 +224,7 @@ M1 to M4 are the owner's request. M5 tidies Prepare once Pose can do the job. M6
   - **What it keeps.** One geometry and one outline per source array, so a selection or pose change rewrites matrices and uploads no vertex. The 86-part spider opens in about 0.4 s here, the interference pass included.
   - **Picking.** A click picks; a press that moves past 4 px orbits.
 - **Looks, `src/pose-look.ts`.**
-  - **The order.** A clash wins over the selection, and the selection wins over the chain, as in the Assembly view (D8). The clash pass is the Assembly view's own, per assembly and cached per pose.
+  - **The order.** Selection wins over the chain (D8). Collision review draws its two outlines independently of both.
   - **The chain.** The chain set is empty until joints exist (M2).
 - **D6, the colours.** `--pose` is `#f2846f` and `--pose-chain` is `#b5675a`, in **both** themes. The plan's light values (`#c2452f`, `#e0a094`) assumed a light viewport, but `tokens.css` keeps the viewport dark in the light theme ("Dark viewport in both themes"), and `#c2452f` on `#0c0e12` would sink. Measured on the stage:
 
@@ -238,7 +240,7 @@ M1 to M4 are the owner's request. M5 tidies Prepare once Pose can do the job. M6
   - **The phone layout.** It has no Pose tab, as it has none for G-code.
   - **The Top preset.** It looks almost straight down (`0, -0.04, 1`), as Model's and Prepare's do. Reach (M4) does not depend on it, because a hinge takes only its in-plane share of a drag.
 - **Tests.**
-  - `e2e/pose-view.spec.ts` (new, in `test:smoke`, passes three times with `--repeat-each=3`). It covers key 5, opaque drawing, both parts standing on the plate, the selection tint, selecting from the list and by a click, an empty click, the chip and the T/Y/I keys, the light theme's coral, the print layout unchanged afterwards, the boxes matching the Assembly view's `data-assembled`, the amber tint for crossing members, and the empty plate's line.
+  - `e2e/pose-view.spec.ts` (new, in `test:smoke`, passes three times with `--repeat-each=3`). It covers key 5, opaque drawing, both parts standing on the plate, the selection tint, selecting from the list and by a click, an empty click, the chip and the T/Y/I keys, the light theme's coral, the print layout unchanged afterwards, the boxes matching the Assembly view's `data-assembled`, pair outlines and colour preservation during collision review, and the empty plate's line.
   - `src/pose-look.test.ts` (new, in `tools/unit-tests.txt`). It covers the look order, and reads both theme blocks of `tokens.css` for contrast of at least 3:1 and Lab distance from `--context`, `--amber`, `--mesh` and `--danger`.
   - `src/ui/commands.test.ts` covers the tab key, the camera keys and their targets in every stage.
   - Run unchanged: `keyboard`, `assembly`, `assembly-layout`, `theme-switch`, `lazy-workspaces`, `compact-layout`, `a11y-errors`, `small-ui`, `ui-review`, `fit`, `shortcuts-first-run`, `model-chrome`, `pivots-chains` and `history-search`.

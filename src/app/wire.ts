@@ -7,7 +7,6 @@ import { fx } from "./fx";
 import { alignHowHtml, alignPick } from "./align-ui";
 import { setHtml } from "../ui/html";
 import { isAlignRelation } from "../place-snap";
-import { measureClashes } from "./assemblies.ts";
 import { closeObjectHoles, separateShells } from "./shell-actions";
 import { applyTheme, type ThemeChoice } from "../theme";
 import { axisNormal, clampOffset, flipSection } from "../section-plane";
@@ -361,13 +360,6 @@ export function wireApp() {
     const plateSelect = t.closest<HTMLElement>("[data-plate-select]")?.dataset.plateSelect;
     if (plateSelect) {
       selectPlateObject(plateSelect);
-      return;
-    }
-    const measureButton = t.closest<HTMLButtonElement>("[data-assembly-measure]");
-    if (measureButton) {
-      measureButton.disabled = true;
-      measureButton.textContent = "Measuring…";
-      void measureClashes(async (a, b, springs) => (await loadModel()).commonVolume(a, b, undefined, springs));
       return;
     }
     const assemblyLayout = t.closest<HTMLElement>("[data-assembly-layout]")?.dataset.assemblyLayout;

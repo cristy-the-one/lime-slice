@@ -1,6 +1,6 @@
 # Lime Slice
 
-**Version 8.4.1** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
+**Version 8.5.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
 
 Lime Slice brings solid modelling, mechanical assemblies and filament slicing into one window. Sketch a part or open an STL, 3MF or STEP file. Check how it moves in **Pose**, arrange the print in **Prepare**, then inspect the toolpaths in **Preview** before exporting G-code for a flat bed or a 45° belt.
 
@@ -83,7 +83,9 @@ The escapement was built and run over MCP with `motion_run`. Starting from rest,
 
 ![Animated valve assembly with a spring following the sliding retainer.](docs/screenshots/clip-valve-spring.gif)
 
-**File → Export** writes an assembly as STEP, glTF, 3MF, STL, OBJ or a pose sheet. An interference check lists parts that cross.
+In **Pose**, choose **Collisions → Check** to find overlapping parts. **Review** lists the pairs. Select a pair to outline it in amber while keeping the part colours, or choose **Measure** to check shared volumes. **Auto** repeats the check after edits. It starts off and is remembered on this device. MCP can check interference either way.
+
+**File → Export** writes an assembly as STEP, glTF, 3MF, STL, OBJ or a pose sheet.
 
 ### Plugins and recipes
 
@@ -260,7 +262,7 @@ These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, a
 | `TAURI_SIGNING_PRIVATE_KEY` | Updater minisign private key |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 
-A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (8.4.1). Publishing that draft is a separate step.
+A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (8.5.0). Publishing that draft is a separate step.
 
 ## Samples
 

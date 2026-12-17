@@ -2167,6 +2167,26 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
 .pose-panel .pose-colour-controls input[type="color"] { flex: 1; height: 24px; padding: 0 2px; cursor: pointer; }
 .pose-panel .pose-colour-controls input[type="color"][data-pose-colour-none] { opacity: 0.55; }
 .pose-panel .pose-colour-controls .btn { width: auto; margin: 0; padding: 2px 6px; }
+.pose-collisions { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+.pose-collisions span { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.pose-collisions .btn { min-width: 62px; padding-inline: 8px; }
+.pose-collisions label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.pose-panel .pose-collisions input { width: auto; margin: 0; }
+.pose-collision-review {
+  position: absolute; z-index: 4; left: 12px; top: 12px; width: min(320px, calc(100% - 24px));
+  display: flex; flex-direction: column; max-height: min(55%, 480px); padding: 12px;
+  background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  color: var(--text); box-shadow: 0 8px 24px #0004; font-size: var(--fs-3);
+}
+.pose-collision-review header { display: flex; align-items: center; gap: 6px; }
+.pose-collision-review strong { flex: 1; }
+.pose-collision-review p { color: var(--text-dim); font-size: var(--fs-2); line-height: 1.4; margin: 8px 0; }
+.pose-collision-list { overflow-y: auto; overscroll-behavior: contain; }
+.pose-collision-list .btn {
+  width: 100%; justify-content: flex-start; text-align: left; height: auto; padding: 7px 8px;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.4; margin-block: 1px;
+}
+.pose-collision-list .btn[aria-pressed="true"] { border-color: var(--warn); box-shadow: inset 2px 0 var(--warn); }
 .pose-panel input, .pose-panel select { width: 100%; min-width: 0; }
 .pose-panel .pose-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .pose-panel .pose-error { color: var(--danger); }

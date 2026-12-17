@@ -9,7 +9,7 @@ import { settled } from "./settle";
 /**
  * Assemblies M7 (docs/plan-assemblies.md, section 6, D5 and D11). Two solids assembled on one spot share volume by the mesh;
  * Measure asks the kernel for their common volume and the row says it. A common volume under 0.01 mm³ is a touch: the
- * row and the tint go. The engine is mocked: its dry run of a join `common` answers the volume the test sets.
+ * review closes and the count drops to zero. The mock kernel returns the volume set for each probe.
  */
 
 const shots = process.env.LIME_SHOTS ?? path.join("test-results", "assembly");
@@ -40,6 +40,7 @@ function boxSolid(volumeMm3: number): MockSolid {
 test("Measure gives a crossing pair its common volume, and a sliver reads as a touch", async ({ page }) => {
   fs.mkdirSync(shots, { recursive: true });
   let common = 14.2;
+  let probeGate: Promise<void> | undefined;
   await page.addInitScript(() => {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-closed-groups", "[]");
@@ -50,7 +51,10 @@ test("Measure gives a crossing pair its common volume, and a sliver reads as a t
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   const tree = await mockModelTree(page, {
     open: () => boxSolid(1000),
-    probe: () => ({ ok: true }),
+    probe: async () => {
+      await probeGate;
+      return { ok: true };
+    },
     preview: (request: Body) => {
       const op = request.op as { kind?: string; op?: string } | undefined;
       return op?.kind === "join" && op.op === "common" ? boxSolid(common) : null;
@@ -68,14 +72,20 @@ test("Measure gives a crossing pair its common volume, and a sliver reads as a t
   await page.locator(`[data-plate-select='${ids[0]}']`).click();
   await linkInPose(page, ids[1]!, ids[0]!);
   await page.locator("#tabPose").click();
-  const row = page.locator("#posePanel #assemblyInterference");
-  await expect(row, "two solids on one spot share volume by the mesh").toContainText("one sits inside the other");
-  await expect(page.locator("#pose")).toHaveAttribute("data-looks", new RegExp(ids[0]!));
-  await expect(page.locator("#pose")).toHaveAttribute("data-looks", /clash/);
-
-  await row.locator("[data-assembly-measure]").click();
-  await expect(row).toContainText("14.2 mm³");
-  await expect(row.locator("[data-assembly-measure]"), "a measured pair needs no second Measure").toHaveCount(0);
+  const collisions = page.getByRole("group", { name: "Collisions", exact: true });
+  const review = page.getByRole("dialog", { name: "Collision review" });
+  const measure = review.getByRole("button", { name: "Measure", exact: true });
+  const checkAndReview = async () => {
+    await collisions.getByRole("button", { name: "Check" }).click();
+    await collisions.getByRole("button", { name: "Review" }).click();
+  };
+  await checkAndReview();
+  const pair = review.locator("[data-collision-pair]");
+  await expect(pair, "the coincident solids are nested by the mesh").toHaveAttribute("data-kind", "nested");
+  await expect(measure).toBeVisible();
+  await measure.click();
+  await expect(pair).toContainText("14.2 mm³");
+  await expect(measure, "a measured pair needs no second Measure").toHaveCount(0);
   const asked = tree.of("probe").map((call) => call.op as { kind?: string; op?: string; keepTool?: boolean });
   expect(asked.some((op) => op.kind === "join" && op.op === "common" && op.keepTool === true), "the kernel was asked for a join common, nothing applied").toBe(true);
   expect(tree.of("apply"), "Measure applies nothing").toHaveLength(0);
@@ -88,8 +98,30 @@ test("Measure gives a crossing pair its common volume, and a sliver reads as a t
   await page.locator(`#posePanel [data-object='${ids[1]}']`).click();
   await page.keyboard.press("M");
   await page.getByRole("button", { name: "Nudge X +0.1 mm" }).click();
-  await expect(row.locator("[data-assembly-measure]")).toBeVisible();
-  await row.locator("[data-assembly-measure]").click();
-  await expect(row, "a sliver under 0.01 mm³ is a touch").toHaveCount(0);
-  await expect(page.locator("#pose")).not.toHaveAttribute("data-looks", /clash/);
+  await expect(review, "a move invalidates the manual check").toBeHidden();
+  await expect(collisions.getByRole("status")).toHaveText("Collisions");
+  await checkAndReview();
+  await measure.click();
+  await expect(collisions, "a sliver under 0.01 mm³ is a touch").toContainText("0 collisions");
+  await expect(review).toBeHidden();
+
+  // A measurement that finishes in another tab must not reopen Review when we return.
+  common = 9;
+  await page.getByRole("button", { name: "Nudge X +0.1 mm" }).click();
+  await checkAndReview();
+  let release!: () => void;
+  probeGate = new Promise<void>((resolve) => { release = resolve; });
+  const before = tree.of("probe").length;
+  await measure.click();
+  await tree.sent("probe", before);
+  await page.locator("#tabPrepare").click();
+  const reply = page.waitForResponse((response) =>
+    response.url().endsWith("/api/model/tree") && response.request().postDataJSON().call === "probe");
+  release();
+  await (await reply).finished();
+  await page.locator("#tabPose").click();
+  await expect(collisions.getByRole("button", { name: "Review" })).toBeVisible();
+  await expect(review).toHaveCount(0);
+  await collisions.getByRole("button", { name: "Review" }).click();
+  await expect(pair).toContainText("9.0 mm³");
 });

@@ -6,7 +6,6 @@
 import { assemblyOf, attached, freshAssemblyId, isBearingTree, movedTo, readAssemblies, samePose, solveAssembly, type Assembly } from "../assembly.ts";
 import { modelTrees } from "./model-trees.ts";
 import type { Bounds } from "../mesh-place.ts";
-import type { PairResult } from "../interference.ts";
 import type { ContextPart } from "../model-context.ts";
 import { movedPose, posedBounds, thenPose, type Affine } from "../model-space.ts";
 import { meshToModel, modelPoseOf, withModelPose } from "../plate.ts";
@@ -183,52 +182,6 @@ export function ungroup(id: string) {
   session.assemblies = liveAssemblies().filter((row) => row.id !== id);
 }
 
-export interface Clash {
-  a: string;
-  b: string;
-  /** "crossing", or a part wholly inside the other. */
-  kind: "crossing" | "nested";
-  line: string;
-  /** The pair's cache key: its meshes and poses. */
-  key: string;
-  /** M7: the kernel's common volume, once measured; or why it could not be. */
-  volumeMm3?: number;
-  unmeasured?: string;
-}
-
-/** --- Assemblies M7. The exact pass's answers, by the same key as the mesh pass's: a volume, or why not. */
-const measured = new Map<string, number | string>();
-
-/**
- * The mesh pass and the exact verdict, loaded on the first assembly that has two parts (it is ~10 kB the rest of the
- * app never runs). Until it is here no pair is checked; when it lands the list and the tint are drawn again.
- */
-let engine: typeof import("../interference.ts") | null = null;
-let engineLoading = false;
-function loadEngine() {
-  if (engine || engineLoading) return;
-  engineLoading = true;
-  void import("../interference.ts").then((module) => {
-    engine = module;
-    syncAssemblyView();
-    refreshObjectList();
-  });
-}
-
-const clashCache = new Map<string, PairResult>();
-// Reuse the full list between redraws. Pair results remain useful after a rename or an exact measurement.
-let clashList: { signature: string; rows: Clash[] } | undefined;
-const arrayIds = new WeakMap<Float32Array, number>();
-let nextArrayId = 1;
-const arrayId = (positions: Float32Array) => {
-  let id = arrayIds.get(positions);
-  if (id === undefined) {
-    id = nextArrayId++;
-    arrayIds.set(positions, id);
-  }
-  return id;
-};
-
 /**
  * A part drawn and checked with another mesh at another pose: a seated spring at the length its seats give it
  * (docs/plan-spring.md §4). `spring` is its numbers and that length, for the kernel's exact check.
@@ -270,116 +223,6 @@ export async function springParamLines(): Promise<string[]> {
   if (!session.assemblies.some((row) => row.springs?.length)) return [];
   solverModule ??= await import("./spring-solver.ts");
   return solverModule.paramStopLines(liveAssemblies());
-}
-
-/** The seated springs at their lengths where they stand, or null while the solver loads (springs are then left out). */
-function currentOverrides(): ReadonlyMap<string, MeshOverride> | undefined {
-  const assemblies = liveAssemblies();
-  if (!assemblies.some((row) => row.springs?.length)) return undefined;
-  const solver = springSolver();
-  if (solver) return solver.springOverrides(assemblies).overrides;
-  // Not loaded yet: each seated spring is left out (marked failed) rather than read at its print length.
-  const out = new Map<string, MeshOverride>();
-  for (const row of assemblies) for (const seat of row.springs ?? []) out.set(seat.spring, { positions: new Float32Array(0), pose: { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] }, failed: true });
-  return out;
-}
-
-/**
- * --- Assemblies M6 (D5). The mesh pass for every pair of parts in one assembly, at their poses in model space. Pairs in
- * different assemblies, or in none, are not checked. Each answer is kept until a mesh or a pose of the pair changes. A
- * seated spring is its mesh at its solved length, wherever the list is read (Pose, the object list, Measure).
- */
-export function assemblyClashes(overrides: ReadonlyMap<string, MeshOverride> | undefined = currentOverrides(), assemblies = liveAssemblies()): Clash[] {
-  if (!engine) {
-    if (assemblies.some((assembly) => assembly.members.length > 1)) loadEngine();
-    return [];
-  }
-  const out: Clash[] = [];
-  const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
-  // Evict oldest entries rather than wiping the whole cache on large assemblies (>32 parts = >512 pairs).
-  if (clashCache.size > 8192) {
-    let drop = clashCache.size - 4096;
-    for (const k of clashCache.keys()) {
-      clashCache.delete(k);
-      if (--drop <= 0) break;
-    }
-  }
-  const groups = assemblies.map((assembly) =>
-    assembly.members.flatMap((row) => {
-      const obj = objects.get(row.object);
-      if (!obj) return [];
-      const over = overrides?.get(row.object);
-      // A spring whose mesh at its length is not to hand is left out of the verdicts rather than read at print length.
-      if (over?.failed) return [];
-      const positions = over?.positions ?? obj.sourcePos;
-      if (positions.length < 9) return [];
-      const pose = over?.pose ?? meshToModel(obj);
-      const sig = `${arrayId(positions)}|${pose.m.join(",")}|${pose.t.join(",")}`;
-      return [{ obj, positions, pose, sig }];
-    }),
-  );
-  const signature = JSON.stringify(groups.map((group) => group.map(({ obj, sig }) => [obj.id, obj.name, sig])));
-  if (clashList?.signature === signature) return clashList.rows;
-  const tol = engine.MESH_TOLERANCE_MM;
-  for (const group of groups) {
-    if (group.length < 2) continue;
-    const members = group.map((member) => ({ ...member, bounds: posedBounds(member.positions, member.pose) }));
-    for (let i = 0; i < members.length; i += 1) {
-      const a = members[i]!;
-      const ab = a.bounds;
-      for (let j = i + 1; j < members.length; j += 1) {
-        const b = members[j]!;
-        const bb = b.bounds;
-        // Broad-phase AABB rejection: skip disjoint pairs without hashing, caching, or running triangle interference.
-        if (
-          ab && bb && (
-            ab.max[0] + tol < bb.min[0] || bb.max[0] + tol < ab.min[0] ||
-            ab.max[1] + tol < bb.min[1] || bb.max[1] + tol < ab.min[1] ||
-            ab.max[2] + tol < bb.min[2] || bb.max[2] + tol < ab.min[2]
-          )
-        ) {
-          continue;
-        }
-        const key = `${a.sig}||${b.sig}`;
-        let result = clashCache.get(key);
-        if (!result) {
-          // At the kernel's mesh chord, as model_check {interference} and pose_animate read the same pair: faces that
-          // touch in the solids (an axle in a hole of its size) overlap up to that much in their meshes.
-          result = engine.interference({ positions: a.positions, pose: a.pose }, { positions: b.positions, pose: b.pose }, { toleranceMm: tol });
-          clashCache.set(key, result);
-        }
-        if (result.verdict !== "crossing" && !result.nested) continue;
-        const exact = measured.get(key);
-        // The kernel's answer wins over the mesh's: a sliver under D11's threshold is a touch, so no clash.
-        if (typeof exact === "number" && engine.exactVerdict(exact, [engine.meshVolume(a.positions), engine.meshVolume(b.positions)]) === "touch") continue;
-        const volume = typeof exact === "number" ? `: ${exact.toFixed(1)} mm³` : "";
-        const kind = result.verdict === "crossing" ? "crossing" : "nested";
-        const line = kind === "crossing" ? `${a.obj.name} crosses ${b.obj.name}${volume}` : `${a.obj.name} and ${b.obj.name}: one sits inside the other${volume}`;
-        out.push({ a: a.obj.id, b: b.obj.id, kind, key, line, ...(typeof exact === "number" ? { volumeMm3: exact } : {}), ...(typeof exact === "string" ? { unmeasured: exact } : {}) });
-      }
-    }
-  }
-  clashList = { signature, rows: out };
-  return out;
-}
-
-/**
- * --- Assemblies M7 (D5, on request). The kernel's common volume for every clash not yet measured, one at a time, then
- * the list and the tint again. A pair whose meshes or poses changed since is measured afresh next time.
- */
-export async function measureClashes(volume: (a: string, b: string, springs: ReadonlyMap<string, MeshOverride>) => Promise<number | string>) {
-  if (measured.size > 512) {
-    measured.clear();
-    clashList = undefined;
-  }
-  const overrides = currentOverrides() ?? new Map<string, MeshOverride>();
-  for (const clash of assemblyClashes(overrides)) {
-    if (measured.has(clash.key)) continue;
-    measured.set(clash.key, await volume(clash.a, clash.b, overrides));
-    clashList = undefined;
-  }
-  syncAssemblyView();
-  refreshObjectList();
 }
 
 /** View state: Prepare draws the assembled poses instead of the print layout. Not saved, not in the undo stack. */

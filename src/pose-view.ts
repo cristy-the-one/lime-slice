@@ -3,7 +3,7 @@
  * Model draws its open solid: one shaded, opaque material with outline edges. Unlike Model's grey context, no part here
  * turns transparent unless it is glass (`PlateObject.glass`): a glass part is drawn see-through, faint and cool, with its
  * outline kept, so a design of many parts stays readable. The selected part is drawn in the pose colour, the rest
- * of its chain in the quieter chain colour, and parts that cross in amber, as the Assembly view tints them.
+ * of its chain in the quieter chain colour. Collision review outlines just the inspected pair.
  *
  * The view draws and picks. It changes nothing: what a click selects is the app's call (`src/app/pose.ts`).
  */
@@ -26,7 +26,7 @@ import { lookOf, type PoseLook, type PoseLooks } from "./pose-look";
 import { grabDegrees } from "./viewport-grab";
 import { isCreased, isShaded, onShading, plateGeometry, shadeGeometry } from "./plate-shading-carry";
 import type { Screen } from "./place-snap";
-import { hoverDrawer, mountHover } from "./hover";
+import { hoverDrawer, mountHover, type HoverHit } from "./hover";
 import { bearingCageMatrix, cachedBearingParts, elementGeometryKey, writeBearingElementMatrices, type PoseBearingDraw } from "./bearing-rig";
 
 export type PoseCamera = "top" | "front" | "iso";
@@ -39,8 +39,7 @@ export interface PoseScene extends PoseLooks {
   colors?: ReadonlyMap<string, string>;
   /**
    * Each part's own display colour (`PlateObject.color`, docs/plan-kicad-parts.md D4), `#rrggbb`. A part with one is
-   * drawn in it, under a frame's colour; selected or in the chain it keeps its colour, tinted toward that look. A clash
-   * is drawn as a clash.
+   * drawn in it, under a frame's colour; selected or in the chain it keeps its colour, tinted toward that look.
    */
   partColors?: ReadonlyMap<string, string>;
   /** An animation's background, #rrggbb. It replaces the stage colour and hides the bed, so the colour is the whole backdrop. */
@@ -108,6 +107,7 @@ export interface PoseHit { point: [number, number, number]; ray: { origin: [numb
 
 export interface PoseView {
   setScene(scene: PoseScene): void;
+  outlinePair(pair: readonly [string, string] | null): void;
   setBed(x: number, y: number, z: number): void;
   setTheme(): void;
   setCamera(preset: PoseCamera): void;
@@ -178,7 +178,6 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     part: solid(colors.context),
     selected: solid(colors.pose, 0.12),
     chain: solid(colors.poseChain, 0.06),
-    clash: solid(colors.amber, 0.25),
   };
   /** A part's look as glass: its colour toward a cool tint, see-through, and no depth written so what is behind shows. */
   const paintGlass = (material: THREE.MeshStandardMaterial, color: string) => {
@@ -197,14 +196,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     part: glassOf(colors.context),
     selected: glassOf(colors.pose, 0.12),
     chain: glassOf(colors.poseChain, 0.06),
-    clash: glassOf(colors.amber, 0.25),
   };
   const animationMaterials = new Map<string, THREE.MeshStandardMaterial>();
   const animationGlass = new Map<string, THREE.MeshStandardMaterial>();
   /** A part's own colour in a look: plain, or tinted toward the selection or the chain so the look still reads. */
-  const OWN_TINT: Record<Exclude<PoseLook, "clash">, { mix: number; emissive: number }> = { part: { mix: 0, emissive: 0 }, selected: { mix: 0.3, emissive: 0.12 }, chain: { mix: 0.18, emissive: 0.06 } };
-  const ownMaterials = new Map<string, { material: THREE.MeshStandardMaterial; color: string; look: Exclude<PoseLook, "clash">; glass: boolean }>();
-  const paintOwn = (entry: { material: THREE.MeshStandardMaterial; color: string; look: Exclude<PoseLook, "clash">; glass: boolean }) => {
+  const OWN_TINT: Record<PoseLook, { mix: number; emissive: number }> = { part: { mix: 0, emissive: 0 }, selected: { mix: 0.3, emissive: 0.12 }, chain: { mix: 0.18, emissive: 0.06 } };
+  const ownMaterials = new Map<string, { material: THREE.MeshStandardMaterial; color: string; look: PoseLook; glass: boolean }>();
+  const paintOwn = (entry: { material: THREE.MeshStandardMaterial; color: string; look: PoseLook; glass: boolean }) => {
     const toward = entry.look === "selected" ? colors.pose : entry.look === "chain" ? colors.poseChain : entry.color;
     const tinted = new THREE.Color(hexToThree(entry.color)).lerp(new THREE.Color(hexToThree(toward)), OWN_TINT[entry.look].mix);
     const hex = `#${tinted.getHexString()}`;
@@ -215,7 +213,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     }
     entry.material.emissiveIntensity = OWN_TINT[entry.look].emissive;
   };
-  const ownMaterial = (color: string, look: Exclude<PoseLook, "clash">, glass: boolean): THREE.MeshStandardMaterial => {
+  const ownMaterial = (color: string, look: PoseLook, glass: boolean): THREE.MeshStandardMaterial => {
     const key = `${color}|${look}|${glass ? "g" : "o"}`;
     let entry = ownMaterials.get(key);
     if (!entry) {
@@ -444,7 +442,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
         let custom = held.get(color);
         if (!custom) { custom = glass ? glassOf(color) : solid(color); held.set(color, custom); }
         material = custom;
-      } else if (own && look !== "clash") {
+      } else if (own) {
         material = ownMaterial(own, look, glass);
         drawnOwn.push(`${part.id}:${own}`);
       }
@@ -465,7 +463,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
 
         if (partsMesh.cage) {
           const cageEntry = bearingGeomOf(partsMesh.cage, false);
-          const cageMat = look === "clash" || look === "selected" ? material : glass ? cageGlassMaterial : cageMaterial;
+          const cageMat = look === "selected" ? material : glass ? cageGlassMaterial : cageMaterial;
           const cageMesh = new THREE.Mesh(cageEntry.geometry, cageMat);
           if (glass) cageMesh.renderOrder = 2;
           const cm = bearingCageMatrix(part.matrix, bDraw.params.phase, bDraw.cageAngleDeg);
@@ -475,14 +473,14 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
           group.add(cageMesh);
         }
 
-        const eKey = `${elementGeometryKey(bDraw.params)}:${glass ? "g" : "o"}:${look === "clash" ? "c" : "n"}`;
+        const eKey = `${elementGeometryKey(bDraw.params)}:${glass ? "g" : "o"}`;
         let bucket = elemBuckets.get(eKey);
         if (!bucket) {
           bucket = {
             key: eKey,
             elementPos: partsMesh.element,
             glass,
-            material: look === "clash" ? material : glass ? ballGlassMaterial : ballMaterial,
+            material: glass ? ballGlassMaterial : ballMaterial,
             total: 0,
             items: [],
           };
@@ -748,6 +746,13 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
       renderer.render(scene, camera);
       selection.paint(renderer, camera);
       outline.paint(renderer, camera);
+      if (pairOutline && pair.length) {
+        for (const hit of pair) {
+          pairOutline.show(hit);
+          pairOutline.paint(renderer, camera);
+        }
+        canvas.dataset.collisionPair ??= pair.map((hit) => hit.id).join(" ");
+      }
       // For a test: where the camera stands, to a tenth of a millimetre, so a select can be shown to leave it alone.
       const eye = camera.position, look = controls.target;
       const where = `${[eye.x, eye.y, eye.z].map((value) => value.toFixed(1)).join(",")};${[look.x, look.y, look.z].map((value) => value.toFixed(1)).join(",")}`;
@@ -1230,6 +1235,26 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     pickCb?.(id, hit ? { point: hit.point.toArray() as [number, number, number], ray: { origin: raycaster.ray.origin.toArray() as [number, number, number], direction: raycaster.ray.direction.toArray() as [number, number, number] }, shift: ev.shiftKey, triangle } : undefined);
   });
 
+  // Reuse a single mask, painting each contour separately so a nested part still has an outline.
+  let pairOutline: import("./hover-outline").HoverOutline | undefined;
+  let pair: HoverHit[] = [];
+  function outlinePair(ids: readonly [string, string] | null) {
+    pair = [];
+    delete canvas.dataset.collisionPair;
+    for (const id of ids ?? []) {
+      const part = sceneParts.find((p) => p.id === id);
+      const matrixWorld = partMatrixWorld.get(id);
+      if (part && matrixWorld) pair.push({ id, positions: part.positions, matrixWorld });
+    }
+    if (pair.length && !pairOutline) {
+      void import("./hover-outline").then(({ createHoverOutline }) => {
+        pairOutline ??= createHoverOutline(scene, canvas, colors.amber);
+        kick();
+      });
+    }
+    kick();
+  }
+
   /** The part under the pointer that a click would select, but for the selected one: its outline is drawn over everything. */
   // Keep the selected silhouette distinct from yellow hover and coral part shading.
   // Playback passes a null selection and offscreen captures never run these passes.
@@ -1260,11 +1285,10 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     paint(materials.part, colors.context);
     paint(materials.selected, colors.pose);
     paint(materials.chain, colors.poseChain);
-    paint(materials.clash, colors.amber);
     paintGlass(glassMaterials.part, colors.context);
     paintGlass(glassMaterials.selected, colors.pose);
     paintGlass(glassMaterials.chain, colors.poseChain);
-    paintGlass(glassMaterials.clash, colors.amber);
+    pairOutline?.setColor(colors.amber);
     for (const entry of ownMaterials.values()) paintOwn(entry);
     outline.recolor();
     slideMaterial.color.setHex(hexToThree(slideHot ? colors.gizmoHot : colors.pose));
@@ -1277,6 +1301,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
 
   return {
     setScene,
+    outlinePair,
     setBed(x, y, z) {
       bedRef.setSize(x, y, z);
       kick();
