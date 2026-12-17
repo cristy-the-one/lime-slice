@@ -348,7 +348,8 @@ test("a 2 mm primitive still has every handle on its own spot, and its Width X k
   for (const id of ["modelDx", "modelDy", "modelDz"]) await setField(page, id, "2");
   await expect.poll(async () => (await ghost(page)).size[0]).toBeCloseTo(2, 1);
   const parked = (await page.locator("#model").getAttribute("data-gizmo-at")) != null;
-  if (parked) expect(await minGripGap(page)).toBeGreaterThanOrEqual(14);
+  // On the ghost or docked, no two grips meet: on a tiny ghost the size knobs step out past the arrows.
+  expect(await minGripGap(page)).toBeGreaterThanOrEqual(14);
 
   const start = await grip(page, "size-0");
   const centre = parked ? await dock(page) : await (async () => {
@@ -369,10 +370,37 @@ test("a 2 mm primitive still has every handle on its own spot, and its Width X k
   await page.locator(`#modelPrim [data-kind="cylinder"]`).click();
   for (const id of ["modelRadius", "modelHeight"]) await setField(page, id, "1");
   await expect.poll(async () => Object.keys(await grips(page))).toContain("height");
-  if ((await page.locator("#model").getAttribute("data-gizmo-at")) != null) expect(await minGripGap(page)).toBeGreaterThanOrEqual(14);
+  expect(await minGripGap(page)).toBeGreaterThanOrEqual(14);
   await page.locator(`#modelPrim [data-kind="sphere"]`).click();
   await expect.poll(async () => Object.keys(await grips(page))).not.toContain("height");
-  if ((await page.locator("#model").getAttribute("data-gizmo-at")) != null) expect(await minGripGap(page)).toBeGreaterThanOrEqual(14);
+  expect(await minGripGap(page)).toBeGreaterThanOrEqual(14);
+});
+
+test("a boolean ghost's arrows keep one size on a small and a big ghost, on the ghost, and no two grips meet", async ({ page }) => {
+  await openSolid(page, []);
+  await page.locator("#modelToolBoolean").click();
+  await expect.poll(async () => Object.keys(await grips(page))).toContain("move-x");
+  /** Each move arrow's grip from its seat, the longest on screen (the axis most square to the view), at a ghost size. */
+  const reach = async (mm: string) => {
+    for (const id of ["modelDx", "modelDy", "modelDz"]) await setField(page, id, mm);
+    await expect.poll(async () => (await ghost(page)).size[0]).toBeCloseTo(Number(mm), 1);
+    await page.mouse.move(5, 500);
+    await settled(page);
+    // Handles stay on the ghost, however small: they reach past it, as Prepare's arrows do past a small part.
+    await expect(page.locator("#model")).not.toHaveAttribute("data-gizmo-at", /.+/);
+    expect(await minGripGap(page), `no two grips meet on a ${mm} mm ghost`).toBeGreaterThanOrEqual(14);
+    const at = await grips(page);
+    const from = await seats(page);
+    return Math.max(...["move-x", "move-y", "move-z"].map((id) => Math.hypot(at[id]!.x - from[id]!.x, at[id]!.y - from[id]!.y)));
+  };
+  const small = await reach("2");
+  const big = await reach("30");
+  // One size: the old arrows grew from 28 px to 96 px with the ghost. What is left is perspective, the seat moving.
+  expect(big / small, `${small} px on a 2 mm ghost, ${big} px on a 30 mm one`).toBeGreaterThan(0.8);
+  expect(big / small).toBeLessThan(1.25);
+  // The grip is an arrow head's middle, 0.63 of the arrows' unit (96 px here) at most.
+  expect(small).toBeLessThan(96 * 0.63 + 6);
+  expect(small).toBeGreaterThan(30);
 });
 
 test("hovering a size knob lights that axis, its number, and a dimension", async ({ page }) => {

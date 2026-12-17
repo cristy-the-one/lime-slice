@@ -4,7 +4,7 @@ import type { ActiveDrag, HandlePart } from "./types";
 import { type DragHandle, axisValues, lineParam, moveFine, planeValues, startFine } from "../model-drag";
 import { EDGE_KNOB_ID } from "../interact/edge-drag";
 import { HANDLE_HALO_PX, HANDLE_KNOB_PICK, gizmoRadiusForPixels } from "../gizmo-math";
-import { DOT_RADIUS, KNOB_SIZE, handleSpan } from "./constants";
+import { DOT_RADIUS, KNOB_SIZE, handleSpan, standardArrow } from "./constants";
 import { arrowGeometry, dotGeometry, handleMaterial, haloMaterial, haloMesh, knobGeometry, paintHandle, setHaloTint } from "../gizmo-handle";
 import { aspectTip } from "../handle-emphasis";
 import { hexToThree } from "../theme";
@@ -93,12 +93,12 @@ export function installHandles(ctx: ViewCtx): void {
       shown.push(mesh);
     };
     if (handle.look === "arrow") {
-      const ringed = handle.seat.at === "feature" && handle.seat.unit === "rings";
+      const standard = standardArrow(handle);
       const { from, tip } = handleSpan(handle);
       look(arrowGeometry(from, tip), 0);
-      // Prepare's pick for an arrow inside the rings, else the dock's: each a little longer than its arrow.
-      const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, ringed ? 0.68 : 0.85, 8), hidden);
-      place(pick, yAxis, ringed ? 0.5 : 0.55);
+      // Prepare's pick for a standard arrow, else the dock's: each a little longer than its arrow.
+      const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, standard ? 0.68 : 0.85, 8), hidden);
+      place(pick, yAxis, standard ? 0.5 : 0.55);
       picks.push(pick);
     } else if (handle.look === "knob") {
       look(knobGeometry(KNOB_SIZE), 0);

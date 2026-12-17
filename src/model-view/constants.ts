@@ -24,13 +24,20 @@ export const KNOB_SIZE = 0.13;
 export const DOT_RADIUS = 0.1;
 
 /**
- * Where a handle's shape runs along its axis and how wide it is across, in handle units: an arrow inside the rings is
+ * Whether a handle is Prepare's move arrow, one size on screen: an arrow inside the rings, or on a ghost (Boolean, New
+ * solid). The ghost's own size no longer sizes it (docs/plan-rotation-gizmo.md, rule 5).
+ */
+export function standardArrow(handle: Pick<DragHandle, "look" | "seat">): boolean {
+  return handle.look === "arrow" && ((handle.seat.at === "feature" && handle.seat.unit === "rings") || handle.seat.at === "ghost");
+}
+
+/**
+ * Where a handle's shape runs along its axis and how wide it is across, in handle units: a standard arrow is
  * Prepare's, from 0.2 to 0.78; a docked or feature arrow runs from 0.125 to 0.97; a knob or a point sits at 0.
  */
 export function handleSpan(handle: Pick<DragHandle, "look" | "seat">): { from: number; tip: number; half: number } {
   if (handle.look === "arrow") {
-    const ringed = handle.seat.at === "feature" && handle.seat.unit === "rings";
-    return ringed ? { from: RINGED_ARROW_FROM, tip: RINGED_ARROW_TIP, half: ARROW_HEAD_RADIUS } : { from: 0.125, tip: HANDLE_ARROW_TIP, half: ARROW_HEAD_RADIUS };
+    return standardArrow(handle) ? { from: RINGED_ARROW_FROM, tip: RINGED_ARROW_TIP, half: ARROW_HEAD_RADIUS } : { from: 0.125, tip: HANDLE_ARROW_TIP, half: ARROW_HEAD_RADIUS };
   }
   return { from: 0, tip: 0, half: handle.look === "knob" ? KNOB_SIZE * Math.SQRT1_2 : DOT_RADIUS };
 }
