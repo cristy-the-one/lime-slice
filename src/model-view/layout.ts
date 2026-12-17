@@ -1,7 +1,7 @@
 /** Handle layout: screen boxes, the ghost's bounds, and the size and seat of each grip. */
 import * as THREE from "three";
 import { HANDLE_PX, handleSpan, standardArrow } from "./constants";
-import { type DockSeat, HANDLE_HALO_PX, HANDLE_KNOB_PICK, arrowUnitPx, dockSeat, gizmoRadiusForPixels, segmentDistance } from "../gizmo-math";
+import { type DockSeat, HANDLE_HALO_PX, HANDLE_KNOB_PICK, type PxBox, arrowUnitPx, dockSeat, gizmoRadiusForPixels, segmentBoxDistance, segmentDistance } from "../gizmo-math";
 import { ARROW_HEAD_LENGTH, RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "../gizmo-handle";
 import type { ChipClear } from "../rotation-gizmo";
 import type { DragHandle } from "../model-drag";
@@ -16,6 +16,13 @@ const GRIP_GAP_PX = 16;
 /** How far a size knob on a ghost steps out at a time, and at most, to clear the other handles. */
 const KNOB_STEP_PX = 4;
 const KNOB_STEPS = 60;
+/** How far a box over the view (the phone's readout and its chips) keeps from a handle on the ghost, in pixels. */
+const COVER_GAP_PX = 8;
+/** The boxes over the view that may come near a handle: the readout and its chips, over the view on the phone only. */
+const VIEW_COVERS = ["#modelReadout", "#modelFitWarn", "#modelPaused"];
+
+/** A drawn handle where the layout seated it: its direction and its size in world units. */
+type LaidHandle = { part: ViewCtx["handleParts"][number]; dir: THREE.Vector3; size: number };
 
 export function installLayout(ctx: ViewCtx): void {
   const { INSIDE, body, camera, canvas, context, controls, dockAt, ghosts, scene } = ctx;
@@ -200,27 +207,26 @@ export function installLayout(ctx: ViewCtx): void {
     const needsGhost = ctx.drawnHandles().some((part) => part.handle.seat.at === "ghost");
     const ghostNow = needsGhost ? readGhost(width, height) : null;
     // A ghost smaller than its handles keeps them: they reach past it, as Prepare's arrows reach past a small part.
-    const onGhost = ghostNow != null && ghostNow.hits;
+    const ghostHits = ghostNow != null && ghostNow.hits;
     // A unit of `arrowUnitPx` at the ghost's depth: its arrows and knobs keep one size on screen whatever its size.
-    const ghostSize = onGhost && ghostNow
+    const ghostSize = ghostHits && ghostNow
       ? gizmoRadiusForPixels(-ghostNow.centre.clone().applyMatrix4(camera.matrixWorldInverse).z, camera.fov, height, unitPx, camera.zoom)
       : 0;
     if (ghostNow) canvas.dataset.ghostScreen = ghostNow.screen;
     else delete canvas.dataset.ghostScreen;
-    const wantsDock = ctx.handleParts.some((part) => {
-      const seat = part.handle.seat;
-      return seat.at === "dock" || (seat.at === "ghost" && !onGhost);
-    });
-    let dockSize = 0;
-    if (wantsDock) {
-      if (seated?.width !== width || seated.height !== height) seated = { width, height, seat: dockSeat(width, height, camera.fov, HANDLE_PX) };
-      const { ndcX, ndcY, handlePx } = seated.seat;
-      dockAt.set(ndcX, ndcY, controls.target.clone().project(camera).z).unproject(camera);
-      dockSize = gizmoRadiusForPixels(camera.position.distanceTo(dockAt), camera.fov, height, handlePx, camera.zoom);
-      const mark = canvasPoint(dockAt, width, height);
-      const text = `${Math.round(mark.x)},${Math.round(mark.y)}`;
-      if (canvas.dataset.gizmoAt !== text) canvas.dataset.gizmoAt = text;
-      if (canvas.dataset.dockPx !== String(handlePx)) canvas.dataset.dockPx = String(handlePx);
+    // The rings' grips and their pivot, under their handles' ids, as the other handles publish theirs.
+    const rings = ctx.ringEntries(width, height);
+    let placed = place(ghostHits);
+    if (ghostHits) {
+      clearGhostKnobs(placed.laid, rings.grips, width, height);
+      // A box over the view (the phone's readout and its chips) never covers a handle: where one would come near a
+      // handle on the ghost, the handles take the dock, which keeps clear of those boxes.
+      if (coversGhostHandle(placed.laid, viewCovers(), width, height)) placed = place(false);
+    }
+    const { laid, dock } = placed;
+    if (dock) {
+      if (canvas.dataset.gizmoAt !== dock.at) canvas.dataset.gizmoAt = dock.at;
+      if (canvas.dataset.dockPx !== dock.px) canvas.dataset.dockPx = dock.px;
     } else {
       delete canvas.dataset.gizmoAt;
       delete canvas.dataset.dockPx;
@@ -228,33 +234,6 @@ export function installLayout(ctx: ViewCtx): void {
     const grips: string[] = [];
     const seats: string[] = [];
     const clear: ChipClear[] = [];
-    const laid: { part: (typeof ctx.handleParts)[number]; dir: THREE.Vector3; size: number }[] = [];
-    for (const part of ctx.drawnHandles()) {
-      const seat = part.handle.seat;
-      const dir = new THREE.Vector3(...part.handle.dir).normalize();
-      let size = dockSize;
-      if (seat.at === "ghost" && onGhost && ghostNow) {
-        // On the ghost's centre, or a size knob a constant few pixels out past the face it pulls.
-        const at = seat.role === "face" ? facePoint(ghostNow.centre, dir) : ghostNow.centre.clone();
-        if (seat.role === "face") at.addScaledVector(dir, HANDLE_KNOB_PICK * ghostSize);
-        part.root.position.copy(at);
-        size = ghostSize;
-      } else if (seat.at === "feature") {
-        part.root.position.set(...seat.origin);
-        // Inside the rings, as Prepare's arrows are, sized by the depth the rings are sized by.
-        size = standardArrow(part.handle)
-          ? gizmoRadiusForPixels(-part.root.position.clone().applyMatrix4(camera.matrixWorldInverse).z, camera.fov, height, unitPx, camera.zoom)
-          : gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, HANDLE_PX, camera.zoom);
-      } else {
-        const reach = seat.at === "dock" ? seat.reach : seat.fallback;
-        part.root.position.copy(dockAt).addScaledVector(dir, reach * dockSize);
-      }
-      part.root.scale.setScalar(size);
-      laid.push({ part, dir, size });
-    }
-    // The rings' grips and their pivot, under their handles' ids, as the other handles publish theirs.
-    const rings = ctx.ringEntries(width, height);
-    if (onGhost) clearGhostKnobs(laid, rings.grips, width, height);
     for (const { part, dir, size } of laid) {
       // The outline's width in handle units, from the pixels one unit spans where the handle stands.
       const partPx = size / gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, 1, camera.zoom);
@@ -318,6 +297,52 @@ export function installLayout(ctx: ViewCtx): void {
       delete canvas.dataset.sectionHandle;
       delete canvas.dataset.sectionArrow;
     }
+
+    /**
+     * Seats every drawn handle: those of a ghost on it when `onGhost`, else on the dock. Also where the dock stands
+     * on the canvas and its size, when a handle uses it.
+     */
+    function place(onGhost: boolean): { laid: LaidHandle[]; dock: { at: string; px: string } | null } {
+      const wantsDock = ctx.handleParts.some((part) => {
+        const seat = part.handle.seat;
+        return seat.at === "dock" || (seat.at === "ghost" && !onGhost);
+      });
+      let dockSize = 0;
+      let dock: { at: string; px: string } | null = null;
+      if (wantsDock) {
+        if (seated?.width !== width || seated.height !== height) seated = { width, height, seat: dockSeat(width, height, camera.fov, HANDLE_PX) };
+        const { ndcX, ndcY, handlePx } = seated.seat;
+        dockAt.set(ndcX, ndcY, controls.target.clone().project(camera).z).unproject(camera);
+        dockSize = gizmoRadiusForPixels(camera.position.distanceTo(dockAt), camera.fov, height, handlePx, camera.zoom);
+        const mark = canvasPoint(dockAt, width, height);
+        dock = { at: `${Math.round(mark.x)},${Math.round(mark.y)}`, px: String(handlePx) };
+      }
+      const seatsNow: LaidHandle[] = [];
+      for (const part of ctx.drawnHandles()) {
+        const seat = part.handle.seat;
+        const dir = new THREE.Vector3(...part.handle.dir).normalize();
+        let size = dockSize;
+        if (seat.at === "ghost" && onGhost && ghostNow) {
+          // On the ghost's centre, or a size knob a constant few pixels out past the face it pulls.
+          const at = seat.role === "face" ? facePoint(ghostNow.centre, dir) : ghostNow.centre.clone();
+          if (seat.role === "face") at.addScaledVector(dir, HANDLE_KNOB_PICK * ghostSize);
+          part.root.position.copy(at);
+          size = ghostSize;
+        } else if (seat.at === "feature") {
+          part.root.position.set(...seat.origin);
+          // Inside the rings, as Prepare's arrows are, sized by the depth the rings are sized by.
+          size = standardArrow(part.handle)
+            ? gizmoRadiusForPixels(-part.root.position.clone().applyMatrix4(camera.matrixWorldInverse).z, camera.fov, height, unitPx, camera.zoom)
+            : gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, HANDLE_PX, camera.zoom);
+        } else {
+          const reach = seat.at === "dock" ? seat.reach : seat.fallback;
+          part.root.position.copy(dockAt).addScaledVector(dir, reach * dockSize);
+        }
+        part.root.scale.setScalar(size);
+        seatsNow.push({ part, dir, size });
+      }
+      return { laid: seatsNow, dock };
+    }
   }
 
   /** A handle's shape on screen: its axis from foot to tip, and its half-width with the outline, in canvas pixels. */
@@ -329,11 +354,42 @@ export function installLayout(ctx: ViewCtx): void {
   }
 
   /**
+   * The boxes over the view, in canvas pixels: the readout and its chips where they sit over it (the phone's foot).
+   * Elsewhere they are in the status line, outside the view, and nothing is measured.
+   */
+  function viewCovers(): PxBox[] {
+    const host = canvas.parentElement;
+    if (!host) return [];
+    const nodes = VIEW_COVERS.map((id) => host.querySelector<HTMLElement>(id)).filter((node): node is HTMLElement => node != null);
+    if (!nodes.length) return [];
+    const frame = canvas.getBoundingClientRect();
+    const boxes: PxBox[] = [];
+    for (const node of nodes) {
+      const box = node.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) continue;
+      boxes.push({ left: box.left - frame.left, top: box.top - frame.top, right: box.right - frame.left, bottom: box.bottom - frame.top });
+    }
+    return boxes;
+  }
+
+  /** Whether a box over the view comes within `COVER_GAP_PX` of a handle seated on the ghost. */
+  function coversGhostHandle(laid: LaidHandle[], covers: PxBox[], width: number, height: number): boolean {
+    if (!covers.length) return false;
+    for (const { part, dir, size } of laid) {
+      if (part.handle.seat.at !== "ghost") continue;
+      const partPx = size / gizmoRadiusForPixels(camera.position.distanceTo(part.root.position), camera.fov, height, 1, camera.zoom);
+      const shape = shapeOf(part.handle, part.root.position, dir, size, partPx, width, height);
+      if (covers.some((box) => segmentBoxDistance(shape.a, shape.b, box) < shape.r + COVER_GAP_PX)) return true;
+    }
+    return false;
+  }
+
+  /**
    * A ghost's size knobs at the standard size can land on an arrow or by another grip, on a small ghost most. Each
    * steps out along its own direction until its grip is `GRIP_GAP_PX` from every other grip and clear of every arrow,
    * rather than shrinking: the handles keep one size on screen.
    */
-  function clearGhostKnobs(laid: { part: (typeof ctx.handleParts)[number]; dir: THREE.Vector3; size: number }[], ringGrips: string[], width: number, height: number): void {
+  function clearGhostKnobs(laid: LaidHandle[], ringGrips: string[], width: number, height: number): void {
     const fixed: { x: number; y: number }[] = ringGrips.map((entry) => {
       const [x, y] = entry.slice(entry.lastIndexOf(":") + 1).split(",").map(Number);
       return { x: x!, y: y! };
