@@ -324,14 +324,21 @@ test("Pose seats 608 bearings, Makes the hinge, unwraps across ±180°, Spins a 
   await expect(canvas).toHaveAttribute("data-selected", b1Obj.id);
   await expect(canvas).toHaveAttribute("data-looks", new RegExp(`${b1Obj.id}:selected`));
 
-  // Crossing check: Bearing 608 overlaps Shaft's outer wall slightly or check clash by moving Bearing 608 onto Bearing 608 B
-  // Move Bearing 608 B onto Bearing 608's z=2 via Move tool or check data-looks when overlapping
+  // Move Bearing 608 B onto Bearing 608 and inspect the overlap without changing selection.
   await panel.locator(`[data-object='${b2Obj.id}']`).click();
   await page.locator("[data-pose-tool='move']").click();
   const dzInput = panel.locator("#poseMoveZ");
   await dzInput.fill("2");
   await dzInput.dispatchEvent("change");
-  await expect(canvas).toHaveAttribute("data-looks", new RegExp(`${b1Obj.id}:clash`));
+  const collisions = panel.getByRole("group", { name: "Collisions", exact: true });
+  await collisions.getByRole("button", { name: "Check" }).click();
+  await collisions.getByRole("button", { name: "Review" }).click();
+  const review = page.getByRole("dialog", { name: "Collision review" });
+  const bearings = review.locator(`[data-collision-pair~="${b1Obj.id}"][data-collision-pair~="${b2Obj.id}"]`);
+  await bearings.click();
+  await expect(canvas).toHaveAttribute("data-collision-pair", new RegExp(b1Obj.id));
+  await expect(canvas).toHaveAttribute("data-selected", b2Obj.id);
+  await review.getByRole("button", { name: "Close" }).click();
 
   // 7. Cylindrical roller bearing (NU204): seat on Shaft, verify Cage 0.39× readout, and Turn drag
   await page.locator("[data-pose-tool='joint']").click();

@@ -149,7 +149,7 @@ async function placeFields(page: Page, ids: string[]): Promise<string[]> {
   return out;
 }
 
-test("Pose draws assembled poses and tints crossing parts amber", async ({ page }) => {
+test("reviewing a crossing outlines the pair and keeps both part colours and the selection", async ({ page }) => {
   fs.mkdirSync(shots, { recursive: true });
   const ledge = await cubeAndLedge(page);
   await page.locator("[data-plate-select='part']").click();
@@ -159,12 +159,70 @@ test("Pose draws assembled poses and tints crossing parts amber", async ({ page 
 
   await page.locator("#tabPose").click();
   const pose = page.locator("#pose");
-  await expect(pose).toHaveAttribute("data-looks", new RegExp(`${ledge}:clash`));
-  await expect(pose).toHaveAttribute("data-looks", /part:clash/);
+  const panel = page.locator("#posePanel");
+  for (const [id, colour] of [["part", "#166759"], [ledge, "#de613a"]] as const) {
+    await panel.locator(`[data-object="${id}"]`).click();
+    await panel.locator("[data-pose-colour]").fill(colour);
+    await expect(pose).toHaveAttribute("data-part-colors", new RegExp(`${id}:${colour}`));
+  }
+  const colours = (await pose.getAttribute("data-part-colors"))!;
+  const collisions = page.getByRole("group", { name: "Collisions", exact: true });
+  await collisions.getByRole("button", { name: "Check" }).click();
+  await collisions.getByRole("button", { name: "Review" }).click();
+  const review = page.getByRole("dialog", { name: "Collision review" });
+  const pair = review.locator("[data-collision-pair]");
+  await expect(pair).toHaveAttribute("data-kind", "crossing");
+  await pair.click();
+  await expect(pose).toHaveAttribute("data-collision-pair", `part ${ledge}`);
+  await expect(pose).toHaveAttribute("data-part-colors", colours);
+  await expect(pose).toHaveAttribute("data-selected", ledge);
   const posed = boxes(await pose.getAttribute("data-posed"));
   for (const id of [ledge, "part"]) expect(posed[id]!.length).toBe(6);
   await settled(page);
-  await page.screenshot({ path: path.join(shots, "pose-clash.png") });
+  await page.screenshot({ path: path.join(shots, "pose-review.png") });
+  await page.keyboard.press("Escape");
+  await expect(review).toBeHidden();
+  await expect(pose).not.toHaveAttribute("data-collision-pair", /.+/);
+  await expect(pose).toHaveAttribute("data-part-colors", colours);
+});
+
+test("many collisions scroll inside Review and leave Export and Animations in place", async ({ page }) => {
+  const ledge = await cubeAndLedge(page);
+  await page.locator("[data-plate-select='part']").click();
+  await linkInPose(page, ledge, "part");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  const doc = JSON.parse(fs.readFileSync((await download.path())!).toString("utf8"));
+  const source = doc.objects.find((row: { id: string }) => row.id === ledge);
+  const member = doc.assemblies[0].members.find((row: { object: string }) => row.object === ledge);
+  for (let i = 0; i < 12; i++) {
+    const id = `extra-${i}`;
+    doc.objects.push({ ...source, id, name: `Ledge ${i}`, color: "#166759" });
+    doc.assemblies[0].members.push({ ...member, object: id });
+  }
+  await page.reload();
+  await page.locator("#projectFile").setInputFiles({ name: "many.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
+  await expect(page.locator("[data-assembly-head]")).toContainText("14 parts");
+  await page.locator("#tabPose").click();
+  const collisions = page.getByRole("group", { name: "Collisions", exact: true });
+  await expect(collisions.getByRole("button", { name: "Check" })).toBeVisible();
+  const animations = page.locator("#posePanel").getByRole("heading", { name: "Animations" });
+  await expect(animations).toBeInViewport();
+  const pose = page.locator("#pose");
+  await expect(pose).toHaveAttribute("data-part-colors", /extra-11:#166759/);
+  const colours = (await pose.getAttribute("data-part-colors"))!;
+  await collisions.getByRole("checkbox", { name: "Auto" }).click();
+  await collisions.getByRole("button", { name: "Review" }).click();
+  const pairs = page.getByRole("group", { name: "Collision pairs" });
+  const rows = pairs.getByRole("button");
+  // Fourteen coincident members have 91 unique pairs.
+  await expect(rows).toHaveCount(91);
+  await expect(collisions.getByRole("status")).toHaveText("91 collisions");
+  expect(await pairs.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
+  await rows.last().click();
+  await expect(pose).toHaveAttribute("data-collision-pair", (await rows.last().getAttribute("data-collision-pair"))!);
+  await expect(pose).toHaveAttribute("data-part-colors", colours);
+  await expect(animations).toBeInViewport();
+  await expect(page.locator('[data-pose-action="pose-export"]')).toBeInViewport();
 });
 
 test("Pose with an empty plate says what to do", async ({ page }) => {

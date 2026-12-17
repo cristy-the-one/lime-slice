@@ -74,16 +74,24 @@ test("group two objects, see them assembled, and a lifted part is no overlap the
   await expect(page.locator("[data-assembly-view]")).toHaveCount(0);
   await expect(page.locator("[data-plate-attach]")).toHaveCount(0);
 
-  // M6: both files sit at the origin of model space, so assembled they cross. Pose tints both and says so.
+  // The files cross in model space. Checking is opt-in and does not displace Export.
   await page.locator("#tabPose").click();
-  await expect(page.locator("#pose")).toHaveAttribute("data-looks", new RegExp(`${ledge}:clash`));
-  await expect(page.locator("#pose")).toHaveAttribute("data-looks", /part:clash/);
-  await expect(page.locator("#posePanel #assemblyInterference")).toContainText("crosses");
-  await expect(page.locator("#left #assemblyInterference")).toHaveCount(0);
+  const collisions = page.getByRole("group", { name: "Collisions", exact: true });
+  const auto = collisions.getByRole("checkbox", { name: "Auto" });
+  await expect(auto).not.toBeChecked();
+  await settled(page);
+  const exportTop = () => page.evaluate(() => document.querySelector('[data-pose-action="pose-export"]')!.getBoundingClientRect().top);
+  const top = await exportTop();
+  await collisions.getByRole("button", { name: "Check" }).click();
+  await expect(collisions).toContainText("1 collision");
+  await expect(collisions.getByRole("button", { name: "Review" })).toBeVisible();
+  expect(await exportTop()).toBeCloseTo(top);
+  await auto.click();
+  await expect(auto).toBeChecked();
   await settled(page);
   await page.screenshot({ path: path.join(shots, "assembly-crossing.png") });
   await page.locator("#tabPrepare").click();
-  await expect(page.locator("#left #assemblyInterference")).toHaveCount(0);
+  await expect(collisions).toBeHidden();
 
   // Lift the ledge 20 mm above the cube in the assembly, driven by a parameter: the file is where an MCP client or a
   // later Place would have put it.
@@ -111,8 +119,8 @@ test("group two objects, see them assembled, and a lifted part is no overlap the
   const lifted = await assembledBoxes(page);
   expect(Object.keys(lifted).sort()).toEqual([ledge, "part"].sort());
   expect(lifted[ledge]![2]! - lifted.part![2]!, "the ledge sits 20 mm higher").toBeCloseTo(20, 1);
-  await expect(page.locator("#pose"), "resting on the cube's top is a touch, not a crossing").not.toHaveAttribute("data-looks", /clash/);
-  await expect(page.locator("#posePanel #assemblyInterference")).toHaveCount(0);
+  await expect(auto, "Auto survives reloading the app").toBeChecked();
+  await expect(collisions, "resting on the cube's top is a touch").toContainText("0 collisions");
   await settled(page);
   await page.screenshot({ path: path.join(shots, "assembly-view.png") });
 

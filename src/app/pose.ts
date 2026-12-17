@@ -27,7 +27,8 @@ import type { SpringParams } from "../model-spring.ts";
 import { loadModel } from "./workspaces.ts";
 import { markProjectDirty } from "../project-dirty.ts";
 import type { Vec3 } from "../model-tree.ts";
-import { assembledParts, assemblyClashes, liveAssemblies, measureClashes, setSpringSolver, syncAssemblyView, takeSpringLine, type Clash } from "./assemblies.ts";
+import { assembledParts, liveAssemblies, setSpringSolver, syncAssemblyView, takeSpringLine } from "./assemblies.ts";
+import { createCollisionReview } from "./pose-collision-review.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
 import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, setMoveFrame } from "./pose-move.ts";
@@ -420,8 +421,7 @@ let reachStopped: string | null = null;
 /** Plants are view state on Reach: not saved, and not a history step. Leaving Reach drops them. */
 let plants: Plant[] = [];
 let plantArmed = false;
-let lastClashes = new Set<string>();
-let lastClashRows: Clash[] = [];
+const collisions = createCollisionReview(syncPose, (pair) => view?.outlinePair(pair));
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
 let animationChoice = "";
@@ -1283,6 +1283,10 @@ function mount(): PoseView | null {
   window.addEventListener("keydown", (event) => {
     if (state.stage !== "pose") return;
     if (event.target instanceof Element && event.target.closest("dialog")) return;
+    if (event.key === "Escape" && collisions.close(true)) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Escape" && preparing) cancelPreparation("Animation cancelled.");
     if (event.key === "Escape" && motionRunning) cancelMotion("Run cancelled: nothing changed.");
     else if (event.key === "Escape" && animation) { stopAnimation(); message = ""; syncPose(); }
@@ -1314,6 +1318,7 @@ export function pickPoseView(preset: string): void {
   if (preset === "top" || preset === "front" || preset === "iso") view?.setCamera(preset as PoseCamera);
 }
 export function showPose(): void {
+  collisions.close();
   stopAnimation();
   cancelPreparation();
   const poseView = mount();
@@ -1337,14 +1342,8 @@ export function syncPose(): void {
   for (const line of springState.failed) if (!message.includes(line)) message = [message, line].filter(Boolean).join(" ");
   const placed = assembledParts(bedX, bedY, sceneShift, springState.overrides);
   sceneShift ??= placed.shift;
-  if (!dragging && !animation) {
-    const clashes = assemblies.length ? assemblyClashes(springState.overrides, assemblies) : [];
-    if (clashes !== lastClashRows) {
-      lastClashRows = clashes;
-      lastClashes = new Set(lastClashRows.flatMap((row) => [row.a, row.b]));
-    }
-  }
-  const clashing = lastClashes;
+  if (dragging || animation) collisions.close();
+  else collisions.sync(assemblies, springState.overrides);
   const row = selected();
   const object = row && state.plate.objects.find((part) => part.id === row.member.object);
   let gizmo: PoseGizmo | undefined;
@@ -1484,7 +1483,7 @@ export function syncPose(): void {
     }
   }
   (window as unknown as Record<string, unknown>).__limePoseBearings = debugBearings;
-  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, clashing: frame ? new Set() : clashing, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
+  view.setScene({ parts: shown, ...(keep.size ? { keep } : {}), ...(poseBearings.length ? { bearings: poseBearings } : {}), ...(glass.size ? { glass } : {}), ...(partColors.size ? { partColors } : {}), selectedId: frame ? null : state.plate.selectedId, chain: frame ? new Set() : chain, marks: frame ? [] : marks, ...(frame ? { colors: animation?.swatches ?? frame.colors, ...(animation?.background ? { background: animation.background } : {}) } : {}), ...(!frame && gizmo ? { gizmo } : {}) });
   const empty = document.querySelector<HTMLElement>("#poseEmpty");
   if (empty) empty.hidden = placed.parts.length > 0;
   if (!dragging && !animation) renderPanel();
@@ -1661,24 +1660,7 @@ function fillPanel(panel: HTMLElement): void {
   colourCard(panel);
   if (tool === "move") appendMoveCard(panel);
   if (tool === "reach") plantSection(panel);
-  const clashRows = lastClashRows;
-  if (clashRows.length) {
-    const interference = document.createElement("div");
-    interference.className = "meta warn-text";
-    interference.id = "assemblyInterference";
-    interference.dataset.tip = "Checked at the assembled poses. It never blocks a slice: a press fit is meant to cross.";
-    interference.append(document.createTextNode(`${clashRows.map((row) => (row.unmeasured ? `${row.line} (mesh only: ${row.unmeasured})` : row.line)).join("; ")} `));
-    if (clashRows.some((row) => row.volumeMm3 === undefined && row.unmeasured === undefined)) {
-      const measure = document.createElement("button");
-      measure.className = "btn";
-      measure.type = "button";
-      measure.dataset.assemblyMeasure = "1";
-      measure.dataset.tip = "Ask the kernel for each pair's common volume. Under 0.01 mm³ is a touch.";
-      measure.textContent = "Measure";
-      interference.append(measure);
-    }
-    panel.append(interference);
-  }
+  if (assemblies.some((assembly) => assembly.members.length > 1)) collisions.controls(panel, !!animation);
   // The pose is what an export writes: STEP AP242 assembly, glTF, 3MF, STL, OBJ, or Pose sheet.
   if (assemblies.length) {
     const exports = document.createElement("div"); exports.className = "pose-buttons"; panel.append(exports);
@@ -3002,13 +2984,6 @@ function coupleGears(start: string): void {
 /** The part the last click in the list selected, or null when it was selected already. */
 let listPicked: string | null = null;
 function panelClick(event: Event): void {
-  const measure = (event.target as Element).closest<HTMLButtonElement>("[data-assembly-measure]");
-  if (measure) {
-    measure.disabled = true;
-    measure.textContent = "Measuring…";
-    void measureClashes(async (a, b, springs) => (await loadModel()).commonVolume(a, b, undefined, springs));
-    return;
-  }
   const target = (event.target as Element).closest<HTMLButtonElement>("[data-pose-action]");
   if (!target) return;
   if (target.dataset.poseAction === "colour-clear") {

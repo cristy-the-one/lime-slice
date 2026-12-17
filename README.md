@@ -83,7 +83,9 @@ The escapement was built and run over MCP with `motion_run`. Starting from rest,
 
 ![Animated valve assembly with a spring following the sliding retainer.](docs/screenshots/clip-valve-spring.gif)
 
-**File → Export** writes an assembly as STEP, glTF, 3MF, STL, OBJ or a pose sheet. An interference check lists parts that cross.
+In **Pose**, choose **Collisions → Check** to find overlapping parts. **Review** lists the pairs. Select a pair to outline it in amber while keeping the part colours, or choose **Measure** to check shared volumes. **Auto** repeats the check after edits. It starts off and is remembered on this device. MCP can check interference either way.
+
+**File → Export** writes an assembly as STEP, glTF, 3MF, STL, OBJ or a pose sheet.
 
 ### Plugins and recipes
 
