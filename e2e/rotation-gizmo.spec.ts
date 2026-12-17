@@ -1043,7 +1043,7 @@ test.describe("Prepare arrows and rings on any part size", () => {
     }
   }
 
-  test("arrows keep one size on a small and a big part; a hot arrow keeps its colour", async ({ page }) => {
+  test("arrows keep one size on a small and a big part; over the big one the rings read whole; a hot arrow keeps its colour", async ({ page }) => {
     await cube(page);
     await scaled(page, "35");
     await expect(prepare(page)).toHaveAttribute("data-gizmo-at", "part");
@@ -1060,6 +1060,17 @@ test.describe("Prepare arrows and rings on any part size", () => {
       const length = (at: { foot: [number, number]; tip: [number, number] }) => Math.hypot(at.tip[0] - at.foot[0], at.tip[1] - at.foot[1]);
       expect(length(big[axis]!) / length(small[axis]!), `the ${axis} arrow is one size`).toBeGreaterThan(0.9);
       expect(length(big[axis]!) / length(small[axis]!), `the ${axis} arrow is one size`).toBeLessThan(1.1);
+    }
+    // The part is bigger than the rings: each ring's far arc still shows over it, clearly unlike the part beside it.
+    await expect(layer(page)).toHaveAttribute("data-ring-far", /0:\d/);
+    // Its points are on the page, as the layer's other points are.
+    for (const entry of ((await layer(page).getAttribute("data-ring-far")) ?? "").split(" ")) {
+      const [x, y, out] = entry.slice(2).split(",").map(Number);
+      expect(out, `ring ${entry[0]} has a far arc on the canvas`).not.toBeUndefined();
+      const ring = await rgbAt(page, [x!, y!]);
+      const beside = await rgbAt(page, [x! - Math.cos(out!) * 9, y! - Math.sin(out!) * 9]);
+      const gap = Math.hypot(ring[0] - beside[0], ring[1] - beside[1], ring[2] - beside[2]);
+      expect(gap, `ring ${entry[0]}'s far arc ${ring} over the part ${beside}`).toBeGreaterThan(20);
     }
     // Move and Scale sit on the part too.
     await page.locator('#toolRail .tool[data-tool="scale"]').click();

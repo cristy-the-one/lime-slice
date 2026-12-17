@@ -86,6 +86,9 @@ export interface ChipClear {
   r: number;
 }
 
+/** Whether a test's driver runs the page (Playwright, WebDriver): test-only data is written only then. */
+const DRIVEN = typeof navigator !== "undefined" && navigator.webdriver === true;
+
 /** The glyph chip's radius on screen with its ring, and a margin kept round it; a ring's letter grip's, with its halo. */
 const CHIP_R = 16.5;
 const BADGE_R = 15;
@@ -174,7 +177,13 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
   clearDepth.renderOrder = 9.5;
   clearDepth.frustumCulled = false;
   clearDepth.raycast = () => {};
-  clearDepth.onBeforeRender = (renderer) => renderer.clearDepth();
+  // A clear writes only where the depth mask lets it: the object drawn just before may have left it off (a pick mesh,
+  // an outline, anything with depthWrite false), and then the part's depth stayed and buried the rings inside a part
+  // bigger than they are. The mask is turned on first.
+  clearDepth.onBeforeRender = (renderer) => {
+    renderer.state.buffers.depth.setMask(true);
+    renderer.clearDepth();
+  };
   // A halo of the stage's colour behind each ring: the same torus a pixel wider each side, drawn before the rings and
   // writing no depth, so it shows only round a ring's edge. It fades with its ring's far arc and when the ring mutes.
   const haloMaterials = materials.map(() => new THREE.ShaderMaterial({
@@ -627,6 +636,29 @@ export function rotationGizmo(canvas: HTMLCanvasElement, camera: THREE.Perspecti
     data("ringPoints", rings.map((_, i) => {
       const at = paths[i]![(Math.max(0, anchors[i]!) + 9) % steps]!;
       return `${i}:${(rect.left + at.x).toFixed(1)},${(rect.top + at.y).toFixed(1)}`;
+    }).join(" "));
+    // For a test: a point on each ring's far arc, at least 12 px from the other rings and the grips, and the way out
+    // from the pivot there, where the ring shows over whatever is behind it. Only under a test's driver: it is a few
+    // thousand distances a frame that nothing in the app reads.
+    if (DRIVEN) data("ringFar", rings.map((ring, i) => {
+      let best: { j: number; depth: number } | null = null;
+      for (let j = 0; j < steps; j += 1) {
+        const p = paths[i]![j]!;
+        if (Math.min(p.x, p.y, rect.width - p.x, rect.height - p.y) < 16) continue;
+        let gap = Infinity;
+        for (let k = 0; k < rings.length; k++) if (k !== i) for (const q of paths[k]!) gap = Math.min(gap, Math.hypot(p.x - q.x, p.y - q.y));
+        for (let k = 0; k < rings.length; k++) {
+          const at = paths[k]![anchors[k]!];
+          if (at) gap = Math.min(gap, Math.hypot(p.x - at.x, p.y - at.y) - 6);
+        }
+        if (gap < 12) continue;
+        const depth = circle[j]!.clone().applyQuaternion(ring.quaternion).transformDirection(camera.matrixWorldInverse).z;
+        if (!best || depth < best.depth) best = { j, depth };
+      }
+      if (!best) return `${i}:`;
+      const at = paths[i]![best.j]!;
+      const out = Math.atan2(at.y - py, at.x - px);
+      return `${i}:${(rect.left + at.x).toFixed(1)},${(rect.top + at.y).toFixed(1)},${out.toFixed(3)}`;
     }).join(" "));
     // A panel drawn again since the ring lit has lost the lit field: light the new one.
     if (hotIndex >= 0 && spec.rings[hotIndex]?.field && !litLabel?.isConnected) lightFields();
