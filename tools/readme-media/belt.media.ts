@@ -24,8 +24,10 @@ test("overhang on the IR3 V2 belt", async ({ page }) => {
   await page.locator("#printerChip").evaluate((el) => { (el as HTMLDetailsElement).open = false; });
   await expect(page.locator("#prepare")).toHaveAttribute("data-belt", "1");
   await loadSample(page, "Overhang");
-  await page.getByRole("button", { name: "Turn on supports" }).click();
+  // Auto-slice runs in Preview only, so the banner's button appears after the first slice there.
   await page.locator("#tabPreview").click();
+  await page.getByRole("button", { name: "Turn on supports" }).click();
+  await page.waitForTimeout(2000);
   let last = -1;
   for (let i = 0; i < 120; i += 1) {
     const now = await layers(page);

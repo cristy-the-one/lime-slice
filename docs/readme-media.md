@@ -43,7 +43,7 @@ node --experimental-strip-types --no-warnings tools/readme-media/mcp-media.ts
 npx playwright test -c tools/readme-media/playwright.config.ts
 ```
 
-One spec at a time: `npx playwright test -c tools/readme-media/playwright.config.ts slice.media`. `LIME_PW_PORT` moves the preview server, and `LIME_MEDIA_OUT` writes into another folder, to compare before replacing. Headless Chromium only, one worker.
+One spec at a time: `npx playwright test -c tools/readme-media/playwright.config.ts slice.media`. `LIME_PW_PORT` moves the preview server, and `LIME_MEDIA_OUT` writes into another folder, to compare before replacing. Headless Chromium only, one worker. Auto-slice runs in Preview only, so the specs that show the supports banner open Preview first, wait for the slice, then press "Turn on supports".
 
 The files go straight into `docs/screenshots` (a Playwright run empties `test-results/`). Open every picture and look at a few frames of every clip before committing: no empty view, no half-loaded panel, no error toast. Keep each clip under about 1.5 MB.
 
