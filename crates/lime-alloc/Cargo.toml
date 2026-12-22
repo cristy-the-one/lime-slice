@@ -1,0 +1,16 @@
+[package]
+name = "lime-alloc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The allocator of every program that slices"
+
+[dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+[target.'cfg(all(windows, target_env = "msvc", target_pointer_width = "64"))'.dependencies]
+libmimalloc-sys = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+clipper2c-sys = "0.2"

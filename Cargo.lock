@@ -2778,15 +2778,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "lime-alloc"
+version = "8.5.1"
+dependencies = [
+ "clipper2c-sys",
+ "libmimalloc-sys",
+ "mimalloc",
+]
+
+[[package]]
 name = "lime-mcp-engine"
 version = "8.5.1"
 dependencies = [
  "base64 0.22.1",
+ "lime-alloc",
  "lime-model-load",
  "lime-sim",
  "lime-sim-bridge",
  "lime-slice-core",
- "mimalloc",
  "serde_json",
 ]
 
@@ -2888,10 +2897,10 @@ version = "8.5.1"
 dependencies = [
  "base64 0.22.1",
  "clap",
+ "lime-alloc",
  "lime-model-load",
  "lime-sim-bridge",
  "lime-slice-core",
- "mimalloc",
  "serde_json",
  "tiny_http",
 ]
@@ -2924,11 +2933,11 @@ version = "8.5.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "lime-alloc",
  "lime-model-load",
  "lime-recipe-runner",
  "lime-sim-bridge",
  "lime-slice-core",
- "mimalloc",
  "serde",
  "serde_json",
  "tauri",

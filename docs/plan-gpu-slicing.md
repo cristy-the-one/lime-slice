@@ -312,6 +312,8 @@ Measured the way section 4 was, against the release `serve` with `LIME_INNER_PRO
 
 **Fix.** `mimalloc` is the global allocator of every long-running engine: the desktop app, `lime-slice` (`serve` and the CLI), and the MCP engine library. The slicer core doesn't change, and golden is 60/60 identical.
 
+**The C++ half, added later.** A Rust allocator does not reach C++, so Clipper went on taking every vertex from the Windows heap, and with 24 threads at it a polygon boolean took up to eight times as long as alone. `crates/lime-alloc` holds the allocator now, and on Windows it also gives C++ `new` and `delete` to mimalloc. The belt dragon with tree supports went from 557 to 401 ms a slice in a warm `serve`, its peak working set from 244 to 214 MB, and the G-code did not change.
+
 IR3 V2 belt, medians of three alternating runs. Warm is the section 4 sequence in one process; cold is the same request to a fresh process.
 
 | Edit | Windows heap, warm | Windows heap, cold | warm / cold | mimalloc, warm | mimalloc, cold | warm / cold |

@@ -16,11 +16,11 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 base64 = "0.22"
 getrandom = "0.3"
+lime-alloc = { path = "../crates/lime-alloc" }
 lime-model-load = { path = "../crates/lime-model-load" }
 lime-recipe-runner = { path = "../crates/lime-recipe-runner" }
 lime-sim-bridge = { path = "../crates/lime-sim-bridge", features = ["gpu"] }
 lime-slice-core = { path = "../crates/lime-slice-core" }
-mimalloc = { version = "0.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 tauri = { version = "2", features = ["image-png"] }

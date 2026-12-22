@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use clap::{Parser, Subcommand};
+use lime_alloc as _;
 mod jobs;
 use lime_slice_core::gcode_skeleton;
 
@@ -13,12 +14,6 @@ use lime_slice_core::{
     RigidPose, ScarfSeam, SeamPlacement, SliceRequest, SliceResponse, SliceSettings, StrategyId,
     ZHopMode,
 };
-
-/// The Windows heap slows a long-running `serve` down: after a few slices the
-/// parallel stages spent up to twice as long, at the same CPU time, waiting on
-/// it. mimalloc keeps a warm slice as fast as a cold one.
-#[global_allocator]
-static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[derive(Parser)]
 #[command(name = "lime-slice", about = "Lime Slice FDM slicer")]

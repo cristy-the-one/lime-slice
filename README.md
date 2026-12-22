@@ -290,6 +290,7 @@ Regenerate the checked-in meshes with `python3 tools/gen_samples.py`. Dragon 2.5
 - `crates/lime-model`, `crates/lime-model-occt`, `crates/lime-model-load` — Model mode's Open CASCADE bridge and the loader that finds it at run time
 - `crates/lime-mcp-engine` — the slicer loaded in-process by the MCP server
 - `crates/lime-sim`, `crates/lime-sim-bridge` — the stress solver and its link to the slicer
+- `crates/lime-alloc` — the memory allocator of every program that slices
 - `src-tauri` — Tauri 2 shell over the same core, including the live-bridge listener
 - `src` — TypeScript UI (2D layer canvas, Three.js views, Model, Pose)
 - `mcp` — the MCP server (`mcp/server.ts`) and its tests
