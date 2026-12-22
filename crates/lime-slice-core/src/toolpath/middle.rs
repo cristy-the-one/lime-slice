@@ -377,9 +377,7 @@ impl Web {
                     continue;
                 }
                 let [a, b] = self.mesh.doors[door].cells;
-                let start = if closed {
-                    Some(b)
-                } else if self.next(door, a).is_none() {
+                let start = if closed || self.next(door, a).is_none() {
                     Some(b)
                 } else if self.next(door, b).is_none() {
                     Some(a)

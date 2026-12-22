@@ -488,7 +488,14 @@ struct Demand {
     walls: Vec<Vec<Loop>>,
     /// `born` and `interface` less the wide faces that stand on columns,
     /// where there are any: what is left for the trees.
-    trees: Option<(Vec<Vec<Loop>>, Vec<Vec<Loop>>)>,
+    trees: Option<TreeShare>,
+}
+
+/// What trees hold of a belt's [`Demand`], by layer: the rest of it stands
+/// on columns.
+struct TreeShare {
+    born: Vec<Vec<Loop>>,
+    interface: Vec<Vec<Loop>>,
 }
 
 /// The tree-support walk as it ran. `limbs[k]` is the lineage of `NodeId(k + 1)`.
@@ -703,7 +710,7 @@ impl Supports {
     ) -> Option<Self> {
         let demand = Demand::new(bands, own, solid, paint, opts, watch)?;
         let (born, trees) = match &demand.trees {
-            Some((born, interface)) => (born, interface),
+            Some(share) => (&share.born, &share.interface),
             None => (&demand.born, &demand.interface),
         };
         let (forest, disks) = if opts.style == SupportStyle::Tree {
@@ -1143,17 +1150,16 @@ impl Demand {
             let Some(wide) = wide_faces(&faces, bands, floor) else {
                 return Some(demand);
             };
-            demand.trees = Some(
-                (0..n)
-                    .into_par_iter()
-                    .map(|i| {
-                        (
-                            local_diff(&demand.born[i], &wide[i]),
-                            local_diff(&demand.interface[i], &wide[i]),
-                        )
-                    })
-                    .unzip(),
-            );
+            let (born, interface) = (0..n)
+                .into_par_iter()
+                .map(|i| {
+                    (
+                        local_diff(&demand.born[i], &wide[i]),
+                        local_diff(&demand.interface[i], &wide[i]),
+                    )
+                })
+                .unzip();
+            demand.trees = Some(TreeShare { born, interface });
             aged = aged
                 .par_iter()
                 .zip(&wide)

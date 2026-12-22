@@ -95,13 +95,13 @@ pub(crate) fn plan_region_split(
     let mut wide = Cow::Borrowed(contours);
     if features.variable_width {
         let stack = line_width * (strategy.walls.max(1) as f64 + 0.5);
-        if let Some((thin, rest)) = thin_islands(contours, stack) {
-            for (island, width) in &thin {
+        if let Some(islands) = thin_islands(contours, stack) {
+            for (island, width) in &islands.thin {
                 emit_thin(
                     &mut paths, island, *width, strategy, line_width, seam_hint, features,
                 );
             }
-            wide = Cow::Owned(rest);
+            wide = Cow::Owned(islands.wide);
         }
     }
     let mut current = paths_from_loops(&wide);
@@ -489,25 +489,32 @@ pub(super) fn inradius_until(loops: &[Loop], cap: f64, settled: impl Fn(f64, f64
     lo
 }
 
-/// The islands of `contours` that are nowhere as wide as `stack`, each with
-/// how wide it is at its widest, and the loops of the others. `None` when
-/// every island is wide.
-fn thin_islands(contours: &[Loop], stack: f64) -> Option<(Vec<(Vec<Loop>, f64)>, Vec<Loop>)> {
+/// The islands of a layer, by whether its walls fit into them side by side.
+struct Islands {
+    /// Those they do not fit into, each with how wide it is at its widest.
+    thin: Vec<(Vec<Loop>, f64)>,
+    /// The loops of the others.
+    wide: Vec<Loop>,
+}
+
+/// The islands of `contours`, those nowhere as wide as `stack` among them
+/// thin. `None` when every island is wide.
+fn thin_islands(contours: &[Loop], stack: f64) -> Option<Islands> {
     // An outline without holes that is wider than that on average is wide.
     let plain = |l: &Loop| 2.0 * signed_area(l) >= stack * closed_len(l);
     if contours.iter().all(plain) {
         return None;
     }
-    let (mut thin, mut rest) = (Vec::new(), Vec::new());
+    let (mut thin, mut wide) = (Vec::new(), Vec::new());
     for island in island_loops(contours) {
         if mean_width(&island) < stack && offset_loops(&island, -stack * 0.5).is_empty() {
             let width = 2.0 * inradius(&island, stack * 0.5);
             thin.push((island, width));
         } else {
-            rest.extend(island);
+            wide.extend(island);
         }
     }
-    (!thin.is_empty()).then_some((thin, rest))
+    (!thin.is_empty()).then_some(Islands { thin, wide })
 }
 
 /// The beads of an island `width` across at its widest, side by side: as many

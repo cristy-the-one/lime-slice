@@ -1523,11 +1523,11 @@ mod tests {
         // The belt at 45°, a few mm into the fixtures, so it clips their trunks.
         let floor = FloorPlane::new(1.0, 2.0, 0.0);
         let mut on_belt = fixtures();
-        let options: Vec<SupportOpts> = on_belt.iter().map(|(_, f)| f.2.clone()).collect();
+        let options: Vec<SupportOpts> = on_belt.iter().map(|(_, f)| f.2).collect();
         for (name, step) in [("tabs", 0), ("stepped tabs", 5)] {
             for opts in &options[..3] {
                 let (bands, contours) = tabs(step);
-                on_belt.push((name, (bands, contours, opts.clone())));
+                on_belt.push((name, (bands, contours, *opts)));
             }
         }
         let floored = on_belt

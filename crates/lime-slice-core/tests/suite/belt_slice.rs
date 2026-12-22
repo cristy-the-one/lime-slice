@@ -468,20 +468,26 @@ fn trunk_feet(gcode: &str, angle: f64) -> Vec<f64> {
     const BRIDGE: f64 = 10.0;
     type Cell = (i64, i64);
     type Cells = std::collections::HashSet<Cell>;
+    /// A layer: samples along each trunk bead, and the cells of any support
+    /// and of the part.
+    #[derive(Default)]
+    struct Printed {
+        trunk: Vec<Vec<[f64; 3]>>,
+        support: Cells,
+        part: Cells,
+    }
     let (s, c) = (angle.to_radians().sin(), angle.to_radians().cos());
     let cell = |p: [f64; 3]| {
         let y = p[1] * c - p[2] * s;
         ((p[0] / CELL).floor() as i64, (y / CELL).floor() as i64)
     };
-    // Per layer: samples along each trunk bead, and the cells of any support
-    // and of the part.
-    let mut layers: Vec<(Vec<Vec<[f64; 3]>>, Cells, Cells)> = Vec::new();
+    let mut layers: Vec<Printed> = Vec::new();
     let (mut b, mut u, mut x) = (0.0, 0.0, 0.0);
     let mut kind = "";
     let mut going_on = false;
     for line in gcode.lines() {
         if line.starts_with(";LAYER:") {
-            layers.push(Default::default());
+            layers.push(Printed::default());
             going_on = false;
             continue;
         }
@@ -498,7 +504,7 @@ fn trunk_feet(gcode: &str, angle: f64) -> Vec<f64> {
         x = gcode_word(line, 'X').unwrap_or(x);
         let to = [x, b - u * c, u * s];
         let moved = gcode_word(line, 'X').is_some() || gcode_word(line, 'Y').is_some();
-        let Some((trunk, support, part)) = layers.last_mut() else {
+        let Some(layer) = layers.last_mut() else {
             continue;
         };
         if !moved || gcode_word(line, 'E').is_none() {
@@ -510,19 +516,19 @@ fn trunk_feet(gcode: &str, angle: f64) -> Vec<f64> {
             .hypot(to[2] - from[2]);
         let n = (len / 0.25).ceil();
         if !going_on {
-            trunk.push(Vec::new());
+            layer.trunk.push(Vec::new());
         }
         going_on = kind == "SUPPORT";
         for k in 0..=(n as usize) {
             let t = k as f64 / n.max(1.0);
             let p = [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * t);
             if kind == "SUPPORT" {
-                trunk.last_mut().unwrap().push(p);
+                layer.trunk.last_mut().unwrap().push(p);
             }
             if kind.starts_with("SUPPORT") {
-                support.insert(cell(p));
+                layer.support.insert(cell(p));
             } else {
-                part.insert(cell(p));
+                layer.part.insert(cell(p));
             }
         }
     }
@@ -534,14 +540,14 @@ fn trunk_feet(gcode: &str, angle: f64) -> Vec<f64> {
     let apart = |a: [f64; 3], b: [f64; 3]| {
         (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
     };
-    for (k, (trunk, _, _)) in layers.iter().enumerate() {
-        for bead in trunk {
+    for (k, layer) in layers.iter().enumerate() {
+        for bead in &layer.trunk {
             let held: Vec<bool> = bead
                 .iter()
                 .map(|&p| {
                     let at = cell(p);
-                    k > 0 && near(&layers[k - 1].1, at, 1)
-                        || (1..=k.min(2)).any(|down| near(&layers[k - down].2, at, 3))
+                    k > 0 && near(&layers[k - 1].support, at, 1)
+                        || (1..=k.min(2)).any(|down| near(&layers[k - down].part, at, 3))
                 })
                 .collect();
             let stands = |i: usize| held[i] || bead[i][2] <= ON_BELT;
