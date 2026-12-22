@@ -115,12 +115,8 @@ pub(super) fn build_infill(
             Some(branches) => {
                 // Join only branch ends that meet. A weld across a gap would
                 // be a bead no branch on the layer below holds up.
-                let segs = branches.iter().map(|s| s.to_vec()).collect();
-                chain_ends(
-                    clip_infill(segs, loops),
-                    lightning_pitch(strategy, line_width) * 1.25,
-                    Some(loops),
-                )
+                let segs = branches.segments.iter().map(|s| s.to_vec()).collect();
+                chain_ends(clip_infill(segs, loops), branches.join, Some(loops))
             }
             None => clip_infill(lightning(loops, spacing.max(line_width * 3.0)), loops),
         },

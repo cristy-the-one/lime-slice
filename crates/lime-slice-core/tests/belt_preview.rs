@@ -135,7 +135,8 @@ fn a_belt_preview_patches_until_the_belt_stamp_changes() {
     let cold = slice(json!({}));
     assert!(cold.preview_token.is_none(), "an unkept belt slice has no token");
     assert!(cold.preview_patch.is_none());
-    tilted(&cold.layers[0]);
+    // The first layers are one bead that lies on the belt, all at one height.
+    tilted(&cold.layers[10]);
 
     keep_support_bases(true);
     let first = slice(json!({}));
@@ -181,7 +182,7 @@ fn a_belt_preview_patches_until_the_belt_stamp_changes() {
         );
         assert!(!reply.layers.is_empty(), "{label} sent no preview");
         assert_ne!(reply.preview_token.as_deref(), Some(token.as_str()), "{label}");
-        tilted(&reply.layers[0]);
+        tilted(&reply.layers[10]);
     }
 
     let dir = std::env::temp_dir().join(format!("lime-belt-preview-{}", std::process::id()));

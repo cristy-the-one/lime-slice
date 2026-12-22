@@ -5,8 +5,8 @@ use super::scarf::polyline_len;
 use super::seams::dist2;
 use super::{extrusion, Extrusion, PathKind};
 use crate::poly::{
-    boolean_intersect, in_solid, loop_bounds, offset_loops, point_in_loop, principal_axis,
-    resolve_nonzero, signed_area, Loop,
+    boolean_diff, boolean_intersect, drop_slivers, in_solid, loop_bounds, offset_loops,
+    point_in_loop, principal_axis, resolve_nonzero, signed_area, Loop,
 };
 use crate::strategy::ResolvedStrategy;
 use crate::support::Disk;
@@ -86,7 +86,7 @@ pub fn plan_belt_support(
         return Vec::new();
     }
     let spacing = (line_width / density).clamp(line_width * 1.05, 8.0);
-    let (strips, wide): (Vec<Vec<Loop>>, Vec<Vec<Loop>>) = crate::support::components(region)
+    let (strips, wide): (Vec<Vec<Loop>>, Vec<Vec<Loop>>) = crate::poly::components(region)
         .into_iter()
         .partition(|comp| offset_loops(comp, -spacing * 0.5).is_empty());
     if strips.is_empty() {
@@ -149,7 +149,7 @@ pub fn plan_support_walls(
     let spacing = (line_width / density).clamp(line_width * 1.05, 8.0);
     let speed = crate::strategy::support_speed(strategy, false);
     let mut paths = Vec::new();
-    for comp in crate::support::components(walls) {
+    for comp in crate::poly::components(walls) {
         if !offset_loops(&comp, -(spacing + line_width) * 0.5).is_empty() {
             continue;
         }
@@ -159,59 +159,8 @@ pub fn plan_support_walls(
     paths
 }
 
-/// Ribs across each grid column the slender rule widened on a belt. The
-/// widening runs along the belt, slice Y, so each rib runs that way too, on
-/// the lines `line_width / density` apart that pass through `through`, as
-/// the column's own grid lines do: each rib stands on the one under it as
-/// the column falls and widens toward the belt, and the column's own line
-/// along it ties them. A column too short for any of those lines gets one rib through
-/// its middle. Each rib prints alone: a turn from one to the next would run
-/// along the widening's edge, which moves from layer to layer.
-pub fn plan_support_ribs(
-    widened: &[Loop],
-    strategy: &ResolvedStrategy,
-    line_width: f64,
-    density: f64,
-    through: [f64; 2],
-) -> Vec<Extrusion> {
-    if widened.is_empty() || density <= 0.01 {
-        return Vec::new();
-    }
-    let spacing = (line_width / density).clamp(line_width * 1.05, 8.0);
-    let speed = crate::strategy::support_speed(strategy, false);
-    let mut paths = Vec::new();
-    for comp in crate::support::components(widened) {
-        let Some((min, max)) = loop_bounds(&comp) else {
-            continue;
-        };
-        // The rule widens a belt column along the belt only: ribs run along
-        // slice Y, at X on the grid.
-        let (lo, hi, pin) = (min[0], max[0], through[0]);
-        let first = pin + ((lo + line_width * 0.5 - pin) / spacing).ceil() * spacing;
-        let mut at: Vec<f64> = (0..)
-            .map(|k| first + k as f64 * spacing)
-            .take_while(|&t| t <= hi - line_width * 0.5)
-            .collect();
-        if at.is_empty() {
-            at.push((lo + hi) * 0.5);
-        }
-        let lines: Vec<Vec<[f64; 2]>> = at
-            .into_iter()
-            .map(|t| vec![[t, min[1] - 1.0], [t, max[1] + 1.0]])
-            .collect();
-        for pts in clip_infill(lines, &comp) {
-            if pts.len() >= 2 && polyline_len(&pts) > 0.4 {
-                let mut path = extrusion(PathKind::Support, strategy, pts, line_width);
-                path.speed = speed;
-                paths.push(path);
-            }
-        }
-    }
-    paths
-}
-
 /// The line through a strip's centroid along its major axis, inside it.
-fn strip_spine(comp: &[Loop]) -> Vec<Vec<[f64; 2]>> {
+pub(super) fn strip_spine(comp: &[Loop]) -> Vec<Vec<[f64; 2]>> {
     let (Some((c, angle)), Some((min, max))) = (principal_axis(&comp[0]), loop_bounds(comp)) else {
         return Vec::new();
     };
@@ -226,11 +175,14 @@ fn strip_spine(comp: &[Loop]) -> Vec<Vec<[f64; 2]>> {
 /// Organic branches: thin tips are one loop, thicker trunks are perimeters of the
 /// union of their cross-sections so nearby branches melt into one shape.
 /// `feet` are filled inside their walls; `fill`, when given, limits that
-/// fill to the part of them it covers.
+/// fill to the part of them it covers. A `hollow` trunk is one wall round
+/// nothing: it sets in a third of the time, and for the same plastic it can be
+/// three times as stiff.
 pub fn plan_tree_support(
     disks: &[Disk],
     feet: &[Loop],
     fill: Option<&[Loop]>,
+    hollow: bool,
     strategy: &ResolvedStrategy,
     line_width: f64,
 ) -> Vec<Extrusion> {
@@ -264,24 +216,21 @@ pub fn plan_tree_support(
     let inset = offset_loops(&solid, -line_width * 0.5);
     let walls = if inset.is_empty() { solid } else { inset };
     emit_support_loops(&mut paths, &walls, strategy, line_width, speed);
-    let inner = offset_loops(&walls, -line_width * 0.95);
-    let inner: Vec<Loop> = inner
+    let in_foot = |l: &Loop| {
+        l.iter()
+            .any(|p| feet.iter().any(|f| point_in_loop(f, p[0], p[1])))
+    };
+    let inner: Vec<Loop> = offset_loops(&walls, -line_width * 0.95)
         .into_iter()
         .filter(|l| signed_area(l).abs() >= 0.35 && l.len() >= 3)
+        .filter(|l| !hollow || in_foot(l))
         .collect();
     emit_support_loops(&mut paths, &inner, strategy, line_width, speed);
     // A foot is wider than the trunk it carries, so it is filled: the trunk's
     // own loops then stand on beads, not on the foot's hollow middle.
     let mut fill: Vec<Loop> = match fill {
         Some(zone) => boolean_intersect(&inner, zone),
-        None => inner
-            .iter()
-            .filter(|l| {
-                l.iter()
-                    .any(|p| feet.iter().any(|f| point_in_loop(f, p[0], p[1])))
-            })
-            .cloned()
-            .collect(),
+        None => inner.iter().filter(|l| in_foot(l)).cloned().collect(),
     };
     for _ in 0..16 {
         fill = offset_loops(&fill, -line_width * 0.95);
@@ -292,6 +241,21 @@ pub fn plan_tree_support(
         emit_support_loops(&mut paths, &fill, strategy, line_width, speed);
     }
     paths
+}
+
+/// The columns of `region` round the trunks that pass through them. Two beads
+/// that crossed on one layer left a lump for the head to hit.
+pub fn off_trunks(region: &[Loop], disks: &[Disk], feet: &[Loop]) -> Vec<Loop> {
+    let Some((min, max)) = loop_bounds(region) else {
+        return Vec::new();
+    };
+    let near = |d: &&Disk| (0..2).all(|k| d.xy[k] + d.r > min[k] && d.xy[k] - d.r < max[k]);
+    let mut trunks = feet.to_vec();
+    trunks.extend(disks.iter().filter(near).map(|d| circle_pts(d.xy, d.r.max(0.32))));
+    if trunks.is_empty() {
+        return region.to_vec();
+    }
+    drop_slivers(boolean_diff(region, &resolve_nonzero(trunks)), 0.05)
 }
 
 /// The trunks standing on a flat bed, split from `disks` (the bed layer's)

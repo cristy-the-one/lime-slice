@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use clap::{Parser, Subcommand};
+use lime_alloc as _;
 mod jobs;
 use lime_slice_core::gcode_skeleton;
 
@@ -13,12 +14,6 @@ use lime_slice_core::{
     RigidPose, ScarfSeam, SeamPlacement, SliceRequest, SliceResponse, SliceSettings, StrategyId,
     ZHopMode,
 };
-
-/// The Windows heap slows a long-running `serve` down: after a few slices the
-/// parallel stages spent up to twice as long, at the same CPU time, waiting on
-/// it. mimalloc keeps a warm slice as fast as a cold one.
-#[global_allocator]
-static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[derive(Parser)]
 #[command(name = "lime-slice", about = "Lime Slice FDM slicer")]
@@ -104,7 +99,8 @@ enum Cmd {
         /// Keep a thickening tree branch out of a pocket it cannot leave.
         #[arg(long, default_value_t = false)]
         support_avoidance: bool,
-        /// On a belt, give every tree interface row a tip of its own.
+        /// On a belt, give every tree interface row a tip of its own. A face
+        /// 8 mm or longer stands on a column, which already carries each row.
         #[arg(long, default_value_t = false)]
         support_strict_stacking: bool,
         /// Print every support gently: slower, at a lower acceleration, and
@@ -129,9 +125,8 @@ enum Cmd {
         /// print without support. `0` supports every bridge.
         #[arg(long, default_value_t = 0.0)]
         support_bridge_mm: f64,
-        /// On a belt, hold the thin strips printed as a whole bead: the first
-        /// hair of a flat underside gets a bead of support, and a support
-        /// patch thinner than its line spacing prints a line along it.
+        /// On a belt, also hold the first strip of a flat underside where its
+        /// free edge is shorter than 18 mm. Longer ones are always held.
         #[arg(long)]
         support_belt_hold_thin: bool,
         /// Sparse support shaft height multiplier. `1` keeps the model layer height.
@@ -140,7 +135,8 @@ enum Cmd {
         /// Combine sparse infill every few layers on speed and light efficiency blends.
         #[arg(long, action = clap::ArgAction::Set, default_value_t = true)]
         infill_combine: bool,
-        /// Find skin on slopes so shallow that each layer exposes a strip thinner than the walls.
+        /// Find skin on slopes so shallow that each layer exposes a strip
+        /// thinner than the walls. Always on with `--belt-angle`.
         #[arg(long, default_value_t = false)]
         shallow_skins: bool,
         /// Print solid skin under walls that stand on the interior of the layer below.

@@ -7,14 +7,15 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use super::{
-    components, lean_of, load_factor_of, organic_disks, point_inside, sample_cells,
-    sample_component, section_load, solid_area, stand, tip_radius, union_all, Bounds, CellGrid,
-    CoverageGap, End, Fixed, Forest, Life, Limb, Node, NodeId, Pitch, SupportLayer, SupportStyle,
-    Supports, Walk, COVERAGE_OUTLINE_MM, UNHELD_PIECE_MM2,
+    lean_of, load_factor_of, organic_disks, point_inside, sample_cells, sample_component,
+    section_load, solid_area, stand, tip_radius, union_all, Bounds, CellGrid, CoverageGap, End,
+    Fixed, Forest, Life, Limb, Node, NodeId, Pitch, SupportLayer, SupportStyle, Supports, Walk,
+    COVERAGE_OUTLINE_MM, UNHELD_PIECE_MM2,
 };
 use crate::adaptive::LayerBand;
 use crate::poly::{
-    boolean_diff, boolean_intersect, clip_to_rect, drop_slivers, in_solid, offset_loops, Loop,
+    boolean_diff, boolean_intersect, clip_to_rect, components, drop_slivers, in_solid, offset_loops,
+    Loop,
 };
 
 /// Where a limb is born: the xy of its first knot, at the `z` of its top
@@ -857,6 +858,7 @@ impl Supports {
                     self.opts.floor,
                     super::bridge_of(&self.opts),
                     super::foot_taper(&self.opts),
+                    None,
                     &mut near,
                 );
             }
@@ -1164,12 +1166,18 @@ fn host_within(
             break;
         }
         let walked = bands[start].z - bands[j].z;
-        let at = [xy[0], xy[1] + floor.map_or(0.0, |f| f.fall(walked))];
+        let fallen = floor.map_or(0.0, |f| f.fall(walked));
+        let at = [xy[0], xy[1] + fallen];
         let budget = lean * walked;
+        // On a belt a lean along the fall adds to it: see `Grow::stacked`.
+        let most = fallen.hypot(budget);
         let best = hosts[j]
             .iter()
             .map(|(h, spare)| (dist(at, h.xy), h, spare))
-            .filter(|(d, h, _)| *d <= budget + h.radius * 0.5)
+            .filter(|(d, h, _)| {
+                let slack = h.radius * 0.5;
+                *d <= budget + slack && (floor.is_none() || dist(xy, h.xy) <= most + slack)
+            })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, h, spare)) = best {
             return Some((fall, j, *h, (spare + 1e-9).floor() as u32));
@@ -1349,6 +1357,21 @@ mod tests {
         ]
     }
 
+    /// Nine 6 mm tabs 4 mm apart, each `step` layers over the last. On a
+    /// belt a face 8 mm long stands on a column, so these are what trees
+    /// carry there.
+    fn tabs(step: usize) -> (Vec<LayerBand>, Vec<Vec<Loop>>) {
+        let bands = layers(100);
+        let mut contours = vec![Vec::new(); bands.len()];
+        for k in 0..9 {
+            let (x, y) = ((k % 3) as f64 * 10.0, (k / 3) as f64 * 10.0);
+            for contour in contours.iter_mut().skip(50 + k * step).take(8) {
+                contour.push(rect(x, y, x + 6.0, y + 6.0));
+            }
+        }
+        (bands, contours)
+    }
+
     fn build((bands, contours, opts): &Fixture) -> Supports {
         Supports::build(bands, contours, opts).unwrap()
     }
@@ -1501,7 +1524,15 @@ mod tests {
     fn an_incremental_rebuild_matches_a_full_rebuild_on_a_belt_floor() {
         // The belt at 45°, a few mm into the fixtures, so it clips their trunks.
         let floor = FloorPlane::new(1.0, 2.0, 0.0);
-        let floored = fixtures()
+        let mut on_belt = fixtures();
+        let options: Vec<SupportOpts> = on_belt.iter().map(|(_, f)| f.2).collect();
+        for (name, step) in [("tabs", 0), ("stepped tabs", 5)] {
+            for opts in &options[..3] {
+                let (bands, contours) = tabs(step);
+                on_belt.push((name, (bands, contours, *opts)));
+            }
+        }
+        let floored = on_belt
             .into_iter()
             .map(|(name, (bands, contours, opts))| {
                 let opts = SupportOpts {

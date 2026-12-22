@@ -7,18 +7,22 @@ use crate::support::paint::SeamDisk;
 mod adhesion;
 mod bridges;
 mod combing;
+mod contact;
 mod fill_lines;
 mod fuzzy;
+mod hanging;
 mod infill;
 mod infill_order;
 mod island_order;
 mod layout;
+mod middle;
 mod nearest;
 mod open_order;
 mod outline;
 mod polish;
 mod scarf;
 mod seams;
+mod shorten;
 mod solid_fill;
 mod support_emit;
 mod tour;
@@ -31,6 +35,7 @@ mod walls;
 pub use self::adhesion::*;
 pub use self::bridges::*;
 pub use self::combing::*;
+pub use self::contact::*;
 pub use self::fill_lines::*;
 pub(crate) use self::fuzzy::*;
 pub use self::infill::*;
@@ -38,6 +43,7 @@ pub(crate) use self::island_order::*;
 pub use self::layout::*;
 pub use self::scarf::*;
 use self::seams::*;
+pub(crate) use self::solid_fill::solid_row_angle;
 pub use self::support_emit::*;
 pub(crate) use self::void_fill::*;
 pub use self::walls::*;
@@ -104,6 +110,10 @@ impl PathKind {
         matches!(self, PathKind::Wall | PathKind::Outer | PathKind::Inner)
     }
 
+    pub fn is_support(self) -> bool {
+        matches!(self, PathKind::Support | PathKind::SupportInterface)
+    }
+
     pub fn is_closed(self) -> bool {
         matches!(
             self,
@@ -130,12 +140,23 @@ pub enum ShellBand {
 pub struct Skin {
     pub bottom: Vec<Loop>,
     pub top: Vec<Loop>,
-    /// Short bridges on this layer that print without support, each with
-    /// the direction its rows cross it, radians. A bottom skin island over
-    /// one runs its rows that way, anchor to anchor. Empty unless the
-    /// request bridges without support.
-    pub bridges: Vec<(Vec<Loop>, f64)>,
+    /// Where the bottom skin runs its rows in a way of its own.
+    pub rows: Vec<SkinRows>,
 }
+
+/// The rows of a bottom skin over what this layer covers in one piece with
+/// nothing of the part under it: a short bridge, or a face that lies along the
+/// layers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SkinRows {
+    /// Where they run, their ends on the part round it included.
+    pub region: Vec<Loop>,
+    /// The way they run, radians. A support under them runs its own across.
+    pub angle: f64,
+    /// From row to row, in line widths.
+    pub pitch: f64,
+}
+
 
 impl Skin {
     /// The band a layer with this skin is in, for what still works layer by
@@ -290,6 +311,9 @@ pub struct Extrusion {
     pub scarf_mm: f64,
     /// Set when overhang splitting slowed this span. Scarf stays off those spans.
     pub on_overhang: bool,
+    /// How far past the layer below this span's centreline lies, mm, where
+    /// overhang splitting found it hanging. `0` on every span that is held.
+    pub hang_mm: f64,
     /// Set on a part path the object's speed cap lowers: no range or volume
     /// set its speed. `speed` is planned without the cap.
     pub cap_feed: Option<CapFeed>,
@@ -487,6 +511,7 @@ fn extrusion(
         flow_frac: Vec::new(),
         scarf_mm: 0.0,
         on_overhang: false,
+        hang_mm: 0.0,
         cap_feed: None,
         fit_arcs: false,
         z_hop: 0.0,

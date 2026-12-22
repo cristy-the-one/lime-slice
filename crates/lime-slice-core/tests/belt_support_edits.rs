@@ -41,8 +41,27 @@ fn flat(extra: Value) -> Value {
     req
 }
 
+/// A post with two 6.5 mm tabs side by side. On a belt a face 8 mm long
+/// stands on a column, so small ones are what grows trees there.
+fn tabs_stl() -> String {
+    mesh_of(
+        "tabs",
+        &[
+            ([0.0, 0.0, 0.0], [12.0, 20.0, 24.0]),
+            ([11.0, 2.0, 14.0], [18.5, 8.5, 18.0]),
+            ([11.0, 11.5, 14.0], [18.5, 18.0, 18.0]),
+        ],
+    )
+}
+
 fn belt(extra: Value) -> Value {
-    let mut req = flat(extra);
+    let mut body = json!({
+        "filename": "tabs.stl",
+        "dataB64": base64::engine::general_purpose::STANDARD.encode(tabs_stl()),
+    });
+    let body_map = body.as_object_mut().unwrap();
+    body_map.extend(extra.as_object().unwrap().clone());
+    let mut req = flat(body);
     req["belt"] = json!({
         "angleDeg": ANGLE,
         "axis": "z",
@@ -238,44 +257,16 @@ fn support_mm(reply: &SliceResponse) -> f64 {
         .sum()
 }
 
-/// A tower with an arm reaching up the belt, `[across, along, height]` in mm.
-/// The arm's tip meets the nozzle plane before the tower's foot does, 12 mm
-/// over the belt, so its supports have to grow below the first part layer.
+/// A tower with an arm 12 mm over the belt, reaching out to the end that
+/// prints first: its trees stand on the belt ahead of the tower's foot.
 fn tower_with_arm() -> String {
-    let outline: [[f64; 2]; 8] = [
-        [0.0, 0.0],
-        [10.0, 0.0],
-        [10.0, 12.0],
-        [10.0, 20.0],
-        [0.0, 20.0],
-        [-15.0, 20.0],
-        [-15.0, 12.0],
-        [0.0, 12.0],
-    ];
-    let at = |x: f64, [y, z]: [f64; 2]| [x, -y, z];
-    let mut faces = Vec::new();
-    for k in 0..outline.len() {
-        let (p, q) = (outline[k], outline[(k + 1) % outline.len()]);
-        faces.push([at(0.0, p), at(0.0, q), at(10.0, p)]);
-        faces.push([at(0.0, q), at(10.0, q), at(10.0, p)]);
-    }
-    // The reflex corner sees the whole outline, so a fan from it covers the caps.
-    let hub = outline[7];
-    for k in 0..6 {
-        let (p, q) = (outline[k], outline[k + 1]);
-        faces.push([at(10.0, hub), at(10.0, p), at(10.0, q)]);
-        faces.push([at(0.0, hub), at(0.0, q), at(0.0, p)]);
-    }
-    let mut out = String::from("solid arm\n");
-    for face in faces {
-        out.push_str("facet normal 0 0 0\nouter loop\n");
-        for v in face {
-            out.push_str(&format!("vertex {} {} {}\n", v[0], v[1], v[2]));
-        }
-        out.push_str("endloop\nendfacet\n");
-    }
-    out.push_str("endsolid arm\n");
-    out
+    mesh_of(
+        "arm",
+        &[
+            ([0.0, -12.0, 0.0], [10.0, 0.0, 20.0]),
+            ([1.75, -1.0, 12.0], [8.25, 6.5, 20.0]),
+        ],
+    )
 }
 
 #[test]
@@ -400,12 +391,11 @@ fn a_belt_skeleton_is_in_the_reply_frame_and_its_prunes_apply() {
 
     // The trees on the lowest layer: without them the belt run starts later,
     // and every preview layer is numbered from the new first one. The arm's
-    // tip meets the nozzle plane before its foot does, so its trees go lowest.
+    // trees stand ahead of the tower, so theirs are the lowest.
     let arm = |extra: Value| {
         let mut req = json!({
             "filename": "arm.stl",
             "dataB64": base64::engine::general_purpose::STANDARD.encode(tower_with_arm()),
-            "supportAngle": 60.0,
         });
         req.as_object_mut()
             .unwrap()

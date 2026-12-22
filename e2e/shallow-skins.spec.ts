@@ -38,7 +38,7 @@ async function sliceMatching(page: Page, bodies: SliceBody[], match: (body: Slic
   await expect(slice).toBeEnabled({ timeout: 0 });
 }
 
-test("skin on shallow slopes is off by default and is sent only when on", async ({ page }) => {
+test("skin on shallow slopes is the user's on a flat printer and locked on for a belt", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const bodies = await quiet(page);
   await page.goto("/");
@@ -55,15 +55,24 @@ test("skin on shallow slopes is off by default and is sent only when on", async 
   await box.check();
   await sliceMatching(page, bodies, (body) => body.shallowSkins === true);
 
+  await box.uncheck();
   await choosePrinter(page, "ideaformer-ir3-v2");
+  // A belt always fills shallow slopes: shown on, with the reason, and a click does not turn it off.
+  const row = page.locator("label.setting", { has: box });
   await expect(box).toBeVisible();
   await expect(box).toBeChecked();
-  await sliceMatching(page, bodies, (body) => !!body.belt && body.shallowSkins === true);
+  await expect(box).toHaveAttribute("aria-disabled", "true");
+  await expect(row).toHaveAttribute("data-tip", /^Always on for a belt printer/);
+  await box.click({ force: true });
+  await expect(box).toBeChecked();
   if (process.env.LIME_SHOTS) {
     await box.scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(process.env.LIME_SHOTS, "shallow-skins-setting.png") });
   }
-
-  await box.uncheck();
+  // The request keeps the user's own choice, which the engine overrules on a belt.
   await sliceMatching(page, bodies, (body) => !!body.belt && !("shallowSkins" in body));
+
+  await choosePrinter(page, "lime-220");
+  await expect(box).not.toBeChecked();
+  await expect(box).not.toHaveAttribute("aria-disabled", "true");
 });

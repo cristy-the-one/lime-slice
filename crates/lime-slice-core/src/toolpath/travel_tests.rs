@@ -11,7 +11,7 @@ use super::scarf::scarf_path;
 use super::seams::{aligned_seam, dist2, orient_path, rear_seam};
 use super::support_emit::{circle_pts, plan_tree_support};
 use super::tour::{hilbert_curve, hilbert_d};
-use super::void_fill::{net_area, outside_area, sliver_spine, OverlapIndex};
+use super::void_fill::{net_area, outside_area, OverlapIndex};
 use super::{emit_loops, extrusion, Extrusion, PathKind, TravelIn};
 use crate::poly::{boolean_diff, loop_bounds, signed_area, Loop};
 use crate::strategy::{pure, StrategyId};
@@ -201,13 +201,13 @@ fn a_support_tip_is_a_loop_of_24_sides() {
         r,
         node: crate::support::NodeId(0),
     };
-    let tip = plan_tree_support(&[disk(0.39)], &[], None, &strategy, 0.45);
+    let tip = plan_tree_support(&[disk(0.39)], &[], None, false, &strategy, 0.45);
     assert_eq!(tip.len(), 1);
     assert_eq!(tip[0].points.len(), 25);
     assert_eq!(tip[0].points[0], tip[0].points[24]);
     // A trunk is the outline of its disks pulled in by half a bead, and
     // then a second loop inside it.
-    let trunk = plan_tree_support(&[disk(1.5)], &[], None, &strategy, 0.45);
+    let trunk = plan_tree_support(&[disk(1.5)], &[], None, false, &strategy, 0.45);
     assert_eq!(trunk.len(), 2);
     assert!(trunk.iter().all(|p| p.points.len() == 25));
 }
@@ -759,37 +759,6 @@ fn hilbert_order_keeps_input_order_within_a_cell() {
         .map(|(x, y)| path(PathKind::Sparse, vec![[x, y], [x + 1.0, y]]))
         .collect();
     assert_eq!(hilbert_curve(&paths), [1, 3, 0, 2]);
-}
-
-/// A V-shaped membrane 0.15 mm thick. Tip to heel (3.2 mm) is farther than
-/// tip to tip (2 mm), so splitting at the farthest pair ran the spine from
-/// one tip across the gap between the arms and left the other arm bare.
-#[test]
-fn a_bent_sliver_spine_runs_tip_to_tip_inside_it() {
-    let ring = vec![
-        [-1.0, 0.0],
-        [-0.85, 0.0],
-        [0.0, -2.5],
-        [0.85, 0.0],
-        [1.0, 0.0],
-        [0.0, -3.0],
-    ];
-    let spine = sliver_spine(&ring, 0.2).unwrap();
-    let ends = [spine[0], *spine.last().unwrap()];
-    for tip in [[-0.925, 0.0], [0.925, 0.0]] {
-        assert!(
-            ends.iter().any(|e| dist_mm(*e, tip) < 0.2),
-            "no spine end near {tip:?}: {ends:?}"
-        );
-    }
-    let outline = [ring.clone()];
-    for p in &spine {
-        assert!(
-            crate::poly::point_in_loop(&ring, p[0], p[1])
-                || crate::poly::distance_to_outline(&outline, *p) < 0.05,
-            "spine point {p:?} leaves the sliver"
-        );
-    }
 }
 
 /// The grid nearest-neighbor must print the same sequence as the linear

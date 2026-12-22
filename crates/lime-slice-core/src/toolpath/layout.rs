@@ -1,5 +1,6 @@
 use super::bridges::point_seg_dist;
 use super::combing::{comb_between, Combing};
+use super::hanging::hanging_last;
 use super::infill_order::{order_runs, runs_of, Run};
 use super::island_order::island_loops;
 use super::nearest::dist_mm;
@@ -7,6 +8,7 @@ use super::outline::Outline;
 use super::polish::{approach_dist2, box_dist2, path_bounds, rep_dist2, rep_points};
 use super::scarf::ScarfParams;
 use super::seams::dist2;
+use super::shorten::shorten;
 use super::{Extrusion, PathKind, TravelIn};
 use crate::poly::{offset_loops, Loop};
 use crate::support::Disk;
@@ -76,7 +78,7 @@ impl PartLayout {
         let blocks: Vec<Vec<Extrusion>> = parts.into_iter().filter(|p| !p.is_empty()).collect();
         let gaps = island_gaps(&blocks);
         Self {
-            blocks: blocks.into_iter().map(runs_of).collect(),
+            blocks: blocks.into_iter().map(hanging_last).collect(),
             gaps,
         }
     }
@@ -105,12 +107,16 @@ impl PartLayout {
         let mut cursor = from;
         let tour = island_tour(&self.blocks, &self.gaps, cursor);
         let mut slots: Vec<Option<Vec<Run>>> = self.blocks.into_iter().map(Some).collect();
+        let mut islands = Vec::with_capacity(tour.len());
         for i in tour {
             if let Some(block) = slots[i].take() {
                 cursor = order_block(block, cursor, &mut out, scarf);
+                islands.push(out.len());
             }
         }
-        (out, cursor)
+        let out = shorten(out, &islands, None, None);
+        let end = out.iter().rev().find_map(|p| p.points.last().copied());
+        (out, end.or(from))
     }
 }
 
@@ -147,10 +153,14 @@ pub(super) fn order_block(
         return order_runs(block, cursor, None, out, scarf);
     }
     let nwalls: usize = block[..walls].iter().map(|r| r.paths.len()).sum();
-    let all: Vec<Extrusion> = block.iter().flat_map(|r| r.paths.iter().cloned()).collect();
+    let all: Vec<Extrusion> = block[..walls]
+        .iter()
+        .flat_map(|r| r.paths.iter().cloned())
+        .collect();
+    let rest = block[walls..].to_vec();
     let mut plain = Vec::new();
     let plain_end = order_runs(block, cursor, None, &mut plain, scarf);
-    let (wall_paths, rest_paths) = all.split_at(nwalls);
+    let wall_paths = &all[..nwalls];
     let mut slots: Vec<Option<Extrusion>> = wall_paths.iter().cloned().map(Some).collect();
     let mut left: Vec<Option<Vec<Run>>> = stacks
         .iter()
@@ -173,7 +183,7 @@ pub(super) fn order_block(
             .unwrap();
         at = order_runs(left[next].take().unwrap(), at, None, &mut stacked, scarf);
     }
-    let stacked_end = order_runs(runs_of(rest_paths.to_vec()), at, None, &mut stacked, scarf);
+    let stacked_end = order_runs(rest, at, None, &mut stacked, scarf);
     let wins = walk_seconds(&stacked, cursor) + STACK_WIN_S < walk_seconds(&plain, cursor);
     let (paths, end) = if wins {
         (stacked, stacked_end)
@@ -281,9 +291,10 @@ pub fn order_supports(
     scarf: Option<&ScarfParams>,
 ) -> Option<[f64; 2]> {
     let mut out = Vec::with_capacity(paths.len());
-    let end = order_runs(runs_of(std::mem::take(paths)), from, to, &mut out, scarf);
-    *paths = out;
-    end
+    order_runs(runs_of(std::mem::take(paths)), from, to, &mut out, scarf);
+    *paths = shorten(out, &[], from, to);
+    let end = paths.iter().rev().find_map(|p| p.points.last().copied());
+    end.or(from)
 }
 
 /// The gaps between every pair of islands' walls, for `island_tour`.

@@ -67,6 +67,7 @@ impl Contours {
         let mut skins = skin_regions(
             &bands,
             &contours,
+            settings.line_width,
             wall_stack,
             settings.shallow_skins,
             settings.solid_under_walls,
@@ -335,6 +336,7 @@ impl SupportPlan {
         repaint.dedup();
         let painted = paint(
             cut,
+            self.solid(cut),
             &self.supports,
             &shaft,
             &repaint,
@@ -368,6 +370,7 @@ impl SupportPlan {
         let all: Vec<usize> = (0..cut.bands.len()).collect();
         let paths = paint(
             cut,
+            self.solid(cut),
             &self.supports,
             &shaft,
             &all,

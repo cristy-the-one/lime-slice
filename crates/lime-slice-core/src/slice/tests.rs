@@ -6,7 +6,8 @@ use super::plan::{cut_mesh, height_opts, plan, plan_contours, Plan};
 use super::resolve::resolve;
 use super::skin::{skin_regions, under_walls};
 use super::supports::{
-    print_gently, Gentle, GENTLE_INTERFACE_MM_S, GENTLE_SUPPORT_ACCEL, GENTLE_SUPPORT_MM_S,
+    print_gently, Gentle, Round, SupportPlanner, GENTLE_INTERFACE_MM_S, GENTLE_SUPPORT_ACCEL,
+    GENTLE_SUPPORT_MM_S,
 };
 use super::tours::{guess_tours, part_paths, scarf_params, set_serial_tour_for_test, tour_part};
 use crate::adaptive::{plan_bands, HeightOpts, LayerBand};
@@ -16,7 +17,8 @@ use crate::poly::{boolean_diff, offset_loops, signed_area, Loop};
 use crate::strategy::pure;
 use crate::support::Disk;
 use crate::toolpath::{
-    plan_belt_support, plan_support, plan_tree_support, CapFeed, PartLayout, PathFeatures, Slowdown,
+    plan_belt_support, plan_support, plan_tree_support, BeltLine, CapFeed, PartLayout,
+    PathFeatures, Slowdown,
 };
 use crate::{
     outline_tolerance_mm, slice_configured, slice_request, BlendMode, Job, Mesh, PathKind,
@@ -30,6 +32,49 @@ fn square_loop(x0: f64, y0: f64, side: f64) -> Loop {
         [x0 + side, y0 + side],
         [x0, y0 + side],
     ]
+}
+
+/// Where a slope comes down to the belt, the last row it lies on may just miss
+/// the belt line. It is set down on the belt, as long as it stays clear of the
+/// part there, and was dropped before.
+#[test]
+fn a_row_that_just_misses_the_belt_is_set_down_on_it() {
+    let strategy = resolve(pure(StrategyId::Speed), &SliceSettings::default());
+    let rect = |y0: f64, y1: f64| vec![[0.0, y0], [30.0, y0], [30.0, y1], [0.0, y1]];
+    let clear = 0.375;
+    // The part in the gap over the row ends at 10, and steps on from there.
+    let over = (0..5)
+        .map(|k| vec![rect(0.0, 9.6 + 0.4 * f64::from(k))].into())
+        .collect();
+    let round = Round {
+        layer: 4,
+        over,
+        below: (&[][..]).into(),
+        clear,
+        faces: Vec::new(),
+        under: None,
+    };
+    for (past, laid) in [(-0.2, true), (0.03, true), (0.12, true), (0.22, false)] {
+        let y = 10.0 + clear - past;
+        let planner = SupportPlanner {
+            round: &round,
+            belt: Some(BeltLine {
+                y,
+                rise: 0.2,
+                fall: 0.2,
+                wall: false,
+            }),
+            crossed: false,
+            needles: false,
+        };
+        let region = [rect(10.0 + clear - 0.02, y + 0.225)];
+        let rows = planner.interface(&region, &[], &strategy, 0.45);
+        assert_eq!(!rows.is_empty(), laid, "{past} mm past the belt line");
+        let own = f64::min(10.0 + clear, y);
+        let points = rows.iter().flat_map(|row| &row.points);
+        assert!(points.clone().all(|p| p[1] <= y + 1e-9), "{past}");
+        assert!(!laid || points.clone().any(|p| (p[1] - own).abs() < 0.02));
+    }
 }
 
 #[test]
@@ -67,7 +112,7 @@ fn gentle_supports_slow_and_soften_every_support_path_alike() {
         node: crate::support::NodeId(n),
     };
     let disks = [disk(0.0, 0.4, 0), disk(10.0, 1.2, 1), disk(30.0, 2.5, 2)];
-    let mut paths = plan_tree_support(&disks, &[], None, &strategy, 0.45);
+    let mut paths = plan_tree_support(&disks, &[], None, false, &strategy, 0.45);
     for interface in [false, true] {
         paths.extend(plan_support(
             &[square_loop(50.0, 0.0, 5.0)],
@@ -207,6 +252,10 @@ fn a_belt_anchor_spans_the_feet_plus_five_mm_and_keeps_clear_of_the_part() {
         anchor.spans,
         vec![[5.0, 10.0], [12.0, 19.45], [30.55, 40.0], [41.0, 46.0]]
     );
+    // Walls of the part at 7 and 44 mm: nothing is laid outside them.
+    let taken = merge_spans(vec![[6.0, 8.0], [10.0, 12.0], [40.0, 41.0], [43.0, 45.0]]);
+    let anchor = belt_anchor(3.0, &feet, &taken).unwrap();
+    assert_eq!(anchor.spans, vec![[8.0, 10.0], [12.0, 40.0], [41.0, 43.0]]);
     assert!(belt_anchor(3.0, &[], &[]).is_none());
 }
 
@@ -274,7 +323,7 @@ fn a_hanging_span_over_support_interface_prints_like_a_bridge() {
     };
     let below = vec![vec![square_loop(-1.0, -1.0, 6.0)]];
     let mut paths = vec![span(0.0), span(20.0)];
-    rest_on_support(&mut paths, &below, None);
+    rest_on_support(&mut paths, &below, 0.2, 0.2, None);
     assert!(
         (paths[0].speed - 36.0).abs() < 1e-9,
         "on interface {}",
@@ -287,7 +336,7 @@ fn a_hanging_span_over_support_interface_prints_like_a_bridge() {
     );
     let mut held = vec![span(0.0)];
     held[0].on_overhang = false;
-    rest_on_support(&mut held, &below, None);
+    rest_on_support(&mut held, &below, 0.2, 0.2, None);
     assert!(
         (held[0].speed - 130.0 * 0.32).abs() < 1e-9,
         "a held span is left alone"
@@ -1337,12 +1386,12 @@ fn area(loops: &[Loop]) -> f64 {
 fn shallow_skins_find_the_skin_of_a_slab_that_steps_past_the_walls() {
     let (bands, contours) = sliding_slab(0.52);
     let wall_stack = 0.9;
-    let off = &skin_regions(&bands, &contours, wall_stack, false, false)[0][12];
+    let off = &skin_regions(&bands, &contours, 0.45, wall_stack, false, false)[0][12];
     assert!(
         area(&off.top) < 1e-6 && area(&off.bottom) < 1e-6,
         "without it the slab is all interior"
     );
-    let on = &skin_regions(&bands, &contours, wall_stack, true, false)[0][12];
+    let on = &skin_regions(&bands, &contours, 0.45, wall_stack, true, false)[0][12];
     // Three strips of 0.52 mm or more over each 0.6 mm shell depth.
     let least = 100.0 * 3.0 * 0.52 - 1.0;
     assert!(area(&on.top) >= least, "top {}", area(&on.top));
@@ -1376,8 +1425,8 @@ fn walls_landing_on_interior_get_skin_under_them() {
     let contours: Vec<Vec<Loop>> = (0..n)
         .map(|i| if i < 8 { block.clone() } else { teeth.clone() })
         .collect();
-    let off = &skin_regions(&bands, &contours, 0.9, false, false)[0][4];
-    let on = &skin_regions(&bands, &contours, 0.9, false, true)[0][4];
+    let off = &skin_regions(&bands, &contours, 0.45, 0.9, false, false)[0][4];
+    let on = &skin_regions(&bands, &contours, 0.45, 0.9, false, true)[0][4];
     assert!(area(&off.top) < 1e-6, "today the block is all interior");
     let skin = area(&on.top);
     assert!(skin > 80.0 * 3.0, "1.2 mm under the teeth is skin: {skin}");
@@ -1393,7 +1442,7 @@ fn walls_stepping_in_on_a_slope_stand_on_the_walls_below() {
 #[test]
 fn shallow_skins_leave_a_steep_slope_to_the_walls() {
     let (bands, contours) = sliding_slab(0.1);
-    let on = &skin_regions(&bands, &contours, 0.9, true, false)[0][12];
+    let on = &skin_regions(&bands, &contours, 0.45, 0.9, true, false)[0][12];
     assert!(area(&on.top) < 1e-6 && area(&on.bottom) < 1e-6);
 }
 

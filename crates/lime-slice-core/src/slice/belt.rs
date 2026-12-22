@@ -139,6 +139,9 @@ pub(super) fn prepare_belt(
         // the belt, so either one would walk the part between beads.
         object.settings.z_hop = ZHopMode::Off;
         object.settings.hanging_rows = true;
+        // A slope down to the belt lies nearly along the layers: the walls
+        // alone close a third of its shell.
+        object.settings.shallow_skins = !object.settings.classic;
         object.settings.scarf_seam = ScarfSeam::Off;
         object.settings.skirt = false;
         // Blend would hide the seam wherever the strategy likes. The belt edge
@@ -156,6 +159,7 @@ pub(super) fn prepare_belt(
     }
     settings.z_hop = ZHopMode::Off;
     settings.hanging_rows = true;
+    settings.shallow_skins = !settings.classic;
     settings.scarf_seam = ScarfSeam::Off;
     settings.skirt = false;
     let extra = f64::from(belt.copies - 1) * belt.stride(extent);

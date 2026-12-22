@@ -214,11 +214,10 @@ pub struct SliceRequest {
     /// bridge, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_bridge_mm: Option<f64>,
-    /// On a belt, hold the thin strips the slicer prints as a whole bead: the
-    /// first hair of a flat underside a nozzle plane cuts asks for a bead of
-    /// support, and an interface patch or a grid column thinner than its line
-    /// spacing prints one line along it. Omitted or `false` leaves them as
-    /// before; a flat bed never uses it. Wire name keeps "belt" (see above).
+    /// On a belt, the first strip of a flat underside asks for support even
+    /// where its free edge is shorter than the bridge span. Omitted or `false`
+    /// holds the longer ones only; a flat bed never uses it. Wire name keeps
+    /// "belt" (see above).
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -253,6 +252,7 @@ pub struct SliceRequest {
     /// thinner than the walls: the strips of the shell depth are joined
     /// before the walls are taken off. More solid infill and a longer print.
     /// Left out when off, so a request that does not ask keeps its cache key.
+    /// A belt slice always has it on (`prepare_belt`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shallow_skins: bool,
     /// Solid skin under walls that stand on the interior of the layer below,
@@ -1093,6 +1093,7 @@ impl SliceSettings {
         let time_s = self.min_layer_time_s.filter(|n| *n > 0.0)?;
         Some(crate::gcode::MinLayer {
             time_s,
+            supports_s: time_s,
             floor_mm_s: self
                 .min_layer_speed_mm_s
                 .unwrap_or(crate::gcode::MinLayer::DEFAULT_FLOOR_MM_S),

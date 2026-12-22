@@ -13,6 +13,8 @@ mod adhesion;
 mod arc_fit;
 #[path = "suite/belt_anchors.rs"]
 mod belt_anchors;
+#[path = "suite/belt_contact.rs"]
+mod belt_contact;
 #[path = "suite/belt_slice.rs"]
 mod belt_slice;
 #[path = "suite/bridge_tune.rs"]
@@ -61,6 +63,8 @@ mod pipeline_profile;
 mod plate;
 #[path = "suite/printer_speeds.rs"]
 mod printer_speeds;
+#[path = "suite/profile.rs"]
+mod profile;
 #[path = "suite/region_skin.rs"]
 mod region_skin;
 #[path = "suite/reinforcement.rs"]

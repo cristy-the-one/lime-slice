@@ -1,3 +1,4 @@
+use super::hanging::middle;
 use super::seams::dist2;
 use super::{Extrusion, FanRole, PathKind, Slowdown};
 use crate::poly::{in_solid, Loop};
@@ -80,6 +81,9 @@ pub(super) fn split_overhang(
     }
     if cur.len() >= 2 {
         out.push(paint(&path, cur, cur_class, tune));
+    }
+    for piece in out.iter_mut().filter(|p| p.on_overhang) {
+        piece.hang_mm = outside_dist(middle(&piece.points), lower);
     }
     mark_fan_gaps(&mut out);
     if out.is_empty() {
@@ -204,10 +208,27 @@ pub(super) fn paint(
     path
 }
 
+/// Flow of a bead laid across `gap` onto what holds it, over a bead `width`
+/// by `height`: a round strand as thick as the layer and the gap together. At
+/// the bead's own flow the strand is thinner than the space it is laid in. It
+/// then hangs between the support and its neighbours and closes on neither.
+pub fn strand_flow(width: f64, height: f64, gap: f64) -> f64 {
+    let strand = std::f64::consts::FRAC_PI_4 * (height + gap).powi(2);
+    (strand / (width * height).max(1e-6)).clamp(1.0, STRAND_FLOW_MAX)
+}
+
+/// Past this the strand is wider than its row, however wide the gap.
+const STRAND_FLOW_MAX: f64 = 1.5;
+
 /// An overhang span that rests on support interface instead of the part:
 /// printed like a bridge, never faster than it already was, and with the
-/// bridge flow and fan when the request set them. Its kind stays.
-pub fn rest_on_interface(path: &mut Extrusion, tune: Option<BridgeTune>) {
+/// bridge flow and fan when the request set them. Without a bridge flow the
+/// share of the bead that hangs gets `strand` times its flow. Its kind stays.
+pub fn rest_on_interface(path: &mut Extrusion, strand: f64, tune: Option<BridgeTune>) {
+    if tune.is_none_or(|t| t.flow.is_none()) {
+        let hangs = (path.hang_mm / path.width.max(1e-6) + 0.5).min(1.0);
+        path.flow *= 1.0 + (strand - 1.0) * hangs;
+    }
     let cap = path.cap_feed;
     let feed = cap.map_or(path.speed, |c| c.feed);
     let bridge = Slowdown::Bridge.speed(feed);
@@ -470,7 +491,7 @@ mod bridge_tests {
     #[test]
     fn a_span_on_support_interface_prints_like_a_bridge_but_never_faster() {
         let mut steep = fed_wall(0.28).remove(0);
-        rest_on_interface(&mut steep, None);
+        rest_on_interface(&mut steep, 1.0, None);
         assert!((steep.speed - 36.0).abs() < 1e-9, "speed {}", steep.speed);
         assert_eq!(steep.cap_feed.expect("cap").slow, Slowdown::Bridge);
         assert_eq!(steep.fan, 255);
@@ -481,12 +502,13 @@ mod bridge_tests {
             feed: 62.5,
             slow: Slowdown::Steep,
         });
-        rest_on_interface(&mut slow, None);
+        rest_on_interface(&mut slow, 1.0, None);
         assert!((slow.speed - 20.0).abs() < 1e-9, "speed {}", slow.speed);
         assert_eq!(slow.cap_feed.expect("cap").slow, Slowdown::Steep);
         let mut tuned = fed_wall(0.28).remove(0);
         rest_on_interface(
             &mut tuned,
+            1.4,
             Some(BridgeTune {
                 flow: Some(0.9),
                 speed_mm_s: Some(15.0),
@@ -497,5 +519,21 @@ mod bridge_tests {
         assert!((tuned.speed - 15.0).abs() < 1e-9);
         assert_eq!(tuned.fan, 204);
         assert!(tuned.fan_hold);
+    }
+
+    #[test]
+    fn a_strand_over_a_support_gap_is_as_thick_as_the_gap_and_the_layer() {
+        let flow = strand_flow(0.45, 0.2, 0.2);
+        assert!((flow - 1.396).abs() < 1e-3, "flow {flow}");
+        assert!((strand_flow(0.45, 0.2, 0.0) - 1.0).abs() < 1e-9);
+        assert!((strand_flow(0.45, 0.2, 0.6) - STRAND_FLOW_MAX).abs() < 1e-9);
+        // Its centreline on the edge, half the bead hangs; past it, more.
+        let mut whole = fed_wall(0.4).remove(0);
+        rest_on_interface(&mut whole, flow, None);
+        assert!((whole.flow - flow).abs() < 1e-9, "flow {}", whole.flow);
+        let mut half = fed_wall(0.4).remove(0);
+        half.hang_mm = 0.0;
+        rest_on_interface(&mut half, flow, None);
+        assert!((half.flow - (1.0 + (flow - 1.0) * 0.5)).abs() < 1e-9);
     }
 }

@@ -1,7 +1,7 @@
 use super::parts::ObjectLayer;
 use super::regions::{cut_margin, keep_side, split_rects, widen_rect};
 use super::resolve::{pattern_label, resolve, LayerSparse};
-use super::skin::skin_of;
+use super::skin::{shell_of, skin_of};
 use super::zones::{
     base_tweak, keep_zone, layer_prints, layer_strategy, lightning_fits, pair_sides, zone_tweak,
     zone_walls,
@@ -64,6 +64,7 @@ pub(super) fn object_layer(
         elephants_foot_mm: settings.elephants_foot_compensation_mm,
         infill_nearest_first: settings.classic,
     };
+    let layer = contours;
     // The blend's plan of `region`, with `tweak` over every strategy it
     // prints, and the print speed the note names when the object's cap
     // lowers it.
@@ -95,12 +96,12 @@ pub(super) fn object_layer(
                 let mut low_feat = features.clone();
                 low_feat.skin = skin_of(skins, &tough);
                 (low_feat.lightning, low_feat.hollow_below) = grown(&tough);
-                low_feat.shell = low_feat.skin.shell();
+                low_feat.shell = shell_of(&low_feat.skin, layer, &tough, line_width);
                 low_feat.sparse_bead = low_bead;
                 let mut high_feat = features.clone();
                 high_feat.skin = skin_of(skins, &speed);
                 (high_feat.lightning, high_feat.hollow_below) = grown(&speed);
-                high_feat.shell = high_feat.skin.shell();
+                high_feat.shell = shell_of(&high_feat.skin, layer, &speed, line_width);
                 high_feat.sparse_bead = high_bead;
                 let (low_paths, low_wall, low_infill) =
                     plan_region_split(&low, &tough, line_width, &mut hint, &low_feat);
@@ -120,7 +121,7 @@ pub(super) fn object_layer(
                 let mut feat = features.clone();
                 feat.skin = skin_of(skins, &resolved);
                 (feat.lightning, feat.hollow_below) = grown(&resolved);
-                feat.shell = feat.skin.shell();
+                feat.shell = shell_of(&feat.skin, layer, &resolved, line_width);
                 feat.sparse_bead = low_bead;
                 let (region, region_wall, region_infill) =
                     plan_region_split(contours, &resolved, line_width, &mut hint, &feat);

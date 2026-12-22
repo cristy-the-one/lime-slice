@@ -490,6 +490,20 @@ Print time on the 20°-past coupon, with the setting off: 1,024 s bare, 1,009 s 
 
 So the default `size` is **2 mm**, not the far face's end. The probe adds a sentence when Skin on shallow slopes is on and a wedge reaches past 3 mm. `size: "face"` stays for the owner's print and for a solid part with no hollow roof. Its 29.8 mm reach on the 20° coupon is past the 20 mm `maxMm`, so it is refused unless asked for.
 
+**Update, 2026-12-22: the warning is gone.** The slicer it described has changed. Every belt slice now has skin on shallow slopes, and the rows inside a thick roof lie on ribs (`docs/belt-slicing.md`, "The shell of a slope"). The 20°-past corner was built again and sliced with supports off, on the 45° belt and turned onto a flat bed with the setting on. Unheld part beads in mm, and in brackets how much of that is bridged from rib to rib:
+
+| Wedge at 45° | Belt | Flat bed |
+|---|---:|---:|
+| None | 1,245 | 1,245 |
+| 2 mm | 1,166 | 1,166 |
+| 3 mm | 1,127 | 1,127 |
+| 5 mm | 1,209 (75) | 1,226 |
+| 10 mm | 1,191 (208) | 1,224 |
+| 15 mm | 1,140 (419) | 1,186 |
+| To the face's end, 29.8 mm | 1,082 (766) | 1,157 |
+
+No wedge leaves more hanging than none, so the probe's sentence, the card's line and `transitionSkinWarns` were removed. Compare these numbers only with each other: version 8.5.1 gives 1,252 mm for this bare corner, where the table above has 128. The 2 mm default stays, because it holds the bend for the least material.
+
 **Golden:** 54 of 54 rows are byte-identical to the newest stored run (`bb09342b`). The 6 rows of the company's rear cover were left out of both sides, as in step 1. The slicer is not touched.
 
 **Deviations from sections 4 to 6:**
@@ -511,7 +525,7 @@ So the default `size` is **2 mm**, not the far face's end. The probe adds a sent
 
 **One source of truth.** The defaults, the build direction, the stale check, the reading of the probe's rows and the sentences now live in `src/model-transition.ts`. The card and the MCP both use that file:
 - The MCP's `bakeTransition` takes the angle limit, the 2 mm size and the build direction from it.
-- Its probe sentence and its Skin on shallow slopes check also come from there.
+- Its probe sentence also comes from there.
 - The build direction is still `buildDirection` in `src/belt.ts`, which step 2 locked to the engine.
 
 **Preview.** The card asks the kernel through the same probe call the MCP uses, 300 ms after the last keystroke, or at once after a pick:
@@ -521,7 +535,7 @@ So the default `size` is **2 mm**, not the far face's end. The probe adds a sent
   - the reach along the flatter face and up the steeper one;
   - the volume added.
 - **A refusal.** The kernel's sentence takes the place of the numbers and the ghost, and Apply stays off.
-- **Skin on shallow slopes.** With that setting on and a wedge reaching past 3 mm, the card shows the warning the MCP's probe gives, worded for the app.
+- **Skin on shallow slopes.** With that setting on and a wedge reaching past 3 mm, the card showed the warning the MCP's probe gave. Both were removed on 2026-12-22 (see the coupons in step 2).
 
 **Apply and edit.**
 - **Apply.** It makes one history row: "Print transition (1 edge), 45°, 2 mm", or "(3 edges)" for three.
@@ -568,7 +582,6 @@ So the default `size` is **2 mm**, not the far face's end. The probe adds a sent
 - **Stale means the layers turned, not that the printer's name changed.** Another printer with the same build direction (another 45° belt) leaves the step as it is, because its layers are the same.
 - **Keep lasts for the session.** It is not saved in the project, so reopening the project shows the note again.
 - **Prepare's Re-aim goes through Model.** It needs the modeler, so it opens Model on the object first.
-- **The Skin on shallow slopes warning is worded for the app.** The trigger is the same as the MCP's, but the sentence does not name the MCP's `standsOnNothing` field.
 
 ### As built: step 4
 
@@ -596,7 +609,6 @@ This handles a lip off a wall and a lip over a floor alike: over a floor, the gu
 **The MCP.**
 - `floorMm` defaults to twice the plate machine's nozzle and is sent only with a cut. `case` passes through.
 - The probe sentence names a lip: "Edge 10: a lip 6 mm deep, its underside at 0° to the layers. The gusset runs back into the part at 45° to the layers and 0° to the belt, 3 mm down the build, landing 4.24 mm from the edge and adding 180 mm³."
-- The Skin on shallow slopes warning still reads only corners' reach.
 - **Schema.** One more enum (`case`) and `floorMm` on the op branch, a longer `OP_SUMMARY` line, and one more line in the ops guide. `tools/list` is at about 16,049 tokens, inside the 16,050 budget, so the budget is not raised.
 - **A bug fixed on the way.** `OP_WORDS`, the enum words an op may hold as text, was filled before the partition and transition kinds were added to the schema. `case: "lip"` was then read as an expression and refused as "not a parameter". It is filled again after those kinds are added.
 

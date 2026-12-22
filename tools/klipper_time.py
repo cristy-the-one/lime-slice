@@ -19,6 +19,7 @@ What it models, because each one changes the time:
   * Z limits (the belt on a belt printer): max_z_velocity and max_z_accel scale with the move.
   * Commands that flush the lookahead queue, so the toolhead decelerates to rest: SET_PRESSURE_ADVANCE
     (it re-times step generation), G4, M400, G28, and a heating wait (M109/M190).
+  * G4 waits, by their P (ms) or S (s).
   * M204 S/P/T, SET_VELOCITY_LIMIT VELOCITY/ACCEL/SQUARE_CORNER_VELOCITY/MINIMUM_CRUISE_RATIO/
     ACCEL_TO_DECEL, G2/G3 (split into 1 mm chords, as `gcode_arcs` does), G90/G91, M82/M83, G92.
 
@@ -179,6 +180,10 @@ class Timeline:
         self.offset_t = {}
         self.next_offset = 0
         self.last_layer = None
+
+    def wait(self, seconds):
+        self.t += max(0.0, seconds)
+        self.by_kind["wait"] += max(0.0, seconds)
 
     def process(self, moves):
         for m in moves:
@@ -425,8 +430,12 @@ def run(path, args):
             elif cmd == b"SET_PRESSURE_ADVANCE":
                 if not args.no_pa_flush:
                     flush("SET_PRESSURE_ADVANCE")
-            elif cmd in (b"G4", b"M400"):
-                flush(cmd.decode())
+            elif cmd == b"G4":
+                flush("G4")
+                w = parse_words(code[1:])
+                timeline.wait(w["P"] / 1000.0 if "P" in w else w.get("S", 0.0))
+            elif cmd == b"M400":
+                flush("M400")
             elif cmd == b"G28":
                 flush("G28")
                 for ax in code[1:]:

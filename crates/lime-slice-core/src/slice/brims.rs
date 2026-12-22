@@ -92,13 +92,16 @@ pub(super) fn belt_lines(
                 // The anchor runs through the sparse support and the trees
                 // standing on its line, but not over a dense interface.
                 let mut taken = part(j);
+                let mut feet = feet[j].clone();
                 if let Some(layer) = supports.layers.get(j) {
-                    taken.extend(line_spans(&layer.interface, ys[j]));
+                    let dense = line_spans(&layer.interface, ys[j]);
+                    taken.extend_from_slice(&dense);
+                    feet.extend(dense);
                 }
                 if let Some(Some(brim)) = brims.get(j) {
                     taken.extend(brim.spans.iter().copied());
                 }
-                out[j] = belt_anchor(ys[j], &feet[j], &merge_spans(taken));
+                out[j] = belt_anchor(ys[j], &feet, &merge_spans(taken));
             }
             out
         }
@@ -187,17 +190,20 @@ pub(super) fn belt_anchor_layers(at: &[f64], feet: &[Vec<[f64; 2]>], spacing: f6
 
 /// One belt anchor: the line at `y` from the leftmost support foot on it to
 /// the rightmost, [`BELT_ANCHOR_REACH_MM`] past each, less `taken` (the part
-/// grown by the XY gap, a dense interface, and a brim already there).
+/// grown by the XY gap, a dense interface, and a brim already there). A piece
+/// the part cuts off from every foot, outside a wall, holds nothing and is
+/// left out.
 pub(super) fn belt_anchor(y: f64, feet: &[[f64; 2]], taken: &[[f64; 2]]) -> Option<BeltBrim> {
     let lo = feet.iter().map(|s| s[0]).fold(f64::INFINITY, f64::min);
     let hi = feet.iter().map(|s| s[1]).fold(f64::NEG_INFINITY, f64::max);
     if lo > hi {
         return None;
     }
-    let spans = subtract_spans(
+    let mut spans = subtract_spans(
         &[[lo - BELT_ANCHOR_REACH_MM, hi + BELT_ANCHOR_REACH_MM]],
         taken,
     );
+    spans.retain(|s| feet.iter().any(|f| f[0] <= s[1] && f[1] >= s[0]));
     (!spans.is_empty()).then_some(BeltBrim { y, spans })
 }
 

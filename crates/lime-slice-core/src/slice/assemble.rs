@@ -4,10 +4,11 @@ use super::parts::{CombLayer, Contours, Part, SupportPlan};
 use super::settings::bridge_tune;
 use super::tours::{hop_travels, scarf_params};
 use crate::gcode::{LayerPaths, PrintLayer};
-use crate::poly::{in_solid, Loop};
+use crate::poly::{in_solid, offset_loops, Loop};
+use crate::support::contact_clear;
 use crate::toolpath::{
-    apply_scarf, comb_layer, order_supports, rest_on_interface, retract_off_supports, BridgeTune,
-    Extrusion,
+    apply_scarf, comb_layer, order_supports, rest_on_interface, retract_off_supports, strand_flow,
+    BridgeTune, Extrusion,
 };
 use crate::{BlendMode, SliceSettings, Stage, Watch};
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
@@ -175,7 +176,21 @@ pub(super) fn assemble(
             if !joined.empty {
                 let start = paths.len();
                 paths.extend(part.combed(i));
-                rest_on_support(&mut paths[start..], &joined.below, bridge_tune(settings));
+                // Overhang splitting reads the layer below, so it leaves a
+                // face born whole on its supports to be marked here.
+                if i > 0 && contours[i - 1].is_empty() && !joined.below.is_empty() {
+                    for path in &mut paths[start..] {
+                        path.on_overhang = true;
+                        path.hang_mm = path.width;
+                    }
+                }
+                rest_on_support(
+                    &mut paths[start..],
+                    &joined.below,
+                    bands[i].height,
+                    support_z_gap(settings),
+                    bridge_tune(settings),
+                );
             }
             let lead = lead.min(paths.len());
             if settings.travel_opt {
@@ -333,7 +348,8 @@ pub(super) fn support_z_gap(settings: &SliceSettings) -> f64 {
 }
 
 /// The support interface under layer `i` that its hanging spans rest on:
-/// that of each layer down through the Z gap, one interface layer deep.
+/// that of each layer down through the Z gap, one interface layer deep. It
+/// reaches in to the part's edge, which its rows keep clear of.
 pub(super) fn interface_below(
     cut: &Contours,
     supports: &SupportPlan,
@@ -348,15 +364,21 @@ pub(super) fn interface_below(
         .take_while(|&k| bands[k].z >= reach - bands[k].height * 0.5)
         .filter_map(|k| layers.get(k))
         .filter(|layer| !layer.interface.is_empty())
-        .map(|layer| layer.interface.clone())
+        .map(|layer| {
+            let clear = contact_clear(settings.line_width, support_z_gap(settings));
+            offset_loops(&layer.interface, clear)
+        })
         .collect()
 }
 
 /// Print the part's hanging spans that rest mostly on support interface
-/// like bridges: the interface holds them up no better than air.
+/// like bridges, with the flow that fills the `gap` they are laid over: at the
+/// layer's own flow the interface holds them up no better than air.
 pub(super) fn rest_on_support(
     paths: &mut [Extrusion],
     below: &[Vec<Loop>],
+    height: f64,
+    gap: f64,
     tune: Option<BridgeTune>,
 ) {
     if below.is_empty() {
@@ -373,7 +395,7 @@ pub(super) fn rest_on_support(
             }
         }
         if all > 0.0 && on * 2.0 >= all {
-            rest_on_interface(path, tune);
+            rest_on_interface(path, strand_flow(path.width, height, gap), tune);
         }
     }
 }

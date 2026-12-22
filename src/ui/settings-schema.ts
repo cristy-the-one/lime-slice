@@ -498,7 +498,8 @@ export const CONTROLS: ControlSpec[] = [
     group: "infill",
     tier: "advanced",
     kind: check,
-    tip: "Fills a roof or floor that is nearly flat against the layers with solid skin. Without it, such a slab prints as two thin walls with nothing between them, as on a downward ramp on a belt. More solid infill and a longer print. Off prints today's skin.",
+    rule: "shallowSkins",
+    tip: "Fills a roof or floor that is nearly flat against the layers with solid skin. Without it, such a slab prints as two thin walls with nothing between them. More solid infill and a longer print. Off prints today's skin. A belt printer always has it on.",
     keywords: "solid skin slope ramp hollow roof top bottom belt",
   }),
   bound("solidUnderWalls", {
@@ -564,7 +565,7 @@ export const CONTROLS: ControlSpec[] = [
     tier: "advanced",
     kind: num(0, 120, 1),
     structural: true,
-    tip: "A layer that would print faster than this is slowed down so the plastic can cool before the next one lands on it. Small parts and belt slices have the shortest layers, and on a long part every slowed layer adds up, so it is off (0) until you set it; 3 to 8 s is typical.",
+    tip: "A layer that would print faster than this is slowed down so the plastic can cool before the next one lands on it. Small parts and belt slices have the shortest layers, and on a long part every slowed layer adds up, so it is off (0) until you set it; 3 to 8 s is typical. On a belt printer a layer of supports alone takes at least 1.2 s even at 0.",
     keywords: "cooling slow small layer",
   }),
   bound("minLayerSpeedMmS", {
@@ -685,7 +686,7 @@ export const CONTROLS: ControlSpec[] = [
     set: (s, value) => Object.assign(s, supportModeState(value as SupportMode)),
   },
   { id: "supportPaintTools", label: "Paint supports", group: "supports", tier: "simple", kind: custom, when: (s) => supportModeOf(s) === "paint" },
-  bound("supportStyle", { id: "sstyle", label: "Style", group: "supports", tier: "advanced", kind: select([["grid", "Sparse grid"], ["tree", "Organic tree"]]), parent: "supportMode", when: (s) => s.supports, structural: true, keywords: "tree grid organic" }),
+  bound("supportStyle", { id: "sstyle", label: "Style", group: "supports", tier: "advanced", kind: select([["grid", "Sparse grid"], ["tree", "Organic tree"]]), parent: "supportMode", when: (s) => s.supports, structural: true, tip: "Sparse grid stands a column under every face. Organic tree grows branches that share a few trunks. On a belt printer Organic tree grows them only under small faces, and stands one 8 mm or longer on a column.", keywords: "tree grid organic" }),
   bound("supportAvoidance", { id: "pockets", label: "Avoid pockets", group: "supports", tier: "advanced", kind: check, parent: "sstyle", when: (s) => s.supports && s.supportStyle === "tree", tip: "Keeps a thickening branch out of a gap it cannot leave. Off prints today's trees.", keywords: "pocket avoidance tree" }),
   bound("supportStrictStacking", {
     id: "rowtips",
@@ -696,7 +697,7 @@ export const CONTROLS: ControlSpec[] = [
     parent: "sstyle",
     when: (s) => s.supports && s.supportStyle === "tree",
     rule: "supportStrictStacking",
-    tip: "Gives every row of a tree's interface its own tips on the belt, so a steep sloped roof stands on branches instead of on the row printed before it. Many more branches and a longer print: about 5 % longer on a steep housing. Off prints today's trees.",
+    tip: "Gives every row under a small sloped face its own tips on the belt, which adds branches. A face 8 mm or longer already stands on a column under all its rows, so this changes nothing there.",
     keywords: "strict stacking tip row slope roof belt tree",
   }),
   bound("supportPaintJoin", {
@@ -767,7 +768,7 @@ export const CONTROLS: ControlSpec[] = [
     parent: "supportMode",
     when: (s) => s.supports,
     rule: "supportBeltHoldThin",
-    tip: "Also holds shorter hairline edges and widens slender grid columns. Long free edges (18 mm or more) are checked automatically. Earlier tests saw up to about 30 % more print time on some parts.",
+    tip: "Also holds the thin first strip of a flat underside where its free edge is shorter than 18 mm. Longer edges are always held. Most parts print the same; one with many short edges can take about 12 % longer.",
     keywords: "belt thin hairline edge ledge strip column grid hold first",
   }),
   bound("supportBeltNeedles", {
@@ -783,7 +784,7 @@ export const CONTROLS: ControlSpec[] = [
     keywords: "tree grid straight breakaway needle contact strip ledge",
   }),
   bound("supportHeightMult", { id: "shmult", label: "Shaft height ×", group: "supports", tier: "advanced", kind: num(1, 4, 1), parent: "supportMode", when: (s) => s.supports, keywords: "support column" }),
-  bound("branchAngle", { id: "bangle", label: "Branch angle °", group: "supports", tier: "expert", kind: num(15, 60, 5), parent: "sstyle", when: (s) => s.supports && s.supportStyle === "tree", keywords: "tree" }),
+  bound("branchAngle", { id: "bangle", label: "Branch angle °", group: "supports", tier: "expert", kind: num(15, 60, 5), parent: "sstyle", when: (s) => s.supports && s.supportStyle === "tree", tip: "How far a branch may lean from upright. On a belt printer a branch leans 24° at most, so each layer of it rests on the one before.", keywords: "tree" }),
   bound("tipDiameter", { id: "tipd", label: "Tip diameter mm", group: "supports", tier: "expert", kind: num(0.4, 2, 0.1), parent: "sstyle", when: (s) => s.supports && s.supportStyle === "tree", keywords: "tree" }),
   bound("trunkDiameter", { id: "trunkd", label: "Trunk diameter mm", group: "supports", tier: "expert", kind: num(1.5, 12, 0.2), parent: "sstyle", when: (s) => s.supports && s.supportStyle === "tree", keywords: "tree" }),
   { id: "supportTools", label: "Paint and edit supports", group: "supports", tier: "simple", kind: custom },

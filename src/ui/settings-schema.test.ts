@@ -1,6 +1,6 @@
 import { DEFAULT_PRESET, presetKeys } from "../presets.ts";
 import { CONTROLS, GROUPS, PANEL_GROUPS, STRATEGY_ROWS, UNFIELDED_PRESET_KEYS, controlById, fieldControls, lockedReason, shownAtLevel, strategyCard } from "./settings-schema.ts";
-import { ARCS_OFF_REASON, LOCKABLE, settingsRules } from "../settings-rules.ts";
+import { ARCS_OFF_REASON, LOCKABLE, SHALLOW_SKINS_ON_REASON, settingsRules } from "../settings-rules.ts";
 
 let failed = 0;
 
@@ -129,6 +129,11 @@ check("the Arc fit row is free on a printer that takes arcs", lockedReason(arcRo
 check("a row without a rule is never locked", lockedReason(controlById("travelopt")!, ir3Rules) === undefined);
 check("every control a rule can lock is a check", CONTROLS.filter((spec) => spec.rule && LOCKABLE.has(spec.rule)).every((spec) => spec.kind.type === "check"));
 check("the Arc fit row is lockable", arcRow.rule !== undefined && LOCKABLE.has(arcRow.rule));
+
+// A belt always fills shallow slopes, so its row is locked on there.
+const slopeRow = controlById("shallowskin")!;
+check("the Skin on shallow slopes row on a belt is locked with its reason", lockedReason(slopeRow, ir3Rules) === SHALLOW_SKINS_ON_REASON);
+check("the Skin on shallow slopes row is free on a flat printer", lockedReason(slopeRow, settingsRules({ kind: "cartesian", belt: { raftLayers: 0, maxLengthMm: null }, firmware: "marlin", objects: 1 })) === undefined);
 
 if (failed) {
   console.error(`${failed} failed`);

@@ -134,6 +134,9 @@ pub(crate) struct PlateLayer {
     /// Scales the feed of every extrusion on the layer, down to the minimum-layer
     /// floor. `1` leaves the planned feeds. Set at emit, never by the planner.
     pub slow: f64,
+    /// Seconds the nozzle stands beside the layer once it is printed. Set at
+    /// emit, never by the planner.
+    pub wait: f64,
     /// Pause, filament change, or custom lines emitted after this layer's Z move.
     /// Empty on every planned layer, so a slice that asks for none is unchanged.
     pub actions: Vec<LayerCue>,
@@ -194,6 +197,7 @@ impl PlateLayer {
             runs,
             belt_shift: 0.0,
             slow: 1.0,
+            wait: 0.0,
             actions: Vec::new(),
         }
     }
@@ -335,12 +339,67 @@ pub(crate) struct RetractEmit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MinLayer {
     pub time_s: f64,
+    /// The same for a layer that prints only supports.
+    pub supports_s: f64,
     pub floor_mm_s: f64,
 }
 
 impl MinLayer {
     /// The slowest a slowed layer prints when the request names none.
     pub(crate) const DEFAULT_FLOOR_MM_S: f64 = 15.0;
+
+    /// What the request asks for, and on a belt the time its supports take to
+    /// set. A slope that comes down to the belt starts in the air: its
+    /// supports print alone for as many layers as it is high, a few loops
+    /// each, and laid on beads still soft they bent under the head.
+    fn on(belt: bool, asked: Option<Self>) -> Option<Self> {
+        let asked = asked.filter(|m| m.time_s.is_finite() && m.time_s > 0.0);
+        if !belt {
+            return asked;
+        }
+        let asked = asked.unwrap_or(Self {
+            time_s: 0.0,
+            supports_s: 0.0,
+            floor_mm_s: Self::DEFAULT_FLOOR_MM_S,
+        });
+        Some(Self {
+            supports_s: asked.time_s.max(SUPPORT_LAYER_S),
+            ..asked
+        })
+    }
+
+    /// The least time `layer` takes.
+    fn time(&self, layer: &PlateLayer) -> f64 {
+        if self.supports_s > self.time_s && only_supports(layer) {
+            self.supports_s
+        } else {
+            self.time_s
+        }
+    }
+
+    /// How long the nozzle stands beside `layer` when it is done after
+    /// `took`: supports too small to fill their time at any feed.
+    fn wait(&self, layer: &PlateLayer, took: f64) -> f64 {
+        let short = self.supports_s.min(SUPPORT_LAYER_S) - took;
+        if short > 0.05 && only_supports(layer) {
+            short
+        } else {
+            0.0
+        }
+    }
+}
+
+/// A layer of nothing but supports takes this long on a belt, s. Calculated
+/// for PLA at 205 °C under a fan's 60 to 100 W/m²K: a wall one bead thick is
+/// then softer than 130 °C but for its last bead. At the 0.3 s such layers
+/// took, a post two beads thick stayed soft for 3 to 6 mm.
+const SUPPORT_LAYER_S: f64 = 1.2;
+
+/// The nozzle waits this far beside the layer, mm.
+const WAIT_BESIDE_MM: f64 = 8.0;
+
+fn only_supports(layer: &PlateLayer) -> bool {
+    !layer.is_empty() && layer.paths().all(|(_, p)| p.kind.is_support())
 }
 
 /// When the G-code text is formatted.
@@ -786,7 +845,7 @@ fn planned_feed(layer: &PlateLayer, path: &Extrusion, first: &FirstLayer) -> f64
 }
 
 /// `layers` with the slowdown each needs so that none prints in less than
-/// `min.time_s`. A layer is timed the way its scan times it, from where the
+/// its least time. A layer is timed the way its scan times it, from where the
 /// layer below leaves the machine; the factor does not move that state, so a
 /// layer that clearly takes long enough is not timed at all.
 fn slowed_layers(cfg: &EmitCfg, layers: &[PlateLayer], min: MinLayer) -> Vec<PlateLayer> {
@@ -794,7 +853,7 @@ fn slowed_layers(cfg: &EmitCfg, layers: &[PlateLayer], min: MinLayer) -> Vec<Pla
         .filter(|&i| !layers[i].is_empty())
         .collect();
     let initial = Carry::initial(cfg);
-    let factors: Vec<f64> = order
+    let paces: Vec<(f64, f64)> = order
         .par_iter()
         .enumerate()
         .map(|(k, &i)| {
@@ -805,8 +864,8 @@ fn slowed_layers(cfg: &EmitCfg, layers: &[PlateLayer], min: MinLayer) -> Vec<Pla
                 .filter(|(_, p)| p.points.len() >= 2)
                 .map(|(_, p)| path_length(&p.points) / planned_feed(layer, p, &cfg.first).max(1.0))
                 .sum();
-            if at_feed >= min.time_s {
-                return 1.0;
+            if at_feed >= min.time(layer) {
+                return (1.0, 0.0);
             }
             let entry = if k == 0 {
                 initial
@@ -814,12 +873,14 @@ fn slowed_layers(cfg: &EmitCfg, layers: &[PlateLayer], min: MinLayer) -> Vec<Pla
                 let below = scan_layer(cfg, initial, &layers[order[k - 1]], false).carry();
                 Carry { e: 0.0, ..below }
             };
-            slow_factor(cfg, entry, layer, min)
+            let (factor, took) = slow_factor(cfg, entry, layer, min);
+            (factor, min.wait(layer, took))
         })
         .collect();
     let mut slowed = layers.to_vec();
-    for (&i, &factor) in order.iter().zip(&factors) {
+    for (&i, &(factor, wait)) in order.iter().zip(&paces) {
         slowed[i].slow = factor;
+        slowed[i].wait = wait;
     }
     slowed
 }
@@ -832,19 +893,16 @@ fn path_length(points: &[[f64; 2]]) -> f64 {
 }
 
 /// The largest factor in `(0, 1]` at which the layer, entered from `entry`,
-/// takes `min.time_s`, or the one that prints everything at the floor when
-/// even that is short. The layer's time only grows as the factor falls, and
-/// is close to a line in its inverse, so a false-position search lands within
-/// 1% in a few timings.
-fn slow_factor(cfg: &EmitCfg, entry: Carry, layer: &PlateLayer, min: MinLayer) -> f64 {
+/// takes its least time, or the one that prints everything at the floor when
+/// even that is short; and the time it then takes. The layer's time only
+/// grows as the factor falls, and is close to a line in its inverse, so a
+/// false-position search lands within 1% in a few timings.
+fn slow_factor(cfg: &EmitCfg, entry: Carry, layer: &PlateLayer, min: MinLayer) -> (f64, f64) {
     let fastest = layer
         .paths()
         .filter(|(_, p)| p.points.len() >= 2)
         .map(|(_, p)| planned_feed(layer, p, &cfg.first))
         .fold(0.0, f64::max);
-    if fastest <= min.floor_mm_s {
-        return 1.0;
-    }
     let time_at = |factor: f64| {
         let mut trial = layer.clone();
         trial.slow = factor;
@@ -854,15 +912,15 @@ fn slow_factor(cfg: &EmitCfg, entry: Carry, layer: &PlateLayer, min: MinLayer) -
         w.write_layer(&trial);
         w.layer_seconds.last().copied().unwrap_or(0.0)
     };
-    let target = min.time_s;
+    let target = min.time(layer);
     let full = time_at(1.0);
-    if full >= target {
-        return 1.0;
+    if full >= target || fastest <= min.floor_mm_s {
+        return (1.0, full);
     }
     let floor_factor = min.floor_mm_s / fastest;
     let floored = time_at(floor_factor);
     if floored <= target {
-        return floor_factor;
+        return (floor_factor, floored);
     }
     // Illinois false position on x = 1 / factor, bracketing the target.
     let (mut x_lo, mut g_lo) = (1.0, full - target);
@@ -888,7 +946,7 @@ fn slow_factor(cfg: &EmitCfg, entry: Carry, layer: &PlateLayer, min: MinLayer) -
             last_hi = Some(false);
         }
     }
-    1.0 / x_hi
+    (1.0 / x_hi, g_hi + target)
 }
 
 #[derive(Clone)]
@@ -1018,7 +1076,7 @@ impl EmitCfg {
                 .speed_mm_s
                 .filter(|n| n.is_finite() && *n > 0.0)
                 .unwrap_or(30.0),
-            min_layer: min_layer.filter(|m| m.time_s.is_finite() && m.time_s > 0.0),
+            min_layer: MinLayer::on(belt.is_some() && !classic_estimator, min_layer),
             klipper: (profile.firmware == Some(Firmware::Klipper) && !classic_estimator)
                 .then(|| KlipperCfg::new(profile)),
             fans: Fans::of(profile),
@@ -1622,7 +1680,52 @@ impl Writer {
                 }
             }
         }
+        if layer.wait > 0.0 {
+            self.wait_beside(layer);
+        }
         self.close_layer();
+    }
+
+    /// Stand beside a finished layer of supports until it has set. The nozzle
+    /// goes to the nearer side: over the supports it would keep them soft.
+    fn wait_beside(&mut self, layer: &PlateLayer) {
+        let mut reach = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut last = None;
+        for (object, path) in layer.paths() {
+            let shift = self.offsets[object as usize][0];
+            for p in &path.points {
+                reach = [reach[0].min(p[0] + shift), reach[1].max(p[0] + shift)];
+                last = Some(path);
+            }
+        }
+        let (Some(path), true) = (last, self.has_pos) else {
+            return;
+        };
+        let retract = self.retract_length.unwrap_or(path.retract_mm);
+        if retract > 0.0 && self.retracted == 0.0 {
+            self.flush_motion();
+            self.add_e(-retract);
+            self.retracted = retract;
+            self.retracts += 1;
+            let e_now = self.e;
+            let retract_feed = self.retract_feed;
+            self.put(format_args!("G1 E{e_now:.5} F{retract_feed}\n"));
+            self.add_time(self.extruder_move_s(retract));
+        }
+        let shift = self.offset[0];
+        let width = self.belt.map_or(f64::INFINITY, |b| b.width_mm);
+        let beside = [reach[0] - WAIT_BESIDE_MM, reach[1] + WAIT_BESIDE_MM]
+            .into_iter()
+            .filter(|x| (0.0..=width).contains(x))
+            .min_by(|a, b| (a - shift - self.x).abs().total_cmp(&(b - shift - self.x).abs()));
+        if let Some(x) = beside {
+            self.set_accel(cap_accel(path.travel_accel, self.max_accel));
+            self.travel_dry(x - shift, self.y, path.travel_speed, path.travel_accel);
+        }
+        self.flush_motion();
+        let ms = (layer.wait * 1000.0).round();
+        self.put(format_args!("G4 P{ms:.0} ; let the supports set\n"));
+        self.add_time(ms / 1000.0);
     }
 
     /// Leave a finished object for the next one on a plate printed one object

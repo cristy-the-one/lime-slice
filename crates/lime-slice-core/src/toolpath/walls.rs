@@ -1,20 +1,25 @@
 use super::fill_lines::concentric_fill;
 use super::infill::{build_infill, clip_infill};
 use super::island_order::island_loops;
+use super::middle::{middles, Middle, Narrow};
 use super::polish::geom_closed;
 use super::seams::{painted_edge, painted_vertex, rotate_closed_at};
-use super::solid_fill::{fill_strips, fit_bounds, monotonic_fill, solid_fill, solid_row_angle};
-use super::void_fill::{carve, emit_void_fill, emit_void_fill_over, ms_since, void_cells};
+use super::solid_fill::{
+    fill_strips, fit_bounds, mean_width, monotonic_fill, solid_fill, solid_row_angle, STRIP_BEAD_MAX,
+};
+use super::void_fill::{
+    carve, closed_len, emit_void_fill, emit_void_fill_over, ms_since, union_loops, void_cells,
+};
 use super::{
     emit_loops, extrusion, Extrusion, FuzzyMark, PathFeatures, PathKind, Seam, ShellBand,
     SparseBead, SurfacePattern,
 };
 use crate::poly::{
-    boolean_diff, boolean_intersect, loop_bounds, loops_from_paths, offset_loops, offset_paths,
+    boolean_intersect, loop_bounds, loops_from_paths, offset_loops, offset_paths,
     paths_from_loops, signed_area, Loop,
 };
 use crate::strategy::{InfillPattern, ResolvedStrategy};
-use clipper2::{Milli, Paths};
+use std::borrow::Cow;
 use std::time::Instant;
 
 #[allow(dead_code)]
@@ -86,21 +91,20 @@ pub(crate) fn plan_region_split(
     let contours = adjusted.as_deref().unwrap_or(contours);
     let wall_started = Instant::now();
     let mut paths = Vec::new();
-    let min_w = min_bead(line_width);
-    let max_w = line_width * 1.30;
-    if features.variable_width && might_be_thin(contours, line_width * strategy.walls.max(1) as f64)
-    {
-        if let Some(width) = feature_width(contours) {
-            if width < line_width * strategy.walls.max(1) as f64 * 0.98 && width >= min_w {
-                emit_variable_feature(
-                    &mut paths, contours, strategy, width, min_w, max_w, seam_hint, features,
+    // What is too narrow for its walls side by side takes fewer.
+    let mut wide = Cow::Borrowed(contours);
+    if features.variable_width {
+        let stack = line_width * (strategy.walls.max(1) as f64 + 0.5);
+        if let Some(islands) = thin_islands(contours, stack) {
+            for (island, width) in &islands.thin {
+                emit_thin(
+                    &mut paths, island, *width, strategy, line_width, seam_hint, features,
                 );
-                emit_void_fill(&mut paths, contours, &[], strategy, line_width, seam_hint);
-                return (finish_paths(paths, features), ms_since(wall_started), 0.0);
             }
+            wide = Cow::Owned(islands.wide);
         }
     }
-    let mut current = paths_from_loops(contours);
+    let mut current = paths_from_loops(&wide);
     let mut last_wall_loops: Vec<Loop> = Vec::new();
     for i in 0..strategy.walls {
         let delta = if i == 0 {
@@ -111,45 +115,7 @@ pub(crate) fn plan_region_split(
         let next = offset_paths(&current, delta);
         let loops = loops_from_paths(next.clone());
         if loops.is_empty() {
-            if features.variable_width {
-                // Nothing fit one bead in from the outline, so this bead is the skin.
-                let kind = if i == 0 {
-                    PathKind::ThinWall
-                } else {
-                    PathKind::GapFill
-                };
-                fill_remaining(
-                    &mut paths, &current, kind, strategy, min_w, max_w, seam_hint,
-                );
-            }
             break;
-        }
-        if features.variable_width && i + 1 < strategy.walls {
-            let deeper = offset_paths(&next, -line_width);
-            if loops_from_paths(deeper).is_empty() {
-                last_wall_loops = loops.clone();
-                let first = paths.len();
-                emit_loops(
-                    &mut paths,
-                    &loops,
-                    wall_kind(true, strategy),
-                    strategy,
-                    line_width,
-                    seam_hint,
-                );
-                mark_outer_walls(&mut paths[first..], features);
-                let core = paths_from_loops(&loops);
-                fill_remaining(
-                    &mut paths,
-                    &core,
-                    PathKind::GapFill,
-                    strategy,
-                    min_w,
-                    max_w,
-                    seam_hint,
-                );
-                break;
-            }
         }
         current = next;
         last_wall_loops = loops.clone();
@@ -169,45 +135,66 @@ pub(crate) fn plan_region_split(
     let wall_ms = ms_since(wall_started);
     let infill_started = Instant::now();
     let infill_src = if last_wall_loops.is_empty() {
-        offset_paths(&paths_from_loops(contours), -line_width * 0.5)
+        offset_paths(&paths_from_loops(&wide), -line_width * 0.5)
     } else {
         offset_paths(&paths_from_loops(&last_wall_loops), -line_width * 0.5)
     };
-    let infill_loops = loops_from_paths(infill_src.clone());
-    if features.variable_width {
-        emit_gap_fill(
-            &mut paths,
-            &infill_loops,
-            strategy,
-            line_width,
-            min_w,
-            max_w,
-            seam_hint,
-        );
-    }
+    let infill_loops = loops_from_paths(infill_src);
     // Skin closes the part where a surface is open above or below. Inside a
     // closed part the layer is interior, however much skin the rest of it has.
     let (bottom, rest) = carve(&infill_loops, &features.skin.bottom, line_width * 2.0);
     let (top, interior) = carve(&rest, &features.skin.top, line_width * 2.0);
     let arcs = strategy.gyroid_3d && strategy.pattern == crate::strategy::InfillPattern::Gyroid;
+    let mut hairlines: Vec<Loop> = Vec::new();
     for (area, shell) in [(&bottom, ShellBand::Bottom), (&top, ShellBand::Top)] {
         if area.is_empty() {
             continue;
         }
         let kind = infill_kind(strategy, shell);
+        // A band of skin a few beads wide, as each layer of a shallow slope
+        // leaves, prints along its length: rows across it are stubs, and at
+        // the feed a turn allows they took half the time of the whole slope.
+        // A top pattern the user picked keeps its look.
+        let banded = features.variable_width
+            && (shell == ShellBand::Bottom || features.top_pattern == SurfacePattern::Rectilinear);
+        let wide = if banded {
+            fill_strips(
+                &mut paths,
+                area,
+                kind,
+                strategy,
+                line_width,
+                seam_hint,
+                &mut hairlines,
+            )
+        } else {
+            area.clone()
+        };
+        let area = &wide;
+        if area.is_empty() {
+            continue;
+        }
         // The top surface keeps its diagonal lines; the bottom skin runs as the
         // interior's solid rows do.
         let fill = if shell == ShellBand::Bottom {
-            island_loops(area)
-                .iter()
-                .flat_map(|island| {
-                    let angle = bridge_angle(island, &features.skin.bridges).unwrap_or_else(|| {
-                        solid_row_angle(island, line_width, features.layer_index)
-                    });
-                    let (pitch, through) = fit_bounds(island, angle, line_width);
-                    clip_infill(solid_fill(island, pitch, angle, through), island)
-                })
-                .collect()
+            let lay = |island: &Vec<Loop>, angle: f64, apart: f64| {
+                let (pitch, through) = fit_bounds(island, angle, apart);
+                clip_infill(solid_fill(island, pitch, angle, through), island)
+            };
+            let mut lines = Vec::new();
+            let mut rest = Cow::Borrowed(area);
+            for own in &features.skin.rows {
+                let (inside, outside) = carve(&rest, &own.region, line_width * 2.0);
+                rest = Cow::Owned(outside);
+                for island in island_loops(&inside) {
+                    lines.extend(lay(&island, own.angle, line_width * own.pitch));
+                }
+            }
+            for island in island_loops(&rest) {
+                let angle = solid_row_angle(&island, line_width, features.layer_index);
+                lines.extend(lay(&island, angle, line_width));
+            }
+            lines
         } else {
             let angle = std::f64::consts::FRAC_PI_4;
             match features.top_pattern {
@@ -235,12 +222,12 @@ pub(crate) fn plan_region_split(
             }
         }
     }
-    let mut hairlines: Vec<Loop> = Vec::new();
     if strategy.infill_density > 0.01 && !interior.is_empty() && infill_kept(strategy, features) {
         let wide = if solid_infill(strategy) && features.variable_width {
             fill_strips(
                 &mut paths,
                 &interior,
+                infill_kind(strategy, ShellBand::Bottom),
                 strategy,
                 line_width,
                 seam_hint,
@@ -419,23 +406,6 @@ pub(crate) fn sparse_stacks(
 
 /// Density from which the infill is solid. Lines are already at their
 /// closest spacing from 95%, so this only drops the gaps and any crossing.
-/// The direction of the short bridge that `island` covers most of, so its
-/// first rows cross it from one anchor to the other. `None` when the island
-/// is over no bridge, and it runs as solid rows do.
-fn bridge_angle(island: &[Loop], bridges: &[(Vec<Loop>, f64)]) -> Option<f64> {
-    let mut best: Option<(f64, f64)> = None;
-    for (region, angle) in bridges {
-        let area: f64 = boolean_intersect(island, region)
-            .iter()
-            .map(|l| signed_area(l))
-            .sum();
-        if area > 0.05 && best.is_none_or(|(a, _)| area > a) {
-            best = Some((area, *angle));
-        }
-    }
-    best.map(|(_, angle)| angle)
-}
-
 /// The Infill % fields step by whole percents, so 99 and 100 both land here.
 pub(super) const SOLID_DENSITY: f64 = 0.99;
 
@@ -485,32 +455,6 @@ pub(super) fn min_bead(line_width: f64) -> f64 {
     (line_width * 0.45).max(0.2)
 }
 
-pub(super) fn might_be_thin(contours: &[Loop], nominal_stack: f64) -> bool {
-    let Some((min, max)) = loop_bounds(contours) else {
-        return false;
-    };
-    let dx = max[0] - min[0];
-    let dy = max[1] - min[1];
-    dx.min(dy) < nominal_stack * 1.4
-}
-
-pub(super) fn feature_width(contours: &[Loop]) -> Option<f64> {
-    let outers: Vec<Loop> = contours
-        .iter()
-        .filter(|l| signed_area(l) > 0.0)
-        .cloned()
-        .collect();
-    if outers.is_empty() {
-        return None;
-    }
-    let radius = inradius(&outers, 8.0);
-    if radius < 0.05 {
-        None
-    } else {
-        Some(radius * 2.0)
-    }
-}
-
 pub(super) fn inradius(loops: &[Loop], cap: f64) -> f64 {
     inradius_until(loops, cap, |_, _| false)
 }
@@ -545,125 +489,87 @@ pub(super) fn inradius_until(loops: &[Loop], cap: f64, settled: impl Fn(f64, f64
     lo
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn emit_variable_feature(
+/// The islands of a layer, by whether its walls fit into them side by side.
+struct Islands {
+    /// Those they do not fit into, each with how wide it is at its widest.
+    thin: Vec<(Vec<Loop>, f64)>,
+    /// The loops of the others.
+    wide: Vec<Loop>,
+}
+
+/// The islands of `contours`, those nowhere as wide as `stack` among them
+/// thin. `None` when every island is wide.
+fn thin_islands(contours: &[Loop], stack: f64) -> Option<Islands> {
+    // An outline without holes that is wider than that on average is wide.
+    let plain = |l: &Loop| 2.0 * signed_area(l) >= stack * closed_len(l);
+    if contours.iter().all(plain) {
+        return None;
+    }
+    let (mut thin, mut wide) = (Vec::new(), Vec::new());
+    for island in island_loops(contours) {
+        if mean_width(&island) < stack && offset_loops(&island, -stack * 0.5).is_empty() {
+            let width = 2.0 * inradius(&island, stack * 0.5);
+            thin.push((island, width));
+        } else {
+            wide.extend(island);
+        }
+    }
+    (!thin.is_empty()).then_some(Islands { thin, wide })
+}
+
+/// The beads of an island `width` across at its widest, side by side: as many
+/// as fit, each an equal share of it. A loop is two of them, one along each
+/// face, and an odd one runs down the middle. A wall thinner than a bead gets
+/// one whole bead, a little proud of the model.
+fn emit_thin(
     paths: &mut Vec<Extrusion>,
-    contours: &[Loop],
-    strategy: &ResolvedStrategy,
+    island: &[Loop],
     width: f64,
-    min_w: f64,
-    max_w: f64,
+    strategy: &ResolvedStrategy,
+    line_width: f64,
     seam_hint: &mut [f64; 2],
     features: &PathFeatures,
 ) {
-    let nominal = max_w / 1.30;
-    let n = bead_count(width, nominal, strategy.walls.max(1), min_w, max_w);
-    let bead = (width / n as f64).clamp(min_w, max_w.max(min_w));
-    let outers: Vec<Loop> = contours
-        .iter()
-        .filter(|l| signed_area(l) > 0.0)
-        .cloned()
-        .collect();
-    for i in 0..n {
-        let inset = bead * 0.5 + bead * i as f64;
-        let loops = loops_from_paths(offset_paths(&paths_from_loops(&outers), -inset));
-        if loops.is_empty() {
-            if i == 0 {
-                emit_loops(
-                    paths,
-                    &outers,
-                    PathKind::ThinWall,
-                    strategy,
-                    bead,
-                    seam_hint,
-                );
-            }
-            break;
-        }
-        let kind = if n == 1 {
-            PathKind::ThinWall
-        } else {
-            wall_kind(i == 0, strategy)
-        };
+    let beads = (width / line_width).round().max(1.0) as usize;
+    let bead = width / beads as f64;
+    for i in 0..beads / 2 {
+        let loops = offset_loops(island, -bead * (i as f64 + 0.5));
         let first = paths.len();
+        let kind = wall_kind(i == 0, strategy);
         emit_loops(paths, &loops, kind, strategy, bead, seam_hint);
         if i == 0 {
             mark_outer_walls(&mut paths[first..], features);
         }
     }
+    if beads % 2 == 1 {
+        let core = offset_loops(island, -bead * (beads / 2) as f64);
+        let narrow = Narrow {
+            bead: [bead.max(line_width * 0.75), line_width * STRIP_BEAD_MAX],
+            skip: 0.0,
+            short: 0.5,
+            dot: bead * 0.35,
+        };
+        let core = if beads == 1 { island } else { &core };
+        emit_middles(paths, core, PathKind::ThinWall, strategy, narrow, seam_hint);
+    }
 }
 
-pub(super) fn bead_count(width: f64, nominal: f64, max_walls: u32, min_w: f64, max_w: f64) -> u32 {
-    let min_n = (width / max_w).ceil().max(1.0) as u32;
-    let max_n = ((width / min_w).floor() as u32)
-        .max(1)
-        .min(max_walls.max(1));
-    let ideal = (width / nominal.max(0.05)).round().max(1.0) as u32;
-    ideal.clamp(min_n, max_n.max(min_n))
-}
-
-pub(super) fn fill_remaining(
+/// Beads down the middle of `region`.
+pub(super) fn emit_middles(
     paths: &mut Vec<Extrusion>,
-    current: &Paths<Milli>,
+    region: &[Loop],
     kind: PathKind,
     strategy: &ResolvedStrategy,
-    min_w: f64,
-    max_w: f64,
+    narrow: Narrow,
     seam_hint: &mut [f64; 2],
 ) {
-    let loops = loops_from_paths(current.clone());
-    let Some(width) = feature_width(&loops) else {
-        return;
-    };
-    if width < min_w || width > max_w * 1.15 {
-        return;
-    }
-    let center = loops_from_paths(offset_paths(current, -width * 0.5));
-    if center.is_empty() {
-        emit_loops(paths, &loops, kind, strategy, width, seam_hint);
-    } else {
-        emit_loops(paths, &center, kind, strategy, width, seam_hint);
-    }
-}
-
-pub(super) fn emit_gap_fill(
-    paths: &mut Vec<Extrusion>,
-    infill_loops: &[Loop],
-    strategy: &ResolvedStrategy,
-    line_width: f64,
-    min_w: f64,
-    max_w: f64,
-    seam_hint: &mut [f64; 2],
-) {
-    if infill_loops.is_empty() || !might_be_thin(infill_loops, line_width * 3.0) {
-        return;
-    }
-    let eroded = offset_paths(&paths_from_loops(infill_loops), -line_width * 0.55);
-    if loops_from_paths(eroded.clone()).is_empty() {
-        return;
-    }
-    let grown = offset_paths(&eroded, line_width * 0.55);
-    let gaps = boolean_diff(infill_loops, &loops_from_paths(grown));
-    for gap in gaps {
-        let region = [gap];
-        let Some(width) = feature_width(&region) else {
-            continue;
-        };
-        if !(min_w..=max_w).contains(&width) {
-            continue;
-        }
-        // Long thin membrane gaps (a wing taper) can be tens of mm². Area is not a cap.
-        if signed_area(&region[0]).abs() < 0.4 {
-            continue;
-        }
-        fill_remaining(
-            paths,
-            &paths_from_loops(&region),
-            PathKind::GapFill,
-            strategy,
-            min_w,
-            max_w,
-            seam_hint,
-        );
+    // An outline with a hairline spike crosses itself by a micron. A little
+    // in from it, the spike is gone.
+    let beads = middles(region, narrow)
+        .or_else(|| middles(&union_loops(region), narrow))
+        .or_else(|| middles(&offset_loops(region, -0.005), narrow));
+    for Middle { line, width } in beads.into_iter().flatten() {
+        *seam_hint = line[line.len() - 1];
+        paths.push(extrusion(kind, strategy, line, width));
     }
 }

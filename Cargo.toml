@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/lime-alloc",
     "crates/lime-slice-core",
     "crates/lime-slice",
     "crates/lime-model",
