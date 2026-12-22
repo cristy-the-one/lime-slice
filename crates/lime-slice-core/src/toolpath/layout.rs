@@ -8,6 +8,7 @@ use super::outline::Outline;
 use super::polish::{approach_dist2, box_dist2, path_bounds, rep_dist2, rep_points};
 use super::scarf::ScarfParams;
 use super::seams::dist2;
+use super::shorten::shorten;
 use super::{Extrusion, PathKind, TravelIn};
 use crate::poly::{offset_loops, Loop};
 use crate::support::Disk;
@@ -106,12 +107,16 @@ impl PartLayout {
         let mut cursor = from;
         let tour = island_tour(&self.blocks, &self.gaps, cursor);
         let mut slots: Vec<Option<Vec<Run>>> = self.blocks.into_iter().map(Some).collect();
+        let mut islands = Vec::with_capacity(tour.len());
         for i in tour {
             if let Some(block) = slots[i].take() {
                 cursor = order_block(block, cursor, &mut out, scarf);
+                islands.push(out.len());
             }
         }
-        (out, cursor)
+        let out = shorten(out, &islands, None, None);
+        let end = out.iter().rev().find_map(|p| p.points.last().copied());
+        (out, end.or(from))
     }
 }
 
@@ -286,9 +291,10 @@ pub fn order_supports(
     scarf: Option<&ScarfParams>,
 ) -> Option<[f64; 2]> {
     let mut out = Vec::with_capacity(paths.len());
-    let end = order_runs(runs_of(std::mem::take(paths)), from, to, &mut out, scarf);
-    *paths = out;
-    end
+    order_runs(runs_of(std::mem::take(paths)), from, to, &mut out, scarf);
+    *paths = shorten(out, &[], from, to);
+    let end = paths.iter().rev().find_map(|p| p.points.last().copied());
+    end.or(from)
 }
 
 /// The gaps between every pair of islands' walls, for `island_tour`.

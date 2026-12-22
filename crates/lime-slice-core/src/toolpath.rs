@@ -22,6 +22,7 @@ mod outline;
 mod polish;
 mod scarf;
 mod seams;
+mod shorten;
 mod solid_fill;
 mod support_emit;
 mod tour;
