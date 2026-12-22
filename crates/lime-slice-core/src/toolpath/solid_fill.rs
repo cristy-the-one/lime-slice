@@ -283,6 +283,7 @@ pub(super) fn fill_between(
         bead: [min_bead(line_width), line_width * STRIP_BEAD_MAX],
         skip: 0.0,
         short: 0.0,
+        dot: line_width,
     };
     emit_middles(paths, piece, kind, strategy, narrow, seam_hint);
 }

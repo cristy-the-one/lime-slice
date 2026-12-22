@@ -289,7 +289,12 @@ pub(super) fn grow_lightning(
         return None;
     }
     let skins = &cut.skins[usize::from(strategy.toughness > 0.6)];
-    Some(crate::lightning::grow(
+    let grow = if settings.hanging_rows {
+        crate::lightning::ribs
+    } else {
+        crate::lightning::grow
+    };
+    Some(grow(
         &cut.bands,
         &cut.contours,
         skins,

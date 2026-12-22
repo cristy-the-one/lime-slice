@@ -660,10 +660,16 @@ pub(super) struct SupportPlanner<'a> {
     pub(super) needles: bool,
 }
 
+/// A contact row past the belt line by no more than this, in beads, is set
+/// down on it. So close to the row it carries it still does not touch it, and
+/// without it a slope's last rows over the belt had nothing under them.
+const SET_DOWN: f64 = 1.0 / 3.0;
+
 impl SupportPlanner<'_> {
-    fn on_belt(&self, region: &[Loop]) -> Vec<Loop> {
+    /// `region` up to where a row can still be set down on the belt.
+    fn to_belt(&self, region: &[Loop], line_width: f64) -> Vec<Loop> {
         match self.belt {
-            Some(belt) => clip_half(region, belt.y),
+            Some(belt) => clip_half(region, belt.y + line_width * SET_DOWN),
             None => region.to_vec(),
         }
     }
@@ -719,7 +725,7 @@ impl SupportPlanner<'_> {
     }
 
     /// The rows the part lies on, over `region` and the `column` beside it.
-    fn interface(
+    pub(super) fn interface(
         &self,
         region: &[Loop],
         column: &[Loop],
@@ -733,14 +739,20 @@ impl SupportPlanner<'_> {
         if self.needles {
             return plan_belt_support(region, strategy, line_width, density, true, None);
         }
-        plan_interface(
-            &self.on_belt(region),
-            &self.on_belt(column),
+        let mut rows = plan_interface(
+            &self.to_belt(region, line_width),
+            &self.to_belt(column, line_width),
             strategy,
             line_width,
             density,
             self.contact(),
-        )
+        );
+        if let Some(belt) = self.belt {
+            for p in rows.iter_mut().flat_map(|row| &mut row.points) {
+                p[1] = p[1].min(belt.y);
+            }
+        }
+        rows
     }
 }
 

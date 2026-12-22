@@ -6,7 +6,8 @@ use super::plan::{cut_mesh, height_opts, plan, plan_contours, Plan};
 use super::resolve::resolve;
 use super::skin::{skin_regions, under_walls};
 use super::supports::{
-    print_gently, Gentle, GENTLE_INTERFACE_MM_S, GENTLE_SUPPORT_ACCEL, GENTLE_SUPPORT_MM_S,
+    print_gently, Gentle, Round, SupportPlanner, GENTLE_INTERFACE_MM_S, GENTLE_SUPPORT_ACCEL,
+    GENTLE_SUPPORT_MM_S,
 };
 use super::tours::{guess_tours, part_paths, scarf_params, set_serial_tour_for_test, tour_part};
 use crate::adaptive::{plan_bands, HeightOpts, LayerBand};
@@ -16,7 +17,8 @@ use crate::poly::{boolean_diff, offset_loops, signed_area, Loop};
 use crate::strategy::pure;
 use crate::support::Disk;
 use crate::toolpath::{
-    plan_belt_support, plan_support, plan_tree_support, CapFeed, PartLayout, PathFeatures, Slowdown,
+    plan_belt_support, plan_support, plan_tree_support, BeltLine, CapFeed, PartLayout,
+    PathFeatures, Slowdown,
 };
 use crate::{
     outline_tolerance_mm, slice_configured, slice_request, BlendMode, Job, Mesh, PathKind,
@@ -30,6 +32,49 @@ fn square_loop(x0: f64, y0: f64, side: f64) -> Loop {
         [x0 + side, y0 + side],
         [x0, y0 + side],
     ]
+}
+
+/// Where a slope comes down to the belt, the last row it lies on may just miss
+/// the belt line. It is set down on the belt, as long as it stays clear of the
+/// part there, and was dropped before.
+#[test]
+fn a_row_that_just_misses_the_belt_is_set_down_on_it() {
+    let strategy = resolve(pure(StrategyId::Speed), &SliceSettings::default());
+    let rect = |y0: f64, y1: f64| vec![[0.0, y0], [30.0, y0], [30.0, y1], [0.0, y1]];
+    let clear = 0.375;
+    // The part in the gap over the row ends at 10, and steps on from there.
+    let over = (0..5)
+        .map(|k| vec![rect(0.0, 9.6 + 0.4 * f64::from(k))].into())
+        .collect();
+    let round = Round {
+        layer: 4,
+        over,
+        below: (&[][..]).into(),
+        clear,
+        faces: Vec::new(),
+        under: None,
+    };
+    for (past, laid) in [(-0.2, true), (0.03, true), (0.12, true), (0.22, false)] {
+        let y = 10.0 + clear - past;
+        let planner = SupportPlanner {
+            round: &round,
+            belt: Some(BeltLine {
+                y,
+                rise: 0.2,
+                fall: 0.2,
+                wall: false,
+            }),
+            crossed: false,
+            needles: false,
+        };
+        let region = [rect(10.0 + clear - 0.02, y + 0.225)];
+        let rows = planner.interface(&region, &[], &strategy, 0.45);
+        assert_eq!(!rows.is_empty(), laid, "{past} mm past the belt line");
+        let own = f64::min(10.0 + clear, y);
+        let points = rows.iter().flat_map(|row| &row.points);
+        assert!(points.clone().all(|p| p[1] <= y + 1e-9), "{past}");
+        assert!(!laid || points.clone().any(|p| (p[1] - own).abs() < 0.02));
+    }
 }
 
 #[test]

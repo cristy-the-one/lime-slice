@@ -176,7 +176,7 @@ pub(super) fn sparse_beads(
             // has none.
             let grown = lightning.filter(|l| lightning_fits(&s, l, settings.line_width));
             let prints = match grown {
-                Some(l) => !l.layers[i].is_empty() && sparse_stacks(&s, true, cut.roofs[i]),
+                Some(l) => !l.layers[i].segments.is_empty() && sparse_stacks(&s, true, cut.roofs[i]),
                 None => sparse_stacks(&s, false, cut.roofs[i]),
             };
             StackLayer {

@@ -2,15 +2,21 @@
 //!
 //! On every layer a tree joins the nodes of a grid fixed to the bed to the
 //! walls around the layer's interior: each node leans on its neighbour on
-//! the shortest path to a wall, so branches merge into straight trunks. A node under top skin prints its whole chain
-//! on the layer just below that skin. On every layer further down, each
-//! chain prints one overhang step less of itself, so a branch backs off
-//! toward the wall it ends on, and every bead overhangs the bead under it by
-//! at most that step. Interior that holds up no skin prints nothing.
+//! the shortest path to a wall, so branches merge into straight trunks. A
+//! node under top skin prints its whole chain on the layer just below that
+//! skin. On every layer further down, each chain prints one overhang step
+//! less of itself, so a branch backs off toward the wall it ends on, and
+//! every bead overhangs the bead under it by at most that step. Interior that
+//! holds up no skin prints nothing.
+//!
+//! On a belt ribs at fixed places take the trees' place ([`ribs()`]).
 //!
 //! So most of the interior is hollow. Where a part closes, the strip that
 //! narrows past the void fill's cell width gets its first solid rows over
 //! that hollow; [`Lightning::hollow_below`] marks it.
+
+mod ribs;
+pub(crate) use ribs::ribs;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -35,8 +41,15 @@ const SELF_HELD_MM: f64 = 1.0;
 /// A node leans on a neighbour at most this many grid pitches away.
 const REACH_PITCHES: f64 = 1.5;
 
-/// One layer's planned branches, as segments in the part's frame.
-pub(crate) type Branches = Arc<Vec<[[f64; 2]; 2]>>;
+/// One layer's planned branches, in the part's frame.
+pub(crate) type Branches = Arc<BranchLines>;
+
+#[derive(Debug, Default)]
+pub(crate) struct BranchLines {
+    pub segments: Vec<[[f64; 2]; 2]>,
+    /// Ends this close are joined, mm.
+    pub join: f64,
+}
 
 /// Interior the lightning leaves hollow, in the part's frame.
 pub(crate) type Hollow = Arc<Vec<Loop>>;
@@ -154,25 +167,32 @@ pub(crate) fn grow(
             .filter(|&&k| budget[k] > 1e-9)
             .filter_map(|&k| t.key[k].map(|key| (key, budget[k])))
             .collect();
-        layers[i] = Arc::new(segs);
+        layers[i] = Arc::new(BranchLines {
+            segments: segs,
+            join: pitch * 1.25,
+        });
     }
     Lightning {
         walls,
         pitch,
         layers,
-        hollow_below: hollow_below(&interiors, line_width),
+        hollow_below: hollow_below(hollows(&interiors, line_width)),
     }
 }
 
-/// Each layer's [`Lightning::hollow_below`].
-fn hollow_below(interiors: &[Vec<Loop>], line_width: f64) -> Vec<Hollow> {
-    let cells: Vec<Hollow> = interiors
+/// What each layer's void fill leaves open.
+fn hollows(interiors: &[Vec<Loop>], line_width: f64) -> Vec<Hollow> {
+    interiors
         .par_iter()
         .map(|interior| Arc::new(void_cells(interior, line_width)))
-        .collect();
-    std::iter::once(Hollow::default())
-        .chain(cells.into_iter().take(interiors.len().saturating_sub(1)))
         .collect()
+}
+
+/// Each layer's [`Lightning::hollow_below`].
+fn hollow_below(mut hollows: Vec<Hollow>) -> Vec<Hollow> {
+    hollows.pop();
+    hollows.insert(0, Hollow::default());
+    hollows
 }
 
 /// What lightning may fill on a layer: inside the walls, outside the skin.

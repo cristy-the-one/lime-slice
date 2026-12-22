@@ -35,6 +35,8 @@ pub(super) struct Narrow {
     pub skip: f64,
     /// How far short of the region's ends the beads stop, in bead widths.
     pub short: f64,
+    /// A bead shorter than this is a dot, and left out, mm.
+    pub dot: f64,
 }
 
 /// Sides longer than this many of the narrowest bead are cut, so the line
@@ -490,7 +492,7 @@ impl Line {
             if cut[0] + cut[1] > 0.0 {
                 line = trimmed(&line, cut);
             }
-            if line.len() >= 2 && polyline_len(&line) >= least * 0.5 {
+            if line.len() >= 2 && polyline_len(&line) >= narrow.dot {
                 let line = simplify(&line, 0.02);
                 out.push(Middle { line, width });
             }
@@ -525,6 +527,7 @@ mod tests {
         bead: [0.2, 0.6],
         skip: 0.0,
         short: 0.0,
+        dot: 0.1,
     };
 
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Loop {

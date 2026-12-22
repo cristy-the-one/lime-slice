@@ -310,6 +310,7 @@ fn middle(comp: &[Loop], line_width: f64) -> Vec<Line> {
         bead: [line_width; 2],
         skip: 0.0,
         short: 0.0,
+        dot: line_width * 0.5,
     };
     let lines = middles(comp, narrow).unwrap_or_default();
     lines.into_iter().map(|m| m.line).collect()
@@ -453,9 +454,11 @@ pub fn plan_body(
         }
         l
     };
-    // The wall goes round the columns and the interface as one, and round the
-    // hairline the part's gap may leave between them.
-    let seam = line_width * 0.5;
+    // The wall goes round the columns and the interface as one, and round what
+    // lies between them: the hairline the part's gap may leave, and on a belt
+    // what a column falls over the layers of that gap.
+    let fall = stand.belt.map_or(0.0, |belt| belt.fall);
+    let seam = (line_width * 0.5).max(fall + EDGE_MM);
     let whole = match stand.interface {
         [] => columns,
         interface => offset_loops(
@@ -585,11 +588,13 @@ fn past_belt(region: &[Loop], belt: BeltLine, line_width: f64) -> Vec<Loop> {
 
 /// Where a body goes without its wall: beside a row, and where its outline
 /// moved on by more than a bead can step since the last layer. There the wall
-/// would hang between two lines, layer after layer. On the belt it never does.
+/// would hang between two lines, layer after layer. On the belt it never does,
+/// nor does one that only follows gravity, however thick the layers.
 fn unwalled(whole: &[Loop], line_width: f64, stand: Stand<'_>) -> Vec<Loop> {
     let mut off = beside_rows(stand.rows, line_width, 1.0);
     if let Some(under) = stand.under {
-        let step = line_width * STANDS * 0.5;
+        let fall = stand.belt.map_or(0.0, |belt| belt.fall);
+        let step = (line_width * STANDS).max(fall + EDGE_MM) * 0.5;
         // A wall that steps in on the belt's side settles by its fall.
         let settled = match stand.belt {
             Some(belt) => {
@@ -994,6 +999,50 @@ mod tests {
             assert!(side(0.225) > 29.0, "{moved}: {:.1}", side(0.225));
             assert_eq!(side(29.775) > 29.0, walled, "{moved}: {:.1}", side(29.775));
             assert!(walled || side(29.775) < 1.0, "{moved}: {:.1}", side(29.775));
+        }
+    }
+
+    /// On a belt a plumb column moves up the layer by its fall, the more the
+    /// thicker the layers, and starts two of them past its interface. From
+    /// 0.25 mm on it lost its wall there, and its lines stopped short of the
+    /// rows, the next of which hung over the gap.
+    #[test]
+    fn a_plumb_body_keeps_its_wall_and_reaches_its_rows_at_any_layer_height() {
+        for fall in [0.1, 0.2, 0.28, 0.32] {
+            let belt = Some(BeltLine {
+                y: 60.0,
+                rise: fall,
+                fall,
+                wall: false,
+            });
+            let column = [rect(0.0, 20.0, 40.0, 45.0)];
+            let under = [rect(0.0, 20.0 + fall, 40.0, 45.0 + fall)];
+            let stand = Stand {
+                under: Some(&under),
+                belt,
+                ..Stand::default()
+            };
+            let walls: f64 = segments(&body(&column, stand))
+                .iter()
+                .filter(|[a, b]| a[1].max(b[1]) < 20.25)
+                .map(|[a, b]| (b[0] - a[0]).abs())
+                .sum();
+            assert!(walls > 38.0, "{fall}: {walls:.1} mm of wall");
+
+            let rows = row_at(20.0);
+            let interface = [rect(0.0, 19.6, 40.0, 20.2)];
+            let column = [rect(0.0, 20.2 + 2.0 * fall, 40.0, 45.0)];
+            let stand = Stand {
+                interface: &interface,
+                rows: &rows,
+                belt,
+                ..Stand::default()
+            };
+            let ends = segments(&body(&column, stand)).into_iter().flatten();
+            let near = ends
+                .filter(|p| p[0] > 1.0 && p[0] < 39.0 && p[1] < 20.3)
+                .count();
+            assert!(near >= 6, "{fall}: {near} lines reach the row");
         }
     }
 

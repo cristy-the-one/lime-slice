@@ -12,6 +12,7 @@ use crate::poly::{
 };
 use crate::strategy::ResolvedStrategy;
 use clipper2::{EndType, FillRule, JoinType, Milli, Paths};
+use std::borrow::Cow;
 use std::time::Instant;
 
 /// Skin pieces smaller than this are boolean noise along a skin edge, mm².
@@ -154,30 +155,47 @@ pub(super) fn emit_void_fill_over(
             PathKind::GapFill
         };
         // Skin stands free there, so its bead is whole. Between two beads
-        // there is just the gap to fill, down to where they close it.
+        // there is just the gap to fill. Either way down to a hairline.
+        let hairline = min_w * 0.25;
         let narrow = Narrow {
             bead: [
                 if skin { line_width } else { min_w },
                 line_width * STRIP_BEAD_MAX,
             ],
-            skip: if skin { 0.0 } else { min_w * 0.25 },
+            skip: hairline,
             short: 0.0,
+            // The walls round so small a void cover it.
+            dot: line_width,
         };
+        let mut thinner = Cow::Borrowed(&region);
         if width >= min_w {
             let rows = void_rows(width, line_width);
+            // Hairlines run off the ends of a void along the beads beside it.
+            // They would fork the line down its middle.
+            let wider = offset_loops(&region, -hairline * 0.5);
+            let wider = offset_loops(&wider, hairline * 0.5 + 0.005);
             if rows < 2.0 {
-                emit_middles(paths, &region, kind, strategy, narrow, seam_hint);
+                let body = boolean_intersect(&region, &wider);
+                emit_middles(paths, &body, kind, strategy, narrow, seam_hint);
             } else {
                 fill_void_piece(paths, &region, rows, kind, strategy, line_width, seam_hint);
             }
-        } else if skin {
+            if skin {
+                thinner = Cow::Owned(boolean_diff(&region, &wider));
+            }
+        }
+        if skin {
             // Skin thinner than the narrowest bead: a membrane whose faces
             // meet, or a spike tip past its wall. Where no bead is within
             // reach, dropping it opens a hole through the part, so print one
             // bead down its spine, a little proud of the model. The hairline
             // a wall leaves against a curved outline is within reach and stays.
             let near = near_bead.get_or_insert_with(|| offset_loops(&cover, reach));
-            for bare in bare_stretches(&region, near, reach) {
+            let narrow = Narrow {
+                skip: 0.0,
+                ..narrow
+            };
+            for bare in bare_stretches(&thinner, near, reach) {
                 emit_middles(paths, &bare, kind, strategy, narrow, seam_hint);
             }
         }
@@ -606,5 +624,59 @@ pub(super) fn union_loops(loops: &[Loop]) -> Vec<Loop> {
     {
         Ok(paths) => loops_from_paths(paths),
         Err(_) => loops.to_vec(),
+    }
+}
+
+#[cfg(test)]
+mod void_tests {
+    use super::*;
+    use crate::strategy::{pure, StrategyId};
+
+    const BEAD: f64 = 0.45;
+
+    /// What fills an outline round the `laid` lines, each as its ends.
+    fn filled(outline: Loop, laid: &[[[f64; 2]; 2]]) -> Vec<[[f64; 2]; 2]> {
+        let speed = pure(StrategyId::Speed);
+        let mut paths: Vec<Extrusion> = laid
+            .iter()
+            .map(|line| extrusion(PathKind::ThinWall, &speed, line.to_vec(), BEAD))
+            .collect();
+        emit_void_fill(&mut paths, &[outline], &[], &speed, BEAD, &mut [0.0; 2]);
+        paths[laid.len()..]
+            .iter()
+            .map(|p| [p.points[0], p.points[p.points.len() - 1]])
+            .collect()
+    }
+
+    /// The walls of a membrane leave a hairline along its side, and at its end
+    /// a tip they did not reach, in one piece. The tip gets its bead. The
+    /// hairline got one too, 17 mm of it, half outside the part.
+    #[test]
+    fn a_hairline_beside_a_bead_gets_none_of_its_own() {
+        let outline = vec![[0.0, 0.0], [22.0, 0.0], [22.0, 0.48], [0.0, 0.48]];
+        let lines = filled(outline, &[[[0.0, 0.225], [20.0, 0.225]]]);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].iter().all(|p| p[0] > 19.7), "{lines:?}");
+    }
+
+    /// Where no bead is near, skin prints however thin it is: a hole through
+    /// the part is worse than a bead that is proud of it.
+    #[test]
+    fn a_wedge_no_bead_is_near_prints_to_its_point() {
+        let lines = filled(vec![[0.0, 0.0], [30.0, 0.0], [0.0, 0.4]], &[]);
+        let reach = |far: fn(f64, f64) -> f64, from: f64| {
+            lines.iter().flatten().map(|p| p[0]).fold(from, far)
+        };
+        assert!(reach(f64::min, 30.0) < 0.6, "{lines:?}");
+        assert!(reach(f64::max, 0.0) > 29.0, "{lines:?}");
+    }
+
+    /// A pocket at a wall's corner shorter than a bead is wide is a dot, and
+    /// the walls round it close it.
+    #[test]
+    fn a_pocket_smaller_than_a_bead_is_left_to_its_neighbours() {
+        let outline = vec![[0.0, 0.0], [10.35, 0.0], [10.35, 0.45], [0.0, 0.45]];
+        let lines = filled(outline, &[[[0.0, 0.225], [10.0, 0.225]]]);
+        assert!(lines.is_empty(), "{lines:?}");
     }
 }

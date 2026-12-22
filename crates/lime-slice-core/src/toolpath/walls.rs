@@ -540,6 +540,7 @@ fn emit_thin(
             bead: [bead.max(line_width * 0.75), line_width * STRIP_BEAD_MAX],
             skip: 0.0,
             short: 0.5,
+            dot: bead * 0.35,
         };
         let core = if beads == 1 { island } else { &core };
         emit_middles(paths, core, PathKind::ThinWall, strategy, narrow, seam_hint);

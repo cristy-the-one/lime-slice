@@ -355,6 +355,24 @@ fn belt_support_bodies_rest_on_themselves() {
     }
 }
 
+/// A layer of supports alone is a few short lines. Laid in 0.3 s each, one on
+/// the other, a post stayed soft for several layers down and bent under the
+/// nozzle. On a belt such a layer takes a second or more: slower, and then with
+/// the nozzle waiting beside it.
+#[test]
+fn a_belt_layer_of_supports_alone_has_time_to_set() {
+    for (name, stl) in [("bridges", bridges()), ("table", table())] {
+        for style in ["tree", "grid"] {
+            let s = stability(&stl, Bed::Belt, style);
+            assert!(s.support_only_layers > 3, "{name} {style}: {s:?}");
+            for layer in &s.quickest_layers {
+                let seconds = layer.seconds.expect("the G-code was written");
+                assert!(seconds > 1.15, "{name} {style}: {layer:?}");
+            }
+        }
+    }
+}
+
 /// The default grid used to print less than 50 mm in disconnected
 /// dashes, all floating. Both styles need a belt-to-pad load path even
 /// when no extra thin ledges have been requested.
