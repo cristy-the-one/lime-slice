@@ -1,4 +1,4 @@
-import { ADVANCE, ARCS_OFF_REASON, orderFields, sequentialClearance, settingsRules, tallestLast, type PrintOrder, type RuleInput } from "./settings-rules.ts";
+import { ADVANCE, ARCS_OFF_REASON, LOCKABLE, LOCKED_ON, SHALLOW_SKINS_ON_REASON, orderFields, sequentialClearance, settingsRules, tallestLast, type PrintOrder, type RuleInput } from "./settings-rules.ts";
 
 let failed = 0;
 
@@ -113,6 +113,12 @@ check("Klipper with [gcode_arcs] takes them", settingsRules({ ...flat, firmwareA
 check("Marlin that does not say takes arcs", settingsRules({ ...flat, firmware: "marlin" }).firmwareArcs && !settingsRules({ ...flat, firmware: "marlin" }).disabled.has("arcFit"));
 eq("Marlin without ARC_SUPPORT is told what to build", settingsRules({ ...flat, firmware: "marlin", firmwareArcs: false }).disabled.get("arcFit"), ARCS_OFF_REASON.marlin);
 check("the reason names [gcode_arcs] on Klipper", ARCS_OFF_REASON.klipper.includes("[gcode_arcs]"));
+// A belt always fills shallow slopes: the row is locked on and says why; the request keeps the choice for a flat printer.
+eq("Skin on shallow slopes is locked on a belt", settingsRules(belt).disabled.get("shallowSkins"), SHALLOW_SKINS_ON_REASON);
+check("and held on, where Arc fit is held off", LOCKED_ON.has("shallowSkins") && !LOCKED_ON.has("arcFit"));
+check("what a lock holds on, it can lock", [...LOCKED_ON].every((id) => LOCKABLE.has(id)));
+check("a flat printer leaves it to the user", !settingsRules(flat).disabled.has("shallowSkins"));
+eq("a belt request keeps the user's choice", settingsRules(belt).coerce({ shallowSkins: true }), { shallowSkins: true });
 eq("a Marlin request drops the Klipper firmware name but keeps firmwareArcs", settingsRules({ ...flat, firmware: "marlin" }).coerce({ printer: { firmware: "klipper", firmwareArcs: true, maxAccel: 5000 } }), { printer: { firmwareArcs: true, maxAccel: 5000 } });
 
 if (failed) {

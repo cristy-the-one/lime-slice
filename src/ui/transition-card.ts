@@ -9,7 +9,7 @@
 import type { ModelGhost } from "../model-view";
 import { formatMm } from "../model-plane";
 import type { TransitionOp } from "../model-tree";
-import { CUT_LIP_ONLY, FIND_LABEL, PICK_EDGE, STRAIGHT_ONLY, TRANSITION_MAX_DEG, TRANSITION_SKIN_CARD, caseName, cardAimed, chainClick, edgesLine, cardCase, cardFromTransition, degreeSpan, findingSummary, fixOp, fixText, fixableEdges, foundWords, newTransitionCard, sameTransitionCard, transitionAngleLimit, transitionCardRefusal, transitionFix, transitionFromCard, transitionSkinWarns, transitionSource, transitionStaleBy, type Finding, type TransitionCard, type TransitionCase, type TransitionPose, type TransitionRow, SLICE_CHECK_NONE, seenText, sliceCheckSummary, sliceOnlyText } from "../model-transition";
+import { CUT_LIP_ONLY, FIND_LABEL, PICK_EDGE, STRAIGHT_ONLY, TRANSITION_MAX_DEG, caseName, cardAimed, chainClick, edgesLine, cardCase, cardFromTransition, degreeSpan, findingSummary, fixOp, fixText, fixableEdges, foundWords, newTransitionCard, sameTransitionCard, transitionAngleLimit, transitionCardRefusal, transitionFix, transitionFromCard, transitionSource, transitionStaleBy, type Finding, type TransitionCard, type TransitionCase, type TransitionPose, type TransitionRow, SLICE_CHECK_NONE, seenText, sliceCheckSummary, sliceOnlyText } from "../model-transition";
 import { closeModelCard, modelCardOpen, openModelCard, refreshModelCard } from "./model-chrome";
 import { pushToast } from "./toasts";
 import { html, setHtml } from "./html";
@@ -27,7 +27,6 @@ export interface TransitionHost {
   /** The plate printer's name, for the source line. */
   printerName(id: string): string;
   supportAngle(): number;
-  shallowSkins(): boolean;
   /** The wall floor a lip's ramp keeps: twice the plate machine's nozzle. */
   floorMm(): number;
   /** Ask the kernel about `op` after `wait` ms, unless its answer is known. Null clears the check. */
@@ -126,7 +125,6 @@ export function mountTransitionCard(next: TransitionHost) {
         <dt>Volume</dt><dd id="modelTransVolume"></dd>
       </dl>
       <p class="model-note" id="modelTransStatus" role="status" hidden></p>
-      <p class="model-note is-warn" id="modelTransSkin" role="status" hidden>${TRANSITION_SKIN_CARD}</p>
     </section>`);
   body.addEventListener("click", onClick);
   body.addEventListener("input", onInput);
@@ -594,8 +592,7 @@ function reachText(rows: readonly TransitionRow[]): string {
 function paintResult() {
   const numbers = $<HTMLElement>("#modelTransNumbers");
   const status = $<HTMLElement>("#modelTransStatus");
-  const skin = $<HTMLElement>("#modelTransSkin");
-  if (!numbers || !status || !skin || !card || !host) return;
+  if (!numbers || !status || !card || !host) return;
   const refusal = transitionCardRefusal(card, host.supportAngle());
   const rows = check?.phase === "done" && check.ok ? check.rows : null;
   numbers.hidden = !rows;
@@ -619,9 +616,6 @@ function paintResult() {
   status.textContent = text;
   status.hidden = text === "";
   status.classList.toggle("is-bad", (!!refusal && card.edges.length > 0) || (check?.phase === "done" && !check.ok));
-  const corners = rows?.filter((row) => row.case === "corner") ?? [];
-  const reach = rows ? (corners.length > 0 ? Math.max(...corners.map((row) => row.reachMm)) : 0) : card.size === "face" ? Infinity : card.size;
-  skin.hidden = !(rows && transitionSkinWarns(host.shallowSkins(), reach));
 }
 
 /** Apply is ready once the kernel has built the transition, and, for an edit, once the card says something new. */

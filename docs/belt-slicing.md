@@ -79,6 +79,14 @@ In the rotated frame, down is the nozzle normal, not gravity. The previous layer
 
 Support generation runs after the rotation, against a belt floor in that frame. BeltEngine builds an extra mesh with `down_vector` tilted by the gantry angle and refuses Cura's own supports. Orca clips supports to a belt-floor polygon for the same reason. Here the floor is the tilted plane, not Z 0. `belt.floorSupports` is omitted when off, and a belt slice that does not send it still forces supports off. The app sends it when Smart supports is ticked on a belt printer. Where supports stand on the belt, anchor lines across the belt (`supportBeltAnchorMm`, on by default every 10 mm) tie their feet to it. See `docs/belt-floor-supports.md`.
 
+### The shell of a slope
+
+A slope that comes down to the belt lies nearly level with the layers. Both its faces need help that a wall does not give.
+
+**Underneath,** each layer uncovers a strip narrower than the walls, and nothing filled it. `prepare_belt` turns `shallow_skins` on for every belt slice, so the strip is solid skin. The app shows **Skin on shallow slopes** locked on for a belt, and the request keeps the user's own choice for a flat printer. The support under that skin is in `docs/belt-floor-supports.md`.
+
+**On top,** the innermost row of each layer's shell lies past the layer before, over the hollow infill. On a flat bed it holds on to its neighbour. On a belt gravity runs along the layer too, and pulls the row off that neighbour where the top falls toward the belt. So lightning infill on a belt is ribs instead of trees (`lightning/ribs.rs`): straight lines fixed in the part, both ways, each from the shell to just past the row it carries. On test slopes no row spans more than 3.4 mm between ribs (4.9 mm at 45°), against 18 to 19.5 mm from wall to wall with the trees. Flat beds keep the trees.
+
 ## Profile and the machine file
 
 `.limemachine.json` and the stored library are version 2. Version 2 added the Prusa Link host (`migrateMachineVersion1` in `src/ui/machine-library.ts`). Version 3 adds the belt, the same way: a function at index 2 of `machineMigrations` rewrites a version-2 document into version 3.

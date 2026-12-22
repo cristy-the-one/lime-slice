@@ -15,7 +15,7 @@ import { applyPose, turnDir, typedPoseOf } from "../../src/model-space.ts";
 import { toSolidOp } from "../../src/model-solid-op.ts";
 import { assemblyOf } from "../../src/assembly.ts";
 import type { ModelOp, ModelTree } from "../../src/model-tree.ts";
-import { readTransitionRows, transitionSentence, transitionSkinWarns, TRANSITION_SKIN_NOTE } from "../../src/model-transition.ts";
+import { readTransitionRows, transitionSentence } from "../../src/model-transition.ts";
 import { cleanOp, expand, isComposite } from "../../src/modeling/compose.ts";
 import { CHORD, type PlateObject, UNKNOWN_OBJECT } from "./shared.ts";
 import type { Session } from "../session.ts";
@@ -70,7 +70,7 @@ function bakeTransitionMethod(this: Session, obj: PlateObject, spec: Record<stri
  * --- Print transitions. The kernel's rows for a probe, read in model space: the new face's normal there, and its
  * angle to the belt (or the bed), the plate's up being the third row of the plate orientation.
  */
-function transitionRows(this: Session, obj: PlateObject, raw: unknown): { rows: Record<string, unknown>[]; text: string; reach: number } | null {
+function transitionRows(this: Session, obj: PlateObject, raw: unknown): { rows: Record<string, unknown>[]; text: string } | null {
   const read = readTransitionRows(raw, obj.orient);
   if (!read || !Array.isArray(raw)) return null;
   const pose = typedPoseOf(obj);
@@ -81,9 +81,7 @@ function transitionRows(this: Session, obj: PlateObject, raw: unknown): { rows: 
     const { soup: _soup, ...kept } = kernel[i] ?? {};
     return { ...kept, normal: turnDir(pose, row.normal).map((value) => Math.round(value * 1000) / 1000 + 0), [belt ? "angleToBeltDeg" : "angleToBedDeg"]: row.angleToPlateDeg };
   });
-  // The Skin on shallow slopes warning is about a corner's wedge thickening a roof; a lip's depth is not a wedge's size.
-  const corners = read.filter((row) => row.case === "corner");
-  return { rows, text: read.map((row) => transitionSentence(row, belt)).join(" "), reach: corners.length > 0 ? Math.max(...corners.map((row) => row.reachMm)) : 0 };
+  return { rows, text: read.map((row) => transitionSentence(row, belt)).join(" ") };
 }
 
 function splitCheckMethod(this: Session, obj: PlateObject, op: Extract<ModelOp, { kind: "split" }>): { text: string; bad: boolean } {
@@ -273,10 +271,7 @@ async function probeBaked(this: Session, obj: PlateObject, tree: ModelTree, at: 
     });
   }
   const wedges = this.transitionRows(obj, reply.transition);
-  if (wedges) {
-    const warn = transitionSkinWarns(this.settings.shallowSkins, wedges.reach) ? ` ${TRANSITION_SKIN_NOTE}` : "";
-    return answer({ ok: true, reason: `${verdict.text} ${wedges.text}${warn}`, transition: wedges.rows });
-  }
+  if (wedges) return answer({ ok: true, reason: `${verdict.text} ${wedges.text}`, transition: wedges.rows });
   return answer({ ok: true, reason: verdict.text });
 }
 

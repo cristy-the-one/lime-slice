@@ -11,18 +11,12 @@ import type { HoldPatch } from "./hold-patches.ts";
 export type { HoldPatch } from "./hold-patches.ts";
 export { readHoldPatches } from "./hold-patches.ts";
 
-/**
- * The wedge's reach along the flatter face when no size is typed. On the step 2 coupons 2 mm held every row a larger
- * wedge held, and from 5 mm up a wedge left more rows hanging than none with Skin on shallow slopes on.
- */
+/** The wedge's reach along the flatter face when no size is typed: enough to hold the rows at the bend (plan, step 2). */
 export const TRANSITION_SIZE_MM = 2;
 /** The steepest new face a transition makes, to the layers. */
 export const TRANSITION_MAX_DEG = 85;
 /** A stored build direction this far from the pose's own makes the step stale (plan section 3). */
 export const TRANSITION_STALE_DEG = 1;
-export const TRANSITION_SKIN_NOTE = "Skin on shallow slopes is on: on the test coupons, wedges reaching 5 mm or more left more rows hanging than no wedge with it on. Slice and read standsOnNothing before keeping it.";
-/** The card's form of the same warning, which names the app's setting and check rather than the MCP's field. */
-export const TRANSITION_SKIN_CARD = "Skin on shallow slopes is on. On the test coupons, wedges reaching 5 mm or more left more rows hanging than no wedge with it on. A size of 3 mm or less is safe.";
 /** Cut is offered for a lip only (plan decision 4): cutting a corner thins the wall on the bend's other side. */
 export const CUT_LIP_ONLY = "Cut is for a lip: its underside becomes a ramp. A corner takes Add.";
 /** A lip's ramp leaves at least this many nozzle widths at its first edge: the wall floor. */
@@ -87,11 +81,6 @@ export function staleNote(count: number, belt: boolean): string {
   const head = count === 1 ? "1 print transition was made for another pose." : `${count} print transitions were made for another pose.`;
   const turn = belt ? " On the belt, even a turn about the plate's Z changes the layers." : "";
   return `${head}${turn} ${count === 1 ? "Re-aim it, or keep it as it is." : "Re-aim, or keep them as they are."}`;
-}
-
-/** Whether a wedge reaching `reachMm` gets the Skin on shallow slopes warning: past the default size by over 1 mm. */
-export function transitionSkinWarns(shallowSkins: boolean, reachMm: number): boolean {
-  return shallowSkins && reachMm > TRANSITION_SIZE_MM + 1;
 }
 
 /** The wall floor a lip's ramp keeps, for the plate machine's nozzle: twice its width (0.4 mm when unknown). */

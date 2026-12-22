@@ -28,6 +28,9 @@ export const ARCS_OFF_REASON: Record<Firmware, string> = {
   marlin: "This printer's firmware doesn't accept G2/G3 arcs, so the slice writes none. Marlin needs ARC_SUPPORT in its build; then turn on Firmware accepts arcs under Printer.",
 };
 
+/** The Skin on shallow slopes tip on a belt, where the engine always fills them. */
+export const SHALLOW_SKINS_ON_REASON = "Always on for a belt printer. Its layers lean, so a slope down to the belt lies nearly flat against them, and without solid skin that slope's rows would hang over hollow infill.";
+
 export interface RuleInput {
   /** The active printer: a belt or a cartesian bed, with the belt block it stores either way. */
   kind: "cartesian" | "belt";
@@ -56,10 +59,13 @@ export type ControlId =
   | "supportStrictStacking"
   | "supportBeltAnchors"
   | "supportBeltHoldThin"
-  | "arcFit";
+  | "arcFit"
+  | "shallowSkins";
 
-/** Controls `disabled` can lock. Each is a check, which the panel shows off and unclickable. */
-export const LOCKABLE: ReadonlySet<ControlId> = new Set(["arcFit"]);
+/** Controls `disabled` can lock. Each is a check, which the panel shows unclickable, as the slice has it. */
+export const LOCKABLE: ReadonlySet<ControlId> = new Set(["arcFit", "shallowSkins"]);
+/** The ones a lock holds on. The rest it holds off. */
+export const LOCKED_ON: ReadonlySet<ControlId> = new Set(["shallowSkins"]);
 
 /** Keys a hidden control leaves out. A control with none only changes what the page shows. */
 const OWNED: Record<ControlId, readonly string[]> = {
@@ -84,6 +90,8 @@ const OWNED: Record<ControlId, readonly string[]> = {
   supportBeltHoldThin: ["supportBeltHoldThin", "supportBeltNeedles"],
   // Never hidden, only disabled; the request keeps the user's choice and the printer's `firmwareArcs` overrules it.
   arcFit: [],
+  // The same: the request keeps the choice for a flat printer, and the engine fills shallow slopes on every belt.
+  shallowSkins: [],
 };
 
 /** The one advance control a printer shows, and the state key it edits. */
@@ -125,6 +133,7 @@ export function settingsRules(input: RuleInput): Rules {
   const firmwareArcs = firmwareTakesArcs(input.firmware, input.firmwareArcs);
   const disabled = new Map<ControlId, string>();
   if (!firmwareArcs) disabled.set("arcFit", ARCS_OFF_REASON[input.firmware]);
+  if (belt) disabled.set("shallowSkins", SHALLOW_SKINS_ON_REASON);
 
   const unused: string = ADVANCE[input.firmware === "klipper" ? "marlin" : "klipper"].key;
   const dropped = new Set<string>([unused]);

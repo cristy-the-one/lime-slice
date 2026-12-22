@@ -3,6 +3,7 @@
  * A value is judged in the units the panel shows.
  */
 import { DEFAULT_PRESET, type PresetSettings } from "../src/presets.ts";
+import { LOCKED_ON } from "../src/settings-rules.ts";
 import { settingMatches } from "../src/ui/settings-search.ts";
 import { CONTROLS, shownAtLevel, type ControlSpec, type SchemaContext, type Settings, type Tier } from "../src/ui/settings-schema.ts";
 import { settingsRangeError } from "./settings-check.ts";
@@ -214,11 +215,16 @@ export function inactiveWarning(settings: PresetSettings, key: string): string |
 /** Rules that hide a control on a flat printer, so the slice leaves its key out. */
 const BELT_ONLY_RULES: ReadonlySet<string> = new Set(["supportStrictStacking", "supportBeltAnchors", "supportBeltHoldThin"]);
 
-/** A belt-only key turned on while the printer is flat: kept, but the slice leaves it out until a belt printer is selected. */
-export function beltOnlyWarning(key: string, value: unknown, ctx: SchemaContext): string | null {
-  const control = BY_KEY.get(key);
-  if (ctx.belt || !control?.rule || !BELT_ONLY_RULES.has(control.rule) || value === false) return null;
-  return `${key} applies only on a belt printer. This printer is flat, so the slice leaves it out.`;
+/**
+ * A key the printer overrules. Either way it is kept, for a printer that reads it: a belt-only key turned on while the
+ * printer is flat, or Skin on shallow slopes turned off on a belt, which always has it on.
+ */
+export function printerWarning(key: string, value: unknown, ctx: SchemaContext): string | null {
+  const rule = BY_KEY.get(key)?.rule;
+  if (!rule) return null;
+  if (!ctx.belt && BELT_ONLY_RULES.has(rule) && value !== false) return `${key} applies only on a belt printer. This printer is flat, so the slice leaves it out.`;
+  if (ctx.belt && LOCKED_ON.has(rule) && value === false) return `${key} is always on for a belt printer, so false changes nothing on this one.`;
+  return null;
 }
 
 /**

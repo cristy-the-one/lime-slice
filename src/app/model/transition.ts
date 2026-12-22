@@ -308,7 +308,6 @@ export function bindTransition() {
     pose: () => transitionPose(openObject()),
     printerName: (id) => loadMachineLibrary().printers.find((row) => row.id === id)?.name ?? (id || "plate's printer"),
     supportAngle: () => state.supportAngle,
-    shallowSkins: () => state.shallowSkins,
     floorMm: () => transitionFloorMm(state.profile.nozzleDiameter),
     check: checkTransition,
     wedges: transitionWedges,

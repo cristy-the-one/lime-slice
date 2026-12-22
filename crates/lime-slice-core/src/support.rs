@@ -111,7 +111,8 @@ pub struct SupportOpts {
     /// across, prints as a bridge and asks for no support, mm. `0` asks
     /// for support under every bridge.
     pub bridge_mm: f64,
-    /// On a belt, a hairline of part over air asks for a bead of support.
+    /// On a belt, a hairline of part over air asks for a bead of support
+    /// even where its free edge is shorter than `BRIDGE_SPAN_MM`.
     pub hold_thin: bool,
     /// The most a tall tree or grid column may stand against its base
     /// width: see [`Sturdy`]. `0` grows supports as they come.

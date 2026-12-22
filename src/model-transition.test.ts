@@ -38,7 +38,6 @@ import {
   transitionBuild,
   transitionCardRefusal,
   transitionFromCard,
-  transitionSkinWarns,
   transitionSource,
   transitionStaleBy,
   wedgeSoup,
@@ -63,7 +62,6 @@ check("the default angle is the support limit", transitionAngleLimit(45) === 45 
 check("the default size is 2 mm", TRANSITION_SIZE_MM === 2);
 check("on the IR3 V2 the build is (0, −sin 45°, cos 45°)", close(transitionBuild(ir3), [0, -s, s], 1e-9));
 check("a flat bed builds along +Z", close(transitionBuild(flat), [0, 0, 1]));
-check("Skin on shallow slopes warns past 3 mm only", !transitionSkinWarns(true, 3) && transitionSkinWarns(true, 3.5) && !transitionSkinWarns(false, 10));
 check("the source line names the printer and the belt", transitionSource("IR3 V2", 45) === "From this pose on the IR3 V2, belt 45°.");
 check("on a flat printer it names the bed", transitionSource("Lime 220", null) === "From this pose on the Lime 220, its bed.");
 

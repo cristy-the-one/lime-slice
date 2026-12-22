@@ -34,7 +34,7 @@ import { type PresetSettings, DEFAULT_PRESET, presetKeys } from "../presets";
 import { saveProfile } from "../profiles";
 import { noteAdvance, noteFan, noteFirmware, noteFirmwareArcs, noteFlow, noteGcode, noteHeatLimits, noteRetract, noteTemps, setSupportMode } from "./machine-actions";
 import { currentRules } from "./rules";
-import { ADVANCE, orderFields, type Rules } from "../settings-rules";
+import { ADVANCE, LOCKED_ON, orderFields, type Rules } from "../settings-rules";
 import { activeHeat, loadMachineLibrary } from "./machine-library";
 import { beltStamp, fieldHeat, machineChipLabel, machinePickHtml, machineSectionHtml } from "../ui/machine-library";
 import { prusaSummary, rememberPrusaForm, syncSendButtons } from "./prusa-actions";
@@ -689,7 +689,7 @@ function controlHtml(spec: ControlSpec, rules: Rules, ctx: SchemaContext): strin
     : `<span class="row-label">${escapeHtml(spec.label)}</span>`;
   if (spec.kind.type === "check") {
     // Still focusable, so the reason reaches the keyboard and a screen reader; a click on it is cancelled in wire.ts.
-    if (locked) return `<label class="${cls}" ${attrs}>${label}<input id="${spec.id}" type="checkbox" class="switch" role="switch" aria-disabled="true" aria-description="${escapeHtml(locked)}"/></label>`;
+    if (locked) return `<label class="${cls}" ${attrs}>${label}<input id="${spec.id}" type="checkbox" class="switch" role="switch" ${LOCKED_ON.has(spec.rule!) ? "checked " : ""}aria-disabled="true" aria-description="${escapeHtml(locked)}"/></label>`;
     return `<label class="${cls}" ${attrs}>${label}<input id="${spec.id}" type="checkbox" class="switch" role="switch" ${value ? "checked" : ""}/></label>`;
   }
   if (spec.kind.type === "segmented") {

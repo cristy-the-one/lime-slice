@@ -25,20 +25,47 @@ The planner runs after the plate is rotated so the nozzle plane is horizontal. I
 
 There is no separate checkbox. On a belt printer, Supports sends `floorSupports: true`, because the belt is the only floor supports can stand on. Unticked, the request omits it. Belt anchor lines (Supports, simple level) are on by default, and Anchor spacing mm (advanced) is 10; the request sends `supportBeltAnchorMm` only on a belt with supports and no raft, so a flat printer's request never changes. Supports and the belt raft replace each other: ticking one clears the other in the same undo step, and a printer picked with a raft clears Supports. A `floorSupports` field in an older saved machine is dropped on load.
 
-## Keeping a contact connected
+## Where a support meets the part
 
-Automatic belt supports recover hairline edges with at least 18 mm of free
-run past the angle allowance plus one bead. **Support thin belt edges** also
-asks for shorter strips and widens slender grid columns. A paint blocker or
-an explicit bridge rule still applies. A shaft may legitimately land on the
-part where the model blocks the route to the belt.
+A support has two jobs that pull apart: hold every row of the part laid over it, and let go afterwards. On a belt both used to fail on one part. A slope that comes down to the belt had rows printed over nothing, so it came out like a sponge, and a flat face was welded to its support. `toolpath/contact.rs` lays the contact by what the face does from one layer to the next.
 
-On a belt, a planned narrow grid column now gets a line down its length on
-layers where the pinned grid misses it. Narrow interface strips get a line
-along the strip for both tree and grid. Classic uses the original scan fill.
-When combining shaft layers, the slicer finishes the stack immediately below
-an interface even if another shaft continues. This can add material and time.
-Neither fix requires needle contacts or a zero Z gap.
+- **A slope steps.** Each layer ends a step past the layer before, so its outermost row has none of the part under it. The support lays one row under that row, 0.375 mm (centreline to outline) off the part, in the gap the face needs to let go. The two layers under it lay the same row again, so it stands on plastic rather than beside it.
+- **A face almost level with the belt steps very little.** With a row under each of its layers, the support is one wall against the part's. Where a step is 0.55 of a bead or less, only every second layer gets a row. The part's rows between them rest half on their neighbour.
+- **A face that comes whole in one layer** gets rows across its own, so each of its rows lies on every row of the support. The layers below cross each other.
+- **At the belt** a row up to a third of a bead past the belt line is set down on the belt. Without it a slope's last rows had nothing under them.
+
+Auto leaves one 0.2 mm layer between support and part, or two 0.1 mm layers.
+
+Measured on slopes that come down to the belt at 10° to 80°, a flat roof and a hull, at Speed with 0.2 mm layers. Main is 8.5.1:
+
+| | Main | Now |
+|---|---:|---:|
+| Plastic in the first shell of the slope (1 is solid) | 0.28–0.78 | 0.78–1.15 |
+| Skin with nothing beside or under it | up to 49 % | 0 % |
+| Support pressed into the part, whole coupon | up to 8.5 mm² | 0 |
+| Print time | 256–439 s | 300–485 s |
+
+`tests/suite/belt_contact.rs` holds these on fresh coupons. They are measured in the G-code. Bond, sag and removal force need a print.
+
+## What carries it
+
+Under the contact a support is one body: a wall round its outline and folded lines inside, cut from one pattern fixed in the lab, so each layer's lines lie on the layer before. The old grid laid straight lines two ways on each layer and stood on their crossings.
+
+- **Sparse grid** stands a column under every face.
+- **Organic tree** stands a column under a face that reaches 8 mm or more in any direction on the plate (`COLUMN_FACE_MM`), and grows branches under smaller ones. A column has no limbs, so there is nothing to prune under a wide face.
+- A column widens to 2.8 mm just under its face, then by a tenth of what it falls until it is 12 mm wide. So it is never more than about ten times as tall as it is thick. Main's grid stood columns up to 134 times as tall as they were thick along the belt.
+- A trunk is at least 2.8 mm thick, and a branch leans 24° at most (`BELT_LEAN`). A steeper Branch angle changes nothing on a belt.
+- A wide body keeps its walls along the belt to every 1.2 mm where it lies on the belt, because everything there prints at the belt's slow feed.
+
+**Time to set.** A slope that comes down to the belt starts in the air, so its supports print alone for as many layers as it is high, a few loops each. Those layers took 0.3 s, and the head pushed soft plastic over. A layer of supports alone now takes at least 1.2 s: it prints slower, and if it is too small for that the nozzle waits 8 mm beside it. The 1.2 s comes from a cooling calculation for PLA, not from a print.
+
+A wide face high over the belt costs the most time, because its column is real plastic at 80 mm/s. A table coupon on legs prints in 1,769 s against 1,401 s with main's trees and 1,291 s with its grid.
+
+## Edges too thin to hold
+
+A flat underside starts as a hairline strip on a belt. Automatic supports always hold one whose free edge runs 18 mm or more past the angle allowance. **Support thin belt edges** also holds shorter ones. Most parts print the same with it on; a part with many short edges took 10–12 % longer. A paint blocker or an explicit bridge rule still applies, and a shaft may land on the part where the model blocks the way to the belt.
+
+When combining shaft layers, the slicer finishes the stack immediately below an interface even if another shaft continues. Classic keeps the original grid and its scan fill.
 
 ## Experimental needle contacts on 45° belts
 
