@@ -11,13 +11,13 @@ use crate::strategy::{
 };
 use crate::support::tree::Foot;
 use crate::support::{
-    bodies, clear_of, clip_half, contact_clear, gap_above, gap_under, Disk, FloorPlane,
+    clear_of, clip_half, contact_clear, gap_above, gap_under, Disk, FloorPlane,
     SupportLayer, SupportOpts, Supports,
 };
 use crate::toolpath::{
-    bed_feet, off_trunks, plan_belt_support, plan_brim_lines, plan_interface, plan_sheets,
+    bed_feet, off_trunks, plan_belt_support, plan_body, plan_brim_lines, plan_interface,
     plan_support, plan_support_brim, plan_support_ribs, plan_support_walls, plan_tree_support,
-    Body, Contact, Extrusion, SkinRows, Stand,
+    BeltLine, Contact, Extrusion, SkinRows, Stand,
 };
 use crate::{
     BlendMode, PathKind, SliceSettings, Stage, StrategyId, SupportSource, SupportStyle, Watch,
@@ -163,15 +163,10 @@ pub(super) fn paint(
         None => (Vec::new(), Vec::new()),
     };
     let z_gap = support_z_gap(settings);
-    let bodies = bodies(layers, &cut.bands, floor);
     let carried = settings
         .support_interface_layers
         .unwrap_or_else(|| SupportOpts::default().interface_layers)
         .max(1) as usize;
-    let interface = |i: Option<usize>| {
-        i.and_then(|i| layers.get(i))
-            .map_or(&[][..], |l| &l.interface)
-    };
     let mut painted: Vec<Vec<Extrusion>> = which
         .par_iter()
         .map(|&i| {
@@ -203,9 +198,7 @@ pub(super) fn paint(
                     };
                     (2..carried + 2).flat_map(faces).collect()
                 },
-                under: interface(i.checked_sub(1)),
-                column: i.checked_sub(1).map(|k| layers[k].sparse.as_slice()),
-                bodies: bodies.get(i).map_or(&[], Vec::as_slice),
+                under: i.checked_sub(1).map(|k| &layers[k]),
             };
             let paths = support_paths(
                 band.z,
@@ -349,12 +342,8 @@ pub(super) struct Round<'a> {
     /// The faces among `over` that come whole in one layer, each with its
     /// place there.
     pub(super) faces: Vec<(usize, &'a SkinRows)>,
-    /// The interface one layer down.
-    pub(super) under: &'a [Loop],
-    /// The columns one layer down. `None` on the first layer.
-    pub(super) column: Option<&'a [Loop]>,
-    /// The support bodies on the layer.
-    pub(super) bodies: &'a [Body],
+    /// The support one layer down. `None` on the first layer.
+    pub(super) under: Option<&'a SupportLayer>,
 }
 
 /// The outlines of `among` on `layers`, as one region.
@@ -438,18 +427,23 @@ pub(super) fn support_paths(
     // Y from layer to layer. Its lines fall with it, through a point fixed
     // in the lab, so each layer's lines stand on the lines below.
     let through = floor.map(|floor| [0.0, -z * floor.tan_a()]);
-    // A column the slender rule widened. On a flat bed it is filled with its
-    // own grid lines carried on, which start from the edge of the column as
-    // it was, so they stand on the lines under them as the widening grows.
-    // On a belt the column prints as it did, and the widening adds only ribs
-    // across its thin direction (`plan_support_ribs`, below).
+    // A column the slender rule widened prints as one body with its widening.
+    // The classic planner fills it on a flat bed with its own grid lines
+    // carried on, which start from the edge of the column as it was, so they
+    // stand on the lines under them as the widening grows. On a belt it
+    // prints the column as it was, and only ribs across its thin direction
+    // (`plan_support_ribs`, below).
     let widened;
-    let walls_strategy = (!layer.walls.is_empty()).then(|| match blend {
+    let walls_strategy = (settings.classic && !layer.walls.is_empty()).then(|| match blend {
         BlendMode::ByRegion { .. } => resolve(pure(StrategyId::Toughness), settings),
         other => layer_strategy(other, z, settings),
     });
     let (sparse, through) = match &walls_strategy {
-        None => (&layer.sparse[..], through),
+        None if layer.walls.is_empty() => (&layer.sparse[..], through),
+        None => {
+            widened = boolean_union(&layer.sparse, &layer.walls);
+            (&widened[..], through)
+        }
         Some(_) if floor.is_some() => (&layer.sparse[..], through),
         Some(strategy) => {
             let spacing = (line_width / support_density(strategy)).clamp(line_width * 1.05, 8.0);
@@ -470,11 +464,15 @@ pub(super) fn support_paths(
     };
     let plan = SupportPlanner {
         round,
-        belt_line: floor.map(|floor| floor.y_max(z) - line_width * 0.5),
-        belt_tie: floor.is_some_and(|floor| {
+        belt: floor.map(|floor| {
             // Layers lie along the belt `height / sin a` apart.
             let along = |z: f64| z * floor.tan_a().hypot(1.0) / floor.tan_a();
-            (along(z) / BELT_TIE_MM).floor() != (along(z - height) / BELT_TIE_MM).floor()
+            BeltLine {
+                y: floor.y_max(z) - line_width * 0.5,
+                step: floor.fall(height) + floor.y_max(z) - floor.y_max(z - height),
+                wall: (along(z) / BELT_WALL_MM).floor()
+                    != (along(z - height) / BELT_WALL_MM).floor(),
+            }
         }),
         crossed: settings.classic,
         needles: settings.support_needle_contacts,
@@ -659,18 +657,16 @@ pub(super) fn support_load_factor(blend: &BlendMode) -> f64 {
     (5.2 - 3.7 * t).clamp(1.05, 8.0)
 }
 
-/// Along the belt, the lines that tie a support's sheets together where they
-/// stand on it are this far apart, mm. They print at the belt's own slow feed:
-/// one on every layer covered the belt and took a third of a body's time.
-const BELT_TIE_MM: f64 = 1.2;
+/// Along the belt, the walls of a wide support that lie on it are this far
+/// apart, mm. They print at the belt's own slow feed: one on every layer
+/// covered the belt and took a third of a body's time.
+const BELT_WALL_MM: f64 = 1.2;
 
 /// How one layer's support regions become beads.
 pub(super) struct SupportPlanner<'a> {
     pub(super) round: &'a Round<'a>,
-    /// The line a bead's centre stays above, where the layer meets the belt.
-    pub(super) belt_line: Option<f64>,
-    /// This layer ties the sheets that stand on the belt together there.
-    pub(super) belt_tie: bool,
+    /// Where the layer meets the belt.
+    pub(super) belt: Option<BeltLine>,
     /// Lines crossed on one layer, as the classic planner lays them.
     pub(super) crossed: bool,
     /// Interface strips print as one straight line, for needle contacts.
@@ -679,8 +675,8 @@ pub(super) struct SupportPlanner<'a> {
 
 impl SupportPlanner<'_> {
     fn on_belt(&self, region: &[Loop]) -> Vec<Loop> {
-        match self.belt_line {
-            Some(y) => clip_half(region, y),
+        match self.belt {
+            Some(belt) => clip_half(region, belt.y),
             None => region.to_vec(),
         }
     }
@@ -688,7 +684,7 @@ impl SupportPlanner<'_> {
     /// Trunks print as tubes on a belt, where most of their layers print
     /// alone.
     fn tubes(&self) -> bool {
-        self.belt_line.is_some() && !self.crossed
+        self.belt.is_some() && !self.crossed
     }
 
     fn contact(&self) -> Contact<'_> {
@@ -697,15 +693,16 @@ impl SupportPlanner<'_> {
             layer: self.round.layer,
             clear: self.round.clear,
             faces: &self.round.faces,
-            under: self.round.under,
+            under: self.round.under.map_or(&[], |last| &last.interface),
         }
     }
 
-    /// The column under the interface, beside its `rows` on the layer.
+    /// The columns over `region`, beside the `interface` and its `rows` on the
+    /// layer.
     fn body(
         &self,
         region: &[Loop],
-        rows: &[Extrusion],
+        (interface, rows): (&[Loop], &[Extrusion]),
         strategy: &ResolvedStrategy,
         line_width: f64,
         through: Option<[f64; 2]>,
@@ -714,19 +711,24 @@ impl SupportPlanner<'_> {
         if self.crossed {
             return plan_support(region, strategy, line_width, density, false, through);
         }
-        let under = self.round.column.map(|column| {
-            let mut under = column.to_vec();
-            under.extend(self.round.below.iter().cloned());
-            under
+        let under: Option<Vec<Loop>> = self.round.under.map(|last| {
+            let support = [&last.sparse, &last.walls, &last.interface];
+            let loops = support.into_iter().flatten();
+            loops.chain(self.round.below.iter()).cloned().collect()
         });
+        let (interface, rows) = if self.needles {
+            (&[][..], &[][..])
+        } else {
+            (interface, rows)
+        };
         let stand = Stand {
-            bodies: self.round.bodies,
+            interface,
+            rows,
             phase: through.map_or(0.0, |p| p[1]),
             under: under.as_deref(),
-            rows: if self.needles { &[] } else { rows },
-            belt: self.belt_line.map(|y| (y, self.belt_tie)),
+            belt: self.belt,
         };
-        plan_sheets(&self.on_belt(region), strategy, line_width, density, stand)
+        plan_body(region, strategy, line_width, density, stand)
     }
 
     /// The rows the part lies on, over `region` and the `column` beside it.
@@ -786,7 +788,7 @@ pub(super) fn emit_supports(
             // A layer may hold both: columns under the wide faces, and trees
             // under the rest.
             let columns = off_trunks(region_s, disks, feet);
-            let mut sparse = plan.body(&columns, &rows, strategy, line_width, through);
+            let mut sparse = plan.body(&columns, (region_i, &rows), strategy, line_width, through);
             if !disks.is_empty() || !feet.is_empty() {
                 sparse.extend(plan_tree_support(
                     disks, feet, foot_fill, plan.tubes(), strategy, line_width,

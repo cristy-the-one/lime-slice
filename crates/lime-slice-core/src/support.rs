@@ -10,7 +10,6 @@ use crate::poly::{
     drop_slivers, in_solid, local_diff, local_union, loop_bounds, offset_loops, point_in_loop,
     resolve_nonzero, signed_area, simplify_loops, Loop, LoopIndex,
 };
-use crate::toolpath::Body;
 
 pub(crate) mod avoidance;
 pub(crate) mod edit;
@@ -1202,21 +1201,28 @@ impl Demand {
                 })
                 .collect();
         }
-        // The columns, each layer's where gravity carried the one above.
+        // The columns, each layer's where gravity carried the one above. One
+        // that meets the belt goes on past it until all of it is through: cut
+        // there, the last of its foot would pass for a thin column, and widen
+        // again on every layer along the belt.
         let mut columns: Vec<Vec<Loop>> = vec![Vec::new(); n];
         let mut sparse: Vec<Loop> = Vec::new();
         for i in (0..n).rev() {
             if opts.job.cancelled() || watch.cancelled() {
                 return None;
             }
-            if let Some(floor) = opts.floor.filter(|_| !sparse.is_empty()) {
-                let fall = floor.fall(bands[i + 1].height);
-                for p in sparse.iter_mut().flatten() {
-                    p[1] += fall;
+            columns[i] = match opts.floor.filter(|_| !sparse.is_empty()) {
+                Some(floor) => {
+                    let fall = floor.fall(bands[i + 1].height);
+                    for p in sparse.iter_mut().flatten() {
+                        p[1] += fall;
+                    }
+                    let belt = floor.y_max(bands[i].z);
+                    sparse.retain(|l| l.iter().any(|p| p[1] < belt));
+                    clip_half(&sparse, belt)
                 }
-                sparse = clip_half(&sparse, floor.y_max(bands[i].z));
-            }
-            columns[i] = sparse.clone();
+                None => sparse.clone(),
+            };
             sparse = local_union(&sparse, &aged[i]);
             if !sparse.is_empty() {
                 sparse = join_columns(&sparse, COLUMNS_APART_MM);
@@ -1386,85 +1392,6 @@ fn stout(columns: &[Loop], height: f64, floor: FloorPlane) -> Vec<Loop> {
         }
     }
     grown
-}
-
-/// The support bodies of each layer: every piece of its columns, and how far
-/// across slice X the body it belongs to reaches over all its layers. A piece
-/// belongs with the pieces of the next layers it stands under or on, a
-/// belt's gravity counted.
-pub(crate) fn bodies(
-    layers: &[SupportLayer],
-    bands: &[LayerBand],
-    floor: Option<FloorPlane>,
-) -> Vec<Vec<Body>> {
-    let boxes: Vec<Vec<Bounds>> = layers
-        .par_iter()
-        .map(|layer| {
-            layer
-                .sparse
-                .iter()
-                .chain(&layer.walls)
-                .filter(|l| signed_area(l) > 0.02)
-                .filter_map(|l| loop_bounds(std::slice::from_ref(l)))
-                .collect()
-        })
-        .collect();
-    let starts: Vec<usize> = boxes
-        .iter()
-        .scan(0, |at, here| {
-            let start = *at;
-            *at += here.len();
-            Some(start)
-        })
-        .collect();
-    let mut root: Vec<usize> = (0..boxes.iter().map(Vec::len).sum()).collect();
-    let mut join = |a: usize, b: usize| {
-        let (a, b) = (find(&mut root, a), find(&mut root, b));
-        root[a.max(b)] = a.min(b);
-    };
-    for i in 0..boxes.len() {
-        for (k, a) in boxes[i].iter().enumerate() {
-            for (j, b) in boxes[i].iter().enumerate().skip(k + 1) {
-                if boxes_within(Some(*a), Some(*b), 0.0) {
-                    join(starts[i] + k, starts[i] + j);
-                }
-            }
-            if i == 0 {
-                continue;
-            }
-            let fall = floor.map_or(0.0, |f| f.fall(bands[i].height));
-            let fallen = ([a.0[0], a.0[1] + fall], [a.1[0], a.1[1] + fall]);
-            for (j, b) in boxes[i - 1].iter().enumerate() {
-                if boxes_within(Some(fallen), Some(*b), 0.0) {
-                    join(starts[i] + k, starts[i - 1] + j);
-                }
-            }
-        }
-    }
-    let mut across = vec![[f64::INFINITY, f64::NEG_INFINITY]; root.len()];
-    let mut along = vec![0.0f64; root.len()];
-    for (k, b) in boxes.iter().flatten().enumerate() {
-        let r = find(&mut root, k);
-        across[r] = [across[r][0].min(b.0[0]), across[r][1].max(b.1[0])];
-        along[r] = along[r].max(b.1[1] - b.0[1]);
-    }
-    boxes
-        .iter()
-        .zip(&starts)
-        .map(|(here, &start)| {
-            here.iter()
-                .enumerate()
-                .map(|(k, &at)| {
-                    let r = find(&mut root, start + k);
-                    Body {
-                        at,
-                        across: across[r],
-                        along: along[r],
-                    }
-                })
-                .collect()
-        })
-        .collect()
 }
 
 /// The layers of part in the gap under support layer `i`: those whose top is

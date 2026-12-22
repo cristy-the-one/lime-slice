@@ -1,17 +1,16 @@
 //! What a support prints under a part: the rows it holds the part on, and
-//! the sheets that carry those rows down to the floor.
+//! the body that carries those rows down to the floor.
 //!
 //! A layer's plastic is laid once. Rows crossed on one layer put two beads
 //! at every crossing: the second ploughs through the first and leaves a lump
 //! that closes the gap to the part, which welds to it, while the open squares
 //! between hold nothing. So the rows of a layer all run one way, and the body
-//! under them is sheets side by side that never cross.
+//! under them is a wall round lines that never cross.
 
 use super::fill_lines::{rot, rotate_loops, scan_through};
 use super::infill::clip_infill;
 use super::middle::{middles, Narrow};
 use super::open_order::chain_ends;
-use super::outline::Outline;
 use super::scarf::polyline_len;
 use super::seams::dist2;
 use super::void_fill::{closed_len, net_area};
@@ -21,7 +20,7 @@ use crate::poly::{
     loop_bounds, offset_loops, stroke, Loop,
 };
 use crate::strategy::{support_speed, ResolvedStrategy};
-use crate::support::components;
+use crate::support::{clip_half, components};
 use std::borrow::Cow;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -62,7 +61,7 @@ impl Contact<'_> {
     /// The layer nearest a face runs across the face's own rows, so each of
     /// those lies on every row it meets. Run the same way, one in two would
     /// lie over the space between two rows, all its length. Under it each
-    /// layer runs across the next, and the first across the body's sheets,
+    /// layer runs across the next, and the first across the body's lines,
     /// which run along slice Y.
     fn across(&self, comp: &[Loop]) -> f64 {
         let first = !lies_on(comp, self.under);
@@ -71,14 +70,14 @@ impl Contact<'_> {
         let face = self.faces.iter().find(|(_, face)| shared(face) > half);
         match (first, face) {
             (false, Some((at, face))) => face.angle + FRAC_PI_2 * (at % 2 + 1) as f64,
-            // The only layer: as far as it can be from the sheets' way and
+            // The only layer: as far as it can be from the lines' way and
             // from the face's.
             (true, Some((2, face))) => {
-                let off_sheets = (face.angle - FRAC_PI_2).rem_euclid(PI);
-                (if off_sheets > FRAC_PI_2 {
-                    off_sheets - PI
+                let off_lines = (face.angle - FRAC_PI_2).rem_euclid(PI);
+                (if off_lines > FRAC_PI_2 {
+                    off_lines - PI
                 } else {
-                    off_sheets
+                    off_lines
                 }) * 0.5
             }
             (false, None) if self.layer % 2 == 1 => FRAC_PI_2,
@@ -100,9 +99,9 @@ const ROW_APART: f64 = 0.8;
 /// against another, and had to be cut apart.
 const SELF_HELD: f64 = 0.7;
 
-/// The furthest a line of support steps along from the last layer's and
-/// still stands on it, in beads.
-const TIE_STEP: f64 = 0.55;
+/// The furthest a wall of support steps along from the last layer's and still
+/// stands on it, in beads.
+const WALL_STEP: f64 = 0.55;
 
 /// A line shorter than this is not worth its start, mm.
 const STUB_MM: f64 = 0.4;
@@ -126,7 +125,7 @@ fn row_pitch(line_width: f64, density: f64) -> f64 {
 /// stubs.
 ///
 /// Under a wide face the rows are straight, and each layer crosses the last
-/// (`Contact::across`), so no row spans more than the gap between two sheets.
+/// (`Contact::across`), so no row spans more than the gap between two lines.
 pub fn plan_interface(
     region: &[Loop],
     column: &[Loop],
@@ -356,353 +355,210 @@ fn lies_on(comp: &[Loop], under: &[Loop]) -> bool {
     net_area(&on) >= net_area(comp) * 0.5
 }
 
-/// One support body on a layer: where it lies there, and how far it reaches
-/// over all its layers. What it is built of goes by the reach, so each
-/// layer's walls and sheets stand on the last one's.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Body {
-    pub at: ([f64; 2], [f64; 2]),
-    /// From where to where across slice X, over all its layers.
-    pub across: [f64; 2],
-    /// The longest any of its layers is along slice Y, mm.
-    pub along: f64,
-}
+/// A body no wider than the first and no longer than the second is a wall
+/// with nothing inside, mm.
+const HOLLOW_MM: [f64; 2] = [4.8, 13.0];
 
-/// A body that never reaches further across than this is one tube from its
-/// foot to its top, mm. A wider one is sheets side by side.
-const TUBE_MM: f64 = 14.0;
+/// A body wider than this gets its wall along the belt on some layers only,
+/// mm. A narrower one is held there by nothing else.
+const WIDE_MM: f64 = 14.0;
 
-/// A tube wider than the first, or longer than the second, has a line folded
-/// from wall to wall inside it, mm.
-const BRACED_MM: [f64; 2] = [4.8, 13.0];
-
-/// A line that keeps this close to straight is flat, mm.
-const FLAT_MM: f64 = 0.5;
-
-/// Between a flat line and the second wall that holds it up, mm.
-const SIDE_MM: f64 = 1.8;
-
-/// How far a sheet swings to either side of its own line, mm. A flat sheet
-/// one bead thick bends away from the head; folded, it stands.
-const FOLD_MM: f64 = 1.8;
-
-/// From one crease to the next along slice Y, mm. A sheet runs 29 degrees
-/// off straight, which costs a seventh more bead than a flat one and overhangs
-/// a quarter of a bead a layer where a belt's gravity carries the folds along.
-const CREASE_MM: f64 = 6.5;
+/// From one crease of a line to the next along slice Y, in gaps between two
+/// lines. That runs them 30 degrees off straight, which overhangs a quarter
+/// of a bead a layer where a belt's gravity carries the folds along.
+const CREASE: f64 = 1.73;
 
 /// A body no wider than this prints as one line down its middle, mm.
 const LEDGE_MM: f64 = 0.7;
 
-/// The gap between two sheets of a body at `density`, mm.
-pub fn sheet_gap(line_width: f64, density: f64) -> f64 {
+/// The gap between two lines inside a body at `density`, mm.
+fn line_gap(line_width: f64, density: f64) -> f64 {
     (1.8 * line_width / density).clamp(line_width * 2.0, 9.0)
 }
 
-/// Where the sheets of a layer stand.
+/// Where a layer meets the belt.
+#[derive(Clone, Copy, Debug)]
+pub struct BeltLine {
+    /// The slice Y the centreline of a bead on the belt has.
+    pub y: f64,
+    /// What a plumb face moves along the layer against the belt, layer by
+    /// layer, mm.
+    pub step: f64,
+    /// Whether a wide body has a wall along the belt on this layer.
+    pub wall: bool,
+}
+
+/// What the body of a layer stands among.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stand<'a> {
-    /// The bodies on the layer.
-    pub bodies: &'a [Body],
+    /// The interface beside the columns.
+    pub interface: &'a [Loop],
+    /// Its rows. The body ends against them, and they are its wall there.
+    pub rows: &'a [Extrusion],
     /// The slice Y the folds are fixed at. It falls with gravity on a belt,
     /// so the creases stand plumb there.
     pub phase: f64,
-    /// The body one layer down, and what else it may stand on there. `None`
-    /// on the first layer.
+    /// All there is to stand on one layer down. `None` on the first layer.
     pub under: Option<&'a [Loop]>,
-    /// The interface's rows on this layer. The sheets end against them, and
-    /// they tie the ends.
-    pub rows: &'a [Extrusion],
-    /// The slice Y where the layer meets the belt, and whether two sheets
-    /// that stand on it are tied together there on this layer.
-    pub belt: Option<(f64, bool)>,
+    pub belt: Option<BeltLine>,
 }
 
-/// The body of a support over `region`: folded sheets along slice Y, side by
-/// side, joined at alternate ends into one line. They never cross, so no bead
-/// is laid through another, the head stays on the line, and the body folds
-/// like an accordion when it is pulled off.
-pub fn plan_sheets(
-    region: &[Loop],
+/// The body of a support over the `columns` of a layer: a wall round it, and
+/// lines folded to and fro inside.
+///
+/// The lines are cut from one pattern that stands still over the whole plate.
+/// As a column narrows on the way up a line may end, but none starts over
+/// nothing. They run side by side and never cross, and each meets the wall
+/// again and again, which keeps a long wall from bending. A row of interface
+/// spans the gap between two of them and no more.
+pub fn plan_body(
+    columns: &[Loop],
     strategy: &ResolvedStrategy,
     line_width: f64,
     density: f64,
     stand: Stand<'_>,
 ) -> Vec<Extrusion> {
-    if region.is_empty() || density <= 0.01 {
+    if columns.is_empty() || density <= 0.01 {
         return Vec::new();
     }
-    let gap = sheet_gap(line_width, density);
-    let mut lines = Vec::new();
-    // Where the body's edge moved on by more than a bead can step, a tie
-    // along it would hang between its two sheets, layer after layer.
-    let mut untied = beside_rows(stand.rows, line_width, 1.0);
-    if let Some(under) = stand.under {
-        let step = line_width * TIE_STEP * 0.5;
-        let moved = |from: &[Loop], to: &[Loop]| {
-            offset_loops(&offset_loops(&boolean_diff(from, to), -step), step + EDGE_MM)
-        };
-        untied = boolean_union(&untied, &moved(region, under));
-        untied = boolean_union(&untied, &moved(under, region));
+    let gap = line_gap(line_width, density);
+    // The body goes on past the belt, where `open` cuts it: a line ends on the
+    // belt itself, and a wall is laid along it only where it is asked for.
+    let columns = match stand.belt {
+        Some(belt) => past_belt(columns, belt, line_width),
+        None => columns.to_vec(),
+    };
+    let mut open = local_diff(&columns, &beside_rows(stand.rows, line_width, 0.5));
+    if let Some(belt) = stand.belt {
+        open = clip_half(&open, belt.y + EDGE_MM);
     }
-    let untied = Outline::owned(untied);
-    // A sheet that ran on through a row put two beads in one place, and the
-    // lump met the part.
-    let beside = beside_rows(stand.rows, line_width, 0.5);
-    for comp in components(&local_diff(region, &beside)) {
+    // The wall goes round the columns and the interface as one, and round the
+    // hairline the part's gap may leave between them.
+    let seam = line_width * 0.5;
+    let whole = match stand.interface {
+        [] => columns,
+        interface => offset_loops(
+            &offset_loops(&boolean_union(&columns, interface), seam),
+            -seam,
+        ),
+    };
+    let walled = local_diff(&open, &unwalled(&whole, line_width, stand));
+    let mut lines = Vec::new();
+    for comp in components(&whole) {
         let Some((min, max)) = loop_bounds(&comp) else {
             continue;
         };
-        if offset_loops(&comp, -LEDGE_MM * 0.5).is_empty() {
-            lines.extend(middle(&comp, line_width));
-            continue;
-        }
-        let body = body_of((min, max), stand.bodies);
-        let sheets: Vec<Vec<Line>> = if body.across[1] - body.across[0] > TUBE_MM {
-            folded(body.across, [min[1], max[1]], gap, stand.phase)
-                .into_iter()
-                .map(|sheet| {
-                    let mut cut = clip_infill(vec![sheet], &comp);
-                    cut.retain(|l| polyline_len(l) > STUB_MM);
-                    cut
-                })
-                .collect()
-        } else {
-            Vec::new()
+        let to_belt = match stand.belt {
+            Some(belt) => Cow::Owned(clip_half(&comp, belt.y + line_width * 0.5)),
+            None => Cow::Borrowed(&comp),
         };
-        if sheets.iter().filter(|s| !s.is_empty()).count() < 2 {
-            lines.extend(tube(&comp, (min, max), body, line_width, stand.phase));
-            continue;
-        }
-        let held = Outline::owned(offset_loops(&comp, EDGE_MM));
-        // A tie prints on the last layer's, or on the belt.
-        let may = |a: [f64; 2], b: [f64; 2]| {
-            let belt = stand.belt.filter(|(y, _)| {
-                (a[1] - y).abs() < EDGE_MM && (b[1] - y).abs() < EDGE_MM
-            });
-            let stands = match belt {
-                Some((_, tie)) => tie,
-                None => !untied.crosses(a, b) && !untied.contains(a),
-            };
-            stands && held.link_stays(a, b)
-        };
-        let mut stood = propped(tied(sheets, gap * 1.4, may), gap * 1.4, may);
-        // A sheet at its foot is short because the belt cuts it: it folds a
-        // few layers on.
-        let foot = |y: f64| max[1] > y - FOLD_MM;
-        if !stand.belt.is_some_and(|(y, _)| foot(y)) {
-            for line in stood.iter_mut().filter(|l| flat(l)) {
-                if let Some(side) = second_side(line, &comp, &held) {
-                    line.extend(side);
-                    line.push(line[0]);
+        if offset_loops(&to_belt, -LEDGE_MM * 0.5).is_empty() {
+            let mut line = middle(&to_belt, line_width);
+            match stand.belt.filter(|belt| max[1] > belt.y) {
+                // The first of a foot is less than a bead high, and the bead
+                // lies on the belt all the same.
+                Some(belt) => {
+                    for p in line.iter_mut().flatten() {
+                        p[1] = p[1].min(belt.y);
+                    }
+                    lines.extend(clip_infill(line, &offset_loops(&open, line_width * 0.6)));
                 }
+                None => lines.extend(clip_infill(line, &open)),
             }
+            continue;
         }
-        lines.extend(stood);
+        let size = [max[0] - min[0], max[1] - min[1]];
+        let outline = match stand.belt {
+            Some(belt) if !belt.wall && size[0] > WIDE_MM => &comp,
+            _ => &*to_belt,
+        };
+        let long = |l: &Line| polyline_len(l) > 2.0 * line_width;
+        for wall in offset_loops(outline, -line_width * 0.5) {
+            lines.extend(cut_ring(closed(wall), &walled).into_iter().filter(long));
+        }
+        if size[0] <= HOLLOW_MM[0] && size[1] <= HOLLOW_MM[1] {
+            continue;
+        }
+        let inside = boolean_intersect(&offset_loops(&comp, -line_width), &open);
+        let folds = clip_infill(folds((min, max), gap, stand.phase), &inside);
+        lines.extend(folds.into_iter().filter(long));
     }
     support_lines(lines, strategy, line_width, false)
 }
 
-/// `lines`, each flat one tied from its nearer end to the line beside it,
-/// wherever `may` allows that.
-fn propped(
-    mut lines: Vec<Line>,
-    reach: f64,
-    may: impl Fn([f64; 2], [f64; 2]) -> bool,
-) -> Vec<Line> {
-    for k in 0..lines.len() {
-        if !flat(&lines[k]) {
-            continue;
-        }
-        let ends = [lines[k][0], *lines[k].last().unwrap()];
-        let tie = lines
+/// `region` carried on past the belt wherever it stands there.
+///
+/// Where its foot is a plumb face that leaves the belt before the next layer,
+/// it goes no further than its wall on the belt: the face's next wall is laid
+/// on that one.
+fn past_belt(region: &[Loop], belt: BeltLine, line_width: f64) -> Vec<Loop> {
+    let half = line_width * 0.5;
+    let edge = belt.y + half;
+    let Some((min, max)) = loop_bounds(region).filter(|(_, max)| max[1] > edge - belt.step)
+    else {
+        return region.to_vec();
+    };
+    let bottom = max[1].max(edge);
+    let feet = |above: f64, to: f64| -> Vec<Loop> {
+        let from = edge - above;
+        components(&clip_to_rect(region, [min[0], from], [max[0], bottom]))
             .iter()
-            .enumerate()
-            .filter(|&(other, _)| other != k)
-            .flat_map(|(_, l)| l.windows(2))
-            .flat_map(|w| [0, 1].map(|end| (end, nearest_on(ends[end], w[0], w[1]))))
-            .map(|(end, p)| (dist2(ends[end], p), end, p))
-            .filter(|&(d, end, p)| d <= reach * reach && may(ends[end], p))
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        match tie {
-            Some((_, 0, p)) => lines[k].insert(0, p),
-            Some((_, _, p)) => lines[k].push(p),
-            None => {}
+            .filter_map(|foot| loop_bounds(foot))
+            .map(|(a, b)| vec![[a[0], from], [b[0], from], [b[0], to], [a[0], to]])
+            .collect()
+    };
+    let mut past = feet(belt.step, edge);
+    past.extend(feet(EDGE_MM, edge + half));
+    boolean_union(&clip_half(region, edge + half), &past)
+}
+
+/// Where a body goes without its wall: beside a row, and where its outline
+/// moved on by more than a bead can step since the last layer. There the wall
+/// would hang between two lines, layer after layer. On the belt it never does.
+fn unwalled(whole: &[Loop], line_width: f64, stand: Stand<'_>) -> Vec<Loop> {
+    let mut off = beside_rows(stand.rows, line_width, 1.0);
+    if let Some(under) = stand.under {
+        let step = line_width * WALL_STEP * 0.5;
+        for (from, to) in [(whole, under), (under, whole)] {
+            let moved = offset_loops(&boolean_diff(from, to), -step);
+            let near = offset_loops(&moved, step + line_width * 0.5 + EDGE_MM);
+            off = boolean_union(&off, &near);
         }
     }
-    lines
-}
-
-/// Whether `line` runs straight from end to end, or nearly: a wall one bead
-/// thick with nothing to keep it from bending over.
-fn flat(line: &Line) -> bool {
-    let (a, b) = (line[0], line[line.len() - 1]);
-    line.iter()
-        .all(|&p| dist2(p, nearest_on(p, a, b)) < FLAT_MM * FLAT_MM)
-}
-
-/// A second wall beside a flat `line`, from beside its end back to beside its
-/// start, on the side of it with more room in `comp`.
-fn second_side(line: &Line, comp: &[Loop], held: &Outline) -> Option<Line> {
-    let (a, b) = (line[0], line[line.len() - 1]);
-    let along = dist2(a, b).sqrt();
-    if along < STUB_MM {
-        return None;
+    match stand.belt {
+        Some(belt) => clip_half(&off, belt.y - EDGE_MM),
+        None => off,
     }
-    let beside = |by: f64| {
-        let (x, y) = ((a[1] - b[1]) / along * by, (b[0] - a[0]) / along * by);
-        let side: Line = line.iter().map(|p| [p[0] + x, p[1] + y]).collect();
-        clip_infill(vec![side], comp)
-            .into_iter()
-            .filter(|s| held.link_stays(a, s[0]) && held.link_stays(b, s[s.len() - 1]))
-            .max_by(|p, q| polyline_len(p).total_cmp(&polyline_len(q)))
-    };
-    let length = |side: &Option<Line>| side.as_ref().map_or(0.0, |s| polyline_len(s));
-    let (left, right) = (beside(SIDE_MM), beside(-SIDE_MM));
-    // The same side on every layer, unless it has far less room there.
-    let mut side = if length(&left) > 0.7 * length(&right) {
-        left?
-    } else {
-        right?
-    };
-    side.reverse();
-    Some(side)
 }
 
-/// The point of `a..b` nearest to `p`.
-fn nearest_on(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
-    let d = [b[0] - a[0], b[1] - a[1]];
-    let along = (p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1];
-    let t = (along / (d[0] * d[0] + d[1] * d[1]).max(1e-12)).clamp(0.0, 1.0);
-    [a[0] + d[0] * t, a[1] + d[1] * t]
-}
-
-/// Sheets joined into lines: each to the next where both begin, that one to
-/// the one after where both end, and so on, wherever `may` allows the tie. A
-/// tie between the same two sheets is always at the same end, so it stands on
-/// the last layer's.
-fn tied(sheets: Vec<Vec<Line>>, reach: f64, may: impl Fn([f64; 2], [f64; 2]) -> bool) -> Vec<Line> {
-    let mut lines: Vec<Line> = Vec::new();
-    let mut of: Vec<std::ops::Range<usize>> = Vec::new();
-    for sheet in sheets {
-        let start = lines.len();
-        lines.extend(sheet);
-        of.push(start..lines.len());
-    }
-    // `mate[k]` is what line `k` is tied to where it begins and where it ends.
-    let mut mate: Vec<[Option<usize>; 2]> = vec![[None; 2]; lines.len()];
-    let end = |lines: &[Line], k: usize, side: usize| match side {
-        0 => lines[k][0],
-        _ => *lines[k].last().unwrap(),
-    };
-    for (s, pair) in of.windows(2).enumerate() {
-        let side = s % 2;
-        for a in pair[0].clone() {
-            let from = end(&lines, a, side);
-            let near = pair[1]
-                .clone()
-                .filter(|&b| mate[b][side].is_none())
-                .map(|b| (dist2(from, end(&lines, b, side)), b))
-                .filter(|&(d, _)| d <= reach * reach)
-                .min_by(|x, y| x.0.total_cmp(&y.0));
-            if let Some((_, b)) = near.filter(|&(_, b)| may(from, end(&lines, b, side))) {
-                mate[a][side] = Some(b);
-                mate[b][side] = Some(a);
-            }
+/// What `held` leaves of a closed line, joined again where the line began.
+fn cut_ring(ring: Line, held: &[Loop]) -> Vec<Line> {
+    let seam = ring[0];
+    let mut pieces = clip_infill(vec![ring], held);
+    if pieces.len() > 1 && dist2(pieces[0][0], seam) < 1e-9 {
+        if let Some(mut last) = pieces.pop_if(|l| dist2(l[l.len() - 1], seam) < 1e-9) {
+            last.extend(pieces[0].iter().skip(1));
+            pieces[0] = last;
         }
     }
-    let mut out = Vec::new();
-    let mut slots: Vec<Option<Line>> = lines.into_iter().map(Some).collect();
-    for first in 0..slots.len() {
-        // A line starts at a free end; ties run from sheet to sheet, so none
-        // closes on itself.
-        let Some(free) = (0..2).find(|&side| mate[first][side].is_none()) else {
-            continue;
-        };
-        let (mut at, mut from) = (first, free);
-        let mut line: Line = Vec::new();
-        while let Some(mut next) = slots[at].take() {
-            if from == 1 {
-                next.reverse();
-            }
-            line.extend(next);
-            match mate[at][1 - from] {
-                Some(b) => (at, from) = (b, 1 - from),
-                None => break,
-            }
-        }
-        if !line.is_empty() {
-            out.push(line);
-        }
-    }
-    out
+    pieces
 }
 
-/// A wall round `comp` one bead thick, and inside it, in a body with room, a
-/// line folded from wall to wall that keeps the long sides from bending.
-fn tube(
-    comp: &[Loop],
-    (min, max): ([f64; 2], [f64; 2]),
-    body: Body,
-    line_width: f64,
-    phase: f64,
-) -> Vec<Line> {
-    let mut walls = offset_loops(comp, -line_width * 0.5);
-    walls.retain(|l| closed_len(l) > 4.0 * line_width);
-    if walls.is_empty() {
-        return middle(comp, line_width);
-    }
-    let mut lines: Vec<Line> = walls.into_iter().map(closed).collect();
-    let reach = body.across[1] - body.across[0];
-    if reach > BRACED_MM[0] || body.along > BRACED_MM[1] {
-        let brace = creased([min[0], max[0]], [min[1], max[1]], phase);
-        let mut braces = clip_infill(vec![brace], &offset_loops(comp, -line_width));
-        braces.retain(|b| polyline_len(b) > line_width);
-        lines.extend(braces);
-    }
-    lines
-}
-
-/// The body a piece bounded by `at` belongs to, or one of its own.
-fn body_of(at: ([f64; 2], [f64; 2]), bodies: &[Body]) -> Body {
-    let shared = |b: &Body| {
-        let side = |d: usize| (at.1[d].min(b.at.1[d]) - at.0[d].max(b.at.0[d])).max(0.0);
-        side(0) * side(1)
+/// The pattern of a body's lines over the box from `min` to `max`: each swings
+/// across one gap, all to the same side at once.
+fn folds((min, max): ([f64; 2], [f64; 2]), gap: f64, phase: f64) -> Vec<Line> {
+    let pitch = gap * CREASE;
+    let creases = |x: f64| -> Line {
+        let first = ((min[1] - phase) / pitch).floor() as i64;
+        let last = ((max[1] - phase) / pitch).ceil() as i64;
+        (first..=last)
+            .map(|m| {
+                let side = if m.rem_euclid(2) == 0 { gap } else { 0.0 };
+                [x + side, phase + pitch * m as f64]
+            })
+            .collect()
     };
-    bodies
-        .iter()
-        .max_by(|a, b| shared(a).total_cmp(&shared(b)))
-        .filter(|b| shared(b) > 0.0)
-        .copied()
-        .unwrap_or(Body {
-            at,
-            across: [at.0[0], at.1[0]],
-            along: at.1[1] - at.0[1],
-        })
-}
-
-/// Sheets across `across`, no more than `gap` apart, over `along`.
-fn folded(across: [f64; 2], along: [f64; 2], gap: f64, phase: f64) -> Vec<Line> {
-    // A crease on the region's very edge would be cut at it.
-    let first = across[0] + EDGE_MM + FOLD_MM;
-    let inner = (across[1] - EDGE_MM - FOLD_MM - first).max(0.0);
-    let gaps = (inner / gap - 0.15).ceil().max(1.0);
-    (0..=gaps as usize)
-        .map(|k| {
-            let x = first + inner / gaps * k as f64;
-            creased([x - FOLD_MM, x + FOLD_MM], along, phase)
-        })
-        .collect()
-}
-
-/// A line over `along` that swings between the two ends of `across`.
-fn creased(across: [f64; 2], along: [f64; 2], phase: f64) -> Line {
-    let from = ((along[0] - phase) / CREASE_MM).floor() as i64 - 1;
-    let to = ((along[1] - phase) / CREASE_MM).ceil() as i64 + 1;
-    (from..=to)
-        .map(|m| {
-            let side = across[usize::from(m.rem_euclid(2) == 0)];
-            [side, phase + CREASE_MM * m as f64]
-        })
-        .collect()
+    let first = (min[0] / gap).floor() as i64 - 1;
+    let last = (max[0] / gap).ceil() as i64;
+    (first..=last).map(|k| creases(gap * k as f64)).collect()
 }
