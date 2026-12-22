@@ -1,3 +1,4 @@
+use super::hanging::middle;
 use super::seams::dist2;
 use super::{Extrusion, FanRole, PathKind, Slowdown};
 use crate::poly::{in_solid, Loop};
@@ -82,7 +83,7 @@ pub(super) fn split_overhang(
         out.push(paint(&path, cur, cur_class, tune));
     }
     for piece in out.iter_mut().filter(|p| p.on_overhang) {
-        piece.hang_mm = hang_of(&piece.points, lower);
+        piece.hang_mm = outside_dist(middle(&piece.points), lower);
     }
     mark_fan_gaps(&mut out);
     if out.is_empty() {
@@ -90,17 +91,6 @@ pub(super) fn split_overhang(
     } else {
         out
     }
-}
-
-/// How far the middle of the longest stretch of `points` lies past `lower`.
-fn hang_of(points: &[[f64; 2]], lower: &[Loop]) -> f64 {
-    points
-        .windows(2)
-        .max_by(|a, b| dist2(a[0], a[1]).total_cmp(&dist2(b[0], b[1])))
-        .map_or(0.0, |w| {
-            let mid = [(w[0][0] + w[1][0]) * 0.5, (w[0][1] + w[1][1]) * 0.5];
-            outside_dist(mid, lower)
-        })
 }
 
 #[derive(Clone, Copy)]

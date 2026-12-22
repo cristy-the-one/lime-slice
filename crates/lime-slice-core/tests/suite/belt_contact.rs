@@ -331,10 +331,11 @@ fn a_support_on_the_part_lands_a_gap_above_it() {
     }
 }
 
-/// A hood one bead thick that leans along the layers: its roof comes whole in
-/// the last ones, and its sides curve in to meet it, faster each layer.
-fn hood() -> String {
-    let (half, high, round, wall) = (15.0, 8.0, 4.0, 0.4);
+/// A hood one bead thick and `high` that leans along the layers: its roof
+/// comes whole in the last ones, and its sides curve in to meet it, faster
+/// each layer.
+fn hood(high: f64) -> String {
+    let (half, round, wall) = (15.0, 4.0, 0.4);
     let arch = |inset: f64| {
         let r = round - inset;
         let corner = |side: f64, from: f64| {
@@ -364,10 +365,19 @@ fn hood() -> String {
 /// Walls one bead thick print as long beads. They used to be dashes, 36 of
 /// them under 3 mm. And a support that ends just under the last layer is no
 /// trouble: the slicer failed there once.
+///
+/// The height decides how the roof's first rows run. At 8.22 mm they cross
+/// from wall to wall, and each turn between them was a dot of its own once.
 #[test]
 fn a_thin_hood_prints_in_long_beads_on_its_support() {
-    for style in ["tree", "grid"] {
-        let reply = sliced(&hood(), json!({ "supportStyle": style }));
+    for (style, high) in [
+        ("tree", 8.02),
+        ("tree", 8.22),
+        ("grid", 8.02),
+        ("grid", 8.22),
+    ] {
+        let reply = sliced(&hood(high), json!({ "supportStyle": style }));
+        let style = format!("{style}, {high}");
         let sliced = reply.beads.as_ref().unwrap();
         let mut strokes: Vec<f64> = Vec::new();
         let mut end = [f64::NAN; 3];
