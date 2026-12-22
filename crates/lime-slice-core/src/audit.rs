@@ -365,6 +365,8 @@ impl Rows {
 struct Sample {
     x: f64,
     y: f64,
+    /// Which way its bead runs there, a unit vector.
+    dir: [f64; 2],
     mm: f64,
     kind: PathKind,
     /// The first sample of its path.
@@ -417,6 +419,7 @@ fn picked_samples(layer: &HoldLayer, pick: impl Fn(PathKind) -> bool) -> Vec<Sam
                 out.push(Sample {
                     x: x0 + (x1 - x0) * f + dx,
                     y: y0 + (y1 - y0) * f + dy,
+                    dir,
                     mm: len / n as f64,
                     kind,
                     first,
@@ -574,8 +577,10 @@ fn plate_hold_layers<'a>(
 ///    carries it on that layer;
 /// 4. the belt, or the first layer.
 ///
-/// A bead that crosses a gap no wider than itself lies on both sides of it,
-/// as skin does across the rows of a support, and is held there too.
+/// A bead that something of those holds under each half of it is held as
+/// well: a wall that steps in lies with one edge on the last layer's and with
+/// the other on a row of support. So is one that crosses a gap no wider than
+/// itself, as skin does across the rows of a support.
 ///
 /// Unheld beads are grouped over 1 mm cells on the same or the next layer.
 pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
@@ -651,23 +656,29 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
         let Some([near, below]) = rests_on(li, s.bead_height) else {
             return true;
         };
-        let under = |rows: &[Rows], lo: f64, hi: f64, across: f64| {
-            rows[li - 1].hit(s.x, lo, hi, across)
-                || (near != li - 1 && rows[near].hit(s.x, lo, hi, across))
-                || (below != li - 1 && below != near && rows[below].hit(s.x, lo, hi, across))
+        let under = |rows: &[Rows], x: f64, lo: f64, hi: f64, across: f64| {
+            rows[li - 1].hit(x, lo, hi, across)
+                || (near != li - 1 && rows[near].hit(x, lo, hi, across))
+                || (below != li - 1 && below != near && rows[below].hit(x, lo, hi, across))
         };
-        if under(&part_rows, s.y - half, s.y + half, half) {
+        if under(&part_rows, s.x, s.y - half, s.y + half, half) {
             return true;
         }
         *strict += s.mm;
-        let (lo, hi) = (s.y - uphill, s.y + downhill);
-        if under(&part_rows, lo, hi, across) || under(&support_rows, lo, hi, across) {
-            return true;
-        }
-        (1..=(rule.gap_layers + 1).min(below + 1 - base[li])).any(|k| {
-            let drift = rule.drift(z - layers[below + 1 - k].z);
-            support_rows[below + 1 - k].hit(s.x, s.y - uphill, s.y + drift + uphill, across)
-        })
+        // What holds the point `off` the bead's middle, across the bead.
+        let rests = |off: f64, uphill: f64, downhill: f64, across: f64| {
+            let (x, y) = (s.x - s.dir[1] * off, s.y + s.dir[0] * off);
+            let (lo, hi) = (y - uphill, y + downhill);
+            under(&part_rows, x, lo, hi, across)
+                || under(&support_rows, x, lo, hi, across)
+                || (1..=(rule.gap_layers + 1).min(below + 1 - base[li])).any(|k| {
+                    let drift = rule.drift(z - layers[below + 1 - k].z);
+                    support_rows[below + 1 - k].hit(x, y - uphill, y + drift + uphill, across)
+                })
+        };
+        let side = half * 0.5;
+        rests(0.0, uphill, downhill, across)
+            || [-side, side].iter().all(|&off| rests(off, half, half, half))
     };
     // The unheld beads of each layer, and the strict sum per layer.
     let checked: Vec<(Vec<Unheld>, f64)> = (0..layers.len())
@@ -1343,6 +1354,25 @@ mod tests {
         assert!((hold.part_mm - 20.0).abs() < 1e-9, "{hold:?}");
         assert_eq!(hold.unheld_mm, 0.0, "{hold:?}");
         assert_eq!(hold.no_bead_under_mm, 0.0, "{hold:?}");
+    }
+
+    #[test]
+    fn a_bead_with_something_under_each_half_is_held() {
+        // Down the belt at `x`, 10 mm long: a side wall that steps in.
+        let wall = |x: f64| vec![[x, 0.0], [x, 10.0]];
+        let over = |below: &[(PathKind, f64)]| {
+            let below = below.iter().map(|&(kind, x)| (kind, wall(x))).collect();
+            check(&[below, vec![(PathKind::ThinWall, wall(0.33))]], true)
+        };
+        let both = over(&[
+            (PathKind::ThinWall, 0.0),
+            (PathKind::SupportInterface, 0.66),
+        ]);
+        assert!((both.no_bead_under_mm - 10.0).abs() < 1e-9, "{both:?}");
+        assert_eq!(both.unheld_mm, 0.0, "{both:?}");
+        // With one edge on the last wall and nothing under the other it hangs.
+        let one = over(&[(PathKind::ThinWall, 0.0)]);
+        assert!((one.unheld_mm - 10.0).abs() < 1e-9, "{one:?}");
     }
 
     #[test]

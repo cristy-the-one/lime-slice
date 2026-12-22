@@ -93,15 +93,11 @@ pub const STRIP_MM: f64 = 4.0;
 /// Two rows of one layer lie at least this many beads apart.
 const ROW_APART: f64 = 0.8;
 
-/// Where the part steps no more than this many beads from layer to layer,
-/// each of its beads still lies on the last, and every second one gets a
-/// row. With a row under each, a flat face and its support were one wall
-/// against another, and had to be cut apart.
-const SELF_HELD: f64 = 0.7;
-
-/// The furthest a wall of support steps along from the last layer's and still
-/// stands on it, in beads.
-const WALL_STEP: f64 = 0.55;
+/// The furthest a bead steps along from the last layer's and still stands on
+/// it, in beads. Where the part steps no further, every second of its layers
+/// gets a row. With a row under each, a flat face and its support were one
+/// wall against another, and had to be cut apart.
+const STANDS: f64 = 0.55;
 
 /// A line shorter than this is not worth its start, mm.
 const STUB_MM: f64 = 0.4;
@@ -156,7 +152,7 @@ pub fn plan_interface(
         };
         let rows = along.unwrap_or_else(|| {
             let part = near.get(1).map_or(&[][..], Vec::as_slice);
-            rows_across(&comp, &held, pitch, part, contact)
+            rows_across(&comp, &held, line_width, pitch, part, contact)
         });
         lines.extend(chain_ends(rows, pitch * 1.6, Some(&held)));
     }
@@ -259,14 +255,15 @@ fn rows_on_steps(
         .chain((1..carried).filter(|k| !even(k)));
     let mut rows: Vec<Line> = Vec::new();
     for k in order {
-        let part = &near[k + 1];
+        // The part in the gap over the row, and the layer the row carries.
+        let (part, borne) = (&near[k + 1], &near[k + 2]);
         if part.is_empty() {
             continue;
         }
         let mut free = Cow::Borrowed(held);
-        if !even(&k) && !near[k].is_empty() {
-            let held_by_part = offset_loops(&near[k], contact.clear + line_width * SELF_HELD);
-            free = Cow::Owned(boolean_diff(&free, &held_by_part));
+        if !even(&k) {
+            let far = offset_loops(borne, contact.clear - line_width * STANDS);
+            free = Cow::Owned(boolean_intersect(&free, &far));
         }
         if !rows.is_empty() {
             free = Cow::Owned(boolean_diff(&free, &stroke(&rows, apart - EDGE_MM)));
@@ -289,13 +286,19 @@ fn rows_on_steps(
 }
 
 /// Rows round `comp` from its edge in, and one down the middle where two do
-/// not fit side by side.
+/// not fit side by side, or where they leave room for most of a third.
 fn rows_inside(comp: &[Loop], pitch: f64, line_width: f64) -> Vec<Line> {
     if offset_loops(comp, -line_width * 0.5).is_empty() {
         return middle(comp, line_width);
     }
     let mut rows: Vec<Line> = comp.iter().cloned().map(closed).collect();
-    for inner in components(&offset_loops(comp, -pitch)) {
+    let next = offset_loops(comp, -pitch);
+    let third = offset_loops(comp, -pitch * ROW_APART);
+    let third = boolean_diff(&third, &offset_loops(&next, pitch * ROW_APART));
+    for core in components(&drop_slivers(third, 0.05)) {
+        rows.extend(middle(&core, line_width));
+    }
+    for inner in components(&next) {
         rows.extend(rows_inside(&inner, pitch, line_width));
     }
     rows
@@ -317,6 +320,7 @@ fn middle(comp: &[Loop], line_width: f64) -> Vec<Line> {
 fn rows_across(
     comp: &[Loop],
     held: &[Loop],
+    line_width: f64,
     pitch: f64,
     part: &[Loop],
     contact: Contact<'_>,
@@ -324,19 +328,27 @@ fn rows_across(
     let mut rows = Vec::new();
     let mut rest = comp.to_vec();
     if !part.is_empty() {
-        rows = line_off(part, contact.clear, held);
+        // The patch ends about as far off the part as the row lies, so the
+        // row may hang out of it by a quarter bead.
+        let held = offset_loops(held, line_width * 0.25);
+        rows = line_off(part, contact.clear, &held);
         rows.retain(|r| polyline_len(r) > pitch * 2.0);
         if !rows.is_empty() {
-            rest = boolean_diff(&rest, &offset_loops(part, contact.clear + pitch - EDGE_MM));
+            rest = boolean_diff(&rest, &stroke(&rows, pitch - EDGE_MM));
         }
     }
     let angle = contact.across(comp);
+    // The outer rows lie on the patch's edges, under the part's wall, and
+    // those of the lowest layer on the wall of the body.
+    let inset = if lies_on(comp, contact.under) {
+        EDGE_MM * 2.0
+    } else {
+        line_width * 0.5
+    };
     for piece in components(&rest) {
         let Some((lo, hi)) = loop_bounds(&rotate_loops(&piece, -angle)) else {
             continue;
         };
-        // The outer rows lie on the patch's edges, under the part's wall.
-        let inset = EDGE_MM * 2.0;
         let run = (hi[1] - lo[1] - 2.0 * inset).max(1e-3);
         let count = (run / pitch).round().max(1.0);
         let through = rot([lo[0], lo[1] + inset], angle);
@@ -433,12 +445,6 @@ pub fn plan_body(
         Some(belt) => past_belt(columns, belt, line_width),
         None => columns.to_vec(),
     };
-    let mut open = local_diff(&columns, &beside_rows(stand.rows, line_width, 0.5));
-    if let Some(belt) = stand.belt {
-        // A line past the belt line by less than half a bead lies on the belt
-        // all the same: `on_belt` sets it there.
-        open = clip_half(&open, belt.y + line_width * 0.5 - EDGE_MM);
-    }
     let on_belt = |mut l: Line| {
         if let Some(belt) = stand.belt {
             for p in &mut l {
@@ -457,8 +463,36 @@ pub fn plan_body(
             -seam,
         ),
     };
-    let walled = local_diff(&open, &unwalled(&whole, line_width, stand));
+    // Up to the rows themselves: a line that stops short of the last one
+    // leaves the next layer's without a bed.
+    let mut open = local_diff(&whole, &beside_rows(stand.rows, line_width, 0.5));
+    if !stand.interface.is_empty() {
+        open = local_diff(&open, stand.interface);
+    }
+    if let Some(belt) = stand.belt {
+        // A line past the belt line by less than half a bead lies on the belt
+        // all the same: `on_belt` sets it there.
+        open = clip_half(&open, belt.y + line_width * 0.5 - EDGE_MM);
+    }
+    let mut walled = local_diff(&open, &unwalled(&whole, line_width, stand));
+    let long = |l: &Line| polyline_len(l) > 2.0 * line_width;
     let mut lines = Vec::new();
+    // Where the rows leave less of a column than a fold needs, as over the
+    // belt at the end of a slope, it is solid. A line no longer than the gap
+    // between two folds would lie on neither.
+    let lies = |l: &Line| polyline_len(l) > gap;
+    for strip in slim_parts(&open, stand.rows, line_width) {
+        let solid = match offset_loops(&strip, -line_width * 0.5) {
+            hair if hair.is_empty() => middle(&strip, line_width),
+            inner => rows_inside(&inner, line_width, line_width),
+        };
+        lines.extend(solid.iter().flat_map(over_folds).map(on_belt).filter(lies));
+    }
+    if !lines.is_empty() {
+        let taken = stroke(&lines, line_width - EDGE_MM);
+        walled = local_diff(&walled, &taken);
+        open = local_diff(&open, &taken);
+    }
     for comp in components(&whole) {
         let Some((min, max)) = loop_bounds(&comp) else {
             continue;
@@ -477,7 +511,6 @@ pub fn plan_body(
             Some(belt) if !belt.wall && size[0] > WIDE_MM => &comp,
             _ => &*to_belt,
         };
-        let long = |l: &Line| polyline_len(l) > 2.0 * line_width;
         for wall in offset_loops(outline, -line_width * 0.5) {
             let wall = cut_ring(closed(wall), &walled);
             lines.extend(wall.into_iter().map(on_belt).filter(long));
@@ -492,20 +525,47 @@ pub fn plan_body(
     support_lines(lines, strategy, line_width, false)
 }
 
+/// The parts of `open` beside `rows` that are too narrow for a fold: those
+/// under three beads wide.
+fn slim_parts(open: &[Loop], rows: &[Extrusion], line_width: f64) -> Vec<Vec<Loop>> {
+    if rows.is_empty() || open.is_empty() {
+        return Vec::new();
+    }
+    let opened = |by: f64| offset_loops(&offset_loops(open, -by), by + EDGE_MM);
+    let slim = local_diff(&opened(line_width * 0.3), &opened(line_width * 1.5));
+    let near = beside_rows(rows, line_width, 1.0);
+    let mut strips = components(&slim);
+    strips.retain(|strip| !boolean_intersect(strip, &near).is_empty());
+    strips
+}
+
+/// The stretches of `line` that run across the folds of the layer below more
+/// than along them. The others would cross none for the length of a leg.
+fn over_folds(line: &Line) -> Vec<Line> {
+    let mut runs: Vec<Line> = Vec::new();
+    let mut on = false;
+    for pair in line.windows(2) {
+        let across = (pair[1][0] - pair[0][0]).abs() >= (pair[1][1] - pair[0][1]).abs();
+        match runs.last_mut() {
+            Some(run) if across && on => run.push(pair[1]),
+            _ if across => runs.push(pair.to_vec()),
+            _ => {}
+        }
+        on = across;
+    }
+    runs
+}
+
 /// How near the belt the outline of a body that the belt cut may end, mm.
 const CUT_MM: f64 = 0.004;
 
-/// `region` carried on past the belt wherever it stands there.
-///
-/// Where its foot is a plumb face that leaves the belt before the next layer,
-/// it goes no further than its wall on the belt: the face's next wall is laid
-/// on that one, and so no more than a step and its fall further in.
+/// `region` carried on past the belt wherever it stands there: `open` cuts it
+/// at the belt, and what was cut there is no outline of the body.
 fn past_belt(region: &[Loop], belt: BeltLine, line_width: f64) -> Vec<Loop> {
     let half = line_width * 0.5;
     let edge = belt.y + half;
     let step = belt.fall + belt.rise + CUT_MM;
-    let above = edge - 2.0 * step;
-    let Some((min, max)) = loop_bounds(region).filter(|(_, max)| max[1] > above) else {
+    let Some((min, max)) = loop_bounds(region).filter(|(_, max)| max[1] > edge - step) else {
         return region.to_vec();
     };
     let bottom = max[1].max(edge);
@@ -517,8 +577,8 @@ fn past_belt(region: &[Loop], belt: BeltLine, line_width: f64) -> Vec<Loop> {
             .map(|(a, b)| vec![[a[0], from], [b[0], from], [b[0], to], [a[0], to]])
             .collect()
     };
-    let mut past = feet(above, edge - step - belt.fall);
-    past.extend(feet(edge - step, edge));
+    // A foot that ends just over the belt has its wall on the belt.
+    let mut past = feet(edge - step, edge);
     past.extend(feet(edge - CUT_MM, edge + half));
     boolean_union(&clip_half(region, edge + half), &past)
 }
@@ -529,7 +589,7 @@ fn past_belt(region: &[Loop], belt: BeltLine, line_width: f64) -> Vec<Loop> {
 fn unwalled(whole: &[Loop], line_width: f64, stand: Stand<'_>) -> Vec<Loop> {
     let mut off = beside_rows(stand.rows, line_width, 1.0);
     if let Some(under) = stand.under {
-        let step = line_width * WALL_STEP * 0.5;
+        let step = line_width * STANDS * 0.5;
         // A wall that steps in on the belt's side settles by its fall.
         let settled = match stand.belt {
             Some(belt) => {
@@ -541,7 +601,12 @@ fn unwalled(whole: &[Loop], line_width: f64, stand: Stand<'_>) -> Vec<Loop> {
             }
             None => Cow::Borrowed(whole),
         };
-        for (from, to) in [(whole, under), (under, &*settled)] {
+        // The strip of belt that came under the nozzle since is no step.
+        let above = match stand.belt {
+            Some(belt) => Cow::Owned(clip_half(whole, belt.y + line_width * 0.5 - belt.rise)),
+            None => Cow::Borrowed(whole),
+        };
+        for (from, to) in [(&*above, under), (under, &*settled)] {
             let moved = offset_loops(&boolean_diff(from, to), -step);
             let near = offset_loops(&moved, step + line_width * 0.5 + EDGE_MM);
             off = boolean_union(&off, &near);
@@ -583,4 +648,363 @@ fn folds((min, max): ([f64; 2], [f64; 2]), gap: f64, phase: f64) -> Vec<Line> {
     let first = (min[0] / gap).floor() as i64 - 1;
     let last = (max[0] / gap).ceil() as i64;
     (first..=last).map(|k| creases(gap * k as f64)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::poly::{distance_to_outline, in_solid};
+    use crate::strategy::{pure, StrategyId};
+
+    const BEAD: f64 = 0.45;
+    const CLEAR: f64 = 0.375;
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Loop {
+        vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    }
+
+    fn segments(paths: &[Extrusion]) -> Vec<[[f64; 2]; 2]> {
+        let pairs = paths.iter().flat_map(|p| p.points.windows(2));
+        pairs.map(|w| [w[0], w[1]]).collect()
+    }
+
+    /// The slice Y of every line along X, low to high.
+    fn lines_along_x(paths: &[Extrusion], least: f64) -> Vec<f64> {
+        let mut at: Vec<f64> = segments(paths)
+            .iter()
+            .filter(|[a, b]| (b[0] - a[0]).abs() > least && (b[1] - a[1]).abs() < 0.02)
+            .map(|[a, _]| a[1])
+            .collect();
+        at.sort_by(f64::total_cmp);
+        at
+    }
+
+    /// What `lines` leave of `region` beyond `reach` of their centrelines, mm².
+    fn bare(region: &[Loop], lines: &[Extrusion], reach: f64) -> f64 {
+        let covered = beside_rows(lines, 1.0, reach);
+        net_area(&boolean_diff(region, &covered))
+    }
+
+    /// The outline of a part over layer `n` whose lower edge moves out by
+    /// `step` a layer, toward low Y.
+    fn edge(step: f64, n: usize) -> f64 {
+        20.0 - step * n as f64
+    }
+
+    /// Where the rows of `layer` lie under such a part.
+    fn rows_on_slope(step: f64, layer: usize) -> Vec<f64> {
+        let over: Vec<Cow<'_, [Loop]>> = (0..5)
+            .map(|k| Cow::Owned(vec![rect(0.0, edge(step, layer + k), 40.0, 60.0)]))
+            .collect();
+        let near = |k: usize| edge(step, layer + k) - CLEAR;
+        let strip = [rect(0.0, near(3) - 0.2, 40.0, near(1) + 0.2)];
+        let contact = Contact {
+            over: &over,
+            layer,
+            clear: CLEAR,
+            ..Contact::default()
+        };
+        let speed = pure(StrategyId::Speed);
+        lines_along_x(
+            &plan_interface(&strip, &[], &speed, BEAD, 0.5, contact),
+            30.0,
+        )
+    }
+
+    /// Each row but the newest lies on one of the layer below, and the one
+    /// that carries the next layer is as far off the part as it should be.
+    #[test]
+    fn rows_under_a_slope_stand_on_the_last_layers_rows() {
+        for step in [0.4, 0.6, 1.0] {
+            for layer in 6..9 {
+                let (low, high) = (rows_on_slope(step, layer), rows_on_slope(step, layer + 1));
+                // Two rows a step apart may have more between them.
+                assert_eq!(high.len(), if step < 0.9 { 3 } else { 5 }, "{step} {high:?}");
+                for y in high.iter().filter(|&&y| y > low[0] - 0.02) {
+                    let off = low.iter().map(|l| (l - y).abs()).fold(9.0, f64::min);
+                    assert!(off < 0.02, "{step}: {y} over {low:?}");
+                }
+                let own = edge(step, layer + 2) - CLEAR;
+                let last = high[high.len() - 1];
+                assert!((last - own).abs() < 0.02, "{step}: {high:?}, not {own}");
+            }
+        }
+    }
+
+    /// A face that steps out by less than half a bead a layer stands on the
+    /// layer below it: every second layer gets a row, so support and part are
+    /// not one wall against another. One that steps further gets a row under
+    /// every layer.
+    #[test]
+    fn a_flat_face_gets_every_second_row_and_a_steep_step_every_one() {
+        let carried = |step: f64| {
+            (6..12)
+                .filter(|&layer| {
+                    let own = edge(step, layer + 1) - CLEAR;
+                    rows_on_slope(step, layer)
+                        .iter()
+                        .any(|y| (y - own).abs() < 0.02)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(carried(0.1), [6, 8, 10]);
+        assert_eq!(carried(0.2), [6, 8, 10]);
+        assert_eq!(carried(0.3), [6, 7, 8, 9, 10, 11]);
+        assert_eq!(carried(0.8), [6, 7, 8, 9, 10, 11]);
+    }
+
+    /// Under a face that comes whole in one layer the last rows cross those
+    /// of its skin, and each layer of rows crosses the one below.
+    #[test]
+    fn rows_under_a_face_born_whole_cross_its_skin_and_each_other() {
+        let patch = vec![rect(0.0, 0.0, 30.0, 20.0)];
+        let skin = SkinRows {
+            region: patch.clone(),
+            angle: 0.6,
+            pitch: 1.0,
+        };
+        for at in [2usize, 3, 4] {
+            let over: Vec<Cow<'_, [Loop]>> = (0..5)
+                .map(|k| Cow::Owned(if k < at { Vec::new() } else { patch.clone() }))
+                .collect();
+            let contact = Contact {
+                over: &over,
+                layer: 7,
+                clear: CLEAR,
+                faces: &[(at, &skin)],
+                under: &patch,
+            };
+            let rows = plan_interface(&patch, &[], &pure(StrategyId::Speed), BEAD, 0.5, contact);
+            let across = 0.6 + if at % 2 == 0 { FRAC_PI_2 } else { 0.0 };
+            let long: Vec<_> = segments(&rows)
+                .into_iter()
+                .filter(|[a, b]| dist2(*a, *b) > 9.0)
+                .collect();
+            assert!(long.len() > 15, "{at}: {}", long.len());
+            for [a, b] in long {
+                let off = ((b[1] - a[1]).atan2(b[0] - a[0]) - across).sin();
+                assert!(off.abs() < 1e-3, "{at}: {a:?} {b:?}");
+            }
+        }
+    }
+
+    /// Straight rows reach the part's side, or a row along it does, however
+    /// far off the part the patch ends. The row used to come and go with
+    /// 0.03 mm, and the others stayed clear of where it was not.
+    #[test]
+    fn rows_cover_a_patch_up_to_the_part_beside_it() {
+        for off in [-0.2, -0.1, -0.03, -0.026, 0.0, 0.1, 0.3] {
+            let top = 12.0 - CLEAR + off;
+            let patch = [rect(0.0, 0.0, 30.0, top)];
+            let part = vec![rect(0.0, 12.0, 30.0, 20.0)];
+            let whole = vec![rect(0.0, 0.0, 30.0, 20.0)];
+            let over = [&part, &part, &part, &whole, &whole].map(|p| Cow::Borrowed(&p[..]));
+            let contact = Contact {
+                over: &over,
+                layer: 4,
+                clear: CLEAR,
+                faces: &[],
+                under: &patch,
+            };
+            let rows = plan_interface(&patch, &[], &pure(StrategyId::Speed), BEAD, 0.5, contact);
+            let left = bare(&patch, &rows, row_pitch(BEAD, 0.5) * 0.5 + 0.05);
+            assert!(left < 0.5, "{off}: {left:.2} mm² without a row");
+            let near = segments(&rows)
+                .iter()
+                .flatten()
+                .map(|p| 12.0 - p[1])
+                .fold(9.0, f64::min);
+            assert!(near > CLEAR - 0.02, "{off}: a row {near:.3} off the part");
+        }
+    }
+
+    fn body(columns: &[Loop], stand: Stand<'_>) -> Vec<Extrusion> {
+        plan_body(columns, &pure(StrategyId::Speed), BEAD, 0.1, stand)
+    }
+
+    fn cross([a, b]: [[f64; 2]; 2], [c, d]: [[f64; 2]; 2]) -> bool {
+        let side = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+            (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        };
+        side(a, b, c) * side(a, b, d) < -1e-9 && side(c, d, a) * side(c, d, b) < -1e-9
+    }
+
+    /// Two lines that cross on one layer leave a lump the nozzle hits, and a
+    /// gap wider than a row can bridge lets it sag.
+    #[test]
+    fn the_lines_of_a_body_never_cross_nor_part_by_more_than_a_gap() {
+        let column = [rect(0.0, 0.0, 41.0, 33.0), {
+            let mut hole = rect(12.0, 9.0, 20.0, 17.0);
+            hole.reverse();
+            hole
+        }];
+        let lines = body(&column, Stand::default());
+        for (i, a) in lines.iter().enumerate() {
+            for b in &lines[i + 1..] {
+                for s in segments(std::slice::from_ref(a)) {
+                    for t in segments(std::slice::from_ref(b)) {
+                        assert!(!cross(s, t), "{s:?} crosses {t:?}");
+                    }
+                }
+            }
+        }
+        // The last fold may end beside the wall, half a bead short of it.
+        let gap = line_gap(BEAD, 0.1) + BEAD * 0.5;
+        let inside = offset_loops(&column, -BEAD);
+        for k in 1..60 {
+            let y = 33.0 * k as f64 / 60.0;
+            let mut at: Vec<f64> = segments(&lines)
+                .iter()
+                .filter(|[a, b]| (a[1] - y) * (b[1] - y) < 0.0)
+                .map(|[a, b]| a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]))
+                .collect();
+            at.sort_by(f64::total_cmp);
+            assert!(at[0] < 0.3 && at[at.len() - 1] > 40.7, "{y}: {at:?}");
+            for pair in at.windows(2) {
+                let mid = [(pair[0] + pair[1]) * 0.5, y];
+                let open = in_solid(&inside, mid[0], mid[1]);
+                assert!(!open || pair[1] - pair[0] < gap + 0.01, "{y}: {pair:?}");
+            }
+        }
+    }
+
+    /// One contact row across a column 40 mm wide, at `y`.
+    fn row_at(y: f64) -> Vec<Extrusion> {
+        let speed = pure(StrategyId::Speed);
+        support_lines(vec![vec![[0.0, y], [40.0, y]]], &speed, BEAD, true)
+    }
+
+    fn on_belt(y: f64, wall: bool) -> Option<BeltLine> {
+        Some(BeltLine {
+            y,
+            rise: 0.2,
+            fall: 0.2,
+            wall,
+        })
+    }
+
+    /// The next layer's row lies just past this layer's last, so the lines
+    /// under it run right up to that one. They used to stop at the edge of
+    /// the interface, a hairline and half a bead short of it.
+    #[test]
+    fn a_body_reaches_the_rows_it_ends_against() {
+        let interface = [rect(0.0, 19.6, 40.0, 20.4)];
+        let column = [rect(0.0, 20.8, 40.0, 40.0)];
+        let rows = row_at(20.0);
+        let stand = Stand {
+            interface: &interface,
+            rows: &rows,
+            ..Stand::default()
+        };
+        let lines = body(&column, stand);
+        let ends = lines
+            .iter()
+            .flat_map(|l| [l.points[0], l.points[l.points.len() - 1]]);
+        let near = ends.filter(|p| p[0] > 1.0 && p[0] < 39.0 && p[1] < 21.0);
+        let near: Vec<[f64; 2]> = near.collect();
+        assert!(near.len() >= 6, "{near:?}");
+        for p in near {
+            assert!((p[1] - 20.4).abs() < 0.05, "{p:?} is not at the interface");
+        }
+    }
+
+    /// Where a slope comes down to the belt, less and less of the column is
+    /// left between its last row and the belt. Folds that short were dropped
+    /// and the next row hung over the gap. It is solid now.
+    #[test]
+    fn the_wedge_between_the_last_row_and_the_belt_is_solid() {
+        for left in [0.4, 0.6, 0.8, 0.9, 1.0, 1.2] {
+            let rows = row_at(20.0);
+            let interface = [rect(0.0, 19.6, 40.0, 20.2)];
+            let column = [rect(0.0, 20.2, 40.0, 30.0)];
+            // `left` from the row's edge to that of a bead on the belt.
+            let belt_y = 20.0 + left;
+            let stand = Stand {
+                interface: &interface,
+                rows: &rows,
+                belt: on_belt(belt_y, false),
+                ..Stand::default()
+            };
+            let lines = body(&column, stand);
+            let wedge = [rect(1.0, 20.3, 39.0, belt_y)];
+            let open = bare(&wedge, &lines, BEAD * 0.8);
+            assert!(open < 0.1, "{left}: {open:.2} mm² open");
+            let past = segments(&lines).into_iter().flatten();
+            assert!(past.clone().all(|p| p[1] <= belt_y + 1e-9), "{left}");
+        }
+    }
+
+    /// The strips a slope leaves along slice Y are left open: the folds below
+    /// run that way too, and a line there would cross none of them.
+    #[test]
+    fn a_strip_along_the_folds_is_left_open() {
+        let line = vec![[0.0, 0.0], [6.0, 0.5], [7.0, 6.0], [7.2, 12.0], [15.0, 14.0]];
+        let runs = over_folds(&line);
+        assert_eq!(runs, [line[..2].to_vec(), line[3..].to_vec()]);
+    }
+
+    /// A wide body has a wall along the belt on some layers only, and none of
+    /// its beads goes past the belt.
+    #[test]
+    fn a_wide_body_walls_the_belt_only_when_told() {
+        let column = [rect(0.0, 0.0, 40.0, 50.0)];
+        for wall in [false, true] {
+            let lines = body(
+                &column,
+                Stand {
+                    belt: on_belt(30.0, wall),
+                    ..Stand::default()
+                },
+            );
+            let along: f64 = segments(&lines)
+                .iter()
+                .filter(|[a, b]| a[1] > 29.9 && b[1] > 29.9)
+                .map(|[a, b]| (b[0] - a[0]).abs())
+                .sum();
+            assert_eq!(along > 38.0, wall, "{along:.1} mm along the belt");
+            assert!(wall || along < 2.0, "{along:.1} mm along the belt");
+            let ends = segments(&lines).into_iter().flatten();
+            assert!(ends.clone().all(|p| p[1] <= 30.0 + 1e-9));
+        }
+    }
+
+    /// Where a body's outline has moved in by more than a bead can step since
+    /// the last layer, a wall would hang between two lines. It is left out
+    /// there and nowhere else.
+    #[test]
+    fn a_wall_is_left_out_where_the_last_layer_does_not_carry_it() {
+        let column = [rect(0.0, 0.0, 30.0, 30.0)];
+        for (moved, walled) in [(0.0, true), (0.2, true), (0.5, false)] {
+            // The layer below ended `moved` short of this one on the right.
+            let under = [rect(0.0, 0.0, 30.0 - moved, 30.0)];
+            let lines = body(
+                &column,
+                Stand {
+                    under: Some(&under),
+                    ..Stand::default()
+                },
+            );
+            let side = |x: f64| -> f64 {
+                segments(&lines)
+                    .iter()
+                    .filter(|[a, b]| (a[0] - x).abs() < 0.02 && (b[0] - x).abs() < 0.02)
+                    .map(|[a, b]| (b[1] - a[1]).abs())
+                    .sum()
+            };
+            assert!(side(0.225) > 29.0, "{moved}: {:.1}", side(0.225));
+            assert_eq!(side(29.775) > 29.0, walled, "{moved}: {:.1}", side(29.775));
+            assert!(walled || side(29.775) < 1.0, "{moved}: {:.1}", side(29.775));
+        }
+    }
+
+    /// A column narrower than two beads prints as one line down its middle.
+    #[test]
+    fn a_column_thinner_than_a_wall_is_one_line() {
+        let ledge = [rect(0.0, 0.0, 20.0, 0.6)];
+        let lines = body(&ledge, Stand::default());
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let off = |p: &[f64; 2]| (distance_to_outline(&ledge, *p) - 0.3).abs();
+        let inside = lines[0].points.iter().filter(|p| p[0] > 0.5 && p[0] < 19.5);
+        assert!(inside.clone().all(|p| off(p) < 0.02), "{lines:?}");
+    }
 }

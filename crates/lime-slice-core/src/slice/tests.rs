@@ -207,6 +207,10 @@ fn a_belt_anchor_spans_the_feet_plus_five_mm_and_keeps_clear_of_the_part() {
         anchor.spans,
         vec![[5.0, 10.0], [12.0, 19.45], [30.55, 40.0], [41.0, 46.0]]
     );
+    // Walls of the part at 7 and 44 mm: nothing is laid outside them.
+    let taken = merge_spans(vec![[6.0, 8.0], [10.0, 12.0], [40.0, 41.0], [43.0, 45.0]]);
+    let anchor = belt_anchor(3.0, &feet, &taken).unwrap();
+    assert_eq!(anchor.spans, vec![[8.0, 10.0], [12.0, 40.0], [41.0, 43.0]]);
     assert!(belt_anchor(3.0, &[], &[]).is_none());
 }
 

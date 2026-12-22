@@ -282,8 +282,16 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
                 if held.iter().all(|&h| h) {
                     continue;
                 }
-                let mm: Vec<f64> = path.iter().map(|s| s.mm).collect();
-                let bridged = bridged_runs(&mm, &held, path[0].closed, anchor, HOLD_BRIDGE_MM);
+                let closed = path[0].closed;
+                let mut mm: Vec<f64> = path.iter().map(|s| s.mm).collect();
+                // A line that ends on a wall or on the belt is pressed down
+                // there, however short the stretch.
+                for end in [0, path.len() - 1] {
+                    if held[end] && !closed {
+                        mm[end] = mm[end].max(anchor);
+                    }
+                }
+                let bridged = bridged_runs(&mm, &held, closed, anchor, HOLD_BRIDGE_MM);
                 for (rest, _) in rests[own].iter_mut().zip(&bridged).filter(|(_, &b)| b) {
                     *rest = Rest::Support;
                 }
@@ -748,6 +756,21 @@ mod tests {
         let c = &s.most_unrested[0];
         assert_eq!(c.stands_on, Stand::Bed);
         assert!((c.unrested_at.unwrap()[2] - 0.4).abs() < 1e-9, "{c:?}");
+    }
+
+    /// A fold runs from one wall to the next. Its ends lie on the walls of the
+    /// layer below by less than the length a run in its middle needs to count
+    /// as held. A line held at one end only hangs all the same.
+    #[test]
+    fn a_line_from_wall_to_wall_is_held_by_its_ends() {
+        let walls = |x: f64| (PathKind::Support, vec![[x, 0.0], [x, 10.0]]);
+        let across = |to: f64| (PathKind::Support, vec![[0.05, 5.0], [to, 5.0]]);
+        let spans = |to: f64| {
+            let s = check(&[vec![walls(0.0), walls(1.2)], vec![across(to)]]);
+            s.unrested_mm
+        };
+        assert_eq!(spans(1.15), 0.0);
+        assert!(spans(0.9) > 0.5, "{}", spans(0.9));
     }
 
     #[test]
