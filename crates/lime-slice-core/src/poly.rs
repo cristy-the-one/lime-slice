@@ -512,18 +512,19 @@ pub fn boolean_intersect(a: &[Loop], b: &[Loop]) -> Vec<Loop> {
     }
 }
 
-/// `subject − clip` that sends only the subject loops near `clip` through Clipper.
-/// A loop whose box misses the clip's box is unchanged, and a hole left out
-/// stays inside its outline, so the region is the same as `boolean_diff`.
+/// `subject − clip` that sends only the loops of each near the other through
+/// Clipper. A loop whose box misses the clip's box is unchanged, and a hole left
+/// out stays inside its outline, so the region is the same as `boolean_diff`.
 /// Worth it when a large, slowly changing region meets a small local one.
 pub fn local_diff(subject: &[Loop], clip: &[Loop]) -> Vec<Loop> {
-    let (mut near, far) = split_near(subject, clip);
+    let (near, mut far) = split_near(subject, clip);
     if near.is_empty() {
         return far;
     }
-    near = boolean_diff(&near, clip);
-    near.extend(far);
-    near
+    let (clip, _) = split_near(clip, &near);
+    let mut out = boolean_diff(&near, &clip);
+    out.append(&mut far);
+    out
 }
 
 /// `a ∪ b` that sends only the loops of `a` near `b` through Clipper.
@@ -534,6 +535,7 @@ pub fn local_union(a: &[Loop], b: &[Loop]) -> Vec<Loop> {
     out
 }
 
+/// The loops whose box meets that of `other`, and the rest.
 fn split_near(loops: &[Loop], other: &[Loop]) -> (Vec<Loop>, Vec<Loop>) {
     let Some((lo, hi)) = loop_bounds(other) else {
         return (Vec::new(), loops.to_vec());

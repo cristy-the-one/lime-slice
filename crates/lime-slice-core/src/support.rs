@@ -4,19 +4,20 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::adaptive::LayerBand;
-use crate::audit::SLENDER_LIMIT;
 use crate::poly::{
     boolean_diff, boolean_intersect, boolean_union, clip_to_rect, distance_to_outline,
-    drop_slivers, in_solid, local_diff, local_union, loop_bounds, offset_loops, point_in_loop,
-    resolve_nonzero, signed_area, simplify_loops, Loop, LoopIndex,
+    drop_slivers, in_solid, local_diff, loop_bounds, offset_loops, point_in_loop, resolve_nonzero,
+    signed_area, simplify_loops, Loop, LoopIndex,
 };
 
 pub(crate) mod avoidance;
+mod columns;
 pub(crate) mod edit;
 pub(crate) mod paint;
 pub(crate) mod skeleton;
 pub(crate) mod tree;
 
+use columns::{carry_columns, wide_faces};
 use paint::PaintDisk;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1003,8 +1004,8 @@ impl Demand {
         let angle = slope_of(opts.angle_deg);
         let iface_n = opts.interface_layers.max(1);
         let tree = opts.style == SupportStyle::Tree;
-        // Everything that depends only on one layer of the part is found in
-        // parallel. The pass below carries each overhang down to its contact.
+        let stopped = || opts.job.cancelled() || watch.cancelled();
+        // Everything that depends only on one layer of the part.
         let overhangs: Vec<Vec<Loop>> = (0..n)
             .into_par_iter()
             .map(|i| {
@@ -1043,82 +1044,74 @@ impl Demand {
             })
             .collect();
 
-        // (contact_z, region) waiting until the air gap has been cleared.
-        let mut pending: Vec<(f64, Vec<Loop>)> = Vec::new();
-        // Interface shells still ageing, youngest first. `left` is layers still printed dense.
-        let mut gens: Vec<(Vec<Loop>, u32)> = Vec::new();
-        // Each layer's interface before it keeps clear of the part, and what
-        // of it the column under it takes over there.
-        let mut faces: Vec<Vec<Loop>> = vec![Vec::new(); n];
-        let mut aged: Vec<Vec<Loop>> = vec![Vec::new(); n];
-        for i in (0..n).rev() {
-            if opts.job.cancelled() || watch.cancelled() {
-                return None;
+        // The layer each overhang's interface starts on: the first one down
+        // that clears the air gap.
+        let mut meets: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for k in (0..n).rev().filter(|&k| !overhangs[k].is_empty()) {
+            let contact = bands[k].z - bands[k].height - opts.z_gap;
+            if let Some(i) = (0..k).rev().find(|&i| bands[i].z <= contact + 1e-6) {
+                meets[i].push(k);
             }
-            // Interface stops where the belt rises through it.
-            if let Some(floor) = opts.floor {
-                let cap = floor.y_max(bands[i].z);
-                for (region, _) in &mut gens {
-                    *region = clip_half(region, cap);
-                }
-                gens.retain(|(region, _)| !region.is_empty());
-            }
-            let mut born: Vec<Loop> = Vec::new();
-            pending.retain(|(contact_z, region)| {
-                if bands[i].z <= *contact_z + 1e-6 {
-                    born = boolean_union(&born, region);
-                    false
-                } else {
-                    true
-                }
-            });
-            let part = contours.get(i).map(Vec::as_slice).unwrap_or(&[]);
-            if !born.is_empty() {
-                let mut born = drop_slivers(born, 0.05);
-                if let Some(floor) = opts.floor {
-                    born = clip_half(&born, floor.y_max(bands[i].z));
-                }
-                if !born.is_empty() {
-                    gens.insert(0, (born.clone(), iface_n));
-                    demand.born[i] = born;
-                }
-            }
-
-            faces[i] = union_all(gens.iter().map(|(r, _)| r.as_slice()));
-            // Belt interface closes the comb that sampling one overhang a
-            // layer at a time leaves. Left open under trees, a roof past the
-            // angle asked for slivers too thin to print, and each sliver bore
-            // tips of its own.
-            if let Some(floor) = opts.floor.filter(|_| !faces[i].is_empty()) {
-                let apart = floor.fall(bands[i].height) + bands[i].height / angle;
-                faces[i] = join_columns(&faces[i], apart);
-            }
-
-            // A column that has landed on the model stops.
-            let mut next_gens = Vec::new();
-            for (region, left) in gens {
-                let trimmed = drop_slivers(boolean_diff(&region, part), 0.15);
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if left <= 1 {
-                    aged[i] = local_union(&aged[i], &trimmed);
-                } else {
-                    next_gens.push((trimmed, left - 1));
-                }
-            }
-            gens = next_gens;
-
-            if opts.style != SupportStyle::Tree {
-                watch.tick();
-            }
-            let overhang = &overhangs[i];
-            if overhang.is_empty() {
-                continue;
-            }
-            let underside = bands[i].z - bands[i].height;
-            pending.push((underside - opts.z_gap, overhang.clone()));
         }
+        // What starts on layer `k` ages by a layer at a time on its way down:
+        // `ages[k][j]` is what is left of it on layer `k - j`. It stops where
+        // it lands on the part or the belt rises through it. The column takes
+        // over what is left after the last.
+        let (ages, mut aged): (Vec<Vec<Vec<Loop>>>, Vec<Vec<Loop>>) = (0..n)
+            .into_par_iter()
+            .map(|k| {
+                let mut region = union_all(meets[k].iter().map(|&k| overhangs[k].as_slice()));
+                region = drop_slivers(region, 0.05);
+                let mut ages = Vec::new();
+                while !region.is_empty() && ages.len() < iface_n as usize && !stopped() {
+                    let Some(i) = k.checked_sub(ages.len()) else {
+                        break;
+                    };
+                    if let Some(floor) = opts.floor {
+                        region = clip_half(&region, floor.y_max(bands[i].z));
+                    }
+                    if !region.is_empty() {
+                        let left = drop_slivers(boolean_diff(&region, &contours[i]), 0.15);
+                        ages.push(std::mem::replace(&mut region, left));
+                    }
+                }
+                if ages.len() < iface_n as usize {
+                    region.clear();
+                }
+                if opts.style != SupportStyle::Tree {
+                    watch.tick();
+                }
+                (ages, region)
+            })
+            .unzip();
+        if stopped() {
+            return None;
+        }
+        // Handed over on the last layer it printed dense on.
+        aged.rotate_left((iface_n as usize - 1).min(n));
+        demand.born = ages
+            .iter()
+            .map(|ages| ages.first().cloned().unwrap_or_default())
+            .collect();
+        // Each layer's interface before it keeps clear of the part.
+        let faces: Vec<Vec<Loop>> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                let here = ages[i..].iter().enumerate().take(iface_n as usize);
+                let face = union_all(here.filter_map(|(j, ages)| ages.get(j)).map(Vec::as_slice));
+                // Belt interface closes the comb that sampling one overhang a
+                // layer at a time leaves. Left open under trees, a roof past
+                // the angle asked for slivers too thin to print, and each
+                // sliver bore tips of its own.
+                match opts.floor {
+                    Some(floor) if !face.is_empty() => {
+                        let apart = floor.fall(bands[i].height) + bands[i].height / angle;
+                        join_columns(&face, apart)
+                    }
+                    _ => face,
+                }
+            })
+            .collect();
         // Support keeps the gap to the part beside it, and to the part in
         // the gap over it.
         let clear = |mut loops: Vec<Loop>, i: usize| {
@@ -1172,42 +1165,7 @@ impl Demand {
                 })
                 .collect();
         }
-        // The columns, each layer's where gravity carried the one above. One
-        // that meets the belt goes on past it until all of it is through: cut
-        // there, the last of its foot would pass for a thin column, and widen
-        // again on every layer along the belt.
-        let mut columns: Vec<Vec<Loop>> = vec![Vec::new(); n];
-        let mut sparse: Vec<Loop> = Vec::new();
-        for i in (0..n).rev() {
-            if opts.job.cancelled() || watch.cancelled() {
-                return None;
-            }
-            columns[i] = match opts.floor.filter(|_| !sparse.is_empty()) {
-                Some(floor) => {
-                    let fall = floor.fall(bands[i + 1].height);
-                    for p in sparse.iter_mut().flatten() {
-                        p[1] += fall;
-                    }
-                    let belt = floor.y_max(bands[i].z);
-                    sparse.retain(|l| l.iter().any(|p| p[1] < belt));
-                    clip_half(&sparse, belt)
-                }
-                None => sparse.clone(),
-            };
-            sparse = local_union(&sparse, &aged[i]);
-            if !sparse.is_empty() {
-                sparse = join_columns(&sparse, COLUMNS_APART_MM);
-            }
-            let part = contours.get(i).map(Vec::as_slice).unwrap_or(&[]);
-            sparse = match opts.floor {
-                Some(floor) => {
-                    let grown = stout(&sparse, &bands[i], floor);
-                    let sparse = local_union(&sparse, &local_diff(&grown, &gaps[i]));
-                    drop_slivers(local_diff(&sparse, part), 0.02)
-                }
-                None => drop_slivers(local_diff(&sparse, part), 0.15),
-            };
-        }
+        let columns = carry_columns(aged, bands, contours, &gaps, opts.floor, stopped)?;
         demand.sparse = columns
             .par_iter()
             .enumerate()
@@ -1224,149 +1182,6 @@ impl Demand {
         }
         Some(demand)
     }
-}
-
-/// A face on a belt that reaches at least this far along the plate, in any
-/// direction, stands on a column, mm. A tree holds a smaller one on a tip or
-/// two that meet in one trunk.
-const COLUMN_FACE_MM: f64 = 8.0;
-
-/// The pieces of `faces`, each layer's interface, that belong to a face wide
-/// enough for a column. Pieces of neighbouring layers that overlap are one
-/// face. `None` when no face is that wide.
-fn wide_faces(
-    faces: &[Vec<Loop>],
-    bands: &[LayerBand],
-    floor: FloorPlane,
-) -> Option<Vec<Vec<Loop>>> {
-    let pieces: Vec<Vec<(Vec<Loop>, Bounds)>> = faces
-        .par_iter()
-        .map(|face| {
-            components(face)
-                .into_iter()
-                .filter_map(|loops| loop_bounds(&loops).map(|b| (loops, b)))
-                .collect()
-        })
-        .collect();
-    let starts: Vec<usize> = pieces
-        .iter()
-        .scan(0, |at, here| {
-            let start = *at;
-            *at += here.len();
-            Some(start)
-        })
-        .collect();
-    let links: Vec<Vec<(usize, usize)>> = (1..pieces.len())
-        .into_par_iter()
-        .map(|i| {
-            let mut out = Vec::new();
-            for (k, (upper, a)) in pieces[i].iter().enumerate() {
-                for (j, (lower, b)) in pieces[i - 1].iter().enumerate() {
-                    if boxes_within(Some(*a), Some(*b), 0.0) && overlaps(lower, upper, 0.01) {
-                        out.push((starts[i - 1] + j, starts[i] + k));
-                    }
-                }
-            }
-            out
-        })
-        .collect();
-    let mut root: Vec<usize> = (0..pieces.iter().map(Vec::len).sum()).collect();
-    for &(a, b) in links.iter().flatten() {
-        let (a, b) = (find(&mut root, a), find(&mut root, b));
-        root[a.max(b)] = a.min(b);
-    }
-    // Per face, its box seen from above: a plumb line keeps its place there.
-    let mut plan = vec![([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]); root.len()];
-    for (i, here) in pieces.iter().enumerate() {
-        let fallen = floor.fall(bands[i].z);
-        for (k, (_, (lo, hi))) in here.iter().enumerate() {
-            let (min, max) = &mut plan[find(&mut root, starts[i] + k)];
-            *min = [min[0].min(lo[0]), min[1].min(lo[1] + fallen)];
-            *max = [max[0].max(hi[0]), max[1].max(hi[1] + fallen)];
-        }
-    }
-    let wide = |r: usize| {
-        let (min, max) = plan[r];
-        (max[0] - min[0]).max((max[1] - min[1]) * floor.cos_a()) >= COLUMN_FACE_MM
-    };
-    let mut any = false;
-    let out = pieces
-        .iter()
-        .zip(&starts)
-        .map(|(here, &start)| {
-            let mut kept = Vec::new();
-            for (k, (loops, _)) in here.iter().enumerate() {
-                if wide(find(&mut root, start + k)) {
-                    any = true;
-                    kept.extend(loops.iter().cloned());
-                }
-            }
-            kept
-        })
-        .collect();
-    any.then_some(out)
-}
-
-/// A column on a belt widens to this under its face, mm. One a bead thick is
-/// a fence, and gives way to the head.
-const STOUT_MM: f64 = 2.8;
-/// It gains this much on each side for every millimetre it falls until then.
-const STOUT_NECK: f64 = 0.4;
-/// Then it keeps to the slender rule: for every millimetre it falls it is
-/// this much wider, across the belt and along it, until it is this wide.
-const STOUT_TAPER: f64 = 1.0 / SLENDER_LIMIT;
-const STOUT_MOST_MM: f64 = 12.0;
-/// It widens so once for every stretch of this length it falls, mm. What it
-/// gains in one layer is lost in the rounding of an outline.
-const STOUT_STEP_MM: f64 = 2.0;
-/// The narrowest column that prints as more than one line, mm.
-const STOUT_LEAST_MM: f64 = 0.7;
-
-/// `columns` of layer `band` as they stand one layer further down: the narrow
-/// ones a little wider.
-fn stout(columns: &[Loop], band: &LayerBand, floor: FloorPlane) -> Vec<Loop> {
-    let mut grown = Vec::new();
-    // A layer leans, so it holds a longer piece of a column than its cross
-    // section on the plate, and lies further down than it is thick.
-    let lean = floor.cos_a();
-    let steps = |z: f64| (z / lean / STOUT_STEP_MM).floor();
-    let taper = if steps(band.z) == steps(band.z - band.height) {
-        0.0
-    } else {
-        STOUT_TAPER * STOUT_STEP_MM * 0.5
-    };
-    for comp in components(columns) {
-        let Some((min, max)) = loop_bounds(&comp) else {
-            continue;
-        };
-        let (across, along) = (max[0] - min[0], max[1] - min[1]);
-        let grow = |size: f64, lean: f64| {
-            if size < STOUT_MM {
-                STOUT_NECK * band.height + (STOUT_LEAST_MM - size).max(0.0) * 0.5
-            } else if size * lean < STOUT_MOST_MM {
-                taper / lean
-            } else {
-                0.0
-            }
-        };
-        let mut by = [grow(across, 1.0), grow(along, lean)];
-        // A strip that runs askew is thin though its box is not.
-        if across >= STOUT_MM
-            && along >= STOUT_MM
-            && offset_loops(&comp, -STOUT_MM * 0.5).is_empty()
-        {
-            by[1] = STOUT_NECK * band.height;
-        }
-        let most = by[0].max(by[1]);
-        if most > 0.0 {
-            grown.extend(clip_to_rect(
-                &offset_loops(&comp, most),
-                [min[0] - by[0], min[1] - by[1]],
-                [max[0] + by[0], max[1] + by[1]],
-            ));
-        }
-    }
-    grown
 }
 
 /// The layers of part in the gap under support layer `i`: those whose top is
@@ -1540,10 +1355,6 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
         demand.walls[i] = drop_slivers(boolean_diff(&carried, &demand.interface[i]), 0.05);
     }
 }
-
-/// Columns that stand no further apart than this become one, mm: two thin
-/// ones side by side stand less firm than one of both.
-const COLUMNS_APART_MM: f64 = 2.0;
 
 /// One overhang on the belt is born a strip per layer, and each strip's
 /// column falls along gravity while the next strip is born beside it, so the
@@ -2220,6 +2031,10 @@ const MIN_DISK_R: f64 = 0.3;
 /// reads layer `i - 1` and writes only its own part of layer `i`, disks or
 /// interface, so the two never see each other's change. Layers under `from`
 /// must already be final.
+///
+/// On a belt, what the ground of the layer below holds is found on every
+/// layer at once, as if that layer kept all its interface. Most do, and the
+/// few over one that did not find it again.
 #[allow(clippy::too_many_arguments)]
 fn project(
     layers: &mut [SupportLayer],
@@ -2233,13 +2048,25 @@ fn project(
     watch: &crate::progress::Watch,
     job: crate::cancel::Job,
 ) -> bool {
+    let from = from.max(1);
+    let mut grounds: Vec<Option<Ground>> = match floor {
+        Some(floor) => (0..layers.len())
+            .into_par_iter()
+            .map(|i| {
+                (i >= from && !watch.stopped(job))
+                    .then(|| Ground::under(&layers[i], &layers[i - 1], i, bands, contours, floor))
+            })
+            .collect(),
+        None => vec![None; layers.len()],
+    };
     let mut near = Vec::new();
-    for i in from.max(1)..layers.len() {
+    let mut lost = false;
+    for i in from..layers.len() {
         if watch.stopped(job) {
             return false;
         }
         let (lower, upper) = layers.split_at_mut(i);
-        stand(
+        lost = stand(
             &mut upper[0],
             &lower[i - 1],
             i,
@@ -2249,6 +2076,7 @@ fn project(
             floor,
             bridge,
             taper,
+            grounds[i].take().filter(|_| !lost),
             &mut near,
         );
     }
@@ -2324,6 +2152,8 @@ impl FootTaper {
 /// Stand layer `i` on the finished layer below it, or on the belt. On a
 /// belt, interface keeps only what the layer below holds, as `holding`
 /// places it, or what is within `bridge` of a trunk there along its row.
+/// `ground` is what `Ground::under` finds there, where that is known. Returns
+/// whether the layer lost any interface.
 #[allow(clippy::too_many_arguments)]
 fn stand(
     layer: &mut SupportLayer,
@@ -2335,8 +2165,9 @@ fn stand(
     floor: Option<FloorPlane>,
     bridge: f64,
     taper: Option<FootTaper>,
+    ground: Option<Ground>,
     near: &mut Vec<usize>,
-) {
+) -> bool {
     let part = contours.get(i - 1).map(Vec::as_slice).unwrap_or(&[]);
     let belt = floor.map(|floor| floor.y_max(bands[i - 1].z));
     let drift = floor.map_or(0.0, |floor| floor.fall(bands[i].height));
@@ -2362,11 +2193,15 @@ fn stand(
     );
     // A trunk that cannot stand is dropped above. The interface that was
     // waiting on it would otherwise stay as a raft in the air.
-    match belt {
-        Some(y_max) => {
-            drop_unheld_belt_interface(&mut layer.interface, below, part, y_max, drift, bridge)
+    let Some(floor) = floor else {
+        drop_unfooted_interface(&mut layer.interface, below, part);
+        return false;
+    };
+    match ground.unwrap_or_else(|| Ground::under(layer, below, i, bands, contours, floor)) {
+        Ground::Whole => false,
+        Ground::Held(held) => {
+            drop_unheld_belt_interface(&mut layer.interface, held, &below.disks, drift, bridge)
         }
-        None => drop_unfooted_interface(&mut layer.interface, below, part),
     }
 }
 
@@ -3853,6 +3688,9 @@ const BRIDGE_STEP_MM: f64 = 0.3;
 /// away on a slope, and no further.
 const CANTILEVER_MM: f64 = 1.0;
 
+/// Less interface than this in the air is rounding, mm².
+const UNHELD_SPECK_MM2: f64 = 0.02;
+
 /// The part of `region` within `bridge` of `seed`, measured inside `region`.
 fn along(region: &[Loop], seed: &[Loop], bridge: f64) -> Vec<Loop> {
     let mut spans = boolean_intersect(region, seed);
@@ -3861,69 +3699,96 @@ fn along(region: &[Loop], seed: &[Loop], bridge: f64) -> Vec<Loop> {
     }
     let steps = (bridge / BRIDGE_STEP_MM).ceil().max(1.0);
     for _ in 0..steps as usize {
+        if covers(&spans, region) {
+            break;
+        }
         spans = boolean_intersect(region, &offset_loops(&spans, bridge / steps));
     }
     spans
+}
+
+/// Whether `spans`, part of `region`, is as good as all of it.
+fn covers(spans: &[Loop], region: &[Loop]) -> bool {
+    solid_area(spans) + UNHELD_SPECK_MM2 >= solid_area(region)
 }
 
 /// `region`, layer `i - 1`'s footing, as it holds layer `i` on a belt: where
 /// it lies, since a bead stacks on the bead under it in the slice frame as
 /// the part's own 45° layers do, and moved back by `drift`, where gravity
 /// carries layer `i` onto it.
-fn holding(region: Vec<Loop>, drift: f64) -> Vec<Loop> {
-    if region.is_empty() || drift <= 0.0 {
-        return region;
+fn holding(mut region: Vec<Loop>, drift: f64) -> Vec<Loop> {
+    if drift > 0.0 {
+        let fallen = |l: &Loop| l.iter().map(|p| [p[0], p[1] - drift]).collect();
+        let fallen: Vec<Loop> = region.iter().map(fallen).collect();
+        region.extend(fallen);
     }
-    let mut fallen = region.clone();
-    for p in fallen.iter_mut().flatten() {
-        p[1] -= drift;
-    }
-    boolean_union(&region, &fallen)
+    resolve_nonzero(region)
 }
 
-/// The belt's `drop_unfooted_interface`. What holds this layer is the
-/// layer below as `holding` places it: its interface, sparse column and
-/// part within the flat bed's footing slop, then `CANTILEVER_MM` on within
-/// this layer; a trunk disk within `bridge` along the row; or the belt past
-/// `y_max`. A piece is cut to what is held instead of kept
-/// whole for one footing: a row the length of the part, touched by one
-/// trunk at its end, printed the rest of its length in the air.
+/// How much of a belt layer's interface lies on the layer below without
+/// asking its trunks.
+#[derive(Clone)]
+enum Ground {
+    Whole,
+    Held(Vec<Loop>),
+}
+
+impl Ground {
+    /// What holds `layer`, layer `i`, is the one `below` as `holding` places
+    /// it: its interface, sparse column and part within the flat bed's
+    /// footing slop, or the belt; then `CANTILEVER_MM` on within this layer.
+    fn under(
+        layer: &SupportLayer,
+        below: &SupportLayer,
+        i: usize,
+        bands: &[LayerBand],
+        contours: &[Vec<Loop>],
+        floor: FloorPlane,
+    ) -> Self {
+        let interface = &layer.interface;
+        let Some((min, max)) = loop_bounds(interface) else {
+            return Self::Whole;
+        };
+        let part = contours.get(i - 1).map_or(&[][..], Vec::as_slice);
+        let (belt, drift) = (floor.y_max(bands[i - 1].z), floor.fall(bands[i].height));
+        let pad = INTERFACE_FOOT_MM + CANTILEVER_MM + drift + 1.0;
+        let (lo, hi) = (min.map(|v| v - pad), max.map(|v| v + pad));
+        let ground: Vec<Loop> = [&below.interface, &below.sparse, part]
+            .into_iter()
+            .flatten()
+            .filter(|l| boxes_within(loop_bounds(std::slice::from_ref(*l)), Some((lo, hi)), 0.0))
+            .cloned()
+            .collect();
+        let mut held = offset_loops(&clip_to_rect(&ground, lo, hi), INTERFACE_FOOT_MM);
+        if belt < hi[1] {
+            let far = hi[1] + drift;
+            held.push(vec![[lo[0], belt], [hi[0], belt], [hi[0], far], [lo[0], far]]);
+        }
+        let kept = along(interface, &holding(held, drift), CANTILEVER_MM);
+        if covers(&kept, interface) {
+            Self::Whole
+        } else {
+            Self::Held(kept)
+        }
+    }
+}
+
+/// The belt's `drop_unfooted_interface`: a layer keeps what the ground below
+/// holds of it, `kept`, and what lies within `bridge` of a trunk there along
+/// its row. A piece is cut to what is held instead of kept whole for one
+/// footing: a row the length of the part, touched by one trunk at its end,
+/// printed the rest of its length in the air. Returns whether it cut any.
 fn drop_unheld_belt_interface(
     interface: &mut Vec<Loop>,
-    below: &SupportLayer,
-    part: &[Loop],
-    y_max: f64,
+    mut kept: Vec<Loop>,
+    trunks: &[Disk],
     drift: f64,
     bridge: f64,
-) {
+) -> bool {
     let Some((min, max)) = loop_bounds(interface) else {
-        return;
+        return false;
     };
-    let pad = INTERFACE_FOOT_MM + bridge + drift + 8.0;
-    let near = |loops: &[Loop]| -> Vec<Loop> {
-        loops
-            .iter()
-            .filter(|l| {
-                loop_bounds(std::slice::from_ref(*l)).is_some_and(|(a, b)| {
-                    a[0] <= max[0] + pad
-                        && b[0] >= min[0] - pad
-                        && a[1] <= max[1] + pad
-                        && b[1] >= min[1] - pad
-                })
-            })
-            .cloned()
-            .collect()
-    };
-    let mut ground = near(&below.interface);
-    ground.extend(near(&below.sparse));
-    ground.extend(near(part));
-    let mut held = if ground.is_empty() {
-        Vec::new()
-    } else {
-        offset_loops(&resolve_nonzero(ground), INTERFACE_FOOT_MM)
-    };
-    let trunks: Vec<Loop> = below
-        .disks
+    let trunks: Vec<Loop> = trunks
         .iter()
         .filter(|d| {
             let r = d.r + BEAD_OVERHANG_MM + drift;
@@ -3934,26 +3799,17 @@ fn drop_unheld_belt_interface(
         })
         .map(|d| tree::circle(d.xy, d.r + BEAD_OVERHANG_MM))
         .collect();
-    let trunks = if trunks.is_empty() {
-        Vec::new()
-    } else {
-        holding(resolve_nonzero(trunks), drift)
-    };
-    held.push(vec![
-        [min[0] - 1.0, y_max],
-        [max[0] + 1.0, y_max],
-        [max[0] + 1.0, y_max.max(max[1]) + drift + 1.0],
-        [min[0] - 1.0, y_max.max(max[1]) + drift + 1.0],
-    ]);
-    let held = holding(resolve_nonzero(held), drift);
-    let mut kept = along(interface, &held, CANTILEVER_MM);
     // A row bridges from a trunk under it along its own length, not across
     // to a row beside it.
-    let spans = along(interface, &trunks, bridge);
+    let spans = along(interface, &holding(trunks, drift), bridge);
     if !spans.is_empty() {
         kept = boolean_union(&kept, &spans);
     }
+    if covers(&kept, interface) {
+        return false;
+    }
     *interface = drop_slivers(kept, 0.05);
+    true
 }
 
 /// A deck this short, held on two opposite sides, can bridge. Longer spans

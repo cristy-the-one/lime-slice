@@ -857,6 +857,7 @@ impl Supports {
                     self.opts.floor,
                     super::bridge_of(&self.opts),
                     super::foot_taper(&self.opts),
+                    None,
                     &mut near,
                 );
             }
