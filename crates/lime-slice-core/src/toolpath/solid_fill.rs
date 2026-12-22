@@ -1,4 +1,3 @@
-use super::bridges::point_seg_dist;
 use super::fill_lines::{count_chords, horizontal_chords, rot, rotate_loops};
 use super::infill::clip_infill;
 use super::island_order::island_loops;
@@ -317,19 +316,6 @@ pub(super) fn push_rings(
         *seam_hint = pts[0];
         paths.push(extrusion(kind, strategy, pts, width));
     }
-}
-
-/// `pts` without the vertices that lie within `tol` of the line between the
-/// last one kept and the next.
-pub(super) fn thin_polyline(pts: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
-    let mut out = vec![pts[0]];
-    for (p, next) in pts.iter().zip(&pts[1..]).skip(1) {
-        if point_seg_dist(*p, *out.last().unwrap(), *next) > tol {
-            out.push(*p);
-        }
-    }
-    out.push(*pts.last().unwrap());
-    out
 }
 
 /// Row pitch and grid for a stretch `piece` of `region` that runs along

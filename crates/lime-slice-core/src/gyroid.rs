@@ -487,7 +487,8 @@ fn turn_cost(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
     1.0 - (abx * bcx + aby * bcy) / (ab * bc)
 }
 
-fn simplify(pts: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
+/// `pts` with the vertices it can lose and still pass within `tol` of each.
+pub(crate) fn simplify(pts: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
     if pts.len() < 3 {
         return pts.to_vec();
     }

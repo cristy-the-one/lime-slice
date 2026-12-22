@@ -9,7 +9,7 @@
 
 use super::scarf::{point_along, polyline_len};
 use super::seams::dist2;
-use super::solid_fill::thin_polyline;
+use crate::gyroid::simplify;
 use crate::poly::Loop;
 use smallvec::SmallVec;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
@@ -61,10 +61,16 @@ pub(super) fn middles(region: &[Loop], narrow: Narrow) -> Option<Vec<Middle>> {
     Some(out)
 }
 
-/// The triangles inside a region. A door is a side two of them share.
+/// A side two triangles share.
+struct Door {
+    mid: Point,
+    wide: f64,
+    cells: [usize; 2],
+}
+
+/// The triangles inside a region.
 struct Mesh {
-    /// Each door's middle, and the two triangles it joins.
-    doors: Vec<(Point, [usize; 2])>,
+    doors: Vec<Door>,
     /// Each triangle's corners, and its doors.
     cells: Vec<([Point; 3], SmallVec<[usize; 3]>)>,
 }
@@ -160,10 +166,23 @@ impl Mesh {
             for cell in [a, b] {
                 cells[cell].1.push(doors.len());
             }
-            doors.push(([(p.x + q.x) * 0.5, (p.y + q.y) * 0.5], [a, b]));
+            doors.push(Door {
+                mid: [(p.x + q.x) * 0.5, (p.y + q.y) * 0.5],
+                wide: (p.x - q.x).hypot(p.y - q.y),
+                cells: [a, b],
+            });
         }
         Some(Self { doors, cells })
     }
+}
+
+/// The way from a fork through one of its doors.
+struct Arm {
+    doors: Vec<usize>,
+    along: f64,
+    area: f64,
+    /// Whether it came to an end of the region.
+    tip: bool,
 }
 
 /// The doors as a web of lines through the triangles.
@@ -191,7 +210,7 @@ impl Web {
 
     /// The cell on the other side of `door` from `cell`.
     fn past(&self, door: usize, cell: usize) -> usize {
-        let [a, b] = self.mesh.doors[door].1;
+        let [a, b] = self.mesh.doors[door].cells;
         if a == cell {
             b
         } else {
@@ -215,35 +234,44 @@ impl Web {
     }
 
     fn at(&self, door: usize) -> Point {
-        self.mesh.doors[door].0
+        self.mesh.doors[door].mid
     }
 
-    /// The doors from `door` on, away from `cell`, until `reach` is passed or
-    /// the line ends, and how far that is. The last triangle's own length
-    /// counts where the line ends in it.
-    fn arm(&self, door: usize, cell: usize, reach: f64) -> (Vec<usize>, f64, bool) {
-        let (mut doors, mut along) = (vec![door], 0.0);
+    fn wide(&self, door: usize) -> f64 {
+        self.mesh.doors[door].wide
+    }
+
+    /// The way on from `door`, away from `cell`, for as long as `on` says of
+    /// how far it is and what area lies along it.
+    fn arm(&self, door: usize, cell: usize, on: impl Fn(f64, f64) -> bool) -> Arm {
+        let mut arm = Arm {
+            doors: vec![door],
+            along: 0.0,
+            area: 0.0,
+            tip: false,
+        };
         let (mut at, mut into) = (door, self.past(door, cell));
-        while along <= reach {
-            let Some(next) = self.next(at, into) else {
-                let tip = self.open(into).count() == 1;
-                if tip {
-                    along += dist2(self.at(at), self.tip(at, into, None)).sqrt();
-                }
-                return (doors, along, tip);
-            };
-            along += dist2(self.at(at), self.at(next)).sqrt();
-            doors.push(next);
-            if doors.len() > self.mesh.doors.len() {
+        while arm.doors.len() <= self.mesh.doors.len() {
+            arm.area += self.area(into);
+            if !on(arm.along, arm.area) {
                 break;
             }
+            let Some(next) = self.next(at, into) else {
+                arm.tip = self.open(into).count() == 1;
+                if arm.tip {
+                    arm.along += dist2(self.at(at), self.tip(at, into, None)).sqrt();
+                }
+                break;
+            };
+            arm.along += dist2(self.at(at), self.at(next)).sqrt();
+            arm.doors.push(next);
             (at, into) = (next, self.past(next, into));
         }
-        (doors, along, false)
+        arm
     }
 
-    /// Shut the short arms at the forks: those that reach into a corner of
-    /// the outline the line beside them covers.
+    /// Shut the small arms at the forks: the corners of the outline, which
+    /// the line beside them covers but for the point.
     fn prune(&mut self, bead: f64) {
         for _ in 0..8 {
             let mut shut = false;
@@ -254,16 +282,20 @@ impl Web {
                 // About as wide as the region is here.
                 let [a, b, c] = self.mesh.cells[cell].0;
                 let side = dist2(a, b).max(dist2(b, c)).max(dist2(c, a)).sqrt();
-                let reach = 2.0 * self.area(cell) / side.max(1e-9) + bead * 0.1;
+                let across = 2.0 * self.area(cell) / side.max(1e-9) + bead * 0.1;
+                // A corner comes to a point, however long. A nub does not.
+                let corner = across * across * 4.0;
+                let small = |arm: &Arm| {
+                    let pointed = arm.area < 0.6 * arm.along * self.wide(arm.doors[0]);
+                    arm.tip && arm.area <= if pointed { corner } else { corner * 0.3 }
+                };
                 let least = self
                     .open(cell)
-                    .map(|door| self.arm(door, cell, reach))
-                    .filter(|(_, along, tip)| *tip && *along <= reach)
-                    .min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((arm, _, _)) = least {
-                    for door in arm {
-                        self.shut[door] = true;
-                    }
+                    .map(|door| self.arm(door, cell, |_, area| area <= corner))
+                    .filter(small)
+                    .min_by(|a, b| a.area.total_cmp(&b.area));
+                for door in least.into_iter().flat_map(|arm| arm.doors) {
+                    self.shut[door] = true;
                     shut = true;
                 }
             }
@@ -281,8 +313,8 @@ impl Web {
                 continue;
             };
             let way = |door: usize| -> Point {
-                let (arm, _, _) = self.arm(door, cell, bead * 2.0);
-                let (from, to) = (self.at(door), self.at(arm[arm.len() - 1]));
+                let arm = self.arm(door, cell, |along, _| along <= bead * 2.0);
+                let (from, to) = (self.at(door), self.at(arm.doors[arm.doors.len() - 1]));
                 let long = dist2(from, to).sqrt().max(1e-9);
                 [(to[0] - from[0]) / long, (to[1] - from[1]) / long]
             };
@@ -342,7 +374,7 @@ impl Web {
                 if done[door] {
                     continue;
                 }
-                let [a, b] = self.mesh.doors[door].1;
+                let [a, b] = self.mesh.doors[door].cells;
                 let start = if closed {
                     Some(b)
                 } else if self.next(door, a).is_none() {
@@ -459,7 +491,7 @@ impl Line {
                 line = trimmed(&line, cut);
             }
             if line.len() >= 2 && polyline_len(&line) >= least * 0.5 {
-                let line = thin_polyline(&line, 0.02);
+                let line = simplify(&line, 0.02);
                 out.push(Middle { line, width });
             }
         }
@@ -482,4 +514,163 @@ fn trimmed(line: &[Point], cut: [f64; 2]) -> Vec<Point> {
     }
     out.push(point_along(line, to));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::poly::{distance_to_outline, point_in_loop};
+
+    const WHOLE: Narrow = Narrow {
+        bead: [0.2, 0.6],
+        skip: 0.0,
+        short: 0.0,
+    };
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Loop {
+        vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    }
+
+    fn turned(mut ring: Loop) -> Loop {
+        ring.reverse();
+        ring
+    }
+
+    /// Every point of every bead is within `off` of the middle of the region:
+    /// half its width from the outline.
+    fn on_the_middle(region: &[Loop], beads: &[Middle], width: f64, off: f64) {
+        for p in beads.iter().flat_map(|b| &b.line) {
+            let far = distance_to_outline(region, *p);
+            assert!((far - width * 0.5).abs() < off, "{p:?} is {far} from it");
+        }
+    }
+
+    #[test]
+    fn a_fin_takes_one_bead_as_wide_as_it_is_from_end_to_end() {
+        let fin = [rect(0.0, 0.0, 30.0, 0.4)];
+        let beads = middles(&fin, WHOLE).unwrap();
+        assert_eq!(beads.len(), 1, "{beads:?}");
+        let Middle { line, width } = &beads[0];
+        assert!((width - 0.4).abs() < 0.02, "{width}");
+        assert!((polyline_len(line) - 30.0).abs() < 0.1, "{line:?}");
+        assert!(line.iter().all(|p| (p[1] - 0.2).abs() < 0.021), "{line:?}");
+    }
+
+    /// A long strip that bows by less than a bead: the line keeps to it.
+    #[test]
+    fn a_long_gentle_curve_is_not_straightened() {
+        let bow = |x: f64| 0.3 * (x / 100.0 * std::f64::consts::PI).sin();
+        let along: Vec<f64> = (0..=200).map(|k| f64::from(k) * 0.5).collect();
+        let mut strip: Loop = along.iter().map(|&x| [x, bow(x)]).collect();
+        strip.extend(along.iter().rev().map(|&x| [x, bow(x) + 0.3]));
+        let region = [strip];
+        let beads = middles(&region, WHOLE).unwrap();
+        assert_eq!(beads.len(), 1, "{beads:?}");
+        for w in beads[0].line.windows(2) {
+            for t in [0.0, 0.25, 0.5, 0.75] {
+                let [x, y] = [0, 1].map(|c| w[0][c] + (w[1][c] - w[0][c]) * t);
+                assert!((y - bow(x) - 0.15).abs() < 0.03, "{x}, {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_ring_takes_one_closed_bead_and_no_rows() {
+        let ring = [
+            rect(0.0, 0.0, 40.0, 25.0),
+            turned(rect(0.3, 0.3, 39.7, 24.7)),
+        ];
+        let beads = middles(&ring, WHOLE).unwrap();
+        assert_eq!(beads.len(), 1, "{beads:?}");
+        let Middle { line, width } = &beads[0];
+        assert_eq!(line.first(), line.last());
+        assert!((width - 0.3).abs() < 0.03, "{width}");
+        assert!((polyline_len(line) - 128.8).abs() < 1.0);
+        on_the_middle(&ring, &beads, 0.3, 0.08);
+    }
+
+    #[test]
+    fn at_a_fork_the_straight_arms_are_one_line() {
+        let tee = [vec![
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 0.4],
+            [10.2, 0.4],
+            [10.2, 8.0],
+            [9.8, 8.0],
+            [9.8, 0.4],
+            [0.0, 0.4],
+        ]];
+        let mut long: Vec<f64> = middles(&tee, WHOLE)
+            .unwrap()
+            .iter()
+            .map(|b| polyline_len(&b.line))
+            .collect();
+        long.sort_by(f64::total_cmp);
+        assert_eq!(long.len(), 2, "{long:?}");
+        assert!((7.0..8.0).contains(&long[0]), "{long:?}");
+        assert!((19.8..20.3).contains(&long[1]), "{long:?}");
+    }
+
+    #[test]
+    fn a_stretch_too_narrow_is_left_and_a_wide_one_is_a_bead_of_its_own() {
+        // 0.1 mm across, then 0.5.
+        let step = [vec![
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 0.5],
+            [10.0, 0.5],
+            [10.0, 0.1],
+            [0.0, 0.1],
+        ]];
+        let skip = Narrow { skip: 0.2, ..WHOLE };
+        let beads = middles(&step, skip).unwrap();
+        for Middle { line, .. } in &beads {
+            assert!(line.iter().all(|p| p[0] > 9.0), "{line:?}");
+        }
+        assert!(beads.iter().any(|b| (b.width - 0.5).abs() < 0.03));
+        let widths: Vec<f64> = middles(&step, WHOLE)
+            .unwrap()
+            .iter()
+            .map(|b| b.width)
+            .collect();
+        assert!(widths.iter().any(|w| *w < 0.21) && widths.iter().any(|w| *w > 0.4));
+    }
+
+    #[test]
+    fn an_outline_that_crosses_itself_has_no_middle() {
+        let bow = [vec![[0.0, 0.0], [4.0, 1.0], [4.0, 0.0], [0.0, 1.0]]];
+        assert!(middles(&bow, WHOLE).is_none());
+    }
+
+    /// The two tips of this V are nearer each other across the open end than
+    /// either is to its point. The line still goes round by the point.
+    #[test]
+    fn a_bent_sliver_runs_tip_to_tip_inside_it() {
+        let ring = vec![
+            [-1.0, 0.0],
+            [-0.85, 0.0],
+            [0.0, -2.5],
+            [0.85, 0.0],
+            [1.0, 0.0],
+            [0.0, -3.0],
+        ];
+        let region = [ring.clone()];
+        let beads = middles(&region, WHOLE).unwrap();
+        assert_eq!(beads.len(), 1, "{beads:?}");
+        let line = &beads[0].line;
+        let ends = [line[0], line[line.len() - 1]];
+        for tip in [[-0.925, 0.0], [0.925, 0.0]] {
+            assert!(
+                ends.iter().any(|e| dist2(*e, tip).sqrt() < 0.2),
+                "no end near {tip:?}: {ends:?}"
+            );
+        }
+        for p in line {
+            assert!(
+                point_in_loop(&ring, p[0], p[1]) || distance_to_outline(&region, *p) < 0.05,
+                "{p:?} leaves the sliver"
+            );
+        }
+    }
 }

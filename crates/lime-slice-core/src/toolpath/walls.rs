@@ -555,7 +555,11 @@ pub(super) fn emit_middles(
     narrow: Narrow,
     seam_hint: &mut [f64; 2],
 ) {
-    let beads = middles(region, narrow).or_else(|| middles(&union_loops(region), narrow));
+    // An outline with a hairline spike crosses itself by a micron. A little
+    // in from it, the spike is gone.
+    let beads = middles(region, narrow)
+        .or_else(|| middles(&union_loops(region), narrow))
+        .or_else(|| middles(&offset_loops(region, -0.005), narrow));
     for Middle { line, width } in beads.into_iter().flatten() {
         *seam_hint = line[line.len() - 1];
         paths.push(extrusion(kind, strategy, line, width));

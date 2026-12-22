@@ -46,6 +46,10 @@ pub(super) fn ms_since(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
 }
 
+/// The least pocket between beads worth a stop: a millimetre of the narrowest
+/// bead.
+const POCKET_MM2: f64 = 0.2;
+
 /// Fill contour area that no bead covers, outside `skip`.
 /// A flared wing pinches between perimeters; that leftover used to stay empty.
 pub(super) fn emit_void_fill(
@@ -128,7 +132,7 @@ pub(super) fn emit_void_fill_over(
         let skin_sample = crate::inner_prof::Sample::start();
         let skin = outside_area(&region, &core, &mut core_near) > 0.01;
         skin_sample.void_skin();
-        if !skin && area < 0.25 {
+        if !skin && area < POCKET_MM2 {
             continue;
         }
         // The fill reads the width only through these steps, so the search
@@ -150,13 +154,13 @@ pub(super) fn emit_void_fill_over(
             PathKind::GapFill
         };
         // Skin stands free there, so its bead is whole. Between two beads
-        // there is just the gap to fill.
+        // there is just the gap to fill, down to where they close it.
         let narrow = Narrow {
             bead: [
                 if skin { line_width } else { min_w },
                 line_width * STRIP_BEAD_MAX,
             ],
-            skip: if skin { 0.0 } else { min_w },
+            skip: if skin { 0.0 } else { min_w * 0.25 },
             short: 0.0,
         };
         if width >= min_w {
