@@ -180,7 +180,7 @@ export function howControl(kind: "extrude" | "revolve" | "loft" | "sweep" | "swe
   button.setAttribute("aria-controls", "sketchHow");
   button.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    S.howOpen = pop.hidden;
+    S.howOpen = pop.hidden !== false;
     pop.hidden = !pop.hidden;
     button.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
   });

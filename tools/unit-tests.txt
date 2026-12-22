@@ -402,6 +402,7 @@ src/ui/html-sinks.test.ts
 tools/ci/e2e-coverage.test.mjs
 tools/ci/lust-coverage.test.mjs
 tools/ci/release-target.test.mjs
+tools/ci/typecheck-precheck.test.mjs
 tools/lust/pin.test.mjs # os
 mcp/edit-patch.test.ts # os
 mcp/plugin-extra.test.ts # os
