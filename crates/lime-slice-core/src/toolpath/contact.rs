@@ -16,11 +16,12 @@ use super::seams::dist2;
 use super::void_fill::{closed_len, net_area};
 use super::{extrusion, Extrusion, PathKind, SkinRows};
 use crate::poly::{
-    boolean_diff, boolean_intersect, boolean_union, clip_to_rect, drop_slivers, local_diff,
-    loop_bounds, offset_loops, stroke, Loop,
+    boolean_diff, boolean_intersect, boolean_union, clip_to_rect, components, drop_slivers,
+    holds_circle, local_diff, loop_bounds, offset_loops, resolve_nonzero, stroke, union_closed,
+    Loop,
 };
 use crate::strategy::{support_speed, ResolvedStrategy};
-use crate::support::{clip_half, components};
+use crate::support::clip_half;
 use std::borrow::Cow;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -138,7 +139,7 @@ pub fn plan_interface(
     for comp in components(region) {
         let near = contact.near(&comp);
         let mut held = offset_loops(&comp, EDGE_MM);
-        let along = if offset_loops(&comp, -STRIP_MM * 0.5).is_empty() || steps(&comp, &near) {
+        let along = if !holds_circle(&comp, STRIP_MM * 0.5) || steps(&comp, &near) {
             // The rows the next layers stand on may lie past the strip, in
             // the column behind it.
             let wide = offset_loops(&comp, line_width * 0.5);
@@ -288,7 +289,7 @@ fn rows_on_steps(
 /// Rows round `comp` from its edge in, and one down the middle where two do
 /// not fit side by side, or where they leave room for most of a third.
 fn rows_inside(comp: &[Loop], pitch: f64, line_width: f64) -> Vec<Line> {
-    if offset_loops(comp, -line_width * 0.5).is_empty() {
+    if !holds_circle(comp, line_width * 0.5) {
         return middle(comp, line_width);
     }
     let mut rows: Vec<Line> = comp.iter().cloned().map(closed).collect();
@@ -416,7 +417,7 @@ pub struct Stand<'a> {
     /// The slice Y the folds are fixed at. It falls with gravity on a belt,
     /// so the creases stand plumb there.
     pub phase: f64,
-    /// All there is to stand on one layer down. `None` on the first layer.
+    /// The supports one layer down. `None` on the first layer.
     pub under: Option<&'a [Loop]>,
     pub belt: Option<BeltLine>,
 }
@@ -458,20 +459,12 @@ pub fn plan_body(
     // lies between them: the hairline the part's gap may leave, and on a belt
     // what a column falls over the layers of that gap.
     let fall = stand.belt.map_or(0.0, |belt| belt.fall);
-    let seam = (line_width * 0.5).max(fall + EDGE_MM);
-    let whole = match stand.interface {
-        [] => columns,
-        interface => offset_loops(
-            &offset_loops(&boolean_union(&columns, interface), seam),
-            -seam,
-        ),
-    };
+    let whole = union_closed(&columns, stand.interface, line_width.max(fall * 2.0));
     // Up to the rows themselves: a line that stops short of the last one
     // leaves the next layer's without a bed.
-    let mut open = local_diff(&whole, &beside_rows(stand.rows, line_width, 0.5));
-    if !stand.interface.is_empty() {
-        open = local_diff(&open, stand.interface);
-    }
+    let mut taken = beside_rows(stand.rows, line_width, 0.5);
+    taken.extend(stand.interface.iter().cloned());
+    let mut open = local_diff(&whole, &taken);
     if let Some(belt) = stand.belt {
         // A line past the belt line by less than half a bead lies on the belt
         // all the same: `on_belt` sets it there.
@@ -504,7 +497,7 @@ pub fn plan_body(
             Some(belt) => Cow::Owned(clip_half(&comp, belt.y + line_width * 0.5)),
             None => Cow::Borrowed(&comp),
         };
-        if offset_loops(&to_belt, -LEDGE_MM * 0.5).is_empty() {
+        if !holds_circle(&to_belt, LEDGE_MM * 0.5) {
             let line = clip_infill(middle(&to_belt, line_width), &open);
             lines.extend(line.into_iter().map(on_belt));
             continue;
@@ -534,9 +527,19 @@ fn slim_parts(open: &[Loop], rows: &[Extrusion], line_width: f64) -> Vec<Vec<Loo
     if rows.is_empty() || open.is_empty() {
         return Vec::new();
     }
-    let opened = |by: f64| offset_loops(&offset_loops(open, -by), by + EDGE_MM);
-    let slim = local_diff(&opened(line_width * 0.3), &opened(line_width * 1.5));
     let near = beside_rows(rows, line_width, 1.0);
+    let reach = line_width * 4.0;
+    let round: Vec<Loop> = components(&near)
+        .iter()
+        .filter_map(|rows| loop_bounds(rows))
+        .map(|(a, b)| {
+            let ([x0, y0], [x1, y1]) = (a.map(|v| v - reach), b.map(|v| v + reach));
+            vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+        })
+        .collect();
+    let open = boolean_intersect(open, &round);
+    let opened = |by: f64| offset_loops(&offset_loops(&open, -by), by + EDGE_MM);
+    let slim = local_diff(&opened(line_width * 0.3), &opened(line_width * 1.5));
     let mut strips = components(&slim);
     strips.retain(|strip| !boolean_intersect(strip, &near).is_empty());
     strips
@@ -594,28 +597,24 @@ fn unwalled(whole: &[Loop], line_width: f64, stand: Stand<'_>) -> Vec<Loop> {
     let mut off = beside_rows(stand.rows, line_width, 1.0);
     if let Some(under) = stand.under {
         let fall = stand.belt.map_or(0.0, |belt| belt.fall);
-        let step = (line_width * STANDS).max(fall + EDGE_MM) * 0.5;
-        // A wall that steps in on the belt's side settles by its fall.
-        let settled = match stand.belt {
-            Some(belt) => {
-                let mut fallen = whole.to_vec();
-                for p in fallen.iter_mut().flatten() {
-                    p[1] += belt.fall;
-                }
-                Cow::Owned(boolean_union(whole, &fallen))
-            }
-            None => Cow::Borrowed(whole),
-        };
+        let step = (line_width * STANDS).max(fall + EDGE_MM);
         // The strip of belt that came under the nozzle since is no step.
         let above = match stand.belt {
             Some(belt) => Cow::Owned(clip_half(whole, belt.y + line_width * 0.5 - belt.rise)),
             None => Cow::Borrowed(whole),
         };
-        for (from, to) in [(&*above, under), (under, &*settled)] {
-            let moved = offset_loops(&boolean_diff(from, to), -step);
-            let near = offset_loops(&moved, step + line_width * 0.5 + EDGE_MM);
-            off = boolean_union(&off, &near);
+        let mut settled = offset_loops(whole, step);
+        if fall > 0.0 {
+            // A wall that steps in on the belt's side settles by its fall.
+            let down = |l: &Loop| l.iter().map(|p| [p[0], p[1] + fall]).collect();
+            let fallen: Vec<Loop> = settled.iter().map(down).collect();
+            settled.extend(fallen);
         }
+        for (from, reach) in [(&*above, offset_loops(under, step)), (under, settled)] {
+            let moved = boolean_diff(from, &reach);
+            off.extend(offset_loops(&moved, step + line_width * 0.5 + EDGE_MM));
+        }
+        off = resolve_nonzero(off);
     }
     match stand.belt {
         Some(belt) => clip_half(&off, belt.y - EDGE_MM),

@@ -706,8 +706,7 @@ impl SupportPlanner<'_> {
         }
         let under: Option<Vec<Loop>> = self.round.under.map(|last| {
             let support = [&last.sparse, &last.walls, &last.interface];
-            let loops = support.into_iter().flatten();
-            loops.chain(self.round.below.iter()).cloned().collect()
+            support.into_iter().flatten().cloned().collect()
         });
         let (interface, rows) = if self.needles {
             (&[][..], &[][..])

@@ -7,14 +7,15 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use super::{
-    components, lean_of, load_factor_of, organic_disks, point_inside, sample_cells,
-    sample_component, section_load, solid_area, stand, tip_radius, union_all, Bounds, CellGrid,
-    CoverageGap, End, Fixed, Forest, Life, Limb, Node, NodeId, Pitch, SupportLayer, SupportStyle,
-    Supports, Walk, COVERAGE_OUTLINE_MM, UNHELD_PIECE_MM2,
+    lean_of, load_factor_of, organic_disks, point_inside, sample_cells, sample_component,
+    section_load, solid_area, stand, tip_radius, union_all, Bounds, CellGrid, CoverageGap, End,
+    Fixed, Forest, Life, Limb, Node, NodeId, Pitch, SupportLayer, SupportStyle, Supports, Walk,
+    COVERAGE_OUTLINE_MM, UNHELD_PIECE_MM2,
 };
 use crate::adaptive::LayerBand;
 use crate::poly::{
-    boolean_diff, boolean_intersect, clip_to_rect, drop_slivers, in_solid, offset_loops, Loop,
+    boolean_diff, boolean_intersect, clip_to_rect, components, drop_slivers, in_solid, offset_loops,
+    Loop,
 };
 
 /// Where a limb is born: the xy of its first knot, at the `z` of its top

@@ -86,7 +86,7 @@ pub fn plan_belt_support(
         return Vec::new();
     }
     let spacing = (line_width / density).clamp(line_width * 1.05, 8.0);
-    let (strips, wide): (Vec<Vec<Loop>>, Vec<Vec<Loop>>) = crate::support::components(region)
+    let (strips, wide): (Vec<Vec<Loop>>, Vec<Vec<Loop>>) = crate::poly::components(region)
         .into_iter()
         .partition(|comp| offset_loops(comp, -spacing * 0.5).is_empty());
     if strips.is_empty() {
@@ -149,7 +149,7 @@ pub fn plan_support_walls(
     let spacing = (line_width / density).clamp(line_width * 1.05, 8.0);
     let speed = crate::strategy::support_speed(strategy, false);
     let mut paths = Vec::new();
-    for comp in crate::support::components(walls) {
+    for comp in crate::poly::components(walls) {
         if !offset_loops(&comp, -(spacing + line_width) * 0.5).is_empty() {
             continue;
         }

@@ -3,15 +3,12 @@
 
 use rayon::prelude::*;
 
-use super::{
-    boxes_within, clip_half, components, find, join_columns, overlaps, solid_area, Bounds,
-    FloorPlane,
-};
+use super::{boxes_within, clip_half, find, overlaps, solid_area, Bounds, FloorPlane};
 use crate::adaptive::LayerBand;
 use crate::audit::SLENDER_LIMIT;
 use crate::poly::{
-    boolean_union, clip_to_rect, drop_slivers, local_diff, local_union, loop_bounds, offset_loops,
-    Loop,
+    boolean_union, clip_to_rect, closed_gaps, components, drop_slivers, holds_circle, local_diff,
+    local_union, loop_bounds, offset_loops, union_closed, Loop,
 };
 
 /// A face on a belt that reaches at least this far along the plate, in any
@@ -223,11 +220,11 @@ fn carry(
             });
         }
         while let Some((_, new)) = starts.pop_if(|(k, _)| *k == i) {
-            column = join(column, new);
+            column = union_closed(&column, &new, APART_MM);
         }
         let step = steps(&bands[i], floor);
         if changed && step {
-            column = join_columns(&column, APART_MM);
+            column = closed_gaps(&column, APART_MM);
             changed = false;
         }
         let grown = floor.map_or(Vec::new(), |floor| stout(&column, &bands[i], floor, step));
@@ -241,18 +238,6 @@ fn carry(
         changed |= solid_area(&column) < whole - 1e-3;
     }
     out
-}
-
-/// `column` and what starts `new` beside it, joined where they stand no
-/// further apart than `APART_MM`. The rest of it has no such gap.
-fn join(column: Vec<Loop>, new: Vec<Loop>) -> Vec<Loop> {
-    let Some((min, max)) = loop_bounds(&new) else {
-        return column;
-    };
-    let pad = APART_MM + 0.5;
-    let mut near = clip_to_rect(&column, min.map(|v| v - pad), max.map(|v| v + pad));
-    near.extend(new);
-    local_union(&column, &join_columns(&near, APART_MM))
 }
 
 /// A column on a belt widens to this under its face, mm. One a bead thick is
@@ -306,7 +291,7 @@ fn stout(columns: &[Loop], band: &LayerBand, floor: FloorPlane, step: bool) -> V
         };
         let mut by = [grow(across, 1.0), grow(along, lean)];
         // A strip that runs askew is thin though its box is not.
-        if across >= STOUT_MM && along >= STOUT_MM && !roomy(&comp, STOUT_MM * 0.5) {
+        if across >= STOUT_MM && along >= STOUT_MM && !holds_circle(&comp, STOUT_MM * 0.5) {
             by[1] = STOUT_NECK * band.height;
         }
         let most = by[0].max(by[1]);
@@ -319,22 +304,6 @@ fn stout(columns: &[Loop], band: &LayerBand, floor: FloorPlane, step: bool) -> V
         }
     }
     grown
-}
-
-/// Whether a circle of radius `r` fits in `region`, one piece and its holes.
-fn roomy(region: &[Loop], r: f64) -> bool {
-    let around = |l: &Loop| -> f64 {
-        l.iter()
-            .zip(l.iter().cycle().skip(1))
-            .map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]))
-            .sum()
-    };
-    // What lies within `r` of an outline covers at most its length times `r`,
-    // and a circle more around a hole. Most columns have more area than that,
-    // which saves trying it.
-    let holes = region.len().saturating_sub(1) as f64;
-    let edge = region.iter().map(around).sum::<f64>() * r + std::f64::consts::PI * r * r * holes;
-    solid_area(region) > edge || !offset_loops(region, -r).is_empty()
 }
 
 #[cfg(test)]
@@ -393,21 +362,5 @@ mod tests {
         assert_eq!(components(&columns[70]).len(), 1, "{:?}", columns[70]);
         let far = [near[0].clone(), (80, rect(0.0, 9.0, 9.0, 3.0))];
         assert_eq!(components(&carried(&far)[70]).len(), 2);
-    }
-
-    #[test]
-    fn a_circle_fits_where_a_strip_is_wide_enough() {
-        let askew = |w: f64, l: f64| -> Vec<Loop> {
-            let turn = |[x, y]: [f64; 2]| [0.8 * x - 0.6 * y, 0.6 * x + 0.8 * y];
-            vec![rect(0.0, 0.0, l, w).into_iter().map(turn).collect()]
-        };
-        for l in [3.0, 6.0, 30.0] {
-            assert!(!roomy(&askew(2.7, l), 1.4), "{l}");
-            assert!(roomy(&askew(2.9, l), 1.4), "{l}");
-        }
-        // A frame is as thin as its sides, however much area it has.
-        let mut hole = rect(2.0, 2.0, 40.0, 40.0);
-        hole.reverse();
-        assert!(!roomy(&[rect(0.0, 0.0, 44.0, 44.0), hole], 1.4));
     }
 }

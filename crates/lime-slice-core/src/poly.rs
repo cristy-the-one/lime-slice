@@ -433,6 +433,99 @@ pub fn offset_loops(loops: &[Loop], delta: f64) -> Vec<Loop> {
     loops_from_paths(offset_paths(&paths_from_loops(loops), delta))
 }
 
+/// `loops` with every gap up to `gap` wide between two of them filled.
+pub(crate) fn closed_gaps(loops: &[Loop], gap: f64) -> Vec<Loop> {
+    let r = gap * 0.5 + 0.05;
+    offset_loops(&offset_loops(loops, r), -r)
+}
+
+/// `a ∪ b`, with the gaps up to `gap` wide round `b` filled.
+pub(crate) fn union_closed(a: &[Loop], b: &[Loop], gap: f64) -> Vec<Loop> {
+    let mut out = a.to_vec();
+    for piece in components(b) {
+        let Some((min, max)) = loop_bounds(&piece) else {
+            continue;
+        };
+        let reach = gap + 0.5;
+        let mut near = clip_to_rect(&out, min.map(|v| v - reach), max.map(|v| v + reach));
+        near.extend(piece);
+        out = local_union(&out, &closed_gaps(&near, gap));
+    }
+    out
+}
+
+/// The pieces of `loops`, each an outline and the holes in it.
+pub(crate) fn components(loops: &[Loop]) -> Vec<Vec<Loop>> {
+    let mut comps: Vec<Vec<Loop>> = Vec::new();
+    let mut outer_area = Vec::new();
+    for loop_ in loops {
+        let area = signed_area(loop_);
+        if area > 0.02 {
+            comps.push(vec![loop_.clone()]);
+            outer_area.push(area);
+        }
+    }
+    for loop_ in loops {
+        if signed_area(loop_) >= 0.0 {
+            continue;
+        }
+        // A point on the hole itself lies in its own outline and in no island
+        // standing inside the hole. The hole's centroid can land on such an
+        // island: a tray's cavity centred on a plate went to the plate, and
+        // the tray outline became one solid overhang.
+        let c = loop_[0];
+        let mut host: Option<usize> = None;
+        let mut host_area = f64::MAX;
+        for (i, outer) in comps.iter().enumerate() {
+            if point_in_loop(&outer[0], c[0], c[1]) && outer_area[i] < host_area {
+                host = Some(i);
+                host_area = outer_area[i];
+            }
+        }
+        if let Some(i) = host {
+            comps[i].push(loop_.clone());
+        }
+    }
+    comps
+}
+
+/// Whether a circle of radius `r` fits in `region`.
+pub(crate) fn holds_circle(region: &[Loop], r: f64) -> bool {
+    has_core(region, r, 0.0)
+}
+
+/// Whether `region` has more than `least` mm² further than `r` from its
+/// outline.
+pub(crate) fn has_core(region: &[Loop], r: f64, least: f64) -> bool {
+    let Some((min, max)) = loop_bounds(region) else {
+        return false;
+    };
+    let around = |l: &Loop| -> f64 {
+        l.iter()
+            .zip(l.iter().cycle().skip(1))
+            .map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]))
+            .sum()
+    };
+    let round = std::f64::consts::PI * r * r;
+    let (mut area, mut edge) = (0.0, 0.0);
+    for l in region {
+        let own = signed_area(l);
+        area += own;
+        edge += around(l) * r + if own < 0.0 { round } else { 0.0 };
+    }
+    // What lies within `r` of an outline covers at most its length times `r`,
+    // and a circle more round a hole. Most regions are far over or under what
+    // that leaves, and need no trying.
+    if area - edge > least {
+        return true;
+    }
+    if area <= least + round || (0..2).any(|d| max[d] - min[d] <= 2.0 * r) {
+        return false;
+    }
+    let core = offset_loops(region, -r);
+    !core.is_empty() && core.iter().map(|l| signed_area(l)).sum::<f64>() > least
+}
+
 /// Everything within `radius` of the open `lines`, squared off past their
 /// ends.
 pub(crate) fn stroke(lines: &[Vec<[f64; 2]>], radius: f64) -> Vec<Loop> {
@@ -559,6 +652,56 @@ pub fn drop_slivers(loops: Vec<Loop>, min_area: f64) -> Vec<Loop> {
 #[cfg(test)]
 mod tests {
     use super::orient_loops;
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> super::Loop {
+        vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    }
+
+    fn area(loops: &[super::Loop]) -> f64 {
+        loops.iter().map(|l| super::signed_area(l)).sum()
+    }
+
+    #[test]
+    fn a_circle_fits_where_a_strip_is_wide_enough() {
+        let askew = |w: f64, l: f64| -> Vec<super::Loop> {
+            let turn = |[x, y]: [f64; 2]| [0.8 * x - 0.6 * y, 0.6 * x + 0.8 * y];
+            vec![rect(0.0, 0.0, l, w).into_iter().map(turn).collect()]
+        };
+        for l in [3.0, 6.0, 30.0] {
+            assert!(!super::holds_circle(&askew(2.7, l), 1.4), "{l}");
+            assert!(super::holds_circle(&askew(2.9, l), 1.4), "{l}");
+        }
+        // A frame is as thin as its sides, however much area it has.
+        let mut hole = rect(2.0, 2.0, 40.0, 40.0);
+        hole.reverse();
+        let frame = [rect(0.0, 0.0, 44.0, 44.0), hole];
+        assert!(!super::holds_circle(&frame, 1.4));
+        assert!(super::holds_circle(&frame, 0.9));
+    }
+
+    /// Both quick answers and the slow one agree about how much core is left.
+    #[test]
+    fn a_core_is_what_is_left_inside_the_walls() {
+        // 1 mm off every side of a 4 mm wide strip leaves 2 mm of it.
+        for l in [4.0, 5.0, 12.0, 80.0] {
+            let core = 2.0 * (l - 2.0);
+            let strip = [rect(0.0, 0.0, l, 4.0)];
+            assert!(super::has_core(&strip, 1.0, core - 0.05), "{l}");
+            assert!(!super::has_core(&strip, 1.0, core + 0.05), "{l}");
+        }
+    }
+
+    /// Only the gaps round what is joined on are filled.
+    #[test]
+    fn joining_fills_the_gaps_beside_the_new_piece_alone() {
+        let body = [rect(0.0, 0.0, 10.0, 10.0), rect(10.4, 0.0, 10.0, 10.0)];
+        let near = super::union_closed(&body, &[rect(0.0, 10.4, 5.0, 2.0)], 0.6);
+        assert_eq!(super::components(&near).len(), 2, "{near:?}");
+        assert!((area(&near) - (200.0 + 10.0 + 0.4 * 5.0)).abs() < 0.1);
+        let off = super::union_closed(&body, &[rect(0.0, 10.8, 5.0, 2.0)], 0.6);
+        assert_eq!(super::components(&off).len(), 3, "{off:?}");
+        assert!((area(&off) - 210.0).abs() < 0.1);
+    }
 
     #[test]
     fn local_booleans_match_the_full_ones() {

@@ -5,9 +5,9 @@ use serde::Serialize;
 
 use crate::adaptive::LayerBand;
 use crate::poly::{
-    boolean_diff, boolean_intersect, boolean_union, clip_to_rect, distance_to_outline,
-    drop_slivers, in_solid, local_diff, loop_bounds, offset_loops, point_in_loop, resolve_nonzero,
-    signed_area, simplify_loops, Loop, LoopIndex,
+    boolean_diff, boolean_intersect, boolean_union, clip_to_rect, closed_gaps, components,
+    distance_to_outline, drop_slivers, in_solid, local_diff, loop_bounds, offset_loops,
+    resolve_nonzero, signed_area, simplify_loops, Loop, LoopIndex,
 };
 
 pub(crate) mod avoidance;
@@ -1106,7 +1106,7 @@ impl Demand {
                 match opts.floor {
                     Some(floor) if !face.is_empty() => {
                         let apart = floor.fall(bands[i].height) + bands[i].height / angle;
-                        join_columns(&face, apart)
+                        closed_gaps(&face, apart)
                     }
                     _ => face,
                 }
@@ -1354,16 +1354,6 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
             .collect();
         demand.walls[i] = drop_slivers(boolean_diff(&carried, &demand.interface[i]), 0.05);
     }
-}
-
-/// One overhang on the belt is born a strip per layer, and each strip's
-/// column falls along gravity while the next strip is born beside it, so the
-/// columns of neighbouring layers lie up to `gap` apart: a comb of slivers
-/// too thin for a grid line where the part asks for one column. Closing by
-/// half the gap joins them.
-fn join_columns(sparse: &[Loop], gap: f64) -> Vec<Loop> {
-    let r = gap * 0.5 + 0.05;
-    offset_loops(&offset_loops(sparse, r), -r)
 }
 
 /// Max lean from vertical per millimetre of fall.
@@ -4099,40 +4089,6 @@ fn unsupported_islands(upper: &[Loop], lower: &[Loop], margin: f64) -> Vec<Loop>
         }
     }
     drop_slivers(islands, 0.05)
-}
-
-pub(crate) fn components(loops: &[Loop]) -> Vec<Vec<Loop>> {
-    let mut comps: Vec<Vec<Loop>> = Vec::new();
-    let mut outer_area = Vec::new();
-    for loop_ in loops {
-        let area = signed_area(loop_);
-        if area > 0.02 {
-            comps.push(vec![loop_.clone()]);
-            outer_area.push(area);
-        }
-    }
-    for loop_ in loops {
-        if signed_area(loop_) >= 0.0 {
-            continue;
-        }
-        // A point on the hole itself lies in its own outline and in no island
-        // standing inside the hole. The hole's centroid can land on such an
-        // island: a tray's cavity centred on a plate went to the plate, and
-        // the tray outline became one solid overhang.
-        let c = loop_[0];
-        let mut host: Option<usize> = None;
-        let mut host_area = f64::MAX;
-        for (i, outer) in comps.iter().enumerate() {
-            if point_in_loop(&outer[0], c[0], c[1]) && outer_area[i] < host_area {
-                host = Some(i);
-                host_area = outer_area[i];
-            }
-        }
-        if let Some(i) = host {
-            comps[i].push(loop_.clone());
-        }
-    }
-    comps
 }
 
 fn centroid(loop_: &[[f64; 2]]) -> [f64; 2] {
