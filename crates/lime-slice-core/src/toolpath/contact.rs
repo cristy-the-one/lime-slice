@@ -371,9 +371,13 @@ const CREASE: f64 = 1.73;
 /// A body no wider than this prints as one line down its middle, mm.
 const LEDGE_MM: f64 = 0.7;
 
+/// The widest gap between two lines inside a body, in line widths. A row of
+/// interface bridges it: 5.4 mm for a 0.45 mm bead.
+const SPAN_WIDTHS: f64 = 12.0;
+
 /// The gap between two lines inside a body at `density`, mm.
 fn line_gap(line_width: f64, density: f64) -> f64 {
-    (1.8 * line_width / density).clamp(line_width * 2.0, 9.0)
+    line_width * (1.8 / density).clamp(2.0, SPAN_WIDTHS)
 }
 
 /// Where a layer meets the belt.
@@ -381,9 +385,10 @@ fn line_gap(line_width: f64, density: f64) -> f64 {
 pub struct BeltLine {
     /// The slice Y the centreline of a bead on the belt has.
     pub y: f64,
-    /// What a plumb face moves along the layer against the belt, layer by
-    /// layer, mm.
-    pub step: f64,
+    /// How far that line moved since the last layer, mm.
+    pub rise: f64,
+    /// How far gravity carries a column along slice Y, a layer down, mm.
+    pub fall: f64,
     /// Whether a wide body has a wall along the belt on this layer.
     pub wall: bool,
 }
@@ -430,8 +435,18 @@ pub fn plan_body(
     };
     let mut open = local_diff(&columns, &beside_rows(stand.rows, line_width, 0.5));
     if let Some(belt) = stand.belt {
-        open = clip_half(&open, belt.y + EDGE_MM);
+        // A line past the belt line by less than half a bead lies on the belt
+        // all the same: `on_belt` sets it there.
+        open = clip_half(&open, belt.y + line_width * 0.5 - EDGE_MM);
     }
+    let on_belt = |mut l: Line| {
+        if let Some(belt) = stand.belt {
+            for p in &mut l {
+                p[1] = p[1].min(belt.y);
+            }
+        }
+        l
+    };
     // The wall goes round the columns and the interface as one, and round the
     // hairline the part's gap may leave between them.
     let seam = line_width * 0.5;
@@ -453,18 +468,8 @@ pub fn plan_body(
             None => Cow::Borrowed(&comp),
         };
         if offset_loops(&to_belt, -LEDGE_MM * 0.5).is_empty() {
-            let mut line = middle(&to_belt, line_width);
-            match stand.belt.filter(|belt| max[1] > belt.y) {
-                // The first of a foot is less than a bead high, and the bead
-                // lies on the belt all the same.
-                Some(belt) => {
-                    for p in line.iter_mut().flatten() {
-                        p[1] = p[1].min(belt.y);
-                    }
-                    lines.extend(clip_infill(line, &offset_loops(&open, line_width * 0.6)));
-                }
-                None => lines.extend(clip_infill(line, &open)),
-            }
+            let line = clip_infill(middle(&to_belt, line_width), &open);
+            lines.extend(line.into_iter().map(on_belt));
             continue;
         }
         let size = [max[0] - min[0], max[1] - min[1]];
@@ -474,14 +479,15 @@ pub fn plan_body(
         };
         let long = |l: &Line| polyline_len(l) > 2.0 * line_width;
         for wall in offset_loops(outline, -line_width * 0.5) {
-            lines.extend(cut_ring(closed(wall), &walled).into_iter().filter(long));
+            let wall = cut_ring(closed(wall), &walled);
+            lines.extend(wall.into_iter().map(on_belt).filter(long));
         }
         if size[0] <= HOLLOW_MM[0] && size[1] <= HOLLOW_MM[1] {
             continue;
         }
         let inside = boolean_intersect(&offset_loops(&comp, -line_width), &open);
         let folds = clip_infill(folds((min, max), gap, stand.phase), &inside);
-        lines.extend(folds.into_iter().filter(long));
+        lines.extend(folds.into_iter().map(on_belt).filter(long));
     }
     support_lines(lines, strategy, line_width, false)
 }
@@ -494,8 +500,8 @@ pub fn plan_body(
 fn past_belt(region: &[Loop], belt: BeltLine, line_width: f64) -> Vec<Loop> {
     let half = line_width * 0.5;
     let edge = belt.y + half;
-    let Some((min, max)) = loop_bounds(region).filter(|(_, max)| max[1] > edge - belt.step)
-    else {
+    let step = belt.fall + belt.rise;
+    let Some((min, max)) = loop_bounds(region).filter(|(_, max)| max[1] > edge - step) else {
         return region.to_vec();
     };
     let bottom = max[1].max(edge);
@@ -507,7 +513,7 @@ fn past_belt(region: &[Loop], belt: BeltLine, line_width: f64) -> Vec<Loop> {
             .map(|(a, b)| vec![[a[0], from], [b[0], from], [b[0], to], [a[0], to]])
             .collect()
     };
-    let mut past = feet(belt.step, edge);
+    let mut past = feet(step, edge);
     past.extend(feet(EDGE_MM, edge + half));
     boolean_union(&clip_half(region, edge + half), &past)
 }
@@ -519,7 +525,18 @@ fn unwalled(whole: &[Loop], line_width: f64, stand: Stand<'_>) -> Vec<Loop> {
     let mut off = beside_rows(stand.rows, line_width, 1.0);
     if let Some(under) = stand.under {
         let step = line_width * WALL_STEP * 0.5;
-        for (from, to) in [(whole, under), (under, whole)] {
+        // A wall that steps in on the belt's side settles by its fall.
+        let settled = match stand.belt {
+            Some(belt) => {
+                let mut fallen = whole.to_vec();
+                for p in fallen.iter_mut().flatten() {
+                    p[1] += belt.fall;
+                }
+                Cow::Owned(boolean_union(whole, &fallen))
+            }
+            None => Cow::Borrowed(whole),
+        };
+        for (from, to) in [(whole, under), (under, &*settled)] {
             let moved = offset_loops(&boolean_diff(from, to), -step);
             let near = offset_loops(&moved, step + line_width * 0.5 + EDGE_MM);
             off = boolean_union(&off, &near);

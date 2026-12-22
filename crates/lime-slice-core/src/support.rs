@@ -1230,7 +1230,7 @@ impl Demand {
             let part = contours.get(i).map(Vec::as_slice).unwrap_or(&[]);
             sparse = match opts.floor {
                 Some(floor) => {
-                    let grown = stout(&sparse, bands[i].height, floor);
+                    let grown = stout(&sparse, &bands[i], floor);
                     let sparse = local_union(&sparse, &local_diff(&grown, &gaps[i]));
                     drop_slivers(local_diff(&sparse, part), 0.02)
                 }
@@ -1349,17 +1349,25 @@ const STOUT_NECK: f64 = 0.4;
 /// this much wider, across the belt and along it, until it is this wide.
 const STOUT_TAPER: f64 = 1.0 / SLENDER_LIMIT;
 const STOUT_MOST_MM: f64 = 12.0;
+/// It widens so once for every stretch of this length it falls, mm. What it
+/// gains in one layer is lost in the rounding of an outline.
+const STOUT_STEP_MM: f64 = 2.0;
 /// The narrowest column that prints as more than one line, mm.
 const STOUT_LEAST_MM: f64 = 0.7;
 
-/// `columns` as they stand one layer of `height` further down: the narrow
+/// `columns` of layer `band` as they stand one layer further down: the narrow
 /// ones a little wider.
-fn stout(columns: &[Loop], height: f64, floor: FloorPlane) -> Vec<Loop> {
+fn stout(columns: &[Loop], band: &LayerBand, floor: FloorPlane) -> Vec<Loop> {
     let mut grown = Vec::new();
     // A layer leans, so it holds a longer piece of a column than its cross
     // section on the plate, and lies further down than it is thick.
     let lean = floor.cos_a();
-    let taper = STOUT_TAPER * height / lean * 0.5;
+    let steps = |z: f64| (z / lean / STOUT_STEP_MM).floor();
+    let taper = if steps(band.z) == steps(band.z - band.height) {
+        0.0
+    } else {
+        STOUT_TAPER * STOUT_STEP_MM * 0.5
+    };
     for comp in components(columns) {
         let Some((min, max)) = loop_bounds(&comp) else {
             continue;
@@ -1367,7 +1375,7 @@ fn stout(columns: &[Loop], height: f64, floor: FloorPlane) -> Vec<Loop> {
         let (across, along) = (max[0] - min[0], max[1] - min[1]);
         let grow = |size: f64, lean: f64| {
             if size < STOUT_MM {
-                STOUT_NECK * height + (STOUT_LEAST_MM - size).max(0.0) * 0.5
+                STOUT_NECK * band.height + (STOUT_LEAST_MM - size).max(0.0) * 0.5
             } else if size * lean < STOUT_MOST_MM {
                 taper / lean
             } else {
@@ -1380,7 +1388,7 @@ fn stout(columns: &[Loop], height: f64, floor: FloorPlane) -> Vec<Loop> {
             && along >= STOUT_MM
             && offset_loops(&comp, -STOUT_MM * 0.5).is_empty()
         {
-            by[1] = STOUT_NECK * height;
+            by[1] = STOUT_NECK * band.height;
         }
         let most = by[0].max(by[1]);
         if most > 0.0 {

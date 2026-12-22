@@ -469,7 +469,8 @@ pub(super) fn support_paths(
             let along = |z: f64| z * floor.tan_a().hypot(1.0) / floor.tan_a();
             BeltLine {
                 y: floor.y_max(z) - line_width * 0.5,
-                step: floor.fall(height) + floor.y_max(z) - floor.y_max(z - height),
+                rise: floor.y_max(z) - floor.y_max(z - height),
+                fall: floor.fall(height),
                 wall: (along(z) / BELT_WALL_MM).floor()
                     != (along(z - height) / BELT_WALL_MM).floor(),
             }
