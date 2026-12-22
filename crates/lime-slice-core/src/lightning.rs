@@ -28,6 +28,10 @@ use crate::toolpath::{void_cells, Skin};
 const LEAN_DEG: f64 = 40.0;
 /// Spacing of the points along a wall that branches end on, mm.
 const WALL_SAMPLE_MM: f64 = 1.4;
+/// Skin past the solid of the layer below by no more than this holds itself:
+/// its beads lie along the edge, each against the last, and their ends are
+/// on the walls. A slope asks for that much on every layer, mm.
+const SELF_HELD_MM: f64 = 1.0;
 /// A node leans on a neighbour at most this many grid pitches away.
 const REACH_PITCHES: f64 = 1.5;
 
@@ -302,7 +306,7 @@ fn tree(interior: &[Loop], over: &[Loop], pitch: f64) -> Tree {
     let held = if over.is_empty() {
         Vec::new()
     } else {
-        let under = boolean_intersect(over, interior);
+        let under = boolean_intersect(over, &offset_loops(interior, -SELF_HELD_MM));
         if under.is_empty() {
             Vec::new()
         } else {

@@ -67,7 +67,7 @@ fn gentle_supports_slow_and_soften_every_support_path_alike() {
         node: crate::support::NodeId(n),
     };
     let disks = [disk(0.0, 0.4, 0), disk(10.0, 1.2, 1), disk(30.0, 2.5, 2)];
-    let mut paths = plan_tree_support(&disks, &[], None, &strategy, 0.45);
+    let mut paths = plan_tree_support(&disks, &[], None, false, &strategy, 0.45);
     for interface in [false, true] {
         paths.extend(plan_support(
             &[square_loop(50.0, 0.0, 5.0)],
@@ -274,7 +274,7 @@ fn a_hanging_span_over_support_interface_prints_like_a_bridge() {
     };
     let below = vec![vec![square_loop(-1.0, -1.0, 6.0)]];
     let mut paths = vec![span(0.0), span(20.0)];
-    rest_on_support(&mut paths, &below, None);
+    rest_on_support(&mut paths, &below, 0.2, 0.2, None);
     assert!(
         (paths[0].speed - 36.0).abs() < 1e-9,
         "on interface {}",
@@ -287,7 +287,7 @@ fn a_hanging_span_over_support_interface_prints_like_a_bridge() {
     );
     let mut held = vec![span(0.0)];
     held[0].on_overhang = false;
-    rest_on_support(&mut held, &below, None);
+    rest_on_support(&mut held, &below, 0.2, 0.2, None);
     assert!(
         (held[0].speed - 130.0 * 0.32).abs() < 1e-9,
         "a held span is left alone"
@@ -1337,12 +1337,12 @@ fn area(loops: &[Loop]) -> f64 {
 fn shallow_skins_find_the_skin_of_a_slab_that_steps_past_the_walls() {
     let (bands, contours) = sliding_slab(0.52);
     let wall_stack = 0.9;
-    let off = &skin_regions(&bands, &contours, wall_stack, false, false)[0][12];
+    let off = &skin_regions(&bands, &contours, 0.45, wall_stack, false, false)[0][12];
     assert!(
         area(&off.top) < 1e-6 && area(&off.bottom) < 1e-6,
         "without it the slab is all interior"
     );
-    let on = &skin_regions(&bands, &contours, wall_stack, true, false)[0][12];
+    let on = &skin_regions(&bands, &contours, 0.45, wall_stack, true, false)[0][12];
     // Three strips of 0.52 mm or more over each 0.6 mm shell depth.
     let least = 100.0 * 3.0 * 0.52 - 1.0;
     assert!(area(&on.top) >= least, "top {}", area(&on.top));
@@ -1376,8 +1376,8 @@ fn walls_landing_on_interior_get_skin_under_them() {
     let contours: Vec<Vec<Loop>> = (0..n)
         .map(|i| if i < 8 { block.clone() } else { teeth.clone() })
         .collect();
-    let off = &skin_regions(&bands, &contours, 0.9, false, false)[0][4];
-    let on = &skin_regions(&bands, &contours, 0.9, false, true)[0][4];
+    let off = &skin_regions(&bands, &contours, 0.45, 0.9, false, false)[0][4];
+    let on = &skin_regions(&bands, &contours, 0.45, 0.9, false, true)[0][4];
     assert!(area(&off.top) < 1e-6, "today the block is all interior");
     let skin = area(&on.top);
     assert!(skin > 80.0 * 3.0, "1.2 mm under the teeth is skin: {skin}");
@@ -1393,7 +1393,7 @@ fn walls_stepping_in_on_a_slope_stand_on_the_walls_below() {
 #[test]
 fn shallow_skins_leave_a_steep_slope_to_the_walls() {
     let (bands, contours) = sliding_slab(0.1);
-    let on = &skin_regions(&bands, &contours, 0.9, true, false)[0][12];
+    let on = &skin_regions(&bands, &contours, 0.45, 0.9, true, false)[0][12];
     assert!(area(&on.top) < 1e-6 && area(&on.bottom) < 1e-6);
 }
 

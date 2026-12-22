@@ -531,9 +531,15 @@ fn split_contact(path: &Extrusion, on: &[bool], first: &crate::gcode::FirstLayer
     let mut out = Vec::with_capacity(merged.len());
     for (n, (a, b, contact)) in merged.into_iter().enumerate() {
         let mut piece = path.clone();
-        // Share the boundary vertex so the next run starts where this one ends.
-        let end = if b < path.points.len() { b + 1 } else { b };
-        let from = a.min(end.saturating_sub(1));
+        // Two runs share a vertex, and the stretch between them is free: only
+        // what lies on the belt from end to end is slowed. A box's side wall
+        // leaves the belt at its foot, and all of it printed at the belt's feed.
+        let end = if contact {
+            b
+        } else {
+            (b + 1).min(path.points.len())
+        };
+        let from = if contact { a } else { a.saturating_sub(1) };
         piece.points = path.points[from..end].to_vec();
         if piece.points.len() < 2 {
             continue;

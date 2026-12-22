@@ -1093,6 +1093,7 @@ impl SliceSettings {
         let time_s = self.min_layer_time_s.filter(|n| *n > 0.0)?;
         Some(crate::gcode::MinLayer {
             time_s,
+            supports_s: time_s,
             floor_mm_s: self
                 .min_layer_speed_mm_s
                 .unwrap_or(crate::gcode::MinLayer::DEFAULT_FLOOR_MM_S),

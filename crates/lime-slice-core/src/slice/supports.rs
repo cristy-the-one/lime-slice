@@ -5,15 +5,19 @@ use super::parts::{Contours, SupportPlan};
 use super::regions::{split_edge, split_extrusions, split_rects, support_half_rects, RegionSplit};
 use super::resolve::{resolve, shaft_scales};
 use super::zones::layer_strategy;
-use crate::poly::{boolean_union, clip_to_rect, loop_bounds, Loop};
+use crate::poly::{boolean_union, clip_to_rect, distance_to_outline, in_solid, loop_bounds, Loop};
 use crate::strategy::{
     pure, support_density, support_interface_density, support_speed, ResolvedStrategy,
 };
 use crate::support::tree::Foot;
-use crate::support::{Disk, FloorPlane, SupportLayer, SupportOpts, Supports};
+use crate::support::{
+    bodies, clear_of, clip_half, contact_clear, gap_above, gap_under, Disk, FloorPlane,
+    SupportLayer, SupportOpts, Supports,
+};
 use crate::toolpath::{
-    bed_feet, plan_belt_support, plan_brim_lines, plan_support, plan_support_brim,
-    plan_support_ribs, plan_support_walls, plan_tree_support, Extrusion,
+    bed_feet, off_trunks, plan_belt_support, plan_brim_lines, plan_interface, plan_sheets,
+    plan_support, plan_support_brim, plan_support_ribs, plan_support_walls, plan_tree_support,
+    Body, Contact, Extrusion, SkinRows, Stand,
 };
 use crate::{
     BlendMode, PathKind, SliceSettings, Stage, StrategyId, SupportSource, SupportStyle, Watch,
@@ -104,7 +108,7 @@ pub(super) fn plan_supports(
     let toolpath_started = Instant::now();
     let all: Vec<usize> = (0..cut.bands.len()).collect();
     let paths = paint(
-        cut, &supports, &shaft, &all, blend, settings, watch, false, floor,
+        cut, among, &supports, &shaft, &all, blend, settings, watch, false, floor,
     )
     .into_iter()
     .map(Arc::new)
@@ -135,10 +139,12 @@ pub(super) fn plan_supports(
     })
 }
 
-/// Support paths for each layer `which` names, in its order.
+/// Support paths for each layer `which` names, in its order. `among` is what
+/// the supports grew among: the part, and any object standing near it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint(
     cut: &Contours,
+    among: &[Vec<Loop>],
     supports: &Supports,
     shaft: &[f64],
     which: &[usize],
@@ -156,6 +162,16 @@ pub(super) fn paint(
         Some(floor) => belt_lines(cut, supports, floor, settings, spread),
         None => (Vec::new(), Vec::new()),
     };
+    let z_gap = support_z_gap(settings);
+    let bodies = bodies(layers, &cut.bands, floor);
+    let carried = settings
+        .support_interface_layers
+        .unwrap_or_else(|| SupportOpts::default().interface_layers)
+        .max(1) as usize;
+    let interface = |i: Option<usize>| {
+        i.and_then(|i| layers.get(i))
+            .map_or(&[][..], |l| &l.interface)
+    };
     let mut painted: Vec<Vec<Extrusion>> = which
         .par_iter()
         .map(|&i| {
@@ -164,6 +180,33 @@ pub(super) fn paint(
                 return Vec::new();
             };
             let feet = supports.belt_feet(&cut.bands, i, spread);
+            let over = |k: usize| merged(among, gap_above(&cut.bands, k, z_gap));
+            let round = Round {
+                layer: i,
+                over: if layer.interface.is_empty() {
+                    Vec::new()
+                } else {
+                    let last = i.checked_sub(1).map_or(Cow::Borrowed(&[][..]), over);
+                    std::iter::once(last)
+                        .chain((i..=i + carried).map(over))
+                        .collect()
+                },
+                below: merged(among, gap_under(&cut.bands, i, z_gap)),
+                clear: contact_clear(settings.line_width, z_gap),
+                faces: if layer.interface.is_empty() {
+                    Vec::new()
+                } else {
+                    let faces = |k: usize| {
+                        gap_above(&cut.bands, i + k - 1, z_gap)
+                            .flat_map(|n| &cut.skins[0][n].rows)
+                            .map(move |rows| (k, rows))
+                    };
+                    (2..carried + 2).flat_map(faces).collect()
+                },
+                under: interface(i.checked_sub(1)),
+                column: i.checked_sub(1).map(|k| layers[k].sparse.as_slice()),
+                bodies: bodies.get(i).map_or(&[], Vec::as_slice),
+            };
             let paths = support_paths(
                 band.z,
                 band.height,
@@ -179,6 +222,7 @@ pub(super) fn paint(
                 &feet,
                 brims.get(i).and_then(Option::as_ref),
                 anchors.get(i).and_then(Option::as_ref),
+                &round,
             );
             if count {
                 watch.tick();
@@ -291,6 +335,59 @@ pub(super) fn needle_contacts(
     }
 }
 
+/// What lies round one layer of support, which its paths keep to.
+pub(super) struct Round<'a> {
+    /// Which layer it is.
+    pub(super) layer: usize,
+    /// The part in the gap over the last layer, over this one, and over the
+    /// next ones that stand on its interface. Empty without interface.
+    pub(super) over: Vec<Cow<'a, [Loop]>>,
+    /// The part in the gap under it.
+    pub(super) below: Cow<'a, [Loop]>,
+    /// From either to the nearest support centreline, mm.
+    pub(super) clear: f64,
+    /// The faces among `over` that come whole in one layer, each with its
+    /// place there.
+    pub(super) faces: Vec<(usize, &'a SkinRows)>,
+    /// The interface one layer down.
+    pub(super) under: &'a [Loop],
+    /// The columns one layer down. `None` on the first layer.
+    pub(super) column: Option<&'a [Loop]>,
+    /// The support bodies on the layer.
+    pub(super) bodies: &'a [Body],
+}
+
+/// The outlines of `among` on `layers`, as one region.
+fn merged(among: &[Vec<Loop>], layers: std::ops::Range<usize>) -> Cow<'_, [Loop]> {
+    let mut parts = layers
+        .filter_map(|k| among.get(k))
+        .filter(|p| !p.is_empty());
+    let Some(first) = parts.next() else {
+        return Cow::Borrowed(&[]);
+    };
+    parts.fold(Cow::Borrowed(first.as_slice()), |all, next| {
+        Cow::Owned(boolean_union(&all, next))
+    })
+}
+
+/// `disks` without what of them would print on `part`, the layer they stand
+/// on, or nearer to it than `apart`.
+fn off_part(disks: &[Disk], part: &[Loop], apart: f64) -> Vec<Disk> {
+    disks
+        .iter()
+        .filter_map(|d| {
+            if in_solid(part, d.xy[0], d.xy[1]) {
+                return None;
+            }
+            let r = d.r.min(distance_to_outline(part, d.xy) - apart);
+            (r >= LEAST_DISK_R).then_some(Disk { r, ..*d })
+        })
+        .collect()
+}
+
+/// The thinnest branch printed beside the part, radius mm.
+const LEAST_DISK_R: f64 = 0.3;
+
 /// Paths printed from one layer's support regions and branches.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn support_paths(
@@ -308,8 +405,25 @@ pub(super) fn support_paths(
     feet: &[Foot],
     belt_brim: Option<&BeltBrim>,
     belt_anchor: Option<&BeltBrim>,
+    round: &Round<'_>,
 ) -> Vec<Extrusion> {
     let line_width = settings.line_width;
+    // A support that stands on the part leaves the layer on it empty, as its
+    // top leaves one under the part: printed straight on a face along the
+    // layers it was one piece with it.
+    let landed;
+    let layer = if round.below.is_empty() || settings.classic {
+        layer
+    } else {
+        let off = |region: &[Loop]| clear_of(region, &round.below, round.clear);
+        landed = SupportLayer {
+            sparse: off(&layer.sparse),
+            interface: off(&layer.interface),
+            walls: off(&layer.walls),
+            disks: off_part(&layer.disks, &round.below, round.clear - line_width * 0.5),
+        };
+        &landed
+    };
     let (disks, foot, foot_fill) = belt_trunks(&layer.disks, feet, floor, z, contours, settings);
     // On a flat bed the trunks of layer 0 are their feet, filled as a belt
     // foot is. `disks` stays whole for the support brim.
@@ -354,6 +468,17 @@ pub(super) fn support_paths(
     } else {
         0.0
     };
+    let plan = SupportPlanner {
+        round,
+        belt_line: floor.map(|floor| floor.y_max(z) - line_width * 0.5),
+        belt_tie: floor.is_some_and(|floor| {
+            // Layers lie along the belt `height / sin a` apart.
+            let along = |z: f64| z * floor.tan_a().hypot(1.0) / floor.tan_a();
+            (along(z) / BELT_TIE_MM).floor() != (along(z - height) / BELT_TIE_MM).floor()
+        }),
+        crossed: settings.classic,
+        needles: settings.support_needle_contacts,
+    };
     let mut paths = Vec::new();
     match blend {
         BlendMode::ByRegion { axis, at_mm } => {
@@ -374,7 +499,7 @@ pub(super) fn support_paths(
                 Some(split),
                 line_width,
                 through,
-                floor.is_some() && !settings.classic,
+                &plan,
             );
         }
         other => {
@@ -393,7 +518,7 @@ pub(super) fn support_paths(
                 None,
                 line_width,
                 through,
-                floor.is_some() && !settings.classic,
+                &plan,
             );
         }
     }
@@ -534,6 +659,102 @@ pub(super) fn support_load_factor(blend: &BlendMode) -> f64 {
     (5.2 - 3.7 * t).clamp(1.05, 8.0)
 }
 
+/// Along the belt, the lines that tie a support's sheets together where they
+/// stand on it are this far apart, mm. They print at the belt's own slow feed:
+/// one on every layer covered the belt and took a third of a body's time.
+const BELT_TIE_MM: f64 = 1.2;
+
+/// How one layer's support regions become beads.
+pub(super) struct SupportPlanner<'a> {
+    pub(super) round: &'a Round<'a>,
+    /// The line a bead's centre stays above, where the layer meets the belt.
+    pub(super) belt_line: Option<f64>,
+    /// This layer ties the sheets that stand on the belt together there.
+    pub(super) belt_tie: bool,
+    /// Lines crossed on one layer, as the classic planner lays them.
+    pub(super) crossed: bool,
+    /// Interface strips print as one straight line, for needle contacts.
+    pub(super) needles: bool,
+}
+
+impl SupportPlanner<'_> {
+    fn on_belt(&self, region: &[Loop]) -> Vec<Loop> {
+        match self.belt_line {
+            Some(y) => clip_half(region, y),
+            None => region.to_vec(),
+        }
+    }
+
+    /// Trunks print as tubes on a belt, where most of their layers print
+    /// alone.
+    fn tubes(&self) -> bool {
+        self.belt_line.is_some() && !self.crossed
+    }
+
+    fn contact(&self) -> Contact<'_> {
+        Contact {
+            over: &self.round.over,
+            layer: self.round.layer,
+            clear: self.round.clear,
+            faces: &self.round.faces,
+            under: self.round.under,
+        }
+    }
+
+    /// The column under the interface, beside its `rows` on the layer.
+    fn body(
+        &self,
+        region: &[Loop],
+        rows: &[Extrusion],
+        strategy: &ResolvedStrategy,
+        line_width: f64,
+        through: Option<[f64; 2]>,
+    ) -> Vec<Extrusion> {
+        let density = support_density(strategy);
+        if self.crossed {
+            return plan_support(region, strategy, line_width, density, false, through);
+        }
+        let under = self.round.column.map(|column| {
+            let mut under = column.to_vec();
+            under.extend(self.round.below.iter().cloned());
+            under
+        });
+        let stand = Stand {
+            bodies: self.round.bodies,
+            phase: through.map_or(0.0, |p| p[1]),
+            under: under.as_deref(),
+            rows: if self.needles { &[] } else { rows },
+            belt: self.belt_line.map(|y| (y, self.belt_tie)),
+        };
+        plan_sheets(&self.on_belt(region), strategy, line_width, density, stand)
+    }
+
+    /// The rows the part lies on, over `region` and the `column` beside it.
+    fn interface(
+        &self,
+        region: &[Loop],
+        column: &[Loop],
+        strategy: &ResolvedStrategy,
+        line_width: f64,
+    ) -> Vec<Extrusion> {
+        let density = support_interface_density(strategy);
+        if self.crossed {
+            return plan_support(region, strategy, line_width, density, true, None);
+        }
+        if self.needles {
+            return plan_belt_support(region, strategy, line_width, density, true, None);
+        }
+        plan_interface(
+            &self.on_belt(region),
+            &self.on_belt(column),
+            strategy,
+            line_width,
+            density,
+            self.contact(),
+        )
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_supports(
     paths: &mut Vec<Extrusion>,
@@ -549,38 +770,28 @@ pub(super) fn emit_supports(
     split: Option<RegionSplit>,
     line_width: f64,
     through: Option<[f64; 2]>,
-    belt: bool,
+    plan: &SupportPlanner<'_>,
 ) {
     if support.is_empty() && interface.is_empty() && disks.is_empty() && feet.is_empty() {
         return;
     }
-    // Hold-thin decides which extra ledges to support and which columns
-    // to widen. Once promised, every belt strip needs an actual bead:
-    // a scan can miss a column or a dense row on just one layer.
-    let fill = if belt {
-        plan_belt_support
-    } else {
-        plan_support
-    };
     let paint = |paths: &mut Vec<Extrusion>,
                  region_s: &[Loop],
                  region_i: &[Loop],
                  disks: &[Disk],
                  feet: &[Loop],
                  strategy: &ResolvedStrategy| {
+        let rows = plan.interface(region_i, region_s, strategy, line_width);
         if shaft_scale > 0.0 {
-            let mut sparse = if disks.is_empty() && feet.is_empty() {
-                fill(
-                    region_s,
-                    strategy,
-                    line_width,
-                    support_density(strategy),
-                    false,
-                    through,
-                )
-            } else {
-                plan_tree_support(disks, feet, foot_fill, strategy, line_width)
-            };
+            // A layer may hold both: columns under the wide faces, and trees
+            // under the rest.
+            let columns = off_trunks(region_s, disks, feet);
+            let mut sparse = plan.body(&columns, &rows, strategy, line_width, through);
+            if !disks.is_empty() || !feet.is_empty() {
+                sparse.extend(plan_tree_support(
+                    disks, feet, foot_fill, plan.tubes(), strategy, line_width,
+                ));
+            }
             if shaft_scale > 1.01 {
                 for path in &mut sparse {
                     path.bead_height = layer_height * shaft_scale;
@@ -588,14 +799,7 @@ pub(super) fn emit_supports(
             }
             paths.extend(sparse);
         }
-        paths.extend(fill(
-            region_i,
-            strategy,
-            line_width,
-            support_interface_density(strategy),
-            true,
-            None,
-        ));
+        paths.extend(rows);
     };
     if let Some((low_rect, high_rect)) = split {
         // Part rects stop 2 mm outside this layer's outline. Trunks stand in
@@ -603,7 +807,8 @@ pub(super) fn emit_supports(
         // beads on the plane, so a trunk that leans across the cut is not
         // drawn twice and a trunk outside the outline is not dropped.
         if (!disks.is_empty() || !feet.is_empty()) && shaft_scale > 0.0 {
-            let mut trunks = plan_tree_support(disks, feet, foot_fill, low, line_width);
+            let mut trunks =
+                plan_tree_support(disks, feet, foot_fill, plan.tubes(), low, line_width);
             if shaft_scale > 1.01 {
                 for path in &mut trunks {
                     path.bead_height = layer_height * shaft_scale;
@@ -623,25 +828,14 @@ pub(super) fn emit_supports(
             let Some(rect) = rect else {
                 continue;
             };
-            if disks.is_empty() && feet.is_empty() {
-                paint(
-                    paths,
-                    &clip_to_rect(support, rect.0, rect.1),
-                    &clip_to_rect(interface, rect.0, rect.1),
-                    &[],
-                    &[],
-                    strategy,
-                );
-            } else {
-                paths.extend(fill(
-                    &clip_to_rect(interface, rect.0, rect.1),
-                    strategy,
-                    line_width,
-                    support_interface_density(strategy),
-                    true,
-                    None,
-                ));
-            }
+            paint(
+                paths,
+                &clip_to_rect(support, rect.0, rect.1),
+                &clip_to_rect(interface, rect.0, rect.1),
+                &[],
+                &[],
+                strategy,
+            );
         }
     } else {
         paint(paths, support, interface, disks, feet, low);

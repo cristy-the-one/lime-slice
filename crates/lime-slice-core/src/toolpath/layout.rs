@@ -1,5 +1,6 @@
 use super::bridges::point_seg_dist;
 use super::combing::{comb_between, Combing};
+use super::hanging::hanging_last;
 use super::infill_order::{order_runs, runs_of, Run};
 use super::island_order::island_loops;
 use super::nearest::dist_mm;
@@ -76,7 +77,7 @@ impl PartLayout {
         let blocks: Vec<Vec<Extrusion>> = parts.into_iter().filter(|p| !p.is_empty()).collect();
         let gaps = island_gaps(&blocks);
         Self {
-            blocks: blocks.into_iter().map(runs_of).collect(),
+            blocks: blocks.into_iter().map(hanging_last).collect(),
             gaps,
         }
     }
@@ -147,10 +148,14 @@ pub(super) fn order_block(
         return order_runs(block, cursor, None, out, scarf);
     }
     let nwalls: usize = block[..walls].iter().map(|r| r.paths.len()).sum();
-    let all: Vec<Extrusion> = block.iter().flat_map(|r| r.paths.iter().cloned()).collect();
+    let all: Vec<Extrusion> = block[..walls]
+        .iter()
+        .flat_map(|r| r.paths.iter().cloned())
+        .collect();
+    let rest = block[walls..].to_vec();
     let mut plain = Vec::new();
     let plain_end = order_runs(block, cursor, None, &mut plain, scarf);
-    let (wall_paths, rest_paths) = all.split_at(nwalls);
+    let wall_paths = &all[..nwalls];
     let mut slots: Vec<Option<Extrusion>> = wall_paths.iter().cloned().map(Some).collect();
     let mut left: Vec<Option<Vec<Run>>> = stacks
         .iter()
@@ -173,7 +178,7 @@ pub(super) fn order_block(
             .unwrap();
         at = order_runs(left[next].take().unwrap(), at, None, &mut stacked, scarf);
     }
-    let stacked_end = order_runs(runs_of(rest_paths.to_vec()), at, None, &mut stacked, scarf);
+    let stacked_end = order_runs(rest, at, None, &mut stacked, scarf);
     let wins = walk_seconds(&stacked, cursor) + STACK_WIN_S < walk_seconds(&plain, cursor);
     let (paths, end) = if wins {
         (stacked, stacked_end)

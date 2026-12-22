@@ -10,8 +10,8 @@ use smallvec::SmallVec;
 use crate::gcode::{hypot, plan_klipper, KinMove, KlipperCfg};
 use crate::strategy::PrinterProfile;
 
-/// Seconds Klipper takes to run `text` on `profile`'s printer: motion only,
-/// without heat-up, homing waits or dwells.
+/// Seconds Klipper takes to run `text` on `profile`'s printer: motion and
+/// `G4` waits, without heat-up or homing.
 ///
 /// Read the way `tools/klipper_time.py` reads a file: `G0`/`G1`, `G2`/`G3` as
 /// 1 mm chords, `G90`/`G91`, `M82`/`M83`, `G92`, `M204`, and
@@ -68,7 +68,13 @@ pub fn estimate_gcode_seconds(text: &str, profile: &PrinterProfile) -> f64 {
                 run.accel = accel;
             }
             "SET_VELOCITY_LIMIT" => run.velocity_limit(words),
-            "SET_PRESSURE_ADVANCE" | "G4" | "M400" | "M109" | "M190" => run.flush(),
+            "SET_PRESSURE_ADVANCE" | "M400" | "M109" | "M190" => run.flush(),
+            "G4" => {
+                run.flush();
+                let w = Words::of(words);
+                let wait = w.get('P').map(|ms| ms / 1000.0).or(w.get('S'));
+                run.seconds += wait.unwrap_or(0.0).max(0.0);
+            }
             "G28" => {
                 run.flush();
                 let mut any = false;

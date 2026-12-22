@@ -224,6 +224,11 @@ pub(super) fn cut_inputs(
     for skins in &cut.skins {
         points(&mut hash, &skins[i].bottom);
         points(&mut hash, &skins[i].top);
+        for rows in &skins[i].rows {
+            points(&mut hash, &rows.region);
+            hash.update(rows.angle.to_bits().to_le_bytes());
+            hash.update(rows.pitch.to_bits().to_le_bytes());
+        }
     }
     hash.update(cut.roofs[i].to_bits().to_le_bytes());
     hash.update(format!("{sparse:?}"));

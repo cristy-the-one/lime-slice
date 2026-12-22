@@ -1,9 +1,10 @@
 use super::infill::clip_infill;
 use super::island_order::island_loops;
-use super::scarf::{point_along, polyline_len};
+use super::scarf::polyline_len;
 use super::seams::dist2;
-use super::solid_fill::solid_fill;
-use super::walls::{fill_remaining, inradius, inradius_until, min_bead};
+use super::middle::Narrow;
+use super::solid_fill::{solid_fill, STRIP_BEAD_MAX};
+use super::walls::{emit_middles, inradius_until, min_bead};
 use super::{extrusion, Extrusion, PathKind};
 use crate::poly::{
     boolean_diff, boolean_intersect, drop_slivers, loop_bounds, loops_from_paths, offset_loops,
@@ -148,9 +149,23 @@ pub(super) fn emit_void_fill_over(
         } else {
             PathKind::GapFill
         };
+        // Skin stands free there, so its bead is whole. Between two beads
+        // there is just the gap to fill.
+        let narrow = Narrow {
+            bead: [
+                if skin { line_width } else { min_w },
+                line_width * STRIP_BEAD_MAX,
+            ],
+            skip: if skin { 0.0 } else { min_w },
+            short: 0.0,
+        };
         if width >= min_w {
             let rows = void_rows(width, line_width);
-            fill_void_piece(paths, &region, rows, kind, strategy, line_width, seam_hint);
+            if rows < 2.0 {
+                emit_middles(paths, &region, kind, strategy, narrow, seam_hint);
+            } else {
+                fill_void_piece(paths, &region, rows, kind, strategy, line_width, seam_hint);
+            }
         } else if skin {
             // Skin thinner than the narrowest bead: a membrane whose faces
             // meet, or a spike tip past its wall. Where no bead is within
@@ -159,14 +174,7 @@ pub(super) fn emit_void_fill_over(
             // a wall leaves against a curved outline is within reach and stays.
             let near = near_bead.get_or_insert_with(|| offset_loops(&cover, reach));
             for bare in bare_stretches(&region, near, reach) {
-                let spine = match bare.as_slice() {
-                    [outline] => sliver_spine(outline, min_w),
-                    _ => ring_spine(&bare),
-                };
-                if let Some(spine) = spine {
-                    *seam_hint = *spine.last().unwrap();
-                    paths.push(extrusion(kind, strategy, spine, line_width));
-                }
+                emit_middles(paths, &bare, kind, strategy, narrow, seam_hint);
             }
         }
     }
@@ -183,8 +191,7 @@ pub(super) fn fill_void_piece(
     line_width: f64,
     seam_hint: &mut [f64; 2],
 ) {
-    // Rows run along the piece, centered on its centroid, so a pinch one bead
-    // wide gets one continuous bead down the middle. Cross chords there are
+    // Rows run along the piece, centered on its centroid. Cross chords are
     // short, and where they land follows the void's bounding box, which a 1 µm
     // move can reshape.
     let Some((center, angle)) = principal_axis(&region[0]) else {
@@ -199,21 +206,7 @@ pub(super) fn fill_void_piece(
         center[0] - angle.sin() * shift,
         center[1] + angle.cos() * shift,
     ];
-    let hatched = clip_infill(solid_fill(region, line_width, angle, Some(through)), region);
-    if hatched.is_empty() {
-        let width = inradius(region, 8.0) * 2.0;
-        fill_remaining(
-            paths,
-            &paths_from_loops(region),
-            kind,
-            strategy,
-            line_width * 0.45,
-            width.max(line_width),
-            seam_hint,
-        );
-        return;
-    }
-    for pts in hatched {
+    for pts in clip_infill(solid_fill(region, line_width, angle, Some(through)), region) {
         if pts.len() >= 2 {
             *seam_hint = *pts.last().unwrap();
             paths.push(extrusion(kind, strategy, pts, line_width));
@@ -342,20 +335,6 @@ pub(super) fn bare_stretches(sliver: &[Loop], near_bead: &[Loop], reach: f64) ->
     island_loops(&boolean_intersect(&offset_loops(&far, reach), sliver))
 }
 
-/// Closed center line of a sliver that rings a hole: its outline pulled in by
-/// half the sliver's mean width.
-pub(super) fn ring_spine(ring: &[Loop]) -> Option<Vec<[f64; 2]>> {
-    let perimeter: f64 = ring.iter().map(closed_len).sum();
-    let half = net_area(ring) / perimeter.max(1e-9);
-    let outline = std::slice::from_ref(ring.first()?);
-    let mut spine = offset_loops(outline, -half)
-        .into_iter()
-        .max_by(|a, b| closed_len(a).total_cmp(&closed_len(b)))
-        .unwrap_or_else(|| outline[0].clone());
-    spine.push(*spine.first()?);
-    Some(spine)
-}
-
 pub(super) fn closed_len(l: &Loop) -> f64 {
     polyline_len(l)
         + l.first()
@@ -371,77 +350,6 @@ pub(super) fn net_area(region: &[Loop]) -> f64 {
 /// Rows of beads along a void piece `width` across.
 pub(super) fn void_rows(width: f64, line_width: f64) -> f64 {
     (width / line_width).round().max(1.0)
-}
-
-/// Center line of a sliver: split its outline at its two tips and average the
-/// two sides point by point. A straight row would cut the corner of a curved
-/// sliver and leave most of it bare.
-///
-/// A tip is where the outline folds back on itself: a short step either way
-/// along it lands on the two faces, one sliver thickness apart. The two points
-/// farthest apart are not the tips of a bent sliver. On a V they are one tip
-/// and the heel, and averaging the short side with the long way round draws
-/// the spine across the gap between the arms.
-pub(super) fn sliver_spine(ring: &[[f64; 2]], step: f64) -> Option<Vec<[f64; 2]>> {
-    let n = ring.len();
-    if n < 3 {
-        return None;
-    }
-    let mut closed = ring.to_vec();
-    closed.push(ring[0]);
-    let perimeter = polyline_len(&closed);
-    let mut at = Vec::with_capacity(n);
-    let mut run = 0.0;
-    for w in closed.windows(2) {
-        at.push(run);
-        run += dist2(w[0], w[1]).sqrt();
-    }
-    let reach = (step * 4.0).min(perimeter / 8.0);
-    let on_ring = |s: f64| point_along(&closed, s.rem_euclid(perimeter));
-    let fold: Vec<f64> = at
-        .iter()
-        .map(|&s| dist2(on_ring(s - reach), on_ring(s + reach)))
-        .collect();
-    let tightest = |allowed: &dyn Fn(usize) -> bool| {
-        (0..n)
-            .filter(|&k| allowed(k))
-            .min_by(|&a, &b| fold[a].total_cmp(&fold[b]).then(a.cmp(&b)))
-    };
-    let i = tightest(&|_| true)?;
-    // The other tip is at least a quarter of the way round, past the tip's own
-    // corners.
-    let apart = |k: usize| {
-        let d = (at[k] - at[i]).abs();
-        d.min(perimeter - d) >= perimeter * 0.25
-    };
-    let j = tightest(&apart)?;
-    let walk = |from: usize, to: usize| {
-        let mut side = vec![ring[from]];
-        let mut k = from;
-        while k != to {
-            k = (k + 1) % n;
-            side.push(ring[k]);
-        }
-        side
-    };
-    let a = walk(i, j);
-    let mut b = walk(j, i);
-    b.reverse();
-    let length = polyline_len(&a).max(polyline_len(&b));
-    if length < step {
-        return None;
-    }
-    let samples = (length / step).ceil() as usize + 1;
-    let (la, lb) = (polyline_len(&a), polyline_len(&b));
-    Some(
-        (0..samples)
-            .map(|k| {
-                let t = k as f64 / (samples - 1) as f64;
-                let (p, q) = (point_along(&a, la * t), point_along(&b, lb * t));
-                [(p[0] + q[0]) * 0.5, (p[1] + q[1]) * 0.5]
-            })
-            .collect(),
-    )
 }
 
 /// The interior a sparse layer leaves to its pattern: every part at least six

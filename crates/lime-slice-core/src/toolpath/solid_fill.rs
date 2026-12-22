@@ -2,13 +2,12 @@ use super::bridges::point_seg_dist;
 use super::fill_lines::{count_chords, horizontal_chords, rot, rotate_loops};
 use super::infill::clip_infill;
 use super::island_order::island_loops;
+use super::middle::Narrow;
 use super::outline::Outline;
 use super::seams::dist2;
-use super::void_fill::{
-    bead_cover, closed_len, net_area, ring_spine, sliver_spine, SKIN_SLIVER_MM2,
-};
-use super::walls::{infill_kind, min_bead};
-use super::{extrusion, Extrusion, PathKind, ShellBand};
+use super::void_fill::{bead_cover, closed_len, net_area, SKIN_SLIVER_MM2};
+use super::walls::{emit_middles, min_bead};
+use super::{extrusion, Extrusion, PathKind};
 use crate::poly::{
     boolean_diff, boolean_intersect, drop_slivers, loop_bounds, loops_from_paths, offset_loops,
     offset_paths, paths_from_loops, resolve_nonzero, Loop,
@@ -24,7 +23,7 @@ use std::collections::BTreeSet;
 /// turn apart) with the fewest rows: another direction must beat an axis by
 /// a twentieth to be used. Layers alternate between the two, so no layer's
 /// lines run along the last one's.
-pub(super) fn solid_row_angle(island: &[Loop], spacing: f64, layer_index: usize) -> f64 {
+pub(crate) fn solid_row_angle(island: &[Loop], spacing: f64, layer_index: usize) -> f64 {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     let rows = |angle: f64| -> usize {
         [angle, angle + FRAC_PI_2]
@@ -172,12 +171,12 @@ pub(super) const STRIP_BEAD_MAX: f64 = 1.5;
 pub(super) fn fill_strips(
     paths: &mut Vec<Extrusion>,
     region: &[Loop],
+    kind: PathKind,
     strategy: &ResolvedStrategy,
     line_width: f64,
     seam_hint: &mut [f64; 2],
     hairlines: &mut Vec<Loop>,
 ) -> Vec<Loop> {
-    let kind = infill_kind(strategy, ShellBand::Bottom);
     let mut rest: Vec<Loop> = Vec::new();
     let mut found = false;
     for island in island_loops(region) {
@@ -281,14 +280,12 @@ pub(super) fn fill_between(
         push_rings(paths, loops, kind, strategy, width * 0.5, seam_hint);
         return;
     }
-    let spine = match piece {
-        [outline] => sliver_spine(outline, line_width).map(|s| thin_polyline(&s, 0.02)),
-        _ => ring_spine(piece),
+    let narrow = Narrow {
+        bead: [min_bead(line_width), line_width * STRIP_BEAD_MAX],
+        skip: 0.0,
+        short: 0.0,
     };
-    if let Some(spine) = spine {
-        *seam_hint = *spine.last().unwrap();
-        paths.push(extrusion(kind, strategy, spine, width));
-    }
+    emit_middles(paths, piece, kind, strategy, narrow, seam_hint);
 }
 
 /// `loops` as closed beads `width` wide, nearest first from `seam_hint`, each
@@ -659,7 +656,7 @@ mod solid_row_tests {
                 skin: std::sync::Arc::new(Skin {
                     bottom: vec![vec![[-5.0, -5.0], [35.0, -5.0], [35.0, 15.0], [-5.0, 15.0]]],
                     top: Vec::new(),
-                    bridges: Vec::new(),
+                    rows: Vec::new(),
                 }),
                 ..PathFeatures::default()
             };

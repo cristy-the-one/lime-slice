@@ -431,11 +431,11 @@ fn picked_samples(layer: &HoldLayer, pick: impl Fn(PathKind) -> bool) -> Vec<Sam
     out
 }
 
-/// Which samples of one path lie in a bridged run: unheld, at most
-/// [`HOLD_BRIDGE_MM`] long, with a held stretch of at least `anchor` on each
-/// side, so one grazing sample does not anchor it. A loop's runs join across
-/// its seam and are judged whole.
-fn bridged_runs(mm: &[f64], held: &[bool], closed: bool, anchor: f64) -> Vec<bool> {
+/// Which samples of one path lie in a bridged run: unheld, at most `most`
+/// long, with a held stretch of at least `anchor` on each side, so one
+/// grazing sample does not anchor it. A loop's runs join across its seam and
+/// are judged whole.
+fn bridged_runs(mm: &[f64], held: &[bool], closed: bool, anchor: f64, most: f64) -> Vec<bool> {
     let n = held.len();
     let mut out = vec![false; n];
     // (held, first sample, samples, length)
@@ -456,7 +456,7 @@ fn bridged_runs(mm: &[f64], held: &[bool], closed: bool, anchor: f64) -> Vec<boo
     let m = runs.len();
     let holds_on = |r: Option<&(bool, usize, usize, f64)>| r.is_some_and(|r| r.0 && r.3 >= anchor);
     for (i, r) in runs.iter().enumerate() {
-        if r.0 || r.3 > HOLD_BRIDGE_MM || m < 2 {
+        if r.0 || r.3 > most || m < 2 {
             continue;
         }
         let (before, after) = if closed {
@@ -574,6 +574,9 @@ fn plate_hold_layers<'a>(
 ///    carries it on that layer;
 /// 4. the belt, or the first layer.
 ///
+/// A bead that crosses a gap no wider than itself lies on both sides of it,
+/// as skin does across the rows of a support, and is held there too.
+///
 /// Unheld beads are grouped over 1 mm cells on the same or the next layer.
 pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
     let origin = rule.origin;
@@ -686,10 +689,15 @@ pub(crate) fn part_hold(layers: &[HoldLayer], rule: &HoldRule) -> PartHold {
                     .unwrap_or(samples.len());
                 let path = &samples[from..to];
                 from = to;
-                let holding: Vec<bool> =
+                let mut holding: Vec<bool> =
                     path.iter().map(|s| holds(li, z, s, &mut strict)).collect();
                 let lengths: Vec<f64> = path.iter().map(|s| s.mm).collect();
-                let bridged = bridged_runs(&lengths, &holding, path[0].closed, anchor);
+                let closed = path[0].closed;
+                let crossed = bridged_runs(&lengths, &holding, closed, 0.0, 2.0 * half);
+                for (held, crossed) in holding.iter_mut().zip(crossed) {
+                    *held |= crossed;
+                }
+                let bridged = bridged_runs(&lengths, &holding, closed, anchor, HOLD_BRIDGE_MM);
                 for ((s, &held_here), &bridged) in path.iter().zip(&holding).zip(&bridged) {
                     if s.turn {
                         open = false;
@@ -1633,7 +1641,7 @@ mod tests {
         let held: Vec<bool> = pattern.chars().map(|c| c == '#').collect();
         let mm = vec![0.2; held.len()];
         let anchor = 0.45 - HOLD_STEP_MM;
-        bridged_runs(&mm, &held, closed, anchor)
+        bridged_runs(&mm, &held, closed, anchor, HOLD_BRIDGE_MM)
             .iter()
             .zip(&held)
             .map(|(&b, &h)| {

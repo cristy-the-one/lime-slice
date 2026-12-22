@@ -2911,6 +2911,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "smallvec",
+ "spade",
  "truck-meshalgo",
  "truck-stepio",
  "truck-topology",

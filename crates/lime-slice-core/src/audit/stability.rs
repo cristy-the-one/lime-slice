@@ -19,7 +19,11 @@ use std::collections::{HashMap, HashSet};
 use rayon::prelude::*;
 use serde::Serialize;
 
-use super::{picked_samples, samples, HoldLayer, HoldRule, Rows, Sample, HOLD_BELT_MM};
+use super::{
+    bridged_runs, picked_samples, samples, HoldLayer, HoldRule, Rows, Sample, HOLD_BELT_MM,
+    HOLD_BRIDGE_MM,
+    HOLD_STEP_MM,
+};
 use crate::toolpath::PathKind;
 
 /// The height a free-standing support may reach against its base width,
@@ -59,7 +63,8 @@ pub struct SupportStability {
     pub support_mm: f64,
     /// Support bead with no support, interface or part bead under at least
     /// half its width on the layer below, and neither the bed nor the belt.
-    /// Part beads count within the Z gap under it.
+    /// Part beads count within the Z gap under it. A stretch that bridges
+    /// between two rested ones is not counted.
     pub unrested_mm: f64,
     /// Layers with any such bead.
     pub unrested_layers: usize,
@@ -202,6 +207,7 @@ enum Rest {
 pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> SupportStability {
     let half = rule.half_bead;
     let width = 2.0 * half;
+    let anchor = width - HOLD_STEP_MM;
     let ours: Vec<Vec<Sample>> = layers
         .par_iter()
         .map(|l| picked_samples(l, |kind| kind == PathKind::Support))
@@ -233,7 +239,7 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
         .into_par_iter()
         .map(|li| {
             let z = layers[li].z;
-            ours[li]
+            let mut rests: Vec<Rest> = ours[li]
                 .iter()
                 .map(|s| {
                     if li == first[li] {
@@ -264,7 +270,24 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
                         Rest::Air
                     }
                 })
-                .collect()
+                .collect();
+            // The tie between two sheets of a column hangs between their
+            // ends, as a part's bead bridges.
+            let mut from = 0;
+            for path in ours[li].chunk_by(|_, next| !next.first) {
+                let own = from..from + path.len();
+                from = own.end;
+                let held: Vec<bool> = rests[own.clone()].iter().map(|r| *r != Rest::Air).collect();
+                if held.iter().all(|&h| h) {
+                    continue;
+                }
+                let mm: Vec<f64> = path.iter().map(|s| s.mm).collect();
+                let bridged = bridged_runs(&mm, &held, path[0].closed, anchor, HOLD_BRIDGE_MM);
+                for (rest, _) in rests[own].iter_mut().zip(&bridged).filter(|(_, &b)| b) {
+                    *rest = Rest::Support;
+                }
+            }
+            rests
         })
         .collect();
     // Pieces on each layer, then pieces joined from layer to layer.

@@ -9,6 +9,7 @@ use crate::poly::{
     drop_slivers, in_solid, local_diff, local_union, loop_bounds, offset_loops, point_in_loop,
     resolve_nonzero, signed_area, simplify_loops, Loop, LoopIndex,
 };
+use crate::toolpath::Body;
 
 pub(crate) mod avoidance;
 pub(crate) mod edit;
@@ -117,6 +118,30 @@ pub struct SupportOpts {
     pub slender_limit: f64,
 }
 
+/// From the outline of the part lying in the gap over a support, or under
+/// one that stands on it, to the centreline of the nearest support bead, mm.
+/// The beads' edges then keep as far apart along the layer as the gap keeps
+/// them across it, their round sides counted. Closer, a bead's edge lay
+/// under the edge of the part's next layer, with no gap at all, and welded to
+/// it all along the stairs of a slope.
+pub(crate) fn contact_clear(line_width: f64, z_gap: f64) -> f64 {
+    line_width * 0.5 + (z_gap * 0.75).min(0.3)
+}
+
+/// The layers of part in the gap over support layer `i`: those whose
+/// underside is nearer than `z_gap` to its top. None without a gap, and none
+/// past the last layer.
+pub(crate) fn gap_above(bands: &[LayerBand], i: usize, z_gap: f64) -> std::ops::Range<usize> {
+    let Some(band) = bands.get(i) else {
+        return i..i;
+    };
+    let top = band.z + z_gap - 1e-6;
+    let end = (i + 1..bands.len())
+        .find(|&k| bands[k].z - bands[k].height >= top)
+        .unwrap_or(bands.len());
+    i + 1..end
+}
+
 /// How wide a gap between enforce dabs on one layer is filled when the
 /// request asks, mm. Dabs a brush leaves along a face meet that face's layers
 /// as a row of circles; on a face nearly parallel to the layers the gaps
@@ -141,6 +166,11 @@ impl FloorPlane {
         }
     }
 
+    /// Cosine of the belt angle.
+    fn cos_a(self) -> f64 {
+        1.0 / self.tan_a.hypot(1.0)
+    }
+
     /// Slice Z of the belt at this Y.
     fn z_at(self, y: f64) -> f64 {
         (y + self.y_shift) * self.tan_a - self.z_drop
@@ -153,7 +183,7 @@ impl FloorPlane {
 
     /// Slice Y a support moves toward the belt as it falls `height` in slice
     /// Z. Gravity is normal to the belt, so this keeps a trunk plumb in the lab.
-    fn fall(self, height: f64) -> f64 {
+    pub(crate) fn fall(self, height: f64) -> f64 {
         height * self.tan_a
     }
 
@@ -225,7 +255,7 @@ impl Sturdy {
         (opts.slender_limit > 0.0).then(|| Self {
             ratio: opts.slender_limit,
             floor: opts.floor,
-            cos_a: opts.floor.map_or(1.0, |f| 1.0 / f.tan_a.hypot(1.0)),
+            cos_a: opts.floor.map_or(1.0, FloorPlane::cos_a),
         })
     }
 
@@ -260,9 +290,20 @@ impl Sturdy {
     fn radius(&self, xy: [f64; 2], dist: f64, z: f64) -> f64 {
         let h = self.above_floor(xy, z);
         let tall = h + dist / self.cos_a;
-        (self.width(tall, h) * 0.5 / self.cos_a).min(STURDY_MAX_R)
+        let slender = (self.width(tall, h) * 0.5 / self.cos_a).min(STURDY_MAX_R);
+        match self.floor {
+            Some(_) => slender.max((BELT_NECK_PER_MM * dist).min(BELT_TRUNK_R)),
+            None => slender,
+        }
     }
 }
+
+/// The least radius of a trunk on a belt below its neck, mm. It prints as a
+/// tube, so width costs little and stands up to the head: at 0.6 mm one 11 mm
+/// tall gave way to it.
+const BELT_TRUNK_R: f64 = 1.4;
+/// Radius such a trunk gains for each millimetre of slice Z under its tip.
+const BELT_NECK_PER_MM: f64 = 0.2;
 
 /// `region` swept from `-by` to `+by`: its two ends and every edge's band,
 /// each wound counter-clockwise so the union fills holes too.
@@ -475,10 +516,14 @@ struct Demand {
     born: Vec<Vec<Loop>>,
     /// Dense interface before any patch with nothing under it is dropped.
     interface: Vec<Vec<Loop>>,
-    /// Grid style only: the column printed under the interface.
+    /// The column printed under the interface: all of it in grid style, and
+    /// under its wide faces on a belt with trees.
     sparse: Vec<Vec<Loop>>,
-    /// Grid style only: each column the slender rule widened, as wide as it prints.
+    /// Each column the slender rule widened, as wide as it prints.
     walls: Vec<Vec<Loop>>,
+    /// `born` and `interface` less the wide faces that stand on columns,
+    /// where there are any: what is left for the trees.
+    trees: Option<(Vec<Vec<Loop>>, Vec<Vec<Loop>>)>,
 }
 
 /// The tree-support walk as it ran. `limbs[k]` is the lineage of `NodeId(k + 1)`.
@@ -692,11 +737,16 @@ impl Supports {
         watch: &crate::progress::Watch,
     ) -> Option<Self> {
         let demand = Demand::new(bands, own, solid, paint, opts, watch)?;
+        let (born, trees) = match &demand.trees {
+            Some((born, interface)) => (born, interface),
+            None => (&demand.born, &demand.interface),
+        };
         let (forest, disks) = if opts.style == SupportStyle::Tree {
-            grow(&demand, bands, solid, opts, watch)?
+            grow(born, trees, bands, solid, opts, watch)?
         } else {
             (Forest::default(), vec![Vec::new(); bands.len()])
         };
+        let born = born.clone();
         let demanded = demand.interface.clone();
         let layers = demand
             .interface
@@ -716,8 +766,8 @@ impl Supports {
             layers,
             demanded,
             stood: Vec::new(),
-            restored: vec![Vec::new(); demand.born.len()],
-            born: demand.born,
+            restored: vec![Vec::new(); born.len()],
+            born,
             edits: 0,
             regrown: Vec::new(),
             grafted: Vec::new(),
@@ -973,6 +1023,7 @@ impl Demand {
             interface: vec![Vec::new(); n],
             sparse: vec![Vec::new(); n],
             walls: vec![Vec::new(); n],
+            trees: None,
         };
         if n == 0 {
             return Some(demand);
@@ -1024,28 +1075,21 @@ impl Demand {
         let mut pending: Vec<(f64, Vec<Loop>)> = Vec::new();
         // Interface shells still ageing, youngest first. `left` is layers still printed dense.
         let mut gens: Vec<(Vec<Loop>, u32)> = Vec::new();
-        let mut sparse: Vec<Loop> = Vec::new();
+        // Each layer's interface before it keeps clear of the part, and what
+        // of it the column under it takes over there.
+        let mut faces: Vec<Vec<Loop>> = vec![Vec::new(); n];
+        let mut aged: Vec<Vec<Loop>> = vec![Vec::new(); n];
         for i in (0..n).rev() {
             if opts.job.cancelled() || watch.cancelled() {
                 return None;
             }
-            // A column carried from above falls along gravity, and stops
-            // where the belt rises through it.
+            // Interface stops where the belt rises through it.
             if let Some(floor) = opts.floor {
-                if !sparse.is_empty() {
-                    let fall = floor.fall(bands[i + 1].height);
-                    for p in sparse.iter_mut().flatten() {
-                        p[1] += fall;
-                    }
-                }
                 let cap = floor.y_max(bands[i].z);
                 for (region, _) in &mut gens {
                     *region = clip_half(region, cap);
                 }
                 gens.retain(|(region, _)| !region.is_empty());
-                if !sparse.is_empty() {
-                    sparse = clip_half(&sparse, cap);
-                }
             }
             let mut born: Vec<Loop> = Vec::new();
             pending.retain(|(contact_z, region)| {
@@ -1068,31 +1112,14 @@ impl Demand {
                 }
             }
 
-            let gap = &gaps[i];
-            let mut iface_area = union_all(gens.iter().map(|(r, _)| r.as_slice()));
-            // Belt interface, and the grid columns under it, close the comb
-            // that sampling one overhang a layer at a time leaves. Left open
-            // under trees, a roof past the angle asked for slivers too thin
-            // to print, and each sliver bore tips of its own.
-            let apart = opts
-                .floor
-                .map(|floor| floor.fall(bands[i].height) + bands[i].height / angle);
-            if let Some(apart) = apart.filter(|_| !iface_area.is_empty()) {
-                iface_area = join_columns(&iface_area, apart);
-            }
-            demand.interface[i] = drop_slivers(boolean_diff(&iface_area, gap), 0.05);
-            if !tree {
-                let sparse_only = local_diff(&sparse, &iface_area);
-                demand.sparse[i] = drop_slivers(local_diff(&sparse_only, gap), 0.05);
-            }
-            if let Some(floor) = opts.floor {
-                let cap = floor.y_max(bands[i].z);
-                if !demand.interface[i].is_empty() {
-                    demand.interface[i] = clip_half(&demand.interface[i], cap);
-                }
-                if !demand.sparse[i].is_empty() {
-                    demand.sparse[i] = clip_half(&demand.sparse[i], cap);
-                }
+            faces[i] = union_all(gens.iter().map(|(r, _)| r.as_slice()));
+            // Belt interface closes the comb that sampling one overhang a
+            // layer at a time leaves. Left open under trees, a roof past the
+            // angle asked for slivers too thin to print, and each sliver bore
+            // tips of its own.
+            if let Some(floor) = opts.floor.filter(|_| !faces[i].is_empty()) {
+                let apart = floor.fall(bands[i].height) + bands[i].height / angle;
+                faces[i] = join_columns(&faces[i], apart);
             }
 
             // A column that has landed on the model stops.
@@ -1103,21 +1130,12 @@ impl Demand {
                     continue;
                 }
                 if left <= 1 {
-                    // Trees print their own trunks; only the grid keeps a column region.
-                    if !tree {
-                        sparse = local_union(&sparse, &trimmed);
-                    }
+                    aged[i] = local_union(&aged[i], &trimmed);
                 } else {
                     next_gens.push((trimmed, left - 1));
                 }
             }
             gens = next_gens;
-            if !tree {
-                if let Some(apart) = apart.filter(|_| !sparse.is_empty()) {
-                    sparse = join_columns(&sparse, apart);
-                }
-                sparse = drop_slivers(local_diff(&sparse, part), 0.15);
-            }
 
             if opts.style != SupportStyle::Tree {
                 watch.tick();
@@ -1129,16 +1147,343 @@ impl Demand {
             let underside = bands[i].z - bands[i].height;
             pending.push((underside - opts.z_gap, overhang.clone()));
         }
+        // Support keeps the gap to the part beside it, and to the part in
+        // the gap over it.
+        let clear = |mut loops: Vec<Loop>, i: usize| {
+            for k in gap_above(bands, i, opts.z_gap) {
+                if loops.is_empty() {
+                    break;
+                }
+                let away = contact_clear(opts.bead_width, opts.z_gap);
+                loops = clear_of(&loops, &contours[k], away);
+            }
+            let loops = drop_slivers(loops, 0.05);
+            match opts.floor {
+                Some(floor) if !loops.is_empty() => clip_half(&loops, floor.y_max(bands[i].z)),
+                _ => loops,
+            }
+        };
+        demand.interface = faces
+            .par_iter()
+            .enumerate()
+            .map(|(i, face)| clear(boolean_diff(face, &gaps[i]), i))
+            .collect();
+        if tree {
+            // Trees hold what a tip or two can. A longer face on a belt
+            // stands on a column instead: between tips its first rows hang in
+            // the air, and the free poles under them lean away from the head.
+            let Some(floor) = opts.floor.filter(|_| opts.z_gap > 0.0) else {
+                return Some(demand);
+            };
+            let Some(wide) = wide_faces(&faces, bands, floor) else {
+                return Some(demand);
+            };
+            demand.trees = Some(
+                (0..n)
+                    .into_par_iter()
+                    .map(|i| {
+                        (
+                            local_diff(&demand.born[i], &wide[i]),
+                            local_diff(&demand.interface[i], &wide[i]),
+                        )
+                    })
+                    .unzip(),
+            );
+            aged = aged
+                .par_iter()
+                .zip(&wide)
+                .map(|(region, wide)| {
+                    if region.is_empty() || wide.is_empty() {
+                        Vec::new()
+                    } else {
+                        boolean_intersect(region, wide)
+                    }
+                })
+                .collect();
+        }
+        // The columns, each layer's where gravity carried the one above.
+        let mut columns: Vec<Vec<Loop>> = vec![Vec::new(); n];
+        let mut sparse: Vec<Loop> = Vec::new();
+        for i in (0..n).rev() {
+            if opts.job.cancelled() || watch.cancelled() {
+                return None;
+            }
+            if let Some(floor) = opts.floor.filter(|_| !sparse.is_empty()) {
+                let fall = floor.fall(bands[i + 1].height);
+                for p in sparse.iter_mut().flatten() {
+                    p[1] += fall;
+                }
+                sparse = clip_half(&sparse, floor.y_max(bands[i].z));
+            }
+            columns[i] = sparse.clone();
+            sparse = local_union(&sparse, &aged[i]);
+            if opts.floor.is_some() && !sparse.is_empty() {
+                sparse = join_columns(&sparse, COLUMNS_APART_MM);
+            }
+            let part = contours.get(i).map(Vec::as_slice).unwrap_or(&[]);
+            sparse = match opts.floor {
+                Some(_) => {
+                    let grown = stout(&sparse, bands[i].height);
+                    let sparse = local_union(&sparse, &local_diff(&grown, &gaps[i]));
+                    drop_slivers(local_diff(&sparse, part), 0.02)
+                }
+                None => drop_slivers(local_diff(&sparse, part), 0.15),
+            };
+        }
+        demand.sparse = columns
+            .par_iter()
+            .enumerate()
+            .map(|(i, column)| {
+                if column.is_empty() {
+                    return Vec::new();
+                }
+                clear(local_diff(&local_diff(column, &faces[i]), &gaps[i]), i)
+            })
+            .collect();
         // A belt grid column is widened only when thin strips are held: a
         // thin column's own line then ties the ribs across it. Without it the
         // column prints dashes or nothing, and ribs would stand alone as new
         // one-bead curtains.
         let widen_grid = opts.floor.is_none() || opts.hold_thin;
-        if let Some(sturdy) = Sturdy::of(opts).filter(|_| !tree && widen_grid) {
+        if let Some(sturdy) = Sturdy::of(opts).filter(|_| widen_grid) {
             sturdy_columns(&mut demand, bands, &gaps, sturdy);
         }
         Some(demand)
     }
+}
+
+/// A face on a belt that reaches at least this far along the plate, in any
+/// direction, stands on a column, mm. A tree holds a smaller one on a tip or
+/// two that meet in one trunk.
+const COLUMN_FACE_MM: f64 = 8.0;
+
+/// The pieces of `faces`, each layer's interface, that belong to a face wide
+/// enough for a column. Pieces of neighbouring layers that overlap are one
+/// face. `None` when no face is that wide.
+fn wide_faces(
+    faces: &[Vec<Loop>],
+    bands: &[LayerBand],
+    floor: FloorPlane,
+) -> Option<Vec<Vec<Loop>>> {
+    let pieces: Vec<Vec<(Vec<Loop>, Bounds)>> = faces
+        .par_iter()
+        .map(|face| {
+            components(face)
+                .into_iter()
+                .filter_map(|loops| loop_bounds(&loops).map(|b| (loops, b)))
+                .collect()
+        })
+        .collect();
+    let starts: Vec<usize> = pieces
+        .iter()
+        .scan(0, |at, here| {
+            let start = *at;
+            *at += here.len();
+            Some(start)
+        })
+        .collect();
+    let links: Vec<Vec<(usize, usize)>> = (1..pieces.len())
+        .into_par_iter()
+        .map(|i| {
+            let mut out = Vec::new();
+            for (k, (upper, a)) in pieces[i].iter().enumerate() {
+                for (j, (lower, b)) in pieces[i - 1].iter().enumerate() {
+                    if boxes_within(Some(*a), Some(*b), 0.0) && overlaps(lower, upper, 0.01) {
+                        out.push((starts[i - 1] + j, starts[i] + k));
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    let mut root: Vec<usize> = (0..pieces.iter().map(Vec::len).sum()).collect();
+    for &(a, b) in links.iter().flatten() {
+        let (a, b) = (find(&mut root, a), find(&mut root, b));
+        root[a.max(b)] = a.min(b);
+    }
+    // Per face, its box seen from above: a plumb line keeps its place there.
+    let mut plan = vec![([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]); root.len()];
+    for (i, here) in pieces.iter().enumerate() {
+        let fallen = floor.fall(bands[i].z);
+        for (k, (_, (lo, hi))) in here.iter().enumerate() {
+            let (min, max) = &mut plan[find(&mut root, starts[i] + k)];
+            *min = [min[0].min(lo[0]), min[1].min(lo[1] + fallen)];
+            *max = [max[0].max(hi[0]), max[1].max(hi[1] + fallen)];
+        }
+    }
+    let wide = |r: usize| {
+        let (min, max) = plan[r];
+        (max[0] - min[0]).max((max[1] - min[1]) * floor.cos_a()) >= COLUMN_FACE_MM
+    };
+    let mut any = false;
+    let out = pieces
+        .iter()
+        .zip(&starts)
+        .map(|(here, &start)| {
+            let mut kept = Vec::new();
+            for (k, (loops, _)) in here.iter().enumerate() {
+                if wide(find(&mut root, start + k)) {
+                    any = true;
+                    kept.extend(loops.iter().cloned());
+                }
+            }
+            kept
+        })
+        .collect();
+    any.then_some(out)
+}
+
+/// A column on a belt widens to this under its face, mm. One a bead thick is
+/// a fence, and gives way to the head.
+const STOUT_MM: f64 = 2.8;
+/// It gains this much on each side for every millimetre it falls until then.
+const STOUT_NECK: f64 = 0.4;
+/// Then this much, while it is narrower than `STOUT_ACROSS_MM` across the
+/// belt or `STOUT_ALONG_MM` along the layer.
+const STOUT_TAPER: f64 = 0.05;
+pub(crate) const STOUT_ACROSS_MM: f64 = 4.5;
+pub(crate) const STOUT_ALONG_MM: f64 = 12.0;
+/// The narrowest column that prints as more than one line, mm.
+const STOUT_LEAST_MM: f64 = 0.7;
+
+/// `columns` as they stand one layer of `height` further down: the narrow
+/// ones a little wider.
+fn stout(columns: &[Loop], height: f64) -> Vec<Loop> {
+    let mut grown = Vec::new();
+    for comp in components(columns) {
+        let Some((min, max)) = loop_bounds(&comp) else {
+            continue;
+        };
+        let (across, along) = (max[0] - min[0], max[1] - min[1]);
+        let grow = |size: f64, to: f64| {
+            if size < STOUT_MM {
+                STOUT_NECK * height + (STOUT_LEAST_MM - size).max(0.0) * 0.5
+            } else if size < to {
+                STOUT_TAPER * height
+            } else {
+                0.0
+            }
+        };
+        let mut by = [grow(across, STOUT_ACROSS_MM), grow(along, STOUT_ALONG_MM)];
+        // A strip that runs askew is thin though its box is not.
+        if across >= STOUT_MM
+            && along >= STOUT_MM
+            && offset_loops(&comp, -STOUT_MM * 0.5).is_empty()
+        {
+            by[1] = STOUT_NECK * height;
+        }
+        let most = by[0].max(by[1]);
+        if most > 0.0 {
+            grown.extend(clip_to_rect(
+                &offset_loops(&comp, most),
+                [min[0] - by[0], min[1] - by[1]],
+                [max[0] + by[0], max[1] + by[1]],
+            ));
+        }
+    }
+    grown
+}
+
+/// The support bodies of each layer: every piece of its columns, and how far
+/// across slice X the body it belongs to reaches over all its layers. A piece
+/// belongs with the pieces of the next layers it stands under or on, a
+/// belt's gravity counted.
+pub(crate) fn bodies(
+    layers: &[SupportLayer],
+    bands: &[LayerBand],
+    floor: Option<FloorPlane>,
+) -> Vec<Vec<Body>> {
+    let boxes: Vec<Vec<Bounds>> = layers
+        .par_iter()
+        .map(|layer| {
+            layer
+                .sparse
+                .iter()
+                .chain(&layer.walls)
+                .filter(|l| signed_area(l) > 0.02)
+                .filter_map(|l| loop_bounds(std::slice::from_ref(l)))
+                .collect()
+        })
+        .collect();
+    let starts: Vec<usize> = boxes
+        .iter()
+        .scan(0, |at, here| {
+            let start = *at;
+            *at += here.len();
+            Some(start)
+        })
+        .collect();
+    let mut root: Vec<usize> = (0..boxes.iter().map(Vec::len).sum()).collect();
+    let mut join = |a: usize, b: usize| {
+        let (a, b) = (find(&mut root, a), find(&mut root, b));
+        root[a.max(b)] = a.min(b);
+    };
+    for i in 0..boxes.len() {
+        for (k, a) in boxes[i].iter().enumerate() {
+            for (j, b) in boxes[i].iter().enumerate().skip(k + 1) {
+                if boxes_within(Some(*a), Some(*b), 0.0) {
+                    join(starts[i] + k, starts[i] + j);
+                }
+            }
+            if i == 0 {
+                continue;
+            }
+            let fall = floor.map_or(0.0, |f| f.fall(bands[i].height));
+            let fallen = ([a.0[0], a.0[1] + fall], [a.1[0], a.1[1] + fall]);
+            for (j, b) in boxes[i - 1].iter().enumerate() {
+                if boxes_within(Some(fallen), Some(*b), 0.0) {
+                    join(starts[i] + k, starts[i - 1] + j);
+                }
+            }
+        }
+    }
+    let mut across = vec![[f64::INFINITY, f64::NEG_INFINITY]; root.len()];
+    for (k, b) in boxes.iter().flatten().enumerate() {
+        let r = find(&mut root, k);
+        across[r] = [across[r][0].min(b.0[0]), across[r][1].max(b.1[0])];
+    }
+    boxes
+        .iter()
+        .zip(&starts)
+        .map(|(here, &start)| {
+            here.iter()
+                .enumerate()
+                .map(|(k, &at)| Body {
+                    at,
+                    across: across[find(&mut root, start + k)],
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The layers of part in the gap under support layer `i`: those whose top is
+/// nearer than `z_gap`, or one layer, to its underside. None without a gap.
+pub(crate) fn gap_under(bands: &[LayerBand], i: usize, z_gap: f64) -> std::ops::Range<usize> {
+    let gap = z_gap.min(bands[i].height);
+    let least = bands[i].z - bands[i].height - gap + 1e-6;
+    let start = (0..i)
+        .rev()
+        .find(|&k| gap <= 0.0 || bands[k].z <= least)
+        .map_or(0, |k| k + 1);
+    start..i
+}
+
+/// `loops` less every point within `away` of `part`.
+pub(crate) fn clear_of(loops: &[Loop], part: &[Loop], away: f64) -> Vec<Loop> {
+    let Some((min, max)) = loop_bounds(loops).filter(|_| !part.is_empty()) else {
+        return loops.to_vec();
+    };
+    let reach = away + 1.0;
+    let near = clip_to_rect(
+        part,
+        [min[0] - reach, min[1] - reach],
+        [max[0] + reach, max[1] + reach],
+    );
+    if near.is_empty() {
+        return loops.to_vec();
+    }
+    boolean_diff(loops, &offset_loops(&near, away))
 }
 
 /// Widen the grid columns the slender rule finds too thin, toward the floor.
@@ -1328,6 +1673,11 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
     }
 }
 
+/// Columns on a belt that stand no further apart than this become one, mm.
+/// Two beside each other are two thin ones, each with a sheet or two, where
+/// one of both stands firm.
+const COLUMNS_APART_MM: f64 = 2.0;
+
 /// One overhang on the belt is born a strip per layer, and each strip's
 /// column falls along gravity while the next strip is born beside it, so the
 /// columns of neighbouring layers lie up to `gap` apart: a comb of slivers
@@ -1340,21 +1690,46 @@ fn join_columns(sparse: &[Loop], gap: f64) -> Vec<Loop> {
 
 /// Max lean from vertical per millimetre of fall.
 fn lean_of(opts: &SupportOpts) -> f64 {
-    opts.branch_angle_deg.clamp(10.0, 65.0).to_radians().tan()
+    let lean = opts.branch_angle_deg.clamp(10.0, 65.0).to_radians().tan();
+    match opts.floor {
+        Some(_) => lean.min(BELT_LEAN),
+        None => lean,
+    }
 }
 
-/// The top-down tree walk: tips are born where the demand says, then lean,
+/// The most a branch leans on a belt, run over rise. A plumb trunk already
+/// steps over by a whole layer height on every tilted layer; a full lean on
+/// top of that laid its beads over air, and they curled up into the head.
+const BELT_LEAN: f64 = 0.45;
+
+/// How far a disk may lie past the one it prints on, mm. `drift` is what a
+/// belt's gravity moves a trunk along the layer: the disks are compared where
+/// they print, so the reach there is the trunk's own step and no more.
+fn stack_reach(height: f64, lean: f64, drift: f64) -> f64 {
+    if drift > 0.0 {
+        drift.hypot(height * lean) + STACK_SLACK_MM
+    } else {
+        height * lean + BEAD_OVERHANG_MM
+    }
+}
+
+/// Room for rounding between a trunk's step on a belt and the most its next
+/// disk may reach past it, mm.
+const STACK_SLACK_MM: f64 = 0.03;
+
+/// The top-down tree walk: tips are born on `born`, under `interface`, then lean,
 /// thicken, and merge on the way down. Returns the forest it grew and each
 /// layer's disks before `project` settles them.
 fn grow(
-    demand: &Demand,
+    born: &[Vec<Loop>],
+    interface: &[Vec<Loop>],
     bands: &[LayerBand],
     contours: &[Vec<Loop>],
     opts: &SupportOpts,
     watch: &crate::progress::Watch,
 ) -> Option<(Forest, Vec<Vec<Disk>>)> {
     let n = bands.len();
-    let mut walk = Walk::new(bands, contours, &demand.interface, opts, 1);
+    let mut walk = Walk::new(bands, contours, interface, opts, 1);
     let mut forest = Forest::new(n);
     let mut disks = vec![Vec::new(); n];
     let mut none = Fixed::new(Vec::new());
@@ -1362,7 +1737,7 @@ fn grow(
         if opts.job.cancelled() || watch.cancelled() {
             return None;
         }
-        walk.arrive(i, &demand.born[i], &demand.interface[i]);
+        walk.arrive(i, &born[i], &interface[i]);
         forest.record(i, &walk.nodes);
         disks[i] = organic_disks(
             &walk.nodes,
@@ -1701,11 +2076,11 @@ impl Fixed {
     /// Join `n` to a kept knot on this layer if one takes it: the smallest
     /// id that can carry it and whose disk holds `n`, at its grown radius,
     /// where it printed on the layer above.
-    fn join(&mut self, n: &Node, grow: &Grow, max_step: f64) -> Option<NodeId> {
+    fn join(&mut self, n: &Node, grow: &Grow) -> Option<NodeId> {
         if self.is_empty() {
             return None;
         }
-        let reach = max_step + BEAD_OVERHANG_MM;
+        let reach = grow.reach();
         let k = self
             .grid
             .around(n.above, self.widest + reach)
@@ -2096,9 +2471,9 @@ fn stand(
     near: &mut Vec<usize>,
 ) {
     let part = contours.get(i - 1).map(Vec::as_slice).unwrap_or(&[]);
-    let reach = bands[i].height * lean + BEAD_OVERHANG_MM;
     let belt = floor.map(|floor| floor.y_max(bands[i - 1].z));
     let drift = floor.map_or(0.0, |floor| floor.fall(bands[i].height));
+    let reach = stack_reach(bands[i].height, lean, drift);
     if let Some(taper) = taper.filter(|_| floor.is_none()) {
         let own = contours.get(i).map(Vec::as_slice).unwrap_or(&[]);
         taper.widen(
@@ -2129,8 +2504,7 @@ fn stand(
 }
 
 /// Narrow any disk that is wider than what holds it: a disk on the layer
-/// below grown by one lean step and half a bead, or the part itself. The
-/// top-down walk shrinks disks beside the part, so the disk above a squeezed
+/// below grown by `reach`, or the part itself. The top-down walk shrinks disks beside the part, so the disk above a squeezed
 /// one would otherwise overhang it. A disk whose room is below the minimum
 /// printable radius cannot stand; flooring it to that radius would print a
 /// speck in the air, so the disk is dropped and the trunk above it has to
@@ -2162,12 +2536,12 @@ fn settle_disks(
         if belt.is_some_and(|y_max| fell[1] > y_max) {
             return true;
         }
-        grid.near(fell, span, near);
+        grid.near(c, span, near);
         let mut room = near
             .iter()
             .map(|&k| {
                 let b = below[k];
-                b.r + reach - (fell[0] - b.xy[0]).hypot(fell[1] - b.xy[1])
+                b.r + reach - (c[0] - b.xy[0]).hypot(c[1] - b.xy[1])
             })
             .fold(f64::NEG_INFINITY, f64::max);
         if !part.is_empty() && in_solid(part, c[0], c[1]) {
@@ -2185,8 +2559,7 @@ fn settle_disks(
 pub(crate) struct Node {
     id: u32,
     xy: [f64; 2],
-    /// Where its disk printed on the layer above, carried down by the fall to
-    /// this layer, before this layer's step.
+    /// Where its disk printed on the layer above.
     above: [f64; 2],
     radius: f64,
     /// Millimetres this branch has already fallen. Longer branches hold less.
@@ -2269,6 +2642,21 @@ impl Grow {
         self.sturdy.map_or(n.radius, |s| {
             n.radius.max(s.radius(n.xy, n.dist, self.z_next))
         })
+    }
+
+    /// How far a disk of the layer above may lie past one of this layer.
+    fn reach(&self) -> f64 {
+        stack_reach(self.height, self.lean, self.drift)
+    }
+
+    /// `to`, or on a belt the farthest point toward it that is within `most`
+    /// of where the disk above printed: a lean along the fall adds to it.
+    fn stacked(&self, above: [f64; 2], to: [f64; 2], most: f64) -> [f64; 2] {
+        if self.drift > 0.0 {
+            step_toward(above, to, most)
+        } else {
+            to
+        }
     }
 }
 
@@ -2365,10 +2753,9 @@ fn propagate_nodes(
         }
         next.push(n);
     }
-    if grow.drift > 0.0 {
-        for n in next.iter_mut().filter(|n| n.freeze == 0) {
-            n.xy[1] += grow.drift;
-        }
+    for n in next.iter_mut().filter(|n| n.freeze == 0) {
+        n.above = n.xy;
+        n.xy[1] += grow.drift;
     }
     let mut steps = pair_steps(&next, &fixed.knots, grow, max_step, avoid);
     if !fixed.aims.is_empty() {
@@ -2379,9 +2766,14 @@ fn propagate_nodes(
         }
     }
     let flare = flare_per_mm(grow.load_factor) * grow.height;
+    let most = grow.drift.hypot(max_step);
     for (n, xy) in next.iter_mut().zip(steps) {
         let from = n.xy;
-        n.above = from;
+        let xy = if n.freeze == 0 {
+            grow.stacked(n.above, xy, most)
+        } else {
+            xy
+        };
         // A step into a pocket the thickened branch cannot leave is refused,
         // so `push_out` can spend this layer's lean walking out instead.
         n.xy = if n.freeze == 0
@@ -2407,7 +2799,7 @@ fn propagate_nodes(
             .max(section_radius(n.load, grow.tip_r, grow.load_factor))
             .min(grow.trunk_r);
         // A kept host has a smaller id than any new node, so it comes first.
-        if let Some(into) = fixed.join(&n, grow, max_step) {
+        if let Some(into) = fixed.join(&n, grow) {
             ended.push((NodeId(n.id), End::Merged { into }));
             continue;
         }
@@ -2422,7 +2814,7 @@ fn propagate_nodes(
         // A node the part blocks may also undo its fall, so on a belt it can
         // lean away from a wall that gravity runs along.
         let to = push_out(n.xy, blocked, max_step + grow.drift);
-        n.xy = to;
+        n.xy = grow.stacked(n.above, to, grow.reach());
         if below.contains(n.xy) {
             ended.push((NodeId(n.id), End::Pinched));
             continue;
@@ -2772,9 +3164,9 @@ fn merge_nodes(
             if speed && !carries(k, &n, grow) {
                 return false;
             }
-            holds_both(k, &n, grow.trunk_r, max_step)
+            holds_both(k, &n, grow, max_step)
                 && avoid.is_none_or(|(areas, layer)| {
-                    let at = merge_point(k, &n, max_step);
+                    let at = merge_point(k, &n, grow, max_step);
                     let merged = (k.radius.powi(2) + n.radius.powi(2))
                         .sqrt()
                         .min(grow.trunk_r);
@@ -2784,7 +3176,7 @@ fn merge_nodes(
         if let Some(at) = found {
             let host = &mut kept[at];
             let was = host.xy;
-            host.xy = merge_point(host, &n, max_step);
+            host.xy = merge_point(host, &n, grow, max_step);
             host.load += n.load;
             host.dist = host.dist.max(n.dist);
             // Section area adds up at a fork, so thickness follows the tips carried.
@@ -2871,25 +3263,26 @@ impl CellGrid {
 /// Where a merged trunk stands: toward the point between the two, nearer the
 /// thicker, as far as what is left of the host's lean step allows. A trunk
 /// that takes in a fresh tip on every layer would otherwise walk with them.
-fn merge_point(host: &Node, guest: &Node, max_step: f64) -> [f64; 2] {
+fn merge_point(host: &Node, guest: &Node, grow: &Grow, max_step: f64) -> [f64; 2] {
     let w = (host.radius + guest.radius).max(1e-6);
     let between = [
         (host.xy[0] * host.radius + guest.xy[0] * guest.radius) / w,
         (host.xy[1] * host.radius + guest.xy[1] * guest.radius) / w,
     ];
-    let leaned = (host.xy[0] - host.above[0]).hypot(host.xy[1] - host.above[1]);
-    step_toward(host.xy, between, (max_step - leaned).max(0.0))
+    let leaned = (host.xy[0] - host.above[0]).hypot(host.xy[1] - host.above[1] - grow.drift);
+    let at = step_toward(host.xy, between, (max_step - leaned).max(0.0));
+    grow.stacked(host.above, at, grow.drift.hypot(max_step))
 }
 
-/// True when the merged disk still sits under both parent disks within one
-/// lean step, as `settle_disks` tests it: from where each parent printed on
-/// the layer above, not from where this layer's step moved it.
-fn holds_both(host: &Node, guest: &Node, trunk_r: f64, max_step: f64) -> bool {
+/// True when the merged disk still sits under both parent disks, as
+/// `settle_disks` tests it: from where each parent printed on the layer
+/// above, not from where this layer's step moved it.
+fn holds_both(host: &Node, guest: &Node, grow: &Grow, max_step: f64) -> bool {
     let merged = (host.radius.powi(2) + guest.radius.powi(2))
         .sqrt()
-        .min(trunk_r);
-    let at = merge_point(host, guest, max_step);
-    let reach = max_step + BEAD_OVERHANG_MM;
+        .min(grow.trunk_r);
+    let at = merge_point(host, guest, grow, max_step);
+    let reach = grow.reach();
     let holds =
         |n: &Node| (n.above[0] - at[0]).hypot(n.above[1] - at[1]) + n.radius <= merged + reach;
     holds(host) && holds(guest)

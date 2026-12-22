@@ -19,6 +19,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.10"
 smallvec = "1"
+# The middle of a wall one bead wide (src/toolpath/middle.rs). MIT OR Apache-2.0, already here through truck-meshalgo.
+spade = "2.15"
 truck-meshalgo = { version = "0.4", default-features = false, features = ["tessellation"] }
 truck-stepio = { version = "0.3", default-features = false, features = ["in", "derive"] }
 truck-topology = "0.6"

@@ -433,6 +433,19 @@ pub fn offset_loops(loops: &[Loop], delta: f64) -> Vec<Loop> {
     loops_from_paths(offset_paths(&paths_from_loops(loops), delta))
 }
 
+/// Everything within `radius` of the open `lines`, squared off past their
+/// ends.
+pub(crate) fn stroke(lines: &[Vec<[f64; 2]>], radius: f64) -> Vec<Loop> {
+    if lines.is_empty() || radius <= 0.0 {
+        return Vec::new();
+    }
+    loops_from_paths(
+        paths_from_loops(lines)
+            .inflate(radius, JoinType::Square, EndType::Square, 2.0)
+            .simplify(0.02, false),
+    )
+}
+
 pub fn boolean_union(a: &[Loop], b: &[Loop]) -> Vec<Loop> {
     if a.is_empty() {
         return b.to_vec();

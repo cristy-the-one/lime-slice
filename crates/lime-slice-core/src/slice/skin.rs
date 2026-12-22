@@ -1,9 +1,9 @@
 use crate::adaptive::LayerBand;
 use crate::poly::{
-    boolean_diff, boolean_intersect, offset_loops, resolve_nonzero, signed_area, Loop,
+    boolean_diff, boolean_intersect, loop_bounds, offset_loops, resolve_nonzero, signed_area, Loop,
 };
 use crate::strategy::ResolvedStrategy;
-use crate::toolpath::{island_loops, Skin};
+use crate::toolpath::{island_loops, solid_row_angle, Skin, SkinRows, STRIP_MM};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use std::sync::Arc;
 
@@ -48,15 +48,21 @@ pub(super) fn roof_distances(
 /// walls are taken off the joined skin instead. A slope so shallow that each
 /// layer steps past half the walls exposes such a strip on every layer: alone
 /// each is closed by the walls, but the strips of the shell depth together
-/// make a skin, and without it the slab between the walls prints hollow.
+/// make a skin, and without it the slab between the walls prints hollow. Its
+/// floors are one layer deeper than the shell: the first is strands laid over
+/// a support's gap, or over air, and carries little.
 ///
 /// With `under_walls`, a layer whose walls stand, a whole wall stack wide, on
 /// the interior of the layer below gets top skin under them, `UNDER_WALLS_MM`
 /// deep: see `under_walls`. Without it those walls print on whatever sparse
 /// infill is there, which is nothing where no roof asked for lightning.
+///
+/// A floor that comes whole in one layer also names the way its rows run, so
+/// that a support can lay its own across them.
 pub(super) fn skin_regions(
     bands: &[LayerBand],
     contours: &[Vec<Loop>],
+    line_width: f64,
     wall_stack: f64,
     shallow: bool,
     under_walls: bool,
@@ -74,6 +80,13 @@ pub(super) fn skin_regions(
         .map(|i| match i {
             0 => contours[0].clone(),
             _ => exposed(&contours[i], &contours[i - 1]),
+        })
+        .collect();
+    let rows: Vec<Vec<SkinRows>> = (0..n)
+        .into_par_iter()
+        .map(|i| match i {
+            0 => Vec::new(),
+            _ => whole_faces(&floors[i], line_width, bands[i].index, shallow),
         })
         .collect();
     let roofs: Vec<Vec<Loop>> = (0..n)
@@ -108,7 +121,8 @@ pub(super) fn skin_regions(
                 let mut under: Vec<Loop> = Vec::new();
                 for f in (0..=i).rev() {
                     let dist = bands[f..=i].iter().fold(0.0, |d, b| d + b.height);
-                    if dist > bottom + 1e-6 {
+                    let strands = if shallow { bands[f].height } else { 0.0 };
+                    if dist > bottom + strands + 1e-6 {
                         break;
                     }
                     under.extend(floors[f].iter().cloned());
@@ -131,13 +145,42 @@ pub(super) fn skin_regions(
                 Arc::new(Skin {
                     bottom: joined(clipped_union(&contours[i], under)),
                     top: joined(clipped_union(&contours[i], over)),
-                    bridges: Vec::new(),
+                    rows: rows[i].clone(),
                 })
             })
             .collect()
     };
     [at(SPEED_SHELLS), at(TOUGH_SHELLS)]
 }
+
+/// The rows of each piece of `floor` that comes whole in one layer: wider
+/// both ways than the strip a slope adds to a layer. They run the way the
+/// skin of layer `index` runs anyway.
+///
+/// A strand laid over a gap is thinner than the row it gets, so with
+/// `strands` the rows close up until each touches the last. A face one layer
+/// thick was a curtain of loose threads.
+fn whole_faces(floor: &[Loop], line_width: f64, index: usize, strands: bool) -> Vec<SkinRows> {
+    let wide = |island: &Vec<Loop>| {
+        loop_bounds(island).is_some_and(|(lo, hi)| (0..2).all(|d| hi[d] - lo[d] > STRIP_MM))
+            && !offset_loops(island, -STRIP_MM * 0.5).is_empty()
+    };
+    island_loops(floor)
+        .into_iter()
+        .filter(wide)
+        .map(|face| SkinRows {
+            angle: solid_row_angle(&face, line_width, index),
+            pitch: if strands { STRAND_PITCH } else { 1.0 },
+            region: offset_loops(&face, line_width * 2.0),
+        })
+        .collect()
+}
+
+/// Row to row, the strands that close a face laid over a gap, in line widths.
+const STRAND_PITCH: f64 = 0.85;
+
+/// How far the rows of a short bridge run on over what holds its ends, mm.
+const BRIDGE_END_MM: f64 = 3.0;
 
 /// Core of an exposed island, past half the walls, that makes it skin, mm².
 pub(super) const SKIN_CORE_MM2: f64 = 0.05;
@@ -178,7 +221,6 @@ pub(super) fn under_walls(current: &[Loop], above: &[Loop], wall_stack: f64) -> 
 pub(super) const SPEED_SHELLS: (f64, f64) = (0.6, 0.6);
 pub(super) const TOUGH_SHELLS: (f64, f64) = (1.2, 1.0);
 
-/// The skin of a layer, of `skins` at both shell depths, for `strategy`.
 /// Mark on each layer's skins the short bridges, no longer than `max_span`,
 /// that print without support at overhang angle `angle_deg`: the same
 /// bridges the support demand leaves out.
@@ -189,24 +231,30 @@ pub(super) fn mark_bridges(
     angle_deg: f64,
     max_span: f64,
 ) {
-    let found: Vec<Vec<(Vec<Loop>, f64)>> = (0..bands.len())
+    let found: Vec<Vec<SkinRows>> = (0..bands.len())
         .into_par_iter()
         .map(|i| {
             crate::support::layer_bridges(bands, contours, i, angle_deg, max_span)
                 .into_iter()
-                .map(|b| (b.region, b.angle))
+                .map(|b| SkinRows {
+                    region: offset_loops(&b.region, BRIDGE_END_MM),
+                    angle: b.angle,
+                    pitch: 1.0,
+                })
                 .collect()
         })
         .collect();
     for set in skins.iter_mut() {
         for (skin, bridges) in set.iter_mut().zip(&found) {
             if !bridges.is_empty() {
-                Arc::make_mut(skin).bridges = bridges.clone();
+                let rows = &mut Arc::make_mut(skin).rows;
+                rows.splice(0..0, bridges.iter().cloned());
             }
         }
     }
 }
 
+/// The skin of a layer, of `skins` at both shell depths, for `strategy`.
 pub(super) fn skin_of(skins: [&Arc<Skin>; 2], strategy: &ResolvedStrategy) -> Arc<Skin> {
     Arc::clone(skins[usize::from(strategy.toughness > 0.6)])
 }

@@ -1164,12 +1164,18 @@ fn host_within(
             break;
         }
         let walked = bands[start].z - bands[j].z;
-        let at = [xy[0], xy[1] + floor.map_or(0.0, |f| f.fall(walked))];
+        let fallen = floor.map_or(0.0, |f| f.fall(walked));
+        let at = [xy[0], xy[1] + fallen];
         let budget = lean * walked;
+        // On a belt a lean along the fall adds to it: see `Grow::stacked`.
+        let most = fallen.hypot(budget);
         let best = hosts[j]
             .iter()
             .map(|(h, spare)| (dist(at, h.xy), h, spare))
-            .filter(|(d, h, _)| *d <= budget + h.radius * 0.5)
+            .filter(|(d, h, _)| {
+                let slack = h.radius * 0.5;
+                *d <= budget + slack && (floor.is_none() || dist(xy, h.xy) <= most + slack)
+            })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, h, spare)) = best {
             return Some((fall, j, *h, (spare + 1e-9).floor() as u32));
