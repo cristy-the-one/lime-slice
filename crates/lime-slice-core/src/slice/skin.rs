@@ -3,7 +3,7 @@ use crate::poly::{
     boolean_diff, boolean_intersect, loop_bounds, offset_loops, resolve_nonzero, signed_area, Loop,
 };
 use crate::strategy::ResolvedStrategy;
-use crate::toolpath::{island_loops, solid_row_angle, Skin, SkinRows, STRIP_MM};
+use crate::toolpath::{island_loops, solid_row_angle, ShellBand, Skin, SkinRows, STRIP_MM};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use std::sync::Arc;
 
@@ -257,6 +257,32 @@ pub(super) fn mark_bridges(
 /// The skin of a layer, of `skins` at both shell depths, for `strategy`.
 pub(super) fn skin_of(skins: [&Arc<Skin>; 2], strategy: &ResolvedStrategy) -> Arc<Skin> {
     Arc::clone(skins[usize::from(strategy.toughness > 0.6)])
+}
+
+/// The band a layer over `contour` is in for `strategy`, whose skin `skin` is.
+/// Skin that lies all under the walls prints nothing, so the layer is interior
+/// and its infill combines. On a belt every layer has such a hairline, along
+/// each face that is plumb or flat.
+pub(super) fn shell_of(
+    skin: &Skin,
+    contour: &[Loop],
+    strategy: &ResolvedStrategy,
+    line_width: f64,
+) -> ShellBand {
+    let band = skin.shell();
+    if band == ShellBand::Interior || strategy.infill_combine <= 1 {
+        return band;
+    }
+    let inside = offset_loops(contour, -line_width * strategy.walls as f64);
+    let shows = |area: &[Loop]| {
+        let shown = boolean_intersect(&inside, area);
+        shown.iter().map(|l| signed_area(l)).sum::<f64>() >= SKIN_CORE_MM2
+    };
+    if shows(&skin.bottom) || shows(&skin.top) {
+        band
+    } else {
+        ShellBand::Interior
+    }
 }
 
 /// The part of `layer` inside any of `pieces`, which may overlap.

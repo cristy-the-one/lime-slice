@@ -492,29 +492,34 @@ pub fn plan_body(
     support_lines(lines, strategy, line_width, false)
 }
 
+/// How near the belt the outline of a body that the belt cut may end, mm.
+const CUT_MM: f64 = 0.004;
+
 /// `region` carried on past the belt wherever it stands there.
 ///
 /// Where its foot is a plumb face that leaves the belt before the next layer,
 /// it goes no further than its wall on the belt: the face's next wall is laid
-/// on that one.
+/// on that one, and so no more than a step and its fall further in.
 fn past_belt(region: &[Loop], belt: BeltLine, line_width: f64) -> Vec<Loop> {
     let half = line_width * 0.5;
     let edge = belt.y + half;
-    let step = belt.fall + belt.rise;
-    let Some((min, max)) = loop_bounds(region).filter(|(_, max)| max[1] > edge - step) else {
+    let step = belt.fall + belt.rise + CUT_MM;
+    let above = edge - 2.0 * step;
+    let Some((min, max)) = loop_bounds(region).filter(|(_, max)| max[1] > above) else {
         return region.to_vec();
     };
     let bottom = max[1].max(edge);
-    let feet = |above: f64, to: f64| -> Vec<Loop> {
-        let from = edge - above;
+    let feet = |from: f64, to: f64| -> Vec<Loop> {
         components(&clip_to_rect(region, [min[0], from], [max[0], bottom]))
             .iter()
             .filter_map(|foot| loop_bounds(foot))
+            .filter(|(_, b)| b[1] < to)
             .map(|(a, b)| vec![[a[0], from], [b[0], from], [b[0], to], [a[0], to]])
             .collect()
     };
-    let mut past = feet(step, edge);
-    past.extend(feet(EDGE_MM, edge + half));
+    let mut past = feet(above, edge - step - belt.fall);
+    past.extend(feet(edge - step, edge));
+    past.extend(feet(edge - CUT_MM, edge + half));
     boolean_union(&clip_half(region, edge + half), &past)
 }
 

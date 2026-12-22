@@ -216,8 +216,6 @@ const STURDY_TAPER_TO: f64 = 1.0 / 3.0;
 /// rests each bead of its outline on the one under it. A short support's
 /// taper starts higher than a third of its height to keep to it.
 const STURDY_WIDEN_PER_MM: f64 = 0.4;
-/// A grid column piece whose lowest point is this close to the belt stands on it.
-const STURDY_ON_FLOOR_MM: f64 = 0.6;
 /// A piece of a grid column's widening the part has cut off from the column
 /// is kept only this wide, two beads, or wider.
 const STURDY_SLIVER_MM: f64 = 0.9;
@@ -279,12 +277,6 @@ impl Sturdy {
         full * k
     }
 
-    /// The thinnest width of `region` in the lab, in any direction: across a
-    /// belt as it is, along it `cos a` of the slice frame's Y.
-    fn lab_width(&self, region: &[Loop]) -> f64 {
-        thinnest(region, self.cos_a)
-    }
-
     /// The least radius a trunk node at `xy` needs on the layer whose top is
     /// slice `z`, after it has fallen `dist` mm of slice Z from its highest tip.
     fn radius(&self, xy: [f64; 2], dist: f64, z: f64) -> f64 {
@@ -305,43 +297,15 @@ const BELT_TRUNK_R: f64 = 1.4;
 /// Radius such a trunk gains for each millimetre of slice Z under its tip.
 const BELT_NECK_PER_MM: f64 = 0.2;
 
-/// `region` swept from `-by` to `+by`: its two ends and every edge's band,
-/// each wound counter-clockwise so the union fills holes too.
-fn sweep(region: &[Loop], by: [f64; 2]) -> Vec<Loop> {
-    let moved = |p: [f64; 2], t: f64| [p[0] + by[0] * t, p[1] + by[1] * t];
-    let mut parts: Vec<Loop> = Vec::new();
-    for l in region {
-        for t in [-1.0, 1.0] {
-            parts.push(l.iter().map(|&p| moved(p, t)).collect());
-        }
-        for (k, &a) in l.iter().enumerate() {
-            let b = l[(k + 1) % l.len()];
-            parts.push(vec![
-                moved(a, -1.0),
-                moved(b, -1.0),
-                moved(b, 1.0),
-                moved(a, 1.0),
-            ]);
-        }
-    }
-    for l in &mut parts {
-        if signed_area(l) < 0.0 {
-            l.reverse();
-        }
-    }
-    parts.retain(|l| l.len() >= 3);
-    resolve_nonzero(parts)
-}
-
-/// The thinnest width of `region` over 36 directions, its Y scaled by `along`.
-fn thinnest(region: &[Loop], along: f64) -> f64 {
+/// The thinnest width of `region` over 36 directions.
+fn thinnest(region: &[Loop]) -> f64 {
     const DIRECTIONS: usize = 36;
     let mut least = f64::INFINITY;
     for d in 0..DIRECTIONS {
         let (s, c) = (d as f64 * std::f64::consts::PI / DIRECTIONS as f64).sin_cos();
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for p in region.iter().flatten() {
-            let t = p[0] * c + p[1] * along * s;
+            let t = p[0] * c + p[1] * s;
             lo = lo.min(t);
             hi = hi.max(t);
         }
@@ -1247,12 +1211,8 @@ impl Demand {
                 clear(local_diff(&local_diff(column, &faces[i]), &gaps[i]), i)
             })
             .collect();
-        // A belt grid column is widened only when thin strips are held: a
-        // thin column's own line then ties the ribs across it. Without it the
-        // column prints dashes or nothing, and ribs would stand alone as new
-        // one-bead curtains.
-        let widen_grid = opts.floor.is_none() || opts.hold_thin;
-        if let Some(sturdy) = Sturdy::of(opts).filter(|_| widen_grid) {
+        // A column on a belt has widened as it fell: see `stout`.
+        if let Some(sturdy) = Sturdy::of(opts).filter(|_| opts.floor.is_none()) {
             sturdy_columns(&mut demand, bands, &gaps, sturdy);
         }
         Some(demand)
@@ -1431,19 +1391,17 @@ pub(crate) fn clear_of(loops: &[Loop], part: &[Loop], away: f64) -> Vec<Loop> {
     boolean_diff(loops, &offset_loops(&near, away))
 }
 
-/// Widen the grid columns the slender rule finds too thin, toward the floor.
+/// Widen the columns on a flat bed that the slender rule finds too thin,
+/// toward the bed.
 ///
 /// A column is followed down from the layer it starts on, as `Demand::new`
-/// carried it: each piece of a layer's column region knows the lab height of
-/// the highest column it is part of, and whether it stands on the bed or the
-/// belt through the pieces under it. A column that ends on the part is left
-/// as it is. A piece of a standing column thinner than the rule asks at its
-/// height is grown outward to that width, less the xy gap around the part.
-/// The grown region falls with the column to the floor, as the column does,
-/// and stops at the belt, so every layer of it stands on the one under it or
-/// on the floor. Its outline is kept in `demand.walls`: a column too narrow
-/// for its fill lines to cross prints a wall along it, so it stands as one piece.
-/// `demand.sparse` stays the column as it was, which pins its fill lines.
+/// carried it: each piece of a layer's column region knows the height of the
+/// highest column it is part of, and whether it stands on the bed through the
+/// pieces under it. A column that ends on the part is left as it is. A piece
+/// of a standing column thinner than the rule asks at its height is grown
+/// outward to that width, less the xy gap around the part. The grown region
+/// falls to the bed, so every layer of it stands on the one under it. It is
+/// kept in `demand.walls`, and `demand.sparse` stays the column as it was.
 fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], sturdy: Sturdy) {
     let n = bands.len();
     // Pieces this close print as one column: under a sloped face the column
@@ -1463,34 +1421,20 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
                 .collect()
         })
         .collect();
-    // How far a column falls along slice Y from layer `i` to layer `i - 1`.
-    let fall = |i: usize| match (sturdy.floor, bands.get(i)) {
-        (Some(floor), Some(band)) => floor.fall(band.height),
-        _ => 0.0,
+    let meets = |piece: &(Vec<Loop>, Bounds), other: &(Vec<Loop>, Bounds)| {
+        boxes_within(Some(piece.1), Some(other.1), 0.0) && overlaps(&other.0, &piece.0, 0.01)
     };
-    let shifted = |loops: &[Loop], dy: f64| -> Vec<Loop> {
-        loops
-            .iter()
-            .map(|l| l.iter().map(|p| [p[0], p[1] + dy]).collect())
-            .collect()
-    };
-    // True when `other`, moved `dy` along slice Y, overlaps `piece`.
-    let meets = |piece: &(Vec<Loop>, Bounds), other: &(Vec<Loop>, Bounds), dy: f64| {
-        let (bb, obb) = (piece.1, other.1);
-        let obb = ([obb.0[0], obb.0[1] + dy], [obb.1[0], obb.1[1] + dy]);
-        boxes_within(Some(bb), Some(obb), 0.0) && overlaps(&shifted(&other.0, dy), &piece.0, 0.01)
-    };
-    // The lab height of each piece's top, top-down: its own highest point,
-    // or that of a piece on the layer above that it lies under.
+    // The height of each piece's top, top-down: its own, or that of a piece on
+    // the layer above that it lies under.
     let mut tops: Vec<Vec<f64>> = vec![Vec::new(); n];
     for i in (0..n).rev() {
         let here: Vec<f64> = pieces[i]
             .iter()
             .map(|piece| {
-                let mut top = sturdy.above_floor(piece.1 .0, bands[i].z);
+                let mut top = bands[i].z;
                 if i + 1 < n {
                     for (up, &t) in pieces[i + 1].iter().zip(&tops[i + 1]) {
-                        if t > top && meets(piece, up, fall(i + 1)) {
+                        if t > top && meets(piece, up) {
                             top = t;
                         }
                     }
@@ -1500,20 +1444,18 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
             .collect();
         tops[i] = here;
     }
-    // Which pieces stand on the floor, bottom-up: those on the bed layer,
-    // those whose lowest point is on the belt, and those over a standing piece.
+    // Which pieces stand on the bed, bottom-up: those on its layer, and those
+    // over a standing piece.
     let mut stands: Vec<Vec<bool>> = vec![Vec::new(); n];
     for i in 0..n {
         let here: Vec<bool> = pieces[i]
             .iter()
             .map(|piece| {
                 i == 0
-                    || sturdy.above_floor([piece.1 .0[0], piece.1 .1[1]], bands[i].z)
-                        <= STURDY_ON_FLOOR_MM
                     || pieces[i - 1]
                         .iter()
                         .zip(&stands[i - 1])
-                        .any(|(low, &on)| on && meets(piece, low, -fall(i)))
+                        .any(|(low, &on)| on && meets(piece, low))
             })
             .collect();
         stands[i] = here;
@@ -1526,9 +1468,8 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
                 if !on {
                     continue;
                 }
-                let mid = [(bb.0[0] + bb.1[0]) * 0.5, (bb.0[1] + bb.1[1]) * 0.5];
-                let need = sturdy.width(top, sturdy.above_floor(mid, bands[i].z));
-                let have = sturdy.lab_width(comp);
+                let need = sturdy.width(top, bands[i].z);
+                let have = thinnest(comp);
                 let speck = (bb.1[0] - bb.0[0]).max(bb.1[1] - bb.0[1]) < STURDY_SPECK_MM;
                 if need <= have || speck {
                     continue;
@@ -1537,30 +1478,17 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
                 // it where the part's gap holds the other side back. Either
                 // grows smoothly with the need, so each layer's outline stays
                 // within a fraction of a bead of the one under it.
-                // On a belt a column grows only along the belt, its thin way
-                // there (a blade standing across the belt), so its ends stay
-                // where they were and every rib across it (`plan_support_ribs`)
-                // crosses the column's own line. One thinner across the belt
-                // is left as it is.
-                let thin_along = (bb.1[1] - bb.0[1]) * sturdy.cos_a <= bb.1[0] - bb.0[0];
-                if sturdy.floor.is_some() && !thin_along {
-                    continue;
-                }
-                let shortfall = (need - have) / sturdy.cos_a;
                 let grown = |grow: f64| {
-                    let wide = match sturdy.floor {
-                        None => offset_loops(comp, grow),
-                        Some(_) => sweep(comp, [0.0, grow]),
-                    };
+                    let wide = offset_loops(comp, grow);
                     if gaps[i].is_empty() {
                         wide
                     } else {
                         boolean_diff(&wide, &gaps[i])
                     }
                 };
-                let mut wide = grown(shortfall * 0.5);
-                if sturdy.lab_width(&wide) < need - 1e-3 {
-                    wide = grown(shortfall);
+                let mut wide = grown((need - have) * 0.5);
+                if thinnest(&wide) < need - 1e-3 {
+                    wide = grown(need - have);
                 }
                 // What the part's gap cut off from the column is no part of it.
                 let wide: Vec<Loop> = components(&wide)
@@ -1570,7 +1498,7 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
                     .collect();
                 // A column the part hems in on both sides has no room to
                 // widen: it is left as it is, and the report shows it.
-                if sturdy.lab_width(&wide) < have + 0.5 * (need - have) {
+                if thinnest(&wide) < have + 0.5 * (need - have) {
                     continue;
                 }
                 out.extend(wide);
@@ -1578,12 +1506,9 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
             out
         })
         .collect();
-    // Each layer's widening falls with the column to the floor.
+    // Each layer's widening falls with the column to the bed.
     let mut carried: Vec<Loop> = Vec::new();
     for i in (0..n).rev() {
-        if !carried.is_empty() {
-            carried = shifted(&carried, fall(i + 1));
-        }
         if !grown[i].is_empty() {
             carried = boolean_union(&carried, &grown[i]);
         }
@@ -1593,24 +1518,15 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
         if !gaps[i].is_empty() {
             carried = boolean_diff(&carried, &gaps[i]);
         }
-        if let Some(floor) = sturdy.floor {
-            carried = clip_half(&carried, floor.y_max(bands[i].z));
-        }
         carried = drop_slivers(carried, 0.05);
         // The widening falls past the part's features as the column does;
         // a strip of it the part leaves too thin to print as a column, cut
-        // off from the column, is dropped. On a belt, the last of it running
-        // into the belt is kept: it stands there.
+        // off from the column, is dropped.
         let column = &demand.sparse[i];
-        let belt_line = sturdy.floor.map(|floor| floor.y_max(bands[i].z));
         carried = components(&carried)
             .into_iter()
             .filter(|piece| {
-                sturdy.lab_width(piece) >= STURDY_SLIVER_MM
-                    || overlaps(piece, column, 0.01)
-                    || belt_line.is_some_and(|y_max| {
-                        loop_bounds(piece).is_some_and(|bb| bb.1[1] > y_max - STURDY_SLIVER_MM)
-                    })
+                thinnest(piece) >= STURDY_SLIVER_MM || overlaps(piece, column, 0.01)
             })
             .flatten()
             .collect();
@@ -1618,9 +1534,8 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
     }
 }
 
-/// Columns that stand no further apart than this become one, mm.
-/// Two beside each other are two thin ones, each with a sheet or two, where
-/// one of both stands firm.
+/// Columns that stand no further apart than this become one, mm: two thin
+/// ones side by side stand less firm than one of both.
 const COLUMNS_APART_MM: f64 = 2.0;
 
 /// One overhang on the belt is born a strip per layer, and each strip's
@@ -5843,10 +5758,7 @@ mod tests {
         let tall = 56.0 / c;
         let want = tall / crate::audit::SLENDER_LIMIT * STURDY_MARGIN * 0.5 / c;
         assert!((r - want).abs() < 1e-9, "{r} {want}");
-        // Widths in the lab: across the belt as drawn, along it shortened.
-        let strip = vec![rect(0.0, 0.0, 10.0, 2.0)];
-        assert!((flat.lab_width(&strip) - 2.0).abs() < 1e-9);
-        assert!((belt.lab_width(&strip) - 2.0 * c).abs() < 1e-9);
+        assert!((thinnest(&[rect(0.0, 0.0, 10.0, 2.0)]) - 2.0).abs() < 1e-9);
     }
 
     /// A 4 mm pad 60 mm up with nothing under it: one lone tall support.
@@ -5918,14 +5830,13 @@ mod tests {
         .unwrap()
         .layers;
         assert!(grown.iter().all(|l| l.walls.is_empty()));
-        let flat = Sturdy::of(&opts).unwrap();
         let top = sturdy.iter().rposition(|l| !l.sparse.is_empty()).unwrap();
         let tall = bands[top].z;
         // The column itself is as it was; the widening is kept beside it.
         for (a, b) in sturdy.iter().zip(&grown) {
             assert_eq!(a.sparse, b.sparse);
         }
-        let low = flat.lab_width(&sturdy[10].walls);
+        let low = thinnest(&sturdy[10].walls);
         assert!(
             low >= tall / crate::audit::SLENDER_LIMIT,
             "{low} mm wide, {tall} mm tall"
@@ -5943,37 +5854,35 @@ mod tests {
     }
 
     #[test]
-    fn a_tall_belt_grid_column_is_widened_down_to_the_belt() {
-        // The belt at 45° under the pad. Every layer of the widening stands
-        // on the layer under it, carried down along gravity, or on the belt.
+    fn a_tall_belt_column_widens_evenly_down_to_the_belt() {
+        // A 4 mm pad over a 45° belt, some 40 mm up. Every layer of its
+        // column stands on the layer under it, carried down along gravity, or
+        // on the belt; and the column grows the same to all sides, so it
+        // stands plumb under the pad.
         let floor = FloorPlane::new(1.0, 2.0, 0.0);
         let (bands, contours) = tall_pad();
-        let off = SupportOpts {
+        let opts = SupportOpts {
             floor: Some(floor),
             ..SupportOpts::default()
         };
-        // Without holding thin strips a belt grid column is left as it grows.
-        let plain = Supports::build(&bands, &contours, &off).unwrap().layers;
-        assert!(plain.iter().all(|l| l.walls.is_empty()));
-        let opts = SupportOpts {
-            hold_thin: true,
-            ..off
-        };
         let layers = Supports::build(&bands, &contours, &opts).unwrap().layers;
-        assert!(layers.iter().any(|l| !l.walls.is_empty()));
-        for i in 1..layers.len() {
-            if layers[i].walls.is_empty() {
+        assert!(layers.iter().all(|l| l.walls.is_empty()));
+        let mut widest = [0.0f64; 2];
+        let mut plumb: Option<f64> = None;
+        for i in (1..layers.len()).rev() {
+            let sparse = &layers[i].sparse;
+            let Some((min, max)) = loop_bounds(sparse) else {
                 continue;
-            }
+            };
             let fall = floor.fall(bands[i].height);
             let below: Vec<Loop> = layers[i - 1]
-                .walls
+                .sparse
                 .iter()
                 .map(|l| l.iter().map(|p| [p[0], p[1] - fall]).collect())
                 .collect();
             // What the layer under it does not hold lies within a layer's
             // fall of the belt line: on the belt.
-            let loose = boolean_diff(&layers[i].walls, &below);
+            let loose = boolean_diff(sparse, &below);
             let on_belt = floor.y_max(bands[i - 1].z) - fall - 0.25;
             let hanging = clip_to_rect(&loose, [-1.0e5, -1.0e5], [1.0e5, on_belt]);
             assert!(
@@ -5981,6 +5890,18 @@ mod tests {
                 "layer {i}: {}",
                 solid_area(&hanging)
             );
+            // Whole sections only: the belt cuts the column's foot askew.
+            if max[1] < floor.y_max(bands[i].z) - 0.1 {
+                let mid = (min[0] + max[0]) * 0.5;
+                assert!((mid - 2.0).abs() < 0.05, "layer {i}: {mid}");
+                let along = (min[1] + max[1]) * 0.5 + floor.fall(bands[i].z);
+                let top = *plumb.get_or_insert(along);
+                assert!((along - top).abs() < 0.15, "layer {i}: {along}, {top}");
+                let size = [max[0] - min[0], (max[1] - min[1]) * floor.cos_a()];
+                widest = [widest[0].max(size[0]), widest[1].max(size[1])];
+            }
         }
+        // 40 mm tall, so at least 4 mm wide, across the belt and along it.
+        assert!(widest.iter().all(|&w| w >= 4.0), "{widest:?}");
     }
 }

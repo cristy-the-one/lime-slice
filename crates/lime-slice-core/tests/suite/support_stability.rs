@@ -268,17 +268,16 @@ fn flat_tree_foot_on_the_bridge_span_rests_on_its_filled_foot() {
 /// over 15 mm tall stands at most ten times its base width, in its thinnest
 /// direction along real gravity. Before it, the tall pad's lone tree was 19
 /// times (26 on the belt), the table's trees 14 (21), and the belt grid under
-/// the table's leading edge a one-bead curtain 132 times. Trees and flat
-/// grid meet it by default; belt grid only with thin strips held.
+/// the table's leading edge a one-bead curtain 132 times.
 #[test]
 fn tall_supports_stand_within_ten_times_their_base_width() {
     for (name, stl) in [("tall pad", tall_pad()), ("table", table())] {
         for bed in [Bed::Flat, Bed::Belt] {
-            for style in ["tree", "grid"] {
-                let extra = match (bed, style) {
-                    (Bed::Belt, "grid") => hold_thin(),
-                    _ => json!({}),
-                };
+            for (style, extra) in [
+                ("tree", json!({})),
+                ("grid", json!({})),
+                ("grid", hold_thin()),
+            ] {
                 let s = stability_with(&stl, bed, style, extra);
                 assert!(s.supports > 0, "{name} {bed:?} {style}: {s:?}");
                 assert_eq!(s.over_limit, 0, "{name} {bed:?} {style}: {s:?}");
@@ -312,72 +311,44 @@ fn tall_pad_tree_is_widened_at_its_base() {
 }
 
 /// Belt trees under the table were blades, 2.9 mm along the belt for 59 mm
-/// of height. They are sized along the belt now, so they meet the rule in
-/// that direction too.
+/// of height. In either style one column carries its whole leading edge now,
+/// and meets the rule along the belt too.
 #[test]
-fn belt_table_trees_are_wide_enough_along_the_belt() {
-    let s = stability(&table(), Bed::Belt, "tree");
-    assert_eq!(s.supports, 3, "{s:?}");
-    assert_eq!(s.over_limit, 0, "{s:?}");
-    for tree in &s.most_slender {
-        assert_eq!(tree.stands_on, Stand::Belt, "{tree:?}");
-        assert!(tree.height_mm > 55.0, "{tree:?}");
-        assert!(
-            tree.base_along_mm * SLENDER_LIMIT >= tree.height_mm,
-            "{tree:?}"
-        );
+fn belt_table_columns_are_wide_enough_along_the_belt() {
+    for style in ["tree", "grid"] {
+        let s = stability(&table(), Bed::Belt, style);
+        assert_eq!(s.supports, 1, "{style}: {s:?}");
+        assert_eq!(s.over_limit, 0, "{style}: {s:?}");
+        for column in &s.most_slender {
+            assert_eq!(column.stands_on, Stand::Belt, "{style}: {column:?}");
+            assert!(column.height_mm > 55.0, "{style}: {column:?}");
+            assert!(
+                column.base_along_mm * SLENDER_LIMIT >= column.height_mm,
+                "{style}: {column:?}"
+            );
+        }
+        // It still prints first, ahead of the part: layers of support only.
+        assert!(s.support_only_layers > 0, "{style}: {s:?}");
     }
-    // They still print first, ahead of the part: short layers of support only.
-    assert!(s.support_only_layers > 0, "{s:?}");
-    assert!(s.short_layers.unwrap() > 0, "{s:?}");
 }
 
-/// By default the belt grid under the table's leading edge is still a sheet
-/// one bead thick, over 100 times taller than wide: the slender rule widens
-/// a belt grid column only when thin strips are held. Flips if that ever
-/// becomes the default.
+/// A support body on a belt rests on itself: under a thousandth of its bead
+/// lies on nothing, all of it where a wall of its foot first leaves the belt.
+/// The tall pad's column had 540 mm that hung before the slender rule, and the
+/// ties of the sheets that came after hung on every second layer.
 #[test]
-fn belt_grid_under_the_table_is_a_one_bead_curtain_by_default() {
-    let s = stability(&table(), Bed::Belt, "grid");
-    let sheet = &s.most_slender[0];
-    assert!((sheet.base_min_mm - 0.45).abs() < 0.05, "{sheet:?}");
-    assert!(sheet.slenderness > 100.0, "{sheet:?}");
-    assert_eq!(s.over_limit, 1, "{s:?}");
-    assert_eq!(sheet.stands_on, Stand::Belt, "{sheet:?}");
-    assert_eq!(s.unrested_mm, 0.0, "{s:?}");
-}
-
-/// With thin strips held, the belt grid under the table's leading edge is
-/// widened along the belt toward its foot, by ribs across the sheet that
-/// each stand on the rib under it: no bead of it rests on nothing.
-#[test]
-fn belt_grid_under_the_table_is_widened_along_the_belt() {
-    let s = stability_with(&table(), Bed::Belt, "grid", hold_thin());
-    let sheet = &s.most_slender[0];
-    assert!(
-        sheet.base_along_mm * SLENDER_LIMIT >= sheet.height_mm,
-        "{sheet:?}"
-    );
-    assert_eq!(sheet.stands_on, Stand::Belt, "{sheet:?}");
-    assert_eq!(s.unrested_mm, 0.0, "{s:?}");
-}
-
-/// The widened belt grid (thin strips held) adds no beads in the air but at its feet: on the
-/// cantilevers, where a rib meets the belt beside the wall, under 10 mm of
-/// its 7.5 m, all within a millimetre and a half of the belt. The tall
-/// pad's column had 540 mm unrested before the rule (#710 left them), and
-/// fewer after.
-#[test]
-fn belt_grid_ribs_rest_on_the_ribs_under_them() {
-    for (name, stl, most) in [
-        ("tall pad", tall_pad(), 600.0),
-        ("table", table(), 0.0),
-        ("cantilevers", cantilevers(), 10.0),
+fn belt_support_bodies_rest_on_themselves() {
+    for (name, stl) in [
+        ("tall pad", tall_pad()),
+        ("table", table()),
+        ("cantilevers", cantilevers()),
+        ("bridges", bridges()),
     ] {
-        let s = stability_with(&stl, Bed::Belt, "grid", hold_thin());
-        assert!(s.unrested_mm <= most, "{name}: {s:?}");
-        if name == "cantilevers" {
-            for c in &s.most_unrested {
+        for extra in [json!({}), hold_thin()] {
+            let s = stability_with(&stl, Bed::Belt, "grid", extra);
+            assert!(s.support_mm > 5000.0, "{name}: {s:?}");
+            assert!(s.unrested_mm <= 0.001 * s.support_mm, "{name}: {s:?}");
+            for c in s.most_unrested.iter().filter(|c| c.unrested_mm > 0.5) {
                 assert!(c.unrested_at.unwrap()[2] < 1.5, "{name}: {c:?}");
             }
         }
@@ -439,20 +410,15 @@ fn belt_cantilever_trees_widen_where_the_wall_leaves_room() {
     assert!(s.over_limit <= 1, "{s:?}");
 }
 
-/// Supports under 15 mm are left as they grow, so most G-code does not move:
-/// the belt bridges' trees and grid cards stay over the limit.
+/// On a belt the supports under 15 mm keep the rule as well. The bridges'
+/// trees and grid cards were a bead or two thick, and gave way to the head.
 #[test]
-fn short_supports_are_left_as_they_grow() {
+fn short_belt_supports_keep_the_slender_rule() {
     for style in ["tree", "grid"] {
         let s = stability(&bridges(), Bed::Belt, style);
-        assert!(s.over_limit > 0, "{style}: {s:?}");
-        for c in s
-            .most_slender
-            .iter()
-            .filter(|c| c.slenderness > SLENDER_LIMIT)
-        {
-            assert!(c.height_mm < 15.5, "{style}: {c:?}");
-        }
+        assert!(s.supports > 0, "{style}: {s:?}");
+        assert_eq!(s.over_limit, 0, "{style}: {s:?}");
+        assert!(s.most_slender.iter().all(|c| c.height_mm < 15.5), "{s:?}");
     }
 }
 

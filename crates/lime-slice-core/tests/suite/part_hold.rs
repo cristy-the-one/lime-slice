@@ -252,11 +252,15 @@ fn a_box_on_a_bed_stands_on_itself() {
         "{part:?}"
     );
     // Combined gyroid touches the gyroid two layers down only in places: what
-    // is left of it between those places is short bridged runs.
+    // is left of it between those places is short runs, each beside a bead
+    // that is held. A run no longer than the bead is wide counts as held, and
+    // nearly all of those were bridged, so of the rest a little less is.
+    assert_eq!(part.dangling_mm, 0.0, "{part:?}");
+    assert!(part.longest_span_mm < 1.5, "{part:?}");
     assert!(
         part.worst_layers
             .iter()
-            .all(|l| l.kind != "sparse" || l.bridged_mm > 0.85 * l.mm),
+            .all(|l| l.kind != "sparse" || l.bridged_mm > 0.8 * l.mm),
         "{part:?}"
     );
 }

@@ -500,30 +500,27 @@ fn belt_beads_fill_their_gap() {
         false,
         GYROID,
     );
-    // Layer 13 is in the wedge where the first belt planes cut the cube:
-    // the stack under it ends on layer 11, which prints no infill there.
-    // Layers 7, 9 and 133 lay their bead over void fill that the layer
-    // under them printed in a strip too narrow for the gyroid.
-    assert_exact("belt toughness", &flat, 0, 3, 1);
+    // Layer 12 is in the wedge where the first belt planes cut the cube. The
+    // strip that fills the middle between its walls lies on layers that are
+    // walls all through, so it has no fill under it to measure from.
+    assert_exact("belt toughness", &flat, 1, 0, 0);
     let ranged = slice_gaps(
         "calibration_cube_20mm.stl",
         json!({"blend": toughness(), "belt": ir3(), "heightRanges": [{"z": [8.1, 9.9], "infill": 1.0}]}),
         false,
         GYROID,
     );
-    // The same wedge (layer 13) and void fill (layers 7 and 9); the range's
-    // solid layers end the stacks around it.
-    assert_exact("belt toughness, solid range", &ranged, 0, 2, 1);
+    // The same wedge; the range's solid layers end the stacks around it.
+    assert_exact("belt toughness, solid range", &ranged, 1, 0, 0);
     let fine = slice_gaps(
         "slope_ramp.stl",
         json!({"blend": toughness(), "belt": ir3(), "adaptive": true, "adaptiveMin": 0.08, "adaptiveMax": 0.2}),
         false,
         GYROID,
     );
-    // The ramp's wedge on the first belt planes: layer 20's stack under it
-    // ends on a layer with no infill there, and layer 12 lays its bead over
-    // the void fill of the layer under it.
-    assert_exact("belt adaptive toughness", &fine, 0, 1, 1);
+    // Such strips in the ramp's wedge: layer 19's has none under it, and layer
+    // 15's lies over that of layer 12, with two layers of wall between them.
+    assert_exact("belt adaptive toughness", &fine, 1, 0, 1);
 }
 
 /// Equal layers: every stack is a whole number of layers.

@@ -272,8 +272,8 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
                     }
                 })
                 .collect();
-            // The tie between two sheets of a column hangs between their
-            // ends, as a part's bead bridges.
+            // A wall that starts where a contact row ended hangs between the
+            // two folds beside it, as a part's bead bridges.
             let mut from = 0;
             for path in ours[li].chunk_by(|_, next| !next.first) {
                 let own = from..from + path.len();

@@ -1,5 +1,5 @@
 use super::parts::Contours;
-use super::skin::skin_of;
+use super::skin::{shell_of, skin_of};
 use super::zones::{base_tweak, layer_prints, layer_strategy, lightning_fits, zone_tweak};
 use crate::lightning::Lightning;
 use crate::modifiers::Tweak;
@@ -170,7 +170,8 @@ pub(super) fn sparse_beads(
                 Some(tweak) => tweak.apply(base),
                 None => base,
             };
-            let shell = skin_of([&cut.skins[0][i], &cut.skins[1][i]], &s).shell();
+            let skin = skin_of([&cut.skins[0][i], &cut.skins[1][i]], &s);
+            let shell = shell_of(&skin, &cut.contours[i], &s, settings.line_width);
             // Grown lightning prints this layer's branches, and none when it
             // has none.
             let grown = lightning.filter(|l| lightning_fits(&s, l, settings.line_width));

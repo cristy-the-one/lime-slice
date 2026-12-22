@@ -16,7 +16,7 @@ use crate::support::{
 };
 use crate::toolpath::{
     bed_feet, off_trunks, plan_belt_support, plan_body, plan_brim_lines, plan_interface,
-    plan_support, plan_support_brim, plan_support_ribs, plan_support_walls, plan_tree_support,
+    plan_support, plan_support_brim, plan_support_walls, plan_tree_support,
     BeltLine, Contact, Extrusion, SkinRows, Stand,
 };
 use crate::{
@@ -427,12 +427,10 @@ pub(super) fn support_paths(
     // Y from layer to layer. Its lines fall with it, through a point fixed
     // in the lab, so each layer's lines stand on the lines below.
     let through = floor.map(|floor| [0.0, -z * floor.tan_a()]);
-    // A column the slender rule widened prints as one body with its widening.
-    // The classic planner fills it on a flat bed with its own grid lines
+    // A column the slender rule widened on a flat bed prints as one body with
+    // its widening. The classic planner fills it with its own grid lines
     // carried on, which start from the edge of the column as it was, so they
-    // stand on the lines under them as the widening grows. On a belt it
-    // prints the column as it was, and only ribs across its thin direction
-    // (`plan_support_ribs`, below).
+    // stand on the lines under them as the widening grows.
     let widened;
     let walls_strategy = (settings.classic && !layer.walls.is_empty()).then(|| match blend {
         BlendMode::ByRegion { .. } => resolve(pure(StrategyId::Toughness), settings),
@@ -444,13 +442,10 @@ pub(super) fn support_paths(
             widened = boolean_union(&layer.sparse, &layer.walls);
             (&widened[..], through)
         }
-        Some(_) if floor.is_some() => (&layer.sparse[..], through),
         Some(strategy) => {
             let spacing = (line_width / support_density(strategy)).clamp(line_width * 1.05, 8.0);
-            let pin = through.or_else(|| {
-                loop_bounds(&layer.sparse)
-                    .map(|(min, max)| [max[0] - spacing * 0.5, min[1] + spacing * 0.5])
-            });
+            let pin = loop_bounds(&layer.sparse)
+                .map(|(min, max)| [max[0] - spacing * 0.5, min[1] + spacing * 0.5]);
             widened = boolean_union(&layer.sparse, &layer.walls);
             (&widened[..], pin)
         }
@@ -523,16 +518,7 @@ pub(super) fn support_paths(
     }
     if let Some(strategy) = walls_strategy.as_ref().filter(|_| shaft_scale > 0.0) {
         let density = support_density(strategy);
-        let mut walls = match floor {
-            Some(_) => plan_support_ribs(
-                &layer.walls,
-                strategy,
-                line_width,
-                density,
-                through.unwrap_or_default(),
-            ),
-            None => plan_support_walls(&layer.walls, strategy, line_width, density),
-        };
+        let mut walls = plan_support_walls(&layer.walls, strategy, line_width, density);
         if shaft_scale > 1.01 {
             for path in &mut walls {
                 path.bead_height = height * shaft_scale;
