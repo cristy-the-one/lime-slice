@@ -115,9 +115,11 @@ test.describe("against a real engine", () => {
     const printed = gcodeBeads(gcode);
     const shown = previewBeads(reply.layers);
     expect(shown.length, "preview layers").toBe(printed.length);
-    // The G-code's belt axis runs against the reply frame's Y; a shift lines the frames up.
+    // The G-code's belt axis runs against the reply frame's Y; a shift lines the frames up. It comes from the same
+    // points on both sides: a travel ends at a path's start, so no bead of the G-code does. With the starts counted,
+    // the straight rows of a support alone moved the preview's mean by 0.4 mm.
     const p = printed.flatMap((layer) => layer.support);
-    const s = shown.flatMap((layer) => layer.support);
+    const s = shown.flatMap((layer) => layer.ends);
     const shift = [mean(s, 0) - mean(p, 0), mean(s, 1) + mean(p, 1), mean(s, 2) - mean(p, 2)];
     for (const kind of ["support", "support-interface"] as const) {
       expect(shown.flatMap((layer) => layer[kind]).length, `${kind} points`).toBeGreaterThan(100);
@@ -170,14 +172,19 @@ function gcodeBeads(gcode: string): Kinded[] {
   return layers;
 }
 
-function previewBeads(layers: { z: number; paths: { kinds: string[]; kind: number[]; start: number[]; xy: number[]; z: (number | null)[] } }[]): Kinded[] {
+/** Every support and interface point the preview draws by layer. `ends` has the support points without each path's first. */
+function previewBeads(layers: { z: number; paths: { kinds: string[]; kind: number[]; start: number[]; xy: number[]; z: (number | null)[] } }[]): (Kinded & { ends: number[][] })[] {
   return layers.map((layer) => {
-    const out: Kinded = { support: [], "support-interface": [] };
+    const out: Kinded & { ends: number[][] } = { support: [], "support-interface": [], ends: [] };
     const c = layer.paths;
     for (let i = 0; i < c.kind.length; i++) {
       const name = c.kinds[c.kind[i]];
       if (name !== "support" && name !== "support-interface") continue;
-      for (let k = c.start[i]; k < c.start[i + 1]; k++) out[name].push([c.xy[2 * k], c.xy[2 * k + 1], c.z[k] ?? layer.z]);
+      for (let k = c.start[i]; k < c.start[i + 1]; k++) {
+        const point = [c.xy[2 * k], c.xy[2 * k + 1], c.z[k] ?? layer.z];
+        out[name].push(point);
+        if (name === "support" && k > c.start[i]) out.ends.push(point);
+      }
     }
     return out;
   });
