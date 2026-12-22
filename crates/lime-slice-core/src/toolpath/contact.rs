@@ -356,22 +356,25 @@ fn lies_on(comp: &[Loop], under: &[Loop]) -> bool {
     net_area(&on) >= net_area(comp) * 0.5
 }
 
-/// One support body on a layer: where it lies there, and how far across
-/// slice X it reaches over all its layers. Its sheets stand where the reach
-/// puts them, so each layer's stand on the last one's.
+/// One support body on a layer: where it lies there, and how far it reaches
+/// over all its layers. What it is built of goes by the reach, so each
+/// layer's walls and sheets stand on the last one's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
     pub at: ([f64; 2], [f64; 2]),
+    /// From where to where across slice X, over all its layers.
     pub across: [f64; 2],
+    /// The longest any of its layers is along slice Y, mm.
+    pub along: f64,
 }
 
-/// A piece of a body no wider than this across slice X has no room for two
-/// sheets, mm. A column widens that far as it falls, and no further.
-const NARROW_MM: f64 = 4.8;
+/// A body that never reaches further across than this is one tube from its
+/// foot to its top, mm. A wider one is sheets side by side.
+const TUBE_MM: f64 = 14.0;
 
-/// A piece with fewer than two sheets in it prints as a tube when it is no
-/// longer than this, mm. A longer one gets one sheet folded to its width.
-const TUBE_MM: f64 = 13.0;
+/// A tube wider than the first, or longer than the second, has a line folded
+/// from wall to wall inside it, mm.
+const BRACED_MM: [f64; 2] = [4.8, 13.0];
 
 /// A line that keeps this close to straight is flat, mm.
 const FLAT_MM: f64 = 0.5;
@@ -383,10 +386,10 @@ const SIDE_MM: f64 = 1.8;
 /// one bead thick bends away from the head; folded, it stands.
 const FOLD_MM: f64 = 1.8;
 
-/// How far a sheet runs across for each millimetre along: 29 degrees, which
-/// costs a seventh more bead than a flat sheet and overhangs a quarter of a
-/// bead a layer where a belt's gravity carries the folds along.
-const FOLD_SLOPE: f64 = 0.55;
+/// From one crease to the next along slice Y, mm. A sheet runs 29 degrees
+/// off straight, which costs a seventh more bead than a flat one and overhangs
+/// a quarter of a bead a layer where a belt's gravity carries the folds along.
+const CREASE_MM: f64 = 6.5;
 
 /// A body no wider than this prints as one line down its middle, mm.
 const LEDGE_MM: f64 = 0.7;
@@ -454,8 +457,9 @@ pub fn plan_sheets(
             lines.extend(middle(&comp, line_width));
             continue;
         }
-        let sheets_over = |across: [f64; 2]| -> Vec<Vec<Line>> {
-            folded(across, [min[1], max[1]], gap, stand.phase)
+        let body = body_of((min, max), stand.bodies);
+        let sheets: Vec<Vec<Line>> = if body.across[1] - body.across[0] > TUBE_MM {
+            folded(body.across, [min[1], max[1]], gap, stand.phase)
                 .into_iter()
                 .map(|sheet| {
                     let mut cut = clip_infill(vec![sheet], &comp);
@@ -463,24 +467,11 @@ pub fn plan_sheets(
                     cut
                 })
                 .collect()
+        } else {
+            Vec::new()
         };
-        let mut sheets = sheets_over(across_of((min, max), stand.bodies));
-        let lone = sheets.iter().filter(|s| !s.is_empty()).count() < 2;
-        if lone || max[0] - min[0] <= NARROW_MM {
-            if max[1] - min[1] <= TUBE_MM {
-                let mut walls = offset_loops(&comp, -line_width * 0.5);
-                walls.retain(|l| closed_len(l) > 4.0 * line_width);
-                if walls.is_empty() {
-                    lines.extend(middle(&comp, line_width));
-                } else {
-                    lines.extend(walls.into_iter().map(closed));
-                }
-                continue;
-            }
-            sheets = sheets_over([min[0], max[0]]);
-        }
-        if sheets.iter().all(Vec::is_empty) {
-            lines.extend(middle(&comp, line_width));
+        if sheets.iter().filter(|s| !s.is_empty()).count() < 2 {
+            lines.extend(tube(&comp, (min, max), body, line_width, stand.phase));
             continue;
         }
         let held = Outline::owned(offset_loops(&comp, EDGE_MM));
@@ -647,8 +638,33 @@ fn tied(sheets: Vec<Vec<Line>>, reach: f64, may: impl Fn([f64; 2], [f64; 2]) -> 
     out
 }
 
-/// The reach across of the body a piece bounded by `at` belongs to.
-fn across_of(at: ([f64; 2], [f64; 2]), bodies: &[Body]) -> [f64; 2] {
+/// A wall round `comp` one bead thick, and inside it, in a body with room, a
+/// line folded from wall to wall that keeps the long sides from bending.
+fn tube(
+    comp: &[Loop],
+    (min, max): ([f64; 2], [f64; 2]),
+    body: Body,
+    line_width: f64,
+    phase: f64,
+) -> Vec<Line> {
+    let mut walls = offset_loops(comp, -line_width * 0.5);
+    walls.retain(|l| closed_len(l) > 4.0 * line_width);
+    if walls.is_empty() {
+        return middle(comp, line_width);
+    }
+    let mut lines: Vec<Line> = walls.into_iter().map(closed).collect();
+    let reach = body.across[1] - body.across[0];
+    if reach > BRACED_MM[0] || body.along > BRACED_MM[1] {
+        let brace = creased([min[0], max[0]], [min[1], max[1]], phase);
+        let mut braces = clip_infill(vec![brace], &offset_loops(comp, -line_width));
+        braces.retain(|b| polyline_len(b) > line_width);
+        lines.extend(braces);
+    }
+    lines
+}
+
+/// The body a piece bounded by `at` belongs to, or one of its own.
+fn body_of(at: ([f64; 2], [f64; 2]), bodies: &[Body]) -> Body {
     let shared = |b: &Body| {
         let side = |d: usize| (at.1[d].min(b.at.1[d]) - at.0[d].max(b.at.0[d])).max(0.0);
         side(0) * side(1)
@@ -657,36 +673,36 @@ fn across_of(at: ([f64; 2], [f64; 2]), bodies: &[Body]) -> [f64; 2] {
         .iter()
         .max_by(|a, b| shared(a).total_cmp(&shared(b)))
         .filter(|b| shared(b) > 0.0)
-        .map_or([at.0[0], at.1[0]], |b| b.across)
+        .copied()
+        .unwrap_or(Body {
+            at,
+            across: [at.0[0], at.1[0]],
+            along: at.1[1] - at.0[1],
+        })
 }
 
 /// Sheets across `across`, no more than `gap` apart, over `along`.
 fn folded(across: [f64; 2], along: [f64; 2], gap: f64, phase: f64) -> Vec<Line> {
     // A crease on the region's very edge would be cut at it.
-    let across = [across[0] + EDGE_MM, across[1] - EDGE_MM];
-    let width = (across[1] - across[0]).max(0.0);
-    let one = width <= NARROW_MM;
-    let fold = if one { width * 0.5 } else { FOLD_MM };
-    let inner = (width - 2.0 * fold).max(0.0);
-    let gaps = if one {
-        0.0
-    } else {
-        (inner / gap - 0.15).ceil().max(1.0)
-    };
-    let step = if gaps > 0.0 { inner / gaps } else { 0.0 };
-    let first = across[0] + fold;
-    let half = 2.0 * FOLD_MM / FOLD_SLOPE;
-    let from = ((along[0] - phase) / half).floor() as i64 - 1;
-    let to = ((along[1] - phase) / half).ceil() as i64 + 1;
+    let first = across[0] + EDGE_MM + FOLD_MM;
+    let inner = (across[1] - EDGE_MM - FOLD_MM - first).max(0.0);
+    let gaps = (inner / gap - 0.15).ceil().max(1.0);
     (0..=gaps as usize)
         .map(|k| {
-            let x = first + step * k as f64;
-            (from..=to)
-                .map(|m| {
-                    let side = if m.rem_euclid(2) == 0 { fold } else { -fold };
-                    [x + side, phase + half * m as f64]
-                })
-                .collect()
+            let x = first + inner / gaps * k as f64;
+            creased([x - FOLD_MM, x + FOLD_MM], along, phase)
+        })
+        .collect()
+}
+
+/// A line over `along` that swings between the two ends of `across`.
+fn creased(across: [f64; 2], along: [f64; 2], phase: f64) -> Line {
+    let from = ((along[0] - phase) / CREASE_MM).floor() as i64 - 1;
+    let to = ((along[1] - phase) / CREASE_MM).ceil() as i64 + 1;
+    (from..=to)
+        .map(|m| {
+            let side = across[usize::from(m.rem_euclid(2) == 0)];
+            [side, phase + CREASE_MM * m as f64]
         })
         .collect()
 }

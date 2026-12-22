@@ -4,6 +4,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::adaptive::LayerBand;
+use crate::audit::SLENDER_LIMIT;
 use crate::poly::{
     boolean_diff, boolean_intersect, boolean_union, clip_to_rect, distance_to_outline,
     drop_slivers, in_solid, local_diff, local_union, loop_bounds, offset_loops, point_in_loop,
@@ -1217,13 +1218,13 @@ impl Demand {
             }
             columns[i] = sparse.clone();
             sparse = local_union(&sparse, &aged[i]);
-            if opts.floor.is_some() && !sparse.is_empty() {
+            if !sparse.is_empty() {
                 sparse = join_columns(&sparse, COLUMNS_APART_MM);
             }
             let part = contours.get(i).map(Vec::as_slice).unwrap_or(&[]);
             sparse = match opts.floor {
-                Some(_) => {
-                    let grown = stout(&sparse, bands[i].height);
+                Some(floor) => {
+                    let grown = stout(&sparse, bands[i].height, floor);
                     let sparse = local_union(&sparse, &local_diff(&grown, &gaps[i]));
                     drop_slivers(local_diff(&sparse, part), 0.02)
                 }
@@ -1338,33 +1339,36 @@ fn wide_faces(
 const STOUT_MM: f64 = 2.8;
 /// It gains this much on each side for every millimetre it falls until then.
 const STOUT_NECK: f64 = 0.4;
-/// Then this much, while it is narrower than `STOUT_ACROSS_MM` across the
-/// belt or `STOUT_ALONG_MM` along the layer.
-const STOUT_TAPER: f64 = 0.05;
-pub(crate) const STOUT_ACROSS_MM: f64 = 4.5;
-pub(crate) const STOUT_ALONG_MM: f64 = 12.0;
+/// Then it keeps to the slender rule: for every millimetre it falls it is
+/// this much wider, across the belt and along it, until it is this wide.
+const STOUT_TAPER: f64 = 1.0 / SLENDER_LIMIT;
+const STOUT_MOST_MM: f64 = 12.0;
 /// The narrowest column that prints as more than one line, mm.
 const STOUT_LEAST_MM: f64 = 0.7;
 
 /// `columns` as they stand one layer of `height` further down: the narrow
 /// ones a little wider.
-fn stout(columns: &[Loop], height: f64) -> Vec<Loop> {
+fn stout(columns: &[Loop], height: f64, floor: FloorPlane) -> Vec<Loop> {
     let mut grown = Vec::new();
+    // A layer leans, so it holds a longer piece of a column than its cross
+    // section on the plate, and lies further down than it is thick.
+    let lean = floor.cos_a();
+    let taper = STOUT_TAPER * height / lean * 0.5;
     for comp in components(columns) {
         let Some((min, max)) = loop_bounds(&comp) else {
             continue;
         };
         let (across, along) = (max[0] - min[0], max[1] - min[1]);
-        let grow = |size: f64, to: f64| {
+        let grow = |size: f64, lean: f64| {
             if size < STOUT_MM {
                 STOUT_NECK * height + (STOUT_LEAST_MM - size).max(0.0) * 0.5
-            } else if size < to {
-                STOUT_TAPER * height
+            } else if size * lean < STOUT_MOST_MM {
+                taper / lean
             } else {
                 0.0
             }
         };
-        let mut by = [grow(across, STOUT_ACROSS_MM), grow(along, STOUT_ALONG_MM)];
+        let mut by = [grow(across, 1.0), grow(along, lean)];
         // A strip that runs askew is thin though its box is not.
         if across >= STOUT_MM
             && along >= STOUT_MM
@@ -1438,9 +1442,11 @@ pub(crate) fn bodies(
         }
     }
     let mut across = vec![[f64::INFINITY, f64::NEG_INFINITY]; root.len()];
+    let mut along = vec![0.0f64; root.len()];
     for (k, b) in boxes.iter().flatten().enumerate() {
         let r = find(&mut root, k);
         across[r] = [across[r][0].min(b.0[0]), across[r][1].max(b.1[0])];
+        along[r] = along[r].max(b.1[1] - b.0[1]);
     }
     boxes
         .iter()
@@ -1448,9 +1454,13 @@ pub(crate) fn bodies(
         .map(|(here, &start)| {
             here.iter()
                 .enumerate()
-                .map(|(k, &at)| Body {
-                    at,
-                    across: across[find(&mut root, start + k)],
+                .map(|(k, &at)| {
+                    let r = find(&mut root, start + k);
+                    Body {
+                        at,
+                        across: across[r],
+                        along: along[r],
+                    }
                 })
                 .collect()
         })
@@ -1673,7 +1683,7 @@ fn sturdy_columns(demand: &mut Demand, bands: &[LayerBand], gaps: &[Vec<Loop>], 
     }
 }
 
-/// Columns on a belt that stand no further apart than this become one, mm.
+/// Columns that stand no further apart than this become one, mm.
 /// Two beside each other are two thin ones, each with a sheet or two, where
 /// one of both stands firm.
 const COLUMNS_APART_MM: f64 = 2.0;

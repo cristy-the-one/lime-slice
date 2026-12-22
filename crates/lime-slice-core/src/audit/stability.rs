@@ -21,8 +21,7 @@ use serde::Serialize;
 
 use super::{
     bridged_runs, picked_samples, samples, HoldLayer, HoldRule, Rows, Sample, HOLD_BELT_MM,
-    HOLD_BRIDGE_MM,
-    HOLD_STEP_MM,
+    HOLD_BRIDGE_MM, HOLD_STEP_MM,
 };
 use crate::toolpath::PathKind;
 
@@ -234,7 +233,8 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
         })
         .collect();
     // What each support sample rests on: a bead under at least half its
-    // width, where gravity carries it on that layer.
+    // width, right under the nozzle on that layer or, on a belt, as far as
+    // where gravity carries it.
     let rests: Vec<Vec<Rest>> = (0..layers.len())
         .into_par_iter()
         .map(|li| {
@@ -256,8 +256,9 @@ pub(crate) fn support_stability(layers: &[HoldLayer], rule: &HoldRule) -> Suppor
                         return Rest::Belt;
                     }
                     let on = |k: usize, rows: &Rows| {
-                        let y = s.y + rule.drift(z - layers[li - k].z);
-                        rows.hit(s.x, y - half, y + half, half)
+                        let drift = rule.drift(z - layers[li - k].z);
+                        let (lo, hi) = (drift.min(0.0) - half, drift.max(0.0) + half);
+                        rows.hit(s.x, s.y + lo, s.y + hi, half)
                     };
                     if on(1, &under[li - 1]) {
                         Rest::Support
