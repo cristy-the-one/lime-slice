@@ -158,6 +158,7 @@ const drawn = [...moverGhost(rim, post, [2, 3])];
 const reach = (z: number) => Math.max(...drawn.map((_, i) => (i % 3 === 0 && Math.abs(drawn[i + 2]! - z) < 1e-3 ? Math.hypot(drawn[i]!, drawn[i + 1]!) : 0)));
 eq("the wall becomes a cone about its foot, under the lifted top", [reach(0), reach(13)], [5, 7]);
 eq("it counts out and by its axis", moverLabels(rim, same).labels, ["Out", "Z"]);
+check("a foot with no flat face beside it cannot be tilted either, in that word", (tiltMover(post, 1, [5, 0, 0]) as { reason?: string }).reason === "This edge cannot be tilted: only a straight edge between two flat faces can.");
 check("a rim has no ends to tilt", (tiltMover(post, 0, [5, 0, 10]) as { reason?: string }).reason === "A round rim has no ends to tilt. Choose Move for it.");
 check("a foot with no flat face beside it cannot be moved", "reason" in readMover(post, 1));
 

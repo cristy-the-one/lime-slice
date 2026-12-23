@@ -72,6 +72,8 @@ export type MoverRefusal = { reason: string };
 const NO_ENDS = "A round rim has no ends to tilt. Choose Move for it.";
 const NOT_FLAT = "This edge cannot be moved: only an edge between flat faces can, or a round rim.";
 const BESIDE_ROUND = "This edge cannot be moved yet: a face beside it runs into a round.";
+const TILT_NOT_FLAT = "This edge cannot be tilted: only a straight edge between two flat faces can.";
+const TILT_BESIDE_ROUND = "This edge cannot be tilted yet: a face beside it runs into a round.";
 
 const corner = (positions: ArrayLike<number>, at: number): Vec3 => [positions[at] ?? 0, positions[at + 1] ?? 0, positions[at + 2] ?? 0];
 
@@ -200,7 +202,7 @@ export function moverEnds(solid: MoverSolid, id: number): [Vec3, Vec3] | null {
 /** The edge as something to tilt about its end nearest `stay`: the other end goes, and the faces stay flat. */
 export function tiltMover(solid: MoverSolid, id: number, stay: Vec3): EdgeMover | MoverRefusal {
   const mover = readMover(solid, id);
-  if ("reason" in mover) return mover;
+  if ("reason" in mover) return { reason: mover.reason === BESIDE_ROUND ? TILT_BESIDE_ROUND : TILT_NOT_FLAT };
   const ends = moverEnds(solid, id);
   if (mover.kind !== "straight" || !ends) return { reason: NO_ENDS };
   const far = (p: Vec3) => Math.hypot(...sub(p, stay));
