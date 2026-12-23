@@ -347,6 +347,7 @@ const TARGET_STAGES: Record<string, readonly ("prepare" | "preview" | "gcode" | 
   "#modelPickFace": ["model"],
   "#modelPickEdge": ["model"],
   "#modelEdgeMove": ["model"],
+  "#modelEdgeTilt": ["model"],
   "#modelEdgeFillet": ["model"],
   "#modelEdgeChamfer": ["model"],
   "#modelToolBoolean": ["model"],

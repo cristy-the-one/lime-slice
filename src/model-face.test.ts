@@ -52,6 +52,8 @@ const stored: ModelOp[] = [
   shellOp(1, [4]),
   // --- DE2a: an edge move, as the engine stores it.
   { kind: "moveEdges", edges: [{ index: 5, mid: [20, 10, 10], lengthMm: 20 }], offset: [0, 0, -3] },
+  // --- DE2d: the same edge tilted, about the end it keeps.
+  { kind: "moveEdges", edges: [{ index: 5, mid: [20, 10, 10], lengthMm: 20 }], offset: [0, 0, -3], stay: [20, 0, 10] },
 ];
 let tree = newTree("k", root, "Box", fp(4000));
 stored.forEach((op, i) => (tree = withChild(tree, i, { id: i + 1, op, label: opLabel(op), fingerprint: fp(1000 + i) })));
@@ -59,7 +61,7 @@ const json = JSON.parse(JSON.stringify({ ...savedTree(tree, 3, () => undefined),
 const read = readSavedTree(json);
 eq("a saved tree reads the face ops and an older shell", read?.nodes.map((node) => node.op), [null, ...stored]);
 const loaded = read && loadedTree(read, "k2", root, "Box", null, () => undefined);
-eq("and opens with each step labelled", loaded && [1, 2, 3, 4].map((id) => loaded.nodes.get(id)?.label), stored.map(opLabel));
+eq("and opens with each step labelled", loaded && [1, 2, 3, 4, 5].map((id) => loaded.nodes.get(id)?.label), stored.map(opLabel));
 
 const shellOnly = JSON.parse(JSON.stringify({
   ...savedTree(withChild(newTree("s", root, "Box", fp(1)), 0, { id: 1, op: shellOp(2), label: "Shell 2, closed", fingerprint: fp(1) }), 1, () => undefined),
@@ -72,11 +74,19 @@ eq("a different distance does not", childWithOp(tree, 0, moveFacesOp([{ face: 5,
 eq("a fresh extrude index finds the stored face", childWithOp(tree, 1, faceExtrudeOp(5, 8)), 2);
 
 eq("a fresh edge index finds the stored edge move, and another offset does not", [childWithOp(tree, 3, moveEdgesOp([5], [0, 0, -3])), childWithOp(tree, 3, moveEdgesOp([5], [0, 0, -4]))], [4, null]);
+eq("a tilt is another step than a move, and than a tilt about the other end", [[20, 0, 10], [20, 20, 10]].map((stay) => childWithOp(withChild(tree, 3, { id: 9, op: moveEdgesOp([5], [0, 0, 7], false, [20, 0, 10]), label: "", fingerprint: fp(1) }), 3, moveEdgesOp([5], [0, 0, 7], false, stay as Vec3))), [9, null]);
+eq("a tilt says so", opLabel(moveEdgesOp([5], [0, 0, 3], false, [0, 0, 0])), "Tilt edge 3 mm");
+eq("a file's tilt of two edges, or about no point, is not read", [[[5, 9], [0, 0, 0]], [[5], [0, 0]]].map(([edges, stay]) => {
+  const bad = structuredClone(json) as { nodes: { op: unknown }[] };
+  bad.nodes.at(-1)!.op = { kind: "moveEdges", edges, offset: [0, 0, 1], stay };
+  return readSavedTree(bad)?.nodes.some((node) => node.op?.kind === "moveEdges" && !!node.op.stay) ?? false;
+}), [false, false]);
 eq("an edge move names how far", [opLabel(moveEdgesOp([5], [3, 0, 4])), opLabel(moveEdgesOp([5, 9], [0, 0, 1.5]))], ["Move edge 5 mm", "Move 2 edges 1.5 mm"]);
 eq("settle is sent only when asked", [moveEdgesOp([5], [0, 0, 1]), moveEdgesOp([5], [0, 0, 1], true)], [{ kind: "moveEdges", edges: [5], offset: [0, 0, 1] }, { kind: "moveEdges", edges: [5], offset: [0, 0, 1], settle: true }]);
 
 const pose: Affine = { m: eulerOrient(0, 0, 90), t: [10, 0, 0] };
 eq("an edge's offset turns with the part and does not move with it", (toSolidOp(moveEdgesOp([5], [0, 5, 3]), pose) as { offset: Vec3 }).offset.map((value) => Math.round(value * 1e6) / 1e6 + 0), [5, 0, 3]);
+eq("the end a tilt keeps is a place, and moves with the part", (toSolidOp(moveEdgesOp([5], [0, 5, 3], false, [10, 7, 2]), pose) as { stay: Vec3 }).stay.map((value) => Math.round(value * 1e6) / 1e6 + 0), [7, 0, 2]);
 eq("a face move has no point to take through the pose", toSolidOp(pull, pose), pull);
 eq("a face extrude keeps its index", toSolidOp(prism, pose), prism);
 

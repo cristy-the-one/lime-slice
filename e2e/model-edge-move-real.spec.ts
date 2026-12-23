@@ -94,6 +94,26 @@ test("an edge lifted tilts the faces beside it, and one pushed through the floor
   expect(settled).toBeLessThan(15_000);
 });
 
+test("a tilted edge keeps one end, and the part is what the numbers say", async ({ page }) => {
+  await newBox(page);
+  await page.locator("#modelEdgeTilt").click();
+  await expect.poll(() => canvas(page).getAttribute("data-solid-screen")).toBeTruthy();
+  const frame = (await canvas(page).boundingBox())!;
+  const [left, top, width] = (await canvas(page).getAttribute("data-solid-screen"))!.split(",").map(Number);
+  const at = await onEdge(page, { x: frame.x + left! + width! * 0.8, y: frame.y + top! }, { x: 0, y: 3 });
+  await page.keyboard.down("Shift");
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i += 1) await page.mouse.move(at.x, at.y - i * 5);
+  const [x, y, z] = await offsetNow(page);
+  expect(x).toBe(0);
+  expect(z).toBeGreaterThan(0);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(readout(page)).toHaveText(/^Tilted edge [\d.]+ mm · Tab to edit$/, { timeout: 60_000 });
+  // Along the 40 mm of the edge, the top climbs from 20 to 20 + z and the wall swings from 30 to 30 + y.
+  expect(await volume(page)).toBeCloseTo(40 * (600 + (20 * y + 30 * z) / 2 + (y * z) / 3), 0);
+});
+
 /** Every edge that lights, with a place on it from the middle of where it does, and what the pointer says there. */
 async function litEdges(page: Page) {
   const frame = (await canvas(page).boundingBox())!;

@@ -1,6 +1,7 @@
 /**
  * moveEdges against real Open CASCADE, as an agent calls it (docs/plan-direct-edit.md, DE2a): an offset typed in model
  * space on a part that was turned and moved, the nearest place a refusal names, settle, and the step in a saved project.
+ * The same for a tilt (DE2d), whose staying end is a point in model space.
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
 import { existsSync, mkdtempSync } from "node:fs";
@@ -101,12 +102,29 @@ check("the nearest place is named in model space too", back.ok === false && Arra
 const again = await call("model_probe", { object: other, op: { ...low, offset: where } });
 check("and works there", again.ok === true, again);
 
+// DE2d. A third box, turned and moved, whose edge keeps the end it is told to: the top slopes along the edge.
+const third = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
+await call("model_place", { object: third, x: -100, y: 50, z: 0, turnZ: 90 });
+const was = await boundsOf(third);
+const lean = await edgeAt(third, [(was.min[0]! + was.max[0]!) / 2, was.max[1]!, was.max[2]!]);
+const stay = [was.min[0]!, was.max[1]!, was.max[2]!];
+const two = await call("model_probe", { object: third, op: { kind: "moveEdges", edges: [lean[0]!, lean[0]! + 1], offset: [0, 0, 3], stay } });
+check("two edges do not tilt together", two.ok === false && two.reason === "Tilt one edge at a time.", two);
+const leant = await call("model_apply", { object: third, probe: true, op: { kind: "moveEdges", edges: lean, offset: [0, 0, 3], stay } });
+check("an edge tilts about the end it keeps", leant.ok === true && near(await volume(third), 24_000 + (40 * 30 * 3) / 2), leant);
+const slope = (await call("edges_find", { object: third })).edges as { start: number[]; end: number[] }[];
+const corners = slope.flatMap((row) => [row.start, row.end]);
+check("that end stays and the other is 3 mm up", [stay, [was.max[0]!, was.max[1]!, was.max[2]! + 3]].every((want) => corners.some((p) => Math.hypot(...p.map((value, i) => value - want[i]!)) < 0.01)), corners);
+const kept = await volume(third);
+
 // Saved and opened again: the same solid.
 const before = await volume(object);
 const saved = await call("project_save", { name: "edges.lime" });
 const opened = await call("project_open", { path: saved.path });
 const listed = (await call("plate_list", { limit: 10 })).objects as { object: string }[];
 check("a saved edge move opens", opened.ok === true && near(await volume(listed[0]!.object), before), opened);
+const steps = (await call("model_history", { object: listed.at(-1)!.object, limit: 10 })) as { nodes?: { label?: string }[] };
+check("and so does a tilt", near(await volume(listed.at(-1)!.object), kept) && !!steps.nodes?.some((node) => node.label === "Tilt edge 3 mm"), steps);
 
 if (failed > 0) {
   console.error(`move-edge-occt: ${failed} failed`);

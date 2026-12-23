@@ -28,8 +28,11 @@ export const EDGE_SMOOTH_COS = Math.cos((3 * Math.PI) / 180);
 export type BlendKind = "fillet" | "chamfer";
 
 /** What a drag of an edge does, as chosen beside Edge. */
-export type EdgeAction = "move" | BlendKind;
-export const EDGE_ACTIONS: readonly EdgeAction[] = ["move", "fillet", "chamfer"];
+export type EdgeAction = "move" | "tilt" | BlendKind;
+export const EDGE_ACTIONS: readonly EdgeAction[] = ["move", "tilt", "fillet", "chamfer"];
+
+/** Move and Tilt take the edge somewhere else; the other two round it or bevel it. */
+export const goesSomewhere = (action: EdgeAction): action is "move" | "tilt" => action === "move" || action === "tilt";
 
 /**
  * The edges a drag moves. The hovered edge alone, unless it is already selected: then every
@@ -267,6 +270,7 @@ export const SMOOTH_EDGE = "This edge is smooth: there is no corner here to move
 
 /** While the pointer is on an edge and no drag has started: the one thing a drag does. */
 export function edgeHoverHint(action: EdgeAction, count: number): string {
+  if (action === "tilt") return "Drag to tilt this edge: this end goes, the end with the dot stays. Or type how far";
   const what = count > 1 ? `these ${count} edges` : "this edge";
   return `Drag to ${action} ${what}, or type ${action === "move" ? "how far" : "a size"}`;
 }

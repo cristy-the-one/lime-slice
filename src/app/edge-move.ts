@@ -1,5 +1,6 @@
 /**
- * DE2b (docs/plan-direct-edit.md). With Move chosen beside Edge, a drag of an edge moves it. While the pointer moves only
+ * DE2b and DE2d (docs/plan-direct-edit.md). With Move chosen beside Edge, a drag of an edge moves it; with Tilt, one of its
+ * ends goes and the other stays. While the pointer moves only
  * the two faces beside it are drawn. Once it rests, the kernel says where the edge goes: there, or the nearest place where
  * the part still holds. Release applies that. The box at the pointer takes the two numbers. `src/app/edge-drag.ts` owns
  * the hover, the keys and Tab, and hands a move over to this.
@@ -25,6 +26,7 @@ import {
   snapNumbers,
   type EdgeMover,
   type MoverRefusal,
+  tiltMover,
   type MoverSolid,
 } from "../interact/edge-move";
 import { moveEdgesOp } from "../model-request";
@@ -39,6 +41,8 @@ export type EdgeMoveHost = Pick<EdgeDragHost, "pose" | "highlight" | "restoreHig
   setMoveGhost(positions: Float32Array | null): void;
   /** A sentence at the pointer, for a drag that did nothing. */
   tell(text: string, at: { x: number; y: number }): void;
+  /** The dot at the end that stays, in the solid's frame. */
+  pin(stay: Vec3 | null): void;
   /** A move landed as this step: Tab reopens it. */
   landed(node: number): void;
 };
@@ -60,17 +64,19 @@ interface Session {
 }
 
 export interface EdgeMoveControl {
-  /** Why `edge` cannot be moved, or null. */
-  refusal(edge: number): string | null;
-  /** A drag of the lit edge, from the press on. */
-  drag(ev: EdgeDragEvent, edge: number | null): void;
+  /** Why `edge` cannot be moved, or tilted about `stay`, or null. */
+  refusal(edge: number, stay: Vec3 | null): string | null;
+  /** A drag of the lit edge, from the press on. With `stay`, that end keeps its place. */
+  drag(ev: EdgeDragEvent, edge: number | null, stay: Vec3 | null): void;
   /** The numbers for `edge`, in the box: 0 for a new move, or the ones of the step being edited. False when it cannot be moved. */
-  open(edge: number, op: MoveEdgesOp | null): boolean;
+  open(edge: number, op: MoveEdgesOp | null, stay: Vec3 | null): boolean;
   /** The box, once it was opened. */
   box(): HTMLElement | null;
   holding(): boolean;
   /** The edge being moved, or whose box is open. */
   edge(): number | null;
+  /** The end of it that stays, while it is tilted. */
+  stay(): Vec3 | null;
   editing(): boolean;
   /** Drop the move. `quiet` leaves the readout to whoever called. */
   cancel(quiet?: boolean): void;
@@ -84,30 +90,32 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
   let committing = false;
   let at = { x: 48, y: 48 };
   /** Reading an edge looks at the whole mesh, so it is done once per edge of each solid. */
-  const known = new WeakMap<object, Map<number, EdgeMover | MoverRefusal>>();
+  const known = new WeakMap<object, Map<string, EdgeMover | MoverRefusal>>();
 
-  function read(solid: MoverSolid, edge: number): EdgeMover | MoverRefusal {
+  function read(solid: MoverSolid, edge: number, stay: Vec3 | null): EdgeMover | MoverRefusal {
     const key = solid.positions as unknown as object;
     let rows = known.get(key);
     if (!rows) known.set(key, (rows = new Map()));
-    let found = rows.get(edge);
-    if (!found) rows.set(edge, (found = readMover(solid, edge)));
+    const name = `${edge} ${stay ?? ""}`;
+    let found = rows.get(name);
+    if (!found) rows.set(name, (found = stay ? tiltMover(solid, edge, stay) : readMover(solid, edge)));
     return found;
   }
 
-  function start(edge: number, numbers: [number, number], editing: boolean): Session | null {
+  function start(edge: number, stay: Vec3 | null, numbers: [number, number], editing: boolean): Session | null {
     const solid = host.moverSolid();
-    const mover = solid ? read(solid, edge) : null;
+    const mover = solid ? read(solid, edge, stay) : null;
     if (!solid || !mover || "reason" in mover) return null;
     host.highlight([edge]);
+    host.pin(mover.tilt?.stay ?? null);
     return (live = { mover, solid, levels: moverLevels(mover, solid), numbers, grab: null, from: [0, 0], dragging: false, typing: false, editing, answer: null });
   }
 
-  function drag(ev: EdgeDragEvent, edge: number | null) {
+  function drag(ev: EdgeDragEvent, edge: number | null, stay: Vec3 | null) {
     if (ev.phase === "down") {
       // With the box open for one edge, another one waits.
       if (committing || edge == null || (live && edge !== live.mover.edge)) return;
-      if (!live && !start(edge, [0, 0], false)) return;
+      if (!live && !start(edge, stay, [0, 0], false)) return;
       at = { x: ev.x, y: ev.y };
       live!.grab = grabPoint(live!.mover, ray(ev));
       live!.from = [...live!.numbers];
@@ -193,7 +201,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
       const middle = (to: [number, number]) => {
         const line = moverLine(mover, solid, to);
         const half = line[line.length >> 1] ?? mover.middle;
-        const one = mover.kind === "straight" ? ([0, 1, 2].map((i) => (line[0]![i]! + line[line.length - 1]![i]!) / 2) as Vec3) : half;
+        const one = mover.tilt ? line[1]! : mover.kind === "straight" ? ([0, 1, 2].map((i) => (line[0]![i]! + line[line.length - 1]![i]!) / 2) as Vec3) : half;
         return applyPose(pose, one);
       };
       host.view()?.setAlign([middle(moverNumbers(mover, session.answer.offset)), middle(numbers)]);
@@ -226,7 +234,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
     if (session.answer) return "offset" in session.answer;
     const offset = moverOffset(session.mover, session.numbers);
     const typed = session.typing;
-    const got = await host.probe(moveEdgesOp([session.mover.edge], offset, !typed));
+    const got = await host.probe(moveEdgesOp([session.mover.edge], offset, !typed, session.mover.tilt?.stay));
     if (mine !== gen || live !== session) return false;
     if (got.ok) {
       session.answer = { offset: got.settled?.offset ?? offset, shortMm: got.settled?.shortMm ?? null };
@@ -266,7 +274,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
         return;
       }
       const { offset, shortMm } = session.answer as { offset: Vec3; shortMm: number | null };
-      const op = moveEdgesOp([session.mover.edge], offset);
+      const op = moveEdgesOp([session.mover.edge], offset, false, session.mover.tilt?.stay);
       // Dropped before the view is replaced, so that refresh does not cancel the move it is committing.
       clear();
       const node = session.editing ? await host.commitEdit(op) : await host.apply(op);
@@ -283,6 +291,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
   }
 
   function clear() {
+    host.pin(null);
     gen += 1;
     window.clearTimeout(timer);
     live = null;
@@ -339,16 +348,16 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
   }
 
   return {
-    refusal(edge) {
+    refusal(edge, stay) {
       const solid = host.moverSolid();
-      const found = solid ? read(solid, edge) : null;
+      const found = solid ? read(solid, edge, stay) : null;
       return found && "reason" in found ? found.reason : null;
     },
     drag,
     box: () => hud?.element ?? null,
-    open(edge, op) {
+    open(edge, op, stay) {
       if (live || committing) return false;
-      const session = start(edge, [0, 0], op != null);
+      const session = start(edge, stay, [0, 0], op != null);
       if (!session) return false;
       if (op) session.numbers = moverNumbers(session.mover, op.offset);
       session.typing = true;
@@ -356,11 +365,12 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
       if (spot) at = spot;
       openHud();
       set(session.numbers);
-      host.readout("Type how far the edge moves. Enter sets it, Esc cancels.");
+      host.readout(session.mover.tilt ? "Type how far this end goes. The end with the dot stays. Enter sets it, Esc cancels." : "Type how far the edge moves. Enter sets it, Esc cancels.");
       return true;
     },
     holding: () => live != null || committing,
     edge: () => live?.mover.edge ?? null,
+    stay: () => live?.mover.tilt?.stay ?? null,
     editing: () => !!live?.editing,
     cancel,
   };

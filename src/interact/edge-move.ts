@@ -50,11 +50,26 @@ export interface EdgeMover {
   follows: Follows[];
   /** The rim's middle point, where its outward direction is read. */
   middle: Vec3;
+  /** DE2d. Only one end goes. `at` and `middle` are then that end, and the numbers are how far it goes. */
+  tilt?: Tilt;
+}
+
+/** The end of an edge that stays, and how each face beside the edge turns about it. */
+export interface Tilt {
+  stay: Vec3;
+  /** From the end that stays to the one that goes, and how far that is. */
+  along: Vec3;
+  length: number;
+  /** The normal of the flat face at the end that goes, which slides on it. */
+  slides: Vec3 | null;
+  /** Each face's normal, and the way in it square to the line it turns about, towards the end that goes. */
+  turns: { face: number; out: Vec3; away: Vec3 }[];
 }
 
 /** Why an edge cannot be moved, in the words of the hover hint. */
 export type MoverRefusal = { reason: string };
 
+const NO_ENDS = "A round rim has no ends to tilt. Choose Move for it.";
 const NOT_FLAT = "This edge cannot be moved: only an edge between flat faces can, or a round rim.";
 const BESIDE_ROUND = "This edge cannot be moved yet: a face beside it runs into a round.";
 
@@ -173,6 +188,60 @@ export function readMover(solid: MoverSolid, id: number): EdgeMover | MoverRefus
   };
 }
 
+/** Below this sine, a face's side at the end that stays runs too nearly along the edge to turn on. As in the kernel. */
+const LEAST_SIDE = 0.2;
+
+/** The ends of a straight edge, as drawn. */
+export function moverEnds(solid: MoverSolid, id: number): [Vec3, Vec3] | null {
+  const edge = solid.edges.find((row) => row.id === id);
+  return edge && edge.points.length >= 6 ? [corner(edge.points, 0), corner(edge.points, edge.points.length - 3)] : null;
+}
+
+/** The edge as something to tilt about its end nearest `stay`: the other end goes, and the faces stay flat. */
+export function tiltMover(solid: MoverSolid, id: number, stay: Vec3): EdgeMover | MoverRefusal {
+  const mover = readMover(solid, id);
+  if ("reason" in mover) return mover;
+  const ends = moverEnds(solid, id);
+  if (mover.kind !== "straight" || !ends) return { reason: NO_ENDS };
+  const far = (p: Vec3) => Math.hypot(...sub(p, stay));
+  const [fixed, goes] = far(ends[0]) <= far(ends[1]) ? ends : [ends[1], ends[0]];
+  const along = normalize(sub(goes, fixed));
+  const touches = (points: ArrayLike<number>, at: Vec3) => [0, points.length - 3].some((i) => Math.hypot(...sub(corner(points, i), at)) < 0.01);
+  const turns = mover.follows.map(({ face }) => {
+    const out = normalize(solid.faces.find((row) => row.id === face)!.normal!);
+    // The face's own side at the end that stays, when it is straight and leads away from the edge.
+    let away = along;
+    for (const edge of solid.edges) {
+      if (edge.id === id || !touches(edge.points, fixed) || !facesOnEdge(solid.positions, solid.triangles, edge.points).includes(face)) continue;
+      const [a, b] = moverEnds(solid, edge.id)!;
+      const run = normalize(sub(b, a));
+      const straight = Array.from({ length: Math.floor(edge.points.length / 3) }, (_, i) => corner(edge.points, i * 3)).every((p) => Math.hypot(...cross(sub(p, a), run)) < 0.01);
+      let square = normalize(cross(out, run));
+      if (dot(square, along) < 0) square = scale(square, -1);
+      if (straight && dot(square, along) > LEAST_SIDE) away = square;
+    }
+    return { face, out, away };
+  });
+  // The one other face at the end that goes keeps its place when it is flat: the end slides on it.
+  const beside = new Set(turns.map((row) => row.face));
+  const others = new Set<number>();
+  const count = Math.min(solid.triangles.length, Math.floor(solid.positions.length / 9));
+  for (let tri = 0; tri < count; tri += 1) {
+    if (beside.has(solid.triangles[tri]!)) continue;
+    for (let i = 0; i < 9; i += 3) if (Math.hypot(...sub(corner(solid.positions, tri * 9 + i), goes)) < 0.01) others.add(solid.triangles[tri]!);
+  }
+  const end = others.size === 1 ? solid.faces.find((row) => others.has(row.id)) : undefined;
+  const normal = end?.normal && !end.surface ? normalize(end.normal) : null;
+  const slides = normal && Math.abs(dot(normal, along)) > LEAST_SIDE ? normal : null;
+  return { ...mover, at: goes, middle: goes, tilt: { stay: fixed, along, length: Math.hypot(...sub(goes, fixed)), slides, turns } };
+}
+
+/** Where the end that goes lands. */
+function landed(tilt: Tilt, goes: Vec3, offset: Vec3): Vec3 {
+  const slide = tilt.slides ? -dot(offset, tilt.slides) / dot(tilt.along, tilt.slides) : 0;
+  return add(add(goes, offset), scale(tilt.along, slide));
+}
+
 /** The offset the step takes for two numbers along the mover's directions. */
 export function moverOffset(mover: EdgeMover, [a, b]: readonly [number, number]): Vec3 {
   return add(scale(mover.axes[0], a), scale(mover.axes[1], b));
@@ -205,6 +274,14 @@ export function grabPoint(mover: EdgeMover, ray: Ray): Vec3 {
 
 /** The two numbers for the pointer now, from an edge grabbed at `grab`. Null when the view says nothing about them. */
 export function pointerNumbers(mover: EdgeMover, grab: Vec3, ray: Ray): [number, number] | null {
+  const moved = acrossNumbers(mover, grab, ray);
+  if (!moved || !mover.tilt) return moved;
+  // Between its ends a tilted edge goes only a part of the way, so its end goes farther than the pointer that holds it.
+  const part = Math.max(0.5, Math.min(1, dot(sub(grab, mover.tilt.stay), mover.tilt.along) / mover.tilt.length));
+  return [moved[0] / part, moved[1] / part];
+}
+
+function acrossNumbers(mover: EdgeMover, grab: Vec3, ray: Ray): [number, number] | null {
   const dir = normalize(ray.direction);
   // A rim moves in the plane of its axis and the grabbed point; what is outward there is outward all round.
   const here: [Vec3, Vec3] = mover.kind === "rim" ? [normalize(sub(grab, mover.at)), mover.axes[1]] : mover.axes;
@@ -265,6 +342,7 @@ export function snapNumbers(numbers: readonly [number, number], levels: readonly
 /** The faces beside the edge as they will be, as triangles: each point follows the edge by its share. */
 export function moverGhost(mover: EdgeMover, solid: MoverSolid, numbers: readonly [number, number]): Float32Array {
   const offset = moverOffset(mover, numbers);
+  if (mover.tilt) return tiltGhost(mover, mover.tilt, solid, offset);
   const share = new Map(mover.follows.map((row) => [row.face, row.share]));
   const plate = mover.kind === "rim" ? mover.follows[1]!.face : -1;
   const out: number[] = [];
@@ -290,11 +368,32 @@ export function moverGhost(mover: EdgeMover, solid: MoverSolid, numbers: readonl
   return new Float32Array(out);
 }
 
+/** Each face beside a tilted edge on its new plane, with the edge itself where it goes. */
+function tiltGhost(mover: EdgeMover, tilt: Tilt, solid: MoverSolid, offset: Vec3): Float32Array {
+  const to = sub(landed(tilt, mover.at, offset), tilt.stay);
+  const out: number[] = [];
+  const count = Math.min(solid.triangles.length, Math.floor(solid.positions.length / 9));
+  for (let tri = 0; tri < count; tri += 1) {
+    const turn = tilt.turns.find((row) => row.face === solid.triangles[tri]);
+    if (!turn) continue;
+    const slope = dot(to, turn.out) / Math.max(1e-6, dot(to, turn.away));
+    for (let i = 0; i < 9; i += 3) {
+      const p = corner(solid.positions, tri * 9 + i);
+      const arm = sub(p, tilt.stay);
+      const on = dot(arm, tilt.along);
+      if (Math.hypot(...sub(arm, scale(tilt.along, on))) < 0.01) out.push(...add(tilt.stay, scale(to, on / tilt.length)));
+      else out.push(...add(p, scale(turn.out, slope * dot(arm, turn.away))));
+    }
+  }
+  return new Float32Array(out);
+}
+
 /** The edge at its new place: a line for a straight one, the circle for a rim. */
 export function moverLine(mover: EdgeMover, solid: MoverSolid, numbers: readonly [number, number]): Vec3[] {
   const edge = solid.edges.find((row) => row.id === mover.edge);
   if (!edge) return [];
   const offset = moverOffset(mover, numbers);
+  if (mover.tilt) return [mover.tilt.stay, landed(mover.tilt, mover.at, offset)];
   return Array.from({ length: Math.floor(edge.points.length / 3) }, (_, i) => {
     const p = corner(edge.points, i * 3);
     if (mover.kind === "straight") return add(p, offset);
@@ -324,12 +423,12 @@ const far = (mover: EdgeMover, numbers: readonly [number, number]) => formatMm(M
 
 /** The live move, and where it will settle once the kernel has said so. */
 export function moveNote(mover: EdgeMover, numbers: readonly [number, number], shortMm: number | null): string {
-  const line = `Move edge ${far(mover, numbers)} mm.`;
+  const line = `${mover.tilt ? "Tilt" : "Move"} edge ${far(mover, numbers)} mm.`;
   return shortMm == null ? line : `${line} The part would break there: it settles ${formatMm(shortMm)} mm short.`;
 }
 
 /** After the step is applied. */
 export function movedNote(mover: EdgeMover, numbers: readonly [number, number], shortMm: number | null): string {
   const settled = shortMm == null ? "" : ` · settled ${formatMm(shortMm)} mm short, where the part still holds`;
-  return `Moved edge ${far(mover, numbers)} mm${settled} · Tab to edit`;
+  return `${mover.tilt ? "Tilted" : "Moved"} edge ${far(mover, numbers)} mm${settled} · Tab to edit`;
 }

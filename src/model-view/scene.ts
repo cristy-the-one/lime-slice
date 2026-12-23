@@ -126,7 +126,17 @@ export function installScene(ctx: ViewCtx): void {
   /** --- A7 model check --- outlines in model space, so a solid's pose and a mesh's pose share one draw. */
   const marks = new THREE.Group();
   ctx.marks = marks;
-  scene.add(alignLine, marks);
+  // DE2d. A round dot of one size on screen, at the end of an edge that stays.
+  const pinDot = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: ctx.accent, size: 11, sizeAttenuation: false, depthTest: false, transparent: true }));
+  pinDot.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace("void main() {", "void main() {\n  if (length(gl_PointCoord - 0.5) > 0.5) discard;");
+  };
+  ctx.pinDot = pinDot;
+  pinDot.visible = false;
+  pinDot.renderOrder = 5;
+  pinDot.frustumCulled = false;
+  pinDot.raycast = () => undefined;
+  scene.add(alignLine, marks, pinDot);
   // --- S2 sketch: grid, reference, and entities, lifted toward the camera so they clear the solid. ---
   const sketchGroup = new THREE.Group();
   ctx.sketchGroup = sketchGroup;

@@ -741,9 +741,10 @@ function readOpBody(value: unknown): SavedOp | undefined {
     case "moveEdges": {
       const edges = readEdgePickList(value.edges);
       const offset = vec(value.offset);
-      if (!edges || !offset || Math.hypot(...offset) === 0) return undefined;
+      const stay = value.stay === undefined ? undefined : vec(value.stay);
+      if (!edges || !offset || Math.hypot(...offset) === 0 || (value.stay !== undefined && (!stay || edges.length !== 1))) return undefined;
       const picked = edges.filter((edge) => !isEdgeStep(edge)) as (number | EdgeRef)[];
-      return picked.length === edges.length ? { kind: "moveEdges", edges: picked, offset } : undefined;
+      return picked.length === edges.length ? { kind: "moveEdges", edges: picked, offset, ...(stay ? { stay } : {}) } : undefined;
     }
     case "draft": {
       if (!Array.isArray(value.faces) || value.faces.length < 1 || value.faces.length > 50) return undefined;

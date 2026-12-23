@@ -17,7 +17,7 @@ import type { ViewCtx } from "./ctx";
 import { createZebraMaterial, syncZebraMaterial } from "./analysis-shaders";
 
 export function buildApi(ctx: ViewCtx): ModelView {
-  const { alignLine, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
+  const { alignLine, pinDot, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
   // --- S6. The live NURBS preview: one Zebra mesh in the open part's frame (inside `posed`), drawn by the frame loop
   // like everything else. A drag rewrites its arrays in place; a new knot layout gets a new geometry, the old one disposed.
   const nurbsMaterial = createZebraMaterial();
@@ -464,6 +464,16 @@ export function buildApi(ctx: ViewCtx): ModelView {
         alignLine.visible = true;
         canvas.dataset.align = "1";
       }
+      ctx.kick();
+    },
+    setPin(at) {
+      if (at) {
+        pinDot.geometry.setFromPoints([new THREE.Vector3(...at)]);
+        pinDot.material.color.setHex(ctx.accent);
+        canvas.dataset.pin = at.map((value) => (Math.round(value * 100) / 100 + 0).toString()).join(",");
+      } else delete canvas.dataset.pin;
+      if (!at && !pinDot.visible) return;
+      pinDot.visible = at != null;
       ctx.kick();
     },
     setPull(distance) {

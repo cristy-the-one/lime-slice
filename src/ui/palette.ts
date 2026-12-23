@@ -573,6 +573,9 @@ export function runCommand(id: string) {
     case "model-edge-move":
       withModel((model) => model.chooseEdgeDrag("move"));
       return;
+    case "model-edge-tilt":
+      withModel((model) => model.chooseEdgeDrag("tilt"));
+      return;
     case "model-edge-fillet":
       withModel((model) => model.chooseEdgeDrag("fillet"));
       return;

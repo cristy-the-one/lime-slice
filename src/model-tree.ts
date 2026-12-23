@@ -573,12 +573,15 @@ export interface MoveFacesOp {
 /**
  * DE2a (docs/plan-direct-edit.md). Edges moved by `offset`, each parallel to itself: the flat faces beside one turn about
  * their far sides, and a round rim's wall becomes a cone. For a rim the offset is read at the edge's middle. `settle`
- * takes the nearest place that works; the engine stores the step where it went, without `settle`.
+ * takes the nearest place that works; the engine stores the step where it went, without `settle`. With `stay` (DE2d) the end
+ * of the one edge nearest to that point stays and only the other goes, so the edge tilts and each face turns about its side
+ * at the end that stays.
  */
 export interface MoveEdgesOp {
   kind: "moveEdges";
   edges: (number | EdgeRef)[];
   offset: Vec3;
+  stay?: Vec3;
   settle?: true;
 }
 
@@ -1384,7 +1387,7 @@ export function opLabel(op: ModelOp, parts?: number): string {
     }
     case "moveEdges": {
       const far = n(Math.hypot(...op.offset));
-      return op.edges.length === 1 ? `Move edge ${far} mm` : `Move ${op.edges.length} edges ${far} mm`;
+      return op.stay ? `Tilt edge ${far} mm` : op.edges.length === 1 ? `Move edge ${far} mm` : `Move ${op.edges.length} edges ${far} mm`;
     }
     case "draft": {
       const walls = op.faces.length === 1 ? "1 wall" : `${op.faces.length} walls`;

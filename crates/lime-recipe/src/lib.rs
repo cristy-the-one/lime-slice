@@ -2153,6 +2153,13 @@ pub mod ops {
         Json::obj().set("kind", "moveEdges").set("edges", edges).set("offset", offset)
     }
 
+    /// The one edge `edges` names, tilted: its end nearest `stay` keeps its place and only the other goes by `offset` mm.
+    /// Each flat face beside it turns about its side at the end that stays, so it stays flat. Set `settle` as for
+    /// `move_edges`.
+    pub fn tilt_edge(edges: Json, stay: [f64; 3], offset: [f64; 3]) -> Json {
+        move_edges(edges, offset).set("stay", stay)
+    }
+
     /// A point apex section for a controlled loft (`{ apex: [x, y, z] }`).
     pub fn loft_apex(point: [f64; 3]) -> Json {
         Json::obj().set("apex", point)
@@ -11874,6 +11881,9 @@ mod animation_tests {
         let me = ops::move_edges(Json::arr(vec![Json::from(3.0)]), [0.0, 0.0, 6.0]);
         assert_eq!(me.get("kind").and_then(Json::as_str), Some("moveEdges"));
         assert_eq!(me.get("offset").and_then(Json::as_array).map(|a| a.len()), Some(3));
+        let te = ops::tilt_edge(Json::arr(vec![Json::from(3.0)]), [0.0, 30.0, 20.0], [0.0, 0.0, 3.0]);
+        assert_eq!(te.get("kind").and_then(Json::as_str), Some("moveEdges"));
+        assert_eq!(te.at("stay.1").and_then(Json::as_f64), Some(30.0));
         assert_eq!(rf.get("face").and_then(Json::as_f64), Some(5.0));
         let sf = ops::split_face(vec![Json::from(5.0)], c, Some([0.0, 0.0, -1.0]));
         assert_eq!(sf.get("kind").and_then(Json::as_str), Some("splitFace"));
