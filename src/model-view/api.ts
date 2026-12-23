@@ -299,6 +299,8 @@ export function buildApi(ctx: ViewCtx): ModelView {
       ctx.edgeHoverCb = cb;
     },
     setEdgeDrag(cursor) {
+      // The edge's cursor goes with it: over empty space or a face nothing else would put the usual one back.
+      if (cursor == null && ctx.edgeCursor != null && canvas.style.cursor === ctx.edgeCursor) canvas.style.cursor = "";
       ctx.edgeCursor = cursor;
     },
     onEdgeDrag(cb) {
