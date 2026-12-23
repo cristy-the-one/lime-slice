@@ -54,7 +54,9 @@ async function openAtOnce(page: Page, slices: unknown[]) {
 }
 
 const turn = (page: Page) => page.evaluate(() => document.querySelector<HTMLButtonElement>("#rotZ")!.click());
-const current = (page: Page) => expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
+// Without a graphics card the page can stand still for seconds while it draws a slice. What is measured here is which
+// slices are asked for, not how fast one is drawn.
+const current = (page: Page) => expect(page.locator("#export")).toHaveAttribute("data-slice", "current", { timeout: 30_000 });
 
 test("a paint stroke slices as soon as the brush is let go, and not before", async ({ page }) => {
   const slices = await mockEngine(page);
