@@ -1,5 +1,6 @@
 //! An edge moved by hand (docs/plan-direct-edit.md, DE2a): it stays parallel to itself, the flat faces beside it turn
-//! about their far sides, and nothing else moves. The wanted solids are worked out here from half-spaces and closed
+//! about their far sides, and nothing else moves. Tilted (DE2d), one end stays, and each flat face beside the edge turns
+//! about its side there. The wanted solids are worked out here from half-spaces and closed
 //! forms, without the kernel. `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
 
 use std::f64::consts::PI;
@@ -124,6 +125,10 @@ fn move_edge(edge: usize, offset: V3) -> Value {
 
 fn settle_edge(edge: usize, offset: V3) -> Value {
     json!({ "kind": "moveEdges", "edges": [edge], "offset": offset, "settle": true })
+}
+
+fn tilt_edge(edge: usize, stay: V3, offset: V3) -> Value {
+    json!({ "kind": "moveEdges", "edges": [edge], "offset": offset, "stay": stay })
 }
 
 /// A solid with flat faces, three at each corner: the faces' planes `normal . p = level`, and round each face, seen from
@@ -260,7 +265,8 @@ impl Flat {
             for k in 0..count {
                 let (a, b) = (ring[k], ring[(k + 1) % count]);
                 let run = plus(b, a, -1.0);
-                if dot(run, run).sqrt() < 0.05 {
+                // An edge of exactly 0.05 mm is let through, here as in the kernel.
+                if dot(run, run).sqrt() < 0.05 - 1e-9 {
                     return false;
                 }
                 for m in k + 2..count {
@@ -331,6 +337,50 @@ impl Flat {
             }
             let turned = unit(plus(normal.map(|x| x * run), into, dot(by, normal)));
             out.planes[face] = (turned, dot(turned, plus(from, into, reach)));
+        }
+        out.sound().then_some(out)
+    }
+
+    /// The edge's far corner moved by `by` while `stays` keeps its place: each of its faces turns about its side at that
+    /// corner, and the corner that goes slides on the third face it has. `None` where that is no sound solid.
+    fn tilted(
+        &self,
+        (i, j, a, b): (usize, usize, usize, usize),
+        stays: usize,
+        by: V3,
+    ) -> Option<Self> {
+        let goes = if stays == a { b } else { a };
+        let third = |corner: usize| {
+            self.corners[corner]
+                .into_iter()
+                .find(|&f| f != i && f != j)
+                .expect("three faces")
+        };
+        let from = self.at(stays);
+        let along = unit(plus(self.at(goes), from, -1.0));
+        let mut to = plus(self.at(goes), by, 1.0);
+        let (end, level) = self.planes[third(goes)];
+        if dot(end, along).abs() > 0.2 {
+            to = plus(to, along, (level - dot(end, to)) / dot(end, along));
+        }
+        let arm = plus(to, from, -1.0);
+        let mut out = self.clone();
+        for face in [i, j] {
+            let normal = self.planes[face].0;
+            let side = unit(cross(normal, self.planes[third(stays)].0));
+            let mut away = cross(normal, side);
+            if dot(away, along) < 0.0 {
+                away = away.map(|x| -x);
+            }
+            if dot(away, along) <= 0.2 {
+                away = along;
+            }
+            let run = dot(arm, away);
+            if run < 0.05 {
+                return None;
+            }
+            let turned = unit(plus(normal.map(|x| x * run), away, -dot(arm, normal)));
+            out.planes[face] = (turned, dot(turned, from));
         }
         out.sound().then_some(out)
     }
@@ -430,20 +480,28 @@ fn survives_step(key: &str, node: u32, reply: &Value) {
     near(read, volume(reply), "after STEP");
 }
 
-/// The proof the plan asks for: 200 moves of random edges of ten parts. Each one either gives exactly the solid worked
-/// out here, or is refused where that solid would break; and then the edge settles, about as near as it can.
-#[test]
-fn two_hundred_random_moves_are_exact_or_settle() {
-    let mut dice = Dice(20_261_223);
+/// An edge of a `Flat`: its two faces and its two corners.
+type Edge = (usize, usize, usize, usize);
+
+/// The proof the plan asks for: 200 moves of random edges of ten parts, by `step`. Each one either gives exactly the
+/// solid worked out by `want`, or is refused where that solid would break; and then the edge settles, about as near as it
+/// can: `slack` times the distance to the nearest place more at the most, or 0.2 mm. How many were exact, and how many
+/// settled. `None` without a kernel.
+fn random_moves(
+    name: &str,
+    seed: u64,
+    slack: f64,
+    want_of: impl Fn(&Flat, Edge, u32, V3) -> Option<Flat>,
+    step: impl Fn(&Flat, Edge, u32, usize, V3) -> Value,
+) -> Option<(u32, u32)> {
+    let mut dice = Dice(seed);
     let (mut good, mut settled) = (0, 0);
     for (p, cuts) in CUTS.iter().enumerate() {
-        let key = format!("part{p}");
-        let Some((reply, solid, tip)) = part(&key, cuts) else {
-            return;
-        };
+        let key = format!("{name}{p}");
+        let (reply, solid, tip) = part(&key, cuts)?;
         let rows = edges(&reply);
         for go in 0..20u32 {
-            let what = format!("part {p}, move {go}");
+            let what = format!("{name} {p}, move {go}");
             let list = solid.edges();
             let one = list[(dice.roll(0.0, list.len() as f64) as usize).min(list.len() - 1)];
             let middle = plus(solid.at(one.2).map(|x| x * 0.5), solid.at(one.3), 0.5);
@@ -458,18 +516,19 @@ fn two_hundred_random_moves_are_exact_or_settle() {
             let raw = [0; 3].map(|_| dice.roll(-12.0, 12.0));
             let by = plus(raw, along, -dot(raw, along));
             let node = tip + 1 + go;
-            let got = apply(&key, tip, node, &move_edge(index, by));
-            if let Some(want) = solid.moved(one, by) {
+            let got = apply(&key, tip, node, &step(&solid, one, go, index, by));
+            if let Some(want) = want_of(&solid, one, go, by) {
                 near(volume(&got), want.volume(), &what);
                 survives_step(&key, node, &got);
                 good += 1;
                 continue;
             }
             assert!(refusal(&got) == BREAKS, "{what}: {got}");
-            let there = made(&key, tip, node, &settle_edge(index, by));
+            let mut settling = step(&solid, one, go, index, by);
+            settling["settle"] = json!(true);
+            let there = made(&key, tip, node, &settling);
             let at = offset(&there);
-            let want = solid
-                .moved(one, at)
+            let want = want_of(&solid, one, go, at)
                 .unwrap_or_else(|| panic!("{what}: settled at a broken place {at:?}"));
             near(volume(&there), want.volume(), &what);
             survives_step(&key, node, &there);
@@ -489,14 +548,14 @@ fn two_hundred_random_moves_are_exact_or_settle() {
                 for y in -120..=120 {
                     let spot = plus(u.map(|k| k * f64::from(x) * 0.2), v, f64::from(y) * 0.2);
                     let far = length(plus(by, spot, -1.0));
-                    if far < best.0 && solid.moved(one, spot).is_some() {
+                    if far < best.0 && want_of(&solid, one, go, spot).is_some() {
                         best = (far, spot);
                     }
                 }
             }
             let short = length(plus(by, at, -1.0));
-            if short > best.0 + 0.2 {
-                let nearer = apply(&key, tip, 500 + go, &move_edge(index, best.1));
+            if short > best.0 + (slack * best.0).max(0.2) {
+                let nearer = apply(&key, tip, 500 + go, &step(&solid, one, go, index, best.1));
                 assert!(
                     refusal(&nearer) == BREAKS,
                     "{what}: settled {short:.2} mm short, {:.2} was possible",
@@ -506,7 +565,159 @@ fn two_hundred_random_moves_are_exact_or_settle() {
             settled += 1;
         }
     }
-    assert_eq!((good, settled), (167, 33));
+    Some((good, settled))
+}
+
+#[test]
+fn two_hundred_random_moves_are_exact_or_settle() {
+    let run = random_moves(
+        "part",
+        20_261_223,
+        0.0,
+        |solid, one, _, by| solid.moved(one, by),
+        |_, _, _, index, by| move_edge(index, by),
+    );
+    assert!(run.is_none_or(|counts| counts == (167, 33)), "{run:?}");
+}
+
+/// The same for an edge that tilts, about one end and about the other in turn. The places that work are odder patches
+/// than for a move, and twice in these 200 the search stops 0.3 mm short of the best, for a pointer 9 and 14 mm too far.
+#[test]
+fn two_hundred_random_tilts_are_exact_or_settle() {
+    let stays = |one: Edge, go: u32| if go % 2 == 0 { one.2 } else { one.3 };
+    let run = random_moves(
+        "tilt",
+        20_261_224,
+        0.04,
+        |solid, one, go, by| solid.tilted(one, stays(one, go), by),
+        |solid, one, go, index, by| tilt_edge(index, solid.at(stays(one, go)), by),
+    );
+    assert!(run.is_none_or(|counts| counts == (142, 58)), "{run:?}");
+}
+
+#[test]
+fn one_end_goes_and_the_other_stays() {
+    let Some(opened) = open("lean", [40.0, 30.0, 20.0]) else {
+        return;
+    };
+    let block = 40.0 * 30.0 * 20.0;
+    // The far top edge, along x at y = 30, z = 20. Its end at x = 0 stays.
+    let far = edge(&opened, |p| {
+        (p[1] - 30.0).abs() < 1e-3 && (p[2] - 20.0).abs() < 1e-3
+    });
+    let stay = [0.0, 30.0, 20.0];
+    let up = made("lean", 0, 1, &tilt_edge(far, stay, [0.0, 0.0, 3.0]));
+    near(
+        volume(&up),
+        block + 40.0 * 30.0 * 1.5,
+        "one end 3 mm up: the top slopes along the edge",
+    );
+    assert_eq!(
+        up["op"]["stay"],
+        json!(stay),
+        "the step keeps the end that stays: {up}"
+    );
+    survives_step("lean", 1, &up);
+    let out = made("lean", 0, 2, &tilt_edge(far, stay, [0.0, 3.0, 0.0]));
+    near(
+        volume(&out),
+        block + 40.0 * 20.0 * 1.5,
+        "one end 3 mm out: the wall swings, the top stays",
+    );
+
+    // Every corner is where it should be: the ends at x = 0 stay, and at x = 40 the whole side of the top is 3 mm up.
+    let corners: Vec<V3> = edges(&up).into_iter().flatten().collect();
+    for want in [
+        [0.0, 30.0, 20.0],
+        [0.0, 0.0, 20.0],
+        [40.0, 30.0, 23.0],
+        [40.0, 0.0, 23.0],
+    ] {
+        assert!(
+            corners.iter().any(|p| length(plus(*p, want, -1.0)) < 1e-4),
+            "a corner at {want:?}"
+        );
+    }
+
+    // The other end after it, by the same: the top is level again, 3 mm higher.
+    let tipped = edge(&up, |p| {
+        (p[1] - 30.0).abs() < 1e-3 && (p[2] - 20.0 - p[0] * 3.0 / 40.0).abs() < 1e-3
+    });
+    let level = made(
+        "lean",
+        1,
+        3,
+        &tilt_edge(tipped, [40.0, 30.0, 23.0], [0.0, 0.0, 3.0]),
+    );
+    near(
+        volume(&level),
+        40.0 * 30.0 * 23.0,
+        "both ends, one after the other",
+    );
+
+    // The point only names an end: the nearest one stays.
+    let rough = made(
+        "lean",
+        0,
+        4,
+        &tilt_edge(far, [15.0, 28.0, 25.0], [0.0, 0.0, 3.0]),
+    );
+    near(volume(&rough), volume(&up), "a point nearer that end");
+
+    // A hole through the top that slopes stays round and gets longer by the rise at its middle.
+    let drilled = made("lean", 0, 5, &hole([20.0, 15.0], 4.0, 20.0, true));
+    let far = edge(&drilled, |p| {
+        (p[1] - 30.0).abs() < 1e-3 && (p[2] - 20.0).abs() < 1e-3
+    });
+    let sloped = made("lean", 5, 6, &tilt_edge(far, stay, [0.0, 0.0, 3.0]));
+    near(
+        volume(&sloped),
+        block + 1800.0 - PI * 16.0 * 21.5,
+        "a hole through it",
+    );
+}
+
+#[test]
+fn what_cannot_tilt_says_why() {
+    let Some(opened) = open("stiff", [40.0, 30.0, 20.0]) else {
+        return;
+    };
+    let top = ridge(&opened, 40.0, 20.0);
+    let side = ridge(&opened, 0.0, 20.0);
+    let mut two = tilt_edge(top, [40.0, 0.0, 20.0], [0.0, 0.0, 3.0]);
+    two["edges"] = json!([top, side]);
+    assert_eq!(
+        refusal(&apply("stiff", 0, 1, &two)),
+        "Tilt one edge at a time."
+    );
+    let drilled = made("stiff", 0, 2, &hole([20.0, 15.0], 4.0, 20.0, true));
+    let round = rim(&drilled, [20.0, 15.0], 20.0, 4.0);
+    assert_eq!(
+        refusal(&apply(
+            "stiff",
+            2,
+            3,
+            &tilt_edge(round, [24.0, 15.0, 20.0], [0.0, 0.0, 3.0])
+        )),
+        "A round rim has no ends. Only a straight edge between two flat faces can be tilted."
+    );
+    let past = apply(
+        "stiff",
+        0,
+        4,
+        &tilt_edge(top, [40.0, 0.0, 20.0], [0.0, 0.0, -30.0]),
+    );
+    assert!(refusal(&past) == BREAKS, "{past}");
+    let along = apply(
+        "stiff",
+        0,
+        4,
+        &tilt_edge(top, [40.0, 0.0, 20.0], [0.0, 9.0, 0.0]),
+    );
+    assert_eq!(
+        refusal(&along),
+        "An edge move needs an offset across the edge."
+    );
 }
 
 /// The offset a step is stored with.

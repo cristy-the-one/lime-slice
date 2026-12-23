@@ -2,6 +2,8 @@
 // The edge stays parallel to itself. Each flat face beside it turns about the line through its far side that runs along
 // the edge, until it holds the edge at its new place. A round rim splits its offset: along the axis the flat face moves,
 // and outward the round wall becomes a cone about its other end. Both are drafts, which Open CASCADE builds exactly.
+// Tilted (DE2d), one end of the edge stays and the other goes: each flat face beside it turns about its side at the end
+// that stays, so it stays flat, and its far side goes with it.
 // A place where the solid breaks is refused, or the edge settles at the nearest place that works.
 
 #include "kernel.h"
@@ -14,8 +16,10 @@
 #include <Draft_Modification.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <Standard_Failure.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cone.hxx>
 #include <gp_Cylinder.hxx>
@@ -51,8 +55,30 @@ const char* kBesideRound = "A face beside this edge runs into a round. Change th
 const char* kShareFace = "Two of these edges are on one face. Move them one at a time.";
 const char* kNotParallel = "Edges that move together must be straight and parallel. Move these one at a time.";
 const char* kNoOffset = "An edge move needs an offset across the edge.";
+const char* kTiltOne = "Tilt one edge at a time.";
+const char* kTiltRim = "A round rim has no ends. Only a straight edge between two flat faces can be tilted.";
 const char* kBreaks = "This edge cannot go there: the part would break or cross itself.";
 const char* kNowhere = "This edge has nowhere to go that way: the part would break or cross itself.";
+
+/// The end of an edge that stays while the other is moved.
+struct Tilt {
+    gp_Pnt stays;
+    gp_Pnt goes;
+    /// From the end that stays to the other.
+    gp_Dir along;
+    /// The flat face at the end that goes. That end slides on it, so the face keeps its place.
+    std::optional<gp_Pln> slides;
+
+    /// Where the end that goes lands. Only the part of `offset` across the edge is asked for.
+    gp_Pnt landed(const gp_Vec& offset) const {
+        const gp_Pnt to = goes.Translated(offset);
+        if (!slides) {
+            return to;
+        }
+        const gp_Vec normal(slides->Axis().Direction());
+        return to.Translated(gp_Vec(along) * (gp_Vec(to, slides->Location()).Dot(normal) / gp_Vec(along).Dot(normal)));
+    }
+};
 
 /// A flat face beside a moved edge. It turns about the line `reach` into the face, which stays.
 struct Side {
@@ -64,6 +90,9 @@ struct Side {
     gp_Dir out;
     gp_Dir in;
     double reach = 0.0;
+    /// Tilted: the face turns about a line through the end that stays, and this is square to that line in the face,
+    /// towards the end that goes.
+    gp_Dir away;
 };
 
 /// A round rim: the flat face it bounds, and the cylinder or cone below or above that.
@@ -85,6 +114,7 @@ struct Rim {
 struct Move {
     std::vector<Side> sides;
     std::optional<Rim> rim;
+    std::optional<Tilt> tilt;
     /// The plane square to the edge. For a rim: outward at the edge's middle, and out through the flat face.
     gp_Vec u;
     gp_Vec v;
@@ -287,6 +317,74 @@ std::string read_move(const TopoDS_Shape& solid, const std::vector<TopoDS_Edge>&
     return {};
 }
 
+/// Below this sine of the angle between them, a face's side at the end that stays runs too nearly along the edge to turn on.
+constexpr double kLeastSide = 0.2;
+
+/// Reads which end of the one `edge` stays, the nearest to `stay`, and what each face turns about there. Empty, or why it
+/// cannot be tilted.
+std::string read_tilt(const TopoDS_Shape& solid, const TopoDS_Edge& edge, const gp_Pnt& stay, Move& move) {
+    if (move.rim) {
+        return kTiltRim;
+    }
+    TopoDS_Vertex fixed;
+    TopoDS_Vertex other;
+    TopExp::Vertices(edge, fixed, other);
+    if (fixed.IsNull() || other.IsNull()) {
+        return kNotMovable;
+    }
+    if (BRep_Tool::Pnt(other).Distance(stay) < BRep_Tool::Pnt(fixed).Distance(stay)) {
+        std::swap(fixed, other);
+    }
+    Tilt tilt;
+    tilt.stays = BRep_Tool::Pnt(fixed);
+    tilt.goes = BRep_Tool::Pnt(other);
+    tilt.along = gp_Dir(gp_Vec(tilt.stays, tilt.goes));
+    int at_end = 0;
+    for (TopExp_Explorer face(solid, TopAbs_FACE); face.More(); face.Next()) {
+        const bool beside = std::any_of(move.sides.begin(), move.sides.end(), [&](const Side& side) { return side.face.IsSame(face.Current()); });
+        bool touches = false;
+        for (TopExp_Explorer corner(face.Current(), TopAbs_VERTEX); corner.More() && !beside && !touches; corner.Next()) {
+            touches = corner.Current().IsSame(other);
+        }
+        if (!touches) {
+            continue;
+        }
+        at_end += 1;
+        const BRepAdaptor_Surface form(TopoDS::Face(face.Current()));
+        if (form.GetType() == GeomAbs_Plane && std::abs(form.Plane().Axis().Direction().Dot(tilt.along)) > kLeastSide) {
+            tilt.slides = form.Plane();
+        }
+    }
+    if (at_end != 1) {
+        tilt.slides.reset();
+    }
+    for (Side& side : move.sides) {
+        side.away = tilt.along;
+        for (TopExp_Explorer exp(side.face, TopAbs_EDGE); exp.More(); exp.Next()) {
+            const TopoDS_Edge next = TopoDS::Edge(exp.Current());
+            TopoDS_Vertex a;
+            TopoDS_Vertex b;
+            TopExp::Vertices(next, a, b);
+            if (next.IsSame(edge) || BRep_Tool::Degenerated(next) || (!a.IsSame(fixed) && !b.IsSame(fixed))) {
+                continue;
+            }
+            const BRepAdaptor_Curve curve(next);
+            if (curve.GetType() != GeomAbs_Line) {
+                continue;
+            }
+            gp_Dir square = side.out.Crossed(curve.Line().Direction());
+            if (square.Dot(tilt.along) < 0.0) {
+                square.Reverse();
+            }
+            if (square.Dot(tilt.along) > kLeastSide) {
+                side.away = square;
+            }
+        }
+    }
+    move.tilt = tilt;
+    return {};
+}
+
 double shortest_edge(const TopoDS_Shape& solid) {
     double least = 1.0e100;
     for (TopExp_Explorer exp(solid, TopAbs_EDGE); exp.More(); exp.Next()) {
@@ -395,7 +493,7 @@ public:
             LIME_CATCH_FAULTS;
             Wanted wanted;
             const gp_Vec offset = move_.u * a + move_.v * b;
-            const TopoDS_Shape out = move_.rim ? rim_at(*move_.rim, a, b, wanted) : sides_at(offset, wanted);
+            const TopoDS_Shape out = move_.rim ? rim_at(*move_.rim, a, b, wanted) : move_.tilt ? tilted_at(*move_.tilt, offset, wanted) : sides_at(offset, wanted);
             if (out.IsNull() || !has_solid(out)) {
                 return {};
             }
@@ -428,6 +526,27 @@ private:
             wanted.planes.emplace_back(hinge, gp_Dir(gp_Vec(side.out) * run - gp_Vec(pull) * rise));
             // A positive draft takes material off the side it is pulled to.
             if (!draft.turn(side.face, pull, -std::atan2(rise, run), gp_Pln(hinge, pull))) {
+                return {};
+            }
+        }
+        draft.Build();
+        return draft.IsDone() ? draft.Shape() : TopoDS_Shape();
+    }
+
+    TopoDS_Shape tilted_at(const Tilt& tilt, const gp_Vec& offset, Wanted& wanted) const {
+        Drafts draft(solid_);
+        const gp_Vec to(tilt.stays, tilt.landed(offset));
+        for (const Side& side : move_.sides) {
+            const double rise = to.Dot(gp_Vec(side.out));
+            const double run = to.Dot(gp_Vec(side.away));
+            if (run < kLeastEdge) {
+                return {};
+            }
+            if (std::abs(rise) <= 1.0e-9) {
+                continue;
+            }
+            wanted.planes.emplace_back(tilt.stays, gp_Dir(gp_Vec(side.out) * run - gp_Vec(side.away) * rise));
+            if (!draft.turn(side.face, side.away, -std::atan2(rise, run), gp_Pln(tilt.stays, side.away))) {
                 return {};
             }
         }
@@ -572,6 +691,7 @@ TopoDS_Shape build_move_edges(
     const TopoDS_Shape& current,
     const std::vector<TopoDS_Edge>& edges,
     const gp_Vec& offset,
+    const gp_Pnt* stay,
     bool may_settle,
     gp_Vec& placed,
     bool& nearest,
@@ -589,7 +709,14 @@ TopoDS_Shape build_move_edges(
     }
     const TopoDS_Shape solid = as_solid(current);
     Move move;
+    if (stay != nullptr && edges.size() != 1) {
+        error = kTiltOne;
+        return {};
+    }
     error = read_move(solid, edges, move);
+    if (error.empty() && stay != nullptr) {
+        error = read_tilt(solid, edges.front(), *stay, move);
+    }
     if (!error.empty()) {
         return {};
     }

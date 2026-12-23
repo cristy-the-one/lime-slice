@@ -985,13 +985,15 @@ TopoDS_Shape build_move_faces(
     std::string& error,
     bool& slid);
 /// DE2a: `edges` moved by `offset`, each parallel to itself; every flat face beside one turns about its far side, and a
-/// round rim's wall becomes a cone (move_edge.cpp). Only the part of the offset across the edge counts. Where the part
+/// round rim's wall becomes a cone (move_edge.cpp). Only the part of the offset across the edge counts. With `stay`, the
+/// end of the one edge nearest to it stays and only the other goes, so the edge tilts. Where the part
 /// would break, `may_settle` takes the nearest place that works. `placed` is the offset used, or, when it is refused and
 /// `nearest` is set, that place.
 TopoDS_Shape build_move_edges(
     const TopoDS_Shape& current,
     const std::vector<TopoDS_Edge>& edges,
     const gp_Vec& offset,
+    const gp_Pnt* stay,
     bool may_settle,
     gp_Vec& placed,
     bool& nearest,

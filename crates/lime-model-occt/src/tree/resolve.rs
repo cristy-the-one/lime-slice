@@ -281,9 +281,12 @@ pub(super) fn resolve(from: &mut Shape, op: &Op, steps: &Steps) -> Result<Resolv
             up_to,
         } => resolve_face_extrude(from, *face, *distance, *draft_deg, *up_to),
         Op::MoveFaces { faces } => resolve_move_faces(from, faces),
-        Op::MoveEdges { edges, offset, settle } => {
+        Op::MoveEdges { edges, offset, stay, settle } => {
             if !offset.iter().all(|value| value.is_finite()) {
                 return Err("An edge move needs an offset of three numbers, in millimetres.".into());
+            }
+            if stay.is_some_and(|end| !end.iter().all(|value| value.is_finite())) {
+                return Err("The end that stays needs three numbers, in millimetres.".into());
             }
             if edges.iter().any(|pick| matches!(pick, EdgePick::Step(_))) {
                 return Err("An edge move needs its edges picked one by one.".into());
@@ -293,6 +296,7 @@ pub(super) fn resolve(from: &mut Shape, op: &Op, steps: &Steps) -> Result<Resolv
                 op: Op::MoveEdges {
                     edges,
                     offset: *offset,
+                    stay: *stay,
                     settle: *settle,
                 },
                 picks,
