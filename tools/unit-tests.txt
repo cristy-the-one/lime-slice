@@ -375,6 +375,7 @@ src/model-grab.test.ts
 src/measure-points.test.ts
 src/measure-feature.test.ts
 src/orbit-glide.test.ts
+src/turn-point.test.ts
 src/modeling/measured-fits.test.ts
 mcp/measured-fits.test.ts # os
 src/modeling/profile-shift.test.ts

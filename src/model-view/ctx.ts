@@ -20,6 +20,7 @@ import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { PrimitiveSpec } from "../model-primitive";
 import type { RotationGizmo } from "../rotation-gizmo";
 import type { ThemeColors } from "../theme";
+import type { TurnPoint } from "../turn-point";
 import type { ViewHelper } from "three/addons/helpers/ViewHelper.js";
 import type { Workplane } from "../workplane";
 
@@ -30,6 +31,7 @@ export interface ViewCtx {
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   glide: (now: number) => boolean;
+  turnPoint: TurnPoint;
   viewHelper: ViewHelper;
   colors: ThemeColors;
   bedRef: BedReference;

@@ -311,6 +311,24 @@ select option, select optgroup { background: var(--surface-1); color: var(--text
 /* Empty preview and an in-progress slice. The bed stays visible, only blurred. */
 #pane3d.is-pending #view3d { filter: blur(6px); }
 
+/* The spot a 3D view turns around (turn-point.ts). It fades once the view is let go. */
+.turn-mark {
+  position: absolute;
+  z-index: 1;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--on-stage);
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.6px);
+  box-shadow: 0 0 0 1.5px var(--stage), inset 0 0 0 1.5px var(--stage);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms var(--ease);
+}
+.turn-mark.is-on { opacity: 1; transition-duration: 60ms; }
+
 .vslider { position: relative; z-index: 2; display: grid; grid-template-rows: auto auto 1fr auto auto; padding: var(--space-2) var(--space-1); min-width: 0; }
 /* Small controls that sit on the dark stage in both themes. */
 .layer-step, .flat-tool {

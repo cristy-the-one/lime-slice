@@ -5,6 +5,7 @@
  * test, tells them apart.
  */
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import type { TurnStart } from "./turn-point.ts";
 import { wheelKind } from "./ui/flat-view.ts";
 
 /** OrbitControls' own turn, the one a drag uses, so damping and the polar limits apply. */
@@ -29,7 +30,8 @@ export function mountTrackpadOrbit(canvas: HTMLElement, controls: OrbitControls)
     ev.preventDefault();
     ev.stopImmediatePropagation();
     const turn = trackpadTurn(ev.deltaX, ev.deltaY, canvas.clientHeight, controls.rotateSpeed);
-    controls.dispatchEvent({ type: "start" });
+    const start: { type: "start" } & TurnStart = { type: "start", turns: true };
+    controls.dispatchEvent(start);
     turning._rotateLeft(turn.left);
     turning._rotateUp(turn.up);
     controls.update();

@@ -282,6 +282,9 @@ export const COMMANDS: CommandSpec[] = [
 
 /** Gestures the sheet lists beside the keys. The pointer code lives in the views. `stages` is where the sheet shows the row. */
 export const MOUSE_HINTS: { gesture: string; label: string; stages: readonly string[] }[] = [
+  { gesture: "Drag the view", label: "Turn it around the spot you press on. Beside the part, it turns around the last spot.", stages: ["Model", "Pose", "Prepare", "Preview"] },
+  { gesture: "Middle-drag", label: "Turn the view, also over a face, a brush or a tool that takes the left button", stages: ["Model", "Pose", "Prepare", "Preview"] },
+  { gesture: "Wheel", label: "Zoom at the pointer", stages: ["Model", "Pose", "Prepare", "Preview"] },
   { gesture: "Shift+click", label: "Model: add or remove a face or edge", stages: ["Model"] },
   // --- P1 ---
   { gesture: "Drag a face", label: "Push or pull. Alt adds or cuts on that face only.", stages: ["Model"] },
