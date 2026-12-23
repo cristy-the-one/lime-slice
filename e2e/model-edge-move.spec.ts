@@ -183,6 +183,18 @@ test("the dot changes ends where the pointer passes the middle of the edge", asy
   expect(from.x).toBeGreaterThan(0);
 });
 
+test("the edge's cursor goes when the pointer leaves the edge", async ({ page }) => {
+  await openBox(page);
+  const at = await onFarEdge(page);
+  const frame = (await canvas(page).boundingBox())!;
+  for (const [name, x, y] of [["empty space", frame.x + frame.width - 40, frame.y + frame.height / 2], ["the face beside it", at.x, at.y + 60]] as const) {
+    await page.mouse.move(at.x, at.y);
+    await expect.poll(() => cursor(page)).toBe("move");
+    await page.mouse.move(x, y);
+    await expect.poll(() => cursor(page), name).not.toBe("move");
+  }
+});
+
 test("past the limit the drag says where it settles, and the release applies that place", async ({ page }) => {
   const { applied } = await openBox(page, (op) => (op.kind === "moveEdges" ? { ok: true, settled: { offset: [0, 0, 2.5], shortMm: 3.25 } } : { ok: true }));
   const at = await onFarEdge(page);
