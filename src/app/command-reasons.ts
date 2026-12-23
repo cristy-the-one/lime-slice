@@ -42,6 +42,13 @@ export function setLoopFacts(next: LoopFacts): void {
   loopFacts = next;
 }
 
+/** Why Move edge cannot run on what is picked. Model hands this over once it is loaded. */
+let moveEdgeWhy: () => string | null = () => "Pick an edge to move.";
+
+export function setMoveEdgeReason(why: () => string | null): void {
+  moveEdgeWhy = why;
+}
+
 /** Why Turn cannot run on the selected part, published by Pose. */
 export interface TurnFacts {
   reason: string | null;
@@ -222,6 +229,8 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "model") return "Print transition is in Model.";
       if (!printTransitionSolid()) return "Open a solid to add a print transition.";
       return null;
+    case "model-move-edge":
+      return state.stage === "model" ? moveEdgeWhy() : "Move edge is in Model.";
     case "model-view":
       return state.stage === "model" ? null : "View is in Model.";
     case "model-open-mesh":

@@ -1835,7 +1835,8 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
   border-color: var(--accent);
   background: var(--surface-2);
 }
-.interact-hud-sep { color: var(--text-dim); }
+.interact-hud-sep, .interact-hud-name { color: var(--text-dim); }
+.interact-hud-name { margin-right: 3px; }
 .interact-hud-unit, .interact-hud .expr-mark {
   position: absolute;
   top: 50%;

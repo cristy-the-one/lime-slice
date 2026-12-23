@@ -81,9 +81,15 @@ export interface ViewCtx {
   hover: ModelPick | null;
   edgeHoverOn: boolean;
   edgeLit: number | null;
-  edgeHoverCb: (edge: number | null, at: { x: number; y: number; } | null) => void;
+  edgeHoverCb: (edge: number | null, at: { x: number; y: number; } | null, onLine?: boolean) => void;
   edgeKnobPart: HandlePart | null;
-  edgeDrag: { pointerId: number; } | null;
+  /** A drag of the lit edge: its knob rounds it, and `body`, the line itself, moves it. */
+  edgeDrag: { pointerId: number; body: boolean; } | null;
+  /** The lit edge can be moved by its line (`setEdgeMovable`). */
+  edgeMovable: boolean;
+  edgeMoveCb: (ev: EdgeKnobEvent) => void;
+  /** The pointer is on the lit edge's line itself, which moves it. */
+  onEdgeBody: (ev: PointerEvent) => boolean;
   edgeKnobCb: (ev: EdgeKnobEvent) => void;
   ghost: ModelGhost | null;
   datumPlane: Workplane | null;
@@ -209,7 +215,7 @@ export interface ViewCtx {
   faceEvent: (phase: FacePointer["phase"], ev: PointerEvent, hit: FaceHit | null) => FacePointer;
   beginFace: (ev: PointerEvent, onArrow?: boolean) => boolean;
   finishFace: (ev: PointerEvent) => void;
-  pickEdge: (ev: PointerEvent) => ModelPick | null;
+  pickEdge: (ev: PointerEvent, reach?: number) => ModelPick | null;
   pickAt: (ev: PointerEvent) => ModelPick | null;
   sectionArrowLength: number;
   sectionHit: (x: number, y: number) => boolean;

@@ -312,6 +312,12 @@ export function buildApi(ctx: ViewCtx): ModelView {
     onEdgeKnob(cb) {
       ctx.edgeKnobCb = cb;
     },
+    setEdgeMovable(on) {
+      ctx.edgeMovable = on;
+    },
+    onEdgeMove(cb) {
+      ctx.edgeMoveCb = cb;
+    },
     pointerRay(x, y) {
       camera.updateMatrixWorld();
       const ray = ctx.rayAt(x, y);

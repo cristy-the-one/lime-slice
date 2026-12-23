@@ -168,6 +168,7 @@ src/model-drag.test.ts
 src/handle-emphasis.test.ts
 src/interact/interact.test.ts
 src/interact/edge-drag.test.ts
+src/interact/edge-move.test.ts
 src/section-plane.test.ts
 src/ui/brush-radius.test.ts
 src/mesh-shells.test.ts

@@ -98,8 +98,8 @@ function indexEdges({ count, xy }: ScreenEdges): Grid {
   return { heads, next };
 }
 
-/** The edge of the segment nearest the pointer within `reach` pixels, the first listed of equals; null when none is. */
-export function nearestEdge(held: ScreenEdges, px: number, py: number, reach: number): number | null {
+/** The edge of the segment nearest the pointer within `reach` pixels, the first listed of equals; null when none is. Edges in `skip` are passed over. */
+export function nearestEdge(held: ScreenEdges, px: number, py: number, reach: number, skip: ReadonlySet<number> | null = null): number | null {
   const { xy, edge, count } = held;
   // A segment whose box is over a pixel further than `reach` cannot be within it: most are, and skip the distance.
   const far = reach + 1;
@@ -111,6 +111,7 @@ export function nearestEdge(held: ScreenEdges, px: number, py: number, reach: nu
     if (ax < bx ? px < ax - far || px > bx + far : px < bx - far || px > ax + far) return;
     if (ay < by ? py < ay - far || py > by + far : py < by - far || py > ay + far) return;
     const distance = segmentDistance(px, py, ax, ay, bx, by);
+    if (skip?.has(edge[s]!)) return;
     if (distance <= reach && (distance < bestDistance || (distance === bestDistance && s < best))) {
       best = s;
       bestDistance = distance;

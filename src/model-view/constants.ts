@@ -11,6 +11,8 @@ export const BLEND_GHOST_STEP_MM = 0.05;
 export const PULL_HANDLE_ID = "pull";
 
 export const EDGE_PX = 16;
+/** A press this close to a lit edge, in pixels, moves the edge. Farther off it still pushes the face, and the edge only offers its knob. */
+export const EDGE_BODY_PX = 7;
 /** On-screen length of one handle unit, the same unit Prepare's arrows use. A docked arrow is about this long. */
 export const HANDLE_PX = ARROW_UNIT_PX;
 export const IDLE_EDGE = 0x8d9780;

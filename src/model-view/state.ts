@@ -47,6 +47,8 @@ export function installState(ctx: ViewCtx): void {
   ctx.edgeKnobPart = null;
   ctx.edgeDrag = null;
   ctx.edgeKnobCb = () => {};
+  ctx.edgeMovable = false;
+  ctx.edgeMoveCb = () => {};
   ctx.ghost = null;
   ctx.datumPlane = null;
   const datumLines: LineMaterial[] = [];

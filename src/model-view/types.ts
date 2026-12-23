@@ -224,10 +224,14 @@ export interface ModelView {
    * A tool's own handles are left alone: this is the idle push/pull knob, not a panel field.
    */
   setEdgeHover(on: boolean): void;
-  onEdgeHover(cb: (edge: number | null, at: { x: number; y: number } | null) => void): void;
+  /** `onLine`: the pointer is on the edge's own line, where a drag moves it. */
+  onEdgeHover(cb: (edge: number | null, at: { x: number; y: number } | null, onLine?: boolean) => void): void;
   /** The knob on the hovered edge, or null to take it away. It is drawn with the tool handles and never on the dock. */
   setEdgeKnob(handle: DragHandle | null): void;
   onEdgeKnob(cb: (ev: EdgeKnobEvent) => void): void;
+  /** The lit edge can be moved: a drag of its line goes to `onEdgeMove` instead of pushing the face there. Its "down" is where it was pressed. */
+  setEdgeMovable(on: boolean): void;
+  onEdgeMove(cb: (ev: EdgeKnobEvent) => void): void;
   /** The pointer ray in model space, for a radius measured along the edge's bisector. */
   pointerRay(x: number, y: number): { origin: Vec3; direction: Vec3 };
   /** The workplane, in model space. Null hides it. */

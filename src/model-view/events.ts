@@ -12,11 +12,14 @@ export function installEvents(ctx: ViewCtx): void {
   const { camera, canvas, controls, tip, viewHelper } = ctx;
 
   /** Knob pressed, not yet moved. A still release selects the edge; movement starts the fillet. */
-  let edgePress: { pointerId: number; x: number; y: number } | null = null;
+  let edgePress: { pointerId: number; x: number; y: number; body: boolean } | null = null;
   let sectionGesture: { pointerId: number; base: number; origin: THREE.Vector3; normal: THREE.Vector3 } | null = null;
   let stressGesture: { pointerId: number } | null = null;
   const FACE_SLOP = 4;
   let sketchRoll: { pointerId: number; x: number } | null = null;
+
+  /** The push arrow is under the pointer, on its way to the tip: it keeps the pointer where it crosses an edge. */
+  const onArrow = (handle: string | undefined) => handle === PULL_HANDLE_ID && ctx.seatHit != null;
 
   canvas.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0 || ctx.drag || ctx.edgeDrag || edgePress) {
@@ -49,12 +52,14 @@ export function installEvents(ctx: ViewCtx): void {
     }
     const part = ctx.handleAt(ev.clientX, ev.clientY);
     // P2. The knob sits on the edge, in front of a face push. A click still selects that edge; the fillet starts once the pointer moves.
-    if (part?.handle.id === EDGE_KNOB_ID) {
+    // DE2b. The rest of the lit edge moves it (docs/plan-direct-edit.md); a click there still picks what is under it.
+    const onKnob = part?.handle.id === EDGE_KNOB_ID;
+    if (onKnob || (!onArrow(part?.handle.id) && ctx.onEdgeBody(ev))) {
       ev.stopImmediatePropagation();
       ev.preventDefault();
       controls.enabled = false;
       canvas.setPointerCapture(ev.pointerId);
-      edgePress = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY };
+      edgePress = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, body: !onKnob };
       ctx.down = { x: ev.clientX, y: ev.clientY };
       return;
     }
@@ -118,15 +123,22 @@ export function installEvents(ctx: ViewCtx): void {
       const moved = (ev.clientX - edgePress.x) ** 2 + (ev.clientY - edgePress.y) ** 2;
       if (moved <= 16) return;
       ctx.down = null;
-      ctx.edgeDrag = { pointerId: ev.pointerId };
+      const { body, x, y } = edgePress;
+      ctx.edgeDrag = { pointerId: ev.pointerId, body };
       edgePress = null;
-      ctx.edgeKnobCb(knobEvent(ev, "down"));
-      ctx.edgeKnobCb(knobEvent(ev, "move"));
+      if (body) {
+        // The edge follows from where it was pressed, so it does not jump by the first few pixels.
+        ctx.edgeMoveCb({ ...knobEvent(ev, "down"), x, y });
+        ctx.edgeMoveCb(knobEvent(ev, "move"));
+      } else {
+        ctx.edgeKnobCb(knobEvent(ev, "down"));
+        ctx.edgeKnobCb(knobEvent(ev, "move"));
+      }
       ctx.paintHandles();
       return;
     }
     if (ctx.edgeDrag) {
-      if (ev.pointerId === ctx.edgeDrag.pointerId) ctx.edgeKnobCb(knobEvent(ev, "move"));
+      if (ev.pointerId === ctx.edgeDrag.pointerId) (ctx.edgeDrag.body ? ctx.edgeMoveCb : ctx.edgeKnobCb)(knobEvent(ev, "move"));
       return;
     }
     if (ctx.drag) {
@@ -165,6 +177,17 @@ export function installEvents(ctx: ViewCtx): void {
       return;
     }
     if (ctx.edgeHoverOn) ctx.updateEdgeHover(ev, over);
+    // On the edge's own line the face under it is not the one offered: its light and its arrow go, and the cursor says move.
+    if (over?.handle.id !== EDGE_KNOB_ID && !onArrow(over?.handle.id) && ctx.onEdgeBody(ev)) {
+      ctx.setOverHandle(null);
+      ctx.setHover(null);
+      tip.hidden = true;
+      ctx.seatHit = null;
+      if (ctx.faceDrag && ctx.mode === "face") ctx.faceCb(ctx.faceEvent("hover", ev, null));
+      ctx.edgeHoverCb(ctx.edgeLit, { x: ev.clientX, y: ev.clientY }, true);
+      canvas.style.cursor = "move";
+      return;
+    }
     // --- P1: a face hover still runs while an edge can light, so both idle gestures share the view. ---
     if (ctx.faceDrag && ctx.mode === "face") {
       // The arrow stays seated while the pointer is on it, so its tip can be reached and grabbed.
@@ -241,10 +264,11 @@ export function installEvents(ctx: ViewCtx): void {
       return;
     }
     if (ctx.edgeDrag && ev.pointerId === ctx.edgeDrag.pointerId) {
+      const done = ctx.edgeDrag.body ? ctx.edgeMoveCb : ctx.edgeKnobCb;
       ctx.edgeDrag = null;
       controls.enabled = true;
       if (canvas.hasPointerCapture(ev.pointerId)) canvas.releasePointerCapture(ev.pointerId);
-      ctx.edgeKnobCb(knobEvent(ev, ev.type === "pointercancel" ? "cancel" : "up"));
+      done(knobEvent(ev, ev.type === "pointercancel" ? "cancel" : "up"));
       ctx.paintHandles();
       return;
     }
