@@ -123,6 +123,7 @@ Verdicts: **ok** (right place, has a command); **cmd** (right place, needs a com
 | Select | Esc clears | Esc clears | V | ok: Pose's V is a tool, the others have none |
 | Measure | Shift+M | Shift+M | — | ok |
 | Views T, Y, I | yes | yes | yes | ok |
+| Turn the view | drag | drag | drag | ok: all four 3D views, Preview too, turn around the spot the drag began on (`src/turn-point.ts`). Middle-drag turns where the left button has another job, and the wheel zooms at the pointer |
 
 ### Words (R7)
 

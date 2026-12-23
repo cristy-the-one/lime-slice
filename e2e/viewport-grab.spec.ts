@@ -29,7 +29,9 @@ async function twoObjects(page: Page): Promise<string> {
   expect(id).toBeTruthy();
   expect(id).not.toBe("part");
   const box = (await page.locator("#prepare").boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6);
+  // The wheel zooms at the pointer, by the distance to what is there: over the empty bed above the parts, which come
+  // back into the view whole.
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.1);
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 300);
   return id!;
 }

@@ -56,6 +56,7 @@ export function installFrame(ctx: ViewCtx): void {
     const dist = (radius / Math.sin(fov / 2)) * (narrow ? 1.7 : 1.35);
     camera.near = Math.max(0.01, dist / 200);
     camera.far = dist * 20;
+    ctx.turnPoint.clear();
     // An orbit still gliding would carry on past the reset: let it land first, undamped.
     controls.enableDamping = false;
     controls.update();

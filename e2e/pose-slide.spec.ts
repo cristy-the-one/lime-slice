@@ -243,7 +243,8 @@ test("the slide arrow keeps one size on screen, both ways from its seat, and kee
   expect(fit.plusReach).toBeLessThan(0.78 * 96 + 4);
   expect(fit.plusReach).toBeGreaterThan(30);
   const box = (await canvas.boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.12, box.y + box.height * 0.15);
+  // The wheel zooms at the pointer: in the middle of the view, so the camera comes in along its line of sight.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, -200);
   await page.mouse.move(5, 500);
   const near = await arrow();

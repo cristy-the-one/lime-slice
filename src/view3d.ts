@@ -4,6 +4,7 @@ import { previewContours, type SlicedSolid } from "./preview-contours";
 import { syncBedGrid } from "./bed-grid";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { orbitGlide } from "./orbit-glide";
+import { mountTurnPoint } from "./turn-point";
 import type { StressCells } from "./sim/stress-cells";
 import { featureColor, OTHER_COLOR, SAFETY_RAMP, SAFETY_RANGE, SPEED_RAMP, SPEED_RANGE_MM_S, STRESS_RAMP, WEIGHT_RAMP, type ColorMode, type Ramp } from "./colors";
 import { buildCutPlane, disposeTree, previewFrame, splitDragAt } from "./cut-plane";
@@ -165,6 +166,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
   controls.touches.ONE = THREE.TOUCH.ROTATE;
   controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
+  const turnPoint = mountTurnPoint(controls, camera, canvas, { pick: beadUnder, clicks: true });
 
   const root = new THREE.Group();
   /** One group per plate object, positioned at that object's offset. */
@@ -405,6 +407,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
   };
   previewHooks.__previewReframe = () => {
     if (!haveHome) return;
+    turnPoint.clear();
     camera.position.copy(homePos);
     controls.target.copy(homeTarget);
     controls.update();
@@ -464,6 +467,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       const face = new THREE.Mesh(instanced(FACE_CORNERS, FACE_INDEX, draw.cull), faceMat);
       const line = new THREE.LineSegments(instanced(LINE_CORNERS, null, draw.cull), lineMat);
       line.visible = false;
+      for (const mesh of [box, face, line]) mesh.layers.enable(PICK_LAYER);
       draw.box.push(box);
       draw.face.push(face);
       draw.line.push(line);
@@ -683,6 +687,62 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     fitSection();
     scene.updateMatrixWorld(true);
     raycaster.setFromCamera(pointer, camera);
+  }
+
+  /** Seen by the pick alone. */
+  const pickEye = new THREE.PerspectiveCamera();
+  let pickTarget: THREE.WebGLRenderTarget | null = null;
+  const pickPixels = new Float32Array(PICK_PX * PICK_PX * 4);
+
+  /**
+   * The point of the bead drawn under a page point, in the scene, or of the unsliced part. The beads exist only in the
+   * shader, so they are drawn once more, a few pixels around the pointer, writing where they are instead of a colour:
+   * hidden kinds, the layer range and the section leave the same beads out as on screen.
+   */
+  function beadUnder(clientX: number, clientY: number): THREE.Vector3 | null {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return null;
+    if (chunks.length === 0) {
+      if (!ghost) return null;
+      pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2);
+      scene.updateMatrixWorld();
+      raycaster.setFromCamera(pointer, camera);
+      return raycaster.intersectObject(ghost, false).find((hit) => clipPlane.distanceToPoint(hit.point) >= 0)?.point ?? null;
+    }
+    const reach = (PICK_PX - 1) / 2;
+    camera.updateMatrixWorld();
+    pickEye.copy(camera, false);
+    pickEye.layers.set(PICK_LAYER);
+    pickEye.setViewOffset(rect.width, rect.height, clientX - rect.left - reach - 0.5, clientY - rect.top - reach - 0.5, PICK_PX, PICK_PX);
+    pickTarget ??= new THREE.WebGLRenderTarget(PICK_PX, PICK_PX, { format: THREE.RGBAFormat, type: THREE.FloatType, depthBuffer: true });
+    const previous = renderer.getRenderTarget();
+    const clear = renderer.getClearColor(new THREE.Color());
+    const clearAlpha = renderer.getClearAlpha();
+    const mode = pathUniforms.mode.value;
+    try {
+      pathUniforms.mode.value = PICK_MODE;
+      renderer.setClearColor(0x000000, 0);
+      renderer.setRenderTarget(pickTarget);
+      renderer.clear();
+      renderer.render(scene, pickEye);
+      renderer.readRenderTargetPixels(pickTarget, 0, 0, PICK_PX, PICK_PX, pickPixels);
+    } finally {
+      pathUniforms.mode.value = mode;
+      renderer.setRenderTarget(previous);
+      renderer.setClearColor(clear, clearAlpha);
+    }
+    // The bead nearest the pointer on screen: sparse infill leaves gaps a click should not fall through.
+    let best = -1;
+    let bestGap = Infinity;
+    for (let i = 0; i < PICK_PX * PICK_PX; i++) {
+      if (!(pickPixels[i * 4 + 3]! > 0.5)) continue;
+      const gap = Math.hypot((i % PICK_PX) - reach, Math.floor(i / PICK_PX) - reach);
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = i;
+      }
+    }
+    return best < 0 ? null : new THREE.Vector3().fromArray(pickPixels, best * 4);
   }
 
   function partCenter(): Vec3 | null {
@@ -1250,6 +1310,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       const size = placeBed(buffers.span, buffers.centerX, buffers.centerY);
       if (buffers.frame !== framed) {
         framed = buffers.frame;
+        turnPoint.clear();
         camera.position.set(size * 0.9, buffers.midZ + size * 0.45, size * 0.9);
         controls.target.set(0, buffers.midZ, 0);
         controls.update();
@@ -1684,6 +1745,12 @@ const CROWN_TILT = 0.9;
 /** Share odd layers lose, so neighbouring layers show a line between them. */
 const LAYER_ALTERNATION = 0.12;
 
+/** The `mode` that writes where a bead is, for a pick, and the layer its meshes are on for it. */
+const PICK_MODE = 9;
+const PICK_LAYER = 1;
+/** Side of the square a pick draws around the pointer, in CSS pixels. Odd, so one is under it. */
+const PICK_PX = 13;
+
 /**
  * Expands one segment per instance: from `segA` to `segB`, sideways by the
  * half width in the layer plane and down `layerUp` by the bead height in
@@ -1747,8 +1814,8 @@ void main() {
   vec3 color = palette[kind];
   if (mode == 1) color = ${rampGlsl(WEIGHT_RAMP, "weight")};
   if (mode == 2) color = ${rampGlsl(SPEED_RAMP, `clamp((speed - ${SPEED_LO.toFixed(1)}) / ${(SPEED_HI - SPEED_LO).toFixed(1)}, 0.0, 1.0)`)};
-  // Stress and safety are looked up per fragment; scene [x − cx, z, −(y − cy)] is part (x, y, z).
-  vPart = vec3(point.x + centre.x, centre.y - point.z, point.y);
+  // Stress and safety are looked up per fragment; scene [x − cx, z, −(y − cy)] is part (x, y, z). A pick reads the scene.
+  vPart = mode == ${PICK_MODE} ? worldPos.xyz : vec3(point.x + centre.x, centre.y - point.z, point.y);
   vStudied = segValue;
   // A bead is a rounded roll: the crown (corner z 0) tilts outward toward its edge, the flank (z 1) faces sideways.
   vec3 outward = side * sign(corner.y);
@@ -1790,6 +1857,10 @@ vec2 stressAt(vec3 part) {
 }
 void main() {
   if (vSectionDist < -0.0001) discard;
+  if (mode == ${PICK_MODE}) {
+    gl_FragColor = vec4(vPart, 1.0);
+    return;
+  }
   vec3 color = vColor;
   if (mode >= 3) {
     vec2 cell = vStudied > 0.0 ? stressAt(vPart) : vec2(-1.0);

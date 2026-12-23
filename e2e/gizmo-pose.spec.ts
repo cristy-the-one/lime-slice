@@ -225,10 +225,14 @@ async function knobs(page: Page) {
   return { hubX: u.x, hubY: u.y, span };
 }
 
-/** Wheel notches over an empty corner of the canvas: over the widget, on the part now, a notch nudges its knob. */
+/**
+ * Wheel notches beside the part. The wheel zooms at the pointer, so the part stays by the middle of the view; over the
+ * widget, on the part now, a notch nudges its knob.
+ */
 async function wheel(page: Page, deltaY: number, times: number) {
   const box = (await page.locator("#prepare").boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.15, box.y + box.height * 0.15);
+  const at = await knobs(page);
+  await page.mouse.move(box.x + at.hubX - 130, box.y + at.hubY - 130);
   for (let i = 0; i < times; i++) await page.mouse.wheel(0, deltaY);
   await settled(page);
 }

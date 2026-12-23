@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { orbitGlide } from "./orbit-glide";
+import { mountTurnPoint } from "./turn-point";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
@@ -227,6 +228,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
   controls.touches.ONE = THREE.TOUCH.ROTATE;
   controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
+  const turnPoint = mountTurnPoint(controls, camera, canvas, { pick: partUnder });
 
   const frame: PrintFrame = prepareFrame();
   let colors = themeColors();
@@ -821,6 +823,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   }
 
   function frameBed() {
+    turnPoint.clear();
     camera.position.set(bedX * 0.85, bedZ * 0.55, bedY * 0.95);
     controls.target.set(bedX / 2, Math.min(30, bedZ * 0.12), -bedY / 2);
     controls.update();
@@ -1778,6 +1781,20 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
   let grabPointer: number | null = null;
   const contextHits: THREE.Intersection[] = [];
 
+  /** The point of the nearest shown part under a page point, for the view to turn around. */
+  function partUnder(clientX: number, clientY: number): THREE.Vector3 | null {
+    if (assembled) return null;
+    ndc({ clientX, clientY });
+    let best = mesh?.visible ? raycaster.intersectObject(mesh, false)[0] : undefined;
+    for (const node of contextGroup.children) {
+      if (!node.visible) continue;
+      contextHits.length = 0;
+      THREE.Mesh.prototype.raycast.call(node, raycaster, contextHits);
+      for (const hit of contextHits) if (!best || hit.distance < best.distance) best = hit;
+    }
+    return best?.point.clone() ?? null;
+  }
+
   /** What a press here would grab: the selected part, a grey object's id, or nothing. The ray is already set. */
   function grabTarget(): "selected" | string | null {
     const own = mesh ? raycaster.intersectObject(mesh, false)[0]?.distance ?? null : null;
@@ -2476,6 +2493,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     } else {
       target.set(bedX / 2, Math.min(30, bedZ * 0.12), -bedY / 2);
     }
+    turnPoint.clear();
     if (preset === "top") camera.position.set(target.x + dist * 0.02, target.y + dist, target.z + dist * 0.02);
     else if (preset === "front") camera.position.set(target.x, target.y + dist * 0.04, target.z + dist);
     else camera.position.set(target.x + dist * 0.85, target.y + dist * 0.62, target.z + dist * 0.9);
@@ -2496,6 +2514,7 @@ export function createPrepareView(canvas: HTMLCanvasElement, keys?: PrepareKeySl
     const span = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 28);
     const rect = canvas.getBoundingClientRect();
     const dist = span * frameFactor(span, camera.fov, { width: rect.width, height: rect.height });
+    turnPoint.clear();
     camera.position.set(mid.x + dist * 0.85, mid.y + dist * 0.62, mid.z + dist * 0.9);
     controls.target.copy(mid);
     controls.update();

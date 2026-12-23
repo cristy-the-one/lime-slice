@@ -172,8 +172,8 @@ for (const belt of [false, true]) {
     await page.screenshot({ path: path.join(out, `${name}-page-after.png`) });
     // Zoomed in, the part grows on screen and the arrow keeps its length: one size, as every move arrow (rule 5).
     const span = (at: Gizmo) => Math.hypot(at.head[0] - at.foot[0], at.head[1] - at.foot[1]);
-    const view = (await page.locator("#view3d").boundingBox())!;
-    await page.mouse.move(view.x + view.width * 0.1, view.y + view.height * 0.2);
+    // The wheel zooms at the pointer: at the arrow's foot, so it stays by the middle of the view.
+    await page.mouse.move(after.foot[0], after.foot[1]);
     for (let i = 0; i < 5; i += 1) await page.mouse.wheel(0, -200);
     await page.mouse.move(1430, 990);
     await previewStill(page);

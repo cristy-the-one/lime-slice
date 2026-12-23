@@ -155,6 +155,7 @@ export function buildApi(ctx: ViewCtx): ModelView {
       const offset = preset === "top" ? new THREE.Vector3(0, -0.04, 1) : preset === "front" ? new THREE.Vector3(0, -1, 0.08) : new THREE.Vector3(1, -1.15, 0.72);
       camera.near = Math.max(0.01, dist / 200);
       camera.far = dist * 20;
+      ctx.turnPoint.clear();
       controls.enableDamping = false;
       controls.update();
       camera.up.set(0, 0, 1);

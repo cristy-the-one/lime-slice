@@ -5,6 +5,7 @@ import { hexToThree, themeColors } from "../theme";
 import { mountBedReference, mountStudioLights, mountViewHelper, renderViewHelper } from "../viewport-chrome";
 import { mountMeasureOverlay } from "../measure-overlay";
 import { orbitGlide } from "../orbit-glide";
+import { mountTurnPoint } from "../turn-point";
 import { readAccent } from "./helpers";
 import type { ViewCtx } from "./ctx";
 
@@ -32,6 +33,16 @@ export function installScene(ctx: ViewCtx): void {
   controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
   controls.touches.ONE = THREE.TOUCH.ROTATE;
   controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
+  ctx.turnPoint = mountTurnPoint(controls, camera, canvas, {
+    /** The open solid's surface, or a grey object's in front of it. A drawing is not something to turn around. */
+    pick(x, y) {
+      if (ctx.sketchCapture || ctx.sketchLock) return null;
+      ctx.rayAt(x, y);
+      const own = ctx.mesh ? ctx.solidHit(ctx.raycaster.intersectObject(ctx.mesh, false)) : null;
+      const grey = ctx.greyHit();
+      return (grey && (!own || grey.distance < own.distance) ? grey : own)?.point.clone() ?? null;
+    },
+  });
 
   mountStudioLights(scene, "z-up");
   const viewHelper = mountViewHelper(camera, canvas);

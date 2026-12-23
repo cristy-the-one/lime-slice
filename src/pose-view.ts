@@ -22,6 +22,7 @@ import type { Bounds } from "./mesh-place";
 import { hexToThree, themeColors, type ThemeColors } from "./theme";
 import { mountBedReference, mountStudioLights, mountViewHelper, renderViewHelper, viewHelperHit } from "./viewport-chrome";
 import { orbitGlide } from "./orbit-glide";
+import { mountTurnPoint } from "./turn-point";
 import { IDLE_EDGE } from "./model-view/constants";
 import { lookOf, type PoseLook, type PoseLooks } from "./pose-look";
 import { grabDegrees } from "./viewport-grab";
@@ -155,6 +156,12 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   controls.touches.ONE = THREE.TOUCH.ROTATE;
   controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
   const glide = orbitGlide(controls, camera);
+  const turnPoint = mountTurnPoint(controls, camera, canvas, {
+    pick(x, y) {
+      rayAt(x, y);
+      return raycaster.intersectObjects(group.children, false).find((row) => row.object.visible && hitObjectId(row) !== null)?.point.clone() ?? null;
+    },
+  });
   mountStudioLights(scene, "z-up");
   const viewHelper = mountViewHelper(camera, canvas);
   const bedRef = mountBedReference(scene, "z-up");
@@ -712,6 +719,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   function placeCamera(at: THREE.Vector3, from: THREE.Vector3, dist: number) {
     camera.near = Math.max(0.01, dist / 200);
     camera.far = dist * 20;
+    turnPoint.clear();
     controls.enableDamping = false;
     controls.update();
     camera.up.set(0, 0, 1);

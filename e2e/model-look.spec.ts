@@ -160,7 +160,9 @@ test("the section arrow keeps one size on screen and keeps its colour, lighter, 
   expect(Math.min(...hot), `the hot arrow is not white (${hot})`).toBeLessThan(200);
   expect(hot[0] + hot[1] + hot[2], `the hot arrow is lighter (${cold} to ${hot})`).toBeGreaterThan(cold[0] + cold[1] + cold[2] + 15);
   // Zoomed in, the part grows on screen and the arrow keeps its length.
-  await page.mouse.move(box.x + box.width * 0.12, box.y + box.height * 0.2);
+  // The wheel zooms at the pointer: over the solid, so the arrow keeps its place by the middle of the view.
+  const [sx, sy, sw, sh] = ((await model.getAttribute("data-solid-screen")) ?? "").split(",").map(Number);
+  await page.mouse.move(box.x + sx! + sw! / 2, box.y + sy! + sh! * 0.7);
   for (let i = 0; i < 5; i += 1) await page.mouse.wheel(0, -200);
   await page.mouse.move(box.x + 8, box.y + box.height - 8);
   await expect(model).toHaveAttribute("data-section-hot", "");
