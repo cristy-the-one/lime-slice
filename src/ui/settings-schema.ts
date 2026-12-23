@@ -15,7 +15,7 @@ import type { ControlId, Rules } from "../settings-rules.ts";
 import { seamOptions } from "../seam.ts";
 import { ironingFlowPercent, ironingSpacingMax, readIroningFlowPercent, readIroningSpacing, readIroningSpeed } from "../ironing.ts";
 import { readFuzzyPointDistance, readFuzzyThickness } from "../fuzzy-skin.ts";
-import { saveAutoSlice } from "../auto-slice-pref.ts";
+import { saveAutoSlice, saveSliceAtOnce } from "../auto-slice-pref.ts";
 import { SUPPORT_MODES, supportModeOf, supportModeState, type SupportMode } from "../support-source.ts";
 import { interfaceLayersSent, SUPPORT_INTERFACE_LAYERS_MAX } from "../support-interface.ts";
 import { BELT_ANCHOR_LIMITS, SUPPORT_BRIDGE_LIMITS } from "../support-avoidance.ts";
@@ -904,6 +904,19 @@ export const CONTROLS: ControlSpec[] = [
     set: (s, v) => {
       s.autoSlice = v as boolean;
       saveAutoSlice(s.autoSlice);
+    },
+  },
+  {
+    id: "sliceAtOnce",
+    label: "Slice at once after each change",
+    group: "gear",
+    tier: "simple",
+    kind: check,
+    keywords: "automatic fast quick live supports paint feedback",
+    get: (s) => s.sliceAtOnce,
+    set: (s, v) => {
+      s.sliceAtOnce = v as boolean;
+      saveSliceAtOnce(s.sliceAtOnce);
     },
   },
 ];

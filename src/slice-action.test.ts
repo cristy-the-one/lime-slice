@@ -1,4 +1,4 @@
-import { autoSliceAllowed, autoSliceDeferred, coverageWarning, feed, fnv1aHex, inAirWarning, meshKeyHex, partFrameKey, recipeKey, sliceAction, sliceBusyLabel, sliceErrorRetryable, storesReply } from "./slice-action.ts";
+import { atOnceWait, autoSliceAllowed, autoSliceDeferred, coverageWarning, feed, fnv1aHex, inAirWarning, meshKeyHex, partFrameKey, recipeKey, sliceAction, sliceAtOnceDeferred, sliceBusyLabel, sliceErrorRetryable, storesReply } from "./slice-action.ts";
 
 let failed = 0;
 
@@ -108,6 +108,8 @@ eq("a tweak is stored", storesReply(before, { frame: "frame-b", recipe: "recipe-
 eq("the same recipe again is stored", storesReply(before, before), true);
 
 eq("Preview allows automatic slices", autoSliceDeferred("preview"), false);
+eq("slicing at once runs in the print stages and leaves Model and Pose alone", ["model", "pose", "prepare", "preview", "gcode"].map((stage) => sliceAtOnceDeferred(stage)), [true, true, false, false, false]);
+eq("a change that was not typed slices with no wait, and typing waits out its pause", [Infinity, 5000, 300, 100, 0].map(atOnceWait), [0, 0, 0, 200, 300]);
 eq("other tabs defer automatic slices until Preview", ["model", "pose", "prepare", "gcode"].map(autoSliceDeferred), [true, true, true, true]);
 
 eq("feed sorts object keys and writes no commas", feed({ b: 1, a: true }), '{"a":true"b":1}');

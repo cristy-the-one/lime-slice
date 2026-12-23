@@ -14,7 +14,7 @@ import type { EditEntry } from "../support-edit-list";
 import type { ReinforceRegion } from "../reinforcement";
 import type { SeamDisk } from "../seam-paint";
 import type { PaintDisk, PaintTally } from "../support-paint";
-import { loadAutoSlice } from "../auto-slice-pref";
+import { loadAutoSlice, loadSliceAtOnce } from "../auto-slice-pref";
 import type { LayerAction } from "../layer-actions";
 import type { Assembly } from "../assembly";
 import type { Provenance } from "../recipe/provenance";
@@ -295,6 +295,7 @@ export const state = {
   retractGcode: "",
   pricePerKg: 20,
   autoSlice: loadAutoSlice(),
+  sliceAtOnce: loadSliceAtOnce(),
   simplify: true,
   simplifyError: 0,
   viewMode: "solid" as "flat" | "split" | "solid",

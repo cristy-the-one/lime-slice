@@ -98,6 +98,14 @@ function paintStaleChip(isStale: boolean) {
   document.querySelector<HTMLElement>("#staleReslice")!.hidden = state.busy;
 }
 
+/** The gear's switch, and the bolt beside Slice that says it is on. */
+export function paintSliceAtOnce() {
+  const box = document.querySelector<HTMLInputElement>("#sliceAtOnce");
+  if (box) box.checked = state.sliceAtOnce;
+  const mark = document.querySelector<HTMLElement>("#sliceAtOnceMark");
+  if (mark) mark.hidden = !state.sliceAtOnce;
+}
+
 /** The running slice's toolpaths are on screen while its tour orders them. */
 export function earlyOnScreen() {
   return state.busy && session.earlyShown !== 0 && session.earlyShown === session.job;
@@ -135,7 +143,7 @@ export function settingsHash() {
   // held part's: choosing another part changes nothing that prints, and the slice stays current.
   const onPlate = state.plate.objects.length > 1;
   const mesh = state.mesh && heldPrints && !onPlate ? `${state.mesh.name}:${meshTokenOf(state.mesh.bytes)}:${state.partScale}:${state.centered}:${shift.x.toFixed(3)},${shift.y.toFixed(3)},${shift.z.toFixed(3)}:${state.orient.join(",")}` : "";
-  const { result: _r, slicedHash: _h, busy: _b, autoSlice: _auto, progress: _p, error: _e, notice: _n, engine: _g, hidden: _hid, layer: _l, rangeLow: _lo, viewMode: _v, query: _q, showTravel: _t, colorMode: _c, paBands: _pb, paGcode: _pg, flowBands: _fb, flowGcode: _fg, tempBands: _tb, tempGcode: _tg, retractBands: _rb, retractGcode: _rg, retractStart: _rs, retractEnd: _re, retractStep: _rp, retractOn: _ron, retractLength: _rl, retractSpeed: _rsp, printOrder: _printOrder, sequentialClearance: _sequentialClearance, sequentialGantry: _sequentialGantry, pricePerKg: _price, move: _mv, stage: _st, playing: _play, sourcePos: _sp, placed: _pl, pareto: _pa, help: _hp, splitCustom: _sc, poseHud: _ph, offset: _off, bedOpacity: _bo, sectionOn: _so, sectionNormal: _sn, sectionOffset: _sf, selectedVolumeId: _sel, modifierTool: _mt, plate: _plate, profile: _profile, ironing: _ironing, ironingFlow: _ironingFlow, ironingSpeed: _ironingSpeed, ironingSpacing: _ironingSpacing, fuzzySkin: _fuzzy, fuzzyThickness: _fuzzyThickness, fuzzyPointDistance: _fuzzyDistance, reinforcement: _reinforcement, ...rest } = state;
+  const { result: _r, slicedHash: _h, busy: _b, autoSlice: _auto, sliceAtOnce: _once, progress: _p, error: _e, notice: _n, engine: _g, hidden: _hid, layer: _l, rangeLow: _lo, viewMode: _v, query: _q, showTravel: _t, colorMode: _c, paBands: _pb, paGcode: _pg, flowBands: _fb, flowGcode: _fg, tempBands: _tb, tempGcode: _tg, retractBands: _rb, retractGcode: _rg, retractStart: _rs, retractEnd: _re, retractStep: _rp, retractOn: _ron, retractLength: _rl, retractSpeed: _rsp, printOrder: _printOrder, sequentialClearance: _sequentialClearance, sequentialGantry: _sequentialGantry, pricePerKg: _price, move: _mv, stage: _st, playing: _play, sourcePos: _sp, placed: _pl, pareto: _pa, help: _hp, splitCustom: _sc, poseHud: _ph, offset: _off, bedOpacity: _bo, sectionOn: _so, sectionNormal: _sn, sectionOffset: _sf, selectedVolumeId: _sel, modifierTool: _mt, plate: _plate, profile: _profile, ironing: _ironing, ironingFlow: _ironingFlow, ironingSpeed: _ironingSpeed, ironingSpacing: _ironingSpacing, fuzzySkin: _fuzzy, fuzzyThickness: _fuzzyThickness, fuzzyPointDistance: _fuzzyDistance, reinforcement: _reinforcement, ...rest } = state;
   // Price and density only weigh the estimate, which the UI computes from the reply.
   const { filamentDensityGCm3: _density, filamentCostPerKg: _cost, ...profile } = state.profile;
   // Only the parts that print are in the recipe. The fields above are the held part's, so a part set to Don't print
@@ -298,6 +306,7 @@ export function renderChrome() {
   paintCalibrate();
   const auto = document.querySelector<HTMLInputElement>("#autoslice");
   if (auto) auto.checked = state.autoSlice;
+  paintSliceAtOnce();
   const isStale = stale();
   const sliceBtn = document.querySelector<HTMLButtonElement>("#slice")!;
   fx.paintSliceButton(sliceBtn);
@@ -1904,6 +1913,7 @@ export function onSettings(ev: Event) {
   // A gear preference is the app's, not the print's: no undo step, no unsaved project, no stale slice.
   if (spec.group === "gear") {
     spec.set(state, spec.kind.type === "check" ? t.checked : t.value);
+    paintSliceAtOnce();
     fx.scheduleAuto();
     return;
   }

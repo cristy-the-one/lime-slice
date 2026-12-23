@@ -11,6 +11,25 @@ export function loadAutoSlice(): boolean {
   }
 }
 
+/** Slice at once after each change: chosen by hand for quick feedback, off unless it is. It is never in a profile or a project. */
+const AT_ONCE_KEY = "lime-slice-at-once";
+
+export function loadSliceAtOnce(): boolean {
+  try {
+    return prefs.getBool(AT_ONCE_KEY);
+  } catch {
+    return false;
+  }
+}
+
+export function saveSliceAtOnce(on: boolean) {
+  try {
+    prefs.setBool(AT_ONCE_KEY, on);
+  } catch {
+    // As below.
+  }
+}
+
 export function saveAutoSlice(on: boolean) {
   try {
     prefs.setBool(AUTO_SLICE_KEY, on);

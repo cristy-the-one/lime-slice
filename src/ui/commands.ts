@@ -89,6 +89,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "force-slice", label: "Force re-slice", group: "Slice", keys: ["Ctrl+Shift+Enter"], typing: true, target: "#force", layouts: ["desktop"], keywords: "recompute cache" },
   { id: "cancel-slice", label: "Cancel slice", group: "Slice", keys: ["Esc"], when: "running", typing: true, target: "#cancel", keywords: "stop abort" },
   { id: "export", label: "Export G-code", group: "Slice", keys: ["Ctrl+E"], target: "#export", layouts: ["desktop"], keywords: "save download" },
+  { id: "slice-at-once", label: "Slice at once after each change", group: "Slice", keys: ["Alt+Enter"], when: "workspace", typing: true, keywords: "auto-slice automatic fast quick eager live supports paint feedback" },
   { id: "send-printer", label: "Send to printer", group: "Slice", keywords: "prusa link upload gcode host" },
   { id: "tab-model", label: "Model", group: "View", keys: ["1"], when: "workspace", target: "#tabModel, #compactTabs [data-tab=model]", keywords: "tab solid face edge measure" },
   { id: "tab-pose", label: "Pose", group: "View", keys: ["2"], when: "workspace", target: "#tabPose", layouts: ["desktop"], keywords: "tab joints assembly posture" },

@@ -1,7 +1,7 @@
 import { fx } from "./fx";
 import { sheetPartNote } from "../model-sheet";
 import { state, session, worker, cachedRecipes, type ParetoPoint, type SliceResponse } from "./state";
-import { autoSliceAllowed, autoSliceDeferred, meshKeyHex, partFrameKey, recipeKey, type SliceAction, sliceAction, sliceBusyLabel, sliceErrorRetryable, storesReply, FORCE_LABEL } from "../slice-action";
+import { atOnceWait, autoSliceAllowed, autoSliceDeferred, meshKeyHex, partFrameKey, recipeKey, type SliceAction, sliceAction, sliceAtOnceDeferred, sliceBusyLabel, sliceErrorRetryable, storesReply, FORCE_LABEL } from "../slice-action";
 import { currentPlacement, livePlate, meshBase64, meshBytes, fail, isTauri, objectBase64, objectFingerprint, objectPlacement, slicedKey, withMeshData } from "./files";
 import { MeshRefs, sendWithMeshes, unknownMeshRef, type MeshFields, type SentMesh } from "../mesh-refs";
 import { adoptPatch, dropEarly, paintStatus, previewBase, showEarly } from "./viewer";
@@ -113,11 +113,14 @@ export function paintForceButton(button: HTMLButtonElement) {
 
 // Keep only the intent. The request (including the latest meshes and placements) is built once, at idle.
 const AUTO_IDLE_MS = 2_000;
+/** Slicing at once, with a gizmo still in the hand or a project still opening: look again this soon. */
+const AT_ONCE_RETRY_MS = 50;
 let autoPending = false;
 let autoJob: number | undefined;
 let timer: number | undefined;
 let idle: number | undefined;
 const heldPointers = new Set<number>();
+let lastTyped = -Infinity;
 
 function clearAutoWait() {
   window.clearTimeout(timer);
@@ -125,13 +128,16 @@ function clearAutoWait() {
   timer = idle = undefined;
 }
 
+/** Some change is to slice by itself: after a pause, or at once. */
+const slicesItself = () => state.autoSlice || state.sliceAtOnce;
+
 function autoBlocked() {
-  return !state.autoSlice || autoSliceDeferred(state.stage) || document.hidden || session.bridgeBusy;
+  return !slicesItself() || (state.sliceAtOnce ? sliceAtOnceDeferred : autoSliceDeferred)(state.stage) || document.hidden || session.bridgeBusy;
 }
 
 /** An edit replaces the previous pending refresh, even if a slice is still in flight. */
 export function scheduleAuto() {
-  autoPending = state.autoSlice && !!state.mesh;
+  autoPending = slicesItself() && !!state.mesh;
   syncAuto();
 }
 
@@ -142,16 +148,35 @@ export function syncAuto() {
     // Leaving Preview or resuming MCP work must never cancel an explicit slice or export.
     if (autoJob === session.job && state.busy) {
       cancelSlice();
-      autoPending = state.autoSlice && !!state.mesh;
+      autoPending = slicesItself() && !!state.mesh;
     }
     return;
   }
   if (!autoPending) return;
+  if (state.sliceAtOnce) {
+    // Letting go of the pointer comes back here.
+    if (!heldPointers.size) timer = window.setTimeout(sliceAtOnce, atOnceWait(performance.now() - lastTyped));
+    return;
+  }
   timer = window.setTimeout(() => {
     timer = undefined;
     if (typeof window.requestIdleCallback === "function") idle = window.requestIdleCallback(sliceWhenIdle);
     else sliceWhenIdle();
   }, AUTO_IDLE_MS);
+}
+
+/** A newer change starts the automatic slice over: its result would be out of date. A slice the user asked for lands first. */
+function sliceAtOnce() {
+  timer = undefined;
+  if (!autoPending || autoBlocked() || heldPointers.size) return;
+  if (state.poseHud || session.projectRestoring) {
+    timer = window.setTimeout(sliceAtOnce, AT_ONCE_RETRY_MS);
+    return;
+  }
+  if (state.busy && autoJob !== session.job) return;
+  autoPending = false;
+  if (!state.mesh || nothingPrints(state.plate.objects) || (state.result && !stale())) return;
+  void runSlice(false, true);
 }
 
 function sliceWhenIdle() {
@@ -179,6 +204,9 @@ export function watchAutoSlice() {
   document.addEventListener("pointerup", release, true);
   document.addEventListener("pointercancel", release, true);
   window.addEventListener("blur", () => { heldPointers.clear(); active(); });
+  document.addEventListener("input", (event) => {
+    if ((event as InputEvent).inputType) lastTyped = performance.now();
+  }, { capture: true, passive: true });
   for (const event of ["keydown", "input", "wheel"]) {
     document.addEventListener(event, active, { capture: true, passive: true });
   }
