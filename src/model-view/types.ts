@@ -152,8 +152,8 @@ export interface ModelGrabHooks {
   frame(id: string | null): void;
 }
 
-/** P2. A press, move, or release on the edge knob. `x` and `y` are client pixels. */
-export interface EdgeKnobEvent {
+/** P2. A press, move, or release on the lit edge. `x` and `y` are client pixels. */
+export interface EdgeDragEvent {
   phase: "down" | "move" | "up" | "cancel";
   x: number;
   y: number;
@@ -219,19 +219,13 @@ export interface ModelView {
   onObjectPick(cb: (id: string) => void): void;
   setHandles(handles: DragHandle[]): void;
   onHandleDrag(cb: (drag: HandleDrag) => void): void;
-  /**
-   * P2. While on, an edge under the pointer lights up even in face pick mode, and `onEdgeHover` hears it.
-   * A tool's own handles are left alone: this is the idle push/pull knob, not a panel field.
-   */
+  /** P2. While on, in Edge mode, an edge in view under the pointer lights up, and `onEdgeHover` hears it. */
   setEdgeHover(on: boolean): void;
-  /** `onLine`: the pointer is on the edge's own line, where a drag moves it. */
-  onEdgeHover(cb: (edge: number | null, at: { x: number; y: number } | null, onLine?: boolean) => void): void;
-  /** The knob on the hovered edge, or null to take it away. It is drawn with the tool handles and never on the dock. */
-  setEdgeKnob(handle: DragHandle | null): void;
-  onEdgeKnob(cb: (ev: EdgeKnobEvent) => void): void;
-  /** The lit edge can be moved: a drag of its line goes to `onEdgeMove` instead of pushing the face there. Its "down" is where it was pressed. */
-  setEdgeMovable(on: boolean): void;
-  onEdgeMove(cb: (ev: EdgeKnobEvent) => void): void;
+  onEdgeHover(cb: (edge: number | null, at: { x: number; y: number } | null) => void): void;
+  /** What the pointer looks like on the lit edge, whose drag then goes to `onEdgeDrag`. Null: it is not dragged. */
+  setEdgeDrag(cursor: string | null): void;
+  /** A drag of the lit edge. Its "down" is where the edge was pressed, once the pointer has moved; a still press is a pick. */
+  onEdgeDrag(cb: (ev: EdgeDragEvent) => void): void;
   /** The pointer ray in model space, for a radius measured along the edge's bisector. */
   pointerRay(x: number, y: number): { origin: Vec3; direction: Vec3 };
   /** The workplane, in model space. Null hides it. */

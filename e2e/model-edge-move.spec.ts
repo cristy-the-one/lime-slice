@@ -3,7 +3,7 @@ import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
 
 /**
- * DE2b (docs/plan-direct-edit.md): an edge dragged by its line moves, on a mocked engine. The same against the real
+ * DE2b (docs/plan-direct-edit.md): with Edge and Move chosen, a dragged edge moves, on a mocked engine. The same against the real
  * kernel, with exact volumes, is in model-edge-move-real.spec.ts.
  */
 type V = [number, number, number];
@@ -42,13 +42,14 @@ const canvas = (page: Page) => page.locator("#model");
 const readout = (page: Page) => page.locator("#modelReadout");
 const box = (page: Page) => page.locator(".interact-hud:not([hidden])");
 
-async function openBox(page: Page, probe: (op: Op) => Body = () => ({ ok: true })) {
+async function openBox(page: Page, probe: (op: Op) => Body = () => ({ ok: true }), edges = true, refused = "") {
   const applied: Op[] = [];
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: boxSolid().positions } }));
   const tree = await mockModelTree(page, {
     open: () => boxSolid(),
     apply: (request) => {
+      if (refused) return { error: refused };
       applied.push(request.op as Op);
       return boxSolid(23_000 - applied.length);
     },
@@ -61,12 +62,17 @@ async function openBox(page: Page, probe: (op: Op) => Body = () => ({ ok: true }
   await expect(page.locator("#objectList .obj").first()).toBeVisible();
   await page.locator("#tabModel").click();
   await expect(readout(page)).toContainText("Volume");
+  if (edges) {
+    await page.locator("#modelPickEdge").click();
+    // Move is what a drag of an edge does until something else is chosen.
+    await expect(page.locator("#modelEdgeMove")).toHaveAttribute("aria-pressed", "true");
+  }
   return { applied, tree };
 }
 
 const cursor = (page: Page) => canvas(page).evaluate((el) => (el as HTMLElement).style.cursor);
 
-/** On the far top edge's own line, beside its knob: down from above the part until the pointer says it moves something. */
+/** On the far top edge's own line: down from above the part until the pointer says it moves something. */
 async function onFarEdge(page: Page): Promise<{ x: number; y: number }> {
   await expect.poll(() => canvas(page).getAttribute("data-solid-screen")).toBeTruthy();
   const frame = (await canvas(page).boundingBox())!;
@@ -84,12 +90,11 @@ async function pull(page: Page, at: { x: number; y: number }, up: number) {
   for (let i = 1; i <= 8; i += 1) await page.mouse.move(at.x, at.y - (up * i) / 8);
 }
 
-test("an edge dragged by its line moves, its knob still rounds it, and Tab opens the two numbers", async ({ page }) => {
+test("a dragged edge moves, and Tab opens the two numbers", async ({ page }) => {
   const { applied } = await openBox(page);
   const at = await onFarEdge(page);
-  await expect(readout(page)).toHaveText("Drag the edge to move it · On its knob: Drag to fillet · Alt: chamfer · type a size");
-  await expect(canvas(page), "the knob is there too").toHaveAttribute("data-handles", /edge-blend:/);
-  await expect(canvas(page), "and the face under it offers no push").not.toHaveAttribute("data-handles", /pull:/);
+  await expect(readout(page)).toHaveText("Drag to move this edge, or type how far");
+  await expect(canvas(page), "the face under it offers no push").not.toHaveAttribute("data-handles", /pull:/);
   await page.keyboard.down("Shift");
   await pull(page, at, 48);
   // Shift counts whole millimetres, and straight up stays in the far wall's own plane or beside it.
@@ -120,6 +125,18 @@ test("an edge dragged by its line moves, its knob still rounds it, and Tab opens
   expect(applied.at(-1)?.offset?.[1]).toBe(offset[1]);
 });
 
+test("the edge's cursor goes when the pointer leaves the edge", async ({ page }) => {
+  await openBox(page);
+  const at = await onFarEdge(page);
+  const frame = (await canvas(page).boundingBox())!;
+  for (const [name, x, y] of [["empty space", frame.x + frame.width - 40, frame.y + frame.height / 2], ["the face beside it", at.x, at.y + 60]] as const) {
+    await page.mouse.move(at.x, at.y);
+    await expect.poll(() => cursor(page)).toBe("move");
+    await page.mouse.move(x, y);
+    await expect.poll(() => cursor(page), name).not.toBe("move");
+  }
+});
+
 test("past the limit the drag says where it settles, and the release applies that place", async ({ page }) => {
   const { applied } = await openBox(page, (op) => (op.kind === "moveEdges" ? { ok: true, settled: { offset: [0, 0, 2.5], shortMm: 3.25 } } : { ok: true }));
   const at = await onFarEdge(page);
@@ -138,6 +155,8 @@ test("a move the kernel refuses leaves the part alone, and Esc drops one", async
   await pull(page, at, 60);
   await page.mouse.up();
   await expect(readout(page)).toHaveText(why);
+  await expect(page.locator(".pointer-note:not([hidden])"), "and where the eyes are").toHaveText(why);
+  await expect(box(page), "nothing stays behind").toHaveCount(0);
   await expect(canvas(page)).not.toHaveAttribute("data-edge-move", /./);
 
   await onFarEdge(page);
@@ -152,7 +171,6 @@ test("a move the kernel refuses leaves the part alone, and Esc drops one", async
 
 test("Move edge on the picked edge types the numbers, and a place that breaks the part is refused with the nearest one", async ({ page }) => {
   const { applied } = await openBox(page, (op) => ((op.offset?.[2] ?? 0) < -19 && !op.settle ? { ok: false, error: "This edge cannot go there: the part would break or cross itself.", nearest: [0, 0, -19.95] } : { ok: true }));
-  await page.locator("#modelPickEdge").click();
   const at = await onFarEdge(page);
   await page.mouse.click(at.x, at.y);
   await page.locator('#modelContextBar [data-action="move-edge"]').click();
@@ -162,7 +180,7 @@ test("Move edge on the picked edge types the numbers, and a place that breaks th
   await page.keyboard.type("-30");
   await page.keyboard.press("Enter");
   await expect(readout(page)).toHaveText("This edge cannot go there: the part would break or cross itself. The nearest place that works is Y 0, Z -19.95.");
-  await expect(box(page), "the box stays open for another number").toBeVisible();
+  await expect(box(page), "the box stays open for another number, and says why itself").toContainText("The nearest place that works is Y 0, Z -19.95.");
   expect(applied, "a typed place is never changed behind your back").toEqual([]);
   await page.keyboard.press("Control+A");
   await page.keyboard.type("-4");
@@ -188,19 +206,46 @@ test("Move edge on the picked edge types the numbers, and a place that breaks th
   await expect(row).toHaveAttribute("aria-selected", "true");
 });
 
-test("over the middle of a face the hidden edge behind it is left alone: the drag pushes the face", async ({ page }) => {
-  const { applied } = await openBox(page);
+test("with Face chosen an edge does nothing: a drag on its line pushes the face under it", async ({ page }) => {
+  const { applied } = await openBox(page, undefined, false);
+  await expect(page.locator("#modelEdgeDrag"), "the choice belongs to Edge").toBeHidden();
+  await expect.poll(() => canvas(page).getAttribute("data-solid-screen")).toBeTruthy();
+  const at = await page.evaluate(() => {
+    const node = document.querySelector<HTMLElement>("#model")!;
+    const rect = node.getBoundingClientRect();
+    const [left, top, width, height] = node.dataset.solidScreen!.split(",").map(Number) as [number, number, number, number];
+    // From above, down the same line onFarEdge takes: the first place on the part is right at the far top edge.
+    for (let y = top - 4; y < top + height; y += 1) {
+      const [x, clientY] = [rect.left + left + width * 0.75, rect.top + y];
+      node.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY, bubbles: true, pointerId: 1, pointerType: "mouse" }));
+      if (node.dataset.edgeDrag) return { x, y: clientY, edge: node.dataset.edgeEdges };
+      if ((node.dataset.handles ?? "").includes("pull:")) return { x, y: clientY, edge: null };
+    }
+    return null;
+  });
+  expect(at, "the face answers first, never an edge").toMatchObject({ edge: null });
+  await page.mouse.move(at!.x, at!.y + 1);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i += 1) await page.mouse.move(at!.x, at!.y + 1 - i * 8);
+  await page.mouse.up();
+  await expect.poll(() => applied.at(-1)?.kind).toBe("moveFaces");
+});
+
+test("over the middle of a face the hidden edge behind it is left alone, with Face and with Edge chosen", async ({ page }) => {
+  const { applied } = await openBox(page, undefined, false);
   await expect.poll(() => canvas(page).getAttribute("data-faces")).toBeTruthy();
   const frame = (await canvas(page).boundingBox())!;
-  // Every point of the near side wall, a grid of them: no edge may light more than its reach from that wall's outline.
   const faces = (await canvas(page).getAttribute("data-faces"))!.split(" ").map((item) => item.split(":"));
   const top = faces.find(([id]) => id === "1")![1]!.split(",").map(Number);
   const wall = faces.find(([id]) => id === "5")![1]!.split(",").map(Number);
-  for (const [x, y] of [top, wall] as [number, number][]) {
-    for (const [dx, dy] of [[0, 0], [-14, 8], [14, -8], [0, 18], [0, -18]] as const) {
-      await page.mouse.move(frame.x + x + dx, frame.y + y + dy);
-      await expect(canvas(page), `at ${x + dx},${y + dy}`).toHaveAttribute("data-handles", /pull:/);
-      await expect(canvas(page)).not.toHaveAttribute("data-handles", /edge-blend:/);
+  for (const mode of ["Edge", "Face"]) {
+    await page.locator(`#modelPick${mode}`).click();
+    for (const [x, y] of [top, wall] as [number, number][]) {
+      for (const [dx, dy] of [[0, 0], [-14, 8], [14, -8], [0, 18], [0, -18]] as const) {
+        await page.mouse.move(frame.x + x + dx, frame.y + y + dy);
+        if (mode === "Face") await expect(canvas(page), `at ${x + dx},${y + dy}`).toHaveAttribute("data-handles", /pull:/);
+        await expect(canvas(page), `${mode} at ${x + dx},${y + dy}`).not.toHaveAttribute("data-edge-drag", /./);
+      }
     }
   }
   await page.mouse.move(frame.x + wall[0]!, frame.y + wall[1]!);
@@ -208,4 +253,39 @@ test("over the middle of a face the hidden edge behind it is left alone: the dra
   for (let i = 1; i <= 6; i += 1) await page.mouse.move(frame.x + wall[0]! + i * 8, frame.y + wall[1]! + i * 4);
   await page.mouse.up();
   await expect.poll(() => applied.at(-1)?.kind).toBe("moveFaces");
+});
+
+test("what a drag of an edge does stays as chosen, and the commands choose it from Face too", async ({ page }) => {
+  await openBox(page, undefined, false);
+  const pressed = () => page.locator('#modelEdgeDrag [aria-pressed="true"]');
+  await page.keyboard.press("Control+k");
+  await page.locator("#paletteInput").fill("Edge drag: Chamfer");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#modelPickEdge"), "the command turns Edge on").toHaveAttribute("aria-pressed", "true");
+  await expect(pressed()).toHaveText("Chamfer");
+  await expect(readout(page)).toHaveText("Drag an edge to chamfer it.");
+  await page.locator("#modelPickFace").click();
+  await expect(page.locator("#modelEdgeDrag")).toBeHidden();
+  await page.locator("#modelPickEdge").click();
+  await expect(pressed()).toHaveText("Chamfer");
+  await page.reload();
+  await page.locator("#tabModel").click();
+  await expect(page.locator("#modelEdgeChamfer"), "and the next session").toHaveAttribute("aria-pressed", "true");
+});
+
+test("a face push the kernel refuses leaves no box, and says why at the pointer", async ({ page }) => {
+  const why = "This face cannot go there.";
+  const { applied } = await openBox(page, () => ({ ok: false, error: why }), false, why);
+  await expect.poll(() => canvas(page).getAttribute("data-faces")).toBeTruthy();
+  const frame = (await canvas(page).boundingBox())!;
+  const wall = (await canvas(page).getAttribute("data-faces"))!.split(" ").map((item) => item.split(":")).find(([id]) => id === "5")![1]!.split(",").map(Number);
+  await page.mouse.move(frame.x + wall[0]!, frame.y + wall[1]!);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i += 1) await page.mouse.move(frame.x + wall[0]! + i * 8, frame.y + wall[1]! + i * 4);
+  await expect(box(page)).toBeVisible();
+  await page.mouse.up();
+  await expect(box(page), "nothing stays behind").toHaveCount(0);
+  await expect(readout(page)).toContainText(why);
+  await expect(page.locator(".pointer-note:not([hidden])")).toContainText(why);
+  expect(applied).toEqual([]);
 });

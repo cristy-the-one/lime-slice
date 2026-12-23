@@ -1,6 +1,6 @@
 /** The view's shared context: every binding more than one module reads, written by the module that owns it. */
 import type * as THREE from "three";
-import type { ActiveDrag, EdgeKnobEvent, FaceHit, FacePointer, HandleDrag, HandlePart, ModelGhost, ModelGrabHooks, ModelPick, ModelSolid, SketchViewPointer, StressDraw, SurfaceInspectBuffers } from "./types";
+import type { ActiveDrag, EdgeDragEvent, FaceHit, FacePointer, HandleDrag, HandlePart, ModelGhost, ModelGrabHooks, ModelPick, ModelSolid, SketchViewPointer, StressDraw, SurfaceInspectBuffers } from "./types";
 import type { Affine } from "../model-space";
 import type { BedReference, BuildVolume } from "../viewport-chrome";
 import type { Bounds } from "../mesh-place";
@@ -81,16 +81,11 @@ export interface ViewCtx {
   hover: ModelPick | null;
   edgeHoverOn: boolean;
   edgeLit: number | null;
-  edgeHoverCb: (edge: number | null, at: { x: number; y: number; } | null, onLine?: boolean) => void;
-  edgeKnobPart: HandlePart | null;
-  /** A drag of the lit edge: its knob rounds it, and `body`, the line itself, moves it. */
-  edgeDrag: { pointerId: number; body: boolean; } | null;
-  /** The lit edge can be moved by its line (`setEdgeMovable`). */
-  edgeMovable: boolean;
-  edgeMoveCb: (ev: EdgeKnobEvent) => void;
-  /** The pointer is on the lit edge's line itself, which moves it. */
-  onEdgeBody: (ev: PointerEvent) => boolean;
-  edgeKnobCb: (ev: EdgeKnobEvent) => void;
+  edgeHoverCb: (edge: number | null, at: { x: number; y: number; } | null) => void;
+  /** A drag of the lit edge, and the cursor that offers one (`setEdgeDrag`). */
+  edgeDrag: { pointerId: number; } | null;
+  edgeCursor: string | null;
+  edgeDragCb: (ev: EdgeDragEvent) => void;
   ghost: ModelGhost | null;
   datumPlane: Workplane | null;
   datumLines: LineMaterial[];
@@ -215,7 +210,7 @@ export interface ViewCtx {
   faceEvent: (phase: FacePointer["phase"], ev: PointerEvent, hit: FaceHit | null) => FacePointer;
   beginFace: (ev: PointerEvent, onArrow?: boolean) => boolean;
   finishFace: (ev: PointerEvent) => void;
-  pickEdge: (ev: PointerEvent, reach?: number) => ModelPick | null;
+  pickEdge: (ev: PointerEvent, seen?: boolean) => ModelPick | null;
   pickAt: (ev: PointerEvent) => ModelPick | null;
   sectionArrowLength: number;
   sectionHit: (x: number, y: number) => boolean;
@@ -250,11 +245,9 @@ export interface ViewCtx {
   handleColor: (color: DragHandle["color"]) => number;
   buildHandles: (next: DragHandle[]) => void;
   handlePart: (handle: DragHandle) => HandlePart;
-  drawnHandles: () => HandlePart[];
   paintHandles: () => void;
   aspectHandle: () => DragHandle | null;
-  clearEdgeKnob: () => void;
-  updateEdgeHover: (ev: PointerEvent, over: HandlePart | null) => void;
+  updateEdgeHover: (ev: PointerEvent) => void;
   setOverHandle: (next: string | null) => void;
   paintAspect: () => void;
   drawTrace: (trace: CutTrace) => boolean;

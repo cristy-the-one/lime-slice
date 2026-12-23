@@ -3,7 +3,8 @@ import { autoSliceOff } from "./auto-slice";
 
 /**
  * DE2b against the real modeler, as model-push-real.spec.ts runs it: an edge dragged past where the part holds settles,
- * and a hole's rim makes a cone. The volumes are worked out from the offset the drag names.
+ * and on a part with a round every edge either moves or says why it cannot. The volumes are worked out from the numbers
+ * the drag names.
  */
 const api = process.env.LIME_EDIT_API;
 
@@ -22,7 +23,7 @@ test.beforeAll(async ({ request }) => {
 const canvas = (page: Page) => page.locator("#model");
 const readout = (page: Page) => page.locator("#modelReadout");
 
-async function newBox(page: Page) {
+async function newBox(page: Page, [dx, dy, dz] = [40, 30, 20]) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route("http://127.0.0.1:43118/**", async (route) => {
     const url = route.request().url().replace("http://127.0.0.1:43118", api!);
@@ -33,10 +34,11 @@ async function newBox(page: Page) {
   await page.locator("#tabModel").click();
   await page.locator("#modelToolNew").click();
   await page.locator('#modelPrim [data-kind="box"]').click();
-  for (const [id, value] of Object.entries({ modelDx: 40, modelDy: 30, modelDz: 20 })) await page.locator(`#${id}`).fill(String(value));
+  for (const [id, value] of Object.entries({ modelDx: dx, modelDy: dy, modelDz: dz })) await page.locator(`#${id}`).fill(String(value));
   await page.locator("#modelApply").click();
-  await expect(readout(page)).toContainText("Volume 24000 mm³", { timeout: 60_000 });
+  await expect(readout(page)).toContainText(`Volume ${dx! * dy! * dz!} mm³`, { timeout: 60_000 });
   await expect(page.locator("#modelPanel")).toBeHidden();
+  await page.locator("#modelPickEdge").click();
 }
 
 /** Walk from `from` by `step` until the pointer is on an edge's own line. */
@@ -90,4 +92,74 @@ test("an edge lifted tilts the faces beside it, and one pushed through the floor
   const settled = await volume(page);
   expect(settled, "about half of the box is left: a wedge").toBeGreaterThan(11_000);
   expect(settled).toBeLessThan(15_000);
+});
+
+/** Every edge that lights, with a place on it from the middle of where it does, and what the pointer says there. */
+async function litEdges(page: Page) {
+  const frame = (await canvas(page).boundingBox())!;
+  const [left, top, width, height] = (await canvas(page).getAttribute("data-solid-screen"))!.split(",").map(Number) as [number, number, number, number];
+  const seen: Record<string, { x: number; y: number }[]> = {};
+  for (let y = top; y <= top + height; y += 14) {
+    for (let x = left; x <= left + width; x += 14) {
+      await page.mouse.move(frame.x + x, frame.y + y);
+      const edge = await canvas(page).getAttribute("data-edge-edges");
+      if (edge) (seen[edge] ??= []).push({ x: frame.x + x, y: frame.y + y });
+    }
+  }
+  return Object.entries(seen).map(([edge, places]) => ({ edge, at: places[Math.floor(places.length / 2)]! }));
+}
+
+test("on a cube with one round, Fillet rounds an edge anywhere on it, and Move moves an edge or says why not", async ({ page }) => {
+  await newBox(page, [10, 10, 10]);
+  await expect.poll(() => canvas(page).getAttribute("data-solid-screen")).toBeTruthy();
+  const note = page.locator(".pointer-note:not([hidden])");
+  const box = page.locator(".interact-hud:not([hidden])");
+  const drag = async (at: { x: number; y: number }) => {
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i += 1) await page.mouse.move(at.x + i * 4, at.y - i * 5);
+    await page.mouse.up();
+  };
+
+  await page.locator("#modelEdgeFillet").click();
+  // The far top edge: from above, the first one on the part.
+  const frame = (await canvas(page).boundingBox())!;
+  const [left, top, width] = (await canvas(page).getAttribute("data-solid-screen"))!.split(",").map(Number);
+  let at = { x: frame.x + left! + width! * 0.7, y: frame.y + top! - 4 };
+  while ((await canvas(page).getAttribute("data-edge-drag")) !== "hover") {
+    at = { x: at.x, y: at.y + 2 };
+    await page.mouse.move(at.x, at.y);
+    expect(at.y).toBeLessThan(frame.y + frame.height);
+  }
+  await drag(at);
+  await expect(readout(page)).toHaveText(/^Fillet [\d.]+ mm · Tab to edit$/, { timeout: 60_000 });
+  const radius = Number(/^Fillet ([\d.]+)/.exec((await readout(page).textContent())!)![1]);
+  expect(await volume(page)).toBeCloseTo(1000 - (1 - Math.PI / 4) * radius * radius * 10, 1);
+
+  await page.locator("#modelEdgeMove").click();
+  const edges = await litEdges(page);
+  const moves = page.locator("#modelHistoryTree").getByRole("treeitem", { name: /^Move edge/ });
+  let moved = 0;
+  const reasons = new Set<string>();
+  for (const { edge, at: place } of edges) {
+    await page.mouse.move(place.x, place.y);
+    const cannot = (await canvas(page).getAttribute("data-edge-drag")) === "held";
+    const before = await moves.count();
+    await drag(place);
+    if (cannot) {
+      await expect(note, `edge ${edge} says why at the pointer`).toHaveText(/^This edge (cannot be moved yet: a face beside it runs into a round|is smooth: there is no corner here to move or round)\.$/);
+      reasons.add((await note.textContent())!);
+      // Undo keeps a step in History, so what counts is that none is added.
+      await expect(moves, "and nothing is done").toHaveCount(before);
+    } else {
+      // Promised at the pointer, so it must be kept: a move, never a refusal.
+      await expect(readout(page), `edge ${edge} moves`).toHaveText(/^Moved edge [\d.]+ mm/, { timeout: 60_000 });
+      moved += 1;
+      await page.locator("#modelUndo").click();
+      await expect(page.locator("#modelHistoryTree").getByRole("treeitem", { name: /^Fillet/ })).toHaveAttribute("aria-selected", "true");
+    }
+    await expect(box, `edge ${edge} leaves no box`).toHaveCount(0);
+  }
+  expect(moved, "edges away from the round move").toBeGreaterThan(0);
+  expect(reasons.size, "both reasons are met").toBe(2);
 });

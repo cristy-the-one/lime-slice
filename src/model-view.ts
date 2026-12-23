@@ -20,7 +20,7 @@ import { installLayout } from "./model-view/layout";
 import { installMeasureWarm } from "./model-view/measure-warm";
 import { installRings } from "./model-view/rings";
 import { buildApi } from "./model-view/api";
-export type { ModelPick, ModelSolid, ModelGhost, FacePointer, HandleDrag, ModelGrabHooks, EdgeKnobEvent, StressDraw, ModelView, SketchDraw, SketchViewPointer, SketchCameraCommand, SketchViewState } from "./model-view/types";
+export type { ModelPick, ModelSolid, ModelGhost, FacePointer, HandleDrag, ModelGrabHooks, EdgeDragEvent, StressDraw, ModelView, SketchDraw, SketchViewPointer, SketchCameraCommand, SketchViewState } from "./model-view/types";
 
 export function createModelView(canvas: HTMLCanvasElement): ModelView {
   const ctx = { canvas } as ViewCtx;

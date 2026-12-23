@@ -7,6 +7,7 @@
 
 import { GHOST_PROBE_WAIT_MS } from "./interact/ghosts.ts";
 import { mountHud, type HudCommit, type Params } from "./interact/hud.ts";
+import { mountPointerNote } from "./interact/pointer-note.ts";
 import { repeatClick, type ClickAt } from "./interact/drag-axis.ts";
 import type { FaceLevel } from "./interact/drag-axis.ts";
 import { faceTable, triangleAt } from "./interact/face-table.ts";
@@ -64,6 +65,8 @@ export interface PullHooks {
   distance(): number;
   setField(distance: number): void;
   readout(text: string): void;
+  /** What the readout says now: the engine's reason, after an apply it refused. */
+  said(): string;
   parameters(): Params;
   /** Keep the panel's dry-run from clearing a gesture probe. */
   hold(on: boolean): void;
@@ -133,6 +136,7 @@ export function mountPull(view: ModelView, hooks: PullHooks): PullController {
   let editing = false;
   let applying = false;
   let timer = 0;
+  let lastAt = { x: 48, y: 48 };
   const faceRows = new WeakMap<PullSolid, Map<number, PullSolid["faces"][number]>>();
 
   hud.onCommit((commit) => {
@@ -165,8 +169,25 @@ export function mountPull(view: ModelView, hooks: PullHooks): PullController {
     if (dragging && typed != null) paintDrag(typed);
   });
 
+  hud.onClickAway(() => {
+    if (!editing) return;
+    editing = false;
+    typed = null;
+    hud.close();
+    hooks.readout(pullHint(repeatable()));
+  });
+  const pointerNote = mountPointerNote(parent);
+
   view.onFacePointer((ev) => {
-    if (!hooks.live() || hooks.busy() || applying) return;
+    if (ev.phase !== "hover") lastAt = { x: ev.x, y: ev.y };
+    if (!hooks.live() || hooks.busy() || applying) {
+      // Whatever is running, letting go ends the drag: a box left on the screen would belong to nothing.
+      if (ev.phase === "up" || ev.phase === "cancel") {
+        armed = null;
+        if (dragging) stopGesture();
+      }
+      return;
+    }
     if (ev.phase === "hover") {
       hoverFace = ev.face;
       hoverLocal = ev.local;
@@ -439,7 +460,10 @@ export function mountPull(view: ModelView, hooks: PullHooks): PullController {
     applying = true;
     try {
       const made = await hooks.apply(stamped(op, texts));
-      if (!made) return;
+      if (!made) {
+        pointerNote.say(hooks.said(), localOf(lastAt));
+        return;
+      }
       remember = { at: performance.now(), parent: made.parent, node: made.node, faces, alt, distance };
       hooks.setField(distance);
       hooks.readout(pullDone(distance, hooks.solid()?.volumeMm3, made.straight));

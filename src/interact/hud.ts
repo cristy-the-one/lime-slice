@@ -209,6 +209,8 @@ export interface HudMount {
   onCancel(cb: () => void): void;
   /** A typed expression evaluated cleanly, before Enter. */
   onEdit(cb: (values: readonly number[]) => void): void;
+  /** A still click in the view while the box is open. A drag there only turns the view. */
+  onClickAway(cb: () => void): void;
 }
 
 /**
@@ -246,6 +248,18 @@ export function mountHud(parent: HTMLElement): HudMount {
   let commitCb: (commit: HudCommit) => void = () => {};
   let cancelCb: () => void = () => {};
   let editCb: (values: readonly number[]) => void = () => {};
+  let awayCb: () => void = () => {};
+  let pressed: { x: number; y: number } | null = null;
+
+  /** A press in the view that is let go where it went down. One that moves is a drag: it turns the view, or moves an edge. */
+  const onPress = (ev: PointerEvent) => {
+    pressed = shown && ev.button === 0 && ev.target instanceof HTMLCanvasElement && !parent.closest("[hidden]") ? { x: ev.clientX, y: ev.clientY } : null;
+  };
+  const onLift = (ev: PointerEvent) => {
+    const from = pressed;
+    pressed = null;
+    if (shown && from && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) <= 4) awayCb();
+  };
 
   const place = () => {
     const rect = element.getBoundingClientRect();
@@ -395,6 +409,8 @@ export function mountHud(parent: HTMLElement): HudMount {
   // Capture, so Esc, Tab and Enter are taken before the app's own key handler, which looks at
   // defaultPrevented. A tool that is only listening in the bubble phase then leaves this box alone.
   window.addEventListener("keydown", onKey, true);
+  window.addEventListener("pointerdown", onPress, true);
+  window.addEventListener("pointerup", onLift, true);
 
   return {
     element,
@@ -447,6 +463,8 @@ export function mountHud(parent: HTMLElement): HudMount {
     destroy() {
       shown = false;
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPress, true);
+      window.removeEventListener("pointerup", onLift, true);
       element.remove();
     },
     onCommit(cb) {
@@ -457,6 +475,9 @@ export function mountHud(parent: HTMLElement): HudMount {
     },
     onEdit(cb) {
       editCb = cb;
+    },
+    onClickAway(cb) {
+      awayCb = cb;
     },
   };
 }

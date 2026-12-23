@@ -120,6 +120,9 @@ export const COMMANDS: CommandSpec[] = [
   { id: "model-new", label: "New solid", group: "Model", keys: ["Shift+N"], when: "model", target: "#modelToolNew", keywords: "create primitive box cylinder sphere cone torus wedge polygon hexagon tube spring bearing 608 ball roller needle NU HK empty" },
   { id: "model-face", label: "Pick faces", group: "Model", keys: ["Q"], when: "model", target: "#modelPickFace", keywords: "select face" },
   { id: "model-edge", label: "Pick edges", group: "Model", keys: ["W"], when: "model", target: "#modelPickEdge", keywords: "select edge" },
+  { id: "model-edge-move", label: "Edge drag: Move", group: "Model", when: "model", target: "#modelEdgeMove", keywords: "pull edge tilt face mode" },
+  { id: "model-edge-fillet", label: "Edge drag: Fillet", group: "Model", when: "model", target: "#modelEdgeFillet", keywords: "pull edge round mode" },
+  { id: "model-edge-chamfer", label: "Edge drag: Chamfer", group: "Model", when: "model", target: "#modelEdgeChamfer", keywords: "pull edge bevel mode" },
   { id: "model-boolean", label: "Boolean", group: "Model", keys: ["G"], when: "model", target: "#modelToolBoolean", keywords: "fuse cut intersect box cylinder sphere cone torus wedge polygon tube" },
   { id: "model-join", label: "Boolean with another object", group: "Model", keys: ["Shift+G"], when: "model", keywords: "fuse cut intersect join combine object part piece split import tool" },
   { id: "model-split", label: "Split with a plane", group: "Model", keys: ["D"], when: "model", target: "#modelToolSplit", keywords: "plane" },
@@ -291,7 +294,7 @@ export const MOUSE_HINTS: { gesture: string; label: string; stages: readonly str
   { gesture: "Shift+click", label: "Model: add or remove a face or edge", stages: ["Model"] },
   // --- P1 ---
   { gesture: "Drag a face", label: "Push or pull. Alt adds or cuts on that face only.", stages: ["Model"] },
-  { gesture: "Drag an edge", label: "Move it. The faces beside it tilt, and it settles where the part still holds. Its knob rounds it, or chamfers it with Alt.", stages: ["Model"] },
+  { gesture: "Drag an edge", label: "With Edge chosen: move, fillet or chamfer it, whichever button beside Edge is lit.", stages: ["Model"] },
   { gesture: "Click empty", label: "Clear the Model selection", stages: ["Model"] },
   { gesture: "Ctrl+click", label: "Select the object under the pointer. The camera stays where it is.", stages: ["Model"] },
   { gesture: "Ctrl+double-click", label: "Select the object under the pointer and frame it (Home resets the view, Shift+Home frames every object)", stages: ["Model"] },

@@ -7,7 +7,7 @@
 import type { Vec3 } from "../model-blend.ts";
 import { formatMm } from "../model-plane.ts";
 import { add, cross, dot, edgeAnchor, lineParam, normalize, scale, sub } from "../model-drag.ts";
-import { EDGE_FACE_MM, edgeIsSmooth, facesOnEdge } from "./edge-drag.ts";
+import { EDGE_FACE_MM, facesOnEdge, smoothEdge, type SmoothSolid } from "./edge-drag.ts";
 import type { Ray } from "./drag-axis.ts";
 import type { HudField } from "./hud.ts";
 
@@ -23,9 +23,7 @@ export interface MoverFace {
   axis?: Vec3;
 }
 
-export interface MoverSolid {
-  positions: ArrayLike<number>;
-  triangles: ArrayLike<number>;
+export interface MoverSolid extends SmoothSolid {
   edges: { id: number; points: ArrayLike<number>; lengthMm?: number }[];
   faces: MoverFace[];
 }
@@ -57,8 +55,8 @@ export interface EdgeMover {
 /** Why an edge cannot be moved, in the words of the hover hint. */
 export type MoverRefusal = { reason: string };
 
-const NOT_FLAT = "It cannot be moved: only an edge between flat faces, or a round rim.";
-const BESIDE_ROUND = "It cannot be moved yet: a face beside it runs into a round.";
+const NOT_FLAT = "This edge cannot be moved: only an edge between flat faces can, or a round rim.";
+const BESIDE_ROUND = "This edge cannot be moved yet: a face beside it runs into a round.";
 
 const corner = (positions: ArrayLike<number>, at: number): Vec3 => [positions[at] ?? 0, positions[at + 1] ?? 0, positions[at + 2] ?? 0];
 
@@ -96,7 +94,7 @@ function roundBeside(solid: MoverSolid, face: number, corners: readonly Vec3[], 
     if (edge.id === but) return false;
     const mid = edgeAnchor(edge.points, [0, 0, 0])?.point;
     if (!mid || mid.some((value, i) => value < low[i]! || value > high[i]!)) return false;
-    if (!edgeIsSmooth(solid.positions, solid.triangles, edge.points)) return false;
+    if (!smoothEdge(solid, edge.points)) return false;
     const beside = facesOnEdge(solid.positions, solid.triangles, edge.points);
     // A cylinder's own seam has the one face on both sides.
     return beside.length === 2 && beside.includes(face);
@@ -320,11 +318,6 @@ export function moverLabels(mover: EdgeMover, turn: (dir: Vec3) => Vec3): { labe
 
 export function moverFields(numbers: readonly [number, number], named: { labels: [string, string]; signs: [number, number] }): HudField[] {
   return [0, 1].map((i) => ({ id: `edgeMove${i}`, label: named.labels[i]!, mark: named.labels[i]!, unit: "mm" as const, value: numbers[i]! * named.signs[i]! + 0, places: 2 }));
-}
-
-/** While the pointer is on an edge that can be moved, or why it cannot. */
-export function moveHint(blend: string, mover: EdgeMover | MoverRefusal): string {
-  return "reason" in mover ? `${blend}. ${mover.reason}` : `Drag the edge to move it · On its knob: ${blend}`;
 }
 
 const far = (mover: EdgeMover, numbers: readonly [number, number]) => formatMm(Math.hypot(...moverOffset(mover, numbers)));

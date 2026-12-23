@@ -1,4 +1,6 @@
 /** The Model view's binders for this area: called once, in order, by bindModelView. */
+import type { EdgeAction } from "../../interact/edge-drag";
+import { chooseEdgeDrag } from "./edge-tool";
 import { mountContextBar } from "../../context-bar-ui";
 import { unionBox } from "../../measure";
 import { printFrame } from "../../model-check.ts";
@@ -87,6 +89,9 @@ export function bindToolbar() {
   fx.model?.onPick((pick: ModelPick | null, shift: boolean, at: { x: number; y: number }) => void onPick(pick, shift, at));
   document.querySelector("#modelPickFace")?.addEventListener("click", () => setMode("face"));
   document.querySelector("#modelPickEdge")?.addEventListener("click", () => setMode("edge"));
+  for (const button of document.querySelectorAll<HTMLElement>("#modelEdgeDrag [data-edge-drag]")) {
+    button.addEventListener("click", () => chooseEdgeDrag(button.dataset.edgeDrag as EdgeAction));
+  }
   document.querySelector("#modelApply")?.addEventListener("click", () => void applyTool());
   document.querySelector("#modelSheetThickenGo")?.addEventListener("click", () => {
     if (!modelActionsEnabled()) return;
@@ -212,7 +217,7 @@ export function bindChrome() {
       void refreshStepEdges();
       scheduleProbe(typed ? PROBE_WAIT_MS : 0);
       syncUndo();
-      // P1/P2. A tool opening or closing arms or disarms the face push and the idle edge knob: closed with Esc or
+      // P1/P2. A tool opening or closing arms or disarms the face push and the edges: closed with Esc or
       // Cancel, nothing else would wake the push before the next click.
       S.syncPullDrag?.();
       S.edgeDrag?.sync();

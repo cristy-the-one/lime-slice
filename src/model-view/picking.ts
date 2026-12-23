@@ -1,6 +1,6 @@
 /** Picking: face and edge hits, hover, object picking, section probes, and surface points for Measure. */
 import * as THREE from "three";
-import { EDGE_BODY_PX, EDGE_PX } from "./constants";
+import { EDGE_PX } from "./constants";
 import type { FaceHit, FacePointer, ModelPick, ModelSolid } from "./types";
 import { type ScreenEdges, nearestEdge, projectEdges } from "./edge-screen";
 import { MEASURE_KIND_LABEL, type MeasureKind } from "../measure-snap";
@@ -21,7 +21,6 @@ export function installPicking(ctx: ViewCtx): void {
   ctx.solidAt = solidAt;
   ctx.pickAt = pickAt;
   ctx.pickEdge = pickEdge;
-  ctx.onEdgeBody = onEdgeBody;
   ctx.sectionHit = sectionHit;
   ctx.sectionTravel = sectionTravel;
   ctx.setHover = setHover;
@@ -63,7 +62,7 @@ export function installPicking(ctx: ViewCtx): void {
   /** P1. Take the press when it lands on a face. False leaves the press for a handle or the orbit. */
   function beginFace(ev: PointerEvent, onArrow = false): boolean {
     if (!ctx.faceDrag || ctx.mode !== "face" || ev.button !== 0) return false;
-    // A press on the arrow grabs the face it sits on, as the edge knob grabs its edge.
+    // A press on the arrow grabs the face it sits on, as a press on an edge grabs that.
     const hit = (onArrow ? ctx.seatHit : null) ?? faceHit(ev);
     if (!hit) return false;
     ev.stopImmediatePropagation();
@@ -153,22 +152,23 @@ export function installPicking(ctx: ViewCtx): void {
 
   /**
    * The edge under the pointer that is in view. An edge the part itself hides is nearer the pointer often enough, under
-   * the middle of a face above all, and is not the one meant. In Edge mode it can still be picked where no other is near.
+   * the middle of a face above all, and is not the one meant. A click can still pick one where no other is near, unless
+   * only what is `seen` counts, as for a drag.
    */
-  function pickEdge(ev: PointerEvent, reach = EDGE_PX): ModelPick | null {
+  function pickEdge(ev: PointerEvent, seen = false): ModelPick | null {
     if (!ctx.solid) return null;
     const held = edgesOnScreen(ctx.solid, canvas.getBoundingClientRect());
     const hidden = new Set<number>();
     let first: number | null = null;
     // Behind a face lie a few edges at most; after these the pointer is over a tangle, and nothing is offered.
     for (let tries = 0; tries < 8; tries += 1) {
-      const index = nearestEdge(held, ev.clientX, ev.clientY, reach, hidden);
+      const index = nearestEdge(held, ev.clientX, ev.clientY, EDGE_PX, hidden);
       if (index == null) break;
       if (!edgeHidden(index, ev)) return { kind: "edge", index };
       first ??= index;
       hidden.add(index);
     }
-    return first == null || ctx.mode === "face" ? null : { kind: "edge", index: first };
+    return first == null || seen ? null : { kind: "edge", index: first };
   }
 
   const edgeFrom = new THREE.Vector3();
@@ -201,10 +201,6 @@ export function installPicking(ctx: ViewCtx): void {
     const hit = ctx.solidHit(raycaster.intersectObject(ctx.mesh, false));
     // The faces beside an edge in view are met at the edge itself, a hair before or after it.
     return !!hit && hit.distance < far - Math.max(0.05, far * 1e-3);
-  }
-
-  function onEdgeBody(ev: PointerEvent): boolean {
-    return ctx.edgeHoverOn && ctx.edgeMovable && ctx.edgeLit != null && pickEdge(ev, EDGE_BODY_PX)?.index === ctx.edgeLit;
   }
 
   const sectionProbe = new THREE.Vector3();
