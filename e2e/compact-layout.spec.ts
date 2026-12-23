@@ -21,7 +21,10 @@ async function share(page: Page, selector: string) {
   return canvasShare({ width: box!.width, height: box!.height }, { width: box!.viewW, height: box!.viewH });
 }
 
-async function boot(page: Page, layout: string | null) {
+/** The app in a layout. A slice is answered once `answer` is called, so its progress stays on screen until the test has looked. */
+async function boot(page: Page, layout: string | null): Promise<{ answer(): void }> {
+  let answer = () => {};
+  const looked = new Promise<void>((resolve) => (answer = resolve));
   await page.addInitScript(() => {
     localStorage.setItem("lime-slice-theme", "dark");
     localStorage.setItem("lime-slice-settings-level", "simple");
@@ -29,14 +32,14 @@ async function boot(page: Page, layout: string | null) {
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
   await page.route("**/api/slice", async (route) => {
-    // Kept: test data, a slow engine, so the Preview progress bar is on screen to be shot.
-    await new Promise((resolve) => setTimeout(resolve, 900));
+    await looked;
     await route.fulfill({ json: hullSlice });
   });
   const query = layout ? `/?layout=${layout}` : "/";
   await page.goto(query);
   await autoSliceOff(page);
   await expect(page.locator(".app")).toBeVisible();
+  return { answer };
 }
 
 test.describe("iPhone 14 compact layout", () => {
@@ -48,7 +51,7 @@ test.describe("iPhone 14 compact layout", () => {
   });
 
   test("prepare, sheet, preview, device, and hidden chrome", async ({ page }) => {
-    await boot(page, "compact");
+    const { answer } = await boot(page, "compact");
     await expect(page.locator("html")).toHaveClass(/layout-compact/);
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('[data-sample="lime_hull.stl"]')?.click());
     await expect(page.locator("#compactFile")).toContainText("lime_hull");
@@ -78,7 +81,9 @@ test.describe("iPhone 14 compact layout", () => {
     await expect(page.locator("#compactProgress")).toHaveAttribute("data-on", "1");
     await expect(page.locator(".stage-tools")).toBeVisible();
     await page.screenshot({ path: path.join(out, "04-preview-progress.png") });
-    await expect.poll(async () => page.locator("#rangeHigh").evaluate((el: HTMLInputElement) => Number(el.max))).toBeGreaterThan(0);
+    answer();
+    // The page stands still while it draws the slice for the first time, for seconds where there is no graphics card.
+    await expect.poll(async () => page.locator("#rangeHigh").evaluate((el: HTMLInputElement) => Number(el.max)), { timeout: 30_000 }).toBeGreaterThan(0);
     await settled(page);
     const preview = await share(page, "#view3d");
     expect(preview, `preview viewport share ${preview}`).toBeGreaterThanOrEqual(0.7);
