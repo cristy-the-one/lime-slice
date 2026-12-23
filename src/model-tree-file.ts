@@ -12,7 +12,7 @@ import { readSketch } from "./sketch/model.ts";
 import { SPLINE_THROUGH_MAX } from "./sketch/geom.ts";
 import { isRigid, type Affine } from "./model-space.ts";
 import { MAX_PIECES_HARD_STOP, type CutInput, type Labels, type Profile, type Target } from "./modeling/partition.ts";
-import { jumped, opLabel, partsOf, rootLabel, type PartitionModelOp, type BooleanKind, type Curve3D, type Curve3DSegment, type DraftNeutral, type EdgePick, type EdgeSig, type FaceRef, type FeatureOp, type FilletContinuity, type Fingerprint, type JoinTool, type LoftBoundary, type LoftSection, type ModelOp, type ModelRoot, type ModelTree, type ModelNode, type NodeId, type PlateMesh, type PluginPins, type PluginStamp, type RunMark, type ProfileLoop, type ProfileSegment, type SheetMode, type SheetSpec, type SurfaceBoundary, type SurfaceContinuity, type SweepMode, type SweepTransition, type ThickenDirection, type TrimKeep, type Vec2, type Vec3 } from "./model-tree.ts";
+import { isEdgeStep, jumped, opLabel, partsOf, rootLabel, type PartitionModelOp, type BooleanKind, type Curve3D, type Curve3DSegment, type DraftNeutral, type EdgePick, type EdgeRef, type EdgeSig, type FaceRef, type FeatureOp, type FilletContinuity, type Fingerprint, type JoinTool, type LoftBoundary, type LoftSection, type ModelOp, type ModelRoot, type ModelTree, type ModelNode, type NodeId, type PlateMesh, type PluginPins, type PluginStamp, type RunMark, type ProfileLoop, type ProfileSegment, type SheetMode, type SheetSpec, type SurfaceBoundary, type SurfaceContinuity, type SweepMode, type SweepTransition, type ThickenDirection, type TrimKeep, type Vec2, type Vec3 } from "./model-tree.ts";
 
 // A project file reads and writes a tree's body without loading the readers here (./saved-tree-body.ts).
 import { savedToolObjects, treeBody } from "./saved-tree-body.ts";
@@ -736,6 +736,14 @@ function readOpBody(value: unknown): SavedOp | undefined {
         faces.push({ face, distance: raw.distance });
       }
       return { kind: "moveFaces", faces };
+    }
+    // DE2a. Stored where it settled, so `settle` is never in a file.
+    case "moveEdges": {
+      const edges = readEdgePickList(value.edges);
+      const offset = vec(value.offset);
+      if (!edges || !offset || Math.hypot(...offset) === 0) return undefined;
+      const picked = edges.filter((edge) => !isEdgeStep(edge)) as (number | EdgeRef)[];
+      return picked.length === edges.length ? { kind: "moveEdges", edges: picked, offset } : undefined;
     }
     case "draft": {
       if (!Array.isArray(value.faces) || value.faces.length < 1 || value.faces.length > 50) return undefined;

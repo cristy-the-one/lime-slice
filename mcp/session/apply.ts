@@ -7,7 +7,7 @@ import { probeKey } from "../../src/model-feasibility.ts";
 import { rootSpec } from "../../src/model-primitive.ts";
 import { applyRequest, gotoRequest } from "../../src/model-request.ts";
 import { engineToolMm } from "./probe.ts";
-import { appliedReply, partExpandContext, typedPlaneOf, typedPointIn, stepGuard, storedOp, nodeHandle, parseNode, type SolidView } from "../../src/modeling/model-calls.ts";
+import { appliedReply, partExpandContext, settledPlace, typedPlaneOf, typedPointIn, stepGuard, storedOp, nodeHandle, parseNode, type SolidView } from "../../src/modeling/model-calls.ts";
 import { solidView } from "./sheet.ts";
 import { profilePlane } from "../../src/modeling/bake.ts";
 import { bakeCells, runCombined, runComposite, storeGroup, wantsCombine } from "../../src/modeling/composite-apply.ts";
@@ -199,7 +199,8 @@ async function applyBaked(this: Session, obj: PlateObject, tree: ModelTree, bake
   if (leftPlate) await this.followJoins(obj);
   const other = otherKey ? this.keepOtherHalf(obj, otherKey, reply.other, node) : undefined;
   const kept = baked.op.kind === "split" ? (keep === "both" ? "both" : this.keptSide(obj, baked.op)) : undefined;
-  return appliedReply(node, baked, reply, { ...(other ? { other } : {}), ...(kept ? { kept } : {}), ...(leftPlate ? { toolLeftPlate: leftPlate } : {}) });
+  const settled = settledPlace(reply, typedPoseOf(obj));
+  return appliedReply(node, baked, reply, { ...(settled ? { settled } : {}), ...(other ? { other } : {}), ...(kept ? { kept } : {}), ...(leftPlate ? { toolLeftPlate: leftPlate } : {}) });
 }
 
 /** Back to `to`, and `node` out of the history: a step the guard refused leaves no trace. */

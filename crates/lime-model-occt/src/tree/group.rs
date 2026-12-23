@@ -128,6 +128,7 @@ fn step_failed(index: usize, count: usize, message: impl Into<String>, max_mm: O
     BuildFail {
         message: format!("Step {} of {count}: {}", index + 1, message.into()),
         max_mm,
+        nearest: None,
         failed_step: Some((index + 1) as u32),
     }
 }

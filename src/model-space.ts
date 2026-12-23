@@ -79,6 +79,12 @@ export function turnDir(pose: Affine, d: readonly number[]): Vec3 {
   return length > 0 ? [out[0] / length, out[1] / length, out[2] / length] : out;
 }
 
+/** How far, not where: an offset in the pose's frame, turned and scaled as the pose does and never moved. */
+export function turnOffset(pose: Affine, d: readonly number[]): Vec3 {
+  const { m } = pose;
+  return [m[0] * d[0]! + m[1] * d[1]! + m[2] * d[2]!, m[3] * d[0]! + m[4] * d[1]! + m[5] * d[2]!, m[6] * d[0]! + m[7] * d[1]! + m[8] * d[2]!];
+}
+
 /** `first`, then `second`. */
 export function thenPose(first: Affine, second: Affine): Affine {
   return { m: matMul(second.m, first.m), t: applyPose(second, first.t) };

@@ -465,7 +465,7 @@ fn two_hundred_random_moves_are_exact_or_settle() {
                 good += 1;
                 continue;
             }
-            assert!(refusal(&got).starts_with(BREAKS), "{what}: {got}");
+            assert!(refusal(&got) == BREAKS, "{what}: {got}");
             let there = made(&key, tip, node, &settle_edge(index, by));
             let at = offset(&there);
             let want = solid
@@ -498,7 +498,7 @@ fn two_hundred_random_moves_are_exact_or_settle() {
             if short > best.0 + 0.2 {
                 let nearer = apply(&key, tip, 500 + go, &move_edge(index, best.1));
                 assert!(
-                    refusal(&nearer).starts_with(BREAKS),
+                    refusal(&nearer) == BREAKS,
                     "{what}: settled {short:.2} mm short, {:.2} was possible",
                     best.0
                 );
@@ -779,10 +779,20 @@ fn what_cannot_move_says_why() {
     };
     let top = ridge(&opened, 40.0, 20.0);
     let past = apply("why", 0, 1, &move_edge(top, [0.0, 0.0, -30.0]));
-    assert!(refusal(&past).starts_with(BREAKS), "{past}");
+    assert!(refusal(&past) == BREAKS, "{past}");
+    let probe = call(
+        json!({ "call": "probe", "key": "why", "node": 0, "op": move_edge(top, [0.0, 0.0, -30.0]) }),
+    );
+    assert_eq!(refusal(&probe), BREAKS);
+    let nearest = [0, 1, 2].map(|i| {
+        probe["nearest"][i]
+            .as_f64()
+            .unwrap_or_else(|| panic!("no place named: {probe}"))
+    });
+    let there = apply("why", 0, 9, &move_edge(top, nearest));
     assert!(
-        refusal(&past).contains("The nearest place that works is ["),
-        "an agent is told where it could go: {past}"
+        there.get("error").is_none() && nearest[2] < -19.8,
+        "the place a dry run names works: {there}"
     );
     let along = apply("why", 0, 1, &move_edge(top, [0.0, 9.0, 0.0]));
     assert_eq!(

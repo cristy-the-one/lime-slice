@@ -73,6 +73,8 @@ pub(super) struct BuildFail {
     pub(super) message: String,
     pub(super) max_mm: Option<f64>,
     pub(super) failed_step: Option<u32>,
+    /// DE2a: where an edge move could go instead, in the solid's frame.
+    pub(super) nearest: Option<[f64; 3]>,
 }
 
 impl BuildFail {
@@ -81,6 +83,7 @@ impl BuildFail {
             message: message.into(),
             max_mm: None,
             failed_step: None,
+            nearest: None,
         }
     }
 }
@@ -400,6 +403,7 @@ pub(super) fn build(
                     message,
                     max_mm: probe.then_some(max_mm),
                     failed_step: None,
+                    nearest: None,
                 }),
             };
         }
@@ -439,6 +443,7 @@ pub(super) fn build(
                     message,
                     max_mm: probe.then_some(max_mm),
                     failed_step: None,
+                    nearest: None,
                 }),
             };
         }
@@ -716,10 +721,13 @@ pub(super) fn build(
                     settle: false,
                 });
             }
-            built.map_err(|message| match nearest {
-                0 => message,
-                _ => format!("{message} The nearest place that works is [{}, {}, {}].", placed[0], placed[1], placed[2]),
-            })
+            if let Err(message) = built {
+                return Err(BuildFail {
+                    nearest: (nearest != 0).then_some(placed),
+                    ..BuildFail::plain(message)
+                });
+            }
+            built
         }
         Op::Draft {
             angle_deg,

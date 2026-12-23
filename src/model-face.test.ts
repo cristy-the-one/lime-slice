@@ -4,7 +4,7 @@
  */
 import { editRefusal } from "./model-edit.ts";
 import { isProbed, probeNote } from "./model-feasibility.ts";
-import { draftOp, faceExtrudeOp, faceLoopsRequest, moveFacesOp, shellOp } from "./model-request.ts";
+import { draftOp, faceExtrudeOp, faceLoopsRequest, moveEdgesOp, moveFacesOp, shellOp } from "./model-request.ts";
 import { type Affine } from "./model-space.ts";
 import { toSolidOp } from "./model-solid-op.ts";
 import { loadedTree, readSavedTree, savedTree } from "./model-tree-file.ts";
@@ -50,6 +50,8 @@ const stored: ModelOp[] = [
   { kind: "moveFaces", faces: [{ face, distance: 5 }] },
   { kind: "faceExtrude", face, distance: 8 },
   shellOp(1, [4]),
+  // --- DE2a: an edge move, as the engine stores it.
+  { kind: "moveEdges", edges: [{ index: 5, mid: [20, 10, 10], lengthMm: 20 }], offset: [0, 0, -3] },
 ];
 let tree = newTree("k", root, "Box", fp(4000));
 stored.forEach((op, i) => (tree = withChild(tree, i, { id: i + 1, op, label: opLabel(op), fingerprint: fp(1000 + i) })));
@@ -57,7 +59,7 @@ const json = JSON.parse(JSON.stringify({ ...savedTree(tree, 3, () => undefined),
 const read = readSavedTree(json);
 eq("a saved tree reads the face ops and an older shell", read?.nodes.map((node) => node.op), [null, ...stored]);
 const loaded = read && loadedTree(read, "k2", root, "Box", null, () => undefined);
-eq("and opens with each step labelled", loaded && [1, 2, 3].map((id) => loaded.nodes.get(id)?.label), stored.map(opLabel));
+eq("and opens with each step labelled", loaded && [1, 2, 3, 4].map((id) => loaded.nodes.get(id)?.label), stored.map(opLabel));
 
 const shellOnly = JSON.parse(JSON.stringify({
   ...savedTree(withChild(newTree("s", root, "Box", fp(1)), 0, { id: 1, op: shellOp(2), label: "Shell 2, closed", fingerprint: fp(1) }), 1, () => undefined),
@@ -69,7 +71,12 @@ eq("a fresh index finds the stored face", childWithOp(tree, 0, moveFacesOp([{ fa
 eq("a different distance does not", childWithOp(tree, 0, moveFacesOp([{ face: 5, distance: 4 }])), null);
 eq("a fresh extrude index finds the stored face", childWithOp(tree, 1, faceExtrudeOp(5, 8)), 2);
 
+eq("a fresh edge index finds the stored edge move, and another offset does not", [childWithOp(tree, 3, moveEdgesOp([5], [0, 0, -3])), childWithOp(tree, 3, moveEdgesOp([5], [0, 0, -4]))], [4, null]);
+eq("an edge move names how far", [opLabel(moveEdgesOp([5], [3, 0, 4])), opLabel(moveEdgesOp([5, 9], [0, 0, 1.5]))], ["Move edge 5 mm", "Move 2 edges 1.5 mm"]);
+eq("settle is sent only when asked", [moveEdgesOp([5], [0, 0, 1]), moveEdgesOp([5], [0, 0, 1], true)], [{ kind: "moveEdges", edges: [5], offset: [0, 0, 1] }, { kind: "moveEdges", edges: [5], offset: [0, 0, 1], settle: true }]);
+
 const pose: Affine = { m: eulerOrient(0, 0, 90), t: [10, 0, 0] };
+eq("an edge's offset turns with the part and does not move with it", (toSolidOp(moveEdgesOp([5], [0, 5, 3]), pose) as { offset: Vec3 }).offset.map((value) => Math.round(value * 1e6) / 1e6 + 0), [5, 0, 3]);
 eq("a face move has no point to take through the pose", toSolidOp(pull, pose), pull);
 eq("a face extrude keeps its index", toSolidOp(prism, pose), prism);
 

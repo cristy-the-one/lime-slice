@@ -10,7 +10,7 @@ import { edgeReport, nonManifoldSegments, type EdgeReport, type Vec3 } from "../
 type Box = { min: Vec3 | number[]; max: Vec3 | number[] };
 
 /** Kinds that remove on purpose and may leave little: a shell hollows, a split or a common keeps part, a scale shrinks. */
-const MAY_SHRINK = new Set(["shell", "split", "scale", "root", "draft", "sheet", "sew", "thicken", "trimSplit", "replaceFace", "splitFace", "patch", "blendSurface", "nurbsSurface"]);
+const MAY_SHRINK = new Set(["shell", "split", "scale", "root", "draft", "moveEdges", "sheet", "sew", "thicken", "trimSplit", "replaceFace", "splitFace", "patch", "blendSurface", "nurbsSurface"]);
 const ADDS = new Set(["boolean", "join", "extrude", "revolve", "loft", "sweep"]);
 
 const mm3 = (value: number) => `${Math.round(value * 10) / 10} mm³`;

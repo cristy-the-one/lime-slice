@@ -2147,6 +2147,12 @@ pub mod ops {
         obj
     }
 
+    /// The edges `edges` moved by `offset` mm, each parallel to itself: the flat faces beside one tilt, and a round rim's
+    /// wall becomes a cone. Set `settle` to `true` to take the nearest place that works where the part would break.
+    pub fn move_edges(edges: Json, offset: [f64; 3]) -> Json {
+        Json::obj().set("kind", "moveEdges").set("edges", edges).set("offset", offset)
+    }
+
     /// A point apex section for a controlled loft (`{ apex: [x, y, z] }`).
     pub fn loft_apex(point: [f64; 3]) -> Json {
         Json::obj().set("apex", point)
@@ -11865,6 +11871,9 @@ mod animation_tests {
         assert_eq!(ts.get("keep").and_then(Json::as_str), Some("below"));
         let rf = ops::replace_face(Json::from(5.0), spec);
         assert_eq!(rf.get("kind").and_then(Json::as_str), Some("replaceFace"));
+        let me = ops::move_edges(Json::arr(vec![Json::from(3.0)]), [0.0, 0.0, 6.0]);
+        assert_eq!(me.get("kind").and_then(Json::as_str), Some("moveEdges"));
+        assert_eq!(me.get("offset").and_then(Json::as_array).map(|a| a.len()), Some(3));
         assert_eq!(rf.get("face").and_then(Json::as_f64), Some(5.0));
         let sf = ops::split_face(vec![Json::from(5.0)], c, Some([0.0, 0.0, -1.0]));
         assert_eq!(sf.get("kind").and_then(Json::as_str), Some("splitFace"));

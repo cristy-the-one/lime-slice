@@ -5,7 +5,7 @@
 import { eulerOrient, matMul, orientEuler, type Mat3 } from "./mesh-place.ts";
 import { partCentreZ } from "./model-part.ts";
 import type { PrimitiveSpec } from "./model-primitive.ts";
-import { applyPose, inversePose, isIdentity, moveOnly, poseScale, turnDir, type Affine } from "./model-space.ts";
+import { applyPose, inversePose, isIdentity, moveOnly, poseScale, turnDir, turnOffset, type Affine } from "./model-space.ts";
 import type { Curve3D, LoftBoundary, ModelOp, SheetSpec, Vec3 } from "./model-tree.ts";
 import { framePose, isIdentityFrame, type Workplane } from "./workplane.ts";
 
@@ -99,6 +99,8 @@ export function toSolidOp(op: ModelOp, pose: Affine): ModelOp {
     // --- A1 group: every step goes into the solid's frame, the same way it would alone. ---
     case "group":
       return { ...op, steps: op.steps.map((step) => toSolidOp(step, pose)) };
+    case "moveEdges":
+      return { ...op, offset: turnOffset(back, op.offset) };
     case "draft": {
       const pull = turnDir(back, op.pull ?? [0, 0, 1]);
       const neutral = op.neutral;

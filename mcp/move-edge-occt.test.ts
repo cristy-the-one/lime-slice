@@ -1,0 +1,116 @@
+/**
+ * moveEdges against real Open CASCADE, as an agent calls it (docs/plan-direct-edit.md, DE2a): an offset typed in model
+ * space on a part that was turned and moved, the nearest place a refusal names, settle, and the step in a saved project.
+ * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
+ */
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { engineCandidates, loadEngineWorker } from "./engine.ts";
+import { Session } from "./session.ts";
+
+const bridge = process.env.LIME_OCCT_BRIDGE ?? "";
+const root = fileURLToPath(new URL("..", import.meta.url));
+const addon = engineCandidates(root).find((path) => existsSync(path)) ?? "";
+const ci = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
+if (!bridge || !existsSync(bridge) || !addon) {
+  if (ci) {
+    console.error("move-edge-occt: LIME_OCCT_BRIDGE and the MCP addon are required");
+    process.exit(1);
+  }
+  console.log("move-edge-occt: skipped (set LIME_OCCT_BRIDGE and build lime-mcp-engine)");
+  process.exit(0);
+}
+process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-move-edge-occt-"));
+process.env.LIME_MCP_MODEL_TIMEOUT_S = process.env.LIME_MCP_MODEL_TIMEOUT_S ?? "60";
+
+let failed = 0;
+function check(name: string, ok: boolean, detail: unknown = "") {
+  if (ok) {
+    console.log(`ok ${name}`);
+    return;
+  }
+  failed += 1;
+  console.error(`FAIL ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
+}
+
+type Reply = Record<string, unknown>;
+const session = new Session(loadEngineWorker(root));
+async function call(tool: string, args: Reply): Promise<Reply> {
+  let reply = await session.call(tool, args);
+  while (reply.job && reply.status === "running") {
+    const waited = await session.call("slice_wait", { job: reply.job, timeoutS: 10 });
+    if (waited.status !== "running") reply = (waited.result as Reply | undefined) ?? waited;
+  }
+  return reply;
+}
+const volume = async (object: string) => Number((await call("model_describe", { object })).volumeMm3);
+const near = (got: number, want: number) => Math.abs(got - want) <= 0.01;
+const boundsOf = async (object: string) => (await call("model_describe", { object })).bounds as { min: number[]; max: number[] };
+
+/** The straight edge whose middle is at `point`, as edges_find reads it. */
+async function edgeAt(object: string, point: number[]): Promise<number[]> {
+  const found = await call("edges_find", { object });
+  const rows = (found.edges ?? []) as { index: number; start: number[]; end: number[] }[];
+  const hit = rows.filter((row) => Math.hypot(...point.map((value, i) => (row.start[i]! + row.end[i]!) / 2 - value)) < 0.01);
+  check(`one edge at ${JSON.stringify(point)}`, hit.length === 1, found);
+  return hit.map((row) => row.index);
+}
+
+// A 40 × 30 × 20 box, and the edge along Y at its top right.
+const made = await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 });
+check("a box is made", made.ok === true, made);
+const object = String(made.object ?? "");
+const first = await boundsOf(object);
+const right = [first.max[0]!, (first.min[1]! + first.max[1]!) / 2, first.max[2]!];
+const edges = await edgeAt(object, right);
+const roof = await call("model_apply", { object, probe: true, op: { kind: "moveEdges", edges, offset: [0, 0, 6] } });
+check("raising an edge applies", roof.ok === true, roof);
+check("and tilts the top about its far side", near(await volume(object), 24_000 + (40 * 6 * 30) / 2), await volume(object));
+
+// Below the floor: refused, with the nearest place that works, which then does.
+const deep = { kind: "moveEdges", edges: await edgeAt(object, [right[0]!, right[1]!, right[2]! + 6]), offset: [0, 0, -40] };
+const refused = await call("model_probe", { object, op: deep });
+const nearest = refused.nearest as number[] | undefined;
+check("a place where the part breaks is refused, and the nearest one is named", refused.ok === false && Array.isArray(nearest) && String(refused.reason).includes(`The nearest offset that works is [${nearest.join(", ")}]; settle: true goes there.`), refused);
+const there = await call("model_probe", { object, op: { ...deep, offset: nearest } });
+check("the place it names works", there.ok === true, there);
+
+const settled = await call("model_apply", { object, probe: true, op: { ...deep, settle: true } });
+const went = (settled.settled as { offset?: number[]; shortMm?: number } | undefined) ?? {};
+check("settle goes there and says how far short", settled.ok === true && Math.abs((went.offset?.[2] ?? 0) + 40 - (went.shortMm ?? 0)) < 0.2 && (went.shortMm ?? 0) > 13.9, settled);
+const stored = settled.stored as { settle?: boolean; offset?: number[] };
+check("the step is stored where it went", stored.settle === undefined && JSON.stringify(stored.offset) === JSON.stringify(went.offset), stored);
+
+// The same edge on a part turned a quarter about Z and moved: the offset is typed in model space.
+const other = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
+const placed = await call("model_place", { object: other, x: 100, y: 50, z: 0, turnZ: 90 });
+check("the second box is placed", placed.ok === true, placed);
+const { min, max } = await boundsOf(other);
+const far = await edgeAt(other, [(min[0]! + max[0]!) / 2, max[1]!, max[2]!]);
+const turned = await call("model_apply", { object: other, probe: true, op: { kind: "moveEdges", edges: far, offset: [0, 5, 3] } });
+check("on a turned part the edge goes where it was sent", turned.ok === true, turned);
+const after = await boundsOf(other);
+check("outward and up in model space", near(after.max[1]!, max[1]! + 5) && near(after.max[2]!, max[2]! + 3) && near(after.min[0]!, min[0]!) && near(after.max[0]!, max[0]!), { before: { min, max }, after });
+const low = { kind: "moveEdges", edges: await edgeAt(other, [(min[0]! + max[0]!) / 2, max[1]! + 5, max[2]! + 3]), offset: [0, 0, -60] };
+const back = await call("model_probe", { object: other, op: low });
+const where = back.nearest as number[] | undefined;
+check("the nearest place is named in model space too", back.ok === false && Array.isArray(where) && Math.abs(where[0]!) < 1e-3 && where[2]! < -15, back);
+const again = await call("model_probe", { object: other, op: { ...low, offset: where } });
+check("and works there", again.ok === true, again);
+
+// Saved and opened again: the same solid.
+const before = await volume(object);
+const saved = await call("project_save", { name: "edges.lime" });
+const opened = await call("project_open", { path: saved.path });
+const listed = (await call("plate_list", { limit: 10 })).objects as { object: string }[];
+check("a saved edge move opens", opened.ok === true && near(await volume(listed[0]!.object), before), opened);
+
+if (failed > 0) {
+  console.error(`move-edge-occt: ${failed} failed`);
+  process.exit(1);
+}
+console.log("move-edge-occt: ok");
+process.exit(0);
