@@ -18,23 +18,50 @@ import { treeCall } from "./engine";
 import { about } from "./pick";
 import { runEdit } from "./run-edit";
 import type { Body, Editing } from "./shared";
-import { showNode } from "./tree";
+import { setMode, showNode } from "./tree";
 import { syncUndo } from "./undo";
 import { viewed } from "./view";
 import { selectedEdges } from "../../model-blend";
 import { mountEdgeDrag, type EdgeProbe } from "../edge-drag";
 import { registerContextAction } from "../../context-bar";
+import { EDGE_ACTIONS, type EdgeAction } from "../../interact/edge-drag";
 import { readMover } from "../../interact/edge-move";
+import { prefs } from "../../prefs";
 import { setMoveEdgeReason } from "../command-reasons";
 import { fx } from "../fx";
 import { cancelEdit } from "./edit";
 import { currentParams } from "./parameters";
 import { readout } from "./pick";
-import { openPose, pivotOf } from "./view";
+import { openPose } from "./view";
 
-/** P2. The idle edge knob is armed when no other tool is using the view and the solid can be edited. */
+/** What a drag of an edge does: the button lit beside Edge. */
+export function edgeAction(): EdgeAction {
+  const saved = prefs.get("lime-slice-model-edge-drag") as EdgeAction;
+  return EDGE_ACTIONS.includes(saved) ? saved : "move";
+}
+
+function paintEdgeAction() {
+  const action = edgeAction();
+  for (const button of document.querySelectorAll<HTMLElement>("#modelEdgeDrag [data-edge-drag]")) {
+    const on = button.dataset.edgeDrag === action;
+    button.setAttribute("aria-pressed", String(on));
+    button.classList.toggle("on", on);
+  }
+}
+
+/** Move, Fillet or Chamfer: from now on every drag of an edge does that. The commands turn Edge on with it. */
+export function chooseEdgeDrag(action: EdgeAction) {
+  prefs.set("lime-slice-model-edge-drag", action);
+  paintEdgeAction();
+  if (document.querySelector("#modelPickEdge")?.getAttribute("aria-pressed") !== "true") setMode("edge");
+  S.edgeDrag?.sync();
+  readout(`Drag an edge to ${action} it.`);
+}
+
+/** P2. Edges answer the pointer in Edge mode, while no other tool is using the view and the solid can be edited. */
 export function edgeArmed(): boolean {
-  // --- S2: the edge knob waits while a sketch is open. ---
+  if (document.querySelector("#modelPickEdge")?.getAttribute("aria-pressed") !== "true") return false;
+  // --- S2: the edges wait while a sketch is open. ---
   return state.stage === "model" && !openModelTool() && !modelCardOpen() && !stressPicking() && !sketchOccupiesView() && !(S.lens && !S.editing) && !!viewed()?.editable && !S.busy && !S.jumping;
 }
 
@@ -164,23 +191,20 @@ registerContextAction({
   label: "Move edge",
   when: ["edges"],
   order: 30,
-  tip: "Type how far the edge moves, or drag the edge itself",
+  tip: "Type how far the edge moves",
   command: "model-move-edge",
   run: openMoveEdge,
 });
 
 export function bindEdgeDrag() {
   setMoveEdgeReason(moveEdgeReason);
-  // P2. Hover an edge and drag its knob: a fillet, or a chamfer while Alt is held. No toolbar tool.
+  paintEdgeAction();
   S.edgeDrag = mountEdgeDrag({
     stage: () => state.stage,
     armed: edgeArmed,
+    action: edgeAction,
     solid: viewed,
     pose: openPose,
-    center() {
-      const solid = viewed();
-      return solid ? pivotOf(solid) : [0, 0, 0];
-    },
     selectedEdges: () => selectedEdges(S.picks),
     highlight(edges) {
       fx.model?.highlight(edges.map((index) => ({ kind: "edge" as const, index })));
@@ -189,6 +213,7 @@ export function bindEdgeDrag() {
       fx.model?.highlight(S.picks);
     },
     readout,
+    said: () => document.querySelector("#modelReadout")?.textContent ?? "",
     about() {
       const solid = viewed();
       return solid ? about(solid) : "";

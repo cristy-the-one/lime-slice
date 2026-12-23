@@ -3,7 +3,6 @@ import type { Vec3 } from "../model-blend.ts";
 import {
   grabPoint,
   movedNote,
-  moveHint,
   moveNote,
   moverFields,
   moverGhost,
@@ -132,8 +131,6 @@ eq("the wall becomes a cone about its foot, under the lifted top", [reach(0), re
 eq("it counts out and by its axis", moverLabels(rim, same).labels, ["Out", "Z"]);
 check("a foot with no flat face beside it cannot be moved", "reason" in readMover(post, 1));
 
-eq("the hint of an edge that moves", moveHint("Drag to fillet", ridge), "Drag the edge to move it · On its knob: Drag to fillet");
-eq("of one that does not", moveHint("Drag to fillet", { reason: "It cannot be moved." }), "Drag to fillet. It cannot be moved.");
 eq("the live note", moveNote(ridge, pair(3, 4), null), "Move edge 5 mm.");
 eq("and where it will settle", moveNote(ridge, pair(0, -30), 10.05), "Move edge 30 mm. The part would break there: it settles 10.05 mm short.");
 eq("after the release", movedNote(ridge, pair(0, -19.95), 10.05), "Moved edge 19.95 mm · settled 10.05 mm short, where the part still holds · Tab to edit");

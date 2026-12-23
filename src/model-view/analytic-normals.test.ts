@@ -34,7 +34,6 @@ function view(): { api: ReturnType<typeof buildApi>; canvas: HTMLCanvasElement; 
     zebraMaterial: new THREE.MeshStandardMaterial(),
     look: { shading: "normal" },
     clearBody: () => undefined,
-    clearEdgeKnob: () => undefined,
     setPosedMatrix: () => undefined,
     clearGhosts: () => undefined,
     applyScale: () => undefined,

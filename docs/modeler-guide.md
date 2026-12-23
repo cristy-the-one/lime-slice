@@ -29,9 +29,13 @@ The rail's other Model tools are still there: New solid (box, cylinder, sphere, 
 
 With no other tool open, hovering a face lights it and seats an arrow on the outward normal. Drag the arrow, or type a distance. The context bar offers Push/Pull, Hole, and Shell for that face. A plain drag moves the face and its neighbours (`moveFaces`): a box gets taller. Where the neighbours cannot follow, or the push goes through the part, the same drag adds or cuts straight material on that face (`faceExtrude`), and the readout says so before you let go. Alt asks for that on purpose.
 
-Hover an edge and drag its line, beside the knob, to move it. The faces beside it tilt, and nothing else moves; a hole's rim dragged outward makes a countersink. Past the place where the part would break, the readout says how far short it settles, and letting go puts it there. Tab, or Move edge on the context bar, takes the two numbers. An edge beside a rounded one cannot be moved yet.
+**Face** and **Edge**, top left, say which of the two answers the pointer. With Face chosen, edges do nothing: a drag always pushes or pulls a face. With Edge chosen, three buttons appear beside it, and the one that is lit is what a drag of any edge does, anywhere on its line, until you choose another:
 
-Hover an edge and type a radius. Enter fillets that edge. The same gesture with the chamfer tool breaks the edge instead. The context bar is the short row by the pointer, not a second toolbar.
+- **Move** moves the edge. The faces beside it tilt, and nothing else moves; a hole's rim dragged outward makes a countersink. Past the place where the part would break, the readout says how far short it settles, and letting go puts it there.
+- **Fillet** rounds it: the farther you pull across the edge, the larger the radius.
+- **Chamfer** bevels it in the same way.
+
+Type a number over an edge instead of dragging, and Tab changes the step just made. A drag that cannot be done says why at the pointer and leaves nothing behind. An edge beside a face that runs into a round cannot be moved yet. Esc, or a click beside the part, puts an open number box away.
 
 ### Parameters, expressions, and History Edit
 

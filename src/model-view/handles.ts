@@ -1,8 +1,7 @@
-/** Drag handles: building and painting them, the edge knob, hit tests, and the drag itself. */
+/** Drag handles: building and painting them, hit tests, and the drag itself. */
 import * as THREE from "three";
 import type { ActiveDrag, HandlePart } from "./types";
 import { type DragHandle, axisValues, lineParam, moveFine, planeValues, startFine } from "../model-drag";
-import { EDGE_KNOB_ID } from "../interact/edge-drag";
 import { HANDLE_HALO_PX, HANDLE_KNOB_PICK, gizmoRadiusForPixels } from "../gizmo-math";
 import { DOT_RADIUS, KNOB_SIZE, handleSpan, standardArrow } from "./constants";
 import { arrowGeometry, dotGeometry, handleMaterial, haloMaterial, haloMesh, knobGeometry, paintHandle, setHaloTint } from "../gizmo-handle";
@@ -16,8 +15,6 @@ export function installHandles(ctx: ViewCtx): void {
   ctx.aspectHandle = aspectHandle;
   ctx.beginDrag = beginDrag;
   ctx.buildHandles = buildHandles;
-  ctx.clearEdgeKnob = clearEdgeKnob;
-  ctx.drawnHandles = drawnHandles;
   ctx.handleAt = handleAt;
   ctx.handleColor = handleColor;
   ctx.handlePart = handlePart;
@@ -118,17 +115,12 @@ export function installHandles(ctx: ViewCtx): void {
     return { handle, root, material, halo, picks, built: dir.clone() };
   }
 
-  /** Tool handles plus the edge knob, when one is showing. */
-  function drawnHandles(): HandlePart[] {
-    return ctx.edgeKnobPart ? [...ctx.handleParts, ctx.edgeKnobPart] : ctx.handleParts;
-  }
-
   /** A hot handle keeps its colour, brightened as a hot ring's is (docs/plan-rotation-gizmo.md, rule 2). */
   function paintHandles() {
     const lit = aspectHandle()?.id ?? null;
     const hot: string[] = [];
-    for (const part of drawnHandles()) {
-      const on = part.handle.id === lit || (ctx.edgeDrag != null && part.handle.id === EDGE_KNOB_ID);
+    for (const part of ctx.handleParts) {
+      const on = part.handle.id === lit;
       paintHandle(part.material, handleColor(part.handle.color), on);
       setHaloTint(part.halo, ctx.colors.stage);
       if (on) hot.push(part.handle.id);
@@ -146,7 +138,7 @@ export function installHandles(ctx: ViewCtx): void {
   function aspectHandle(): DragHandle | null {
     ctx.lightEveryHole = false;
     if (ctx.drag) return { ...ctx.drag.handle, values: ctx.drag.values };
-    if (ctx.overHandle) return drawnHandles().find((part) => part.handle.id === ctx.overHandle)?.handle ?? null;
+    if (ctx.overHandle) return ctx.handleParts.find((part) => part.handle.id === ctx.overHandle)?.handle ?? null;
     if (ctx.focusedField) {
       const matches = ctx.handleParts.filter((part) => part.handle.fields.includes(ctx.focusedField!));
       if (ctx.focusedHole != null) {
@@ -160,30 +152,15 @@ export function installHandles(ctx: ViewCtx): void {
     return null;
   }
 
-  function clearEdgeKnob() {
-    if (!ctx.edgeKnobPart) return;
-    handleGroup.remove(ctx.edgeKnobPart.root);
-    ctx.disposeObject(ctx.edgeKnobPart.root);
-    ctx.edgeKnobPart = null;
-    if (ctx.overHandle === EDGE_KNOB_ID) ctx.overHandle = null;
-  }
-
-  /** Keep the lit edge while the pointer is on its knob, so reaching for the knob does not dismiss it. */
-  function updateEdgeHover(ev: PointerEvent, over: HandlePart | null) {
-    if (ctx.edgeKnobPart && over === ctx.edgeKnobPart) {
-      ctx.edgeHoverCb(ctx.edgeLit, { x: ev.clientX, y: ev.clientY });
-      return;
+  function updateEdgeHover(ev: PointerEvent) {
+    // Only an edge in view is offered, though a click can pick a hidden one.
+    const index = ctx.pickEdge(ev, true)?.index ?? null;
+    if (index !== ctx.edgeLit) {
+      ctx.edgeLit = index;
+      ctx.paintLines();
+      ctx.kick();
     }
-    const index = ctx.pickEdge(ev)?.index ?? null;
-    const at = { x: ev.clientX, y: ev.clientY };
-    if (index === ctx.edgeLit) {
-      ctx.edgeHoverCb(index, at);
-      return;
-    }
-    ctx.edgeLit = index;
-    ctx.paintLines();
-    ctx.kick();
-    ctx.edgeHoverCb(index, at);
+    ctx.edgeHoverCb(index, { x: ev.clientX, y: ev.clientY });
   }
 
   function rayAt(x: number, y: number) {
@@ -195,7 +172,7 @@ export function installHandles(ctx: ViewCtx): void {
   }
 
   function handleAt(x: number, y: number): HandlePart | null {
-    const parts = drawnHandles();
+    const parts = ctx.handleParts;
     if (parts.length === 0) return null;
     ctx.sizeHandles();
     handleGroup.updateMatrixWorld(true);
@@ -285,7 +262,7 @@ export function installHandles(ctx: ViewCtx): void {
       return;
     }
     const text = aspectTip(handle, values);
-    const part = drawnHandles().find((row) => row.handle.id === handle.id);
+    const part = ctx.handleParts.find((row) => row.handle.id === handle.id);
     if (!part || !placeTipBeside(part, text)) placeTip(ev, text);
   }
 

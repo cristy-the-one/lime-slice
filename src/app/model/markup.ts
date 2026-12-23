@@ -797,6 +797,12 @@ const BODY = `
                 <button class="btn mode on" id="modelPickFace" type="button" aria-pressed="true" data-tip="Pick faces. Shift-click adds or removes.">Face</button>
                 <button class="btn mode" id="modelPickEdge" type="button" aria-pressed="false" data-tip="Pick edges. Shift-click adds or removes.">Edge</button>
               </div>
+              <!-- What a drag of an edge does: the one that is lit, on every edge. -->
+              <div class="modes" id="modelEdgeDrag" role="group" aria-label="A drag of an edge does" hidden>
+                <button class="btn mode" id="modelEdgeMove" type="button" data-edge-drag="move" aria-pressed="false" data-tip="A drag of an edge moves it. The faces beside it tilt.">Move</button>
+                <button class="btn mode" id="modelEdgeFillet" type="button" data-edge-drag="fillet" aria-pressed="false" data-tip="A drag of an edge rounds it. The farther you pull, the larger the radius.">Fillet</button>
+                <button class="btn mode" id="modelEdgeChamfer" type="button" data-edge-drag="chamfer" aria-pressed="false" data-tip="A drag of an edge bevels it. The farther you pull, the wider the chamfer.">Chamfer</button>
+              </div>
             </div>
             <div class="model-empty" id="modelEmpty" hidden>
               <p class="model-empty-title" id="modelEmptyTitle">No solid open</p>

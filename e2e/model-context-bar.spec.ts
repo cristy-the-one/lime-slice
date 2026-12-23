@@ -220,24 +220,20 @@ test("a cylinder offers Change diameter, and empty space offers a typed primitiv
 test("an edge offers Fillet and Chamfer, and the bar fades until the pointer returns", async ({ page }) => {
   await openModel(page);
   const canvas = page.locator("#model");
-  const hit = await canvas.evaluate((node) => {
+  await page.locator("#modelPickEdge").click();
+  await page.locator("#modelEdgeFillet").click();
+  const edge = await canvas.evaluate((node) => {
     const rect = node.getBoundingClientRect();
     for (let y = rect.top + rect.height * 0.2; y <= rect.top + rect.height * 0.8; y += 14) {
       for (let x = rect.left + rect.width * 0.2; x <= rect.left + rect.width * 0.8; x += 14) {
         node.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, bubbles: true, pointerId: 1, pointerType: "mouse" }));
-        if ((node.getAttribute("data-handles") ?? "").includes("edge-blend:")) return true;
+        if (node.dataset.edgeDrag === "hover") return { x, y };
       }
     }
-    return false;
+    return null;
   });
-  expect(hit, "an edge lights").toBe(true);
-  const box = (await canvas.boundingBox())!;
-  const at = /edge-blend:(-?\d+),(-?\d+)/.exec((await canvas.getAttribute("data-handles")) ?? "");
-  expect(at).toBeTruthy();
-  const edge = { x: box.x + Number(at![1]), y: box.y + Number(at![2]) };
-
-  await page.locator("#modelPickEdge").click();
-  await page.mouse.click(edge.x, edge.y);
+  expect(edge, "an edge lights").toBeTruthy();
+  await page.mouse.click(edge!.x, edge!.y);
   const bar = page.locator("#modelContextBar");
   await expect(bar).toHaveAttribute("data-kind", "edges");
   await expect(bar.locator("[data-action='fillet']")).toBeVisible();

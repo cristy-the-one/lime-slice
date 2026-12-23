@@ -1,8 +1,8 @@
 /**
- * DE2b (docs/plan-direct-edit.md). A drag of the lit edge itself, beside its knob, moves the edge. While the pointer moves
- * only the two faces beside it are drawn. Once it rests, the kernel says where the edge goes: there, or the nearest place
- * where the part still holds. Release applies that. The box at the pointer takes the two numbers, and Tab, for a few
- * seconds, reopens them. `src/app/edge-drag.ts` owns the hover, the knob and Tab, and hands a move over to this.
+ * DE2b (docs/plan-direct-edit.md). With Move chosen beside Edge, a drag of an edge moves it. While the pointer moves only
+ * the two faces beside it are drawn. Once it rests, the kernel says where the edge goes: there, or the nearest place where
+ * the part still holds. Release applies that. The box at the pointer takes the two numbers. `src/app/edge-drag.ts` owns
+ * the hover, the keys and Tab, and hands a move over to this.
  */
 
 import { mountHud, type HudCommit, type HudMount } from "../interact/hud";
@@ -31,12 +31,14 @@ import { moveEdgesOp } from "../model-request";
 import { applyPose, inversePose, turnDir } from "../model-space";
 import type { Vec3 } from "../model-drag";
 import type { MoveEdgesOp } from "../model-tree";
-import type { EdgeKnobEvent } from "../model-view";
+import type { EdgeDragEvent } from "../model-view";
 import type { EdgeDragHost } from "./edge-drag";
 
-export type EdgeMoveHost = Pick<EdgeDragHost, "pose" | "highlight" | "restoreHighlight" | "readout" | "about" | "probe" | "apply" | "commitEdit" | "abortEdit" | "view" | "canvas" | "setPreview" | "ray" | "params" | "armed"> & {
+export type EdgeMoveHost = Pick<EdgeDragHost, "pose" | "highlight" | "restoreHighlight" | "readout" | "about" | "probe" | "apply" | "commitEdit" | "abortEdit" | "view" | "canvas" | "setPreview" | "ray" | "params" | "said"> & {
   moverSolid(): MoverSolid | null;
   setMoveGhost(positions: Float32Array | null): void;
+  /** A sentence at the pointer, for a drag that did nothing. */
+  tell(text: string, at: { x: number; y: number }): void;
   /** A move landed as this step: Tab reopens it. */
   landed(node: number): void;
 };
@@ -58,11 +60,17 @@ interface Session {
 }
 
 export interface EdgeMoveControl {
-  /** The edge now lit. Whether its line moves it, or why not; null when none is lit. */
-  offer(edge: number | null): EdgeMover | MoverRefusal | null;
-  /** The numbers for `edge`, in the box: 0 for a new move, or the ones of the step being edited. */
+  /** Why `edge` cannot be moved, or null. */
+  refusal(edge: number): string | null;
+  /** A drag of the lit edge, from the press on. */
+  drag(ev: EdgeDragEvent, edge: number | null): void;
+  /** The numbers for `edge`, in the box: 0 for a new move, or the ones of the step being edited. False when it cannot be moved. */
   open(edge: number, op: MoveEdgesOp | null): boolean;
+  /** The box, once it was opened. */
+  box(): HTMLElement | null;
   holding(): boolean;
+  /** The edge being moved, or whose box is open. */
+  edge(): number | null;
   editing(): boolean;
   /** Drop the move. `quiet` leaves the readout to whoever called. */
   cancel(quiet?: boolean): void;
@@ -71,7 +79,6 @@ export interface EdgeMoveControl {
 export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
   let live: Session | null = null;
   let hud: HudMount | null = null;
-  let bound = false;
   let gen = 0;
   let timer = 0;
   let committing = false;
@@ -88,35 +95,19 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
     return found;
   }
 
-  function offer(edge: number | null): EdgeMover | MoverRefusal | null {
-    const view = host.view();
-    if (view && !bound) {
-      bound = true;
-      view.onEdgeMove(onDrag);
-    }
-    if (live) return null;
-    const solid = edge == null ? null : host.moverSolid();
-    const found = solid && edge != null ? read(solid, edge) : null;
-    view?.setEdgeMovable(!!found && !("reason" in found));
-    return found;
-  }
-
   function start(edge: number, numbers: [number, number], editing: boolean): Session | null {
     const solid = host.moverSolid();
     const mover = solid ? read(solid, edge) : null;
     if (!solid || !mover || "reason" in mover) return null;
-    host.view()?.setEdgeKnob(null);
     host.highlight([edge]);
     return (live = { mover, solid, levels: moverLevels(mover, solid), numbers, grab: null, from: [0, 0], dragging: false, typing: false, editing, answer: null });
   }
 
-  function onDrag(ev: EdgeKnobEvent) {
+  function drag(ev: EdgeDragEvent, edge: number | null) {
     if (ev.phase === "down") {
-      if (committing) return;
-      const edge = lit();
       // With the box open for one edge, another one waits.
-      if (live && edge !== live.mover.edge) return;
-      if (!live && (edge == null || !host.armed() || !start(edge, [0, 0], false))) return;
+      if (committing || edge == null || (live && edge !== live.mover.edge)) return;
+      if (!live && !start(edge, [0, 0], false)) return;
       at = { x: ev.x, y: ev.y };
       live!.grab = grabPoint(live!.mover, ray(ev));
       live!.from = [...live!.numbers];
@@ -133,9 +124,6 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
     } else cancel();
   }
 
-  let lastLit: number | null = null;
-  const lit = () => lastLit;
-
   /** The pointer's ray in the solid's own frame. */
   function ray(ev: { x: number; y: number }) {
     const back = inversePose(host.pose());
@@ -143,7 +131,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
     return { origin: applyPose(back, seen.origin), direction: turnDir(back, seen.direction) };
   }
 
-  function move(ev: EdgeKnobEvent) {
+  function move(ev: EdgeDragEvent) {
     const session = live!;
     at = { x: ev.x, y: ev.y };
     hud?.move(inFrame(at));
@@ -210,7 +198,10 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
       };
       host.view()?.setAlign([middle(moverNumbers(mover, session.answer.offset)), middle(numbers)]);
     } else host.view()?.setAlign(null);
-    host.readout(session.answer && "refused" in session.answer ? session.answer.refused : moveNote(mover, numbers, short));
+    const refused = session.answer && "refused" in session.answer ? session.answer.refused : null;
+    host.readout(refused ?? moveNote(mover, numbers, short));
+    // The same under the box: that is where the eyes are.
+    hud?.setNote(refused ?? (short != null ? `The part would break there: it settles ${Math.round(short * 100) / 100} mm short.` : ""));
     publish();
   }
 
@@ -270,6 +261,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
         else {
           cancel(true);
           host.readout(why);
+          host.tell(why, at);
         }
         return;
       }
@@ -280,6 +272,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
       const node = session.editing ? await host.commitEdit(op) : await host.apply(op);
       if (node == null) {
         if (session.editing) host.abortEdit();
+        host.tell(host.said(), at);
         return;
       }
       host.landed(node);
@@ -306,7 +299,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
     clear();
     host.restoreHighlight();
     if (session.editing) host.abortEdit();
-    else if (!quiet && host.armed()) host.readout(host.about());
+    else if (!quiet) host.readout(host.about());
   }
 
   function inFrame(spot: { x: number; y: number }) {
@@ -333,6 +326,9 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
         void commit(true);
       });
       hud.onCancel(() => cancel());
+      hud.onClickAway(() => {
+        if (live && !live.dragging && !committing) cancel();
+      });
     }
     hud.open(fields(live), inFrame(at), host.params());
   }
@@ -343,10 +339,13 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
   }
 
   return {
-    offer(edge) {
-      lastLit = edge;
-      return offer(edge);
+    refusal(edge) {
+      const solid = host.moverSolid();
+      const found = solid ? read(solid, edge) : null;
+      return found && "reason" in found ? found.reason : null;
     },
+    drag,
+    box: () => hud?.element ?? null,
     open(edge, op) {
       if (live || committing) return false;
       const session = start(edge, [0, 0], op != null);
@@ -361,6 +360,7 @@ export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
       return true;
     },
     holding: () => live != null || committing,
+    edge: () => live?.mover.edge ?? null,
     editing: () => !!live?.editing,
     cancel,
   };

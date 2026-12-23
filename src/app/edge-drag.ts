@@ -1,42 +1,42 @@
 /**
- * P2. Idle edge drag: hover an edge, drag the knob for a fillet, hold Alt for a chamfer.
- * While the pointer moves only the blend ghost is drawn. The kernel is asked once the pointer
- * has been still, and `maxMm` clamps the radius. Release applies. Tab, for a few seconds, reopens
- * the drag as an edit of that step. The fillet and chamfer panels are unchanged.
+ * P2 and DE2b. In Edge mode a drag of an edge does the one thing chosen beside Edge: Move, Fillet or Chamfer. Hovering
+ * lights the edge and says what a drag will do; a drag anywhere on it does that, and a still click picks it. Moving is
+ * `src/app/edge-move.ts`; the size of a fillet or a chamfer is how far it is pulled across the edge. While the pointer
+ * moves only the ghost is drawn. The kernel is asked once it has been still, and `maxMm` clamps the size. Release
+ * applies. A number typed over an edge opens the box, and Tab, for a few seconds, reopens the step just made.
+ *
+ * Nothing is left behind: a drag that is refused says why at the pointer and is gone, and a click elsewhere, or Esc, puts
+ * an open box away. The fillet and chamfer panels are unchanged.
  */
 
 import { mountHud, type HudMount, type Params } from "../interact/hud";
 import { isPlainNumber } from "../modeling/params.ts";
 import {
-  blendRadius,
+  blendSize,
   edgeAppliedNote,
   edgeDragEdges,
-  edgeDragKind,
   edgeDragNote,
   edgeDragOp,
   edgeDragRefusal,
-  edgeFrame,
   edgeHoverHint,
-  edgeIsSmooth,
   edgeSizeRefusal,
-  EDGE_KNOB_ID,
   EDGE_MIN_MM,
-  EDGE_STEP_MM,
-  knobAt,
+  SMOOTH_EDGE,
   tabStillOpen,
   type BlendKind,
+  type EdgeAction,
 } from "../interact";
+import { smoothEdge, type SmoothSolid } from "../interact/edge-drag";
 import { GHOST_PROBE_WAIT_MS } from "../interact/ghosts";
-import type { EdgeKnobEvent, ModelGhost, ModelSolid, ModelView } from "../model-view";
-import { applyPose, isIdentity, turnDir, type Affine } from "../model-space";
+import type { MoverSolid } from "../interact/edge-move";
+import { mountPointerNote, type PointerNote } from "../interact/pointer-note";
+import type { EdgeDragEvent, ModelGhost, ModelSolid, ModelView } from "../model-view";
+import { applyPose, type Affine } from "../model-space";
 import type { Vec3 } from "../model-drag";
 import type { ModelOp } from "../model-tree";
-import { moveHint, type MoverSolid } from "../interact/edge-move";
 import { mountEdgeMove } from "./edge-move";
 
-export interface EdgeSolid {
-  positions: ArrayLike<number>;
-  triangles: ArrayLike<number>;
+export interface EdgeSolid extends SmoothSolid {
   edges: { id: number; points: ArrayLike<number> }[];
 }
 
@@ -52,16 +52,18 @@ export interface EdgeProbe {
 
 export interface EdgeDragHost {
   stage(): string;
-  /** No other tool is using the view, and the solid can be edited. */
+  /** Edge mode, no other tool is using the view, and the solid can be edited. */
   armed(): boolean;
+  /** What a drag does, as chosen beside Edge. */
+  action(): EdgeAction;
   solid(): EdgeSolid | null;
   pose(): Affine;
-  /** Centre of the solid, in its own frame. */
-  center(): Vec3;
   selectedEdges(): number[];
   highlight(edges: readonly number[]): void;
   restoreHighlight(): void;
   readout(message: string): void;
+  /** What the readout says now: the engine's reason, after an apply it refused. */
+  said(): string;
   about(): string;
   probe(op: ModelOp): Promise<EdgeProbe>;
   /** Apply a new step. The id of the step that landed, or null when it did not. */
@@ -71,7 +73,7 @@ export interface EdgeDragHost {
   commitEdit(op: ModelOp): Promise<number | null>;
   abortEdit(): void;
   editing(): boolean;
-  /** The stored blend's edges, as they are on the solid now showing. */
+  /** The stored step's edges, as they are on the solid now showing. */
   matchedEdges(op: ModelOp): number[];
   nodeOp(node: number): ModelOp | null;
   view(): ModelView | null;
@@ -82,64 +84,64 @@ export interface EdgeDragHost {
   params(): Params;
   /** The step on screen. Tab edits the step just made only while it is the one showing. */
   current(): number | null;
-  /** DE2b: the solid with its faces, for an edge moved by its line, and the ghost of the faces beside it. */
+  /** DE2b: the solid with its faces, for an edge that is moved, and the ghost of the faces beside it. */
   moverSolid(): MoverSolid | null;
   setMoveGhost(positions: Float32Array | null): void;
 }
 
-interface Target {
-  edge: number;
-  edges: number[];
-  point: Vec3;
-  dir: Vec3;
-}
-
+/** A fillet or a chamfer being sized. */
 interface Session {
   kind: BlendKind;
   edges: number[];
-  point: Vec3;
-  dir: Vec3;
+  /** The press, the way across the edge there on screen, out of the part, what a pixel is, and the size it began with. */
+  pull: { x: number; y: number; out: { x: number; y: number }; mmPerPx: number; from: number } | null;
   size: number;
   original: number;
   maxMm: number | null;
   dragging: boolean;
   typing: boolean;
   proved: string | null;
+  /** Why the kernel will not take the size now. */
+  refused: string;
   editing: boolean;
   /** The radius or distance as typed, when it was an expression. */
   expr?: string;
 }
 
-/** Wire the idle edge knob. `sync` when the open tool or the solid changes; `picksChanged` after a click. */
-export function mountEdgeDrag(host: EdgeDragHost): {
+export interface EdgeDragControl {
+  /** The open tool, the solid, the mode or the choice changed. */
   sync(): void;
   picksChanged(): void;
   holding(): boolean;
   end(): void;
-  /** DE2b: the numbers of a move of `edge`, in the box at the pointer. False when that edge cannot be moved. */
+  /** The numbers of a move of `edge`, in the box at the edge. False when that edge cannot be moved. */
   openMove(edge: number): boolean;
   /** Reopen a step this gesture made: its size, or its two numbers. */
   reopen(node: number): Promise<void>;
-} {
+}
+
+export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
   let live: Session | null = null;
-  let shown: Target | null = null;
-  let hoverEdge: number | null = null;
-  const smoothEdges = new WeakMap<object, Map<number, boolean>>();
+  /** The edge under the pointer, and the edges a drag of it takes. */
+  let lit: { edge: number; edges: number[] } | null = null;
+  /** Why the lit edge cannot take the chosen drag. */
+  let held: string | null = null;
   let hinting = false;
-  let lastAt: { x: number; y: number } | null = null;
+  let lastAt = { x: 48, y: 48 };
   let tab: { at: number; node: number } | null = null;
   let hud: HudMount | null = null;
+  let note: PointerNote | null = null;
   let bound = false;
   let probeGen = 0;
   let timer = 0;
   let committing = false;
+  const smoothEdges = new WeakMap<object, Map<number, boolean>>();
+
   const mover = mountEdgeMove({
     ...host,
+    tell,
     landed(node) {
-      shown = null;
-      hoverEdge = null;
-      hinting = false;
-      publish();
+      forget();
       tab = { at: performance.now(), node };
     },
   });
@@ -148,120 +150,93 @@ export function mountEdgeDrag(host: EdgeDragHost): {
     const view = host.view();
     if (!view || bound) return;
     bound = true;
-    ensureHud();
     view.onEdgeHover(onHover);
-    view.onEdgeKnob(onKnob);
+    view.onEdgeDrag(onDrag);
     window.addEventListener("keydown", onKey, true);
-    window.addEventListener("keyup", onKeyUp, true);
   }
 
-  function ensureHud(): HudMount | null {
-    if (hud) return hud;
+  /** Why a drag that was just let go did nothing, where the pointer is. The readout has it too. */
+  function tell(text: string, at: { x: number; y: number }) {
     const parent = host.canvas()?.parentElement;
-    if (!parent) return null;
-    hud = mountHud(parent);
-    host.view()?.watchFocus(hud.element);
-    hud.onCommit((commit) => {
-      if (!live) return;
-      const size = commit.values[0];
-      const text = commit.texts[0];
-      live.typing = false;
-      live.dragging = false;
-      // 0, a negative size, or one too small is refused in a sentence, and the box stays open for another number.
-      const said = edgeSizeRefusal(live.kind, size ?? Number.NaN);
-      if (said) {
-        live.typing = true;
-        host.readout(said);
-        return;
-      }
-      live.size = size!;
-      live.expr = text && !isPlainNumber(text) ? text.trim() : undefined;
-      live.proved = null;
-      void commitSession(true);
-    });
-    hud.onCancel(() => cancel(!!live?.editing));
-    hud.onEdit((values) => {
-      if (!live) return;
-      const size = values[0];
-      if (size == null || !Number.isFinite(size)) return;
-      live.typing = true;
-      live.size = Math.max(0, size);
-      live.proved = null;
-      paint();
-      host.readout(edgeDragNote(live.kind, live.size, live.maxMm));
-      if (live.size >= EDGE_MIN_MM) scheduleProbe();
-      else holdProbe();
-    });
-    return hud;
+    if (parent) (note ??= mountPointerNote(parent)).say(text, inFrame(at));
   }
 
-  function parentPoint(at: { x: number; y: number }): { x: number; y: number } {
+  function inFrame(at: { x: number; y: number }): { x: number; y: number } {
     const frame = host.canvas()?.parentElement?.getBoundingClientRect();
-    if (!frame) return at;
-    return { x: at.x - frame.left, y: at.y - frame.top };
+    return frame ? { x: at.x - frame.left, y: at.y - frame.top } : at;
   }
 
-  function openHud(at: { x: number; y: number }, size: number) {
-    const box = ensureHud();
-    if (!box || !live) return;
-    box.open(
-      [{ id: "size", label: live.kind === "fillet" ? "Radius" : "Distance", unit: "mm", value: size, places: 2 }],
-      parentPoint(at),
-      host.params(),
-    );
+  // --- The box ---
+
+  function openHud(size: number) {
+    const parent = host.canvas()?.parentElement;
+    if (!parent || !live) return;
+    if (!hud) {
+      hud = mountHud(parent);
+      host.view()?.watchFocus(hud.element);
+      hud.onCommit((commit) => {
+        if (!live) return;
+        const typed = commit.values[0];
+        const text = commit.texts[0];
+        live.typing = true;
+        live.dragging = false;
+        // 0, a negative size, or one too small is refused in a sentence, and the box stays open for another number.
+        const said = edgeSizeRefusal(live.kind, typed ?? Number.NaN);
+        if (said) {
+          host.readout(said);
+          hud?.setNote(said);
+          return;
+        }
+        live.size = typed!;
+        live.expr = text && !isPlainNumber(text) ? text.trim() : undefined;
+        live.proved = null;
+        void commitSession(true);
+      });
+      hud.onCancel(() => cancel());
+      hud.onClickAway(() => {
+        if (live && !live.dragging && !committing) cancel();
+      });
+      hud.onEdit((values) => {
+        const typed = values[0];
+        if (!live || typed == null || !Number.isFinite(typed)) return;
+        live.typing = true;
+        resize(Math.max(0, typed));
+      });
+    }
+    hud.open([{ id: "size", label: live.kind === "fillet" ? "Radius" : "Distance", unit: "mm", value: size, places: 2 }], inFrame(lastAt), host.params());
   }
 
-  function knob(point: Vec3, dir: Vec3, size: number, kind: BlendKind) {
-    return {
-      id: EDGE_KNOB_ID,
-      kind: "axis" as const,
-      look: "knob" as const,
-      fields: ["edgeSize"],
-      seat: { at: "feature" as const, origin: knobAt(point, dir, size) },
-      dir,
-      rate: 1,
-      step: EDGE_STEP_MM,
-      min: 0,
-      ...(live?.maxMm != null ? { max: live.maxMm } : {}),
-      color: "accent" as const,
-      label: kind === "fillet" ? "Fillet" : "Chamfer",
-      unit: "mm" as const,
-      values: [size],
-    };
-  }
+  // --- What is drawn ---
 
   function paint() {
     const session = live;
-    const view = host.view();
-    if (!view || !session) return;
-    view.setEdgeKnob(knob(session.point, session.dir, session.size, session.kind));
+    if (!session) return;
     host.setGhost(session.size > 0 ? { kind: "blend", edges: session.edges, radius: session.size, chamfer: session.kind === "chamfer" } : null);
     if (hud?.shown && !session.typing) hud.setValues([session.size]);
+    hud?.setNote(session.refused);
+    host.readout(session.refused || edgeDragNote(session.kind, session.size, session.size > 0 ? session.maxMm : null));
     publish();
   }
 
+  /** For a test: what the gesture is doing, on the canvas. */
   function publish() {
     const canvas = host.canvas();
     if (!canvas) return;
-    const session = live;
-    const edges = session?.edges ?? shown?.edges;
-    if (!session && !shown) {
-      delete canvas.dataset.edgeDrag;
-      delete canvas.dataset.edgeKind;
-      delete canvas.dataset.edgeSize;
-      delete canvas.dataset.edgeEdges;
-      delete canvas.dataset.edgeClamp;
+    if (!live && !lit) {
+      for (const key of ["edgeDrag", "edgeKind", "edgeSize", "edgeEdges", "edgeClamp"]) delete canvas.dataset[key];
       return;
     }
-    canvas.dataset.edgeDrag = session?.dragging ? "drag" : session?.typing ? "type" : session?.editing ? "edit" : "hover";
-    canvas.dataset.edgeKind = session?.kind ?? "fillet";
-    canvas.dataset.edgeSize = String(session?.size ?? 0);
-    canvas.dataset.edgeEdges = (edges ?? []).join(",");
-    if (session?.maxMm != null && session.size >= session.maxMm - 1e-6) canvas.dataset.edgeClamp = String(session.maxMm);
+    canvas.dataset.edgeDrag = live?.dragging ? "drag" : live?.typing ? "type" : live?.editing ? "edit" : held ? "held" : "hover";
+    canvas.dataset.edgeKind = live?.kind ?? host.action();
+    canvas.dataset.edgeSize = String(live?.size ?? 0);
+    canvas.dataset.edgeEdges = (live?.edges ?? lit?.edges ?? []).join(",");
+    if (live?.maxMm != null && live.size >= live.maxMm - 1e-6) canvas.dataset.edgeClamp = String(live.maxMm);
     else delete canvas.dataset.edgeClamp;
   }
 
-  /** Whether the edge is tangent, read once per edge of each mesh: a smooth edge offers no knob. */
+  // --- Hover ---
+
+  /** Whether the edge is smooth, read once per edge of each mesh. */
   function smooth(edge: number): boolean {
     const solid = host.solid();
     if (!solid) return false;
@@ -271,189 +246,195 @@ export function mountEdgeDrag(host: EdgeDragHost): {
     let answer = known.get(edge);
     if (answer == null) {
       const found = solid.edges.find((item) => item.id === edge);
-      answer = !!found && edgeIsSmooth(solid.positions, solid.triangles, found.points);
+      answer = !!found && smoothEdge(solid, found.points);
       known.set(edge, answer);
     }
     return answer;
   }
 
-  function targetOf(edge: number): Omit<Target, "edge"> | null {
-    const solid = host.solid();
-    if (!solid) return null;
-    const found = solid.edges.find((item) => item.id === edge);
-    if (!found) return null;
-    const frame = edgeFrame(solid.positions, solid.triangles, found.points, host.center());
-    if (!frame) return null;
-    const pose = host.pose();
-    const point = isIdentity(pose) ? frame.point : applyPose(pose, frame.point);
-    const dir = isIdentity(pose) ? frame.dir : turnDir(pose, frame.dir);
-    return { edges: edgeDragEdges(edge, host.selectedEdges()), point, dir };
-  }
+  const CURSOR: Record<EdgeAction, string> = { move: "move", fillet: "grab", chamfer: "grab" };
 
-  let onLine = false;
-  let hint = "";
-
-  function onHover(edge: number | null, at: { x: number; y: number } | null, line = false) {
-    if (at) lastAt = at;
-    if (live?.dragging || live?.typing || live?.editing || mover.holding()) return;
-    if (edge === hoverEdge) {
-      // From the face onto the line of the edge already lit: the readout spoke of the face.
-      if (line && !onLine && shown && host.armed()) host.readout(hint);
-      onLine = line;
-      return;
-    }
-    onLine = line;
-    hoverEdge = edge;
-    const view = host.view();
-    if (edge == null || !host.armed()) {
-      mover.offer(null);
-      shown = null;
-      view?.setEdgeKnob(null);
-      publish();
-      if (hinting) {
-        hinting = false;
-        if (host.armed()) host.readout(host.about());
-      }
-      return;
-    }
-    const target = smooth(edge) ? null : targetOf(edge);
-    if (!target) {
-      mover.offer(null);
-      shown = null;
-      view?.setEdgeKnob(null);
-      publish();
-      return;
-    }
-    // Several picked edges are rounded together, and moved one at a time.
-    const movable = mover.offer(target.edges.length === 1 ? edge : null);
-    shown = { edge, ...target };
-    view?.setEdgeKnob(knob(target.point, target.dir, 0, "fillet"));
-    hint = movable ? moveHint(edgeHoverHint(1), movable) : edgeHoverHint(target.edges.length);
-    host.readout(hint);
+  /** Say what a drag of `edge` will do now, or why it will do nothing. */
+  function offer(edge: number) {
+    const action = host.action();
+    const edges = action === "move" ? [edge] : edgeDragEdges(edge, host.selectedEdges());
+    lit = { edge, edges };
+    held = smooth(edge) ? SMOOTH_EDGE : action === "move" ? mover.refusal(edge) : null;
+    host.view()?.setEdgeDrag(held ? "not-allowed" : CURSOR[action]);
+    host.readout(held ?? edgeHoverHint(action, edges.length));
     hinting = true;
     publish();
   }
 
-  function picksChanged() {
-    if (!shown || live) return;
-    const edges = edgeDragEdges(shown.edge, host.selectedEdges());
-    shown = { ...shown, edges };
-    // The click already wrote "Edge N" (or the selection count). Putting the hover hint back
-    // would hide that sentence from the scan that looks for it, and from the person who just picked.
+  function forget() {
+    lit = null;
+    held = null;
+    hinting = false;
+    host.view()?.setEdgeDrag(null);
     publish();
   }
 
-  function onKnob(ev: EdgeKnobEvent) {
-    if (ev.phase === "down") begin(ev);
-    else if (ev.phase === "move") move(ev);
+  function onHover(edge: number | null, at: { x: number; y: number } | null) {
+    if (at) lastAt = at;
+    if (busy()) {
+      // With a box open, a drag of its own edge goes on from the number in it. Any other edge waits.
+      const mine = edge != null && (live ? live.edges.includes(edge) : mover.edge() === edge);
+      lit = mine ? { edge, edges: live?.edges ?? [edge] } : null;
+      held = null;
+      host.view()?.setEdgeDrag(mine ? CURSOR[live?.kind ?? "move"] : null);
+      return;
+    }
+    if (edge == null || !host.armed()) {
+      if (!lit) return;
+      const said = hinting;
+      forget();
+      if (said && host.armed()) host.readout(host.about());
+      return;
+    }
+    if (edge !== lit?.edge) offer(edge);
+  }
+
+  const busy = () => live != null || mover.holding();
+
+  function picksChanged() {
+    // The click already wrote "Edge N" (or the selection count): the hint would hide that sentence.
+    if (lit && !live && host.action() !== "move") {
+      lit = { ...lit, edges: edgeDragEdges(lit.edge, host.selectedEdges()) };
+      publish();
+    }
+  }
+
+  // --- The drag ---
+
+  function onDrag(ev: EdgeDragEvent) {
+    lastAt = { x: ev.x, y: ev.y };
+    if (mover.holding()) {
+      mover.drag(ev, lit?.edge ?? null);
+      return;
+    }
+    if (ev.phase === "down") {
+      if (committing || !lit) return;
+      if (!live && held) {
+        host.readout(held);
+        tell(held, lastAt);
+        return;
+      }
+      if (!live && host.action() === "move") {
+        mover.drag(ev, lit.edge);
+        return;
+      }
+      begin(ev);
+    } else if (ev.phase === "move") move(ev);
     else if (ev.phase === "up") void finish();
-    else cancel(!!live?.editing);
+    else cancel();
   }
 
-  function begin(ev: EdgeKnobEvent) {
-    if (live?.dragging) return;
-    if (!live) {
-      if (!shown || !host.armed()) return;
-      live = {
-        kind: edgeDragKind(ev.alt),
-        edges: shown.edges,
-        point: shown.point,
-        dir: shown.dir,
-        size: 0,
-        original: 0,
-        maxMm: null,
-        dragging: true,
-        typing: false,
-        proved: null,
-        editing: false,
-      };
-    } else {
-      live.dragging = true;
-      live.kind = edgeDragKind(ev.alt);
+  function start(kind: BlendKind, edges: number[], size: number, editing: boolean): Session {
+    live = { kind, edges, size, original: size, pull: null, maxMm: null, dragging: false, typing: false, proved: null, refused: "", editing };
+    host.highlight(edges);
+    return live;
+  }
+
+  function begin(ev: EdgeDragEvent) {
+    // With the box open for some edges, a drag of another one waits.
+    if (live && !live.edges.includes(lit!.edge)) return;
+    const session = live ?? start(host.action() as BlendKind, lit!.edges, 0, false);
+    session.dragging = true;
+    session.typing = false;
+    session.pull = across(ev, lit!.edge, session.size);
+    if (!hud?.shown) openHud(session.size);
+    paint();
+  }
+
+  /** The direction across the edge on screen where it is pressed, and what a pixel is there. */
+  function across(at: { x: number; y: number }, edge: number, size: number): Session["pull"] {
+    const view = host.view();
+    const solid = host.solid();
+    const points = solid?.edges.find((item) => item.id === edge)?.points;
+    if (!view || !solid || !points) return null;
+    const pose = host.pose();
+    const spot = (p: Vec3) => view.projectPoint(applyPose(pose, p));
+    let best = Infinity;
+    let near: Vec3 | null = null;
+    let way = { x: 1, y: 0 };
+    let last: { p: Vec3; seen: { x: number; y: number } | null } | null = null;
+    for (let i = 0; i + 2 < points.length; i += 3) {
+      const p: Vec3 = [points[i]!, points[i + 1]!, points[i + 2]!];
+      const seen = spot(p);
+      if (last?.seen && seen) {
+        const [dx, dy] = [seen.x - last.seen.x, seen.y - last.seen.y];
+        const long = Math.hypot(dx, dy);
+        const t = long > 0 ? Math.max(0, Math.min(1, ((at.x - last.seen.x) * dx + (at.y - last.seen.y) * dy) / (long * long))) : 0;
+        const gap = Math.hypot(at.x - last.seen.x - dx * t, at.y - last.seen.y - dy * t);
+        if (gap < best && long > 0) {
+          best = gap;
+          way = { x: -dy / long, y: dx / long };
+          const from = last.p;
+          near = [0, 1, 2].map((k) => from[k]! + (p[k]! - from[k]!) * t) as Vec3;
+        }
+      }
+      last = { p, seen };
     }
-    lastAt = { x: ev.x, y: ev.y };
-    host.highlight(live.edges);
-    if (!hud?.shown) openHud(lastAt, live.size);
-    paint();
-    host.readout(edgeDragNote(live.kind, live.size, live.maxMm));
+    const from = near && spot(near);
+    if (!near || !from) return null;
+    const pxPerMm = Math.max(
+      ...([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as Vec3[]).map((step) => {
+        const to = spot([near[0] + step[0], near[1] + step[1], near[2] + step[2]]);
+        return to ? Math.hypot(to.x - from.x, to.y - from.y) : 0;
+      }),
+    );
+    if (pxPerMm <= 1e-3) return null;
+    // Out of the part: away from the middle of its edges, as drawn.
+    const middle: Vec3 = [0, 0, 0];
+    let count = 0;
+    for (const item of solid.edges) {
+      for (let i = 0; i + 2 < item.points.length; i += 3, count += 1) for (let k = 0; k < 3; k += 1) middle[k]! += item.points[i + k]!;
+    }
+    const core = spot(middle.map((value) => value / Math.max(1, count)) as Vec3);
+    const outward = !core || (from.x - core.x) * way.x + (from.y - core.y) * way.y >= 0;
+    return { x: at.x, y: at.y, out: outward ? way : { x: -way.x, y: -way.y }, mmPerPx: 1 / pxPerMm, from: size };
   }
 
-  function setKind(alt: boolean) {
-    if (!live) return;
-    const kind = edgeDragKind(alt);
-    if (live.kind === kind) return;
-    live.kind = kind;
-    live.proved = null;
-    live.maxMm = null;
-    paint();
-    host.readout(edgeDragNote(live.kind, live.size, null));
-    if (hud?.shown && !live.typing) openHud(lastAt ?? { x: 48, y: 48 }, live.size);
-    if (live.size >= EDGE_MIN_MM) scheduleProbe();
+  function move(ev: EdgeDragEvent) {
+    const pull = live?.pull;
+    if (!live?.dragging || live.typing || !pull) return;
+    hud?.move(inFrame(lastAt));
+    // A new one counts to either side. One that goes on from a number grows outward and shrinks inward.
+    const mm = ((ev.x - pull.x) * pull.out.x + (ev.y - pull.y) * pull.out.y) * pull.mmPerPx;
+    resize(blendSize(pull.from > 0 ? pull.from + mm : Math.abs(mm), { round: ev.shift, fine: ev.ctrl || ev.meta, max: live.maxMm }));
   }
 
-  function move(ev: EdgeKnobEvent) {
-    if (!live?.dragging) return;
-    lastAt = { x: ev.x, y: ev.y };
-    setKind(ev.alt);
-    const radius = blendRadius(host.ray(ev.x, ev.y), live.point, live.dir, {
-      round: ev.shift,
-      fine: ev.ctrl || ev.meta,
-      max: live.maxMm,
-    });
-    if (radius == null) return;
-    const moved = Math.abs(radius - live.size) >= 1e-9;
-    if (moved) {
-      live.size = radius;
-      live.proved = null;
-      host.readout(edgeDragNote(live.kind, live.size, live.size > 0 ? live.maxMm : null));
+  function resize(size: number) {
+    const session = live!;
+    if (Math.abs(size - session.size) >= 1e-9) {
+      session.size = size;
+      session.proved = null;
+      session.refused = "";
+      host.setPreview(null);
     }
     paint();
-    if (hud?.shown) hud.move(parentPoint(lastAt));
-    // The pointer is still moving: the kernel waits until it has been still.
-    if (live.size >= EDGE_MIN_MM) scheduleProbe();
-    else holdProbe();
+    window.clearTimeout(timer);
+    const gen = ++probeGen;
+    // The pointer is still moving: the kernel waits until it has been still. A drag stops at the largest size that fits;
+    // a typed size is the person's number: it is refused, not changed.
+    if (size >= EDGE_MIN_MM) timer = window.setTimeout(() => void check(gen, !session.typing), GHOST_PROBE_WAIT_MS);
   }
 
   async function finish() {
-    if (!live?.dragging) return;
-    live.dragging = false;
-    if (live.typing) {
-      paint();
+    const session = live;
+    if (!session?.dragging) return;
+    session.dragging = false;
+    if (session.editing && Math.abs(session.size - session.original) < 1e-9) return;
+    if (session.size < EDGE_MIN_MM && !session.typing) {
+      if (!session.editing) cancel();
       return;
     }
-    if (live.size < EDGE_MIN_MM) {
-      if (live.editing) {
-        paint();
-        return;
-      }
-      cancel(false);
-      return;
-    }
-    if (live.editing && Math.abs(live.size - live.original) < 1e-9) {
-      paint();
-      return;
-    }
-    await commitSession();
-  }
-
-  function holdProbe() {
-    window.clearTimeout(timer);
-    probeGen += 1;
-  }
-
-  function scheduleProbe() {
-    window.clearTimeout(timer);
-    const gen = ++probeGen;
-    timer = window.setTimeout(() => {
-      // A drag stops at the largest size that fits. A typed size is the user's number: it is refused, not changed.
-      void check(gen, !live?.typing);
-    }, GHOST_PROBE_WAIT_MS);
+    await commitSession(session.typing);
   }
 
   async function check(gen: number, clampAgain: boolean): Promise<boolean> {
     const session = live;
-    if (!session || gen !== probeGen) return false;
-    if (session.size < EDGE_MIN_MM) return false;
+    if (!session || gen !== probeGen || session.size < EDGE_MIN_MM) return false;
     const op = edgeDragOp(session.kind, session.edges, session.size);
     const key = JSON.stringify(op);
     if (session.proved === key) return true;
@@ -465,117 +446,85 @@ export function mountEdgeDrag(host: EdgeDragHost): {
       return true;
     }
     host.setPreview(null);
+    session.maxMm = answer.maxMm;
     if (clampAgain && answer.maxMm != null && session.size > answer.maxMm + 1e-6) {
-      session.maxMm = answer.maxMm;
       session.size = answer.maxMm;
       session.proved = null;
       paint();
-      host.readout(edgeDragNote(session.kind, session.size, session.maxMm));
-      const next = ++probeGen;
-      return check(next, false);
+      return check(++probeGen, false);
     }
-    session.maxMm = answer.maxMm;
+    session.refused = edgeDragRefusal(answer.error, answer.maxMm);
     paint();
-    host.readout(edgeDragRefusal(answer.error, answer.maxMm));
     return false;
   }
 
-  /**
-   * Apply the session. A drag that went past the largest size that fits applies that size. A typed size is never changed
-   * behind the user's back: it is refused with the largest size, and the box stays open for another number.
-   */
-  async function commitSession(typed = false) {
-    if (!live || committing) return;
-    committing = true;
+  /** Apply the session. `typed`: the number is the person's own, so it is refused rather than changed, and the box stays. */
+  async function commitSession(typed: boolean) {
     const session = live;
+    if (!session || committing) return;
+    committing = true;
     try {
-      const gen = ++probeGen;
       window.clearTimeout(timer);
-      const ok = await check(gen, !typed);
-      if (!ok && typed && live === session) {
-        session.typing = true;
+      const ok = await check(++probeGen, !typed);
+      if (live !== session) return;
+      if (!ok) {
+        if (typed || session.editing) {
+          session.typing = true;
+          return;
+        }
+        // A box left open after a drag would keep the pointer from every other edge.
+        const why = session.refused || "This edge cannot be rounded here.";
+        cancel(true);
+        host.readout(why);
+        tell(why, lastAt);
         return;
       }
-      if (!ok || live !== session) return;
       const made = edgeDragOp(session.kind, session.edges, session.size);
       const op = session.expr ? { ...made, exprs: { modelBlend: session.expr } } : made;
       // Drop the session before the view is replaced, so that refresh does not cancel the edit it is committing.
-      live = null;
-      shown = null;
-      hoverEdge = null;
-      hud?.close();
-      host.setGhost(null);
-      host.setPreview(null);
-      host.view()?.setEdgeKnob(null);
-      hinting = false;
-      publish();
+      clear();
       const node = session.editing ? await host.commitEdit(op) : await host.apply(op);
       if (node != null) {
         tab = { at: performance.now(), node };
         host.readout(edgeAppliedNote(session.kind, session.size));
-      } else if (session.editing && host.editing()) host.abortEdit();
+        return;
+      }
+      if (session.editing && host.editing()) host.abortEdit();
+      tell(host.said(), lastAt);
     } finally {
       committing = false;
     }
   }
 
-  function cancel(abortEdit: boolean, quiet = false) {
-    holdProbe();
-    const edit = !!live?.editing;
+  function clear() {
+    window.clearTimeout(timer);
+    probeGen += 1;
     live = null;
-    shown = null;
-    hoverEdge = null;
     hud?.close();
     host.setGhost(null);
     host.setPreview(null);
-    host.view()?.setEdgeKnob(null);
+    forget();
+  }
+
+  /** Drop the size being set. `quiet` leaves the readout to whoever called. */
+  function cancel(quiet = false) {
+    const session = live;
+    if (!session) return;
+    clear();
     host.restoreHighlight();
-    hinting = false;
-    publish();
-    if (abortEdit && edit) host.abortEdit();
+    if (session.editing) host.abortEdit();
     else if (!quiet && host.armed()) host.readout(host.about());
   }
 
-  function startTyping(key: string) {
-    if (!shown || live) return;
-    live = {
-      kind: "fillet",
-      edges: shown.edges,
-      point: shown.point,
-      dir: shown.dir,
-      size: 0,
-      original: 0,
-      maxMm: null,
-      dragging: false,
-      typing: true,
-      proved: null,
-      editing: host.editing(),
-    };
-    host.highlight(live.edges);
-    openHud(lastAt ?? { x: 48, y: 48 }, 0);
-    paint();
-    // The first character is written into the box. A second keydown would also be the shortcut for a
-    // workspace tab (4 is Preview), and that shortcut would leave Model.
-    const input = hud?.element.querySelector("input");
-    if (input instanceof HTMLInputElement) {
-      input.value = key;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-  }
+  // --- Keys ---
 
   function onKey(ev: KeyboardEvent) {
-    if (ev.defaultPrevented || document.documentElement.dataset.overlay) return;
-    if (host.stage() !== "model") return;
+    if (ev.defaultPrevented || document.documentElement.dataset.overlay || host.stage() !== "model") return;
     const target = ev.target instanceof HTMLElement ? ev.target : null;
-    const foreign = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || !!target.isContentEditable) && !hud?.element.contains(target);
-    if (foreign) return;
-    if (ev.key === "Alt" && live) {
-      setKind(true);
-      return;
-    }
-    if (ev.ctrlKey || ev.metaKey || ev.altKey || mover.holding()) return;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || busy()) return;
     if (tab && tab.node !== host.current()) tab = null;
-    if (ev.key === "Tab" && !ev.shiftKey && !live && tab && tabStillOpen(tab.at, performance.now())) {
+    if (ev.key === "Tab" && !ev.shiftKey && tab && tabStillOpen(tab.at, performance.now())) {
       ev.preventDefault();
       ev.stopPropagation();
       const node = tab.node;
@@ -583,95 +532,72 @@ export function mountEdgeDrag(host: EdgeDragHost): {
       void reopen(node);
       return;
     }
-    if (live || !shown || ev.repeat) return;
-    // A digit, a decimal, a minus or an opening parenthesis starts the size, so "-2" is refused rather than read as 2.
-    // Letters stay with the tool keys (Fillet is L, Chamfer is Shift+L) until the box is open, and then the box takes them.
-    if (!/^[0-9.(-]$/.test(ev.key)) return;
+    // A digit, a decimal, a minus or an opening parenthesis starts the number, so "-2" is refused rather than read as 2.
+    // Letters stay with the tool keys until the box is open, and then the box takes them.
+    if (!lit || held || ev.repeat || !/^[0-9.(-]$/.test(ev.key)) return;
     ev.preventDefault();
     ev.stopPropagation();
-    startTyping(ev.key);
+    if (host.action() === "move") {
+      if (!mover.open(lit.edge, null)) return;
+      type(mover.box(), ev.key);
+      return;
+    }
+    start(host.action() as BlendKind, lit.edges, 0, false).typing = true;
+    openHud(0);
+    paint();
+    type(hud?.element ?? null, ev.key);
   }
 
-  function onKeyUp(ev: KeyboardEvent) {
-    if (ev.key === "Alt" && live?.dragging) setKind(false);
+  /** The first character is written into the box: its key would also be a workspace tab's shortcut (4 is Preview). */
+  function type(box: HTMLElement | null, key: string) {
+    const input = box?.querySelector("input");
+    if (!input) return;
+    input.value = key;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
   async function reopen(node: number) {
     const op = host.nodeOp(node);
     if (!op || (op.kind !== "fillet" && op.kind !== "chamfer" && op.kind !== "moveEdges")) return;
-    const opened = await host.beginEdit(node, op);
-    if (!opened) return;
+    if (!(await host.beginEdit(node, op))) return;
     const edges = host.matchedEdges(op);
-    if (op.kind === "moveEdges") {
-      if (edges.length === 1 && mover.open(edges[0]!, op)) return;
-      host.abortEdit();
-      host.readout("This step's edge is not on this solid any more: pick it again.");
+    if (op.kind === "moveEdges" ? edges.length === 1 && mover.open(edges[0]!, op) : edges.length > 0) {
+      if (op.kind === "moveEdges") return;
+      start(op.kind, edges, op.size, true);
+      paint();
+      openHud(op.size);
+      host.readout(`${edgeDragNote(op.kind, op.size, null)} Enter sets the size, Esc cancels.`);
       return;
     }
-    const target = edges.length > 0 ? targetOf(edges[0]!) : null;
-    if (!target || edges.length === 0) {
-      host.abortEdit();
-      host.readout("This step's edges are not on this solid any more: pick them again.");
-      return;
-    }
-    live = {
-      kind: op.kind,
-      edges,
-      point: target.point,
-      dir: target.dir,
-      size: op.size,
-      original: op.size,
-      maxMm: null,
-      dragging: false,
-      typing: false,
-      proved: null,
-      editing: true,
-    };
-    shown = { edge: edges[0]!, edges, point: target.point, dir: target.dir };
-    hoverEdge = edges[0]!;
-    host.highlight(edges);
-    paint();
-    openHud(lastAt ?? { x: 48, y: 48 }, op.size);
-    host.readout(`${edgeDragNote(op.kind, op.size, null)} Enter sets the size, Esc cancels.`);
+    host.abortEdit();
+    host.readout("This step's edges are not on this solid any more: pick them again.");
   }
 
   function sync() {
     bind();
     const view = host.view();
     if (!view) return;
-    // A history jump already dropped the edit: take the box away and leave that jump's readout.
-    if (live?.editing && !host.editing()) cancel(false, true);
+    // An edit opens its own solid, and its box stays while that lands. A history jump drops the edit, and leaves its readout.
     const on = host.armed();
-    if (!on && live) cancel(!!live.editing, true);
-    if (mover.holding() && (!on || (mover.editing() && !host.editing()))) mover.cancel(true);
+    const dropped = (editing: boolean) => (editing ? !host.editing() : !on);
+    if (live && dropped(live.editing)) cancel(true);
+    if (mover.holding() && dropped(mover.editing())) mover.cancel(true);
     view.setEdgeHover(on);
-    if (!on) {
-      mover.offer(null);
-      shown = null;
-      hoverEdge = null;
-      view.setEdgeKnob(null);
-      publish();
-    } else if (!live) {
-      // The solid may have been replaced. The next move draws the knob again for whatever edge is under it.
-      hoverEdge = null;
-    }
+    // The solid, or what a drag does, may have changed: the next move asks again.
+    if (!busy()) forget();
   }
 
   return {
     sync,
     picksChanged,
-    holding() {
-      return live != null || mover.holding();
-    },
+    holding: busy,
     openMove(edge) {
-      if (live || !host.armed()) return false;
-      return mover.open(edge, null);
+      return !busy() && host.armed() && mover.open(edge, null);
     },
     reopen,
-    /** Model is closing: drop the drag or the typed size, and the Tab window. */
     end() {
       tab = null;
-      if (live) cancel(!!live.editing, true);
+      cancel(true);
       mover.cancel(true);
     },
   };

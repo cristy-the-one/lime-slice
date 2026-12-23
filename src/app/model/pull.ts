@@ -210,6 +210,7 @@ export function bindPull() {
         input.value = pullFieldText(distance);
       },
       readout,
+      said: () => document.querySelector("#modelReadout")?.textContent ?? "",
       parameters: () => currentParams(),
       hold(on) {
         S.pullProbe = on;

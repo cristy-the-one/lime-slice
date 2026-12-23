@@ -40,15 +40,13 @@ export function installState(ctx: ViewCtx): void {
   ctx.fatLines = fatLines;
   ctx.picks = [];
   ctx.hover = null;
-  /** P2. Edge lighting and the fillet knob, drawn beside whatever tool handles are up. */
+  /** P2. Edge lighting, and the drag of the lit edge. */
   ctx.edgeHoverOn = false;
   ctx.edgeLit = null;
   ctx.edgeHoverCb = () => {};
-  ctx.edgeKnobPart = null;
   ctx.edgeDrag = null;
-  ctx.edgeKnobCb = () => {};
-  ctx.edgeMovable = false;
-  ctx.edgeMoveCb = () => {};
+  ctx.edgeCursor = null;
+  ctx.edgeDragCb = () => {};
   ctx.ghost = null;
   ctx.datumPlane = null;
   const datumLines: LineMaterial[] = [];

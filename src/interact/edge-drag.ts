@@ -1,24 +1,19 @@
 /**
- * P2. Drag an edge's knob to fillet it, or chamfer it while Alt is held.
- * The knob sits on the edge's midpoint and points into the angle between its two faces:
- * the bisector of their outward normals, read from the mesh the way `outwardFromMesh` does.
- * Several selected edges move together when the one under the pointer is one of them.
- * The kernel's `maxMm` clamps the radius. No new kernel op: the drag builds a fillet or a chamfer.
+ * P2. In Edge mode a drag of an edge does the one thing chosen beside Edge: move it (./edge-move.ts), fillet it, or
+ * chamfer it. This file has the fillet and the chamfer: the size is how far it is pulled across the edge. Several picked
+ * edges are rounded together when the one dragged is among them. The kernel's `maxMm` clamps the size.
  */
 
 import { boxCandidates, type RayTree } from "../model-view/ray-tree.ts";
-import { dragAxis, type Ray } from "./drag-axis.ts";
+import type { Ray } from "./drag-axis.ts";
 import type { Vec3 } from "../model-blend.ts";
-import { faceTable } from "./face-table.ts";
 import type { BlendSide } from "./ghosts.ts";
-import { add, edgeAnchor, normalize, scale } from "../model-drag.ts";
+import { edgeAnchor, normalize, scale } from "../model-drag.ts";
 import { faceBoundarySegments } from "../model-select.ts";
 import { formatMm } from "../model-plane.ts";
 
 export type { Ray, Vec3 };
 
-/** The view's name for the knob, so a tool handle is never treated as this drag. */
-export const EDGE_KNOB_ID = "edge-blend";
 /** Below this the drag was a click, and nothing is applied. The fillet handle uses the same floor. */
 export const EDGE_MIN_MM = 0.05;
 /** Shift snaps the radius to this, as the fillet handle does. */
@@ -32,9 +27,9 @@ export const EDGE_SMOOTH_COS = Math.cos((3 * Math.PI) / 180);
 
 export type BlendKind = "fillet" | "chamfer";
 
-export function edgeDragKind(alt: boolean): BlendKind {
-  return alt ? "chamfer" : "fillet";
-}
+/** What a drag of an edge does, as chosen beside Edge. */
+export type EdgeAction = "move" | BlendKind;
+export const EDGE_ACTIONS: readonly EdgeAction[] = ["move", "fillet", "chamfer"];
 
 /**
  * The edges a drag moves. The hovered edge alone, unless it is already selected: then every
@@ -44,26 +39,6 @@ export function edgeDragEdges(hover: number, selected: readonly number[]): numbe
   const edges: number[] = [];
   for (const id of selected) if (!edges.includes(id)) edges.push(id);
   return edges.includes(hover) ? edges : [hover];
-}
-
-/** Unit bisector of the outward normals. Null when they cancel, so the caller keeps another direction. */
-export function blendDirection(normals: readonly Vec3[]): Vec3 | null {
-  let x = 0;
-  let y = 0;
-  let z = 0;
-  let count = 0;
-  for (const normal of normals) {
-    const length = Math.hypot(normal[0], normal[1], normal[2]);
-    if (!(length > 1e-9)) continue;
-    x += normal[0] / length;
-    y += normal[1] / length;
-    z += normal[2] / length;
-    count += 1;
-  }
-  if (count === 0) return null;
-  const length = Math.hypot(x, y, z);
-  if (!(length > 1e-6)) return null;
-  return [x / length, y / length, z / length];
 }
 
 /**
@@ -90,11 +65,24 @@ export function facesOnEdge(positions: ArrayLike<number>, triangles: ArrayLike<n
 
 /**
  * Whether the edge is smooth: every triangle that touches its midpoint along a side faces the same way, as on a
- * fillet's own edges or a cylinder's seam. A fillet or a chamfer there has no corner to work on.
+ * fillet's own edges or a cylinder's seam. A fillet or a chamfer there has no corner to work on. `exact` is the
+ * kernel's own normals, nine a triangle, where the mesh has them; without them the facets are compared.
  */
-export function edgeIsSmooth(positions: ArrayLike<number>, triangles: ArrayLike<number>, points: ArrayLike<number>): boolean {
-  const mid = edgeAnchor(points, [0, 0, 0])?.point;
+export function edgeIsSmooth(positions: ArrayLike<number>, triangles: ArrayLike<number>, points: ArrayLike<number>, exact?: ArrayLike<number>): boolean {
+  let mid = edgeAnchor(points, [0, 0, 0])?.point;
   if (!mid) return false;
+  // On a curved edge the middle of a chord is off the curve; the drawn point nearest to it is on it, in any mesh.
+  if (exact && points.length > 6) {
+    const middle = mid;
+    let best = Infinity;
+    for (let i = 0; i + 2 < points.length; i += 3) {
+      const gap = Math.hypot(points[i]! - middle[0], points[i + 1]! - middle[1], points[i + 2]! - middle[2]);
+      if (gap < best) {
+        best = gap;
+        mid = [points[i]!, points[i + 1]!, points[i + 2]!];
+      }
+    }
+  }
   const normals: Vec3[] = [];
   const count = Math.min(triangles.length, Math.floor(positions.length / 9));
   for (let tri = 0; tri < count; tri += 1) {
@@ -114,6 +102,19 @@ export function edgeIsSmooth(positions: ArrayLike<number>, triangles: ArrayLike<
     const c = corner(2);
     const touches = segmentDistance(mid, a, b) <= EDGE_FACE_MM || segmentDistance(mid, b, c) <= EDGE_FACE_MM || segmentDistance(mid, c, a) <= EDGE_FACE_MM;
     if (!touches) continue;
+    if (exact) {
+      // The surface's own direction where this triangle meets the edge. A facet's leans by half the angle it spans, which
+      // on a small round is far more than the 3° told apart here.
+      const ends = [[a, 0, b, 3], [b, 3, c, 6], [c, 6, a, 0]] as const;
+      const [p, i, q, j] = ends.find(([from, , to]) => segmentDistance(mid!, from, to) <= EDGE_FACE_MM)!;
+      const near = Math.hypot(p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]);
+      const other = Math.hypot(q[0] - mid[0], q[1] - mid[1], q[2] - mid[2]);
+      // Equally near, as on a straight edge: every triangle takes the same end.
+      const first = Math.abs(near - other) > 1e-4 ? near < other : p[0] - q[0] || p[1] - q[1] || p[2] - q[2];
+      const at = base + (first === true || (typeof first === "number" && first < 0) ? i : j);
+      normals.push([exact[at]!, exact[at + 1]!, exact[at + 2]!]);
+      continue;
+    }
     const u: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     const v: Vec3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     const n: Vec3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
@@ -247,60 +248,27 @@ function boundaryOf(positions: ArrayLike<number>, triangles: ArrayLike<number>):
 }
 
 /**
- * Where the knob sits and which way it drags, in the solid's own frame. The direction is the
- * bisector of the two faces when the mesh has them, and otherwise the direction away from the
- * solid's centre that is square to the edge.
+ * The size for a pull of this many millimetres across the edge: half millimetres with Shift, the pointer's own hundredths
+ * with Ctrl, else tenths, and never past the largest that fits.
  */
-export function edgeFrame(
-  positions: ArrayLike<number>,
-  triangles: ArrayLike<number>,
-  points: ArrayLike<number>,
-  center: Vec3,
-): { point: Vec3; dir: Vec3 } | null {
-  const anchor = edgeAnchor(points, center);
-  if (!anchor) return null;
-  const normals: Vec3[] = [];
-  const table = faceTable(positions, triangles);
-  for (const face of facesOnEdge(positions, triangles, points)) {
-    const normal = table.get(face)?.normal;
-    if (normal) normals.push(normal);
-  }
-  return { point: anchor.point, dir: blendDirection(normals) ?? anchor.out };
-}
-
-/** The knob, `size` millimetres out from the midpoint along the bisector. At 0 it sits on the edge. */
-export function knobAt(point: Vec3, dir: Vec3, size: number): Vec3 {
-  return add(point, scale(normalize(dir), Math.max(0, size)));
-}
-
-/**
- * The radius under the pointer: how far the ray's closest point is along the bisector, measured
- * from the edge. Shift snaps to `step`. A ray that runs along the bisector has no single distance.
- */
-export function blendRadius(
-  ray: Ray,
-  origin: Vec3,
-  dir: Vec3,
-  input: { round?: boolean; fine?: boolean; max?: number | null; step?: number } = {},
-): number | null {
-  const drag = dragAxis(ray, { origin, direction: dir }, {
-    round: input.round,
-    fine: input.fine,
-    step: input.step ?? EDGE_STEP_MM,
-    min: 0,
-    max: input.max != null && input.max > 0 ? input.max : undefined,
-  });
-  return drag ? drag.distance : null;
+export function blendSize(mm: number, input: { round?: boolean; fine?: boolean; max?: number | null } = {}): number {
+  const step = input.round ? EDGE_STEP_MM : input.fine ? 0.01 : 0.1;
+  const size = Math.max(0, Math.round(mm / step) * step);
+  const most = input.max != null && input.max > 0 ? input.max : Infinity;
+  return Math.round(Math.min(size, most) * 1e4) / 1e4;
 }
 
 export function edgeDragOp(kind: BlendKind, edges: readonly number[], size: number): { kind: BlendKind; edges: number[]; size: number } {
   return { kind, edges: [...edges], size };
 }
 
-/** While the pointer is on an edge and no drag has started. */
-export function edgeHoverHint(count: number): string {
-  const many = count > 1 ? ` ${count} edges` : "";
-  return `Drag to fillet${many} · Alt: chamfer · type a size`;
+/** A smooth edge has no corner to work on, whatever is chosen. */
+export const SMOOTH_EDGE = "This edge is smooth: there is no corner here to move or round.";
+
+/** While the pointer is on an edge and no drag has started: the one thing a drag does. */
+export function edgeHoverHint(action: EdgeAction, count: number): string {
+  const what = count > 1 ? `these ${count} edges` : "this edge";
+  return `Drag to ${action} ${what}, or type ${action === "move" ? "how far" : "a size"}`;
 }
 
 /** The live size, and why it stopped growing when the probe named a largest size. */
@@ -334,4 +302,18 @@ function segmentDistance(p: Vec3, a: Vec3, b: Vec3): number {
   const length2 = abx * abx + aby * aby + abz * abz;
   const t = length2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / length2));
   return Math.hypot(p[0] - (a[0] + abx * t), p[1] - (a[1] + aby * t), p[2] - (a[2] + abz * t));
+}
+
+/** A solid's meshes: the one everything reads, and the finer one the view draws, which has the kernel's own normals. */
+export interface SmoothSolid {
+  positions: ArrayLike<number>;
+  triangles: ArrayLike<number>;
+  normals?: ArrayLike<number>;
+  display?: { positions: ArrayLike<number>; normals?: ArrayLike<number>; triangles: ArrayLike<number> };
+}
+
+/** `edgeIsSmooth` on the best mesh the solid has. */
+export function smoothEdge(solid: SmoothSolid, points: ArrayLike<number>): boolean {
+  const mesh = solid.display?.normals ? solid.display : solid;
+  return edgeIsSmooth(mesh.positions, mesh.triangles, points, mesh.normals);
 }

@@ -556,14 +556,14 @@ export function installAspect(ctx: ViewCtx): void {
    */
   function labelOffHandle(lx: number, ly: number): { dx: number; dy: number } {
     const handle = ctx.aspectHandle();
-    const lit = handle ? ctx.drawnHandles().find((item) => item.handle.id === handle.id)?.screen : undefined;
+    const lit = handle ? ctx.handleParts.find((item) => item.handle.id === handle.id)?.screen : undefined;
     if (!lit) return { dx: 0, dy: 0 };
     // The label's box as the stylesheet draws it: centred on the point, above it (translate(-50%, -140%)).
     const left = lx - labelMeasure.width / 2;
     const top = ly - 1.4 * labelMeasure.height;
     const box = { left, top, right: left + labelMeasure.width, bottom: top + labelMeasure.height };
     const bounds = { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight };
-    const all = ctx.drawnHandles().flatMap((item) => (item.screen ? [item.screen] : []));
+    const all = ctx.handleParts.flatMap((item) => (item.screen ? [item.screen] : []));
     return shiftClear(box, all, 4, bounds) ?? shiftClear(box, [lit], 4, bounds) ?? { dx: 0, dy: 0 };
   }
 
@@ -571,7 +571,7 @@ export function installAspect(ctx: ViewCtx): void {
   function labelCoversKnob(lx: number, ly: number): boolean {
     const handle = ctx.aspectHandle();
     if (!handle || aspectLabel.hidden) return false;
-    const part = ctx.drawnHandles().find((item) => item.handle.id === handle.id);
+    const part = ctx.handleParts.find((item) => item.handle.id === handle.id);
     if (!part) return false;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;

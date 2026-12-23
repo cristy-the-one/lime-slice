@@ -17,7 +17,7 @@ import type { ViewCtx } from "./ctx";
 import { createZebraMaterial, syncZebraMaterial } from "./analysis-shaders";
 
 export function buildApi(ctx: ViewCtx): ModelView {
-  const { alignLine, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, handleGroup, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
+  const { alignLine, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
   // --- S6. The live NURBS preview: one Zebra mesh in the open part's frame (inside `posed`), drawn by the frame loop
   // like everything else. A drag rewrites its arrays in place; a new knot layout gets a new geometry, the old one disposed.
   const nurbsMaterial = createZebraMaterial();
@@ -43,7 +43,6 @@ export function buildApi(ctx: ViewCtx): ModelView {
       ctx.picks = [];
       ctx.hover = null;
       ctx.edgeLit = null;
-      ctx.clearEdgeKnob();
       ctx.boundaries = new Map();
       ctx.center.set(0, 0, 0);
       ctx.extent = 1;
@@ -299,24 +298,11 @@ export function buildApi(ctx: ViewCtx): ModelView {
     onEdgeHover(cb) {
       ctx.edgeHoverCb = cb;
     },
-    setEdgeKnob(handle) {
-      ctx.clearEdgeKnob();
-      if (!handle) {
-        ctx.paintHandles();
-        return;
-      }
-      ctx.edgeKnobPart = ctx.handlePart(handle);
-      handleGroup.add(ctx.edgeKnobPart.root);
-      ctx.paintHandles();
+    setEdgeDrag(cursor) {
+      ctx.edgeCursor = cursor;
     },
-    onEdgeKnob(cb) {
-      ctx.edgeKnobCb = cb;
-    },
-    setEdgeMovable(on) {
-      ctx.edgeMovable = on;
-    },
-    onEdgeMove(cb) {
-      ctx.edgeMoveCb = cb;
+    onEdgeDrag(cb) {
+      ctx.edgeDragCb = cb;
     },
     pointerRay(x, y) {
       camera.updateMatrixWorld();

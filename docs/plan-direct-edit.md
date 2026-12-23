@@ -73,7 +73,7 @@ If neither works, the step is refused with a reason. **A check after every move 
 
 ### DE2. Move an edge
 
-- **Gesture.** Drag the edge itself, anywhere but the knob (D2). The knob still rounds it.
+- **Gesture.** With Edge and Move chosen, drag the edge itself, anywhere on it (D2, as changed after 8.8.0).
 - **Only an edge you can see.** Found while building DE1b: today the hover takes the edge nearest the pointer even when a face covers it, so a drag that starts on that face rounds the hidden edge behind it instead of pushing the face. DE2 lights and grabs only edges in view.
 - **Any direction.** The edge stays parallel to itself and follows the pointer in the plane square to it. Sliding an edge along its own length changes nothing on flat faces, so those two directions are all there are. Seen almost end-on or flat to that plane, it follows whichever of its two faces is seen better.
 - **What follows.** Each of the edge's two faces tilts about its far side, so the rest of the face's outline stays (D3).
@@ -88,7 +88,7 @@ Which edges:
 | Straight, between two flat faces | Yes |
 | A round rim between a flat face and a cylinder | Yes: out or in makes the wall a cone, up or down moves the flat face |
 | Ending in rounds or chamfers | Rounds are taken off and put back, as in DE1; chamfers follow by themselves |
-| Between freeform faces, or a round's own edge | No: the knob and the hint say why |
+| Between freeform faces, or a round's own edge | No: the pointer and the hint say why |
 
 **This works on the real kernel.** Moving an edge is two tilts, and `BRepOffsetAPI_DraftAngle` (behind today's Draft) does one:
 
@@ -157,6 +157,7 @@ One PR each, in this order. Each is useful alone.
 | **DE2a** | `moveEdges` in the kernel, flat faces and round rims, and the settle search | 200 random moves on 10 parts: every result valid, matches the exact volume where one can be worked out, survives a STEP round trip; the settle time |
 | **DE2b** | The gesture, ghost, limit, snaps and typed numbers | Browser tests; drag past the limit and settle; screenshots |
 | **DE2c** | Taking rounds off and putting them back, for edges and for DE1 where the stretch does not fit | The refused row of section 3 passes |
+| **DE2d** | Tilt an edge: one end moves and the other stays, by its own button beside Move. Asked for by the owner after 8.8.0. With one end moved, the corners of a flat face beside the edge are no longer in one plane, so it starts by measuring which way keeps a sound part: the face turns and its far side moves too, or it stops being flat | One end typed 3 mm up on a box, against the volume worked out by hand |
 | **DE3** | Turn a face; move a hole, pocket or boss | A hole moved over a plate keeps its size; a turned face matches Draft |
 | **DE4** | Delete a face | Rounds, holes and bosses on an imported STEP |
 
@@ -170,6 +171,7 @@ The owner took every recommendation on 2026-12-23: "Approve all".
 |---|---|---|
 | **D1** | When the neighbours cannot follow, should push/pull add or cut straight material by itself? | **Yes**, and say so in the readout. Alt stays for doing it on purpose |
 | **D2** | How does an edge drag start? A: drag the edge, and the knob keeps the round. B: a separate Move edge tool | **A.** It is what you asked for. The cost: today a drag there pushes the face under it, so the lit edge has to be easy to tell from the face |
+| **D2, changed** | The owner after trying 8.8.0: "if i pull on an edge it should do 1 thing, predictably, because … i activated something" | Face chosen: a drag pushes or pulls a face, and edges do nothing. Edge chosen: **Move**, **Fillet** or **Chamfer** beside it is lit, and a drag anywhere on any edge does that. No knob, no Alt |
 | **D3** | What stays still when an edge moves? A: the far side of each face, so both faces tilt. B: nothing, both faces shift in parallel | **A.** B is push/pull on two faces, which exists |
 | **D4** | A release at an impossible place? A: settle at the nearest good place. B: put it back | **A**, as you described |
 | **D5** | Saved parts whose history has a pull beside a round. A: they rebuild with the repaired rule, and the step says its result changed. B: old steps keep the old result | **A.** It keeps one rule. The part can change shape when it is rebuilt, so the note on the step matters |

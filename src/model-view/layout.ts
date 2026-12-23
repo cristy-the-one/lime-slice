@@ -204,7 +204,7 @@ export function installLayout(ctx: ViewCtx): void {
     // whatever size the rings are drawn at: the same arrow as Prepare's.
     ctx.rings.resize();
     const unitPx = arrowUnitPx(width, height);
-    const needsGhost = ctx.drawnHandles().some((part) => part.handle.seat.at === "ghost");
+    const needsGhost = ctx.handleParts.some((part) => part.handle.seat.at === "ghost");
     const ghostNow = needsGhost ? readGhost(width, height) : null;
     // A ghost smaller than its handles keeps them: they reach past it, as Prepare's arrows reach past a small part.
     const ghostHits = ghostNow != null && ghostNow.hits;
@@ -318,7 +318,7 @@ export function installLayout(ctx: ViewCtx): void {
         dock = { at: `${Math.round(mark.x)},${Math.round(mark.y)}`, px: String(handlePx) };
       }
       const seatsNow: LaidHandle[] = [];
-      for (const part of ctx.drawnHandles()) {
+      for (const part of ctx.handleParts) {
         const seat = part.handle.seat;
         const dir = new THREE.Vector3(...part.handle.dir).normalize();
         let size = dockSize;

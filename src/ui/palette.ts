@@ -569,6 +569,16 @@ export function runCommand(id: string) {
     case "model-move-edge":
       withModel((model) => model.openMoveEdge());
       return;
+    // The buttons are beside Edge, and out of sight with Face chosen: the command turns Edge on too.
+    case "model-edge-move":
+      withModel((model) => model.chooseEdgeDrag("move"));
+      return;
+    case "model-edge-fillet":
+      withModel((model) => model.chooseEdgeDrag("fillet"));
+      return;
+    case "model-edge-chamfer":
+      withModel((model) => model.chooseEdgeDrag("chamfer"));
+      return;
     case "add-height-range":
       addHeightRange();
       showObjectsGroup();

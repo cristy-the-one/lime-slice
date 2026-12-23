@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import type { Bounds } from "../mesh-place";
 import { CUT_TRACE_GLSL, type CutTrace, TRACE_BOUNDS, TRACE_POINTS } from "../cut-trace";
-import type { EdgeKnobEvent, StressDraw } from "./types";
+import type { EdgeDragEvent, StressDraw } from "./types";
 import type { HandleAspect } from "../handle-emphasis";
 import type { PrimitiveSpec } from "../model-primitive";
 import type { Vec3 } from "../model-drag";
@@ -209,7 +209,7 @@ export function polylinePairs(xyz: number[]): number[] {
   return out;
 }
 
-export function knobEvent(ev: PointerEvent, phase: EdgeKnobEvent["phase"]): EdgeKnobEvent {
+export function edgeDragEvent(ev: PointerEvent, phase: EdgeDragEvent["phase"]): EdgeDragEvent {
   return { phase, x: ev.clientX, y: ev.clientY, alt: ev.altKey, ctrl: ev.ctrlKey, meta: ev.metaKey, shift: ev.shiftKey };
 }
 
