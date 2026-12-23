@@ -1,4 +1,4 @@
-import { CHUNK_LAYERS, KIND_SHIFT, MAX_KINDS, ODD_LAYER_BIT, STYLE_WORDS, WEIGHT_STEPS, buildWirePreview, meshCenter, type PreviewChunk, type PreviewGeometry, type WireLayer } from "./preview-geom.ts";
+import { CHUNK_LAYERS, KIND_SHIFT, MAX_KINDS, ODD_LAYER_BIT, STYLE_WORDS, WEIGHT_STEPS, buildWirePreview, meshCenter, roundBead, type PreviewChunk, type PreviewGeometry, type WireLayer } from "./preview-geom.ts";
 import { encodePaths, type PreviewPath } from "./preview-wire.ts";
 
 let failed = 0;
@@ -220,6 +220,31 @@ assertMatch("a missing object column is object 0", {
   ...bounds,
   layers: [layer(5, [{ kind: "inner", pts: [[1, 2], [3, 4]], speed: 10 }])],
 });
+
+/**
+ * The rounded bead as the shader stands it up, for a run along +X on a flat bed: `side` is cross(up, along), so −Z, and
+ * a bead 2 wide and 1 high. Closed, with every triangle facing out: turned inside out it drew only its far walls.
+ */
+{
+  const { corners, index } = roundBead();
+  const points = Array.from({ length: corners.length / 4 }, (_, i) => {
+    const [end, side, down, past] = corners.slice(i * 4, i * 4 + 4) as [number, number, number, number];
+    return [end * 3 + past, -down, -side] as const;
+  });
+  const edges = new Map<string, number>();
+  let volume = 0;
+  for (let i = 0; i < index.length; i += 3) {
+    const [a, b, c] = index.slice(i, i + 3) as [number, number, number];
+    for (const [u, v] of [[a, b], [b, c], [c, a]] as const) edges.set(`${u}>${v}`, (edges.get(`${u}>${v}`) ?? 0) + 1);
+    const [p, q, r] = [points[a]!, points[b]!, points[c]!];
+    volume += (p[0] * (q[1] * r[2] - q[2] * r[1]) + p[1] * (q[2] * r[0] - q[0] * r[2]) + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6;
+  }
+  check("a rounded bead is closed", [...edges].every(([key, n]) => n === 1 && edges.get(key.split(">").reverse().join(">")) === 1));
+  check("a rounded bead faces out", volume > 0, volume.toFixed(3));
+  check("it stays inside its width and height", points.every(([, y, z]) => Math.abs(z) <= 1 + 1e-9 && y <= 1e-9 && y >= -1 - 1e-9));
+  const reach = Math.max(...points.map(([x]) => x));
+  check("its round end reaches most of a half width past the segment, and no farther", reach > 3.8 && reach <= 4, reach.toFixed(3));
+}
 
 if (failed) {
   console.error(`${failed} failed`);

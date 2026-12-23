@@ -773,6 +773,8 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--border-st
   font-size: var(--fs-1);
   white-space: nowrap;
 }
+.slice-at-once-mark { display: inline-grid; place-items: center; margin-right: 6px; color: var(--accent-text); flex: 0 0 auto; }
+.slice-at-once-mark[hidden] { display: none; }
 .slice-pause-dot {
   width: 8px;
   height: 8px;

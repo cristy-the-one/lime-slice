@@ -150,6 +150,19 @@ export function autoSliceDeferred(stage: string): boolean {
   return stage !== "preview";
 }
 
+/** Slicing at once, which the user turns on by hand, runs in every print stage. The design stages, Model and Pose, are left alone. */
+export function sliceAtOnceDeferred(stage: string): boolean {
+  return stage === "model" || stage === "pose";
+}
+
+/** Typing "120" is one change, not three: a slice at once waits for a pause this long after a typed digit. */
+export const TYPING_PAUSE_MS = 300;
+
+/** How long a slice at once still has to wait, `sinceTypedMs` after the last typed character. */
+export function atOnceWait(sinceTypedMs: number): number {
+  return Math.min(TYPING_PAUSE_MS, Math.max(0, TYPING_PAUSE_MS - sinceTypedMs));
+}
+
 /**
  * Whether the engine keeps the reply to `next` on disk. It skips a request that
  * only moves the one before it on the bed: the same part frame, another recipe.

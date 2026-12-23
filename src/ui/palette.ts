@@ -710,6 +710,14 @@ export function runCommand(id: string) {
     case "measure":
       setMeasureOn(!measureOn());
       return;
+    case "slice-at-once":
+      // The gear's switch, which is out of sight while the gear is closed. Its own event saves it and slices.
+      document.querySelector<HTMLInputElement>("#sliceAtOnce")?.click();
+      return;
+    case "preview-as-printed":
+      // Its box is in the Show panel, which is closed most of the time.
+      document.querySelector<HTMLInputElement>("#showAsPrinted")?.click();
+      return;
     case "restore-hidden": {
       const root = document.documentElement;
       if (root.classList.contains("layout-compact") && root.classList.contains("chrome-hidden")) {

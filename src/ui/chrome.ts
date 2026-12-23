@@ -15,6 +15,7 @@ import {
   Plus,
   Printer,
   Layers,
+  Zap,
   Crosshair,
   Move3d,
   Palette,
@@ -82,6 +83,7 @@ function hint(el: Element | null, tip: string) {
 
 function iconizeToolbar() {
   iconize(document.querySelector("#slice"), Layers);
+  iconOnly(document.querySelector("#sliceAtOnceMark"), Zap, 15);
 
   iconize(document.querySelector("#cancel"), X);
   hint(document.querySelector("#cancel"), "Stop the slice in progress");

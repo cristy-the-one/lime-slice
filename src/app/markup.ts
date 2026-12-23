@@ -72,6 +72,7 @@ export function mountMarkup(root: HTMLElement) {
         <button class="btn" id="sendPrinter" type="button" hidden disabled>Send</button>
         <div class="split" id="sliceSplit">
           <span id="slicePauseDot" class="slice-pause-dot" hidden data-tip="Auto-slice waits until Preview is open and editing has stopped."></span>
+          <span id="sliceAtOnceMark" class="slice-at-once-mark" role="img" aria-label="Slices at once after each change" hidden data-tip="Slices at once after each change. Alt+Enter turns it off."></span>
           <button class="btn primary" id="slice" type="button" data-slice-action="none">Slice</button>
           <details class="menu split-more" id="sliceMore">
             <summary class="btn primary" aria-label="Slice options" data-tip="More slice actions"><span class="caret" aria-hidden="true"></span></summary>
@@ -89,6 +90,7 @@ export function mountMarkup(root: HTMLElement) {
           </select>
         </label>
         <label class="row setting" data-label="auto-slice when a slice takes under 20 s" data-tip="Refresh Preview once editing and MCP activity have stopped for two seconds. Slow slices still wait for Slice."><span class="row-label">Auto-slice when a slice takes under 20 s</span><input id="autoslice" type="checkbox" class="switch" role="switch" /></label>
+        <label class="row setting" data-label="slice at once after each change" data-keywords="auto-slice fast quick eager live supports paint feedback" data-tip="Slice right after each change in Prepare, Preview or G-code, however long a slice takes; a newer change starts it over. For painting and editing supports. Alt+Enter turns it on and off."><span class="row-label">Slice at once after each change</span><input id="sliceAtOnce" type="checkbox" class="switch" role="switch" /></label>
         <label class="row setting" data-label="names on tool buttons" data-keywords="tool labels rail labels captions names" data-tip="A short name under each tool icon, in every stage. A short window folds a tool group first, then drops the names."><span class="row-label">Names on tool buttons</span><input id="railCaptions" type="checkbox" class="switch" role="switch" checked /></label>
         <label class="row setting" data-label="plugin author" data-tip="The name a plugin you keep is signed with, in the app and through the MCP. Never filled from your account."><span class="row-label">Plugin author</span><input id="pluginAuthor" type="text" maxlength="60" placeholder="unknown" spellcheck="false" autocomplete="off" /></label>
       </div>
@@ -109,6 +111,7 @@ export function mountMarkup(root: HTMLElement) {
       </div>
       <div class="rail-fly" id="flyFeatures" role="dialog" aria-label="Features shown" hidden>
         <h3>Features shown</h3>
+        <label class="check" data-tip="Draw every bead of the layers shown, each in the shade of the ones around it, as the print will look (P). Off, Preview leaves out the infill the walls hide, which is lighter to turn."><input id="showAsPrinted" type="checkbox" /> As printed</label>
         <label class="check"><input id="showContours" type="checkbox" checked /> Model edges</label>
         <div class="legend" id="legend"></div>
       </div>
