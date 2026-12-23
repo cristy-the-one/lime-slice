@@ -1,6 +1,6 @@
 # Plan: move edges and faces by hand in Model
 
-Status: waiting for the owner. Written 2026-12-23 against `main` at `dab3dc08` (8.6.0 plus #1094). Nothing here is built. The measurements come from the installed 8.6.0 modeling engine.
+Status: approved by the owner on 2026-12-23, with every recommendation (D1 yes, D2 A, D3 A, D4 A, D5 A, D6 edges first). Written 2026-12-23 against `main` at `dab3dc08` (8.6.0 plus #1094). Nothing here is built. The measurements come from the installed 8.6.0 modeling engine.
 
 The owner on 2026-12-23: "now i can only move faces by push/pull - and sometimes the push/pull requires me to press alt, for some reason. and for the edges i can only fillet and chamfer. i would like more options. for example for edges I would like to be able to move, arbitrarily the edge (making sure that the solid is still intact, otherwise, when the mouse is released, the edge should be "settled" to the closest position that satisfies the constraints of correct step object. same for the faces: only push/pull - that is quite limiting - add something else, that is normal in other 3d CAD software."
 
@@ -11,7 +11,7 @@ In short:
 3. **Move and turn a face**, and move whole holes, pockets and bosses.
 4. **Delete a face**, so the faces around it close the gap.
 
-Section 7 has the decisions, each with a recommendation.
+Section 7 has the decisions, as they were put to the owner.
 
 ## 1. What happens today
 
@@ -161,7 +161,9 @@ One PR each, in this order. Each is useful alone.
 
 DE1a should come at once: it repairs a wrong result that a person can print without noticing. DE2c and DE3 depend on how well Open CASCADE removes faces on real parts. That is **not measured yet**, because no tool of ours reaches it today; DE2c starts by measuring it.
 
-## 7. Decisions for the owner
+## 7. Decisions
+
+The owner took every recommendation on 2026-12-23: "Approve all".
 
 | | Question | Recommendation |
 |---|---|---|
