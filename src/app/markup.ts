@@ -109,6 +109,7 @@ export function mountMarkup(root: HTMLElement) {
       </div>
       <div class="rail-fly" id="flyFeatures" role="dialog" aria-label="Features shown" hidden>
         <h3>Features shown</h3>
+        <label class="check" data-tip="Draw every bead of the layers shown, each in the shade of the ones around it, as the print will look (P). Off, Preview leaves out the infill the walls hide, which is lighter to turn."><input id="showAsPrinted" type="checkbox" /> As printed</label>
         <label class="check"><input id="showContours" type="checkbox" checked /> Model edges</label>
         <div class="legend" id="legend"></div>
       </div>

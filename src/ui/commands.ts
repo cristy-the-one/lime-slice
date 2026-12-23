@@ -101,6 +101,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "view-3d", label: "3D preview", group: "View", target: '[data-mode="solid"]', keywords: "solid" },
   { id: "preview-color-by", label: "Color by", group: "View", target: '[data-fly="flyColor"]', keywords: "colour feature weight speed stress" },
   { id: "preview-features", label: "Features shown", group: "View", target: '[data-fly="flyFeatures"]', keywords: "legend layers" },
+  { id: "preview-as-printed", label: "As printed", group: "View", keys: ["P"], when: "preview", keywords: "every bead all layers full gcode g-code infill inside solid shade light toothpaste render" },
   { id: "preview-bed", label: "Bed opacity", group: "View", target: '[data-fly="flyBed"]', keywords: "plate bed" },
   { id: "model-view-top", label: "Top view", group: "View", keys: ["T"], when: "model", keywords: "camera model" },
   { id: "view-top", label: "Top view", group: "View", keys: ["T"], when: ["prepare"], target: "#viewPresets button:nth-child(1)", layouts: ["desktop"], keywords: "camera prepare" },

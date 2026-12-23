@@ -11,6 +11,7 @@ import { closeObjectHoles, separateShells } from "./shell-actions";
 import { applyTheme, type ThemeChoice } from "../theme";
 import { axisNormal, clampOffset, flipSection } from "../section-plane";
 import { wheelNotch } from "../gizmo-math";
+import { prefs } from "../prefs";
 import { session, state, type CardId } from "./state";
 import { commitSplit, draw, layerGcode, paintPlayback, paintSectionChrome, prepare, scrub, sectionLimit, setHelp, setStage, stepGizmo, stopPlay, syncGcodeHighlight, toggleLayerAction, togglePlay, view3d } from "./viewer";
 import { applyPareto, cancelSlice, runFlowCal, runPaCal, runPareto, runRetractCal, runSlice, runTempCal, watchAutoSlice } from "./slice-run";
@@ -726,7 +727,20 @@ export function wireApp() {
     view3d.setShowTravel(state.showTravel && !state.hidden.has("travel"));
     draw();
   });
-  document.querySelector("#showContours")!.addEventListener("change", (ev) => {
+  const asPrinted = document.querySelector<HTMLInputElement>("#showAsPrinted")!;
+  const modelEdges = document.querySelector<HTMLInputElement>("#showContours")!;
+  const showAsPrinted = () => {
+    view3d.setAsPrinted(asPrinted.checked);
+    modelEdges.disabled = asPrinted.checked;
+    modelEdges.closest<HTMLElement>("label")!.dataset.tip = asPrinted.checked ? "A print has no drawn edges: turn As printed off to see them." : "Outline the sliced model over its beads.";
+  };
+  asPrinted.checked = prefs.getBool("lime-slice-as-printed");
+  showAsPrinted();
+  asPrinted.addEventListener("change", () => {
+    prefs.setBool("lime-slice-as-printed", asPrinted.checked);
+    showAsPrinted();
+  });
+  modelEdges.addEventListener("change", (ev) => {
     view3d.setContours((ev.target as HTMLInputElement).checked);
   });
   document.querySelector("#layerNext")!.addEventListener("click", () => scrub(state.layer + 1));

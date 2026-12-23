@@ -5,6 +5,7 @@ import { syncBedGrid } from "./bed-grid";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { orbitGlide } from "./orbit-glide";
 import { mountTurnPoint } from "./turn-point";
+import type { BeadShade } from "./bead-shade";
 import type { StressCells } from "./sim/stress-cells";
 import { featureColor, OTHER_COLOR, SAFETY_RAMP, SAFETY_RANGE, SPEED_RAMP, SPEED_RANGE_MM_S, STRESS_RAMP, WEIGHT_RAMP, type ColorMode, type Ramp } from "./colors";
 import { buildCutPlane, disposeTree, previewFrame, splitDragAt } from "./cut-plane";
@@ -12,7 +13,7 @@ import { arrowUnitPx, gizmoRadiusForPixels, snapStep, typedAngleChar, typedAngle
 import { RINGED_ARROW_TIP, arrowGeometry, handleMaterial, haloMaterial, haloMesh, paintHandle, setHaloPixels, setHaloTint } from "./gizmo-handle";
 import type { GizmoRing, RotationGizmo } from "./rotation-gizmo";
 import { clampSplit, roundSplit, type AxisBounds } from "./split-at";
-import { fillHiddenKindMask, INNER_HALF_SCALE, KIND_SHIFT, layerUp, MARGIN_SHADE, MAX_KINDS, meshCenter, ODD_LAYER_BIT, scenePoint, STYLE_WORDS, WEIGHT_STEPS, type PointRun, type PreviewChunk, type PreviewGeometry } from "./preview-geom";
+import { fillHiddenKindMask, INNER_HALF_SCALE, KIND_SHIFT, layerUp, MARGIN_SHADE, MAX_KINDS, meshCenter, ODD_LAYER_BIT, roundBead, scenePoint, STYLE_WORDS, WEIGHT_STEPS, type PointRun, type PreviewChunk, type PreviewGeometry } from "./preview-geom";
 import { beadLod, beadWidthPx, interiorWindow, layerKindsOf, layoutBeads, revealInterior, shellEnclosed, shellFromLayerKinds, visibleSpans, type BeadLod, type InteriorWindow, type KindLayout, type LayerKinds } from "./preview-draw";
 import { aimSection, anchor, clampOffset, normalize, sectionReach, sectionRings, threeClip, type SectionRing, type SectionSpec, type Vec3 } from "./section-plane";
 import { BELT_PLANE_EDGE, BELT_PLANE_FILL, beltPlaneHeight, beltStripLength, tiltPose, type BeltSettings } from "./belt";
@@ -69,6 +70,8 @@ export interface SliceView3d extends PreviewPaint {
   setBelt(belt: BeltSettings | null): void;
   setRange(low: number, high: number): void;
   setContours(show: boolean): void;
+  /** Every bead of the layers shown, each in the shade of the ones around it, as the print will look. Off, the view leaves out what the walls hide. */
+  setAsPrinted(on: boolean): void;
   setShowTravel(show: boolean): void;
   setHidden(kinds: ReadonlySet<string>): void;
   setColorMode(mode: ColorMode): void;
@@ -118,6 +121,7 @@ const noopView: SliceView3d = {
   setBelt() {},
   setRange() {},
   setContours() {},
+  setAsPrinted() {},
   setShowTravel() {},
   setHidden() {},
   setColorMode() {},
@@ -312,6 +316,8 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     gridDims: { value: new THREE.Vector3(1, 1, 1) },
     lutZ: { value: new THREE.Vector3(0, 1, 1) },
     centre: { value: new THREE.Vector2() },
+    shadeMap: { value: null as THREE.Texture | null },
+    shadeSize: { value: new THREE.Vector2() },
     layerUp: { value: new THREE.Vector3(...layerUp(null)) },
     sectionPlane,
   };
@@ -329,6 +335,8 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     side: THREE.DoubleSide,
     defines: { BEAD_SILHOUETTE: 1 },
   });
+  // As printed: one rounded bead with round ends, so a bend has no crack in it and two beads leave a groove.
+  const roundMat = pathMaterial(pathUniforms, 1, 1, { defines: { BEAD_ROUND: 1 } });
   const travelMat = pathMaterial(pathUniforms, 1, 0.7, { transparent: true });
   const lineMat = pathMaterial(pathUniforms, 1, 1, {});
   let planeSpec: { axis: "x" | "y"; at: number } | null = null;
@@ -374,8 +382,11 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       // The sharp frame after the camera settles uses the resting window. While moving, interior infill is the top layers only.
       applyFocus();
     }
+    if (!lowRes) slowTurns = 0;
+    else if (slowTurns < SLOW_TURNS) slowTurns = frameMs > SLOW_FRAME_MS ? slowTurns + 1 : 0;
     updateBeadLods();
     fitSection();
+    shadeBeads();
     renderer.render(scene, camera);
     paintSectionMarks();
     drawMeasure();
@@ -391,6 +402,44 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     }
     if (host.__previewPump) requestRender();
   }
+  let asPrinted = false;
+  let edgesShown = true;
+  let beadShade: BeadShade | null = null;
+  let shadeLoading = false;
+  /** As printed: work out what light the beads leave each other, before the frame that reads it. */
+  function shadeBeads() {
+    const size = pathUniforms.shadeSize.value;
+    const shaded = asPrinted && !!beadShade && chunks.length > 0 && slowTurns < SLOW_TURNS;
+    // For a test: whether this frame is the ordinary view, every bead, or every bead in its shade.
+    const shown = shaded ? "shaded" : asPrinted ? "beads" : "";
+    if (canvas.dataset.asPrinted !== shown) canvas.dataset.asPrinted = shown;
+    if (!shaded || !beadShade) {
+      size.set(0, 0);
+      return;
+    }
+    renderer.getDrawingBufferSize(size);
+    pathUniforms.shadeMap.value = null;
+    camera.updateMatrixWorld();
+    // At most one pixel of shade for each CSS pixel: it is soft, and a sharp screen would pay four times for it.
+    const fine = Math.max(1, renderer.getPixelRatio());
+    beadShade.draw(renderer, camera, Math.ceil(size.x / fine), Math.ceil(size.y / fine), () => drawWhere(camera));
+    pathUniforms.shadeMap.value = beadShade.map;
+  }
+  /** Slow frames in a row while the view turned. Past `SLOW_TURNS` it turns without the shade, which comes back at rest. */
+  let slowTurns = 0;
+  /** Draw the beads alone, as `from` sees them, writing where each one is into the bound target. */
+  function drawWhere(from: THREE.PerspectiveCamera) {
+    const mode = pathUniforms.mode.value;
+    pickEye.copy(from, false);
+    pickEye.layers.set(BEAD_LAYER);
+    pathUniforms.mode.value = WHERE_MODE;
+    try {
+      renderer.render(scene, pickEye);
+    } finally {
+      pathUniforms.mode.value = mode;
+    }
+  }
+
   const previewHooks = window as unknown as {
     __previewReframe?: () => void;
     __previewAimBeadPx?: (px: number) => { px: number; lod: BeadLod; nominal: number }[];
@@ -467,15 +516,21 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       const face = new THREE.Mesh(instanced(FACE_CORNERS, FACE_INDEX, draw.cull), faceMat);
       const line = new THREE.LineSegments(instanced(LINE_CORNERS, null, draw.cull), lineMat);
       line.visible = false;
-      for (const mesh of [box, face, line]) mesh.layers.enable(PICK_LAYER);
+      const round = new THREE.Mesh(instanced(ROUND.corners, ROUND.index, draw.cull, 4), roundMat);
+      round.visible = false;
+      for (const mesh of [box, face, line, round]) mesh.layers.enable(BEAD_LAYER);
+      draw.round.push(round);
       draw.box.push(box);
       draw.face.push(face);
       draw.line.push(line);
-      draw.group?.add(box, face, line);
+      draw.group?.add(box, face, line, round);
     }
   }
 
-  /** Box mode draws the box and the offset face. The middle band draws one silhouette quad. Lines are the thin step. */
+  /**
+   * Box mode draws the box and the offset face. The middle band draws one silhouette quad. Lines are the thin step. As
+   * printed, a rounded bead stands in for all but the thinnest, which stay silhouettes: lines do not cover each other.
+   */
   function showBeads(draw: BeadDraw, lo: number, hi: number, interior: InteriorWindow) {
     const spans = visibleSpans(draw.layouts, kinds, lo, hi, hidden, interior);
     ensureBeads(draw, spans.length);
@@ -484,18 +539,18 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       const box = draw.box[i];
       const face = draw.face[i];
       const line = draw.line[i];
-      if (!span || !box || !face || !line) {
-        if (box) box.visible = false;
-        if (face) face.visible = false;
-        if (line) line.visible = false;
+      const round = draw.round[i];
+      if (!span || !box || !face || !line || !round) {
+        for (const mesh of [box, face, line, round]) if (mesh) mesh.visible = false;
         continue;
       }
-      const asLines = draw.lod === "line";
-      box.visible = draw.lod === "box";
-      face.material = draw.lod === "face" ? silhouetteMat : faceMat;
-      face.visible = !asLines;
-      line.visible = asLines;
-      for (const mesh of [box, face, line]) {
+      const thin = draw.lod === "line";
+      box.visible = draw.lod === "box" && !asPrinted;
+      face.material = draw.lod === "face" || asPrinted ? silhouetteMat : faceMat;
+      face.visible = thin === asPrinted;
+      line.visible = thin && !asPrinted;
+      round.visible = asPrinted && !thin;
+      for (const mesh of [box, face, line, round]) {
         const geometry = mesh.geometry as THREE.InstancedBufferGeometry;
         geometry.instanceCount = span.count;
         if (mesh.userData.spanFrom === span.from) continue;
@@ -504,6 +559,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
         geometry.setAttribute("segB", new THREE.InterleavedBufferAttribute(draw.xyz, 3, (span.from + 1) * 3));
         geometry.setAttribute("segStyle", new THREE.InterleavedBufferAttribute(draw.style, STYLE_WORDS, span.from * STYLE_WORDS));
         geometry.setAttribute("segValue", draw.values);
+        if (mesh === round) geometry.setAttribute("segAfter", new THREE.InterleavedBufferAttribute(draw.style, STYLE_WORDS, (span.from + 1) * STYLE_WORDS));
       }
     }
   }
@@ -589,7 +645,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
 
   function applyFocus() {
     contours.focus(low, high, pathUniforms.layerUp.value, hidden);
-    const reveal = !lowRes && revealInterior({
+    const reveal = asPrinted || !lowRes && revealInterior({
       hidden,
       kindNames: kinds,
       section: section != null,
@@ -597,7 +653,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       colorMode,
       enclosed: shellIsEnclosed(),
     });
-    const bands = interiorWindow(lowRes, low, high, reveal);
+    const bands = interiorWindow(lowRes && !asPrinted, low, high, reveal);
     for (const c of chunks) {
       const lo = Math.max(low, c.first) - c.first;
       const hi = Math.min(high, c.first + c.chunk.indices.length - 1) - c.first;
@@ -711,23 +767,19 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     }
     const reach = (PICK_PX - 1) / 2;
     camera.updateMatrixWorld();
-    pickEye.copy(camera, false);
-    pickEye.layers.set(PICK_LAYER);
-    pickEye.setViewOffset(rect.width, rect.height, clientX - rect.left - reach - 0.5, clientY - rect.top - reach - 0.5, PICK_PX, PICK_PX);
+    const through = new THREE.PerspectiveCamera().copy(camera, false);
+    through.setViewOffset(rect.width, rect.height, clientX - rect.left - reach - 0.5, clientY - rect.top - reach - 0.5, PICK_PX, PICK_PX);
     pickTarget ??= new THREE.WebGLRenderTarget(PICK_PX, PICK_PX, { format: THREE.RGBAFormat, type: THREE.FloatType, depthBuffer: true });
     const previous = renderer.getRenderTarget();
     const clear = renderer.getClearColor(new THREE.Color());
     const clearAlpha = renderer.getClearAlpha();
-    const mode = pathUniforms.mode.value;
     try {
-      pathUniforms.mode.value = PICK_MODE;
       renderer.setClearColor(0x000000, 0);
       renderer.setRenderTarget(pickTarget);
       renderer.clear();
-      renderer.render(scene, pickEye);
+      drawWhere(through);
       renderer.readRenderTargetPixels(pickTarget, 0, 0, PICK_PX, PICK_PX, pickPixels);
     } finally {
-      pathUniforms.mode.value = mode;
       renderer.setRenderTarget(previous);
       renderer.setClearColor(clear, clearAlpha);
     }
@@ -767,6 +819,8 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
 
   function syncClip() {
     const center = partCenter();
+    // The inside of a rounded bead shows only where the section cuts it. Drawn always, it costs more than the bead.
+    roundMat.side = section && center ? THREE.DoubleSide : THREE.FrontSide;
     if (!section || !center) {
       writeClip(0, 1, 0, 1e6);
       return;
@@ -1181,7 +1235,7 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
 
   function dropChunks(drop: Iterable<ChunkMeshes>) {
     for (const c of drop) {
-      for (const mesh of [...c.beads.box, ...c.beads.face, ...c.beads.line, ...c.travel.meshes]) {
+      for (const mesh of [...c.beads.box, ...c.beads.face, ...c.beads.line, ...c.beads.round, ...c.travel.meshes]) {
         mesh.removeFromParent();
         mesh.geometry.dispose();
       }
@@ -1209,6 +1263,8 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
     const clearAlpha = renderer.getClearAlpha();
     const aspectBefore = camera.aspect;
     // A thumbnail is of the print: the aim rings and the arrow stay out of it.
+    // Its size is not the one the shade was worked out for.
+    pathUniforms.shadeSize.value.set(0, 0);
     const ringsShown = ringGroup.visible;
     const arrowShown = sectionRig.gizmo.visible;
     ringGroup.visible = false;
@@ -1323,8 +1379,24 @@ function mountSliceView(canvas: HTMLCanvasElement): SliceView3d {
       placeSection();
     },
     setContours(show) {
-      contours.toggle(show);
+      edgesShown = show;
+      contours.toggle(show && !asPrinted);
       contours.focus(low, high, pathUniforms.layerUp.value, hidden);
+      requestRender();
+    },
+    setAsPrinted(on) {
+      if (on === asPrinted) return;
+      asPrinted = on;
+      // A print has no drawn edges.
+      contours.toggle(edgesShown && !on);
+      if (on && !beadShade && !shadeLoading) {
+        shadeLoading = true;
+        void import("./bead-shade").then(({ createBeadShade }) => {
+          beadShade = createBeadShade();
+          requestRender();
+        }, () => { shadeLoading = false; });
+      }
+      applyFocus();
       requestRender();
     },
     setShowTravel(show) {
@@ -1534,6 +1606,8 @@ interface BeadDraw {
   face: THREE.Mesh[];
   /** Same spans, drawn when the beads are under a pixel and a half wide. */
   line: THREE.LineSegments[];
+  /** Same spans as rounded beads, drawn as printed. */
+  round: THREE.Mesh[];
   /** Starts as boxes so the framed view is unchanged until the width says otherwise. */
   lod: BeadLod;
   /** Usual bead width, millimetres. 0 when the chunk has no bead. */
@@ -1566,6 +1640,8 @@ const FACE_CORNERS = [0, INNER_HALF_SCALE, 0, 0, -INNER_HALF_SCALE, 0, 1, INNER_
 const FACE_INDEX = [1, 3, 2, 1, 2, 0];
 const LINE_CORNERS = [0, 0, 0, 1, 0, 0];
 
+const ROUND = roundBead();
+
 function chunkMeshes(chunk: PreviewChunk, sphere: THREE.Sphere, travel: THREE.Material): ChunkMeshes {
   const laid = chunk.laid ?? layoutBeads(chunk.beads);
   const beads: BeadDraw = {
@@ -1576,6 +1652,7 @@ function chunkMeshes(chunk: PreviewChunk, sphere: THREE.Sphere, travel: THREE.Ma
     box: [],
     face: [],
     line: [],
+    round: [],
     lod: "box",
     nominalWidth: laid.nominalWidth,
     center: new THREE.Vector3(laid.center[0], laid.center[1], laid.center[2]),
@@ -1686,11 +1763,11 @@ function loadStressField(uniforms: Record<string, THREE.IUniform>, cells: Stress
   for (const texture of old) texture.dispose();
 }
 
-function instanced(corners: number[], index: number[] | null, sphere: THREE.Sphere) {
+function instanced(corners: number[], index: number[] | null, sphere: THREE.Sphere, size = 3) {
   const geometry = new THREE.InstancedBufferGeometry();
-  geometry.setAttribute("corner", new THREE.Float32BufferAttribute(corners, 3));
+  geometry.setAttribute("corner", new THREE.Float32BufferAttribute(corners, size));
   if (index) geometry.setIndex(index);
-  else geometry.setDrawRange(0, corners.length / 3);
+  else geometry.setDrawRange(0, corners.length / size);
   geometry.boundingSphere = sphere.clone();
   geometry.instanceCount = 0;
   return geometry;
@@ -1742,12 +1819,18 @@ const FILL_DIR = "normalize(vec3(0.7, 0.2, 0.5))";
 const FLANK_SAG = 2;
 /** Crown normal tilt per unit of bead half width. */
 const CROWN_TILT = 0.9;
+/** The light on a bead's cut face, as printed: flat, between a crown and a flank. */
+const CUT_LIGHT = 0.82;
 /** Share odd layers lose, so neighbouring layers show a line between them. */
 const LAYER_ALTERNATION = 0.12;
 
-/** The `mode` that writes where a bead is, for a pick, and the layer its meshes are on for it. */
-const PICK_MODE = 9;
-const PICK_LAYER = 1;
+/** As printed: this many frames in a row slower than this, while the view turns, leave the shade out until it rests. */
+const SLOW_FRAME_MS = 45;
+const SLOW_TURNS = 3;
+
+/** The `mode` that writes where a bead is in the scene instead of a colour, for a pick and for the shade between beads, and the layer its meshes are on for it. */
+const WHERE_MODE = 9;
+const BEAD_LAYER = 1;
 /** Side of the square a pick draws around the pointer, in CSS pixels. Odd, so one is under it. */
 const PICK_PX = 13;
 
@@ -1761,7 +1844,13 @@ const PICK_PX = 13;
  * w = constant) are dropped.
  */
 const PATH_VERTEX = `
+#ifdef BEAD_ROUND
+attribute vec4 corner;
+/** The next segment of the path: all zeros where this one is the last. */
+attribute vec4 segAfter;
+#else
 attribute vec3 corner;
+#endif
 attribute vec3 segA;
 attribute vec3 segB;
 attribute vec4 segStyle;
@@ -1804,6 +1893,13 @@ void main() {
 #else
   point += side * (segStyle.z * 0.001 * corner.y);
   point -= layerUp * (segStyle.w * 0.001 * corner.z);
+#ifdef BEAD_ROUND
+  vec3 ahead = len > 0.0 ? along / len : vec3(0.0);
+  float halfWide = segStyle.z * 0.001;
+  // A path ends round within its own length: past it, an infill bead would come out through the wall it ends on.
+  float back = segAfter.w < 0.5 ? corner.x * min(halfWide, len) : 0.0;
+  point += ahead * (halfWide * corner.w - back);
+#endif
 #endif
   vec4 mvPosition = modelViewMatrix * vec4(point, 1.0);
   vec4 worldPos = modelMatrix * vec4(point, 1.0);
@@ -1815,15 +1911,24 @@ void main() {
   if (mode == 1) color = ${rampGlsl(WEIGHT_RAMP, "weight")};
   if (mode == 2) color = ${rampGlsl(SPEED_RAMP, `clamp((speed - ${SPEED_LO.toFixed(1)}) / ${(SPEED_HI - SPEED_LO).toFixed(1)}, 0.0, 1.0)`)};
   // Stress and safety are looked up per fragment; scene [x − cx, z, −(y − cy)] is part (x, y, z). A pick reads the scene.
-  vPart = mode == ${PICK_MODE} ? worldPos.xyz : vec3(point.x + centre.x, centre.y - point.z, point.y);
+  vPart = mode == ${WHERE_MODE} ? worldPos.xyz : vec3(point.x + centre.x, centre.y - point.z, point.y);
   vStudied = segValue;
   // A bead is a rounded roll: the crown (corner z 0) tilts outward toward its edge, the flank (z 1) faces sideways.
   vec3 outward = side * sign(corner.y);
   float tilt = mix(abs(corner.y) * ${CROWN_TILT.toFixed(2)}, 1.0, corner.z);
+#ifdef BEAD_ROUND
+  // Out along the round of the bead, up on its top and down underneath: the light runs smoothly over it.
+  vec3 normal = normalize(layerUp * (1.0 - 2.0 * corner.z) + (side * corner.y + ahead * corner.w) * (corner.z == 0.5 ? 1.0 : ${CROWN_TILT.toFixed(2)}));
+#else
   vec3 normal = normalize(layerUp * (1.0 - corner.z * ${FLANK_SAG.toFixed(2)}) + outward * tilt);
+#endif
   vec3 view = normalize(normalMatrix * normal);
   float lit = ${AMBIENT.toFixed(2)} + ${KEY.toFixed(2)} * max(dot(view, ${KEY_DIR}), 0.0) + ${FILL.toFixed(2)} * max(dot(view, ${FILL_DIR}), 0.0);
+#ifdef BEAD_ROUND
+  vLit = shade * lit;
+#else
   vLit = shade * lit * (1.0 - ${LAYER_ALTERNATION.toFixed(2)} * odd);
+#endif
   vColor = color * vLit;
   gl_Position = projectionMatrix * mvPosition;
 }`;
@@ -1839,6 +1944,9 @@ uniform vec2 gridOrigin;
 uniform float gridH;
 uniform vec3 gridDims;
 uniform vec3 lutZ;
+uniform sampler2D shadeMap;
+uniform vec2 shadeSize;
+uniform vec4 sectionPlane;
 varying vec3 vColor;
 varying float vSectionDist;
 varying vec3 vPart;
@@ -1857,18 +1965,38 @@ vec2 stressAt(vec3 part) {
 }
 void main() {
   if (vSectionDist < -0.0001) discard;
-  if (mode == ${PICK_MODE}) {
-    gl_FragColor = vec4(vPart, 1.0);
+#ifdef BEAD_ROUND
+  // The inside of a bead shows only where the section cuts it, and stands for the solid plastic at the cut.
+  bool cut = !gl_FrontFacing;
+#endif
+  if (mode == ${WHERE_MODE}) {
+    vec3 where = vPart;
+#ifdef BEAD_ROUND
+    if (cut) {
+      vec3 ray = where - cameraPosition;
+      float along = dot(ray, sectionPlane.xyz);
+      if (abs(along) > 1e-6) where = cameraPosition - ray * (dot(cameraPosition, sectionPlane.xyz) + sectionPlane.w) / along;
+    }
+#endif
+    gl_FragColor = vec4(where, 1.0);
     return;
   }
   vec3 color = vColor;
+  float lit = vLit;
+#ifdef BEAD_ROUND
+  if (cut) {
+    lit = ${CUT_LIGHT.toFixed(2)};
+    color = vColor / max(vLit, 1e-3) * lit;
+  }
+#endif
   if (mode >= 3) {
     vec2 cell = vStudied > 0.0 ? stressAt(vPart) : vec2(-1.0);
     vec3 base = ${rgb(OTHER_COLOR)};
     if (mode == 3 && cell.x >= 0.0) base = ${rampGlsl(STRESS_RAMP, "clamp(cell.x / valuePeak, 0.0, 1.0)")};
     if (mode == 4 && cell.y >= 0.0) base = ${rampGlsl(SAFETY_RAMP, `clamp((cell.y - ${SAFETY_LO.toFixed(1)}) / ${(SAFETY_HI - SAFETY_LO).toFixed(1)}, 0.0, 1.0)`)};
-    color = base * vLit;
+    color = base * lit;
   }
+  if (shadeSize.x > 0.0) color *= texture2D(shadeMap, gl_FragCoord.xy / shadeSize).r;
   gl_FragColor = vec4(color, alpha);
   #include <colorspace_fragment>
 }`;

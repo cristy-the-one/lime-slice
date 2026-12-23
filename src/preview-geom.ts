@@ -88,6 +88,42 @@ export function beadCorners(a: Vec3, b: Vec3, half: number, height: number, up: 
   return out;
 }
 
+/** Half the flat top of a rounded bead, as a part of its half width. The sides fall from it to half height. */
+const ROUND_TOP = 0.62;
+
+/**
+ * A rounded bead: six points round, from the flat top out to the sides at half height and back in underneath, and a far
+ * end that carries the same shape round in three steps of 60°. The next bead of the path starts inside that round end,
+ * so a bend is closed; the shader draws a path's last one back by as much, so the path is no longer than it prints. The
+ * near end is square: only a path's first bead shows it. Four numbers a corner: the segment's
+ * end, the half widths across, the bead heights down, and the half widths past the end.
+ */
+export function roundBead(): { corners: number[]; index: number[] } {
+  const corners: number[] = [];
+  const index: number[] = [];
+  /** The rings of the shape: how far out and how far down. */
+  const rows = [[ROUND_TOP, 0], [1, 0.5], [ROUND_TOP, 1]] as const;
+  // Once round the bead seen from above: the far end's half circle, then the two corners of the near end.
+  const around: [number, number, number][] = [];
+  for (let k = 0; k < 4; k++) {
+    const angle = ((90 - 60 * k) * Math.PI) / 180;
+    around.push([1, Math.sin(angle), Math.cos(angle)]);
+  }
+  around.push([0, -1, 0], [0, 1, 0]);
+  for (const [out, down] of rows) for (const [end, side, past] of around) corners.push(end, side * out, down, past * out);
+  const n = around.length;
+  for (let row = 0; row + 1 < rows.length; row++) for (let i = 0; i < n; i++) {
+    const a = row * n + i, b = row * n + ((i + 1) % n);
+    index.push(a, b, a + n, b, b + n, a + n);
+  }
+  const under = (rows.length - 1) * n;
+  for (let i = 1; i + 1 < n; i++) {
+    index.push(0, i + 1, i);
+    index.push(under, under + i, under + i + 1);
+  }
+  return { corners, index };
+}
+
 /**
  * Path points in print order. `xyz` is each point in scene space. `style` is
  * `STYLE_WORDS` u16 per point describing the segment that starts there:

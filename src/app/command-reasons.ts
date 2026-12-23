@@ -317,6 +317,8 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "preview") return "Features shown are in Preview.";
       if (!state.result) return "Slice to choose the features shown.";
       return null;
+    case "preview-as-printed":
+      return state.stage === "preview" ? null : "As printed is in Preview.";
     case "preview-bed":
       return state.stage === "prepare" || state.stage === "preview" ? null : "Bed opacity is in Prepare and Preview.";
     case "orient":

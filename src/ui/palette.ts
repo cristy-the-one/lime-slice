@@ -710,6 +710,10 @@ export function runCommand(id: string) {
     case "measure":
       setMeasureOn(!measureOn());
       return;
+    case "preview-as-printed":
+      // Its box is in the Show panel, which is closed most of the time.
+      document.querySelector<HTMLInputElement>("#showAsPrinted")?.click();
+      return;
     case "restore-hidden": {
       const root = document.documentElement;
       if (root.classList.contains("layout-compact") && root.classList.contains("chrome-hidden")) {
