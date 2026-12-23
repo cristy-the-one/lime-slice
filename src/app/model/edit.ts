@@ -135,6 +135,11 @@ async function startOwnEdit(node: NodeId) {
   if (seeds.has(at.key) && !(await wholeFirst(mine, [{ key: at.key, node: parent }]))) return;
   const latest = modelTrees.get(at.key);
   if (!latest?.nodes.has(node)) return;
+  // DE2b. An edge move opens its two numbers at the edge, as Tab does after the drag.
+  if (op.kind === "moveEdges") {
+    await S.edgeDrag?.reopen(node);
+    return;
+  }
   const run: Editing = { key: at.key, target: at.key, row: rowKey([], node), joins: [], node, parent, from, replay: replayChain(latest, node, from), op, panel: null, opened: null };
   S.editing = run;
   syncUndo();

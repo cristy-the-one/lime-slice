@@ -172,6 +172,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "model-blend", label: "Blend", group: "Model", when: "model", target: '#modelToolBlend, #modelFeatureMenu [data-tool="blend"]', keywords: "bridge edges sheet" },
   { id: "model-nurbs", label: "NURBS", group: "Model", when: "model", target: '#modelToolNurbs, #modelFeatureMenu [data-tool="sculpt"]', keywords: "sculpt surface poles" },
   { id: "model-transition", label: "Print transition", group: "Model", when: "model", target: "#modelMenuTransition", keywords: "wedge gusset belt lip corner" },
+  { id: "model-move-edge", label: "Move edge", group: "Model", when: "model", keywords: "drag tilt face slant taper corner direct" },
   { id: "model-edit-step", label: "Edit step", group: "Model", keys: ["Shift+E"], when: "model", keywords: "history change numbers parameters size radius update fork" },
   { id: "model-apply", label: "Apply model edit", group: "Model", keys: ["Enter"], when: "model", target: "#modelApply", keywords: "confirm" },
   { id: "model-escape", label: "Cancel model tool or clear selection", group: "Model", keys: ["Esc"], when: "model", typing: true, keywords: "clear deselect" },
@@ -290,6 +291,7 @@ export const MOUSE_HINTS: { gesture: string; label: string; stages: readonly str
   { gesture: "Shift+click", label: "Model: add or remove a face or edge", stages: ["Model"] },
   // --- P1 ---
   { gesture: "Drag a face", label: "Push or pull. Alt adds or cuts on that face only.", stages: ["Model"] },
+  { gesture: "Drag an edge", label: "Move it. The faces beside it tilt, and it settles where the part still holds. Its knob rounds it, or chamfers it with Alt.", stages: ["Model"] },
   { gesture: "Click empty", label: "Clear the Model selection", stages: ["Model"] },
   { gesture: "Ctrl+click", label: "Select the object under the pointer. The camera stays where it is.", stages: ["Model"] },
   { gesture: "Ctrl+double-click", label: "Select the object under the pointer and frame it (Home resets the view, Shift+Home frames every object)", stages: ["Model"] },

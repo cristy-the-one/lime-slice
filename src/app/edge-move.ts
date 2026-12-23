@@ -1,0 +1,367 @@
+/**
+ * DE2b (docs/plan-direct-edit.md). A drag of the lit edge itself, beside its knob, moves the edge. While the pointer moves
+ * only the two faces beside it are drawn. Once it rests, the kernel says where the edge goes: there, or the nearest place
+ * where the part still holds. Release applies that. The box at the pointer takes the two numbers, and Tab, for a few
+ * seconds, reopens them. `src/app/edge-drag.ts` owns the hover, the knob and Tab, and hands a move over to this.
+ */
+
+import { mountHud, type HudCommit, type HudMount } from "../interact/hud";
+import { GHOST_PROBE_WAIT_MS } from "../interact/ghosts";
+import { FACE_SNAP_PX } from "../interact/drag-axis";
+import {
+  grabPoint,
+  MOVE_MIN_MM,
+  movedNote,
+  moveNote,
+  moverFields,
+  moverGhost,
+  moverLabels,
+  moverLevels,
+  moverLine,
+  moverNumbers,
+  moverOffset,
+  pointerNumbers,
+  readMover,
+  snapNumbers,
+  type EdgeMover,
+  type MoverRefusal,
+  type MoverSolid,
+} from "../interact/edge-move";
+import { moveEdgesOp } from "../model-request";
+import { applyPose, inversePose, turnDir } from "../model-space";
+import type { Vec3 } from "../model-drag";
+import type { MoveEdgesOp } from "../model-tree";
+import type { EdgeKnobEvent } from "../model-view";
+import type { EdgeDragHost } from "./edge-drag";
+
+export type EdgeMoveHost = Pick<EdgeDragHost, "pose" | "highlight" | "restoreHighlight" | "readout" | "about" | "probe" | "apply" | "commitEdit" | "abortEdit" | "view" | "canvas" | "setPreview" | "ray" | "params" | "armed"> & {
+  moverSolid(): MoverSolid | null;
+  setMoveGhost(positions: Float32Array | null): void;
+  /** A move landed as this step: Tab reopens it. */
+  landed(node: number): void;
+};
+
+interface Session {
+  mover: EdgeMover;
+  solid: MoverSolid;
+  levels: [number[], number[]];
+  numbers: [number, number];
+  /** The point of the edge under the press, or null while only the box is open. */
+  grab: Vec3 | null;
+  /** The numbers when it was pressed: a step being edited goes on from where it is. */
+  from: [number, number];
+  dragging: boolean;
+  typing: boolean;
+  editing: boolean;
+  /** The kernel's answer for `numbers`: where the edge goes and how far short that is, or why it cannot. */
+  answer: { offset: Vec3; shortMm: number | null } | { refused: string } | null;
+}
+
+export interface EdgeMoveControl {
+  /** The edge now lit. Whether its line moves it, or why not; null when none is lit. */
+  offer(edge: number | null): EdgeMover | MoverRefusal | null;
+  /** The numbers for `edge`, in the box: 0 for a new move, or the ones of the step being edited. */
+  open(edge: number, op: MoveEdgesOp | null): boolean;
+  holding(): boolean;
+  editing(): boolean;
+  /** Drop the move. `quiet` leaves the readout to whoever called. */
+  cancel(quiet?: boolean): void;
+}
+
+export function mountEdgeMove(host: EdgeMoveHost): EdgeMoveControl {
+  let live: Session | null = null;
+  let hud: HudMount | null = null;
+  let bound = false;
+  let gen = 0;
+  let timer = 0;
+  let committing = false;
+  let at = { x: 48, y: 48 };
+  /** Reading an edge looks at the whole mesh, so it is done once per edge of each solid. */
+  const known = new WeakMap<object, Map<number, EdgeMover | MoverRefusal>>();
+
+  function read(solid: MoverSolid, edge: number): EdgeMover | MoverRefusal {
+    const key = solid.positions as unknown as object;
+    let rows = known.get(key);
+    if (!rows) known.set(key, (rows = new Map()));
+    let found = rows.get(edge);
+    if (!found) rows.set(edge, (found = readMover(solid, edge)));
+    return found;
+  }
+
+  function offer(edge: number | null): EdgeMover | MoverRefusal | null {
+    const view = host.view();
+    if (view && !bound) {
+      bound = true;
+      view.onEdgeMove(onDrag);
+    }
+    if (live) return null;
+    const solid = edge == null ? null : host.moverSolid();
+    const found = solid && edge != null ? read(solid, edge) : null;
+    view?.setEdgeMovable(!!found && !("reason" in found));
+    return found;
+  }
+
+  function start(edge: number, numbers: [number, number], editing: boolean): Session | null {
+    const solid = host.moverSolid();
+    const mover = solid ? read(solid, edge) : null;
+    if (!solid || !mover || "reason" in mover) return null;
+    host.view()?.setEdgeKnob(null);
+    host.highlight([edge]);
+    return (live = { mover, solid, levels: moverLevels(mover, solid), numbers, grab: null, from: [0, 0], dragging: false, typing: false, editing, answer: null });
+  }
+
+  function onDrag(ev: EdgeKnobEvent) {
+    if (ev.phase === "down") {
+      if (committing) return;
+      const edge = lit();
+      // With the box open for one edge, another one waits.
+      if (live && edge !== live.mover.edge) return;
+      if (!live && (edge == null || !host.armed() || !start(edge, [0, 0], false))) return;
+      at = { x: ev.x, y: ev.y };
+      live!.grab = grabPoint(live!.mover, ray(ev));
+      live!.from = [...live!.numbers];
+      live!.dragging = true;
+      live!.typing = false;
+      openHud();
+      return;
+    }
+    if (!live?.dragging) return;
+    if (ev.phase === "move") move(ev);
+    else if (ev.phase === "up") {
+      live.dragging = false;
+      void commit(live.typing);
+    } else cancel();
+  }
+
+  let lastLit: number | null = null;
+  const lit = () => lastLit;
+
+  /** The pointer's ray in the solid's own frame. */
+  function ray(ev: { x: number; y: number }) {
+    const back = inversePose(host.pose());
+    const seen = host.ray(ev.x, ev.y);
+    return { origin: applyPose(back, seen.origin), direction: turnDir(back, seen.direction) };
+  }
+
+  function move(ev: EdgeKnobEvent) {
+    const session = live!;
+    at = { x: ev.x, y: ev.y };
+    hud?.move(inFrame(at));
+    if (session.typing) return;
+    const moved = pointerNumbers(session.mover, session.grab!, ray(ev));
+    if (!moved) return;
+    const raw: [number, number] = [session.from[0] + moved[0], session.from[1] + moved[1]];
+    const reach = FACE_SNAP_PX * mmPerPx(session);
+    set(snapNumbers(raw, session.levels, reach, { round: ev.shift, fine: ev.ctrl || ev.meta }).numbers);
+  }
+
+  function set(numbers: [number, number]) {
+    const session = live;
+    if (!session) return;
+    if (numbers[0] !== session.numbers[0] || numbers[1] !== session.numbers[1]) {
+      session.numbers = numbers;
+      session.answer = null;
+      host.setPreview(null);
+      if (!session.typing) hud?.setValues(fields(session).map((field) => field.value));
+    }
+    paint();
+    window.clearTimeout(timer);
+    const mine = ++gen;
+    if (session.answer == null && size(session) >= MOVE_MIN_MM) timer = window.setTimeout(() => void ask(mine), GHOST_PROBE_WAIT_MS);
+  }
+
+  /** How many millimetres a pixel is at the edge, for the snaps' reach. */
+  function mmPerPx({ mover }: Session): number {
+    const view = host.view();
+    const pose = host.pose();
+    const from = view?.projectPoint(applyPose(pose, mover.middle));
+    const seen = mover.axes.map((axis) => {
+      const to = view?.projectPoint(applyPose(pose, [mover.middle[0] + axis[0], mover.middle[1] + axis[1], mover.middle[2] + axis[2]]));
+      return from && to ? Math.hypot(to.x - from.x, to.y - from.y) : 0;
+    });
+    const most = Math.max(...seen);
+    return most > 0.5 ? 1 / most : 0;
+  }
+
+  const size = ({ mover, numbers }: Session) => Math.hypot(...moverOffset(mover, numbers));
+  const names = ({ mover }: Session) => moverLabels(mover, (dir) => turnDir(host.pose(), dir));
+  const fields = (session: Session) => moverFields(session.numbers, names(session));
+
+  function shortOf(session: Session): number | null {
+    return session.answer && "offset" in session.answer ? session.answer.shortMm : null;
+  }
+
+  function paint() {
+    const session = live;
+    if (!session) return;
+    const { mover, solid, numbers } = session;
+    const moved = size(session) > 0;
+    // Once the kernel has drawn its own answer, that is what is seen.
+    host.setMoveGhost(moved && !(session.answer && "offset" in session.answer) ? moverGhost(mover, solid, numbers) : null);
+    const short = shortOf(session);
+    if (short != null && session.answer && "offset" in session.answer) {
+      // From where the edge settles to where the pointer asks for it.
+      const pose = host.pose();
+      const middle = (to: [number, number]) => {
+        const line = moverLine(mover, solid, to);
+        const half = line[line.length >> 1] ?? mover.middle;
+        const one = mover.kind === "straight" ? ([0, 1, 2].map((i) => (line[0]![i]! + line[line.length - 1]![i]!) / 2) as Vec3) : half;
+        return applyPose(pose, one);
+      };
+      host.view()?.setAlign([middle(moverNumbers(mover, session.answer.offset)), middle(numbers)]);
+    } else host.view()?.setAlign(null);
+    host.readout(session.answer && "refused" in session.answer ? session.answer.refused : moveNote(mover, numbers, short));
+    publish();
+  }
+
+  function publish() {
+    const canvas = host.canvas();
+    if (!canvas) return;
+    if (!live) {
+      delete canvas.dataset.edgeMove;
+      delete canvas.dataset.edgeMoveShort;
+      return;
+    }
+    canvas.dataset.edgeMove = moverOffset(live.mover, live.numbers).map((value) => (Math.round(value * 100) / 100 + 0).toString()).join(",");
+    const short = shortOf(live);
+    if (short == null) delete canvas.dataset.edgeMoveShort;
+    else canvas.dataset.edgeMoveShort = String(short);
+  }
+
+  /** A drag settles. A typed place is the person's own: it is refused with the nearest one that works, not changed. */
+  async function ask(mine: number): Promise<boolean> {
+    const session = live;
+    if (!session || mine !== gen) return false;
+    if (session.answer) return "offset" in session.answer;
+    const offset = moverOffset(session.mover, session.numbers);
+    const typed = session.typing;
+    const got = await host.probe(moveEdgesOp([session.mover.edge], offset, !typed));
+    if (mine !== gen || live !== session) return false;
+    if (got.ok) {
+      session.answer = { offset: got.settled?.offset ?? offset, shortMm: got.settled?.shortMm ?? null };
+      host.setPreview(got.shape);
+    } else {
+      const nearest = got.nearest ? moverFields(moverNumbers(session.mover, got.nearest), names(session)) : null;
+      const place = nearest ? ` The nearest place that works is ${nearest.map((field) => `${field.label} ${Math.round(field.value * 100) / 100}`).join(", ")}.` : "";
+      session.answer = { refused: `${got.error.replace(/\.$/, "")}.${place}` };
+      host.setPreview(null);
+    }
+    paint();
+    return got.ok;
+  }
+
+  async function commit(typed: boolean) {
+    const session = live;
+    if (!session || committing) return;
+    if (size(session) < MOVE_MIN_MM) {
+      if (!typed && !session.editing) cancel();
+      else host.readout("Type how far the edge moves. Esc cancels.");
+      return;
+    }
+    committing = true;
+    try {
+      window.clearTimeout(timer);
+      const ok = await ask(++gen);
+      if (live !== session) return;
+      if (!ok) {
+        const why = session.answer && "refused" in session.answer ? session.answer.refused : "This edge could not be moved.";
+        // A typed place stays in the box for another number. A drag that has nowhere to go leaves the part as it was.
+        if (typed || session.editing) session.typing = true;
+        else {
+          cancel(true);
+          host.readout(why);
+        }
+        return;
+      }
+      const { offset, shortMm } = session.answer as { offset: Vec3; shortMm: number | null };
+      const op = moveEdgesOp([session.mover.edge], offset);
+      // Dropped before the view is replaced, so that refresh does not cancel the move it is committing.
+      clear();
+      const node = session.editing ? await host.commitEdit(op) : await host.apply(op);
+      if (node == null) {
+        if (session.editing) host.abortEdit();
+        return;
+      }
+      host.landed(node);
+      host.readout(movedNote(session.mover, moverNumbers(session.mover, offset), shortMm));
+    } finally {
+      committing = false;
+    }
+  }
+
+  function clear() {
+    gen += 1;
+    window.clearTimeout(timer);
+    live = null;
+    hud?.close();
+    host.setMoveGhost(null);
+    host.setPreview(null);
+    host.view()?.setAlign(null);
+    publish();
+  }
+
+  function cancel(quiet = false) {
+    const session = live;
+    if (!session) return;
+    clear();
+    host.restoreHighlight();
+    if (session.editing) host.abortEdit();
+    else if (!quiet && host.armed()) host.readout(host.about());
+  }
+
+  function inFrame(spot: { x: number; y: number }) {
+    const frame = host.canvas()?.parentElement?.getBoundingClientRect();
+    return frame ? { x: spot.x - frame.left, y: spot.y - frame.top } : spot;
+  }
+
+  function openHud() {
+    const parent = host.canvas()?.parentElement;
+    if (!parent || !live) return;
+    if (!hud) {
+      hud = mountHud(parent);
+      host.view()?.watchFocus(hud.element);
+      hud.onEdit((values) => {
+        if (!live) return;
+        live.typing = true;
+        set(typedNumbers(values));
+      });
+      hud.onCommit((done: HudCommit) => {
+        if (!live) return;
+        live.typing = true;
+        live.dragging = false;
+        set(typedNumbers(done.values));
+        void commit(true);
+      });
+      hud.onCancel(() => cancel());
+    }
+    hud.open(fields(live), inFrame(at), host.params());
+  }
+
+  function typedNumbers(values: readonly number[]): [number, number] {
+    const { signs } = names(live!);
+    return [0, 1].map((i) => (Number.isFinite(values[i]) ? values[i]! * signs[i]! + 0 : live!.numbers[i]!)) as [number, number];
+  }
+
+  return {
+    offer(edge) {
+      lastLit = edge;
+      return offer(edge);
+    },
+    open(edge, op) {
+      if (live || committing) return false;
+      const session = start(edge, [0, 0], op != null);
+      if (!session) return false;
+      if (op) session.numbers = moverNumbers(session.mover, op.offset);
+      session.typing = true;
+      const spot = host.view()?.projectPoint(applyPose(host.pose(), session.mover.middle));
+      if (spot) at = spot;
+      openHud();
+      set(session.numbers);
+      host.readout("Type how far the edge moves. Enter sets it, Esc cancels.");
+      return true;
+    },
+    holding: () => live != null || committing,
+    editing: () => !!live?.editing,
+    cancel,
+  };
+}

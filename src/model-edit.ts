@@ -100,6 +100,11 @@ export const FEATURE_ROOT_EDIT = "This solid started from a sketch. Open the ske
 /** --- S6. A NURBS surface is sculpted on its own part, not through another part's join. */
 export const NURBS_TOOL_EDIT = "Open the part this NURBS surface belongs to, and edit it there.";
 
+/** DE2b. An edge is moved on its own part, by its line or in the box beside it. */
+export const MOVE_EDGE_TOOL_EDIT = "Open the part this edge belongs to, and edit the move there.";
+/** Several edges moved together came from an agent or a recipe; the box moves one. */
+export const MOVE_EDGES_EDIT = "This step moves several edges at once, and the app edits one. Delete it and move them one at a time.";
+
 /** --- Split to print. Its card edits it on its own part; through a join it is another part's step. */
 export const SPLIT_TO_PRINT_EDIT = "Edit this split to print from the part it cut.";
 
@@ -113,6 +118,7 @@ export function editRefusal(tree: ModelTree, id: NodeId): string | null {
     return null;
   }
   if (pathTo(tree, node.parent).some((at) => tree.nodes.get(at)?.broken)) return "A step above this one cannot be rebuilt. Edit or delete that step first.";
+  if (node.op?.kind === "moveEdges" && node.op.edges.length > 1) return MOVE_EDGES_EDIT;
   if (node.op && !hasPanel(node.op)) return "This step has no edit panel yet. Delete it and apply it again with new numbers.";
   return null;
 }
@@ -131,8 +137,6 @@ function hasPanel(op: ModelOp): boolean {
   if (op.kind === "extrude" || op.kind === "revolve" || op.kind === "loft") return true;
   // P1. A push/pull reopens Push/Pull on its faces. A move with a distance per face has no one field to show.
   if (op.kind === "moveFaces") return op.faces.length > 0 && op.faces.every((row) => row.distance === op.faces[0]!.distance);
-  // DE2a. Moved by hand or by an agent; its numbers open with the gesture (DE2b).
-  if (op.kind === "moveEdges") return false;
   if (op.kind === "sheet" || op.kind === "sew" || op.kind === "thicken" || op.kind === "trimSplit" || op.kind === "replaceFace" || op.kind === "splitFace" || op.kind === "patch" || op.kind === "blendSurface") return false;
   // --- S6. A NURBS surface reopens the NURBS tool on its own grid.
   if (op.kind === "nurbsSurface") return true;
@@ -275,6 +279,7 @@ export function crossPlan(tool: ModelTree, joins: readonly ToolLink[], node: Nod
 export function toolEditRefusal(tool: ModelTree, joins: readonly ToolLink[], id: NodeId): string | null {
   if (tool.nodes.get(id)?.op?.kind === "partition") return SPLIT_TO_PRINT_EDIT;
   if (editedOp(tool, id)?.kind === "nurbsSurface") return NURBS_TOOL_EDIT;
+  if (editedOp(tool, id)?.kind === "moveEdges") return MOVE_EDGE_TOOL_EDIT;
   return editRefusal(tool, id) ??joins.map((join) => editRefusal(join.tree, join.id)).find((why) => why != null) ?? null;
 }
 

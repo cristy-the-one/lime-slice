@@ -16,6 +16,8 @@ export interface HudField {
   id: string;
   /** Spoken name, such as "Distance". */
   label: string;
+  /** A short name written before the number, where two numbers alike would not say which is which: "X". */
+  mark?: string;
   /** "mm", "°", or "" when the number stands alone. */
   unit: string;
   value: number;
@@ -377,6 +379,13 @@ export function mountHud(parent: HTMLElement): HudMount {
       mark.textContent = "ƒ";
       mark.hidden = true;
       mark.setAttribute("aria-hidden", "true");
+      if (field.mark) {
+        const name = document.createElement("span");
+        name.className = "interact-hud-name";
+        name.textContent = field.mark;
+        name.setAttribute("aria-hidden", "true");
+        label.append(name);
+      }
       label.append(input, mark, unit);
       fields.append(label);
       inputs.push(input);
@@ -514,7 +523,7 @@ function refusal(err: unknown): string {
 }
 
 function copyField(field: HudField): HudField {
-  return { id: field.id, label: field.label, unit: field.unit, value: field.value, places: field.places };
+  return { id: field.id, label: field.label, ...(field.mark ? { mark: field.mark } : {}), unit: field.unit, value: field.value, places: field.places };
 }
 
 function covers(left: number, top: number, width: number, height: number, pointer: { x: number; y: number }): boolean {

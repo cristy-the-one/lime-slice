@@ -31,6 +31,8 @@ import type { EdgeKnobEvent, ModelGhost, ModelSolid, ModelView } from "../model-
 import { applyPose, isIdentity, turnDir, type Affine } from "../model-space";
 import type { Vec3 } from "../model-drag";
 import type { ModelOp } from "../model-tree";
+import { moveHint, type MoverSolid } from "../interact/edge-move";
+import { mountEdgeMove } from "./edge-move";
 
 export interface EdgeSolid {
   positions: ArrayLike<number>;
@@ -43,6 +45,9 @@ export interface EdgeProbe {
   error: string;
   maxMm: number | null;
   shape: ModelSolid | null;
+  /** DE2b: where an edge move settled, or where it could go when it is refused, in the solid's frame. */
+  settled?: { offset: Vec3; shortMm: number };
+  nearest?: Vec3;
 }
 
 export interface EdgeDragHost {
@@ -77,6 +82,9 @@ export interface EdgeDragHost {
   params(): Params;
   /** The step on screen. Tab edits the step just made only while it is the one showing. */
   current(): number | null;
+  /** DE2b: the solid with its faces, for an edge moved by its line, and the ghost of the faces beside it. */
+  moverSolid(): MoverSolid | null;
+  setMoveGhost(positions: Float32Array | null): void;
 }
 
 interface Target {
@@ -103,7 +111,16 @@ interface Session {
 }
 
 /** Wire the idle edge knob. `sync` when the open tool or the solid changes; `picksChanged` after a click. */
-export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(): void; holding(): boolean; end(): void } {
+export function mountEdgeDrag(host: EdgeDragHost): {
+  sync(): void;
+  picksChanged(): void;
+  holding(): boolean;
+  end(): void;
+  /** DE2b: the numbers of a move of `edge`, in the box at the pointer. False when that edge cannot be moved. */
+  openMove(edge: number): boolean;
+  /** Reopen a step this gesture made: its size, or its two numbers. */
+  reopen(node: number): Promise<void>;
+} {
   let live: Session | null = null;
   let shown: Target | null = null;
   let hoverEdge: number | null = null;
@@ -116,6 +133,16 @@ export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(
   let probeGen = 0;
   let timer = 0;
   let committing = false;
+  const mover = mountEdgeMove({
+    ...host,
+    landed(node) {
+      shown = null;
+      hoverEdge = null;
+      hinting = false;
+      publish();
+      tab = { at: performance.now(), node };
+    },
+  });
 
   function bind() {
     const view = host.view();
@@ -263,13 +290,23 @@ export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(
     return { edges: edgeDragEdges(edge, host.selectedEdges()), point, dir };
   }
 
-  function onHover(edge: number | null, at: { x: number; y: number } | null) {
+  let onLine = false;
+  let hint = "";
+
+  function onHover(edge: number | null, at: { x: number; y: number } | null, line = false) {
     if (at) lastAt = at;
-    if (live?.dragging || live?.typing || live?.editing) return;
-    if (edge === hoverEdge) return;
+    if (live?.dragging || live?.typing || live?.editing || mover.holding()) return;
+    if (edge === hoverEdge) {
+      // From the face onto the line of the edge already lit: the readout spoke of the face.
+      if (line && !onLine && shown && host.armed()) host.readout(hint);
+      onLine = line;
+      return;
+    }
+    onLine = line;
     hoverEdge = edge;
     const view = host.view();
     if (edge == null || !host.armed()) {
+      mover.offer(null);
       shown = null;
       view?.setEdgeKnob(null);
       publish();
@@ -281,14 +318,18 @@ export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(
     }
     const target = smooth(edge) ? null : targetOf(edge);
     if (!target) {
+      mover.offer(null);
       shown = null;
       view?.setEdgeKnob(null);
       publish();
       return;
     }
+    // Several picked edges are rounded together, and moved one at a time.
+    const movable = mover.offer(target.edges.length === 1 ? edge : null);
     shown = { edge, ...target };
     view?.setEdgeKnob(knob(target.point, target.dir, 0, "fillet"));
-    host.readout(edgeHoverHint(target.edges.length));
+    hint = movable ? moveHint(edgeHoverHint(1), movable) : edgeHoverHint(target.edges.length);
+    host.readout(hint);
     hinting = true;
     publish();
   }
@@ -532,7 +573,7 @@ export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(
       setKind(true);
       return;
     }
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || mover.holding()) return;
     if (tab && tab.node !== host.current()) tab = null;
     if (ev.key === "Tab" && !ev.shiftKey && !live && tab && tabStillOpen(tab.at, performance.now())) {
       ev.preventDefault();
@@ -557,10 +598,16 @@ export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(
 
   async function reopen(node: number) {
     const op = host.nodeOp(node);
-    if (!op || (op.kind !== "fillet" && op.kind !== "chamfer")) return;
+    if (!op || (op.kind !== "fillet" && op.kind !== "chamfer" && op.kind !== "moveEdges")) return;
     const opened = await host.beginEdit(node, op);
     if (!opened) return;
     const edges = host.matchedEdges(op);
+    if (op.kind === "moveEdges") {
+      if (edges.length === 1 && mover.open(edges[0]!, op)) return;
+      host.abortEdit();
+      host.readout("This step's edge is not on this solid any more: pick it again.");
+      return;
+    }
     const target = edges.length > 0 ? targetOf(edges[0]!) : null;
     if (!target || edges.length === 0) {
       host.abortEdit();
@@ -596,8 +643,10 @@ export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(
     if (live?.editing && !host.editing()) cancel(false, true);
     const on = host.armed();
     if (!on && live) cancel(!!live.editing, true);
+    if (mover.holding() && (!on || (mover.editing() && !host.editing()))) mover.cancel(true);
     view.setEdgeHover(on);
     if (!on) {
+      mover.offer(null);
       shown = null;
       hoverEdge = null;
       view.setEdgeKnob(null);
@@ -612,12 +661,18 @@ export function mountEdgeDrag(host: EdgeDragHost): { sync(): void; picksChanged(
     sync,
     picksChanged,
     holding() {
-      return live != null;
+      return live != null || mover.holding();
     },
+    openMove(edge) {
+      if (live || !host.armed()) return false;
+      return mover.open(edge, null);
+    },
+    reopen,
     /** Model is closing: drop the drag or the typed size, and the Tab window. */
     end() {
       tab = null;
       if (live) cancel(!!live.editing, true);
+      mover.cancel(true);
     },
   };
 }

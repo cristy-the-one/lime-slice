@@ -1,0 +1,211 @@
+import { expect, test, type Page } from "@playwright/test";
+import { autoSliceOff } from "./auto-slice";
+import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
+
+/**
+ * DE2b (docs/plan-direct-edit.md): an edge dragged by its line moves, on a mocked engine. The same against the real
+ * kernel, with exact volumes, is in model-edge-move-real.spec.ts.
+ */
+type V = [number, number, number];
+type Op = { kind?: string; edges?: (number | { index: number })[]; offset?: V; settle?: boolean; faces?: unknown[] };
+
+/** A 40 × 30 × 20 box with the kernel's normals. Edge 6 is the far top one, along X at y = 30. */
+function boxSolid(volume = 24_000): MockSolid {
+  const c = (x: number, y: number, z: number): V => [x * 40, y * 30, z * 20];
+  const quads: V[][] = [
+    [c(0, 0, 0), c(0, 1, 0), c(1, 1, 0), c(1, 0, 0)],
+    [c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)],
+    [c(0, 0, 0), c(1, 0, 0), c(1, 0, 1), c(0, 0, 1)],
+    [c(0, 1, 0), c(0, 1, 1), c(1, 1, 1), c(1, 1, 0)],
+    [c(0, 0, 0), c(0, 0, 1), c(0, 1, 1), c(0, 1, 0)],
+    [c(1, 0, 0), c(1, 1, 0), c(1, 1, 1), c(1, 0, 1)],
+  ];
+  const normals: V[] = [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]];
+  const positions: number[] = [];
+  const triangles: number[] = [];
+  quads.forEach((q, face) => {
+    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
+      for (const i of tri) positions.push(...q[i]!);
+      triangles.push(face);
+    }
+  });
+  const corners: V[] = [c(0, 0, 0), c(1, 0, 0), c(1, 1, 0), c(0, 1, 0), c(0, 0, 1), c(1, 0, 1), c(1, 1, 1), c(0, 1, 1)];
+  const pairs = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const edges = pairs.map(([a, b], id) => {
+    const [p, q] = [corners[a!]!, corners[b!]!];
+    return { id, lengthMm: Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), points: [...p, ...q] };
+  });
+  return { volumeMm3: volume, positions, triangles, faces: quads.map((_, id) => ({ id, areaMm2: 1, normal: normals[id]! })), edges };
+}
+
+const canvas = (page: Page) => page.locator("#model");
+const readout = (page: Page) => page.locator("#modelReadout");
+const box = (page: Page) => page.locator(".interact-hud:not([hidden])");
+
+async function openBox(page: Page, probe: (op: Op) => Body = () => ({ ok: true })) {
+  const applied: Op[] = [];
+  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/mesh", (route) => route.fulfill({ json: { positions: boxSolid().positions } }));
+  const tree = await mockModelTree(page, {
+    open: () => boxSolid(),
+    apply: (request) => {
+      applied.push(request.op as Op);
+      return boxSolid(23_000 - applied.length);
+    },
+    probe: (request) => probe(request.op as Op),
+    preview: () => boxSolid(23_500),
+  });
+  await page.goto("/");
+  await autoSliceOff(page);
+  await page.locator("#file").setInputFiles({ name: "plate.step", mimeType: "model/step", buffer: Buffer.from("ISO-10303-21;\nEND-ISO-10303-21;\n") });
+  await expect(page.locator("#objectList .obj").first()).toBeVisible();
+  await page.locator("#tabModel").click();
+  await expect(readout(page)).toContainText("Volume");
+  return { applied, tree };
+}
+
+const cursor = (page: Page) => canvas(page).evaluate((el) => (el as HTMLElement).style.cursor);
+
+/** On the far top edge's own line, beside its knob: down from above the part until the pointer says it moves something. */
+async function onFarEdge(page: Page): Promise<{ x: number; y: number }> {
+  await expect.poll(() => canvas(page).getAttribute("data-solid-screen")).toBeTruthy();
+  const frame = (await canvas(page).boundingBox())!;
+  const [left, top, width, height] = (await canvas(page).getAttribute("data-solid-screen"))!.split(",").map(Number);
+  const x = frame.x + left! + width! * 0.75;
+  for (let y = frame.y + top!; y < frame.y + top! + height!; y += 3) {
+    await page.mouse.move(x, y);
+    if ((await cursor(page)) === "move") return { x, y };
+  }
+  throw new Error("no edge line under the pointer");
+}
+
+async function pull(page: Page, at: { x: number; y: number }, up: number) {
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i += 1) await page.mouse.move(at.x, at.y - (up * i) / 8);
+}
+
+test("an edge dragged by its line moves, its knob still rounds it, and Tab opens the two numbers", async ({ page }) => {
+  const { applied } = await openBox(page);
+  const at = await onFarEdge(page);
+  await expect(readout(page)).toHaveText("Drag the edge to move it · On its knob: Drag to fillet · Alt: chamfer · type a size");
+  await expect(canvas(page), "the knob is there too").toHaveAttribute("data-handles", /edge-blend:/);
+  await expect(canvas(page), "and the face under it offers no push").not.toHaveAttribute("data-handles", /pull:/);
+  await page.keyboard.down("Shift");
+  await pull(page, at, 48);
+  // Shift counts whole millimetres, and straight up stays in the far wall's own plane or beside it.
+  const offset = (await canvas(page).getAttribute("data-edge-move"))!.split(",").map(Number) as V;
+  expect(offset[0], "not along itself").toBe(0);
+  expect(offset[2]).toBeGreaterThan(0);
+  expect(offset.every(Number.isInteger), String(offset)).toBe(true);
+  await expect(box(page)).toContainText("Y");
+  await expect(box(page)).toContainText("Z");
+  await expect(canvas(page), "the kernel's shape once the pointer rests").toHaveAttribute("data-preview", "23500.00");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(() => applied.length).toBe(1);
+  expect(applied[0]).toEqual({ kind: "moveEdges", edges: [6], offset });
+  await expect(readout(page)).toHaveText(/^Moved edge [\d.]+ mm · Tab to edit$/);
+  await expect(page.locator("#modelHistoryTree")).toContainText("Move edge");
+
+  await page.keyboard.press("Tab");
+  const numbers = box(page).locator("input");
+  await expect(numbers).toHaveCount(2);
+  await expect(numbers.nth(0)).toHaveValue(String(offset[1]));
+  await expect(numbers.nth(1)).toHaveValue(String(offset[2]));
+  await numbers.nth(1).click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("6");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => applied.at(-1)?.offset?.[2]).toBe(6);
+  expect(applied.at(-1)?.offset?.[1]).toBe(offset[1]);
+});
+
+test("past the limit the drag says where it settles, and the release applies that place", async ({ page }) => {
+  const { applied } = await openBox(page, (op) => (op.kind === "moveEdges" ? { ok: true, settled: { offset: [0, 0, 2.5], shortMm: 3.25 } } : { ok: true }));
+  const at = await onFarEdge(page);
+  await pull(page, at, 60);
+  await expect(readout(page)).toHaveText(/^Move edge [\d.]+ mm\. The part would break there: it settles 3\.25 mm short\.$/);
+  await expect(canvas(page)).toHaveAttribute("data-edge-move-short", "3.25");
+  await page.mouse.up();
+  await expect(readout(page)).toHaveText("Moved edge 2.5 mm · settled 3.25 mm short, where the part still holds · Tab to edit");
+  expect(applied).toEqual([{ kind: "moveEdges", edges: [6], offset: [0, 0, 2.5] }]);
+});
+
+test("a move the kernel refuses leaves the part alone, and Esc drops one", async ({ page }) => {
+  const why = "This edge has nowhere to go that way: the part would break or cross itself.";
+  const { applied } = await openBox(page, () => ({ ok: false, error: why }));
+  const at = await onFarEdge(page);
+  await pull(page, at, 60);
+  await page.mouse.up();
+  await expect(readout(page)).toHaveText(why);
+  await expect(canvas(page)).not.toHaveAttribute("data-edge-move", /./);
+
+  await onFarEdge(page);
+  await pull(page, at, 40);
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+  await page.mouse.up();
+  // Kept: proves an absence (neither drag applies a step); an apply needs time to reach the mock.
+  await page.waitForTimeout(400);
+  expect(applied).toEqual([]);
+});
+
+test("Move edge on the picked edge types the numbers, and a place that breaks the part is refused with the nearest one", async ({ page }) => {
+  const { applied } = await openBox(page, (op) => ((op.offset?.[2] ?? 0) < -19 && !op.settle ? { ok: false, error: "This edge cannot go there: the part would break or cross itself.", nearest: [0, 0, -19.95] } : { ok: true }));
+  await page.locator("#modelPickEdge").click();
+  const at = await onFarEdge(page);
+  await page.mouse.click(at.x, at.y);
+  await page.locator('#modelContextBar [data-action="move-edge"]').click();
+  const numbers = box(page).locator("input");
+  await expect(numbers).toHaveCount(2);
+  await numbers.nth(1).click();
+  await page.keyboard.type("-30");
+  await page.keyboard.press("Enter");
+  await expect(readout(page)).toHaveText("This edge cannot go there: the part would break or cross itself. The nearest place that works is Y 0, Z -19.95.");
+  await expect(box(page), "the box stays open for another number").toBeVisible();
+  expect(applied, "a typed place is never changed behind your back").toEqual([]);
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("-4");
+  await page.keyboard.press("Enter");
+  await expect(readout(page)).toHaveText("Moved edge 4 mm · Tab to edit");
+  expect(applied).toEqual([{ kind: "moveEdges", edges: [6], offset: [0, 0, -4] }]);
+
+  // History opens the same box, once Tab's few seconds are over too.
+  const row = page.getByRole("treeitem", { name: /^Move edge 4 mm/ });
+  await row.hover();
+  await row.locator(".mh-edit").click();
+  await expect(numbers.nth(1)).toHaveValue("-4");
+  // A drag while the step is edited goes on from where the step is.
+  await page.keyboard.down("Shift");
+  await page.mouse.move(at.x, at.y);
+  await pull(page, at, 12);
+  const [, , z] = (await canvas(page).getAttribute("data-edge-move"))!.split(",").map(Number) as V;
+  expect(z).toBeGreaterThan(-4);
+  expect(z).toBeLessThan(2);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(row).toHaveAttribute("aria-selected", "true");
+});
+
+test("over the middle of a face the hidden edge behind it is left alone: the drag pushes the face", async ({ page }) => {
+  const { applied } = await openBox(page);
+  await expect.poll(() => canvas(page).getAttribute("data-faces")).toBeTruthy();
+  const frame = (await canvas(page).boundingBox())!;
+  // Every point of the near side wall, a grid of them: no edge may light more than its reach from that wall's outline.
+  const faces = (await canvas(page).getAttribute("data-faces"))!.split(" ").map((item) => item.split(":"));
+  const top = faces.find(([id]) => id === "1")![1]!.split(",").map(Number);
+  const wall = faces.find(([id]) => id === "5")![1]!.split(",").map(Number);
+  for (const [x, y] of [top, wall] as [number, number][]) {
+    for (const [dx, dy] of [[0, 0], [-14, 8], [14, -8], [0, 18], [0, -18]] as const) {
+      await page.mouse.move(frame.x + x + dx, frame.y + y + dy);
+      await expect(canvas(page), `at ${x + dx},${y + dy}`).toHaveAttribute("data-handles", /pull:/);
+      await expect(canvas(page)).not.toHaveAttribute("data-handles", /edge-blend:/);
+    }
+  }
+  await page.mouse.move(frame.x + wall[0]!, frame.y + wall[1]!);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i += 1) await page.mouse.move(frame.x + wall[0]! + i * 8, frame.y + wall[1]! + i * 4);
+  await page.mouse.up();
+  await expect.poll(() => applied.at(-1)?.kind).toBe("moveFaces");
+});

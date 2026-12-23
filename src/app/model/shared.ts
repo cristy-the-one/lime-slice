@@ -1,4 +1,5 @@
 /** Shared state of the Model view: the types, constants, and the module-level values more than one model module reads or writes. */
+import type { mountEdgeDrag } from "../edge-drag";
 import { type Bounds, type Mat3 } from "../../mesh-place";
 import { type Affine } from "../../model-space";
 import { type EditPanel, type ToolLink } from "../../model-edit";
@@ -215,7 +216,7 @@ export const S = {
   /** --- E1. A feature-root edit is not a sibling fork. Undo waits until the sketch closes. --- */
   sketchRootEdit: false as boolean,
   /** P2. The idle edge knob. Null until the view is bound. */
-  edgeDrag: null as { sync(): void; picksChanged(): void; holding(): boolean; end(): void } | null,
+  edgeDrag: null as ReturnType<typeof mountEdgeDrag> | null,
   /** --- S2 sketch --- redraws the grid when the solid on screen changes. */
   sketchUi: null as { sync(): void } | null,
   /** --- F4. The points H snapped, and the sketch as it was then. Held while the Hole panel is that layout. --- */
