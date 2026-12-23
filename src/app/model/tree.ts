@@ -5,6 +5,7 @@ import { olderSplitNote } from "../../model-edit";
 import { decodeSolid, type ParsedSolid } from "../../model-reply";
 import {
   ROOT,
+  changedResult,
   jumped,
   newTree,
   nodeWithMesh,
@@ -247,10 +248,11 @@ export async function showNode(mine: number, objectId: string, key: string, node
   S.jumping = false;
   const latest = modelTrees.get(key);
   if (!latest) return false;
-  modelTrees.set(key, jumped(latest, node));
+  const changed = changedResult(latest.nodes.get(node)?.fingerprint ?? null, solid.fingerprint);
+  modelTrees.set(key, jumped(changed ? withNode(latest, node, { fingerprint: solid.fingerprint, changed }) : latest, node));
   S.open = { objectId, key, solid };
   lookFor(objectId);
-  const note = seedNotes.get(key);
+  const note = changed ? `${changed}.` : seedNotes.get(key);
   seedNotes.delete(key);
   present(solid, note ? `${message(solid)} ${note}` : message(solid));
   return true;

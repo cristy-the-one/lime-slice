@@ -1,5 +1,5 @@
 import { draftSources, dropRefusal, foldEndingAt, foldedRedoTarget, foldedUndoTarget, historyFolds, historyKey, historyLayout, pieceLabel, pluginStepView, presentedRows, readRow, recipeNote, rowCount, rowStep, siblingBranch, stepLabel, type HistoryRow, type PluginEnv } from "./model-history.ts";
-import { dropped, jumped, newTree, opLabel, reserveId, withChild, withNode, type ModelOp, type ModelTree, type PluginStamp } from "./model-tree.ts";
+import { changedResult, dropped, jumped, newTree, opLabel, reserveId, withChild, withNode, type ModelOp, type ModelTree, type PluginStamp } from "./model-tree.ts";
 import { markedRun, RECIPE_API } from "./plugin-step.ts";
 import type { CheckedCopy } from "./plugin-file.ts";
 import { loadedTree, readSavedTree, savedTree, withSavedNames } from "./model-tree-file.ts";
@@ -120,6 +120,19 @@ eq("a broken step carries its message, and the steps under it are blocked", brok
   [3, "rebuilt differently", false],
   [4, null, true],
 ]);
+
+const changed = historyLayout(withNode(forked, 3, { changed: "This result changed" })).rows;
+eq("a step whose result changed says so, and the steps under it stay open", changed.map((row) => [row.id, row.changed ?? null, row.blocked]), [
+  [0, null, false],
+  [1, null, false],
+  [2, null, false],
+  [3, "This result changed", false],
+  [4, null, false],
+]);
+const print = (volumeMm3: number, faces = 8, edges = 18) => ({ volumeMm3, faces, edges });
+eq("the same solid says nothing, within the engine's own tolerance", [changedResult(print(26922.743), print(26922.7435)), changedResult(null, print(1)), changedResult(print(1), null)], [null, null, null]);
+check("another volume is named with the one before it", changedResult(print(35450.6193), print(26922.7433))?.startsWith("This result changed: 26922.7 mm³, it was 35450.6 mm³.") === true);
+check("so is another number of faces", changedResult(print(100, 8), print(100, 9)) !== null);
 
 // Branch switching -----------------------------------------------------------------------------------------------
 

@@ -36,6 +36,7 @@ impl Doc {
                 created: None,
                 face_owners: Vec::new(),
                 seeded: false,
+                repaired: false,
                 depth: 0,
                 used,
             },
@@ -70,6 +71,7 @@ impl Doc {
             created: None,
             face_owners: Vec::new(),
             seeded: false,
+            repaired: false,
             depth,
             used: 0,
         });
@@ -237,14 +239,19 @@ impl Doc {
                 Err(message) => return Err(self.mark_broken(step, message)),
             };
             let got = built.kept.fingerprint();
+            let mut repaired = false;
             if let Some(expected) = expected {
                 if !expected.matches(&got) {
-                    return Err(self.mark_broken(step, rebuilt_differently(&got, &expected)));
+                    repaired = built.kept.slid() || self.nodes[&parent].repaired;
+                    if !repaired {
+                        return Err(self.mark_broken(step, rebuilt_differently(&got, &expected)));
+                    }
                 }
             }
             *clock += 1;
             let node = self.nodes.get_mut(&step).expect("step is in the tree");
             node.fingerprint = Some(got);
+            node.repaired = repaired;
             node.op = Some(built.op);
             node.shape = Some(built.kept);
             node.used = *clock;
