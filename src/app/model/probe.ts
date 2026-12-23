@@ -17,7 +17,7 @@ import { treeCall } from "./engine";
 import { panelJoin, toolTreeOf } from "./join";
 import { panelOp } from "./ops";
 import { paintReadout } from "./pick";
-import { pullGuard } from "./pull";
+import { pullGuard, settledPull, straightSentence } from "./pull";
 import { answers, type Body, previews, shaped } from "./shared";
 import { openPose, viewed } from "./view";
 
@@ -67,21 +67,25 @@ export function scheduleProbe(wait: number) {
   const editable = !!viewed()?.editable;
   // --- P1: Push/Pull's panel probes like a face move. The gesture probes on its own. ---
   const sheetTool = tool === "patch" || tool === "blend";
-  const op = (editable || sheetTool) && (isProbed(tool) || tool === "pushpull") && !editUntouched() ? panelOp() : null;
+  const asked = (editable || sheetTool) && (isProbed(tool) || tool === "pushpull") && !editUntouched() ? panelOp() : null;
   const picked = editable ? joinPick() : null;
-  if (at && tree && !op && picked) {
+  if (at && tree && !asked && picked) {
     // A tool Model never opened gets its tree first: the engine builds the join from it.
     publishProbe({ phase: "checking" });
     void readyTool(serial, picked);
     return;
   }
-  if (!at || !tree || !op) {
+  if (!at || !tree || !asked) {
     publishProbe(null);
     // P2. The edge drag draws its own preview. A panel with nothing to check must not clear it.
     if (!S.edgeDrag?.holding()) setModelPreview(null);
     return;
   }
-  // P1. A distance no printer reaches, or a push through the part, is refused here, in its own words.
+  const [treeKey, node] = probedStep(at.key, tree.current);
+  const settled = tool === "pushpull" ? settledPull(asked, treeKey, node) : { op: asked, why: null };
+  const op = settled.op;
+  const said = straightSentence(settled);
+  // P1. A distance no printer reaches, or a push that leaves nothing, is refused here, in its own words.
   const pulled = tool === "pushpull" ? pullGuard(op) : null;
   if (pulled) {
     publishProbe({ phase: "done", ok: false, error: pulled });
@@ -97,8 +101,6 @@ export function scheduleProbe(wait: number) {
       return;
     }
   }
-  // The dry-run builds on the step on screen: a tool's, while one of its steps is edited.
-  const [treeKey, node] = S.lens ? [S.lens.key, S.lens.node] : [at.key, tree.current];
   if (op.kind === "join" && usesTree(modelTrees, op.tool.key, treeKey)) {
     publishProbe({ phase: "done", ok: false, error: CYCLE });
     setModelPreview(null);
@@ -109,14 +111,24 @@ export function scheduleProbe(wait: number) {
   const shape = previewOf(key);
   // A check that worked shows its shape; one whose shape left the few kept asks again, since the shape is what is shown.
   if (known && !(shaped.has(key) && !shape)) {
-    publishProbe(known);
+    publishProbe(saying(known, said));
     setModelPreview(shape);
     return;
   }
   publishProbe({ phase: "checking" });
-  S.pendingProbe = () => sendProbe(serial, key, treeKey, node, op);
+  S.pendingProbe = () => sendProbe(serial, key, treeKey, node, op, said);
   if (wait > 0) S.probeTimer = window.setTimeout(sendPending, wait);
   else sendPending();
+}
+
+/** The step a dry-run builds on is the one on screen: a tool's, while one of its steps is edited. */
+export function probedStep(key: string, node: NodeId): [string, NodeId] {
+  return S.lens ? [S.lens.key, S.lens.node] : [key, node];
+}
+
+/** The answer with the panel's own sentence on it. The answer kept for these numbers stays as the kernel gave it. */
+function saying(view: ProbeView, said: string | null): ProbeView {
+  return said && view?.phase === "done" && view.ok ? { ...view, said } : view;
 }
 
 /** A kernel answer's name: the node and the op. Whether a join keeps its tool on the plate changes no solid, so it is left out. */
@@ -156,12 +168,12 @@ export function sendPending() {
   });
 }
 
-async function sendProbe(serial: number, key: string, tree: string, node: NodeId, op: ModelOp) {
+async function sendProbe(serial: number, key: string, tree: string, node: NodeId, op: ModelOp, said: string | null) {
   // While it waited, the check before it may have answered these very numbers.
   const known = answers.get(key);
   if (known && !(shaped.has(key) && !previewOf(key))) {
     if (serial !== probeSerial || state.stage !== "model") return;
-    publishProbe(known);
+    publishProbe(saying(known, said));
     setModelPreview(previewOf(key));
     return;
   }
@@ -186,7 +198,12 @@ async function sendProbe(serial: number, key: string, tree: string, node: NodeId
     shaped.add(key);
   }
   if (serial !== probeSerial || state.stage !== "model") return;
-  publishProbe(view);
+  // The neighbours cannot follow this push or pull: the panel asks again, as straight material.
+  if (openModelTool() === "pushpull" && settledPull(op, tree, node).why) {
+    scheduleProbe(0);
+    return;
+  }
+  publishProbe(saying(view, said));
   setModelPreview(shape && typeof shape !== "string" ? shape : null);
 }
 

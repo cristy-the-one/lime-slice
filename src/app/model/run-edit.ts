@@ -29,20 +29,22 @@ import {
 import { crossEditRequest, editRequest, keepSketch } from "../../model-request";
 import { closeModelTool } from "../../ui/model-chrome";
 import { rowStep, stepLabel } from "../../model-history";
+import { type PullMade } from "../../push-pull-ui";
 import { meshSeat } from "../../plate";
 import type { ContextPart } from "../../model-context";
 import { modelTrees } from "../model-trees";
 import { state } from "../state";
 import { PICK_EDGE } from "../../model-transition.ts";
 import { S } from "./shared";
-import { failed, keepSolid, leavingNotes, takeOffPlate } from "./apply";
+import { failed, keepSolid, leavingNotes, recentSolid, takeOffPlate, turnedStraight } from "./apply";
 import { treeOf } from "./edges";
 import { dropInEngine, isOp, treeCall } from "./engine";
 import { splitState } from "./geometry";
 import { followSelection } from "./lifecycle";
 import { editOp } from "./ops";
 import { about, readout } from "./pick";
-import { pullGuard } from "./pull";
+import { keepPullRefusal, pullGuard, settledPull } from "./pull";
+import { probedStep } from "./probe";
 import { opForRepeat } from "./repeat";
 import type { Editing } from "./shared";
 import { showNode } from "./tree";
@@ -64,7 +66,9 @@ export async function runEdit(run: Editing) {
     return;
   }
   const supplied = run.supplied;
-  const op = supplied?.[0] ?? editOp(run);
+  const typed = supplied?.[0] ?? editOp(run);
+  // A push or pull edited to where its neighbours cannot follow is built as the panel's dry-run showed it.
+  const op = typed && !supplied ? settledPull(typed, ...probedStep(at.key, run.parent)).op : typed;
   if (!op) {
     if (run.op.kind === "fillet" || run.op.kind === "chamfer") readout(run.op.kind === "fillet" ? "Pick an edge to fillet." : "Pick an edge to chamfer.");
     if (run.op.kind === "split") readout(splitNote(splitState()).text);
@@ -169,27 +173,29 @@ export async function runEdit(run: Editing) {
  * P1. Edit the face step just made: a new sibling, the steps under it replayed.
  * The history Edit command still refuses these ops until that editor lands.
  */
-export async function editPull(parent: NodeId, node: NodeId, op: ModelOp): Promise<boolean> {
+export async function editPull(parent: NodeId, node: NodeId, asked: ModelOp): Promise<Pick<PullMade, "straight"> | null> {
   const at = S.open;
   const tree = treeOf(at);
-  if (!at || !tree || S.busy || S.jumping || !state.mesh || at.objectId !== state.plate.selectedId) return false;
+  if (!at || !tree || S.busy || S.jumping || !state.mesh || at.objectId !== state.plate.selectedId) return null;
   const old = tree.nodes.get(node);
-  if (!old || old.parent !== parent || !old.op) return false;
+  if (!old || old.parent !== parent || !old.op) return null;
   // An undone step is off the path on screen: editing it would bring it back.
-  if (!pathTo(tree, tree.current).includes(node)) return false;
+  if (!pathTo(tree, tree.current).includes(node)) return null;
   // The solid on screen is this step's result: its faces have already moved, so only the distance bound is checked here.
+  const settle = () => settledPull(asked, at.key, parent, recentSolid(at.key, parent, state.stepTolerance) ?? null);
+  const { op, why } = settle();
   const said = pullGuard(op, tree.current === parent);
   if (said) {
     readout(said);
-    return false;
+    return null;
   }
   const replayIds = replayChain(tree, node, tree.current);
   const replayOps = replayIds.map((id) => tree.nodes.get(id)?.op).filter((step): step is ModelOp => !!step);
-  if (replayOps.length !== replayIds.length) return false;
+  if (replayOps.length !== replayIds.length) return null;
   const twin = builtBranch(tree, parent, op, replayOps);
   if (twin != null) {
     const shown = await showNode(S.ticket, at.objectId, at.key, twin, (solid) => `${opLabel(op)}. ${about(solid)}`);
-    return shown;
+    return shown ? { straight: turnedStraight(asked, op, why) } : null;
   }
   let reserved = tree;
   const ids: NodeId[] = [];
@@ -212,15 +218,17 @@ export async function editPull(parent: NodeId, node: NodeId, op: ModelOp): Promi
   const latest = modelTrees.get(at.key);
   if (mine !== S.ticket || state.stage !== "model" || !latest) {
     if (typeof body.error !== "string") void dropInEngine(at.key, ids[0]!);
-    return false;
+    return null;
   }
-  if (failed(at.key, body)) return false;
+  keepPullRefusal(op, at.key, parent, body);
+  if (!why && settle().why) return editPull(parent, node, asked);
+  if (failed(at.key, body)) return null;
   const parsed = decodeSolid(body);
   const built = builtSteps(body.built);
   if (typeof parsed === "string" || !built?.has(parsed.id)) {
     void dropInEngine(at.key, ids[0]!);
     readout(typeof parsed === "string" ? parsed : DAMAGED);
-    return false;
+    return null;
   }
   const broken = brokenStep(body.broken);
   const level = { key: at.key, parent, node: ids[0]!, op, replay, old: [node, ...replayIds] };
@@ -232,7 +240,7 @@ export async function editPull(parent: NodeId, node: NodeId, op: ModelOp): Promi
   S.editBack = { key: at.key, tip: parsed.id, back: node, undone: false };
   const failure = broken ? ` ${sentence(broken.error)}` : "";
   present(parsed, `${opLabel(steps[0]?.op ?? op)}. ${about(parsed)}${failure}`);
-  return true;
+  return { straight: turnedStraight(asked, op, why) };
 }
 
 /** An edit's `built`: each step the engine kept with its solid, by id, with its op as stored and its fingerprint. Null when damaged. */

@@ -48,6 +48,8 @@ export type ProbeView =
       /** How many steps the group has, when some of them missed. */
       steps?: number;
       measure?: ProbeMeasure & { before: ProbeMeasure };
+      /** What the panel says instead of its usual sentence, when it builds something other than was typed (`straightText`). */
+      said?: string;
       /** Hollows and loose pieces, in the solid's frame. Drawn only when the reply named them. */
       located?: LocatedBox[];
     };
@@ -163,6 +165,7 @@ const FITS: Record<ProbedTool, string> = {
 export function probeNote(tool: ProbedTool, probe: ProbeView): { text: string; bad: boolean } | null {
   if (probe?.phase === "checking") return { text: CHECKING[tool], bad: false };
   if (probe?.phase === "done" && probe.ok) {
+    if (probe.said) return { text: probe.said, bad: false };
     // --- D20. Copies or grooves that miss the part are left out, and the note says how many.
     const missed = probe.skipped && probe.steps ? ` ${probe.skipped} of ${probe.steps} steps miss the part and are left out.` : "";
     return { text: `${FITS[tool]}${missed}`, bad: false };

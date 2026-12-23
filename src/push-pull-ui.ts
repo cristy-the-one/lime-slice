@@ -27,6 +27,7 @@ import {
   pullOp,
   tabEditOpen,
   type PullFace,
+  type Straight,
 } from "./push-pull.ts";
 
 export interface PullSolid {
@@ -47,6 +48,8 @@ export interface PullSolid {
 export interface PullMade {
   parent: number;
   node: number;
+  /** Straight material was built although a move was asked, and why. */
+  straight: Straight | null;
 }
 
 export interface PullHooks {
@@ -71,8 +74,8 @@ export interface PullHooks {
   clearPreview(): void;
   /** Apply on release. Null when the step was not kept. */
   apply(op: MoveFacesOp | FaceExtrudeOp): Promise<PullMade | null>;
-  /** Tab edits the step just made. False when the edit was not kept. */
-  edit(parent: number, node: number, op: MoveFacesOp | FaceExtrudeOp): Promise<boolean>;
+  /** Tab edits the step just made. Null when the edit was not kept. */
+  edit(parent: number, node: number, op: MoveFacesOp | FaceExtrudeOp): Promise<Pick<PullMade, "straight"> | null>;
   busy(): boolean;
   /** The step on screen. Tab and the double-click repeat belong to the step just made, while it is the one showing. */
   current(): number | null;
@@ -97,6 +100,7 @@ interface Remember {
   parent: number;
   node: number;
   faces: PullFace[];
+  /** Alt as it was held, not what was built: a new distance, or the repeat on another face, is decided afresh. */
   alt: boolean;
   distance: number;
 }
@@ -438,7 +442,7 @@ export function mountPull(view: ModelView, hooks: PullHooks): PullController {
       if (!made) return;
       remember = { at: performance.now(), parent: made.parent, node: made.node, faces, alt, distance };
       hooks.setField(distance);
-      hooks.readout(pullDone(distance, hooks.solid()?.volumeMm3));
+      hooks.readout(pullDone(distance, hooks.solid()?.volumeMm3, made.straight));
     } finally {
       applying = false;
     }
@@ -451,12 +455,12 @@ export function mountPull(view: ModelView, hooks: PullHooks): PullController {
     if (!op) return;
     applying = true;
     try {
-      const ok = await hooks.edit(kept.parent, kept.node, stamped(op, texts));
-      if (!ok) return;
+      const made = await hooks.edit(kept.parent, kept.node, stamped(op, texts));
+      if (!made) return;
       // An edit builds the step again under a new id: Tab and the repeat follow it.
       remember = { ...kept, at: performance.now(), distance, node: hooks.current() ?? kept.node };
       hooks.setField(distance);
-      hooks.readout(pullDone(distance, hooks.solid()?.volumeMm3));
+      hooks.readout(pullDone(distance, hooks.solid()?.volumeMm3, made.straight));
     } finally {
       applying = false;
     }

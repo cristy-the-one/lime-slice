@@ -27,7 +27,7 @@ The rail's other Model tools are still there: New solid (box, cylinder, sphere, 
 
 ### Push/pull and edge drag
 
-With no other tool open, hovering a face lights it and seats an arrow on the outward normal. Drag the arrow, or type a distance. The context bar offers Push/Pull, Hole, and Shell for that face. A plain drag moves the face and its neighbours (`moveFaces`): a box gets taller. Alt extrudes that face alone (`faceExtrude`).
+With no other tool open, hovering a face lights it and seats an arrow on the outward normal. Drag the arrow, or type a distance. The context bar offers Push/Pull, Hole, and Shell for that face. A plain drag moves the face and its neighbours (`moveFaces`): a box gets taller. Where the neighbours cannot follow, or the push goes through the part, the same drag adds or cuts straight material on that face (`faceExtrude`), and the readout says so before you let go. Alt asks for that on purpose.
 
 Hover an edge and type a radius. Enter fillets that edge. The same gesture with the chamfer tool breaks the edge instead. The context bar is the short row by the pointer, not a second toolbar.
 

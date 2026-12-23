@@ -1,16 +1,16 @@
 /**
  * Face push/pull (plan B, P1). A drag along a face's outward normal.
- * With nothing else held it is `moveFaces`, so the neighbours follow.
- * Alt is `faceExtrude`, a prism on that face alone.
+ * With nothing else held it is `moveFaces`, so the neighbours follow; where they cannot, or the push goes through the
+ * part, the same drag is `faceExtrude`, straight material on that face alone. Alt asks for that one on purpose.
  * The kernel builds both. This module only decides the op, the ghost, and the words.
  */
 
 import { dragAxis, type AxisDrag, type FaceLevel, type Ray } from "./interact/drag-axis.ts";
 import { facePrism, radialShift } from "./interact/ghosts.ts";
 import { formatNumber, type HudField } from "./interact/hud.ts";
-import { dot, scale, sub, type Vec3 } from "./model-drag.ts";
+import { cross, dot, scale, sub, type Vec3 } from "./model-drag.ts";
 import { faceExtrudeOp, moveFacesOp } from "./model-request.ts";
-import type { FaceExtrudeOp, MoveFacesOp } from "./model-tree.ts";
+import type { FaceExtrudeOp, ModelOp, MoveFacesOp } from "./model-tree.ts";
 
 /** How long after a pull Tab still reopens the distance. */
 export const TAB_EDIT_MS = 3000;
@@ -52,10 +52,37 @@ export function pullHint(previous: number | null): string {
 }
 
 /** After the pointer lets go. Tab, within {@link TAB_EDIT_MS}, edits this step. The new volume stays in the readout. */
-export function pullDone(distance: number, volumeMm3?: number | null): string {
+export function pullDone(distance: number, volumeMm3?: number | null, straight: Straight | null = null): string {
   const verb = distance < 0 ? "Pushed" : "Pulled";
   const volume = volumeMm3 != null && Number.isFinite(volumeMm3) ? ` · Volume ${formatNumber(volumeMm3, 0)} mm³` : "";
-  return `${verb} ${formatNumber(Math.abs(distance), 1)} mm · Tab to edit${volume}`;
+  const did = straight ? straightText(distance, straight, true) : `${verb} ${formatNumber(Math.abs(distance), 1)} mm`;
+  return `${did} · Tab to edit${volume}`;
+}
+
+/** Why a plain push or pull builds straight material: its neighbours cannot follow, or it goes through the part. */
+export type Straight = "neighbours" | "through";
+
+/** What the kernel says when a face cannot take its neighbours along (`kFaceBlocked`, crates/lime-model-occt/cpp/kernel.cpp). */
+export const NEIGHBOURS_STAY = "This face cannot move with its neighbours here.";
+
+/** The refusal straight material answers. A face beside a round that cannot travel is another one: that push stays refused, with its reason. */
+export function neighboursStay(error: string | null | undefined): boolean {
+  return !!error && error.startsWith(NEIGHBOURS_STAY);
+}
+
+/** A move of one face as straight material on that face. Null for any other op, and for several faces: they move together or not at all. */
+export function straightOp(op: ModelOp): (FaceExtrudeOp & Pick<ModelOp, "exprs">) | null {
+  if (op.kind !== "moveFaces" || op.faces.length !== 1) return null;
+  const row = op.faces[0]!;
+  return { ...faceExtrudeOp(row.face, row.distance), ...(op.exprs ? { exprs: { ...op.exprs } } : {}) };
+}
+
+/** What the readout and the panel say about straight material nobody asked for: before the release, and once it is `done`. */
+export function straightText(distance: number, why: Straight, done: boolean): string {
+  const mm = `${formatNumber(Math.abs(distance), 1)} mm`;
+  if (distance > 0) return `${done ? "Added" : "Adds"} ${mm} on this face: its neighbours end below it`;
+  const cut = done ? "Cut" : "Cuts";
+  return why === "through" ? `${cut} straight through the part from this face` : `${cut} ${mm} into this face: its neighbours cannot follow it`;
 }
 
 /** A push or pull is at most this many times the larger of the bed's and the part's diagonal. */
@@ -97,12 +124,77 @@ export function depthBehind(positions: ArrayLike<number>, at: Vec3, normal: Vec3
   return deepest;
 }
 
+/** What a cut through the part may leave at its sides and still count as nothing: thinner than any wall a printer lays. */
+const SLIVER_MM = 0.1;
+
+/**
+ * True when the whole part lies inside the face's outline, seen along its normal: a straight cut through it there would
+ * leave nothing. A corner outside the outline's box answers most parts at once.
+ */
+export function faceCoversPart(positions: ArrayLike<number>, triangles: ArrayLike<number>, face: number, normal: Vec3): boolean {
+  const n = unit(normal);
+  if (!n) return false;
+  const [u, v] = across(n);
+  const flat = (at: number): [number, number] => {
+    const p: Vec3 = [positions[at] ?? 0, positions[at + 1] ?? 0, positions[at + 2] ?? 0];
+    return [dot(p, u), dot(p, v)];
+  };
+  const outline: [number, number][][] = [];
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  const count = Math.min(triangles.length, Math.floor(positions.length / 9));
+  for (let tri = 0; tri < count; tri += 1) {
+    if (triangles[tri] !== face) continue;
+    const corners = [flat(tri * 9), flat(tri * 9 + 3), flat(tri * 9 + 6)];
+    const turn = cross2(corners[0]!, corners[1]!, corners[2]!);
+    if (Math.abs(turn) < 1e-12) continue;
+    outline.push(turn > 0 ? corners : [corners[0]!, corners[2]!, corners[1]!]);
+    for (const [x, y] of corners) {
+      box[0] = Math.min(box[0]!, x);
+      box[1] = Math.min(box[1]!, y);
+      box[2] = Math.max(box[2]!, x);
+      box[3] = Math.max(box[3]!, y);
+    }
+  }
+  if (outline.length === 0) return false;
+  const seen = new Set<string>();
+  const spots: [number, number][] = [];
+  for (let at = 0; at + 2 < positions.length; at += 3) {
+    const spot = flat(at);
+    if (spot[0] < box[0]! - SLIVER_MM || spot[1] < box[1]! - SLIVER_MM || spot[0] > box[2]! + SLIVER_MM || spot[1] > box[3]! + SLIVER_MM) return false;
+    const key = `${Math.round(spot[0] * 100)},${Math.round(spot[1] * 100)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    spots.push(spot);
+  }
+  const inside = (spot: [number, number], tri: [number, number][]) =>
+    tri.every((from, i) => {
+      const to = tri[(i + 1) % 3]!;
+      return cross2(from, to, spot) >= -SLIVER_MM * Math.hypot(to[0] - from[0], to[1] - from[1]);
+    });
+  return spots.every((spot) => outline.some((tri) => inside(spot, tri)));
+}
+
+/** Twice the signed area of a, b, c: positive when c is left of a to b. */
+function cross2(a: readonly [number, number], b: readonly [number, number], c: readonly [number, number]): number {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+/** Two unit directions across the unit direction `n`, and across each other. */
+function across(n: Vec3): [Vec3, Vec3] {
+  const least = Math.abs(n[0]) <= Math.abs(n[1]) && Math.abs(n[0]) <= Math.abs(n[2]) ? 0 : Math.abs(n[1]) <= Math.abs(n[2]) ? 1 : 2;
+  const axis: Vec3 = [0, 0, 0];
+  axis[least] = 1;
+  const u = unit(cross(n, axis))!;
+  return [u, cross(n, u)];
+}
+
 /**
  * Why a push or pull is refused before the kernel is asked, or null. A distance past `limitMm` would build a part no
  * printer holds. A move that pushes a face as deep as the part goes through it, where the kernel can only say the
- * neighbours cannot follow; a prism (Alt) may cut through, so the sentence offers that for one face. `depths` are the
- * faces' depths behind them, null where unknown (a curved face). The depth is a coarse bound, to the part's farthest
- * corner behind the face's plane: it never refuses a push that fits, and a thin wall of an L or a U is left to the kernel.
+ * neighbours cannot follow. One flat face is cut straight through instead, and asked about here as a prism, unless that
+ * would leave nothing (`faceCoversPart`). `depths` are the faces' depths behind them, null where unknown (a curved
+ * face). The depth is a coarse bound, to the part's farthest corner behind the face's plane: it never refuses a push
+ * that fits, and a thin wall of an L or a U is left to the kernel.
  * `closed` is set for a face that is the whole part (an ellipsoid's, a sphere's): it has no outline for Alt's prism, and
  * moves as one surface only as far as the kernel's fold distances, which the sentence names. The kernel says the same.
  */
@@ -111,7 +203,6 @@ export function pullRefusal(
   distance: number,
   depths: readonly (number | null)[],
   limitMm: number,
-  single = true,
   closed: ClosedFace | null = null,
 ): string | null {
   if (!Number.isFinite(distance)) return "Type a distance in millimetres.";
@@ -134,10 +225,7 @@ export function pullRefusal(
   if (kind === "move" && distance < 0) {
     const through = depths.filter((depth): depth is number => depth != null && -distance >= depth - 1e-6);
     if (through.length > 0) {
-      const depth = Math.min(...through);
-      // Alt makes a prism on one face only, so several faces are only told to push less.
-      const alt = single ? ", or hold Alt to cut through" : "";
-      return `That push goes through the part: it is ${formatNumber(depth, 1)} mm deep there. Push less${alt}.`;
+      return `That push goes through the part: it is ${formatNumber(Math.min(...through), 1)} mm deep there. Push less.`;
     }
   }
   return null;

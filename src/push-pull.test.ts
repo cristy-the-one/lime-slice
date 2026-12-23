@@ -1,8 +1,14 @@
+import { readFileSync } from "node:fs";
 import { faceTable } from "./interact/face-table.ts";
 import { facePrism } from "./interact/ghosts.ts";
 import { outwardFromMesh } from "./model-blend.ts";
 import {
   depthBehind,
+  faceCoversPart,
+  NEIGHBOURS_STAY,
+  neighboursStay,
+  straightOp,
+  straightText,
   pullLimit,
   pullRefusal,
   curvedNormal,
@@ -120,44 +126,88 @@ eq("its heights stay", [shifted[2], shifted[5], shifted[8]], [0, 0, 5]);
 eq("the bound is ten bed or part diagonals", pullLimit(30, 300), 3000);
 eq("a huge pull is refused", pullRefusal("move", 1e6, [20], 3000), "1000000 mm is farther than any printer reaches. A push or pull goes up to 3000 mm here.");
 eq("an ordinary pull is not", pullRefusal("move", 10, [20], 3000), null);
-eq("a push as deep as the part goes through it", pullRefusal("move", -20, [20], 3000), "That push goes through the part: it is 20 mm deep there. Push less, or hold Alt to cut through.");
+eq("a push as deep as the part goes through it", pullRefusal("move", -20, [20], 3000), "That push goes through the part: it is 20 mm deep there. Push less.");
 eq("a shallower push is kept", pullRefusal("move", -19.5, [20], 3000), null);
-eq("several faces are not offered Alt", pullRefusal("move", -20, [20], 3000, false), "That push goes through the part: it is 20 mm deep there. Push less.");
+eq("several faces name the shallowest", pullRefusal("move", -20, [20, 12], 3000), "That push goes through the part: it is 12 mm deep there. Push less.");
 eq("a prism may cut through", pullRefusal("extrude", -25, [20], 3000), null);
 eq("a curved face's depth is not known", pullRefusal("move", -25, [null], 3000), null);
+
+// DE1b: straight material without Alt, where the neighbours cannot follow or the push goes through.
+const kernel = readFileSync(new URL("../crates/lime-model-occt/cpp/kernel.cpp", import.meta.url), "utf8");
+check("the kernel still refuses with the sentence straight material answers", kernel.includes(NEIGHBOURS_STAY));
+eq("that refusal is known, and one about a round is not", [neighboursStay(`${NEIGHBOURS_STAY} More.`), neighboursStay("This face runs into a round that cannot travel with it here."), neighboursStay(null)], [true, false, false]);
+const move = (faces: number[], distance: number) => pullOp(faces.map((index) => ({ ...top, index })), distance, false)!;
+eq("one face's move is straight material by the same distance", straightOp(move([4], 15)), { kind: "faceExtrude", face: 4, distance: 15 });
+eq("its expression goes along", straightOp({ ...move([4], 15), exprs: { distance: "h / 2" } })?.exprs, { distance: "h / 2" });
+eq("several faces have no straight form, and neither has a prism", [straightOp(move([4, 5], 15)), straightOp(pullOp([top], 5, true)!)], [null, null]);
+eq("the readout says what was added and why", straightText(15, "neighbours", true), "Added 15 mm on this face: its neighbours end below it");
+eq("before the release it says what will be", straightText(15, "neighbours", false), "Adds 15 mm on this face: its neighbours end below it");
+eq("a push says what it cuts", [straightText(-25, "through", true), straightText(-4, "neighbours", true)], [
+  "Cut straight through the part from this face",
+  "Cut 4 mm into this face: its neighbours cannot follow it",
+]);
+eq("after the release Tab still edits it", pullDone(15, 9000, "neighbours"), "Added 15 mm on this face: its neighbours end below it · Tab to edit · Volume 9000 mm³");
+
+/** The walls of an upright prism on `outline` from `z0` to `z1`, both ends included, as triangles. Face 0 is the bottom, 1 the top, then one face per wall. */
+function prism(outline: [number, number][], ends: number[][], z0: number, z1: number, first = 0) {
+  const soup: number[] = [];
+  const faces: number[] = [];
+  for (const [a, b, c] of ends as [number, number, number][]) {
+    for (const i of [a, c, b]) soup.push(...outline[i]!, z0);
+    for (const i of [a, b, c]) soup.push(...outline[i]!, z1);
+    faces.push(first, first + 1);
+  }
+  outline.forEach(([x, y], i) => {
+    const [nx, ny] = outline[(i + 1) % outline.length]!;
+    soup.push(x, y, z0, nx, ny, z0, nx, ny, z1, x, y, z0, nx, ny, z1, x, y, z1);
+    faces.push(first + 2 + i, first + 2 + i);
+  });
+  return { soup, faces };
+}
+const square: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20]];
+const box = prism(square, [[0, 1, 2], [0, 2, 3]], 0, 20);
+eq("a box is all behind its top, and behind any side", [1, 0, 2].map((face) => faceCoversPart(box.soup, box.faces, face, [[0, 0, 1], [0, 0, -1], [0, -1, 0]][[1, 0, 2].indexOf(face)] as [number, number, number])), [true, true, true]);
+const post = prism([[5, 5], [10, 5], [10, 10], [5, 10]], [[0, 1, 2], [0, 2, 3]], 20, 30, 10);
+const both = { soup: [...box.soup, ...post.soup], faces: [...box.faces, ...post.faces] };
+eq("a post on a box covers only itself", faceCoversPart(both.soup, both.faces, 11, [0, 0, 1]), false);
+// An L seen from above has the box of the square it is cut from: only the corner in the notch tells them apart.
+const ell = prism([[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]], [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]], 20, 30, 10);
+const onBox = { soup: [...box.soup, ...ell.soup], faces: [...box.faces, ...ell.faces] };
+eq("an L on a box leaves the corner in its notch", faceCoversPart(onBox.soup, onBox.faces, 11, [0, 0, 1]), false);
+eq("an L alone is all behind its top", faceCoversPart(ell.soup, ell.faces, 11, [0, 0, 1]), true);
 
 // The only face of a closed curved part (the owner's 86.2 × 10 × 24 ellipsoid): the kernel says how far it folds.
 const egg = { inMaxMm: 0.5, only: true };
 eq(
   "a push past the fold names the largest that fits",
-  pullRefusal("move", -24.9, [null], 3000, true, egg),
+  pullRefusal("move", -24.9, [null], 3000, egg),
   "Pushed in 24.9 mm, this surface would fold onto itself where it curves tightest. It can go in at most 0.5 mm.",
 );
-eq("a push up to the fold is kept", pullRefusal("move", -0.5, [null], 3000, true, egg), null);
-eq("a convex part pulls out any distance", pullRefusal("move", 30, [null], 3000, true, egg), null);
+eq("a push up to the fold is kept", pullRefusal("move", -0.5, [null], 3000, egg), null);
+eq("a convex part pulls out any distance", pullRefusal("move", 30, [null], 3000, egg), null);
 eq(
   "a pull past a concave fold names the largest that fits",
-  pullRefusal("move", 8, [null], 3000, true, { inMaxMm: 4, outMaxMm: 6, only: true }),
+  pullRefusal("move", 8, [null], 3000, { inMaxMm: 4, outMaxMm: 6, only: true }),
   "Pulled out 8 mm, this surface would fold onto itself where it curves tightest. It can go out at most 6 mm.",
 );
 eq(
   "a surface too tight to push says so",
-  pullRefusal("move", -0.2, [null], 3000, true, { inMaxMm: 0, only: true }),
+  pullRefusal("move", -0.2, [null], 3000, { inMaxMm: 0, only: true }),
   "Pushed in 0.2 mm, this surface would fold onto itself where it curves tightest. It cannot go in at all.",
 );
 eq(
   "Alt on the whole part says why and what works",
-  pullRefusal("extrude", 2, [null], 3000, true, egg),
+  pullRefusal("extrude", 2, [null], 3000, egg),
   "Alt adds a prism on a face's outline, and this face is the whole part, so it has none. Drag without Alt to grow or shrink the part all round.",
 );
 eq(
   "a push that reads as the limit at the tenth is written to the hundredth",
-  pullRefusal("move", -0.54, [null], 3000, true, egg),
+  pullRefusal("move", -0.54, [null], 3000, egg),
   "Pushed in 0.54 mm, this surface would fold onto itself where it curves tightest. It can go in at most 0.5 mm.",
 );
 eq(
   "Alt on a closed void's wall does not call it the part",
-  pullRefusal("extrude", 1, [null], 3000, true, { outMaxMm: 4.7, only: false }),
+  pullRefusal("extrude", 1, [null], 3000, { outMaxMm: 4.7, only: false }),
   "Alt adds a prism on a face's outline, and this closed surface has none. Drag without Alt to move all of it.",
 );
 const cube = [0, 0, 0, 20, 0, 0, 20, 20, 0, 0, 0, 20, 20, 20, 20, 0, 20, 20];
