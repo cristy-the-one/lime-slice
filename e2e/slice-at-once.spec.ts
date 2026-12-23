@@ -81,11 +81,17 @@ test("a paint stroke slices as soon as the brush is let go, and not before", asy
   // Kept: proves an absence (a stroke still in the hand slices nothing).
   await page.waitForTimeout(400);
   expect(slices).toHaveLength(1);
+  // The page's clock stands still but for half a second, so the wait measured is the app's own, not how long a runner
+  // without a graphics card takes to draw the stroke.
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await page.mouse.up();
+  await page.clock.runFor(500);
   await expect.poll(() => slices.length).toBe(2);
   expect(slices[1]!.supportPaint).toBeTruthy();
   const waited = await page.evaluate(() => { const w = window as unknown as { __let: number; __asked: number }; return w.__asked - w.__let; });
   expect(waited, "well under auto-slice's two seconds").toBeLessThan(1000);
+  await page.clock.resume();
   await current(page);
 });
 
