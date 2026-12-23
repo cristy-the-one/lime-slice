@@ -1,0 +1,623 @@
+// --- DE2a (docs/plan-direct-edit.md): an edge moved by hand. ---
+// The edge stays parallel to itself. Each flat face beside it turns about the line through its far side that runs along
+// the edge, until it holds the edge at its new place. A round rim splits its offset: along the axis the flat face moves,
+// and outward the round wall becomes a cone about its other end. Both are drafts, which Open CASCADE builds exactly.
+// A place where the solid breaks is refused, or the edge settles at the nearest place that works.
+
+#include "kernel.h"
+
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepOffsetAPI_DraftAngle.hxx>
+#include <BRep_Tool.hxx>
+#include <Draft_Modification.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <Standard_Failure.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <gp_Circ.hxx>
+#include <gp_Cone.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Lin.hxx>
+#include <gp_Pln.hxx>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <utility>
+
+namespace lime_occt {
+
+namespace {
+
+/// Two surfaces this close are the same one.
+constexpr double kSame = 1.0e-5;
+/// The settle search tries places on this grid, so the numbers it stores can be read and typed.
+constexpr double kGrid = 0.01;
+/// It stops this close to the place where the solid breaks.
+constexpr double kNear = 0.05;
+/// A place that leaves an edge shorter than this is no good, unless the part already had one: it could not be printed,
+/// and the next step would trip on it.
+constexpr double kLeastEdge = 0.05;
+/// A heavy part keeps the best place found by then, in seconds.
+constexpr double kBudget = 1.0;
+
+const char* kNotMovable =
+    "Only a straight edge between two flat faces, or a round rim between a flat face and a round wall, can be moved.";
+const char* kBesideRound = "A face beside this edge runs into a round. Change the round in its own step first.";
+const char* kShareFace = "Two of these edges are on one face. Move them one at a time.";
+const char* kNotParallel = "Edges that move together must be straight and parallel. Move these one at a time.";
+const char* kNoOffset = "An edge move needs an offset across the edge.";
+const char* kBreaks = "This edge cannot go there: the part would break or cross itself.";
+const char* kNowhere = "This edge has nowhere to go that way: the part would break or cross itself.";
+
+/// A flat face beside a moved edge. It turns about the line `reach` into the face, which stays.
+struct Side {
+    TopoDS_Face face;
+    /// A point of the edge, and the edge's direction.
+    gp_Pnt at;
+    gp_Dir along;
+    /// Out of the part, and from the edge into the face.
+    gp_Dir out;
+    gp_Dir in;
+    double reach = 0.0;
+};
+
+/// A round rim: the flat face it bounds, and the cylinder or cone below or above that.
+struct Rim {
+    TopoDS_Face flat;
+    TopoDS_Face wall;
+    gp_Pnt centre;
+    /// Out of the part through the flat face, and from the rim along the wall.
+    gp_Dir out;
+    gp_Dir down;
+    double radius = 0.0;
+    /// How far the wall goes along `down`, and its radius there.
+    double reach = 0.0;
+    double far_radius = 0.0;
+    /// The wall is the outside of a post, not the inside of a hole.
+    bool post = true;
+};
+
+struct Move {
+    std::vector<Side> sides;
+    std::optional<Rim> rim;
+    /// The plane square to the edge. For a rim: outward at the edge's middle, and out through the flat face.
+    gp_Vec u;
+    gp_Vec v;
+};
+
+/// The largest value of (point - from) . dir on the outline of `face`.
+double farthest(const TopoDS_Face& face, const gp_Pnt& from, const gp_Dir& dir) {
+    double best = -1.0e100;
+    for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More(); exp.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        const auto value = [&](double t) { return gp_Vec(from, curve.Value(t)).Dot(gp_Vec(dir)); };
+        const double first = curve.FirstParameter();
+        const double last = curve.LastParameter();
+        if (curve.GetType() == GeomAbs_Line) {
+            best = std::max({best, value(first), value(last)});
+            continue;
+        }
+        constexpr int kSamples = 64;
+        const double step = (last - first) / kSamples;
+        int top = 0;
+        for (int i = 1; i <= kSamples; ++i) {
+            top = value(first + i * step) > value(first + top * step) ? i : top;
+        }
+        double low = std::max(first, first + (top - 1) * step);
+        double high = std::min(last, first + (top + 1) * step);
+        for (int i = 0; i < 60; ++i) {
+            const double a = low + (high - low) / 3.0;
+            const double b = high - (high - low) / 3.0;
+            if (value(a) < value(b)) {
+                low = a;
+            } else {
+                high = b;
+            }
+        }
+        best = std::max(best, value(0.5 * (low + high)));
+    }
+    return best;
+}
+
+/// The flat face `face` beside the straight `edge`. False when the edge is not once on its outline.
+bool read_side(const TopoDS_Edge& edge, const TopoDS_Face& face, const gp_Lin& line, Side& side) {
+    int uses = 0;
+    TopAbs_Orientation turned = TopAbs_FORWARD;
+    for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More(); exp.Next()) {
+        if (exp.Current().IsSame(edge)) {
+            uses += 1;
+            turned = exp.Current().Orientation();
+        }
+    }
+    gp_Dir out;
+    if (uses != 1 || !outward_normal(face, out)) {
+        return false;
+    }
+    // Seen from outside, a face lies left of its outline.
+    gp_Dir run = line.Direction();
+    if (turned == TopAbs_REVERSED) {
+        run.Reverse();
+    }
+    side.face = face;
+    side.at = line.Location();
+    side.along = line.Direction();
+    side.out = out;
+    side.in = out.Crossed(run);
+    side.reach = farthest(face, side.at, side.in);
+    return side.reach > kLeastEdge;
+}
+
+/// The radius of a cylinder or a cone about `axis` where it crosses the plane through `at`. Below 0 for any other surface.
+double radius_at(const TopoDS_Face& face, const gp_Ax1& axis, const gp_Pnt& at) {
+    const BRepAdaptor_Surface form(face);
+    if (form.GetType() == GeomAbs_Cylinder) {
+        const gp_Cylinder cylinder = form.Cylinder();
+        return cylinder.Axis().IsCoaxial(axis, 1.0e-7, kSame) || cylinder.Axis().IsCoaxial(axis.Reversed(), 1.0e-7, kSame) ? cylinder.Radius() : -1.0;
+    }
+    if (form.GetType() == GeomAbs_Cone) {
+        const gp_Cone cone = form.Cone();
+        if (!cone.Axis().IsCoaxial(axis, 1.0e-7, kSame) && !cone.Axis().IsCoaxial(axis.Reversed(), 1.0e-7, kSame)) {
+            return -1.0;
+        }
+        const double along = gp_Vec(cone.Location(), at).Dot(gp_Vec(cone.Axis().Direction()));
+        return std::abs(cone.RefRadius() + along * std::tan(cone.SemiAngle()));
+    }
+    return -1.0;
+}
+
+bool is_flat(const TopoDS_Face& face) {
+    return BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane;
+}
+
+bool read_rim(const TopoDS_Face& flat, const TopoDS_Face& wall, const gp_Circ& circle, Rim& rim) {
+    gp_Dir out;
+    if (!outward_normal(flat, out) || !circle.Axis().Direction().IsParallel(out, 1.0e-7)) {
+        return false;
+    }
+    rim.flat = flat;
+    rim.wall = wall;
+    rim.centre = circle.Location();
+    rim.out = out;
+    rim.radius = circle.Radius();
+    const double above = farthest(wall, rim.centre, out);
+    const double below = farthest(wall, rim.centre, out.Reversed());
+    // A wall on both sides of its rim is no wall of this rim alone.
+    if (std::min(above, below) > kSame || std::max(above, below) <= kLeastEdge) {
+        return false;
+    }
+    rim.down = above > below ? out : out.Reversed();
+    rim.reach = std::max(above, below);
+    const gp_Ax1 axis(rim.centre, out);
+    if (std::abs(radius_at(wall, axis, rim.centre) - rim.radius) > kSame) {
+        return false;
+    }
+    rim.far_radius = radius_at(wall, axis, rim.centre.Translated(gp_Vec(rim.down) * rim.reach));
+    // Which way the wall looks, at any point of it off the axis.
+    const BRepAdaptor_Surface form(wall);
+    gp_Pnt at;
+    gp_Vec du;
+    gp_Vec dv;
+    form.D1(form.FirstUParameter(), 0.5 * (form.FirstVParameter() + form.LastVParameter()), at, du, dv);
+    gp_Vec normal = du.Crossed(dv);
+    if (wall.Orientation() == TopAbs_REVERSED) {
+        normal.Reverse();
+    }
+    const gp_Vec from_axis = gp_Vec(rim.centre, at) - gp_Vec(out) * gp_Vec(rim.centre, at).Dot(gp_Vec(out));
+    rim.post = normal.Dot(from_axis) > 0.0;
+    return rim.far_radius >= 0.0;
+}
+
+/// The two world axes square to `along`, when it is one of them: the settled numbers are then the ones a person reads.
+bool world_plane(const gp_Dir& along, gp_Vec& u, gp_Vec& v) {
+    const gp_Dir axes[3] = {gp_Dir(1, 0, 0), gp_Dir(0, 1, 0), gp_Dir(0, 0, 1)};
+    for (int i = 0; i < 3; ++i) {
+        if (along.IsParallel(axes[i], 1.0e-9)) {
+            u = gp_Vec(axes[(i + 1) % 3]);
+            v = gp_Vec(axes[(i + 2) % 3]);
+            return true;
+        }
+    }
+    return false;
+}
+
+/// What the edges are and what each move will turn. Empty, or why they cannot be moved.
+std::string read_move(const TopoDS_Shape& solid, const std::vector<TopoDS_Edge>& edges, Move& move) {
+    for (const TopoDS_Edge& edge : edges) {
+        const std::vector<TopoDS_Face> beside = faces_beside(solid, edge);
+        if (beside.size() != 2 || BRep_Tool::Degenerated(edge)) {
+            return kNotMovable;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        if (curve.GetType() == GeomAbs_Circle) {
+            if (edges.size() > 1) {
+                return kNotParallel;
+            }
+            const int flat = is_flat(beside[0]) ? 0 : 1;
+            Rim rim;
+            if (!is_flat(beside[flat]) || is_flat(beside[1 - flat]) || !read_rim(beside[flat], beside[1 - flat], curve.Circle(), rim)) {
+                return kNotMovable;
+            }
+            if (runs_into_a_round(solid, rim.wall)) {
+                return kBesideRound;
+            }
+            const gp_Pnt middle = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+            move.u = gp_Vec(rim.centre, middle).Normalized();
+            move.v = gp_Vec(rim.out);
+            move.rim = rim;
+            continue;
+        }
+        if (curve.GetType() != GeomAbs_Line || !is_flat(beside[0]) || !is_flat(beside[1])) {
+            return kNotMovable;
+        }
+        for (const TopoDS_Face& face : beside) {
+            Side side;
+            if (!read_side(edge, face, curve.Line(), side)) {
+                return kNotMovable;
+            }
+            for (const Side& have : move.sides) {
+                if (have.face.IsSame(face)) {
+                    return kShareFace;
+                }
+                if (!have.along.IsParallel(side.along, 1.0e-7)) {
+                    return kNotParallel;
+                }
+            }
+            if (runs_into_a_round(solid, face)) {
+                return kBesideRound;
+            }
+            move.sides.push_back(side);
+        }
+    }
+    if (!move.rim) {
+        const Side& first = move.sides.front();
+        if (!world_plane(first.along, move.u, move.v)) {
+            move.u = gp_Vec(first.in);
+            move.v = gp_Vec(first.out);
+        }
+    }
+    return {};
+}
+
+double shortest_edge(const TopoDS_Shape& solid) {
+    double least = 1.0e100;
+    for (TopExp_Explorer exp(solid, TopAbs_EDGE); exp.More(); exp.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+        if (!BRep_Tool::Degenerated(edge)) {
+            least = std::min(least, GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge)));
+        }
+    }
+    return least;
+}
+
+/// Open CASCADE's draft. Its own `Add` leaves an angle of a ten-thousandth or less out without a word: 0.02 mm on a face
+/// 200 mm long, and the turn of a cone back into a cylinder.
+class Drafts : public BRepOffsetAPI_DraftAngle {
+public:
+    explicit Drafts(const TopoDS_Shape& solid)
+        : BRepOffsetAPI_DraftAngle(solid) {}
+
+    /// `face` turned about its line in `plane`, to `angle` from `pull`. False when that face cannot turn.
+    bool turn(const TopoDS_Face& face, const gp_Dir& pull, double angle, const gp_Pln& plane) {
+        occ::down_cast<Draft_Modification>(myModification)->Add(face, pull, angle, plane, true);
+        return AddDone();
+    }
+};
+
+/// The faces a move makes.
+struct Wanted {
+    std::vector<gp_Pln> planes;
+    std::vector<gp_Cone> cones;
+    std::vector<gp_Cylinder> cylinders;
+};
+
+/// Every flat, cylinder and cone of `out` is one `solid` had or one this move makes, and each of those is there.
+/// Freeform faces are not compared.
+bool only_these_changed(const TopoDS_Shape& solid, const Wanted& wanted, const TopoDS_Shape& out) {
+    std::vector<gp_Pln> flats = wanted.planes;
+    std::vector<gp_Cylinder> rounds = wanted.cylinders;
+    std::vector<gp_Cone> slopes = wanted.cones;
+    std::vector<bool> flat_seen(flats.size(), false);
+    std::vector<bool> round_seen(rounds.size(), false);
+    std::vector<bool> slope_seen(slopes.size(), false);
+    const auto among = [](const auto& have, std::vector<bool>& seen, const auto& same) {
+        bool any = false;
+        for (size_t i = 0; i < have.size(); ++i) {
+            if (same(have[i])) {
+                any = true;
+                if (i < seen.size()) {
+                    seen[i] = true;
+                }
+            }
+        }
+        return any;
+    };
+    for (TopExp_Explorer exp(solid, TopAbs_FACE); exp.More(); exp.Next()) {
+        const BRepAdaptor_Surface form(TopoDS::Face(exp.Current()));
+        if (form.GetType() == GeomAbs_Plane) {
+            flats.push_back(form.Plane());
+        } else if (form.GetType() == GeomAbs_Cylinder) {
+            rounds.push_back(form.Cylinder());
+        } else if (form.GetType() == GeomAbs_Cone) {
+            slopes.push_back(form.Cone());
+        }
+    }
+    for (TopExp_Explorer exp(out, TopAbs_FACE); exp.More(); exp.Next()) {
+        const BRepAdaptor_Surface form(TopoDS::Face(exp.Current()));
+        bool known = true;
+        if (form.GetType() == GeomAbs_Plane) {
+            const gp_Pln plane = form.Plane();
+            known = among(flats, flat_seen, [&](const gp_Pln& have) {
+                return plane.Axis().IsParallel(have.Axis(), 1.0e-6) && have.Distance(plane.Location()) <= kSame;
+            });
+        } else if (form.GetType() == GeomAbs_Cylinder) {
+            const gp_Cylinder cylinder = form.Cylinder();
+            known = among(rounds, round_seen, [&](const gp_Cylinder& have) {
+                return std::abs(cylinder.Radius() - have.Radius()) <= kSame && cylinder.Axis().IsParallel(have.Axis(), 1.0e-6)
+                    && gp_Lin(have.Axis()).Distance(cylinder.Location()) <= kSame;
+            });
+        } else if (form.GetType() == GeomAbs_Cone) {
+            const gp_Cone cone = form.Cone();
+            known = among(slopes, slope_seen, [&](const gp_Cone& have) {
+                return cone.Apex().Distance(have.Apex()) <= 10.0 * kSame && cone.Axis().IsParallel(have.Axis(), 1.0e-6)
+                    && std::abs(std::abs(cone.SemiAngle()) - std::abs(have.SemiAngle())) <= 1.0e-6;
+            });
+        }
+        if (!known) {
+            return false;
+        }
+    }
+    const auto all = [](const std::vector<bool>& seen) { return std::all_of(seen.begin(), seen.end(), [](bool one) { return one; }); };
+    return all(flat_seen) && all(round_seen) && all(slope_seen);
+}
+
+/// Tries places for one move. A place is good when the result is one closed solid with the faces the part had, sound and
+/// not crossing itself, and nothing moved but the faces beside the edge.
+class Places {
+public:
+    Places(const TopoDS_Shape& solid, const Move& move)
+        : solid_(solid)
+        , move_(move)
+        , faces_(count_of(solid, TopAbs_FACE))
+        , least_(std::min(kLeastEdge, 0.999 * shortest_edge(solid))) {}
+
+    /// The part with the edge at `a`, `b` in the move's plane. Null where it cannot go.
+    TopoDS_Shape at(double a, double b) const {
+        try {
+            LIME_CATCH_FAULTS;
+            Wanted wanted;
+            const gp_Vec offset = move_.u * a + move_.v * b;
+            const TopoDS_Shape out = move_.rim ? rim_at(*move_.rim, a, b, wanted) : sides_at(offset, wanted);
+            if (out.IsNull() || !has_solid(out)) {
+                return {};
+            }
+            const TopoDS_Shape solid = as_solid(out);
+            if (count_of(solid, TopAbs_SOLID) != 1 || count_of(solid, TopAbs_FACE) != faces_ || !BRepCheck_Analyzer(solid).IsValid()
+                || !(volume_of(solid) > 1.0e-6) || shortest_edge(solid) < least_ || !only_these_changed(solid_, wanted, solid)
+                || damaged_solid(solid)) {
+                return {};
+            }
+            return solid;
+        } catch (const Standard_Failure&) {
+            return {};
+        }
+    }
+
+private:
+    TopoDS_Shape sides_at(const gp_Vec& offset, Wanted& wanted) const {
+        Drafts draft(solid_);
+        for (const Side& side : move_.sides) {
+            const double rise = offset.Dot(gp_Vec(side.out));
+            const double run = side.reach - offset.Dot(gp_Vec(side.in));
+            if (run < kLeastEdge) {
+                return {};
+            }
+            if (std::abs(rise) <= 1.0e-9) {
+                continue;
+            }
+            const gp_Pnt hinge = side.at.Translated(gp_Vec(side.in) * side.reach);
+            const gp_Dir pull = side.in.Reversed();
+            wanted.planes.emplace_back(hinge, gp_Dir(gp_Vec(side.out) * run - gp_Vec(pull) * rise));
+            // A positive draft takes material off the side it is pulled to.
+            if (!draft.turn(side.face, pull, -std::atan2(rise, run), gp_Pln(hinge, pull))) {
+                return {};
+            }
+        }
+        draft.Build();
+        return draft.IsDone() ? draft.Shape() : TopoDS_Shape();
+    }
+
+    TopoDS_Shape rim_at(const Rim& rim, double outward, double up, Wanted& wanted) const {
+        const double radius = rim.radius + outward;
+        const double run = rim.reach + up * (rim.down.IsOpposite(rim.out, 1.0e-6) ? 1.0 : -1.0);
+        if (radius < kLeastEdge || run < kLeastEdge) {
+            return {};
+        }
+        TopoDS_Shape out = solid_;
+        TopoDS_Face flat = rim.flat;
+        const double slope = (radius - rim.far_radius) / run;
+        const double was = (rim.radius - rim.far_radius) / rim.reach;
+        if (std::abs(slope - was) > 1.0e-9) {
+            const gp_Pnt foot = rim.centre.Translated(gp_Vec(rim.down) * rim.reach);
+            const gp_Dir pull = rim.down.Reversed();
+            Drafts draft(solid_);
+            // Absolute: the angle between the wall and the pull. Positive takes material off the pulled side.
+            if (!draft.turn(rim.wall, pull, std::atan(slope) * (rim.post ? -1.0 : 1.0), gp_Pln(foot, pull))) {
+                return {};
+            }
+            draft.Build();
+            if (!draft.IsDone()) {
+                return {};
+            }
+            out = as_solid(draft.Shape());
+            for (const TopoDS_Shape& made : draft.Modified(rim.flat)) {
+                flat = TopoDS::Face(made);
+            }
+            if (std::abs(slope) > 1.0e-9) {
+                wanted.cones.emplace_back(gp_Ax3(foot, pull), std::atan(slope), rim.far_radius);
+            } else {
+                wanted.cylinders.emplace_back(gp_Ax3(foot, pull), rim.far_radius);
+            }
+        }
+        if (std::abs(up) > 1.0e-9) {
+            double volume = 0.0;
+            bool slid = false;
+            std::string error;
+            FaceOffset row;
+            row.face = flat;
+            row.distance = up;
+            out = build_move_faces(out, volume_of(out), {row}, volume, error, slid);
+            if (!error.empty()) {
+                return {};
+            }
+            wanted.planes.emplace_back(rim.centre.Translated(gp_Vec(rim.out) * up), rim.out);
+        }
+        return out;
+    }
+
+    const TopoDS_Shape& solid_;
+    const Move& move_;
+    int faces_;
+    double least_;
+};
+
+struct Settled {
+    TopoDS_Shape shape;
+    double a = 0.0;
+    double b = 0.0;
+};
+
+/// The good place nearest to `a`, `b`: halve the way back from there to the start, walk along the limit towards it, and
+/// look once more around it.
+/// A null shape when no place on the way is good.
+Settled settle(const Places& places, double a, double b) {
+    const auto begun = std::chrono::steady_clock::now();
+    const auto spent = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() > kBudget; };
+    std::map<std::pair<long long, long long>, TopoDS_Shape> tried;
+    const auto try_at = [&](double x, double y, Settled& to) {
+        const std::pair<long long, long long> spot(std::llround(x / kGrid), std::llround(y / kGrid));
+        if (spot.first == 0 && spot.second == 0) {
+            return false;
+        }
+        auto found = tried.find(spot);
+        if (found == tried.end()) {
+            found = tried.emplace(spot, places.at(static_cast<double>(spot.first) * kGrid, static_cast<double>(spot.second) * kGrid)).first;
+        }
+        if (found->second.IsNull()) {
+            return false;
+        }
+        to = {found->second, static_cast<double>(spot.first) * kGrid, static_cast<double>(spot.second) * kGrid};
+        return true;
+    };
+    const double whole = std::hypot(a, b);
+    Settled best;
+    double low = 0.0;
+    double high = 1.0;
+    while ((high - low) * whole > kNear && !spent()) {
+        const double middle = 0.5 * (low + high);
+        (try_at(a * middle, b * middle, best) ? low : high) = middle;
+    }
+    if (best.shape.IsNull()) {
+        // Straight there is closed from the start, as along a wall: the walk below starts where the edge is.
+        best = {TopoDS_Shape(), 0.0, 0.0};
+    }
+    constexpr double kTurn = 0.39269908169872414;
+    const auto far = [&](const Settled& place) { return std::hypot(a - place.a, b - place.b); };
+    const auto walk = [&] {
+        for (double step = 0.5 * far(best); step >= 0.5 * kNear && !spent();) {
+            const double left = far(best);
+            const double towards = std::atan2(b - best.b, a - best.a);
+            bool moved = false;
+            for (const int turn : {0, 1, -1, 2, -2, 3, -3, 4, -4}) {
+                Settled next;
+                if (!spent() && try_at(best.a + step * std::cos(towards + turn * kTurn), best.b + step * std::sin(towards + turn * kTurn), next)
+                    && far(next) < left - 1.0e-9) {
+                    best = next;
+                    moved = true;
+                    break;
+                }
+            }
+            step *= moved ? 1.0 : 0.5;
+        }
+    };
+    walk();
+    // The places that work need not be one round patch, and the walk can end in a dent of it. So look around the release,
+    // nearer than the best place so far, and walk on from the first that works.
+    for (const double part : {0.3, 0.6, 0.85}) {
+        const double radius = part * far(best);
+        for (int turn = 0; turn < 12 && radius > kNear && !spent(); ++turn) {
+            Settled next;
+            const double angle = turn * 0.5235987755982988;
+            if (try_at(a + radius * std::cos(angle), b + radius * std::sin(angle), next)) {
+                best = next;
+                walk();
+                break;
+            }
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+TopoDS_Shape build_move_edges(
+    const TopoDS_Shape& current,
+    const std::vector<TopoDS_Edge>& edges,
+    const gp_Vec& offset,
+    bool may_settle,
+    gp_Vec& placed,
+    bool& nearest,
+    double& volume,
+    std::string& error) {
+    nearest = false;
+    placed = gp_Vec(0.0, 0.0, 0.0);
+    if (edges.empty()) {
+        error = "Pick an edge to move.";
+        return {};
+    }
+    if (count_of(current, TopAbs_SOLID) != 1) {
+        error = "An edge move works on a part of one body.";
+        return {};
+    }
+    const TopoDS_Shape solid = as_solid(current);
+    Move move;
+    error = read_move(solid, edges, move);
+    if (!error.empty()) {
+        return {};
+    }
+    const double a = offset.Dot(move.u);
+    const double b = offset.Dot(move.v);
+    if (!std::isfinite(a) || !std::isfinite(b) || std::hypot(a, b) <= 1.0e-6) {
+        error = kNoOffset;
+        return {};
+    }
+    note_build();
+    const Places places(solid, move);
+    Settled found{places.at(a, b), a, b};
+    const bool there = !found.shape.IsNull();
+    if (!there) {
+        found = settle(places, a, b);
+    }
+    if (found.shape.IsNull()) {
+        error = kNowhere;
+        return {};
+    }
+    placed = move.u * found.a + move.v * found.b;
+    if (!there && !may_settle) {
+        nearest = true;
+        error = kBreaks;
+        return {};
+    }
+    volume = volume_of(found.shape);
+    return found.shape;
+}
+
+} // namespace lime_occt

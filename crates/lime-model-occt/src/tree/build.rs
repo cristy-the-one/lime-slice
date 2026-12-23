@@ -17,6 +17,7 @@ use super::ffi::{
     lime_tree_hole,
     lime_tree_join,
     lime_tree_loft,
+    lime_tree_move_edges,
     lime_tree_move_faces,
     lime_tree_revolve,
     lime_tree_scale,
@@ -136,6 +137,7 @@ pub(super) fn build(
     let mut pins = None;
     let mut joined = None;
     let mut stored: Option<Op> = None;
+    let mut report = None;
     let kept = match &op {
         Op::Join {
             op: which,
@@ -688,6 +690,37 @@ pub(super) fn build(
                 )
             })
         }
+        Op::MoveEdges { edges, offset, settle } => {
+            let mut placed = [0.0; 3];
+            let mut nearest: c_int = 0;
+            let built = Shape::made(|error| unsafe {
+                lime_tree_move_edges(
+                    from.raw(),
+                    picks.as_ptr(),
+                    picks.len() as c_int,
+                    offset.as_ptr(),
+                    c_int::from(*settle),
+                    placed.as_mut_ptr(),
+                    &mut nearest,
+                    error,
+                )
+            });
+            // What a search or a turned frame leaves past the ninth decimal is not a place.
+            let placed = placed.map(|value| (value * 1e9).round() / 1e9 + 0.0);
+            let short = (0..3).map(|i| (offset[i] - placed[i]).powi(2)).sum::<f64>().sqrt();
+            if built.is_ok() && *settle {
+                report = (short > 1e-6).then(|| ("settled", json!({ "offset": placed, "shortMm": short })));
+                stored = Some(Op::MoveEdges {
+                    edges: edges.clone(),
+                    offset: placed,
+                    settle: false,
+                });
+            }
+            built.map_err(|message| match nearest {
+                0 => message,
+                _ => format!("{message} The nearest place that works is [{}, {}, {}].", placed[0], placed[1], placed[2]),
+            })
+        }
         Op::Draft {
             angle_deg,
             pull,
@@ -805,7 +838,7 @@ pub(super) fn build(
             joined,
             skipped: 0,
             sides: Vec::new(),
-            report: None,
+            report,
         }),
         Err(message) => Err(BuildFail::plain(message)),
     }

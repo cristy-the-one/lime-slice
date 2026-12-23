@@ -964,6 +964,16 @@ pub enum Op {
     },
     /// Faces offset along their outward normals. Neighbours extend or trim; the other faces stay put.
     MoveFaces { faces: Vec<FaceMove> },
+    /// DE2a (docs/plan-direct-edit.md). Edges moved by `offset`, each parallel to itself: the flat faces beside one turn
+    /// about their far sides, and a round rim's wall becomes a cone. Only the part of `offset` across the edge counts; for
+    /// a rim it is read at the edge's middle. `settle` takes the nearest place that works, and the op is then stored with
+    /// that offset and without `settle`, so a rebuild gives the same solid.
+    MoveEdges {
+        edges: Vec<EdgePick>,
+        offset: [f64; 3],
+        #[serde(default, skip_serializing_if = "is_false")]
+        settle: bool,
+    },
     /// The faces tilted by `angle_deg`. Positive opens them toward `pull`, so a box drafted about its bottom
     /// shrinks at the top. `pull` defaults to +Z. Absent `neutral` is the plane through the lowest point of the
     /// picked faces along `pull`, with that pull as its normal.

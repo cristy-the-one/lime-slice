@@ -4371,6 +4371,53 @@ LimeShape* lime_tree_move_faces(
     }
 }
 
+/// `indexes` are `count` edges of `from`, moved together by `offset`, three numbers. `settle` 1 takes the nearest place
+/// that works. `placed` gets the offset used; `nearest` 1 when the move is refused and `placed` is where it could go.
+LimeShape* lime_tree_move_edges(
+    const LimeShape* from,
+    const int* indexes,
+    int count,
+    const double* offset,
+    int settle,
+    double* placed,
+    int* nearest,
+    char** error) {
+    *nearest = 0;
+    try {
+        LIME_CATCH_FAULTS;
+        std::vector<TopoDS_Edge> edges;
+        edges.reserve(static_cast<size_t>(std::max(count, 0)));
+        for (int i = 0; i < count; ++i) {
+            if (indexes[i] < 0 || indexes[i] >= from->held.edges.Extent()) {
+                set_error(error, "That edge is not on this solid.");
+                return nullptr;
+            }
+            edges.push_back(TopoDS::Edge(from->held.edges(indexes[i] + 1)));
+        }
+        std::string message;
+        double volume = 0.0;
+        gp_Vec used;
+        bool elsewhere = false;
+        const TopoDS_Shape result =
+            build_move_edges(from->held.shape, edges, gp_Vec(offset[0], offset[1], offset[2]), settle != 0, used, elsewhere, volume, message);
+        placed[0] = used.X();
+        placed[1] = used.Y();
+        placed[2] = used.Z();
+        *nearest = elsewhere ? 1 : 0;
+        if (!message.empty()) {
+            set_error(error, message);
+            return nullptr;
+        }
+        return adopt(result, volume, "Open CASCADE could not move this edge.", error, from).release();
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
 /// `faces` are `count` faces of `from`. `pull` is three numbers. `neutral_face` below 0 is no face.
 /// `plane` is six numbers, origin then normal, or null. A face Open CASCADE cannot draft refuses the whole op.
 LimeShape* lime_tree_draft(

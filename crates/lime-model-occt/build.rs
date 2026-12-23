@@ -46,6 +46,7 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/kernel.cpp");
     println!("cargo:rerun-if-changed=cpp/organic_fill.inc");
     println!("cargo:rerun-if-changed=cpp/tree.cpp");
+    println!("cargo:rerun-if-changed=cpp/move_edge.cpp");
     println!("cargo:rerun-if-changed=cpp/fault.cpp");
     println!("cargo:rerun-if-changed=cpp/text.cpp");
     println!("cargo:rerun-if-changed=cpp/kernel.h");
@@ -88,6 +89,7 @@ fn main() {
         .std("c++17")
         .file("cpp/kernel.cpp")
         .file("cpp/tree.cpp")
+        .file("cpp/move_edge.cpp")
         .file("cpp/fault.cpp")
         .file("cpp/text.cpp")
         .include(&include);
