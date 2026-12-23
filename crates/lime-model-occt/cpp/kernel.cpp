@@ -9960,6 +9960,20 @@ bool others_moved(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows
 
 } // namespace
 
+std::vector<TopoDS_Face> faces_beside(const TopoDS_Shape& solid, const TopoDS_Edge& edge) {
+    ShapeOwners owners;
+    TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
+    return faces_at(owners, edge);
+}
+
+bool runs_into_a_round(const TopoDS_Shape& solid, const TopoDS_Face& face) {
+    ShapeOwners owners;
+    TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
+    return has_smooth_neighbour(owners, face, ShapeSet());
+}
+
+bool damaged_solid(const TopoDS_Shape& solid) { return sweep_damaged(solid); }
+
 TopoDS_Shape build_move_faces(
     const TopoDS_Shape& current,
     double before,

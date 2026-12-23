@@ -7,7 +7,7 @@ import { placedRoot, type PrimitiveSpec } from "./model-primitive.ts";
 import { relativePose, type Affine } from "./model-space.ts";
 import type { EditLevel } from "./model-edit.ts";
 import { partitionNumbers } from "./modeling/partition.ts";
-import { savedNodes, type BlendSurfaceOp, type BooleanKind, type Curve3D, type Curve3DSegment, type DraftNeutral, type DraftOp, type EdgeFilter, type EdgeStep, type ExtrudeOp, type FaceExtrudeOp, type FaceRef, type Fingerprint, type JoinTool, type LoftBoundary, type LoftOp, type LoftSection, type ModelOp, type ModelRoot, type ModelTree, type MoveFacesOp, type NodeId, type NurbsSurfaceOp, type PatchOp, type ProfileLoop, type ProfileSegment, type ReplaceFaceOp, type RevolveOp, type SewOp, type SheetOp, type SheetSpec, type ShellOp, type SplitFaceOp, type SurfaceBoundary, type SurfaceContinuity, type SweepMode, type SweepOp, type SweepTransition, type ThickenDirection, type ThickenOp, type TrimKeep, type TrimSplitOp, type Vec2, type Vec3 } from "./model-tree.ts";
+import { savedNodes, type BlendSurfaceOp, type BooleanKind, type Curve3D, type Curve3DSegment, type DraftNeutral, type DraftOp, type EdgeFilter, type EdgeRef, type EdgeStep, type ExtrudeOp, type FaceExtrudeOp, type FaceRef, type Fingerprint, type JoinTool, type LoftBoundary, type LoftOp, type LoftSection, type ModelOp, type ModelRoot, type ModelTree, type MoveEdgesOp, type MoveFacesOp, type NodeId, type NurbsSurfaceOp, type PatchOp, type ProfileLoop, type ProfileSegment, type ReplaceFaceOp, type RevolveOp, type SewOp, type SheetOp, type SheetSpec, type ShellOp, type SplitFaceOp, type SurfaceBoundary, type SurfaceContinuity, type SweepMode, type SweepOp, type SweepTransition, type ThickenDirection, type ThickenOp, type TrimKeep, type TrimSplitOp, type Vec2, type Vec3 } from "./model-tree.ts";
 
 // A project names its solids without loading these requests (./brep-file.ts).
 export { isBrep, solidFileName } from "./brep-file.ts";
@@ -474,6 +474,16 @@ export function moveFacesOp(faces: readonly { face: number | FaceRef; distance: 
       face: typeof row.face === "number" ? row.face : { ...row.face, mid: [...row.face.mid] },
       distance: row.distance,
     })),
+  };
+}
+
+/** DE2a. Edges moved by `offset`; `settle` takes the nearest place that works. */
+export function moveEdgesOp(edges: readonly (number | EdgeRef)[], offset: Vec3, settle = false): MoveEdgesOp {
+  return {
+    kind: "moveEdges",
+    edges: edges.map((edge) => (typeof edge === "number" ? edge : { ...edge, mid: [...edge.mid] as Vec3 })),
+    offset: [...offset],
+    ...(settle ? { settle: true as const } : {}),
   };
 }
 

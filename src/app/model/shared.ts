@@ -33,7 +33,7 @@ export const ROOT_BROKEN = "This solid's primitive builds differently in this mo
 /** Ops that name edges or faces by the solid's own numbering: they build only on a step the history built. */
 // --- P1: a face pull names faces, so a seed solid is rebuilt before the step, as a fillet is. ---
 // --- S4: Replace face and Split face name faces by index too (`face`, `faces`).
-export const NAMES_TOPOLOGY = new Set<string>(["fillet", "chamfer", "shell", "faceExtrude", "moveFaces", "draft", "transition", "patch", "blendSurface", "replaceFace", "splitFace", "nurbsSurface"]);
+export const NAMES_TOPOLOGY = new Set<string>(["fillet", "chamfer", "shell", "faceExtrude", "moveFaces", "moveEdges", "draft", "transition", "patch", "blendSurface", "replaceFace", "splitFace", "nurbsSurface"]);
 
 export const solids = new Map<string, ParsedSolid>();
 

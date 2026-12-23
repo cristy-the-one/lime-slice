@@ -117,6 +117,7 @@ type ModelOpBase =
   | GroupOp
   | FaceExtrudeOp
   | MoveFacesOp
+  | MoveEdgesOp
   | DraftOp
   | PartitionModelOp
   | TransitionOp
@@ -569,6 +570,18 @@ export interface MoveFacesOp {
   faces: FaceMove[];
 }
 
+/**
+ * DE2a (docs/plan-direct-edit.md). Edges moved by `offset`, each parallel to itself: the flat faces beside one turn about
+ * their far sides, and a round rim's wall becomes a cone. For a rim the offset is read at the edge's middle. `settle`
+ * takes the nearest place that works; the engine stores the step where it went, without `settle`.
+ */
+export interface MoveEdgesOp {
+  kind: "moveEdges";
+  edges: (number | EdgeRef)[];
+  offset: Vec3;
+  settle?: true;
+}
+
 /** A face of the solid, or a plane, that a draft leaves fixed. */
 export type DraftNeutral = number | FaceRef | { origin: Vec3; normal: Vec3 };
 
@@ -928,7 +941,7 @@ function canonical(op: ModelOp): string {
 function canonicalValue(op: ModelOp): unknown {
   // A stored reference matches a fresh index pick; an earlier step's edges match as they are.
   const index = (pick: EdgePick | FaceRef) => (typeof pick === "number" ? pick : "index" in pick ? pick.index : pick);
-  if (op.kind === "fillet" || op.kind === "chamfer") return { ...op, edges: op.edges.map(index) };
+  if (op.kind === "fillet" || op.kind === "chamfer" || op.kind === "moveEdges") return { ...op, edges: op.edges.map(index) };
   if (op.kind === "shell" && op.openFaces) return { ...op, openFaces: op.openFaces.map(index) };
   if (op.kind === "extrude" && op.upTo !== undefined) return { ...op, upTo: index(op.upTo) };
   if (op.kind === "faceExtrude") return { ...op, face: index(op.face), ...(op.upTo !== undefined ? { upTo: index(op.upTo) } : {}) };
@@ -1368,6 +1381,10 @@ export function opLabel(op: ModelOp, parts?: number): string {
       const shared = distance !== undefined && op.faces.every((row) => row.distance === distance);
       if (count <= 1 && distance !== undefined) return `${distance < 0 ? "Push" : "Pull"} face ${n(Math.abs(distance))} mm`;
       return shared ? `Move ${count} faces ${n(distance)} mm` : `Move ${count} faces`;
+    }
+    case "moveEdges": {
+      const far = n(Math.hypot(...op.offset));
+      return op.edges.length === 1 ? `Move edge ${far} mm` : `Move ${op.edges.length} edges ${far} mm`;
     }
     case "draft": {
       const walls = op.faces.length === 1 ? "1 wall" : `${op.faces.length} walls`;

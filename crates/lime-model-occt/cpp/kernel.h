@@ -984,6 +984,29 @@ TopoDS_Shape build_move_faces(
     double& volume,
     std::string& error,
     bool& slid);
+/// DE2a: `edges` moved by `offset`, each parallel to itself; every flat face beside one turns about its far side, and a
+/// round rim's wall becomes a cone (move_edge.cpp). Only the part of the offset across the edge counts. Where the part
+/// would break, `may_settle` takes the nearest place that works. `placed` is the offset used, or, when it is refused and
+/// `nearest` is set, that place.
+TopoDS_Shape build_move_edges(
+    const TopoDS_Shape& current,
+    const std::vector<TopoDS_Edge>& edges,
+    const gp_Vec& offset,
+    bool may_settle,
+    gp_Vec& placed,
+    bool& nearest,
+    double& volume,
+    std::string& error);
+/// The faces on each side of `edge`, once each: one for a seam.
+std::vector<TopoDS_Face> faces_beside(const TopoDS_Shape& solid, const TopoDS_Edge& edge);
+/// `face` runs into another face of `solid` without a corner, as into a round.
+bool runs_into_a_round(const TopoDS_Shape& solid, const TopoDS_Face& face);
+/// `solid` is open, fails the kernel's check, or crosses itself.
+bool damaged_solid(const TopoDS_Shape& solid);
+/// A flat or round face's direction out of the part, at its middle.
+bool outward_normal(const TopoDS_Face& face, gp_Dir& normal);
+/// Count one build in the call's statistics.
+void note_build();
 /// The picked faces tilted by `angle_deg`. Positive opens them toward `pull`: matter leaves that side of the
 /// neutral plane, so a box drafted about its bottom shrinks at the top. A `neutral` face, else `plane_origin`
 /// and `plane_normal`, else the plane through the lowest point of the picked faces along `pull`, normal `pull`.

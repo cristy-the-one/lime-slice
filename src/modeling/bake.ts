@@ -15,13 +15,14 @@ import { bendingPathSweep, pathBends, pipeCapOptions, sweepSections, type SweepS
 import { throughLength, SCREWS } from "../model-hole.ts";
 import { gearOf, rootSpec } from "../model-primitive.ts";
 import { gearRefusal } from "../model-gear.ts";
-import { blendSurfaceOp, draftOp, extrudeOp, faceExtrudeOp, loftOp, moveFacesOp, nurbsSurfaceOp, patchOp, replaceFaceOp, revolveOp, sewOp, sheetOp, shellOp, splitFaceOp, stepEdges, sweepOp, thickenOp, trimSplitOp, type ProfileShape } from "../model-request.ts";
+import { blendSurfaceOp, draftOp, extrudeOp, faceExtrudeOp, loftOp, moveEdgesOp, moveFacesOp, nurbsSurfaceOp, patchOp, replaceFaceOp, revolveOp, sewOp, sheetOp, shellOp, splitFaceOp, stepEdges, sweepOp, thickenOp, trimSplitOp, type ProfileShape } from "../model-request.ts";
 import { applyRefinements, surfaceRefusal } from "./nurbs-eval.ts";
 import { turnDir, type Affine } from "../model-space.ts";
 import { toSolidOp } from "../model-solid-op.ts";
 import { formatMm } from "../model-plane.ts";
 import { transitionAngleLimit, transitionBuild, transitionFloorMm, TRANSITION_MAX_DEG, TRANSITION_SIZE_MM } from "../model-transition.ts";
 import type { BeltSettings } from "../belt.ts";
+import { isEdgeStep } from "../model-tree.ts";
 import type { Curve3D, Curve3DSegment, DraftNeutral, EdgePick, FilletContinuity, LoftBoundary, LoftSection, ModelOp, ProfileLoop, ProfileSegment, SheetSpec, SurfaceBoundary, SurfaceContinuity, SweepMode, SweepTransition, ThickenDirection, TrimKeep, Vec2, Vec3 } from "../model-tree.ts";
 import { drillDown, isGlobalFrame, planePoint, readNamedPlane, type Workplane } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
@@ -79,7 +80,7 @@ export function onFaceIndex(filter: Record<string, unknown>, ctx: BakeContext): 
 /** Indexes from a list, or from the same filter `edges_find` uses. */
 export function resolveEdges(spec: Record<string, unknown>, ctx: BakeContext): EdgePick[] | { reason: string } {
   const raw = spec.edges;
-  const empty = spec.kind === "chamfer" ? "Pick an edge to chamfer." : spec.kind === "transition" ? "Pick an edge for the print transition." : "Pick an edge to fillet.";
+  const empty = spec.kind === "chamfer" ? "Pick an edge to chamfer." : spec.kind === "transition" ? "Pick an edge for the print transition." : spec.kind === "moveEdges" ? "Pick an edge to move." : "Pick an edge to fillet.";
   if (raw && typeof raw === "object" && "fromNode" in raw) {
     const { fromNode, filter } = raw as { fromNode?: unknown; filter?: unknown };
     const node = ctx.nodeOf(fromNode);
@@ -912,6 +913,15 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
       rows.push({ face, distance: row.distance });
     }
     const made = moveFacesOp(rows);
+    return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
+  }
+  if (kind === "moveEdges") {
+    const picked = resolveEdges(spec, ctx);
+    if ("reason" in picked) return picked;
+    if (picked.some(isEdgeStep)) return { reason: "An edge move needs its edges picked one by one, by index or select." };
+    const offset = vec3Of(spec.offset);
+    if (!offset || Math.hypot(...offset) === 0) return { reason: "An edge move needs an offset [x, y, z] in millimetres, not all 0." };
+    const made = moveEdgesOp(picked as number[], offset, spec.settle === true);
     return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
   }
   if (kind === "draft") {

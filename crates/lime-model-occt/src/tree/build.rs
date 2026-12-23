@@ -17,6 +17,7 @@ use super::ffi::{
     lime_tree_hole,
     lime_tree_join,
     lime_tree_loft,
+    lime_tree_move_edges,
     lime_tree_move_faces,
     lime_tree_revolve,
     lime_tree_scale,
@@ -72,6 +73,8 @@ pub(super) struct BuildFail {
     pub(super) message: String,
     pub(super) max_mm: Option<f64>,
     pub(super) failed_step: Option<u32>,
+    /// DE2a: where an edge move could go instead, in the solid's frame.
+    pub(super) nearest: Option<[f64; 3]>,
 }
 
 impl BuildFail {
@@ -80,6 +83,7 @@ impl BuildFail {
             message: message.into(),
             max_mm: None,
             failed_step: None,
+            nearest: None,
         }
     }
 }
@@ -136,6 +140,7 @@ pub(super) fn build(
     let mut pins = None;
     let mut joined = None;
     let mut stored: Option<Op> = None;
+    let mut report = None;
     let kept = match &op {
         Op::Join {
             op: which,
@@ -398,6 +403,7 @@ pub(super) fn build(
                     message,
                     max_mm: probe.then_some(max_mm),
                     failed_step: None,
+                    nearest: None,
                 }),
             };
         }
@@ -437,6 +443,7 @@ pub(super) fn build(
                     message,
                     max_mm: probe.then_some(max_mm),
                     failed_step: None,
+                    nearest: None,
                 }),
             };
         }
@@ -688,6 +695,40 @@ pub(super) fn build(
                 )
             })
         }
+        Op::MoveEdges { edges, offset, settle } => {
+            let mut placed = [0.0; 3];
+            let mut nearest: c_int = 0;
+            let built = Shape::made(|error| unsafe {
+                lime_tree_move_edges(
+                    from.raw(),
+                    picks.as_ptr(),
+                    picks.len() as c_int,
+                    offset.as_ptr(),
+                    c_int::from(*settle),
+                    placed.as_mut_ptr(),
+                    &mut nearest,
+                    error,
+                )
+            });
+            // What a search or a turned frame leaves past the ninth decimal is not a place.
+            let placed = placed.map(|value| (value * 1e9).round() / 1e9 + 0.0);
+            let short = (0..3).map(|i| (offset[i] - placed[i]).powi(2)).sum::<f64>().sqrt();
+            if built.is_ok() && *settle {
+                report = (short > 1e-6).then(|| ("settled", json!({ "offset": placed, "shortMm": short })));
+                stored = Some(Op::MoveEdges {
+                    edges: edges.clone(),
+                    offset: placed,
+                    settle: false,
+                });
+            }
+            if let Err(message) = built {
+                return Err(BuildFail {
+                    nearest: (nearest != 0).then_some(placed),
+                    ..BuildFail::plain(message)
+                });
+            }
+            built
+        }
         Op::Draft {
             angle_deg,
             pull,
@@ -805,7 +846,7 @@ pub(super) fn build(
             joined,
             skipped: 0,
             sides: Vec::new(),
-            report: None,
+            report,
         }),
         Err(message) => Err(BuildFail::plain(message)),
     }

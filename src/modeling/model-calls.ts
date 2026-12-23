@@ -7,7 +7,7 @@
 import { decodeSolid, shownFingerprint, shownVolumeMm3 } from "../model-reply.ts";
 import { isPrimitiveKind, type PrimitiveSpec } from "../model-primitive.ts";
 import { boxGap, cutToolVolume, disjointBoolean, primitiveBox, probeFromBody, probeNote, turnedAxis, type ProbedTool } from "../model-feasibility.ts";
-import { applyPose, IDENTITY_POSE, isIdentity, turnDir, type Affine } from "../model-space.ts";
+import { applyPose, IDENTITY_POSE, isIdentity, poseScale, turnDir, turnOffset, type Affine } from "../model-space.ts";
 import { closeCracks } from "../mesh-check.ts";
 import { eulerOrient } from "../mesh-place.ts";
 import { posedContext } from "../model-features.ts";
@@ -324,7 +324,7 @@ function posedBox(box: { min: readonly number[]; max: readonly number[] }, pose:
  * it does not (the reply body). A shell too thick says so in `tooThick`, for a caller that looks for the wall that fits.
  * `composite` refuses a cut that splits a piece off, as a pattern's step must not.
  */
-export function probeVerdict(op: ModelOp, reply: Record<string, unknown>, pose: Affine, composite = false): { ok: true; text: string; firstFaces?: { edge: number; face: number; normal: number[] }[] } | { ok: false; body: Record<string, unknown>; tooThick?: string } {
+export function probeVerdict(op: ModelOp, reply: Record<string, unknown>, pose: Affine, composite = false): { ok: true; text: string; firstFaces?: { edge: number; face: number; normal: number[] }[]; settled?: Settled } | { ok: false; body: Record<string, unknown>; tooThick?: string } {
   const tool = (op.kind === "join" ? "boolean" : op.kind) as ProbedTool;
   const view = probeFromBody(reply, op.kind === "group" ? op.steps.length : undefined);
   const note = probeNote(tool, view);
@@ -332,7 +332,9 @@ export function probeVerdict(op: ModelOp, reply: Record<string, unknown>, pose: 
   const failedStep = view?.phase === "done" && view.ok === false && view.failedStep != null ? { failedStep: view.failedStep } : {};
   if (!note || note.bad) {
     const tooThick = op.kind === "shell" && note?.bad && /too thick/.test(note.text) ? { tooThick: note.text } : {};
-    return { ok: false, body: { ok: false, reason: note?.text ?? "This does not fit.", ...(typeof reply.maxMm === "number" ? { maxMm: reply.maxMm } : {}), ...failedStep }, ...tooThick };
+    const nearest = offsetIn(reply.nearest, pose);
+    const place = nearest ? ` The nearest offset that works is [${nearest.join(", ")}]; settle: true goes there.` : "";
+    return { ok: false, body: { ok: false, reason: `${note?.text ?? "This does not fit."}${place}`, ...(typeof reply.maxMm === "number" ? { maxMm: reply.maxMm } : {}), ...(nearest ? { nearest } : {}), ...failedStep }, ...tooThick };
   }
   // A pattern in one boolean is judged as that boolean: what it adds must join the part, and what it cuts must not
   // sever a piece, as each copy of a pattern is judged.
@@ -349,19 +351,40 @@ export function probeVerdict(op: ModelOp, reply: Record<string, unknown>, pose: 
     const where = pieceReport(reply, (p) => applyPose(pose, p));
     return { ok: false, body: { ok: false, reason: splitReason(where), ...(where ? { where } : {}) } };
   }
+  const settled = settledPlace(reply, pose);
+  if (settled) return { ok: true, text: `The part would break there, so the edge settles ${settled.shortMm} mm short.`, settled };
   const sides = chamferSides(reply.firstFaces, pose);
   if (sides) return { ok: true, text: `${note.text} ${sides.text}`, firstFaces: sides.rows };
   return { ok: true, text: note.text };
 }
 
+/** Where an edge move went when the place asked for would break the part, in the frame the offset was typed in. */
+export interface Settled {
+  offset: number[];
+  shortMm: number;
+}
+
+const clean = (value: number) => Math.round(value * 1e4) / 1e4 + 0;
+
+/** An offset the engine answers in the solid's frame, in the frame ops are typed in. */
+function offsetIn(offset: unknown, pose: Affine): number[] | null {
+  return Array.isArray(offset) ? turnOffset(pose, offset as number[]).map(clean) : null;
+}
+
+export function settledPlace(reply: Record<string, unknown>, pose: Affine): Settled | null {
+  const { offset, shortMm } = (reply.settled ?? {}) as { offset?: unknown; shortMm?: unknown };
+  const place = offsetIn(offset, pose);
+  return place && typeof shortMm === "number" ? { offset: place, shortMm: clean(shortMm * poseScale(pose)) } : null;
+}
+
 /**
  * The op an applied step stores: a blend as the kernel echoes it (each picked edge as a reference with its signature,
  * so a replay after an edit above, or a variable that moves the part, finds the same edge rather than whatever has
- * its old index), and a transition the kernel found all lips as one.
+ * its old index), an edge move where it settled, and a transition the kernel found all lips as one.
  */
 export function storedOp(op: ModelOp, reply: Record<string, unknown>): ModelOp {
   const echo = reply.op && typeof reply.op === "object" ? reply.op as ModelOp : null;
-  const blended = (op.kind === "fillet" || op.kind === "chamfer") && echo?.kind === op.kind ? { ...echo, ...(op.exprs ? { exprs: op.exprs } : {}) } : op;
+  const blended = (op.kind === "fillet" || op.kind === "chamfer" || op.kind === "moveEdges") && echo?.kind === op.kind ? { ...echo, ...(op.exprs ? { exprs: op.exprs } : {}) } : op;
   // --- Print transitions, step 4: a step the kernel found all lips is stored as one, as the app stores the echo.
   return op.kind === "transition" && echo?.kind === "transition" && echo.case && !op.case ? { ...op, case: echo.case } : blended;
 }
@@ -385,7 +408,7 @@ export function stepGuard(op: ModelOp, prior: SolidView | null, after: SolidView
 export function appliedReply(node: number, baked: { op: ModelOp; typed: Record<string, unknown> }, reply: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
   // --- I19–I20: what a combined group or an extrude of cells did, as the kernel counted it.
   const counted = { ...(reply.cells ? { cells: reply.cells } : {}), ...(reply.combined ? { combined: reply.combined } : {}) };
-  return { ok: true, node: nodeHandle(node), ...extra, stored: compactEcho(cleanOp(baked.op as unknown as Record<string, unknown>)), typed: compactEcho(cleanOp(baked.typed)), ...turnEcho(baked.typed), ...toolEcho(baked.typed), ...planeAxesEcho(baked.typed), ...counted };
+  return { ok: true, node: nodeHandle(node), ...extra, stored: compactEcho(cleanOp((baked.op.kind === "moveEdges" ? storedOp(baked.op, reply) : baked.op) as unknown as Record<string, unknown>)), typed: compactEcho(cleanOp(baked.typed)), ...turnEcho(baked.typed), ...toolEcho(baked.typed), ...planeAxesEcho(baked.typed), ...counted };
 }
 
 /**

@@ -23,7 +23,7 @@ import { bakeCells, isCellArray, runCombined, runComposite, runsAsComposite, sto
 import { cleanOp, expand, featureCopies, isComposite, MAX_PIECES, primitiveFrom, TOUCH_TRIM, type Piece } from "../modeling/compose.ts";
 import { surfaceAt } from "../modeling/inspect.ts";
 import { exactFrom } from "../model-reply.ts";
-import { appliedReply, boundsOf, describeReply, disjointRefusal, edgesReply, engineToolOp, facesReply, withEngineToolMm, nodeHandle, parseNode, partExpandContext, probeEcho, probeVerdict, solidSections, solidView, stepGuard, storedOp, typedPlaneOf, typedPointIn, type SolidView } from "../modeling/model-calls.ts";
+import { appliedReply, boundsOf, describeReply, disjointRefusal, edgesReply, engineToolOp, facesReply, withEngineToolMm, nodeHandle, parseNode, partExpandContext, probeEcho, probeVerdict, settledPlace, solidSections, solidView, stepGuard, storedOp, typedPlaneOf, typedPointIn, type SolidView } from "../modeling/model-calls.ts";
 import { clampPieces } from "../modeling/partition.ts";
 import { checkReply, historyReply, keptSide, labelBox, measureReply, splitCheck, splitKeep, type StepGroup } from "../modeling/part-reads.ts";
 import { assembledBox, frameWhere, placeOnPlate, placedBounds, type PlatePlace } from "../modeling/placing.ts";
@@ -813,7 +813,7 @@ export class AppRecipeCalls {
     if (typeof reply.error === "string" && reply.error) return answer({ ok: false, reason: plainModelError(reply.error, op.kind) });
     const verdict = probeVerdict(op, reply, this.typed(p), composite);
     if (verdict.ok === false) return answer(verdict.body);
-    return answer({ ok: true, reason: verdict.text, ...(verdict.firstFaces ? { firstFaces: verdict.firstFaces } : {}) });
+    return answer({ ok: true, reason: verdict.text, ...(verdict.firstFaces ? { firstFaces: verdict.firstFaces } : {}), ...(verdict.settled ? { settled: verdict.settled } : {}) });
   }
 
   /** The kernel cuts a copy: every piece's volume and box in model space. The solid does not change. */
@@ -916,7 +916,8 @@ export class AppRecipeCalls {
     }
     const other = otherKey ? this.keepOtherHalf(p, otherKey, applied.other, node) : undefined;
     const kept = baked.op.kind === "split" ? (keep === "both" ? "both" : keptSide(prior?.bounds, baked.op)) : undefined;
-    return appliedReply(node, baked, applied, { ...(other ? { other } : {}), ...(kept ? { kept } : {}), ...(toolLeftPlate ? { toolLeftPlate } : {}) });
+    const settled = settledPlace(applied, this.typed(p));
+    return appliedReply(node, baked, applied, { ...(settled ? { settled } : {}), ...(other ? { other } : {}), ...(kept ? { kept } : {}), ...(toolLeftPlate ? { toolLeftPlate } : {}) });
   }
 
   private pieceKey(p: RunPart, node: NodeId, piece: number | "half" | "pins"): string {

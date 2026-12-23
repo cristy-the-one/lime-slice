@@ -257,6 +257,7 @@ async function probeBaked(this: Session, obj: PlateObject, tree: ModelTree, at: 
   }
   obj.probes.set(probeKey(String(at), baked.op), true);
   if (verdict.firstFaces) return answer({ ok: true, reason: verdict.text, firstFaces: verdict.firstFaces });
+  if (verdict.settled) return answer({ ok: true, reason: verdict.text, settled: verdict.settled });
   // --- Text milestone 5: what the letters are, from the engine's own report and layout.
   if (baked.op.kind === "lettering") {
     const built = (reply.text ?? {}) as Record<string, unknown>;

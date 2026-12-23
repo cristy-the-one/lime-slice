@@ -857,6 +857,19 @@ const faceOps = [
       label,
     },
   },
+  // --- DE2a: moveEdges, beside the faces it turns.
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind", "edges", "offset"],
+    properties: {
+      kind: { const: "moveEdges" },
+      edges: edgeList,
+      offset: { ...vec3, description: "How far each edge moves, mm; only the part across the edge counts. A round rim reads it at the edge's middle." },
+      settle: { type: "boolean", description: "Where the part would break there, go to the nearest place that works. Default false: refused, naming that place." },
+      label,
+    },
+  },
 ];
 (op.oneOf as unknown[]).splice(5 + sketchOps.length, 0, ...faceOps);
 const draftOp = {
@@ -1361,6 +1374,7 @@ export const OP_SUMMARY: Record<string, string> = {
   shell: "shell {thickness, openFaces}: hollow the solid, a box or a case.",
   faceExtrude: "faceExtrude {face, distance}: a prism on a face.",
   moveFaces: "moveFaces {faces:[{face, distance}]}: push or pull faces.",
+  moveEdges: "moveEdges {edges, offset, settle}: move an edge; the faces beside it tilt.",
   draft: "draft {faces, angleDeg, pull, neutral}: tilt walls so the part releases. Positive opens them toward pull.",
   sheet: "sheet {mode:extrude|revolve|loft|planar, curves, dir, distance, axisOrigin, angleDeg}: build or add an open surface sheet.",
   sew: "sew {tolerance, capPlanar, makeSolid}: sew open sheets into a shell or watertight solid.",

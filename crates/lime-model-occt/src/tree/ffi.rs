@@ -509,6 +509,16 @@ extern "C" {
         count: c_int,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
+    pub(super) fn lime_tree_move_edges(
+        from: *const RawShape,
+        indexes: *const c_int,
+        count: c_int,
+        offset: *const f64,
+        settle: c_int,
+        placed: *mut f64,
+        nearest: *mut c_int,
+        error: *mut *mut c_char,
+    ) -> *mut RawShape;
     pub(super) fn lime_tree_draft(
         from: *const RawShape,
         faces: *const c_int,
