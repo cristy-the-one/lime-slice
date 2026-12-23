@@ -85,6 +85,8 @@
 #include <GeomFill_SimpleBound.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <Geom_CylindricalSurface.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <GeomAdaptor_Surface.hxx>
 #include <Geom2d_BezierCurve.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
 #include <GC_MakeSegment2d.hxx>
@@ -143,6 +145,8 @@
 #include <BRepFeat_MakePrism.hxx>
 #include <BRepOffset_MakeOffset.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_Modification.hxx>
+#include <BRepTools_Modifier.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <BOPAlgo_ArgumentAnalyzer.hxx>
@@ -9569,12 +9573,402 @@ TopoDS_Shape build_face_extrude(
     }
 }
 
+// --- DE1 (docs/plan-direct-edit.md): a face moved beside a rounded edge. ---
+// `BRepOffset_MakeOffset` carries a face's distance over every smooth edge: to the round beside it, and from there to
+// every face that runs smoothly into the round. So a face with a smooth neighbour is not offset. It slides along its
+// normal with its rounds, at the radius they have, and the walls beside them grow or shrink.
+
+namespace {
+
+/// Whether a solid is open, fails the kernel's check, or crosses itself (below, with the sweeps).
+bool sweep_damaged(const TopoDS_Shape& solid);
+
+const char* kRoundStays =
+    "This face runs into a round that cannot travel with it here. Change the round in its own step, or hold Alt to add or "
+    "cut straight material.";
+
+using ShapeSet = NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>;
+using ShapeOwners = NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>;
+
+/// The faces on each side of `edge`, once each: one for a seam.
+std::vector<TopoDS_Face> faces_at(const ShapeOwners& owners, const TopoDS_Edge& edge) {
+    std::vector<TopoDS_Face> out;
+    const NCollection_List<TopoDS_Shape>* rows = owners.Seek(edge);
+    if (rows == nullptr) {
+        return out;
+    }
+    for (const TopoDS_Shape& row : *rows) {
+        const TopoDS_Face face = TopoDS::Face(row);
+        if (std::none_of(out.begin(), out.end(), [&face](const TopoDS_Face& have) { return face.IsSame(have); })) {
+            out.push_back(face);
+        }
+    }
+    return out;
+}
+
+/// The two faces of `edge` run into each other without a corner. Measured, as an imported STEP does not say.
+bool smooth_edge(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b) {
+    if (BRep_Tool::Degenerated(edge)) {
+        return false;
+    }
+    try {
+        return ChFi3d::DefineConnectType(edge, a, b, 1.0e-4, false) == ChFiDS_Tangential;
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+/// `face` lies on a surface that a slide along `by` leaves where it is: a flat face along it, a cylinder about it, or a
+/// profile extruded along it. `shift` is how far the surface's own parameters move.
+bool slides_along(const TopoDS_Face& face, const gp_Vec& by, gp_Vec2d& shift) {
+    shift = gp_Vec2d(0.0, 0.0);
+    try {
+        TopLoc_Location at;
+        const occ::handle<Geom_Surface> surface = BRep_Tool::Surface(face, at);
+        if (surface.IsNull() || surface->IsKind(STANDARD_TYPE(Geom_RectangularTrimmedSurface))) {
+            return false;
+        }
+        const GeomAdaptor_Surface form(surface);
+        const gp_Vec own = by.Transformed(at.Transformation().Inverted());
+        // How far a point would leave the surface by the end of the slide.
+        const auto along = [&](const gp_Dir& axis) { return own.Crossed(gp_Vec(axis)).Magnitude() <= kTinyMm; };
+        switch (form.GetType()) {
+            case GeomAbs_Plane:
+                return std::abs(own.Dot(gp_Vec(form.Plane().Axis().Direction()))) <= kTinyMm;
+            case GeomAbs_Cylinder: {
+                const gp_Dir axis = form.Cylinder().Axis().Direction();
+                shift.SetY(own.Dot(gp_Vec(axis)));
+                return along(axis);
+            }
+            case GeomAbs_SurfaceOfExtrusion: {
+                const gp_Dir axis = form.Direction();
+                shift.SetY(own.Dot(gp_Vec(axis)));
+                return along(axis);
+            }
+            default:
+                return false;
+        }
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+/// Faces that move together by one vector, and what follows them.
+struct Slide {
+    gp_Vec by;
+    ShapeSet faces;
+    ShapeSet edges;
+    ShapeSet points;
+    /// The walls' own edges that end on a moved point: straight, along the slide.
+    ShapeSet stretched;
+};
+
+/// The slide as Open CASCADE's modifier asks for it. No face, edge, or corner is made or lost.
+class SlideFaces : public BRepTools_Modification {
+public:
+    explicit SlideFaces(const Slide& slide) : slide_(slide) {}
+
+    bool NewSurface(const TopoDS_Face& face, occ::handle<Geom_Surface>& surface, TopLoc_Location& at, double& tolerance,
+        bool& reverse_wires, bool& reverse_face) override {
+        if (!slide_.faces.Contains(face)) {
+            return false;
+        }
+        surface = moved(BRep_Tool::Surface(face, at), at);
+        at = TopLoc_Location();
+        tolerance = BRep_Tool::Tolerance(face);
+        reverse_wires = false;
+        reverse_face = false;
+        return true;
+    }
+
+    bool NewCurve(const TopoDS_Edge& edge, occ::handle<Geom_Curve>& curve, TopLoc_Location& at, double& tolerance) override {
+        if (!slide_.edges.Contains(edge)) {
+            return false;
+        }
+        tolerance = BRep_Tool::Tolerance(edge);
+        double first = 0.0;
+        double last = 0.0;
+        curve = BRep_Tool::Curve(edge, at, first, last);
+        // A pole of a ball or a cone has no curve in space.
+        if (!curve.IsNull()) {
+            curve = moved(curve, at);
+        }
+        at = TopLoc_Location();
+        return true;
+    }
+
+    bool NewPoint(const TopoDS_Vertex& vertex, gp_Pnt& point, double& tolerance) override {
+        if (!slide_.points.Contains(vertex)) {
+            return false;
+        }
+        point = BRep_Tool::Pnt(vertex).Translated(slide_.by);
+        tolerance = BRep_Tool::Tolerance(vertex);
+        return true;
+    }
+
+    bool NewCurve2d(const TopoDS_Edge& edge, const TopoDS_Face& face, const TopoDS_Edge&, const TopoDS_Face&,
+        occ::handle<Geom2d_Curve>& curve, double& tolerance) override {
+        if (!slide_.edges.Contains(edge) || face_is_plane(face)) {
+            return false;
+        }
+        double first = 0.0;
+        double last = 0.0;
+        curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+        if (curve.IsNull()) {
+            return false;
+        }
+        tolerance = BRep_Tool::Tolerance(edge);
+        gp_Vec2d shift(0.0, 0.0);
+        // A moved face takes its outline along. On a wall the outline moves over the surface.
+        if (!slide_.faces.Contains(face)) {
+            slides_along(face, slide_.by, shift);
+        }
+        curve = occ::down_cast<Geom2d_Curve>(curve->Translated(shift));
+        return true;
+    }
+
+    bool NewParameter(const TopoDS_Vertex& vertex, const TopoDS_Edge& edge, double& parameter, double& tolerance) override {
+        if (!slide_.stretched.Contains(edge) || !slide_.points.Contains(vertex)) {
+            return false;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        parameter = BRep_Tool::Parameter(vertex, edge) + slide_.by.Dot(gp_Vec(curve.Line().Direction()));
+        tolerance = BRep_Tool::Tolerance(vertex);
+        return true;
+    }
+
+    GeomAbs_Shape Continuity(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b, const TopoDS_Edge&,
+        const TopoDS_Face&, const TopoDS_Face&) override {
+        return BRep_Tool::Continuity(edge, a, b);
+    }
+
+private:
+    template <typename Geometry>
+    occ::handle<Geometry> moved(const occ::handle<Geometry>& geometry, const TopLoc_Location& at) const {
+        gp_Trsf by;
+        by.SetTranslation(slide_.by);
+        return occ::down_cast<Geometry>(geometry->Transformed(by * at.Transformation()));
+    }
+
+    const Slide& slide_;
+};
+
+/// Collect what slides with `face`: the rounds that run smoothly into it, up to walls along the slide. False when
+/// something beside them is neither.
+bool collect_slide(const ShapeOwners& owners, const TopoDS_Face& face, const gp_Vec& by, Slide& slide) {
+    slide.by = by;
+    slide.faces.Add(face);
+    std::vector<TopoDS_Face> queue{face};
+    bool walls = false;
+    while (!queue.empty()) {
+        const TopoDS_Face at = queue.back();
+        queue.pop_back();
+        for (TopExp_Explorer exp(at, TopAbs_EDGE); exp.More(); exp.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+            slide.edges.Add(edge);
+            for (const TopoDS_Face& beside : faces_at(owners, edge)) {
+                if (slide.faces.Contains(beside)) {
+                    continue;
+                }
+                gp_Vec2d shift;
+                if (slides_along(beside, by, shift)) {
+                    walls = true;
+                    continue;
+                }
+                // A flat face that is no wall would have to break away from this one, and a sharp corner is no round.
+                if (face_is_plane(beside) || !smooth_edge(edge, at, beside)) {
+                    return false;
+                }
+                slide.faces.Add(beside);
+                queue.push_back(beside);
+            }
+        }
+    }
+    if (!walls) {
+        return false;
+    }
+    for (const TopoDS_Shape& moving : slide.faces) {
+        for (TopExp_Explorer exp(moving, TopAbs_VERTEX); exp.More(); exp.Next()) {
+            slide.points.Add(exp.Current());
+        }
+    }
+    // The walls' edges that end on what moves: they have to run along the slide, and keep some length.
+    for (int i = 1; i <= owners.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(owners.FindKey(i));
+        if (slide.edges.Contains(edge)) {
+            continue;
+        }
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        const bool one = !first.IsNull() && slide.points.Contains(first);
+        const bool two = !last.IsNull() && slide.points.Contains(last);
+        if (!one && !two) {
+            continue;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        if (one == two || curve.GetType() != GeomAbs_Line) {
+            return false;
+        }
+        const gp_Vec along(curve.Line().Direction());
+        if (by.Crossed(along).Magnitude() > kTinyMm) {
+            return false;
+        }
+        const double step = by.Dot(along);
+        const double from = curve.FirstParameter() + (one ? step : 0.0);
+        const double to = curve.LastParameter() + (two ? step : 0.0);
+        if (!(to - from > kFaceOverlapMm)) {
+            return false;
+        }
+        slide.stretched.Add(edge);
+    }
+    return true;
+}
+
+/// A face with a smooth neighbour that is not picked with it.
+bool has_smooth_neighbour(const ShapeOwners& owners, const TopoDS_Face& face, const ShapeSet& picked) {
+    for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More(); exp.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+        for (const TopoDS_Face& beside : faces_at(owners, edge)) {
+            if (!beside.IsSame(face) && !picked.Contains(beside) && smooth_edge(edge, face, beside)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// A boolean leaves a flat side in pieces, with seams a slide cannot cross. One solid with those pieces joined, and `rows`
+/// following their faces onto it. False when there is nothing to join.
+bool join_flat_pieces(TopoDS_Shape& solid, std::vector<FaceOffset>& rows) {
+    Handle(BRepTools_History) history = new BRepTools_History();
+    const TopoDS_Shape joined = as_solid(merge_same_domain(solid, &history));
+    if (count_of(joined, TopAbs_FACE) >= count_of(solid, TopAbs_FACE)) {
+        return false;
+    }
+    std::vector<FaceOffset> followed = rows;
+    for (FaceOffset& row : followed) {
+        const NCollection_List<TopoDS_Shape>& now = history->Modified(row.face);
+        if (now.Extent() > 1 || history->IsRemoved(row.face)) {
+            return false;
+        }
+        if (now.Extent() == 1) {
+            row.face = TopoDS::Face(now.First());
+        }
+    }
+    solid = joined;
+    rows = followed;
+    return true;
+}
+
+/// Slide each face that has a round beside it, and leave the other rows for the offset. `rows` follow their faces onto
+/// the new solid. False with a reason when a round cannot travel.
+bool slide_beside_rounds(TopoDS_Shape& solid, std::vector<FaceOffset>& rows, std::string& error) {
+    bool joined = false;
+    for (size_t i = 0; i < rows.size();) {
+        ShapeOwners owners;
+        TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
+        ShapeSet picked;
+        for (const FaceOffset& row : rows) {
+            picked.Add(row.face);
+        }
+        if (!has_smooth_neighbour(owners, rows[i].face, picked)) {
+            ++i;
+            continue;
+        }
+        gp_Dir normal;
+        Slide slide;
+        if (!face_is_plane(rows[i].face) || !lime_occt::outward_normal(rows[i].face, normal)) {
+            error = kRoundStays;
+            return false;
+        }
+        if (!collect_slide(owners, rows[i].face, gp_Vec(normal) * rows[i].distance, slide)) {
+            if (!joined && join_flat_pieces(solid, rows)) {
+                joined = true;
+                continue;
+            }
+            error = kRoundStays;
+            return false;
+        }
+        BRepTools_Modifier modifier(solid);
+        const occ::handle<SlideFaces> change = new SlideFaces(slide);
+        modifier.Perform(change);
+        if (!modifier.IsDone()) {
+            error = kRoundStays;
+            return false;
+        }
+        const TopoDS_Shape out = as_solid(modifier.ModifiedShape(solid));
+        const bool grew = volume_of(out) > volume_of(solid);
+        if (grew != (rows[i].distance > 0.0) || sweep_damaged(out)) {
+            error = kCannotMove;
+            return false;
+        }
+        for (FaceOffset& row : rows) {
+            row.face = TopoDS::Face(modifier.ModifiedShape(row.face));
+        }
+        rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(i));
+        solid = out;
+    }
+    return true;
+}
+
+const char* kOthersMove = "This pull would move faces you did not pick, so nothing was changed.";
+
+/// The offset moved something it was not asked to: a flat or round face of `out` lies on no surface `solid` had, nor on
+/// one a picked face went to. Freeform faces are not compared.
+bool others_moved(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows, const TopoDS_Shape& out) {
+    constexpr double kSame = 1.0e-5;
+    struct Flat { gp_Pln plane; double by; };
+    struct Round { gp_Cylinder cylinder; double by; };
+    std::vector<Flat> flats;
+    std::vector<Round> rounds;
+    for (TopExp_Explorer exp(solid, TopAbs_FACE); exp.More(); exp.Next()) {
+        const TopoDS_Face face = TopoDS::Face(exp.Current());
+        double by = 0.0;
+        for (const FaceOffset& row : rows) {
+            by = face.IsSame(row.face) ? row.distance : by;
+        }
+        const BRepAdaptor_Surface form(face);
+        if (form.GetType() == GeomAbs_Plane) {
+            flats.push_back({form.Plane(), std::abs(by)});
+        } else if (form.GetType() == GeomAbs_Cylinder) {
+            rounds.push_back({form.Cylinder(), std::abs(by)});
+        }
+    }
+    const auto matches = [kSame](double value, double wanted) { return std::abs(value - wanted) <= kSame; };
+    for (TopExp_Explorer exp(out, TopAbs_FACE); exp.More(); exp.Next()) {
+        const BRepAdaptor_Surface form(TopoDS::Face(exp.Current()));
+        if (form.GetType() == GeomAbs_Plane) {
+            const gp_Pln plane = form.Plane();
+            if (std::none_of(flats.begin(), flats.end(), [&](const Flat& flat) {
+                    return plane.Axis().IsParallel(flat.plane.Axis(), 1.0e-7) && matches(flat.plane.Distance(plane.Location()), flat.by);
+                })) {
+                return true;
+            }
+        } else if (form.GetType() == GeomAbs_Cylinder) {
+            const gp_Cylinder cylinder = form.Cylinder();
+            if (std::none_of(rounds.begin(), rounds.end(), [&](const Round& round) {
+                    return cylinder.Axis().IsCoaxial(round.cylinder.Axis(), 1.0e-7, kSame)
+                        && matches(std::abs(cylinder.Radius() - round.cylinder.Radius()), round.by);
+                })) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 TopoDS_Shape build_move_faces(
     const TopoDS_Shape& current,
     double before,
-    const std::vector<FaceOffset>& faces,
+    const std::vector<FaceOffset>& picked,
     double& volume,
-    std::string& error) {
+    std::string& error,
+    bool& slid) {
+    std::vector<FaceOffset> faces = picked;
+    slid = false;
     if (faces.empty()) {
         error = "Pick a face to move.";
         return {};
@@ -9603,10 +9997,25 @@ TopoDS_Shape build_move_faces(
             return {};
         }
     }
-    const TopoDS_Shape solid = as_solid(current);
+    TopoDS_Shape solid = as_solid(current);
     const bool only = count_of(solid, TopAbs_FACE) == 1;
     const std::string failed = whole ? closed_failed(faces[0].distance, only) : std::string(kCannotMove);
     note_build();
+    if (!whole) {
+        try {
+            if (!slide_beside_rounds(solid, faces, error)) {
+                return {};
+            }
+        } catch (const Standard_Failure&) {
+            error = kRoundStays;
+            return {};
+        }
+        slid = faces.size() < picked.size();
+        if (faces.empty()) {
+            volume = volume_of(solid);
+            return solid;
+        }
+    }
     TopoDS_Shape out;
     try {
         // Offset 0 on every face, then the moved ones. Intersection joins let the neighbours extend or trim.
@@ -9620,6 +10029,9 @@ TopoDS_Shape build_move_faces(
             out = as_solid(maker.Shape());
             if (!BRepCheck_Analyzer(out).IsValid()) {
                 out.Nullify();
+            } else if (!whole && others_moved(solid, faces, out)) {
+                error = kOthersMove;
+                return {};
             }
         }
     } catch (const Standard_Failure&) {

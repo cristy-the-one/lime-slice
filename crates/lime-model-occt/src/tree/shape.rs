@@ -14,6 +14,7 @@ use super::ffi::{
     lime_tree_editable,
     lime_tree_exact_volume,
     lime_tree_fingerprint,
+    lime_tree_slid,
     lime_tree_free,
     lime_tree_mesh_free,
     lime_tree_mesh_order,
@@ -216,6 +217,11 @@ impl Shape {
         // SAFETY: `self` is held for this call. The kernel returns a JSON string.
         let text = unsafe { lime_tree_test_volume_paths(self.raw()) };
         take_text(text).unwrap_or_else(|| "{\"error\":\"volume paths failed\"}".into())
+    }
+
+    /// A face move that took a round along: before 8.8 the same step moved other faces too (docs/plan-direct-edit.md, D5).
+    pub(super) fn slid(&self) -> bool {
+        unsafe { lime_tree_slid(self.raw()) != 0 }
     }
 
     pub(super) fn fingerprint(&self) -> Fingerprint {

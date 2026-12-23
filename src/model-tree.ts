@@ -643,6 +643,8 @@ export interface ModelNode {
   fingerprint: Fingerprint | null;
   /** Why the engine could not rebuild this node. Nothing under it rebuilds either. */
   broken?: string;
+  /** It rebuilt with another result than the file had, and that result stands (`changedResult`). For this session: the file gets the new one. */
+  changed?: string;
   /** A split: the key of the tree its other piece roots. */
   piece?: string;
   /**
@@ -1034,6 +1036,19 @@ export function renumberedSteps(op: ModelOp, ids: ReadonlyMap<NodeId, NodeId>): 
     default:
       return op;
   }
+}
+
+/** The engine's own tolerance for "the same solid" (`Fingerprint::matches`, crates/lime-model-occt/src/tree.rs). */
+const sameSolid = (a: Fingerprint, b: Fingerprint) => a.faces === b.faces && a.edges === b.edges && Math.abs(a.volumeMm3 - b.volumeMm3) <= 1e-6 * Math.max(1, Math.abs(a.volumeMm3));
+
+/**
+ * What to say when a saved step comes back as another solid. The engine stops every such step but one: a pull beside a
+ * round, which moved other faces too before 8.8, and the steps built on it (docs/plan-direct-edit.md, D5).
+ */
+export function changedResult(saved: Fingerprint | null, now: Fingerprint | null): string | null {
+  if (!saved || !now || sameSolid(saved, now)) return null;
+  const mm3 = (value: number) => `${Math.round(value * 10) / 10} mm³`;
+  return `This result changed: ${mm3(now.volumeMm3)}, it was ${mm3(saved.volumeMm3)}. A push or pull beside a rounded edge used to move other faces too, and now it moves only the one you picked. Check the part's size`;
 }
 
 /**

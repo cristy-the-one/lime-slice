@@ -230,6 +230,28 @@ test("a step that no longer rebuilds is marked, says so in plain words, and is n
   expect(tree.of("goto"), "the marked step is not asked for again").toHaveLength(1);
 });
 
+// docs/plan-direct-edit.md, D5: only a pull beside a round, and the steps on it, come back from the engine like this.
+test("a step that rebuilds with a repaired result says both volumes, is marked, and the steps after it stay open", async ({ page }) => {
+  const repaired = boxSolid([20, 20, 8]);
+  const answer = { id: 1, ...encodeSolid(repaired), fingerprint: { volumeMm3: repaired.volumeMm3, faces: 6, edges: 0 } };
+  const tree = await openModel(page, ROOT, (request) => (request.node === 1 ? answer : null));
+  for (const dx of [9, 8, 7, 6, 5]) await cut(page, dx);
+  for (const volume of [2400, 2800, 3200]) await undo(page, volume);
+  await page.locator("#modelUndo").click();
+  await expect(readout(page)).toContainText("This result changed: 3200 mm³, it was 3600 mm³.");
+  expect(tree.of("goto")).toHaveLength(1);
+  const marked = page.getByRole("treeitem", { name: /result changed/ });
+  await expect(marked).toHaveCount(1);
+  await expect(marked.locator(".mh-warn")).toHaveAttribute("data-tip", /^This result changed: 3200 mm³, it was 3600 mm³\./);
+  await expect(page.locator("#modelHistoryTree [data-broken], #modelHistoryTree [data-blocked]")).toHaveCount(0);
+  await page.locator("#modelRedo").click();
+  await expect(readout(page)).toContainText("Volume 3200 mm³");
+  // Shown again, it is the new result from here on: nothing is said twice.
+  await page.locator("#modelUndo").click();
+  await expect(readout(page)).not.toContainText("This result changed");
+  await expect(marked).toHaveCount(1);
+});
+
 test("a split taken back by Prepare undo comes back with its piece when Model returns to it", async ({ page }) => {
   const tree = await openModel(page);
   await page.locator("#modelToolSplit").click();

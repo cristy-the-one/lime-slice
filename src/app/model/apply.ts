@@ -21,6 +21,7 @@ import {
 import { applyRequest, keepSketch } from "../../model-request";
 import { storedEdgeStep } from "../../model-edge-step";
 import { type PullMade } from "../../push-pull-ui";
+import { straightText, type Straight } from "../../push-pull";
 import { closeModelTool, resetKeepTool } from "../../ui/model-chrome";
 import { applyPluginsPanel, pluginsPanelOpen } from "../../ui/plugins-panel";
 import { withoutObject } from "../../plate";
@@ -49,7 +50,7 @@ import { followSelection } from "./lifecycle";
 import { holeSizesNow, toolOp } from "./ops";
 import { about, modelTool, readout } from "./pick";
 import { probeName, remember, showLocated } from "./probe";
-import { pullGuard } from "./pull";
+import { keepPullRefusal, pullGuard, settledPull } from "./pull";
 import { runEdit } from "./run-edit";
 import { type Body, BROKEN, NAMES_TOPOLOGY, readSolids, ROOT_BROKEN, seeds, solids } from "./shared";
 import { applySplitPrint, updateSplitPrint } from "./split-apply";
@@ -203,8 +204,11 @@ export async function applyTool() {
   if (applied && fromSketch) closeSketchSession();
 }
 
-/** Apply `op` to the shown node. The result is a new child, shown; the plate takes it on commit. */
-export async function applyOp(op: ModelOp, working: string): Promise<boolean> {
+/**
+ * Apply `asked` to the shown node. The result is a new child, shown; the plate takes it on commit. A push or pull whose
+ * neighbours cannot follow is built as straight material (`settledPull`).
+ */
+export async function applyOp(asked: ModelOp, working: string): Promise<boolean> {
   const at = S.open;
   const tree = treeOf(at);
   if (!at || !tree || S.busy || S.jumping || !state.mesh) return false;
@@ -215,10 +219,11 @@ export async function applyOp(op: ModelOp, working: string): Promise<boolean> {
   S.parked = null;
   S.editBack = null;
   const parent = tree.current;
+  const { op, why } = settledPull(asked, at.key, parent);
   const twin = childWithOp(tree, parent, op);
   if (twin != null) {
     // These numbers already built a step from here: show it rather than build it again.
-    const shown = await showNode(S.ticket, at.objectId, at.key, twin, (solid) => appliedMessage(op, solid));
+    const shown = await showNode(S.ticket, at.objectId, at.key, twin, (solid) => appliedMessage(op, solid, why));
     if (shown) closeModelTool();
     if (shown && op.kind === "join" && !op.keepTool) takeOffPlate(op.tool.object);
     return shown;
@@ -254,7 +259,7 @@ export async function applyOp(op: ModelOp, working: string): Promise<boolean> {
       readout(`${about(S.open!.solid)} The step was rebuilt from its history: pick the ${what} again.`);
       return false;
     }
-    return applyOp(op, working);
+    return applyOp(asked, working);
   }
   const [reserved, node] = reserveId(tree);
   modelTrees.set(at.key, reserved);
@@ -269,6 +274,8 @@ export async function applyOp(op: ModelOp, working: string): Promise<boolean> {
   syncUndo();
   const latest = modelTrees.get(at.key);
   if (mine !== S.ticket || state.stage !== "model" || !latest) return false;
+  keepPullRefusal(op, at.key, parent, body);
+  if (!why && settledPull(asked, at.key, parent).why) return applyOp(asked, working);
   if (failed(at.key, body)) return false;
   const parsed = decodeSolid(body);
   const other = !pieceKey ? null : body.other && typeof body.other === "object" ? decodeSolid(body.other as Body) : "The plane did not split this solid.";
@@ -303,7 +310,7 @@ export async function applyOp(op: ModelOp, working: string): Promise<boolean> {
   if (stored.kind === "join") resetKeepTool();
   // Apply ends the tool: no ghost, panel or handles stay behind. Undo takes the step back, and the tool opens again on these numbers.
   closeModelTool();
-  present(parsed, appliedMessage(stored, parsed));
+  present(parsed, appliedMessage(stored, parsed, why));
   return true;
 }
 
@@ -330,21 +337,28 @@ export async function applyPull(op: ModelOp): Promise<PullMade | null> {
   const at = S.open;
   const tree = treeOf(at);
   if (!at || !tree) return null;
-  const said = pullGuard(op);
+  const parent = tree.current;
+  const settled = settledPull(op, at.key, parent);
+  const said = pullGuard(settled.op);
   if (said) {
     readout(said);
     return null;
   }
-  const parent = tree.current;
   await applyOp(op, "Pulling the face…");
   const now = modelTrees.get(at.key);
   if (!now || now.current === parent || state.stage !== "model") return null;
-  return { parent, node: now.current };
+  return { parent, node: now.current, straight: turnedStraight(op, now.nodes.get(now.current)?.op, settled.why) };
 }
 
-function appliedMessage(op: ModelOp, solid: ParsedSolid) {
+/** Why the step kept is straight material although a move was asked: `why` as it was known before, or what the kernel said since. */
+export function turnedStraight(asked: ModelOp, kept: ModelOp | null | undefined, why: Straight | null): Straight | null {
+  return asked.kind === "moveFaces" && kept?.kind === "faceExtrude" ? why ?? "neighbours" : null;
+}
+
+function appliedMessage(op: ModelOp, solid: ParsedSolid, straight: Straight | null = null) {
   const notes = leavingNotes(op.kind === "scale");
   const volume = about(solid);
+  if (straight && op.kind === "faceExtrude") return `${straightText(op.distance, straight, true)}. ${volume}${notes}`;
   if (op.kind === "split") return `Split. ${volume} On the plate both pieces share one spot: Arrange lays them side by side.${notes}`;
   if (op.kind === "fillet") return `Fillet. ${volume}${notes}`;
   if (op.kind === "chamfer") return `Chamfer. ${volume}${notes}`;

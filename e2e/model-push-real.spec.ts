@@ -148,3 +148,86 @@ test("the only face of an ellipsoid pulls out all round, and a push past its fol
   expect(sent.slice(count).filter((op) => op.kind === "faceExtrude"), "no prism reaches the kernel").toEqual([]);
   expect(await widths(page)).toEqual([90.2, 14, 28]);
 });
+
+/** A face by its outward normal and, among those, by where it lies on screen: the canvas point of its middle. */
+async function facesUp(page: Page): Promise<{ x: number; y: number }[]> {
+  const canvas = page.locator("#model");
+  await expect.poll(() => canvas.getAttribute("data-faces")).toBeTruthy();
+  const rect = (await canvas.boundingBox())!;
+  return (await canvas.getAttribute("data-faces"))!
+    .split(" ")
+    .map((item) => item.split(":"))
+    .filter(([, , normal]) => Number(normal!.split(",")[2]) > 0.5)
+    .map(([, at]) => at!.split(",").map(Number))
+    .map(([x, y]) => ({ x: rect.x + x!, y: rect.y + y! }))
+    .sort((a, b) => a.y - b.y);
+}
+
+/** A 40 × 30 × 20 box with its right half cut down to 10: the upright's top, and a low step beside it. */
+async function ell(page: Page) {
+  await newSolid(page, "box", { modelDx: 40, modelDy: 30, modelDz: 20 });
+  await page.locator("#modelToolBoolean").click();
+  await page.locator("#modelCut").click();
+  for (const [id, value] of Object.entries({ modelDx: 20, modelDy: 30, modelDz: 10, modelX: 0, modelY: -15, modelZ: 10 })) await page.locator(`#${id}`).fill(String(value));
+  await expect(page.locator("#modelApply")).toBeEnabled({ timeout: 30_000 });
+  await page.locator("#modelApply").click();
+  await expect(page.locator("#modelReadout")).toContainText("Volume 18000 mm³", { timeout: 60_000 });
+}
+
+// docs/plan-direct-edit.md, DE1b: both rows of the table of what used to ask for Alt.
+test("a step pulled past the upright beside it adds straight material without Alt, says so before the release, and Tab brings the plain pull back", async ({ page }) => {
+  await ell(page);
+  // Its middle lies over the far bottom edge, which the hover would take for a fillet: a little nearer the front.
+  const middle = (await facesUp(page)).at(-1)!;
+  const step = { x: middle.x - 24, y: middle.y + 36 };
+  const canvas = page.locator("#model");
+  const readout = page.locator("#modelReadout");
+  let nudge = 0;
+  await expect.poll(async () => {
+    nudge = (nudge + 1) % 3;
+    await page.mouse.move(step.x + nudge, step.y);
+    return canvas.getAttribute("data-handles") ?? "";
+  }).toContain("pull:");
+  await page.keyboard.down("Shift");
+  await page.mouse.down();
+  let at = 0;
+  await expect.poll(async () => {
+    const pull = Number((await canvas.getAttribute("data-pull")) ?? "NaN");
+    if (pull !== 15) await page.mouse.move(step.x, step.y - (at += pull < 15 || Number.isNaN(pull) ? 3 : -1));
+    return pull;
+  }, { intervals: [20], timeout: 30_000 }).toBe(15);
+  await expect(readout, "the drag still holds it").toHaveText("Adds 15 mm on this face: its neighbours end below it.", { timeout: 30_000 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(readout).toHaveText("Added 15 mm on this face: its neighbours end below it · Tab to edit · Volume 27000 mm³", { timeout: 60_000 });
+  await expect(page.locator("#modelHistoryTree")).toContainText("Extrude face 15 mm");
+  expect(await widths(page)).toEqual([40, 30, 25]);
+
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".interact-hud input").first()).toBeVisible();
+  await page.keyboard.type("4");
+  await page.keyboard.press("Enter");
+  await expect(readout, "4 mm stays below the upright's top, so the neighbours follow").toHaveText("Pulled 4 mm · Tab to edit · Volume 20400 mm³", { timeout: 60_000 });
+  await expect(page.locator("#modelHistoryTree")).toContainText("Pull face 4 mm");
+});
+
+test("a push deeper than the part cuts straight through it, in the panel as in the drag, unless nothing would be left", async ({ page }) => {
+  await ell(page);
+  const step = (await facesUp(page)).at(-1)!;
+  await page.mouse.click(step.x, step.y);
+  await page.locator("#modelToolPull").click();
+  await page.locator("#modelPull").fill("-25");
+  await expect(page.locator("#modelNote")).toHaveText("Cuts straight through the part from this face.");
+  await expect(page.locator("#modelApply")).toBeEnabled({ timeout: 30_000 });
+  await page.locator("#modelApply").click();
+  await expect(page.locator("#modelReadout")).toContainText("Cut straight through the part from this face. Volume 12000 mm³", { timeout: 60_000 });
+  expect(await widths(page)).toEqual([20, 30, 20]);
+
+  // What is left is one box: all of it lies behind its top.
+  const top = (await facesUp(page))[0]!;
+  await page.mouse.click(top.x, top.y);
+  if (!(await page.locator("#modelPull").isVisible())) await page.locator("#modelToolPull").click();
+  await page.locator("#modelPull").fill("-25");
+  await expect(page.locator("#modelNote")).toHaveText("That push goes through the part: it is 20 mm deep there. Push less.");
+  await expect(page.locator("#modelApply")).toBeDisabled();
+});

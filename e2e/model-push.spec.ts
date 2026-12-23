@@ -222,7 +222,7 @@ async function extent(page: Page): Promise<V> {
 }
 
 /** A box on a mocked engine. Each Apply grows it by the pulled distance. */
-async function openPushBox(page: Page) {
+async function openPushBox(page: Page, refuse: (op: { kind?: string; faces?: { distance: number }[] }) => string | null = () => null) {
   const applied: { kind?: string; faces?: { face: number; distance: number }[]; face?: number; distance?: number }[] = [];
   const solid = boxSolid();
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
@@ -231,11 +231,16 @@ async function openPushBox(page: Page) {
     open: () => solid,
     apply: (request, parent) => {
       const op = request.op as { kind?: string; faces?: { face: number; distance: number }[]; face?: number; distance?: number };
+      const error = refuse(op);
+      if (error) return { error };
       applied.push(op);
       const row = op.kind === "moveFaces" ? op.faces?.[0] : { face: op.face ?? 0, distance: op.distance ?? 0 };
       return pulled(parent as ReturnType<typeof boxSolid>, row?.face ?? 0, row?.distance ?? 0);
     },
-    probe: () => ({ ok: true }),
+    probe: (request) => {
+      const error = refuse(request.op as { kind?: string });
+      return error ? { ok: false, error } : { ok: true };
+    },
   });
   await page.goto("/");
   await autoSliceOff(page);
@@ -596,4 +601,64 @@ test("while History edits a push, a face drag adds no step", async ({ page }) =>
   await page.waitForTimeout(400);
   expect(applied, "the drag during the edit applied nothing").toHaveLength(count);
   await expect(page.locator("#modelEditHead")).toBeVisible();
+});
+
+/** As the kernel answers a move of more than 5 mm where the neighbours end. A prism on the same face builds. */
+const neighboursEnd = (op: { kind?: string; faces?: { distance: number }[] }) =>
+  op.kind === "moveFaces" && Math.abs(op.faces?.[0]?.distance ?? 0) > 5 ? "This face cannot move with its neighbours here. Push or pull adds material instead: hold Alt." : null;
+
+// docs/plan-direct-edit.md, DE1b. The same against the real kernel is in model-push-real.spec.ts.
+test("a pull whose neighbours cannot follow adds straight material without Alt, and Tab brings the plain pull back", async ({ page }) => {
+  const { applied } = await openPushBox(page, neighboursEnd);
+  const readout = page.locator("#modelReadout");
+  const top = await facePoint(page, (normal) => normal[2]! > 0.5);
+  // Let go at once: the kernel is first asked by the release itself.
+  await dragFace(page, top, 10);
+  await expect(readout).toHaveText("Added 10 mm on this face: its neighbours end below it · Tab to edit · Volume 12000 mm³");
+  expect(applied).toEqual([{ kind: "faceExtrude", face: 1, distance: 10 }]);
+  await expect(page.locator("#modelHistoryTree")).toContainText("Extrude face 10 mm");
+
+  // Tab to a distance the neighbours can follow is a plain pull again.
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".interact-hud input").first()).toBeVisible();
+  await page.keyboard.type("4");
+  await page.keyboard.press("Enter");
+  await expect(readout).toHaveText("Pulled 4 mm · Tab to edit · Volume 9600 mm³");
+  await expect.poll(() => applied.at(-1)).toMatchObject({ kind: "moveFaces", faces: [{ distance: 4 }] });
+});
+
+test("a face beside a round that cannot travel is refused with the reason, and gets no straight material by itself", async ({ page }) => {
+  const why = "This face runs into a round that cannot travel with it here. Change the round in its own step, or hold Alt to add or cut straight material.";
+  const { applied } = await openPushBox(page, (op) => (op.kind === "moveFaces" ? why : null));
+  const top = await facePoint(page, (normal) => normal[2]! > 0.5);
+  await dragFace(page, top, 10);
+  await expect(page.locator("#modelReadout")).toHaveText(why);
+  expect(applied).toEqual([]);
+  expect(await height(page)).toBeCloseTo(20, 0);
+});
+
+test("the panel and a History edit build the straight material their note names", async ({ page }) => {
+  const { applied } = await openPushBox(page, neighboursEnd);
+  const history = page.locator("#modelHistoryTree");
+  const note = page.locator("#modelNote");
+  const distance = page.locator("#modelPull");
+  const top = await facePoint(page, (normal) => normal[2]! > 0.5);
+  await page.mouse.click(top.x, top.y);
+  await page.locator("#modelToolPull").click();
+  await distance.fill("8");
+  await expect(note).toHaveText("Adds 8 mm on this face: its neighbours end below it.");
+  await distance.fill("3");
+  await expect(note).toHaveText("This face move changes the solid.");
+  await page.locator("#modelApply").click();
+  await expect(history).toContainText("Pull face 3 mm");
+
+  const row = page.getByRole("treeitem", { name: /^Pull face 3 mm/ });
+  await row.hover();
+  await row.locator(".mh-edit").click();
+  await expect(distance).toHaveValue("3");
+  await distance.fill("8");
+  await expect(note).toHaveText("Adds 8 mm on this face: its neighbours end below it.");
+  await page.locator("#modelApply").click();
+  await expect(history).toContainText("Extrude face 8 mm");
+  await expect.poll(() => applied.at(-1)).toMatchObject({ kind: "faceExtrude", face: 1, distance: 8 });
 });

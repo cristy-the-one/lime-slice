@@ -74,6 +74,7 @@ If neither works, the step is refused with a reason. **A check after every move 
 ### DE2. Move an edge
 
 - **Gesture.** Drag the edge itself, anywhere but the knob (D2). The knob still rounds it.
+- **Only an edge you can see.** Found while building DE1b: today the hover takes the edge nearest the pointer even when a face covers it, so a drag that starts on that face rounds the hidden edge behind it instead of pushing the face. DE2 lights and grabs only edges in view.
 - **Any direction.** The edge stays parallel to itself and follows the pointer in the plane square to it. Sliding an edge along its own length changes nothing on flat faces, so those two directions are all there are. Seen almost end-on or flat to that plane, it follows whichever of its two faces is seen better.
 - **What follows.** Each of the edge's two faces tilts about its far side, so the rest of the face's outline stays (D3).
 - **Snaps.** Along one face, so only the other tilts; level with other edges and corners; whole millimetres with Shift. The box at the pointer takes two typed numbers, one along each face.

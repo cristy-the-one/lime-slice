@@ -73,6 +73,8 @@ export interface HistoryRow {
   /** The op, when the user named the step. */
   opLabel: string | null;
   broken: string | null;
+  /** It rebuilt with another result than the file had: what changed. */
+  changed?: string;
   /** A step above this one is broken, so this one cannot be shown either. */
   blocked: boolean;
   /** The plate holds this step while the view shows another. */
@@ -252,7 +254,7 @@ export function historyLayout(tree: ModelTree, keep?: ReadonlyMap<NodeId, NodeId
   const state = (key: RowKey, redoStep: boolean): RowState => (key === shownKey ? "current" : hot.has(key) ? "past" : redoStep ? "redo" : "other");
   const text = (node: ModelNode) => {
     const feature = node.op ?? (node.id === ROOT && tree.root.kind === "feature" ? tree.root.op : null);
-    return { label: node.name?.trim() || historyCaption(feature, node.label), opLabel: node.name?.trim() ? node.label : null, broken: node.broken ?? null };
+    return { label: node.name?.trim() || historyCaption(feature, node.label), opLabel: node.name?.trim() ? node.label : null, broken: node.broken ?? null, ...(node.changed ? { changed: node.changed } : {}) };
   };
   // The one rule (src/model-sheet.ts) on the verdict the node keeps from its last kernel reply: no badge on a
   // surfaces-only STEP's root, as on v7.1.2.

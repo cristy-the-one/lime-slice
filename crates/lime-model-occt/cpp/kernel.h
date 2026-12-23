@@ -975,13 +975,15 @@ TopoDS_Shape build_face_extrude(
     const TopoDS_Face* up_to,
     double& volume,
     std::string& error);
-/// The faces offset by `FaceOffset::distance`; every other face stays, and the neighbours extend or trim.
+/// The faces offset by `FaceOffset::distance`; every other face stays, and the neighbours extend or trim. A flat face
+/// beside a round slides with it, which sets `slid`: before 8.8 the distance went over to the round and past it.
 TopoDS_Shape build_move_faces(
     const TopoDS_Shape& current,
     double before,
-    const std::vector<FaceOffset>& faces,
+    const std::vector<FaceOffset>& picked,
     double& volume,
-    std::string& error);
+    std::string& error,
+    bool& slid);
 /// The picked faces tilted by `angle_deg`. Positive opens them toward `pull`: matter leaves that side of the
 /// neutral plane, so a box drafted about its bottom shrinks at the top. A `neutral` face, else `plane_origin`
 /// and `plane_normal`, else the plane through the lowest point of the picked faces along `pull`, normal `pull`.

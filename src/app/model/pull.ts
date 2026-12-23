@@ -1,11 +1,11 @@
 /** Face push/pull: the live dry-run, its guard, and the diameter sync. */
 import { viewRequest } from "../../model-mesh-quality";
-import { decodeSolid } from "../../model-reply";
-import { probeFromBody } from "../../model-feasibility";
+import { decodeSolid, type ParsedSolid } from "../../model-reply";
+import { probeFromBody, type ProbeView } from "../../model-feasibility";
 import { type ModelOp, type NodeId } from "../../model-tree";
 import { probeRequest } from "../../model-request";
 import { pullFieldText } from "../../push-pull-ui";
-import { depthBehind, pullLimit, pullRefusal } from "../../push-pull";
+import { depthBehind, faceCoversPart, neighboursStay, pullLimit, pullRefusal, straightOp, straightText, type Straight } from "../../push-pull";
 import { faceTable } from "../../interact/face-table";
 import { modelCardOpen, openModelTool, setModelPreview, setModelProbe } from "../../ui/model-chrome";
 import { sketchOccupiesView } from "../sketch";
@@ -46,29 +46,37 @@ export function probePull(op: ModelOp) {
   const at = S.open;
   const tree = treeOf(at);
   if (!at || !tree || !pullLiveNow()) return;
-  const said = pullGuard(op);
+  const node = tree.current;
+  const settled = settledPull(op, at.key, node);
+  const said = pullGuard(settled.op);
   if (said) {
     setModelProbe({ phase: "done", ok: false, error: said });
     setModelPreview(null);
     readout(said);
     return;
   }
-  const node = tree.current;
-  const key = probeName(at.key, node, op);
+  const key = probeName(at.key, node, settled.op);
   const known = answers.get(key);
   if (known && !(shaped.has(key) && !previewOf(key))) {
     setModelProbe(known);
     setModelPreview(previewOf(key));
+    sayStraight(settled, known);
     return;
   }
   setModelProbe({ phase: "checking" });
-  S.pendingProbe = () => sendPullProbe(gen, key, at.key, node, op);
+  S.pendingProbe = () => sendPullProbe(gen, key, at.key, node, op, settled);
   sendPending();
 }
 
-async function sendPullProbe(gen: number, key: string, treeKey: string, node: NodeId, op: ModelOp) {
+/** The readout names straight material while the drag still holds it, so the release is no surprise. */
+function sayStraight(settled: SettledPull, view: ProbeView) {
+  const said = straightSentence(settled);
+  if (said && view?.phase === "done" && view.ok) readout(said);
+}
+
+async function sendPullProbe(gen: number, key: string, treeKey: string, node: NodeId, asked: ModelOp, settled: SettledPull) {
   if (gen !== pullGen || !S.pullProbe) return;
-  const body = await treeCall(treeKey, node, viewRequest(probeRequest(treeKey, node, op, state.stepTolerance)));
+  const body = await treeCall(treeKey, node, viewRequest(probeRequest(treeKey, node, settled.op, state.stepTolerance)));
   if (gen !== pullGen || !S.pullProbe || state.stage !== "model") return;
   const view = probeFromBody(body);
   if (typeof body.ok === "boolean") remember(key, view);
@@ -78,9 +86,52 @@ async function sendPullProbe(gen: number, key: string, treeKey: string, node: No
     shaped.add(key);
   }
   if (gen !== pullGen || !S.pullProbe) return;
+  // The neighbours cannot follow: the same drag is asked again, as straight material.
+  if (!settled.why && settledPull(asked, treeKey, node).why) {
+    probePull(asked);
+    return;
+  }
   setModelProbe(view);
   setModelPreview(shape && typeof shape !== "string" ? shape : null);
+  sayStraight(settled, view);
   if (view && view.phase === "done" && !view.ok && view.error) readout(view.error.endsWith(".") ? view.error : `${view.error}.`);
+}
+
+/** What a push or pull builds, and why it is straight material when nobody asked for that. */
+export interface SettledPull {
+  op: ModelOp;
+  why: Straight | null;
+}
+
+/**
+ * DE1b (docs/plan-direct-edit.md). `op` as it will be built on `node`: a move of one flat face becomes straight material
+ * on that face where the push goes through the part, or once the kernel has said its neighbours cannot follow. The panel,
+ * the drag, Apply, Tab and a History edit all ask here, so they build the same step. `solid` is the one `node` made.
+ */
+export function settledPull(op: ModelOp, key: string, node: NodeId, solid: ParsedSolid | null = viewed()): SettledPull {
+  const asked: SettledPull = { op, why: null };
+  const straight = straightOp(op);
+  if (!straight || !solid) return asked;
+  const index = typeof straight.face === "number" ? straight.face : straight.face.index;
+  const info = solid.faces[index];
+  const centre = faceTable(solid.positions, solid.triangles).get(index)?.centre;
+  if (!info?.normal || info.surface || info.closed || !centre) return asked;
+  const depth = depthBehind(solid.positions, centre, info.normal);
+  if (depth != null && -straight.distance >= depth - 1e-6) {
+    return faceCoversPart(solid.positions, solid.triangles, index, info.normal) ? asked : { op: straight, why: "through" };
+  }
+  const known = answers.get(probeName(key, node, op));
+  return known?.phase === "done" && !known.ok && neighboursStay(known.error) ? { op: straight, why: "neighbours" } : asked;
+}
+
+/** What the readout or the panel says about it before it is built. Null for a step as it was asked. */
+export function straightSentence({ op, why }: SettledPull): string | null {
+  return why && op.kind === "faceExtrude" ? `${straightText(op.distance, why, false)}.` : null;
+}
+
+/** An Apply or an edit the kernel refused because the neighbours cannot follow, kept as its answer: `settledPull` then says what to build instead. */
+export function keepPullRefusal(op: ModelOp, key: string, node: NodeId, body: Body): void {
+  if (op.kind === "moveFaces" && typeof body.error === "string" && neighboursStay(body.error)) remember(probeName(key, node, op), probeFromBody(body));
 }
 
 /**
@@ -108,7 +159,7 @@ export function pullGuard(op: ModelOp, depths = true): string | null {
     const normal = info && !info.surface && !closed ? info.normal ?? null : null;
     const centre = table.get(index)?.centre;
     const depth = depths && normal && centre ? depthBehind(solid.positions, centre, normal) : null;
-    const said = pullRefusal(op.kind === "moveFaces" ? "move" : "extrude", row.distance, [depth], limit, rows.length === 1, closed);
+    const said = pullRefusal(op.kind === "moveFaces" ? "move" : "extrude", row.distance, [depth], limit, closed);
     if (said) return said;
   }
   return null;

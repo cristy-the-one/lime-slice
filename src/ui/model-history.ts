@@ -605,13 +605,13 @@ function paintRow(el: HTMLElement, row: HistoryRow, lanes: number) {
   // --- Plugin steps (D9). A plugin step's row says, in one sentence, why it cannot be rebuilt.
   const view = pluginView(row);
   el.toggleAttribute("data-plugin", !!view);
-  const notes = [row.broken ? "cannot be rebuilt" : "", row.blocked ? "after a step that cannot be rebuilt" : "", staleRow(row) ? "made for another pose" : "", row.sheet ? "open sheet" : "", row.plate ? "on the plate" : "", view ? `${view.kind}` : ""].filter(Boolean);
+  const notes = [row.broken ? "cannot be rebuilt" : "", row.blocked ? "after a step that cannot be rebuilt" : "", row.changed && !row.broken ? "result changed" : "", staleRow(row) ? "made for another pose" : "", row.sheet ? "open sheet" : "", row.plate ? "on the plate" : "", view ? `${view.kind}` : ""].filter(Boolean);
   const called = row.tool != null ? `${row.tool}: ${row.label}` : row.label;
   el.setAttribute("aria-label", [called, ...notes].join(", "));
   // A label can be longer than the row, which ellipsizes it: the tip has it whole. The description adds
   // only what the name does not say: a renamed step's op, why a step is broken, and whose step a tool's is.
   const whose = row.tool != null ? `A step of ${row.tool}, as this part's join takes it. Click to look at it; Edit step changes it here` : "";
-  const extra = [row.opLabel, row.broken, staleRow(row) ? "Made for another pose: the layers have turned since. Re-aim or Keep it in the note above" : "", whose, view?.note?.replace(/\.$/, "") ?? ""].filter(Boolean).join(". ");
+  const extra = [row.opLabel, row.broken, row.broken ? "" : row.changed, staleRow(row) ? "Made for another pose: the layers have turned since. Re-aim or Keep it in the note above" : "", whose, view?.note?.replace(/\.$/, "") ?? ""].filter(Boolean).join(". ");
   el.dataset.tip = [row.label, extra].filter(Boolean).join(". ");
   if (extra) el.setAttribute("aria-description", extra);
   else el.removeAttribute("aria-description");
@@ -698,11 +698,12 @@ function paintRow(el: HTMLElement, row: HistoryRow, lanes: number) {
     mark.append(icon(Puzzle, 12));
     label.before(mark);
   }
-  if (row.broken || staleRow(row) || view?.note) {
+  if (row.broken || row.changed || staleRow(row) || view?.note) {
     const warn = document.createElement("span");
     warn.className = "mh-warn";
     warn.append(icon(TriangleAlert, 12));
-    if (view?.note && !row.broken) warn.dataset.tip = view.note;
+    if (row.changed && !row.broken) warn.dataset.tip = `${row.changed}.`;
+    else if (view?.note && !row.broken) warn.dataset.tip = view.note;
     edit.before(warn);
   }
   if (row.sheet) {

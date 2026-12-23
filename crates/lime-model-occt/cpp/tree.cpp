@@ -85,6 +85,8 @@ struct LimeShape {
     std::vector<FaceInfo> faces;
     std::vector<int> created;
     std::vector<int> from_face;
+    /// A face move that took a round along (DE1). Before 8.8 the same step moved other faces too.
+    bool slid = false;
     /// Each edge's faces, read the first time an edge's kind is asked.
     NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edge_faces;
     bool edge_faces_ready = false;
@@ -3307,6 +3309,11 @@ void lime_tree_fingerprint(const LimeShape* shape, double* volume, int* faces, i
     *edges = shape->held.edges.Extent();
 }
 
+/// 1 when this solid is a face move that took a round along.
+int lime_tree_slid(const LimeShape* shape) {
+    return shape->slid ? 1 : 0;
+}
+
 /// The node's exact volume as six-decimal text, cached on the held solid. 0 when it cannot be written.
 int lime_tree_exact_volume(LimeShape* shape, char* out, int cap) {
     try {
@@ -4344,12 +4351,17 @@ LimeShape* lime_tree_move_faces(
         }
         std::string message;
         double volume = 0.0;
-        const TopoDS_Shape result = build_move_faces(from->held.shape, from->held.volume, rows, volume, message);
+        bool slid = false;
+        const TopoDS_Shape result = build_move_faces(from->held.shape, from->held.volume, rows, volume, message, slid);
         if (!message.empty()) {
             set_error(error, message);
             return nullptr;
         }
-        return adopt(result, volume, "This face cannot move with its neighbours here. Push or pull adds material instead: hold Alt.", error, from).release();
+        auto made = adopt(result, volume, "This face cannot move with its neighbours here. Push or pull adds material instead: hold Alt.", error, from);
+        if (made) {
+            made->slid = slid;
+        }
+        return made.release();
     } catch (const Standard_Failure& failure) {
         set_failure(error, failure);
         return nullptr;

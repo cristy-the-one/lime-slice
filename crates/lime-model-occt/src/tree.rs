@@ -230,6 +230,9 @@ struct Node {
     /// Its solid came from a saved copy (`open`'s `seed`), not from a replay. It is never evicted, since
     /// building it again means replaying every step above it.
     seeded: bool,
+    /// Rebuilt with another result than the file has, because it, or a step above it, is a pull beside a round that
+    /// moved too much before 8.8. The new result stands, and so do the steps built on it.
+    repaired: bool,
     depth: u32,
     used: u64,
 }
