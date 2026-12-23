@@ -19,13 +19,16 @@ const cube = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/cube-speed.js
 for (let i = 5; i < 95; i++) cube.layers[i].paths = cube.layers[95].paths;
 const shots = path.resolve("test-results/as-printed");
 const view = (page: Page) => page.locator("#view3d");
+/** The first shaded frame also compiles its shaders, without a graphics card. */
+const SHADED_MS = 60_000;
 
 async function openCube(page: Page) {
   await watchGl(page);
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
   await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
   await serveSliceJob(page, cube);
-  await page.setViewportSize({ width: 1440, height: 1000 });
+  // A small view: CI draws without a graphics card, where one shaded frame of a large one takes seconds.
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/");
   await autoSliceOff(page);
   await slicedCube(page);
@@ -56,7 +59,7 @@ async function slicedCube(page: Page) {
 
 /** Nothing under the pointer, no control focused, and the view at rest. */
 async function away(page: Page) {
-  await page.mouse.move(1435, 995);
+  await page.mouse.move(1275, 715);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await previewStill(page);
 }
@@ -107,7 +110,7 @@ async function deepLight(page: Page, name: string): Promise<number> {
 }
 
 test("P shows the print as printed: every bead, in the shade of the others, and back to the same picture", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   fs.mkdirSync(shots, { recursive: true });
   // The shade's code comes on first use. Held back, the beads stand there without it: what the shade is measured against.
   let release = () => {};
@@ -126,7 +129,7 @@ test("P shows the print as printed: every bead, in the shade of the others, and 
   const open = await deepLight(page, "beads");
   expect(open, "infill and inner walls in the picture").toBeGreaterThan(0);
   release();
-  await expect(view(page)).toHaveAttribute("data-as-printed", "shaded");
+  await expect(view(page)).toHaveAttribute("data-as-printed", "shaded", { timeout: SHADED_MS });
   await away(page);
   const shaded = await deepLight(page, "printed");
   expect(shaded, `deep in the infill the beads take each other's light: ${open.toFixed(1)} without, ${shaded.toFixed(1)} with`).toBeLessThan(open * 0.85);
@@ -143,7 +146,7 @@ test("P shows the print as printed: every bead, in the shade of the others, and 
 });
 
 test("as printed keeps every bead while the view turns, and the choice is remembered", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   await openCube(page);
   const box = (await view(page).boundingBox())!;
   // One shape for every bead in both views, so a draw is a bead: the ordinary view's wide beads are drawn in two parts.
@@ -156,7 +159,7 @@ test("as printed keeps every bead while the view turns, and the choice is rememb
   await page.locator('#toolRail [data-fly="flyFeatures"]').click();
   await page.locator("#showAsPrinted").check();
   await page.keyboard.press("Escape");
-  await expect(view(page)).toHaveAttribute("data-as-printed", "shaded");
+  await expect(view(page)).toHaveAttribute("data-as-printed", "shaded", { timeout: SHADED_MS });
   await away(page);
   const [rest] = await beads(page, redraw);
   const all = rest! / 2;
