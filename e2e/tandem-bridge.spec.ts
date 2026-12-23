@@ -115,6 +115,9 @@ test.describe("automatic slicing with Tandem", () => {
   test("Preview waits for all MCP calls and the last edit, then slices the final placement once", async ({ page }) => {
     await openWithBridge(page, sliceReply);
     await moveBox(page, 1, 0);
+    // The page's own clock, moved by hand: on a slow machine a real 1.1 s wait can outlast the 2 s of quiet it is under.
+    await page.clock.install();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
     const activity = (id: string, phase: string) => emit(page, { activity: { id, phase, tool: "model_build" } });
     await activity("first", "start");
     await page.locator("#tabPreview").click();
@@ -122,19 +125,21 @@ test.describe("automatic slicing with Tandem", () => {
     await moveBox(page, 2, 4, 110);
     await activity("first", "end");
     // Longer than the idle delay. One MCP call is still active.
-    await page.waitForTimeout(2300);
+    await page.clock.runFor(2300);
     expect(await requests(page)).toHaveLength(0);
     await activity("second", "end");
-    await page.waitForTimeout(1100);
+    await page.clock.runFor(1100);
     await moveBox(page, 3, 10);
-    await page.waitForTimeout(1100);
+    await page.clock.runFor(1100);
     expect(await requests(page)).toHaveLength(0);
     await moveBox(page, 4, 15);
     // A read between edits is still MCP activity, even without a plate snapshot.
-    await page.waitForTimeout(1100);
+    await page.clock.runFor(1100);
     await emit(page, { tool: "plate_list", session: "s1", seq: 5, ok: true });
-    await page.waitForTimeout(1100);
+    // Two seconds of quiet, counted from that read: not a moment before.
+    await page.clock.runFor(1900);
     expect(await requests(page)).toHaveLength(0);
+    await page.clock.resume();
     await expect(page.locator("#export")).toHaveAttribute("data-slice", "current");
     const calls = await requests(page);
     expect(calls).toHaveLength(1);
