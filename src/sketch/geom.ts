@@ -322,6 +322,12 @@ export function sampleSpline(points: readonly Pt[], closed: boolean, stepMm = 0.
 
 /** The most points between a spline segment's ends that the engine, the file reader and the MCP take. */
 export const SPLINE_THROUGH_MAX = 200;
+/**
+ * Loops in one step, and segments in one loop. The builder and the reader of a saved history use these same numbers: a
+ * reader with smaller ones of its own (32 and 200, until 8.11.0) dropped the whole history of a part that had built.
+ */
+export const LOOPS_MAX = 1000;
+export const LOOP_SEGMENTS_MAX = 1000;
 export const SPLINE_THROUGH_REFUSAL = `A spline segment has at most ${SPLINE_THROUGH_MAX} points between its ends. Split it into two splines.`;
 
 /**
