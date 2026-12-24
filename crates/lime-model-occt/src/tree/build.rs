@@ -39,7 +39,7 @@ use super::k1::{
     build_sew_shape, build_sheet_shape, build_split_face_shape, build_sweep_shape, build_thicken_shape,
     build_trim_split_shape, k1_has_loops, loft_needs_v2, push_shape, NurbsSurfaceSpec,
 };
-use super::ops::{FacePick, FilletContinuity, Neutral, Op, Primitive};
+use super::ops::{FaceMove, FacePick, FilletContinuity, Neutral, Op, Primitive};
 use super::outcome::Failure;
 use super::partition::{
     partition_max,
@@ -692,17 +692,31 @@ pub(super) fn build(
                 lime_tree_face_extrude(from.raw(), face, *distance, *draft_deg, until, error)
             })
         }
-        Op::MoveFaces { faces } => {
+        Op::MoveFaces { faces, settle } => {
             let distances: Vec<f64> = faces.iter().map(|row| row.distance).collect();
-            Shape::made(|error| unsafe {
+            let mut share = 1.0;
+            let built = Shape::made(|error| unsafe {
                 lime_tree_move_faces(
                     from.raw(),
                     picks.as_ptr(),
                     distances.as_ptr(),
                     picks.len() as c_int,
+                    c_int::from(*settle),
+                    &mut share,
                     error,
                 )
-            })
+            });
+            if built.is_ok() && *settle {
+                let went: Vec<FaceMove> = faces
+                    .iter()
+                    .map(|row| FaceMove { face: row.face, distance: if share < 1.0 { trimmed(row.distance * share) } else { row.distance } })
+                    .collect();
+                let short = faces.iter().zip(&went).map(|(asked, row)| (asked.distance - row.distance).abs()).fold(0.0, f64::max);
+                report = (short > 1e-6)
+                    .then(|| ("settled", json!({ "distances": went.iter().map(|row| row.distance).collect::<Vec<_>>(), "shortMm": short })));
+                stored = Some(Op::MoveFaces { faces: went, settle: false });
+            }
+            built
         }
         Op::DeleteFaces { .. } => {
             let room = unsafe { lime_tree_face_total(from.raw()) };

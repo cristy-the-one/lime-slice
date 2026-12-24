@@ -458,3 +458,61 @@ fn a_seam_is_flagged_and_cannot_be_rounded() {
     }));
     assert!(cube.get("edgeSeams").is_none(), "a box has no seam: {cube}");
 }
+
+/// `settle` on a face move: where the neighbours end before the faces get there, they go as far as works, each the same
+/// share of its way, and the step is stored where it went.
+#[test]
+fn a_face_move_settles_where_its_neighbours_end() {
+    let block = |origin: [f64; 3], size: [f64; 3]| {
+        json!({ "kind": "boolean", "op": "cut", "primitive": "box", "origin": origin, "size": size, "turn": [0.0, 0.0, 0.0], "merge": true })
+    };
+    let opened = call(json!({
+        "call": "open", "key": "ell", "primitive": { "primitive": "box", "origin": [0.0, 0.0, 0.0], "size": [40.0, 30.0, 20.0] }
+    }));
+    if opened.get("error").is_some() {
+        assert!(!require(), "OCCT was required: {opened}");
+        return;
+    }
+    let ell = apply("ell", 0, 1, &block([20.0, 0.0, 10.0], [20.0, 30.0, 10.0]));
+    near(volume(&ell), 18_000.0);
+    let find = |normal: [f64; 3], level: f64| {
+        let faces = ell["faces"].as_array().unwrap();
+        (0..faces.len())
+            .find(|&i| {
+                let of = call(json!({ "call": "faceLoops", "key": "ell", "node": 1, "face": i }));
+                let at: Vec<f64> = of["origin"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+                (0..3).all(|k| (faces[i]["normal"][k].as_f64().unwrap() - normal[k]).abs() < 1e-9)
+                    && ((0..3).map(|k| at[k] * normal[k]).sum::<f64>() - level).abs() < 1e-6
+            })
+            .unwrap_or_else(|| panic!("no face {normal:?} at {level}"))
+    };
+    let (low, front) = (find([0.0, 0.0, 1.0], 10.0), find([1.0, 0.0, 0.0], 40.0));
+    let moves = |rows: &[(usize, f64)], settle: bool| {
+        let faces: Vec<_> = rows.iter().map(|(face, distance)| json!({ "face": face, "distance": distance })).collect();
+        let mut op = json!({ "kind": "moveFaces", "faces": faces });
+        if settle {
+            op["settle"] = json!(true);
+        }
+        op
+    };
+    let distances = |reply: &Value| -> Vec<f64> {
+        assert!(reply.get("error").is_none(), "{reply}");
+        reply["op"]["faces"].as_array().unwrap().iter().map(|row| row["distance"].as_f64().unwrap()).collect()
+    };
+
+    refused(&apply("ell", 1, 2, &moves(&[(low, 15.0)], false)), CANNOT_MOVE);
+    let one = apply("ell", 1, 3, &moves(&[(low, 15.0)], true));
+    let went = distances(&one)[0];
+    assert!((9.9..=10.0).contains(&went), "{went}");
+    assert!((volume(&one) - 18_000.0 - 600.0 * went).abs() < 1e-3, "{}", volume(&one));
+    assert!((one["settled"]["shortMm"].as_f64().unwrap() - (15.0 - went)).abs() < 1e-6, "{}", one["settled"]);
+    assert!(one["op"].get("settle").is_none(), "{}", one["op"]);
+
+    let two = apply("ell", 1, 4, &moves(&[(front, -3.0), (low, 15.0)], true));
+    let both = distances(&two);
+    assert!((both[0] * -5.0 - both[1]).abs() < 1e-6 && both[1] > 9.9, "{both:?}");
+    assert_eq!(two["settled"]["distances"], json!(both));
+
+    let there = apply("ell", 1, 5, &moves(&[(low, 4.0)], true));
+    assert!((volume(&there) - 20_400.0).abs() < 1e-3 && there.get("settled").is_none(), "{}", there["settled"]);
+}

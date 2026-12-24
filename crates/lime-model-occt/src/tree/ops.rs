@@ -962,8 +962,13 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         up_to: Option<FacePick>,
     },
-    /// Faces offset along their outward normals. Neighbours extend or trim; the other faces stay put.
-    MoveFaces { faces: Vec<FaceMove> },
+    /// Faces offset along their outward normals. Neighbours extend or trim; the other faces stay put. With `settle` they go
+    /// as far as works where they cannot go all the way, each the same share of its distance; stored where they went.
+    MoveFaces {
+        faces: Vec<FaceMove>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        settle: bool,
+    },
     /// DE4 (docs/plan-direct-edit.md). Faces taken off, the ones around them closing the gap. Where that cannot be with
     /// these alone, the rounds they were made with go too, else the whole hole, pocket or boss they are part of; the op is
     /// then stored with every face that went.

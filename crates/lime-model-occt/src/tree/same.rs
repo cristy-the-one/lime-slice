@@ -172,8 +172,9 @@ pub(super) fn same_request(stored: &Op, incoming: &Op) -> bool {
                     .zip(b_faces)
                     .all(|(a, b)| same_face_pick(a, b));
         }
-        (Op::MoveFaces { faces: stored }, Op::MoveFaces { faces: incoming }) => {
-            return stored.len() == incoming.len()
+        (Op::MoveFaces { faces: stored, settle: s }, Op::MoveFaces { faces: incoming, settle: t }) => {
+            return s == t
+                && stored.len() == incoming.len()
                 && stored.iter().zip(incoming).all(|(stored, incoming)| {
                     stored.distance == incoming.distance
                         && same_face_pick(&stored.face, &incoming.face)

@@ -507,6 +507,8 @@ extern "C" {
         indexes: *const c_int,
         distances: *const f64,
         count: c_int,
+        settle: c_int,
+        placed: *mut f64,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
     pub(super) fn lime_tree_turn_face(

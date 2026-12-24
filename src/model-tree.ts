@@ -567,10 +567,14 @@ export interface FaceMove {
   distance: number;
 }
 
-/** Faces offset along their outward normals. The neighbours extend or trim. */
+/**
+ * Faces offset along their outward normals. The neighbours extend or trim. `settle` as for an edge move: where they cannot
+ * go that far, all of them go the same share of their way.
+ */
 export interface MoveFacesOp {
   kind: "moveFaces";
   faces: FaceMove[];
+  settle?: true;
 }
 
 /**

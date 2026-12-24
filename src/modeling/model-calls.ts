@@ -356,7 +356,7 @@ export function probeVerdict(op: ModelOp, reply: Record<string, unknown>, pose: 
   }
   const settled = settledPlace(reply, pose);
   if (settled) {
-    const what = op.kind === "moveEdges" ? "the edge" : op.kind === "turnFace" ? "the face" : "it";
+    const what = op.kind === "moveEdges" ? "the edge" : op.kind === "turnFace" || (op.kind === "moveFaces" && op.faces.length === 1) ? "the face" : op.kind === "moveFaces" ? "the farthest face" : "it";
     return { ok: true, text: `The part would break there, so ${what} settles ${"deg" in settled ? `${settled.shortDeg} degrees` : `${settled.shortMm} mm`} short.`, settled };
   }
   const sides = chamferSides(reply.firstFaces, pose);
@@ -364,8 +364,8 @@ export function probeVerdict(op: ModelOp, reply: Record<string, unknown>, pose: 
   return { ok: true, text: note.text };
 }
 
-/** Where a move went when the place asked for would break the part, in the frame the offset was typed in; or how far a face turned. */
-export type Settled = { offset: number[]; shortMm: number } | { deg: number; shortDeg: number };
+/** Where a move went when the place asked for would break the part, in the frame the offset was typed in; how far a face turned; or how far each face moved. */
+export type Settled = { offset: number[]; shortMm: number } | { deg: number; shortDeg: number } | { distances: number[]; shortMm: number };
 
 const clean = (value: number) => Math.round(value * 1e4) / 1e4 + 0;
 
@@ -375,14 +375,15 @@ function offsetIn(offset: unknown, pose: Affine): number[] | null {
 }
 
 export function settledPlace(reply: Record<string, unknown>, pose: Affine): Settled | null {
-  const { offset, shortMm, deg, shortDeg } = (reply.settled ?? {}) as { offset?: unknown; shortMm?: unknown; deg?: unknown; shortDeg?: unknown };
+  const { offset, shortMm, deg, shortDeg, distances } = (reply.settled ?? {}) as { offset?: unknown; shortMm?: unknown; deg?: unknown; shortDeg?: unknown; distances?: unknown };
+  if (Array.isArray(distances) && typeof shortMm === "number") return { distances: (distances as number[]).map(clean), shortMm: clean(shortMm) };
   if (typeof deg === "number" && typeof shortDeg === "number") return { deg: clean(deg), shortDeg: clean(shortDeg) };
   const place = offsetIn(offset, pose);
   return place && typeof shortMm === "number" ? { offset: place, shortMm: clean(shortMm * poseScale(pose)) } : null;
 }
 
 /** Steps the kernel settles or names more of: what it did is what is stored and answered. */
-const ECHOED = new Set<ModelOp["kind"]>(["moveEdges", "turnFace", "moveFeature", "deleteFaces"]);
+const ECHOED = new Set<ModelOp["kind"]>(["moveFaces", "moveEdges", "turnFace", "moveFeature", "deleteFaces"]);
 
 /**
  * The op an applied step stores: a blend as the kernel echoes it (each picked edge as a reference with its signature,

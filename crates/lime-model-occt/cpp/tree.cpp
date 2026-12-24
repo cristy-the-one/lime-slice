@@ -4328,13 +4328,17 @@ LimeShape* lime_tree_face_extrude(
     }
 }
 
-/// `indexes` and `distances` are `count` faces of `from` and how far each moves along its outward normal.
+/// `indexes` and `distances` are `count` faces of `from` and how far each moves along its outward normal. `settle` 1 goes
+/// as far as works where they cannot go all the way, each the same share of its distance: `placed`.
 LimeShape* lime_tree_move_faces(
     const LimeShape* from,
     const int* indexes,
     const double* distances,
     int count,
+    int settle,
+    double* placed,
     char** error) {
+    *placed = 1.0;
     try {
         LIME_CATCH_FAULTS;
         std::vector<FaceOffset> rows;
@@ -4352,7 +4356,36 @@ LimeShape* lime_tree_move_faces(
         std::string message;
         double volume = 0.0;
         bool slid = false;
-        const TopoDS_Shape result = build_move_faces(from->held.shape, from->held.volume, rows, volume, message, slid);
+        TopoDS_Shape result = build_move_faces(from->held.shape, from->held.volume, rows, volume, message, slid);
+        double most = 0.0;
+        for (const FaceOffset& row : rows) {
+            most = std::abs(row.distance) > std::abs(most) ? row.distance : most;
+        }
+        if (!message.empty() && settle != 0 && most != 0.0) {
+            const Settled found = settle_along(
+                [&](double spot) {
+                    std::vector<FaceOffset> part = rows;
+                    for (FaceOffset& row : part) {
+                        row.distance *= spot / most;
+                    }
+                    std::string why;
+                    double less = 0.0;
+                    bool slides = false;
+                    const TopoDS_Shape made = build_move_faces(from->held.shape, from->held.volume, part, less, why, slides);
+                    if (!why.empty() || made.IsNull()) {
+                        return TopoDS_Shape();
+                    }
+                    volume = less;
+                    slid = slides;
+                    return made;
+                },
+                most);
+            if (!found.shape.IsNull()) {
+                message.clear();
+                result = found.shape;
+                *placed = found.a / most;
+            }
+        }
         if (!message.empty()) {
             set_error(error, message);
             return nullptr;

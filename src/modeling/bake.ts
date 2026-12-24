@@ -914,7 +914,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
       if (typeof face !== "number") return face;
       rows.push({ face, distance: row.distance });
     }
-    const made = moveFacesOp(rows);
+    const made = moveFacesOp(rows, spec.settle === true);
     return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
   }
   if (kind === "moveEdges") {
