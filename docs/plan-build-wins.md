@@ -1,6 +1,6 @@
 # Plan: rebuild only what changed, and "Can it go together?"
 
-Status: plan, for the owner to approve. Written 2026-12-24 against `main` at `37e958d5` (8.11.0 plus #1117 and #1118). Docs only.
+Status: approved by the owner on 2026-12-24, with fast rebuilds first (D1: W1, then W2, W3, W4, W5) and D2 to D5 as recommended. Written 2026-12-24 against `main` at `37e958d5` (8.11.0 plus #1117 and #1118). Docs only.
 
 The owner compared Lime Slice with 3D Builds after building the same kind of machine, a 97-part crane driven by a handle, and asked for the biggest wins only, done our own way. This plan takes five. Section 7 lists what it leaves out, and why.
 
@@ -12,7 +12,7 @@ The owner compared Lime Slice with 3D Builds after building the same kind of mac
 | W4 | Fits kept in the project | A pressed or glued pair is said once and stops warning | small |
 | W5 | Build steps and parts list | A page to build from, and the steps played in Pose | medium, needs W2 and W3 |
 
-W1 and W2 come first and do not depend on each other. W4 goes before W5.
+W1 is built first, as the owner chose, then W2. They do not depend on each other. W4 goes before W5.
 
 ## 1. What was measured (2026-12-24, on copies of the owner's files)
 
@@ -116,9 +116,9 @@ Made from W2's order; nobody writes it.
 | Inches | Nobody has asked. |
 | Smallest gap over a whole motion; a pin in a slot | Good and close behind. Each deserves its own small plan after these. |
 
-## 8. Decisions for the owner
+## 8. Decisions (all answered 2026-12-24)
 
-- **D1. Order.** Recommended: W2 first, since the trial shows it works and it guards against wasted prints. Then W3 and W4, then W1, then W5. The other choice is W1 first, if waiting for rebuilds hurts more than misfits do.
+- **D1. Order.** Decided: W1 first, then W2, W3, W4 and W5. Recommended had been W2 first, since the trial shows it works and it guards against wasted prints.
 - **D2. When W2 runs.** Recommended: only when asked. It takes seconds, and half-built models are always "locked".
 - **D3. Where Material lives.** Recommended: in the part's row in Prepare, next to Don't print, since both say how a part comes to be. The other choice is Pose, where the weight is used.
 - **D4. How far W1 may trust what it kept.** Recommended: a project's own kept results only, never shared between projects, and dropped when the kernel's version changes.
