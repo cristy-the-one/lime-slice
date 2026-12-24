@@ -23,6 +23,7 @@ import { formatMm } from "../model-plane.ts";
 import { transitionAngleLimit, transitionBuild, transitionFloorMm, TRANSITION_MAX_DEG, TRANSITION_SIZE_MM } from "../model-transition.ts";
 import type { BeltSettings } from "../belt.ts";
 import { isEdgeStep } from "../model-tree.ts";
+import { LOOPS_MAX, LOOP_SEGMENTS_MAX } from "../sketch/geom.ts";
 import type { Curve3D, Curve3DSegment, DraftNeutral, EdgePick, FilletContinuity, LoftBoundary, LoftSection, ModelOp, ProfileLoop, ProfileSegment, SheetSpec, SurfaceBoundary, SurfaceContinuity, SweepMode, SweepTransition, ThickenDirection, TrimKeep, Vec2, Vec3 } from "../model-tree.ts";
 import { drillDown, isGlobalFrame, planePoint, readNamedPlane, type Workplane } from "../workplane.ts";
 import { planePrimitive } from "../model-solid-op.ts";
@@ -159,7 +160,7 @@ export const LOOP_SHAPE = "smooth and corners are for a point profile. A loop us
 export function readLoopsField(value: unknown): { loops?: ProfileLoop[] } | { reason: string } {
   if (value === undefined) return {};
   if (!Array.isArray(value) || value.length < 1) return { reason: "A profile needs a loop." };
-  if (value.length > 1000) return { reason: "A profile takes at most 1000 loops. Split it into several extrudes, or use model_apply_batch with combine." };
+  if (value.length > LOOPS_MAX) return { reason: "A profile takes at most 1000 loops. Split it into several extrudes, or use model_apply_batch with combine." };
   const loops: ProfileLoop[] = [];
   for (const raw of value) {
     if (!raw || typeof raw !== "object" || !Array.isArray((raw as { segments?: unknown }).segments)) return { reason: "A loop needs a start and its segments." };
@@ -168,7 +169,7 @@ export function readLoopsField(value: unknown): { loops?: ProfileLoop[] } | { re
     if (!start) return { reason: "A loop starts at [u, v]." };
     const pieces = spec.segments as unknown[];
     if (pieces.length < 1) return { reason: "A loop needs a segment." };
-    if (pieces.length > 1000) return { reason: "A loop takes at most 1000 segments." };
+    if (pieces.length > LOOP_SEGMENTS_MAX) return { reason: "A loop takes at most 1000 segments." };
     const segments: ProfileSegment[] = [];
     for (const seg of pieces) {
       if (!seg || typeof seg !== "object") return { reason: "A loop segment is incomplete." };

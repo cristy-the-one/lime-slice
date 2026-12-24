@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { fakeEngine } from "./engine.ts";
-import { REFUSAL_CODES, NEXT, refuse, withCode } from "./refusals.ts";
+import { callersReason, REFUSAL_CODES, NEXT, refuse, withCode } from "./refusals.ts";
 import { Session } from "./session.ts";
 
 process.env.LIME_MCP_WORKSPACE = mkdtempSync(join(tmpdir(), "lime-mcp-refusals-"));
@@ -132,6 +132,16 @@ const call = (name: string, args: unknown = {}) => session.call(name, args);
   check("every refusal this stand-in gives carries a code", area.ok !== false || typeof area.code === "string", area);
   const plan = await call("plan_run", { steps: [{ tool: "object_select", args: { object: "nope", name: "x" } }] });
   check("a plan names the failed step and carries plan-step-failed", plan.ok === false && plan.code === "plan-step-failed" && plan.failedStep === 1, plan);
+}
+
+// The kernel tells the person at the window which key to hold. A caller over MCP has none: it is told the step instead
+// (2026-12-24, a face of the crane's deck beside a round).
+{
+  const kernel = readFileSync(new URL("../crates/lime-model-occt/cpp/kernel.cpp", import.meta.url), "utf8").replace(/"\s*\n\s*"/g, "");
+  const sentences = [...kernel.matchAll(/"(This face [^"]*hold Alt[^"]*)"/g)].map((row) => row[1]!);
+  check("the kernel has sentences that name Alt", sentences.length >= 2, sentences);
+  for (const sentence of sentences) check("a caller without keys is told the step", !/Alt/.test(callersReason(sentence)) && /faceExtrude \{face, distance\}/.test(callersReason(sentence)), callersReason(sentence));
+  check("any other reason is unchanged", callersReason("Nothing to undo.") === "Nothing to undo.");
 }
 
 if (failed > 0) {

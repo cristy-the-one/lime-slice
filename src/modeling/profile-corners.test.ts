@@ -71,6 +71,13 @@ const batch = roundedCornersAsLoops("model_apply_batch", { object: "obj_1", ops:
 check("a batch's rounded op is found at its place", !("reason" in batch) && batch.made.length === 1 && batch.made[0]!.op === 1, batch);
 const refused = roundedCornersAsLoops("model_apply_batch", { ops: [{ kind: "extrude", depth: 1, profile: [[0, 0], [4, 0, 3], [4, 4, 3], [0, 4]] }] });
 check("a batch's refusal names its op", "reason" in refused && refused.reason.startsWith("ops[0]: profile[1]: the corner radius does not fit"), refused);
+// A part started from a feature (2026-12-24: refused as fewer than three points, though the guide offers it).
+const square = [[-10, -10, 2], [10, -10, 2], [10, 10, 2], [-10, 10, 2]];
+const started = roundedCornersAsLoops("solid_new", { name: "Plate", feature: { kind: "extrude", op: "fuse", depth: 5, profile: square } });
+check("a part started from an extrude is rounded", !("reason" in started) && started.made[0]?.at === "profile" && (started.args as { name: string; feature: { loops?: unknown[]; profile?: unknown } }).feature.loops?.length === 1 && (started.args as { name: string }).name === "Plate", started);
+const lofted = roundedCornersAsLoops("solid_new", { feature: { kind: "loft", op: "fuse", sections: [{ origin: [0, 0, 0], profile: square }, { origin: [0, 0, 9], profile: square }] } });
+check("a part started from a loft is rounded in each section", !("reason" in lofted) && lofted.made.map((row) => row.at).join() === "sections.0.profile,sections.1.profile", lofted);
+check("a part started from a primitive is left alone", JSON.stringify(roundedCornersAsLoops("solid_new", { primitive: "box", dx: 1, dy: 1, dz: 1 })) === JSON.stringify({ args: { primitive: "box", dx: 1, dy: 1, dz: 1 }, made: [] }));
 check("a tool without ops is left alone", JSON.stringify(roundedCornersAsLoops("plate_list", { x: 1 })) === JSON.stringify({ args: { x: 1 }, made: [] }));
 
 if (failed) {

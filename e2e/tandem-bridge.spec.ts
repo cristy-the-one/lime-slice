@@ -326,6 +326,24 @@ test("an MCP shape commit on a part with a Model history in the window shows liv
   expect(warnings).toEqual([]);
 });
 
+// Found with 8.11.0 on 2026-12-24 (a crane of 97 parts built by a recipe): run again with a change, the recipe draws its
+// parts anew, and the receipt named each as the person's own history. The window only held what MCP had sent.
+test("a part a recipe draws anew is not reported as the person's, and Ctrl+Z still brings the last one back", async ({ page }) => {
+  await openWithBridge(page);
+  await expect(page.locator("#tandemBridgeText")).toHaveText("Tandem: connected");
+  await emit(page, { tool: "recipe_run", session: "s1", seq: 1, ok: true, objectId: "obj_1", plate: [row("obj_1", "Mast", 0)], meshes, modelHistories: { obj_1: before } });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  const anew = { tree: { ...after.tree, rootPrimitive: { ...boxRoot, size: [30, 30, 30] } } };
+  await emit(page, { tool: "recipe_run", session: "s1", seq: 2, ok: true, objectId: "obj_1", plate: [row("obj_1", "Mast", 0, post.hash)], meshes: { [post.hash]: post.mesh }, modelHistories: { obj_1: anew } });
+  const drawn = await receipt(page, 2);
+  expect(drawn.outcome).toBe("applied");
+  expect(drawn.replaced).toBeUndefined();
+  await expect.poll(() => tip(page, "obj_1")).toContain(`${post.count} triangles`);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => tip(page, "obj_1")).toContain(`${cube.count} triangles`);
+});
+
 // Found with 6.3.0 on 2026-11-10 (a crab built over MCP): a helmet fused onto the carapace and committed showed in
 // Prepare, but in Pose the carapace stood below the crab. The window dropped the part's place in Model's shared space
 // when its new mesh arrived, and a part with none reads as standing at the origin.

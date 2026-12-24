@@ -267,6 +267,35 @@ check("the fixture builds closed", closureGapMm(leg, poseOf) <= 1e-9, closureGap
       if (!pulled.reached || closureGapMm(pulled.assembly, poseOf) > 1e-4 || turnOf(ang(pulled.assembly, "m5"), deg) > 0.2 || Math.abs(shaft + deg / 2) > 0.2) wrong.push(`${deg}: pinion ${ang(pulled.assembly, "m5").toFixed(2)} shaft ${shaft.toFixed(2)}`);
     }
     check("one reach turns a geared shaft with a loop on it, and the gear keeps its ratio", wrong.length === 0, wrong.join(" | "));
+
+    // Found 2026-12-24 on 8.11.0, on a crane whose handle is geared 36:16 to its crankshaft: half a turn from where the
+    // push began the handle came to the same place from the other side, and the shaft, the wheels and the wings snapped.
+    // A drag passes the pose it last showed, and the joints go on from there: two turns one way, back, and on past where
+    // it began, with a hand that trembles about the half turn.
+    const way = [...Array.from({ length: 72 }, (_, k) => (k + 1) * 10), 700, 600, 480, 360, 250, 185, 176, 184, 175, 186, 90, 0, -120, -175, -186, -178, -300, -400].flatMap((deg, k, all) => {
+      const from = k ? all[k - 1]! : 0, n = Math.max(1, Math.ceil(Math.abs(deg - from) / 12));
+      return Array.from({ length: n }, (_, i) => from + ((deg - from) * (i + 1)) / n);
+    });
+    let last: Assembly | undefined;
+    const snapped: string[] = [];
+    for (const deg of way) {
+      const pushed = solvePose(geared, poseOf, "m2", grab, around(deg), undefined, undefined, undefined, last);
+      if ("reason" in pushed) { snapped.push(`${deg.toFixed(0)}: ${pushed.reason}`); break; }
+      const shaft = ang(pushed.assembly, "m1"), before = last ? ang(last, "m4") : 0;
+      if (Math.abs(ang(pushed.assembly, "m5") - deg) > 0.2 || Math.abs(shaft + deg / 2) > 0.2 || Math.abs(ang(pushed.assembly, "m4") - before) > 6 || closureGapMm(pushed.assembly, poseOf) > 1e-4) snapped.push(`${deg.toFixed(0)}: pinion ${ang(pushed.assembly, "m5").toFixed(1)} shaft ${shaft.toFixed(1)} wing ${before.toFixed(1)} -> ${ang(pushed.assembly, "m4").toFixed(1)}`);
+      last = pushed.assembly;
+    }
+    check("a push goes on past half a turn, round and round and back, and nothing snaps", snapped.length === 0, `${snapped.length} of ${way.length}: ${snapped.slice(0, 4).join(" | ")}`);
+    const whole = solvePose(geared, poseOf, "m2", grab, around(190));
+    check("one reach with no pose before it takes the shorter way, as before", !("reason" in whole) && Math.abs(ang(whole.assembly, "m5") + 170) < 0.2, "reason" in whole ? whole.reason : ang(whole.assembly, "m5").toFixed(2));
+  }
+
+  // A handle that may turn from 0 to 350 degrees stays at its stop when the hand goes past it.
+  {
+    const stopped: Assembly = { ...crank, closures: undefined, members: crank.members.map((row) => row.object === "m1" ? { ...row, joint: { ...row.joint!, min: 0, max: 350 } as Member["joint"] } : row) };
+    let last: Assembly | undefined;
+    for (let deg = 10; deg <= 370; deg += 10) { const pushed = solvePose(stopped, poseOf, "m2", grab, around(deg), undefined, undefined, undefined, last); if ("reason" in pushed) throw new Error(pushed.reason); last = pushed.assembly; }
+    check("a push past a stop stays at the stop, not at the other end", Math.abs(ang(last!, "m1") - 350) < 0.01, ang(last!, "m1").toFixed(2));
   }
 
   // The handle dragged in an animation: once round in quarter turns, at a coarse and a usual frame rate.

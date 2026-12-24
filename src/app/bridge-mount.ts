@@ -3,7 +3,7 @@
  * The headless MCP server does not import this file.
  */
 import { readAssemblies } from "../assembly.ts";
-import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryRelation, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
+import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryKept, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHistoryShape, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
 import type { Mat3 } from "../mesh-place.ts";
 import { isIdentity } from "../model-space.ts";
 import { bridgedObject, emptyPlate, mirroredPlate, pinPlateMeshes, prints, setMeshSeat, snapPlate, withDontPrint, type PlateObject } from "../plate.ts";
@@ -220,16 +220,20 @@ function humanTouched(): Set<string> {
   return ids;
 }
 
+/** The Model history MCP last sent for each part and the window took: what the window holds until a person edits it. */
+const sentHistories = new Map<string, BridgeHistoryShape>();
+
+function sentHistory(message: BridgeMessage, id: string): BridgeHistoryShape | null {
+  const saved = message.modelHistories?.[id]?.tree;
+  return saved ? { root: bridgeSavedRoot(saved), nodes: saved.nodes, committed: saved.committed } : null;
+}
+
 /**
- * Whether the window's history for `id` is MCP's incoming one or an ancestor of it (a fast-forward: nothing of the
- * window's is lost). Null when either is unknown, as when MCP sent no history for the part.
+ * Whether MCP's incoming history for `id` loses nothing of the window's (`bridgeHistoryKept`). Null when either is
+ * unknown, as when MCP sent no history for the part.
  */
 function historyBehind(message: BridgeMessage, id: string): boolean | null {
-  const saved = message.modelHistories?.[id]?.tree;
-  const here = modelApi()?.bridgeHistoryOf(id) ?? null;
-  if (!saved || !here) return null;
-  const relation = bridgeHistoryRelation(here, { root: bridgeSavedRoot(saved), nodes: saved.nodes, committed: saved.committed });
-  return relation === null ? null : relation !== "diverged";
+  return bridgeHistoryKept(modelApi()?.bridgeHistoryOf(id) ?? null, sentHistory(message, id), sentHistories.get(id) ?? null);
 }
 
 /** What the person sees after a swap: what MCP did, what of theirs it replaced, and Undo right there. */
@@ -433,6 +437,7 @@ function apply(raw: BridgeMessage): void {
       continue;
     }
     incomingTrees.set(object.id, decoded.tree);
+    sentHistories.set(object.id, sentHistory(message, object.id)!);
     if (decoded.brep) object.brep = decoded.brep;
   }
   if (objects.length === 0) {

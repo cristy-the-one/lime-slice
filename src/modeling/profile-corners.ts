@@ -108,6 +108,9 @@ export function roundedProfileLoop(profile: readonly (readonly number[])[]): Cor
   return { start, segments: kept };
 }
 
+/** The argument that holds a call's op or ops: the calls that check a typed origin, and a part started from a feature. */
+const OP_FIELDS: Readonly<Record<string, readonly string[]>> = { ...ORIGIN_CHECKED, solid_new: ["feature"] };
+
 /** The op fields that hold a profile beside a `loops` field, and the section lists whose items do. */
 const SECTION_LISTS = ["sections"];
 
@@ -157,7 +160,7 @@ export function opWithRoundedCorners(op: unknown): { op: unknown; made: { at: st
  * with the op's place in `ops` when the call takes a list.
  */
 export function roundedCornersAsLoops(tool: string, args: unknown): { args: unknown; made: { op?: number; at: string; loops: CornerLoop[] }[] } | { reason: string } {
-  const fields = ORIGIN_CHECKED[tool];
+  const fields = OP_FIELDS[tool];
   if (!fields || !args || typeof args !== "object" || Array.isArray(args)) return { args, made: [] };
   let out = args as Record<string, unknown>;
   const made: { op?: number; at: string; loops: CornerLoop[] }[] = [];

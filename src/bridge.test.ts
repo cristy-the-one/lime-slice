@@ -1,4 +1,4 @@
-import { BRIDGE_RESEND, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
+import { BRIDGE_RESEND, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryKept, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
 import { parkClear } from "./plate.ts";
 
@@ -276,6 +276,13 @@ check("live: MCP's shape applies (never held back), the gear stays as it was", f
 check("live: a pose-only change swaps nothing", bridgeOverrides(framePlate, { ...fused, tool: "object_place", plate: [{ ...row("obj_1", "frame", 5), name: "Glasses frame" }, { ...row("obj_7", "gear", 40), name: "Ornament gear" }] }, frameSeen, frameBase, frameOwned, { hasModel: hasHistory, touched: new Set() }).swaps.length === 0);
 const older = bridgeOverrides(framePlate, fused, frameSeen, frameBase, frameOwned, { hasModel: hasHistory, touched: new Set(), historyBehind: () => false });
 check("live: a window history MCP's does not continue is replaced and reported", older.swaps.join() === "obj_1" && older.replaced.length === 1 && older.replaced[0]?.kind === "model-history" && older.replaced[0].name === "Glasses frame");
+// A recipe run again draws its parts anew, so MCP's new history shares nothing with the one before. That one was MCP's
+// own: the receipt named 20 parts of the crane as the person's (2026-12-24, seq 3306). A step the person added is theirs.
+const drawn = (size: number, ...ops: string[]) => ({ root: `primitive:box ${size}`, nodes: [{ id: 0, parent: null, op: null }, ...ops.map((kind, k) => ({ id: k + 1, parent: k, op: { kind } }))], committed: ops.length });
+check("live: a part MCP draws anew over its own version loses nothing of the person's", bridgeHistoryKept(drawn(10, "hole"), drawn(12, "hole"), drawn(10, "hole")) === true);
+check("live: a step the person added since is lost, and said", bridgeHistoryKept(drawn(10, "hole", "fillet"), drawn(12, "hole"), drawn(10, "hole")) === false);
+check("live: a history MCP never sent is the window's own", bridgeHistoryKept(drawn(10, "hole"), drawn(12, "hole"), null) === false && bridgeHistoryKept(drawn(10), drawn(10, "hole"), null) === true);
+check("live: with no history to compare it is unknown", bridgeHistoryKept(null, drawn(12), null) === null && bridgeHistoryKept(drawn(10), null, null) === null);
 const edited = framePlate.map((obj) => (obj.id === "obj_1" ? { ...obj, meshHash: "frame-filleted-here" } : obj));
 const mineReplaced = bridgeOverrides(edited, fused, frameSeen, frameBase, frameOwned, { hasModel: hasHistory, touched: new Set(["obj_1"]), historyBehind: () => false });
 check("live: the person's own unsynced edit to the part is replaced live and reported as human-edits", mineReplaced.swaps.join() === "obj_1" && mineReplaced.replaced.map((row) => `${row.object}:${row.kind}`).join() === "obj_1:human-edits");
