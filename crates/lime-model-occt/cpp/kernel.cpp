@@ -9915,6 +9915,17 @@ bool slide_beside_rounds(TopoDS_Shape& solid, std::vector<FaceOffset>& rows, std
 /// Where a round cannot travel with its face it comes off, the sharp part's face moves, and the same round goes on again
 /// (DE2c, rounds.cpp). Null when that is no way either.
 TopoDS_Shape move_faces_without_rounds(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows, double& volume) {
+    // A flat of a bevel that runs round a corner: the whole band goes in or out with it, at the slope it has.
+    BevelBand band;
+    gp_Dir out_of;
+    if (rows.size() == 1 && face_is_plane(rows.front().face) && lime_occt::outward_normal(rows.front().face, out_of) && band.read(solid, rows.front().face)) {
+        const gp_Pln plane = BRepAdaptor_Surface(rows.front().face).Plane();
+        const double height = gp_Vec(plane.Location(), band.corner(plane.Location())).Dot(gp_Vec(out_of));
+        const double part = std::abs(height) > 1.0e-6 ? 1.0 - rows.front().distance / height : 0.0;
+        const TopoDS_Shape made = part * std::min(band.on_shared, band.on_other) > 1.0e-3 ? band.at(part * band.on_shared, part * band.on_other) : TopoDS_Shape();
+        volume = made.IsNull() ? 0.0 : volume_of(made);
+        return made;
+    }
     std::vector<TopoDS_Face> around;
     for (const FaceOffset& row : rows) {
         around.push_back(row.face);
@@ -9942,6 +9953,28 @@ TopoDS_Shape move_faces_without_rounds(const TopoDS_Shape& solid, const std::vec
     }
     volume = volume_of(out);
     return volume > 1.0e-6 ? out : TopoDS_Shape();
+}
+
+/// How far apart the edges and corners of `shape` may lie and still count as one.
+double loosest(const TopoDS_Shape& shape) {
+    double out = 0.0;
+    for (TopExp_Explorer exp(shape, TopAbs_EDGE); exp.More(); exp.Next()) {
+        out = std::max(out, BRep_Tool::Tolerance(TopoDS::Edge(exp.Current())));
+    }
+    for (TopExp_Explorer exp(shape, TopAbs_VERTEX); exp.More(); exp.Next()) {
+        out = std::max(out, BRep_Tool::Tolerance(TopoDS::Vertex(exp.Current())));
+    }
+    return out;
+}
+
+/// The offset left neighbours where they were and called the gaps closed: `out` is looser than `solid` by a good part of
+/// how far the faces went, or by more than a print shows. No check of the solid finds that.
+bool came_apart(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows, const TopoDS_Shape& out) {
+    double allowed = 0.05;
+    for (const FaceOffset& row : rows) {
+        allowed = std::min(allowed, 0.25 * std::abs(row.distance));
+    }
+    return loosest(out) > std::max(allowed, 2.0 * loosest(solid));
 }
 
 const char* kOthersMove = "This pull would move faces you did not pick, so nothing was changed.";
@@ -10084,7 +10117,7 @@ TopoDS_Shape build_move_faces(
         maker.MakeOffsetShape();
         if (maker.IsDone() && !maker.Shape().IsNull() && has_solid(maker.Shape())) {
             out = as_solid(maker.Shape());
-            if (!BRepCheck_Analyzer(out).IsValid()) {
+            if (!BRepCheck_Analyzer(out).IsValid() || (!whole && came_apart(solid, faces, out))) {
                 out.Nullify();
             } else if (!whole && others_moved(solid, faces, out)) {
                 error = kOthersMove;
@@ -10102,6 +10135,14 @@ TopoDS_Shape build_move_faces(
     // It gives up on some sound parts, even under a flat face with no round beside it: then the face goes by two turns.
     if (out.IsNull() && !whole) {
         out = move_flats_by_turns(solid, faces);
+    }
+    // Under a bevel that runs over rounds elsewhere, it goes as beside those rounds: without the bevel, which then comes back.
+    if (out.IsNull() && !whole && !slid) {
+        out = move_faces_without_rounds(solid, faces, volume);
+        if (!out.IsNull()) {
+            slid = true;
+            return out;
+        }
     }
     if (out.IsNull()) {
         error = failed;

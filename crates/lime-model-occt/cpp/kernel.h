@@ -13,6 +13,7 @@
 #include <map>
 #include <utility>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1060,6 +1061,29 @@ struct WithoutRounds {
 /// Takes off the rounds that touch `around`, with the ones that touch those. False when they do not come off cleanly, or
 /// when rounding the same edges again does not give the part back.
 bool take_rounds_off(const TopoDS_Shape& solid, const std::vector<TopoDS_Face>& around, WithoutRounds& out);
+/// A bevel that runs round a corner without a break, as a chamfer all round a plate with round corners: one smooth band,
+/// which can only change as a whole.
+class BevelBand {
+public:
+    /// The face all of the band lies along, and how far it reaches on that and on the faces beside it.
+    TopoDS_Face shared;
+    double on_shared = 0.0;
+    double on_other = 0.0;
+
+    /// Reads the band `face` is part of. False when it is part of none, or cannot be taken off and put back exactly.
+    bool read(const TopoDS_Shape& solid, const TopoDS_Face& face);
+    /// `face` of the part is one of the band.
+    bool holds(const TopoDS_Face& face) const;
+    /// The point nearest `near` on the corners the band took. `near` itself when there is none.
+    gp_Pnt corner(const gp_Pnt& near) const;
+    /// The part with the band reaching that far instead. Null where it does not fit.
+    TopoDS_Shape at(double shared_reach, double other_reach) const;
+
+private:
+    WithoutRounds without_;
+    /// The band's faces by number. The same bevel past sharp corners is off as well, and keeps its size.
+    std::set<int> band_;
+};
 /// `changed` is `how.sharp` with a few faces elsewhere: rounds it the same way. Null where a round does not fit any more.
 TopoDS_Shape round_again(const TopoDS_Shape& changed, const WithoutRounds& how);
 /// The area of `shape`'s faces.

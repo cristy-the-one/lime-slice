@@ -1,6 +1,7 @@
 //! An edge moved beside rounds (docs/plan-direct-edit.md, DE2c): the rounds that touch it come off, the edge moves, and
 //! the same rounds go on again. What each result has to be is built the other way round: the sharp part is moved, then
-//! rounded. `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
+//! rounded. A bevel that runs over a round comes off and goes on again with it. `LIME_REQUIRE_OCCT=1` makes a missing
+//! kernel a failure.
 
 use base64::Engine;
 use serde_json::{json, Value};
@@ -52,7 +53,13 @@ struct Part {
     name: &'static str,
     size: V3,
     base: Vec<Value>,
+    /// Which edges, and the radius. Below 0 it is a bevel of that size.
     rounds: Vec<(Pick, f64)>,
+}
+
+/// The step that rounds or bevels `edges`.
+fn dress(edges: &[usize], size: f64) -> Value {
+    json!({ "kind": if size > 0.0 { "fillet" } else { "chamfer" }, "edges": edges, "size": size.abs() })
 }
 
 fn boolean(op: &str, primitive: Value) -> Value {
@@ -136,6 +143,12 @@ fn parts() -> Vec<Part> {
         row("plate, 4 holes: corners, top", plate(), vec![(corners(), 4.0), (outline(20.0), 1.0)]),
         row("box: full round (face gone)", vec![], vec![(on(|p| is(p[0], 40.0) && (is(p[2], 0.0) || is(p[2], 20.0))), 9.99)]),
         row("upright cut into by a hole", vec![rod("cut", [35.5, 4.5, 0.0], 3.0, 20.0)], vec![(uprights(|p| is(p[0], 40.0) && is(p[1], 0.0)), 5.0)]),
+        row("plate: corners 5, top beveled", vec![], vec![(corners(), 5.0), (outline(20.0), -1.5)]),
+        row("plate: corners 5, top and bottom beveled", vec![], vec![(corners(), 5.0), (outline(20.0), -1.5), (outline(0.0), -1.0)]),
+        row("plate: corners 5, top beveled, bottom rounded", vec![], vec![(corners(), 5.0), (outline(20.0), -1.5), (outline(0.0), 1.0)]),
+        row("one corner round, top beveled", vec![], vec![(uprights(|p| is(p[0], 40.0) && is(p[1], 0.0)), 5.0), (outline(20.0), -1.5)]),
+        row("plate, 4 holes: corners, top beveled", plate(), vec![(corners(), 4.0), (outline(20.0), -1.0)]),
+        row("pocket: corners, then its rim beveled", pocket(), vec![(inside(), 3.0), (on(|p| is(p[2], 20.0) && p[0] > 5.0 && p[0] < 35.0 && p[1] > 5.0 && p[1] < 25.0), -1.0)]),
         row("round ends at a pocket", vec![block("cut", [30.0, -1.0, 12.0], [12.0, 6.0, 9.0])], vec![(on(|p| is(p[0], 40.0) && is(p[2], 20.0)), 1.0)]),
     ]
 }
@@ -249,7 +262,7 @@ fn rounded(key: &str, part: &Part) -> Option<(Value, Option<Rounded>)> {
     let mut took = Vec::new();
     for (keep, size) in &part.rounds {
         let found = pick(&whole, keep.as_ref());
-        let next = doc.step(&json!({ "kind": "fillet", "edges": found, "size": size }));
+        let next = doc.step(&dress(&found, *size));
         if next.get("error").is_some() {
             return Some((base, None));
         }
@@ -283,11 +296,16 @@ fn flats(reply: &Value) -> Vec<(usize, V3, f64)> {
 }
 
 /// One step to try: on the part with its rounds, and on the sharp one.
-fn asks(way: Way, whole: &Value, base: &Value, dice: &mut Dice) -> Vec<(String, Value, Value)> {
+fn asks(way: Way, part: &Part, whole: &Value, base: &Value, dice: &mut Dice) -> Vec<(String, Value, Value)> {
     let mut out = Vec::new();
+    let beveled = part.rounds.iter().any(|(_, size)| *size < 0.0);
     if way == Way::Pull {
         let sharp = flats(base);
         for (face, normal, level) in flats(whole) {
+            // A top or bottom carries its bevel on at its slope, as on a box with sharp corners.
+            if beveled && is(normal[2].abs(), 1.0) {
+                continue;
+            }
             let same: Vec<_> = sharp.iter().filter(|(_, n, l)| far(*n, normal) < 1e-6 && (l - level).abs() < 1e-3).collect();
             if let [(there, ..)] = same[..] {
                 let by = dice.roll(-3.0, 3.0);
@@ -307,6 +325,11 @@ fn asks(way: Way, whole: &Value, base: &Value, dice: &mut Dice) -> Vec<(String, 
         if way == Way::Tilt && !straight {
             continue;
         }
+        let (c, d) = ends(&sharp[at]);
+        if beveled && (far(a, c) + far(b, d)).min(far(a, d) + far(b, c)) < 1e-3 {
+            // Nothing cuts this edge short: its faces are beside no round, and carry their bevel on.
+            continue;
+        }
         let raw = [0; 3].map(|_| dice.roll(-3.0, 3.0));
         let along = [0, 1, 2].map(|i| (b[i] - a[i]) / far(a, b));
         let dot: f64 = (0..3).map(|i| raw[i] * along[i]).sum();
@@ -316,7 +339,6 @@ fn asks(way: Way, whole: &Value, base: &Value, dice: &mut Dice) -> Vec<(String, 
         if way == Way::Tilt {
             here["stay"] = json!(a);
             // The sharp edge runs on to its corners: the same line through its own ends goes farther in proportion.
-            let (c, d) = ends(&sharp[at]);
             let (stays, goes) = if far(c, a) < far(d, a) { (c, d) } else { (d, c) };
             if far(stays, a) > 1e-3 {
                 // It turns about the end a person sees, which the sharp part does not have.
@@ -328,6 +350,20 @@ fn asks(way: Way, whole: &Value, base: &Value, dice: &mut Dice) -> Vec<(String, 
         out.push((format!("{} {index} by {by:.2?}", if straight { "edge" } else { "rim" }), here, there));
     }
     out
+}
+
+/// The sharp part changed by `there`, then rounded and beveled as `whole` was.
+fn other_way_round(key: &str, part: &Part, whole: &Rounded, there: &Value) -> Option<Value> {
+    let (mut doc, _) = sharp(key, part)?;
+    let mut want = doc.step(there);
+    for ((found, was), (_, size)) in whole.took.iter().zip(&part.rounds) {
+        if want.get("error").is_none() {
+            let now = edges(&want);
+            let edges: Vec<usize> = found.iter().map(|&one| nearest(&now, &was[one])).collect();
+            want = doc.step(&dress(&edges, *size));
+        }
+    }
+    Some(want)
 }
 
 /// Every step of one way on every part: exact, both refused, and refused although the part could be built. One that comes
@@ -343,18 +379,10 @@ fn compare(way: Way, step: bool, seed: u64) -> Option<([u32; 3], Vec<String>)> {
         if step {
             whole = from_step(&whole);
         }
-        for (k, (what, here, there)) in asks(way, &whole.whole, &base, &mut dice).into_iter().enumerate() {
+        for (k, (what, here, there)) in asks(way, &part, &whole.whole, &base, &mut dice).into_iter().enumerate() {
             let what = format!("{}, {what}", part.name);
             // The other way round: the sharp part is changed, then rounded, each edge found by where it went.
-            let (mut doc, _) = sharp(&format!("{name}want{k}"), &part)?;
-            let mut want = doc.step(&there);
-            for ((found, was), (_, size)) in whole.took.iter().zip(&part.rounds) {
-                if want.get("error").is_none() {
-                    let now = edges(&want);
-                    let edges: Vec<usize> = found.iter().map(|&one| nearest(&now, &was[one])).collect();
-                    want = doc.step(&json!({ "kind": "fillet", "edges": edges, "size": size }));
-                }
-            }
+            let want = other_way_round(&format!("{name}want{k}"), &part, &whole, &there)?;
             let got = call(json!({ "call": "apply", "key": whole.key, "parent": whole.tip, "node": 900 + k, "op": here }));
             match (got.get("error").is_none(), want.get("error").is_none()) {
                 (true, true) => {
@@ -384,27 +412,28 @@ fn settled_parts() -> Vec<Part> {
 /// hardly any is refused that could be built.
 fn holds(way: Way, step: bool, seed: u64, least: u32) {
     let Some((counts, refused)) = compare(way, step, seed) else { return };
+    println!("{way:?} {step}: {counts:?}");
     assert!(counts[0] >= least && counts[2] <= 3, "{counts:?} {refused:#?}");
 }
 
 #[test]
 fn an_edge_moves_beside_the_rounds_of_an_imported_part() {
-    holds(Way::Move, true, 2, 240);
+    holds(Way::Move, true, 2, 260);
 }
 
 #[test]
 fn an_edge_tilts_beside_the_rounds_of_an_imported_part() {
-    holds(Way::Tilt, true, 4, 165);
+    holds(Way::Tilt, true, 4, 170);
 }
 
 #[test]
 fn a_face_moves_beside_rounds() {
-    holds(Way::Pull, false, 5, 165);
+    holds(Way::Pull, false, 5, 190);
 }
 
 #[test]
 fn a_face_moves_beside_the_rounds_of_an_imported_part() {
-    holds(Way::Pull, true, 6, 165);
+    holds(Way::Pull, true, 6, 190);
 }
 
 /// A plate with a hundred holes, its corners and its top outline rounded: one step stays within a second or two.
@@ -435,5 +464,116 @@ fn a_heavy_plate_with_rounds() {
         let reply = made(call(json!({ "call": "apply", "key": plate.key, "parent": plate.tip, "node": node, "op": op })), what);
         println!("{what} in {:.2?}, volume {}, {}", start.elapsed(), volume(&reply), reply["op"]["offset"]);
         assert_eq!(faces(&reply), faces(&plate.whole), "{what}");
+    }
+}
+
+/// The volume of a plate with corners of radius `r` and a bevel all round its top, reaching `a` in on the top and `b` down
+/// the sides: the bevel takes a triangle along the outline, and round a corner about the corner's middle.
+fn beveled_plate([x, y, z]: V3, r: f64, a: f64, b: f64) -> f64 {
+    let turn = std::f64::consts::FRAC_PI_2;
+    let plate = (x * y - 4.0 * r * r * (1.0 - turn / 2.0)) * z;
+    plate - a * b / 2.0 * (2.0 * (x + y - 4.0 * r) + 4.0 * turn * (r - a / 3.0))
+}
+
+fn beveled(a: f64, b: f64) -> f64 {
+    beveled_plate([40.0, 30.0, 20.0], 5.0, a, b)
+}
+
+/// The deck a crane was built on: corners of radius 8 and a bevel of 1.6 on a plate 5 thick, which leaves next to nothing
+/// between the bevel and the corner a round came off. None of its sides could be turned or pulled, and no edge moved.
+#[test]
+fn a_thin_deck_with_round_corners_and_a_bevel() {
+    let size = [182.0, 102.0, 5.0];
+    let around = |z: f64| -> Pick {
+        Box::new(move |e| e.iter().all(|p| is(p[2], z)) && e.iter().any(|p| is(p[0], 0.0) || is(p[0], 182.0) || is(p[1], 0.0) || is(p[1], 102.0)))
+    };
+    let upright = uprights(|p| (is(p[0], 0.0) || is(p[0], 182.0)) && (is(p[1], 0.0) || is(p[1], 102.0)));
+    let part = Part { name: "deck", size, base: vec![], rounds: vec![(upright, 8.0), (around(5.0), -1.6)] };
+    let Some((base, Some(deck))) = rounded("deck", &part) else { return };
+    assert!((volume(&deck.whole) - beveled_plate(size, 8.0, 1.6, 1.6)).abs() < 1e-2);
+    let front_of = |reply: &Value| flats(reply).into_iter().find(|(_, n, _)| is(n[1], -1.0)).expect("the front").0;
+    let front = front_of(&deck.whole);
+    let edge = |y: f64, z: f64| pick(&deck.whole, &|e| e.len() == 2 && e.iter().all(|p| is(p[1], y) && is(p[2], z)))[0];
+    let mut node = 900;
+    let mut ask = |what: &str, op: Value| {
+        node += 1;
+        let got = made(call(json!({ "call": "apply", "key": deck.key, "parent": deck.tip, "node": node, "op": op })), what);
+        assert_eq!(faces(&got), faces(&deck.whole), "{what}");
+        volume(&got)
+    };
+    for by in [2.0, -2.0] {
+        let got = ask("the front pulled", json!({ "kind": "moveFaces", "faces": [{ "face": front, "distance": by }] }));
+        let want = beveled_plate([182.0, 102.0 + by, 5.0], 8.0, 1.6, 1.6);
+        assert!((got - want).abs() < 1e-2, "pulled by {by}: {got} for {want}");
+    }
+    let got = ask("the bevel's low edge", json!({ "kind": "moveEdges", "edges": [edge(0.0, 3.4)], "offset": [0.0, 0.0, -0.6] }));
+    assert!((got - beveled_plate(size, 8.0, 1.6, 2.2)).abs() < 1e-2, "{got}");
+    for (what, deg) in [("the front turned out", 5.0), ("the front turned in", -5.0)] {
+        let turn = |face: usize| json!({ "kind": "turnFace", "face": face, "point": [91.0, 0.0, 0.0], "axis": [1.0, 0.0, 0.0], "deg": deg });
+        let got = ask(what, turn(front));
+        let want = volume(&made(other_way_round(&format!("deck{deg}"), &part, &deck, &turn(front_of(&base))).unwrap(), what));
+        assert!((got - want).abs() < 1e-5 * want, "{what}: {got} for {want}");
+    }
+    ask("the front's foot moved", json!({ "kind": "moveEdges", "edges": [edge(0.0, 0.0)], "offset": [0.0, -1.0, 0.0] }));
+}
+
+/// An edge of a bevel that runs round the corners: the band goes along with it all the way round, by the face the edge
+/// lies on, and nothing else changes.
+#[test]
+fn an_edge_of_a_bevel_moves_the_bevel_all_the_way_round() {
+    let part = Part { name: "beveled", size: [40.0, 30.0, 20.0], base: vec![], rounds: vec![(corners(), 5.0), (outline(20.0), -1.5)] };
+    let Some((_, Some(plate))) = rounded("band", &part) else { return };
+    let imported = from_step(&plate);
+    for plate in [&plate, &imported] {
+        assert!((volume(&plate.whole) - beveled(1.5, 1.5)).abs() < 1e-3, "{} for {}", volume(&plate.whole), beveled(1.5, 1.5));
+        let find = |y: f64, z: f64| {
+            let found = pick(&plate.whole, &|e| e.len() == 2 && e.iter().all(|p| is(p[1], y) && is(p[2], z)));
+            assert_eq!(found.len(), 1, "one edge at y {y}, z {z}");
+            found[0]
+        };
+        let (low, high) = (find(0.0, 18.5), find(1.5, 20.0));
+        let arc = pick(&plate.whole, &|e| e.len() > 2 && e.iter().all(|p| is(p[2], 18.5) && p[0] > 34.0 && p[1] < 6.0))[0];
+        let mut node = 900;
+        let mut ask = |op: Value| {
+            node += 1;
+            call(json!({ "call": "apply", "key": plate.key, "parent": plate.tip, "node": node, "op": op }))
+        };
+        let edge = |edge: usize, offset: V3| json!({ "kind": "moveEdges", "edges": [edge], "offset": offset });
+        for (what, op, want) in [
+            ("the low edge down", edge(low, [0.0, 0.0, -0.6]), beveled(1.5, 2.1)),
+            ("the low edge up", edge(low, [0.0, 0.0, 1.0]), beveled(1.5, 0.5)),
+            ("the high edge in", edge(high, [0.0, 0.7, 0.0]), beveled(2.2, 1.5)),
+            ("the high edge out", edge(high, [3.0, -0.5, 0.0]), beveled(1.0, 1.5)),
+            ("the low edge of a corner down", edge(arc, [0.0, 0.0, -0.6]), beveled(1.5, 2.1)),
+        ] {
+            let got = made(ask(op), what);
+            assert!((volume(&got) - want).abs() < 1e-3 && faces(&got) == faces(&plate.whole), "{what}: {} for {want}", volume(&got));
+        }
+        // The bevel's flat out by a third of its height over the corner, and in by as much.
+        let flat = flats(&plate.whole).into_iter().find(|(_, n, _)| is(n[0], 0.0) && n[1] < -0.5 && n[2] > 0.5).expect("the bevel in front").0;
+        for (part, by) in [(2.0 / 3.0, 1.5 / 3.0 / 2f64.sqrt()), (4.0 / 3.0, -1.5 / 3.0 / 2f64.sqrt())] {
+            let got = made(ask(json!({ "kind": "moveFaces", "faces": [{ "face": flat, "distance": by }] })), "the bevel pulled");
+            assert!((volume(&got) - beveled(1.5 * part, 1.5 * part)).abs() < 1e-3, "pulled by {by}: {} for {}", volume(&got), beveled(1.5 * part, 1.5 * part));
+        }
+
+        // Off its face it cannot go: the refusal names the place along it, and settle goes there.
+        let off = [0.0, -2.0, -0.6];
+        let refused = call(json!({ "call": "probe", "key": plate.key, "node": plate.tip, "op": edge(low, off) }));
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("a bevel that runs round the corners")), "{refused}");
+        let nearest: Vec<f64> = refused["nearest"].as_array().expect("nearest").iter().map(|v| v.as_f64().unwrap()).collect();
+        assert!(is(nearest[0], 0.0) && is(nearest[1], 0.0) && is(nearest[2], -0.6), "{refused}");
+        let mut settled = edge(low, off);
+        settled["settle"] = json!(true);
+        let got = made(ask(settled), "settled");
+        assert!((volume(&got) - beveled(1.5, 2.1)).abs() < 1e-3, "settled: {}", volume(&got));
+        // Past what the corners leave room for it stops short.
+        let mut far = edge(high, [0.0, 30.0, 0.0]);
+        far["settle"] = json!(true);
+        let got = made(ask(far), "settled far");
+        assert!(volume(&got) < beveled(4.0, 1.5), "settled far: {}", volume(&got));
+        let mut tilt = edge(low, [0.0, 0.0, -1.0]);
+        tilt["stay"] = json!([5.0, 0.0, 18.5]);
+        let refused = ask(tilt);
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("one end of it cannot stay")), "{refused}");
     }
 }

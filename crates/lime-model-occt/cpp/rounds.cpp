@@ -2,6 +2,8 @@
 // A flat face that runs into a round cannot turn or slide on its own: the round would have to change with it. So the
 // rounds that touch it are taken off, the sharp part is changed, and the same edges are rounded again with the same
 // radii. The way back is tried first on the unchanged part and has to give it back exactly; else nothing is done.
+// A bevel that runs over a round (a chamfer all round a plate with round corners) is one smooth band, and comes off and
+// goes on again with it, at the two distances it has.
 
 #include "kernel.h"
 
@@ -11,6 +13,7 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepGProp.hxx>
 #include <BRepLProp_SLProps.hxx>
@@ -40,11 +43,14 @@
 
 namespace lime_occt {
 
-/// One edge to round: the corner between two faces, by the numbers they had on the part before.
+/// One edge to round, or to bevel: the corner between two faces, by the numbers they had on the part before.
 struct RoundMark {
     int a = 0;
     int b = 0;
+    /// The round's radius, or how far the bevel reaches on `a`.
     double radius = 0.0;
+    /// How far a bevel reaches on `b`. 0 for a round.
+    double other = 0.0;
     /// The round face it makes, by its number.
     int makes = 0;
     /// Two faces can meet at several edges: how many, which one this is along `sorted`, counted from 0.
@@ -121,8 +127,12 @@ struct Round {
     double radius = 0.0;
     /// The faces it runs into along its length, each with a point on the way over.
     std::vector<std::pair<TopoDS_Face, gp_Pnt>> over;
-    /// The rounds of one radius that were made together have one group.
+    /// The rounds of one radius that were made together have one group, and so has a bevel's whole band.
     int group = -1;
+    /// One face of a bevel: `over` is the face its whole band shares, then the one under this part of it. How far it
+    /// reaches on each is `radius` and `other`, known once it is off.
+    bool bevel = false;
+    double other = 0.0;
 };
 
 /// Reads `face` as the way of a rolling ball. Over an edge along that way the face bends as the ball does, the same all
@@ -198,6 +208,133 @@ Round read_round(const FaceOwners& owners, const TopoDS_Face& face) {
     }
     round.radius = round.over.empty() ? 0.0 : radius;
     return round;
+}
+
+/// How long `face` runs along `other`, and the middle of the longest edge between them.
+double shared_edge(const FaceOwners& owners, const TopoDS_Face& face, const TopoDS_Face& other, gp_Pnt& middle) {
+    double sum = 0.0;
+    double longest = 0.0;
+    for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More(); exp.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+        if (BRep_Tool::Degenerated(edge) || !other_side(owners, edge, face).IsSame(other)) {
+            continue;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        const double length = GCPnts_AbscissaPoint::Length(curve);
+        sum += length;
+        if (length > longest) {
+            longest = length;
+            middle = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+        }
+    }
+    return sum;
+}
+
+/// The face under a bevel's `face`: the one it runs along farthest, but for the `shared` one. Null when there is none.
+std::pair<TopoDS_Face, gp_Pnt> under_bevel(const FaceOwners& owners, const TopoDS_Face& face, const TopoDS_Face& shared) {
+    std::pair<TopoDS_Face, gp_Pnt> under;
+    double most = 0.0;
+    for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More(); exp.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+        const TopoDS_Face next = BRep_Tool::Degenerated(edge) ? TopoDS_Face() : other_side(owners, edge, face);
+        if (next.IsNull() || next.IsSame(shared) || run_smoothly(edge, face, next)) {
+            continue;
+        }
+        gp_Pnt at;
+        const double along = shared_edge(owners, face, next, at);
+        if (along > most) {
+            most = along;
+            under = {next, at};
+        }
+    }
+    return under;
+}
+
+/// A flat strip along `shared` and one more flat face, its two long edges parallel: the same bevel past a sharp corner.
+bool goes_on_as_bevel(const FaceOwners& owners, const TopoDS_Face& face, const TopoDS_Face& shared) {
+    const auto normal = [](const TopoDS_Face& one) { return BRepAdaptor_Surface(one).Plane().Axis().Direction(); };
+    const auto flat = [](const TopoDS_Face& one) { return BRepAdaptor_Surface(one).GetType() == GeomAbs_Plane; };
+    gp_Pnt at;
+    if (!flat(face) || !flat(shared) || !(shared_edge(owners, face, shared, at) > 0.0)) {
+        return false;
+    }
+    const TopoDS_Face under = under_bevel(owners, face, shared).first;
+    if (under.IsNull() || !flat(under)) {
+        return false;
+    }
+    const gp_Vec along = gp_Vec(normal(shared)).Crossed(gp_Vec(normal(face)));
+    const gp_Vec below = gp_Vec(normal(under)).Crossed(gp_Vec(normal(face)));
+    return along.Magnitude() > 1.0e-3 && below.Magnitude() > 1.0e-3 && along.Crossed(below).Magnitude() <= 1.0e-6 * along.Magnitude() * below.Magnitude()
+        && !normal(shared).IsParallel(normal(under), 1.0e-3);
+}
+
+/// The band of a bevel `face` is part of: the faces it runs on into without a corner, no round among them, each with a
+/// corner to one face they all share and to another of its own. `smooth` is how many; after these come the parts of the
+/// same bevel past sharp corners. Empty when it is no such band, or a single flat face.
+std::vector<Round> read_bevel(const FaceOwners& owners, const TopoDS_Face& face, size_t& smooth) {
+    std::vector<TopoDS_Face> band{face};
+    ShapeNumbers taken;
+    taken.Add(face);
+    ShapeNumbers shared;
+    bool curved = false;
+    for (size_t i = 0; i < band.size(); ++i) {
+        if (band.size() > 200 || !read_round(owners, band[i]).over.empty()) {
+            return {};
+        }
+        curved = curved || BRepAdaptor_Surface(band[i]).GetType() != GeomAbs_Plane;
+        ShapeNumbers corners;
+        for (TopExp_Explorer exp(band[i], TopAbs_EDGE); exp.More(); exp.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+            const TopoDS_Face next = BRep_Tool::Degenerated(edge) ? TopoDS_Face() : other_side(owners, edge, band[i]);
+            if (next.IsNull()) {
+                continue;
+            }
+            if (!run_smoothly(edge, band[i], next)) {
+                corners.Add(next);
+            } else if (!taken.Contains(next)) {
+                taken.Add(next);
+                band.push_back(next);
+            }
+        }
+        ShapeNumbers both;
+        for (int k = 1; k <= corners.Extent(); ++k) {
+            if (i == 0 || shared.Contains(corners(k))) {
+                both.Add(corners(k));
+            }
+        }
+        shared = both;
+    }
+    if (!curved || band.size() < 2 || shared.Extent() != 1) {
+        return {};
+    }
+    const TopoDS_Face top = TopoDS::Face(shared(1));
+    smooth = band.size();
+    for (size_t i = 0; i < band.size() && band.size() <= 200; ++i) {
+        for (TopExp_Explorer exp(band[i], TopAbs_EDGE); exp.More(); exp.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+            const TopoDS_Face next = BRep_Tool::Degenerated(edge) ? TopoDS_Face() : other_side(owners, edge, band[i]);
+            if (!next.IsNull() && !taken.Contains(next) && !next.IsSame(top)
+                && (run_smoothly(edge, band[i], next) ? read_round(owners, next).over.empty() : goes_on_as_bevel(owners, next, top))) {
+                taken.Add(next);
+                band.push_back(next);
+            }
+        }
+    }
+    std::vector<Round> out;
+    for (const TopoDS_Face& part : band) {
+        Round one;
+        one.face = part;
+        one.bevel = true;
+        gp_Pnt at;
+        const auto under = under_bevel(owners, part, top);
+        if (!(shared_edge(owners, part, top, at) > 0.0) || under.first.IsNull()) {
+            return {};
+        }
+        one.over.emplace_back(top, at);
+        one.over.push_back(under);
+        out.push_back(one);
+    }
+    return out;
 }
 
 /// Faces by the number they had on the part before.
@@ -311,15 +448,10 @@ bool all_there(const TopoDS_Shape& solid, const Faces& now, const std::vector<st
     });
 }
 
-/// Rounds `made`, one edge a mark of `step`, handed over in `order`. Null when they cannot be.
-TopoDS_Shape round_in_order(const TopoDS_Shape& current, const std::vector<RoundMark>& step, const std::vector<TopoDS_Edge>& made, const std::vector<size_t>& order, Faces& now) {
-    BRepFilletAPI_MakeFillet builder(current);
-    for (const size_t i : order) {
-        // An edge the first one runs into has come along already.
-        if (builder.Contour(made[i]) == 0) {
-            builder.Add(step[i].radius, made[i]);
-        }
-    }
+/// Builds what `builder` was handed, one edge of `made` a mark of `step`, and leaves `now` on the result. Null when it
+/// cannot be.
+template <class Builder>
+TopoDS_Shape finish_step(Builder& builder, const std::vector<RoundMark>& step, const std::vector<TopoDS_Edge>& made, Faces& now) {
     Handle(Message_ProgressIndicator) watch;
     builder.Build(kernel_deadline(watch));
     if (!builder.IsDone() || builder.Shape().IsNull() || !has_solid(builder.Shape())) {
@@ -369,6 +501,27 @@ TopoDS_Shape round_in_order(const TopoDS_Shape& current, const std::vector<Round
         }
     }
     return out;
+}
+
+/// Rounds or bevels `made`, one edge a mark of `step`, handed over in `order`. Null when they cannot be.
+TopoDS_Shape round_in_order(const TopoDS_Shape& current, const std::vector<RoundMark>& step, const std::vector<TopoDS_Edge>& made, const std::vector<size_t>& order, Faces& now) {
+    // An edge the first one runs into has come along already.
+    if (step.front().other > 0.0) {
+        BRepFilletAPI_MakeChamfer builder(current);
+        for (const size_t i : order) {
+            if (builder.Contour(made[i]) == 0) {
+                builder.Add(step[i].radius, step[i].other, made[i], at_number(now, step[i].a));
+            }
+        }
+        return finish_step(builder, step, made, now);
+    }
+    BRepFilletAPI_MakeFillet builder(current);
+    for (const size_t i : order) {
+        if (builder.Contour(made[i]) == 0) {
+            builder.Add(step[i].radius, made[i]);
+        }
+    }
+    return finish_step(builder, step, made, now);
 }
 
 /// Rounds the edges of one step, and leaves `now` on the result. Null where they cannot be rounded.
@@ -451,6 +604,73 @@ bool find_rounds(const FaceOwners& owners, const std::vector<TopoDS_Face>& aroun
     return !rounds.empty();
 }
 
+/// The bevels that run over `rounds`, and every other round under such a bevel, added to them: a band goes on again as a
+/// whole, so all of its corners have to be there.
+void add_bevels(const FaceOwners& owners, std::vector<Round>& rounds) {
+    ShapeNumbers taken;
+    for (const Round& round : rounds) {
+        taken.Add(round.face);
+    }
+    const auto take = [&](const Round& one) {
+        if (!one.over.empty() && !taken.Contains(one.face)) {
+            taken.Add(one.face);
+            rounds.push_back(one);
+        }
+    };
+    for (size_t i = 0; i < rounds.size(); ++i) {
+        if (rounds[i].bevel) {
+            const TopoDS_Face under = rounds[i].over[1].first;
+            take(read_round(owners, under));
+            continue;
+        }
+        const TopoDS_Face face = rounds[i].face;
+        for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More(); exp.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(exp.Current());
+            const TopoDS_Face next = BRep_Tool::Degenerated(edge) ? TopoDS_Face() : other_side(owners, edge, face);
+            if (next.IsNull() || taken.Contains(next)) {
+                continue;
+            }
+            const Round beside = read_round(owners, next);
+            if (!beside.over.empty()) {
+                take(beside);
+            } else if (!run_smoothly(edge, face, next) && BRepAdaptor_Surface(next).GetType() != GeomAbs_Plane) {
+                size_t smooth = 0;
+                for (const Round& one : read_bevel(owners, next, smooth)) {
+                    take(one);
+                }
+            }
+        }
+    }
+}
+
+/// The bevels that run over one of `faces`, where that has no round beside it: they run over rounds farther along.
+std::vector<Round> bevels_over(const FaceOwners& owners, const std::vector<TopoDS_Face>& faces) {
+    ShapeNumbers seen;
+    for (int i = 1; i <= owners.Extent(); ++i) {
+        for (const TopoDS_Shape& one : owners(i)) {
+            const TopoDS_Face face = TopoDS::Face(one);
+            if (seen.Contains(face)) {
+                continue;
+            }
+            seen.Add(face);
+            if (BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane) {
+                continue;
+            }
+            size_t smooth = 0;
+            const std::vector<Round> band = read_bevel(owners, face, smooth);
+            for (const Round& part : band) {
+                seen.Add(part.face);
+            }
+            if (std::any_of(band.begin(), band.end(), [&](const Round& part) {
+                    return std::any_of(faces.begin(), faces.end(), [&](const TopoDS_Face& under) { return under.IsSame(part.over[1].first); });
+                })) {
+                return band;
+            }
+        }
+    }
+    return {};
+}
+
 /// The groups of `rounds` in the order they were made: one that rounds another comes after it. Empty when they go in a ring.
 std::vector<std::vector<int>> order_of(const FaceOwners& owners, std::vector<Round>& rounds) {
     ShapeNumbers numbers;
@@ -471,7 +691,7 @@ std::vector<std::vector<int>> order_of(const FaceOwners& owners, std::vector<Rou
             for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More(); exp.Next()) {
                 const TopoDS_Face next = other_side(owners, TopoDS::Edge(exp.Current()), face);
                 const int at = next.IsNull() ? 0 : numbers.FindIndex(next);
-                if (at > 0 && rounds[static_cast<size_t>(at - 1)].group < 0
+                if (at > 0 && rounds[static_cast<size_t>(at - 1)].group < 0 && rounds[static_cast<size_t>(at - 1)].bevel == rounds[i].bevel
                     && std::abs(rounds[static_cast<size_t>(at - 1)].radius - radius) <= kSameRadius * radius) {
                     rounds[static_cast<size_t>(at - 1)].group = groups;
                     open.push_back(at - 1);
@@ -506,7 +726,19 @@ std::vector<std::vector<int>> order_of(const FaceOwners& owners, std::vector<Rou
             done[static_cast<size_t>(group)] = true;
         }
         left -= static_cast<int>(now.size());
-        steps.push_back(now);
+        // Open CASCADE rounds and bevels with a tool each.
+        for (const bool bevel : {false, true}) {
+            std::vector<int> alike;
+            for (const int group : now) {
+                const auto one = std::find_if(rounds.begin(), rounds.end(), [&](const Round& round) { return round.group == group; });
+                if (one->bevel == bevel) {
+                    alike.push_back(group);
+                }
+            }
+            if (!alike.empty()) {
+                steps.push_back(alike);
+            }
+        }
     }
     return steps;
 }
@@ -549,6 +781,7 @@ TopoDS_Shape learn_way_back(const TopoDS_Shape& sharp, const std::vector<Round>&
                     mark.a = over[i].first;
                     mark.b = over[j].first;
                     mark.radius = round.radius;
+                    mark.other = round.other;
                     mark.makes = before.FindIndex(round.face);
                     mark.among = static_cast<int>(between.size());
                     for (const TopoDS_Edge& one : between) {
@@ -579,6 +812,58 @@ TopoDS_Shape learn_way_back(const TopoDS_Shape& sharp, const std::vector<Round>&
     }
     plan.numbers = now.size();
     return all_there(current, now, plan.steps, plan.numbers) ? current : TopoDS_Shape();
+}
+
+/// Reads on `sharp` how far each bevel among `rounds` reached: from the corner it took to its two edges. Those over a
+/// round that is off as well reach as far as the rest of their band. False when a band has no one answer.
+bool measure_bevels(const TopoDS_Shape& sharp, std::vector<Round>& rounds, const ShapeNumbers& before, const Faces& now) {
+    FaceOwners owners;
+    TopExp::MapShapesAndAncestors(sharp, TopAbs_EDGE, TopAbs_FACE, owners);
+    std::map<int, std::pair<double, double>> reach;
+    for (const Round& round : rounds) {
+        if (!round.bevel) {
+            continue;
+        }
+        const TopoDS_Face a = at_number(now, before.FindIndex(round.over[0].first));
+        const TopoDS_Face b = at_number(now, before.FindIndex(round.over[1].first));
+        if (a.IsNull()) {
+            return false;
+        }
+        if (b.IsNull()) {
+            continue;
+        }
+        double on_a = 1.0e100;
+        double on_b = 1.0e100;
+        for (const TopoDS_Edge& corner : corners_between(owners, a, b)) {
+            const double far = distance_to(round.over[0].second, corner);
+            if (far < on_a) {
+                on_a = far;
+                on_b = distance_to(round.over[1].second, corner);
+            }
+        }
+        const auto tidy = [](double value) {
+            const double near = std::round(value * 1000.0) / 1000.0;
+            return std::abs(near - value) <= 1.0e-5 ? near : value;
+        };
+        const std::pair<double, double> found(tidy(on_a), tidy(on_b));
+        const auto [have, first] = reach.emplace(round.group, found);
+        if (!(on_a > 1.0e-4) || !(on_b > 1.0e-4) || on_a > 1.0e6
+            || (!first && (std::abs(have->second.first - found.first) > 1.0e-4 || std::abs(have->second.second - found.second) > 1.0e-4))) {
+            return false;
+        }
+    }
+    for (Round& round : rounds) {
+        if (!round.bevel) {
+            continue;
+        }
+        const auto found = reach.find(round.group);
+        if (found == reach.end()) {
+            return false;
+        }
+        round.radius = found->second.first;
+        round.other = found->second.second;
+    }
+    return true;
 }
 
 /// Both faces lie on one surface, of those a part can be told apart by.
@@ -702,54 +987,75 @@ std::vector<TopoDS_Face> rounds_with(const TopoDS_Shape& solid, const TopoDS_Fac
     return out;
 }
 
-bool take_rounds_off(const TopoDS_Shape& solid, const std::vector<TopoDS_Face>& around, WithoutRounds& out) {
-    try {
-        FaceOwners owners;
-        TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
-        std::vector<Round> rounds;
-        if (!find_rounds(owners, around, rounds)) {
-            return false;
-        }
-        const std::vector<std::vector<int>> steps = order_of(owners, rounds);
-        if (steps.empty()) {
-            return false;
-        }
-        note_build();
+namespace {
+
+/// Takes the faces of `batches` off `solid`, one batch after another. False when one does not come off clean. `now` is every
+/// other face by its number in `before`.
+bool strip(const TopoDS_Shape& solid, const ShapeNumbers& before, const std::vector<std::vector<int>>& batches, TopoDS_Shape& sharp, Faces& now) {
+    now.clear();
+    for (int i = 1; i <= before.Extent(); ++i) {
+        now[i] = TopoDS::Face(before(i));
+    }
+    sharp = solid;
+    for (const std::vector<int>& batch : batches) {
         BRepAlgoAPI_Defeaturing tool;
-        tool.SetShape(solid);
-        ShapeNumbers gone;
-        for (const Round& round : rounds) {
-            tool.AddFaceToRemove(round.face);
-            gone.Add(round.face);
+        tool.SetShape(sharp);
+        std::vector<TopoDS_Face> off;
+        for (const int number : batch) {
+            off.push_back(now[number]);
+            now.erase(number);
+            tool.AddFaceToRemove(off.back());
         }
         tool.Build();
         if (!tool.IsDone() || tool.HasErrors() || tool.Shape().IsNull() || !has_solid(tool.Shape())) {
             return false;
         }
-        out.sharp = as_solid(tool.Shape());
         // It can report success with a face left on, or with a notch filled that nobody named: every face is looked at.
-        TopExp::MapShapes(solid, TopAbs_FACE, out.before);
-        Faces now;
-        for (int i = 1; i <= out.before.Extent(); ++i) {
-            const TopoDS_Face face = TopoDS::Face(out.before(i));
-            if (gone.Contains(face)) {
-                if (!tool.IsDeleted(face)) {
-                    return false;
-                }
-                continue;
-            }
-            now[i] = carried(tool, face);
-            if (now[i].IsNull()) {
+        if (std::any_of(off.begin(), off.end(), [&](const TopoDS_Face& face) { return !tool.IsDeleted(face); })) {
+            return false;
+        }
+        for (auto& [number, face] : now) {
+            face = carried(tool, face);
+            if (face.IsNull()) {
                 return false;
             }
         }
-        if (count_of(out.sharp, TopAbs_SOLID) != 1 || count_of(out.sharp, TopAbs_FACE) != static_cast<int>(now.size()) || !BRepCheck_Analyzer(out.sharp).IsValid()
-            || damaged_solid(out.sharp)) {
+        sharp = as_solid(tool.Shape());
+        if (count_of(sharp, TopAbs_SOLID) != 1 || count_of(sharp, TopAbs_FACE) != static_cast<int>(now.size()) || !BRepCheck_Analyzer(sharp).IsValid() || damaged_solid(sharp)) {
             return false;
         }
-        out.faces = now;
+    }
+    return true;
+}
+
+/// Takes `rounds` off `solid`, and finds the way back. False when either cannot be done exactly.
+bool take_off(const TopoDS_Shape& solid, const FaceOwners& owners, std::vector<Round>& rounds, WithoutRounds& out) {
+    try {
+        const std::vector<std::vector<int>> steps = order_of(owners, rounds);
+        if (steps.empty()) {
+            return false;
+        }
+        note_build();
+        TopExp::MapShapes(solid, TopAbs_FACE, out.before);
+        std::vector<int> all;
+        std::vector<std::vector<int>> last_first(steps.size());
+        for (const Round& round : rounds) {
+            all.push_back(out.before.FindIndex(round.face));
+            for (size_t i = 0; i < steps.size(); ++i) {
+                if (std::find(steps[i].begin(), steps[i].end(), round.group) != steps[i].end()) {
+                    last_first[steps.size() - 1 - i].push_back(all.back());
+                }
+            }
+        }
+        // Together, a pocket's corners and its beveled rim can take the pocket with them: then the last made comes off first.
+        if (!strip(solid, out.before, {all}, out.sharp, out.faces) && (steps.size() < 2 || !strip(solid, out.before, last_first, out.sharp, out.faces))) {
+            return false;
+        }
+        if (!measure_bevels(out.sharp, rounds, out.before, out.faces)) {
+            return false;
+        }
         const auto plan = std::make_shared<RoundsPlan>();
-        out.whole = learn_way_back(out.sharp, rounds, steps, out.before, now, *plan);
+        out.whole = learn_way_back(out.sharp, rounds, steps, out.before, out.faces, *plan);
         out.plan = plan;
         if (out.whole.IsNull()) {
             return false;
@@ -763,6 +1069,84 @@ bool take_rounds_off(const TopoDS_Shape& solid, const std::vector<TopoDS_Face>& 
             && std::abs(area_of(out.whole) - area) <= 1.0e-5 * area;
     } catch (const Standard_Failure&) {
         return false;
+    }
+}
+
+} // namespace
+
+bool take_rounds_off(const TopoDS_Shape& solid, const std::vector<TopoDS_Face>& around, WithoutRounds& out) {
+    try {
+        FaceOwners owners;
+        TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
+        std::vector<Round> rounds;
+        const bool beside = find_rounds(owners, around, rounds);
+        std::vector<Round> with_bevels = beside ? rounds : bevels_over(owners, around);
+        add_bevels(owners, with_bevels);
+        if (with_bevels.size() > rounds.size() && take_off(solid, owners, with_bevels, out)) {
+            return true;
+        }
+        // Without the rounds the bevel may still stand, its corners run on to the sharp ones.
+        out = WithoutRounds();
+        return beside && take_off(solid, owners, rounds, out);
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+bool BevelBand::read(const TopoDS_Shape& solid, const TopoDS_Face& face) {
+    try {
+        FaceOwners owners;
+        TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
+        size_t smooth = 0;
+        std::vector<Round> band = read_bevel(owners, face, smooth);
+        if (band.empty() || !take_off(solid, owners, band, without_)) {
+            return false;
+        }
+        shared = band.front().over.front().first;
+        on_shared = band.front().radius;
+        on_other = band.front().other;
+        for (size_t i = 0; i < smooth; ++i) {
+            band_.insert(without_.before.FindIndex(band[i].face));
+        }
+        return true;
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+bool BevelBand::holds(const TopoDS_Face& face) const { return without_.now(face).IsNull(); }
+
+gp_Pnt BevelBand::corner(const gp_Pnt& near) const {
+    FaceOwners owners;
+    TopExp::MapShapesAndAncestors(without_.sharp, TopAbs_EDGE, TopAbs_FACE, owners);
+    double least = 1.0e100;
+    gp_Pnt at = near;
+    for (const RoundMark& mark : without_.plan->steps.front()) {
+        for (const TopoDS_Edge& edge : corners_between(owners, at_number(without_.faces, mark.a), at_number(without_.faces, mark.b))) {
+            BRepExtrema_DistShapeShape reach(BRepBuilderAPI_MakeVertex(near).Vertex(), edge);
+            if (reach.IsDone() && reach.NbSolution() > 0 && reach.Value() < least) {
+                least = reach.Value();
+                at = reach.PointOnShape2(1);
+            }
+        }
+    }
+    return at;
+}
+
+TopoDS_Shape BevelBand::at(double shared_reach, double other_reach) const {
+    try {
+        std::vector<RoundMark> marks = without_.plan->steps.front();
+        for (RoundMark& mark : marks) {
+            if (band_.count(mark.makes) != 0) {
+                mark.radius = shared_reach;
+                mark.other = other_reach;
+            }
+        }
+        Faces now = without_.faces;
+        const TopoDS_Shape out = round_step(without_.sharp, marks, now);
+        return !out.IsNull() && all_there(out, now, {marks}, without_.plan->numbers) && BRepCheck_Analyzer(out).IsValid() && !damaged_solid(out) ? out : TopoDS_Shape();
+    } catch (const Standard_Failure&) {
+        return {};
     }
 }
 
