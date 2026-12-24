@@ -102,7 +102,9 @@ export function installState(ctx: ViewCtx): void {
   ctx.handleCb = () => {};
   // --- P1 ---
   ctx.faceDrag = false;
-  ctx.faceCb = () => {};
+  ctx.faceCbs = [];
+  ctx.faceCb = (pointer) => ctx.faceCbs.forEach((cb) => cb(pointer));
+  ctx.faceCursor = null;
   ctx.faceDown = null;
   /** P1. The face hit the push arrow is seated on, so a press on the arrow drags that face. */
   ctx.seatHit = null;

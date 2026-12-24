@@ -6,21 +6,31 @@
 #include "kernel.h"
 
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepGProp.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <ChFi3d.hxx>
+#include <GProp_GProps.hxx>
+#include <Geom2d_Curve.hxx>
 #include <Geom_Surface.hxx>
 #include <Standard_Failure.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Pln.hxx>
+#include <gp_Trsf.hxx>
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace lime_occt {
 
@@ -28,6 +38,63 @@ namespace {
 
 const char* kNoMeet = "The faces around this one cannot meet to close the gap, so nothing was deleted.";
 const char* kNoMeetMany = "The faces around these cannot meet to close the gap, so nothing was deleted.";
+
+/// A round face has a seam from end to end, and a hole over the seam is part of its one outline. Such a hole is still a
+/// loop of its own: without the seam its edges close, and going along them does not lead around the face.
+bool on_loop_over_seam(const TopoDS_Face& face, const TopoDS_Wire& outline, const TopoDS_Edge& edge) {
+    std::vector<TopoDS_Edge> rest;
+    bool seamed = false;
+    for (TopExp_Explorer exp(outline, TopAbs_EDGE); exp.More(); exp.Next()) {
+        const TopoDS_Edge one = TopoDS::Edge(exp.Current());
+        if (BRep_Tool::IsClosed(one, face)) {
+            seamed = true;
+        } else if (!BRep_Tool::Degenerated(one)) {
+            rest.push_back(one);
+        }
+    }
+    if (!seamed) {
+        return false;
+    }
+    std::vector<TopoDS_Edge> loop;
+    ShapeNumbers ends;
+    const auto take = [&](size_t index) {
+        TopoDS_Vertex a;
+        TopoDS_Vertex b;
+        TopExp::Vertices(rest[index], a, b);
+        ends.Add(a);
+        ends.Add(b);
+        loop.push_back(rest[index]);
+        rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(index));
+    };
+    const auto start = std::find_if(rest.begin(), rest.end(), [&](const TopoDS_Edge& one) { return one.IsSame(edge); });
+    if (start == rest.end()) {
+        return false;
+    }
+    take(static_cast<size_t>(start - rest.begin()));
+    for (size_t i = 0; i < rest.size();) {
+        TopoDS_Vertex a;
+        TopoDS_Vertex b;
+        TopExp::Vertices(rest[i], a, b);
+        if (ends.Contains(a) || ends.Contains(b)) {
+            take(i);
+            i = 0;
+        } else {
+            ++i;
+        }
+    }
+    gp_XY gone(0.0, 0.0);
+    for (const TopoDS_Edge& one : loop) {
+        double first = 0.0;
+        double last = 0.0;
+        const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(one, face, first, last);
+        if (curve.IsNull()) {
+            return false;
+        }
+        const gp_XY step = curve->Value(last).XY() - curve->Value(first).XY();
+        gone += one.Orientation() == TopAbs_REVERSED ? -step : step;
+    }
+    return gone.Modulus() < 1.0e-3;
+}
 
 /// `edge` lies on a loop inside the outline of `face`, as the rim of a hole does.
 bool on_inner_loop(const TopoDS_Face& face, const TopoDS_Edge& edge) {
@@ -42,7 +109,7 @@ bool on_inner_loop(const TopoDS_Face& face, const TopoDS_Edge& edge) {
             }
         }
     }
-    return false;
+    return on_loop_over_seam(face, outline, edge);
 }
 
 /// `face` as it stands on `solid`: a builder's history does not say which side of it the material is on.
@@ -170,7 +237,242 @@ void add_all(ShapeNumbers& to, const std::vector<TopoDS_Face>& faces) {
     }
 }
 
+/// Two unit vectors square to `normal`: world axes where it is one, so the numbers are the ones a person reads; on a slope
+/// the level way and the way up.
+void across(const gp_Dir& normal, gp_Dir& u, gp_Dir& v) {
+    const gp_Dir axes[3] = {gp_Dir(1, 0, 0), gp_Dir(0, 1, 0), gp_Dir(0, 0, 1)};
+    for (int i = 0; i < 3; ++i) {
+        if (normal.IsParallel(axes[i], 1.0e-9)) {
+            u = axes[i == 0 ? 1 : 0];
+            v = axes[i == 2 ? 1 : 2];
+            return;
+        }
+    }
+    u = gp_Dir(0, 0, 1).Crossed(normal);
+    v = normal.Crossed(u);
+    // The level way counts along the axis it runs nearest to, and up is up.
+    if ((std::abs(u.X()) >= std::abs(u.Y()) ? u.X() : u.Y()) < 0.0) {
+        u.Reverse();
+    }
+    if (v.Z() < 0.0) {
+        v.Reverse();
+    }
+}
+
+/// The directions that slide every one of `hosts` along itself: across a flat one, along a cylinder's axis. Two, one, or
+/// none.
+std::vector<gp_Dir> slides_of(const std::vector<TopoDS_Face>& hosts) {
+    std::vector<gp_Dir> normals;
+    std::optional<gp_Dir> line;
+    for (const TopoDS_Face& host : hosts) {
+        const BRepAdaptor_Surface form(host);
+        if (form.GetType() == GeomAbs_Plane) {
+            const gp_Dir normal = form.Plane().Axis().Direction();
+            if (std::none_of(normals.begin(), normals.end(), [&](const gp_Dir& have) { return have.IsParallel(normal, 1.0e-7); })) {
+                normals.push_back(normal);
+            }
+        } else if (form.GetType() == GeomAbs_Cylinder) {
+            const gp_Dir axis = form.Cylinder().Axis().Direction();
+            if (line && !line->IsParallel(axis, 1.0e-7)) {
+                return {};
+            }
+            line = axis;
+        } else {
+            return {};
+        }
+    }
+    if (!line && normals.size() == 1) {
+        gp_Dir u;
+        gp_Dir v;
+        across(normals.front(), u, v);
+        return {u, v};
+    }
+    if (!line && normals.size() >= 2) {
+        line = normals[0].Crossed(normals[1]);
+    }
+    if (!line || std::any_of(normals.begin(), normals.end(), [&](const gp_Dir& normal) { return std::abs(normal.Dot(*line)) > 1.0e-7; })) {
+        return {};
+    }
+    return {*line};
+}
+
+gp_Pnt middle_of(const std::vector<TopoDS_Face>& faces) {
+    GProp_GProps all;
+    for (const TopoDS_Face& face : faces) {
+        GProp_GProps one;
+        BRepGProp::SurfaceProperties(face, one);
+        all.Add(one);
+    }
+    return all.CentreOfMass();
+}
+
+/// How far `point` is over `face` where `edge` runs on it, measured out of the part. 0 when it does not.
+double over_at(const TopoDS_Face& face, const TopoDS_Edge& edge, const gp_Pnt& point) {
+    double first = 0.0;
+    double last = 0.0;
+    const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+    if (curve.IsNull()) {
+        return 0.0;
+    }
+    bool on = false;
+    for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More() && !on; exp.Next()) {
+        on = exp.Current().IsSame(edge);
+    }
+    if (!on) {
+        return 0.0;
+    }
+    const gp_Pnt2d at = curve->Value(0.5 * (first + last));
+    gp_Pnt here;
+    gp_Vec du;
+    gp_Vec dv;
+    BRepAdaptor_Surface(face).D1(at.X(), at.Y(), here, du, dv);
+    const gp_Vec out = du.Crossed(dv);
+    if (out.Magnitude() < 1.0e-12) {
+        return 0.0;
+    }
+    return gp_Vec(here, point).Dot(out.Normalized()) * (face.Orientation() == TopAbs_REVERSED ? -1.0 : 1.0);
+}
+
+/// `a` with `b` added or taken away. Null when Open CASCADE gives up.
+TopoDS_Shape combined(const TopoDS_Shape& a, const TopoDS_Shape& b, bool add) {
+    TopoDS_Shape out;
+    if (add) {
+        BRepAlgoAPI_Fuse tool(a, b);
+        out = tool.IsDone() && !tool.HasErrors() ? tool.Shape() : TopoDS_Shape();
+    } else {
+        BRepAlgoAPI_Cut tool(a, b);
+        out = tool.IsDone() && !tool.HasErrors() ? tool.Shape() : TopoDS_Shape();
+    }
+    return out;
+}
+
+const char* kNoFeature = "This face is not part of a hole, a pocket or a boss that stands clear of the part's sides.";
+
 } // namespace
+
+bool read_feature(const TopoDS_Shape& solid, const TopoDS_Face& face, Feature& feature, std::string& error) {
+    std::vector<TopoDS_Face> hosts;
+    feature.faces = feature_of(solid, face, &hosts);
+    if (feature.faces.empty()) {
+        error = kNoFeature;
+        return false;
+    }
+    // Over the face it stands on it is a boss, under it it is cut in. Round walls only make a hole.
+    const gp_Pnt middle = middle_of(feature.faces);
+    double height = 0.0;
+    for (const TopoDS_Face& one : feature.faces) {
+        for (TopExp_Explorer exp(one, TopAbs_EDGE); exp.More(); exp.Next()) {
+            height += over_at(hosts.front(), TopoDS::Edge(exp.Current()), middle);
+        }
+    }
+    const bool over = height > 0.0;
+    const bool bent = std::all_of(feature.faces.begin(), feature.faces.end(), [&](const TopoDS_Face& one) {
+        return BRepAdaptor_Surface(one).GetType() != GeomAbs_Plane || count_of(one, TopAbs_EDGE) <= 2;
+    });
+    feature.what = over ? "boss" : bent ? "hole" : "pocket";
+    feature.along = slides_of(hosts);
+    if (feature.along.empty()) {
+        error = "This " + feature.what + " stands on faces it cannot slide along.";
+        return false;
+    }
+    return true;
+}
+
+TopoDS_Shape build_move_feature(
+    const TopoDS_Shape& current,
+    const TopoDS_Face& face,
+    const gp_Vec& offset,
+    bool may_settle,
+    gp_Vec& placed,
+    bool& nearest,
+    std::string& what,
+    double& volume,
+    std::string& error) {
+    nearest = false;
+    placed = gp_Vec(0, 0, 0);
+    if (count_of(current, TopAbs_SOLID) != 1) {
+        error = "Moving a hole, a pocket or a boss works on a part of one body.";
+        return {};
+    }
+    const TopoDS_Shape solid = as_solid(current);
+    Feature feature;
+    if (!read_feature(solid, face, feature, error)) {
+        return {};
+    }
+    what = feature.what;
+    const double a = offset.Dot(gp_Vec(feature.along[0]));
+    const double b = feature.along.size() > 1 ? offset.Dot(gp_Vec(feature.along[1])) : 0.0;
+    if (!std::isfinite(a) || !std::isfinite(b) || std::hypot(a, b) <= 1.0e-6) {
+        error = "A " + what + " moves along the face it stands on: the offset needs a part along that.";
+        return {};
+    }
+    note_build();
+    try {
+        // The part without it, and what it adds to that and takes from it.
+        ShapeNumbers own;
+        add_all(own, feature.faces);
+        const TopoDS_Shape plain = without(solid, own);
+        if (plain.IsNull()) {
+            error = "This " + what + " cannot be taken off the part and put back here.";
+            return {};
+        }
+        const TopoDS_Shape added = combined(solid, plain, false);
+        const TopoDS_Shape taken = combined(plain, solid, false);
+        const bool adds = !added.IsNull() && has_solid(added) && volume_of(added) > 1.0e-9;
+        const bool takes = !taken.IsNull() && has_solid(taken) && volume_of(taken) > 1.0e-9;
+        const double wanted = volume_of(solid);
+        const double surface = area_of(solid);
+        const int faces = count_of(solid, TopAbs_FACE);
+        const auto at = [&](double x, double y) -> TopoDS_Shape {
+            try {
+                gp_Trsf there;
+                there.SetTranslation(gp_Vec(feature.along[0]) * x + (feature.along.size() > 1 ? gp_Vec(feature.along[1]) * y : gp_Vec(0, 0, 0)));
+                TopoDS_Shape out = plain;
+                if (adds) {
+                    out = combined(out, added.Moved(TopLoc_Location(there)), true);
+                }
+                if (takes && !out.IsNull()) {
+                    out = combined(out, taken.Moved(TopLoc_Location(there)), false);
+                }
+                if (out.IsNull() || !has_solid(out)) {
+                    return {};
+                }
+                out = as_solid(out);
+                if (count_of(out, TopAbs_FACE) != faces) {
+                    out = as_solid(merge_same_domain(out, nullptr));
+                }
+                // It has only gone elsewhere, so nothing about the part's measure may be different.
+                if (count_of(out, TopAbs_SOLID) != 1 || count_of(out, TopAbs_FACE) != faces || std::abs(volume_of(out) - wanted) > 1.0e-6 * wanted
+                    || std::abs(area_of(out) - surface) > 1.0e-6 * surface || !BRepCheck_Analyzer(out).IsValid() || damaged_solid(out)) {
+                    return {};
+                }
+                return out;
+            } catch (const Standard_Failure&) {
+                return {};
+            }
+        };
+        Settled found{at(a, b), a, b};
+        const bool there = !found.shape.IsNull();
+        if (!there) {
+            found = feature.along.size() > 1 ? settle_near(at, a, b) : settle_along([&](double x) { return at(x, 0.0); }, a);
+        }
+        if (found.shape.IsNull()) {
+            error = "This " + what + " has nowhere to go that way: it would run out of the face it stands on, or into something.";
+            return {};
+        }
+        placed = gp_Vec(feature.along[0]) * found.a + (feature.along.size() > 1 ? gp_Vec(feature.along[1]) * found.b : gp_Vec(0, 0, 0));
+        if (!there && !may_settle) {
+            nearest = true;
+            error = "This " + what + " cannot go there: it would run out of the face it stands on, or into something.";
+            return {};
+        }
+        volume = volume_of(found.shape);
+        return found.shape;
+    } catch (const Standard_Failure&) {
+        error = "This " + what + " cannot be taken off the part and put back here.";
+        return {};
+    }
+}
 
 std::vector<TopoDS_Face> feature_of(const TopoDS_Shape& solid, const TopoDS_Face& face, std::vector<TopoDS_Face>* hosts) {
     FaceOwners owners;

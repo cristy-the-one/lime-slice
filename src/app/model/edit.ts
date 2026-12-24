@@ -140,6 +140,10 @@ async function startOwnEdit(node: NodeId) {
     await S.edgeDrag?.reopen(node);
     return;
   }
+  if (op.kind === "turnFace" || op.kind === "moveFeature") {
+    await S.faceDrag?.reopen(node);
+    return;
+  }
   const run: Editing = { key: at.key, target: at.key, row: rowKey([], node), joins: [], node, parent, from, replay: replayChain(latest, node, from), op, panel: null, opened: null };
   S.editing = run;
   syncUndo();

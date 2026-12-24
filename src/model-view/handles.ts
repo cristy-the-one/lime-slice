@@ -129,7 +129,7 @@ export function installHandles(ctx: ViewCtx): void {
     const hotText = hot.join(" ");
     if (canvas.dataset.handleHot !== hotText) canvas.dataset.handleHot = hotText;
     // A ring under the pointer or held sets its own cursor (the shared gizmo's grab and grabbing).
-    if (!ctx.ringBusy()) canvas.style.cursor = ctx.sketchCapture ? "crosshair" : ctx.drag || ctx.edgeDrag || ctx.faceDown?.moved ? "grabbing" : ctx.overHandle || (ctx.faceDrag && ctx.hover?.kind === "face") ? "grab" : "";
+    if (!ctx.ringBusy()) canvas.style.cursor = ctx.sketchCapture ? "crosshair" : ctx.drag || ctx.edgeDrag || ctx.faceDown?.moved ? "grabbing" : ctx.overHandle || (ctx.faceDrag && ctx.hover?.kind === "face") ? ctx.faceCursor ?? "grab" : "";
     ctx.paintAspect();
     ctx.kick();
   }

@@ -221,6 +221,12 @@ pub(super) enum Request {
         node: NodeId,
         face: FacePick,
     },
+    /// DE3: what a face is part of: `{what, faces, along}` for a hole, pocket or boss that can be moved, or the reason.
+    FaceFeature {
+        key: String,
+        node: NodeId,
+        face: FacePick,
+    },
     /// --- Organic surfaces S1: lazy surface inspection (per-vertex curvature buffers, trimmed UV isoparms,
     /// shared-edge G0/G1/G2 continuity, and NURBS surface health).
     SurfaceInspect {

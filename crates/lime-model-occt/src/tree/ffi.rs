@@ -509,6 +509,28 @@ extern "C" {
         count: c_int,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
+    pub(super) fn lime_tree_turn_face(
+        from: *const RawShape,
+        face: c_int,
+        point: *const f64,
+        axis: *const f64,
+        degrees: f64,
+        settle: c_int,
+        placed: *mut f64,
+        nearest: *mut c_int,
+        error: *mut *mut c_char,
+    ) -> *mut RawShape;
+    pub(super) fn lime_tree_move_feature(
+        from: *const RawShape,
+        face: c_int,
+        offset: *const f64,
+        settle: c_int,
+        placed: *mut f64,
+        nearest: *mut c_int,
+        what: *mut c_char,
+        error: *mut *mut c_char,
+    ) -> *mut RawShape;
+    pub(super) fn lime_tree_feature(shape: *const RawShape, face: c_int, error: *mut *mut c_char) -> *mut c_char;
     pub(super) fn lime_tree_face_total(shape: *const RawShape) -> c_int;
     pub(super) fn lime_tree_delete_faces(
         from: *const RawShape,

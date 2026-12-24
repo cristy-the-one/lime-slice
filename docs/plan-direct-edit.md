@@ -108,11 +108,11 @@ A place is **good** when the result is one closed solid, passes Open CASCADE's v
 
 ### DE3. Move and turn a face
 
-One tool, **Move face**, with arrows and rings on the picked face, the handles Pose already uses:
+The first draft had one tool with arrows and rings on the picked face. The owner decided otherwise after 8.8.0, for edges: "if i pull on an edge it should do 1 thing, predictably", because something was activated that says so. Faces follow the same rule. Beside **Face** are **Pull**, **Turn** and **Move**, and the lit one is what a drag of any face does:
 
-- **Arrow out of the face:** push/pull, as today.
-- **Ring:** turns the face about a line through it; the neighbours follow. Click an edge of the face first to turn about that edge. This is Draft without a pull direction to set up.
-- **Arrows along the face:** for a **hole, pocket or boss**, move the whole thing over the part. One click on its wall picks all of it. A plain flat face has nothing to move sideways, so those arrows are not shown.
+- **Pull:** push/pull, as before.
+- **Turn:** the face turns about one of its own sides, the one across from the pointer, which is marked before the press. The neighbours follow. This is Draft without a pull direction to set up.
+- **Move:** the whole **hole, pocket or boss** under the pointer lights, and goes over the part. A face that is part of none says so at the pointer.
 
 How: tilts use the draft algorithm. A hole, pocket or boss is taken off the part (`BRepAlgoAPI_Defeaturing`), and the piece that leaves is moved and put back. DE1's round handling applies to both.
 
@@ -129,10 +129,10 @@ How: tilts use the draft algorithm. A hole, pocket or boss is taken off the part
 ## 4. The six questions (`CLAUDE.md`)
 
 1. **Stage.** Model: it shapes one part.
-2. **Home.** Push/Pull's rail tool stays. Move face is a new rail tool beside it. Moving an edge is a gesture on the edge, with its numbers in the same box as a fillet's. Delete is on the selection bar and the Delete key.
-3. **Commands.** `model-move-face` "Move face", `model-move-edge` "Move edge" (opens the numbers for the picked edge), `model-delete-face` "Delete face", group Model. No letter key for Move face at first: M is Pose's Move (R4).
+2. **Home.** Push/Pull's rail tool stays. Pull, Turn and Move are beside Face, as Move, Tilt, Fillet and Chamfer are beside Edge. Moving an edge is a gesture on the edge, with its numbers in the same box as a fillet's. Delete is on the selection bar and the Delete key.
+3. **Commands.** `model-face-pull`, `model-face-turn`, `model-face-move` "Face drag: Pull / Turn / Move", `model-move-edge` "Move edge" (opens the numbers for the picked edge), `model-delete-face` "Delete face", group Model. No letter key for them at first: M is Pose's Move (R4).
 4. **When it cannot run.** Shown disabled with the reason: nothing picked, more than one body, an open sheet, a freeform edge.
-5. **Words.** "Move face", "Move edge", "Delete face" in the window, the MCP and the guide.
+5. **Words.** "Turn face", "Move hole" (or pocket, or boss), "Move edge", "Delete face" in the window, the MCP and the guide.
 6. **Undo.** Ctrl+Z in Model, one step each.
 
 ## 5. The operations underneath
@@ -141,7 +141,8 @@ How: tilts use the draft algorithm. A hole, pocket or boss is taken off the part
 |---|---|---|
 | `moveFaces` | as today | DE1: rounds travel, other faces checked |
 | `moveEdges` | `edges`, `offset: [x, y, z]` | Stores the settled offset, so a rebuild gives the same solid. MCP may pass `settle: true`; without it a bad offset is refused with the nearest good one named |
-| `transformFaces` | `faces`, `move`, `turn: {point, axis, deg}` | DE3 |
+| `turnFace` | `face`, `point`, `axis`, `deg`, `settle` | DE3. The line lies in the face; stored with the angle it settled at |
+| `moveFeature` | `face`, `offset`, `settle` | DE3. The whole hole, pocket or boss that any one of its faces names |
 | `deleteFaces` | `faces` | DE4 |
 
 Each needs the kernel function, the tree replay with face and edge names kept, the project file, the MCP schema and guide, `lime_recipe` (which also has to build under lust's smaller standard library), and History's edit panel.
@@ -158,7 +159,7 @@ One PR each, in this order. Each is useful alone.
 | **DE2b** | The gesture, ghost, limit, snaps and typed numbers | Browser tests; drag past the limit and settle; screenshots |
 | **DE2c** | Taking rounds off and putting them back, for edges and for DE1 where the stretch does not fit | The refused row of section 3 passes. 25 rounded parts, made here and read back from STEP: every edge moved and tilted and every flat face pulled, each result against the sharp part changed first and then rounded |
 | **DE2d** | Tilt an edge: one end goes and the other stays, by its own button beside Move. Asked for by the owner after 8.8.0, and decided by them: the faces beside it stay flat, so each turns about its side at the end that stays and its far side goes along | One end 3 mm up on a box, against the volume worked out by hand; 200 random tilts of the ten parts of DE2a, 142 exact and 58 impossible ones settled |
-| **DE3** | Turn a face; move a hole, pocket or boss | A hole moved over a plate keeps its size; a turned face matches Draft |
+| **DE3** | Turn a face; move a hole, pocket or boss | A turned side matches Draft, and every volume the one worked out by hand, rounds included; a moved hole, counterbore, pocket, boss and cross hole keeps its volume, faces and edges. Each also read back from STEP |
 | **DE4** | Delete a face. Built before DE3, which takes a hole off with it | Rounds, chamfers, holes, counterbores, pockets, bosses, slots, steps and raised marks, made here and read back from STEP: every volume as worked out by hand |
 
 DE1a should come at once: it repairs a wrong result that a person can print without noticing. DE2c and DE3 depend on how well Open CASCADE removes faces on real parts. DE2c measured it: `BRepAlgoAPI_Defeaturing` takes the rounds off exactly in 25 of 26 parts, in 7 to 80 ms, and as well after STEP. It can report success with other faces gone, so every face is looked at.

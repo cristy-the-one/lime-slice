@@ -10,6 +10,8 @@ import { add, cross, dot, lineParam, normalize, scale, sub } from "../model-drag
 import { facesOnEdge, smoothEdge, type SmoothSolid } from "./edge-drag.ts";
 import type { Ray } from "./drag-axis.ts";
 import type { HudField } from "./hud.ts";
+import { moveEdgesOp } from "../model-request.ts";
+import { type Placeable, snapOne, vec3 } from "./placeable.ts";
 
 /** Below this the drag was a click, and nothing is applied. */
 export const MOVE_MIN_MM = 0.05;
@@ -26,6 +28,8 @@ export interface MoverFace {
 export interface MoverSolid extends SmoothSolid {
   edges: { id: number; points: ArrayLike<number>; lengthMm?: number }[];
   faces: MoverFace[];
+  /** Edges that are only where a round face closes on itself. */
+  seams?: number[];
 }
 
 /** How the triangles of one face follow the edge: `share` of the move for the point `p`, 1 on the edge and 0 on what stays. */
@@ -77,7 +81,7 @@ const TILT_NOT_FLAT = "This edge cannot be tilted: only a straight edge between 
 const corner = (positions: ArrayLike<number>, at: number): Vec3 => [positions[at] ?? 0, positions[at + 1] ?? 0, positions[at + 2] ?? 0];
 
 /** Every corner of one face's triangles. */
-function cornersOf(solid: MoverSolid, face: number): Vec3[] {
+export function cornersOf(solid: MoverSolid, face: number): Vec3[] {
   const out: Vec3[] = [];
   const count = Math.min(solid.triangles.length, Math.floor(solid.positions.length / 9));
   for (let tri = 0; tri < count; tri += 1) {
@@ -89,7 +93,7 @@ function cornersOf(solid: MoverSolid, face: number): Vec3[] {
 const NEAR = 1e-3;
 
 /** The face is flat: the kernel names no surface for a freeform one either, so its own mesh says it. */
-function flat(row: MoverFace | undefined, corners: readonly Vec3[]): Vec3 | null {
+export function flat(row: MoverFace | undefined, corners: readonly Vec3[]): Vec3 | null {
   if (!row?.normal || row.surface || corners.length === 0) return null;
   const n = normalize(row.normal);
   const level = dot(n, corners[0]!);
@@ -241,8 +245,11 @@ export function moverOffset(mover: EdgeMover, [a, b]: readonly [number, number])
 
 /** The two numbers for an offset: the part along the edge does not count. */
 export function moverNumbers(mover: EdgeMover, offset: Vec3): [number, number] {
-  const [p, q] = mover.axes;
-  const across = sub(offset, scale(mover.along, mover.kind === "straight" ? dot(offset, mover.along) : 0));
+  return inAxes(mover.axes, sub(offset, scale(mover.along, mover.kind === "straight" ? dot(offset, mover.along) : 0)));
+}
+
+/** `across`, which lies in their plane, as steps along two directions that need not be square to each other. */
+function inAxes([p, q]: readonly [Vec3, Vec3], across: Vec3): [number, number] {
   const pq = dot(p, q);
   const det = 1 - pq * pq;
   const x = dot(across, p);
@@ -274,14 +281,18 @@ export function pointerNumbers(mover: EdgeMover, grab: Vec3, ray: Ray): [number,
 }
 
 function acrossNumbers(mover: EdgeMover, grab: Vec3, ray: Ray): [number, number] | null {
-  const dir = normalize(ray.direction);
   // A rim moves in the plane of its axis and the grabbed point; what is outward there is outward all round.
-  const here: [Vec3, Vec3] = mover.kind === "rim" ? [normalize(sub(grab, mover.at)), mover.axes[1]] : mover.axes;
+  return acrossAxes(mover.kind === "rim" ? [normalize(sub(grab, mover.at)), mover.axes[1]] : mover.axes, grab, ray);
+}
+
+/** How far the pointer went along two directions, in their plane through `grab`. */
+export function acrossAxes(here: readonly [Vec3, Vec3], grab: Vec3, ray: Ray): [number, number] | null {
+  const dir = normalize(ray.direction);
   const normal = normalize(cross(here[0], here[1]));
   const facing = dot(dir, normal);
   if (Math.abs(facing) >= EDGE_ON) {
     const offset = sub(add(ray.origin, scale(dir, dot(sub(grab, ray.origin), normal) / facing)), grab);
-    return moverNumbers({ ...mover, axes: here, along: normal, kind: "rim" }, offset);
+    return inAxes(here, offset);
   }
   // That plane is seen on its edge: the pointer moves along the direction that is seen better.
   const seen = here.map((axis) => Math.hypot(...cross(axis, dir)));
@@ -309,26 +320,6 @@ export function moverLevels(mover: EdgeMover, solid: MoverSolid): [number[], num
     }
   }
   return [[...levels[0]], [...levels[1]]];
-}
-
-export interface Snapped {
-  numbers: [number, number];
-  /** Which of the two landed on a level. */
-  on: [boolean, boolean];
-}
-
-/** Whole millimetres with Shift; else a level within `reach` mm takes the number, unless `fine` asks for the pointer's own. */
-export function snapNumbers(numbers: readonly [number, number], levels: readonly [readonly number[], readonly number[]], reach: number, opts: { round?: boolean; fine?: boolean } = {}): Snapped {
-  const on: [boolean, boolean] = [false, false];
-  const out = numbers.map((value, i) => {
-    if (opts.round) return Math.round(value) + 0;
-    if (opts.fine) return Math.round(value * 100) / 100 + 0;
-    const near = levels[i]!.reduce((best, level) => (Math.abs(level - value) < Math.abs(best - value) ? level : best), Infinity);
-    if (Math.abs(near - value) > reach) return Math.round(value * 10) / 10 + 0;
-    on[i] = true;
-    return near + 0;
-  }) as [number, number];
-  return { numbers: out, on };
 }
 
 /** The faces beside the edge as they will be, as triangles: each point follows the edge by its share. */
@@ -413,14 +404,49 @@ export function moverFields(numbers: readonly [number, number], named: { labels:
 
 const far = (mover: EdgeMover, numbers: readonly [number, number]) => formatMm(Math.hypot(...moverOffset(mover, numbers)));
 
-/** The live move, and where it will settle once the kernel has said so. */
-export function moveNote(mover: EdgeMover, numbers: readonly [number, number], shortMm: number | null): string {
-  const line = `${mover.tilt ? "Tilt" : "Move"} edge ${far(mover, numbers)} mm.`;
-  return shortMm == null ? line : `${line} The part would break there: it settles ${formatMm(shortMm)} mm short.`;
-}
-
-/** After the step is applied. */
-export function movedNote(mover: EdgeMover, numbers: readonly [number, number], shortMm: number | null): string {
-  const settled = shortMm == null ? "" : ` · settled ${formatMm(shortMm)} mm short, where the part still holds`;
-  return `${mover.tilt ? "Tilted" : "Moved"} edge ${far(mover, numbers)} mm${settled} · Tab to edit`;
+/** The edge as a drag moves or tilts it. */
+export function placeEdge(mover: EdgeMover, solid: MoverSolid): Placeable {
+  const levels = moverLevels(mover, solid);
+  const pair = (numbers: readonly number[]) => [numbers[0] ?? 0, numbers[1] ?? 0] as [number, number];
+  const step = (offset: Vec3, settle: boolean) => moveEdgesOp([mover.edge], offset, settle, mover.tilt?.stay);
+  const middle = (numbers: readonly number[]): Vec3 => {
+    const line = moverLine(mover, solid, pair(numbers));
+    if (mover.tilt) return line[1]!;
+    return mover.kind === "straight" ? ([0, 1, 2].map((i) => (line[0]![i]! + line[line.length - 1]![i]!) / 2) as Vec3) : (line[line.length >> 1] ?? mover.middle);
+  };
+  return {
+    id: String(mover.edge),
+    picks: [{ kind: "edge", index: mover.edge }],
+    pin: mover.tilt?.stay ?? null,
+    line: null,
+    middle: mover.middle,
+    axes: mover.axes,
+    rest: [0, 0],
+    least: MOVE_MIN_MM,
+    amount: (numbers) => Math.hypot(...moverOffset(mover, pair(numbers))),
+    grab: (ray) => grabPoint(mover, ray),
+    pointer: (grab, ray) => pointerNumbers(mover, grab, ray),
+    snap: (numbers, reach, keys) => numbers.map((value, i) => snapOne(value, levels[i]!, reach, keys).value),
+    fields: (numbers, turn) => moverFields(pair(numbers), moverLabels(mover, turn)),
+    typed(values, turn) {
+      const { signs } = moverLabels(mover, turn);
+      return signs.map((sign, i) => (values[i] ?? Number.NaN) * sign + 0);
+    },
+    ghost: (numbers) => moverGhost(mover, solid, pair(numbers)),
+    gap: (from, to) => [middle(from), middle(to)],
+    op: (numbers, settle) => step(moverOffset(mover, pair(numbers)), settle),
+    settled(raw) {
+      const row = raw as { offset?: unknown; shortMm?: unknown } | null;
+      const offset = vec3(row?.offset);
+      return offset && typeof row?.shortMm === "number" ? { op: step(offset, false), numbers: moverNumbers(mover, offset), short: row.shortMm } : null;
+    },
+    nearest(raw) {
+      const offset = vec3(raw);
+      return offset ? moverNumbers(mover, offset) : null;
+    },
+    measure: (amount) => `${formatMm(amount)} mm`,
+    live: (numbers) => `${mover.tilt ? "Tilt" : "Move"} edge ${far(mover, pair(numbers))} mm.`,
+    done: (numbers) => `${mover.tilt ? "Tilted" : "Moved"} edge ${far(mover, pair(numbers))} mm`,
+    ask: mover.tilt ? "Type how far this end goes. The end with the dot stays." : "Type how far the edge moves.",
+  };
 }

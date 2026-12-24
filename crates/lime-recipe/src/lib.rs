@@ -2153,6 +2153,18 @@ pub mod ops {
         Json::obj().set("kind", "moveEdges").set("edges", edges).set("offset", offset)
     }
 
+    /// The flat face `face` turned by `deg` degrees about the line through `point` along `axis`, which lies in it. Seen from
+    /// outside, the side a quarter turn on from `axis` comes out for a positive angle. Set `settle` as for `move_edges`.
+    pub fn turn_face(face: Json, point: [f64; 3], axis: [f64; 3], deg: f64) -> Json {
+        Json::obj().set("kind", "turnFace").set("face", face).set("point", point).set("axis", axis).set("deg", deg)
+    }
+
+    /// The whole hole, pocket or boss the face `face` is part of, moved by `offset` mm over the face it stands on. Set
+    /// `settle` as for `move_edges`.
+    pub fn move_feature(face: Json, offset: [f64; 3]) -> Json {
+        Json::obj().set("kind", "moveFeature").set("face", face).set("offset", offset)
+    }
+
     /// The faces `faces` taken off, the ones around them running on until they meet: a round, a chamfer, or with one of its
     /// faces a whole hole, pocket, boss, slot or step.
     pub fn delete_faces(faces: Vec<Json>) -> Json {
@@ -11890,6 +11902,12 @@ mod animation_tests {
         let df = ops::delete_faces(vec![Json::from(5.0), Json::from(6.0)]);
         assert_eq!(df.get("kind").and_then(Json::as_str), Some("deleteFaces"));
         assert_eq!(df.get("faces").and_then(Json::as_array).map(|a| a.len()), Some(2));
+        let tf = ops::turn_face(Json::from(5.0), [0.0, 0.0, 20.0], [1.0, 0.0, 0.0], 10.0);
+        assert_eq!(tf.get("kind").and_then(Json::as_str), Some("turnFace"));
+        assert_eq!(tf.get("deg").and_then(Json::as_f64), Some(10.0));
+        let mf = ops::move_feature(Json::from(7.0), [5.0, 0.0, 0.0]);
+        assert_eq!(mf.get("kind").and_then(Json::as_str), Some("moveFeature"));
+        assert_eq!(mf.at("offset.0").and_then(Json::as_f64), Some(5.0));
         let te = ops::tilt_edge(Json::arr(vec![Json::from(3.0)]), [0.0, 30.0, 20.0], [0.0, 0.0, 3.0]);
         assert_eq!(te.get("kind").and_then(Json::as_str), Some("moveEdges"));
         assert_eq!(te.at("stay.1").and_then(Json::as_f64), Some(30.0));

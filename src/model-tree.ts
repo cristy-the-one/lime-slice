@@ -119,6 +119,8 @@ type ModelOpBase =
   | MoveFacesOp
   | MoveEdgesOp
   | DeleteFacesOp
+  | TurnFaceOp
+  | MoveFeatureOp
   | DraftOp
   | PartitionModelOp
   | TransitionOp
@@ -587,6 +589,32 @@ export interface MoveEdgesOp {
 }
 
 /**
+ * DE3 (docs/plan-direct-edit.md). The flat face turned by `deg` about the line through `point` along `axis`, which lies in
+ * it; the neighbours follow. Seen from outside, the side a quarter turn on from `axis` comes out for a positive angle.
+ * `settle` as for an edge move.
+ */
+export interface TurnFaceOp {
+  kind: "turnFace";
+  face: number | FaceRef;
+  point: Vec3;
+  axis: Vec3;
+  deg: number;
+  settle?: true;
+}
+
+/**
+ * DE3. The hole, pocket or boss `face` is part of, moved by `offset` over the faces it stands on. It keeps its size. `what`
+ * is its name, which the engine fills in. `settle` as for an edge move.
+ */
+export interface MoveFeatureOp {
+  kind: "moveFeature";
+  face: number | FaceRef;
+  offset: Vec3;
+  what?: string;
+  settle?: true;
+}
+
+/**
  * DE4 (docs/plan-direct-edit.md). Faces taken off, the ones around them closing the gap. Where that cannot be with these
  * alone, the rounds they were made with go too, else the whole hole, pocket, boss, slot or step; the engine stores the
  * step with every face that went.
@@ -963,6 +991,8 @@ function canonicalValue(op: ModelOp): unknown {
   if (op.kind === "splitFace") return { ...op, faces: op.faces.map(index) };
   if (op.kind === "moveFaces") return { ...op, faces: op.faces.map((row) => ({ ...row, face: index(row.face) })) };
   if (op.kind === "deleteFaces") return { ...op, faces: op.faces.map(index) };
+  if (op.kind === "turnFace") return { ...op, face: index(op.face) };
+  if (op.kind === "moveFeature") return { ...op, face: index(op.face), what: undefined };
   if (op.kind === "draft") {
     const face = (pick: number | FaceRef) => (typeof pick === "number" ? pick : pick.index);
     const neutral = op.neutral;
@@ -1401,6 +1431,10 @@ export function opLabel(op: ModelOp, parts?: number): string {
       const far = n(Math.hypot(...op.offset));
       return op.stay ? `Tilt edge ${far} mm` : op.edges.length === 1 ? `Move edge ${far} mm` : `Move ${op.edges.length} edges ${far} mm`;
     }
+    case "turnFace":
+      return `Turn face ${n(Math.abs(op.deg))}°`;
+    case "moveFeature":
+      return `Move ${op.what ?? "feature"} ${n(Math.hypot(...op.offset))} mm`;
     case "deleteFaces":
       return op.faces.length === 1 ? "Delete face" : `Delete ${op.faces.length} faces`;
     case "draft": {

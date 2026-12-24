@@ -1836,7 +1836,8 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
   background: var(--surface-2);
 }
 #modelPick { display: flex; gap: var(--space-2); }
-#modelEdgeDrag[hidden] { display: none; }
+#modelEdgeDrag[hidden],
+#modelFaceDrag[hidden] { display: none; }
 .interact-hud-sep, .interact-hud-name { color: var(--text-dim); }
 .interact-hud-name { margin-right: 3px; }
 .interact-hud-unit, .interact-hud .expr-mark {

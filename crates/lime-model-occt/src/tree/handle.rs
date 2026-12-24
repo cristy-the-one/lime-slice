@@ -481,6 +481,18 @@ impl Store {
                 }
                 Ok(Answer::Plain(body.to_string()))
             }
+            // DE3: the hole, pocket or boss a face is part of.
+            Request::FaceFeature { key, node, face } => {
+                self.ensure(&key, node)?;
+                let shape = doc_in(&mut self.docs, &key)?.shape(node);
+                let found = resolve_one_face(shape, face).map_err(Failure::Message)?;
+                let mut body = shape.face_feature(found.index).map_err(Failure::Message)?;
+                if let Some(fields) = body.as_object_mut() {
+                    fields.insert("id".into(), json!(node));
+                    fields.insert("face".into(), json!(found.index));
+                }
+                Ok(Answer::Plain(body.to_string()))
+            }
             // --- Organic surfaces S1: lazy surface inspection (curvatures, isoparms, continuity, NURBS health).
             Request::SurfaceInspect {
                 key,

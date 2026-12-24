@@ -871,6 +871,33 @@ const faceOps = [
       label,
     },
   },
+  // --- DE3: a face turned, and a hole, pocket or boss moved.
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind", "face", "point", "axis", "deg"],
+    properties: {
+      kind: { const: "turnFace" },
+      face: { description: "The flat face: index, or {normal, nearPoint}." },
+      point: { ...vec3, description: "A point of the line it turns about, in the face's plane, mm." },
+      axis: { ...vec3, description: "The direction of that line, in the face's plane. Seen from outside, the side a quarter turn on from it comes out for a positive angle." },
+      deg: { type: "number", minimum: -85, maximum: 85, description: "How far it turns, degrees. Not 0." },
+      settle: { type: "boolean", description: "Where the part would break, stop at the largest angle that works. Default false: refused, naming that angle." },
+      label,
+    },
+  },
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind", "face", "offset"],
+    properties: {
+      kind: { const: "moveFeature" },
+      face: { description: "Any face of the hole, pocket or boss: index, or {normal, nearPoint}." },
+      offset: { ...vec3, description: "How far it goes, mm. Only the part along the face it stands on counts." },
+      settle: { type: "boolean", description: "Where it cannot go there, take the nearest place that works. Default false: refused, naming that place." },
+      label,
+    },
+  },
   // --- DE4: faces taken off.
   {
     type: "object",
@@ -1393,6 +1420,8 @@ export const OP_SUMMARY: Record<string, string> = {
   faceExtrude: "faceExtrude {face, distance}: a prism on a face.",
   moveFaces: "moveFaces {faces:[{face, distance}]}: push or pull faces.",
   moveEdges: "moveEdges {edges, offset, stay, settle}: move an edge, or tilt it with one end staying; the faces beside it turn.",
+  turnFace: "turnFace {face, point, axis, deg, settle}: turn a flat face about a line in it; the neighbours follow.",
+  moveFeature: "moveFeature {face, offset, settle}: move a whole hole, pocket or boss over the part; it keeps its size.",
   deleteFaces: "deleteFaces {faces}: take off a round, a chamfer, a hole, a pocket or a boss; the faces around close the gap.",
   draft: "draft {faces, angleDeg, pull, neutral}: tilt walls so the part releases. Positive opens them toward pull.",
   sheet: "sheet {mode:extrude|revolve|loft|planar, curves, dir, distance, axisOrigin, angleDeg}: build or add an open surface sheet.",

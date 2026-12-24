@@ -1,6 +1,9 @@
 /** Scene setup: the renderer, camera, orbit controls, lights, bed reference, and the scene's top-level groups. */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { hexToThree, themeColors } from "../theme";
 import { mountBedReference, mountStudioLights, mountViewHelper, renderViewHelper } from "../viewport-chrome";
 import { mountMeasureOverlay } from "../measure-overlay";
@@ -8,6 +11,22 @@ import { orbitGlide } from "../orbit-glide";
 import { mountTurnPoint } from "../turn-point";
 import { readAccent } from "./helpers";
 import type { ViewCtx } from "./ctx";
+
+/** Lines of one width on screen, drawn over the part: `lines[0]` is the dark rim, `lines[1]` the colour. */
+function boldLines(color: number): ViewCtx["hinge"] {
+  const group = new THREE.Group() as ViewCtx["hinge"];
+  group.visible = false;
+  group.lines = ([[0x10130d, 7, 10], [color, 3.5, 11]] as const).map(([hex, width, order]) => {
+    const material = new LineMaterial({ color: hex, linewidth: width, worldUnits: false, depthTest: false, depthWrite: false, transparent: true, toneMapped: false });
+    const line = new LineSegments2(new LineSegmentsGeometry(), material);
+    line.renderOrder = order;
+    line.frustumCulled = false;
+    line.raycast = () => undefined;
+    group.add(line);
+    return line;
+  });
+  return group;
+}
 
 export function installScene(ctx: ViewCtx): void {
   const { canvas } = ctx;
@@ -136,7 +155,13 @@ export function installScene(ctx: ViewCtx): void {
   pinDot.renderOrder = 5;
   pinDot.frustumCulled = false;
   pinDot.raycast = () => undefined;
-  scene.add(alignLine, marks, pinDot);
+  // DE3. Bold lines over everything, in a dark rim: the line a face turns about is white, so it is told from the green of
+  // the face it bounds; the rims of a hole that is moved are drawn where they go.
+  const hinge = boldLines(0xffffff);
+  const outline = boldLines(ctx.accent);
+  ctx.hinge = hinge;
+  ctx.outline = outline;
+  scene.add(alignLine, marks, pinDot, hinge, outline);
   // --- S2 sketch: grid, reference, and entities, lifted toward the camera so they clear the solid. ---
   const sketchGroup = new THREE.Group();
   ctx.sketchGroup = sketchGroup;

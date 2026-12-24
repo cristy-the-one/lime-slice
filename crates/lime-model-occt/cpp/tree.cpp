@@ -4371,6 +4371,120 @@ LimeShape* lime_tree_move_faces(
     }
 }
 
+/// The flat `face` of `from` turned by `degrees` about the line through `point` along `axis`. `settle`, `placed` and
+/// `nearest` are as for `lime_tree_move_edges`.
+LimeShape* lime_tree_turn_face(
+    const LimeShape* from, int face, const double* point, const double* axis, double degrees, int settle, double* placed, int* nearest, char** error) {
+    *nearest = 0;
+    *placed = 0.0;
+    try {
+        LIME_CATCH_FAULTS;
+        if (face < 0 || face >= from->held.faces.Extent()) {
+            set_error(error, "That face is not on this solid.");
+            return nullptr;
+        }
+        const gp_Vec along(axis[0], axis[1], axis[2]);
+        if (along.Magnitude() < 1.0e-9) {
+            set_error(error, "The line a face turns about needs a direction.");
+            return nullptr;
+        }
+        std::string message;
+        double volume = 0.0;
+        bool elsewhere = false;
+        const TopoDS_Shape result = build_turn_face(
+            from->held.shape, TopoDS::Face(from->held.faces(face + 1)), gp_Pnt(point[0], point[1], point[2]), gp_Dir(along), degrees, settle != 0, *placed,
+            elsewhere, volume, message);
+        *nearest = elsewhere ? 1 : 0;
+        if (!message.empty()) {
+            set_error(error, message);
+            return nullptr;
+        }
+        return adopt(result, volume, "Open CASCADE could not turn this face.", error, from).release();
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
+/// The hole, pocket or boss `face` is part of, moved by `offset`. `what` gets its name, at most 15 letters.
+LimeShape* lime_tree_move_feature(
+    const LimeShape* from, int face, const double* offset, int settle, double* placed, int* nearest, char* what, char** error) {
+    *nearest = 0;
+    what[0] = 0;
+    try {
+        LIME_CATCH_FAULTS;
+        if (face < 0 || face >= from->held.faces.Extent()) {
+            set_error(error, "That face is not on this solid.");
+            return nullptr;
+        }
+        std::string message;
+        std::string name;
+        double volume = 0.0;
+        gp_Vec used;
+        bool elsewhere = false;
+        const TopoDS_Shape result = build_move_feature(
+            from->held.shape, TopoDS::Face(from->held.faces(face + 1)), gp_Vec(offset[0], offset[1], offset[2]), settle != 0, used, elsewhere, name, volume,
+            message);
+        placed[0] = used.X();
+        placed[1] = used.Y();
+        placed[2] = used.Z();
+        *nearest = elsewhere ? 1 : 0;
+        const size_t length = std::min<size_t>(name.size(), 15);
+        std::copy_n(name.begin(), length, what);
+        what[length] = 0;
+        if (!message.empty()) {
+            set_error(error, message);
+            return nullptr;
+        }
+        return adopt(result, volume, "Open CASCADE could not move this.", error, from).release();
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
+/// What `face` is part of, as JSON: `{faces, along, what}`. An error, the reason, when it is no hole, pocket or boss.
+char* lime_tree_feature(const LimeShape* shape, int face, char** error) {
+    try {
+        LIME_CATCH_FAULTS;
+        if (face < 0 || face >= shape->held.faces.Extent()) {
+            set_error(error, "That face is not on this solid.");
+            return nullptr;
+        }
+        Feature feature;
+        std::string message;
+        if (!read_feature(as_solid(shape->held.shape), TopoDS::Face(shape->held.faces(face + 1)), feature, message)) {
+            set_error(error, message);
+            return nullptr;
+        }
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out.precision(17);
+        out << "{\"what\":\"" << feature.what << "\",\"faces\":[";
+        for (size_t i = 0; i < feature.faces.size(); ++i) {
+            out << (i > 0 ? "," : "") << shape->held.faces.FindIndex(feature.faces[i]) - 1;
+        }
+        out << "],\"along\":[";
+        for (size_t i = 0; i < feature.along.size(); ++i) {
+            out << (i > 0 ? "," : "") << "[" << feature.along[i].X() << "," << feature.along[i].Y() << "," << feature.along[i].Z() << "]";
+        }
+        out << "]}";
+        return alloc(out.str());
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
 int lime_tree_face_total(const LimeShape* shape) { return shape->held.faces.Extent(); }
 
 /// `indexes` are `count` faces of `from`, taken off. `gone` has room for every face of `from`, and gets the ones that went:

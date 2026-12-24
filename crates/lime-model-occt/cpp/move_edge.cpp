@@ -113,7 +113,17 @@ struct Rim {
     bool post = true;
 };
 
+/// A flat face turned about a line in it.
+struct Turn {
+    TopoDS_Face face;
+    gp_Pnt at;
+    gp_Dir out;
+    /// In the face, square to the line: this side comes out for a positive angle.
+    gp_Dir pull;
+};
+
 struct Move {
+    std::optional<Turn> turn;
     std::vector<Side> sides;
     std::optional<Rim> rim;
     std::optional<Tilt> tilt;
@@ -497,7 +507,7 @@ public:
             LIME_CATCH_FAULTS;
             Wanted wanted;
             const gp_Vec offset = move_.u * a + move_.v * b;
-            const TopoDS_Shape out = move_.rim ? rim_at(*move_.rim, a, b, wanted) : move_.tilt ? tilted_at(*move_.tilt, offset, wanted) : sides_at(offset, wanted);
+            const TopoDS_Shape out = move_.turn ? turned_by(*move_.turn, a, wanted) : move_.rim ? rim_at(*move_.rim, a, b, wanted) : move_.tilt ? tilted_at(*move_.tilt, offset, wanted) : sides_at(offset, wanted);
             if (out.IsNull() || !has_solid(out)) {
                 return {};
             }
@@ -519,6 +529,18 @@ private:
     TopoDS_Shape rounded(const TopoDS_Shape& sharp) const {
         const TopoDS_Shape out = round_again(sharp, *rounds_);
         return !out.IsNull() && BRepCheck_Analyzer(out).IsValid() && volume_of(out) > 1.0e-6 && !damaged_solid(out) ? out : TopoDS_Shape();
+    }
+
+    TopoDS_Shape turned_by(const Turn& turn, double degrees, Wanted& wanted) const {
+        const double angle = degrees * M_PI / 180.0;
+        wanted.planes.emplace_back(turn.at, gp_Dir(gp_Vec(turn.out) * std::cos(angle) - gp_Vec(turn.pull) * std::sin(angle)));
+        Drafts draft(solid_);
+        // A positive draft takes material off the side it is pulled to.
+        if (!draft.turn(turn.face, turn.pull, -angle, gp_Pln(turn.at, turn.pull))) {
+            return {};
+        }
+        draft.Build();
+        return draft.IsDone() ? draft.Shape() : TopoDS_Shape();
     }
 
     TopoDS_Shape sides_at(const gp_Vec& offset, Wanted& wanted) const {
@@ -620,83 +642,6 @@ private:
     double least_;
 };
 
-struct Settled {
-    TopoDS_Shape shape;
-    double a = 0.0;
-    double b = 0.0;
-};
-
-/// The good place nearest to `a`, `b`: halve the way back from there to the start, walk along the limit towards it, and
-/// look once more around it.
-/// A null shape when no place on the way is good.
-Settled settle(const Places& places, double a, double b) {
-    const auto begun = std::chrono::steady_clock::now();
-    const auto spent = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() > kBudget; };
-    std::map<std::pair<long long, long long>, TopoDS_Shape> tried;
-    const auto try_at = [&](double x, double y, Settled& to) {
-        const std::pair<long long, long long> spot(std::llround(x / kGrid), std::llround(y / kGrid));
-        if (spot.first == 0 && spot.second == 0) {
-            return false;
-        }
-        auto found = tried.find(spot);
-        if (found == tried.end()) {
-            found = tried.emplace(spot, places.at(static_cast<double>(spot.first) * kGrid, static_cast<double>(spot.second) * kGrid)).first;
-        }
-        if (found->second.IsNull()) {
-            return false;
-        }
-        to = {found->second, static_cast<double>(spot.first) * kGrid, static_cast<double>(spot.second) * kGrid};
-        return true;
-    };
-    const double whole = std::hypot(a, b);
-    Settled best;
-    double low = 0.0;
-    double high = 1.0;
-    while ((high - low) * whole > kNear && !spent()) {
-        const double middle = 0.5 * (low + high);
-        (try_at(a * middle, b * middle, best) ? low : high) = middle;
-    }
-    if (best.shape.IsNull()) {
-        // Straight there is closed from the start, as along a wall: the walk below starts where the edge is.
-        best = {TopoDS_Shape(), 0.0, 0.0};
-    }
-    constexpr double kTurn = 0.39269908169872414;
-    const auto far = [&](const Settled& place) { return std::hypot(a - place.a, b - place.b); };
-    const auto walk = [&] {
-        for (double step = 0.5 * far(best); step >= 0.5 * kNear && !spent();) {
-            const double left = far(best);
-            const double towards = std::atan2(b - best.b, a - best.a);
-            bool moved = false;
-            for (const int turn : {0, 1, -1, 2, -2, 3, -3, 4, -4}) {
-                Settled next;
-                if (!spent() && try_at(best.a + step * std::cos(towards + turn * kTurn), best.b + step * std::sin(towards + turn * kTurn), next)
-                    && far(next) < left - 1.0e-9) {
-                    best = next;
-                    moved = true;
-                    break;
-                }
-            }
-            step *= moved ? 1.0 : 0.5;
-        }
-    };
-    walk();
-    // The places that work need not be one round patch, and the walk can end in a dent of it. So look around the release,
-    // nearer than the best place so far, and walk on from the first that works.
-    for (const double part : {0.3, 0.6, 0.85}) {
-        const double radius = part * far(best);
-        for (int turn = 0; turn < 12 && radius > kNear && !spent(); ++turn) {
-            Settled next;
-            const double angle = turn * 0.5235987755982988;
-            if (try_at(a + radius * std::cos(angle), b + radius * std::sin(angle), next)) {
-                best = next;
-                walk();
-                break;
-            }
-        }
-    }
-    return best;
-}
-
 /// `edge` of the part on the part without its rounds: the corner between the same two faces, on the same line or circle.
 TopoDS_Edge sharp_edge(const TopoDS_Shape& solid, const TopoDS_Edge& edge, const WithoutRounds& rounds) {
     const std::vector<TopoDS_Face> beside = faces_beside(solid, edge);
@@ -753,6 +698,93 @@ void seen_ends(const TopoDS_Edge& edge, Tilt& tilt) {
 }
 
 } // namespace
+
+Settled settle_near(const std::function<TopoDS_Shape(double, double)>& at, double a, double b) {
+    const auto begun = std::chrono::steady_clock::now();
+    const auto spent = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() > kBudget; };
+    std::map<std::pair<long long, long long>, TopoDS_Shape> tried;
+    const auto try_at = [&](double x, double y, Settled& to) {
+        const std::pair<long long, long long> spot(std::llround(x / kGrid), std::llround(y / kGrid));
+        if (spot.first == 0 && spot.second == 0) {
+            return false;
+        }
+        auto found = tried.find(spot);
+        if (found == tried.end()) {
+            found = tried.emplace(spot, at(static_cast<double>(spot.first) * kGrid, static_cast<double>(spot.second) * kGrid)).first;
+        }
+        if (found->second.IsNull()) {
+            return false;
+        }
+        to = {found->second, static_cast<double>(spot.first) * kGrid, static_cast<double>(spot.second) * kGrid};
+        return true;
+    };
+    const double whole = std::hypot(a, b);
+    Settled best;
+    double low = 0.0;
+    double high = 1.0;
+    while ((high - low) * whole > kNear && !spent()) {
+        const double middle = 0.5 * (low + high);
+        (try_at(a * middle, b * middle, best) ? low : high) = middle;
+    }
+    if (best.shape.IsNull()) {
+        // Straight there is closed from the start, as along a wall: the walk below starts where the edge is.
+        best = {TopoDS_Shape(), 0.0, 0.0};
+    }
+    constexpr double kTurn = 0.39269908169872414;
+    const auto far = [&](const Settled& place) { return std::hypot(a - place.a, b - place.b); };
+    const auto walk = [&] {
+        for (double step = 0.5 * far(best); step >= 0.5 * kNear && !spent();) {
+            const double left = far(best);
+            const double towards = std::atan2(b - best.b, a - best.a);
+            bool moved = false;
+            for (const int turn : {0, 1, -1, 2, -2, 3, -3, 4, -4}) {
+                Settled next;
+                if (!spent() && try_at(best.a + step * std::cos(towards + turn * kTurn), best.b + step * std::sin(towards + turn * kTurn), next)
+                    && far(next) < left - 1.0e-9) {
+                    best = next;
+                    moved = true;
+                    break;
+                }
+            }
+            step *= moved ? 1.0 : 0.5;
+        }
+    };
+    walk();
+    // The places that work need not be one round patch, and the walk can end in a dent of it. So look around the release,
+    // nearer than the best place so far, and walk on from the first that works.
+    for (const double part : {0.3, 0.6, 0.85}) {
+        const double radius = part * far(best);
+        for (int turn = 0; turn < 12 && radius > kNear && !spent(); ++turn) {
+            Settled next;
+            const double angle = turn * 0.5235987755982988;
+            if (try_at(a + radius * std::cos(angle), b + radius * std::sin(angle), next)) {
+                best = next;
+                walk();
+                break;
+            }
+        }
+    }
+    return best;
+}
+
+Settled settle_along(const std::function<TopoDS_Shape(double)>& at, double a) {
+    const auto begun = std::chrono::steady_clock::now();
+    Settled best;
+    double low = 0.0;
+    double high = 1.0;
+    while ((high - low) * std::abs(a) > 0.5 * kNear && std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() < kBudget) {
+        const double middle = 0.5 * (low + high);
+        const double spot = std::round(a * middle / kGrid) * kGrid;
+        const TopoDS_Shape found = spot == 0.0 ? TopoDS_Shape() : at(spot);
+        if (found.IsNull()) {
+            high = middle;
+        } else {
+            low = middle;
+            best = {found, spot, 0.0};
+        }
+    }
+    return best;
+}
 
 TopoDS_Shape move_flats_by_turns(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows) {
     try {
@@ -886,7 +918,7 @@ TopoDS_Shape build_move_edges(
     Settled found{places.at(a, b), a, b};
     const bool there = !found.shape.IsNull();
     if (!there) {
-        found = settle(places, a, b);
+        found = settle_near([&](double x, double y) { return places.at(x, y); }, a, b);
     }
     if (found.shape.IsNull()) {
         error = kNowhere;
@@ -896,6 +928,77 @@ TopoDS_Shape build_move_edges(
     if (!there && !may_settle) {
         nearest = true;
         error = kBreaks;
+        return {};
+    }
+    volume = volume_of(found.shape);
+    return found.shape;
+}
+
+TopoDS_Shape build_turn_face(
+    const TopoDS_Shape& current,
+    const TopoDS_Face& picked,
+    const gp_Pnt& point,
+    const gp_Dir& axis,
+    double degrees,
+    bool may_settle,
+    double& placed,
+    bool& nearest,
+    double& volume,
+    std::string& error) {
+    nearest = false;
+    placed = 0.0;
+    if (count_of(current, TopAbs_SOLID) != 1) {
+        error = "Turning a face works on a part of one body.";
+        return {};
+    }
+    gp_Dir out;
+    if (!is_flat(picked) || !outward_normal(picked, out)) {
+        error = "Only a flat face can be turned.";
+        return {};
+    }
+    const gp_Vec in_face = gp_Vec(axis) - gp_Vec(out) * gp_Vec(axis).Dot(gp_Vec(out));
+    const gp_Pln plane = BRepAdaptor_Surface(picked).Plane();
+    if (in_face.Magnitude() < 0.999 || plane.Distance(point) > 1.0e-2) {
+        error = "The line a face turns about has to lie in the face.";
+        return {};
+    }
+    if (!std::isfinite(degrees) || std::abs(degrees) < 1.0e-4 || std::abs(degrees) > 85.0) {
+        error = "A face turns by an angle up to 85 degrees, and not 0.";
+        return {};
+    }
+    TopoDS_Shape solid = as_solid(current);
+    Turn turn;
+    turn.face = picked;
+    turn.out = out;
+    turn.pull = out.Crossed(gp_Dir(in_face));
+    turn.at = point.Translated(gp_Vec(out) * gp_Vec(point, plane.Location()).Dot(gp_Vec(out)));
+    WithoutRounds rounds;
+    const bool beside_rounds = runs_into_a_round(solid, picked);
+    if (beside_rounds) {
+        if (!take_rounds_off(solid, {picked}, rounds) || rounds.now(picked).IsNull() || runs_into_a_round(rounds.sharp, rounds.now(picked))) {
+            error = "This face runs into a round that cannot be taken off and put back here. Change the round in its own step first.";
+            return {};
+        }
+        turn.face = rounds.now(picked);
+        solid = rounds.sharp;
+    }
+    note_build();
+    Move move;
+    move.turn = turn;
+    const Places places(solid, move, beside_rounds ? &rounds : nullptr);
+    Settled found{places.at(degrees, 0.0), degrees, 0.0};
+    const bool there = !found.shape.IsNull();
+    if (!there) {
+        found = settle_along([&](double angle) { return places.at(angle, 0.0); }, degrees);
+    }
+    if (found.shape.IsNull()) {
+        error = "This face cannot turn that way: the part would break or cross itself.";
+        return {};
+    }
+    placed = found.a;
+    if (!there && !may_settle) {
+        nearest = true;
+        error = "This face cannot turn that far: the part would break or cross itself.";
         return {};
     }
     volume = volume_of(found.shape);

@@ -17,7 +17,7 @@ import type { ViewCtx } from "./ctx";
 import { createZebraMaterial, syncZebraMaterial } from "./analysis-shaders";
 
 export function buildApi(ctx: ViewCtx): ModelView {
-  const { alignLine, pinDot, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
+  const { alignLine, pinDot, hinge, outline, bedRef, body, camera, canvas, contextMat, controls, datum, edgeMaterial, nakedEdgeMaterial, projected, raycaster, renderer, sheetBackMaterial, sketchGroup, solidMaterial } = ctx;
   // --- S6. The live NURBS preview: one Zebra mesh in the open part's frame (inside `posed`), drawn by the frame loop
   // like everything else. A drag rewrites its arrays in place; a new knot layout gets a new geometry, the old one disposed.
   const nurbsMaterial = createZebraMaterial();
@@ -29,6 +29,20 @@ export function buildApi(ctx: ViewCtx): ModelView {
   let nurbsArrays: Float32Array | null = null;
   let nurbsSerial = 0;
   const solidWatchers = new Set<() => void>();
+
+  /** Show `lines` in one of the bold groups, or put it away. */
+  function drawBold(group: ViewCtx["hinge"], lines: readonly (readonly Vec3[])[] | null) {
+    const pairs = (lines ?? []).flatMap((line) => line.slice(1).flatMap((to, i) => [...line[i]!, ...to]));
+    if (pairs.length === 0 && !group.visible) return;
+    group.visible = pairs.length > 0;
+    if (pairs.length > 0) {
+      for (const line of group.lines) {
+        line.geometry.setPositions(pairs);
+        line.material.resolution.copy(ctx.lineResolution());
+      }
+    }
+    ctx.kick();
+  }
 
   return {
     setSolid(given, at, sheetLook) {
@@ -385,7 +399,12 @@ export function buildApi(ctx: ViewCtx): ModelView {
       ctx.kick();
     },
     onFacePointer(cb) {
-      ctx.faceCb = cb;
+      ctx.faceCbs.push(cb);
+    },
+    setFaceCursor(cursor) {
+      if (ctx.faceCursor === cursor) return;
+      ctx.faceCursor = cursor;
+      ctx.paintHandles();
     },
     projectPoint(at) {
       // lookAt changes the quaternion and leaves the world matrix behind until the next draw.
@@ -467,6 +486,15 @@ export function buildApi(ctx: ViewCtx): ModelView {
         canvas.dataset.align = "1";
       }
       ctx.kick();
+    },
+    setHinge(ends) {
+      if (ends) canvas.dataset.hinge = ends.map((end) => end.map((value) => (Math.round(value * 100) / 100 + 0).toString()).join(",")).join(" ");
+      else delete canvas.dataset.hinge;
+      drawBold(hinge, ends ? [ends] : null);
+    },
+    setOutline(lines) {
+      outline.lines[1]!.material.color.setHex(ctx.accent);
+      drawBold(outline, lines);
     },
     setPin(at) {
       if (at) {

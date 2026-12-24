@@ -160,6 +160,8 @@ fn group_step_refusal(step: &Op) -> Option<&'static str> {
         Op::MoveFaces { .. } => Some("A group cannot contain a face move."),
         Op::DeleteFaces { .. } => Some("A group cannot contain a face delete."),
         Op::MoveEdges { .. } => Some("A group cannot contain an edge move."),
+        Op::TurnFace { .. } => Some("A group cannot contain a face turn."),
+        Op::MoveFeature { .. } => Some("A group cannot contain a hole, pocket or boss move."),
         Op::Draft { .. } => Some("A group cannot contain a draft."),
         Op::Group { .. } => Some("A group cannot contain another group."),
         // --- Split to print.

@@ -2,7 +2,7 @@
  * moveEdges against real Open CASCADE, as an agent calls it (docs/plan-direct-edit.md, DE2a): an offset typed in model
  * space on a part that was turned and moved, the nearest place a refusal names, settle, and the step in a saved project.
  * The same for a tilt (DE2d), whose staying end is a point in model space, an edge beside a round (DE2c),
- * and faces deleted (DE4).
+ * a turned face and a moved hole (DE3), and faces deleted (DE4).
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
 import { existsSync, mkdtempSync } from "node:fs";
@@ -129,6 +129,32 @@ const into = (10 - 3 * Math.PI) / (4 - Math.PI);
 const sloped = 40 * 30 * 17.5 - 9 * (1 - Math.PI / 4) * (15 + (5 * into) / 40);
 check("an edge beside a round moves, and the round goes on again", lowered.ok === true && near(await volume(fourth), sloped), { lowered, volume: await volume(fourth), sloped });
 
+// DE3. A face turns about a line in it, a hole goes over the part with its size, and both say where they stop.
+const leaning = 24_000 + 40 * 450 * Math.tan(Math.PI / 18);
+const drilled = 24_000 - Math.PI * 16 * 12;
+{
+  const sixth = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
+  const block = await boundsOf(sixth);
+  const flatTop = { normal: [0, 0, 1] };
+  const ridgeLine = { point: [0, block.min[1]!, block.max[2]!], axis: [1, 0, 0] };
+  await call("model_apply", { object: sixth, probe: true, op: { kind: "turnFace", face: flatTop, ...ridgeLine, deg: 10 } });
+  check("a top turned 10 degrees about its front side", near(await volume(sixth), leaning), await volume(sixth));
+  const steep = await call("model_probe", { object: sixth, op: { kind: "turnFace", face: { normal: [0, -Math.sin(Math.PI / 18), Math.cos(Math.PI / 18)] }, ...ridgeLine, deg: -70 } });
+  check("too far names the largest angle", steep.ok === false && Math.abs(Number(steep.nearest) + 10 + (Math.atan(20 / 30) * 180) / Math.PI) < 0.2, steep);
+  const seventh = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
+  await call("model_apply", { object: seventh, probe: true, op: { kind: "hole", origin: [-6, 0, block.max[2]], axis: [0, 0, -1], radius: 4, depth: 12 } });
+  check("a hole is drilled", near(await volume(seventh), drilled), await volume(seventh));
+  const floorOf = (x: number) => ({ normal: [0, 0, 1], nearPoint: [x, 0, block.max[2]! - 12] });
+  const shifted = await call("model_apply", { object: seventh, probe: true, op: { kind: "moveFeature", face: floorOf(-6), offset: [9, 5, 3] } });
+  const kept = shifted.stored as { what?: string } | undefined;
+  check("it goes over the top with its floor, and says what it is", shifted.ok === true && kept?.what === "hole" && near(await volume(seventh), drilled), { shifted, volume: await volume(seventh) });
+  const stopped = await call("model_apply", { object: seventh, probe: true, op: { kind: "moveFeature", face: { normal: [0, 0, 1], nearPoint: [3, 5, block.max[2]! - 12] }, offset: [30, 0, 0], settle: true } });
+  const stoppedAt = (stopped.settled as { offset?: number[] } | undefined)?.offset?.[0] ?? 0;
+  check("and settles before the side", stoppedAt > 12.8 && stoppedAt < 13 && near(await volume(seventh), drilled), { stopped, volume: await volume(seventh) });
+  const plainSide = await call("model_probe", { object: seventh, op: { kind: "moveFeature", face: { normal: [1, 0, 0] }, offset: [0, 5, 0] } });
+  check("a side of a box is no feature", plainSide.ok === false && String(plainSide.reason).startsWith("This face is not part of a hole"), plainSide);
+}
+
 // DE4. One face of a pocket takes the pocket along, and the step names all five faces.
 const fifth = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
 const plain = await boundsOf(fifth);
@@ -152,8 +178,10 @@ check("and so does a tilt", near(await volume(listed[2]!.object), kept) && !!ste
 
 check("and an edge moved beside a round", near(await volume(listed[3]!.object), sloped));
 
-const last = (await call("model_history", { object: listed[4]!.object, limit: 10 })) as { nodes?: { label?: string }[] };
-check("and a delete", near(await volume(listed[4]!.object), 24_000) && !!last.nodes?.some((node) => node.label === "Delete 5 faces"), last);
+const last = (await call("model_history", { object: listed[6]!.object, limit: 10 })) as { nodes?: { label?: string }[] };
+check("and a delete", near(await volume(listed[6]!.object), 24_000) && !!last.nodes?.some((node) => node.label === "Delete 5 faces"), last);
+
+check("and a turned face, and a moved hole", near(await volume(listed[4]!.object), leaning) && near(await volume(listed[5]!.object), drilled), [await volume(listed[4]!.object), await volume(listed[5]!.object)]);
 
 if (failed > 0) {
   console.error(`move-edge-occt: ${failed} failed`);

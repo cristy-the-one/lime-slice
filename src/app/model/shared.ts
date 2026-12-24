@@ -1,4 +1,5 @@
 /** Shared state of the Model view: the types, constants, and the module-level values more than one model module reads or writes. */
+import type { FaceDragControl } from "../face-drag";
 import type { mountEdgeDrag } from "../edge-drag";
 import { type Bounds, type Mat3 } from "../../mesh-place";
 import { type Affine } from "../../model-space";
@@ -34,7 +35,7 @@ export const ROOT_BROKEN = "This solid's primitive builds differently in this mo
 /** Ops that name edges or faces by the solid's own numbering: they build only on a step the history built. */
 // --- P1: a face pull names faces, so a seed solid is rebuilt before the step, as a fillet is. ---
 // --- S4: Replace face and Split face name faces by index too (`face`, `faces`).
-export const NAMES_TOPOLOGY = new Set<string>(["fillet", "chamfer", "shell", "faceExtrude", "moveFaces", "moveEdges", "deleteFaces", "draft", "transition", "patch", "blendSurface", "replaceFace", "splitFace", "nurbsSurface"]);
+export const NAMES_TOPOLOGY = new Set<string>(["fillet", "chamfer", "shell", "faceExtrude", "moveFaces", "moveEdges", "turnFace", "moveFeature", "deleteFaces", "draft", "transition", "patch", "blendSurface", "replaceFace", "splitFace", "nurbsSurface"]);
 
 export const solids = new Map<string, ParsedSolid>();
 
@@ -217,6 +218,8 @@ export const S = {
   sketchRootEdit: false as boolean,
   /** P2. The idle edge knob. Null until the view is bound. */
   edgeDrag: null as ReturnType<typeof mountEdgeDrag> | null,
+  /** DE3. The face turned, or the hole, pocket or boss moved, by hand. */
+  faceDrag: null as FaceDragControl | null,
   /** --- S2 sketch --- redraws the grid when the solid on screen changes. */
   sketchUi: null as { sync(): void } | null,
   /** --- F4. The points H snapped, and the sketch as it was then. Held while the Hole panel is that layout. --- */

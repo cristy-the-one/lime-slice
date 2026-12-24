@@ -746,6 +746,17 @@ function readOpBody(value: unknown): SavedOp | undefined {
       const picked = edges.filter((edge) => !isEdgeStep(edge)) as (number | EdgeRef)[];
       return picked.length === edges.length ? { kind: "moveEdges", edges: picked, offset, ...(stay ? { stay } : {}) } : undefined;
     }
+    // DE3. Stored where they settled, as an edge move is.
+    case "turnFace": {
+      const [face, point, axis] = [readFacePick(value.face), vec(value.point), vec(value.axis)];
+      if (face === undefined || !point || !axis || Math.hypot(...axis) === 0 || !finite(value.deg) || value.deg === 0) return undefined;
+      return { kind: "turnFace", face, point, axis, deg: value.deg };
+    }
+    case "moveFeature": {
+      const [face, offset] = [readFacePick(value.face), vec(value.offset)];
+      if (face === undefined || !offset || Math.hypot(...offset) === 0) return undefined;
+      return { kind: "moveFeature", face, offset, ...(typeof value.what === "string" ? { what: value.what.slice(0, 15) } : {}) };
+    }
     // DE4. Every face that went is named.
     case "deleteFaces": {
       if (!Array.isArray(value.faces) || value.faces.length < 1) return undefined;

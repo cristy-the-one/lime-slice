@@ -51,6 +51,10 @@ export interface ViewCtx {
   handleGroup: THREE.Group<THREE.Object3DEventMap>;
   aspectGroup: THREE.Group<THREE.Object3DEventMap>;
   datum: THREE.Group<THREE.Object3DEventMap>;
+  /** The line that keeps its place while a face turns (`setHinge`). */
+  hinge: THREE.Group & { lines: LineSegments2[] };
+  /** Where the rims of a hole, a pocket or a boss go while it is moved (`setOutline`). */
+  outline: THREE.Group & { lines: LineSegments2[] };
   /** The dot at the end of an edge that stays while the other is tilted (`setPin`). */
   pinDot: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   alignLine: THREE.Line<THREE.BufferGeometry<THREE.NormalBufferAttributes, THREE.BufferGeometryEventMap>, THREE.LineDashedMaterial, THREE.Object3DEventMap>;
@@ -126,6 +130,8 @@ export interface ViewCtx {
   handleCb: (drag: HandleDrag) => void;
   faceDrag: boolean;
   faceCb: (pointer: FacePointer) => void;
+  faceCbs: ((pointer: FacePointer) => void)[];
+  faceCursor: string | null;
   faceDown: { x: number; y: number; pointerId: number; moved: boolean; hit: FaceHit; } | null;
   seatHit: FaceHit | null;
   facesKey: string;

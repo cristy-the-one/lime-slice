@@ -2,8 +2,7 @@
 import type { Vec3 } from "../model-blend.ts";
 import {
   grabPoint,
-  movedNote,
-  moveNote,
+  placeEdge,
   moverFields,
   moverGhost,
   moverLabels,
@@ -13,11 +12,11 @@ import {
   moverOffset,
   pointerNumbers,
   readMover,
-  snapNumbers,
   tiltMover,
   type EdgeMover,
   type MoverSolid,
 } from "./edge-move.ts";
+import { doneNote, liveNote, snapOne } from "./placeable.ts";
 
 function check(name: string, ok: boolean, detail = "") {
   if (ok) return;
@@ -86,9 +85,11 @@ eq("a view that shows one direction moves along that one", pointerNumbers(ridge,
 
 const levels = moverLevels(ridge, box);
 eq("the other corners are levels, and so is staying on a face", [levels[up === 1 ? 0 : 1].sort((a, b) => a - b), levels[up].sort((a, b) => a - b)], [[-40, 0], [-20, 0]]);
-eq("near a level the number takes it", snapNumbers(pair(0.4, -6.23), levels, 0.5), { numbers: pair(0, -6.2), on: up === 1 ? [true, false] : [false, true] });
-eq("Shift counts whole millimetres", snapNumbers([2.6, -6.23], levels, 0.5, { round: true }).numbers, [3, -6]);
-eq("Ctrl keeps the pointer's own number", snapNumbers([0.41, -6.234], levels, 0.5, { fine: true }).numbers, [0.41, -6.23]);
+const ridgeThing = placeEdge(ridge, box);
+const plain = { round: false, fine: false };
+eq("near a level the number takes it", [ridgeThing.snap(pair(0.4, -6.23), 0.5, plain), snapOne(0.4, levels[up === 1 ? 0 : 1], 0.5, {}).on], [pair(0, -6.2), true]);
+eq("Shift counts whole millimetres", ridgeThing.snap([2.6, -6.23], 0.5, { round: true, fine: false }), [3, -6]);
+eq("Ctrl keeps the pointer's own number", ridgeThing.snap([0.41, -6.234], 0.5, { round: false, fine: true }), [0.41, -6.23]);
 
 const ghost = [...moverGhost(ridge, box, pair(3, -5))];
 const corners = Array.from({ length: ghost.length / 3 }, (_, i) => near(ghost.slice(i * 3, i * 3 + 3)) as Vec3);
@@ -186,8 +187,9 @@ eq("the end of a round says so", [readMover(rounded, 0), tiltMover(rounded, 0, [
 check("a rim has no ends to tilt", (tiltMover(post, 0, [5, 0, 10]) as { reason?: string }).reason === "A round rim has no ends to tilt. Choose Move for it.");
 check("a foot with no flat face beside it cannot be moved", "reason" in readMover(post, 1));
 
-eq("the live note", moveNote(ridge, pair(3, 4), null), "Move edge 5 mm.");
-eq("and where it will settle", moveNote(ridge, pair(0, -30), 10.05), "Move edge 30 mm. The part would break there: it settles 10.05 mm short.");
-eq("after the release", movedNote(ridge, pair(0, -19.95), 10.05), "Moved edge 19.95 mm · settled 10.05 mm short, where the part still holds · Tab to edit");
-eq("a tilt says so", [moveNote(lean, pair(0, 3), null), movedNote(lean, pair(0, 3), null)], ["Tilt edge 3 mm.", "Tilted edge 3 mm · Tab to edit"]);
+eq("the live note", liveNote(ridgeThing, pair(3, 4), null), "Move edge 5 mm.");
+eq("and where it will settle", liveNote(ridgeThing, pair(0, -30), 10.05), "Move edge 30 mm. The part would break there: it settles 10.05 mm short.");
+eq("after the release", doneNote(ridgeThing, pair(0, -19.95), 10.05), "Moved edge 19.95 mm · settled 10.05 mm short, where the part still holds · Tab to edit");
+const leanThing = placeEdge(lean, box);
+eq("a tilt says so", [liveNote(leanThing, pair(0, 3), null), doneNote(leanThing, pair(0, 3), null)], ["Tilt edge 3 mm.", "Tilted edge 3 mm · Tab to edit"]);
 if (!process.exitCode) console.log("edge move: reading, pointer, snaps, ghost, words ok");

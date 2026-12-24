@@ -68,6 +68,8 @@ export interface PullHooks {
   /** What the readout says now: the engine's reason, after an apply it refused. */
   said(): string;
   parameters(): Params;
+  /** Whether a press on a face starts a pull. */
+  arm(on: boolean): void;
   /** Keep the panel's dry-run from clearing a gesture probe. */
   hold(on: boolean): void;
   /** A kernel preview may replace the solid while no tool panel is open. */
@@ -266,7 +268,7 @@ export function mountPull(view: ModelView, hooks: PullHooks): PullController {
       // Leaving Model, opening another tool, or losing the solid ends a drag and a Tab edit: the box would stay
       // hidden behind the stage and keep taking keys. A moment of busy, as an Apply landing, ends nothing.
       if (hooks.busy() || applying) {
-        view.setFaceDrag(false);
+        hooks.arm(false);
         return false;
       }
       if (dragging) stopGesture();
@@ -275,11 +277,11 @@ export function mountPull(view: ModelView, hooks: PullHooks): PullController {
         typed = null;
         hud.close();
       }
-      view.setFaceDrag(false);
+      hooks.arm(false);
       view.setAlign(null);
       return false;
     }
-    view.setFaceDrag(true);
+    hooks.arm(true);
     if (dragging) {
       if (hooks.previewFresh()) view.setGhost(null);
       else paintGhost(dragDistance, dragging.faces);

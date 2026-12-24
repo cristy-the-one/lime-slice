@@ -246,6 +246,8 @@ export interface ModelView {
   setFaceDrag(on: boolean): void;
   /** P1. Hover, press, drag, and release on a face. */
   onFacePointer(cb: (pointer: FacePointer) => void): void;
+  /** DE3. The cursor over a face a drag can take, or cannot. Null is the open hand of a pull. */
+  setFaceCursor(cursor: string | null): void;
   /** P1. A model-space point, in page pixels. Null when it is behind the camera. */
   projectPoint(at: Vec3): { x: number; y: number } | null;
   /**
@@ -266,6 +268,10 @@ export interface ModelView {
   setAlign(ends: [Vec3, Vec3] | null): void;
   /** DE2d. A dot at the end of an edge that keeps its place. */
   setPin(at: Vec3 | null): void;
+  /** DE3. The line a face turns about, in model space, or null. */
+  setHinge(ends: readonly [Vec3, Vec3] | null): void;
+  /** DE3. Lines drawn boldly over the part, in model space: where the rims of a moved hole go. */
+  setOutline(lines: readonly (readonly Vec3[])[] | null): void;
   /** P1. The distance under the pointer, for tests. Null clears it. */
   setPull(distance: number | null): void;
   /** --- A7 model check --- Red boxes, in model space, for a probe's hollows and loose pieces. Null clears them. */

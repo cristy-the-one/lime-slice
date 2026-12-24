@@ -78,7 +78,7 @@ export function scheduleProbe(wait: number) {
   if (!at || !tree || !asked) {
     publishProbe(null);
     // P2. The edge drag draws its own preview. A panel with nothing to check must not clear it.
-    if (!S.edgeDrag?.holding()) setModelPreview(null);
+    if (!S.edgeDrag?.holding() && !S.faceDrag?.holding()) setModelPreview(null);
     return;
   }
   const [treeKey, node] = probedStep(at.key, tree.current);

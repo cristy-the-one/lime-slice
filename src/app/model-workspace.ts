@@ -55,6 +55,7 @@ export { openSplitPrint } from "../ui/split-print";
 export { openTransitionCard } from "../ui/transition-card";
 export { deletePickedFaces } from "./model/delete-face";
 export { chooseEdgeDrag, openMoveEdge } from "./model/edge-tool";
+export { chooseFaceDrag } from "./model/face-tool";
 export { openAutoRibsCard } from "../ui/auto-ribs-card";
 export { openMeshInModel } from "./model/open-mesh";
 export { toggleCurvature, toggleIsoparms, toggleZebra } from "../ui/model-look";

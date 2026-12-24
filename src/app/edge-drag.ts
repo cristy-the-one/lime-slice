@@ -37,6 +37,7 @@ import { applyPose, type Affine } from "../model-space";
 import type { Vec3 } from "../model-drag";
 import type { ModelOp } from "../model-tree";
 import { mountEdgeMove } from "./edge-move";
+import { startsNumber, typeInto } from "./placing";
 
 export interface EdgeSolid extends SmoothSolid {
   edges: { id: number; points: ArrayLike<number> }[];
@@ -47,9 +48,9 @@ export interface EdgeProbe {
   error: string;
   maxMm: number | null;
   shape: ModelSolid | null;
-  /** DE2b: where an edge move settled, or where it could go when it is refused, in the solid's frame. */
-  settled?: { offset: Vec3; shortMm: number };
-  nearest?: Vec3;
+  /** Where a move settled, or where it could go when it is refused, as the kernel says it. */
+  settled?: unknown;
+  nearest?: unknown;
 }
 
 export interface EdgeDragHost {
@@ -141,8 +142,17 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
 
   const mover = mountEdgeMove({
     ...host,
+    highlight: (picks) => host.highlight(picks.map((pick) => pick.index)),
     tell,
-    pin,
+    publish(thing, numbers, short) {
+      const canvas = host.canvas();
+      if (!canvas) return;
+      const offset = thing?.op(numbers, false);
+      if (offset?.kind === "moveEdges") canvas.dataset.edgeMove = offset.offset.map((value) => (Math.round(value * 100) / 100 + 0).toString()).join(",");
+      else delete canvas.dataset.edgeMove;
+      if (short == null) delete canvas.dataset.edgeMoveShort;
+      else canvas.dataset.edgeMoveShort = String(short);
+    },
     landed(node) {
       forget();
       tab = { at: performance.now(), node };
@@ -558,29 +568,21 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
       void reopen(node);
       return;
     }
-    // A digit, a decimal, a minus or an opening parenthesis starts the number, so "-2" is refused rather than read as 2.
-    // Letters stay with the tool keys until the box is open, and then the box takes them.
-    if (!lit || held || ev.repeat || !/^[0-9.(-]$/.test(ev.key)) return;
+    // "-2" is refused rather than read as 2. Letters stay with the tool keys until the box is open, and then the box
+    // takes them.
+    if (!lit || held || !startsNumber(ev)) return;
     ev.preventDefault();
     // The box listens on the window too, once it was mounted: it would take this same key again, and make 22 of a 2.
     ev.stopImmediatePropagation();
     if (goesSomewhere(host.action())) {
       if (!mover.open(lit.edge, null, lit.stay)) return;
-      type(mover.box(), ev.key);
+      typeInto(mover.box(), ev.key);
       return;
     }
     start(host.action() as BlendKind, lit.edges, 0, false).typing = true;
     openHud(0);
     paint();
-    type(hud?.element ?? null, ev.key);
-  }
-
-  /** The first character is written into the box: its key would also be a workspace tab's shortcut (4 is Preview). */
-  function type(box: HTMLElement | null, key: string) {
-    const input = box?.querySelector("input");
-    if (!input) return;
-    input.value = key;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    typeInto(hud?.element ?? null, ev.key);
   }
 
   async function reopen(node: number) {

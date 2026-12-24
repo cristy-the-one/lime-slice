@@ -179,6 +179,14 @@ pub(super) fn same_request(stored: &Op, incoming: &Op) -> bool {
                         && same_face_pick(&stored.face, &incoming.face)
                 })
         }
+        // DE3. Settled ones are stored where they went, as an edge move is.
+        (
+            Op::TurnFace { face: a, point: p, axis: x, deg: d, settle: s },
+            Op::TurnFace { face: b, point: q, axis: y, deg: e, settle: t },
+        ) => return p == q && x == y && d == e && s == t && same_face_pick(a, b),
+        (Op::MoveFeature { face: a, offset: x, settle: s, .. }, Op::MoveFeature { face: b, offset: y, settle: t, .. }) => {
+            return x == y && s == t && same_face_pick(a, b);
+        }
         // DE4. Every face that went is stored, the picked ones first: a retry names those.
         (Op::DeleteFaces { faces: stored }, Op::DeleteFaces { faces: incoming }) => {
             return incoming.iter().all(|one| stored.iter().any(|have| same_face_pick(have, one)))
