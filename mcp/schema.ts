@@ -871,6 +871,23 @@ const faceOps = [
       label,
     },
   },
+  // --- DE4: faces taken off.
+  {
+    type: "object",
+    additionalProperties: false,
+    required: ["kind", "faces"],
+    properties: {
+      kind: { const: "deleteFaces" },
+      faces: {
+        type: "array",
+        minItems: 1,
+        maxItems: 200,
+        description: "Faces to take off. Indexes, or {normal, nearPoint}. One face of a hole, pocket, boss, slot or step is enough.",
+        items: { description: "Index, or {normal, nearPoint}." },
+      },
+      label,
+    },
+  },
 ];
 (op.oneOf as unknown[]).splice(5 + sketchOps.length, 0, ...faceOps);
 const draftOp = {
@@ -1376,6 +1393,7 @@ export const OP_SUMMARY: Record<string, string> = {
   faceExtrude: "faceExtrude {face, distance}: a prism on a face.",
   moveFaces: "moveFaces {faces:[{face, distance}]}: push or pull faces.",
   moveEdges: "moveEdges {edges, offset, stay, settle}: move an edge, or tilt it with one end staying; the faces beside it turn.",
+  deleteFaces: "deleteFaces {faces}: take off a round, a chamfer, a hole, a pocket or a boss; the faces around close the gap.",
   draft: "draft {faces, angleDeg, pull, neutral}: tilt walls so the part releases. Positive opens them toward pull.",
   sheet: "sheet {mode:extrude|revolve|loft|planar, curves, dir, distance, axisOrigin, angleDeg}: build or add an open surface sheet.",
   sew: "sew {tolerance, capPlanar, makeSolid}: sew open sheets into a shell or watertight solid.",

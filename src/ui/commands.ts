@@ -176,6 +176,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "model-blend", label: "Blend", group: "Model", when: "model", target: '#modelToolBlend, #modelFeatureMenu [data-tool="blend"]', keywords: "bridge edges sheet" },
   { id: "model-nurbs", label: "NURBS", group: "Model", when: "model", target: '#modelToolNurbs, #modelFeatureMenu [data-tool="sculpt"]', keywords: "sculpt surface poles" },
   { id: "model-transition", label: "Print transition", group: "Model", when: "model", target: "#modelMenuTransition", keywords: "wedge gusset belt lip corner" },
+  { id: "model-delete-face", label: "Delete face", group: "Model", keys: ["Del", "Backspace"], when: "model", keywords: "remove fill hole pocket boss round fillet chamfer slot defeature clean heal" },
   { id: "model-move-edge", label: "Move edge", group: "Model", when: "model", keywords: "drag tilt face slant taper corner direct" },
   { id: "model-edit-step", label: "Edit step", group: "Model", keys: ["Shift+E"], when: "model", keywords: "history change numbers parameters size radius update fork" },
   { id: "model-apply", label: "Apply model edit", group: "Model", keys: ["Enter"], when: "model", target: "#modelApply", keywords: "confirm" },

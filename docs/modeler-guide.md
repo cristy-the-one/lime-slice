@@ -38,6 +38,10 @@ With no other tool open, hovering a face lights it and seats an arrow on the out
 
 Type a number over an edge instead of dragging, and Tab changes the step just made. A drag that cannot be done says why at the pointer and leaves nothing behind. Rounds beside the edge come along: they are taken off, the edge moves, and they go on again at the radius they have. Where that cannot be done, the reason is shown. Esc, or a click beside the part, puts an open number box away.
 
+### Delete a face
+
+Pick a face and press Delete, or **Delete** on the short row by the pointer. The face is taken off, and the ones around it run on until they meet: a round or a chamfer gives the corner back, a hole, a pocket, a boss, a slot or a step goes as a whole from any one of its faces, and raised letters come off an imported part. The readout and History say how many faces went. Only the faces next to them change. A face the others cannot close over, such as a side of a plain box, stays, with the reason.
+
 ### Parameters, expressions, and History Edit
 
 Parameters live under History in the left dock. Each row is a name and a value, or an expression in other parameters. Type that name into a size field: the field shows the number it evaluates to, with an ƒ mark, and keeps the expression. Change the parameter and Rebuild replays the steps that use it.

@@ -509,6 +509,15 @@ extern "C" {
         count: c_int,
         error: *mut *mut c_char,
     ) -> *mut RawShape;
+    pub(super) fn lime_tree_face_total(shape: *const RawShape) -> c_int;
+    pub(super) fn lime_tree_delete_faces(
+        from: *const RawShape,
+        indexes: *const c_int,
+        count: c_int,
+        gone: *mut c_int,
+        gone_count: *mut c_int,
+        error: *mut *mut c_char,
+    ) -> *mut RawShape;
     pub(super) fn lime_tree_move_edges(
         from: *const RawShape,
         indexes: *const c_int,

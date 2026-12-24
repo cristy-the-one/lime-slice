@@ -15,7 +15,7 @@ import { bendingPathSweep, pathBends, pipeCapOptions, sweepSections, type SweepS
 import { throughLength, SCREWS } from "../model-hole.ts";
 import { gearOf, rootSpec } from "../model-primitive.ts";
 import { gearRefusal } from "../model-gear.ts";
-import { blendSurfaceOp, draftOp, extrudeOp, faceExtrudeOp, loftOp, moveEdgesOp, moveFacesOp, nurbsSurfaceOp, patchOp, replaceFaceOp, revolveOp, sewOp, sheetOp, shellOp, splitFaceOp, stepEdges, sweepOp, thickenOp, trimSplitOp, type ProfileShape } from "../model-request.ts";
+import { blendSurfaceOp, deleteFacesOp, draftOp, extrudeOp, faceExtrudeOp, loftOp, moveEdgesOp, moveFacesOp, nurbsSurfaceOp, patchOp, replaceFaceOp, revolveOp, sewOp, sheetOp, shellOp, splitFaceOp, stepEdges, sweepOp, thickenOp, trimSplitOp, type ProfileShape } from "../model-request.ts";
 import { applyRefinements, surfaceRefusal } from "./nurbs-eval.ts";
 import { turnDir, type Affine } from "../model-space.ts";
 import { toSolidOp } from "../model-solid-op.ts";
@@ -926,6 +926,17 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     if (stay && picked.length !== 1) return { reason: "Tilt one edge at a time." };
     const made = moveEdgesOp(picked as number[], offset, spec.settle === true, stay ?? undefined);
     return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
+  }
+  if (kind === "deleteFaces") {
+    if (!Array.isArray(spec.faces) || spec.faces.length < 1) return { reason: "Pick a face to delete." };
+    const faces: number[] = [];
+    for (const raw of spec.faces) {
+      const face = bakedFace(raw, ctx);
+      if (typeof face !== "number") return face;
+      if (!faces.includes(face)) faces.push(face);
+    }
+    const made = deleteFacesOp(faces);
+    return { op: made, typed: { ...made } };
   }
   if (kind === "draft") {
     if (!Array.isArray(spec.faces) || spec.faces.length < 1 || spec.faces.length > 50) return { reason: "Pick a face to draft." };

@@ -7,7 +7,7 @@ import { placedRoot, type PrimitiveSpec } from "./model-primitive.ts";
 import { relativePose, type Affine } from "./model-space.ts";
 import type { EditLevel } from "./model-edit.ts";
 import { partitionNumbers } from "./modeling/partition.ts";
-import { savedNodes, type BlendSurfaceOp, type BooleanKind, type Curve3D, type Curve3DSegment, type DraftNeutral, type DraftOp, type EdgeFilter, type EdgeRef, type EdgeStep, type ExtrudeOp, type FaceExtrudeOp, type FaceRef, type Fingerprint, type JoinTool, type LoftBoundary, type LoftOp, type LoftSection, type ModelOp, type ModelRoot, type ModelTree, type MoveEdgesOp, type MoveFacesOp, type NodeId, type NurbsSurfaceOp, type PatchOp, type ProfileLoop, type ProfileSegment, type ReplaceFaceOp, type RevolveOp, type SewOp, type SheetOp, type SheetSpec, type ShellOp, type SplitFaceOp, type SurfaceBoundary, type SurfaceContinuity, type SweepMode, type SweepOp, type SweepTransition, type ThickenDirection, type ThickenOp, type TrimKeep, type TrimSplitOp, type Vec2, type Vec3 } from "./model-tree.ts";
+import { type DeleteFacesOp, savedNodes, type BlendSurfaceOp, type BooleanKind, type Curve3D, type Curve3DSegment, type DraftNeutral, type DraftOp, type EdgeFilter, type EdgeRef, type EdgeStep, type ExtrudeOp, type FaceExtrudeOp, type FaceRef, type Fingerprint, type JoinTool, type LoftBoundary, type LoftOp, type LoftSection, type ModelOp, type ModelRoot, type ModelTree, type MoveEdgesOp, type MoveFacesOp, type NodeId, type NurbsSurfaceOp, type PatchOp, type ProfileLoop, type ProfileSegment, type ReplaceFaceOp, type RevolveOp, type SewOp, type SheetOp, type SheetSpec, type ShellOp, type SplitFaceOp, type SurfaceBoundary, type SurfaceContinuity, type SweepMode, type SweepOp, type SweepTransition, type ThickenDirection, type ThickenOp, type TrimKeep, type TrimSplitOp, type Vec2, type Vec3 } from "./model-tree.ts";
 
 // A project names its solids without loading these requests (./brep-file.ts).
 export { isBrep, solidFileName } from "./brep-file.ts";
@@ -486,6 +486,11 @@ export function moveEdgesOp(edges: readonly (number | EdgeRef)[], offset: Vec3, 
     ...(stay ? { stay: [...stay] as Vec3 } : {}),
     ...(settle ? { settle: true as const } : {}),
   };
+}
+
+/** DE4. Faces taken off, the ones around closing the gap. */
+export function deleteFacesOp(faces: readonly (number | FaceRef)[]): DeleteFacesOp {
+  return { kind: "deleteFaces", faces: faces.map((face) => (typeof face === "number" ? face : { ...face, mid: [...face.mid] as Vec3 })) };
 }
 
 /** K4. The face's outline in its plane. */

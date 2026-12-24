@@ -4,7 +4,7 @@
  */
 import { editRefusal } from "./model-edit.ts";
 import { isProbed, probeNote } from "./model-feasibility.ts";
-import { draftOp, faceExtrudeOp, faceLoopsRequest, moveEdgesOp, moveFacesOp, shellOp } from "./model-request.ts";
+import { deleteFacesOp, draftOp, faceExtrudeOp, faceLoopsRequest, moveEdgesOp, moveFacesOp, shellOp } from "./model-request.ts";
 import { type Affine } from "./model-space.ts";
 import { toSolidOp } from "./model-solid-op.ts";
 import { loadedTree, readSavedTree, savedTree } from "./model-tree-file.ts";
@@ -54,6 +54,8 @@ const stored: ModelOp[] = [
   { kind: "moveEdges", edges: [{ index: 5, mid: [20, 10, 10], lengthMm: 20 }], offset: [0, 0, -3] },
   // --- DE2d: the same edge tilted, about the end it keeps.
   { kind: "moveEdges", edges: [{ index: 5, mid: [20, 10, 10], lengthMm: 20 }], offset: [0, 0, -3], stay: [20, 0, 10] },
+  // --- DE4: a pocket taken off, every face that went named.
+  { kind: "deleteFaces", faces: [{ index: 6, mid: [20, 15, 12], areaMm2: 280 }, { index: 7, mid: [10, 15, 16], areaMm2: 112 }] },
 ];
 let tree = newTree("k", root, "Box", fp(4000));
 stored.forEach((op, i) => (tree = withChild(tree, i, { id: i + 1, op, label: opLabel(op), fingerprint: fp(1000 + i) })));
@@ -61,7 +63,7 @@ const json = JSON.parse(JSON.stringify({ ...savedTree(tree, 3, () => undefined),
 const read = readSavedTree(json);
 eq("a saved tree reads the face ops and an older shell", read?.nodes.map((node) => node.op), [null, ...stored]);
 const loaded = read && loadedTree(read, "k2", root, "Box", null, () => undefined);
-eq("and opens with each step labelled", loaded && [1, 2, 3, 4, 5].map((id) => loaded.nodes.get(id)?.label), stored.map(opLabel));
+eq("and opens with each step labelled", loaded && [1, 2, 3, 4, 5, 6].map((id) => loaded.nodes.get(id)?.label), stored.map(opLabel));
 
 const shellOnly = JSON.parse(JSON.stringify({
   ...savedTree(withChild(newTree("s", root, "Box", fp(1)), 0, { id: 1, op: shellOp(2), label: "Shell 2, closed", fingerprint: fp(1) }), 1, () => undefined),
@@ -75,6 +77,9 @@ eq("a fresh extrude index finds the stored face", childWithOp(tree, 1, faceExtru
 
 eq("a fresh edge index finds the stored edge move, and another offset does not", [childWithOp(tree, 3, moveEdgesOp([5], [0, 0, -3])), childWithOp(tree, 3, moveEdgesOp([5], [0, 0, -4]))], [4, null]);
 eq("a tilt is another step than a move, and than a tilt about the other end", [[20, 0, 10], [20, 20, 10]].map((stay) => childWithOp(withChild(tree, 3, { id: 9, op: moveEdgesOp([5], [0, 0, 7], false, [20, 0, 10]), label: "", fingerprint: fp(1) }), 3, moveEdgesOp([5], [0, 0, 7], false, stay as Vec3))), [9, null]);
+eq("a delete says how many went", [opLabel(deleteFacesOp([6])), opLabel(deleteFacesOp([6, 7, 8]))], ["Delete face", "Delete 3 faces"]);
+eq("a fresh pick of the same faces finds the stored delete", [childWithOp(tree, 5, deleteFacesOp([6, 7])), childWithOp(tree, 5, deleteFacesOp([6]))], [6, null]);
+eq("a delete keeps its faces through a pose, and has nothing to edit", [toSolidOp(deleteFacesOp([6]), { m: eulerOrient(0, 0, 90), t: [10, 0, 0] }), editRefusal(tree, 6)], [deleteFacesOp([6]), "A delete has nothing to set. Delete this step to have the faces back."]);
 eq("a tilt says so", opLabel(moveEdgesOp([5], [0, 0, 3], false, [0, 0, 0])), "Tilt edge 3 mm");
 eq("a file's tilt of two edges, or about no point, is not read", [[[5, 9], [0, 0, 0]], [[5], [0, 0]]].map(([edges, stay]) => {
   const bad = structuredClone(json) as { nodes: { op: unknown }[] };

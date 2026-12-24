@@ -746,6 +746,12 @@ function readOpBody(value: unknown): SavedOp | undefined {
       const picked = edges.filter((edge) => !isEdgeStep(edge)) as (number | EdgeRef)[];
       return picked.length === edges.length ? { kind: "moveEdges", edges: picked, offset, ...(stay ? { stay } : {}) } : undefined;
     }
+    // DE4. Every face that went is named.
+    case "deleteFaces": {
+      if (!Array.isArray(value.faces) || value.faces.length < 1) return undefined;
+      const faces = value.faces.map(readFacePick);
+      return faces.every((face): face is number | FaceRef => face !== undefined) ? { kind: "deleteFaces", faces } : undefined;
+    }
     case "draft": {
       if (!Array.isArray(value.faces) || value.faces.length < 1 || value.faces.length > 50) return undefined;
       if (!finite(value.angleDeg) || value.angleDeg === 0 || value.angleDeg < -30 || value.angleDeg > 30) return undefined;

@@ -566,6 +566,9 @@ export function runCommand(id: string) {
     case "model-transition":
       withModel((model) => model.openTransitionCard());
       return;
+    case "model-delete-face":
+      withModel((model) => void model.deletePickedFaces());
+      return;
     case "model-move-edge":
       withModel((model) => model.openMoveEdge());
       return;

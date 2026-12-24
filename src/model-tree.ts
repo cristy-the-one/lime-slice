@@ -118,6 +118,7 @@ type ModelOpBase =
   | FaceExtrudeOp
   | MoveFacesOp
   | MoveEdgesOp
+  | DeleteFacesOp
   | DraftOp
   | PartitionModelOp
   | TransitionOp
@@ -585,6 +586,16 @@ export interface MoveEdgesOp {
   settle?: true;
 }
 
+/**
+ * DE4 (docs/plan-direct-edit.md). Faces taken off, the ones around them closing the gap. Where that cannot be with these
+ * alone, the rounds they were made with go too, else the whole hole, pocket, boss, slot or step; the engine stores the
+ * step with every face that went.
+ */
+export interface DeleteFacesOp {
+  kind: "deleteFaces";
+  faces: (number | FaceRef)[];
+}
+
 /** A face of the solid, or a plane, that a draft leaves fixed. */
 export type DraftNeutral = number | FaceRef | { origin: Vec3; normal: Vec3 };
 
@@ -951,6 +962,7 @@ function canonicalValue(op: ModelOp): unknown {
   if (op.kind === "replaceFace") return { ...op, face: index(op.face) };
   if (op.kind === "splitFace") return { ...op, faces: op.faces.map(index) };
   if (op.kind === "moveFaces") return { ...op, faces: op.faces.map((row) => ({ ...row, face: index(row.face) })) };
+  if (op.kind === "deleteFaces") return { ...op, faces: op.faces.map(index) };
   if (op.kind === "draft") {
     const face = (pick: number | FaceRef) => (typeof pick === "number" ? pick : pick.index);
     const neutral = op.neutral;
@@ -1389,6 +1401,8 @@ export function opLabel(op: ModelOp, parts?: number): string {
       const far = n(Math.hypot(...op.offset));
       return op.stay ? `Tilt edge ${far} mm` : op.edges.length === 1 ? `Move edge ${far} mm` : `Move ${op.edges.length} edges ${far} mm`;
     }
+    case "deleteFaces":
+      return op.faces.length === 1 ? "Delete face" : `Delete ${op.faces.length} faces`;
     case "draft": {
       const walls = op.faces.length === 1 ? "1 wall" : `${op.faces.length} walls`;
       return `Draft ${walls} ${n(op.angleDeg)}°`;
