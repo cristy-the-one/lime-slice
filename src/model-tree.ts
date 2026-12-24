@@ -247,7 +247,9 @@ export type SweepMode =
   | { kind: "correctedFrenet" }
   | { kind: "frenet" }
   | { kind: "fixedBinormal"; dir: Vec3 }
-  | { kind: "auxSpine"; spine: Curve3D; curvilinear?: boolean; keepContact?: boolean };
+  | { kind: "auxSpine"; spine: Curve3D; curvilinear?: boolean; keepContact?: boolean }
+  /** The wall goes through the sections as a loft's does; round and point ends are built on it. A capped tube along points is one. */
+  | { kind: "through" };
 
 /** Corner transition at C0 / sharp joints along a swept spine. */
 export type SweepTransition = "round" | "right" | "transformed";

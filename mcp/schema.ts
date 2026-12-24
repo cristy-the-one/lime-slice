@@ -682,6 +682,7 @@ const sweepModeField = {
   oneOf: [
     { type: "object", additionalProperties: false, required: ["kind"], properties: { kind: { const: "correctedFrenet", description: "Rotation-minimizing frame (default)." } } },
     { type: "object", additionalProperties: false, required: ["kind"], properties: { kind: { const: "frenet", description: "Classical Frenet frame." } } },
+    { type: "object", additionalProperties: false, required: ["kind"], properties: { kind: { const: "through", description: "The wall goes through the sections (2 to 200) as a loft's does, with caps built on its ends; no scale or twist." } } },
     { type: "object", additionalProperties: false, required: ["kind", "dir"], properties: { kind: { const: "fixedBinormal", description: "Fixed binormal direction." }, dir: { ...vec3, description: "Binormal vector." } } },
     {
       type: "object",
@@ -786,7 +787,7 @@ const sketchOps = [
       kind: { const: "sweep" },
       op: booleanKind,
       path: { type: "array", minItems: 2, maxItems: 100, items: vec3, description: "[x, y, z] points; a smooth curve runs through them." },
-      sections: { type: "array", minItems: 1, maxItems: 50, items: sweepSectionItem, description: "Exact pipe-shell cross-sections (with spine)." },
+      sections: { type: "array", minItems: 1, maxItems: 200, items: sweepSectionItem, description: "Exact pipe-shell cross-sections (with spine): 1 to 64, or 2 to 200 with mode through." },
       spine: curve3dField,
       mode: sweepModeField,
       transition: { enum: ["round", "right", "transformed"], description: "Corner transition at sharp spine bends: round (default), right (miter), transformed." },
@@ -797,7 +798,7 @@ const sketchOps = [
       scale: { description: "Profile size factor: number, per-point list, or [[u, factor], ...] stations for kernel spine sweep." },
       ...profileShape,
       up: { ...vec3, description: "Where V points at the start. Default +Z." },
-      steps: { type: "integer", minimum: 1, maximum: 12, description: "Sections per span (default 3); 1 is only the points." },
+      steps: { type: "integer", minimum: 1, maximum: 12, description: "Sections per span. Leave it out: 6, or as many as fit in 200, and fewer let the wall swing between them. 1 is only the points." },
       caps: { enum: ["flat", "round", "point"], description: "Ends of a path or a pipe-shell: flat (default), round dome, or point." },
       capStart: { enum: ["flat", "round", "point"], description: "Start end only: flat, round, or point." },
       capEnd: { enum: ["flat", "round", "point"], description: "Far end only: flat, round, or point." },

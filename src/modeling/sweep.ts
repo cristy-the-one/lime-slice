@@ -8,8 +8,11 @@ type V3 = [number, number, number];
 
 /** The engine lofts through at most this many sections. */
 export const MAX_SECTIONS = 200;
-/** And sweeps through at most this many. */
-const MAX_PIPE_SECTIONS = 64;
+/**
+ * Sections between two path points when nobody says how many. The loft's surface is fitted, and with fewer it swings
+ * between them: of the same random tubes three a span left the worst 54 % off, four 37 %, six 0.4 %.
+ */
+const SPAN_SECTIONS = 6;
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -34,7 +37,7 @@ export interface SweepSpec {
   corners?: number[];
   /** Where V points at the start of the path. Defaults to +Z, or +Y when the path starts straight up or down. */
   up?: V3;
-  /** Sections between two path points, through a smooth curve: 1 keeps only the points themselves. */
+  /** Sections between two path points, through a smooth curve: 1 keeps only the points themselves. Absent: 6, or as many as fit in 200. */
   steps?: number;
   /** How the ends close: flat (the end section), round (a dome), or point (a short taper to a tip). */
   caps?: Cap;
@@ -90,8 +93,29 @@ export function pathBends(path: readonly V3[]): boolean {
 }
 
 /**
- * A bending path and a profile, as the pipe-shell a sections-and-spine sweep uses: one section at the start, oriented
- * the way the loft sections are, and a spline through the path. Caps are stored on that sweep and built on its ends.
+ * The way the spline the kernel draws through the points (GeomAPI_Interpolate) sets off: along the curve through the
+ * first four of them, or as many as there are, over their chord lengths. An outline carried along that spline has to
+ * stand square to it. Square to the first chord, the whole sweep came out flattened, by up to a fifth on a sharp start.
+ */
+function setsOff(points: readonly V3[]): V3 {
+  const near = points.slice(0, 4);
+  const at = [0];
+  for (let i = 1; i < near.length; i += 1) at.push(at[i - 1]! + length(sub(near[i]!, near[i - 1]!)));
+  let out: V3 = [0, 0, 0];
+  for (let i = 1; i < near.length; i += 1) {
+    // Each point's share of the slope at the first, once the first is taken off them all.
+    const share = near.reduce((all, _, j) => (j === 0 || j === i ? all : (all * at[j]!) / (at[j]! - at[i]!)), 1 / at[i]!);
+    out = add(out, mul(sub(near[i]!, near[0]!), share));
+  }
+  return unit(out);
+}
+
+/** How many stations a sweep's size takes from one path point to the next. */
+const SPAN_STATIONS = 8;
+
+/**
+ * A bending path and a profile, as the pipe-shell a sections-and-spine sweep uses: one section at the start, turned as
+ * the loft sections are, and a spline through the path. Caps are stored on that sweep and built on its ends.
  */
 export function bendingPathSweep(spec: SweepSpec): { sections: LoftSection[]; spine: { kind: "spline"; through: V3[] }; scale?: [number, number][] } | { reason: string } {
   const path = spec.path;
@@ -103,9 +127,10 @@ export function bendingPathSweep(spec: SweepSpec): { sections: LoftSection[]; sp
   const scale = perPoint(spec.scale ?? 1, path.length, "scale");
   if (scale && "reason" in scale) return scale;
   if (scale!.some((value) => !(value > 0))) return { reason: "Each radius and scale is above 0." };
-  const raw = sub(path[1]!, path[0]!);
-  if (length(raw) < 1e-4) return { reason: "Path points 0 and 1 are in the same place." };
-  const tangent = unit(raw);
+  for (let i = 1; i < path.length; i += 1) {
+    if (length(sub(path[i]!, path[i - 1]!)) < 1e-4) return { reason: `Path points ${i - 1} and ${i} are in the same place.` };
+  }
+  const tangent = setsOff(path);
   let up: V3 = spec.up ? unit(spec.up) : [0, 0, 1];
   if (Math.abs(dot(up, tangent)) > 0.95) up = Math.abs(tangent[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
   const u = unit(cross(up, tangent));
@@ -125,63 +150,58 @@ export function bendingPathSweep(spec: SweepSpec): { sections: LoftSection[]; sp
     const cum = [0];
     for (let i = 1; i < path.length; i += 1) cum.push(cum[i - 1]! + length(sub(path[i]!, path[i - 1]!)));
     const total = cum[cum.length - 1]! || 1;
-    stations = cum.map((at, i) => [round(at / total), scale![i]!]);
+    // One smooth curve goes through the stations, and swings past the sizes when they are only the path points' own.
+    const count = Math.max(1, Math.min(SPAN_STATIONS, Math.floor((MAX_SECTIONS - 1) / (path.length - 1))));
+    const far = spread(cum, count);
+    stations = spread(scale!, count).map((size, k) => [round(far[k]! / total), round(size)]);
   }
   return { sections: [section], spine: { kind: "spline", through: path.map((point) => point.map(round) as V3) }, ...(stations && stations.length >= 2 ? { scale: stations } : {}) };
 }
 
 /**
- * A path sweep with a round or a point end, as the pipe-shell that builds its caps on its own ends: a circle's sections
- * along a spline through them, or `bendingPathSweep` for a profile. A loft through ever smaller sections does not make
- * a cap: it is one smooth surface through circles millimetres apart on the way and hundredths at the tip, and swings
- * between them (a tube of radius 3 and 40 mm came out 57 % too big, and a thin one crossed itself).
+ * A path sweep with a round or a point end: the wall a flat-ended one has, through the same sections, and the kernel
+ * builds the caps on its ends. A bending path with a profile is `bendingPathSweep`. Sections that shrink to the tip do
+ * not make a cap: the wall is one smooth surface, and swings between circles millimetres apart on the way and
+ * hundredths at the tip (a tube of radius 3 and 40 mm came out 57 % too big, and a thin one crossed itself).
  */
 export function cappedPathSweep(spec: SweepSpec): { sections: LoftSection[]; spine: { kind: "spline"; through: V3[] }; scale?: [number, number][] } | { reason: string } {
-  if (spec.profile !== undefined && spec.radius === undefined) return bendingPathSweep(spec);
-  const all = sweepSections(spec);
-  if ("reason" in all) return all;
-  const spine = { kind: "spline" as const, through: all.map((section) => section.origin) };
-  const first = all[0]!;
-  if (all.every((section) => section.radius === first.radius && section.radiusV === first.radiusV)) return { sections: [first], spine };
-  const count = Math.min(all.length, MAX_PIPE_SECTIONS);
-  return { sections: Array.from({ length: count }, (_, k) => all[Math.round((k * (all.length - 1)) / (count - 1))]!), spine };
+  if (spec.profile !== undefined && spec.radius === undefined && Array.isArray(spec.path) && pathBends(spec.path)) return bendingPathSweep(spec);
+  const sections = sweepSections(spec);
+  return "reason" in sections ? sections : { sections, spine: { kind: "spline", through: spec.path.map((point) => point.map(round) as V3) } };
 }
 
-/** Centripetal Catmull-Rom through the points, `steps` samples per span, with each value list carried along linearly. */
-function densify(points: V3[], values: number[][], steps: number): { points: V3[]; values: number[][] } {
-  if (steps <= 1 || points.length < 3) return { points, values };
-  const out: V3[] = [];
-  const outValues: number[][] = values.map(() => []);
-  const at = (i: number): V3 => {
-    if (i < 0) return sub(mul(points[0]!, 2), points[1]!);
-    if (i >= points.length) return sub(mul(points[points.length - 1]!, 2), points[points.length - 2]!);
-    return points[i]!;
-  };
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const p0 = at(i - 1);
-    const p1 = at(i);
-    const p2 = at(i + 1);
-    const p3 = at(i + 2);
+/** Centripetal Catmull-Rom through the points, `steps` samples a span: where each lies, and the way the curve goes there. */
+function densify(points: V3[], steps: number): { points: V3[]; along: V3[] } {
+  const n = points.length;
+  const at = (i: number): V3 => (i < 0 ? sub(mul(points[0]!, 2), points[1]!) : i >= n ? sub(mul(points[n - 1]!, 2), points[n - 2]!) : points[i]!);
+  const spot = (i: number, f: number): V3 => {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
     const knot = (a: V3, b: V3) => Math.sqrt(length(sub(b, a))) || 1e-9;
     const t1 = knot(p0, p1);
     const t2 = t1 + knot(p1, p2);
     const t3 = t2 + knot(p2, p3);
-    for (let k = 0; k < steps; k += 1) {
-      const f = k / steps;
-      const t = t1 + (t2 - t1) * f;
-      const lerp = (a: V3, b: V3, ta: number, tb: number): V3 => add(mul(a, (tb - t) / (tb - ta)), mul(b, (t - ta) / (tb - ta)));
-      const a1 = lerp(p0, p1, 0, t1);
-      const a2 = lerp(p1, p2, t1, t2);
-      const a3 = lerp(p2, p3, t2, t3);
-      const b1 = lerp(a1, a2, 0, t2);
-      const b2 = lerp(a2, a3, t1, t3);
-      out.push(lerp(b1, b2, t1, t2));
-      values.forEach((list, v) => outValues[v]!.push(list[i]! + (list[i + 1]! - list[i]!) * f));
-    }
+    const t = t1 + (t2 - t1) * f;
+    const lerp = (a: V3, b: V3, ta: number, tb: number): V3 => add(mul(a, (tb - t) / (tb - ta)), mul(b, (t - ta) / (tb - ta)));
+    const [a1, a2, a3] = [lerp(p0, p1, 0, t1), lerp(p1, p2, t1, t2), lerp(p2, p3, t2, t3)];
+    return lerp(lerp(a1, a2, 0, t2), lerp(a2, a3, t1, t3), t1, t2);
+  };
+  const out: V3[] = [];
+  const along: V3[] = [];
+  for (let k = 0; k <= (n - 1) * steps; k += 1) {
+    const i = Math.min(Math.floor(k / steps), n - 2);
+    const f = k / steps - i;
+    out.push(k % steps === 0 ? points[k / steps]! : spot(i, f));
+    along.push(unit(sub(spot(i, f + 1e-5), spot(i, f - 1e-5))));
   }
-  out.push(points[points.length - 1]!);
-  values.forEach((list, v) => outValues[v]!.push(list[list.length - 1]!));
-  return { points: out, values: outValues };
+  return { points: out, along };
+}
+
+/** A value given at each path point, `steps` samples a span, straight from one to the next. */
+function spread(values: readonly number[], steps: number): number[] {
+  return Array.from({ length: (values.length - 1) * steps + 1 }, (_, k) => {
+    const i = Math.min(Math.floor(k / steps), values.length - 2);
+    return values[i]! + (values[i + 1]! - values[i]!) * (k / steps - i);
+  });
 }
 
 /** The sections a sweep with flat ends lofts through, in the frame its path is given in. Caps are `cappedPathSweep`'s. */
@@ -204,15 +224,14 @@ export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string
   for (const list of [radius, radiusV, scale]) if (list && "reason" in list) return list;
   const lists = [radius, radiusV, scale] as (number[] | undefined)[];
   if (lists.some((list) => list && list.some((v) => !(v > 0)))) return { reason: "Each radius and scale is above 0." };
-  const steps = spec.steps === undefined ? 3 : Math.round(spec.steps);
+  const steps = n < 3 ? 1 : spec.steps === undefined ? Math.max(1, Math.min(SPAN_SECTIONS, Math.floor((MAX_SECTIONS - 1) / (n - 1)))) : Math.round(spec.steps);
   if (!(steps >= 1 && steps <= 12)) return { reason: "steps is 1 to 12 sections a span." };
-  const carried = lists.map((list) => list ?? Array.from({ length: n }, () => 0));
-  const dense = densify(path as V3[], carried, steps);
-  if (dense.points.length > MAX_SECTIONS) {
-    return { reason: `This sweep makes ${dense.points.length} sections; the most is ${MAX_SECTIONS}. Use fewer path points or a lower steps.` };
+  if ((n - 1) * steps >= MAX_SECTIONS) {
+    return { reason: `This sweep makes ${(n - 1) * steps + 1} sections; the most is ${MAX_SECTIONS}. Use fewer path points or a lower steps.` };
   }
-  const pts = dense.points;
-  const tangent = (i: number): V3 => unit(sub(pts[Math.min(i + 1, pts.length - 1)]!, pts[Math.max(i - 1, 0)]!));
+  const { points: pts, along } = densify(path as V3[], steps);
+  const sizes = lists.map((list) => list && spread(list, steps));
+  const tangent = (i: number): V3 => along[i]!;
   // Start V toward `up`, square to the path; then carry U along, each time squared to the new tangent.
   const t0 = tangent(0);
   let up: V3 = spec.up ? unit(spec.up as V3) : [0, 0, 1];
@@ -231,10 +250,10 @@ export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string
     const origin = pts[i]!.map(round) as V3;
     const section: LoftSection = { origin, turn: [round(turn.rx), round(turn.ry), round(turn.rz)] };
     if (circle) {
-      section.radius = round(dense.values[0]![i]!);
-      if (radiusV) section.radiusV = round(dense.values[1]![i]!);
+      section.radius = round(sizes[0]![i]!);
+      if (radiusV) section.radiusV = round(sizes[1]![i]!);
     } else {
-      const k = dense.values[2]![i]!;
+      const k = sizes[2]![i]!;
       section.profile = spec.profile!.map(([pu, pv]) => [round(pu * k), round(pv * k)]);
       if (spec.smooth) section.smooth = true;
       if (spec.smooth && spec.corners?.length) section.corners = [...spec.corners];
@@ -248,7 +267,7 @@ export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string
     const turnAngle = Math.acos(Math.max(-1, Math.min(1, dot(unit(a), unit(b)))));
     const span = Math.min(length(a), length(b));
     const bendRadius = turnAngle > 1e-6 ? span / (2 * Math.sin(turnAngle / 2)) : Infinity;
-    const size = circle ? Math.max(dense.values[0]![i]!, radiusV ? dense.values[1]![i]! : 0) : sectionReach(spec.profile!) * dense.values[2]![i]!;
+    const size = circle ? Math.max(sizes[0]![i]!, radiusV ? sizes[1]![i]! : 0) : sectionReach(spec.profile!) * sizes[2]![i]!;
     if (bendRadius < size * 0.98) {
       return { reason: `The path bends too tightly near (${pts[i]!.map((x) => round(Math.round(x * 100) / 100)).join(", ")}) for a section ${round(size)} mm across its centre: add path points to round the bend, or make the section smaller there.` };
     }
@@ -265,7 +284,7 @@ export function pathSamples(points: V3[], count: number, closed = false): { poin
   if (points.some((p) => !Array.isArray(p) || p.length !== 3 || !p.every((n) => typeof n === "number" && Number.isFinite(n)))) return { reason: "Each path point is [x, y, z] in millimetres." };
   if (!(count >= 1)) return { reason: "A path pattern's count is at least 1." };
   const loop = closed ? [...points, points[0]!] : points;
-  const dense = densify(loop, [], 16).points;
+  const dense = densify(loop, 16).points;
   const lengths = [0];
   for (let i = 1; i < dense.length; i += 1) lengths.push(lengths[i - 1]! + length(sub(dense[i]!, dense[i - 1]!)));
   const total = lengths[lengths.length - 1]!;
@@ -286,7 +305,7 @@ export function pathSamples(points: V3[], count: number, closed = false): { poin
 
 /** Points along the smooth curve through `points`, `steps` to each span. */
 export function splinePoints(points: V3[], steps: number): V3[] {
-  return densify(points, [], steps).points;
+  return densify(points, steps).points;
 }
 
 /** How far a profile reaches from its origin. */

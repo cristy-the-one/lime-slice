@@ -46,10 +46,12 @@ const frame = (section: LoftSection) => eulerOrient(section.turn[0], section.tur
 check("a straight sweep is two circles square to the path", straight.length === 2 && straight.every((s) => s.radius === 2 && near(frame(s)[8]!, 1)), JSON.stringify(straight));
 const tapered = sweepSections({ path: [[0, 0, 0], [10, 0, 0], [20, 5, 0]], radius: [3, 2, 1], steps: 2 }) as LoftSection[];
 check("a smooth sweep adds sections between points and carries the radius", tapered.length === 5 && tapered[1]!.radius === 2.5 && tapered[4]!.radius === 1, JSON.stringify(tapered.map((s) => s.radius)));
-check("each section faces along the path", tapered.every((s, i) => {
+// Its neighbours stand close enough here to say which way the path goes.
+const close = sweepSections({ path: [[0, 0, 0], [10, 0, 0], [20, 5, 0]], radius: [3, 2, 1], steps: 12 }) as LoftSection[];
+check("each section faces along the path", close.length === 25 && close.every((s, i) => {
   const w = [frame(s)[2]!, frame(s)[5]!, frame(s)[8]!];
-  const next = tapered[Math.min(i + 1, tapered.length - 1)]!.origin;
-  const prev = tapered[Math.max(i - 1, 0)]!.origin;
+  const next = close[Math.min(i + 1, close.length - 1)]!.origin;
+  const prev = close[Math.max(i - 1, 0)]!.origin;
   const d = [next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]];
   const len = Math.hypot(d[0]!, d[1]!, d[2]!);
   return w[0]! * d[0]! / len + w[1]! * d[1]! / len + w[2]! * d[2]! / len > 0.999;

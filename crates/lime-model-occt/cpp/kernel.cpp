@@ -6713,8 +6713,9 @@ TopoDS_Wire section_wire(const LoftSection& section, std::string& error) {
         } else if (a > b) {
             edge = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(frame.origin, frame.w, frame.u), a, b)).Edge();
         } else {
-            // An ellipse's major axis is its X: along V here, the seam still starting on U's side is not needed.
-            edge = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(frame.origin, frame.w, frame.v), b, a)).Edge();
+            // An ellipse's major axis is its X: along V here. It still starts on U, as the other two do: a loft from a wide
+            // section to a tall one would split both where the other starts, and leave its ends in pieces.
+            edge = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(frame.origin, frame.w, frame.v), b, a), -0.5 * kPi, 1.5 * kPi).Edge();
         }
         BRepBuilderAPI_MakeWire wire(edge);
         if (!wire.IsDone()) {
@@ -12127,6 +12128,28 @@ TopoDS_Wire wire_of_end(const TopoDS_Shape& shape, std::string& error) {
     return {};
 }
 
+/// The open edges of `wall` that lie on `outline`, as one wire. Null when they make none.
+TopoDS_Shape open_end_on(const TopoDS_Shape& wall, const TopoDS_Wire& outline) {
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> owners;
+    TopExp::MapShapesAndAncestors(wall, TopAbs_EDGE, TopAbs_FACE, owners);
+    NCollection_List<TopoDS_Shape> found;
+    for (int i = 1; i <= owners.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(owners.FindKey(i));
+        if (owners(i).Extent() != 1 || BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        const gp_Pnt middle = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+        const BRepExtrema_DistShapeShape apart(BRepBuilderAPI_MakeVertex(middle).Vertex(), outline);
+        if (apart.IsDone() && apart.Value() < 1.0e-3) {
+            found.Append(edge);
+        }
+    }
+    BRepBuilderAPI_MakeWire wire;
+    wire.Add(found);
+    return wire.IsDone() ? TopoDS_Shape(wire.Wire()) : TopoDS_Shape();
+}
+
 double wire_reach(const TopoDS_Wire& wire, const gp_Pnt& at) {
     double reach = 0.0;
     for (TopExp_Explorer ex(wire, TopAbs_EDGE); ex.More(); ex.Next()) {
@@ -12651,10 +12674,15 @@ TopoDS_Shape pipe_solid_from_wires(
         }
         return true;
     };
-    auto made = std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
-    if (!configure(*made)) return {};
+    const bool through = spec.mode == 4;
+    auto made = through ? nullptr : std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
+    if (!through && !configure(*made)) return {};
 
     TopoDS_Shape tool;
+    // The wall without its ends, and the outlines it stops on.
+    TopoDS_Shape wall;
+    TopoDS_Shape wall_first;
+    TopoDS_Shape wall_last;
     TopoDS_Wire cap_first;
     TopoDS_Wire cap_last;
     try {
@@ -12698,7 +12726,7 @@ TopoDS_Shape pipe_solid_from_wires(
         // (CorrectApproxParameters), so on a spline through 250 points every tier up to 192 is the same build, one span
         // a piece. The tiers go on at two, four and eight spans a piece there. The list is fixed by the input alone.
         int spine_pieces = 0;
-        for (TopExp_Explorer explorer(spine, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        for (TopExp_Explorer explorer(spine, TopAbs_EDGE); !through && explorer.More(); explorer.Next()) {
             spine_pieces += BRepAdaptor_Curve(TopoDS::Edge(explorer.Current())).NbIntervals(GeomAbs_CN);
         }
         std::vector<int> span_tiers = {12, 24, 48, 96, 192};
@@ -12709,7 +12737,24 @@ TopoDS_Shape pipe_solid_from_wires(
         double wall_error = -1.0;
         int wall_spans = -1;
         int wall_builds = 0;
-        if (!apply_caps) {
+        if (through) {
+            // The wall `build_loft` makes of the same sections, left open where a cap goes.
+            BRepOffsetAPI_ThruSections loft(!apply_caps, false, 1e-6);
+            loft.CheckCompatibility(true);
+            for (const TopoDS_Wire& wire : section_wires) {
+                loft.AddWire(wire);
+            }
+            loft.Build();
+            if (!loft.IsDone() || loft.Shape().IsNull()) {
+                error = "Open CASCADE could not loft through these sections. Check that each one is a simple outline and that they do not cross.";
+                return {};
+            }
+            (apply_caps ? wall : tool) = loft.Shape();
+            if (apply_caps) {
+                wall_first = open_end_on(wall, section_wires.front());
+                wall_last = open_end_on(wall, section_wires.back());
+            }
+        } else if (!apply_caps) {
             build(*made, 0);
         } else {
             // Every tier runs to the end or to the step's deadline, never to a clock of its own, so a slow machine keeps
@@ -12771,38 +12816,51 @@ TopoDS_Shape pipe_solid_from_wires(
             error.clear();
             made = std::move(best);
         }
-        if (!made->IsDone() || made->Shape().IsNull()) {
+        if (!through && (!made->IsDone() || made->Shape().IsNull())) {
             error = past_deadline() ? deadline_message()
                                     : "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
             return {};
         }
-        if (apply_caps) log_pipe_wall(made->Shape(), wall_error, wall_spans, wall_builds);
-        BRepOffsetAPI_MakePipeShell& pipe = *made;
+        if (apply_caps) log_pipe_wall(through ? wall : made->Shape(), wall_error, wall_spans, wall_builds);
+        if (!through && apply_caps) {
+            wall = made->Shape();
+            wall_first = made->FirstShape();
+            wall_last = made->LastShape();
+        }
         if (!apply_caps) {
-            if (!pipe.MakeSolid()) {
+            if (!through && !made->MakeSolid()) {
                 error = past_deadline() ? deadline_message()
                                         : "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
                 return {};
             }
-            tool = pipe.Shape();
+            tool = through ? tool : made->Shape();
         } else {
             // The shell stops on the pipe's own end wires. A flat end is one face; a round or point cap replaces it,
             // so the end face is not left under the cap.
-            if (has_solid(pipe.Shape())) {
+            if (has_solid(wall)) {
                 error = "Open CASCADE closed the pipe before its ends could be capped.";
                 return {};
             }
-            cap_first = wire_of_end(pipe.FirstShape(), error);
-            cap_last = wire_of_end(pipe.LastShape(), error);
+            cap_first = wire_of_end(wall_first, error);
+            cap_last = wire_of_end(wall_last, error);
             if (cap_first.IsNull() || cap_last.IsNull()) return {};
             gp_Pnt start_at, end_at;
             gp_Dir start_out, end_out;
-            if (!outward_at(spine, false, start_at, start_out, error) || !outward_at(spine, true, end_at, end_out, error)) return {};
+            if (through) {
+                // The ends are the first and the last section, which stand square to the way through them.
+                const ProfileFrame first = frame_of(spec.sections.front().profile);
+                const ProfileFrame last = frame_of(spec.sections.back().profile);
+                start_at = first.origin;
+                start_out = first.w.Reversed();
+                end_at = last.origin;
+                end_out = last.w;
+            } else if (!outward_at(spine, false, start_at, start_out, error) || !outward_at(spine, true, end_at, end_out, error)) {
+                return {};
+            }
             // FirstShape is the start unless this mode swapped the ends. The wire's centre says which.
             if (wire_centre(cap_first).Distance(end_at) + 1e-6 < wire_centre(cap_first).Distance(start_at)) {
                 std::swap(cap_first, cap_last);
             }
-            const TopoDS_Shape pipe_shell = pipe.Shape();
             const auto one_end = [&](int kind, const TopoDS_Wire& wire, const gp_Pnt& at, const gp_Dir& outward) -> TopoDS_Shape {
                 if (kind == 0) return planar_end(wire, error);
                 const double reach = wire_reach(wire, at);
@@ -12815,7 +12873,7 @@ TopoDS_Shape pipe_solid_from_wires(
                     error = "capLength is how far a round or point cap reaches, in millimetres, above 0 and at most 1000.";
                     return {};
                 }
-                return kind == 2 ? point_cap(wire, at, outward, length, error) : round_cap(wire, pipe_shell, at, outward, length, error);
+                return kind == 2 ? point_cap(wire, at, outward, length, error) : round_cap(wire, wall, at, outward, length, error);
             };
             TopoDS_Shape start_cap;
             {
@@ -12831,7 +12889,7 @@ TopoDS_Shape pipe_solid_from_wires(
             if (end_cap.IsNull()) return {};
             {
                 PlatePhase phase("sew");
-                tool = sew_capped_solid({pipe.Shape(), start_cap, end_cap}, error);
+                tool = sew_capped_solid({wall, start_cap, end_cap}, error);
             }
             if (tool.IsNull()) return {};
             // UnifySameDomain is not applied to a capped sweep. The trace names that, so a 25 s run is not blamed on it.
@@ -12933,8 +12991,13 @@ TopoDS_Shape build_sweep(
         error = "A sweep needs at least one profile section.";
         return {};
     }
-    if (spec.sections.size() > 64) {
-        error = "A sweep takes at most 64 sections.";
+    const bool through = spec.mode == 4;
+    if (spec.sections.size() > (through ? 200 : 64)) {
+        error = std::string("A sweep takes at most ") + (through ? "200" : "64") + " sections.";
+        return {};
+    }
+    if (through && (spec.sections.size() < 2 || spec.scale_stations.size() >= 4 || std::abs(spec.twist_deg) > 1e-6 || spec.has_aux_spine)) {
+        error = "A sweep through its sections needs at least 2 of them, and they alone set its size and turn: no scale, twist or auxiliary spine.";
         return {};
     }
     const TopoDS_Wire spine = curve3d_wire(spec.spine, held_for_edges, error);

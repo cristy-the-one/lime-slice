@@ -1358,6 +1358,7 @@ function readSweepMode(value: unknown): SweepMode | null {
   if (!isRecord(value)) return null;
   if (value.kind === "correctedFrenet") return { kind: "correctedFrenet" };
   if (value.kind === "frenet") return { kind: "frenet" };
+  if (value.kind === "through") return { kind: "through" };
   if (value.kind === "fixedBinormal") {
     const dir = vec(value.dir);
     return dir ? { kind: "fixedBinormal", dir } : null;

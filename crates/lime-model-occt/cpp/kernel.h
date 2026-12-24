@@ -804,7 +804,8 @@ struct Curve3DSpec {
 struct SweepSpec {
     std::vector<LoftSection> sections;
     Curve3DSpec spine;
-    /// 0 = CorrectedFrenet (default), 1 = Frenet, 2 = FixedBinormal.
+    /// 0 = CorrectedFrenet (default), 1 = Frenet, 2 = FixedBinormal, 3 = an auxiliary spine, 4 = through the sections: the
+    /// wall is the loft through them, and the spine is only the way they stand along.
     int mode = 0;
     double binormal[3] = {0, 0, 1};
     /// 0 = RoundCorner (default), 1 = RightCorner (mitred), 2 = Transformed.
@@ -997,7 +998,8 @@ TopoDS_Shape build_move_faces(
 /// round rim's wall becomes a cone (move_edge.cpp). Only the part of the offset across the edge counts. With `stay`, the
 /// end of the one edge nearest to it stays and only the other goes, so the edge tilts. Where the part
 /// would break, `may_settle` takes the nearest place that works. `placed` is the offset used, or, when it is refused and
-/// `nearest` is set, that place.
+/// `nearest` is set, that place. An edge of a bevel that runs round corners only goes along one face: `nearest` with a
+/// result says that some of the offset led off it.
 TopoDS_Shape build_move_edges(
     const TopoDS_Shape& current,
     const std::vector<TopoDS_Edge>& edges,

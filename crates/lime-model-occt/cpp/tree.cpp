@@ -3441,8 +3441,9 @@ bool decode_sweep_sections(
     const int* loop_at,
     std::vector<LoftSection>& sections,
     std::string& error) {
-    if (count < 1 || count > 64) {
-        error = count < 1 ? "A sweep needs at least one section." : "A sweep takes at most 64 sections.";
+    // `build_sweep` has the lower limit of a sweep along a spine.
+    if (count < 1 || count > 200) {
+        error = count < 1 ? "A sweep needs at least one section." : "A sweep takes at most 200 sections.";
         return false;
     }
     sections.clear();

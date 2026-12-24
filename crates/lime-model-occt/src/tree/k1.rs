@@ -319,6 +319,7 @@ pub(super) fn build_sweep_shape(
         SweepMode::CorrectedFrenet => (0, [0.0, 0.0, 1.0]),
         SweepMode::Frenet => (1, [0.0, 0.0, 1.0]),
         SweepMode::FixedBinormal { dir } => (2, dir),
+        SweepMode::Through => (4, [0.0, 0.0, 1.0]),
         SweepMode::AuxSpine { curvilinear, keep_contact, .. } => {
             (3, [f64::from(u8::from(curvilinear.unwrap_or(true))), f64::from(u8::from(keep_contact.unwrap_or(false))), 0.0])
         }

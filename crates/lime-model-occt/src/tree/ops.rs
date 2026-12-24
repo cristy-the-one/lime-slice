@@ -674,6 +674,9 @@ pub enum SweepMode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keep_contact: Option<bool>,
     },
+    /// The wall goes through the sections as a loft's does, and round or point ends are built on it. A tube along points
+    /// is one: its sections stand close together on its path, so nothing is left to the frame along the spine.
+    Through,
 }
 
 /// --- Organic surfaces S3 (U5): Fillet cross-section profile continuity.

@@ -4,6 +4,7 @@
 //! Up to 8.11.0 such a sweep was a loft through its path's sections and four or one more, ever smaller, past each end.
 //! One smooth surface through circles 40 mm and then 0.05 mm apart swings between them: a tube of radius 3 and 40 mm
 //! came out as a valid solid of 1951 mm³ for 1241, and a crane's toe crossed itself 7816 times and took 32 s to fuse.
+//! With three sections a span, square to their neighbours' chord, bent tubes with flat ends swung too, by up to 353 %.
 //! `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
 
 use serde_json::{json, Value};
@@ -63,6 +64,52 @@ fn a_straight_tube_has_the_volume_of_its_parts() {
         let Some(reply) = made(name, &ops[name]) else { return };
         near(name, volume(&reply), want, 2e-4);
         assert_eq!(reply["faces"].as_array().map(Vec::len), Some(faces), "{name}: the wall and one face an end: {reply}");
+    }
+}
+
+/// The volume between the sections of `op`, each way from one ellipse to the next a frustum.
+fn between(op: &Value) -> f64 {
+    let sections = op["sections"].as_array().expect("sections");
+    let number = |row: &Value, key: &str| row[key].as_f64();
+    let size = |row: &Value| (number(row, "radius").unwrap(), number(row, "radiusV").or(number(row, "radius")).unwrap());
+    sections
+        .windows(2)
+        .map(|pair| {
+            let far = (0..3).map(|k| (pair[0]["origin"][k].as_f64().unwrap() - pair[1]["origin"][k].as_f64().unwrap()).powi(2)).sum::<f64>().sqrt();
+            let ((a, b), (c, d)) = (size(&pair[0]), size(&pair[1]));
+            PI * far * (2.0 * a * b + a * d + c * b + 2.0 * c * d) / 6.0
+        })
+        .sum()
+}
+
+/// Bent tubes that taper unevenly, an ellipse that changes its proportions among them: with flat ends as a loft of the
+/// same sections, and with domes on the same wall. Up to 8.11.0 one was 353 % too big, and one ran for 90 seconds.
+#[test]
+fn a_bent_tube_keeps_to_its_sections_flat_or_capped() {
+    let ops = ops();
+    for name in ["turning", "wavy", "pinched"] {
+        let started = std::time::Instant::now();
+        let want = between(&ops[name]);
+        let loft = json!({ "kind": "loft", "op": "fuse", "sections": ops[name]["sections"] });
+        let Some(bare) = made(&format!("{name}-loft"), &loft) else { return };
+        // The straight ways between the sections are a little shorter than the curve through them.
+        near(name, volume(&bare), want, 1e-2);
+        let same = made(&format!("{name}-flat"), &flat(&ops[name])).expect("the kernel is linked");
+        near("the same wall without caps", volume(&same), volume(&bare), 1e-6);
+        let whole = made(name, &ops[name]).expect("the kernel is linked");
+        assert_eq!(whole["faces"].as_array().map(Vec::len), Some(3), "{name}: the wall and one dome an end: {whole}");
+        let ends = ops[name]["sections"].as_array().unwrap();
+        let caps: f64 = [ends.first().unwrap(), ends.last().unwrap()]
+            .iter()
+            .map(|row| {
+                let a = row["radius"].as_f64().unwrap();
+                let b = row["radiusV"].as_f64().unwrap_or(a);
+                2.0 / 3.0 * PI * a * b * 0.97 * a.max(b)
+            })
+            .sum();
+        // A dome sets off along the wall, which leans where the tube tapers.
+        near("the two domes", volume(&whole) - volume(&bare), caps, 0.2);
+        println!("{name}: {:.1?}", started.elapsed());
     }
 }
 

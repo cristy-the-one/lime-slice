@@ -34,9 +34,11 @@ const flat = sweepSections({ path: [[0, 0, 0], [0, 0, 10]], radius: [2, 1] }) as
 const capped = cappedPathSweep({ path: [[0, 0, 0], [0, 0, 10]], radius: [2, 1], caps: "round" });
 check("a capped tube has the sections of a flat one", !("reason" in capped) && JSON.stringify(capped.sections) === JSON.stringify(flat) && JSON.stringify(capped.spine.through) === "[[0,0,0],[0,0,10]]", JSON.stringify(capped));
 const even = cappedPathSweep({ path: [[0, 0, 0], [10, 0, 0], [20, 5, 0]], radius: 3, radiusV: 1.5, capEnd: "point" });
-check("one section is enough for a tube of one size", !("reason" in even) && even.sections.length === 1 && even.sections[0]!.radius === 3 && even.sections[0]!.radiusV === 1.5 && even.spine.through.length === 7, JSON.stringify(even));
+check("a bent one has six sections a span, all of its size", !("reason" in even) && even.sections.length === 13 && even.sections.every((section) => section.radius === 3 && section.radiusV === 1.5) && even.spine.through.length === 3, JSON.stringify(even));
 const profiled = cappedPathSweep({ path: [[0, 0, 0], [0, 0, 10]], profile: [[-2, -1], [2, -1], [2, 1], [-2, 1]], scale: [1, 0.5], capEnd: "round" });
-check("a profile on a straight path is swept with its scale", !("reason" in profiled) && profiled.sections.length === 1 && JSON.stringify(profiled.scale) === "[[0,1],[1,0.5]]", JSON.stringify(profiled));
+check("a profile on a straight path goes from one size to the other", !("reason" in profiled) && profiled.sections.length === 2 && profiled.scale === undefined && JSON.stringify(profiled.sections[1]!.profile![2]) === "[1,0.5]", JSON.stringify(profiled));
+const bar = cappedPathSweep({ path: [[0, 0, 0], [0, 0, 10], [0, 5, 20]], profile: [[-2, -1], [2, -1], [2, 1], [-2, 1]], scale: [1, 0.5, 1], capEnd: "round" });
+check("a profile on a bend is one section with its size along the way", !("reason" in bar) && bar.sections.length === 1 && bar.scale?.length === 17 && JSON.stringify([bar.scale[0], bar.scale[8]![1], bar.scale[16]]) === "[[0,1],0.5,[1,1]]", JSON.stringify(bar));
 check("a cap that is not flat, round, or point is refused", "reason" in pipeCapOptions({ caps: "dome" as never }));
 check("a cap's length is above 0", "reason" in pipeCapOptions({ caps: "round", capLength: 0 }));
 

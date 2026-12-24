@@ -447,7 +447,7 @@ function readSheetSpecField(value: unknown, ctx: BakeContext): SheetSpec | { rea
 function readSweepModeField(value: unknown, ctx: BakeContext): SweepMode | { reason: string } {
   if (!value || typeof value !== "object") return { reason: "sweep mode must be an object." };
   const raw = value as Record<string, unknown>;
-  if (raw.kind === "correctedFrenet" || raw.kind === "frenet") return { kind: raw.kind };
+  if (raw.kind === "correctedFrenet" || raw.kind === "frenet" || raw.kind === "through") return { kind: raw.kind };
   if (raw.kind === "fixedBinormal") {
     const dir = vec3Of(raw.dir);
     if (!dir) return { reason: "fixedBinormal needs dir: [x, y, z]." };
@@ -463,7 +463,7 @@ function readSweepModeField(value: unknown, ctx: BakeContext): SweepMode | { rea
       ...(typeof raw.keepContact === "boolean" ? { keepContact: raw.keepContact } : {}),
     };
   }
-  return { reason: "sweep mode.kind must be correctedFrenet, frenet, fixedBinormal, or auxSpine." };
+  return { reason: "sweep mode.kind must be correctedFrenet, frenet, fixedBinormal, auxSpine, or through." };
 }
 
 function pairOf(value: unknown): Vec2 | null {
@@ -805,7 +805,7 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     if (kind === "sweep" && spec.spine === undefined && (capped || bends)) {
       const piped = capped ? cappedPathSweep(spec as unknown as SweepSpec) : bendingPathSweep(spec as unknown as SweepSpec);
       if ("reason" in piped) return piped;
-      const pipe = sweepOp(booleanOp, piped.sections, piped.spine, { mode: { kind: "correctedFrenet" }, ...(piped.scale ? { scale: piped.scale } : {}), ...caps });
+      const pipe = sweepOp(booleanOp, piped.sections, piped.spine, { mode: { kind: piped.sections.length > 1 ? "through" : "correctedFrenet" }, ...(piped.scale ? { scale: piped.scale } : {}), ...caps });
       return { op: toSolidOp(pipe, ctx.pose), typed: { ...cleanOp(spec), op: booleanOp, sections: piped.sections.length } };
     }
     if (kind === "sweep") {
