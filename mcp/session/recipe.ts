@@ -139,6 +139,32 @@ function handEditsOn(obj: { id: string; name: string; tree?: ModelTree | null },
   return out;
 }
 
+/** I22. Each new part with the old one whose handle it takes: the first of its name not yet taken. */
+function pairedParts(made: readonly (PlateObject | null | undefined)[], old: readonly (PlateObject | null | undefined)[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const used = new Set<string>();
+  for (const part of made) {
+    const match = part && old.find((row) => row && !used.has(row.id) && row.name === part.name);
+    if (!part || !match) continue;
+    used.add(match.id);
+    out.set(part.id, match.id);
+  }
+  return out;
+}
+
+/** Whether `made`, a part a run just made, has the steps run `runId` had made on `old`: the same root, ops and solids. */
+function sameRun(old: ModelTree | null | undefined, runId: string, made: ModelTree | null | undefined): boolean {
+  const run = old ? runsOnPath(old).find((row) => row.id === runId) : undefined;
+  // A part read from a STEP file is not compared: it counts as another.
+  if (!old || !made || !run || run.before !== null || old.root.kind === "step" || made.root.kind === "step") return false;
+  const path = pathTo(made, made.current);
+  const text = (tree: ModelTree, id: NodeId) => JSON.stringify([tree.nodes.get(id)?.op ?? null, id === 0 ? tree.root : null]);
+  return path.length === run.ids.length && run.ids.every((id, i) => {
+    const [before, now] = [old.nodes.get(id)?.fingerprint ?? null, made.nodes.get(path[i]!)?.fingerprint ?? null];
+    return text(old, id) === text(made, path[i]!) && (before === null ? now === null : sameFingerprint(before, now));
+  });
+}
+
 /** The line a queued refusal belongs on: the one refused tool when the replay names it, else the queue's guess. */
 function refusedAt(guess: number, reason: string, refused: { line: number; reason: string }[]): number {
   const same = refused.filter((row) => row.reason === reason);
@@ -267,13 +293,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
         const together = pick.before === null && !!entry && siblings.every((id) => entry.objects.includes(id));
         const names = partNames(siblings.map((id) => this.find(id)?.name ?? id));
         if (!together) return refuse("rebuild-refused", `${stamp.plugin} made this part in one run with ${names}, and only a set this session made can change its values together, so nothing changed. Run the plugin again (recipe_run {plugin, params}) to make a new set, then remove the old parts with object_remove.`);
-        const dropping = [stepTarget, ...siblings.map((id) => this.find(id))].flatMap((obj) => (obj?.tree ? handEditsOn(obj, pick.id) : []));
-        if (dropping.length > 0 && mode !== "dry" && input.replaceHandEdits !== true) {
-          const shown = dropping.slice(0, 6).map((row) => `${row.name} ${row.kind} ${row.label} (${row.node})`).join("; ");
-          const more = dropping.length > 6 ? `; and ${dropping.length - 6} more` : "";
-          return refuse("rebuild-refused", `This rerun would drop hand-made steps or branches (${shown}${more}). Pass replaceHandEdits: true to replace them.`);
-        }
-        handEdits = dropping;
+        // A part the run builds as it was keeps them; whether one is lost is known once the run has built its parts.
+        handEdits = [stepTarget, ...siblings.map((id) => this.find(id))].flatMap((obj) => (obj?.tree ? handEditsOn(obj, pick.id) : []));
       }
       if (pick.before !== null && rebuild.later.some((id) => tree.nodes.get(id)?.op?.kind === "partition")) {
         return refuse("rebuild-refused", "A split to print follows this plugin step, and a rebuild cannot cut its pieces again. Undo to before the split, rebuild, then split again.");
@@ -904,6 +925,25 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     }),
   } : undefined;
   const savedCheckpoint = this.recipeCheckpoints.get(name);
+  // --- docs/plan-build-wins.md, W1. Each new part takes the handle of the old one of its name (I22). One built just as
+  // it was goes on with its own history, so what was made on it by hand stays; on any other it would be lost.
+  const taking = out.ok && out.done && replacing ? pairedParts(created.map((id) => this.find(id)), replacing.stored.objects.filter((id) => !created.includes(id)).map((id) => this.find(id))) : new Map<string, string>();
+  const asItWas = new Map<string, string>();
+  if (handEdits.length && rebuild) {
+    const edited = new Set(handEdits.map((row) => row.object));
+    for (const [newId, oldId] of taking) {
+      if (edited.has(oldId) && sameRun(this.find(oldId)?.tree, rebuild.run.id, this.find(newId)?.tree)) asItWas.set(newId, oldId);
+    }
+    const keeps = new Set(asItWas.values());
+    handEdits = out.ok && out.done ? handEdits.filter((row) => !keeps.has(row.object)) : [];
+    if (handEdits.length > 0 && mode !== "dry" && input.replaceHandEdits !== true) {
+      const undone = await rollback();
+      const shown = handEdits.slice(0, 6).map((row) => `${row.name} ${row.kind} ${row.label} (${row.node})`).join("; ");
+      const more = handEdits.length > 6 ? `; and ${handEdits.length - 6} more` : "";
+      return refuse("rebuild-refused", `This rerun would drop hand-made steps or branches (${shown}${more}). Pass replaceHandEdits: true to replace them.`, { rolledBack: undone });
+    }
+    if (keeps.size) notes.push(`${partNames([...keeps].map((id) => this.find(id)?.name ?? id))} came out as before and ${mode === "dry" ? "would keep" : keeps.size === 1 ? "keeps" : "keep"} the steps made by hand.`);
+  }
   if (mode === "dry" && handEdits.length) warnings.push(`Would drop ${handEdits.length} hand-made ${handEdits.length === 1 ? "step or branch" : "steps or branches"}.`);
   // --- docs/plan-kicad-parts.md D12 (API 1.26). When any number param says where it came from, its tolerance or that
   // it was guessed, the reply lists every number param with its value and provenance, and counts the estimated ones.
@@ -1030,14 +1070,14 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     const used = new Set<string>();
     const next: string[] = [];
     for (const newId of created) {
-      const name = this.find(newId)?.name;
-      const oldId = name === undefined ? undefined : old.find((id) => !used.has(id) && this.find(id)?.name === name);
-      if (oldId === undefined) {
+      const oldId = taking.get(newId);
+      if (oldId === undefined || !this.find(oldId)) {
         next.push(newId);
         continue;
       }
       used.add(oldId);
-      await this.takeOver(oldId, newId, !placed.has(newId), !modelPlaced.has(newId), rebuild?.run.before === null && rebuild.obj.id === oldId);
+      if (asItWas.has(newId)) await this.keepOwn(oldId, newId, placed.has(newId), modelPlaced.has(newId), rebuild!.run.id);
+      else await this.takeOver(oldId, newId, !placed.has(newId), !modelPlaced.has(newId), rebuild?.run.before === null && rebuild.obj.id === oldId);
       handed.set(newId, oldId);
       if (modelPlaced.has(newId)) repositioned.add(oldId);
       if (object === newId) object = oldId;
@@ -1370,6 +1410,33 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
 }
 
 /**
+ * The new part `newId` was built just as `oldId` had been, and `oldId` has steps or branches made by hand: it stays, on the
+ * step it shows, under the new run's stamp, and where the new run set a place or a colour it takes that.
+ */
+async function keepOwn(this: Session, oldId: string, newId: string, place: boolean, modelPlace: boolean, runId: string): Promise<void> {
+  const old = this.find(oldId);
+  const made = this.find(newId);
+  const ran = old?.tree ? runsOnPath(old.tree).find((row) => row.id === runId) : undefined;
+  const now = made?.tree ? runsOnPath(made.tree).at(-1) : undefined;
+  if (!old?.tree || !made || !ran || !now) return;
+  old.tree = markedRun(old.tree, ran.ids, now.id, now.stamp ?? null);
+  if (made.color) old.color = made.color;
+  if (place) {
+    old.orient = [...made.orient] as Mat3;
+    old.scale = made.scale;
+    old.centered = made.centered;
+    old.offset = { ...made.offset };
+  }
+  if (modelPlace) {
+    old.modelPose = structuredClone(made.modelPose);
+    if (made.frame !== undefined) old.frame = made.frame;
+  }
+  this.objects.splice(this.objects.indexOf(made), 1);
+  await this.closeTree(made);
+  if (this.selected === newId) this.selected = oldId;
+}
+
+/**
  * --- Plugin steps (D8). Marks a run's nodes on the one part it made or changed: the whole path when it made the part
  * (the stamp on the root), else the steps after `before`. Returns the run, or null when the path does not hold it.
  */
@@ -1485,6 +1552,7 @@ export const recipeMethods = {
   crateLevels,
   recipeDescribe,
   takeOver,
+  keepOwn,
   stampRun,
   stampSource,
   replaySteps,
