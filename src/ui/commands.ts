@@ -247,6 +247,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "pose-move-place", label: "Move drag: Place", group: "Tools", when: ["pose"], target: "[data-pose-move-by='place']", layouts: ["desktop"], keywords: "pose place put seat joint" },
   { id: "pose-select", label: "Select", group: "Tools", keys: ["V"], when: ["pose"], target: '#toolRail [data-pose-tool="select"]', layouts: ["desktop"], keywords: "pose pick orbit" },
   { id: "pose-deselect", label: "Deselect", group: "Tools", when: ["pose"], target: "[data-pose-deselect]", layouts: ["desktop"], keywords: "pose clear selection" },
+  { id: "pose-find-part", label: "Find part", group: "Edit", keys: ["/", "Ctrl+F"], when: ["pose"], layouts: ["desktop"], keywords: "pose search locate name list tree assembly" },
   { id: "pose-turn", label: "Turn joint", group: "Tools", keys: ["R"], when: ["pose"], target: '#toolRail [data-pose-tool="turn"]', layouts: ["desktop"], keywords: "pose hinge ring forward kinematics angle" },
   { id: "pose-reach", label: "Reach", group: "Tools", keys: ["G"], when: ["pose"], target: '#toolRail [data-pose-tool="reach"]', layouts: ["desktop"], keywords: "pose ik inverse kinematics drag grab chain" },
   { id: "pose-plant", label: "Plant", group: "Tools", when: ["pose"], target: '[data-pose-action="plant"]', layouts: ["desktop"], keywords: "pose plant reach hold" },
@@ -359,7 +360,8 @@ const SCOPES: Record<KeyScope, (c: KeyContext) => boolean> = {
   running: (c) => !c.helpOpen && c.running && !c.searching,
   searching: (c) => !c.helpOpen && c.searching,
   brush: (c) => !c.helpOpen && (c.stage === "prepare" || c.stage === "preview") && c.brushOn,
-  find: (c) => !c.helpOpen && !c.inGcode && c.stage !== "model",
+  // Pose has no settings on screen: the same keys find a part there.
+  find: (c) => !c.helpOpen && !c.inGcode && c.stage !== "model" && c.stage !== "pose",
   model: (c) => !c.helpOpen && c.stage === "model" && !c.running && !c.searching && !c.sketchOpen,
   // Check's list is in Prepare. Shift+K opens it from Model and from Prepare, and a sketch keeps its own keys.
   "model-prepare": (c) => !c.helpOpen && !c.running && !c.searching && ((c.stage === "model" && !c.sketchOpen) || c.stage === "prepare"),
@@ -493,7 +495,7 @@ const SCOPE_CONTEXT: Record<KeyScope, string> = {
   running: "While slicing",
   searching: "While searching settings",
   brush: "While painting",
-  find: "",
+  find: "Prepare, Preview or G-code",
   model: "Model",
   "model-prepare": "Model and Prepare",
   "model-any": "Model",
@@ -522,7 +524,7 @@ const SCOPE_SCREENS: Record<KeyScope, readonly string[]> = {
   running: ["running"],
   searching: ["searching"],
   brush: ["brush"],
-  find: ["prepare", "preview", "gcode", "pose"],
+  find: ["prepare", "preview", "gcode"],
   model: ["model"],
   "model-prepare": ["model", "prepare"],
   "model-any": ["model", "sketch"],
@@ -559,7 +561,7 @@ const SCOPE_SHEET: Record<KeyScope, readonly string[]> = {
   objects: ["Prepare"],
   brush: ["Prepare", "Preview"],
   preview: ["Preview"],
-  find: ["Pose", "Prepare", "Preview", "G-code"],
+  find: ["Prepare", "Preview", "G-code"],
 };
 
 function sheetStagesOf(command: CommandSpec): readonly string[] {

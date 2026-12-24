@@ -299,10 +299,12 @@ test("the shortcut sheet and tooltips come from the registry", async ({ page }) 
   await expect(sheet.locator("li", { hasText: "Arrange plate" }).locator("kbd")).toHaveText(["A"]);
   await expect(sheet.locator("li", { hasText: "Remove object" }).locator("kbd")).toHaveText(["Del", "Backspace"]);
   await expect(sheet.locator("li", { hasText: "Paint seam" }).locator("kbd")).toHaveText(["K"]);
-  const search = sheet.locator("li", { has: page.locator(".help-label", { hasText: /^Search settings$/ }) });
-  await expect(search).toHaveCount(4);
-  for (const group of ["Pose", "Prepare", "Preview", "G-code"]) {
-    const row = sheet.locator(".help-group", { has: page.locator("h3", { hasText: new RegExp(`^${group}$`) }) }).locator("li", { has: page.locator(".help-label", { hasText: /^Search settings$/ }) });
+  // Pose shows its parts where the others show the settings, so the same keys find a part there.
+  const labelled = (label: string) => page.locator(".help-label", { hasText: new RegExp(`^${label}$`) });
+  await expect(sheet.locator("li", { has: labelled("Search settings") })).toHaveCount(3);
+  await expect(sheet.locator("li", { has: labelled("Find part") })).toHaveCount(1);
+  for (const [group, label] of [["Pose", "Find part"], ["Prepare", "Search settings"], ["Preview", "Search settings"], ["G-code", "Search settings"]] as const) {
+    const row = sheet.locator(".help-group", { has: page.locator("h3", { hasText: new RegExp(`^${group}$`) }) }).locator("li", { has: labelled(label) });
     await expect(row.locator("kbd")).toHaveText(["/", "Ctrl+F"]);
   }
   await page.keyboard.press("2");

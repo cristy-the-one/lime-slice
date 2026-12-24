@@ -633,6 +633,9 @@ export function runCommand(id: string) {
     case "search":
       focusSettingsSearch();
       return;
+    case "pose-find-part":
+      fx.findPosePart?.();
+      return;
     case "search-clear":
       clearSettingsSearch();
       return;

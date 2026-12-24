@@ -217,7 +217,8 @@ M1 to M4 are the owner's request. M5 tidies Prepare once Pose can do the job. M6
 
 - **The stage.**
   - **Placement.** `Pose` is the fifth tab (`#tabPose`, key `5`, D5) in `Stage`, `StageName`, `state.stage` and `setStage`. Its body is `#poseBody`, shown and hidden like `#modelBody`. Leaving Pose flushes the edit, as leaving Model does.
-  - **Keys.** The rail's stage label and the shortcut sheet name it. T, Y and I click its own camera chip (`#poseViewPresets`). `/` and Ctrl+F search the settings there too, because the left dock is still Settings in M1.
+  - **Keys.** The rail's stage label and the shortcut sheet name it. T, Y and I click its own camera chip (`#poseViewPresets`). `/` and Ctrl+F find a part (they searched the settings until Pose had its own panel).
+  - **The list of parts** (`src/app/pose-parts.ts`, its rules in `src/pose-tree.ts`). Each assembly is a tree, a part under the one it is linked to, with a box before every parent: − when it is open, + when it is folded. Folds are a view of the list and are not saved. **Find a part** shows the parts whose name has every word typed, with their parents above them; Enter picks the next one, Shift+Enter the one before, Esc brings the whole list back. A part picked in the view, or anywhere else, opens its parents and scrolls the list to its row. The list stays in place when the panel around it is drawn again, so its scroll, its focus and what is typed are kept.
 - **The view, `src/pose-view.ts`.**
   - **What it reuses.** Model's scene pieces: the studio lights, the orbit glide, the view cube, the bed reference, Model's camera framing, and the frame loop that stops when the view is still.
   - **What it draws.** Every object from its plate mesh at the pose `assembledParts` gives the Assembly view, centred on the bed and standing on it, so the two views agree. Each part gets Model's solid material, opaque and depth-written, with outline edges in `IDLE_EDGE`.

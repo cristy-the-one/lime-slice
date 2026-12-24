@@ -2183,7 +2183,35 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
   font-weight: 600;
 }
 .pose-panel p { color: var(--text-dim); font-size: 12px; line-height: 1.4; }
-.pose-panel .pose-tree { display: grid; gap: 2px; max-height: 240px; overflow-x: hidden; overflow-y: auto; }
+.pose-panel .pose-find { margin-top: 8px; }
+.pose-panel .pose-found { margin: 6px 0 0; }
+.pose-panel .pose-found[hidden] { display: none; }
+.pose-panel .pose-tree { max-height: min(360px, 44vh); margin-top: 6px; overflow-x: hidden; overflow-y: auto; }
+/*
+ * A part's row: a guide line for each part above it, the box that folds what is under it, and its name. The box shows
+ * + when folded and − when open, as folders do; a part with nothing under it keeps the room, so names line up.
+ */
+.pose-panel .pose-part {
+  --indent: calc(var(--depth) * 16px);
+  display: flex; align-items: stretch; min-width: 0; padding-left: var(--indent);
+  background: repeating-linear-gradient(to right, transparent 0 9px, var(--border) 9px 10px, transparent 10px 16px) 0 0 / var(--indent) 100% no-repeat;
+}
+.pose-panel .pose-fold { position: relative; flex: 0 0 20px; padding: 0; border: 0; background: none; color: var(--text-dim); }
+.pose-panel button.pose-fold { cursor: pointer; }
+.pose-panel button.pose-fold::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; transform: translate(-50%, -50%);
+  box-sizing: border-box; border: 1px solid currentColor; border-radius: 3px;
+  background: linear-gradient(currentColor, currentColor) center / 7px 1px no-repeat, var(--surface-1);
+}
+.pose-panel button.pose-fold[aria-expanded="false"]::before {
+  background: linear-gradient(currentColor, currentColor) center / 7px 1px no-repeat, linear-gradient(currentColor, currentColor) center / 1px 7px no-repeat, var(--surface-1);
+}
+.pose-panel button.pose-fold:hover, .pose-panel .pose-part[data-holds-selected] button.pose-fold { color: var(--text); }
+.pose-panel .pose-part[data-holds-selected] button.pose-fold::before { border-color: var(--pose); }
+.pose-panel .pose-tree .pose-part .btn { flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 6px; display: block; line-height: 22px; background: none; box-shadow: none; border-color: transparent; border-radius: var(--radius-sm, 4px); }
+.pose-panel .pose-tree .pose-part .btn:hover { background: var(--surface-2); }
+.pose-panel .pose-tree .pose-part[data-on-the-way] .btn { color: var(--text-dim); }
+.pose-panel .pose-tree mark { color: inherit; background: color-mix(in srgb, var(--pose) 38%, transparent); border-radius: 2px; }
 .pose-panel .pose-assembly { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: 6px; min-width: 0; }
 .pose-panel .pose-assembly-name { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
 .pose-panel .pose-assembly-name strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2191,8 +2219,8 @@ input.is-aspect[data-aspect-color="accent"] { outline-color: var(--accent); box-
 .pose-panel .pose-assembly-actions { display: flex; gap: 4px; }
 .pose-panel .pose-assembly-actions .btn { width: auto; margin: 0; }
 .pose-panel .pose-free { margin: 8px 0 2px; font-size: 12px; opacity: 0.75; }
-.pose-panel .pose-tree button { justify-content: flex-start; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pose-panel .pose-tree button[aria-pressed="true"] {
+.pose-panel .pose-tree .btn { justify-content: flex-start; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pose-panel .pose-tree .pose-part .btn[aria-pressed="true"] {
   color: var(--text);
   background: color-mix(in srgb, var(--pose) 12%, var(--surface-1));
   border-color: var(--pose);
