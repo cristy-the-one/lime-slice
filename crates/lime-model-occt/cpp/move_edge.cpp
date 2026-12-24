@@ -53,6 +53,8 @@ constexpr double kBudget = 1.0;
 
 const char* kNotMovable =
     "Only a straight edge between two flat faces, or a round rim between a flat face and a round wall, can be moved.";
+const char* kBandGoesAlong = "This edge belongs to a bevel that runs round the corners in one piece. It moves only in the face beside the bevel, across the edge, and takes the bevel along all the way round.";
+const char* kBandTilts = "This edge belongs to a bevel that runs round the corners in one piece, so one end of it cannot stay. Move the whole edge in the face beside the bevel: the bevel goes along all the way round.";
 const char* kBesideRound = "A face beside this edge runs into a round that cannot be taken off and put back here. Change the round in its own step first.";
 const char* kShareFace = "Two of these edges are on one face. Move them one at a time.";
 const char* kNotParallel = "Edges that move together must be straight and parallel. Move these one at a time.";
@@ -679,6 +681,67 @@ TopoDS_Edge sharp_edge(const TopoDS_Shape& solid, const TopoDS_Edge& edge, const
     return {};
 }
 
+/// Moves an edge of a bevel that runs round a corner as one band, which can only change all the way round: along the face
+/// it lies on, the band reaches farther there or less far. Null with no error when the edge is on no such band. `nearest`
+/// with a shape says that part of the offset led off that face.
+TopoDS_Shape move_band_edge(
+    const TopoDS_Shape& solid, const TopoDS_Edge& edge, const gp_Vec& offset, bool tilts, bool may_settle, gp_Vec& placed, bool& nearest, std::string& error) {
+    const std::vector<TopoDS_Face> beside = faces_beside(solid, edge);
+    if (beside.size() != 2) {
+        return {};
+    }
+    for (int i = 0; i < 2; ++i) {
+        BevelBand band;
+        if (!band.read(solid, beside[i]) || band.holds(beside[1 - i])) {
+            continue;
+        }
+        if (tilts) {
+            error = kBandTilts;
+            return {};
+        }
+        const BRepAdaptor_Curve curve(edge);
+        gp_Pnt middle;
+        gp_Vec along;
+        curve.D1(0.5 * (curve.FirstParameter() + curve.LastParameter()), middle, along);
+        along.Normalize();
+        gp_Vec away(band.corner(middle), middle);
+        away -= along * away.Dot(along);
+        const gp_Vec across = offset - along * offset.Dot(along);
+        if (away.Magnitude() < 1.0e-6 || !std::isfinite(across.Magnitude()) || across.Magnitude() <= 1.0e-6) {
+            error = kNoOffset;
+            return {};
+        }
+        away.Normalize();
+        const double by = across.Dot(away);
+        const bool on_face = (across - away * by).Magnitude() <= 1.0e-6;
+        const bool shared = band.shared.IsSame(beside[1 - i]);
+        const auto at = [&](double more) {
+            const double on_shared = band.on_shared + (shared ? more : 0.0);
+            const double on_other = band.on_other + (shared ? 0.0 : more);
+            return on_shared < kLeastEdge || on_other < kLeastEdge ? TopoDS_Shape() : band.at(on_shared, on_other);
+        };
+        Settled found{std::abs(by) <= 1.0e-6 ? TopoDS_Shape() : at(by), by, 0.0};
+        const bool there = !found.shape.IsNull() && on_face;
+        if (found.shape.IsNull() && std::abs(by) > 1.0e-6) {
+            found = settle_along(at, by);
+        }
+        if (found.shape.IsNull()) {
+            error = kBandGoesAlong;
+            return {};
+        }
+        placed = away * found.a;
+        // On a place it did settle at: that is as far as asked along the face, and what was asked across it does not count.
+        nearest = !on_face;
+        if (!there && !may_settle) {
+            nearest = true;
+            error = on_face ? kBreaks : kBandGoesAlong;
+            return {};
+        }
+        return found.shape;
+    }
+    return {};
+}
+
 /// The ends a person sees are the ones that stay and go, though the sharp part's edge runs on to its corners.
 void seen_ends(const TopoDS_Edge& edge, Tilt& tilt) {
     TopoDS_Vertex a;
@@ -878,6 +941,15 @@ TopoDS_Shape build_move_edges(
     WithoutRounds rounds;
     bool beside_rounds = error == kBesideRound;
     std::vector<TopoDS_Edge> moved = edges;
+    if (!error.empty() && edges.size() == 1) {
+        std::string why;
+        const TopoDS_Shape out = move_band_edge(solid, edges.front(), offset, stay != nullptr, may_settle, placed, nearest, why);
+        if (!out.IsNull() || !why.empty()) {
+            error = why;
+            volume = out.IsNull() ? 0.0 : volume_of(out);
+            return out;
+        }
+    }
     if (beside_rounds) {
         std::vector<TopoDS_Face> around;
         for (const TopoDS_Edge& edge : edges) {

@@ -60,6 +60,24 @@ function opOf(session: Session, object: unknown, node: unknown): R | undefined {
 }
 
 {
+  // A tube with caps is that pipe-shell too, on a bend and straight. A flat-ended one stays a loft.
+  const session = new Session(fakeEngine());
+  const call = callOf(session);
+  const part = await call("solid_new", { primitive: "box", dx: 20, dy: 20, dz: 20 });
+  const kinds: unknown[] = [];
+  for (const [path, extra] of [[bentPath, { caps: "round" }], [[[0, 0, 0], [0, 0, 40]], { capEnd: "point" }], [bentPath, {}], [bentPath, { caps: "flat" }]] as [number[][], object][]) {
+    const made = await call("model_apply", { object: part.object, probe: true, op: { kind: "sweep", path, radius: 3, ...extra } });
+    const op = opOf(session, part.object, made.node);
+    kinds.push([made.ok, op?.kind, op?.capStart ?? "flat", op?.capEnd ?? "flat"]);
+  }
+  check(
+    "a tube with caps is swept, one without is lofted",
+    JSON.stringify(kinds) === JSON.stringify([[true, "sweep", "round", "round"], [true, "sweep", "flat", "point"], [true, "loft", "flat", "flat"], [true, "loft", "flat", "flat"]]),
+    kinds,
+  );
+}
+
+{
   const engine = fakeEngine();
   const session = new Session(engine);
   const call = callOf(session);

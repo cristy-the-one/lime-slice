@@ -11,7 +11,7 @@ import { fakeEngine } from "./engine.ts";
 import { renderMesh } from "./render.ts";
 import { validateTool } from "./schema.ts";
 import { Session } from "./session.ts";
-import { sweepSections } from "../src/modeling/sweep.ts";
+import { cappedPathSweep, pipeCapOptions, sweepSections } from "../src/modeling/sweep.ts";
 import { primitiveBounds, primitiveMesh, rootSpec, turnCentre, type PrimitiveSpec } from "../src/model-primitive.ts";
 import type { LoftSection } from "../src/model-tree.ts";
 
@@ -28,19 +28,19 @@ function check(name: string, ok: boolean, detail = "") {
 }
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
 
-// Caps.
-const flat = sweepSections({ path: [[0, 0, 0], [0, 0, 10]], radius: 2 }) as LoftSection[];
-const round = sweepSections({ path: [[0, 0, 0], [0, 0, 10]], radius: 2, caps: "round" }) as LoftSection[];
-check("round caps add four sections at each end", round.length === flat.length + 8, String(round.length));
-const top = round[round.length - 1]!;
-check("a round cap reaches about its radius past the end and nearly closes", top.origin[2] > 11.8 && top.origin[2] <= 12 && near(top.radius!, 0.3, 1e-3), JSON.stringify(top));
-check("a round cap starts past the start too", round[0]!.origin[2] < -1.8, JSON.stringify(round[0]));
-const pointed = sweepSections({ path: [[0, 0, 0], [10, 0, 0]], radius: 3, radiusV: 1.5, capEnd: "point" }) as LoftSection[];
-const tip = pointed[pointed.length - 1]!;
-check("a point cap ends in a tiny section a little past the end, the start flat", pointed.length === 3 && tip.origin[0] > 11.5 && near(tip.radius!, 0.15, 1e-3) && near(tip.radiusV!, 0.075, 1e-3) && pointed[0]!.origin[0] === 0, JSON.stringify(pointed));
-const profiled = sweepSections({ path: [[0, 0, 0], [0, 0, 10]], profile: [[-2, -1], [2, -1], [2, 1], [-2, 1]], capEnd: "round" }) as LoftSection[];
-check("a profile's round cap shrinks the profile", profiled[profiled.length - 1]!.profile![1]![0]! < 0.5, JSON.stringify(profiled[profiled.length - 1]));
-check("a cap that is not flat, round, or point is refused", "reason" in (sweepSections({ path: [[0, 0, 0], [0, 0, 1]], radius: 1, caps: "dome" as never }) as object));
+// Caps. They are the kernel's, on the pipe's own ends: the sweep hands over its path's sections and nothing past them
+// (tests/capped_tubes.rs in lime-model-occt measures what comes out).
+const flat = sweepSections({ path: [[0, 0, 0], [0, 0, 10]], radius: [2, 1] }) as LoftSection[];
+const capped = cappedPathSweep({ path: [[0, 0, 0], [0, 0, 10]], radius: [2, 1], caps: "round" });
+check("a capped tube has the sections of a flat one", !("reason" in capped) && JSON.stringify(capped.sections) === JSON.stringify(flat) && JSON.stringify(capped.spine.through) === "[[0,0,0],[0,0,10]]", JSON.stringify(capped));
+const even = cappedPathSweep({ path: [[0, 0, 0], [10, 0, 0], [20, 5, 0]], radius: 3, radiusV: 1.5, capEnd: "point" });
+check("a bent one has six sections a span, all of its size", !("reason" in even) && even.sections.length === 13 && even.sections.every((section) => section.radius === 3 && section.radiusV === 1.5) && even.spine.through.length === 3, JSON.stringify(even));
+const profiled = cappedPathSweep({ path: [[0, 0, 0], [0, 0, 10]], profile: [[-2, -1], [2, -1], [2, 1], [-2, 1]], scale: [1, 0.5], capEnd: "round" });
+check("a profile on a straight path goes from one size to the other", !("reason" in profiled) && profiled.sections.length === 2 && profiled.scale === undefined && JSON.stringify(profiled.sections[1]!.profile![2]) === "[1,0.5]", JSON.stringify(profiled));
+const bar = cappedPathSweep({ path: [[0, 0, 0], [0, 0, 10], [0, 5, 20]], profile: [[-2, -1], [2, -1], [2, 1], [-2, 1]], scale: [1, 0.5, 1], capEnd: "round" });
+check("a profile on a bend is one section with its size along the way", !("reason" in bar) && bar.sections.length === 1 && bar.scale?.length === 17 && JSON.stringify([bar.scale[0], bar.scale[8]![1], bar.scale[16]]) === "[[0,1],0.5,[1,1]]", JSON.stringify(bar));
+check("a cap that is not flat, round, or point is refused", "reason" in pipeCapOptions({ caps: "dome" as never }));
+check("a cap's length is above 0", "reason" in pipeCapOptions({ caps: "round", capLength: 0 }));
 
 // The ellipsoid primitive.
 const egg = primitiveFrom({ primitive: "ellipsoid", dx: 12, dy: 8, dz: 6, centre: [1, 2, 3] }) as PrimitiveSpec;

@@ -189,6 +189,7 @@ check("a foot with no flat face beside it cannot be moved", "reason" in readMove
 
 eq("the live note", liveNote(ridgeThing, pair(3, 4), null), "Move edge 5 mm.");
 eq("and where it will settle", liveNote(ridgeThing, pair(0, -30), 10.05), "Move edge 30 mm. The part would break there: it settles 10.05 mm short.");
+eq("what leads off its face is no shortfall", ridgeThing.settled({ offset: [0, 0, -2], shortMm: 0, along: true })?.short, null);
 eq("after the release", doneNote(ridgeThing, pair(0, -19.95), 10.05), "Moved edge 19.95 mm · settled 10.05 mm short, where the part still holds · Tab to edit");
 const leanThing = placeEdge(lean, box);
 eq("a tilt says so", [liveNote(leanThing, pair(0, 3), null), doneNote(leanThing, pair(0, 3), null)], ["Tilt edge 3 mm.", "Tilted edge 3 mm · Tab to edit"]);

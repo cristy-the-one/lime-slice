@@ -87,7 +87,7 @@ async function tub(): Promise<string> {
   return object;
 }
 
-/** A 0.45 mm tube along the +Y side at height z, its centre `inset` under the skin at each station. */
+/** The path of a thin tube along the +Y side at height z, its centre `inset` under the skin at each station. */
 async function belt(object: string, z: number, inset: number): Promise<number[][]> {
   const path: number[][] = [];
   for (const x of [4, -10, -25, -40, -55, -70, -78, -82]) {
@@ -107,7 +107,8 @@ try {
   for (const inset of [0.1, 0.12, 0.15, 0.18, 0.2, 0.25]) {
     const object = await tub();
     const path = await belt(object, 30, inset);
-    const reply = await call("model_apply", { object, probe: true, op: { kind: "sweep", op: "fuse", path, radius: 0.45, up: [0, 0, 1], caps: "round" } });
+    // The kernel's own sweep, so that how a path becomes sections cannot move the tube off the quick measure's weak spot.
+    const reply = await call("model_apply", { object, probe: true, op: { kind: "sweep", op: "fuse", sections: [{ origin: path[0]!, turn: [0, 90, 0], radius: 0.35 }], spine: { kind: "spline", through: path } } });
     const trace = session.lastFuseTrace ?? {};
     console.log(`fuse-volume inset=${inset.toFixed(2)} points=${path.length} quickPart=${num(trace.before)} quickResult=${num(trace.plain)} guard=${String(trace.guard ?? "na")} exactPart=${num(trace.partExact)} exactResult=${num(trace.resultExact)} accepted=${String(trace.accepted ?? "na")} apply=${reply.ok === true ? "ok" : oneLine(reply.reason)}`);
     rows += 1;

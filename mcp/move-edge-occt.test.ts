@@ -2,7 +2,8 @@
  * moveEdges against real Open CASCADE, as an agent calls it (docs/plan-direct-edit.md, DE2a): an offset typed in model
  * space on a part that was turned and moved, the nearest place a refusal names, settle, and the step in a saved project.
  * The same for a tilt (DE2d), whose staying end is a point in model space, an edge beside a round (DE2c),
- * a turned face and a moved hole (DE3), and faces deleted (DE4).
+ * a turned face and a moved hole (DE3), and faces deleted (DE4). A bevel that runs over round corners goes along with the
+ * sides under it, and moves as one band; a face its neighbours cannot follow settles, or names the op that would do.
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
 import { existsSync, mkdtempSync } from "node:fs";
@@ -54,7 +55,7 @@ const boundsOf = async (object: string) => (await call("model_describe", { objec
 
 /** The straight edge whose middle is at `point`, as edges_find reads it. */
 async function edgeAt(object: string, point: number[]): Promise<number[]> {
-  const found = await call("edges_find", { object });
+  const found = await call("edges_find", { object, limit: 100 });
   const rows = (found.edges ?? []) as { index: number; start: number[]; end: number[] }[];
   const hit = rows.filter((row) => Math.hypot(...point.map((value, i) => (row.start[i]! + row.end[i]!) / 2 - value)) < 0.01);
   check(`one edge at ${JSON.stringify(point)}`, hit.length === 1, found);
@@ -167,11 +168,54 @@ check("deleting its floor fills it, and names what went", filled.ok === true && 
 const side = await call("model_probe", { object: fifth, op: { kind: "deleteFaces", faces: [{ normal: [1, 0, 0] }] } });
 check("a side of a box cannot go", side.ok === false && String(side.reason).startsWith("The faces around this one cannot meet to close the gap"), side);
 
+// Corners of 5 mm and a bevel of 1.5 mm all round the top.
+const plate = (y: number, a: number, b: number) => (40 * y - 25 * (4 - Math.PI)) * 20 - ((a * b) / 2) * (2 * (40 + y - 20) + 2 * Math.PI * (5 - a / 3));
+const eighth = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
+{
+  type Row = { index: number; start: number[]; end: number[] };
+  const at = await boundsOf(eighth);
+  const edgesWhere = async (keep: (row: Row) => boolean) => ((await call("edges_find", { object: eighth, limit: 100 })).edges as Row[]).filter(keep).map((row) => row.index);
+  const top = at.max[2]!;
+  await call("model_apply", { object: eighth, probe: true, op: { kind: "fillet", edges: await edgesWhere((row) => Math.abs(row.start[2]! - row.end[2]!) > 19), size: 5 } });
+  await call("model_apply", { object: eighth, probe: true, op: { kind: "chamfer", edges: await edgesWhere((row) => near(row.start[2]!, top) && near(row.end[2]!, top)), size: 1.5 } });
+  check("a plate with round corners is beveled", near(await volume(eighth), plate(30, 1.5, 1.5)), [await volume(eighth), plate(30, 1.5, 1.5)]);
+  const wider = await call("model_apply", { object: eighth, probe: true, op: { kind: "moveFaces", faces: [{ face: { normal: [0, -1, 0] }, distance: 2 }] } });
+  check("its front is pulled out, bevel and corners with it", wider.ok === true && near(await volume(eighth), plate(32, 1.5, 1.5)), wider);
+  const lowEdge = await edgeAt(eighth, [(at.min[0]! + at.max[0]!) / 2, at.min[1]! - 2, top - 1.5]);
+  const tilt = await call("model_probe", { object: eighth, op: { kind: "moveEdges", edges: lowEdge, offset: [0, 0, -1], stay: [at.min[0]! + 5, at.min[1]! - 2, top - 1.5] } });
+  check("one end of the bevel's edge cannot stay", tilt.ok === false && String(tilt.reason).includes("one end of it cannot stay"), tilt);
+  const askew = await call("model_probe", { object: eighth, op: { kind: "moveEdges", edges: lowEdge, offset: [0, -1, -0.6] } });
+  const along = askew.nearest as number[] | undefined;
+  check("off its face it is refused, naming the place along it", askew.ok === false && String(askew.reason).includes("settle: true goes there") && near(along?.[1] ?? 9, 0) && near(along?.[2] ?? 9, -0.6), askew);
+  const slid = await call("model_probe", { object: eighth, op: { kind: "moveEdges", edges: lowEdge, offset: [0, -1, -0.6], settle: true } });
+  check("settle takes the part along the face, and does not call that short", slid.ok === true && (slid.settled as { along?: boolean; shortMm?: number } | undefined)?.along === true && String(slid.reason).startsWith("This edge only goes along its face"), slid);
+  const deeper = await call("model_apply", { object: eighth, probe: true, op: { kind: "moveEdges", edges: lowEdge, offset: [0, 0, -0.6] } });
+  check("down its face it takes the bevel along all the way round", deeper.ok === true && near(await volume(eighth), plate(32, 1.5, 2.1)), deeper);
+}
+
+// A step whose neighbours end 10 mm above it.
+const ninth = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
+let raised = 0;
+{
+  const at = await boundsOf(ninth);
+  await call("model_apply", { object: ninth, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", dx: 20, dy: 30, dz: 10, corner: [0, at.min[1]!, at.max[2]! - 10] } });
+  const pull = { kind: "moveFaces", faces: [{ face: { normal: [0, 0, 1], nearPoint: [10, 0, at.max[2]! - 10] }, distance: 15 }] };
+  const refused = await call("model_probe", { object: ninth, op: pull });
+  check("a pull its neighbours cannot follow names ops, and no key", refused.ok === false && String(refused.reason).includes("settle: true") && String(refused.reason).includes("faceExtrude") && !/\bAlt\b/.test(String(refused.reason)), refused);
+  const probed = await call("model_probe", { object: ninth, op: { ...pull, settle: true } });
+  check("a probe says how far short it settles", probed.ok === true && /^The part would break there, so the face settles 5(\.0\d*)? mm short\.$/.test(String(probed.reason)), probed);
+  const settled = await call("model_apply", { object: ninth, probe: true, op: { ...pull, settle: true } });
+  raised = (settled.settled as { distances?: number[] } | undefined)?.distances?.[0] ?? 0;
+  check("settle goes as far as they do", settled.ok === true && raised > 9.9 && raised <= 10 && near(await volume(ninth), 18_000 + 600 * raised), settled);
+  const kept = settled.stored as { settle?: boolean; faces?: { distance: number }[] } | undefined;
+  check("and the step is stored where it went", kept?.settle === undefined && kept?.faces?.[0]?.distance === raised, kept);
+}
+
 // Saved and opened again: the same solid.
 const before = await volume(object);
 const saved = await call("project_save", { name: "edges.lime" });
 const opened = await call("project_open", { path: saved.path });
-const listed = (await call("plate_list", { limit: 10 })).objects as { object: string }[];
+const listed = (await call("plate_list", { limit: 20 })).objects as { object: string }[];
 check("a saved edge move opens", opened.ok === true && near(await volume(listed[0]!.object), before), opened);
 const steps = (await call("model_history", { object: listed[2]!.object, limit: 10 })) as { nodes?: { label?: string }[] };
 check("and so does a tilt", near(await volume(listed[2]!.object), kept) && !!steps.nodes?.some((node) => node.label === "Tilt edge 3 mm"), steps);
@@ -182,6 +226,8 @@ const last = (await call("model_history", { object: listed[6]!.object, limit: 10
 check("and a delete", near(await volume(listed[6]!.object), 24_000) && !!last.nodes?.some((node) => node.label === "Delete 5 faces"), last);
 
 check("and a turned face, and a moved hole", near(await volume(listed[4]!.object), leaning) && near(await volume(listed[5]!.object), drilled), [await volume(listed[4]!.object), await volume(listed[5]!.object)]);
+
+check("and a bevel moved as one, and a settled pull", near(await volume(listed[7]!.object), plate(32, 1.5, 2.1)) && near(await volume(listed[8]!.object), 18_000 + 600 * raised), [await volume(listed[7]!.object), await volume(listed[8]!.object)]);
 
 if (failed > 0) {
   console.error(`move-edge-occt: ${failed} failed`);

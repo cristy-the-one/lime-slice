@@ -98,6 +98,7 @@ eq("a file's tilt of two edges, or about no point, is not read", [[[5, 9], [0, 0
   return readSavedTree(bad)?.nodes.some((node) => node.op?.kind === "moveEdges" && !!node.op.stay) ?? false;
 }), [false, false]);
 eq("an edge move names how far", [opLabel(moveEdgesOp([5], [3, 0, 4])), opLabel(moveEdgesOp([5, 9], [0, 0, 1.5]))], ["Move edge 5 mm", "Move 2 edges 1.5 mm"]);
+eq("a face move settles only when asked", [moveFacesOp([{ face: 5, distance: 2 }]), moveFacesOp([{ face: 5, distance: 2 }], true)], [{ kind: "moveFaces", faces: [{ face: 5, distance: 2 }] }, { kind: "moveFaces", faces: [{ face: 5, distance: 2 }], settle: true }]);
 eq("settle is sent only when asked", [moveEdgesOp([5], [0, 0, 1]), moveEdgesOp([5], [0, 0, 1], true)], [{ kind: "moveEdges", edges: [5], offset: [0, 0, 1] }, { kind: "moveEdges", edges: [5], offset: [0, 0, 1], settle: true }]);
 
 const pose: Affine = { m: eulerOrient(0, 0, 90), t: [10, 0, 0] };

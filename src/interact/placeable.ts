@@ -45,8 +45,8 @@ export interface Placeable {
   /** From where it settles to where the pointer asks for it. */
   gap(from: readonly number[], to: readonly number[]): [Vec3, Vec3] | null;
   op(numbers: readonly number[], settle: boolean): ModelOp;
-  /** Where the kernel put it: the step to store, its numbers, and how far short that is. */
-  settled(raw: unknown): { op: ModelOp; numbers: number[]; short: number } | null;
+  /** Where the kernel put it: the step to store, its numbers, and how far short that is. Null when it only left out what leads off its face. */
+  settled(raw: unknown): { op: ModelOp; numbers: number[]; short: number | null } | null;
   /** Where it could go, when the kernel refuses a typed place. */
   nearest(raw: unknown): number[] | null;
   /** "3.2 mm", "5°". */

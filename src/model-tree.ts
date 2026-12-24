@@ -247,7 +247,9 @@ export type SweepMode =
   | { kind: "correctedFrenet" }
   | { kind: "frenet" }
   | { kind: "fixedBinormal"; dir: Vec3 }
-  | { kind: "auxSpine"; spine: Curve3D; curvilinear?: boolean; keepContact?: boolean };
+  | { kind: "auxSpine"; spine: Curve3D; curvilinear?: boolean; keepContact?: boolean }
+  /** The wall goes through the sections as a loft's does; round and point ends are built on it. A capped tube along points is one. */
+  | { kind: "through" };
 
 /** Corner transition at C0 / sharp joints along a swept spine. */
 export type SweepTransition = "round" | "right" | "transformed";
@@ -567,10 +569,14 @@ export interface FaceMove {
   distance: number;
 }
 
-/** Faces offset along their outward normals. The neighbours extend or trim. */
+/**
+ * Faces offset along their outward normals. The neighbours extend or trim. `settle` as for an edge move: where they cannot
+ * go that far, all of them go the same share of their way.
+ */
 export interface MoveFacesOp {
   kind: "moveFaces";
   faces: FaceMove[];
+  settle?: true;
 }
 
 /**

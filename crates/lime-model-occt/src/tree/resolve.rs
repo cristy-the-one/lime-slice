@@ -280,7 +280,7 @@ pub(super) fn resolve(from: &mut Shape, op: &Op, steps: &Steps) -> Result<Resolv
             draft_deg,
             up_to,
         } => resolve_face_extrude(from, *face, *distance, *draft_deg, *up_to),
-        Op::MoveFaces { faces } => resolve_move_faces(from, faces),
+        Op::MoveFaces { faces, settle } => resolve_move_faces(from, faces, *settle),
         Op::DeleteFaces { faces } => {
             if faces.is_empty() {
                 return Err("Pick a face to delete.".into());
@@ -628,7 +628,7 @@ fn resolve_face_extrude(
     })
 }
 
-fn resolve_move_faces(from: &mut Shape, faces: &[FaceMove]) -> Result<Resolved, String> {
+fn resolve_move_faces(from: &mut Shape, faces: &[FaceMove], settle: bool) -> Result<Resolved, String> {
     if faces.is_empty() {
         return Err("Pick a face to move.".into());
     }
@@ -656,7 +656,7 @@ fn resolve_move_faces(from: &mut Shape, faces: &[FaceMove]) -> Result<Resolved, 
         })
         .collect();
     Ok(Resolved {
-        op: Op::MoveFaces { faces },
+        op: Op::MoveFaces { faces, settle },
         picks,
     })
 }

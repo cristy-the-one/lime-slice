@@ -6713,8 +6713,9 @@ TopoDS_Wire section_wire(const LoftSection& section, std::string& error) {
         } else if (a > b) {
             edge = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(frame.origin, frame.w, frame.u), a, b)).Edge();
         } else {
-            // An ellipse's major axis is its X: along V here, the seam still starting on U's side is not needed.
-            edge = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(frame.origin, frame.w, frame.v), b, a)).Edge();
+            // An ellipse's major axis is its X: along V here. It still starts on U, as the other two do: a loft from a wide
+            // section to a tall one would split both where the other starts, and leave its ends in pieces.
+            edge = BRepBuilderAPI_MakeEdge(gp_Elips(gp_Ax2(frame.origin, frame.w, frame.v), b, a), -0.5 * kPi, 1.5 * kPi).Edge();
         }
         BRepBuilderAPI_MakeWire wire(edge);
         if (!wire.IsDone()) {
@@ -9915,6 +9916,17 @@ bool slide_beside_rounds(TopoDS_Shape& solid, std::vector<FaceOffset>& rows, std
 /// Where a round cannot travel with its face it comes off, the sharp part's face moves, and the same round goes on again
 /// (DE2c, rounds.cpp). Null when that is no way either.
 TopoDS_Shape move_faces_without_rounds(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows, double& volume) {
+    // A flat of a bevel that runs round a corner: the whole band goes in or out with it, at the slope it has.
+    BevelBand band;
+    gp_Dir out_of;
+    if (rows.size() == 1 && face_is_plane(rows.front().face) && lime_occt::outward_normal(rows.front().face, out_of) && band.read(solid, rows.front().face)) {
+        const gp_Pln plane = BRepAdaptor_Surface(rows.front().face).Plane();
+        const double height = gp_Vec(plane.Location(), band.corner(plane.Location())).Dot(gp_Vec(out_of));
+        const double part = std::abs(height) > 1.0e-6 ? 1.0 - rows.front().distance / height : 0.0;
+        const TopoDS_Shape made = part * std::min(band.on_shared, band.on_other) > 1.0e-3 ? band.at(part * band.on_shared, part * band.on_other) : TopoDS_Shape();
+        volume = made.IsNull() ? 0.0 : volume_of(made);
+        return made;
+    }
     std::vector<TopoDS_Face> around;
     for (const FaceOffset& row : rows) {
         around.push_back(row.face);
@@ -9942,6 +9954,28 @@ TopoDS_Shape move_faces_without_rounds(const TopoDS_Shape& solid, const std::vec
     }
     volume = volume_of(out);
     return volume > 1.0e-6 ? out : TopoDS_Shape();
+}
+
+/// How far apart the edges and corners of `shape` may lie and still count as one.
+double loosest(const TopoDS_Shape& shape) {
+    double out = 0.0;
+    for (TopExp_Explorer exp(shape, TopAbs_EDGE); exp.More(); exp.Next()) {
+        out = std::max(out, BRep_Tool::Tolerance(TopoDS::Edge(exp.Current())));
+    }
+    for (TopExp_Explorer exp(shape, TopAbs_VERTEX); exp.More(); exp.Next()) {
+        out = std::max(out, BRep_Tool::Tolerance(TopoDS::Vertex(exp.Current())));
+    }
+    return out;
+}
+
+/// The offset left neighbours where they were and called the gaps closed: `out` is looser than `solid` by a good part of
+/// how far the faces went, or by more than a print shows. No check of the solid finds that.
+bool came_apart(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows, const TopoDS_Shape& out) {
+    double allowed = 0.05;
+    for (const FaceOffset& row : rows) {
+        allowed = std::min(allowed, 0.25 * std::abs(row.distance));
+    }
+    return loosest(out) > std::max(allowed, 2.0 * loosest(solid));
 }
 
 const char* kOthersMove = "This pull would move faces you did not pick, so nothing was changed.";
@@ -10084,7 +10118,7 @@ TopoDS_Shape build_move_faces(
         maker.MakeOffsetShape();
         if (maker.IsDone() && !maker.Shape().IsNull() && has_solid(maker.Shape())) {
             out = as_solid(maker.Shape());
-            if (!BRepCheck_Analyzer(out).IsValid()) {
+            if (!BRepCheck_Analyzer(out).IsValid() || (!whole && came_apart(solid, faces, out))) {
                 out.Nullify();
             } else if (!whole && others_moved(solid, faces, out)) {
                 error = kOthersMove;
@@ -10102,6 +10136,14 @@ TopoDS_Shape build_move_faces(
     // It gives up on some sound parts, even under a flat face with no round beside it: then the face goes by two turns.
     if (out.IsNull() && !whole) {
         out = move_flats_by_turns(solid, faces);
+    }
+    // Under a bevel that runs over rounds elsewhere, it goes as beside those rounds: without the bevel, which then comes back.
+    if (out.IsNull() && !whole && !slid) {
+        out = move_faces_without_rounds(solid, faces, volume);
+        if (!out.IsNull()) {
+            slid = true;
+            return out;
+        }
     }
     if (out.IsNull()) {
         error = failed;
@@ -12086,6 +12128,28 @@ TopoDS_Wire wire_of_end(const TopoDS_Shape& shape, std::string& error) {
     return {};
 }
 
+/// The open edges of `wall` that lie on `outline`, as one wire. Null when they make none.
+TopoDS_Shape open_end_on(const TopoDS_Shape& wall, const TopoDS_Wire& outline) {
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> owners;
+    TopExp::MapShapesAndAncestors(wall, TopAbs_EDGE, TopAbs_FACE, owners);
+    NCollection_List<TopoDS_Shape> found;
+    for (int i = 1; i <= owners.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(owners.FindKey(i));
+        if (owners(i).Extent() != 1 || BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        const BRepAdaptor_Curve curve(edge);
+        const gp_Pnt middle = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+        const BRepExtrema_DistShapeShape apart(BRepBuilderAPI_MakeVertex(middle).Vertex(), outline);
+        if (apart.IsDone() && apart.Value() < 1.0e-3) {
+            found.Append(edge);
+        }
+    }
+    BRepBuilderAPI_MakeWire wire;
+    wire.Add(found);
+    return wire.IsDone() ? TopoDS_Shape(wire.Wire()) : TopoDS_Shape();
+}
+
 double wire_reach(const TopoDS_Wire& wire, const gp_Pnt& at) {
     double reach = 0.0;
     for (TopExp_Explorer ex(wire, TopAbs_EDGE); ex.More(); ex.Next()) {
@@ -12192,9 +12256,123 @@ TopoDS_Shape point_cap(const TopoDS_Wire& wire, const gp_Pnt& at, const gp_Dir& 
 /// The Hermite dome, defined with the S5 fill once that machinery is in scope.
 TopoDS_Shape round_cap_sheet(const TopoDS_Wire& wire, const TopoDS_Shape& pipe, const gp_Pnt& apex, double length, std::string& error);
 
-/// A dome on the pipe's own end wire. Each boundary sample takes its cross derivative from the pipe face, of length
-/// `length`, and the N pieces meet at an apex that far along the end axis.
+/// The largest distance a smooth dome's rim may leave the pipe's end, mm: a fifth of what a cap's seam may.
+constexpr double kDomeRimMm = kContinuityGapMm / 5.0;
+
+/// A dome on an end that is one smooth closed outline (a circle, an ellipse, a closed spline): a single face, round all
+/// the way to its tip. From every point of the rim a quarter ellipse, as one cubic arc, leaves along the wall and
+/// arrives level at the apex, so the dome is tangent to the wall also where the pipe tapers or bends, and is half an
+/// ellipsoid on a straight one. Null, with no error, on an outline with corners or a wall that leaves the end too
+/// flat: `round_cap_sheet` takes those.
+TopoDS_Shape smooth_dome(const TopoDS_Wire& wire, const TopoDS_Shape& pipe, const gp_Pnt& at, const gp_Dir& outward, double length) {
+    // The cubic Bezier arc nearest a quarter circle has its inner poles this share of the way along its tangents.
+    constexpr double kQuarter = 0.5522847498307936;
+    TopoDS_Edge rim;
+    for (TopExp_Explorer explorer(wire, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(explorer.Current());
+        if (BRep_Tool::Degenerated(edge)) continue;
+        if (!rim.IsNull()) return {};
+        rim = edge;
+    }
+    if (rim.IsNull()) return {};
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edge_faces;
+    TopExp::MapShapesAndAncestors(pipe, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+    const int found = edge_faces.FindIndex(rim);
+    if (found <= 0 || edge_faces(found).IsEmpty()) return {};
+    const TopoDS_Face wall = TopoDS::Face(edge_faces(found).First());
+    try {
+        // The edge as the wall holds it: the same points, with the wall's own place for each.
+        const BRepAdaptor_Curve on_rim(rim);
+        const double first = on_rim.FirstParameter();
+        const double span = on_rim.LastParameter() - first;
+        double c0 = 0.0;
+        double c1 = 0.0;
+        const Handle(Geom2d_Curve) on_wall = BRep_Tool::CurveOnSurface(rim, wall, c0, c1);
+        if (on_wall.IsNull() || !(span > 1e-9)) return {};
+        gp_Pnt a, b;
+        gp_Vec leaving, arriving;
+        on_rim.D1(first, a, leaving);
+        on_rim.D1(first + span, b, arriving);
+        if (a.Distance(b) > 1e-6 || leaving.Magnitude() < 1e-12 || arriving.Magnitude() < 1e-12 || leaving.Angle(arriving) > 1e-3) return {};
+        const BRepAdaptor_Surface surface(wall);
+        const gp_Vec out(outward);
+        const gp_Pnt apex = at.Translated(out * length);
+        for (const int count : {32, 64, 128, 256}) {
+            // Four rings of points: the rim, one a little along the wall, one level with the tip, and the tip.
+            std::vector<Handle(NCollection_HArray1<gp_Pnt>)> rings;
+            for (int ring = 0; ring < 3; ++ring) rings.push_back(new NCollection_HArray1<gp_Pnt>(1, count));
+            Handle(NCollection_HArray1<double>) stations = new NCollection_HArray1<double>(1, count + 1);
+            for (int i = 0; i <= count; ++i) stations->SetValue(i + 1, static_cast<double>(i) / count);
+            for (int i = 0; i < count; ++i) {
+                const double t = static_cast<double>(i) / count;
+                gp_Pnt point;
+                gp_Vec along;
+                on_rim.D1(first + span * t, point, along);
+                const gp_Pnt2d uv = on_wall->Value(c0 + (c1 - c0) * t);
+                gp_Pnt on_surface;
+                gp_Vec du, dv;
+                surface.D1(uv.X(), uv.Y(), on_surface, du, dv);
+                gp_Vec wall_out = du.Crossed(dv).Crossed(along);
+                if (wall_out.Magnitude() < 1e-12 || on_surface.Distance(point) > 1e-4) return {};
+                wall_out.Normalize();
+                if (wall_out.Dot(out) < 0.0) wall_out.Reverse();
+                const double forward = wall_out.Dot(out);
+                if (forward < 0.2) return {};
+                const gp_Vec from_axis = gp_Vec(at, point) - out * gp_Vec(at, point).Dot(out);
+                rings[0]->SetValue(i + 1, point);
+                rings[1]->SetValue(i + 1, point.Translated(wall_out * (kQuarter * length / forward)));
+                rings[2]->SetValue(i + 1, apex.Translated(from_axis * kQuarter));
+            }
+            std::vector<Handle(Geom_BSplineCurve)> curves;
+            for (const Handle(NCollection_HArray1<gp_Pnt>)& ring : rings) {
+                GeomAPI_Interpolate through(ring, stations, true, 1e-9);
+                through.Perform();
+                if (!through.IsDone()) return {};
+                curves.push_back(through.Curve());
+            }
+            double off = 0.0;
+            for (int i = 0; i < count; ++i) {
+                const double t = (i + 0.5) / count;
+                off = std::max(off, curves[0]->Value(t).Distance(on_rim.Value(first + span * t)));
+            }
+            if (off > kDomeRimMm) continue;
+            const int poles = curves[0]->NbPoles();
+            const int knots = curves[0]->NbKnots();
+            NCollection_Array2<gp_Pnt> net(1, poles, 1, 4);
+            NCollection_Array1<double> u_knots(1, knots);
+            NCollection_Array1<int> u_mults(1, knots);
+            for (int i = 1; i <= knots; ++i) {
+                u_knots.SetValue(i, curves[0]->Knot(i));
+                u_mults.SetValue(i, curves[0]->Multiplicity(i));
+            }
+            for (const Handle(Geom_BSplineCurve)& curve : curves) {
+                if (curve->NbPoles() != poles || curve->NbKnots() != knots || curve->Degree() != 3 || !curve->IsPeriodic()) return {};
+            }
+            for (int i = 1; i <= poles; ++i) {
+                for (int ring = 0; ring < 3; ++ring) net.SetValue(i, ring + 1, curves[static_cast<size_t>(ring)]->Pole(i));
+                net.SetValue(i, 4, apex);
+            }
+            NCollection_Array1<double> v_knots(1, 2);
+            NCollection_Array1<int> v_mults(1, 2);
+            v_knots.SetValue(1, 0.0);
+            v_knots.SetValue(2, 1.0);
+            v_mults.SetValue(1, 4);
+            v_mults.SetValue(2, 4);
+            const Handle(Geom_BSplineSurface) dome = new Geom_BSplineSurface(net, u_knots, v_knots, u_mults, v_mults, 3, 3, true, false);
+            BRepBuilderAPI_MakeFace face(dome, 1e-6);
+            return face.IsDone() ? TopoDS_Shape(face.Face()) : TopoDS_Shape();
+        }
+        return {};
+    } catch (const Standard_Failure&) {
+        return {};
+    }
+}
+
+/// A dome on the pipe's own end wire, tangent to the wall, with its tip `length` along the end axis. An end with corners
+/// is filled in pieces that meet at the tip: each boundary sample takes its cross derivative from the pipe face.
 TopoDS_Shape round_cap(const TopoDS_Wire& wire, const TopoDS_Shape& pipe, const gp_Pnt& at, const gp_Dir& outward, double length, std::string& error) {
+    const TopoDS_Shape dome = smooth_dome(wire, pipe, at, outward, length);
+    if (!dome.IsNull()) return dome;
     const gp_Pnt apex = at.Translated(gp_Vec(outward) * length);
     return round_cap_sheet(wire, pipe, apex, length, error);
 }
@@ -12496,10 +12674,15 @@ TopoDS_Shape pipe_solid_from_wires(
         }
         return true;
     };
-    auto made = std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
-    if (!configure(*made)) return {};
+    const bool through = spec.mode == 4;
+    auto made = through ? nullptr : std::make_unique<BRepOffsetAPI_MakePipeShell>(spine);
+    if (!through && !configure(*made)) return {};
 
     TopoDS_Shape tool;
+    // The wall without its ends, and the outlines it stops on.
+    TopoDS_Shape wall;
+    TopoDS_Shape wall_first;
+    TopoDS_Shape wall_last;
     TopoDS_Wire cap_first;
     TopoDS_Wire cap_last;
     try {
@@ -12543,7 +12726,7 @@ TopoDS_Shape pipe_solid_from_wires(
         // (CorrectApproxParameters), so on a spline through 250 points every tier up to 192 is the same build, one span
         // a piece. The tiers go on at two, four and eight spans a piece there. The list is fixed by the input alone.
         int spine_pieces = 0;
-        for (TopExp_Explorer explorer(spine, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        for (TopExp_Explorer explorer(spine, TopAbs_EDGE); !through && explorer.More(); explorer.Next()) {
             spine_pieces += BRepAdaptor_Curve(TopoDS::Edge(explorer.Current())).NbIntervals(GeomAbs_CN);
         }
         std::vector<int> span_tiers = {12, 24, 48, 96, 192};
@@ -12554,7 +12737,24 @@ TopoDS_Shape pipe_solid_from_wires(
         double wall_error = -1.0;
         int wall_spans = -1;
         int wall_builds = 0;
-        if (!apply_caps) {
+        if (through) {
+            // The wall `build_loft` makes of the same sections, left open where a cap goes.
+            BRepOffsetAPI_ThruSections loft(!apply_caps, false, 1e-6);
+            loft.CheckCompatibility(true);
+            for (const TopoDS_Wire& wire : section_wires) {
+                loft.AddWire(wire);
+            }
+            loft.Build();
+            if (!loft.IsDone() || loft.Shape().IsNull()) {
+                error = "Open CASCADE could not loft through these sections. Check that each one is a simple outline and that they do not cross.";
+                return {};
+            }
+            (apply_caps ? wall : tool) = loft.Shape();
+            if (apply_caps) {
+                wall_first = open_end_on(wall, section_wires.front());
+                wall_last = open_end_on(wall, section_wires.back());
+            }
+        } else if (!apply_caps) {
             build(*made, 0);
         } else {
             // Every tier runs to the end or to the step's deadline, never to a clock of its own, so a slow machine keeps
@@ -12616,38 +12816,51 @@ TopoDS_Shape pipe_solid_from_wires(
             error.clear();
             made = std::move(best);
         }
-        if (!made->IsDone() || made->Shape().IsNull()) {
+        if (!through && (!made->IsDone() || made->Shape().IsNull())) {
             error = past_deadline() ? deadline_message()
                                     : "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
             return {};
         }
-        if (apply_caps) log_pipe_wall(made->Shape(), wall_error, wall_spans, wall_builds);
-        BRepOffsetAPI_MakePipeShell& pipe = *made;
+        if (apply_caps) log_pipe_wall(through ? wall : made->Shape(), wall_error, wall_spans, wall_builds);
+        if (!through && apply_caps) {
+            wall = made->Shape();
+            wall_first = made->FirstShape();
+            wall_last = made->LastShape();
+        }
         if (!apply_caps) {
-            if (!pipe.MakeSolid()) {
+            if (!through && !made->MakeSolid()) {
                 error = past_deadline() ? deadline_message()
                                         : "Open CASCADE could not sweep this profile along the path. Make tight bends gentler or reduce the profile size.";
                 return {};
             }
-            tool = pipe.Shape();
+            tool = through ? tool : made->Shape();
         } else {
             // The shell stops on the pipe's own end wires. A flat end is one face; a round or point cap replaces it,
             // so the end face is not left under the cap.
-            if (has_solid(pipe.Shape())) {
+            if (has_solid(wall)) {
                 error = "Open CASCADE closed the pipe before its ends could be capped.";
                 return {};
             }
-            cap_first = wire_of_end(pipe.FirstShape(), error);
-            cap_last = wire_of_end(pipe.LastShape(), error);
+            cap_first = wire_of_end(wall_first, error);
+            cap_last = wire_of_end(wall_last, error);
             if (cap_first.IsNull() || cap_last.IsNull()) return {};
             gp_Pnt start_at, end_at;
             gp_Dir start_out, end_out;
-            if (!outward_at(spine, false, start_at, start_out, error) || !outward_at(spine, true, end_at, end_out, error)) return {};
+            if (through) {
+                // The ends are the first and the last section, which stand square to the way through them.
+                const ProfileFrame first = frame_of(spec.sections.front().profile);
+                const ProfileFrame last = frame_of(spec.sections.back().profile);
+                start_at = first.origin;
+                start_out = first.w.Reversed();
+                end_at = last.origin;
+                end_out = last.w;
+            } else if (!outward_at(spine, false, start_at, start_out, error) || !outward_at(spine, true, end_at, end_out, error)) {
+                return {};
+            }
             // FirstShape is the start unless this mode swapped the ends. The wire's centre says which.
             if (wire_centre(cap_first).Distance(end_at) + 1e-6 < wire_centre(cap_first).Distance(start_at)) {
                 std::swap(cap_first, cap_last);
             }
-            const TopoDS_Shape pipe_shell = pipe.Shape();
             const auto one_end = [&](int kind, const TopoDS_Wire& wire, const gp_Pnt& at, const gp_Dir& outward) -> TopoDS_Shape {
                 if (kind == 0) return planar_end(wire, error);
                 const double reach = wire_reach(wire, at);
@@ -12660,7 +12873,7 @@ TopoDS_Shape pipe_solid_from_wires(
                     error = "capLength is how far a round or point cap reaches, in millimetres, above 0 and at most 1000.";
                     return {};
                 }
-                return kind == 2 ? point_cap(wire, at, outward, length, error) : round_cap(wire, pipe_shell, at, outward, length, error);
+                return kind == 2 ? point_cap(wire, at, outward, length, error) : round_cap(wire, wall, at, outward, length, error);
             };
             TopoDS_Shape start_cap;
             {
@@ -12676,7 +12889,7 @@ TopoDS_Shape pipe_solid_from_wires(
             if (end_cap.IsNull()) return {};
             {
                 PlatePhase phase("sew");
-                tool = sew_capped_solid({pipe.Shape(), start_cap, end_cap}, error);
+                tool = sew_capped_solid({wall, start_cap, end_cap}, error);
             }
             if (tool.IsNull()) return {};
             // UnifySameDomain is not applied to a capped sweep. The trace names that, so a 25 s run is not blamed on it.
@@ -12778,8 +12991,13 @@ TopoDS_Shape build_sweep(
         error = "A sweep needs at least one profile section.";
         return {};
     }
-    if (spec.sections.size() > 64) {
-        error = "A sweep takes at most 64 sections.";
+    const bool through = spec.mode == 4;
+    if (spec.sections.size() > (through ? 200 : 64)) {
+        error = std::string("A sweep takes at most ") + (through ? "200" : "64") + " sections.";
+        return {};
+    }
+    if (through && (spec.sections.size() < 2 || spec.scale_stations.size() >= 4 || std::abs(spec.twist_deg) > 1e-6 || spec.has_aux_spine)) {
+        error = "A sweep through its sections needs at least 2 of them, and they alone set its size and turn: no scale, twist or auxiliary spine.";
         return {};
     }
     const TopoDS_Wire spine = curve3d_wire(spec.spine, held_for_edges, error);

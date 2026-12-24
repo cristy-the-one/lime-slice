@@ -467,13 +467,14 @@ export function draftOp(
 }
 
 /** K4. Faces offset along their outward normals, each by its own distance. */
-export function moveFacesOp(faces: readonly { face: number | FaceRef; distance: number }[]): MoveFacesOp {
+export function moveFacesOp(faces: readonly { face: number | FaceRef; distance: number }[], settle = false): MoveFacesOp {
   return {
     kind: "moveFaces",
     faces: faces.map((row) => ({
       face: typeof row.face === "number" ? row.face : { ...row.face, mid: [...row.face.mid] },
       distance: row.distance,
     })),
+    ...(settle ? { settle: true as const } : {}),
   };
 }
 

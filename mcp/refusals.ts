@@ -9,6 +9,10 @@
 const KEY_ADVICE: readonly (readonly [string, string])[] = [
   ["Push or pull adds material instead: hold Alt.", "faceExtrude {face, distance} adds or cuts straight material instead."],
   ["or hold Alt to add or cut straight material.", "or add or cut straight material with faceExtrude {face, distance}."],
+  // faceExtrude on a face without an outline, as a sphere's.
+  ["Alt adds a prism on a face's outline,", "faceExtrude adds a prism on a face's outline,"],
+  ["Drag without Alt to grow or shrink the part all round.", "moveFaces {faces: [{face, distance}]} grows or shrinks the part all round."],
+  ["Drag without Alt to move all of it.", "moveFaces {faces: [{face, distance}]} moves all of it."],
 ];
 
 /** A refusal's sentence for an MCP caller, who has no Alt key to hold. */

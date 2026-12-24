@@ -438,7 +438,7 @@ export function placeEdge(mover: EdgeMover, solid: MoverSolid): Placeable {
     settled(raw) {
       const row = raw as { offset?: unknown; shortMm?: unknown } | null;
       const offset = vec3(row?.offset);
-      return offset && typeof row?.shortMm === "number" ? { op: step(offset, false), numbers: moverNumbers(mover, offset), short: row.shortMm } : null;
+      return offset && typeof row?.shortMm === "number" ? { op: step(offset, false), numbers: moverNumbers(mover, offset), short: row.shortMm > 1e-3 ? row.shortMm : null } : null;
     },
     nearest(raw) {
       const offset = vec3(raw);
