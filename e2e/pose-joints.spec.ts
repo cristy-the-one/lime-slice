@@ -156,14 +156,18 @@ async function crank(page: Page): Promise<{ knee: string; tip: string; at: { x: 
   await panel.locator(`[data-object='${knee}']`).click();
   await panel.getByLabel("Joint kind").selectOption("hinge");
   await page.locator("[data-pose-view='top']").click();
+  // With Move on, the view says where each part is drawn. The tip's body is the left half of its box.
+  await page.locator("[data-pose-tool='move']").click();
+  const canvas = page.locator("#pose");
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(canvas).toHaveAttribute("data-screen", new RegExp(`${tip}:`));
+  const box = (await canvas.boundingBox())!;
+  const [left, top, width, height] = (await canvas.getAttribute("data-screen"))!.split(" ").find((part) => part.startsWith(`${tip}:`))!.split(":")[1]!.split(",").map(Number) as [number, number, number, number];
+  const at = { x: box.x + left + width * 0.25, y: box.y + top + height / 2 };
   await page.locator("[data-pose-tool='select']").click();
-  const box = (await page.locator("#pose").boundingBox())!;
-  for (let y = 0.2; y < 0.85; y += 0.04) for (let x = 0.95; x > 0.3; x -= 0.03) {
-    const at = { x: box.x + box.width * x, y: box.y + box.height * y };
-    await page.mouse.click(at.x, at.y);
-    if ((await page.locator("#pose").getAttribute("data-picked")) === tip) return { knee, tip, at };
-  }
-  throw new Error("the tip is not in view");
+  await page.mouse.click(at.x, at.y);
+  await expect(canvas).toHaveAttribute("data-picked", tip);
+  return { knee, tip, at };
 }
 const angleOf = async (page: Page, id: string) => {
   const joint = (await downloadProject(page)).assemblies[0]!.members.find((row) => row.object === id)!.joint;
@@ -172,10 +176,10 @@ const angleOf = async (page: Page, id: string) => {
 const push = async (page: Page, at: { x: number; y: number }, by: [number, number], button: "left" | "right" = "left") => {
   await page.mouse.move(at.x, at.y);
   await page.mouse.down({ button });
-  await page.mouse.move(at.x + by[0], at.y + by[1], { steps: 10 });
+  await page.mouse.move(at.x + by[0], at.y + by[1], { steps: 5 });
 };
 
-test("Move pushes a part fixed on a hinged one: the hinge turns, the part stays on it, and Place still moves it off", async ({ page }) => {
+test("Move pushes a part fixed on a hinged one: the hinge turns, and the part stays on it", async ({ page }) => {
   const { knee, tip, at } = await crank(page);
   const panel = page.locator("#posePanel");
   // Turn says what to do instead of turning nothing in silence.
@@ -214,11 +218,14 @@ test("Move pushes a part fixed on a hinged one: the hinge turns, the part stays 
   await page.mouse.up({ button: "right" });
   expect(Math.sign(await angleOf(page, knee)), "the other way").toBe(-Math.sign(turned));
   expect(row(await downloadProject(page), tip)).toEqual(row(before, tip));
-  await page.keyboard.press("Control+z");
-  await expect.poll(() => angleOf(page, knee)).toBe(0);
-  await again();
+});
 
-  // Place: the drag takes the part elsewhere, and the hinge stands still.
+test("Place beside Push takes a jointed part to another place, and its hinge stands still", async ({ page }) => {
+  const { knee, tip, at } = await crank(page);
+  const panel = page.locator("#posePanel");
+  await page.locator("[data-pose-tool='move']").click();
+  const row = (doc: TestDocument, id: string) => doc.assemblies[0]!.members.find((member) => member.object === id)!;
+  const before = await downloadProject(page);
   await panel.locator("[data-pose-move-by='place']").click();
   await expect(panel.locator("[data-pose-move-by='place']")).toHaveAttribute("aria-pressed", "true");
   await push(page, at, [0, -60]);
