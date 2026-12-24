@@ -87,6 +87,16 @@ check("one changed value builds from there", reuse(wider).of - reuse(wider).step
 check("and changes only the part it is in", Object.keys(made).filter((name) => made[name] !== changed[name]).join() === "Plate", JSON.stringify([made, changed]));
 check("the parts keep their handles", String(wider.object) === String(first.object), String(wider.object));
 
+// A hole made by hand on a pin stays when the plate changes: the run builds the pin as it was, and the pin goes on as it is.
+const pinned = session.objects.find((obj) => obj.name === "Pin 1")!.id;
+const drilled = await session.call("model_apply", { object: pinned, probe: true, op: { kind: "hole", origin: [0, 0, 0], axis: [0, 0, 1], diameterMm: 1.5, depth: 5 } }) as Reply;
+if (drilled.ok !== true) throw new Error(JSON.stringify(drilled));
+const byHand = await parts(session);
+const beside = await run({ object: String(first.object), params: { wide: 2.2 } });
+const left = await parts(session);
+check("a hole made by hand on a part that did not change stays", left["Pin 1"] === byHand["Pin 1"] && left["Pin 1"] !== changed["Pin 1"] && left.Plate !== byHand.Plate, JSON.stringify([byHand, left]));
+check("and the reply says so", ((beside.notes ?? []) as string[]).some((note) => note.startsWith("Pin 1 came out as before and keeps the steps made by hand")), JSON.stringify(beside.notes));
+
 // What a dry run built serves the run that follows it.
 const dry = await run({ object: String(first.object), params: { wide: 3 }, mode: "dry" });
 const kept = await run({ object: String(first.object), params: { wide: 3 } });
@@ -98,7 +108,8 @@ const plate = await session.call("project_create", { discard: true }) as Reply;
 if (plate.ok !== true) throw new Error(JSON.stringify(plate));
 const fresh = await run({ source, name: "reuse", params: { wide: 3 } });
 check("another project starts from nothing", reuse(fresh).steps === 2, JSON.stringify(fresh.reused));
-check("a fresh build is the one that was put together from kept steps", same(third, await parts(session)), JSON.stringify([third, await parts(session)]));
+const { "Pin 1": _drilled, ...rest } = third, { "Pin 1": _plain, ...built } = await parts(session);
+check("a fresh build is the one that was put together from kept steps", same(rest, built), JSON.stringify([rest, built]));
 
 if (failed) {
   console.error(`${failed} recipe-reuse checks failed`);

@@ -249,12 +249,20 @@ const TWO = `${USE}fn main() {
   const history = await call("model_history", { object: other });
   const node = ((history.nodes ?? []) as { id?: string; label?: string }[]).find((row) => row.label === "hand hole");
   const edited = node ? await call("model_edit", { object: other, node: node.id, probe: true, op: { kind: "hole", origin: [1, 0, 6], axis: [0, 0, -1], diameterMm: 3, depth: 4, label: "hand hole" } }) : { ok: false };
-  const dry = await call("recipe_run", { object, mode: "dry", timeoutS: 120 });
+  // With the values it had, both parts come out as before: nothing would be lost, so nothing is asked and it stays.
+  const calm = await call("recipe_run", { object, mode: "dry", timeoutS: 120 });
+  const same = await call("recipe_run", { object, timeoutS: 120 });
+  const still = ((await call("model_history", { object: other })).nodes ?? []) as { label?: string }[];
+  const run = session.find(object)?.tree?.nodes.get(0)?.run?.id;
+  check("item 2: a part that comes out as before keeps the steps made on it by hand", calm.ok === true && calm.handEdits === undefined && same.ok === true && (same.replaced as string[] | undefined)?.includes(other) === true && still.filter((row) => row.label === "hand hole").length === 2 && notesOf(same).some((note) => note.includes("keeps the steps made by hand")), { calm: { ok: calm.ok, handEdits: calm.handEdits }, same: { ok: same.ok, replaced: same.replaced, notes: same.notes, reason: same.reason }, still });
+  check("item 2: and belongs to the new run with the other part", run !== undefined && session.find(other)?.tree?.nodes.get(0)?.run?.id === run && session.objects.length === 2, { run, other: session.find(other)?.tree?.nodes.get(0)?.run });
+  const dry = await call("recipe_run", { object, params: { width: 22 }, mode: "dry", timeoutS: 120 });
   const listed = (dry.handEdits ?? []) as { object?: string; kind?: string; label?: string }[];
   const lists = dry.ok === true && dry.dry === true && listed.some((row) => row.object === other && row.kind === "step") && listed.some((row) => row.object === other && row.kind === "branch");
-  const refused = await call("recipe_run", { object, timeoutS: 120 });
+  const refused = await call("recipe_run", { object, params: { width: 22 }, timeoutS: 120 });
   const refuses = refused.ok === false && String(refused.reason ?? "").includes("replaceHandEdits");
-  const replaced = refuses ? await call("recipe_run", { object, replaceHandEdits: true, timeoutS: 120 }) : { ok: false };
+  const intact = ((await call("model_history", { object: other })).nodes as { label?: string }[]).some((row) => row.label === "hand hole");
+  const replaced = refuses && intact ? await call("recipe_run", { object, params: { width: 22 }, replaceHandEdits: true, timeoutS: 120 }) : { ok: false };
   const after = await call("model_history", { object: other });
   const labels = ((after.nodes ?? []) as { label?: string }[]).map((row) => row.label);
   const gone = replaced.ok === true && !labels.includes("hand hole");
