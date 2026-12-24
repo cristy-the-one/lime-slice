@@ -86,6 +86,8 @@ The escapement was built and run over MCP with `motion_run`. Starting from rest,
 
 In **Pose**, choose **Collisions → Check** to find overlapping parts. **Review** lists the pairs. Select a pair to outline it in amber while keeping the part colours, or choose **Measure** to check shared volumes. **Auto** repeats the check after edits. It starts off and is remembered on this device. MCP can check interference either way.
 
+**Can it go together?**, below Collisions, tells you before you print whether an assembly can be put together. It takes the parts apart one straight pull at a time and answers in one line: every part can be fitted, or how many are locked. **Review** then names the parts that hold each other and how much play they have; select a row to outline them. Nothing moves. Parts that are printed together, or turned or bent into place, count as locked, which is fine if you meant it. An agent asks the same with `model_check {assembly: true}` and also gets an order to build in.
+
 **File → Export** writes an assembly as STEP, glTF, 3MF, STL, OBJ or a pose sheet.
 
 ### Plugins and recipes

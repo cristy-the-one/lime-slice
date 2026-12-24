@@ -1,0 +1,156 @@
+/**
+ * "Can it go together?" in Pose (docs/plan-build-wins.md, W2): the assembly taken apart one straight pull at a time, off the
+ * UI thread, and what is locked listed on a card. View state only: nothing moves and nothing is saved.
+ */
+import type { Assembly } from "../assembly.ts";
+import type { ApartAnswer } from "../take-apart.ts";
+import { APART_LIMITS, apartRows, apartSentence, lockedParts, tightSentence } from "../take-apart-words.ts";
+import type { ApartJob, ApartReply } from "../take-apart-worker.ts";
+import type { MeshOverride } from "./assemblies.ts";
+import { checkedParts } from "./pose-clashes.ts";
+import { reviewButton, reviewCard } from "./pose-review-card.ts";
+
+type Checked = ReturnType<typeof checkedParts>;
+interface Found { name: string; count: number; answer: ApartAnswer }
+
+export function createTogetherCheck(redraw: () => void, outline: (parts: readonly string[] | null) => void) {
+  let checked: Checked | null = null;
+  /** The check under way: what it says, and how to stop it. */
+  let running: { text: string; stop(): void } | null = null;
+  let found: Found[] | null = null;
+  let failed: string | null = null;
+  let names = new Map<string, string>();
+  let card: ReturnType<typeof reviewCard> | undefined;
+  let trigger: HTMLButtonElement | undefined;
+  let status: HTMLElement | undefined;
+
+  function close(restoreFocus = false): boolean {
+    if (!card) return false;
+    card.close(restoreFocus);
+    return true;
+  }
+
+  function drop(): void {
+    close();
+    running?.stop();
+    running = null;
+    checked = found = failed = null;
+  }
+
+  /** The parts moved, changed or were renamed: an answer about how they stood says nothing any more. */
+  function sync(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>): void {
+    if (checked && checkedParts(assemblies, overrides).signature !== checked.signature) drop();
+  }
+
+  function say(text: string): void {
+    if (running) running.text = text;
+    if (status) status.textContent = text;
+  }
+
+  /** One assembly's answer from the worker, or null when it was stopped. */
+  function ask(job: ApartJob, progress: (text: string) => void): { answer: Promise<ApartAnswer | null>; stop(): void } {
+    const worker = new Worker(new URL("../take-apart-worker.ts", import.meta.url), { type: "module" });
+    let stop = () => {};
+    const answer = new Promise<ApartAnswer | null>((resolve, reject) => {
+      const end = () => { worker.terminate(); };
+      stop = () => { end(); resolve(null); };
+      worker.onmessage = (event: MessageEvent<ApartReply>) => {
+        if (!("answer" in event.data)) { progress(`${event.data.out} of ${event.data.of} parts out…`); return; }
+        end();
+        document.getElementById("posePanel")?.setAttribute("data-together-ms", String(Math.round(event.data.ms)));
+        resolve(event.data.answer);
+      };
+      worker.onerror = () => { end(); reject(new Error("The check stopped. Press Check again.")); };
+      worker.postMessage(job, job.parts.map((part) => part.positions.buffer as ArrayBuffer));
+    });
+    return { answer, stop: () => stop() };
+  }
+
+  async function run(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>): Promise<void> {
+    drop();
+    const mine = checked = checkedParts(assemblies, overrides);
+    names = new Map(mine.groups.flat().map(({ obj }) => [obj.id, obj.name]));
+    const out: Found[] = [];
+    let stop = () => {};
+    running = { text: "Checking…", stop: () => stop() };
+    redraw();
+    try {
+      for (const [at, group] of mine.groups.entries()) {
+        if (group.length < 2) continue;
+        // A copy: the worker takes the meshes it is sent.
+        const job: ApartJob = { parts: group.map(({ obj, positions, pose }) => ({ id: obj.id, positions: positions.slice(), pose })) };
+        const asked = ask(job, say);
+        stop = asked.stop;
+        const answer = await asked.answer;
+        if (!answer || checked !== mine) return;
+        out.push({ name: assemblies[at]!.name, count: group.length, answer });
+      }
+      found = out;
+    } catch (error) {
+      if (checked !== mine) return;
+      failed = error instanceof Error ? error.message : String(error);
+    }
+    running = null;
+    redraw();
+    if (found?.some((row) => row.answer.locked.length)) open(found);
+    else trigger?.focus({ preventScroll: true });
+  }
+
+  /** What the answer cannot vouch for, said beside it. */
+  const doubt = (rows: readonly Found[]) => {
+    const said = rows.map((row) => tightSentence(row.answer)).filter((text) => text !== null);
+    return said.length ? `${said.join(" ")} See Collisions.` : "";
+  };
+  const sentence = (rows: readonly Found[]) => rows.map((row) => `${rows.length > 1 ? `${row.name}: ` : ""}${apartSentence(row.answer, row.count)}`).join(" ");
+
+  function open(rows: readonly Found[]): void {
+    const nameOf = (id: string) => names.get(id) ?? id;
+    card = reviewCard({
+      label: "Can it go together?",
+      title: sentence(rows),
+      hint: [APART_LIMITS, doubt(rows), "Select a row to outline its parts."].filter(Boolean).join(" "),
+      list: "Locked parts",
+      rows: rows.flatMap((row) => apartRows(row.answer, nameOf)).map((row) => ({ ...row, data: { lockedParts: row.parts.join(" ") } })),
+      outline,
+      closed(restoreFocus) {
+        card = undefined;
+        trigger?.setAttribute("aria-expanded", "false");
+        if (restoreFocus) trigger?.focus({ preventScroll: true });
+      },
+    });
+    trigger?.setAttribute("aria-expanded", "true");
+  }
+
+  function controls(panel: HTMLElement, playing: boolean, assemblies: readonly Assembly[], overrides: () => ReadonlyMap<string, MeshOverride>): void {
+    const group = document.createElement("div");
+    group.className = "pose-collisions pose-together";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Can it go together?");
+    const locked = found?.some((row) => lockedParts(row.answer) > 0) ?? false;
+    status = document.createElement("span");
+    status.setAttribute("role", "status");
+    status.textContent = running?.text ?? failed ?? (found ? [sentence(found), locked ? "" : doubt(found)].filter(Boolean).join(" ") : "Can it go together?");
+    if (locked || failed) status.className = "warn-text";
+    trigger = reviewButton(running ? "Stop" : locked ? "Review" : "Check");
+    trigger.dataset.poseTogether = "";
+    trigger.disabled = playing;
+    trigger.dataset.tip = playing ? "Stop the animation to check the assembled pose."
+      : running ? "Stop the check."
+      : locked ? "See which parts hold each other."
+      : "Take the assembly apart one straight pull at a time, to see that every part can be fitted. Nothing moves.";
+    if (locked) trigger.setAttribute("aria-expanded", String(!!card));
+    trigger.onclick = () => {
+      if (running) {
+        drop();
+        redraw();
+        trigger?.focus({ preventScroll: true });
+      } else if (locked && found) {
+        if (!close(true)) open(found);
+      } else void run(assemblies, overrides());
+    };
+    group.append(status, trigger);
+    panel.append(group);
+  }
+
+  return { close, drop, sync, controls };
+}

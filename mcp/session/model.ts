@@ -52,6 +52,7 @@ import { openMesh } from "./open-mesh.ts";
 import { usuallyBought } from "../../src/bought-part.ts";
 import { COLOUR_REFUSAL, readPartColour } from "../../src/part-colour.ts";
 import { boughtReply, setDontPrint } from "./plate.ts";
+import { assemblyCheck } from "./together.ts";
 import { CHORD, type CallMeta, type Ghost, MESH_EDIT, ModelRunaway, type ObjectToolHandler, PLACE_KEYS, type PlateObject, posedPositions, resolvePartRef, STEP, type ToolHandler, UNKNOWN_OBJECT, modelSteps, shownName, stepFileName } from "./shared.ts";
 import type { Session } from "../session.ts";
 import { NEXT, refuse, refusePartReason, type Refusal } from "../refusals.ts";
@@ -892,13 +893,12 @@ function partGap(s: Session, obj: PlateObject, input: Record<string, unknown>): 
   return { ok: true, object: obj.id, to: other.id, names, gapMm: Math.round(gap * 1e4) / 1e4, frame: "model", text: gapSentence(gap, curved ? MESH_TOLERANCE_MM : undefined), ...(gap === 0 ? { note: "The meshes meet or cross. model_check {interference, exact} says whether they share volume." } : {}) };
 }
 
-function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT_MM): Record<string, unknown> {
-  const assembly = assemblyOf(this.liveAssemblies(), obj.id);
-  if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
+/** The parts of `assembly` as its checks read them: each mesh and where it stands, a seated spring at its length there. */
+export function assembledMembers(s: Session, assembly: Assembly): { members: { part: PlateObject; positions: Float32Array; pose: Affine }[]; springs: Map<string, SpringAtLength> } {
   // A seated spring is its mesh at the length its seats give it (docs/plan-spring.md §4).
-  const springs = springsAtLength(this, assembly);
+  const springs = springsAtLength(s, assembly);
   const members = assembly.members.flatMap((row) => {
-    const part = this.find(row.object);
+    const part = s.find(row.object);
     if (!part) return [];
     const spring = springs.get(row.object);
     // A spring whose mesh at its length did not build is left out (and said), never read at its print length.
@@ -906,6 +906,13 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
     const placed = spring?.mesh ? { positions: spring.mesh, pose: spring.solved.worldPose } : modelPlaced(part);
     return placed ? [{ part, ...placed }] : [];
   });
+  return { members, springs };
+}
+
+function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT_MM): Record<string, unknown> {
+  const assembly = assemblyOf(this.liveAssemblies(), obj.id);
+  if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
+  const { members, springs } = assembledMembers(this, assembly);
   const pairs: Record<string, unknown>[] = [];
   let clear = 0;
   for (let i = 0; i < members.length; i += 1) {
@@ -1105,7 +1112,7 @@ function gearPairs(objects: readonly PlateObject[], objectId: string) {
 async function modelCheck(this: Session, obj: PlateObject, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const reply = await modelCheckBody.call(this, obj, input);
   // A sweep answers about its hinge; the gear pairs ride only on the other checks' replies.
-  if (reply.ok !== true || input.sweep !== undefined || input.kicad !== undefined) return reply;
+  if (reply.ok !== true || input.sweep !== undefined || input.kicad !== undefined || input.assembly === true) return reply;
   const gears = gearPairs(this.objects, obj.id);
   return gears.length > 0 ? { ...reply, gears } : reply;
 }
@@ -1122,6 +1129,10 @@ async function modelCheckBody(this: Session, obj: PlateObject, input: Record<str
     if (input.interference === true) return refuse("conflicting-arguments", "Check against KiCad or check interference, not both.");
     // docs/plan-kicad-parts.md section 8: the KiCad model check replaces the print checks; it reads design space.
     return this.kicadModelCheck(obj, input.kicad);
+  }
+  if (input.assembly === true) {
+    if (input.interference === true) return refuse("conflicting-arguments", "Check whether the assembly can go together or check interference, not both.");
+    return assemblyCheck(this, obj);
   }
   if (input.interference === true) return this.interferenceCheck(obj, input.exact === true, input.crossingsOnly === true);
   const tree = await this.opened(obj);

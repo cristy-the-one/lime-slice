@@ -29,6 +29,7 @@ import { markProjectDirty } from "../project-dirty.ts";
 import type { Vec3 } from "../model-tree.ts";
 import { assembledParts, liveAssemblies, setSpringSolver, syncAssemblyView, takeSpringLine } from "./assemblies.ts";
 import { createCollisionReview } from "./pose-collision-review.ts";
+import { createTogetherCheck } from "./pose-together.ts";
 import { posePartsList, showSelectedPart } from "./pose-parts.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
@@ -425,7 +426,8 @@ let reachStopped: string | null = null;
 /** Plants are view state on Reach: not saved, and not a history step. Leaving Reach drops them. */
 let plants: Plant[] = [];
 let plantArmed = false;
-const collisions = createCollisionReview(syncPose, (pair) => view?.outlinePair(pair));
+const collisions = createCollisionReview(syncPose, (parts) => view?.outlineParts(parts));
+const together = createTogetherCheck(() => { if (state.stage === "pose") renderPanel(); }, (parts) => view?.outlineParts(parts));
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
 let animationChoice = "";
@@ -1306,7 +1308,7 @@ function mount(): PoseView | null {
   window.addEventListener("keydown", (event) => {
     if (state.stage !== "pose") return;
     if (event.target instanceof Element && event.target.closest("dialog")) return;
-    if (event.key === "Escape" && collisions.close(true)) {
+    if (event.key === "Escape" && (collisions.close(true) || together.close(true))) {
       event.preventDefault();
       return;
     }
@@ -1341,7 +1343,7 @@ export function pickPoseView(preset: string): void {
   if (preset === "top" || preset === "front" || preset === "iso") view?.setCamera(preset as PoseCamera);
 }
 export function showPose(): void {
-  collisions.close();
+  collisions.close(); together.close();
   stopAnimation();
   cancelPreparation();
   const poseView = mount();
@@ -1365,8 +1367,8 @@ export function syncPose(): void {
   for (const line of springState.failed) if (!message.includes(line)) message = [message, line].filter(Boolean).join(" ");
   const placed = assembledParts(bedX, bedY, sceneShift, springState.overrides);
   sceneShift ??= placed.shift;
-  if (dragging || animation) collisions.close();
-  else collisions.sync(assemblies, springState.overrides);
+  if (dragging || animation) { collisions.close(); together.close(); }
+  else { collisions.sync(assemblies, springState.overrides); together.sync(assemblies, springState.overrides); }
   const row = selected();
   const object = row && state.plate.objects.find((part) => part.id === row.member.object);
   let gizmo: PoseGizmo | undefined;
@@ -1637,7 +1639,10 @@ function fillPanel(panel: HTMLElement): void {
   colourCard(panel);
   if (tool === "move") appendMoveCard(panel);
   if (tool === "reach") plantSection(panel);
-  if (assemblies.some((assembly) => assembly.members.length > 1)) collisions.controls(panel, !!animation);
+  if (assemblies.some((assembly) => assembly.members.length > 1)) {
+    collisions.controls(panel, !!animation);
+    together.controls(panel, !!animation, assemblies, () => currentSpringOverrides(assemblies).overrides);
+  }
   // The pose is what an export writes: STEP AP242 assembly, glTF, 3MF, STL, OBJ, or Pose sheet.
   if (assemblies.length) {
     const exports = document.createElement("div"); exports.className = "pose-buttons"; panel.append(exports);

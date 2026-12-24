@@ -3,31 +3,20 @@ import type { Assembly } from "../assembly.ts";
 import { prefs } from "../prefs.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import { assemblyClashes, measureClashes, type ClashReport } from "./pose-clashes.ts";
+import { reviewButton as button, reviewCard } from "./pose-review-card.ts";
 
 const AUTO_CHECK = "lime-slice-pose-auto-check";
 
-function button(label: string) {
-  const node = document.createElement("button");
-  node.type = "button";
-  node.className = "btn";
-  node.textContent = label;
-  return node;
-}
-
-export function createCollisionReview(syncPose: () => void, outline: (pair: [string, string] | null) => void) {
+export function createCollisionReview(syncPose: () => void, outline: (parts: readonly string[] | null) => void) {
   let auto = prefs.getBool(AUTO_CHECK);
   let requested = false;
   let report: ClashReport | undefined;
-  let review: HTMLElement | undefined;
+  let review: ReturnType<typeof reviewCard> | undefined;
   let trigger: HTMLButtonElement | undefined;
 
   function close(restoreFocus = false) {
     if (!review) return false;
-    review.remove();
-    review = undefined;
-    outline(null);
-    trigger?.setAttribute("aria-expanded", "false");
-    if (restoreFocus) trigger?.focus({ preventScroll: true });
+    review.close(restoreFocus);
     return true;
   }
 
@@ -39,18 +28,7 @@ export function createCollisionReview(syncPose: () => void, outline: (pair: [str
   }
 
   function open(checked: ClashReport) {
-    const card = document.createElement("section");
-    card.className = "pose-collision-review";
-    card.setAttribute("role", "dialog");
-    card.setAttribute("aria-label", "Collision review");
-    const head = document.createElement("header");
-    const title = document.createElement("strong");
-    title.textContent = `Collisions (${checked.rows.length})`;
-    const dismiss = button("Close");
-    dismiss.onclick = () => close(true);
-    head.append(title);
-    const hint = document.createElement("p");
-    hint.textContent = "Select a pair to outline both parts. Overlaps can be intentional.";
+    const actions: HTMLButtonElement[] = [];
     if (checked.rows.some((row) => row.volumeMm3 === undefined && row.unmeasured === undefined)) {
       const measure = button("Measure");
       measure.dataset.tip = "Measure the shared volume of each pair. Close this review to stop.";
@@ -58,7 +36,7 @@ export function createCollisionReview(syncPose: () => void, outline: (pair: [str
         measure.disabled = true;
         measure.textContent = "Measuring…";
         try {
-          const stillOpen = () => review === card && !card.closest("[hidden]");
+          const stillOpen = () => review === opened && !opened.card.closest("[hidden]");
           await measureClashes(checked, stillOpen);
           if (report !== checked || !stillOpen()) return;
           syncPose();
@@ -67,35 +45,31 @@ export function createCollisionReview(syncPose: () => void, outline: (pair: [str
         } catch (error) {
           measure.disabled = false;
           measure.textContent = "Measure";
-          hint.textContent = error instanceof Error ? error.message : String(error);
+          opened.hint.textContent = error instanceof Error ? error.message : String(error);
         }
       };
-      head.append(measure);
+      actions.push(measure);
     }
-    head.append(dismiss);
-    const list = document.createElement("div");
-    list.className = "pose-collision-list";
-    list.setAttribute("role", "group");
-    list.setAttribute("aria-label", "Collision pairs");
-    let active: HTMLButtonElement | undefined;
-    for (const row of checked.rows) {
-      const pair = button(row.unmeasured ? `${row.line} (mesh only: ${row.unmeasured})` : row.line);
-      pair.dataset.collisionPair = `${row.a} ${row.b}`;
-      pair.dataset.kind = row.kind;
-      pair.setAttribute("aria-pressed", "false");
-      pair.onclick = () => {
-        active?.setAttribute("aria-pressed", "false");
-        active = active === pair ? undefined : pair;
-        active?.setAttribute("aria-pressed", "true");
-        outline(active ? [row.a, row.b] : null);
-      };
-      list.append(pair);
-    }
-    card.append(head, hint, list);
-    document.getElementById("poseBody")!.append(card);
-    review = card;
+    const opened = reviewCard({
+      label: "Collision review",
+      title: `Collisions (${checked.rows.length})`,
+      hint: "Select a pair to outline both parts. Overlaps can be intentional.",
+      list: "Collision pairs",
+      rows: checked.rows.map((row) => ({
+        text: row.unmeasured ? `${row.line} (mesh only: ${row.unmeasured})` : row.line,
+        parts: [row.a, row.b],
+        data: { collisionPair: `${row.a} ${row.b}`, kind: row.kind },
+      })),
+      actions,
+      outline,
+      closed(restoreFocus) {
+        review = undefined;
+        trigger?.setAttribute("aria-expanded", "false");
+        if (restoreFocus) trigger?.focus({ preventScroll: true });
+      },
+    });
+    review = opened;
     trigger?.setAttribute("aria-expanded", "true");
-    dismiss.focus({ preventScroll: true });
   }
 
   function controls(panel: HTMLElement, playing: boolean) {

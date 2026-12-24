@@ -261,6 +261,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "pose-glass", label: "Glass", group: "Pose", target: "[data-pose-glass]", keywords: "glass transparent see-through clear window pose look" },
   { id: "pose-colour", label: "Colour", group: "Pose", target: "[data-pose-colour]", keywords: "colour color paint tint swatch part look kicad step" },
   { id: "pose-collisions", label: "Collisions", group: "Pose", when: ["pose"], target: "[data-pose-collisions]", layouts: ["desktop"], keywords: "assembly check review interference overlap measure" },
+  { id: "pose-can-assemble", label: "Can it go together?", group: "Pose", when: ["pose"], target: "[data-pose-together]", layouts: ["desktop"], keywords: "assembly assemble build order fit take apart disassemble locked check" },
   { id: "ungroup-assembly", label: "Ungroup assembly", group: "Pose", keywords: "ungroup detach assembly pose" },
   { id: "edit-in-pose", label: "Edit in Pose", group: "Pose", keywords: "assembly pose link joints" },
   { id: "pose-animation-play", label: "Play", group: "Pose", target: '[data-pose-action="animation-play"]', keywords: "animation pause" },
