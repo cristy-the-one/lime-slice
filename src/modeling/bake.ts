@@ -11,7 +11,7 @@ import { anchorOf, cleanOp, faceFrame, isComposite, primitiveFrom, readVec3, typ
 import { edgesMatching } from "./selectors.ts";
 import { typedView } from "./typed-view.ts";
 import type { EdgeRow, FaceRow } from "./solid-geometry.ts";
-import { bendingPathSweep, pathBends, pipeCapOptions, sweepSections, type SweepSpec } from "./sweep.ts";
+import { bendingPathSweep, cappedPathSweep, pathBends, pipeCapOptions, sweepSections, type SweepSpec } from "./sweep.ts";
 import { throughLength, SCREWS } from "../model-hole.ts";
 import { gearOf, rootSpec } from "../model-primitive.ts";
 import { gearRefusal } from "../model-gear.ts";
@@ -797,11 +797,13 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
       return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
     }
     let sections: LoftSection[];
-    if (kind === "sweep" && spec.spine === undefined && spec.profile !== undefined && spec.radius === undefined && Array.isArray(spec.path) && pathBends(spec.path as Vec3[])) {
-      const piped = bendingPathSweep(spec as unknown as SweepSpec);
+    const caps = kind === "sweep" ? pipeCapOptions(spec as unknown as SweepSpec) : {};
+    if ("reason" in caps) return caps;
+    const capped = caps.capStart !== undefined || caps.capEnd !== undefined;
+    const bends = spec.profile !== undefined && spec.radius === undefined && Array.isArray(spec.path) && pathBends(spec.path as Vec3[]);
+    if (kind === "sweep" && spec.spine === undefined && (capped || bends)) {
+      const piped = capped ? cappedPathSweep(spec as unknown as SweepSpec) : bendingPathSweep(spec as unknown as SweepSpec);
       if ("reason" in piped) return piped;
-      const caps = pipeCapOptions(spec as unknown as SweepSpec);
-      if ("reason" in caps) return caps;
       const pipe = sweepOp(booleanOp, piped.sections, piped.spine, { mode: { kind: "correctedFrenet" }, ...(piped.scale ? { scale: piped.scale } : {}), ...caps });
       return { op: toSolidOp(pipe, ctx.pose), typed: { ...cleanOp(spec), op: booleanOp, sections: piped.sections.length } };
     }

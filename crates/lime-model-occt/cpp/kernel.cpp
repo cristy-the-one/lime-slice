@@ -12192,9 +12192,123 @@ TopoDS_Shape point_cap(const TopoDS_Wire& wire, const gp_Pnt& at, const gp_Dir& 
 /// The Hermite dome, defined with the S5 fill once that machinery is in scope.
 TopoDS_Shape round_cap_sheet(const TopoDS_Wire& wire, const TopoDS_Shape& pipe, const gp_Pnt& apex, double length, std::string& error);
 
-/// A dome on the pipe's own end wire. Each boundary sample takes its cross derivative from the pipe face, of length
-/// `length`, and the N pieces meet at an apex that far along the end axis.
+/// The largest distance a smooth dome's rim may leave the pipe's end, mm: a fifth of what a cap's seam may.
+constexpr double kDomeRimMm = kContinuityGapMm / 5.0;
+
+/// A dome on an end that is one smooth closed outline (a circle, an ellipse, a closed spline): a single face, round all
+/// the way to its tip. From every point of the rim a quarter ellipse, as one cubic arc, leaves along the wall and
+/// arrives level at the apex, so the dome is tangent to the wall also where the pipe tapers or bends, and is half an
+/// ellipsoid on a straight one. Null, with no error, on an outline with corners or a wall that leaves the end too
+/// flat: `round_cap_sheet` takes those.
+TopoDS_Shape smooth_dome(const TopoDS_Wire& wire, const TopoDS_Shape& pipe, const gp_Pnt& at, const gp_Dir& outward, double length) {
+    // The cubic Bezier arc nearest a quarter circle has its inner poles this share of the way along its tangents.
+    constexpr double kQuarter = 0.5522847498307936;
+    TopoDS_Edge rim;
+    for (TopExp_Explorer explorer(wire, TopAbs_EDGE); explorer.More(); explorer.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(explorer.Current());
+        if (BRep_Tool::Degenerated(edge)) continue;
+        if (!rim.IsNull()) return {};
+        rim = edge;
+    }
+    if (rim.IsNull()) return {};
+    NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> edge_faces;
+    TopExp::MapShapesAndAncestors(pipe, TopAbs_EDGE, TopAbs_FACE, edge_faces);
+    const int found = edge_faces.FindIndex(rim);
+    if (found <= 0 || edge_faces(found).IsEmpty()) return {};
+    const TopoDS_Face wall = TopoDS::Face(edge_faces(found).First());
+    try {
+        // The edge as the wall holds it: the same points, with the wall's own place for each.
+        const BRepAdaptor_Curve on_rim(rim);
+        const double first = on_rim.FirstParameter();
+        const double span = on_rim.LastParameter() - first;
+        double c0 = 0.0;
+        double c1 = 0.0;
+        const Handle(Geom2d_Curve) on_wall = BRep_Tool::CurveOnSurface(rim, wall, c0, c1);
+        if (on_wall.IsNull() || !(span > 1e-9)) return {};
+        gp_Pnt a, b;
+        gp_Vec leaving, arriving;
+        on_rim.D1(first, a, leaving);
+        on_rim.D1(first + span, b, arriving);
+        if (a.Distance(b) > 1e-6 || leaving.Magnitude() < 1e-12 || arriving.Magnitude() < 1e-12 || leaving.Angle(arriving) > 1e-3) return {};
+        const BRepAdaptor_Surface surface(wall);
+        const gp_Vec out(outward);
+        const gp_Pnt apex = at.Translated(out * length);
+        for (const int count : {32, 64, 128, 256}) {
+            // Four rings of points: the rim, one a little along the wall, one level with the tip, and the tip.
+            std::vector<Handle(NCollection_HArray1<gp_Pnt>)> rings;
+            for (int ring = 0; ring < 3; ++ring) rings.push_back(new NCollection_HArray1<gp_Pnt>(1, count));
+            Handle(NCollection_HArray1<double>) stations = new NCollection_HArray1<double>(1, count + 1);
+            for (int i = 0; i <= count; ++i) stations->SetValue(i + 1, static_cast<double>(i) / count);
+            for (int i = 0; i < count; ++i) {
+                const double t = static_cast<double>(i) / count;
+                gp_Pnt point;
+                gp_Vec along;
+                on_rim.D1(first + span * t, point, along);
+                const gp_Pnt2d uv = on_wall->Value(c0 + (c1 - c0) * t);
+                gp_Pnt on_surface;
+                gp_Vec du, dv;
+                surface.D1(uv.X(), uv.Y(), on_surface, du, dv);
+                gp_Vec wall_out = du.Crossed(dv).Crossed(along);
+                if (wall_out.Magnitude() < 1e-12 || on_surface.Distance(point) > 1e-4) return {};
+                wall_out.Normalize();
+                if (wall_out.Dot(out) < 0.0) wall_out.Reverse();
+                const double forward = wall_out.Dot(out);
+                if (forward < 0.2) return {};
+                const gp_Vec from_axis = gp_Vec(at, point) - out * gp_Vec(at, point).Dot(out);
+                rings[0]->SetValue(i + 1, point);
+                rings[1]->SetValue(i + 1, point.Translated(wall_out * (kQuarter * length / forward)));
+                rings[2]->SetValue(i + 1, apex.Translated(from_axis * kQuarter));
+            }
+            std::vector<Handle(Geom_BSplineCurve)> curves;
+            for (const Handle(NCollection_HArray1<gp_Pnt>)& ring : rings) {
+                GeomAPI_Interpolate through(ring, stations, true, 1e-9);
+                through.Perform();
+                if (!through.IsDone()) return {};
+                curves.push_back(through.Curve());
+            }
+            double off = 0.0;
+            for (int i = 0; i < count; ++i) {
+                const double t = (i + 0.5) / count;
+                off = std::max(off, curves[0]->Value(t).Distance(on_rim.Value(first + span * t)));
+            }
+            if (off > kDomeRimMm) continue;
+            const int poles = curves[0]->NbPoles();
+            const int knots = curves[0]->NbKnots();
+            NCollection_Array2<gp_Pnt> net(1, poles, 1, 4);
+            NCollection_Array1<double> u_knots(1, knots);
+            NCollection_Array1<int> u_mults(1, knots);
+            for (int i = 1; i <= knots; ++i) {
+                u_knots.SetValue(i, curves[0]->Knot(i));
+                u_mults.SetValue(i, curves[0]->Multiplicity(i));
+            }
+            for (const Handle(Geom_BSplineCurve)& curve : curves) {
+                if (curve->NbPoles() != poles || curve->NbKnots() != knots || curve->Degree() != 3 || !curve->IsPeriodic()) return {};
+            }
+            for (int i = 1; i <= poles; ++i) {
+                for (int ring = 0; ring < 3; ++ring) net.SetValue(i, ring + 1, curves[static_cast<size_t>(ring)]->Pole(i));
+                net.SetValue(i, 4, apex);
+            }
+            NCollection_Array1<double> v_knots(1, 2);
+            NCollection_Array1<int> v_mults(1, 2);
+            v_knots.SetValue(1, 0.0);
+            v_knots.SetValue(2, 1.0);
+            v_mults.SetValue(1, 4);
+            v_mults.SetValue(2, 4);
+            const Handle(Geom_BSplineSurface) dome = new Geom_BSplineSurface(net, u_knots, v_knots, u_mults, v_mults, 3, 3, true, false);
+            BRepBuilderAPI_MakeFace face(dome, 1e-6);
+            return face.IsDone() ? TopoDS_Shape(face.Face()) : TopoDS_Shape();
+        }
+        return {};
+    } catch (const Standard_Failure&) {
+        return {};
+    }
+}
+
+/// A dome on the pipe's own end wire, tangent to the wall, with its tip `length` along the end axis. An end with corners
+/// is filled in pieces that meet at the tip: each boundary sample takes its cross derivative from the pipe face.
 TopoDS_Shape round_cap(const TopoDS_Wire& wire, const TopoDS_Shape& pipe, const gp_Pnt& at, const gp_Dir& outward, double length, std::string& error) {
+    const TopoDS_Shape dome = smooth_dome(wire, pipe, at, outward, length);
+    if (!dome.IsNull()) return dome;
     const gp_Pnt apex = at.Translated(gp_Vec(outward) * length);
     return round_cap_sheet(wire, pipe, apex, length, error);
 }

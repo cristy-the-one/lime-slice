@@ -8,6 +8,8 @@ type V3 = [number, number, number];
 
 /** The engine lofts through at most this many sections. */
 export const MAX_SECTIONS = 200;
+/** And sweeps through at most this many. */
+const MAX_PIPE_SECTIONS = 64;
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -44,45 +46,6 @@ export interface SweepSpec {
 
 export type Cap = "flat" | "round" | "point";
 const CAPS: readonly Cap[] = ["flat", "round", "point"];
-
-/** A section shrunk by `k` about its centre: its radii, or its profile. */
-function shrunk(section: LoftSection, k: number): LoftSection {
-  const out: LoftSection = { origin: section.origin, turn: section.turn };
-  if (section.radius !== undefined) {
-    out.radius = round(Math.max(section.radius * k, 1e-3));
-    if (section.radiusV !== undefined) out.radiusV = round(Math.max(section.radiusV * k, 1e-3));
-  } else {
-    out.profile = (section.profile ?? []).map(([pu, pv]) => [round(pu * k), round(pv * k)]);
-    if (section.smooth) out.smooth = true;
-    if (section.corners?.length) out.corners = [...section.corners];
-  }
-  return out;
-}
-
-/** How far a section reaches from its centre, on average across its two directions. */
-function sectionSize(section: LoftSection): number {
-  if (section.radius !== undefined) return (section.radius + (section.radiusV ?? section.radius)) / 2;
-  return sectionReach(section.profile ?? []);
-}
-
-/**
- * The sections that close one end: a round cap as four sections shrinking along a quarter ellipse as deep as the end
- * is wide, a point as one tiny section a little past the end. `out` is the direction away from the sweep.
- */
-function capSections(end: LoftSection, out: V3, cap: Cap, length?: number): LoftSection[] {
-  if (cap === "flat") return [];
-  const size = sectionSize(end);
-  const at = (d: number): V3 => end.origin.map((c, i) => round(c + out[i]! * d)) as V3;
-  if (cap === "point") return [{ ...shrunk(end, 0.05), origin: at(length ?? size * 0.9) }];
-  return [1, 2, 3, 4].map((j) => {
-    const angle = (j / 4) * (Math.PI / 2);
-    // The last section stays a sixth of the end's size: smaller pinches the loft's tip into a dimple.
-    // Left out, the tip sits at 0.97 of the end's size. capLength moves that same quarter ellipse.
-    const dist = size * Math.sin(angle) * (j === 4 ? 0.97 : 1);
-    const reach = length === undefined || !(size * 0.97 > 1e-9) ? dist : dist * (length / (size * 0.97));
-    return { ...shrunk(end, Math.max(Math.cos(angle), 0.15)), origin: at(reach) };
-  });
-}
 
 /** Caps stored on a pipe-shell sweep. Flat ends are omitted, so an uncapped sweep is unchanged. */
 export function pipeCapOptions(spec: { caps?: Cap; capStart?: Cap; capEnd?: Cap; capLength?: number }): { capStart?: Cap; capEnd?: Cap; capLength?: number } | { reason: string } {
@@ -167,6 +130,23 @@ export function bendingPathSweep(spec: SweepSpec): { sections: LoftSection[]; sp
   return { sections: [section], spine: { kind: "spline", through: path.map((point) => point.map(round) as V3) }, ...(stations && stations.length >= 2 ? { scale: stations } : {}) };
 }
 
+/**
+ * A path sweep with a round or a point end, as the pipe-shell that builds its caps on its own ends: a circle's sections
+ * along a spline through them, or `bendingPathSweep` for a profile. A loft through ever smaller sections does not make
+ * a cap: it is one smooth surface through circles millimetres apart on the way and hundredths at the tip, and swings
+ * between them (a tube of radius 3 and 40 mm came out 57 % too big, and a thin one crossed itself).
+ */
+export function cappedPathSweep(spec: SweepSpec): { sections: LoftSection[]; spine: { kind: "spline"; through: V3[] }; scale?: [number, number][] } | { reason: string } {
+  if (spec.profile !== undefined && spec.radius === undefined) return bendingPathSweep(spec);
+  const all = sweepSections(spec);
+  if ("reason" in all) return all;
+  const spine = { kind: "spline" as const, through: all.map((section) => section.origin) };
+  const first = all[0]!;
+  if (all.every((section) => section.radius === first.radius && section.radiusV === first.radiusV)) return { sections: [first], spine };
+  const count = Math.min(all.length, MAX_PIPE_SECTIONS);
+  return { sections: Array.from({ length: count }, (_, k) => all[Math.round((k * (all.length - 1)) / (count - 1))]!), spine };
+}
+
 /** Centripetal Catmull-Rom through the points, `steps` samples per span, with each value list carried along linearly. */
 function densify(points: V3[], values: number[][], steps: number): { points: V3[]; values: number[][] } {
   if (steps <= 1 || points.length < 3) return { points, values };
@@ -204,7 +184,7 @@ function densify(points: V3[], values: number[][], steps: number): { points: V3[
   return { points: out, values: outValues };
 }
 
-/** The sections a sweep lofts through, in the frame its path is given in. */
+/** The sections a sweep with flat ends lofts through, in the frame its path is given in. Caps are `cappedPathSweep`'s. */
 export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string } {
   const path = spec.path;
   if (!Array.isArray(path) || path.length < 2) return { reason: "A sweep needs a path of at least 2 [x, y, z] points." };
@@ -224,10 +204,6 @@ export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string
   for (const list of [radius, radiusV, scale]) if (list && "reason" in list) return list;
   const lists = [radius, radiusV, scale] as (number[] | undefined)[];
   if (lists.some((list) => list && list.some((v) => !(v > 0)))) return { reason: "Each radius and scale is above 0." };
-  const caps = pipeCapOptions(spec);
-  if ("reason" in caps) return caps;
-  const capStart = caps.capStart ?? "flat";
-  const capEnd = caps.capEnd ?? "flat";
   const steps = spec.steps === undefined ? 3 : Math.round(spec.steps);
   if (!(steps >= 1 && steps <= 12)) return { reason: "steps is 1 to 12 sections a span." };
   const carried = lists.map((list) => list ?? Array.from({ length: n }, () => 0));
@@ -265,14 +241,6 @@ export function sweepSections(spec: SweepSpec): LoftSection[] | { reason: string
     }
     sections.push(section);
   }
-  // Ends closed past the path's ends, along its direction there, so the path's own length is kept.
-  const startCap = capSections(sections[0]!, mul(tangent(0), -1), capStart, caps.capLength).reverse();
-  const endCap = capSections(sections[sections.length - 1]!, tangent(pts.length - 1), capEnd, caps.capLength);
-  if (sections.length + startCap.length + endCap.length > MAX_SECTIONS) {
-    return { reason: `This sweep and its caps make more than ${MAX_SECTIONS} sections. Use fewer path points or a lower steps.` };
-  }
-  sections.unshift(...startCap);
-  sections.push(...endCap);
   // A bend tighter than the section is wide folds the loft through itself.
   for (let i = 1; i < pts.length - 1; i += 1) {
     const a = sub(pts[i]!, pts[i - 1]!);
