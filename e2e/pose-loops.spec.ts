@@ -46,8 +46,9 @@ function numbers(raw: string | null): [number, number] {
   return [row[0]!, row[1]!];
 }
 
-async function loadCrank(page: Page, theta = 140): Promise<void> {
+async function loadCrank(page: Page, theta = 140, handle = false): Promise<void> {
   const built = crankSlider(theta);
+  if (handle) built.members.push({ object: "handle", parent: "crank", offset: [70, 0, 0], turn: [0, 0, 0] });
   const assembly = { id: "press", name: "Press", members: built.members, closures: built.closures };
   expect(closureGapMm(assembly, () => undefined)).toBeLessThanOrEqual(1e-4);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -56,7 +57,7 @@ async function loadCrank(page: Page, theta = 140): Promise<void> {
   const cube = doc.objects.find((part) => part.id === "part")!;
   const solved = solveAssembly(assembly, () => undefined).poses;
   const copy = (id: string, name: string): TestObject => ({ ...structuredClone(cube), id, name, modelPose: solved.get(id) ?? cube.modelPose });
-  doc.objects = [copy("frame", "Frame"), copy("crank", "Crank"), copy("link", "Link L"), copy("ram", "Ram")];
+  doc.objects = [copy("frame", "Frame"), copy("crank", "Crank"), copy("link", "Link L"), copy("ram", "Ram"), ...(handle ? [copy("handle", "Handle")] : [])];
   doc.assemblies = [assembly];
   await page.reload();
   await page.locator("#projectFile").setInputFiles({ name: "press.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(doc)) });
@@ -108,6 +109,46 @@ test("dragging the crank's ring moves the ram, and Ctrl+Z restores both", async 
   expect(Math.abs(ramRestored[1]! - ramBefore[1]!)).toBeLessThan(0.05);
   expect(Math.abs(crankRestored[0]! - crankBefore[0]!)).toBeLessThan(0.05);
   expect(Math.abs(angleAfter - angleBefore)).toBeGreaterThan(2);
+});
+
+// A drag is solved from where it began, however far the hand has come. With a loop on the crank one solve went 30 to 40
+// degrees, so a push of the handle stopped there, with the links said to be at their dead point (8.11.0).
+test("a push on the handle turns a crank with a loop on it well past a quarter turn", async ({ page }) => {
+  await openDark(page);
+  await loadCrank(page, 140, true);
+  const canvas = page.locator("#pose");
+  const drawn = () => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  // The shaft's middle is where Turn draws the crank's ring; Move says where each part is drawn.
+  await page.locator("#posePanel [data-object='crank']").click();
+  await page.locator("[data-pose-tool='turn']").click();
+  await page.locator("[data-pose-view='top']").click();
+  await drawn();
+  const centre = numbers(await canvas.getAttribute("data-turn-center"));
+  await page.locator("[data-pose-tool='move']").click();
+  await drawn();
+  await expect(canvas).toHaveAttribute("data-screen", /handle:/);
+  const box = (await canvas.boundingBox())!;
+  const [left, top, width, height] = boxOf(await canvas.getAttribute("data-screen"), "handle") as [number, number, number, number];
+  const from: [number, number] = [box.x + left + width / 2, box.y + top + height / 2];
+  await page.locator("[data-pose-tool='select']").click();
+  await page.mouse.click(...from);
+  await expect(canvas).toHaveAttribute("data-picked", "handle");
+  await page.locator("[data-pose-tool='move']").click();
+  await expect(page.locator("#posePanel [data-pose-move-by='push']")).toHaveAttribute("aria-pressed", "true");
+  const x = from[0] - centre[0], y = from[1] - centre[1];
+  const around = (deg: number): [number, number] => [centre[0] + x * Math.cos(deg * RAD) - y * Math.sin(deg * RAD), centre[1] + x * Math.sin(deg * RAD) + y * Math.cos(deg * RAD)];
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  for (let deg = 5; deg <= 160; deg += 5) await page.mouse.move(...around(deg));
+  await page.mouse.up();
+  await expect(page.locator("#posePanel [data-pose-status]"), "nothing stopped it").toHaveCount(0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const [file] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+  const doc = JSON.parse(fs.readFileSync((await file.path())!, "utf8")) as TestDocument;
+  const turned = doc.assemblies[0]!.members.find((row) => row.object === "crank")!.joint;
+  // On screen a turn to the right is a negative angle about Z: 140 - 160.
+  expect(Math.abs((turned?.kind === "hinge" ? turned.angle ?? 0 : Number.NaN) + 20), "the crank went with the hand").toBeLessThan(2);
+  expect(closureGapMm(doc.assemblies[0]!, () => undefined), "and the ram with the crank").toBeLessThanOrEqual(1e-4);
 });
 
 async function openDark(page: Page): Promise<void> {

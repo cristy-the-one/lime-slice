@@ -4,7 +4,7 @@
  * kinds must come through a rerun under the old handles.
  */
 import type { Assembly, Coupling } from "../assembly.ts";
-import { rerunAssemblies, rerunAssembliesReport, rerunSet } from "./rerun-assembly.ts";
+import { lostLoops, lostLoopsSentence, rerunAssemblies, rerunSet } from "./rerun-assembly.ts";
 
 let failed = 0;
 function eq(name: string, got: unknown, want: unknown) {
@@ -52,12 +52,20 @@ eq("a ratchet's click names the old handle", rows[2]!.click?.object, "o4");
   const pin = (id: string, a: string, b: string) => ({ id, kind: "pin" as const, a: { member: a, at: [0, 0, 0] as [number, number, number] }, b: { member: b, at: [0, 0, 0] as [number, number, number] } });
   const oldLoops: Assembly = { ...old, members: [...old.members, member("hand", "o0")], closures: [pin("loop_1", "o1", "o2"), pin("loop_2", "o3", "hand"), pin("loop_3", "o4", "gone")] } as unknown as Assembly;
   const builtLoops: Assembly = { ...built, couplings: [], closures: [pin("loop_1", "n1", "n2"), pin("loop_2", "n3", "n2")] } as unknown as Assembly;
-  const report = rerunAssembliesReport([oldLoops, builtLoops], renamed);
-  const rows = report.assemblies[0]!.closures ?? [];
+  const after = rerunAssemblies([oldLoops, builtLoops], renamed);
+  const rows = after[0]!.closures ?? [];
+  const run = new Set(["o0", "o1", "o2", "o3", "o4"]);
+  const lost = (before: ReturnType<typeof pin>[], now = after) => lostLoops(before, now, run).map((row) => row.id);
   eq("a rerun keeps the new run's loops, on the old handles", rows.slice(0, 2).map((row) => [row.id, row.a.member, row.b.member]), [["loop_1", "o1", "o2"], ["loop_2", "o3", "o2"]]);
   eq("a loop from a run part to an outside part is kept, renumbered when its id is taken", rows.slice(2).map((row) => [row.id, row.a.member, row.b.member]), [["loop_2_1", "o3", "hand"]]);
-  eq("a loop that names a part no longer there is reported", report.dropped, ["loop_3 (o4 to gone)"]);
-  eq("rerunAssemblies gives the same assemblies", rerunAssemblies([oldLoops, builtLoops], renamed).map((row) => row.closures?.length), [3]);
+  eq("a loop that names a part no longer there is reported", lost(oldLoops.closures as ReturnType<typeof pin>[]), ["loop_3"]);
+  eq("one between two parts of the run is reported when the new run does not close it", lost([pin("by_hand", "o1", "o4")]), ["by_hand"]);
+  eq("whichever part is named first, a loop closed again is not", lost([pin("turned", "o2", "o1"), pin("outside", "hand", "o3")]), []);
+  eq("a second loop between the same two parts is one of its own", lost([pin("first", "o1", "o2"), pin("second", "o1", "o2")]), ["second"]);
+  const fewer = after.map((row) => ({ ...row, members: row.members.filter((one) => one.object !== "o4") }));
+  eq("a unit the recipe no longer makes takes its own loop along", lost([pin("own", "o1", "o4"), pin("outside", "hand", "o4")], fewer), ["outside"]);
+  eq("nothing lost says nothing", lostLoopsSentence([], (id) => id), null);
+  eq("two lost loops, by name", lostLoopsSentence([pin("a", "o1", "o2"), pin("b", "o3", "hand")], (id) => ({ o1: "Rod", o2: "Wing", o3: "Cam", hand: "Hand" })[id] ?? id), "The rerun dropped 2 loops the recipe does not close: Rod to Wing, Cam to Hand.");
 }
 
 if (failed > 0) {

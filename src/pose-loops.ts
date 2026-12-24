@@ -3,7 +3,7 @@
  * to its place by damped least squares on the joints the loop leaves free. This module is loaded with Pose, not with
  * the first chunk: it registers itself on the assembly reader and on reach.
  */
-import { jointAt, memberPose, setClosureSettle, solveAssembly, withClosures, type Assembly, type Closure, type Joint, type PoseOf } from "./assembly.ts";
+import { jointAt, memberPose, setClosureSettle, solveAssembly, withClosures, type Assembly, type Closure, type Joint, type Member, type PoseOf } from "./assembly.ts";
 import { applyPose, thenPose, turnDir, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
 import { setReachSettle, turnBall, turnInAssembly } from "./pose.ts";
@@ -213,7 +213,7 @@ function dofsOf(assembly: Assembly, id: string): Dof[] {
   return [];
 }
 
-function closureError(closure: Closure, poses: ReadonlyMap<string, Affine>): number[] {
+function closureError(closure: Closure, poses: Pick<ReadonlyMap<string, Affine>, "get">): number[] {
   const poseA = poses.get(closure.a.member), poseB = poses.get(closure.b.member);
   if (!poseA || !poseB) return closure.kind === "line" ? [1e6, 1e6] : [1e6, 1e6, 1e6];
   const delta = sub(applyPose(poseA, closure.a.at), applyPose(poseB, closure.b.at));
@@ -227,42 +227,39 @@ function closureError(closure: Closure, poses: ReadonlyMap<string, Affine>): num
   return [dot(rest, u), dot(rest, v)];
 }
 
-interface Reading { errors: number[]; gap: number; poses: ReadonlyMap<string, Affine> }
+/** `rows` holds the errors loop by loop, `errors` the same in one list. */
+interface Reading { errors: number[]; rows: number[][]; gap: number; poses: ReadonlyMap<string, Affine> }
 
 /** The closure errors and the greatest closure distance from one solve of the assembly. */
 function readingOf(assembly: Assembly, poseOf: PoseOf): Reading {
   const poses = solveAssembly(assembly, poseOf).poses;
-  const errors: number[] = [];
-  let gap = 0;
-  for (const closure of assembly.closures ?? []) {
-    const row = closureError(closure, poses);
-    for (const value of row) errors.push(value);
-    const distance = hypot(row);
-    if (distance > gap) gap = distance;
-  }
-  return { errors, gap, poses };
+  const rows = (assembly.closures ?? []).map((closure) => closureError(closure, poses));
+  return { errors: rows.flat(), rows, gap: Math.max(0, ...rows.map(hypot)), poses };
 }
 
-/** Closure errors with only `id` and the parts below it placed again; every other pose is the base solve's. */
-function errorsBelow(assembly: Assembly, base: Reading, id: string): number[] | null {
+/** The parts on each part, in the assembly's own order. */
+function childrenOf(assembly: Assembly): Map<string, Member[]> {
+  const out = new Map<string, Member[]>();
+  for (const member of assembly.members) {
+    if (member.parent === null) continue;
+    const row = out.get(member.parent);
+    if (row) row.push(member);
+    else out.set(member.parent, [member]);
+  }
+  return out;
+}
+
+/** Closure errors with only `id` and the parts below it placed again; every other pose, and every loop between those, is the base solve's. */
+function errorsBelow(assembly: Assembly, base: Reading, id: string, children: ReadonlyMap<string, readonly Member[]>): number[] | null {
   const moved = memberOf(assembly, id);
   const above = moved?.parent ? base.poses.get(moved.parent) : undefined;
   if (!moved || !above) return null;
-  const poses = new Map(base.poses);
-  poses.set(id, thenPose(memberPose(moved), above));
-  const queue = [id];
-  for (let head = 0; head < queue.length; head += 1) {
-    const parent = queue[head]!;
-    const at = poses.get(parent)!;
-    for (const child of assembly.members) {
-      if (child.parent !== parent || queue.includes(child.object)) continue;
-      poses.set(child.object, thenPose(memberPose(child), at));
-      queue.push(child.object);
-    }
+  const placed = new Map([[id, thenPose(memberPose(moved), above)]]);
+  for (const [parent, at] of placed) for (const child of children.get(parent) ?? []) {
+    if (!placed.has(child.object)) placed.set(child.object, thenPose(memberPose(child), at));
   }
-  const out: number[] = [];
-  for (const closure of assembly.closures ?? []) for (const value of closureError(closure, poses)) out.push(value);
-  return out;
+  const poses = { get: (one: string) => placed.get(one) ?? base.poses.get(one) };
+  return (assembly.closures ?? []).flatMap((closure, i) => placed.has(closure.a.member) || placed.has(closure.b.member) ? closureError(closure, poses) : base.rows[i]!);
 }
 
 function errorsOf(assembly: Assembly, poseOf: PoseOf): number[] {
@@ -330,11 +327,11 @@ function jacobian(assembly: Assembly, dofs: Dof[], poseOf: PoseOf, centreOf: (id
   const reading = known ?? readingOf(assembly, poseOf);
   const base = reading.errors;
   // With no couplings a hinge or slide nudge moves one member, so only the parts below it need placing again.
-  const local = !assembly.couplings?.length;
+  const children = assembly.couplings?.length ? null : childrenOf(assembly);
   return dofs.map((dof) => {
     const nudged = applyDof(assembly, dof, STEP_EPS, centreOf);
     if (!nudged) return base.map(() => 0);
-    const next = (local && dof.kind !== "ball" ? errorsBelow(nudged, reading, dof.id) : null) ?? errorsOf(nudged, poseOf);
+    const next = (children && dof.kind !== "ball" ? errorsBelow(nudged, reading, dof.id, children) : null) ?? errorsOf(nudged, poseOf);
     return next.map((value, i) => (value - (base[i] ?? 0)) / STEP_EPS);
   });
 }
@@ -393,6 +390,8 @@ export function solveLoops(assembly: Assembly, options: LoopDriver = {}): LoopSo
 
 /** The smallest share of a driver step `walkLoops` tries before it says the loop cannot close. */
 const WALK_FLOOR = 1 / 1024;
+/** How far a reach walks its joints in one share, degrees or mm: well inside what a loop joint may move in one solve. */
+const STRIDE = 20;
 
 /**
  * Close the loops after a driver step that the plain solve could not take at once (a frame of a coarse animation, a
@@ -400,11 +399,12 @@ const WALK_FLOOR = 1 / 1024;
  * (`move` turns one joint and what a coupling carries with it), solving from the last closed pose each time. A share
  * that does not close is halved, down to `WALK_FLOOR`; the joints keep to the branch they were on, as in a drag. The
  * result is the pose at the full step when every share closed, else the failing solve just past the last closed pose.
+ * `first` is the share it begins with.
  */
-export function walkLoops(from: Assembly, drivers: readonly { id: string; delta: number }[], move: (assembly: Assembly, id: string, delta: number) => Assembly | { reason: string }, options: LoopDriver): LoopSolve {
+export function walkLoops(from: Assembly, drivers: readonly { id: string; delta: number }[], move: (assembly: Assembly, id: string, delta: number) => Assembly | { reason: string }, options: LoopDriver, first = 0.5): LoopSolve {
   let current = from;
   let done = 0;
-  let share = 0.5;
+  let share = first;
   let last: LoopSolve = { assembly: from, closed: false, gap: Infinity, cause: { gap: Infinity } };
   while (done < 1 - 1e-12) {
     const next = Math.min(1, done + share);
@@ -447,26 +447,33 @@ function solveClamped(assembly: Assembly, options: LoopDriver): LoopSolve {
     let reading = opened;
     let gap = opened.gap;
     const starts = new Map(free.map((id) => [id, jointAt(memberOf(current, id)?.joint)]));
+    /**
+     * The columns read at `current`, each with the rows it has something in: a joint moves its own loop or two, and the
+     * rest of its column is zero. A step that is turned down leaves `current` where it is, and they still hold.
+     */
+    const slopes = new Map<string, { column: number[]; rows: number[] }>();
     for (let iter = 0; iter < cap && gap > CLOSE_MM; iter += 1) {
       let dofs = free.flatMap((id) => dofsOf(current, id)).filter((dof) => !skip.has(dofKey(dof)));
       if (!dofs.length) { skip = new Set(); dofs = free.flatMap((id) => dofsOf(current, id)); }
       if (!dofs.length) break;
       const base = reading.errors;
-      const cols = jacobian(current, dofs, poseOf, centreOf, reading);
+      const unread = dofs.filter((dof) => !slopes.has(dofKey(dof)));
+      jacobian(current, unread, poseOf, centreOf, reading).forEach((column, j) => slopes.set(dofKey(unread[j]!), { column, rows: column.flatMap((value, i) => value === 0 ? [] : [i]) }));
+      const cols = dofs.map((dof) => slopes.get(dofKey(dof))!);
       const n = dofs.length;
-      const m = base.length;
       const w = n + 1;
       const aug = new Float64Array(n * w);
       for (let j = 0; j < n; j += 1) {
-        const cj = cols[j]!;
-        for (let k = 0; k < n; k += 1) {
-          const ck = cols[k]!;
+        const { column: cj, rows } = cols[j]!;
+        for (let k = j; k < n; k += 1) {
+          const ck = cols[k]!.column;
           let sum = j === k ? lambda : 0;
-          for (let i = 0; i < m; i += 1) sum += (cj[i] ?? 0) * (ck[i] ?? 0);
+          for (const i of rows) sum += cj[i]! * ck[i]!;
           aug[j * w + k] = sum;
+          aug[k * w + j] = sum;
         }
         let sum = 0;
-        for (let i = 0; i < m; i += 1) sum += (cj[i] ?? 0) * (base[i] ?? 0);
+        for (const i of rows) sum += cj[i]! * base[i]!;
         aug[j * w + n] = -sum;
       }
       const dx = solveLinear(aug, n);
@@ -493,6 +500,7 @@ function solveClamped(assembly: Assembly, options: LoopDriver): LoopSolve {
       if (moved && nextGap < gap - 1e-15 && !drifted(trial, starts)) {
         current = trial;
         reading = next;
+        slopes.clear();
         gap = nextGap;
         lambda = Math.max(lambda * 0.3, 1e-8);
         skip = clamped;
@@ -793,11 +801,27 @@ function settleOnRead(assembly: Assembly, poseOf: PoseOf): Assembly {
   return solved.closed ? solved.assembly : assembly;
 }
 
+/**
+ * The joints `held` taken from where they stand in `from` to where a reach left them in `to`, a stride at a time, with
+ * the loops closed at each. Null when there is nothing to walk: none of them moved, or a ball did.
+ */
+function walkReach(from: Assembly, to: Assembly, held: ReadonlySet<string>, options: LoopDriver): LoopSolve | null {
+  const drivers: { id: string; delta: number }[] = [];
+  for (const id of oneLead(to, [...held])) {
+    const was = memberOf(from, id)?.joint, now = memberOf(to, id)?.joint;
+    if (now?.kind === "ball" || was?.kind !== now?.kind) return null;
+    const delta = jointAt(now) - jointAt(was);
+    if (Math.abs(delta) > 1e-9) drivers.push({ id, delta });
+  }
+  if (!drivers.length) return null;
+  const move = (at: Assembly, id: string, delta: number) => (coupled(at, id) && trainMover ? trainMover(at, id, delta) : turnInAssembly(at, id, delta));
+  return walkLoops(from, drivers, move, { ...options, driven: held }, Math.min(0.5, STRIDE / Math.max(...drivers.map((row) => Math.abs(row.delta)))));
+}
+
 setClosureSettle(settleOnRead);
-setReachSettle((assembly, poseOf, driven, centreOf) => {
+setReachSettle((assembly, poseOf, driven, centreOf, from, names) => {
   const chain = new Set(driven);
-  const names = (id: string) => id;
-  const why = (solved: LoopSolve, who: ReadonlySet<string>) => ({ reason: loopSentence(assembly, [...who][0] ?? assembly.closures?.[0]?.a.member ?? "", names, solved.cause, solved.assembly) });
+  const why = (solved: LoopSolve, who: ReadonlySet<string>) => ({ reason: loopSentence(solved.assembly, [...who][0] ?? assembly.closures?.[0]?.a.member ?? "", names, solved.cause, solved.assembly) });
   const first = solveLoops(assembly, { poseOf, driven: chain, centreOf });
   if (first.closed || first.gap <= FAIL_MM) return first.assembly;
   // The chain held a joint the loop sets (the foot, still at 0) and the links could not close. Release those joints
@@ -808,12 +832,21 @@ setReachSettle((assembly, poseOf, driven, centreOf) => {
   });
   let failed = first;
   let who: ReadonlySet<string> = chain;
+  const without = (id: string) => new Set([...chain].filter((other) => other !== id));
   for (const id of blocked) {
-    const insisted = new Set([...chain].filter((other) => other !== id));
+    const insisted = without(id);
     const solved = solveLoops(assembly, { poseOf, driven: insisted, centreOf });
     if (solved.closed || solved.gap <= FAIL_MM) return solved.assembly;
     failed = solved;
     who = insisted;
+  }
+  // One solve does not find a pose far from where it starts. A drag is solved from where it began and a reach is one
+  // call however long, so the way there is walked, as a turn is, before the links are said to be at their dead point.
+  for (const held of [chain, ...blocked.map(without)]) {
+    const walked = walkReach(from, assembly, held, { poseOf, centreOf });
+    if (!walked) continue;
+    if (walked.closed) return walked.assembly;
+    if (held === chain) { failed = walked; who = chain; }
   }
   return why(failed, who);
 });

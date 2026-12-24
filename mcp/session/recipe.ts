@@ -41,7 +41,7 @@ import type { Session } from "../session.ts";
 import { nestedLimits, nestedRefusal, nestedResult, nestingRefusal, pickPluginCode, pinsOf, readPluginRun, type PluginCode } from "../../src/recipe/nested.ts";
 import type { PluginPins } from "../../src/model-tree.ts";
 import { namePackageAssembly } from "../../src/recipe/package-assembly.ts";
-import { rerunAssembliesReport } from "../../src/recipe/rerun-assembly.ts";
+import { lostLoops, lostLoopsSentence, rerunAssemblies } from "../../src/recipe/rerun-assembly.ts";
 import { SESSION_URL } from "../session-url.ts";
 import { NEXT, refuse } from "../refusals.ts";
 import { checkpointJson, checkpointSignature, CHECKPOINT_MAX_BYTES, type CheckpointEvent, type RecipeCheckpoint } from "../recipe-checkpoint.ts";
@@ -1013,6 +1013,10 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   const repositioned = new Set<string>();
   /** --- API 1.16. Each new part's id and the old handle it took: what the assemblies the run built name. */
   const handed = new Map<string, string>();
+  // The loops as they stood, before a part that is taken off the plate takes its own along, and what their parts are
+  // called. The new run's own, still under its new ids, are not among them.
+  const loopsBefore = replacing ? this.liveAssemblies().flatMap((row) => row.closures ?? []).filter((row) => !created.includes(row.a.member) && !created.includes(row.b.member)) : [];
+  const namesBefore = new Map(loopsBefore.flatMap((row) => [row.a.member, row.b.member]).map((id) => [id, this.find(id)?.name ?? id]));
   if (replacing) {
     const old = replacing.stored.objects.filter((id) => !created.includes(id) && this.find(id));
     const used = new Set<string>();
@@ -1044,12 +1048,9 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   }
   // --- API 1.16. The assemblies the new run built take the place of the old run's, under the old handles, with their
   // joints and couplings (src/recipe/rerun-assembly.ts).
-  const loopWarnings: string[] = [];
-  if (handed.size) {
-    const carried = rerunAssembliesReport(this.assemblies, handed);
-    this.assemblies = carried.assemblies;
-    for (const row of carried.dropped) loopWarnings.push(`The rerun dropped the loop ${row}: a part it names is no longer on the assembly.`);
-  }
+  if (handed.size) this.assemblies = rerunAssemblies(this.assemblies, handed);
+  const lost = lostLoopsSentence(lostLoops(loopsBefore, this.liveAssemblies(), new Set(replacing?.stored.objects)), (id) => namesBefore.get(id) ?? id);
+  const loopWarnings = lost ? [`${lost} Close ${/ \d+ loops /.test(lost) ? "them" : "it"} in the recipe (s.close_loop), or again with model_place {loop}.`] : [];
   // A replaced part can have a new assembled pose. Refresh its stored parent offset (and its children's offsets)
   // after all replacements, so a later solve does not put it back at the previous recipe's pose.
   if (repositioned.size) {

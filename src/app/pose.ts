@@ -1255,7 +1255,7 @@ function reach(event: ReachEvent): boolean | void {
     return { result: { ...kept, assembly: gated.assembly }, ...(gated.stopped ? { stopped: gated.stopped } : {}), lines: gated.lines };
   };
   if (plants.length === 0) {
-    const answer = sprung(begun.assembly, begun.poses, (to) => solvePose(begun.assembly, (id) => begun.poses.get(id), begun.object, begun.at, to, (id) => begun.centres.get(id)));
+    const answer = sprung(begun.assembly, begun.poses, (to) => solvePose(begun.assembly, (id) => begun.poses.get(id), begun.object, begun.at, to, (id) => begun.centres.get(id), undefined, loopNames));
     if ("reason" in answer) { message = answer.reason; return; }
     const result = answer.result;
     reachDistance = result.distance;

@@ -1196,7 +1196,7 @@ export function solvePlanted(
   frame?: FrameOptions,
 ): PlantedReach | ReachResult | { reason: string } {
   if (frame) return solveFrame(original, poseOf, object, at, target, plants, centreOf, names, frame);
-  if (plants.length === 0) return solvePose(original, poseOf, object, at, target, centreOf);
+  if (plants.length === 0) return solvePose(original, poseOf, object, at, target, centreOf, undefined, names);
   if (!at.every(Number.isFinite) || !target.every(Number.isFinite) || plants.some((plant) => !plant.at.every(Number.isFinite) || !plant.world.every(Number.isFinite))) return { reason: "Reach needs finite points." };
   if (plants.some((plant) => !memberOf(original, plant.member)) || !memberOf(original, object)) return { reason: "A plant is in the same assembly as the drag." };
   const root = original.members.find((member) => member.parent === null);

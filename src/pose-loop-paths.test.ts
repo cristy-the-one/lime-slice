@@ -10,6 +10,7 @@ import { IDENTITY_POSE, relativePose, type Affine } from "./model-space.ts";
 import { placeEdit, type AssemblyPart } from "./assembly-edit.ts";
 import { declareCoupling } from "./gear-train.ts";
 import { closureGapMm } from "./pose-loops.ts";
+import { solvePose } from "./pose.ts";
 import { sampleAnimation, type AnimationPart } from "./pose-anim.ts";
 
 let failed = 0;
@@ -203,6 +204,85 @@ check("the fixture builds closed", closureGapMm(leg, poseOf) <= 1e-9, closureGap
     check("model_place of the thigh closes the loops", false, placed.reason);
     check("the free shin stays when the thigh is placed", false, placed.reason);
   }
+}
+
+// Found 2026-12-24 on 8.11.0. A crank turned through its handle: a rod hinged on the shaft is pinned to a wing hinged
+// on the frame, and the handle is fixed on the shaft. One reach past 30 to 40 degrees was refused as a dead point,
+// where the same angle given to the shaft closed. In the window every moment of a drag is solved from where it began, so
+// a push stopped there too. In an animation, a reach on the handle was refused for having no joint of its own.
+{
+  const fixed = (object: string, parent: string | null): Member => ({ object, parent, offset: [0, 0, 0], turn: [0, 0, 0] });
+  const pinned = (object: string, parent: string, pivot: [number, number, number]): Member => ({ ...fixed(object, parent), joint: { kind: "hinge", pivot, axis: Y, angle: 0 } });
+  /** Crank 10, rod `rod`, wing 30, the wing's pivot 60 from the shaft: with a rod of 60 the shaft turns all the way round. */
+  const linkage = (rod: number): Assembly => {
+    const t = (rod * rod - 30 * 30 + 50 * 50) / 100, h = Math.sqrt(rod * rod - t * t);
+    const meet: [number, number, number] = [10 + t, 0, h];
+    return {
+      id: "crank", name: "Crank", members: [fixed("m0", null), pinned("m1", "m0", [0, 0, 0]), fixed("m2", "m1"), pinned("m3", "m1", [10, 0, 0]), pinned("m4", "m0", [60, 0, 0])],
+      closures: [{ id: "loop_1", kind: "pin", a: { member: "m3", at: meet }, b: { member: "m4", at: meet } }],
+    };
+  };
+  const named: Record<string, string> = { m0: "Frame", m1: "Shaft", m2: "Handle", m3: "Rod", m4: "Wing" };
+  const grab: [number, number, number] = [0, -8, 25];
+  const around = (deg: number): [number, number, number] => [25 * Math.sin(deg * Math.PI / 180), -8, 25 * Math.cos(deg * Math.PI / 180)];
+  const place = (assembly: Assembly, id: string, input: Record<string, unknown>) => {
+    const posed = worldOf(assembly);
+    const parts = posed.parts.map((row) => ({ ...row, name: named[row.id]! }));
+    return placeEdit({ assemblies: posed.assemblies, parts, params: {}, box: () => null, centre: () => undefined }, parts.find((row) => row.id === id)!, { object: id, ...input });
+  };
+  const turnOf = (a: number, b: number) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+  const crank = linkage(60);
+  const missed: string[] = [];
+  for (let deg = 10; deg < 360; deg += 10) {
+    const reached = place(crank, "m2", { reach: { at: grab, to: around(deg) } });
+    const turned = place(crank, "m1", { angle: deg });
+    if (!reached.ok || !turned.ok) { missed.push(`${deg}: ${!reached.ok ? reached.reason : !turned.ok ? turned.reason : ""}`); continue; }
+    const one = reached.assemblies![0]!, other = turned.assemblies![0]!;
+    const same = turnOf(ang(one, "m1"), deg) < 0.2 && ["m3", "m4"].every((id) => turnOf(ang(one, id), ang(other, id)) < 0.2);
+    if (reached.reply.reached !== true || closureGapMm(one, poseOf) > 1e-4 || !same) missed.push(`${deg}: gap ${closureGapMm(one, poseOf).toExponential(2)} shaft ${ang(one, "m1").toFixed(2)} wing ${ang(one, "m4").toFixed(2)} for ${ang(other, "m4").toFixed(2)}`);
+  }
+  check("one reach takes the handle anywhere round the turn, to the pose the shaft's own angle gives", missed.length === 0, missed.join(" | "));
+  const drag = solvePose(crank, poseOf, "m2", grab, around(120));
+  check("a drag in the window goes on past 40 degrees from where it began", !("reason" in drag) && drag.reached && closureGapMm(drag.assembly, poseOf) <= 1e-4, "reason" in drag ? drag.reason : String(drag.distance));
+
+  // A rod too short to let the shaft round: past 55.8 degrees there is no pose, and the refusal says that, by name.
+  const short = linkage(25);
+  const near = place(short, "m2", { reach: { at: grab, to: around(50) } });
+  check("a short rod lets the handle go as far as the linkage does", near.ok && near.reply.reached === true, near.ok ? "" : near.reason);
+  const past = place(short, "m2", { reach: { at: grab, to: around(100) } });
+  const said = past.ok ? "it was accepted" : past.reason;
+  const stopAt = Number(/cannot close past (-?[\d.]+)°/.exec(said)?.[1]);
+  check("a reach past a real dead point names the parts and where it is", !past.ok && /between Rod and Wing/.test(said) && Math.abs(stopAt - 55.8) < 0.3, said);
+
+  // The same linkage behind a gear: the handle sits on a pinion that turns the shaft at -1:2, so both go together.
+  const pinion: Assembly = { ...crank, members: [...crank.members.map((row) => row.object === "m2" ? { ...row, parent: "m5" } : row), { ...pinned("m5", "m0", [0, 0, 0]) }] };
+  const geared = declareCoupling(pinion, solveAssembly(pinion, poseOf).poses, { driver: "m5", driven: "m1", kind: "ratio", ratio: -0.5 }, (id) => named[id] ?? id);
+  check("the pinion couples to the shaft", !("reason" in geared), "reason" in geared ? geared.reason : "");
+  if (!("reason" in geared)) {
+    const wrong: string[] = [];
+    for (const deg of [30, 90, 120, 170, -90, -170]) {
+      const pulled = solvePose(geared, poseOf, "m2", grab, around(deg));
+      if ("reason" in pulled) { wrong.push(`${deg}: ${pulled.reason}`); continue; }
+      const shaft = ang(pulled.assembly, "m1");
+      if (!pulled.reached || closureGapMm(pulled.assembly, poseOf) > 1e-4 || turnOf(ang(pulled.assembly, "m5"), deg) > 0.2 || Math.abs(shaft + deg / 2) > 0.2) wrong.push(`${deg}: pinion ${ang(pulled.assembly, "m5").toFixed(2)} shaft ${shaft.toFixed(2)}`);
+    }
+    check("one reach turns a geared shaft with a loop on it, and the gear keeps its ratio", wrong.length === 0, wrong.join(" | "));
+  }
+
+  // The handle dragged in an animation: once round in quarter turns, at a coarse and a usual frame rate.
+  const parts: AnimationPart[] = crank.members.map((member) => ({ object: member.object, name: named[member.object]! }));
+  for (const fps of [6, 24]) {
+    const keys = [0, 45, 90, 135, 180, 225, 270, 315, 360].map((deg, k) => ({ t: k * 0.25, set: { Handle: { reach: { at: grab, to: around(deg) } } } }));
+    const played = sampleAnimation({ fps, keys }, crank, poseOf, parts);
+    if ("issues" in played) { check(`the handle turns the shaft in an animation at ${fps} fps`, false, played.issues.map((issue) => issue.reason).join(" | ")); continue; }
+    const worst = Math.max(...played.frames.map((frame) => closureGapMm(frame.assembly, poseOf)));
+    const half = played.frames.find((frame) => Math.abs(frame.time - 1) < 1e-9)?.assembly;
+    check(`the handle turns the shaft in an animation at ${fps} fps`, worst <= 0.01 && half !== undefined && turnOf(ang(half, "m1"), 180) < 0.5 && played.keys.every((key) => key.reached !== false), `gap ${worst} shaft ${half ? ang(half, "m1").toFixed(2) : "no frame"} ${JSON.stringify(played.keys.map((key) => key.distanceMm))}`);
+  }
+  const still = sampleAnimation({ fps: 6, keys: [{ t: 0, set: { Frame: { reach: { at: [0, 0, 0], to: [5, 0, 0] } } } }] }, crank, poseOf, parts);
+  check("a part no joint carries still cannot be reached with", "issues" in still && still.issues.length > 0);
+  const angle = sampleAnimation({ fps: 6, keys: [{ t: 0, set: { Handle: 30 } }] }, crank, poseOf, parts);
+  check("a fixed part still takes no angle", "issues" in angle && /no movable joint/.test(angle.issues[0]!.reason), "issues" in angle ? angle.issues[0]!.reason : "accepted");
 }
 
 if (failed) {

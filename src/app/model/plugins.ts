@@ -29,7 +29,7 @@ import type { PluginStamp } from "../../model-tree";
 import type { StampedRun } from "../../plugin-step";
 import { laterSteps, type RecipeRunner } from "../../recipe/rebuild";
 import { runPluginFresh, type KeptPart } from "../../recipe/apply";
-import { rerunSet } from "../../recipe/rerun-assembly";
+import { lostLoops, lostLoopsSentence, rerunSet } from "../../recipe/rerun-assembly";
 import { liveAssemblies, replaceRunAssemblies, syncAssemblyView } from "../assemblies";
 import { applySelectedToState } from "../plate-sync";
 import { place } from "../files";
@@ -355,6 +355,8 @@ async function rebuildSet(at: Opened, ids: string[], run: StampedRun & { stamp: 
     solids.push(parsed);
   }
   const open = ids.indexOf(at.objectId);
+  const plateName = (id: string) => state.plate.objects.find((obj) => obj.id === id)?.name ?? id;
+  const lost = lostLoopsSentence(lostLoops(liveAssemblies().flatMap((row) => row.closures ?? []), matched.assemblies, new Set(ids)), plateName);
   swapMadeSet(at, ids, made, solids, matched.assemblies);
   // The project keeps the code that ran, as a rebuild of one part does.
   if (code.swap) session.plugins = { ...(session.plugins ?? {}), [code.swap.sha256]: code.swap.file.text };
@@ -366,7 +368,7 @@ async function rebuildSet(at: Opened, ids: string[], run: StampedRun & { stamp: 
   const assembled = matched.assemblies.filter((row) => row.members.some((member) => ids.includes(member.object)));
   const kept = assembled.length ? ` ${partNames(assembled.map((row) => row.name))} keeps its parts${assembled.some((row) => row.couplings?.length) ? ", hinged and coupled" : ""}.` : "";
   const notes = result.notes.filter((note) => !/^line \d+: /.test(note)).map((note) => ` ${sentence(note)}`).join("");
-  present(solids[open]!, `Rebuilt “${title}”${code.swap ? ` with v${code.swap.file.version} from your library` : ""}${code.said ? ` with ${code.said}` : ""}: its ${ids.length} parts (${partNames(ids.map((id) => state.plate.objects.find((obj) => obj.id === id)?.name ?? id))}) under the same handles, which one Undo takes back.${kept} ${about(solids[open]!)}${notes}${code.swap?.note ? ` ${code.swap.note}` : ""}`);
+  present(solids[open]!, `Rebuilt “${title}”${code.swap ? ` with v${code.swap.file.version} from your library` : ""}${code.said ? ` with ${code.said}` : ""}: its ${ids.length} parts (${partNames(ids.map(plateName))}) under the same handles, which one Undo takes back.${kept}${lost ? ` ${lost}` : ""} ${about(solids[open]!)}${notes}${code.swap?.note ? ` ${code.swap.note}` : ""}`);
   noteParametersBuilt();
   syncAssemblyView();
   const head = rowKey([], made[open]!.ids[0]!);
