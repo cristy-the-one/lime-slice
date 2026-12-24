@@ -5,6 +5,17 @@
  * client matches `code`. A code is documented here and in docs/mcp-server.md (a test keeps the two in step).
  */
 
+/** What the kernel tells a person at the window to do with a key, as the step that does it for a caller without one. */
+const KEY_ADVICE: readonly (readonly [string, string])[] = [
+  ["Push or pull adds material instead: hold Alt.", "faceExtrude {face, distance} adds or cuts straight material instead."],
+  ["or hold Alt to add or cut straight material.", "or add or cut straight material with faceExtrude {face, distance}."],
+];
+
+/** A refusal's sentence for an MCP caller, who has no Alt key to hold. */
+export function callersReason(reason: string): string {
+  return KEY_ADVICE.reduce((text, [key, step]) => text.replace(key, step), reason);
+}
+
 export const REFUSAL_CODES = {
   "no-object": "The handle names no object on the plate.",
   "no-mesh": "The plate has no mesh or part to act on yet.",
