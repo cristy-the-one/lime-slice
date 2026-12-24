@@ -1335,7 +1335,7 @@ async function treeCall(this: Session, body: Record<string, unknown>, label = "e
   // A profiled recipe run asks the bridge for its own kernel timing (mesh-end.ts); any other call is sent as it was.
   const tap = this.kernelTap;
   // A recipe's step that was built before with the same history is handed back (docs/plan-build-wins.md, W1).
-  const asked = this.recipeDepth > 0 ? { ...body, reuse: true } : body;
+  const asked = this.recipeDepth > 0 ? { reuse: true, ...body } : body;
   const sent = tap ? JSON.stringify({ timing: true, ...asked }) : JSON.stringify(asked);
   const started = tap ? performance.now() : 0;
   const text = await this.withBudget(kind, () => this.engine.modelTree(sent), undefined, budgetMs);
