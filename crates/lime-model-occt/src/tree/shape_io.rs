@@ -208,7 +208,7 @@ impl Shape {
             .zip(
                 out[..made]
                     .iter()
-                    .filter_map(|solid| NonNull::new(*solid).map(Shape)),
+                    .filter_map(|solid| NonNull::new(*solid).map(Shape::own)),
             )
             .collect())
     }

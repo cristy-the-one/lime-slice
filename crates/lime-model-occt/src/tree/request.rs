@@ -35,6 +35,11 @@ pub(super) enum Request {
         tolerance_mm: Option<f64>,
     },
     Capabilities,
+    /// What the store keeps of the steps recipes built (`kept.rs`): how many, about how many bytes, and since the last
+    /// `forgetSteps` how many were handed back and how many built.
+    KeptSteps,
+    /// Lets go of all of them. Sent when another project opens.
+    ForgetSteps,
     /// Stateless: a split to print's fit coupon, the plate and its pins each as a STEP file, which the app adds as it adds
     /// any STEP file. Owns no history.
     FitCoupon {

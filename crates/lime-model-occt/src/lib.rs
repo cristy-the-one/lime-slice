@@ -169,6 +169,12 @@ pub fn set_tree_limits(shapes: usize, replies: usize) {
     }
 }
 
+/// Whether a tree call with `"reuse": true` is handed a step built before with the same history. `On` unless
+/// `LIME_KEPT_STEPS` says `off` or `verify`. For tests and measurements: `Verify` builds each such step again and says in
+/// `keptSteps` where the two differ.
+#[cfg(lime_occt)]
+pub use tree::{set_kept_mode, KeptMode};
+
 /// The linked Open CASCADE `version`, and kernel work since the library loaded: `builds`
 /// (booleans, cuts, blends, splits), `volumes` (volume integrations), `tessellations` (replies
 /// built rather than reused), `meshes` (shapes meshed), `fullMeshes` (of those, meshed whole

@@ -13,13 +13,15 @@ use super::{
     ROOT,
 };
 use super::build::{build, ToolSolid};
+use super::kept::{step_trail, Trail};
 use super::ops::Op;
 use super::outcome::Failure;
 use super::resolve::{resolve, Steps};
 use super::shape::Shape;
 
 impl Doc {
-    pub(super) fn new(root: Shape, used: u64) -> Doc {
+    /// `trail` is what the root was made from, when a step on it may be handed back later (`kept.rs`).
+    pub(super) fn new(root: Shape, trail: Option<Trail>, used: u64) -> Doc {
         let fingerprint = root.fingerprint();
         let mut nodes = HashMap::new();
         nodes.insert(
@@ -37,6 +39,7 @@ impl Doc {
                 face_owners: Vec::new(),
                 seeded: false,
                 repaired: false,
+                trail,
                 depth: 0,
                 used,
             },
@@ -58,7 +61,9 @@ impl Doc {
 
     pub(super) fn insert(&mut self, id: NodeId, parent: NodeId, op: Op) -> Result<&mut Node, Failure> {
         root_placement(parent, &op).map_err(Failure::Message)?;
-        let depth = self.node(parent)?.depth + 1;
+        let above = self.node(parent)?;
+        let depth = above.depth + 1;
+        let trail = above.trail.and_then(|above| step_trail(&above, id, &op, None));
         let node = self.nodes.entry(id).or_insert_with(|| Node {
             parent: Some(parent),
             op: Some(op),
@@ -72,6 +77,7 @@ impl Doc {
             face_owners: Vec::new(),
             seeded: false,
             repaired: false,
+            trail,
             depth,
             used: 0,
         });
@@ -249,7 +255,10 @@ impl Doc {
                 }
             }
             *clock += 1;
+            // Built again from the solid above as that now stands, which is not always the one it was first built from.
+            let trail = self.nodes[&parent].trail.and_then(|above| step_trail(&above, step, &op, None));
             let node = self.nodes.get_mut(&step).expect("step is in the tree");
+            node.trail = trail;
             node.fingerprint = Some(got);
             node.repaired = repaired;
             node.op = Some(built.op);

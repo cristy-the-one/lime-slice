@@ -47,7 +47,7 @@ import { keepSolid } from "./apply";
 import { commitModel, meshOf } from "./commit";
 import { addPiece } from "./create";
 import { treeOf } from "./edges";
-import { dropInEngine, mm, post, treeCall } from "./engine";
+import { dropInEngine, mm, pluginEngine, post } from "./engine";
 import { setBrep } from "./export";
 import { showModel } from "./lifecycle";
 import { noteParametersBuilt } from "./parameters";
@@ -188,7 +188,7 @@ export async function rebuildPluginRow(row: RowKey, changes: Record<string, Plug
       params: runValues,
       context: { bedMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], nozzleMm: state.profile.nozzleDiameter ?? stamp.context.nozzleMm },
       recipes,
-      engine: { tree: (key, node, request) => treeCall(key, node, request), open: (request) => post(request) },
+      engine: pluginEngine,
       env: recipeEnv(at.objectId, madeIt, stamp.sha256),
       runId: freshRunId(),
       plugins: appPluginSources(),
@@ -316,7 +316,7 @@ async function rebuildSet(at: Opened, ids: string[], run: StampedRun & { stamp: 
       params: code.params,
       context: { bedMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], nozzleMm: state.profile.nozzleDiameter ?? stamp.context.nozzleMm },
       recipes: code.recipes,
-      engine: { tree: (key, node, request) => treeCall(key, node, request), open: (request) => post(request) },
+      engine: pluginEngine,
       env: recipeEnv("", false, stamp.sha256),
       runId: freshRunId(),
       plugins: appPluginSources(),

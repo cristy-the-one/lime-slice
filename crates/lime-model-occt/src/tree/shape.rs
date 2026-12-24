@@ -3,6 +3,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use super::Fingerprint;
 use super::ffi::{
@@ -33,8 +34,18 @@ use super::ffi::{
 #[cfg(lime_occt_test_hooks)]
 use super::request::{EvalNurbsCurve, EvalNurbsSurface};
 
-/// One solid owned by the kernel. Freed when dropped.
-pub(super) struct Shape(pub(super) NonNull<RawShape>);
+/// One solid owned by the kernel, freed when the last holder drops it. A step and the kept copy of it (`kept.rs`) hold the
+/// same one: once built, a solid changes only in what it remembers of itself (its mesh, measures and volume).
+#[derive(Clone)]
+pub(super) struct Shape(pub(super) Arc<Owned>);
+
+pub(super) struct Owned(NonNull<RawShape>);
+
+impl Owned {
+    pub(super) fn as_ptr(&self) -> *mut RawShape {
+        self.0.as_ptr()
+    }
+}
 
 /// One tessellation owned by the kernel, while its reply is written.
 pub(super) struct Mesh(pub(super) NonNull<RawMesh>);
@@ -80,10 +91,11 @@ impl Drop for SurfaceInspect {
     }
 }
 
-// The store lock serialises every use, and a shape is never shared between nodes.
-unsafe impl Send for Shape {}
+// The store lock serialises every use, also of a solid two steps share.
+unsafe impl Send for Owned {}
+unsafe impl Sync for Owned {}
 
-impl Drop for Shape {
+impl Drop for Owned {
     fn drop(&mut self) {
         unsafe { lime_tree_free(self.0.as_ptr()) };
     }
@@ -105,6 +117,10 @@ pub(super) fn c_path(path: &std::path::Path) -> Result<CString, String> {
 
 
 impl Shape {
+    pub(super) fn own(raw: NonNull<RawShape>) -> Shape {
+        Shape(Arc::new(Owned(raw)))
+    }
+
     pub(super) fn raw(&self) -> *const RawShape {
         self.0.as_ptr()
     }
@@ -114,7 +130,7 @@ impl Shape {
         let shape = run(&mut error);
         let message = take_text(error);
         match NonNull::new(shape) {
-            Some(shape) => Ok(Shape(shape)),
+            Some(shape) => Ok(Shape::own(shape)),
             None => Err(message.unwrap_or_else(|| "Open CASCADE failed".into())),
         }
     }
@@ -140,7 +156,7 @@ impl Shape {
         let made = usize::try_from(made).map_err(|_| more.to_string())?;
         Ok(out[..made]
             .iter()
-            .filter_map(|piece| NonNull::new(*piece).map(Shape))
+            .filter_map(|piece| NonNull::new(*piece).map(Shape::own))
             .collect())
     }
 

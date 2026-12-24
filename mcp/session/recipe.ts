@@ -785,7 +785,11 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   const plateBefore = nested ? null : this.capture(`Recipe ${name}`);
   if (!nested) this.recipeRemembered = false;
   this.recipeDepth += 1;
-  if (!nested) this.kernelTap = tap;
+  if (!nested) {
+    this.kernelTap = tap;
+    // A run started over one by one goes on counting: it is handed what its first pass built.
+    if (!replaying) this.recipeSteps = { asked: 0, reused: 0 };
+  }
   if (!nested) deadline = Date.now() + limits.timeoutS * 1000;
   let out;
   try {
@@ -882,6 +886,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     .filter(row => !(optional && row.tool === "footprint" && row.reason === FOOTPRINT_NONE))
     .map((row) => ({ ...row, ...locate(map, row.line) }));
   const totalCallsMs = [...timings.values()].reduce((sum, row) => sum + row.ms, 0);
+  // What the modeler keeps of the steps recipes built, and where a step built again was not the same (LIME_KEPT_STEPS=verify).
+  const kept = input.profile === true && tap && !nested ? await this.ask(this.engine.modelTree(JSON.stringify({ call: "keptSteps" }))).then((text) => JSON.parse(text) as Record<string, unknown>, () => null) : null;
   const profile = input.profile === true && tap ? {
     // The program that ran: lust's optimised build (zig cc, mcp/recipe-opt.ts) or tinycc's.
     ...(built.compiler ? { build: built.compiler } : {}),
@@ -890,6 +896,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
     // Where the run's time went, in parts that add up to runMs, and the kernel's own counters (mesh-end.ts).
     split: splitOf(out.ms, totalCallsMs, tap.all),
     ...(kernelRow(tap.all) ? { kernel: kernelRow(tap.all) } : {}),
+    ...(kept && kept.error === undefined ? { kept } : {}),
     ...(finish ? { meshAtEnd: { ms: Math.round(finish.ms * 10) / 10, ...(kernelRow(finish.sink) ?? {}) } } : {}),
     lines: [...timings.values()].sort((a, b) => b.ms - a.ms).map(({ sink, ...row }) => {
       const kernel = kernelRow(sink);
@@ -904,7 +911,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   const sourced = anyProvenance(paramList);
   const guessed = sourced ? estimatedSentence(paramList) : null;
   if (guessed) notes.push(guessed);
-  const report = { calls: out.calls, ...(sourced ? { params: paramList } : {}), ...queueSummary(queue.report, (line) => locate(map, line).line, out.ms), ...(replayedAt !== undefined ? { replayed: { line: replayedAt } } : {}), ...(checkpoint ? { resumed: true, replayedCalls: replay } : {}), ...(!out.ok && savedCheckpoint ? { checkpoint: { name, objects: savedCheckpoint.objects.map((row) => row.id), resume: { name } } } : {}), ...(profile ? { profile } : {}), ...(refused.length ? { refused } : {}), ...(usedIngredients.length ? { ingredients: usedIngredients.map((row) => `${row.id} v${row.version}`) } : {}), ...(notes.length ? { notes } : {}), ...(warnings.length ? { warnings } : {}), ...(mode === "dry" && handEdits.length ? { handEdits } : {}), ...(out.lateParams?.length ? { lateParams: out.lateParams } : {}), ...(diagnostics.length ? { diagnostics } : {}), ...fixed, buildMs: built.ms, runMs: out.ms, ...(plugin ? { plugin: { id: plugin.id, version: plugin.version } } : {}) };
+  const { reused, asked } = this.recipeSteps;
+  const report = { calls: out.calls, ...(reused > 0 ? { reused: { steps: reused, of: asked } } : {}), ...(sourced ? { params: paramList } : {}), ...queueSummary(queue.report, (line) => locate(map, line).line, out.ms), ...(replayedAt !== undefined ? { replayed: { line: replayedAt } } : {}), ...(checkpoint ? { resumed: true, replayedCalls: replay } : {}), ...(!out.ok && savedCheckpoint ? { checkpoint: { name, objects: savedCheckpoint.objects.map((row) => row.id), resume: { name } } } : {}), ...(profile ? { profile } : {}), ...(refused.length ? { refused } : {}), ...(usedIngredients.length ? { ingredients: usedIngredients.map((row) => `${row.id} v${row.version}`) } : {}), ...(notes.length ? { notes } : {}), ...(warnings.length ? { warnings } : {}), ...(mode === "dry" && handEdits.length ? { handEdits } : {}), ...(out.lateParams?.length ? { lateParams: out.lateParams } : {}), ...(diagnostics.length ? { diagnostics } : {}), ...fixed, buildMs: built.ms, runMs: out.ms, ...(plugin ? { plugin: { id: plugin.id, version: plugin.version } } : {}) };
   // --- I23. What the parts measured when a partial run stopped, before it is taken back.
   if (out.halted) {
     const sofar = Object.fromEntries([...created, ...touched.keys()].flatMap((id) => {

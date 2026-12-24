@@ -13,6 +13,7 @@ use super::{
     stamp_faces,
     transition_find,
     Doc,
+    Fingerprint,
     NodeId,
     LITE_FORMAT,
     Probed,
@@ -21,6 +22,7 @@ use super::{
 };
 use super::build::{build, BuildFail, Built};
 use super::group::{GroupBudget, NewGroup};
+use super::kept::{as_asked, taken_trail, KeptMode, KeptProbe, KeptStep, Trail};
 use super::ops::Op;
 use super::outcome::{Answer, BinObject, Failure, Part};
 use super::partition::{
@@ -35,6 +37,24 @@ use super::partition::{
 use super::resolve::resolve;
 use super::same::{same_build, same_request};
 use super::shape::Shape;
+
+/// `head` without its closing brace.
+fn probe_answer(mut head: String, preview: Option<Arc<BinObject>>) -> Answer {
+    match preview {
+        Some(body) => Answer::Fields { head, fields: vec![("preview", Part::Object(body, Vec::new()))] },
+        None => {
+            head.push('}');
+            Answer::Plain(head)
+        }
+    }
+}
+
+/// The answer of a step that asked for no mesh.
+fn lite_body(id: NodeId, fingerprint: &Fingerprint) -> Arc<BinObject> {
+    Arc::new(BinObject::plain(
+        json!({ "id": id, "format": LITE_FORMAT, "fingerprint": fingerprint }).to_string(),
+    ))
+}
 
 impl Store {
     pub(super) fn apply(
@@ -90,6 +110,18 @@ impl Store {
         }
         root_placement(parent, &op).map_err(Failure::Message)?;
         self.join_refusal(&key, &op)?;
+        // A recipe's step that starts no tree of its own may have been built before (`kept.rs`).
+        let trail = if other_key.is_none() && piece_keys.is_empty() && pins_key.is_none() {
+            self.trail_for(&key, parent, id, &op)
+        } else {
+            None
+        };
+        if let Some(trail) = trail {
+            doc_in(&mut self.docs, &key)?.broken_above(parent)?;
+            if let Some(answer) = self.apply_kept(&key, parent, id, &op, &trail, chord, mesh)? {
+                return Ok(answer);
+            }
+        }
         let replayed = self.ensure(&key, parent)?;
         let steps = self.step_edges(&key, parent, &op)?;
         let (op, reused) = {
@@ -109,6 +141,7 @@ impl Store {
                 _ => (op, None),
             }
         };
+        let probed = reused.is_some();
         let mut built = match reused {
             // The op stored is the one applied: a join's `keepTool` and its tool's name build nothing. A split to
             // print's is the one its build stored, with only the connectors that built.
@@ -134,9 +167,15 @@ impl Store {
         node.pieces = piece_keys.clone();
         node.pins = pins_key.clone().filter(|_| built.pins.is_some());
         node.used = self.clock;
+        if trail.is_some() {
+            node.trail = trail;
+        }
         doc.current = id;
         // --- A10.
         stamp_faces(doc, id);
+        if let Some(trail) = trail {
+            self.keep_step(trail, &key, id, built.report.clone(), probed);
+        }
         // A recipe that meshes once at its end asks for no mesh here: the answer names the step and its fingerprint, and a
         // `goto` of the step meshes it (the same reply a mesh here would have been). The part's box is not measured: from
         // the geometry it costs about as much as the mesh it saves, so the caller keeps the box it has and grows it.
@@ -144,13 +183,7 @@ impl Store {
         // The other piece is sent only to start its own tree. A split replayed without `otherKey`
         // drops it unseen.
         let rendered = if lite {
-            Ok((
-                Arc::new(BinObject::plain(
-                    json!({ "id": id, "format": LITE_FORMAT, "fingerprint": fingerprint }).to_string(),
-                )),
-                None,
-                Vec::new(),
-            ))
+            Ok((lite_body(id, &fingerprint), None, Vec::new()))
         } else {
             self.reply(&key, id, chord).and_then(|body| {
             let other = match (built.other.as_mut(), &other_key) {
@@ -184,7 +217,7 @@ impl Store {
             // --- A10. The split piece starts its own tree, so every face it keeps belongs to that root.
             let owners = vec![ROOT; piece.fingerprint().faces.max(0) as usize];
             self.docs
-                .insert(other_key.clone(), Doc::new(piece, self.clock));
+                .insert(other_key.clone(), Doc::new(piece, None, self.clock));
             other.push_field("stepFaces", &json!(owners).to_string());
             let other = Arc::new(other);
             self.remember(&other_key, ROOT, chord, false, Arc::clone(&other));
@@ -210,6 +243,98 @@ impl Store {
         Ok(Answer::Held { key, body, fields })
     }
 
+    /// The step built before with this trail, kept as node `id`: the answer an apply gives, with `reused`.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_kept(
+        &mut self,
+        key: &str,
+        parent: NodeId,
+        id: NodeId,
+        op: &Op,
+        trail: &Trail,
+        chord: f64,
+        mesh: bool,
+    ) -> Result<Option<Answer>, Failure> {
+        if self.kept.mode != KeptMode::On {
+            return Ok(None);
+        }
+        let Some(step) = self.kept.step(trail) else {
+            return Ok(None);
+        };
+        let Some(stored) = step.op.clone().map(|stored| as_asked(stored, op)) else {
+            return Ok(None);
+        };
+        let (shape, owners, report) = (step.shape.clone(), step.owners.clone(), step.report.clone());
+        self.kept.reused += 1;
+        self.clock += 1;
+        let used = self.clock;
+        let fingerprint = shape.fingerprint();
+        let doc = doc_in(&mut self.docs, key)?;
+        doc.probe = None;
+        let previous = doc.current;
+        let node = doc.insert(id, parent, stored.clone())?;
+        node.fingerprint = Some(fingerprint);
+        node.shape = Some(shape);
+        node.face_owners = owners;
+        node.trail = Some(*trail);
+        node.used = used;
+        doc.current = id;
+        let body = if mesh {
+            match self.reply(key, id, chord) {
+                Ok(body) => body,
+                Err(failure) => {
+                    if let Some(doc) = self.docs.get_mut(key) {
+                        doc.nodes.remove(&id);
+                        doc.current = previous;
+                    }
+                    return Err(failure);
+                }
+            }
+        } else {
+            lite_body(id, &fingerprint)
+        };
+        let mut fields = vec![
+            ("op", Part::Json(json!(stored).to_string())),
+            ("replayed", Part::Json("0".into())),
+        ];
+        if let Some((name, value)) = &report {
+            fields.push((name, Part::Json(value.to_string())));
+        }
+        fields.push(("reused", Part::Json("true".into())));
+        Ok(Some(Answer::Held { key: key.to_string(), body, fields }))
+    }
+
+    /// Keeps node `id`, just built, under its trail. When one is kept already (`Verify`), the two are compared. The solid
+    /// of a step taken from its own probe (`probed`) is counted there.
+    fn keep_step(&mut self, trail: Trail, key: &str, id: NodeId, report: Option<(&'static str, Value)>, probed: bool) {
+        let Some(node) = self.docs.get(key).and_then(|doc| doc.nodes.get(&id)) else {
+            return;
+        };
+        let (Some(op), Some(shape)) = (node.op.clone(), node.shape.clone()) else {
+            return;
+        };
+        self.kept.built += 1;
+        let print = self.kept.print(&shape);
+        let Some(before) = self.kept.step(&trail) else {
+            let owners = node.face_owners.clone();
+            let step = KeptStep::new(Some(op), shape, owners, report).printed(print);
+            self.kept.put(trail, if probed { step.taken() } else { step });
+            return;
+        };
+        let what = if before.owners != node.face_owners {
+            Some("the steps its faces belong to".to_string())
+        } else if before.report != report {
+            Some("what it reported".to_string())
+        } else if !matches!(op, Op::Join { .. }) && before.op.as_ref() != Some(&op) {
+            Some("the op as stored".to_string())
+        } else {
+            before.print.as_ref().zip(print).and_then(|(before, again)| before.differs(&again))
+        };
+        if let Some(what) = what {
+            self.kept.differs.push(format!("{key} step {id}: {what}"));
+        }
+    }
+
     /// --- Split to print. The pins start their own tree under `pins_key`, as a piece does; the answer is their reply
     /// with that `key`, cached under it.
     pub(super) fn start_pins(&mut self, mut pins: Shape, pins_key: &str, chord: f64) -> Result<Part, Failure> {
@@ -219,7 +344,7 @@ impl Store {
         self.replies.retain(|cached| cached.key != pins_key);
         let owners = vec![ROOT; pins.fingerprint().faces.max(0) as usize];
         self.docs
-            .insert(pins_key.to_string(), Doc::new(pins, self.clock));
+            .insert(pins_key.to_string(), Doc::new(pins, None, self.clock));
         reply.push_field("stepFaces", &json!(owners).to_string());
         let body = Arc::new(reply);
         self.remember(pins_key, ROOT, chord, false, Arc::clone(&body));
@@ -255,7 +380,7 @@ impl Store {
             // --- A10. A piece starts its own tree, so every face it keeps belongs to that root.
             let owners = vec![ROOT; piece.fingerprint().faces.max(0) as usize];
             self.docs
-                .insert(piece_key.clone(), Doc::new(piece, self.clock));
+                .insert(piece_key.clone(), Doc::new(piece, None, self.clock));
             reply.push_field("stepFaces", &json!(owners).to_string());
             let body = Arc::new(reply);
             self.remember(piece_key, ROOT, chord, false, Arc::clone(&body));
@@ -268,6 +393,20 @@ impl Store {
             )));
         }
         Part::List(list)
+    }
+
+    /// A step that took over another's solid keeps its answers under its own trail.
+    fn keep_taken(&mut self, key: &str, id: NodeId) {
+        let Some(node) = self.docs.get(key).and_then(|doc| doc.nodes.get(&id)).filter(|_| self.reuse) else {
+            return;
+        };
+        let (Some(trail), Some(shape)) = (node.trail, node.shape.clone()) else {
+            return;
+        };
+        let (op, owners) = (node.op.clone(), node.face_owners.clone());
+        if self.kept.step(&trail).is_none() {
+            self.kept.put(trail, KeptStep::new(op, shape, owners, None).taken());
+        }
     }
 
     /// --- 3.1 F1. A composite the MCP server applied piece by piece, each piece checked, becomes one group without
@@ -338,6 +477,9 @@ impl Store {
         let held = doc.nodes.get_mut(&last).expect("checked above");
         let shape = held.shape.take().expect("checked above");
         let fingerprint = held.fingerprint;
+        let trail = held
+            .trail
+            .map(|last| taken_trail("fold", &last, &json!({ "parent": parent, "id": id, "op": op })));
         let owners: Vec<NodeId> = held
             .face_owners
             .iter()
@@ -355,10 +497,12 @@ impl Store {
         node.fingerprint = fingerprint;
         node.shape = Some(shape);
         node.face_owners = owners;
+        node.trail = trail;
         node.used = used;
         doc.current = id;
         self.replies
             .retain(|reply| reply.key != key || !gone.contains(&reply.node));
+        self.keep_taken(&key, id);
         let body = self.reply(&key, id, chord)?;
         let fields = vec![
             ("op", Part::Json(json!(op).to_string())),
@@ -442,6 +586,10 @@ impl Store {
         let held = doc.nodes.get_mut(&last).expect("checked above");
         let shape = held.shape.take().expect("checked above");
         let fingerprint = held.fingerprint;
+        let trail = held.trail.map(|last| {
+            let sent: Vec<Value> = nodes.iter().map(|node| json!({ "id": node.id, "op": node.op })).collect();
+            taken_trail("unfold", &last, &json!({ "from": from, "nodes": sent }))
+        });
         let tip = nodes.last().expect("checked above").id;
         let owners: Vec<NodeId> = held
             .face_owners
@@ -465,10 +613,13 @@ impl Store {
         node.fingerprint = fingerprint;
         node.shape = Some(shape);
         node.face_owners = owners;
+        // The groups' solid, not the one its own op builds on the step above: that has a trail of its own.
+        node.trail = trail;
         node.used = used_at;
         doc.current = tip;
         self.replies
             .retain(|reply| reply.key != key || !gone.contains(&reply.node));
+        self.keep_taken(&key, tip);
         Ok(Answer::Plain(
             json!({ "id": tip, "fingerprint": fingerprint }).to_string(),
         ))
@@ -484,6 +635,17 @@ impl Store {
         let checked = root_placement(id, &op)
             .map_err(Failure::Message)
             .and_then(|()| self.join_refusal(key, &op));
+        // A recipe's probe may have been made before (`kept.rs`): its answer, and what it built for the apply after it.
+        let trail = if checked.is_ok() { self.probe_trail_for(key, id, &op, preview) } else { None };
+        if let Some(trail) = trail.filter(|_| self.kept.mode == KeptMode::On) {
+            doc_in(&mut self.docs, key)?.broken_above(id)?;
+            if let Some(probe) = self.kept.probe(&trail).cloned() {
+                let doc = doc_in(&mut self.docs, key)?;
+                let (stored, built) = (as_asked(probe.op, &op), as_asked(probe.built.op.clone(), &op));
+                doc.probe = Some(Probed { parent: id, op: stored, built: Built { op: built, ..probe.built } });
+                return Ok(probe_answer(probe.head, probe.preview));
+            }
+        }
         self.ensure(key, id)?;
         doc_in(&mut self.docs, key)?.probe = None;
         let tool = match checked.and_then(|()| self.join_tool(key, &op)) {
@@ -580,18 +742,30 @@ impl Store {
                 } else {
                     built.op.clone()
                 };
-                doc.probe = Some(Probed {
+                let head = format!("{{\"ok\":true,{metrics}");
+                if let Some(trail) = trail {
+                    let made = KeptProbe { op: probed.clone(), built: built.clone(), head: head.clone(), preview: shown.clone(), print: self.kept.print(&built.kept) };
+                    match self.kept.probe(&trail).cloned() {
+                        None => self.kept.put_probe(trail, made),
+                        // Built again to be compared (`Verify`).
+                        Some(before) => {
+                            let what = if before.head != made.head {
+                                Some(format!("{} became {}", before.head, made.head))
+                            } else {
+                                before.print.zip(made.print).and_then(|(before, again)| before.differs(&again))
+                            };
+                            if let Some(what) = what {
+                                self.kept.differs.push(format!("a probe on {key} step {id}: {what}"));
+                            }
+                        }
+                    }
+                }
+                doc_in(&mut self.docs, key)?.probe = Some(Probed {
                     parent: id,
                     op: probed,
                     built,
                 });
-                Ok(match shown {
-                    Some(body) => Answer::Fields {
-                        head: format!("{{\"ok\":true,{metrics}"),
-                        fields: vec![("preview", Part::Object(body, Vec::new()))],
-                    },
-                    None => Answer::Plain(format!("{{\"ok\":true,{metrics}}}")),
-                })
+                Ok(probe_answer(head, shown))
             }
             Err(fail) => {
                 let mut reply = json!({ "ok": false, "error": fail.message });

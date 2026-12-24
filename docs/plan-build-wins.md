@@ -67,6 +67,15 @@ Steps:
 
 Target: a rerun of the crane with nothing changed in under 5 s, and one changed cap in under 10 s. W1a says whether that is within reach. If it is not, the plan comes back to the owner with the numbers.
 
+**As built (2026-12-24).** The kernel's store turned out to be the one narrow place every solid passes, for the window and over MCP alike, so the reuse sits there and the recipe runs in full, getting the answers it got before ("Steps built before" in `docs/step-modeler.md`). W1a's report became a mode of it: `LIME_KEPT_STEPS=verify` builds every step again and compares.
+
+| The crane, 97 parts, 359 steps | Before | Now |
+|---|---|---|
+| Again, nothing changed | 68 s | 2.6 to 4.5 s |
+| One cap changed | 77 s | 2.5 to 4.3 s |
+
+What is kept lives with the open project, in memory: the first run after opening a project builds everything, as before. A rebuild of a plugin step on a part made by hand is not covered either.
+
 ## 3. W2: Can it go together?
 
 One command in Pose. It takes the assembly apart on its own, and the reverse is the order to build it in.

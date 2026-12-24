@@ -473,6 +473,8 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-session.test.ts
           LIME_RECIPE_REQUIRED=1 LIME_CHECKPOINT_REAL=1 node --experimental-strip-types mcp/recipe-checkpoint.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-assembly-rerun.test.ts
+          # A run again builds only what changed (docs/plan-build-wins.md, W1), and gives what a fresh build gives.
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-reuse.test.ts
           # Recipes read real geometry (section, face frames) and build lattices in one boolean, the honeycomb floor too.
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-reads.test.ts
           # Plugin steps on real OCCT: a rebuild with the later steps replayed, save and reopen, the same fingerprint.

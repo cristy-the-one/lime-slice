@@ -729,7 +729,7 @@ fn sweep_corners(
             error,
         )
     });
-    let _tools = std::ptr::NonNull::new(tools).map(Shape);
+    let _tools = std::ptr::NonNull::new(tools).map(Shape::own);
     let mut made = made.map_err(refuse)?;
     let mut allowed: Vec<c_int> = corners.iter().flat_map(|c| [c.far, c.near]).collect();
     for p in plans {
