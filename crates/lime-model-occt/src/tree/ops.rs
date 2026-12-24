@@ -968,6 +968,27 @@ pub enum Op {
     /// these alone, the rounds they were made with go too, else the whole hole, pocket or boss they are part of; the op is
     /// then stored with every face that went.
     DeleteFaces { faces: Vec<FacePick> },
+    /// DE3 (docs/plan-direct-edit.md). The flat face turned by `deg` about the line through `point` along `axis`, which
+    /// lies in it; the neighbours follow. The side a quarter turn on from `axis`, seen from outside, comes out for a
+    /// positive angle. `settle` as for `MoveEdges`.
+    TurnFace {
+        face: FacePick,
+        point: [f64; 3],
+        axis: [f64; 3],
+        deg: f64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        settle: bool,
+    },
+    /// DE3. The hole, pocket or boss `face` is part of, moved by `offset` over the faces it stands on. Only the part of the
+    /// offset along those counts. `what` is its name, filled in by the kernel. `settle` as for `MoveEdges`.
+    MoveFeature {
+        face: FacePick,
+        offset: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        what: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        settle: bool,
+    },
     /// DE2a (docs/plan-direct-edit.md). Edges moved by `offset`, each parallel to itself: the flat faces beside one turn
     /// about their far sides, and a round rim's wall becomes a cone. Only the part of `offset` across the edge counts; for
     /// a rim it is read at the edge's middle. With `stay` (DE2d) the end of the one edge nearest to that point stays and only

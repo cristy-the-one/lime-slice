@@ -1,7 +1,7 @@
 //! Building one op on a solid: `Built`, `BuildFail` and the `build` match over the op kinds.
 
 use serde_json::{json, Value};
-use std::os::raw::c_int;
+use std::os::raw::{c_char, c_int};
 use std::ptr::NonNull;
 
 use super::{lettering, transition};
@@ -21,6 +21,8 @@ use super::ffi::{
     lime_tree_face_total,
     lime_tree_move_edges,
     lime_tree_move_faces,
+    lime_tree_move_feature,
+    lime_tree_turn_face,
     lime_tree_revolve,
     lime_tree_scale,
     lime_tree_set_origin,
@@ -75,8 +77,13 @@ pub(super) struct BuildFail {
     pub(super) message: String,
     pub(super) max_mm: Option<f64>,
     pub(super) failed_step: Option<u32>,
-    /// DE2a: where an edge move could go instead, in the solid's frame.
-    pub(super) nearest: Option<[f64; 3]>,
+    /// DE2a: where an edge move could go instead, in the solid's frame. DE3: the degrees a face could turn by.
+    pub(super) nearest: Option<Value>,
+}
+
+/// What a search or a turned frame leaves past the ninth decimal is not a place.
+fn trimmed(value: f64) -> f64 {
+    (value * 1e9).round() / 1e9 + 0.0
 }
 
 impl BuildFail {
@@ -721,6 +728,77 @@ pub(super) fn build(
             }
             built
         }
+        Op::TurnFace { face, point, axis, deg, settle } => {
+            let mut placed = 0.0;
+            let mut nearest: c_int = 0;
+            let built = Shape::made(|error| unsafe {
+                lime_tree_turn_face(
+                    from.raw(),
+                    picks[0],
+                    point.as_ptr(),
+                    axis.as_ptr(),
+                    *deg,
+                    c_int::from(*settle),
+                    &mut placed,
+                    &mut nearest,
+                    error,
+                )
+            });
+            let placed = trimmed(placed);
+            if built.is_ok() && *settle {
+                let short = (deg - placed).abs();
+                report = (short > 1e-6).then(|| ("settled", json!({ "deg": placed, "shortDeg": short })));
+                stored = Some(Op::TurnFace {
+                    face: *face,
+                    point: *point,
+                    axis: *axis,
+                    deg: placed,
+                    settle: false,
+                });
+            }
+            if let Err(message) = built {
+                return Err(BuildFail {
+                    nearest: (nearest != 0).then(|| json!(placed)),
+                    ..BuildFail::plain(message)
+                });
+            }
+            built
+        }
+        Op::MoveFeature { face, offset, settle, .. } => {
+            let mut placed = [0.0; 3];
+            let mut nearest: c_int = 0;
+            let mut what = [0 as c_char; 16];
+            let built = Shape::made(|error| unsafe {
+                lime_tree_move_feature(
+                    from.raw(),
+                    picks[0],
+                    offset.as_ptr(),
+                    c_int::from(*settle),
+                    placed.as_mut_ptr(),
+                    &mut nearest,
+                    what.as_mut_ptr(),
+                    error,
+                )
+            });
+            let placed = placed.map(trimmed);
+            if let Err(message) = built {
+                return Err(BuildFail {
+                    nearest: (nearest != 0).then(|| json!(placed)),
+                    ..BuildFail::plain(message)
+                });
+            }
+            let short = (0..3).map(|i| (offset[i] - placed[i]).powi(2)).sum::<f64>().sqrt();
+            report = (*settle && short > 1e-6).then(|| ("settled", json!({ "offset": placed, "shortMm": short })));
+            // SAFETY: the kernel ends the name with a zero within the 16 letters.
+            let name = unsafe { std::ffi::CStr::from_ptr(what.as_ptr()) }.to_string_lossy().into_owned();
+            stored = Some(Op::MoveFeature {
+                face: *face,
+                offset: if *settle { placed } else { *offset },
+                what: Some(name),
+                settle: false,
+            });
+            built
+        }
         Op::MoveEdges { edges, offset, stay, settle } => {
             let mut placed = [0.0; 3];
             let mut nearest: c_int = 0;
@@ -737,8 +815,7 @@ pub(super) fn build(
                     error,
                 )
             });
-            // What a search or a turned frame leaves past the ninth decimal is not a place.
-            let placed = placed.map(|value| (value * 1e9).round() / 1e9 + 0.0);
+            let placed = placed.map(trimmed);
             let short = (0..3).map(|i| (offset[i] - placed[i]).powi(2)).sum::<f64>().sqrt();
             if built.is_ok() && *settle {
                 report = (short > 1e-6).then(|| ("settled", json!({ "offset": placed, "shortMm": short })));
@@ -751,7 +828,7 @@ pub(super) fn build(
             }
             if let Err(message) = built {
                 return Err(BuildFail {
-                    nearest: (nearest != 0).then_some(placed),
+                    nearest: (nearest != 0).then(|| json!(placed)),
                     ..BuildFail::plain(message)
                 });
             }

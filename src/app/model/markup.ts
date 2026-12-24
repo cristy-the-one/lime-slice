@@ -797,6 +797,12 @@ const BODY = `
                 <button class="btn mode on" id="modelPickFace" type="button" aria-pressed="true" data-tip="Pick faces. Shift-click adds or removes.">Face</button>
                 <button class="btn mode" id="modelPickEdge" type="button" aria-pressed="false" data-tip="Pick edges. Shift-click adds or removes.">Edge</button>
               </div>
+              <!-- What a drag of a face does: the one that is lit, on every face. -->
+              <div class="modes" id="modelFaceDrag" role="group" aria-label="A drag of a face does">
+                <button class="btn mode" id="modelFacePull" type="button" data-face-drag="pull" aria-pressed="false" data-tip="A drag of a face pulls it out or pushes it in.">Pull</button>
+                <button class="btn mode" id="modelFaceTurn" type="button" data-face-drag="turn" aria-pressed="false" data-tip="A drag of a flat face turns it. The side you drag goes, the marked one across from it stays.">Turn</button>
+                <button class="btn mode" id="modelFaceMove" type="button" data-face-drag="move" aria-pressed="false" data-tip="A drag of any face of a hole, a pocket or a boss moves the whole of it over the part.">Move</button>
+              </div>
               <!-- What a drag of an edge does: the one that is lit, on every edge. -->
               <div class="modes" id="modelEdgeDrag" role="group" aria-label="A drag of an edge does" hidden>
                 <button class="btn mode" id="modelEdgeMove" type="button" data-edge-drag="move" aria-pressed="false" data-tip="A drag of an edge moves it. The faces beside it tilt.">Move</button>

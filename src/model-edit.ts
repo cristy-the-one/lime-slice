@@ -100,8 +100,9 @@ export const FEATURE_ROOT_EDIT = "This solid started from a sketch. Open the ske
 /** --- S6. A NURBS surface is sculpted on its own part, not through another part's join. */
 export const NURBS_TOOL_EDIT = "Open the part this NURBS surface belongs to, and edit it there.";
 
-/** DE2b. An edge is moved on its own part, by its line or in the box beside it. */
-export const MOVE_EDGE_TOOL_EDIT = "Open the part this edge belongs to, and edit the move there.";
+/** DE2b, DE3. Steps made by a drag are edited in the box beside what moved, on their own part. */
+const EDITED_BY_DRAG = new Set<string>(["moveEdges", "turnFace", "moveFeature"]);
+export const DRAG_TOOL_EDIT = "Open the part this step belongs to, and edit it there.";
 /** Several edges moved together came from an agent or a recipe; the box moves one. */
 export const MOVE_EDGES_EDIT = "This step moves several edges at once, and the app edits one. Delete it and move them one at a time.";
 
@@ -283,7 +284,7 @@ export function crossPlan(tool: ModelTree, joins: readonly ToolLink[], node: Nod
 export function toolEditRefusal(tool: ModelTree, joins: readonly ToolLink[], id: NodeId): string | null {
   if (tool.nodes.get(id)?.op?.kind === "partition") return SPLIT_TO_PRINT_EDIT;
   if (editedOp(tool, id)?.kind === "nurbsSurface") return NURBS_TOOL_EDIT;
-  if (editedOp(tool, id)?.kind === "moveEdges") return MOVE_EDGE_TOOL_EDIT;
+  if (EDITED_BY_DRAG.has(editedOp(tool, id)?.kind ?? "")) return DRAG_TOOL_EDIT;
   return editRefusal(tool, id) ??joins.map((join) => editRefusal(join.tree, join.id)).find((why) => why != null) ?? null;
 }
 
@@ -569,6 +570,8 @@ function panelForEdit(op: ModelOp, pose: Affine, center: Vec3): EditPanel {
     case "replaceFace":
     case "splitFace":
     case "moveEdges":
+    case "turnFace":
+    case "moveFeature":
     case "deleteFaces":
     case "patch":
     case "blendSurface":

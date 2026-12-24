@@ -299,6 +299,37 @@ pub(super) fn resolve(from: &mut Shape, op: &Op, steps: &Steps) -> Result<Resolv
                 },
             })
         }
+        Op::TurnFace { face, point, axis, deg, settle } => {
+            if !point.iter().chain(axis).all(|value| value.is_finite()) || !deg.is_finite() {
+                return Err("A face turn needs a point and an axis of three numbers, and an angle in degrees.".into());
+            }
+            let found = resolve_one_face(from, *face)?;
+            Ok(Resolved {
+                picks: vec![found.index],
+                op: Op::TurnFace {
+                    face: FacePick::Ref(found),
+                    point: *point,
+                    axis: *axis,
+                    deg: *deg,
+                    settle: *settle,
+                },
+            })
+        }
+        Op::MoveFeature { face, offset, what, settle } => {
+            if !offset.iter().all(|value| value.is_finite()) {
+                return Err("A move needs an offset of three numbers, in millimetres.".into());
+            }
+            let found = resolve_one_face(from, *face)?;
+            Ok(Resolved {
+                picks: vec![found.index],
+                op: Op::MoveFeature {
+                    face: FacePick::Ref(found),
+                    offset: *offset,
+                    what: what.clone(),
+                    settle: *settle,
+                },
+            })
+        }
         Op::MoveEdges { edges, offset, stay, settle } => {
             if !offset.iter().all(|value| value.is_finite()) {
                 return Err("An edge move needs an offset of three numbers, in millimetres.".into());

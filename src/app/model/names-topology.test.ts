@@ -8,7 +8,7 @@ register(new URL("../../model-view/resolve-ts.mjs", import.meta.url).href, impor
 const { NAMES_TOPOLOGY } = await import("./shared.ts");
 
 let failed = 0;
-for (const kind of ["fillet", "chamfer", "shell", "faceExtrude", "moveFaces", "moveEdges", "deleteFaces", "draft", "transition", "patch", "blendSurface", "replaceFace", "splitFace"]) {
+for (const kind of ["fillet", "chamfer", "shell", "faceExtrude", "moveFaces", "moveEdges", "turnFace", "moveFeature", "deleteFaces", "draft", "transition", "patch", "blendSurface", "replaceFace", "splitFace"]) {
   if (NAMES_TOPOLOGY.has(kind)) continue;
   failed += 1;
   console.error(`FAIL ${kind} names faces or edges by index but builds on a seed solid`);

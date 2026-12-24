@@ -508,7 +508,7 @@ export function installMesh(ctx: ViewCtx): void {
 
   function syncLineResolution() {
     const resolution = lineResolution();
-    for (const material of [...fatLines, ...datumLines]) material.resolution.copy(resolution);
+    for (const material of [...fatLines, ...datumLines, ...[...ctx.hinge.lines, ...ctx.outline.lines].map((line) => line.material)]) material.resolution.copy(resolution);
   }
 
   function applyScale() {

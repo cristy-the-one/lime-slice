@@ -15,7 +15,7 @@ import { bendingPathSweep, pathBends, pipeCapOptions, sweepSections, type SweepS
 import { throughLength, SCREWS } from "../model-hole.ts";
 import { gearOf, rootSpec } from "../model-primitive.ts";
 import { gearRefusal } from "../model-gear.ts";
-import { blendSurfaceOp, deleteFacesOp, draftOp, extrudeOp, faceExtrudeOp, loftOp, moveEdgesOp, moveFacesOp, nurbsSurfaceOp, patchOp, replaceFaceOp, revolveOp, sewOp, sheetOp, shellOp, splitFaceOp, stepEdges, sweepOp, thickenOp, trimSplitOp, type ProfileShape } from "../model-request.ts";
+import { blendSurfaceOp, deleteFacesOp, draftOp, extrudeOp, faceExtrudeOp, loftOp, moveEdgesOp, moveFacesOp, moveFeatureOp, nurbsSurfaceOp, patchOp, replaceFaceOp, revolveOp, sewOp, sheetOp, shellOp, splitFaceOp, stepEdges, turnFaceOp, sweepOp, thickenOp, trimSplitOp, type ProfileShape } from "../model-request.ts";
 import { applyRefinements, surfaceRefusal } from "./nurbs-eval.ts";
 import { turnDir, type Affine } from "../model-space.ts";
 import { toSolidOp } from "../model-solid-op.ts";
@@ -925,6 +925,23 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     if (spec.stay !== undefined && !stay) return { reason: "stay is the end of the edge that keeps its place: [x, y, z] in millimetres." };
     if (stay && picked.length !== 1) return { reason: "Tilt one edge at a time." };
     const made = moveEdgesOp(picked as number[], offset, spec.settle === true, stay ?? undefined);
+    return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
+  }
+  if (kind === "turnFace") {
+    const face = bakedFace(spec.face, ctx);
+    if (typeof face !== "number") return face;
+    const [point, axis] = [vec3Of(spec.point), vec3Of(spec.axis)];
+    if (!point || !axis || Math.hypot(...axis) === 0) return { reason: "A face turns about a line in it: give point [x, y, z] and axis [x, y, z]." };
+    if (typeof spec.deg !== "number" || !Number.isFinite(spec.deg) || spec.deg === 0) return { reason: "A face turn needs deg, an angle other than 0." };
+    const made = turnFaceOp(face, point, axis, spec.deg, spec.settle === true);
+    return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
+  }
+  if (kind === "moveFeature") {
+    const face = bakedFace(spec.face, ctx);
+    if (typeof face !== "number") return face;
+    const offset = vec3Of(spec.offset);
+    if (!offset || Math.hypot(...offset) === 0) return { reason: "Moving a hole, pocket or boss needs an offset [x, y, z] in millimetres, not all 0." };
+    const made = moveFeatureOp(face, offset, spec.settle === true);
     return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
   }
   if (kind === "deleteFaces") {

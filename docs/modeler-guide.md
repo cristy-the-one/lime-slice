@@ -38,6 +38,15 @@ With no other tool open, hovering a face lights it and seats an arrow on the out
 
 Type a number over an edge instead of dragging, and Tab changes the step just made. A drag that cannot be done says why at the pointer and leaves nothing behind. Rounds beside the edge come along: they are taken off, the edge moves, and they go on again at the radius they have. Where that cannot be done, the reason is shown. Esc, or a click beside the part, puts an open number box away.
 
+### Turn a face, move a hole
+
+Beside **Face** are **Pull**, **Turn** and **Move**. The lit one is what a drag of any face does.
+
+- **Turn.** Point at a flat face near one side: a white line marks the side across from it. That line stays, and a drag turns the face about it, so the side you hold goes out or in. A round face turns about its rim. The angle counts in half degrees, in fives with Shift, in hundredths with Ctrl. Positive comes out.
+- **Move.** Point at any face of a hole, a pocket or a boss: all of it lights, with its counterbore, floor and rounds, and a drag takes it over the part. It keeps its size. It snaps level with the middle of the part and with other round faces, and counts whole millimetres with Shift. On a round part it goes along the axis; on a slope, **Up** goes up it. A slot or a step is open at a side and cannot be moved.
+
+Rounds beside the face are taken off and put back. Where the part would break, or the hole would run out of its face, it settles at the nearest place that works, and the box at the pointer says how far short. Type a number over a lit face to set it, and press Tab right after to change it.
+
 ### Delete a face
 
 Pick a face and press Delete, or **Delete** on the short row by the pointer. The face is taken off, and the ones around it run on until they meet: a round or a chamfer gives the corner back, a hole, a pocket, a boss, a slot or a step goes as a whole from any one of its faces, and raised letters come off an imported part. The readout and History say how many faces went. Only the faces next to them change. A face the others cannot close over, such as a side of a plain box, stays, with the reason.

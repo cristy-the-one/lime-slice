@@ -9,6 +9,7 @@
 #include <NCollection_IndexedDataMap.hxx>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <utility>
 #include <memory>
@@ -1006,6 +1007,32 @@ TopoDS_Shape build_move_edges(
     bool& nearest,
     double& volume,
     std::string& error);
+/// A step that is asked for at a place, and where it went.
+struct Settled {
+    TopoDS_Shape shape;
+    double a = 0.0;
+    double b = 0.0;
+};
+/// The good place nearest to `a`, `b`, for at most a second: halve the way back from there to the start, walk along the
+/// limit towards it, and look once more around it. `at` is null where a place is no good. A null shape when none on the
+/// way is good.
+Settled settle_near(const std::function<TopoDS_Shape(double, double)>& at, double a, double b);
+/// The same along one line, from the start to `a`.
+Settled settle_along(const std::function<TopoDS_Shape(double)>& at, double a);
+/// DE3: the flat `face` turned by `degrees` about the line through `point` along `axis`, which lies in it. The side a
+/// quarter turn on from `axis`, seen from outside, comes out for a positive angle. The neighbours follow, and rounds beside it
+/// come off and go on again. `may_settle`, `placed` and `nearest` are as for `build_move_edges`.
+TopoDS_Shape build_turn_face(
+    const TopoDS_Shape& current,
+    const TopoDS_Face& face,
+    const gp_Pnt& point,
+    const gp_Dir& axis,
+    double degrees,
+    bool may_settle,
+    double& placed,
+    bool& nearest,
+    double& volume,
+    std::string& error);
 /// Flat faces moved along their normals by two turns each, one side first and then the other (move_edge.cpp): the
 /// neighbours follow as for a turn. Null when a face is not flat, or the part would not be sound.
 TopoDS_Shape move_flats_by_turns(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows);
@@ -1043,6 +1070,26 @@ std::vector<TopoDS_Face> rounds_with(const TopoDS_Shape& solid, const TopoDS_Fac
 /// DE3 and DE4 (features.cpp): the faces of the hole, pocket or boss `face` is part of. Empty when it is part of none.
 /// `hosts` gets the faces it stands on.
 std::vector<TopoDS_Face> feature_of(const TopoDS_Shape& solid, const TopoDS_Face& face, std::vector<TopoDS_Face>* hosts);
+/// What `face` is part of, as the app shows it: its faces, the one or two directions it can go in, and what to call it.
+struct Feature {
+    std::vector<TopoDS_Face> faces;
+    std::vector<gp_Dir> along;
+    std::string what;
+};
+/// DE3: false, with the reason, when `face` is part of no hole, pocket or boss that can slide.
+bool read_feature(const TopoDS_Shape& solid, const TopoDS_Face& face, Feature& feature, std::string& error);
+/// DE3: the hole, pocket or boss `face` is part of, moved by `offset` over the faces it stands on. Only the part of the
+/// offset along those counts. It keeps its shape and its size, so the part keeps its volume.
+TopoDS_Shape build_move_feature(
+    const TopoDS_Shape& current,
+    const TopoDS_Face& face,
+    const gp_Vec& offset,
+    bool may_settle,
+    gp_Vec& placed,
+    bool& nearest,
+    std::string& what,
+    double& volume,
+    std::string& error);
 /// DE4: `picked` taken off, the faces around them closing the gap. Where that cannot be with these alone, the rounds they
 /// were made with go too, else the whole hole, pocket, boss, slot or step: `gone` names what went.
 TopoDS_Shape build_delete_faces(

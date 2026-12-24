@@ -45,6 +45,7 @@ export const PREF_REGISTRY = {
   "lime-slice-panel-right-collapsed": { type: "string", default: null, purpose: "Right dock collapsed state." },
   "lime-slice-model-bed": { type: "bool", default: true, purpose: "Model view shows the bed." },
   "lime-slice-model-edge-drag": { type: "string", default: "move", purpose: "What a drag of an edge does in Model: move, tilt, fillet or chamfer." },
+  "lime-slice-model-face-drag": { type: "string", default: "pull", purpose: "What a drag of a face does in Model: pull, turn or move." },
   "lime-slice-model-feature": { type: "string", default: "pocket", purpose: "Last feature tool picked in the Model menu." },
   "lime-slice-model-history-collapsed": { type: "bool", default: false, purpose: "Model history panel is collapsed." },
   "lime-slice-model-params-folded-order": { type: "string", default: null, purpose: "Projects that remember a parameters fold, oldest first, newline separated." },

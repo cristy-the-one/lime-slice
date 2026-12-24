@@ -24,6 +24,7 @@ import { modelPreviewFresh, setAllowPullPreview, setPullLive } from "../../ui/mo
 import { fx } from "../fx";
 import { applyPull } from "./apply";
 import { currentParams } from "./parameters";
+import { faceAction, faceArmed } from "./face-tool";
 import { editPull } from "./run-edit";
 import { openPose } from "./view";
 
@@ -186,6 +187,8 @@ export function pullLiveNow(): boolean {
   if (state.stage !== "model" || S.busy || S.jumping || stressPicking()) return false;
   const tool = openModelTool();
   if ((tool && tool !== "pushpull") || modelCardOpen()) return false;
+  // DE3. With Turn or Move chosen beside Face, a drag is that. The open Push/Pull panel still pulls.
+  if (!tool && faceAction() !== "pull") return false;
   if (document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") return false;
   const solid = viewed();
   if (!solid?.editable) return false;
@@ -212,6 +215,9 @@ export function bindPull() {
       readout,
       said: () => document.querySelector("#modelReadout")?.textContent ?? "",
       parameters: () => currentParams(),
+      arm(on) {
+        fx.model?.setFaceDrag(on || faceArmed() || !!S.faceDrag?.holding());
+      },
       hold(on) {
         S.pullProbe = on;
       },
@@ -229,6 +235,7 @@ export function bindPull() {
     S.syncPullDrag = () => {
       pull.sync();
       syncPullDiameter();
+      S.faceDrag?.sync();
     };
     S.pullPanel = pull;
     // A typed diameter is the distance that reaches it: Distance follows, and the panel checks that as it would a typed distance.
@@ -242,7 +249,14 @@ export function bindPull() {
       field.value = pullFieldText(distance);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    S.endPullDrag = () => pull.end();
-    setPullLive(() => pull.sync());
+    S.endPullDrag = () => {
+      pull.end();
+      S.faceDrag?.end();
+    };
+    setPullLive(() => {
+      const drawn = pull.sync();
+      S.faceDrag?.sync();
+      return drawn;
+    });
   }
 }

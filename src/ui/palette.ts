@@ -572,7 +572,16 @@ export function runCommand(id: string) {
     case "model-move-edge":
       withModel((model) => model.openMoveEdge());
       return;
-    // The buttons are beside Edge, and out of sight with Face chosen: the command turns Edge on too.
+    // The buttons are beside Face or Edge, and out of sight with the other chosen: the command turns its own on too.
+    case "model-face-pull":
+      withModel((model) => model.chooseFaceDrag("pull"));
+      return;
+    case "model-face-turn":
+      withModel((model) => model.chooseFaceDrag("turn"));
+      return;
+    case "model-face-move":
+      withModel((model) => model.chooseFaceDrag("move"));
+      return;
     case "model-edge-move":
       withModel((model) => model.chooseEdgeDrag("move"));
       return;

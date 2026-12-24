@@ -101,6 +101,10 @@ export function toSolidOp(op: ModelOp, pose: Affine): ModelOp {
       return { ...op, steps: op.steps.map((step) => toSolidOp(step, pose)) };
     case "moveEdges":
       return { ...op, offset: turnOffset(back, op.offset), ...(op.stay ? { stay: point(op.stay) } : {}) };
+    case "turnFace":
+      return { ...op, point: point(op.point), axis: turnDir(back, op.axis) };
+    case "moveFeature":
+      return { ...op, offset: turnOffset(back, op.offset) };
     case "draft": {
       const pull = turnDir(back, op.pull ?? [0, 0, 1]);
       const neutral = op.neutral;

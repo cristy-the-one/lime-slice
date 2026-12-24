@@ -254,8 +254,8 @@ export async function applyOp(asked: ModelOp, working: string): Promise<boolean>
     }
     // Edge and face numbers of the read solid may not be the rebuilt one's. A blend that names a step's
     // edges finds them again, and a closed shell names no face, so both go on.
-    if (((op.kind === "fillet" || op.kind === "chamfer") && op.edges.some((edge) => !isEdgeStep(edge))) || (op.kind === "shell" && (op.openFaces?.length ?? 0) > 0) || op.kind === "moveEdges" || op.kind === "deleteFaces") {
-      const what = op.kind === "shell" || op.kind === "deleteFaces" ? "faces" : "edges";
+    if (((op.kind === "fillet" || op.kind === "chamfer") && op.edges.some((edge) => !isEdgeStep(edge))) || (op.kind === "shell" && (op.openFaces?.length ?? 0) > 0) || op.kind === "moveEdges" || op.kind === "turnFace" || op.kind === "moveFeature" || op.kind === "deleteFaces") {
+      const what = op.kind === "moveEdges" || op.kind === "fillet" || op.kind === "chamfer" ? "edges" : "faces";
       readout(`${about(S.open!.solid)} The step was rebuilt from its history: pick the ${what} again.`);
       return false;
     }

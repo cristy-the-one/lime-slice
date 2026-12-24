@@ -18,6 +18,7 @@ use super::ffi::{
     lime_tree_face_normal,
     lime_tree_face_from,
     lime_tree_face_loops,
+    lime_tree_feature,
     lime_tree_face_region,
     lime_tree_mesh,
     lime_tree_section,
@@ -137,6 +138,16 @@ impl Shape {
         })?;
         serde_json::from_str(&text)
             .map_err(|_| "Open CASCADE could not read this face's outline.".to_string())
+    }
+
+    /// DE3. `{what, faces, along}` for the hole, pocket or boss face `index` is part of.
+    pub(super) fn face_feature(&self, index: c_int) -> Result<Value, String> {
+        let mut error: *mut c_char = std::ptr::null_mut();
+        let ptr = unsafe { lime_tree_feature(self.raw(), index, &mut error) };
+        let message = take_text(error);
+        let failed = "Open CASCADE could not read what this face is part of.";
+        let text = take_text(ptr).ok_or_else(|| message.unwrap_or_else(|| failed.into()))?;
+        serde_json::from_str(&text).map_err(|_| failed.to_string())
     }
 
     // --- Recipe reads (I5–I7). Keep this block together. ---

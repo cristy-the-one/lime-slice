@@ -3,7 +3,7 @@ import { viewRequest } from "../../model-mesh-quality";
 import { matchEdges, replayChain } from "../../model-edit";
 import { decodeSolid, type ParsedSolid } from "../../model-reply";
 import { probeFromBody } from "../../model-feasibility";
-import { type EdgeRef, type ModelOp, type NodeId, type Vec3 } from "../../model-tree";
+import { type EdgeRef, type ModelOp, type NodeId } from "../../model-tree";
 import { probeRequest } from "../../model-request";
 import { modelCardOpen, openModelTool } from "../../ui/model-chrome";
 import { rowKey } from "../../model-history";
@@ -77,13 +77,12 @@ export async function probeEdge(op: ModelOp): Promise<EdgeProbe & { shape: Parse
   const view = probeFromBody(body);
   if (view?.phase === "done" && view.ok) {
     const decoded = body.preview && typeof body.preview === "object" ? decodeSolid(body.preview as Body) : null;
-    const settled = body.settled as { offset?: Vec3; shortMm?: number } | undefined;
     return {
       ok: true,
       error: "",
       maxMm: null,
       shape: decoded && typeof decoded !== "string" ? decoded : null,
-      ...(settled?.offset && settled.shortMm != null ? { settled: { offset: settled.offset, shortMm: settled.shortMm } } : {}),
+      settled: body.settled,
     };
   }
   if (view?.phase === "done") {
@@ -92,7 +91,7 @@ export async function probeEdge(op: ModelOp): Promise<EdgeProbe & { shape: Parse
       error: plainModelError(view.error ?? "This does not fit.", op.kind),
       maxMm: view.maxMm ?? null,
       shape: null,
-      ...(Array.isArray(body.nearest) ? { nearest: body.nearest as Vec3 } : {}),
+      nearest: body.nearest,
     };
   }
   return { ok: false, error: "This does not fit.", maxMm: null, shape: null };
@@ -102,7 +101,7 @@ export async function probeEdge(op: ModelOp): Promise<EdgeProbe & { shape: Parse
 export async function applyEdge(op: ModelOp): Promise<number | null> {
   const before = treeOf(S.open)?.current ?? null;
   const count = op.kind === "fillet" || op.kind === "chamfer" ? (op.edges.length === 1 ? "the edge" : `${op.edges.length} edges`) : "";
-  const working = op.kind === "moveEdges" ? "Moving the edge…" : op.kind === "chamfer" ? `Chamfering ${count}…` : `Filleting ${count}…`;
+  const working = op.kind === "turnFace" ? "Turning the face…" : op.kind === "moveFeature" ? "Moving it…" : op.kind === "moveEdges" ? "Moving the edge…" : op.kind === "chamfer" ? `Chamfering ${count}…` : `Filleting ${count}…`;
   await applyOp(op, working);
   const after = treeOf(S.open)?.current ?? null;
   return after != null && after !== before ? after : null;

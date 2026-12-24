@@ -7,6 +7,7 @@ import { bindStress } from "./model/bind-stress";
 import { commitModel } from "./model/commit";
 import { bindDeleteFace } from "./model/delete-face";
 import { bindEdgeDrag } from "./model/edge-tool";
+import { bindFaceDrag } from "./model/face-tool";
 import { bindHistory } from "./model/history";
 import { followSelection, forgetModelTrees } from "./model/lifecycle";
 import { bindParameters, noteParametersBuilt } from "./model/parameters";
@@ -44,6 +45,7 @@ export function bindModelView() {
   bindInspect();
   bindPull();
   bindEdgeDrag();
+  bindFaceDrag();
   bindDeleteFace();
   bindSketch();
   bindHistory();

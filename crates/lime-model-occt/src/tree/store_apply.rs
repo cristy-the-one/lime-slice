@@ -605,9 +605,9 @@ impl Store {
                 if let Some(step) = fail.failed_step {
                     reply["failedStep"] = json!(step);
                 }
-                // --- DE2a: where the edge could go instead, in the solid's frame.
-                if let Some(offset) = fail.nearest {
-                    reply["nearest"] = json!(offset);
+                // --- DE2a: where the edge could go instead, in the solid's frame. DE3: the angle a face could turn by.
+                if let Some(nearest) = fail.nearest {
+                    reply["nearest"] = nearest;
                 }
                 Ok(Answer::Plain(reply.to_string()))
             }

@@ -158,6 +158,7 @@ export function setMode(mode: "face" | "edge") {
   document.querySelector("#modelPickEdge")?.setAttribute("aria-pressed", mode === "edge" ? "true" : "false");
   document.querySelector("#modelPickEdge")?.classList.toggle("on", mode === "edge");
   document.querySelector("#modelEdgeDrag")?.toggleAttribute("hidden", mode !== "edge");
+  document.querySelector("#modelFaceDrag")?.toggleAttribute("hidden", mode !== "face");
   syncModelChrome([]);
   S.edgeDrag?.sync();
   if (S.open) readout(`${about(S.open.solid)} Pick ${mode === "face" ? "a face" : "an edge"}.`);

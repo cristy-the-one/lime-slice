@@ -4,7 +4,7 @@
  */
 import { editRefusal } from "./model-edit.ts";
 import { isProbed, probeNote } from "./model-feasibility.ts";
-import { deleteFacesOp, draftOp, faceExtrudeOp, faceLoopsRequest, moveEdgesOp, moveFacesOp, shellOp } from "./model-request.ts";
+import { deleteFacesOp, draftOp, faceExtrudeOp, faceLoopsRequest, moveEdgesOp, moveFacesOp, moveFeatureOp, shellOp, turnFaceOp } from "./model-request.ts";
 import { type Affine } from "./model-space.ts";
 import { toSolidOp } from "./model-solid-op.ts";
 import { loadedTree, readSavedTree, savedTree } from "./model-tree-file.ts";
@@ -56,6 +56,9 @@ const stored: ModelOp[] = [
   { kind: "moveEdges", edges: [{ index: 5, mid: [20, 10, 10], lengthMm: 20 }], offset: [0, 0, -3], stay: [20, 0, 10] },
   // --- DE4: a pocket taken off, every face that went named.
   { kind: "deleteFaces", faces: [{ index: 6, mid: [20, 15, 12], areaMm2: 280 }, { index: 7, mid: [10, 15, 16], areaMm2: 112 }] },
+  // --- DE3: a turned face, and a hole that went elsewhere.
+  { kind: "turnFace", face: { index: 1, mid: [20, 15, 20], areaMm2: 1200 }, point: [20, 0, 20], axis: [1, 0, 0], deg: 7.5 },
+  { kind: "moveFeature", face: { index: 6, mid: [14, 12, 10], areaMm2: 500 }, offset: [3, 4, 0], what: "hole" },
 ];
 let tree = newTree("k", root, "Box", fp(4000));
 stored.forEach((op, i) => (tree = withChild(tree, i, { id: i + 1, op, label: opLabel(op), fingerprint: fp(1000 + i) })));
@@ -63,7 +66,7 @@ const json = JSON.parse(JSON.stringify({ ...savedTree(tree, 3, () => undefined),
 const read = readSavedTree(json);
 eq("a saved tree reads the face ops and an older shell", read?.nodes.map((node) => node.op), [null, ...stored]);
 const loaded = read && loadedTree(read, "k2", root, "Box", null, () => undefined);
-eq("and opens with each step labelled", loaded && [1, 2, 3, 4, 5, 6].map((id) => loaded.nodes.get(id)?.label), stored.map(opLabel));
+eq("and opens with each step labelled", loaded && [1, 2, 3, 4, 5, 6, 7, 8].map((id) => loaded.nodes.get(id)?.label), stored.map(opLabel));
 
 const shellOnly = JSON.parse(JSON.stringify({
   ...savedTree(withChild(newTree("s", root, "Box", fp(1)), 0, { id: 1, op: shellOp(2), label: "Shell 2, closed", fingerprint: fp(1) }), 1, () => undefined),
@@ -80,6 +83,14 @@ eq("a tilt is another step than a move, and than a tilt about the other end", [[
 eq("a delete says how many went", [opLabel(deleteFacesOp([6])), opLabel(deleteFacesOp([6, 7, 8]))], ["Delete face", "Delete 3 faces"]);
 eq("a fresh pick of the same faces finds the stored delete", [childWithOp(tree, 5, deleteFacesOp([6, 7])), childWithOp(tree, 5, deleteFacesOp([6]))], [6, null]);
 eq("a delete keeps its faces through a pose, and has nothing to edit", [toSolidOp(deleteFacesOp([6]), { m: eulerOrient(0, 0, 90), t: [10, 0, 0] }), editRefusal(tree, 6)], [deleteFacesOp([6]), "A delete has nothing to set. Delete this step to have the faces back."]);
+eq("a turn and a move say what and how far", [opLabel(turnFaceOp(1, [0, 0, 20], [1, 0, 0], -12.5)), opLabel(stored[7]!), opLabel(moveFeatureOp(6, [3, 4, 0]))], ["Turn face 12.5°", "Move hole 5 mm", "Move feature 5 mm"]);
+eq("a fresh pick of the same face finds them", [childWithOp(tree, 6, turnFaceOp(1, [20, 0, 20], [1, 0, 0], 7.5)), childWithOp(tree, 7, moveFeatureOp(6, [3, 4, 0])), childWithOp(tree, 7, moveFeatureOp(6, [3, 5, 0]))], [7, 8, null]);
+eq(
+  "their line and their offset turn into the solid's own frame",
+  JSON.parse(JSON.stringify([turnFaceOp(1, [10, 5, 0], [0, 1, 0], 9), moveFeatureOp(6, [0, 5, 0])].map((op) => toSolidOp(op, { m: eulerOrient(0, 0, 90), t: [10, 0, 0] })), (_, value) => (typeof value === "number" ? Math.round(value * 1e9) / 1e9 + 0 : value))),
+  [turnFaceOp(1, [5, 0, 0], [1, 0, 0], 9), moveFeatureOp(6, [5, 0, 0])],
+);
+eq("both can be edited", [editRefusal(tree, 7), editRefusal(tree, 8)], [null, null]);
 eq("a tilt says so", opLabel(moveEdgesOp([5], [0, 0, 3], false, [0, 0, 0])), "Tilt edge 3 mm");
 eq("a file's tilt of two edges, or about no point, is not read", [[[5, 9], [0, 0, 0]], [[5], [0, 0]]].map(([edges, stay]) => {
   const bad = structuredClone(json) as { nodes: { op: unknown }[] };
