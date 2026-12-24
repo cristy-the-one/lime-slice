@@ -33,15 +33,41 @@ function renamedClosure(closure: Closure, to: (id: string) => string): Closure {
 }
 
 /**
- * The assemblies after a rerun handed each new part (`renamed`'s keys) the handle of the old one it replaces (its
- * values). Unchanged when the run built no assembly of its own. `dropped` names each loop of the old assembly that
- * the new one could not carry (a member it names is gone), so the caller can say so: no loop goes silently.
+ * The loops of `before` a rerun left out of `after`: no loop goes without a word. Two loops are the same when they join
+ * the same two parts, whichever is named first. `run` holds the parts of the old run. A loop between two of them, one of
+ * which the recipe no longer makes, went with that part, which the reply names; it is not in the list.
  */
-export function rerunAssembliesReport(assemblies: readonly Assembly[], renamed: ReadonlyMap<string, string>): { assemblies: Assembly[]; dropped: string[] } {
+export function lostLoops(before: readonly Closure[], after: readonly Assembly[], run: ReadonlySet<string>): Closure[] {
+  const pair = (row: Closure) => [row.a.member, row.b.member].sort().join(" ");
+  const left = new Map<string, number>();
+  for (const row of after.flatMap((assembly) => assembly.closures ?? [])) left.set(pair(row), (left.get(pair(row)) ?? 0) + 1);
+  const here = new Set(after.flatMap((assembly) => assembly.members.map((member) => member.object)));
+  return before.filter((row) => {
+    const n = left.get(pair(row)) ?? 0;
+    if (n > 0) {
+      left.set(pair(row), n - 1);
+      return false;
+    }
+    const ends = [row.a.member, row.b.member];
+    return !ends.every((id) => run.has(id)) || ends.every((id) => here.has(id));
+  });
+}
+
+/** What a rerun dropped, by the parts' names, or null when it dropped nothing. */
+export function lostLoopsSentence(lost: readonly Closure[], nameOf: (id: string) => string): string | null {
+  if (!lost.length) return null;
+  const rows = lost.map((row) => `${nameOf(row.a.member)} to ${nameOf(row.b.member)}`).join(", ");
+  return `The rerun dropped ${lost.length === 1 ? "a loop" : `${lost.length} loops`} the recipe does not close: ${rows}.`;
+}
+
+/**
+ * The assemblies after a rerun handed each new part (`renamed`'s keys) the handle of the old one it replaces (its
+ * values). Unchanged when the run built no assembly of its own. `lostLoops` says which loops it left out.
+ */
+export function rerunAssemblies(assemblies: readonly Assembly[], renamed: ReadonlyMap<string, string>): Assembly[] {
   const to = (id: string) => renamed.get(id) ?? id;
-  const dropped: string[] = [];
   const fresh = new Set(assemblies.filter((row) => row.members.some((member) => renamed.has(member.object))));
-  if (fresh.size === 0) return { assemblies: [...assemblies], dropped };
+  if (fresh.size === 0) return [...assemblies];
   let out = assemblies.filter((row) => !fresh.has(row));
   for (const built of fresh) {
     const members: Member[] = built.members.map((member) => ({ ...member, object: to(member.object), parent: member.parent === null ? null : to(member.parent) }));
@@ -61,10 +87,7 @@ export function rerunAssembliesReport(assemblies: readonly Assembly[], renamed: 
       const carried: Closure[] = [];
       for (const closure of row.closures ?? []) {
         if (ids.has(closure.a.member) && ids.has(closure.b.member)) continue;
-        if (!have.has(closure.a.member) || !have.has(closure.b.member)) {
-          dropped.push(`${closure.id} (${closure.a.member} to ${closure.b.member})`);
-          continue;
-        }
+        if (!have.has(closure.a.member) || !have.has(closure.b.member)) continue;
         let id = closure.id;
         for (let n = 1; taken.has(id); n += 1) id = `${closure.id}_${n}`;
         taken.add(id);
@@ -75,12 +98,7 @@ export function rerunAssembliesReport(assemblies: readonly Assembly[], renamed: 
     const at = old.length ? out.indexOf(old[0]!) : out.length;
     out = [...out.slice(0, at).filter((row) => !old.includes(row)), next, ...out.slice(at).filter((row) => !old.includes(row))];
   }
-  return { assemblies: out, dropped };
-}
-
-/** `rerunAssembliesReport`'s assemblies, for a caller with nowhere to say what was dropped. */
-export function rerunAssemblies(assemblies: readonly Assembly[], renamed: ReadonlyMap<string, string>): Assembly[] {
-  return rerunAssembliesReport(assemblies, renamed).assemblies;
+  return out;
 }
 
 /**

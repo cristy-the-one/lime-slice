@@ -213,8 +213,8 @@ export interface ReachResult {
 const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const length = (v: Vec3): number => Math.hypot(...v);
 
-/** Pose's loop solver after a reach, registered when that chunk loads. Absent, a reach is unchanged. */
-type ReachSettle = (assembly: Assembly, poseOf: PoseOf, driven: ReadonlySet<string>, centreOf: (id: string) => Vec3 | undefined) => Assembly | { reason: string };
+/** Pose's loop solver after a reach that started at `from`, registered when that chunk loads. Absent, a reach is unchanged. */
+type ReachSettle = (assembly: Assembly, poseOf: PoseOf, driven: ReadonlySet<string>, centreOf: (id: string) => Vec3 | undefined, from: Assembly, names: (id: string) => string) => Assembly | { reason: string };
 let reachSettle: ReachSettle | null = null;
 export function setReachSettle(fn: ReachSettle | null): void {
   reachSettle = fn;
@@ -240,11 +240,13 @@ function carryTrain(assembly: Assembly, id: string, delta: number): Assembly | {
  * grabbed member's part frame; `target` is in model space. Inputs are never mutated, so a drag can solve from its
  * starting pose for every pointer event. Ball cone limits need each ball member's centre in its own part frame.
  * `stop` is omitted for today's climb. `stop.from` is the anchor and does not turn. `stop.locked` stays as it stands.
+ * `names` gives the parts their names in a refusal.
  */
 export function solvePose(
   original: Assembly, poseOf: PoseOf, object: string, at: Vec3, target: Vec3,
   centreOf: (id: string) => Vec3 | undefined = () => undefined,
   stop?: { from?: string; locked?: ReadonlySet<string> },
+  names: (id: string) => string = (id) => id,
 ): ReachResult | { reason: string } {
   if (!at.every(Number.isFinite) || !target.every(Number.isFinite)) return { reason: "Reach needs finite points." };
   const root = original.members.find((member) => member.parent === null);
@@ -334,7 +336,7 @@ export function solvePose(
         if (!worldAxis) continue;
         const localAxis = turnDir(inversePose(jointPose), worldAxis);
         const centre = joint.cone !== undefined ? centreOf(id) : undefined;
-        if (joint.cone !== undefined && !centre) return { reason: `The ball joint on ${id} needs the part centre for its cone limit.` };
+        if (joint.cone !== undefined && !centre) return { reason: `The ball joint on ${names(id)} needs the part centre for its cone limit.` };
         updated = turnBall(member, localAxis, Math.min(90, Math.acos(cosine) * 180 / Math.PI), centre ?? joint.pivot);
       }
       if ("reason" in updated) return updated;
@@ -355,7 +357,7 @@ export function solvePose(
     if (!changed) { sweeps++; break; }
   }
   if (original.closures?.length && reachSettle) {
-    const settled = reachSettle(assembly, poseOf, new Set(chain), centreOf);
+    const settled = reachSettle(assembly, poseOf, new Set(chain), centreOf, original, names);
     if ("reason" in settled) return settled;
     assembly = settled;
   }

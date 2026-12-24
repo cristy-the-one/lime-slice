@@ -5,7 +5,8 @@ import { autoSliceOff } from "./auto-slice";
 import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
 import { boxSolid } from "./plugin-fixture";
 import { scriptedLibrary } from "./plugins-scripted";
-import type { Affine } from "../src/model-space.ts";
+import { solveAssembly, type Assembly } from "../src/assembly.ts";
+import { applyPose, inversePose, type Affine } from "../src/model-space.ts";
 
 /**
  * --- A recipe assembles its parts in the app (docs/plan-plugin-recipes.md, section 6). "Gear train" (the plugin of
@@ -286,11 +287,17 @@ test("Gear train applied from the Plugins panel with nothing open: assembled, co
   await angle.fill("0");
   await angle.press("Tab");
 
-  // Saved and reopened: the train is coupled from the file alone, and rebuilds again (module 2).
+  // Saved and reopened: the train is coupled from the file alone, and rebuilds again (module 2). The file also has a loop
+  // that someone closed by hand between two of the plugin's parts, which the plugin does not close.
   const saved = await downloadProject(page);
+  const train = saved.doc.assemblies![0]! as unknown as Assembly;
+  const poses = solveAssembly(train, (id) => saved.doc.objects.find((row) => row.id === id)?.modelPose).poses;
+  const atPinion = applyPose(poses.get(handles.pinion)!, [0, 0, 0]);
+  train.closures = [{ id: "loop_1", kind: "pin", a: { member: handles.pinion, at: [0, 0, 0] }, b: { member: handles.centre, at: applyPose(inversePose(poses.get(handles.centre)!), atPinion) } }];
+  const loopsOf = (doc: Doc) => ((doc.assemblies![0]! as unknown as Assembly).closures ?? []).length;
   await page.reload();
   await autoSliceOff(page);
-  await page.locator("#projectFile").setInputFiles({ name: "train.lime", mimeType: "application/json", buffer: Buffer.from(saved.text) });
+  await page.locator("#projectFile").setInputFiles({ name: "train.lime", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(saved.doc)) });
   await expect(page.locator("[data-plate-select]")).toHaveCount(4, { timeout: 30_000 });
   await showPose(page, handles.centre);
   await expect(gears, "reopened, the couplings are read from the file").toContainText("centre wheel drives third pinion");
@@ -298,13 +305,18 @@ test("Gear train applied from the Plugins panel with nothing open: assembled, co
   await page.locator("#tabModel").click();
   await rebuildAt(page, "2");
   await expect(readout(page)).toContainText("Rebuilt “Gear train” with Module 2");
-  const reopened = expectCoupled((await downloadProject(page)).doc, "reopened and rebuilt at 2");
+  await expect(readout(page), "the loop goes, with a word").toContainText("The rerun dropped a loop the recipe does not close: third pinion to centre wheel.");
+  const twice = (await downloadProject(page)).doc;
+  expect(loopsOf(twice)).toBe(0);
+  const reopened = expectCoupled(twice, "reopened and rebuilt at 2");
   expect(reopened.ids).toEqual(handles);
   expect(reopened.spacing).toBeCloseTo(59, 9);
   await page.screenshot({ path: `${shots}/reopened-rebuilt-model.png` });
   // One Undo takes the rebuild back to module 1.5.
   await page.locator("#modelUndo").click();
   await expect.poll(async () => trainOf((await downloadProject(page)).doc).spacing).toBeCloseTo(44.25, 9);
-  expectCoupled((await downloadProject(page)).doc, "rebuild undone");
+  const undone = (await downloadProject(page)).doc;
+  expectCoupled(undone, "rebuild undone");
+  expect(loopsOf(undone), "and brings the loop back").toBe(1);
 });
 

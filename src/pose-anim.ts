@@ -112,16 +112,19 @@ export function slideDriven(assembly: Assembly, object: string, nameOf: (id: str
 
 function resolveAim(member: Member, aim: Aim, driven: string | null = null): Value | string {
   const joint = readJoint(member.joint);
-  // A root moves only on a hinge of its own, on the plate (docs/plan-gear-kinds.md).
-  if (!joint || (member.parent === null && joint.kind !== "hinge")) return "This part has no movable joint.";
+  const reach = typeof aim === "object" && aim !== null && "reach" in aim;
+  // A root moves only on a hinge of its own, on the plate (docs/plan-gear-kinds.md). A reach may grab a part with no
+  // joint: the joint that carries it turns, as a crank's shaft does for its handle (`poseChain`).
+  if (joint ? member.parent === null && joint.kind !== "hinge" : !reach || member.parent === null) return "This part has no movable joint.";
   // A slide a coupling drives moves with that coupling's driver (`slideDriven`). Any other slide is keyed in mm.
-  if (joint.kind === "slide" && driven) return driven;
-  if (typeof aim === "object" && aim !== null && "reach" in aim) {
+  if (joint?.kind === "slide" && driven) return driven;
+  if (reach) {
     if (member.parent === null) return "A root turns on the plate; it has no chain to reach with.";
     const from = aim.reach && "from" in aim.reach ? aim.reach.from : undefined;
     if (from !== undefined && (typeof from !== "string" || from.length === 0)) return "Reach stops at a part of this chain.";
     return finiteVec(aim.reach?.at) && finiteVec(aim.reach?.to) ? { kind: "reach", at: aim.reach.at, to: aim.reach.to, ...(typeof from === "string" ? { from } : {}) } : "Reach needs two finite three-number points.";
   }
+  if (!joint) return "This part has no movable joint.";
   if (joint.kind === "ball") {
     if (aim === "rest") return { kind: "rotation", value: joint.rest ?? rotationQuaternion(memberPose(member).m) };
     if (aim === "aligned") return { kind: "rotation", value: [0, 0, 0, 1] };
@@ -570,8 +573,8 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       const chain = [...poseChain([assembly], id)];
       const locks = locked.size > 0 && chain.some((joint) => locked.has(joint));
       const solved = fromId || locks
-        ? solvePose(assembly, poseOf, id, value.at, target, centre, { ...(fromId ? { from: fromId } : {}), ...(locks ? { locked } : {}) })
-        : solvePose(assembly, poseOf, id, value.at, target, centre);
+        ? solvePose(assembly, poseOf, id, value.at, target, centre, { ...(fromId ? { from: fromId } : {}), ...(locks ? { locked } : {}) }, rigName)
+        : solvePose(assembly, poseOf, id, value.at, target, centre, undefined, rigName);
       if ("reason" in solved) return { issues: [{ reason: solved.reason }] };
       assembly = solved.assembly;
     }
