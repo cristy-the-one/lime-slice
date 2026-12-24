@@ -1,5 +1,5 @@
 /** Joint operations for assembled model-space poses. They never change the print layout. */
-import { assemblyOf, attached, memberFields, memberPose, readJoint, quaternionRotation, reparentJoint, rotationQuaternion, samePose, slideZero, solveAssembly, type Assembly, type Member, type PoseOf } from "./assembly.ts";
+import { assemblyOf, attached, jointAt, memberFields, memberPose, readJoint, quaternionRotation, reparentJoint, rotationQuaternion, samePose, slideZero, solveAssembly, type Assembly, type Member, type PoseOf } from "./assembly.ts";
 import { matMul, rotAbout, wrapDeg, type Mat3 } from "./mesh-place.ts";
 import { applyPose, inversePose, relativePose, thenPose, turnDir, type Affine } from "./model-space.ts";
 import type { Vec3 } from "./model-tree.ts";
@@ -210,11 +210,16 @@ export interface ReachResult {
   reached: boolean;
 }
 
+/** A turned member that is as it was. A whole turn leaves the part in its place, but not what is geared to it. */
+const stands = (was: Member, now: Member): boolean => samePose(memberPose(was), memberPose(now)) && Math.abs(jointAt(was.joint) - jointAt(now.joint)) < 1e-6;
 const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const length = (v: Vec3): number => Math.hypot(...v);
 
-/** Pose's loop solver after a reach that started at `from`, registered when that chunk loads. Absent, a reach is unchanged. */
-type ReachSettle = (assembly: Assembly, poseOf: PoseOf, driven: ReadonlySet<string>, centreOf: (id: string) => Vec3 | undefined, from: Assembly, names: (id: string) => string) => Assembly | { reason: string };
+/**
+ * Pose's loop solver after a reach that started at `from`, registered when that chunk loads. Absent, a reach is unchanged.
+ * `near`: `from` is the pose a drag showed just before, so the way from there is the one to go.
+ */
+type ReachSettle = (assembly: Assembly, poseOf: PoseOf, driven: ReadonlySet<string>, centreOf: (id: string) => Vec3 | undefined, from: Assembly, names: (id: string) => string, near: boolean) => Assembly | { reason: string };
 let reachSettle: ReachSettle | null = null;
 export function setReachSettle(fn: ReachSettle | null): void {
   reachSettle = fn;
@@ -241,12 +246,17 @@ function carryTrain(assembly: Assembly, id: string, delta: number): Assembly | {
  * starting pose for every pointer event. Ball cone limits need each ball member's centre in its own part frame.
  * `stop` is omitted for today's climb. `stop.from` is the anchor and does not turn. `stop.locked` stays as it stands.
  * `names` gives the parts their names in a refusal.
+ *
+ * `last` is the pose a drag showed just before. A point says where the hand is, not how many turns it took to get there,
+ * and a hinge that is geared to another part is not in the same place a turn later: each hinge goes to the turn nearest
+ * to where `last` has it, and the loops close from there. Without it a hinge takes the shorter way from `original`.
  */
 export function solvePose(
   original: Assembly, poseOf: PoseOf, object: string, at: Vec3, target: Vec3,
   centreOf: (id: string) => Vec3 | undefined = () => undefined,
   stop?: { from?: string; locked?: ReadonlySet<string> },
   names: (id: string) => string = (id) => id,
+  last?: Assembly,
 ): ReachResult | { reason: string } {
   if (!at.every(Number.isFinite) || !target.every(Number.isFinite)) return { reason: "Reach needs finite points." };
   const root = original.members.find((member) => member.parent === null);
@@ -279,7 +289,8 @@ export function solvePose(
   const local: Affine[] = [];
   let sweeps = 0;
   for (; sweeps < 32; sweeps++) {
-    if (length(minus(applyPose(poses.get(object)!, at), target)) <= 0.05) break;
+    // The point being there already does not say the turns are: a drag that is back where it began has gone round.
+    if ((sweeps > 0 || !last) && length(minus(applyPose(poses.get(object)!, at), target)) <= 0.05) break;
     let changed = false;
     for (const id of chain) {
       const member = assembly.members.find((row) => row.object === id)!;
@@ -299,7 +310,7 @@ export function solvePose(
         const carried = carryTrain(assembly, id, delta);
         if (carried) {
           if ("reason" in carried) return carried;
-          if (samePose(memberPose(member), memberPose(carried.members.find((row) => row.object === id)!))) continue;
+          if (stands(member, carried.members.find((row) => row.object === id)!)) continue;
           changed = true;
           assembly = carried;
           local.length = 0;
@@ -312,11 +323,13 @@ export function solvePose(
         const a = minus(toEnd, [axis[0] * dot(toEnd, axis), axis[1] * dot(toEnd, axis), axis[2] * dot(toEnd, axis)]);
         const b = minus(toTarget, [axis[0] * dot(toTarget, axis), axis[1] * dot(toTarget, axis), axis[2] * dot(toTarget, axis)]);
         if (length(a) < 1e-9 || length(b) < 1e-9) continue;
-        const delta = Math.atan2(dot(axis, cross(a, b)), dot(a, b)) * 180 / Math.PI;
+        const shorter = Math.atan2(dot(axis, cross(a, b)), dot(a, b)) * 180 / Math.PI;
+        const shown = last?.members.find((row) => row.object === id)?.joint;
+        const delta = shown?.kind === "hinge" ? shorter + 360 * Math.round(((shown.angle ?? 0) - (joint.angle ?? 0) - shorter) / 360) : shorter;
         const carried = carryTrain(assembly, id, delta);
         if (carried) {
           if ("reason" in carried) return carried;
-          if (samePose(memberPose(member), memberPose(carried.members.find((row) => row.object === id)!))) continue;
+          if (stands(member, carried.members.find((row) => row.object === id)!)) continue;
           changed = true;
           assembly = carried;
           local.length = 0;
@@ -342,7 +355,7 @@ export function solvePose(
       if ("reason" in updated) return updated;
       const index = path.indexOf(id);
       const next = memberPose(updated);
-      if (samePose(local[index] ?? memberPose(member), next)) continue;
+      if (samePose(local[index] ?? memberPose(member), next) && Math.abs(jointAt(updated.joint) - jointAt(joint)) < 1e-6) continue;
       local[index] = next;
       changed = true;
       assembly = { ...assembly, members: assembly.members.map((row) => row.object === id ? updated : row) };
@@ -357,7 +370,7 @@ export function solvePose(
     if (!changed) { sweeps++; break; }
   }
   if (original.closures?.length && reachSettle) {
-    const settled = reachSettle(assembly, poseOf, new Set(chain), centreOf, original, names);
+    const settled = reachSettle(assembly, poseOf, new Set(chain), centreOf, last ?? original, names, !!last);
     if ("reason" in settled) return settled;
     assembly = settled;
   }

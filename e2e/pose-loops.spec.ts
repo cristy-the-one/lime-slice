@@ -114,6 +114,27 @@ test("dragging the crank's ring moves the ram, and Ctrl+Z restores both", async 
 // A drag is solved from where it began, however far the hand has come. With a loop on the crank one solve went 30 to 40
 // degrees, so a push of the handle stopped there, with the links said to be at their dead point (8.11.0).
 test("a push on the handle turns a crank with a loop on it well past a quarter turn", async ({ page }) => {
+  const around = await holdHandle(page);
+  for (let deg = 5; deg <= 160; deg += 5) await page.mouse.move(...around(deg));
+  const crank = await letGo(page);
+  // On screen a turn to the right is a negative angle about Z: 140 - 160.
+  expect(Math.abs(crank + 20), "the crank went with the hand").toBeLessThan(2);
+});
+
+// Found 2026-12-24 on the owner's crane: half a turn from where the push began, the handle went round the other way to
+// the same place, and all that is geared to it snapped. The angle counts the turns, so it shows which way it went.
+test("a push goes on past half a turn, and a hand that trembles there snaps nothing", async ({ page }) => {
+  const around = await holdHandle(page);
+  for (let deg = 10; deg <= 170; deg += 10) await page.mouse.move(...around(deg));
+  for (const deg of [176, 184, 177, 186, 174, 183]) await page.mouse.move(...around(deg));
+  for (let deg = 190; deg <= 480; deg += 10) await page.mouse.move(...around(deg));
+  const crank = await letGo(page);
+  // This crank has its stops at a full turn either way: 140 - 480 is just inside.
+  expect(Math.abs(crank - (140 - 480)), "a turn and a third, the way the hand went").toBeLessThan(2);
+});
+
+/** The handle of a crank with a loop on it, taken with Move: where the hand goes for so many degrees to the right. */
+async function holdHandle(page: Page): Promise<(deg: number) => [number, number]> {
   await openDark(page);
   await loadCrank(page, 140, true);
   const canvas = page.locator("#pose");
@@ -136,20 +157,22 @@ test("a push on the handle turns a crank with a loop on it well past a quarter t
   await page.locator("[data-pose-tool='move']").click();
   await expect(page.locator("#posePanel [data-pose-move-by='push']")).toHaveAttribute("aria-pressed", "true");
   const x = from[0] - centre[0], y = from[1] - centre[1];
-  const around = (deg: number): [number, number] => [centre[0] + x * Math.cos(deg * RAD) - y * Math.sin(deg * RAD), centre[1] + x * Math.sin(deg * RAD) + y * Math.cos(deg * RAD)];
   await page.mouse.move(...from);
   await page.mouse.down();
-  for (let deg = 5; deg <= 160; deg += 5) await page.mouse.move(...around(deg));
+  return (deg) => [centre[0] + x * Math.cos(deg * RAD) - y * Math.sin(deg * RAD), centre[1] + x * Math.sin(deg * RAD) + y * Math.cos(deg * RAD)];
+}
+
+/** The hand lets go: the crank's angle as the project saves it, with nothing said to have stopped it and the loop closed. */
+async function letGo(page: Page): Promise<number> {
   await page.mouse.up();
   await expect(page.locator("#posePanel [data-pose-status]"), "nothing stopped it").toHaveCount(0);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const [file] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
   const doc = JSON.parse(fs.readFileSync((await file.path())!, "utf8")) as TestDocument;
-  const turned = doc.assemblies[0]!.members.find((row) => row.object === "crank")!.joint;
-  // On screen a turn to the right is a negative angle about Z: 140 - 160.
-  expect(Math.abs((turned?.kind === "hinge" ? turned.angle ?? 0 : Number.NaN) + 20), "the crank went with the hand").toBeLessThan(2);
   expect(closureGapMm(doc.assemblies[0]!, () => undefined), "and the ram with the crank").toBeLessThanOrEqual(1e-4);
-});
+  const turned = doc.assemblies[0]!.members.find((row) => row.object === "crank")!.joint;
+  return turned?.kind === "hinge" ? turned.angle ?? 0 : Number.NaN;
+}
 
 async function openDark(page: Page): Promise<void> {
   await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));

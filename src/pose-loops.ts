@@ -819,8 +819,13 @@ function walkReach(from: Assembly, to: Assembly, held: ReadonlySet<string>, opti
 }
 
 setClosureSettle(settleOnRead);
-setReachSettle((assembly, poseOf, driven, centreOf, from, names) => {
+setReachSettle((assembly, poseOf, driven, centreOf, from, names, near) => {
   const chain = new Set(driven);
+  // A drag goes on from the pose on screen: a short step, and the links stay folded the way they are seen.
+  if (near) {
+    const stepped = walkReach(from, assembly, chain, { poseOf, centreOf });
+    if (stepped?.closed) return stepped.assembly;
+  }
   const why = (solved: LoopSolve, who: ReadonlySet<string>) => ({ reason: loopSentence(solved.assembly, [...who][0] ?? assembly.closures?.[0]?.a.member ?? "", names, solved.cause, solved.assembly) });
   const first = solveLoops(assembly, { poseOf, driven: chain, centreOf });
   if (first.closed || first.gap <= FAIL_MM) return first.assembly;
