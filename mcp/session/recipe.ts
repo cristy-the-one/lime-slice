@@ -1396,6 +1396,8 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
   // A colour the run set (s.colour) is the recipe's and stands; a part the recipe does not colour keeps the one it had,
   // set by hand or by an earlier run (docs/plan-kicad-parts.md, section 3).
   if (!made.color && old.color) made.color = old.color;
+  // What it is made of, the same.
+  if (made.material === undefined && old.material !== undefined) made.material = old.material;
   if (keepPlace) {
     made.orient = [...old.orient] as Mat3;
     made.scale = old.scale;

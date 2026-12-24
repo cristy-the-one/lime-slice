@@ -5,6 +5,7 @@
  */
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { aboutAxis, bodyOf, G_MM_S2, integralsAtVolume, movingBody, partIntegrals, principal, swing, withMass, type BodyPart, type MassBody } from "../../src/mass.ts";
+import { densityOf, materialPhrase, type PartMaterial } from "../../src/part-material.ts";
 import { applyPose, IDENTITY_POSE, inversePose, seatLift, thenPose, turnDir, type Affine } from "../../src/model-space.ts";
 import { filamentGrams } from "../../src/estimate.ts";
 import { NEXT, refuse } from "../refusals.ts";
@@ -102,7 +103,10 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
   const ids = alone ? [obj.id] : moving?.parts ?? [obj.id];
   const leftOut = alone ? (moving?.parts ?? []).filter((id) => id !== obj.id) : [];
   const filament = s.filament();
+  // A density given weighs every part at it. Else a part of a material of its own (object_place {material}) weighs as that.
+  const materialOf = (part: PlateObject) => (typeof density === "number" ? undefined : part.material);
   const densityGCm3 = typeof density === "number" ? density : filament.densityGCm3;
+  const weighed: { name: string; material?: PartMaterial }[] = [];
   const parts: BodyPart[] = [];
   const rows: Record<string, unknown>[] = [];
   let anyExact = false;
@@ -116,9 +120,11 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
     const exact = part.tree ? await s.readExact(part) : undefined;
     if (typeof exact === "number") anyExact = true;
     const integrals = typeof exact === "number" ? integralsAtVolume(measured, exact) : measured;
-    parts.push({ integrals, pose: mesh.pose, densityGCm3 });
-    const one = bodyOf([{ integrals, pose: mesh.pose, densityGCm3 }]);
-    rows.push({ object: part.id, name: shownName(part.name), volumeMm3: sig(one.volumeMm3), grams: sig(one.massG) });
+    const material = materialOf(part), own = densityOf({ material }, densityGCm3);
+    parts.push({ integrals, pose: mesh.pose, densityGCm3: own });
+    weighed.push({ name: shownName(part.name), ...(material !== undefined ? { material } : {}) });
+    const one = bodyOf([{ integrals, pose: mesh.pose, densityGCm3: own }]);
+    rows.push({ object: part.id, name: shownName(part.name), volumeMm3: sig(one.volumeMm3), grams: sig(one.massG), ...(material !== undefined ? { material, densityGCm3: own } : {}) });
   }
   if (parts.length === 0) return refuse("no-object", "This part has no mesh to weigh.", undefined, NEXT.plate);
   const body = bodyOf(parts);
@@ -131,10 +137,13 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
   const direction = (d: readonly number[]) => unit(turnDir(fromModel, d));
 
   const notes: string[] = [];
-  const source = typeof density === "number" ? `density ${density} g/cm³ as given` : `the filament ${filament.name} (${filament.densityGCm3} g/cm³)`;
+  const mixed = weighed.some((part) => part.material !== undefined);
+  const source = typeof density === "number" ? `density ${density} g/cm³ as given` : mixed ? materialPhrase(weighed, filament) : `the filament ${filament.name} (${filament.densityGCm3} g/cm³)`;
+  // Only what is printed can have infill.
+  const lighter = weighed.some((part) => part.material === undefined) ? " A printed part with walls and infill weighs less." : "";
   notes.push(anyExact
-    ? `Mass of a solid body: its volume, the solid's exact measure, at ${source}. The centre of gravity is from the closed mesh. A printed part with walls and infill weighs less.`
-    : `Mass of a solid body: its volume, from the closed mesh, at ${source}. A printed part with walls and infill weighs less.`);
+    ? `Mass of a solid body: its volume, the solid's exact measure, at ${source}. The centre of gravity is from the closed mesh.${lighter}`
+    : `Mass of a solid body: its volume, from the closed mesh, at ${source}.${lighter}`);
   if (ids.length > 1) notes.push(`The body is ${ids.length} parts that move together (${rows.map((row) => row.name).join(", ")}), at their assembled poses. part:true weighs ${shownName(obj.name)} alone.`);
   if (leftOut.length > 0) notes.push(`part:true: ${shownName(obj.name)} alone; ${leftOut.length === 1 ? "the other part that moves with it" : `the ${leftOut.length} other parts that move with it`} (${leftOut.map((id) => shownName(s.find(id)?.name ?? id)).join(", ")}) ${leftOut.length === 1 ? "is" : "are"} left out.`);
   const principalOf = (one: MassBody) => {
@@ -174,7 +183,8 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
 
   // Sliced grams, when the latest slice is of this part alone.
   const part = s.find(bodyId) ?? obj;
-  const sliced = slicedGrams(s, part, ids);
+  // The grams of a print say nothing of a part that is of something else.
+  const sliced = mixed ? null : slicedGrams(s, part, ids);
   let slicedReply: Record<string, unknown> | undefined;
   let slicedNot: string | undefined;
   if (sliced && "reason" in sliced) slicedNot = sliced.reason;
@@ -195,7 +205,9 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
 
   const basis = slicedReply
     ? `mass.grams is the solid at ${densityGCm3} g/cm³ (${typeof density === "number" ? "the density given" : `the filament ${filament.name}`}); sliced.grams is from the slice ${String(slicedReply.job)} of ${shownName(part.name)} alone.`
-    : `mass.grams is the solid at ${densityGCm3} g/cm³ (${typeof density === "number" ? "the density given" : `the filament ${filament.name}`}); no slice was used.`;
+    : mixed
+      ? `mass.grams is the solid of ${source}; no slice was used.`
+      : `mass.grams is the solid at ${densityGCm3} g/cm³ (${typeof density === "number" ? "the density given" : `the filament ${filament.name}`}); no slice was used.`;
   return {
     ok: true,
     object: obj.id,
@@ -205,7 +217,7 @@ export async function modelMass(s: Session, obj: PlateObject, input: Record<stri
     ...(bodyId !== obj.id ? { bodyName: shownName(part.name) } : {}),
     parts: rows,
     volumeMm3: sig(body.volumeMm3),
-    mass: { grams: sig(body.massG), source: "solid", densityGCm3, from: typeof density === "number" ? "density" : "filament" },
+    mass: { grams: sig(body.massG), source: "solid", densityGCm3: mixed ? sig((body.massG / body.volumeMm3) * 1000) : densityGCm3, from: typeof density === "number" ? "density" : mixed ? "material" : "filament" },
     frame,
     centreOfGravityMm: point(body.centreMm),
     ...(frame === "part" ? { centreOfGravityModelMm: body.centreMm.map(mm) } : {}),

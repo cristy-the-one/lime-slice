@@ -206,6 +206,14 @@ each number param it reads on a line that takes no reply; nothing changes in the
 same fields: `model_params {about: {baseH: {source, tolerance, estimated}}}`. The corpus plugin is
 `mcp/fixtures/plugins/api-1.26-provenance.rs`.
 
+## Material (API 1.29)
+
+`Session::material(&part, "steel")` sends `object_place {object: part, material: "steel"}`: what the part is made of, for
+its weight (docs/plan-build-wins.md, W3). The names are steel, stainless steel, brass, aluminium, glass, wood and rubber;
+`"filament"` is the selected one, and a number is a density in g/cm³. `model_mass`, `motion_run` and Pose's Mass and Run
+weigh the part as that; the slice never reads it. A rerun keeps the material the recipe sets, and leaves one the person
+set on a part the recipe says nothing about. The corpus plugin is `mcp/fixtures/plugins/api-1.29-material.rs`.
+
 ## Part colour (API 1.23)
 
 `Session::colour(&part, "#1c1c1e")` sends `model_place {object: part, colour: "#1c1c1e"}`: a part this run made gets

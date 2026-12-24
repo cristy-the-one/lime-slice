@@ -184,6 +184,7 @@ function plated(row: PlateSnapObject, placement = snap(1).placement): EditSnap {
   check("a new name is Rename", namePlateChange(still, plated({ ...plateRow("a"), name: "Hook" })) === "Rename");
   const left = plated({ ...plateRow("a"), dontPrint: true });
   check("the switch is named by what it did", namePlateChange(still, left) === "Don't print" && namePlateChange(left, still) === "Print");
+  check("what it is made of is Material", namePlateChange(still, plated({ ...plateRow("a"), material: "steel" })) === "Material");
   check("a new name and a turn together are not named", namePlateChange(still, plated({ ...plateRow("a"), name: "Hook", orient: [0, -1, 0, 1, 0, 0, 0, 0, 1] }, { ...snap(1).placement, orient: [0, -1, 0, 1, 0, 0, 0, 0, 1] })) === null);
   check("a move in both spaces is not named", namePlateChange(still, both) === null);
   check("an unchanged plate is not named", namePlateChange(still, still) === null);

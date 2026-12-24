@@ -5,6 +5,7 @@ import { MAX_PLAN_STEPS, PLAN_HELP } from "./plan.ts";
 import { organicFirstProblem, organicProblem } from "./organic-checks.ts";
 import { nurbsSurfaceProblem } from "./nurbs-surface-checks.ts";
 import { ALIGN_RELATIONS } from "../src/place-snap.ts";
+import { DENSITY_RANGE, FILAMENT, MATERIAL_NAMES } from "../src/part-material.ts";
 
 const ONE_PART = new WeakSet<object>();
 const PART_LITERALS = new WeakMap<object, readonly string[]>();
@@ -1749,6 +1750,10 @@ export const TOOLS: ToolSpec[] = [
         faceDown: { type: "integer", minimum: 0, description: "Face index to lay on the bed." },
         z: { type: "number", description: "Lift, mm." },
         dontPrint: { type: "boolean", description: "true: leave the part out of the plate's slice, print-layout files, Arrange and bed checks. It stays in Model and its assembly. false: print it." },
+        material: {
+          oneOf: [{ enum: [FILAMENT, ...MATERIAL_NAMES] }, { type: "number", minimum: DENSITY_RANGE.min, maximum: DENSITY_RANGE.max }],
+          description: "What the part is made of, or its density in g/cm³: its weight in model_mass and motion_run. filament (default): the selected one. The slice never reads it.",
+        },
         align: {
           type: "object",
           additionalProperties: false,
@@ -2692,7 +2697,7 @@ export const TOOLS: ToolSpec[] = [
   },
   {
     name: "model_mass",
-    description: "Weigh a part from its closed mesh: volume (mm³), mass (g), centre of gravity (mm), and principal moments of inertia about the centre of gravity (g·mm²), by the exact integrals over the triangles. The body is the part plus what moves with it: an assembly member is weighed with every part seated on it without a joint, up to the member whose joint carries them, at their assembled poses (body, parts). Mass is of a solid body at the selected filament's density, or density in g/cm³; a printed part with infill weighs less, and the reply says so. part:true weighs the named part alone, leaving out the parts that move with it. When a slice of this part alone made in this session still matches the plate (the newest such retained slice, not only the last one), sliced gives its grams (the part's own beads; supports, skirt and brim left out) and the inertia scaled to them, assuming the printed mass is spread as the solid's; a plate slice gives one total and is not used. basis says whether each number is the solid at a density or from a slice, and which. A project does not store slices, so there is no mass from a saved slice: slice the part again after project_open. about:\"hinge\" (the body's hinge) or about {point, axis} (a line, in the part's frame) adds the moment of inertia about that line, leverMm (its distance to the centre of gravity) and, for an axis that is not vertical, the small-swing period as a compound pendulum T = 2π √(I / (m g d)) with lengthMm, the simple pendulum of the same period; gravity is 9806.65 mm/s² along -Z of model space. Points and axes answer in frame (model space, or the part's own after model_place {frame:\"part\"}, with centreOfGravityModelMm too). A mesh with open edges is refused with where the first is.",
+    description: "Weigh a part from its closed mesh: volume (mm³), mass (g), centre of gravity (mm), and principal moments of inertia about the centre of gravity (g·mm²), by the exact integrals over the triangles. The body is the part plus what moves with it: an assembly member is weighed with every part seated on it without a joint, up to the member whose joint carries them, at their assembled poses (body, parts). Mass is of a solid body, each part of its own material (object_place {material}) or the selected filament, or every part at density in g/cm³; a printed part with infill weighs less, and the reply says so. part:true weighs the named part alone, leaving out the parts that move with it. When a slice of this part alone made in this session still matches the plate (the newest such retained slice, not only the last one), sliced gives its grams (the part's own beads; supports, skirt and brim left out) and the inertia scaled to them, assuming the printed mass is spread as the solid's; a plate slice gives one total and is not used. basis says whether each number is the solid at a density or from a slice, and which. A project does not store slices, so there is no mass from a saved slice: slice the part again after project_open. about:\"hinge\" (the body's hinge) or about {point, axis} (a line, in the part's frame) adds the moment of inertia about that line, leverMm (its distance to the centre of gravity) and, for an axis that is not vertical, the small-swing period as a compound pendulum T = 2π √(I / (m g d)) with lengthMm, the simple pendulum of the same period; gravity is 9806.65 mm/s² along -Z of model space. Points and axes answer in frame (model space, or the part's own after model_place {frame:\"part\"}, with centreOfGravityModelMm too). A mesh with open edges is refused with where the first is.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2705,7 +2710,7 @@ export const TOOLS: ToolSpec[] = [
           ],
           description: "\"hinge\" (the body's hinge) or {point, axis}: the line to take inertia, lever arm and period about.",
         },
-        density: { type: "number", exclusiveMinimum: 0, maximum: 25, description: "Material density in g/cm³; default the selected filament's." },
+        density: { type: "number", exclusiveMinimum: 0, maximum: 25, description: "Weigh every part at this, g/cm³. Default: each part's material, else the selected filament." },
         part: { type: "boolean", description: "true: weigh this part alone, not the body it moves with." },
       },
     },
@@ -2820,7 +2825,7 @@ export const TOOLS: ToolSpec[] = [
       restitution: { type: "number", minimum: 0, maximum: 1, description: "Bounce at a drop or a stop; default 0." },
       viscous: { type: "number", minimum: 0, description: "Air drag at each hinge, N·mm·s per radian; default 0." },
       clutch: { type: "number", exclusiveMinimum: 0, description: "A clutch's slip torque, N·mm; default 5." },
-      density: { type: "number", exclusiveMinimum: 0, maximum: 25, description: "g/cm³; default the filament's." },
+      density: { type: "number", exclusiveMinimum: 0, maximum: 25, description: "g/cm³ for every part; default each part's material (object_place {material}), else the filament's." },
       push: { type: "number", description: "Degrees the pendulum is pushed from where it hangs for the second run; default with an escapement: the anchor min(1, supplementary/2)° past the let-off from its middle; else 5." },
       findStart: { type: "boolean", description: "With an escapement: also find the smallest push that starts it (short runs at dt, bisected to 0.05°). Default false." },
       designPeriod: { type: "number", exclusiveMinimum: 0, description: "The period the train is counted for, s." },

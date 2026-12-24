@@ -1,6 +1,6 @@
 # Lime Slice
 
-**Version 8.12.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
+**Version 8.13.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
 
 Lime Slice brings solid modelling, mechanical assemblies and filament slicing into one window. Sketch a part or open an STL, 3MF or STEP file. Check how it moves in **Pose**, arrange the print in **Prepare**, then inspect the toolpaths in **Preview** before exporting G-code for a flat bed or a 45° belt.
 
@@ -111,6 +111,7 @@ Also in the window:
 - **Per-object settings, height ranges and modifier volumes**, and a print order of all at once or one object at a time.
 - **Ironing, fuzzy skin, scarf seams, adaptive layers, arc fitting**, Klipper or Marlin pressure advance, and fan control by feature.
 - **Don't print**, the printer button in a part's row, leaves that part out of the slice and the print layout. It stays in Model and in its assembly. Use it for a bought bearing, a steel pin, or a phone that a stand is built around.
+- **Material**, the weight button below it, says what a part is made of: steel, stainless steel, brass, aluminium, glass, wood, rubber, or a density you type. Pose weighs the part as that, so its balance, a pendulum's period and a run are right. The slice does not change.
 - **Calibrate** on Prepare's rail: pressure advance, flow, temperature and retraction towers. It adds the test parts to the plate. Off Prepare the command stays in the palette, disabled.
 - **Layer pause** or filament change at a marked layer.
 - **Printers**, the menu beside File: the current printer and filament, the printer and filament library, and machine settings. The printer chip opens the same menu. The library has the Lime 220, a generic 45° belt and the Ideaformer IR3 V2, plus New printer… from any of them.
@@ -265,7 +266,7 @@ These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, a
 | `TAURI_SIGNING_PRIVATE_KEY` | Updater minisign private key |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 
-A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (8.12.0). Publishing that draft is a separate step.
+A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (8.13.0). Publishing that draft is a separate step.
 
 ## Samples
 

@@ -17,6 +17,7 @@ import type { PaintDisk } from "../../src/support-paint.ts";
 import type { SeamDisk } from "../../src/seam-paint.ts";
 import type { ReinforceRegion } from "../../src/reinforcement.ts";
 import type { PlateObjectSettings } from "../../src/plate.ts";
+import type { PartMaterial } from "../../src/part-material.ts";
 import type { ChainLink, JointLimits } from "../../src/chain.ts";
 import type { Vec3 } from "../../src/pivot.ts";
 import type { ObjectStudy, StudyConstraint } from "../../src/sim/study.ts";
@@ -288,6 +289,8 @@ export interface PlateObject {
   color?: string;
   /** "Don't print" (`PlateObject.dontPrint` in the app): left out of the plate's slice and print files. `object_place {dontPrint}` sets it. Read it through `printedObjects`. */
   dontPrint?: true;
+  /** What the part is made of (`PlateObject.material` in the app): its weight in model_mass and motion_run. `object_place {material}` sets it. Absent is the filament. */
+  material?: PartMaterial;
   solid: SolidView | null;
   probes: Map<string, true>;
   supportEdits: EditEntry[];
@@ -530,6 +533,7 @@ export interface SnapObject {
   glass?: true;
   color?: string;
   dontPrint?: true;
+  material?: PartMaterial;
   supportEdits: EditEntry[];
   supportPaint: PaintDisk[];
   seamPaint: SeamDisk[];

@@ -11,6 +11,7 @@ import { meshSeat, meshToModel, modelPoseOf, withColor } from "../plate.ts";
 import { readPartColour } from "../part-colour.ts";
 import { themeColors } from "../theme.ts";
 import { aboutAxis, bodyOf as massBodyOf, movingBody, partIntegrals, swing, type BodyPart } from "../mass.ts";
+import { densityOf, materialPhrase } from "../part-material.ts";
 import { ballRestArm, hingeArm, poseChain, solvePose, turnBall, turnHinge } from "../pose.ts";
 import { solvePlanted, type Plant } from "../pose-plant.ts";
 import { createPoseView, type MoveEvent, type PoseCamera, type PoseGizmo, type PoseHit, type PoseView, type ReachEvent, type TurnEvent } from "../pose-view.ts";
@@ -2201,20 +2202,24 @@ function massSection(panel: HTMLElement, assembly: Assembly, object: string): vo
   addText(box, "h3", "Mass");
   const density = state.profile.filamentDensityGCm3;
   const parts: BodyPart[] = [];
-  const names: string[] = [];
+  const names: string[] = [], weighed: typeof state.plate.objects = [];
   for (const id of moving.parts) {
     const part = state.plate.objects.find((item) => item.id === id);
     if (!part || part.sourcePos.length < 9) continue;
     const integrals = partIntegrals(part.sourcePos, part.name);
     if ("reason" in integrals) { addText(box, "p", integrals.reason, "pose-error"); return; }
-    parts.push({ integrals, pose: meshToModel(part), densityGCm3: density });
+    parts.push({ integrals, pose: meshToModel(part), densityGCm3: densityOf(part, density) });
     names.push(part.name);
+    weighed.push(part);
   }
   if (!parts.length) return;
   const body = massBodyOf(parts);
   const fixed = (value: number, digits: number) => (Math.round(value * 10 ** digits) / 10 ** digits + 0).toLocaleString(undefined, { maximumFractionDigits: digits });
   if (names.length > 1) addText(box, "p", `Body: ${names.join(", ")}`);
-  addText(box, "p", `${fixed(body.massG, 2)} g, ${fixed(body.volumeMm3, 0)} mm³ solid at ${density} g/cm³. A print with infill weighs less.`);
+  const own = weighed.some((part) => part.material !== undefined);
+  // Only what is printed can have infill.
+  const lighter = weighed.some((part) => part.material === undefined) ? ` ${own ? "What is printed" : "A print"} with infill weighs less.` : "";
+  addText(box, "p", `${fixed(body.massG, 2)} g, ${fixed(body.volumeMm3, 0)} mm³ solid${own ? `: ${materialPhrase(weighed, { densityGCm3: density })}` : ` at ${density} g/cm³`}.${lighter}`);
   addText(box, "p", `Centre of gravity (model): ${body.centreMm.map((v) => fixed(v, 2)).join(", ")} mm`);
   const member = assembly.members.find((item) => item.object === moving.body);
   const joint = member?.joint;
@@ -2362,7 +2367,7 @@ async function startMotion(): Promise<void> {
     const part = state.plate.objects.find((item) => item.id === m.object);
     if (!part) return [];
     const bearing = bearingOf(part.id);
-    return [{ object: part.id, name: part.name, positions: part.sourcePos.slice(), pose: meshToModel(part), frame: modelPoseOf(part), ...(bearing ? { bearing } : {}) }];
+    return [{ object: part.id, name: part.name, positions: part.sourcePos.slice(), pose: meshToModel(part), frame: modelPoseOf(part), ...(part.material !== undefined ? { material: part.material } : {}), ...(bearing ? { bearing } : {}) }];
   });
   const ticket = ++motionTicket;
   const job: MotionJobMessage = { id: ticket, assembly: snapshot, parts, spec, names: [...names], rig: [...rig] };

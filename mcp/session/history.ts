@@ -554,6 +554,8 @@ async function syncLinked(this: Session, obj: PlateObject): Promise<void> {
     else delete copy.color;
     if (obj.dontPrint) copy.dontPrint = true;
     else delete copy.dontPrint;
+    if (obj.material !== undefined) copy.material = obj.material;
+    else delete copy.material;
     if (obj.brep) copy.brep = obj.brep;
     else delete copy.brep;
     if (obj.buildLog) copy.buildLog = structuredClone(obj.buildLog);

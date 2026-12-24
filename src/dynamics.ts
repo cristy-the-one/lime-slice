@@ -19,6 +19,7 @@ import { bodyOf as assemblyBody, couplingNames, frameOf, jointAt, rootOf, solveA
 import { trainScales } from "./gear-train.ts";
 import { loopFollowers, reducedLoop, type LoopModel, type MassPiece } from "./loop-dynamics.ts";
 import { aboutAxis, bodyOf as massBodyOf, G_MM_S2, movingBody, partIntegrals, type BodyPart } from "./mass.ts";
+import { densityOf, type PartMaterial } from "./part-material.ts";
 import { applyPose, IDENTITY_POSE, relativePose, turnDir, type Affine } from "./model-space.ts";
 import { bearingFrictionArmMm, defaultBearingFrictionMu, isValidBearingFrictionMu, type BearingParams } from "./model-bearing.ts";
 import { loopJointIds } from "./pose-loops.ts";
@@ -39,6 +40,8 @@ export interface DynPart {
   positions: ArrayLike<number>;
   pose: Affine;
   frame?: Affine;
+  /** What this part is made of. Absent is the run's own density (`DynamicsInputs.densityGCm3`), the filament's. */
+  material?: PartMaterial;
   /** Resolved bearing parameters when this member is a bearing part (for rolling friction in motion runs). */
   bearing?: BearingParams;
 }
@@ -341,7 +344,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
       if (!mesh) return { reason: `${name(nameOf, part)} has no mesh to weigh.` };
       const integrals = partIntegrals(mesh.positions, name(nameOf, part));
       if ("reason" in integrals) return integrals;
-      rows.push({ integrals, pose: mesh.pose, densityGCm3: inputs.densityGCm3 });
+      rows.push({ integrals, pose: mesh.pose, densityGCm3: densityOf(mesh, inputs.densityGCm3) });
     }
     if (tiedPoses) {
       const pieces: MassPiece[] = [];
@@ -349,7 +352,7 @@ export function buildSystem(assembly: Assembly, parts: readonly DynPart[], input
         const part = ids[i]!;
         const at = tiedPoses.get(part);
         if (!at) return { reason: `${name(nameOf, part)} has no pose to weigh.` };
-        pieces.push({ integrals: rows[i]!.integrals, density: inputs.densityGCm3, local: relativePose(at, partOf.get(part)!.pose), member: part });
+        pieces.push({ integrals: rows[i]!.integrals, density: rows[i]!.densityGCm3, local: relativePose(at, partOf.get(part)!.pose), member: part });
       }
       massPieces.set(id, pieces);
     }

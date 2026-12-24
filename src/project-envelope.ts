@@ -43,6 +43,7 @@ import { readChain, readJointLimits, readPivot } from "./chain.ts";
 import { plateFileIsVersion2, readPlateSettings, settingsEmpty, type PlateFileObject } from "./plate.ts";
 import { readStudy } from "./sim/study-data.ts";
 import { readPartColour } from "./part-colour.ts";
+import { readPartMaterial } from "./part-material.ts";
 import { isGlobalFrame, readWorkplane } from "./workplane.ts";
 import { dropEmptyReinforce, readReinforcement } from "./reinforcement.ts";
 import { GROW_MAX, type EditEntry } from "./support-edit-list.ts";
@@ -845,6 +846,9 @@ function readPlateObject(value: unknown, verified: Map<string, ProjectMesh>): Pl
   if (color) object.color = color;
   // "Don't print". An older file has no field and prints every part. The version stays.
   if (row.dontPrint === true) object.dontPrint = true;
+  // What the part is made of. An older file has no field and weighs every part as filament; an unknown word does too.
+  const material = readPartMaterial(row.material);
+  if (material !== null) object.material = material;
   if (row.brep !== undefined && row.brep !== null) {
     const brep = readMeshChecked(row.brep, verified);
     if (typeof brep === "string") {

@@ -10,6 +10,7 @@ import { buildSystem, jointRate, pivotShares, restOf, Stepper, SwingMeter, MICRO
 import { escapementElement, fitEscapement, type EscapementElement, type EscapementLink, type Fitted } from "./escapement.ts";
 import { escapeWheel, graham, grahamRefusal, swingDeg, type Graham } from "./graham.ts";
 import { G_MM_S2, swing as massSwing, bodyOf as massBodyOf, partIntegrals } from "./mass.ts";
+import { densityOf, materialPhrase } from "./part-material.ts";
 import type { PoseAnimation } from "./pose-anim.ts";
 
 const DEG = Math.PI / 180;
@@ -178,7 +179,7 @@ export function prepareMotion(assembly: Assembly, parts: readonly DynPart[], spe
     const coord = system.coords[body.coord]!;
     let freePeriodS: number;
     if (coord.bodies.length === 1) {
-      const rows = body.parts.map((id) => { const part = parts.find((x) => x.object === id)!; return { integrals: partIntegrals(part.positions) as never, pose: part.pose, densityGCm3: spec.densityGCm3 }; });
+      const rows = body.parts.map((id) => { const part = parts.find((x) => x.object === id)!; return { integrals: partIntegrals(part.positions) as never, pose: part.pose, densityGCm3: densityOf(part, spec.densityGCm3) }; });
       const s = massSwing(massBodyOf(rows), body.point, body.axis);
       freePeriodS = "reason" in s ? NaN : s.periodS;
     } else {
@@ -827,7 +828,8 @@ function report(p: Prepared, results: RunResult[], labels: string[], o: { second
       const all = sweepRows.map((r) => r.friction).join(", ");
       sentences.push(runsAt.length === sweepRows.length ? `It runs at every friction swept (${all}).` : runsAt.length ? `It runs only at friction ${runsAt.join(", ")} of ${all} (${tail}): the answer depends on friction the app does not know.` : `It runs at no friction swept (${all}): ${tail}.`);
     }
-    sentences.push(`This is the model's clock: solid parts at ${spec.densityGCm3} g/cm³, friction ${o.friction} on ${inputs.pinRadiusMm} mm pins, no train losses. A printed clock is set by its bob.`);
+    const own = p.parts.some((part) => part.material !== undefined);
+    sentences.push(`This is the model's clock: solid parts${own ? `, ${materialPhrase(p.parts, { densityGCm3: spec.densityGCm3 })}` : ` at ${spec.densityGCm3} g/cm³`}, friction ${o.friction} on ${inputs.pinRadiusMm} mm pins, no train losses. A printed clock is set by its bob.`);
   } else {
     const r = main;
     if (spec.initialSpeed) {

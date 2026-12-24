@@ -1,6 +1,6 @@
 # Plan: rebuild only what changed, and "Can it go together?"
 
-Status: approved by the owner on 2026-12-24, with fast rebuilds first (D1: W1, then W2, W3, W4, W5) and D2 to D5 as recommended. Written 2026-12-24 against `main` at `37e958d5` (8.11.0 plus #1117 and #1118). Docs only.
+Status: approved by the owner on 2026-12-24, with fast rebuilds first (D1: W1, then W2, W3, W4, W5) and D2 to D5 as recommended. W1 shipped in 8.12.0 (#1124, #1126); W2 is #1127; W3 is built (section 4). Written 2026-12-24 against `main` at `37e958d5` (8.11.0 plus #1117 and #1118). Docs only.
 
 The owner compared Lime Slice with 3D Builds after building the same kind of machine, a 97-part crane driven by a handle, and asked for the biggest wins only, done our own way. This plan takes five. Section 7 lists what it leaves out, and why.
 
@@ -109,6 +109,8 @@ The clock's two were checked by hand against the crossing check: each shaft has 
 ## 4. W3 and W4: material and fits
 
 **W3.** A part gets a **Material**: the selected filament (as today), steel, stainless steel, brass, aluminium, glass, wood, rubber, or a density typed in. It feeds the weight, balance, `motion_run` and the parts list. Slicing never reads it. Recipes and `object_place` take the same word.
+
+As built: the weight button under Don't print opens the list (`src/app/part-material-menu.ts`), and the row names a material that is not the filament. The words and densities are in `src/part-material.ts`. `s.material` is recipe API 1.29. A density given to `model_mass` or `motion_run` still weighs every part at it. A rerun keeps the recipe's material, and the person's where the recipe sets none, as it does a colour.
 
 **W4.** A pair of parts gets a **Fit**: pressed, glued, threaded or snapped. The crossings list offers it on the row that complains: "Meant to be tight". It is saved in the project, follows a rename, and survives a rerun of the recipe. The crossing check leaves the pair out and says how many it left out. Today only an animation's own check can leave pairs out, one call at a time (`ignore` in `src/pose-anim-sample.ts`).
 

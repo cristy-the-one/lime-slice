@@ -56,6 +56,11 @@ export interface BridgePlateRow {
   /** "Don't print" (`object_place {dontPrint}`). Always sent by a server that knows it; from an older one the window keeps its own. */
   dontPrint?: boolean;
   /**
+   * What the part is made of (`object_place {material}`): a word or a density, or `""` for the filament. Always sent by
+   * a server that knows it; from an older one the window keeps its own.
+   */
+  material?: string | number;
+  /**
    * True on the row of a part the tool just made on MCP's default spot (the bed's centre, no place given: `solid_new`,
    * `mesh_import`, `model_build`). Only such a part may the window move off the person's parts (`bridgeParkNew`); every
    * other place MCP sends stands. An older server sends none, so its parts are never moved.
@@ -180,6 +185,8 @@ export interface MirrorObject<T = unknown> {
    * the same placement: it is merged by itself (`bridgeDontPrint`), so a switch set here survives MCP moving the part.
    */
   dontPrint?: boolean;
+  /** What the part is made of, `""` for the filament: carried and merged as `dontPrint` is (`bridgeMaterial`). */
+  material?: string | number;
   extra: T | null;
 }
 
@@ -535,6 +542,7 @@ export function bridgeServerBaseline(message: BridgeMessage): Map<string, Mirror
       offset: { ...row.offset }, orient: [...row.orient] as Mat3, meshHash: row.meshHash ?? "",
       ...(pose ? { model: { pose, ...(row.frame === "part" ? { frame: "part" as const } : {}) } } : {}),
       ...(typeof row.dontPrint === "boolean" ? { dontPrint: row.dontPrint } : {}),
+      ...(isMaterialWord(row.material) ? { material: row.material } : {}),
       extra: null,
     }];
   }));
@@ -565,12 +573,27 @@ export function bridgeModelPoseChanges(message: BridgeMessage, baseline: Readonl
  * otherwise the next call of any kind would print a part they had just switched off.
  */
 export function bridgeDontPrint<T>(message: BridgeMessage, current: readonly MirrorObject<T>[], baseline: ReadonlyMap<string, MirrorObject<null>> | null): Map<string, boolean> {
-  const here = new Map(current.map((row) => [row.id, row.dontPrint === true]));
-  const out = new Map<string, boolean>();
+  return changedByMcp(message, current, baseline, (row) => (typeof row.dontPrint === "boolean" ? row.dontPrint : undefined), false);
+}
+
+/** A part's material for the parts this snapshot changes it on, by the same rule. `""` is the filament. */
+export function bridgeMaterial<T>(message: BridgeMessage, current: readonly MirrorObject<T>[], baseline: ReadonlyMap<string, MirrorObject<null>> | null): Map<string, string | number> {
+  return changedByMcp(message, current, baseline, (row) => (isMaterialWord(row.material) ? row.material : undefined), "");
+}
+
+function isMaterialWord(value: unknown): value is string | number {
+  return typeof value === "string" || typeof value === "number";
+}
+
+/** One field of the parts, where MCP changed it since it last sent it. `none` is the value of a part that has none. */
+function changedByMcp<T, V>(message: BridgeMessage, current: readonly MirrorObject<T>[], baseline: ReadonlyMap<string, MirrorObject<null>> | null, read: (row: { dontPrint?: boolean; material?: string | number }) => V | undefined, none: V): Map<string, V> {
+  const here = new Map(current.map((row) => [row.id, read(row) ?? none]));
+  const out = new Map<string, V>();
   for (const row of message.plate ?? []) {
-    if (typeof row.dontPrint !== "boolean" || (here.get(row.object) ?? false) === row.dontPrint) continue;
-    if (here.has(row.object) && baseline?.get(row.object)?.dontPrint === row.dontPrint) continue;
-    out.set(row.object, row.dontPrint);
+    const sent = read(row), before = baseline?.get(row.object);
+    if (sent === undefined || (here.get(row.object) ?? none) === sent) continue;
+    if (here.has(row.object) && before && read(before) === sent) continue;
+    out.set(row.object, sent);
   }
   return out;
 }
@@ -578,6 +601,11 @@ export function bridgeDontPrint<T>(message: BridgeMessage, current: readonly Mir
 /** The window's switch is not the one MCP last sent. False for a server that sends none. */
 export function bridgeDontPrintDiffers(row: MirrorObject<unknown> | undefined, before: MirrorObject<unknown>): boolean {
   return !!row && before.dontPrint !== undefined && (row.dontPrint === true) !== before.dontPrint;
+}
+
+/** The window's material is not the one MCP last sent. False for a server that sends none. */
+export function bridgeMaterialDiffers(row: MirrorObject<unknown> | undefined, before: MirrorObject<unknown>): boolean {
+  return !!row && before.material !== undefined && (row.material ?? "") !== before.material;
 }
 
 function sameBridgeObject(a: MirrorObject<unknown> | undefined, b: MirrorObject<unknown> | undefined): boolean {
@@ -597,9 +625,10 @@ export function bridgeHumanChanges<T>(current: readonly MirrorObject<T>[], basel
   for (const [id, before] of baseline) {
     const row = here.get(id);
     const switched = (!touched || touched.has(id)) && bridgeDontPrintDiffers(row, before);
-    if (!switched && !humanChanged(id, before, row, touched)) continue;
+    const weighed = (!touched || touched.has(id)) && bridgeMaterialDiffers(row, before);
+    if (!switched && !weighed && !humanChanged(id, before, row, touched)) continue;
     if (!row) changed.push({ object: id, name: before.name, removed: true });
-    else changed.push({ object: id, name: row.name, scalePercent: row.scalePercent, centered: row.centered, offset: { ...row.offset }, orient: [...row.orient], meshChanged: row.meshHash !== before.meshHash, ...(switched ? { dontPrint: row.dontPrint === true } : {}), base: { name: before.name, scalePercent: before.scalePercent, centered: before.centered, offset: { ...before.offset }, orient: [...before.orient], meshHash: before.meshHash, ...(switched ? { dontPrint: before.dontPrint } : {}) } });
+    else changed.push({ object: id, name: row.name, scalePercent: row.scalePercent, centered: row.centered, offset: { ...row.offset }, orient: [...row.orient], meshChanged: row.meshHash !== before.meshHash, ...(switched ? { dontPrint: row.dontPrint === true } : {}), ...(weighed ? { material: row.material ?? "" } : {}), base: { name: before.name, scalePercent: before.scalePercent, centered: before.centered, offset: { ...before.offset }, orient: [...before.orient], meshHash: before.meshHash, ...(switched ? { dontPrint: before.dontPrint } : {}), ...(weighed ? { material: before.material } : {}) } });
   }
   return changed;
 }

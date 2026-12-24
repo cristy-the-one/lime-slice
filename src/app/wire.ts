@@ -2,6 +2,7 @@ import { type ColorMode } from "../colors";
 import { matMul, rotX, rotY, rotZ } from "../mesh-place";
 import { layFlatMatrix } from "../bed-rest";
 import { setSettleOn } from "../bed-rest-pref";
+import { openMaterialMenu } from "./part-material-menu.ts";
 import { alignSelectedTo, arrangePlate, clearPlateSelection, duplicatePlateObject, editAssemblyInPose, framePlateObject, layOutAssembly, linkPlateObject, notePivotTriple, removePlateObject, selectChain, selectPlateObject, setObjectPivot, showAllPlateObjects, toggleDontPrint, togglePlateHidden, unlinkPlateObject } from "./plate-actions";
 import { fx } from "./fx";
 import { alignHowHtml, alignPick } from "./align-ui";
@@ -307,6 +308,11 @@ export function wireApp() {
     const plateCheck = t.closest<HTMLElement>("[data-plate-check]")?.dataset.plateCheck;
     if (plateCheck) {
       openPrepareCheck(plateCheck);
+      return;
+    }
+    const materialFor = t.closest<HTMLElement>("[data-part-material]")?.dataset.partMaterial;
+    if (materialFor) {
+      openMaterialMenu(materialFor);
       return;
     }
     const dontPrint = t.closest<HTMLElement>("[data-dont-print]")?.dataset.dontPrint;

@@ -547,6 +547,16 @@ test("Mass: the selected member's body, centre of gravity and hinge period, read
   await panel.locator("[data-object='part']").click();
   await expect(mass).toContainText("Body: calibration_cube_20mm.stl, tip.stl");
   await panel.screenshot({ path: path.join(shots, "pose-mass.png") });
+  // A part of steel weighs as steel, and Mass says which part that is (docs/plan-build-wins.md, W3).
+  const grams = async () => Number(/([\d.,]+) g, /.exec((await mass.textContent()) ?? "")?.[1]?.replace(",", ""));
+  const printed = await grams();
+  await page.locator("#tabPrepare").click();
+  await page.locator("#objectList [data-part-material='part']").click();
+  await page.locator("#partMaterialMenu [data-material='steel']").click();
+  await page.locator("#tabPose").click();
+  await expect(mass).toContainText("solid: calibration_cube_20mm.stl of steel (7.85 g/cm³); the rest of the filament (1.24 g/cm³). What is printed with infill weighs less.");
+  // The 20 mm cube is 8 cm³, less its marks.
+  expect((await grams()) - printed).toBeCloseTo(8 * (7.85 - 1.24), 0);
 });
 
 // Pose's code is a chunk of its own, fetched when the tab first opens. On a slow machine a press landed before it and

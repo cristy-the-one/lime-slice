@@ -17,6 +17,7 @@
 import { AnchorError, hasAnchor, resolveAnchors, type Box } from "../modeling/anchors.ts";
 import { usuallyBought } from "../bought-part.ts";
 import { COLOUR_REFUSAL, readPartColour } from "../part-colour.ts";
+import { askedMaterial, FILAMENT, type PartMaterial } from "../part-material.ts";
 import { placementOthers } from "./place-scope.ts";
 import { bakeOp, bakeTransition, onFaceIndex, SET_ORIGIN_FITS, profilePlane as profilePlaneOf, type BakeContext, type Baked } from "../modeling/bake.ts";
 import { bakeCells, isCellArray, runCombined, runComposite, runsAsComposite, storeGroup, wantsCombine, type CompositePort, type GroupPort } from "../modeling/composite-apply.ts";
@@ -148,6 +149,8 @@ export interface RunPart {
   dontPrint?: boolean;
   /** A made part's display colour, `#rrggbb` (`model_place {colour}`, `s.colour`); the window stores it on the plate object. */
   color?: string;
+  /** What a made part is of (`object_place {material}`, `s.material`); the window stores it on the plate object. */
+  material?: PartMaterial;
   /** The part and step a split or a split to print cut it off at. */
   cut?: { key: string; node: NodeId; index?: number };
 }
@@ -661,6 +664,18 @@ export class AppRecipeCalls {
   }
 
   private objectPlace(p: RunPart, input: Body): Body {
+    // What it is made of, as MCP's object_place {material} sets it. Alone it moves nothing.
+    if (input.material !== undefined) {
+      const material = askedMaterial(input.material);
+      if (material && typeof material === "object") return { ok: false, reason: material.reason };
+      if (material === null) delete p.material;
+      else p.material = material;
+      const { object: _object, material: _material, ...others } = input;
+      const said = { material: material ?? FILAMENT };
+      if (Object.keys(others).length === 0) return { ok: true, object: p.id, ...said };
+      const placed = this.objectPlace(p, { object: input.object, ...others });
+      return placed.ok === false ? placed : { ...placed, ...said };
+    }
     const printer = this.env.printer;
     if (!printer) return { ok: false, reason: "object_place needs the plate's printer." };
     p.placed = true;
