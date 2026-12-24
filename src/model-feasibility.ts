@@ -19,7 +19,7 @@ import { lastEdge, type ModelPickRef } from "./model-select.ts";
 export const PROBE_WAIT_MS = 300;
 
 /** Tools whose result only the kernel can judge. Split and scale are checked from numbers alone. */
-export const PROBED_TOOLS = ["fillet", "chamfer", "hole", "boolean", "extrude", "revolve", "loft", "shell", "group", "faceExtrude", "moveFaces", "moveEdges", "draft", "pocket", "boss", "texture", "array", "ribs", "text", "pattern", "mirror", "transition", "patch", "blend"] as const;
+export const PROBED_TOOLS = ["fillet", "chamfer", "hole", "boolean", "extrude", "revolve", "loft", "shell", "group", "faceExtrude", "moveFaces", "moveEdges", "deleteFaces", "draft", "pocket", "boss", "texture", "array", "ribs", "text", "pattern", "mirror", "transition", "patch", "blend"] as const;
 export type ProbedTool = (typeof PROBED_TOOLS)[number];
 
 /** What a probe that builds measured: the result, and `before`, the solid it was built on. */
@@ -115,6 +115,7 @@ const CHECKING: Record<ProbedTool, string> = {
   faceExtrude: "Checking this pull…",
   moveFaces: "Checking this face move…",
   moveEdges: "Checking this edge move…",
+  deleteFaces: "Checking what goes…",
   draft: "Checking this draft…",
   // --- A3 composite features. The kernel op is the group; the note names the tool. ---
   pocket: "Checking this pocket…",
@@ -146,6 +147,7 @@ const FITS: Record<ProbedTool, string> = {
   faceExtrude: "This pull changes the solid.",
   moveFaces: "This face move changes the solid.",
   moveEdges: "This edge move changes the solid.",
+  deleteFaces: "The faces around it close the gap.",
   draft: "This draft changes the solid.",
   // --- A3 composite features ---
   pocket: "This pocket changes the solid.",

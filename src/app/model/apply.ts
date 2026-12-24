@@ -254,8 +254,8 @@ export async function applyOp(asked: ModelOp, working: string): Promise<boolean>
     }
     // Edge and face numbers of the read solid may not be the rebuilt one's. A blend that names a step's
     // edges finds them again, and a closed shell names no face, so both go on.
-    if (((op.kind === "fillet" || op.kind === "chamfer") && op.edges.some((edge) => !isEdgeStep(edge))) || (op.kind === "shell" && (op.openFaces?.length ?? 0) > 0)) {
-      const what = op.kind === "shell" ? "faces" : "edges";
+    if (((op.kind === "fillet" || op.kind === "chamfer") && op.edges.some((edge) => !isEdgeStep(edge))) || (op.kind === "shell" && (op.openFaces?.length ?? 0) > 0) || op.kind === "moveEdges" || op.kind === "deleteFaces") {
+      const what = op.kind === "shell" || op.kind === "deleteFaces" ? "faces" : "edges";
       readout(`${about(S.open!.solid)} The step was rebuilt from its history: pick the ${what} again.`);
       return false;
     }
@@ -365,6 +365,7 @@ function appliedMessage(op: ModelOp, solid: ParsedSolid, straight: Straight | nu
   if (op.kind === "hole") return `Hole. ${volume}${notes}`;
   if (op.kind === "shell") return `Shell. ${volume}${notes}`;
   if (op.kind === "draft") return `Draft. ${volume}${notes}`;
+  if (op.kind === "deleteFaces") return `${op.faces.length === 1 ? "Face deleted." : `Deleted ${op.faces.length} faces.`} ${volume}${notes}`;
   if (op.kind === "setOrigin") return `Origin set: the part moved and turned in its own frame, and its shape stayed. ${volume}${notes}`;
   if (op.kind === "join") return `${opLabel(op)}. ${volume}${op.keepTool ? "" : ` ${op.tool.name} left the plate.`}${notes}`;
   return `${volume}${notes}`;

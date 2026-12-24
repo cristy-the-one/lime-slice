@@ -1,7 +1,8 @@
 /**
  * moveEdges against real Open CASCADE, as an agent calls it (docs/plan-direct-edit.md, DE2a): an offset typed in model
  * space on a part that was turned and moved, the nearest place a refusal names, settle, and the step in a saved project.
- * The same for a tilt (DE2d), whose staying end is a point in model space, and an edge beside a round (DE2c).
+ * The same for a tilt (DE2d), whose staying end is a point in model space, an edge beside a round (DE2c),
+ * and faces deleted (DE4).
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
 import { existsSync, mkdtempSync } from "node:fs";
@@ -128,6 +129,18 @@ const into = (10 - 3 * Math.PI) / (4 - Math.PI);
 const sloped = 40 * 30 * 17.5 - 9 * (1 - Math.PI / 4) * (15 + (5 * into) / 40);
 check("an edge beside a round moves, and the round goes on again", lowered.ok === true && near(await volume(fourth), sloped), { lowered, volume: await volume(fourth), sloped });
 
+// DE4. One face of a pocket takes the pocket along, and the step names all five faces.
+const fifth = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
+const plain = await boundsOf(fifth);
+const pocketed = await call("model_apply", { object: fifth, probe: true, op: { kind: "boolean", op: "cut", primitive: "box", dx: 20, dy: 14, dz: 8, corner: [-10, -7, plain.max[2]! - 8] } });
+check("a pocket is cut", near(await volume(fifth), 24_000 - 20 * 14 * 8), pocketed);
+const floor = { normal: [0, 0, 1], nearPoint: [0, 0, plain.max[2]! - 8] };
+const filled = await call("model_apply", { object: fifth, probe: true, op: { kind: "deleteFaces", faces: [floor] } });
+const gone = ((filled.stored as { faces?: unknown[] } | undefined)?.faces ?? []).length;
+check("deleting its floor fills it, and names what went", filled.ok === true && gone === 5 && near(await volume(fifth), 24_000), { filled, volume: await volume(fifth) });
+const side = await call("model_probe", { object: fifth, op: { kind: "deleteFaces", faces: [{ normal: [1, 0, 0] }] } });
+check("a side of a box cannot go", side.ok === false && String(side.reason).startsWith("The faces around this one cannot meet to close the gap"), side);
+
 // Saved and opened again: the same solid.
 const before = await volume(object);
 const saved = await call("project_save", { name: "edges.lime" });
@@ -138,6 +151,9 @@ const steps = (await call("model_history", { object: listed[2]!.object, limit: 1
 check("and so does a tilt", near(await volume(listed[2]!.object), kept) && !!steps.nodes?.some((node) => node.label === "Tilt edge 3 mm"), steps);
 
 check("and an edge moved beside a round", near(await volume(listed[3]!.object), sloped));
+
+const last = (await call("model_history", { object: listed[4]!.object, limit: 10 })) as { nodes?: { label?: string }[] };
+check("and a delete", near(await volume(listed[4]!.object), 24_000) && !!last.nodes?.some((node) => node.label === "Delete 5 faces"), last);
 
 if (failed > 0) {
   console.error(`move-edge-occt: ${failed} failed`);

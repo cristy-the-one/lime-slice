@@ -179,6 +179,11 @@ pub(super) fn same_request(stored: &Op, incoming: &Op) -> bool {
                         && same_face_pick(&stored.face, &incoming.face)
                 })
         }
+        // DE4. Every face that went is stored, the picked ones first: a retry names those.
+        (Op::DeleteFaces { faces: stored }, Op::DeleteFaces { faces: incoming }) => {
+            return incoming.iter().all(|one| stored.iter().any(|have| same_face_pick(have, one)))
+                && stored.first().zip(incoming.first()).is_some_and(|(a, b)| same_face_pick(a, b));
+        }
         (
             Op::Draft {
                 faces: stored_faces,

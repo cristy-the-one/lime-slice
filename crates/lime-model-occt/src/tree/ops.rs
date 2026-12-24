@@ -964,6 +964,10 @@ pub enum Op {
     },
     /// Faces offset along their outward normals. Neighbours extend or trim; the other faces stay put.
     MoveFaces { faces: Vec<FaceMove> },
+    /// DE4 (docs/plan-direct-edit.md). Faces taken off, the ones around them closing the gap. Where that cannot be with
+    /// these alone, the rounds they were made with go too, else the whole hole, pocket or boss they are part of; the op is
+    /// then stored with every face that went.
+    DeleteFaces { faces: Vec<FacePick> },
     /// DE2a (docs/plan-direct-edit.md). Edges moved by `offset`, each parallel to itself: the flat faces beside one turn
     /// about their far sides, and a round rim's wall becomes a cone. Only the part of `offset` across the edge counts; for
     /// a rim it is read at the edge's middle. With `stay` (DE2d) the end of the one edge nearest to that point stays and only

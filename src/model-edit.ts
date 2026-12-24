@@ -105,6 +105,9 @@ export const MOVE_EDGE_TOOL_EDIT = "Open the part this edge belongs to, and edit
 /** Several edges moved together came from an agent or a recipe; the box moves one. */
 export const MOVE_EDGES_EDIT = "This step moves several edges at once, and the app edits one. Delete it and move them one at a time.";
 
+/** DE4. A delete has no numbers. */
+export const DELETE_FACES_EDIT = "A delete has nothing to set. Delete this step to have the faces back.";
+
 /** --- Split to print. Its card edits it on its own part; through a join it is another part's step. */
 export const SPLIT_TO_PRINT_EDIT = "Edit this split to print from the part it cut.";
 
@@ -119,6 +122,7 @@ export function editRefusal(tree: ModelTree, id: NodeId): string | null {
   }
   if (pathTo(tree, node.parent).some((at) => tree.nodes.get(at)?.broken)) return "A step above this one cannot be rebuilt. Edit or delete that step first.";
   if (node.op?.kind === "moveEdges" && node.op.edges.length > 1) return MOVE_EDGES_EDIT;
+  if (node.op?.kind === "deleteFaces") return DELETE_FACES_EDIT;
   if (node.op && !hasPanel(node.op)) return "This step has no edit panel yet. Delete it and apply it again with new numbers.";
   return null;
 }
@@ -565,6 +569,7 @@ function panelForEdit(op: ModelOp, pose: Affine, center: Vec3): EditPanel {
     case "replaceFace":
     case "splitFace":
     case "moveEdges":
+    case "deleteFaces":
     case "patch":
     case "blendSurface":
     case "nurbsSurface":

@@ -200,12 +200,6 @@ Round read_round(const FaceOwners& owners, const TopoDS_Face& face) {
     return round;
 }
 
-double area_of(const TopoDS_Shape& shape) {
-    GProp_GProps props;
-    BRepGProp::SurfaceProperties(shape, props);
-    return props.Mass();
-}
-
 /// Faces by the number they had on the part before.
 using Faces = std::map<int, TopoDS_Face>;
 
@@ -673,6 +667,40 @@ Faces follow(const TopoDS_Shape& sharp, const Faces& faces, const TopoDS_Shape& 
 }
 
 } // namespace
+
+double area_of(const TopoDS_Shape& shape) {
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(shape, props);
+    return props.Mass();
+}
+
+std::vector<TopoDS_Face> rounds_with(const TopoDS_Shape& solid, const TopoDS_Face& face, bool alone) {
+    std::vector<TopoDS_Face> out;
+    try {
+        FaceOwners owners;
+        TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
+        const Round first = read_round(owners, face);
+        if (first.over.empty()) {
+            return out;
+        }
+        out.push_back(face);
+        for (size_t i = 0; i < out.size(); ++i) {
+            for (TopExp_Explorer exp(out[i], TopAbs_EDGE); exp.More(); exp.Next()) {
+                const TopoDS_Face next = other_side(owners, TopoDS::Edge(exp.Current()), out[i]);
+                if (next.IsNull() || std::any_of(out.begin(), out.end(), [&](const TopoDS_Face& have) { return have.IsSame(next); })) {
+                    continue;
+                }
+                const Round round = read_round(owners, next);
+                if (!round.over.empty() && (!alone || std::abs(round.radius - first.radius) <= kSameRadius * first.radius)) {
+                    out.push_back(next);
+                }
+            }
+        }
+    } catch (const Standard_Failure&) {
+        out.clear();
+    }
+    return out;
+}
 
 bool take_rounds_off(const TopoDS_Shape& solid, const std::vector<TopoDS_Face>& around, WithoutRounds& out) {
     try {

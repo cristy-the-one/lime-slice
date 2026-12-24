@@ -49,6 +49,13 @@ export function setMoveEdgeReason(why: () => string | null): void {
   moveEdgeWhy = why;
 }
 
+/** Why Delete face cannot run on what is picked. Model hands this over once it is loaded. */
+let deleteFaceWhy: () => string | null = () => "Pick a face to delete.";
+
+export function setDeleteFaceReason(why: () => string | null): void {
+  deleteFaceWhy = why;
+}
+
 /** Why Turn cannot run on the selected part, published by Pose. */
 export interface TurnFacts {
   reason: string | null;
@@ -231,6 +238,8 @@ export function actionReason(id: string): string | null {
       return null;
     case "model-move-edge":
       return state.stage === "model" ? moveEdgeWhy() : "Move edge is in Model.";
+    case "model-delete-face":
+      return state.stage === "model" ? deleteFaceWhy() : "Delete face is in Model.";
     case "model-view":
       return state.stage === "model" ? null : "View is in Model.";
     case "model-open-mesh":

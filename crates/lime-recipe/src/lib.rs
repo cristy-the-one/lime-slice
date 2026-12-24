@@ -2153,6 +2153,12 @@ pub mod ops {
         Json::obj().set("kind", "moveEdges").set("edges", edges).set("offset", offset)
     }
 
+    /// The faces `faces` taken off, the ones around them running on until they meet: a round, a chamfer, or with one of its
+    /// faces a whole hole, pocket, boss, slot or step.
+    pub fn delete_faces(faces: Vec<Json>) -> Json {
+        Json::obj().set("kind", "deleteFaces").set("faces", Json::arr(faces))
+    }
+
     /// The one edge `edges` names, tilted: its end nearest `stay` keeps its place and only the other goes by `offset` mm.
     /// Each flat face beside it turns about its side at the end that stays, so it stays flat. Set `settle` as for
     /// `move_edges`.
@@ -11881,6 +11887,9 @@ mod animation_tests {
         let me = ops::move_edges(Json::arr(vec![Json::from(3.0)]), [0.0, 0.0, 6.0]);
         assert_eq!(me.get("kind").and_then(Json::as_str), Some("moveEdges"));
         assert_eq!(me.get("offset").and_then(Json::as_array).map(|a| a.len()), Some(3));
+        let df = ops::delete_faces(vec![Json::from(5.0), Json::from(6.0)]);
+        assert_eq!(df.get("kind").and_then(Json::as_str), Some("deleteFaces"));
+        assert_eq!(df.get("faces").and_then(Json::as_array).map(|a| a.len()), Some(2));
         let te = ops::tilt_edge(Json::arr(vec![Json::from(3.0)]), [0.0, 30.0, 20.0], [0.0, 0.0, 3.0]);
         assert_eq!(te.get("kind").and_then(Json::as_str), Some("moveEdges"));
         assert_eq!(te.at("stay.1").and_then(Json::as_f64), Some(30.0));

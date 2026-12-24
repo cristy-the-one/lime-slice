@@ -281,6 +281,24 @@ pub(super) fn resolve(from: &mut Shape, op: &Op, steps: &Steps) -> Result<Resolv
             up_to,
         } => resolve_face_extrude(from, *face, *distance, *draft_deg, *up_to),
         Op::MoveFaces { faces } => resolve_move_faces(from, faces),
+        Op::DeleteFaces { faces } => {
+            if faces.is_empty() {
+                return Err("Pick a face to delete.".into());
+            }
+            let mut kept: Vec<FaceRef> = Vec::with_capacity(faces.len());
+            for face in faces {
+                let found = resolve_one_face(from, *face)?;
+                if kept.iter().all(|have| have.index != found.index) {
+                    kept.push(found);
+                }
+            }
+            Ok(Resolved {
+                picks: kept.iter().map(|face| face.index).collect(),
+                op: Op::DeleteFaces {
+                    faces: kept.into_iter().map(FacePick::Ref).collect(),
+                },
+            })
+        }
         Op::MoveEdges { edges, offset, stay, settle } => {
             if !offset.iter().all(|value| value.is_finite()) {
                 return Err("An edge move needs an offset of three numbers, in millimetres.".into());

@@ -5,6 +5,7 @@ import { bindChrome, bindToolbar } from "./model/bind-chrome";
 import { bindSketch } from "./model/bind-sketch";
 import { bindStress } from "./model/bind-stress";
 import { commitModel } from "./model/commit";
+import { bindDeleteFace } from "./model/delete-face";
 import { bindEdgeDrag } from "./model/edge-tool";
 import { bindHistory } from "./model/history";
 import { followSelection, forgetModelTrees } from "./model/lifecycle";
@@ -43,6 +44,7 @@ export function bindModelView() {
   bindInspect();
   bindPull();
   bindEdgeDrag();
+  bindDeleteFace();
   bindSketch();
   bindHistory();
   // The tool, History, Parameters, and Stress share the dock's height; after History has its header.

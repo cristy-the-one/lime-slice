@@ -4371,6 +4371,46 @@ LimeShape* lime_tree_move_faces(
     }
 }
 
+int lime_tree_face_total(const LimeShape* shape) { return shape->held.faces.Extent(); }
+
+/// `indexes` are `count` faces of `from`, taken off. `gone` has room for every face of `from`, and gets the ones that went:
+/// the picked ones, or with them the rest of what they belong to. `gone_count` is how many.
+LimeShape* lime_tree_delete_faces(const LimeShape* from, const int* indexes, int count, int* gone, int* gone_count, char** error) {
+    *gone_count = 0;
+    try {
+        LIME_CATCH_FAULTS;
+        std::vector<TopoDS_Face> picked;
+        for (int i = 0; i < count; ++i) {
+            if (indexes[i] < 0 || indexes[i] >= from->held.faces.Extent()) {
+                set_error(error, "That face is not on this solid.");
+                return nullptr;
+            }
+            picked.push_back(TopoDS::Face(from->held.faces(indexes[i] + 1)));
+        }
+        std::vector<TopoDS_Face> went;
+        std::string message;
+        double volume = 0.0;
+        const TopoDS_Shape result = build_delete_faces(from->held.shape, picked, went, volume, message);
+        if (!message.empty()) {
+            set_error(error, message);
+            return nullptr;
+        }
+        for (const TopoDS_Face& face : went) {
+            const int at = from->held.faces.FindIndex(face);
+            if (at > 0) {
+                gone[(*gone_count)++] = at - 1;
+            }
+        }
+        return adopt(result, volume, "Open CASCADE could not delete this face.", error, from).release();
+    } catch (const Standard_Failure& failure) {
+        set_failure(error, failure);
+        return nullptr;
+    } catch (...) {
+        set_error(error, "Open CASCADE failed");
+        return nullptr;
+    }
+}
+
 /// `indexes` are `count` edges of `from`, moved together by `offset`, three numbers. `stay` is three numbers, the end of
 /// the one edge that stays, or null. `settle` 1 takes the nearest place
 /// that works. `placed` gets the offset used; `nearest` 1 when the move is refused and `placed` is where it could go.

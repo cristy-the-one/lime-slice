@@ -1035,6 +1035,22 @@ struct WithoutRounds {
 bool take_rounds_off(const TopoDS_Shape& solid, const std::vector<TopoDS_Face>& around, WithoutRounds& out);
 /// `changed` is `how.sharp` with a few faces elsewhere: rounds it the same way. Null where a round does not fit any more.
 TopoDS_Shape round_again(const TopoDS_Shape& changed, const WithoutRounds& how);
+/// The area of `shape`'s faces.
+double area_of(const TopoDS_Shape& shape);
+/// The rounds `face` was made with, itself among them: those of its radius it runs on into, or with `alone` false every
+/// round those touch. Empty when it is no round.
+std::vector<TopoDS_Face> rounds_with(const TopoDS_Shape& solid, const TopoDS_Face& face, bool alone);
+/// DE3 and DE4 (features.cpp): the faces of the hole, pocket or boss `face` is part of. Empty when it is part of none.
+/// `hosts` gets the faces it stands on.
+std::vector<TopoDS_Face> feature_of(const TopoDS_Shape& solid, const TopoDS_Face& face, std::vector<TopoDS_Face>* hosts);
+/// DE4: `picked` taken off, the faces around them closing the gap. Where that cannot be with these alone, the rounds they
+/// were made with go too, else the whole hole, pocket, boss, slot or step: `gone` names what went.
+TopoDS_Shape build_delete_faces(
+    const TopoDS_Shape& current,
+    const std::vector<TopoDS_Face>& picked,
+    std::vector<TopoDS_Face>& gone,
+    double& volume,
+    std::string& error);
 /// The deadline of the step being built, for a builder that polls it. `watch` stays alive while the build runs.
 Message_ProgressRange kernel_deadline(Handle(Message_ProgressIndicator)& watch);
 /// `face` runs into another face of `solid` without a corner, as into a round.

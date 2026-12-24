@@ -17,6 +17,8 @@ use super::ffi::{
     lime_tree_hole,
     lime_tree_join,
     lime_tree_loft,
+    lime_tree_delete_faces,
+    lime_tree_face_total,
     lime_tree_move_edges,
     lime_tree_move_faces,
     lime_tree_revolve,
@@ -694,6 +696,30 @@ pub(super) fn build(
                     error,
                 )
             })
+        }
+        Op::DeleteFaces { .. } => {
+            let room = unsafe { lime_tree_face_total(from.raw()) };
+            let mut gone: Vec<c_int> = vec![0; room.max(0) as usize];
+            let mut went: c_int = 0;
+            let built = Shape::made(|error| unsafe {
+                lime_tree_delete_faces(
+                    from.raw(),
+                    picks.as_ptr(),
+                    picks.len() as c_int,
+                    gone.as_mut_ptr(),
+                    &mut went,
+                    error,
+                )
+            });
+            if built.is_ok() && went as usize > picks.len() {
+                gone.truncate(went as usize);
+                let faces: Option<Vec<FacePick>> = gone
+                    .iter()
+                    .map(|&index| from.face(index).map(FacePick::Ref))
+                    .collect();
+                stored = faces.map(|faces| Op::DeleteFaces { faces });
+            }
+            built
         }
         Op::MoveEdges { edges, offset, stay, settle } => {
             let mut placed = [0.0; 3];

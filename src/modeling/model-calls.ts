@@ -380,11 +380,11 @@ export function settledPlace(reply: Record<string, unknown>, pose: Affine): Sett
 /**
  * The op an applied step stores: a blend as the kernel echoes it (each picked edge as a reference with its signature,
  * so a replay after an edit above, or a variable that moves the part, finds the same edge rather than whatever has
- * its old index), an edge move where it settled, and a transition the kernel found all lips as one.
+ * its old index), an edge move where it settled, a delete with every face that went, and a transition the kernel found all lips as one.
  */
 export function storedOp(op: ModelOp, reply: Record<string, unknown>): ModelOp {
   const echo = reply.op && typeof reply.op === "object" ? reply.op as ModelOp : null;
-  const blended = (op.kind === "fillet" || op.kind === "chamfer" || op.kind === "moveEdges") && echo?.kind === op.kind ? { ...echo, ...(op.exprs ? { exprs: op.exprs } : {}) } : op;
+  const blended = (op.kind === "fillet" || op.kind === "chamfer" || op.kind === "moveEdges" || op.kind === "deleteFaces") && echo?.kind === op.kind ? { ...echo, ...(op.exprs ? { exprs: op.exprs } : {}) } : op;
   // --- Print transitions, step 4: a step the kernel found all lips is stored as one, as the app stores the echo.
   return op.kind === "transition" && echo?.kind === "transition" && echo.case && !op.case ? { ...op, case: echo.case } : blended;
 }
@@ -408,7 +408,7 @@ export function stepGuard(op: ModelOp, prior: SolidView | null, after: SolidView
 export function appliedReply(node: number, baked: { op: ModelOp; typed: Record<string, unknown> }, reply: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
   // --- I19–I20: what a combined group or an extrude of cells did, as the kernel counted it.
   const counted = { ...(reply.cells ? { cells: reply.cells } : {}), ...(reply.combined ? { combined: reply.combined } : {}) };
-  return { ok: true, node: nodeHandle(node), ...extra, stored: compactEcho(cleanOp((baked.op.kind === "moveEdges" ? storedOp(baked.op, reply) : baked.op) as unknown as Record<string, unknown>)), typed: compactEcho(cleanOp(baked.typed)), ...turnEcho(baked.typed), ...toolEcho(baked.typed), ...planeAxesEcho(baked.typed), ...counted };
+  return { ok: true, node: nodeHandle(node), ...extra, stored: compactEcho(cleanOp((baked.op.kind === "moveEdges" || baked.op.kind === "deleteFaces" ? storedOp(baked.op, reply) : baked.op) as unknown as Record<string, unknown>)), typed: compactEcho(cleanOp(baked.typed)), ...turnEcho(baked.typed), ...toolEcho(baked.typed), ...planeAxesEcho(baked.typed), ...counted };
 }
 
 /**
