@@ -419,7 +419,7 @@ export function runPoseSeatSpring(): void {
 }
 /** What the last Couple gears said: pairs not coupled and why, for the assembly it ran on. */
 let gearNotes: { assembly: string; lines: string[]; made?: string[] } | null = null;
-let reachStart: { assembly: Assembly; object: string; at: Vec3; poses: Map<string, Affine>; centres: Map<string, Vec3>; shift: Affine; held?: { assembly: Assembly; poses: Map<string, Affine> } } | null = null;
+let reachStart: { assembly: Assembly; object: string; at: Vec3; poses: Map<string, Affine>; centres: Map<string, Vec3>; shift: Affine; held?: { assembly: Assembly; poses: Map<string, Affine> }; last?: Assembly } | null = null;
 let reachDistance: number | null = null;
 let reachStopped: string | null = null;
 /** Plants are view state on Reach: not saved, and not a history step. Leaving Reach drops them. */
@@ -1255,9 +1255,10 @@ function reach(event: ReachEvent): boolean | void {
     return { result: { ...kept, assembly: gated.assembly }, ...(gated.stopped ? { stopped: gated.stopped } : {}), lines: gated.lines };
   };
   if (plants.length === 0) {
-    const answer = sprung(begun.assembly, begun.poses, (to) => solvePose(begun.assembly, (id) => begun.poses.get(id), begun.object, begun.at, to, (id) => begun.centres.get(id), undefined, loopNames));
+    const answer = sprung(begun.assembly, begun.poses, (to) => solvePose(begun.assembly, (id) => begun.poses.get(id), begun.object, begun.at, to, (id) => begun.centres.get(id), undefined, loopNames, begun.last));
     if ("reason" in answer) { message = answer.reason; return; }
     const result = answer.result;
+    begun.last = result.assembly;
     reachDistance = result.distance;
     reachStopped = [answer.stopped, ...answer.lines].filter(Boolean).join(" ") || null;
     noteReach(target, result);
