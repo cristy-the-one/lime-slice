@@ -118,6 +118,12 @@ export function assemblyCommandReason(id: string): string | null {
     if (document.querySelector("[data-pose-collisions]:disabled")) return "Stop the animation to check the assembled pose.";
     return null;
   }
+  if (id === "pose-can-assemble") {
+    if (state.stage !== "pose") return "See whether an assembly can go together in Pose.";
+    if (!liveAssemblies().some((row) => row.members.length > 1)) return "Link two parts in Pose first.";
+    if (document.querySelector("[data-pose-together]:disabled")) return "Stop the animation to check the assembled pose.";
+    return null;
+  }
   if (id === "pose-find-part") return state.stage !== "pose" ? "Find a part in Pose." : state.plate.objects.length ? null : "There are no parts yet.";
   if (id === "ungroup-assembly") {
     if (state.stage !== "pose") return "Ungroup is in Pose. Select a member of the assembly.";

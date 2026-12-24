@@ -1,0 +1,100 @@
+/**
+ * "Can it go together?" on small assemblies whose answer is known: a pin leaves along its hole, a slanted one along the
+ * slant, a ring round a dumbbell is locked, a wheel leaves with its grub screw and then the screw leaves the wheel.
+ */
+import { takeApart, type ApartPart, type Dir } from "./take-apart.ts";
+import { apartRows, apartSentence, tightSentence } from "./take-apart-words.ts";
+import { box, joined, LOCKED_RING, LOOSE_RING, rod, tube, turned, type P } from "./take-apart-shapes.ts";
+import { IDENTITY_POSE, type Affine } from "./model-space.ts";
+
+let failed = 0;
+const check = (name: string, ok: boolean, detail: unknown = "") => {
+  if (ok) return;
+  failed += 1;
+  console.error(`FAIL ${name}: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
+};
+
+/** Turned `deg` about X, then moved. */
+const tilted = (deg: number, t: P = [0, 0, 0]): Affine => {
+  const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+  return { m: [1, 0, 0, 0, c, -s, 0, s, c], t };
+};
+const part = (id: string, positions: Float32Array, pose: Affine = IDENTITY_POSE): ApartPart => ({ id, positions, pose });
+const along = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+// A pin through a plate: along the hole, either way, and no other.
+{
+  const got = takeApart([part("plate", tube(3, 12, 0, 6)), part("pin", rod(3, -4, 10))]);
+  check("a pin comes out along its hole", got.steps.length === 1 && got.locked.length === 0 && Math.abs(got.steps[0]!.direction[2]) > 0.9999, got);
+  check("and no pair is tight", got.tight.length === 0, got.tight);
+  // The pin is 14 mm long in a plate of 6: past it after 10.
+  check("it goes until it is past the plate", Math.abs(got.steps[0]!.travelMm - 10) < 0.01, got.steps[0]!.travelMm);
+}
+// The same, all of it on a slant that no axis of the first part has: a block first, then the plate and pin turned 25° in it.
+{
+  const pose = tilted(25);
+  const got = takeApart([part("floor", box([-20, -20, -30], [20, 20, -20])), part("plate", tube(3, 12, 0, 6), pose), part("pin", rod(3, -4, 10), pose)]);
+  const pin = got.steps.find((step) => step.parts.join() === "pin" || (step.parts.join() === "plate" && step.rest.includes("pin")));
+  check("a slanted pin comes out along its own hole", got.locked.length === 0 && !!pin && Math.abs(along(pin.direction, [0, -Math.sin((25 * Math.PI) / 180), Math.cos((25 * Math.PI) / 180)])) > 0.9998, got);
+}
+// A ring closed round a dumbbell never leaves it, and is named; the stand under them does.
+{
+  const dumbbell = turned([[0, -20], [8, -20], [8, -12], [3, -12], [3, 12], [8, 12], [8, 20], [0, 20]]);
+  const got = takeApart([part("stand", box([-15, -15, -40], [15, 15, -20])), part("ring", tube(4, 9, -3, 3)), part("dumbbell", dumbbell)]);
+  check("a ring round a dumbbell is locked", got.locked.length === 1 && [...got.locked[0]!.parts].sort().join() === "dumbbell,ring", got);
+  // The ring is 6 mm wide on a neck of 24: 9 mm of play each way.
+  const hold = got.locked[0]?.holds[0];
+  check("it says which two hold each other, and by how much play", got.locked[0]?.holds.length === 1 && !!hold && Math.abs(hold.direction[2]) > 0.9999 && hold.playMm.every((mm) => Math.abs(mm - 9) < 0.15), got.locked);
+  check("and where they catch", !!hold && hold.at.every((at) => !!at && Math.abs(Math.abs(at[2]) - 12) < 0.2), hold?.at);
+  check("and what is not locked still comes off", got.steps.some((step) => step.parts.length === 1 ? step.parts[0] === "stand" : step.rest.join() === "stand"), got.steps);
+}
+// Two plates on a shaft with a shoulder at each end inside them: one plate has to go first.
+{
+  const shaft = turned([[0, -20], [3, -20], [3, -10], [6, -10], [6, 10], [3, 10], [3, 20], [0, 20]]);
+  const got = takeApart([part("left", tube(3, 15, -16, -10)), part("shaft", shaft), part("right", tube(3, 15, 10, 16))]);
+  check("a shaft between two plates comes apart one plate at a time", got.locked.length === 0 && got.steps.length === 2 && got.steps.every((step) => step.parts.length === 1 && Math.abs(step.direction[2]) > 0.9999), got);
+  check("the shoulder says which way", got.steps.every((step) => step.parts[0] === "shaft" || (step.parts[0] === "left" ? step.direction[2] < 0 : step.direction[2] > 0)), got.steps);
+}
+// A wheel with a grub screw, down in a cup on the cup's own shaft: the walls keep the screw in, the screw keeps the wheel
+// on it, and the cup cannot go either, since a ring round its dumbbell holds it. So wheel and screw leave as one.
+{
+  const screwAt: Affine = { m: [0, 0, 1, 0, 1, 0, -1, 0, 0], t: [0, 0, 5] };
+  const hub = joined(box([3, -8, 0], [9, -1.5, 10]), box([3, 1.5, 0], [9, 8, 10]), box([3, -1.5, 0], [9, 1.5, 3.5]), box([3, -1.5, 6.5], [9, 1.5, 10]), box([-9, -8, 0], [-3, 8, 10]), box([-3, 3, 0], [3, 8, 10]), box([-3, -8, 0], [3, -3, 10]));
+  const dumbbell = turned([[0, -40], [8, -40], [8, -32], [3, -32], [3, -20], [8, -20], [8, -6], [0, -6]]);
+  const cup = joined(box([-14, -14, -6], [14, 14, -2]), box([-14, -14, -2], [-10, 14, 14]), box([10, -14, -2], [14, 14, 14]), box([-10, 10, -2], [10, 14, 14]), box([-10, -14, -2], [10, -10, 14]), box([-3, -3, -2], [3, 3, 12]), dumbbell);
+  const got = takeApart([part("cup", cup), part("ring", tube(4, 9, -29, -23)), part("hub", hub), part("screw", rod(1.5, 3, 9), screwAt)]);
+  const both = got.steps.find((step) => step.parts.length === 2);
+  check("a wheel leaves with its grub screw", !!both && [...both.parts].sort().join() === "hub,screw" && both.direction[2] > 0.9999, got);
+  check("and then the screw leaves the wheel", got.steps.some((step) => step.parts.join() + step.rest.join() === "screwhub" || step.parts.join() + step.rest.join() === "hubscrew") && got.steps.filter((step) => step.parts.length === 1).every((step) => Math.abs(step.direction[0]) > 0.999), got.steps);
+  check("the ring stays on the cup", got.locked.length === 1 && [...got.locked[0]!.parts].sort().join() === "cup,ring", got.locked);
+}
+// Parts that cross where they stand are said to be tight and still come apart.
+{
+  const got = takeApart([part("plate", tube(2.8, 12, 0, 6)), part("pin", rod(3, -4, 10))]);
+  check("a pressed pin is tight, and comes out", got.tight.length === 1 && got.locked.length === 0 && got.steps.length === 1, got);
+}
+// Nothing to do.
+check("one part is no assembly", takeApart([part("a", rod(1, 0, 1))]).steps.length === 0);
+{
+  const got = takeApart([part("a", box([0, 0, 0], [5, 5, 5])), part("b", box([20, 0, 0], [25, 5, 5]))]);
+  check("two parts that stand apart are one short step", got.steps.length === 1 && got.steps[0]!.travelMm === 0, got);
+}
+
+// The words. A set is said once for each pair that holds each other, and once for what is caught with it.
+{
+  const parts = (shapes: Record<string, Float32Array>) => Object.entries(shapes).map(([id, positions]) => part(id, positions));
+  const says = (shapes: Record<string, Float32Array>) => { const got = takeApart(parts(shapes)); return [apartSentence(got, parts(shapes).length), ...apartRows(got, (id) => id).map((row) => row.text)].join(" "); };
+  check("what is locked, in words", says(LOCKED_RING) === "2 of 3 parts are locked. Dumbbell and Ring hold each other: 9 mm of play each way.", says(LOCKED_RING));
+  check("and what is not", says(LOOSE_RING) === "All 3 parts can be fitted, in 2 steps.", says(LOOSE_RING));
+  const lock = (names: string[], holds: [string, string, [number, number]][]) => ({ steps: [], tight: [["a", "b"]] as [string, string][], locked: [{ parts: names, holds: holds.map(([a, b, playMm]) => ({ a, b, playMm, direction: [0, 0, 1] as Dir, at: [null, null] as [null, null] })) }] });
+  const rows = apartRows(lock(["Bridge", "Centre wheel", "Third wheel", "Escape wheel"], [["Bridge", "Centre wheel", [1.04, 10]]]), (id) => id).map((row) => row.text);
+  check("what is caught with a pair has a line of its own", rows.join(" ") === "Bridge and Centre wheel hold each other: 1 mm of play one way, 10 mm the other. Third wheel and Escape wheel are caught with them.", rows);
+  check("a set no two hold is locked together", apartRows(lock(["A", "B", "C", "D", "E"], []), (id) => id)[0]!.text === "A, B, C and 2 more are locked together.", apartRows(lock(["A", "B", "C", "D", "E"], []), (id) => id));
+  check("a tight pair is said", tightSentence(lock(["A", "B"], [])) === "1 pair crosses already where it stands, which can hide a locked part.", tightSentence(lock(["A", "B"], [])));
+}
+
+if (failed) {
+  console.error(`${failed} take-apart checks failed`);
+  process.exit(1);
+}
+console.log("take-apart: ok");

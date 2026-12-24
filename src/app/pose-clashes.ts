@@ -43,15 +43,10 @@ export interface ClashReport {
 }
 
 /**
- * A manual check remains valid across redraws until membership, meshes or poses change.
- * Without a request, never run the pair loop for a new pose. An unchecked pose is distinct
- * from a checked pose with zero crossings.
+ * What a check of the assembled pose reads: each assembly's parts, their meshes and where they stand, and a signature that
+ * changes with any of it, a name included.
  */
-export function assemblyClashes(
-  assemblies: Assembly[], overrides: ReadonlyMap<string, MeshOverride>, last: ClashReport | undefined, run: boolean,
-): ClashReport | undefined {
-  if (!run && !last) return undefined;
-  const out: Clash[] = [];
+export function checkedParts(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>) {
   const objects = new Map(state.plate.objects.map((obj) => [obj.id, obj]));
   const groups = assemblies.map((assembly) =>
     assembly.members.flatMap((row) => {
@@ -67,7 +62,20 @@ export function assemblyClashes(
       return [{ obj, positions, pose, sig }];
     }),
   );
-  const signature = JSON.stringify(groups.map((group) => group.map(({ obj, sig }) => [obj.id, obj.name, sig])));
+  return { groups, signature: JSON.stringify(groups.map((group) => group.map(({ obj, sig }) => [obj.id, obj.name, sig]))) };
+}
+
+/**
+ * A manual check remains valid across redraws until membership, meshes or poses change.
+ * Without a request, never run the pair loop for a new pose. An unchecked pose is distinct
+ * from a checked pose with zero crossings.
+ */
+export function assemblyClashes(
+  assemblies: Assembly[], overrides: ReadonlyMap<string, MeshOverride>, last: ClashReport | undefined, run: boolean,
+): ClashReport | undefined {
+  if (!run && !last) return undefined;
+  const out: Clash[] = [];
+  const { groups, signature } = checkedParts(assemblies, overrides);
   if (last?.signature !== signature && !run) return undefined;
   if (last?.signature === signature && !last.refresh) return last;
   // Evict oldest entries rather than wiping the whole cache on large assemblies (>32 parts = >512 pairs).

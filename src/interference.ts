@@ -40,6 +40,8 @@ export const MESH_TOLERANCE_MM = 0.05;
 /** How the mesh pass reads contact: overlap up to `toleranceMm` deep is a touch. Default `CONTACT_MM`. */
 export interface InterferenceOptions {
   toleranceMm?: number;
+  /** Only whether the surfaces cross: a part inside another, or a pin wider than its flush hole, is then a `touch`. */
+  surfacesOnly?: boolean;
 }
 
 /**
@@ -370,6 +372,7 @@ export function interference(a: { positions: Float32Array; pose: Affine }, b: { 
       }
     }
   }
+  if (options.surfacesOnly) return { verdict: "touch" };
   // No surface crosses another, yet the parts may still share volume: one wholly inside the other, or a pin wider than
   // its hole whose ends sit flush with the faces around it. Points just inside each part, beside its own faces, say so.
   const smallIn = sharedPoints(small, large, depth);

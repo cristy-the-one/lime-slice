@@ -133,7 +133,7 @@ A fifth tab, **Pose**, after Model (`#tabPose`, key `5`), in `Stage` (`src/ui/ch
 | The **selected part** | The pose colour (`--pose`, below), same shading | One part. |
 | The **rest of its chain** (the joints up to its anchor) | `--pose-chain`, a quieter step of the same hue | Shows what an IK drag will turn before the drag. |
 | Joints | A short line along each hinge axis through its pivot, and a dot for a ball, in `--pose`, drawn only for the selected chain | What #626 drew as amber crosses on the bed. |
-| Interference | Amber outlines on the pair selected in **Collisions → Review** | Parts keep their colours. Closing Review clears the outlines. |
+| Interference | Amber outlines on the pair selected in **Collisions → Review**, and on the parts of a row in **Can it go together? → Review** | Parts keep their colours. Closing Review clears the outlines. |
 
 **Check** runs the resting mesh check once. **Auto** is a local preference, off by default. A change to the checked meshes, poses or assembly members clears the manual result or updates it when Auto is on. The sidebar reserves a single row for the count and controls. The pair list scrolls separately, with **Measure** at the top. MCP's `model_check` and the animation checks run independently of this preference.
 

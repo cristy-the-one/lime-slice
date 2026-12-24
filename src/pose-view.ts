@@ -109,7 +109,7 @@ export interface PoseHit { point: [number, number, number]; ray: { origin: [numb
 
 export interface PoseView {
   setScene(scene: PoseScene): void;
-  outlinePair(pair: readonly [string, string] | null): void;
+  outlineParts(ids: readonly string[] | null): void;
   setBed(x: number, y: number, z: number): void;
   setTheme(): void;
   setCamera(preset: PoseCamera): void;
@@ -1278,7 +1278,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
   // Reuse a single mask, painting each contour separately so a nested part still has an outline.
   let pairOutline: import("./hover-outline").HoverOutline | undefined;
   let pair: HoverHit[] = [];
-  function outlinePair(ids: readonly [string, string] | null) {
+  function outlineParts(ids: readonly string[] | null) {
     pair = [];
     delete canvas.dataset.collisionPair;
     for (const id of ids ?? []) {
@@ -1342,7 +1342,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
 
   return {
     setScene,
-    outlinePair,
+    outlineParts,
     setBed(x, y, z) {
       bedRef.setSize(x, y, z);
       kick();

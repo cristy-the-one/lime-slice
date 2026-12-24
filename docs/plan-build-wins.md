@@ -90,6 +90,22 @@ Where it can be wrong, and says so: it moves parts in straight lines only. A par
 
 Over MCP it is a mode of `model_check`, `{assembly: true}`, with the same sentence and the steps as rows.
 
+**As built (2026-12-24).** `src/take-apart.ts`, in a worker in the window and in slices on the server.
+
+- The slanted ways come from the faces where a part touches the others, not from the kernel's hole axes, so they are found on STL parts too, and for slots and dovetails as well as holes.
+- A group that leaves as one is taken apart itself. The trial did not do that, and so missed the humpback's crank and handle, which hold each other.
+- The answer names the pairs that hold each other, how much play they have and where they catch.
+- The first part of the assembly stays put as long as anything else can leave.
+
+| Project | Parts | Time | Answer |
+|---|---|---|---|
+| Crane | 97 | 3 to 4 s | goes together, in 96 steps |
+| Humpback | 94 | 9 s | locked: Rod 16 with the whale's tail, the crank with its handle |
+| Claude clock | 12 | 0.7 s | locked: the front bridge with the centre wheel, the back plate with the anchor |
+| Cyber jumper | 181 | 28 s | locked: 21 sets, most of them sleeves closed round a leg |
+
+The clock's two were checked by hand against the crossing check: each shaft has a shoulder on both sides of its plate.
+
 ## 4. W3 and W4: material and fits
 
 **W3.** A part gets a **Material**: the selected filament (as today), steel, stainless steel, brass, aluminium, glass, wood, rubber, or a density typed in. It feeds the weight, balance, `motion_run` and the parts list. Slicing never reads it. Recipes and `object_place` take the same word.
