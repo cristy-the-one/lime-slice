@@ -293,6 +293,39 @@ export function facePlane(positions: ArrayLike<number>, triangles: ArrayLike<num
   return { point, normal: n };
 }
 
+/** A flat face as a cut starts on it: where one in its middle begins, and whether a point is on the face, inside its box. */
+export interface FaceSeat {
+  start: Vec3;
+  holds(at: Vec3): boolean;
+}
+
+/**
+ * The mesh keeps corners as float32, so a face's middle can come out a hair under the real face, and a cut that starts
+ * there stays closed behind a skin (seen from 0.0000004 mm). A face square to an axis at a whole 0.001 mm gives its
+ * numbers back exactly; any other start goes out along the normal by the float32 step of the face's farthest corner.
+ */
+export function faceSeat(positions: ArrayLike<number>, triangles: ArrayLike<number>, face: number, plane: FacePlane): FaceSeat {
+  const low: Vec3 = [Infinity, Infinity, Infinity];
+  const high: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let tri = 0; tri < triangles.length; tri += 1) {
+    if (triangles[tri] !== face) continue;
+    for (let i = 0; i < 9; i += 1) {
+      const value = positions[tri * 9 + i]!;
+      low[i % 3] = Math.min(low[i % 3]!, value);
+      high[i % 3] = Math.max(high[i % 3]!, value);
+    }
+  }
+  const step = Math.max(1, ...low.map(Math.abs), ...high.map(Math.abs)) * 2 ** -23;
+  const whole = plane.point.map((value) => Math.round(value * 1000) / 1000 + 0);
+  const near = plane.point.map((value, i) => Math.abs(whole[i]! - value) <= step);
+  const point = plane.point.map((value, i) => (near[i] ? whole[i]! : value)) as Vec3;
+  const square = plane.normal.findIndex((value) => Math.abs(value) > 1 - 1e-9);
+  return {
+    start: square >= 0 && near[square] ? point : add(point, scale(plane.normal, step)),
+    holds: (at) => Math.abs(dot(sub(at, plane.point), plane.normal)) <= 1e-3 && at.every((value, i) => value >= low[i]! - 1e-3 && value <= high[i]! + 1e-3),
+  };
+}
+
 /**
  * The History label of a split, from its origin and normal alone, so a saved or replayed split reads
  * the same: the world axis the normal is nearest, where the plane crosses it, and the tilts from it.
