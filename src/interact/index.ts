@@ -81,6 +81,7 @@ export {
   edgeHoverHint,
   EDGE_ACTIONS,
   SMOOTH_EDGE,
+  goesSomewhere,
   blendSize,
   type EdgeAction,
   edgeIsSmooth,

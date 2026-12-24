@@ -514,6 +514,7 @@ extern "C" {
         indexes: *const c_int,
         count: c_int,
         offset: *const f64,
+        stay: *const f64,
         settle: c_int,
         placed: *mut f64,
         nearest: *mut c_int,

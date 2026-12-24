@@ -73,9 +73,9 @@ pub(super) fn same_request(stored: &Op, incoming: &Op) -> bool {
         (Op::Fillet { .. } | Op::Chamfer { .. }, _) => return false,
         // DE2a. A settled move is stored where it went, so only that place is the same step again.
         (
-            Op::MoveEdges { edges: a, offset: x, settle: s },
-            Op::MoveEdges { edges: b, offset: y, settle: t },
-        ) if x == y && s == t && a.len() == b.len() => (a, b),
+            Op::MoveEdges { edges: a, offset: x, stay: p, settle: s },
+            Op::MoveEdges { edges: b, offset: y, stay: q, settle: t },
+        ) if x == y && p == q && s == t && a.len() == b.len() => (a, b),
         (Op::MoveEdges { .. }, _) => return false,
         // --- Print transitions: the edges as a blend's, the rest as stored.
         (Op::Transition { edges: a, .. }, Op::Transition { edges: b, .. }) => {

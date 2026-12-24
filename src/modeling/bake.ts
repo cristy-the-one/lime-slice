@@ -921,7 +921,10 @@ export function bakeOp(raw: unknown, ctx: BakeContext): Baked | { reason: string
     if (picked.some(isEdgeStep)) return { reason: "An edge move needs its edges picked one by one, by index or select." };
     const offset = vec3Of(spec.offset);
     if (!offset || Math.hypot(...offset) === 0) return { reason: "An edge move needs an offset [x, y, z] in millimetres, not all 0." };
-    const made = moveEdgesOp(picked as number[], offset, spec.settle === true);
+    const stay = spec.stay === undefined ? undefined : vec3Of(spec.stay);
+    if (spec.stay !== undefined && !stay) return { reason: "stay is the end of the edge that keeps its place: [x, y, z] in millimetres." };
+    if (stay && picked.length !== 1) return { reason: "Tilt one edge at a time." };
+    const made = moveEdgesOp(picked as number[], offset, spec.settle === true, stay ?? undefined);
     return { op: toSolidOp(made, ctx.pose), typed: { ...made } };
   }
   if (kind === "draft") {

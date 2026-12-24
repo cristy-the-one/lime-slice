@@ -4371,13 +4371,15 @@ LimeShape* lime_tree_move_faces(
     }
 }
 
-/// `indexes` are `count` edges of `from`, moved together by `offset`, three numbers. `settle` 1 takes the nearest place
+/// `indexes` are `count` edges of `from`, moved together by `offset`, three numbers. `stay` is three numbers, the end of
+/// the one edge that stays, or null. `settle` 1 takes the nearest place
 /// that works. `placed` gets the offset used; `nearest` 1 when the move is refused and `placed` is where it could go.
 LimeShape* lime_tree_move_edges(
     const LimeShape* from,
     const int* indexes,
     int count,
     const double* offset,
+    const double* stay,
     int settle,
     double* placed,
     int* nearest,
@@ -4398,8 +4400,10 @@ LimeShape* lime_tree_move_edges(
         double volume = 0.0;
         gp_Vec used;
         bool elsewhere = false;
-        const TopoDS_Shape result =
-            build_move_edges(from->held.shape, edges, gp_Vec(offset[0], offset[1], offset[2]), settle != 0, used, elsewhere, volume, message);
+        const gp_Pnt end = stay != nullptr ? gp_Pnt(stay[0], stay[1], stay[2]) : gp_Pnt();
+        const TopoDS_Shape result = build_move_edges(
+            from->held.shape, edges, gp_Vec(offset[0], offset[1], offset[2]), stay != nullptr ? &end : nullptr, settle != 0, used, elsewhere, volume,
+            message);
         placed[0] = used.X();
         placed[1] = used.Y();
         placed[2] = used.Z();

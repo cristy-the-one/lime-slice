@@ -966,11 +966,14 @@ pub enum Op {
     MoveFaces { faces: Vec<FaceMove> },
     /// DE2a (docs/plan-direct-edit.md). Edges moved by `offset`, each parallel to itself: the flat faces beside one turn
     /// about their far sides, and a round rim's wall becomes a cone. Only the part of `offset` across the edge counts; for
-    /// a rim it is read at the edge's middle. `settle` takes the nearest place that works, and the op is then stored with
+    /// a rim it is read at the edge's middle. With `stay` (DE2d) the end of the one edge nearest to that point stays and only
+    /// the other goes by `offset`, so the edge tilts and each face turns about its side at the end that stays. `settle` takes the nearest place that works, and the op is then stored with
     /// that offset and without `settle`, so a rebuild gives the same solid.
     MoveEdges {
         edges: Vec<EdgePick>,
         offset: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stay: Option<[f64; 3]>,
         #[serde(default, skip_serializing_if = "is_false")]
         settle: bool,
     },

@@ -1,4 +1,4 @@
-/** DE2b: an edge read off a mesh, the pointer as two numbers across it, snaps, the ghost, and the words. */
+/** DE2b and DE2d: an edge read off a mesh, the pointer as two numbers across it, snaps, the ghost, and the words. */
 import type { Vec3 } from "../model-blend.ts";
 import {
   grabPoint,
@@ -14,6 +14,7 @@ import {
   pointerNumbers,
   readMover,
   snapNumbers,
+  tiltMover,
   type EdgeMover,
   type MoverSolid,
 } from "./edge-move.ts";
@@ -61,6 +62,8 @@ const box = flatSolid(
     [p(1, 0, 1), p(1, 1, 1)],
     [p(0, 0, 1), p(0, 1, 1)],
     [p(1, 0, 0), p(1, 0, 1)],
+    [p(0, 0, 1), p(1, 0, 1)],
+    [p(1, 0, 0), p(1, 1, 0)],
   ],
 );
 const ridge = readMover(box, 0) as EdgeMover;
@@ -92,6 +95,32 @@ const corners = Array.from({ length: ghost.length / 3 }, (_, i) => near(ghost.sl
 eq("the ghost draws the two faces beside the edge", corners.length, 12);
 check("the edge's corners go along, and the far sides stay", corners.every((c) => [[43, 15], [0, 20], [40, 0]].some(([x, z]) => c[0] === x && c[2] === z)), JSON.stringify(corners));
 eq("the line is the edge at its new place", moverLine(ridge, box, pair(3, -5)), [[43, 0, 15], [43, 30, 15]]);
+
+// Tilted about its end at y = 0: the other end goes, and both faces stay flat.
+const lean = tiltMover(box, 0, [40, 2, 21]) as EdgeMover;
+check("a box's edge can be tilted", !("reason" in lean) && !!lean.tilt, JSON.stringify(lean));
+eq("the end nearest the point stays, the other goes", [lean.tilt?.stay, lean.at], [[40, 0, 20], [40, 30, 20]]);
+eq("the numbers are how far that end goes", moverOffset(lean, pair(3, -5)), [3, 0, -5]);
+eq("the line runs from the end that stays", moverLine(lean, box, pair(3, -5)), [[40, 0, 20], [43, 30, 15]]);
+const sloped = [...moverGhost(lean, box, pair(0, 3))];
+const slope = Array.from({ length: sloped.length / 3 }, (_, i) => near(sloped.slice(i * 3, i * 3 + 3)) as Vec3).filter((c) => c[2] > 10);
+check("the top slopes along the edge, its far side with it", slope.every((c) => c[2] === 20 + c[1] / 10), JSON.stringify(slope));
+const held = grabPoint(lean, aim([40, 20, 20]));
+eq("held at two thirds of its length, the end goes half as far again", pointerNumbers(lean, held, aim([46, 20, 14])), pair(9, -9));
+
+// The same box with its end at y = 30 cut on a slant: the end slides on that face, so the face keeps its place.
+const cut = (x: number, z: number): Vec3 => [x, 30 - x / 4, z];
+const wedge = flatSolid(
+  [
+    { ring: [[0, 0, 20], [40, 0, 20], cut(40, 20), cut(0, 20)], normal: [0, 0, 1] },
+    { ring: [[40, 0, 0], cut(40, 0), cut(40, 20), [40, 0, 20]], normal: [1, 0, 0] },
+    { ring: [cut(0, 0), cut(0, 20), cut(40, 20), cut(40, 0)], normal: [1 / Math.hypot(1, 4), 4 / Math.hypot(1, 4), 0] },
+  ],
+  [[[40, 0, 20], cut(40, 20)], [[0, 0, 20], [40, 0, 20]], [[40, 0, 0], [40, 0, 20]]],
+);
+const slid = tiltMover(wedge, 0, [40, 0, 20]) as EdgeMover;
+const [, end] = moverLine(slid, wedge, moverNumbers(slid, [4, 0, 0]));
+eq("the end stays on the face it ends at", end, [44, 19, 20]);
 
 // A turned part: a direction that lies along no world axis is named by its face, one that points down counts up.
 const same = (dir: Vec3) => dir;
@@ -129,9 +158,12 @@ const drawn = [...moverGhost(rim, post, [2, 3])];
 const reach = (z: number) => Math.max(...drawn.map((_, i) => (i % 3 === 0 && Math.abs(drawn[i + 2]! - z) < 1e-3 ? Math.hypot(drawn[i]!, drawn[i + 1]!) : 0)));
 eq("the wall becomes a cone about its foot, under the lifted top", [reach(0), reach(13)], [5, 7]);
 eq("it counts out and by its axis", moverLabels(rim, same).labels, ["Out", "Z"]);
+check("a foot with no flat face beside it cannot be tilted either, in that word", (tiltMover(post, 1, [5, 0, 0]) as { reason?: string }).reason === "This edge cannot be tilted: only a straight edge between two flat faces can.");
+check("a rim has no ends to tilt", (tiltMover(post, 0, [5, 0, 10]) as { reason?: string }).reason === "A round rim has no ends to tilt. Choose Move for it.");
 check("a foot with no flat face beside it cannot be moved", "reason" in readMover(post, 1));
 
 eq("the live note", moveNote(ridge, pair(3, 4), null), "Move edge 5 mm.");
 eq("and where it will settle", moveNote(ridge, pair(0, -30), 10.05), "Move edge 30 mm. The part would break there: it settles 10.05 mm short.");
 eq("after the release", movedNote(ridge, pair(0, -19.95), 10.05), "Moved edge 19.95 mm · settled 10.05 mm short, where the part still holds · Tab to edit");
+eq("a tilt says so", [moveNote(lean, pair(0, 3), null), movedNote(lean, pair(0, 3), null)], ["Tilt edge 3 mm.", "Tilted edge 3 mm · Tab to edit"]);
 if (!process.exitCode) console.log("edge move: reading, pointer, snaps, ghost, words ok");

@@ -29,9 +29,10 @@ The rail's other Model tools are still there: New solid (box, cylinder, sphere, 
 
 With no other tool open, hovering a face lights it and seats an arrow on the outward normal. Drag the arrow, or type a distance. The context bar offers Push/Pull, Hole, and Shell for that face. A plain drag moves the face and its neighbours (`moveFaces`): a box gets taller. Where the neighbours cannot follow, or the push goes through the part, the same drag adds or cuts straight material on that face (`faceExtrude`), and the readout says so before you let go. Alt asks for that on purpose.
 
-**Face** and **Edge**, top left, say which of the two answers the pointer. With Face chosen, edges do nothing: a drag always pushes or pulls a face. With Edge chosen, three buttons appear beside it, and the one that is lit is what a drag of any edge does, anywhere on its line, until you choose another:
+**Face** and **Edge**, top left, say which of the two answers the pointer. With Face chosen, edges do nothing: a drag always pushes or pulls a face. With Edge chosen, four buttons appear beside it, and the one that is lit is what a drag of any edge does, anywhere on its line, until you choose another:
 
 - **Move** moves the edge. The faces beside it tilt, and nothing else moves; a hole's rim dragged outward makes a countersink. Past the place where the part would break, the readout says how far short it settles, and letting go puts it there.
+- **Tilt** moves one end of the edge, the one nearer the pointer. The other end stays, marked with a dot. The faces beside the edge stay flat, so a face's far side goes along: a box's top slopes along the edge.
 - **Fillet** rounds it: the farther you pull across the edge, the larger the radius.
 - **Chamfer** bevels it in the same way.
 

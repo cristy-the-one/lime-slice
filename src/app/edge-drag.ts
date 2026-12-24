@@ -1,6 +1,7 @@
 /**
- * P2 and DE2b. In Edge mode a drag of an edge does the one thing chosen beside Edge: Move, Fillet or Chamfer. Hovering
- * lights the edge and says what a drag will do; a drag anywhere on it does that, and a still click picks it. Moving is
+ * P2, DE2b and DE2d. In Edge mode a drag of an edge does the one thing chosen beside Edge: Move, Tilt, Fillet or Chamfer.
+ * Hovering lights the edge and says what a drag will do; a drag anywhere on it does that, and a still click picks it. To
+ * tilt, the end nearer the pointer goes, and a dot marks the one that stays. Moving and tilting are
  * `src/app/edge-move.ts`; the size of a fillet or a chamfer is how far it is pulled across the edge. While the pointer
  * moves only the ghost is drawn. The kernel is asked once it has been still, and `maxMm` clamps the size. Release
  * applies. A number typed over an edge opens the box, and Tab, for a few seconds, reopens the step just made.
@@ -20,6 +21,7 @@ import {
   edgeDragRefusal,
   edgeHoverHint,
   edgeSizeRefusal,
+  goesSomewhere,
   EDGE_MIN_MM,
   SMOOTH_EDGE,
   tabStillOpen,
@@ -123,7 +125,7 @@ export interface EdgeDragControl {
 export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
   let live: Session | null = null;
   /** The edge under the pointer, and the edges a drag of it takes. */
-  let lit: { edge: number; edges: number[] } | null = null;
+  let lit: { edge: number; edges: number[]; stay: Vec3 | null } | null = null;
   /** Why the lit edge cannot take the chosen drag. */
   let held: string | null = null;
   let hinting = false;
@@ -140,6 +142,7 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
   const mover = mountEdgeMove({
     ...host,
     tell,
+    pin,
     landed(node) {
       forget();
       tab = { at: performance.now(), node };
@@ -252,21 +255,43 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
     return answer;
   }
 
-  const CURSOR: Record<EdgeAction, string> = { move: "move", fillet: "grab", chamfer: "grab" };
+  const CURSOR: Record<EdgeAction, string> = { move: "move", tilt: "move", fillet: "grab", chamfer: "grab" };
 
   /** Say what a drag of `edge` will do now, or why it will do nothing. */
   function offer(edge: number) {
     const action = host.action();
-    const edges = action === "move" ? [edge] : edgeDragEdges(edge, host.selectedEdges());
-    lit = { edge, edges };
-    held = smooth(edge) ? SMOOTH_EDGE : action === "move" ? mover.refusal(edge) : null;
+    const edges = goesSomewhere(action) ? [edge] : edgeDragEdges(edge, host.selectedEdges());
+    const stay = action === "tilt" ? farEnd(edge) : null;
+    lit = { edge, edges, stay };
+    held = smooth(edge) ? SMOOTH_EDGE : goesSomewhere(action) ? mover.refusal(edge, stay) : null;
+    pin(held ? null : stay);
     host.view()?.setEdgeDrag(held ? "not-allowed" : CURSOR[action]);
     host.readout(held ?? edgeHoverHint(action, edges.length));
     hinting = true;
     publish();
   }
 
+  /** The end of `edge` farther from the pointer on screen: the one that stays when it is tilted. */
+  function farEnd(edge: number): Vec3 | null {
+    const points = host.solid()?.edges.find((item) => item.id === edge)?.points;
+    const view = host.view();
+    if (!view || !points || points.length < 6) return null;
+    const pose = host.pose();
+    const ends = [0, points.length - 3].map((i) => [points[i]!, points[i + 1]!, points[i + 2]!] as Vec3);
+    const far = ends.map((end) => {
+      const seen = view.projectPoint(applyPose(pose, end));
+      return seen ? Math.hypot(seen.x - lastAt.x, seen.y - lastAt.y) : 0;
+    });
+    return far[0]! > far[1]! ? ends[0]! : ends[1]!;
+  }
+
+  /** The dot at the end that stays. */
+  function pin(stay: Vec3 | null) {
+    host.view()?.setPin(stay ? applyPose(host.pose(), stay) : null);
+  }
+
   function forget() {
+    pin(null);
     lit = null;
     held = null;
     hinting = false;
@@ -279,7 +304,7 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
     if (busy()) {
       // With a box open, a drag of its own edge goes on from the number in it. Any other edge waits.
       const mine = edge != null && (live ? live.edges.includes(edge) : mover.edge() === edge);
-      lit = mine ? { edge, edges: live?.edges ?? [edge] } : null;
+      lit = mine ? { edge, edges: live?.edges ?? [edge], stay: mover.stay() } : null;
       held = null;
       host.view()?.setEdgeDrag(mine ? CURSOR[live?.kind ?? "move"] : null);
       return;
@@ -291,14 +316,15 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
       if (said && host.armed()) host.readout(host.about());
       return;
     }
-    if (edge !== lit?.edge) offer(edge);
+    const turned = lit?.stay != null && host.action() === "tilt" && String(farEnd(edge)) !== String(lit.stay);
+    if (edge !== lit?.edge || turned) offer(edge);
   }
 
   const busy = () => live != null || mover.holding();
 
   function picksChanged() {
     // The click already wrote "Edge N" (or the selection count): the hint would hide that sentence.
-    if (lit && !live && host.action() !== "move") {
+    if (lit && !live && !goesSomewhere(host.action())) {
       lit = { ...lit, edges: edgeDragEdges(lit.edge, host.selectedEdges()) };
       publish();
     }
@@ -309,7 +335,7 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
   function onDrag(ev: EdgeDragEvent) {
     lastAt = { x: ev.x, y: ev.y };
     if (mover.holding()) {
-      mover.drag(ev, lit?.edge ?? null);
+      mover.drag(ev, lit?.edge ?? null, null);
       return;
     }
     if (ev.phase === "down") {
@@ -319,8 +345,8 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
         tell(held, lastAt);
         return;
       }
-      if (!live && host.action() === "move") {
-        mover.drag(ev, lit.edge);
+      if (!live && goesSomewhere(host.action())) {
+        mover.drag(ev, lit.edge, lit.stay);
         return;
       }
       begin(ev);
@@ -537,8 +563,8 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
     if (!lit || held || ev.repeat || !/^[0-9.(-]$/.test(ev.key)) return;
     ev.preventDefault();
     ev.stopPropagation();
-    if (host.action() === "move") {
-      if (!mover.open(lit.edge, null)) return;
+    if (goesSomewhere(host.action())) {
+      if (!mover.open(lit.edge, null, lit.stay)) return;
       type(mover.box(), ev.key);
       return;
     }
@@ -561,7 +587,7 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
     if (!op || (op.kind !== "fillet" && op.kind !== "chamfer" && op.kind !== "moveEdges")) return;
     if (!(await host.beginEdit(node, op))) return;
     const edges = host.matchedEdges(op);
-    if (op.kind === "moveEdges" ? edges.length === 1 && mover.open(edges[0]!, op) : edges.length > 0) {
+    if (op.kind === "moveEdges" ? edges.length === 1 && mover.open(edges[0]!, op, op.stay ?? null) : edges.length > 0) {
       if (op.kind === "moveEdges") return;
       start(op.kind, edges, op.size, true);
       paint();
@@ -592,7 +618,7 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
     picksChanged,
     holding: busy,
     openMove(edge) {
-      return !busy() && host.armed() && mover.open(edge, null);
+      return !busy() && host.armed() && mover.open(edge, null, null);
     },
     reopen,
     end() {

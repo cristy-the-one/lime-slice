@@ -264,6 +264,8 @@ export interface ModelView {
   onCameraChange(cb: () => void): () => void;
   /** P1. A dotted line in model space, or null to hide it. */
   setAlign(ends: [Vec3, Vec3] | null): void;
+  /** DE2d. A dot at the end of an edge that keeps its place. */
+  setPin(at: Vec3 | null): void;
   /** P1. The distance under the pointer, for tests. Null clears it. */
   setPull(distance: number | null): void;
   /** --- A7 model check --- Red boxes, in model space, for a probe's hollows and loose pieces. Null clears them. */

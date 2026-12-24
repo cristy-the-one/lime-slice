@@ -121,6 +121,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "model-face", label: "Pick faces", group: "Model", keys: ["Q"], when: "model", target: "#modelPickFace", keywords: "select face" },
   { id: "model-edge", label: "Pick edges", group: "Model", keys: ["W"], when: "model", target: "#modelPickEdge", keywords: "select edge" },
   { id: "model-edge-move", label: "Edge drag: Move", group: "Model", when: "model", target: "#modelEdgeMove", keywords: "pull edge tilt face mode" },
+  { id: "model-edge-tilt", label: "Edge drag: Tilt", group: "Model", when: "model", target: "#modelEdgeTilt", keywords: "pull end of edge slope lean corner mode" },
   { id: "model-edge-fillet", label: "Edge drag: Fillet", group: "Model", when: "model", target: "#modelEdgeFillet", keywords: "pull edge round mode" },
   { id: "model-edge-chamfer", label: "Edge drag: Chamfer", group: "Model", when: "model", target: "#modelEdgeChamfer", keywords: "pull edge bevel mode" },
   { id: "model-boolean", label: "Boolean", group: "Model", keys: ["G"], when: "model", target: "#modelToolBoolean", keywords: "fuse cut intersect box cylinder sphere cone torus wedge polygon tube" },
@@ -294,7 +295,7 @@ export const MOUSE_HINTS: { gesture: string; label: string; stages: readonly str
   { gesture: "Shift+click", label: "Model: add or remove a face or edge", stages: ["Model"] },
   // --- P1 ---
   { gesture: "Drag a face", label: "Push or pull. Alt adds or cuts on that face only.", stages: ["Model"] },
-  { gesture: "Drag an edge", label: "With Edge chosen: move, fillet or chamfer it, whichever button beside Edge is lit.", stages: ["Model"] },
+  { gesture: "Drag an edge", label: "With Edge chosen: move, tilt, fillet or chamfer it, whichever button beside Edge is lit.", stages: ["Model"] },
   { gesture: "Click empty", label: "Clear the Model selection", stages: ["Model"] },
   { gesture: "Ctrl+click", label: "Select the object under the pointer. The camera stays where it is.", stages: ["Model"] },
   { gesture: "Ctrl+double-click", label: "Select the object under the pointer and frame it (Home resets the view, Shift+Home frames every object)", stages: ["Model"] },

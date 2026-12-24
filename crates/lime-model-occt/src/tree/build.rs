@@ -695,7 +695,7 @@ pub(super) fn build(
                 )
             })
         }
-        Op::MoveEdges { edges, offset, settle } => {
+        Op::MoveEdges { edges, offset, stay, settle } => {
             let mut placed = [0.0; 3];
             let mut nearest: c_int = 0;
             let built = Shape::made(|error| unsafe {
@@ -704,6 +704,7 @@ pub(super) fn build(
                     picks.as_ptr(),
                     picks.len() as c_int,
                     offset.as_ptr(),
+                    stay.as_ref().map_or(std::ptr::null(), |end| end.as_ptr()),
                     c_int::from(*settle),
                     placed.as_mut_ptr(),
                     &mut nearest,
@@ -718,6 +719,7 @@ pub(super) fn build(
                 stored = Some(Op::MoveEdges {
                     edges: edges.clone(),
                     offset: placed,
+                    stay: *stay,
                     settle: false,
                 });
             }

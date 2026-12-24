@@ -477,12 +477,13 @@ export function moveFacesOp(faces: readonly { face: number | FaceRef; distance: 
   };
 }
 
-/** DE2a. Edges moved by `offset`; `settle` takes the nearest place that works. */
-export function moveEdgesOp(edges: readonly (number | EdgeRef)[], offset: Vec3, settle = false): MoveEdgesOp {
+/** DE2a. Edges moved by `offset`, or one tilted about its end at `stay`; `settle` takes the nearest place that works. */
+export function moveEdgesOp(edges: readonly (number | EdgeRef)[], offset: Vec3, settle = false, stay?: Vec3): MoveEdgesOp {
   return {
     kind: "moveEdges",
     edges: edges.map((edge) => (typeof edge === "number" ? edge : { ...edge, mid: [...edge.mid] as Vec3 })),
     offset: [...offset],
+    ...(stay ? { stay: [...stay] as Vec3 } : {}),
     ...(settle ? { settle: true as const } : {}),
   };
 }

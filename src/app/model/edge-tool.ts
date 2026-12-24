@@ -49,13 +49,13 @@ function paintEdgeAction() {
   }
 }
 
-/** Move, Fillet or Chamfer: from now on every drag of an edge does that. The commands turn Edge on with it. */
+/** Move, Tilt, Fillet or Chamfer: from now on every drag of an edge does that. The commands turn Edge on with it. */
 export function chooseEdgeDrag(action: EdgeAction) {
   prefs.set("lime-slice-model-edge-drag", action);
   paintEdgeAction();
   if (document.querySelector("#modelPickEdge")?.getAttribute("aria-pressed") !== "true") setMode("edge");
   S.edgeDrag?.sync();
-  readout(`Drag an edge to ${action} it.`);
+  readout(action === "tilt" ? "Drag an edge near one end to tilt it: that end goes, the other stays." : `Drag an edge to ${action} it.`);
 }
 
 /** P2. Edges answer the pointer in Edge mode, while no other tool is using the view and the solid can be edited. */

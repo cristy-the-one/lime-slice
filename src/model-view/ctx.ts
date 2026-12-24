@@ -51,6 +51,8 @@ export interface ViewCtx {
   handleGroup: THREE.Group<THREE.Object3DEventMap>;
   aspectGroup: THREE.Group<THREE.Object3DEventMap>;
   datum: THREE.Group<THREE.Object3DEventMap>;
+  /** The dot at the end of an edge that stays while the other is tilted (`setPin`). */
+  pinDot: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   alignLine: THREE.Line<THREE.BufferGeometry<THREE.NormalBufferAttributes, THREE.BufferGeometryEventMap>, THREE.LineDashedMaterial, THREE.Object3DEventMap>;
   marks: THREE.Group<THREE.Object3DEventMap>;
   sketchGroup: THREE.Group<THREE.Object3DEventMap>;

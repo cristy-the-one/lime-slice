@@ -157,7 +157,7 @@ One PR each, in this order. Each is useful alone.
 | **DE2a** | `moveEdges` in the kernel, flat faces and round rims, and the settle search | 200 random moves on 10 parts: every result valid, matches the exact volume where one can be worked out, survives a STEP round trip; the settle time |
 | **DE2b** | The gesture, ghost, limit, snaps and typed numbers | Browser tests; drag past the limit and settle; screenshots |
 | **DE2c** | Taking rounds off and putting them back, for edges and for DE1 where the stretch does not fit | The refused row of section 3 passes |
-| **DE2d** | Tilt an edge: one end moves and the other stays, by its own button beside Move. Asked for by the owner after 8.8.0. With one end moved, the corners of a flat face beside the edge are no longer in one plane, so it starts by measuring which way keeps a sound part: the face turns and its far side moves too, or it stops being flat | One end typed 3 mm up on a box, against the volume worked out by hand |
+| **DE2d** | Tilt an edge: one end goes and the other stays, by its own button beside Move. Asked for by the owner after 8.8.0, and decided by them: the faces beside it stay flat, so each turns about its side at the end that stays and its far side goes along | One end 3 mm up on a box, against the volume worked out by hand; 200 random tilts of the ten parts of DE2a, 142 exact and 58 impossible ones settled |
 | **DE3** | Turn a face; move a hole, pocket or boss | A hole moved over a plate keeps its size; a turned face matches Draft |
 | **DE4** | Delete a face | Rounds, holes and bosses on an imported STEP |
 
@@ -171,8 +171,9 @@ The owner took every recommendation on 2026-12-23: "Approve all".
 |---|---|---|
 | **D1** | When the neighbours cannot follow, should push/pull add or cut straight material by itself? | **Yes**, and say so in the readout. Alt stays for doing it on purpose |
 | **D2** | How does an edge drag start? A: drag the edge, and the knob keeps the round. B: a separate Move edge tool | **A.** It is what you asked for. The cost: today a drag there pushes the face under it, so the lit edge has to be easy to tell from the face |
-| **D2, changed** | The owner after trying 8.8.0: "if i pull on an edge it should do 1 thing, predictably, because … i activated something" | Face chosen: a drag pushes or pulls a face, and edges do nothing. Edge chosen: **Move**, **Fillet** or **Chamfer** beside it is lit, and a drag anywhere on any edge does that. No knob, no Alt |
+| **D2, changed** | The owner after trying 8.8.0: "if i pull on an edge it should do 1 thing, predictably, because … i activated something" | Face chosen: a drag pushes or pulls a face, and edges do nothing. Edge chosen: **Move**, **Tilt**, **Fillet** or **Chamfer** beside it is lit, and a drag anywhere on any edge does that. No knob, no Alt |
 | **D3** | What stays still when an edge moves? A: the far side of each face, so both faces tilt. B: nothing, both faces shift in parallel | **A.** B is push/pull on two faces, which exists |
 | **D4** | A release at an impossible place? A: settle at the nearest good place. B: put it back | **A**, as you described |
 | **D5** | Saved parts whose history has a pull beside a round. A: they rebuild with the repaired rule, and the step says its result changed. B: old steps keep the old result | **A.** It keeps one rule. The part can change shape when it is rebuilt, so the note on the step matters |
 | **D6** | Order after DE1: edges first (DE2) or faces first (DE3)? | **Edges first.** The kernel part is already shown to work, and it is what you named first |
+| **D7** | With one end of an edge pulled, the four corners of a face beside it are no longer in one plane. A: the face turns as a whole and stays flat, so its far side goes too. B: only that corner goes, and the face is twisted | **A**, decided by the owner on 2026-12-24. A twisted face cannot be pushed, sketched on or tilted again |

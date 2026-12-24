@@ -39,6 +39,7 @@ eq("never past the largest that fits", blendSize(9, { max: 2.75 }), 2.75);
 eq("the op names the edges and the size", edgeDragOp("chamfer", [1, 4], 0.5), { kind: "chamfer", edges: [1, 4], size: 0.5 });
 eq("the hint says the one thing a drag does", EDGE_ACTIONS.map((action) => edgeHoverHint(action, 1)), [
   "Drag to move this edge, or type how far",
+  "Drag to tilt this edge: this end goes, the end with the dot stays. Or type how far",
   "Drag to fillet this edge, or type a size",
   "Drag to chamfer this edge, or type a size",
 ]);

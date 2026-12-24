@@ -7,7 +7,7 @@ import { mockModelTree, type Body, type MockSolid } from "./model-tree-mock";
  * kernel, with exact volumes, is in model-edge-move-real.spec.ts.
  */
 type V = [number, number, number];
-type Op = { kind?: string; edges?: (number | { index: number })[]; offset?: V; settle?: boolean; faces?: unknown[] };
+type Op = { kind?: string; edges?: (number | { index: number })[]; offset?: V; settle?: boolean; stay?: V; faces?: unknown[] };
 
 /** A 40 × 30 × 20 box with the kernel's normals. Edge 6 is the far top one, along X at y = 30. */
 function boxSolid(volume = 24_000): MockSolid {
@@ -72,12 +72,12 @@ async function openBox(page: Page, probe: (op: Op) => Body = () => ({ ok: true }
 
 const cursor = (page: Page) => canvas(page).evaluate((el) => (el as HTMLElement).style.cursor);
 
-/** On the far top edge's own line: down from above the part until the pointer says it moves something. */
-async function onFarEdge(page: Page): Promise<{ x: number; y: number }> {
+/** On the far top edge's own line, at `part` of the part's width: down from above it until the pointer says it moves something. */
+async function onFarEdge(page: Page, part = 0.75): Promise<{ x: number; y: number }> {
   await expect.poll(() => canvas(page).getAttribute("data-solid-screen")).toBeTruthy();
   const frame = (await canvas(page).boundingBox())!;
   const [left, top, width, height] = (await canvas(page).getAttribute("data-solid-screen"))!.split(",").map(Number);
-  const x = frame.x + left! + width! * 0.75;
+  const x = frame.x + left! + width! * part;
   for (let y = frame.y + top!; y < frame.y + top! + height!; y += 3) {
     await page.mouse.move(x, y);
     if ((await cursor(page)) === "move") return { x, y };
@@ -123,6 +123,64 @@ test("a dragged edge moves, and Tab opens the two numbers", async ({ page }) => 
   await page.keyboard.press("Enter");
   await expect.poll(() => applied.at(-1)?.offset?.[2]).toBe(6);
   expect(applied.at(-1)?.offset?.[1]).toBe(offset[1]);
+});
+
+test("with Tilt chosen the end nearer the pointer goes, a dot marks the one that stays, and Tab opens the numbers", async ({ page }) => {
+  const { applied } = await openBox(page);
+  await page.locator("#modelEdgeTilt").click();
+  await expect(page.locator("#modelEdgeTilt")).toHaveAttribute("aria-pressed", "true");
+  const at = await onFarEdge(page, 0.8);
+  await expect(readout(page)).toHaveText("Drag to tilt this edge: this end goes, the end with the dot stays. Or type how far");
+  const pin = (await canvas(page).getAttribute("data-pin"))!;
+  expect(["0,30,20", "40,30,20"], "the dot is on an end of the far top edge").toContain(pin);
+  const other = await onFarEdge(page, 0.55);
+  expect(other.x).toBeLessThan(at.x);
+  await page.mouse.move(at.x, at.y);
+  await expect(canvas(page)).toHaveAttribute("data-pin", pin);
+
+  await page.keyboard.down("Shift");
+  await pull(page, at, 48);
+  const offset = (await canvas(page).getAttribute("data-edge-move"))!.split(",").map(Number) as V;
+  expect(offset[0]).toBe(0);
+  expect(offset[2]).toBeGreaterThan(0);
+  await expect(readout(page)).toHaveText(/^Tilt edge [\d.]+ mm\.$/);
+  await expect(canvas(page), "the dot stays while the edge is pulled").toHaveAttribute("data-pin", pin);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(() => applied.length).toBe(1);
+  const stay = pin.split(",").map(Number) as V;
+  expect(applied[0]).toEqual({ kind: "moveEdges", edges: [6], offset, stay });
+  await expect(readout(page)).toHaveText(/^Tilted edge [\d.]+ mm · Tab to edit$/);
+  await expect(page.locator("#modelHistoryTree")).toContainText("Tilt edge");
+  await expect(canvas(page), "and goes with the drag").not.toHaveAttribute("data-pin", /./);
+
+  await page.keyboard.press("Tab");
+  const numbers = box(page).locator("input");
+  await expect(numbers).toHaveCount(2);
+  await expect(numbers.nth(1)).toHaveValue(String(offset[2]));
+  await expect(canvas(page)).toHaveAttribute("data-pin", pin);
+  await numbers.nth(1).click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("6");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => applied.at(-1)?.offset?.[2]).toBe(6);
+  expect(applied.at(-1)?.stay, "still about the same end").toEqual(stay);
+});
+
+test("the dot changes ends where the pointer passes the middle of the edge", async ({ page }) => {
+  await openBox(page);
+  await page.locator("#modelEdgeTilt").click();
+  const from = await onFarEdge(page, 0.8);
+  const near = (await canvas(page).getAttribute("data-pin"))!;
+  // Along the same edge to the other half of it: down from above again, further left each time, while it is this edge.
+  const seen = new Set([near]);
+  for (let part = 0.75; part >= 0.4; part -= 0.05) {
+    await onFarEdge(page, part);
+    if ((await canvas(page).getAttribute("data-edge-edges")) !== "6") break;
+    seen.add((await canvas(page).getAttribute("data-pin"))!);
+  }
+  expect([...seen].sort()).toEqual(["0,30,20", "40,30,20"]);
+  expect(from.x).toBeGreaterThan(0);
 });
 
 test("the edge's cursor goes when the pointer leaves the edge", async ({ page }) => {
