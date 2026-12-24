@@ -378,7 +378,7 @@ export function bridgeNextBaseline(message: BridgeMessage, previous: ReadonlyMap
  * - `removed-here`: a person removed it here and MCP changed it, so it is back;
  * - `model-history`: the window held a Model history for it that MCP's is not built on (not the same steps, nor those
  *   steps and more), such as an older copy of the project. A history MCP's continues is not reported: that is a
- *   fast-forward, and nothing of the window's is lost.
+ *   fast-forward, and nothing of the window's is lost. Nor is one MCP itself sent, which it now draws anew.
  * The window's version is one Ctrl+Z away in every case.
  */
 export type BridgeReplacedKind = "human-edits" | "removed-here" | "model-history";
@@ -470,6 +470,16 @@ export function bridgeHistoryRelation(here: BridgeHistoryShape | null, incoming:
   if (mine.length <= theirs.length && mine.every((op, at) => op === theirs[at])) return mine.length === theirs.length ? "same" : "behind";
   // MCP went back (an undo, a step on another branch) but its tree still holds every step of the window's: `kept`.
   return holdsPath(incoming, mine) ? "kept" : "diverged";
+}
+
+/**
+ * Whether replacing the window's history `here` with MCP's `incoming` loses nothing of the person's: MCP's holds it, or
+ * it is still the one MCP `sent` for this part, as when a recipe runs again and draws the part anew. Null when unknown.
+ */
+export function bridgeHistoryKept(here: BridgeHistoryShape | null, incoming: BridgeHistoryShape | null, sent: BridgeHistoryShape | null): boolean | null {
+  if (bridgeHistoryRelation(here, sent) === "same") return true;
+  const relation = bridgeHistoryRelation(here, incoming);
+  return relation === null ? null : relation !== "diverged";
 }
 
 /** Whether `path`'s steps lead down from the root of `tree`, on any branch. */

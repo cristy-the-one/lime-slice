@@ -78,7 +78,7 @@ import { paintMethods, paintHandlers } from "./session/paint.ts";
 import { calibrationMethods, calibrationHandlers } from "./session/calibration.ts";
 import { stressMethods, stressHandlers } from "./session/stress.ts";
 import { ribsMethods, ribsHandlers } from "./session/ribs.ts";
-import { NEXT, refuse, withCode } from "./refusals.ts";
+import { callersReason, NEXT, refuse, withCode } from "./refusals.ts";
 import { patchStep, patchSteps } from "./edit-patch.ts";
 import type { RecipeCheckpoint } from "./recipe-checkpoint.ts";
 
@@ -517,6 +517,7 @@ export class Session {
         }
       }
       const answer = withPicks(withCode(this.withAutosaveHint(value)), picks);
+      if (typeof answer.reason === "string") answer.reason = callersReason(answer.reason);
       if (rounded.made.length && answer.roundedProfile === undefined) answer.roundedProfile = rounded.made;
       if (receipt) answer.tandemReceipt = receipt;
       if (earlier.length) answer.tandemEarlier = earlier;
