@@ -122,7 +122,8 @@ test("a newer change starts the running slice over, and a slice the user asked f
   await page.waitForTimeout(600);
   expect(slices).toHaveLength(4);
   asked();
-  await expect.poll(() => slices.length).toBe(5);
+  // The slice just answered is drawn first, which holds the page up on a runner without a graphics card.
+  await expect.poll(() => slices.length, { timeout: 30_000 }).toBe(5);
   await current(page);
 });
 
