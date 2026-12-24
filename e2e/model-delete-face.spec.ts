@@ -126,8 +126,8 @@ test("on the real modeler a hole's wall fills the hole, and Undo has it back", a
   for (const [id, value] of Object.entries({ modelDx: 40, modelDy: 30, modelDz: 20 })) await page.locator(`#${id}`).fill(String(value));
   await page.locator("#modelApply").click();
   await expect(readout(page)).toContainText("Volume 24000 mm³", { timeout: 60_000 });
-  // A hole in the top, big enough to click its wall, by the tool a person uses.
-  // The real modeler numbers the top of a box 2.
+  // A hole in the front, big enough to click its wall, by the tool a person uses.
+  // The real modeler's face 2 is the front of the box, in view.
   await pickFace(page, 2);
   const faces = async () => (await canvas(page).getAttribute("data-faces"))!.split(" ").length;
   const before = await faces();
@@ -138,12 +138,12 @@ test("on the real modeler a hole's wall fills the hole, and Undo has it back", a
   const drilled = Number(/Volume ([\d.]+)/.exec((await readout(page).textContent())!)![1]);
   expect(drilled).toBeLessThan(24_000);
   expect(await faces()).toBeGreaterThan(before);
-  // Into the hole from above: past its near rim the far wall is in view.
+  // Into the hole, line by line: past its near rim the far wall is in view.
   const frame = (await canvas(page).boundingBox())!;
-  const top = (await canvas(page).getAttribute("data-faces"))!.split(" ").map((item) => item.split(":")).find(([id]) => id === "2")![1]!.split(",").map(Number);
+  const front = (await canvas(page).getAttribute("data-faces"))!.split(" ").map((item) => item.split(":")).find(([id]) => id === "2")![1]!.split(",").map(Number);
   let kind: string | null = null;
   for (let up = 40; up >= -40 && kind !== "cylinder"; up -= 8) {
-    await page.mouse.click(frame.x + top[0]!, frame.y + top[1]! - up);
+    await page.mouse.click(frame.x + front[0]!, frame.y + front[1]! - up);
     await expect(readout(page)).toContainText("Face ");
     kind = await bar(page).getAttribute("data-kind");
   }
