@@ -3,8 +3,15 @@
 
 #pragma once
 
+#include <NCollection_List.hxx>
+#include <Message_ProgressIndicator.hxx>
+#include <Message_ProgressRange.hxx>
+#include <NCollection_IndexedDataMap.hxx>
 #include <array>
 #include <cstdint>
+#include <map>
+#include <utility>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -999,8 +1006,37 @@ TopoDS_Shape build_move_edges(
     bool& nearest,
     double& volume,
     std::string& error);
+/// Flat faces moved along their normals by two turns each, one side first and then the other (move_edge.cpp): the
+/// neighbours follow as for a turn. Null when a face is not flat, or the part would not be sound.
+TopoDS_Shape move_flats_by_turns(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows);
 /// The faces on each side of `edge`, once each: one for a seam.
 std::vector<TopoDS_Face> faces_beside(const TopoDS_Shape& solid, const TopoDS_Edge& edge);
+/// The faces `a` and `b` run into each other over `edge` without a corner.
+bool run_smoothly(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b);
+/// DE2c: a part without some of its rounds, and the way back (rounds.cpp).
+using ShapeNumbers = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>;
+using FaceOwners = NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>;
+struct RoundsPlan;
+struct WithoutRounds {
+    /// The part without the rounds, and the same rounded again: the part as it was.
+    TopoDS_Shape sharp;
+    TopoDS_Shape whole;
+    /// The faces it had, and what each that is not one of the rounds is on `sharp`, by its number.
+    ShapeNumbers before;
+    std::map<int, TopoDS_Face> faces;
+    /// Step by step, the edges to round.
+    std::shared_ptr<const RoundsPlan> plan;
+
+    /// `face` of the part, on `sharp`. Null for one of the rounds.
+    TopoDS_Face now(const TopoDS_Face& face) const;
+};
+/// Takes off the rounds that touch `around`, with the ones that touch those. False when they do not come off cleanly, or
+/// when rounding the same edges again does not give the part back.
+bool take_rounds_off(const TopoDS_Shape& solid, const std::vector<TopoDS_Face>& around, WithoutRounds& out);
+/// `changed` is `how.sharp` with a few faces elsewhere: rounds it the same way. Null where a round does not fit any more.
+TopoDS_Shape round_again(const TopoDS_Shape& changed, const WithoutRounds& how);
+/// The deadline of the step being built, for a builder that polls it. `watch` stays alive while the build runs.
+Message_ProgressRange kernel_deadline(Handle(Message_ProgressIndicator)& watch);
 /// `face` runs into another face of `solid` without a corner, as into a round.
 bool runs_into_a_round(const TopoDS_Shape& solid, const TopoDS_Face& face);
 /// `solid` is open, fails the kernel's check, or crosses itself.

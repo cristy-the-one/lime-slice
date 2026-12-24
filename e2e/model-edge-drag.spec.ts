@@ -202,6 +202,34 @@ test("with the box open a drag of the same edge goes on from its number", async 
   expect(applied.at(-1)).toMatchObject({ kind: "fillet", size: 2 });
 });
 
+test("a size typed the second time is the one typed", async ({ page }) => {
+  const applied: Op[] = [];
+  await openBox(page, () => ({ ok: true }), applied);
+  for (const [n, size] of [1, 2, 3].entries()) {
+    await edgeAt(page);
+    await page.keyboard.press(String(size));
+    await expect(page.locator(".interact-hud:not([hidden]) input")).toHaveValue(String(size));
+    await expect(page.locator("#model"), "what the box shows is what is used").toHaveAttribute("data-edge-size", String(size));
+    await page.keyboard.press("Enter");
+    await expect.poll(() => applied.length).toBe(n + 1);
+    expect(applied[n]).toMatchObject({ kind: "fillet", size });
+  }
+});
+
+test("another choice puts an open size box away, and the next drag does the new one", async ({ page }) => {
+  const applied: Op[] = [];
+  await openBox(page, () => ({ ok: true }), applied);
+  await edgeAt(page);
+  await page.keyboard.press("2");
+  const box = page.locator(".interact-hud:not([hidden])");
+  await expect(box).toBeVisible();
+  await page.locator("#modelEdgeChamfer").click();
+  await expect(box).toHaveCount(0);
+  await dragPast(page, await edgeAt(page, "Chamfer"), 0.5);
+  await page.mouse.up();
+  await expect.poll(() => applied.map((op) => op.kind)).toEqual(["chamfer"]);
+});
+
 test("a click beside the part puts an open size box away", async ({ page }) => {
   const applied: Op[] = [];
   await openBox(page, () => ({ ok: true }), applied);

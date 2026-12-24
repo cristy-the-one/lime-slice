@@ -6,8 +6,8 @@
 
 import type { Vec3 } from "../model-blend.ts";
 import { formatMm } from "../model-plane.ts";
-import { add, cross, dot, edgeAnchor, lineParam, normalize, scale, sub } from "../model-drag.ts";
-import { EDGE_FACE_MM, facesOnEdge, smoothEdge, type SmoothSolid } from "./edge-drag.ts";
+import { add, cross, dot, lineParam, normalize, scale, sub } from "../model-drag.ts";
+import { facesOnEdge, smoothEdge, type SmoothSolid } from "./edge-drag.ts";
 import type { Ray } from "./drag-axis.ts";
 import type { HudField } from "./hud.ts";
 
@@ -71,9 +71,8 @@ export type MoverRefusal = { reason: string };
 
 const NO_ENDS = "A round rim has no ends to tilt. Choose Move for it.";
 const NOT_FLAT = "This edge cannot be moved: only an edge between flat faces can, or a round rim.";
-const BESIDE_ROUND = "This edge cannot be moved yet: a face beside it runs into a round.";
+const ROUNDS_END = "This edge is the end of a round. Change the round in its own step.";
 const TILT_NOT_FLAT = "This edge cannot be tilted: only a straight edge between two flat faces can.";
-const TILT_BESIDE_ROUND = "This edge cannot be tilted yet: a face beside it runs into a round.";
 
 const corner = (positions: ArrayLike<number>, at: number): Vec3 => [positions[at] ?? 0, positions[at + 1] ?? 0, positions[at + 2] ?? 0];
 
@@ -97,28 +96,20 @@ function flat(row: MoverFace | undefined, corners: readonly Vec3[]): Vec3 | null
   return corners.every((p) => Math.abs(dot(n, p) - level) < 0.01) ? n : null;
 }
 
-/** An edge on the outline of `face` where that face runs into the next one without a corner. */
-function roundBeside(solid: MoverSolid, face: number, corners: readonly Vec3[], but: number): boolean {
-  const low: Vec3 = [Infinity, Infinity, Infinity];
-  const high: Vec3 = [-Infinity, -Infinity, -Infinity];
-  for (const p of corners) {
-    for (let i = 0; i < 3; i += 1) {
-      low[i] = Math.min(low[i]!, p[i]! - EDGE_FACE_MM);
-      high[i] = Math.max(high[i]!, p[i]! + EDGE_FACE_MM);
-    }
-  }
+/** A round wall that runs into a flat face without a corner is itself a round, and no wall of a hole or a post. */
+function isRound(solid: MoverSolid, wall: number): boolean {
   return solid.edges.some((edge) => {
-    if (edge.id === but) return false;
-    const mid = edgeAnchor(edge.points, [0, 0, 0])?.point;
-    if (!mid || mid.some((value, i) => value < low[i]! || value > high[i]!)) return false;
-    if (!smoothEdge(solid, edge.points)) return false;
     const beside = facesOnEdge(solid.positions, solid.triangles, edge.points);
-    // A cylinder's own seam has the one face on both sides.
-    return beside.length === 2 && beside.includes(face);
+    const other = beside.find((face) => face !== wall);
+    if (!beside.includes(wall) || other == null || !flat(solid.faces.find((row) => row.id === other), cornersOf(solid, other))) return false;
+    return smoothEdge(solid, edge.points);
   });
 }
 
-/** The edge as something to move, or why it cannot be. */
+/**
+ * The edge as something to move, or why it cannot be. Rounds beside it are no hindrance: the kernel takes them off, moves
+ * the edge and rounds again (DE2c), and says so where it cannot.
+ */
 export function readMover(solid: MoverSolid, id: number): EdgeMover | MoverRefusal {
   const edge = solid.edges.find((row) => row.id === id);
   const count = edge ? Math.floor(edge.points.length / 3) : 0;
@@ -144,7 +135,6 @@ export function readMover(solid: MoverSolid, id: number): EdgeMover | MoverRefus
       return across.indexOf(Math.max(...across));
     };
     if (lead(sides[0]!.out) > lead(sides[1]!.out)) sides.reverse();
-    if (sides.some((side) => roundBeside(solid, side.face, side.corners, id))) return { reason: BESIDE_ROUND };
     const axes: Vec3[] = [];
     const follows: Follows[] = [];
     for (const { face, corners, out } of sides) {
@@ -169,7 +159,7 @@ export function readMover(solid: MoverSolid, id: number): EdgeMover | MoverRefus
   const centre = add(wall.row.axisPoint, scale(out, dot(sub(first, wall.row.axisPoint), out)));
   const radius = Math.hypot(...sub(first, centre));
   if (!(radius > NEAR) || points.some((p) => Math.abs(Math.hypot(...sub(p, centre)) - radius) > 0.01 || Math.abs(dot(sub(p, centre), out)) > 0.01)) return { reason: NOT_FLAT };
-  if (roundBeside(solid, wall.face, wall.corners, id)) return { reason: BESIDE_ROUND };
+  if (isRound(solid, wall.face)) return { reason: ROUNDS_END };
   // The kernel reads the offset at the middle of the edge's own parameter: the middle point drawn, or halfway between two.
   const half = add(points[(count - 1) >> 1]!, points[count >> 1]!);
   const middle = add(centre, scale(normalize(sub(scale(half, 0.5), centre)), radius));
@@ -202,7 +192,7 @@ export function moverEnds(solid: MoverSolid, id: number): [Vec3, Vec3] | null {
 /** The edge as something to tilt about its end nearest `stay`: the other end goes, and the faces stay flat. */
 export function tiltMover(solid: MoverSolid, id: number, stay: Vec3): EdgeMover | MoverRefusal {
   const mover = readMover(solid, id);
-  if ("reason" in mover) return { reason: mover.reason === BESIDE_ROUND ? TILT_BESIDE_ROUND : TILT_NOT_FLAT };
+  if ("reason" in mover) return { reason: mover.reason === ROUNDS_END ? ROUNDS_END : TILT_NOT_FLAT };
   const ends = moverEnds(solid, id);
   if (mover.kind !== "straight" || !ends) return { reason: NO_ENDS };
   const far = (p: Vec3) => Math.hypot(...sub(p, stay));

@@ -347,7 +347,7 @@ fn a_pull_up_into_an_overhang_is_refused() {
 }
 
 #[test]
-fn a_wall_with_a_round_at_its_foot_and_a_round_itself_are_refused_with_the_reason() {
+fn a_wall_takes_the_round_at_its_foot_along_and_a_round_itself_is_refused() {
     let Some(_) = open("boss", [40.0, 30.0, 8.0]) else {
         return;
     };
@@ -393,23 +393,39 @@ fn a_wall_with_a_round_at_its_foot_and_a_round_itself_are_refused_with_the_reaso
             .collect()
     };
     let rounded = made("boss", 1, 3, &round(foot, 2.0));
-    for face in [
-        faces(&rounded, 6.0),
-        rounded["faces"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .position(|f| f["normal"].is_null() || f["surface"].is_null() && f["normal"].is_null())
-            .unwrap_or(faces(&rounded, 6.0)),
-    ] {
-        let reply = apply("boss", 3, 4, &pull(face, 1.0));
+    // Its wall takes the round along (DE2c): off, 1 mm out or in, and on again at 2 mm. The foot adds a ring whose
+    // outline's middle is (10 - 3 pi) / (3 (4 - pi)) of its radius away from the wall.
+    let wall = faces(&rounded, 6.0);
+    let middle = 2.0 * (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI));
+    for (node, by) in [(6, 1.0), (7, -1.0)] {
+        let radius = 6.0 + by;
+        let want = 9600.0
+            + PI * radius * radius * 10.0
+            + 4.0 * (1.0 - PI / 4.0) * 2.0 * PI * (radius + middle);
+        let moved = made("boss", 3, node, &pull(wall, by));
         assert!(
-            reply["error"]
-                .as_str()
-                .is_some_and(|e| e.starts_with("This face runs into a round")),
-            "{reply}"
+            (moved["volumeMm3"].as_f64().unwrap() - want).abs() < 0.01,
+            "wall {by}: {} not {want}",
+            moved["volumeMm3"]
         );
     }
+    // The round itself is no face to pull.
+    let itself = rounded["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|f| {
+            // The one that leans: its normal is read at its middle.
+            f["surface"].is_null() && (0.1..0.9).contains(&point(&f["normal"])[2])
+        })
+        .unwrap_or_else(|| panic!("the round: {}", rounded["faces"]));
+    let reply = apply("boss", 3, 4, &pull(itself, 1.0));
+    assert!(
+        reply["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("This face runs into a round")),
+        "{reply}"
+    );
     // The boss's own top carries on as before, and so does the plate's top around the round.
     let top = facing(&rounded, [0.0, 0.0, 1.0]);
     let taller = made("boss", 3, 5, &pull(top, 0.0 + 1.0));

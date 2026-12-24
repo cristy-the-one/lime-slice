@@ -167,6 +167,17 @@ test("with Tilt chosen the end nearer the pointer goes, a dot marks the one that
   expect(applied.at(-1)?.stay, "still about the same end").toEqual(stay);
 });
 
+test("numbers typed the second time are the ones typed", async ({ page }) => {
+  const { applied } = await openBox(page);
+  for (const [n, far] of [3, 4].entries()) {
+    await onFarEdge(page);
+    await page.keyboard.press(String(far));
+    await page.keyboard.press("Enter");
+    await expect.poll(() => applied.length).toBe(n + 1);
+    expect(Math.hypot(...applied[n]!.offset!)).toBeCloseTo(far, 6);
+  }
+});
+
 test("the dot changes ends where the pointer passes the middle of the edge", async ({ page }) => {
   await openBox(page);
   await page.locator("#modelEdgeTilt").click();
