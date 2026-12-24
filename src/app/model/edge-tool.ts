@@ -51,6 +51,8 @@ function paintEdgeAction() {
 
 /** Move, Tilt, Fillet or Chamfer: from now on every drag of an edge does that. The commands turn Edge on with it. */
 export function chooseEdgeDrag(action: EdgeAction) {
+  // A box open for the choice before belongs to that one.
+  if (S.edgeDrag?.holding()) S.edgeDrag.end();
   prefs.set("lime-slice-model-edge-drag", action);
   paintEdgeAction();
   if (document.querySelector("#modelPickEdge")?.getAttribute("aria-pressed") !== "true") setMode("edge");

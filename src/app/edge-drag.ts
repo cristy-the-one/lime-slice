@@ -562,7 +562,8 @@ export function mountEdgeDrag(host: EdgeDragHost): EdgeDragControl {
     // Letters stay with the tool keys until the box is open, and then the box takes them.
     if (!lit || held || ev.repeat || !/^[0-9.(-]$/.test(ev.key)) return;
     ev.preventDefault();
-    ev.stopPropagation();
+    // The box listens on the window too, once it was mounted: it would take this same key again, and make 22 of a 2.
+    ev.stopImmediatePropagation();
     if (goesSomewhere(host.action())) {
       if (!mover.open(lit.edge, null, lit.stay)) return;
       type(mover.box(), ev.key);
