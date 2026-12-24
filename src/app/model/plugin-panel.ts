@@ -53,7 +53,7 @@ import { keepSolid } from "./apply";
 import { commitModel } from "./commit";
 import { plateBoxes } from "./create";
 import { treeOf } from "./edges";
-import { dropInEngine, mm, post, treeCall } from "./engine";
+import { dropInEngine, mm, pluginEngine, post, treeCall } from "./engine";
 import { noteMadeObject } from "./history";
 import { noteParametersBuilt } from "./parameters";
 import { about, readout } from "./pick";
@@ -140,7 +140,7 @@ export async function runPanelPlugin(plugin: PanelPlugin, params: Record<string,
       params,
       context: { bedMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], nozzleMm: state.profile.nozzleDiameter ?? 0.4 },
       recipes,
-      engine: { tree: (key, node, request) => treeCall(key, node, request), open: (request) => post(request) },
+      engine: pluginEngine,
       env: recipeEnv(at?.objectId ?? "", false, plugin.sha256),
       onProgress: (fraction, message) => { if (mine === S.ticket) readout(`${message || `Running ${title}`} (${Math.round(fraction * 100)}%)`); },
       runId: freshRunId(),
@@ -372,7 +372,7 @@ export async function savePluginRow(row: RowKey, words: { title: string; descrip
       params: {},
       context: { bedMm: [state.profile.bedX, state.profile.bedY, state.profile.bedZ], nozzleMm: state.profile.nozzleDiameter ?? 0.4 },
       recipes,
-      engine: { tree: (key, node, request) => treeCall(key, node, request), open: (request) => post(request) },
+      engine: pluginEngine,
       env: recipeEnv(at.objectId, false, stamp.sha256),
       runId: freshRunId(),
     });

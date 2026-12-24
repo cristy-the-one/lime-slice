@@ -6,7 +6,7 @@ use serde_json::json;
 use super::{doc_in, lettering, rebuilt_differently, root_shape, NodeId, Store, ROOT};
 use super::fit_coupon::fit_coupon_reply;
 use super::group::SectionBudget;
-use super::outcome::{Answer, Failure};
+use super::outcome::{Answer, Failure, Part};
 use super::partition::PieceKeys;
 use super::request::{ExportFormat, OwnEdit, Request, ToolEdit};
 use super::resolve::resolve_one_face;
@@ -19,6 +19,11 @@ impl Store {
             Request::Capabilities => Ok(Answer::Plain(
                 json!({"stepMeshing": cfg!(lime_occt_step)}).to_string(),
             )),
+            Request::KeptSteps => Ok(Answer::Plain(self.kept.stats().to_string())),
+            Request::ForgetSteps => {
+                self.kept.forget();
+                Ok(Answer::Plain(json!({ "ok": true }).to_string()))
+            }
             Request::MeshStep { data_b64, chord_mm } => {
                 if !chord_mm.is_finite() || !(0.01..=2.0).contains(&chord_mm) {
                     return Err(Failure::Message(
@@ -213,7 +218,13 @@ impl Store {
                 quiet,
             } => {
                 let step_root = step_path.is_some() || data_b64.as_deref().is_some_and(super::is_step_data);
-                let root = root_shape(data_b64, step_path, box_mm, primitive, feature.map(|op| *op))?;
+                let trail = self.root_trail(data_b64.as_deref(), box_mm.as_ref(), primitive.as_ref(), feature.as_deref());
+                let before = trail.and_then(|trail| self.kept_root(&trail));
+                let reused = before.is_some();
+                let root = match before {
+                    Some(root) => root,
+                    None => root_shape(data_b64, step_path, box_mm, primitive, feature.map(|op| *op))?,
+                };
                 if let Some(saved) = fingerprint {
                     let got = root.fingerprint();
                     if !saved.matches(&got) {
@@ -226,12 +237,21 @@ impl Store {
                 self.open(
                     key,
                     root,
+                    trail,
                     step_root,
                     nodes,
                     current,
                     seed,
                     (!quiet).then_some(chord_mm),
                 )
+                .map(|mut answer| {
+                    if let Answer::Held { fields, .. } = &mut answer {
+                        if reused {
+                            fields.push(("reused", Part::Json("true".into())));
+                        }
+                    }
+                    answer
+                })
             }
             Request::Apply {
                 key,
@@ -261,7 +281,12 @@ impl Store {
                 chord_mm,
             } => self.fold(key, parent, node, op, last, chord_mm),
             Request::ToolBox { op } => Ok(Answer::Plain(
-                super::group::tool_box_reply(&op).map_err(Failure::Message)?,
+                if self.reuse {
+                    self.kept.answer("toolBox", &op, || super::group::tool_box_reply(&op))
+                } else {
+                    super::group::tool_box_reply(&op)
+                }
+                .map_err(Failure::Message)?,
             )),
             Request::Unfold {
                 key,

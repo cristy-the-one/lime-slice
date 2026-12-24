@@ -42,6 +42,33 @@ impl BinObject {
         }
     }
 
+    /// The first field in which `other` is not the same answer.
+    pub(super) fn differs(&self, other: &BinObject) -> Option<String> {
+        if self.head != other.head {
+            return Some("its description".into());
+        }
+        if self.tail != other.tail {
+            return Some("its last fields".into());
+        }
+        let arrays = |a: &[(&'static str, Vec<u8>)], b: &[(&'static str, Vec<u8>)]| {
+            (a.len() != b.len())
+                .then_some("arrays")
+                .or_else(|| a.iter().zip(b).find(|(a, b)| a != b).map(|(a, _)| a.0))
+                .map(str::to_string)
+        };
+        arrays(&self.arrays, &other.arrays)
+            .or_else(|| arrays(self.display.as_deref().unwrap_or(&[]), other.display.as_deref().unwrap_or(&[])))
+    }
+
+    /// About how much memory it takes.
+    pub(super) fn bytes(&self) -> usize {
+        let raw = |arrays: &[(&'static str, Vec<u8>)]| arrays.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
+        self.head.len()
+            + raw(&self.arrays)
+            + self.display.as_deref().map_or(0, raw)
+            + self.tail.iter().map(|(name, value)| name.len() + value.len()).sum::<usize>()
+    }
+
     /// Append a JSON field after the binary arrays and `display`, without copying
     /// those buffers. This is the old `with_fields` position: `stepFaces` follows
     /// `edgeOffsets`, rather than sitting in `head` right after `fingerprint`.

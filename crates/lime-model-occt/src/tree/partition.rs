@@ -507,13 +507,13 @@ impl Shape {
         let message = take_text(error);
         let placed = take_text(placed);
         let joined = take_text(joined);
-        let pins = NonNull::new(pins).map(Shape);
+        let pins = NonNull::new(pins).map(Shape::own);
         let Ok(made) = usize::try_from(made) else {
             return Err(message.unwrap_or_else(|| "Open CASCADE failed".into()));
         };
         let pieces = out[..made]
             .iter()
-            .filter_map(|piece| NonNull::new(*piece).map(Shape))
+            .filter_map(|piece| NonNull::new(*piece).map(Shape::own))
             .collect();
         let numbered = match placed {
             Some(text) => Some(serde_json::from_str(&text).map_err(|err| err.to_string())?),

@@ -15,7 +15,7 @@ import { commitModel } from "./commit";
 import { showEmpty } from "./create";
 import { treeOf } from "./edges";
 import { dropEdit } from "./edit";
-import { post } from "./engine";
+import { forgetSteps, post } from "./engine";
 import { writeSteps } from "./export";
 import { readout } from "./pick";
 import {
@@ -99,7 +99,7 @@ export function forgetModelTrees() {
   lookObject = null;
   forgetFeatureContext();
   resetModelLook();
-  void closeInEngine(closeOrder(modelTrees, modelTrees.keys()));
+  void closeInEngine(closeOrder(modelTrees, modelTrees.keys())).then(forgetSteps);
   S.plateEra += 1;
   modelTrees.clear();
   surfacesOnly.clear();

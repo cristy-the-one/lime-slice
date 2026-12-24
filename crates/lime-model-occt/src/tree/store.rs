@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use super::{doc_in, seed_node, stamp_faces, Doc, NodeId, Reply, Store, ROOT};
 use super::build::{Built, ToolSolid};
-use super::ops::{EdgeFilter, EdgePick, EdgeStep, Op, ToolRef};
+use super::kept::{probe_trail, root_trail, step_trail, KeptMode, KeptStep, Trail};
+use super::ops::{EdgeFilter, EdgePick, EdgeStep, Op, Solid, ToolRef};
 use super::outcome::{Answer, BinObject, Failure, Part, CYCLE};
 use super::request::{chord_key, SavedNode, SeedSolid};
 use super::resolve::{blend_step_picks, picks_steps, resolve, Steps, NOT_ABOVE};
@@ -290,6 +291,7 @@ impl Store {
         &mut self,
         key: String,
         root: Shape,
+        trail: Option<Trail>,
         step_root: bool,
         saved: Vec<SavedNode>,
         current: NodeId,
@@ -297,7 +299,10 @@ impl Store {
         chord: Option<f64>,
     ) -> Result<Answer, Failure> {
         self.clock += 1;
-        let mut doc = Doc::new(root, self.clock);
+        if let Some(trail) = trail {
+            self.keep_root(trail, &root);
+        }
+        let mut doc = Doc::new(root, trail, self.clock);
         doc.step_root = step_root;
         for node in saved {
             if node.id == ROOT || doc.nodes.contains_key(&node.id) {
@@ -400,6 +405,12 @@ impl Store {
             return Ok(body);
         }
         let display = self.display;
+        let trail = doc_in(&mut self.docs, key)?.nodes.get(&id).and_then(|node| node.trail).filter(|_| self.reuse);
+        let before = trail.and_then(|trail| self.kept.body(&trail, chord_key(chord), display));
+        if let Some(body) = before.as_ref().filter(|_| self.kept.mode == KeptMode::On) {
+            self.remember(key, id, chord, display, Arc::clone(body));
+            return Ok(Arc::clone(body));
+        }
         let doc = doc_in(&mut self.docs, key)?;
         // --- A10. `stepFaces` rides on the cached solid reply. A face's node is the one that made it.
         let owners = doc
@@ -413,7 +424,82 @@ impl Store {
         }
         let body = Arc::new(body);
         self.remember(key, id, chord, display, Arc::clone(&body));
+        if let Some(trail) = trail {
+            if let Some(why) = before.and_then(|before| before.differs(&body)) {
+                self.kept.differs.push(format!("the answer of {key} step {id}: {why}"));
+            }
+            self.kept.put_body(&trail, chord_key(chord), display, &body);
+        }
         Ok(body)
+    }
+
+    // --- Steps built before (`kept.rs`), for a call with `reuse`.
+
+    /// What a new tree's root is made from. A STEP file by path has no trail: the file may change.
+    pub(super) fn root_trail(&self, data: Option<&str>, box_mm: Option<&[f64; 3]>, primitive: Option<&Solid>, feature: Option<&Op>) -> Option<Trail> {
+        if !self.reuse || !self.kept.on() {
+            return None;
+        }
+        match (data, box_mm, primitive, feature) {
+            (Some(data), None, None, None) => Some(root_trail("data", data.as_bytes())),
+            (None, None, Some(solid), None) => Some(root_trail("primitive", &serde_json::to_vec(solid).ok()?)),
+            (None, None, None, Some(op)) => Some(root_trail("feature", &serde_json::to_vec(op).ok()?)),
+            _ => None,
+        }
+    }
+
+    /// The root solid built before from the same source.
+    pub(super) fn kept_root(&mut self, trail: &Trail) -> Option<Shape> {
+        if self.kept.mode != KeptMode::On {
+            return None;
+        }
+        let shape = self.kept.step(trail)?.shape.clone();
+        self.kept.reused += 1;
+        Some(shape)
+    }
+
+    fn keep_root(&mut self, trail: Trail, root: &Shape) {
+        let before = self.kept.step(&trail).map(|step| step.print.clone());
+        if self.kept.mode == KeptMode::On && before.is_some() {
+            return;
+        }
+        self.kept.built += 1;
+        let print = self.kept.print(root);
+        match before {
+            Some(before) => {
+                if let Some(why) = before.zip(print).and_then(|(before, again)| before.differs(&again)) {
+                    self.kept.differs.push(format!("a root: {why}"));
+                }
+            }
+            None => self.kept.put(trail, KeptStep::new(None, root.clone(), Vec::new(), None).printed(print)),
+        }
+    }
+
+    /// The trail step `id`, `op` on `parent`, would have, and None where a step is not kept: no `reuse`, a solid above that
+    /// came from a file, or a join whose tool is not held.
+    pub(super) fn trail_for(&self, key: &str, parent: NodeId, id: NodeId, op: &Op) -> Option<Trail> {
+        if !self.reuse || !self.kept.on() {
+            return None;
+        }
+        let above = self.docs.get(key)?.nodes.get(&parent)?.trail?;
+        step_trail(&above, id, op, self.tool_trail(op).as_ref())
+    }
+
+    /// The same of a probe on `parent`.
+    pub(super) fn probe_trail_for(&self, key: &str, parent: NodeId, op: &Op, preview: Option<f64>) -> Option<Trail> {
+        if !self.reuse || !self.kept.on() {
+            return None;
+        }
+        let above = self.docs.get(key)?.nodes.get(&parent)?.trail?;
+        probe_trail(&above, op, self.tool_trail(op).as_ref(), preview.map(chord_key), self.display)
+    }
+
+    /// The trail of the solid a join takes, when its tree is held and it has one.
+    fn tool_trail(&self, op: &Op) -> Option<Trail> {
+        match op {
+            Op::Join { tool, .. } => self.docs.get(&tool.key)?.nodes.get(&tool.node)?.trail,
+            _ => None,
+        }
     }
 
     /// `display`: the body is the Model view's display mesh. Pieces and pins that start trees of their own go to the
@@ -518,6 +604,7 @@ impl Store {
     }
 
     pub(super) fn evict(&mut self) {
+        self.kept.evict();
         let mut loose: Vec<(u64, String, NodeId)> = Vec::new();
         for (key, doc) in &self.docs {
             let pinned = doc.pinned();

@@ -52,6 +52,8 @@ use super::partition::{
 use super::resolve::{chamfer_sides, Resolved, Steps};
 use super::shape::Shape;
 
+/// Its solids are shared, so a copy is cheap.
+#[derive(Clone)]
 pub(super) struct Built {
     pub(super) op: Op,
     pub(super) kept: Shape,
@@ -234,7 +236,7 @@ pub(super) fn build(
             let kept = Shape::made(|error| unsafe {
                 lime_tree_split(from.raw(), p.as_ptr(), &mut piece, error)
             });
-            other = NonNull::new(piece).map(Shape);
+            other = NonNull::new(piece).map(Shape::own);
             kept
         }
         // --- Split to print. The node keeps the first piece; the rest go to the apply reply.

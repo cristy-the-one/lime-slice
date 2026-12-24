@@ -29,6 +29,7 @@ mod group;
 mod handle;
 mod joints;
 mod k1;
+mod kept;
 mod lettering;
 mod ops;
 mod outcome;
@@ -52,6 +53,7 @@ mod transition_find;
 
 use build::*;
 use ffi::*;
+pub use kept::KeptMode;
 pub use fit_coupon::*;
 pub use group::*;
 pub use joints::*;
@@ -137,6 +139,12 @@ pub fn set_limits(limits: Limits) {
     lock().limits = limits;
 }
 
+/// Whether a call with `reuse` is handed the steps built before. `On` unless the environment said otherwise
+/// (`LIME_KEPT_STEPS=off` or `verify`). For tests and measurements.
+pub fn set_kept_mode(mode: KeptMode) {
+    lock().kept.mode = mode;
+}
+
 /// Answer one JSON request. See `docs/step-modeler.md` for the calls.
 pub fn call(request: &str) -> String {
     let result = dispatch(request);
@@ -165,13 +173,15 @@ fn dispatch(request: &str) -> Result<Answer, Failure> {
     let request: Request = serde_json::from_str(request)
         .map_err(|err| Failure::Message(format!("Bad tree request: {err}")))?;
     // Read apart from the request, so every call takes it the same way: "display" or absent, anything else refused.
-    let display = match serde_json::from_str::<MeshQualityField>(request_text).map(|field| field.mesh_quality) {
-        Ok(None) => false,
-        Ok(Some(quality)) if quality == "display" => true,
-        _ => return Err(Failure::Message("meshQuality is 'display' or absent".into())),
+    let any = serde_json::from_str::<AnyCall>(request_text).map_err(|_| Failure::Message("meshQuality is 'display' or absent".into()))?;
+    let display = match any.mesh_quality.as_deref() {
+        None => false,
+        Some("display") => true,
+        Some(_) => return Err(Failure::Message("meshQuality is 'display' or absent".into())),
     };
     let mut store = lock();
     store.display = display;
+    store.reuse = any.reuse;
     let transient = matches!(
         &request,
         Request::MeshStep { .. }
@@ -185,6 +195,8 @@ fn dispatch(request: &str) -> Result<Answer, Failure> {
             | Request::TextFonts
             | Request::TextFontAdd { .. }
             | Request::TextFontPack { .. }
+            | Request::KeptSteps
+            | Request::ForgetSteps
     );
     let mut answer = store.handle(request)?;
     if !transient {
@@ -197,15 +209,26 @@ fn dispatch(request: &str) -> Result<Answer, Failure> {
     Ok(answer)
 }
 
-/// `meshQuality` of any call: "display" asks for the Model view's display mesh. Read apart from `Request`.
+/// What any call may say, read apart from `Request`. `meshQuality`: "display" asks for the Model view's display mesh.
+/// `reuse`: a recipe's call, which is handed a step built before with the same history, and keeps the ones it builds.
 #[derive(serde::Deserialize)]
-struct MeshQualityField {
-    #[serde(rename = "meshQuality")]
+#[serde(rename_all = "camelCase")]
+struct AnyCall {
     mesh_quality: Option<String>,
+    #[serde(default)]
+    reuse: bool,
 }
 
 fn lock() -> std::sync::MutexGuard<'static, Store> {
-    static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| Mutex::new(Store::default()));
+    static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
+        let mut store = Store::default();
+        store.kept.mode = match std::env::var("LIME_KEPT_STEPS").as_deref() {
+            Ok("off") => KeptMode::Off,
+            Ok("verify") => KeptMode::Verify,
+            _ => KeptMode::On,
+        };
+        Mutex::new(store)
+    });
     STORE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -233,6 +256,8 @@ struct Node {
     /// Rebuilt with another result than the file has, because it, or a step above it, is a pull beside a round that
     /// moved too much before 8.8. The new result stands, and so do the steps built on it.
     repaired: bool,
+    /// What led to its solid (`kept.rs`), or None when that is not known.
+    trail: Option<kept::Trail>,
     depth: u32,
     used: u64,
 }
@@ -281,6 +306,9 @@ struct Store {
     /// This call asked for the Model view's display mesh (`meshQuality: "display"`). Every reply it writes, and the
     /// curvature `surfaceInspect` reads, are then that mesh; otherwise the mesh that is committed, sliced and exported.
     display: bool,
+    /// This call takes steps built before, and keeps the ones it builds (`reuse`).
+    reuse: bool,
+    kept: kept::Kept,
 }
 
 /// A `root` op builds a new solid's primitive afresh, which only means something right under the root.
@@ -323,6 +351,12 @@ fn seed_node(doc: &mut Doc, seed: SeedSolid, used: u64) -> Result<(), String> {
     node.shape = Some(shape);
     node.seeded = true;
     node.used = used;
+    // Its solid, and any built on it, came from the file.
+    for under in doc.subtree(seed.node) {
+        if let Some(node) = doc.nodes.get_mut(&under) {
+            node.trail = None;
+        }
+    }
     // --- A10. A seeded tip has no per-face history in the saved bytes, so every face is this step's until replayed.
     stamp_faces(doc, seed.node);
     Ok(())

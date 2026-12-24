@@ -1334,7 +1334,9 @@ async function treeCall(this: Session, body: Record<string, unknown>, label = "e
   const kind = typeof op?.kind === "string" ? op.kind : label;
   // A profiled recipe run asks the bridge for its own kernel timing (mesh-end.ts); any other call is sent as it was.
   const tap = this.kernelTap;
-  const sent = tap ? JSON.stringify({ timing: true, ...body }) : JSON.stringify(body);
+  // A recipe's step that was built before with the same history is handed back (docs/plan-build-wins.md, W1).
+  const asked = this.recipeDepth > 0 ? { ...body, reuse: true } : body;
+  const sent = tap ? JSON.stringify({ timing: true, ...asked }) : JSON.stringify(asked);
   const started = tap ? performance.now() : 0;
   const text = await this.withBudget(kind, () => this.engine.modelTree(sent), undefined, budgetMs);
   const waited = tap ? performance.now() - started : 0;
@@ -1345,6 +1347,11 @@ async function treeCall(this: Session, body: Record<string, unknown>, label = "e
     throw new ProtocolError("The modeler returned a damaged reply.");
   }
   if (tap) noteTreeCall(tap, waited, reply);
+  if (this.recipeDepth > 0 && (body.call === "apply" || body.call === "open") && reply.error === undefined) {
+    this.recipeSteps.asked += 1;
+    if (reply.reused === true) this.recipeSteps.reused += 1;
+  }
+  delete reply.reused;
   const error = typeof reply.error === "string" ? reply.error : "";
   if (error.includes("was not found") || error.includes("Could not load the Open CASCADE bridge")) {
     throw new ProtocolError(occtHint(error));

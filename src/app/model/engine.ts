@@ -98,6 +98,31 @@ export async function treeCall(key: string, node: NodeId, request: Body): Promis
   return missingOf(body) ? { error: GONE } : body;
 }
 
+/** Whether a plugin ran since the engine last let go of the steps it keeps. */
+let stepsKept = false;
+
+/**
+ * The engine as a plugin's run uses it: a step built before with the same history is handed back instead of built again
+ * (docs/plan-build-wins.md, W1), so a rebuild with other values builds only from where the values make a difference.
+ */
+export const pluginEngine = {
+  tree: (key: string, node: NodeId, request: Body): Promise<Body> => {
+    stepsKept = true;
+    return treeCall(key, node, { ...request, reuse: true });
+  },
+  open: (request: Body): Promise<Body> => {
+    stepsKept = true;
+    return post({ ...request, reuse: true });
+  },
+};
+
+/** Another project: what the engine kept of this one's plugins goes. */
+export async function forgetSteps(): Promise<void> {
+  if (!stepsKept) return;
+  stepsKept = false;
+  await post({ call: "forgetSteps" });
+}
+
 /** Open tree `key` whole, toward `node`, sharing an open already on its way. */
 export function restoreShared(key: string, node: NodeId): Promise<string | null> {
   const running = restoring.get(key);

@@ -98,8 +98,8 @@ pub(super) fn fit_coupon_reply(spec: &CouponSpec, files: bool, surfaces: bool) -
         )
     };
     let message = take_text(error);
-    let plate = NonNull::new(plate).map(Shape);
-    let pins_shape = NonNull::new(pins_out).map(Shape);
+    let plate = NonNull::new(plate).map(Shape::own);
+    let pins_shape = NonNull::new(pins_out).map(Shape::own);
     let plate = match (made, plate) {
         (0, Some(plate)) => plate,
         _ => return Err(message.unwrap_or_else(|| "Open CASCADE failed".into())),

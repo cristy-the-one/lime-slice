@@ -628,7 +628,7 @@ pub(super) fn build_trim_split_shape(
             error,
         )
     })?;
-    let other = std::ptr::NonNull::new(other_raw).map(Shape);
+    let other = std::ptr::NonNull::new(other_raw).map(Shape::own);
     Ok((kept, other))
 }
 
