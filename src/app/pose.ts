@@ -29,6 +29,7 @@ import { markProjectDirty } from "../project-dirty.ts";
 import type { Vec3 } from "../model-tree.ts";
 import { assembledParts, liveAssemblies, setSpringSolver, syncAssemblyView, takeSpringLine } from "./assemblies.ts";
 import { createCollisionReview } from "./pose-collision-review.ts";
+import { posePartsList, showSelectedPart } from "./pose-parts.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
 import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, pushes, setMoveBy, setMoveFrame, type MoveBy } from "./pose-move.ts";
@@ -998,9 +999,17 @@ async function pickSpringSeatPoint(id: string, hit: PoseHit): Promise<void> {
     if (serial === pickSerial) { message = `Could not read the seat point: ${error instanceof Error ? error.message : String(error)}`; renderPanel(); }
   }
 }
+/** Find's Enter: the part is selected and nothing more, whatever tool is on. */
+function selectFound(id: string): void {
+  stopAnimation();
+  pickSerial++;
+  chainSelected = false;
+  fx.selectPlateObject(id);
+}
 function pick(id: string | null, hit?: PoseHit): void {
   if (!id) return;
   stopAnimation();
+  if (hit) showSelectedPart();
   if (tool === "joint" && hit && springDraft?.end && springDraft.forId === state.plate.selectedId) { void pickSpringSeatPoint(id, hit); return; }
   if (tool === "joint" && bearingDraft?.picking && bearingDraft.forId === state.plate.selectedId) {
     if (id === state.plate.selectedId) { message = "Pick the shaft or gear on the bearing's bore, not the bearing itself."; renderPanel(); return; }
@@ -1611,8 +1620,8 @@ function renderPanel(): void {
   if (!panel || state.stage !== "pose") { publishLoopFacts(); publishPlantFacts(); publishFromContactFacts(); return; }
   // A Move field being typed in stays where it is: a rebuild that lands mid-typing (a late library read) keeps the number.
   const held = heldMoveCard(panel);
-  if (held) for (const node of [...panel.childNodes]) { if (node !== held) node.remove(); }
-  else panel.replaceChildren();
+  // So does the list of parts, always: it updates itself in place (pose-parts.ts).
+  for (const node of [...panel.childNodes]) if (node !== held && !(node instanceof HTMLElement && node.classList.contains("pose-parts"))) node.remove();
   fillPanel(panel);
   if (held) keepMoveCard(held);
   publishLoopFacts();
@@ -1620,55 +1629,9 @@ function renderPanel(): void {
   publishFromContactFacts();
 }
 function fillPanel(panel: HTMLElement): void {
-  const partsHead = document.createElement("div");
-  partsHead.className = "pose-assembly";
-  addText(partsHead, "h3", "Parts");
-  const deselectBtn = button(partsHead, "Deselect", "deselect");
-  deselectBtn.dataset.poseDeselect = "";
-  const hasSelection = state.plate.selectedId !== null;
-  deselectBtn.disabled = !hasSelection;
-  deselectBtn.dataset.tip = hasSelection ? "Clear the current part selection." : "Nothing is selected.";
-  panel.append(partsHead);
-  addText(panel, "p", "Link two parts to pose them together.");
-  const tree = document.createElement("div"); tree.className = "pose-tree"; panel.append(tree);
+  const list = posePartsList(selectFound);
+  if (list.parentElement !== panel) panel.prepend(list);
   const assemblies = liveAssemblies();
-  const listed = new Set<string>();
-  const objectsById = new Map(state.plate.objects.map((object) => [object.id, object]));
-  const addPart = (id: string, depth: number) => {
-    const part = objectsById.get(id); if (!part || listed.has(id)) return;
-    listed.add(id); const entry = button(tree, part.name, "select"); entry.dataset.object = id; entry.dataset.tip = `${part.name} · Double-click to rename (F2)`; entry.style.paddingLeft = `${8 + depth * 16}px`; entry.setAttribute("aria-pressed", String(state.plate.selectedId === id));
-  };
-  for (const assembly of assemblies) {
-    const head = document.createElement("div"); head.className = "pose-assembly"; head.dataset.poseAssembly = assembly.id;
-    const title = document.createElement("div"); title.className = "pose-assembly-name";
-    addText(title, "strong", assembly.name);
-    addText(title, "span", `${assembly.members.length} parts`);
-    const actions = document.createElement("div"); actions.className = "pose-assembly-actions";
-    const ungroup = button(actions, "Ungroup", "ungroup");
-    ungroup.dataset.poseUngroup = assembly.id; ungroup.dataset.assembly = assembly.id;
-    ungroup.setAttribute("aria-label", `Ungroup ${assembly.name}`); ungroup.dataset.tip = "Ungroup: every part keeps where it is.";
-    const exp = button(actions, "Export…", "assembly-export");
-    exp.dataset.assembly = assembly.id; exp.setAttribute("aria-label", `Export ${assembly.name}`);
-    exp.dataset.tip = "Open Export on this assembly, as STEP.";
-    head.append(title, actions); tree.append(head);
-    const childrenByParent = new Map<string | null, typeof assembly.members>();
-    for (const member of assembly.members) {
-      let bucket = childrenByParent.get(member.parent);
-      if (!bucket) { bucket = []; childrenByParent.set(member.parent, bucket); }
-      bucket.push(member);
-    }
-    const walk = (parent: string | null, depth: number) => {
-      const children = childrenByParent.get(parent);
-      if (!children) return;
-      for (const member of children) { if (listed.has(member.object)) continue; addPart(member.object, depth); walk(member.object, depth + 1); }
-    };
-    walk(null, 0);
-  }
-  const free = state.plate.objects.filter((part) => !listed.has(part.id));
-  if (free.length) {
-    addText(tree, "p", "Free parts", "pose-free");
-    for (const part of free) addPart(part.id, 0);
-  }
   glassCard(panel);
   colourCard(panel);
   if (tool === "move") appendMoveCard(panel);

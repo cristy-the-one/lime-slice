@@ -293,8 +293,8 @@ const STAGE_KEYS: Record<string, Partial<Record<"prepare" | "preview" | "gcode" 
   T: { prepare: "view-top", model: "model-view-top", pose: "pose-view-top" },
   Y: { prepare: "view-front", model: "model-view-front", pose: "pose-view-front" },
   I: { prepare: "view-iso", model: "model-view-iso", pose: "pose-view-iso" },
-  "/": { prepare: "search", preview: "search", gcode: "search", pose: "search" },
-  "Ctrl+F": { prepare: "search", preview: "search", gcode: "search", pose: "search" },
+  "/": { prepare: "search", preview: "search", gcode: "search", pose: "pose-find-part" },
+  "Ctrl+F": { prepare: "search", preview: "search", gcode: "search", pose: "pose-find-part" },
   "Shift+1": { prepare: "strategy-speed", preview: "strategy-speed" },
   "Shift+M": { prepare: "measure", preview: "measure", gcode: "measure", model: "model-measure" },
 };

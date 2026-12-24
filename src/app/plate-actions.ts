@@ -118,6 +118,7 @@ export function assemblyCommandReason(id: string): string | null {
     if (document.querySelector("[data-pose-collisions]:disabled")) return "Stop the animation to check the assembled pose.";
     return null;
   }
+  if (id === "pose-find-part") return state.stage !== "pose" ? "Find a part in Pose." : state.plate.objects.length ? null : "There are no parts yet.";
   if (id === "ungroup-assembly") {
     if (state.stage !== "pose") return "Ungroup is in Pose. Select a member of the assembly.";
     if (!state.plate.selectedId) return "Select a member of an assembly.";

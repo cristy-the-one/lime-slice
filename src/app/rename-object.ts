@@ -10,6 +10,7 @@ import { pushToast } from "../ui/toasts.ts";
 import { liveAssemblies } from "./assemblies.ts";
 import { fx } from "./fx.ts";
 import { flushEdit, noteEdit } from "./history.ts";
+import { openToSelectedPart } from "./pose-parts.ts";
 import { refreshObjectList } from "./settings.ts";
 import { session, state } from "./state.ts";
 
@@ -58,6 +59,8 @@ export function startRenameObject(id: string | null = state.plate.selectedId) {
     const group = document.querySelector<HTMLDetailsElement>('[data-group="objects"]');
     if (group) group.open = true;
   }
+  // Pose's list may have the part's parent folded over it.
+  if (state.stage === "pose" && id === state.plate.selectedId) openToSelectedPart();
   if (!nameOnScreen(id)) openDock("left");
   const shown = nameOnScreen(id);
   if (!shown) {
