@@ -201,7 +201,7 @@ src/model-edit.test.ts
 src/model-partition.test.ts
 src/model-explode.test.ts
 src/split-print.test.ts
-src/modeling/tail-cap.test.ts
+src/modeling/tail-cap.test.ts # os
 src/cut-trace.test.ts
 src/fan.test.ts
 src/bridge.test.ts
