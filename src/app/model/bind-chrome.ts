@@ -40,7 +40,7 @@ import { blendTarget, edgeStepChoices, editUntouched, paintBlendHighlight, refre
 import { cancelEdit } from "./edit";
 import { stepFileName } from "./export";
 import { curvedKind, featureNow, oneFeatureFace, paintTextAnchor } from "./features";
-import { drillAxis, shellSeat, splitLegal, splitState } from "./geometry";
+import { drillAxis, holeSeat, shellSeat, splitLegal, splitState } from "./geometry";
 import { sayJoin, solidObject } from "./join";
 import { holeSizesNow } from "./ops";
 import { currentParams } from "./parameters";
@@ -264,6 +264,7 @@ export function bindChrome() {
     holeAxis() {
       return drillAxis();
     },
+    holeSeat,
     throughLength(origin, dir) {
       const solid = viewed();
       if (!solid) return null;

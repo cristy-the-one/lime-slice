@@ -14,7 +14,7 @@ import type { ParsedSolid } from "../model-reply.ts";
 import { isProbed, probeAllowsApply, probeNote, toolAvailable, toolBlockedTip, type ProbeView } from "../model-feasibility";
 import { pushToast } from "./toasts";
 import type { ChamferChoice, EditPanel, FilletChoice } from "../model-edit";
-import { clampTilt, splitNote, type PlaneMode, type SplitPlan, type SplitState } from "../model-plane";
+import { clampTilt, splitNote, type FaceSeat, type PlaneMode, type SplitPlan, type SplitState } from "../model-plane";
 import { CURVED_FACE, GLOBAL_WORKPLANE, isGlobalFrame, isIdentityFrame, isPlaneName, localPoint, namedPlaneTurn, planeNameOf, planePoint, workplaneOnBed, type PlaneName, type Workplane, type WorkplaneSource } from "../workplane";
 import { planePrimitive, turnCentre } from "../model-solid-op";
 import { lastFace, selectedEdges, selectedFaces } from "../model-blend";
@@ -84,6 +84,8 @@ interface ModelChromeHooks {
   edgePoints(edge: number): ArrayLike<number> | null;
   /** Unit direction a hole drills, in model space. Straight down when no face is picked. */
   holeAxis(): Vec3;
+  /** The flat face a hole drills into, in model space. Null when none is picked, or a curved one. */
+  holeSeat(): FaceSeat | null;
   /** How long a through hole from `origin` along `dir`, both in model space, runs: as the kernel works it out, from the solid's own box. */
   throughLength(origin: Vec3, dir: Vec3): number | null;
   /** --- Assemblies M11. The open part's frame; null for a part in no assembly, which has none. Set origin refuses a member. */
@@ -901,6 +903,7 @@ export function syncModelChrome(next: readonly ModelPickRef[]) {
   // A new face to cut from: the plane starts in the middle of the part behind it.
   if (tool === "split" && splitMode() === "face" && lastFace(picks) !== seatedFace) applySplitDefaults();
   if (tool === "workplane" && wpMode() === "face" && lastFace(picks) !== seatedWpFace) applyWpFace();
+  if (tool === "hole" && lastFace(picks) !== holeFace) holeFaceChanged();
   // --- Text on a cylinder or a cone: Direction, Flip and the anchor show for a round face, U and V for a flat one.
   if (tool === "text") syncFields();
   refreshTools();
@@ -1083,7 +1086,7 @@ function toggleTool(next: ModelTool, editing = false) {
     applySplitDefaults();
   }
   if (next === "hole") {
-    applyHoleDefaults();
+    seatHole();
     // The hole drills into the face clicked last, so a click picks faces.
     if (document.querySelector("#modelPickFace")?.getAttribute("aria-pressed") !== "true") document.querySelector<HTMLButtonElement>("#modelPickFace")?.click();
   }
@@ -2499,12 +2502,67 @@ function clearSketchHoles() {
   if (note) note.textContent = "";
 }
 
-/** A hole that would miss the solid starts on the middle of its top. */
+const HOLE_PLACE = ["modelX", "modelY", "modelZ"] as const;
+
+/** The place Hole itself last put in X, Y, Z, and whether that was the middle of a picked face. Other numbers there are the user's. */
+let holePut: { text: string; face: boolean } | null = null;
+/** X, Y, Z when Hole opened or last moved them, and the face picked then. */
+let holeFound = "";
+let holeFace: number | null = null;
+
+function holePlaceText(): string {
+  return HOLE_PLACE.map((id) => {
+    const input = document.querySelector<HTMLInputElement>(`#${id}`);
+    return `${input?.value} ${input?.dataset.expr ?? ""}`;
+  }).join("|");
+}
+
+/** X, Y, Z in the fields' frame. On a face the numbers are kept exact: a hole a rounding step under it would stay closed. */
+function putHole(at: Vec3, face: boolean) {
+  writeFields(HOLE_PLACE, at);
+  HOLE_PLACE.forEach((id, i) => {
+    const input = document.querySelector<HTMLInputElement>(`#${id}`);
+    if (face && input) exact.set(id, { text: input.value, value: at[i]! });
+    else exact.delete(id);
+  });
+  holePut = { text: holePlaceText(), face };
+}
+
+/** X, Y, Z are still the middle of a face Hole put them on. */
+function holeOnFace(): boolean {
+  return !!holePut?.face && holePut.text === holePlaceText();
+}
+
+function seatHole() {
+  applyHoleDefaults();
+  holeFound = holePlaceText();
+  holeFace = lastFace(picks);
+}
+
+/** Another face was clicked under the open panel: the place goes with it, unless it was typed or dragged since, or is an edited step's. */
+function holeFaceChanged() {
+  if (edit || holePointCount != null || holePlaceText() !== holeFound) return;
+  if (hooks?.holeSeat() || holeOnFace()) seatHole();
+}
+
+/**
+ * A hole starts in the middle of the flat face it drills into, unless the user's own place is on that face. With no such
+ * face, one that would miss the solid starts on the middle of its top.
+ */
 function applyHoleDefaults() {
   const box = hooks?.solidBox();
   if (!box) return;
   const frame = toolFrame();
   const typed: Vec3 = [num("#modelX"), num("#modelY"), num("#modelZ")];
+  holePut ??= { text: holePlaceText(), face: false };
+  const seat = hooks?.holeSeat();
+  if (seat) {
+    if (holePlaceText() !== holePut.text && seat.holds(planePoint(frame, typed))) return;
+    putHole(localPoint(frame, seat.start), true);
+    return;
+  }
+  // The middle of a face that is no longer picked is not where a hole straight down starts.
+  const left = holeOnFace();
   if (!isIdentityFrame(frame)) {
     // On a workplane a hole starts at its origin and drills along −W, unless the typed point is over the part, inside its
     // box along U and V and with some of it below along −W. With nothing behind the plane, as on Bed, it starts where the
@@ -2513,12 +2571,12 @@ function applyHoleDefaults() {
     const low = [0, 1, 2].map((i) => Math.min(...corners.map((p) => p[i]!)));
     const high = [0, 1, 2].map((i) => Math.max(...corners.map((p) => p[i]!)));
     const over = typed[0] > low[0]! && typed[0] < high[0]! && typed[1] > low[1]! && typed[1] < high[1]! && typed[2] > low[2]! + 1e-6 && typed[2] <= high[2]! + 1e-6;
-    if (!over) writeFields(["modelX", "modelY", "modelZ"], [0, 0, low[2]! < -1e-6 ? 0 : Math.max(0, high[2]!)]);
+    if (left || !over) putHole([0, 0, low[2]! < -1e-6 ? 0 : Math.max(0, high[2]!)], false);
     return;
   }
   const inside = typed[0] > box.min[0] && typed[0] < box.max[0] && typed[1] > box.min[1] && typed[1] < box.max[1];
-  if (inside && typed[2] > box.min[2]) return;
-  writeFields(["modelX", "modelY", "modelZ"], [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, box.max[2]]);
+  if (!left && inside && typed[2] > box.min[2]) return;
+  putHole([(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, box.max[2]], false);
 }
 
 /** The hole's Through all and Counterbore boxes, and the screw list that ticks both. */

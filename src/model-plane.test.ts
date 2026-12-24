@@ -4,6 +4,7 @@ import {
   extentMemo,
   faceCentre,
   facePlane,
+  faceSeat,
   formatMm,
   inPlaneAxes,
   planeFor,
@@ -142,6 +143,20 @@ const bent = [0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 0, 0, 10, 10, 0, 0, 10, 3];
 check("a face whose corners leave its plane is curved", facePlane(bent, [0, 0], 0, Z) === null);
 const bentMiddle = faceCentre(bent, [0, 0], 0);
 check("a curved face still has a middle", !!bentMiddle && bentMiddle[2]! > 0 && bentMiddle[2]! < 3);
+
+// Where a hole starts on a face: on it or a hair outside, never under it, where it would stay closed behind a skin.
+const quad = (a: Vec3, b: Vec3, c: Vec3, d: Vec3) => new Float32Array([...a, ...b, ...c, ...a, ...c, ...d]);
+const seatOf = (mesh: Float32Array, normal: Vec3) => faceSeat(mesh, [0, 0], 0, facePlane(mesh, [0, 0], 0, normal)!);
+const front = seatOf(quad([-20, -14.9, 0], [20, -14.9, 0], [20, -14.9, 20.2], [-20, -14.9, 20.2]), [0, -1, 0]);
+eq("a side at a typed number starts exactly on it, not at its float32", front.start, [0, -14.9, 10.1]);
+check("a typed place on the side is on it", front.holds([-7, -14.9, 3]) && front.holds([20, -14.9, 0]));
+check("a place off its plane, or beside it, is not", !front.holds([-7, -14.8, 3]) && !front.holds([21, -14.9, 3]) && !front.holds([0, 0, 20.2]));
+const third = seatOf(quad([-20, -100 / 3, 0], [20, -100 / 3, 0], [20, -100 / 3, 20], [-20, -100 / 3, 20]), [0, -1, 0]);
+check("a side at any other number starts outside it, by less than 0.00001 mm", third.start[1] < -100 / 3 && third.start[1] > -100 / 3 - 1e-5);
+const lean = Math.SQRT1_2;
+const slope = seatOf(quad([0.1, 0, 0.1], [0.1, 30.7, 0.1], [20.3, 30.7, 20.3], [20.3, 0, 20.3]), [lean, 0, -lean]);
+const under = slope.start[0] * lean - slope.start[2] * lean;
+check("a slanted face starts a hair outside too", under > 0 && under < 1e-5 && Math.abs(slope.start[1] - 15.35) < 1e-5);
 
 // An axis base and a tilt about the pivot.
 const onZ = splitBase("z", [5, 5, 5], null)!;

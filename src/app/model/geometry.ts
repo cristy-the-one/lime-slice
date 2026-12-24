@@ -7,10 +7,12 @@ import {
   extentMemo,
   faceCentre,
   facePlane,
+  faceSeat,
   planeFor,
   splitBase,
   type AxisExtent,
   type FacePlane,
+  type FaceSeat,
   type SplitState,
 } from "../../model-plane";
 import { type Vec3 } from "../../model-tree";
@@ -126,6 +128,19 @@ export function drillAxis(): Vec3 {
   const axis = holeAxis(stored ?? outwardFromMesh(solid.positions, solid.triangles, face));
   const pose = openPose();
   return isIdentity(pose) ? axis : turnDir(pose, axis);
+}
+
+/** The face `drillAxis` drills into, in model space, as Hole starts on it. Null with no face picked, or a curved one. */
+export function holeSeat(): FaceSeat | null {
+  const face = lastFace(S.picks);
+  const solid = viewed();
+  const plane = solid && face != null ? flatFace(solid, face) : null;
+  if (!solid || face == null || !plane) return null;
+  const own = faceSeat(solid.positions, solid.triangles, face, plane);
+  const pose = openPose();
+  if (isIdentity(pose)) return own;
+  const back = inversePose(pose);
+  return { start: applyPose(pose, own.start), holds: (at) => own.holds(applyPose(back, at)) };
 }
 
 // --- A2 shell ---
