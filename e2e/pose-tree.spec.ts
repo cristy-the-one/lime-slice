@@ -58,7 +58,8 @@ async function open(page: Page, doc: Doc, edited = false): Promise<void> {
   // The last part's name tells this project from the one before, which may have as many parts.
   await expect(page.locator("#objectList .obj").last()).toContainText(doc.objects.at(-1)!.name);
   await page.locator("#tabPose").click();
-  await expect(row(page, "Frame")).toHaveText(doc.objects[0]!.name);
+  // The same name again in Pose: its list still holds the parts from before until the stage is drawn.
+  await expect(tree(page).locator("[data-object]").last()).toHaveText(doc.objects.at(-1)!.name);
 }
 
 const tree = (page: Page) => page.locator("#posePanel .pose-tree");
