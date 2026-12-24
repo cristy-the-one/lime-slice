@@ -1,7 +1,7 @@
 /**
  * moveEdges against real Open CASCADE, as an agent calls it (docs/plan-direct-edit.md, DE2a): an offset typed in model
  * space on a part that was turned and moved, the nearest place a refusal names, settle, and the step in a saved project.
- * The same for a tilt (DE2d), whose staying end is a point in model space.
+ * The same for a tilt (DE2d), whose staying end is a point in model space, and an edge beside a round (DE2c).
  * Skips when LIME_OCCT_BRIDGE is unset, and fails in CI when it is unset.
  */
 import { existsSync, mkdtempSync } from "node:fs";
@@ -117,14 +117,27 @@ const corners = slope.flatMap((row) => [row.start, row.end]);
 check("that end stays and the other is 3 mm up", [stay, [was.max[0]!, was.max[1]!, was.max[2]! + 3]].every((want) => corners.some((p) => Math.hypot(...p.map((value, i) => value - want[i]!)) < 0.01)), corners);
 const kept = await volume(third);
 
+// DE2c. Beside a round of 3 mm the edge moves too: the top slopes from 20 to 15 mm, and the round's corner stands under it.
+const fourth = String((await call("solid_new", { primitive: "box", dx: 40, dy: 30, dz: 20 })).object);
+const box = await boundsOf(fourth);
+const upright = await edgeAt(fourth, [box.max[0]!, box.min[1]!, (box.min[2]! + box.max[2]!) / 2]);
+await call("model_apply", { object: fourth, probe: true, op: { kind: "fillet", edges: upright, size: 3 } });
+const beside = await edgeAt(fourth, [box.max[0]!, (box.min[1]! + 3 + box.max[1]!) / 2, box.max[2]!]);
+const lowered = await call("model_apply", { object: fourth, probe: true, op: { kind: "moveEdges", edges: beside, offset: [0, 0, -5] } });
+const into = (10 - 3 * Math.PI) / (4 - Math.PI);
+const sloped = 40 * 30 * 17.5 - 9 * (1 - Math.PI / 4) * (15 + (5 * into) / 40);
+check("an edge beside a round moves, and the round goes on again", lowered.ok === true && near(await volume(fourth), sloped), { lowered, volume: await volume(fourth), sloped });
+
 // Saved and opened again: the same solid.
 const before = await volume(object);
 const saved = await call("project_save", { name: "edges.lime" });
 const opened = await call("project_open", { path: saved.path });
 const listed = (await call("plate_list", { limit: 10 })).objects as { object: string }[];
 check("a saved edge move opens", opened.ok === true && near(await volume(listed[0]!.object), before), opened);
-const steps = (await call("model_history", { object: listed.at(-1)!.object, limit: 10 })) as { nodes?: { label?: string }[] };
-check("and so does a tilt", near(await volume(listed.at(-1)!.object), kept) && !!steps.nodes?.some((node) => node.label === "Tilt edge 3 mm"), steps);
+const steps = (await call("model_history", { object: listed[2]!.object, limit: 10 })) as { nodes?: { label?: string }[] };
+check("and so does a tilt", near(await volume(listed[2]!.object), kept) && !!steps.nodes?.some((node) => node.label === "Tilt edge 3 mm"), steps);
+
+check("and an edge moved beside a round", near(await volume(listed[3]!.object), sloped));
 
 if (failed > 0) {
   console.error(`move-edge-occt: ${failed} failed`);

@@ -9912,6 +9912,38 @@ bool slide_beside_rounds(TopoDS_Shape& solid, std::vector<FaceOffset>& rows, std
     return true;
 }
 
+/// Where a round cannot travel with its face it comes off, the sharp part's face moves, and the same round goes on again
+/// (DE2c, rounds.cpp). Null when that is no way either.
+TopoDS_Shape move_faces_without_rounds(const TopoDS_Shape& solid, const std::vector<FaceOffset>& rows, double& volume) {
+    std::vector<TopoDS_Face> around;
+    for (const FaceOffset& row : rows) {
+        around.push_back(row.face);
+    }
+    WithoutRounds rounds;
+    if (!take_rounds_off(solid, around, rounds)) {
+        return {};
+    }
+    std::vector<FaceOffset> sharp = rows;
+    for (FaceOffset& row : sharp) {
+        row.face = rounds.now(row.face);
+        if (row.face.IsNull() || runs_into_a_round(rounds.sharp, row.face)) {
+            return {};
+        }
+    }
+    std::string ignored;
+    bool slid = false;
+    const TopoDS_Shape moved = build_move_faces(rounds.sharp, volume_of(rounds.sharp), sharp, volume, ignored, slid);
+    if (moved.IsNull() || !ignored.empty()) {
+        return {};
+    }
+    const TopoDS_Shape out = round_again(moved, rounds);
+    if (out.IsNull() || !BRepCheck_Analyzer(out).IsValid() || sweep_damaged(out)) {
+        return {};
+    }
+    volume = volume_of(out);
+    return volume > 1.0e-6 ? out : TopoDS_Shape();
+}
+
 const char* kOthersMove = "This pull would move faces you did not pick, so nothing was changed.";
 
 /// The offset moved something it was not asked to: a flat or round face of `out` lies on no surface `solid` had, nor on
@@ -9966,6 +9998,10 @@ std::vector<TopoDS_Face> faces_beside(const TopoDS_Shape& solid, const TopoDS_Ed
     return faces_at(owners, edge);
 }
 
+bool run_smoothly(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b) { return smooth_edge(edge, a, b); }
+
+Message_ProgressRange kernel_deadline(Handle(Message_ProgressIndicator)& watch) { return deadline_range(watch); }
+
 bool runs_into_a_round(const TopoDS_Shape& solid, const TopoDS_Face& face) {
     ShapeOwners owners;
     TopExp::MapShapesAndAncestors(solid, TopAbs_EDGE, TopAbs_FACE, owners);
@@ -10016,9 +10052,16 @@ TopoDS_Shape build_move_faces(
     const std::string failed = whole ? closed_failed(faces[0].distance, only) : std::string(kCannotMove);
     note_build();
     if (!whole) {
+        const TopoDS_Shape before_slide = solid;
         try {
             if (!slide_beside_rounds(solid, faces, error)) {
-                return {};
+                const TopoDS_Shape again = error == kRoundStays ? move_faces_without_rounds(before_slide, picked, volume) : TopoDS_Shape();
+                if (again.IsNull()) {
+                    return {};
+                }
+                error.clear();
+                slid = true;
+                return again;
             }
         } catch (const Standard_Failure&) {
             error = kRoundStays;
@@ -10055,6 +10098,10 @@ TopoDS_Shape build_move_faces(
     // moves as one surface, which the simple offset builds.
     if (out.IsNull() && whole && faces.size() == 1 && only) {
         out = simple_offset(solid, faces[0].distance);
+    }
+    // It gives up on some sound parts, even under a flat face with no round beside it: then the face goes by two turns.
+    if (out.IsNull() && !whole) {
+        out = move_flats_by_turns(solid, faces);
     }
     if (out.IsNull()) {
         error = failed;

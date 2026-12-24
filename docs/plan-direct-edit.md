@@ -156,12 +156,12 @@ One PR each, in this order. Each is useful alone.
 | **DE1b** | Straight material without Alt, and the readout | Browser tests for both rows of the Alt table; Alt still works |
 | **DE2a** | `moveEdges` in the kernel, flat faces and round rims, and the settle search | 200 random moves on 10 parts: every result valid, matches the exact volume where one can be worked out, survives a STEP round trip; the settle time |
 | **DE2b** | The gesture, ghost, limit, snaps and typed numbers | Browser tests; drag past the limit and settle; screenshots |
-| **DE2c** | Taking rounds off and putting them back, for edges and for DE1 where the stretch does not fit | The refused row of section 3 passes |
+| **DE2c** | Taking rounds off and putting them back, for edges and for DE1 where the stretch does not fit | The refused row of section 3 passes. 25 rounded parts, made here and read back from STEP: every edge moved and tilted and every flat face pulled, each result against the sharp part changed first and then rounded |
 | **DE2d** | Tilt an edge: one end goes and the other stays, by its own button beside Move. Asked for by the owner after 8.8.0, and decided by them: the faces beside it stay flat, so each turns about its side at the end that stays and its far side goes along | One end 3 mm up on a box, against the volume worked out by hand; 200 random tilts of the ten parts of DE2a, 142 exact and 58 impossible ones settled |
 | **DE3** | Turn a face; move a hole, pocket or boss | A hole moved over a plate keeps its size; a turned face matches Draft |
 | **DE4** | Delete a face | Rounds, holes and bosses on an imported STEP |
 
-DE1a should come at once: it repairs a wrong result that a person can print without noticing. DE2c and DE3 depend on how well Open CASCADE removes faces on real parts. That is **not measured yet**, because no tool of ours reaches it today; DE2c starts by measuring it.
+DE1a should come at once: it repairs a wrong result that a person can print without noticing. DE2c and DE3 depend on how well Open CASCADE removes faces on real parts. DE2c measured it: `BRepAlgoAPI_Defeaturing` takes the rounds off exactly in 25 of 26 parts, in 7 to 80 ms, and as well after STEP. It can report success with other faces gone, so every face is looked at.
 
 ## 7. Decisions
 

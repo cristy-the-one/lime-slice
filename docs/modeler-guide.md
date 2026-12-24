@@ -36,7 +36,7 @@ With no other tool open, hovering a face lights it and seats an arrow on the out
 - **Fillet** rounds it: the farther you pull across the edge, the larger the radius.
 - **Chamfer** bevels it in the same way.
 
-Type a number over an edge instead of dragging, and Tab changes the step just made. A drag that cannot be done says why at the pointer and leaves nothing behind. An edge beside a face that runs into a round cannot be moved yet. Esc, or a click beside the part, puts an open number box away.
+Type a number over an edge instead of dragging, and Tab changes the step just made. A drag that cannot be done says why at the pointer and leaves nothing behind. Rounds beside the edge come along: they are taken off, the edge moves, and they go on again at the radius they have. Where that cannot be done, the reason is shown. Esc, or a click beside the part, puts an open number box away.
 
 ### Parameters, expressions, and History Edit
 

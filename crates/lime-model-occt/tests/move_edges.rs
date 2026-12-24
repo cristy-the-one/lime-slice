@@ -677,6 +677,33 @@ fn one_end_goes_and_the_other_stays() {
     );
 }
 
+/// The top edge at x = 40 ends at a round of 3 mm at each side (DE2c). The end a person sees stays, at y = 3, and the one
+/// at y = 27 goes: the top slopes by a tenth, and over the middle of the outline, at y = 15, it stands 1.2 mm higher.
+#[test]
+fn an_edge_between_two_rounds_tilts_about_the_end_that_is_seen() {
+    let Some(opened) = open("seen", [40.0, 30.0, 20.0]) else {
+        return;
+    };
+    let uprights: Vec<usize> = [0.0, 30.0]
+        .iter()
+        .map(|y| {
+            edge(&opened, |p| {
+                (p[0] - 40.0).abs() < 1e-3 && (p[1] - y).abs() < 1e-3
+            })
+        })
+        .collect();
+    let rounded = made("seen", 0, 1, &json!({ "kind": "fillet", "edges": uprights, "size": 3.0 }));
+    let top = ridge(&rounded, 40.0, 20.0);
+    let tilted = made("seen", 1, 2, &tilt_edge(top, [40.0, 3.0, 20.0], [0.0, 0.0, 2.4]));
+    let outline = 40.0 * 30.0 - 2.0 * 9.0 * (1.0 - PI / 4.0);
+    near(volume(&tilted), outline * 21.2, "tilted between two rounds");
+    let corners: Vec<V3> = edges(&tilted).into_iter().flatten().collect();
+    for want in [[40.0, 3.0, 20.0], [40.0, 27.0, 22.4]] {
+        assert!(corners.iter().any(|p| length(plus(*p, want, -1.0)) < 1e-4), "an end at {want:?}");
+    }
+    survives_step("seen", 2, &tilted);
+}
+
 #[test]
 fn what_cannot_tilt_says_why() {
     let Some(opened) = open("stiff", [40.0, 30.0, 20.0]) else {
@@ -1026,7 +1053,7 @@ fn what_cannot_move_says_why() {
         "two far edges moved alike",
     );
 
-    // Beside a round, and the round's own edge: not yet (DE2c).
+    // Beside a round, and the round's own edge.
     let upright = edge(&opened, |p| (p[0] - 40.0).abs() < 1e-3 && p[1].abs() < 1e-3);
     let rounded = made(
         "why",
@@ -1037,11 +1064,16 @@ fn what_cannot_move_says_why() {
     let shorter = edge(&rounded, |p| {
         (p[0] - 40.0).abs() < 1e-3 && (p[2] - 20.0).abs() < 1e-3
     });
-    let beside = apply("why", 3, 4, &move_edge(shorter, [0.0, 0.0, -5.0]));
-    assert_eq!(
-        refusal(&beside),
-        "A face beside this edge runs into a round. Change the round in its own step first."
+    // Beside a round it moves too (DE2c): the round comes off and goes on again. The corner it takes away stands 3 mm
+    // round under a top that slopes from 20 to 15 mm, with the middle of its outline (10 - 3 pi) / (4 - pi) mm in.
+    let beside = made("why", 3, 4, &move_edge(shorter, [0.0, 0.0, -5.0]));
+    let into = (10.0 - 3.0 * PI) / (4.0 - PI);
+    near(
+        volume(&beside),
+        40.0 * 30.0 * 17.5 - 9.0 * (1.0 - PI / 4.0) * (15.0 + 5.0 * into / 40.0),
+        "an edge beside a round",
     );
+    survives_step("why", 4, &beside);
 }
 
 #[test]

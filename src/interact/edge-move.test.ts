@@ -159,6 +159,30 @@ const reach = (z: number) => Math.max(...drawn.map((_, i) => (i % 3 === 0 && Mat
 eq("the wall becomes a cone about its foot, under the lifted top", [reach(0), reach(13)], [5, 7]);
 eq("it counts out and by its axis", moverLabels(rim, same).labels, ["Out", "Z"]);
 check("a foot with no flat face beside it cannot be tilted either, in that word", (tiltMover(post, 1, [5, 0, 0]) as { reason?: string }).reason === "This edge cannot be tilted: only a straight edge between two flat faces can.");
+// A box corner rounded by 5 mm: the arc where the round ends, between it and the flat top, is no rim of a hole.
+const bend = Array.from({ length: 9 }, (_, i): Vec3 => [5 * Math.cos((i / 8) * (Math.PI / 2)), 5 * Math.sin((i / 8) * (Math.PI / 2)), 10]);
+const down = (at: Vec3): Vec3 => [at[0], at[1], 0];
+const rounded: MoverSolid = (() => {
+  const positions: number[] = [];
+  const triangles: number[] = [];
+  for (let i = 0; i < 8; i += 1) {
+    positions.push(...down(bend[i]!), ...down(bend[i + 1]!), ...bend[i + 1]!, ...down(bend[i]!), ...bend[i + 1]!, ...bend[i]!, 0, 0, 10, ...bend[i]!, ...bend[i + 1]!);
+    triangles.push(0, 0, 1);
+  }
+  positions.push(5, -20, 0, 5, 0, 0, 5, 0, 10, 5, -20, 0, 5, 0, 10, 5, -20, 10);
+  triangles.push(2, 2);
+  return {
+    positions,
+    triangles,
+    faces: [{ id: 0, surface: "cylinder", axisPoint: [0, 0, 0], axis: [0, 0, 1] }, { id: 1, normal: [0, 0, 1] }, { id: 2, normal: [1, 0, 0] }],
+    edges: [{ id: 0, points: bend.flat() }, { id: 1, points: [5, 0, 0, 5, 0, 10] }],
+    display: { positions, triangles, normals: positions.flatMap((_, i) => (i % 9 ? [] : (() => {
+      const face = triangles[i / 9]!;
+      return [0, 3, 6].flatMap((k) => (face === 1 ? [0, 0, 1] : face === 2 ? [1, 0, 0] : [positions[i + k]! / 5, positions[i + k + 1]! / 5, 0]));
+    })())) },
+  };
+})();
+eq("the end of a round says so", [readMover(rounded, 0), tiltMover(rounded, 0, [5, 0, 10])], [{ reason: "This edge is the end of a round. Change the round in its own step." }, { reason: "This edge is the end of a round. Change the round in its own step." }]);
 check("a rim has no ends to tilt", (tiltMover(post, 0, [5, 0, 10]) as { reason?: string }).reason === "A round rim has no ends to tilt. Choose Move for it.");
 check("a foot with no flat face beside it cannot be moved", "reason" in readMover(post, 1));
 

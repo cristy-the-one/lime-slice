@@ -3,7 +3,7 @@ import { autoSliceOff } from "./auto-slice";
 
 /**
  * DE2b against the real modeler, as model-push-real.spec.ts runs it: an edge dragged past where the part holds settles,
- * and on a part with a round every edge either moves or says why it cannot. The volumes are worked out from the numbers
+ * and on a part with a round every edge moves but the round's own. The volumes are worked out from the numbers
  * the drag names.
  */
 const api = process.env.LIME_EDIT_API;
@@ -129,7 +129,7 @@ async function litEdges(page: Page) {
   return Object.entries(seen).map(([edge, places]) => ({ edge, at: places[Math.floor(places.length / 2)]! }));
 }
 
-test("on a cube with one round, Fillet rounds an edge anywhere on it, and Move moves an edge or says why not", async ({ page }) => {
+test("on a cube with one round, Fillet rounds an edge anywhere on it, and Move moves every edge but the round's own", async ({ page }) => {
   await newBox(page, [10, 10, 10]);
   await expect.poll(() => canvas(page).getAttribute("data-solid-screen")).toBeTruthy();
   const note = page.locator(".pointer-note:not([hidden])");
@@ -167,7 +167,7 @@ test("on a cube with one round, Fillet rounds an edge anywhere on it, and Move m
     const before = await moves.count();
     await drag(place);
     if (cannot) {
-      await expect(note, `edge ${edge} says why at the pointer`).toHaveText(/^This edge (cannot be moved yet: a face beside it runs into a round|is smooth: there is no corner here to move or round)\.$/);
+      await expect(note, `edge ${edge} says why at the pointer`).toHaveText(/^(This edge is smooth: there is no corner here to move or round\.|This edge is the end of a round\. Change the round in its own step\.)$/);
       reasons.add((await note.textContent())!);
       // Undo keeps a step in History, so what counts is that none is added.
       await expect(moves, "and nothing is done").toHaveCount(before);
@@ -180,6 +180,6 @@ test("on a cube with one round, Fillet rounds an edge anywhere on it, and Move m
     }
     await expect(box, `edge ${edge} leaves no box`).toHaveCount(0);
   }
-  expect(moved, "edges away from the round move").toBeGreaterThan(0);
-  expect(reasons.size, "both reasons are met").toBe(2);
+  expect(moved, "every edge in view but the round's own, those beside it too").toBeGreaterThanOrEqual(6);
+  expect(reasons.size, "the round's own edges, along it and at its ends, say why not").toBe(2);
 });
