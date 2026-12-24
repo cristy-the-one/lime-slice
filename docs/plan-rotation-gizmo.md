@@ -364,6 +364,7 @@ A ring is a fixed axis in Prepare, Pose and Preview, and one Euler field in Mode
 4. **When can it not run?** The tool is shown disabled with the reason in its tip, never silently empty:
    - nothing selected: "Select a part.";
    - Pose Turn on a part without a joint: "Give it a joint: Joint (J).";
+   - Pose Turn on a part fixed on one that has a joint, as a crank on its shaft: "Crank is fixed on Shaft: push it with Move (M), or pick Shaft.";
    - the fixed root of an assembly: "The root is fixed. Turn it with Move (M).";
    - Model's Set origin on an assembly member: today's reason.
 5. **What is its word?** **Turn** (D3), in the tool labels, the fields, the commands, the MCP (`turn`, `turnX`) and the guide.

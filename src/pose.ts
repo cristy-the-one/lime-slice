@@ -166,14 +166,27 @@ export function poseChain(assemblies: readonly Assembly[], selected: string | nu
   const assembly = assemblyOf(assemblies, selected);
   if (!assembly) return new Set();
   const result = new Set<string>();
+  const seen = new Set<string>();
+  // A seated spring follows its seats: no joint carries it.
+  if (assembly.springs?.some((row) => row.spring === selected)) return result;
   let current: string | null = selected;
-  while (current && !result.has(current)) {
+  while (current && !seen.has(current)) {
+    seen.add(current);
     const member = assembly.members.find((row) => row.object === current);
-    if (!member || member.parent === null || !member.joint) break;
-    result.add(current);
+    if (!member || member.parent === null) break;
+    if (member.joint) result.add(current);
+    // A part fixed on a jointed one rides on it, as a handle on its crank: the chain begins at the joint that carries it.
+    else if (result.size) break;
     current = member.parent;
   }
   return result;
+}
+
+/** The members from `object` down to the first joint that carries it, that joint left out: they ride as one with it. */
+function riders(assembly: Assembly, object: string, first: string | undefined): string[] {
+  const out: string[] = [];
+  for (let at: string | null = object; at && at !== first && !out.includes(at); at = assembly.members.find((row) => row.object === at)?.parent ?? null) out.push(at);
+  return first === undefined ? [] : out;
 }
 
 /** Re-parent two existing members of one assembly without moving either or their children. */
@@ -236,8 +249,9 @@ export function solvePose(
   if (!at.every(Number.isFinite) || !target.every(Number.isFinite)) return { reason: "Reach needs finite points." };
   const root = original.members.find((member) => member.parent === null);
   if (!root || !poseOf(root.object)) return { reason: "The assembly needs a fixed root pose." };
-  const path = [...poseChain([original], object)];
-  let chain = path;
+  let chain = [...poseChain([original], object)];
+  /** Every member between the grabbed part and the anchor, the grabbed one first: their poses are carried through a turn. */
+  const path = [...riders(original, object, chain[0]), ...chain];
   let anchor = chain.length ? original.members.find((member) => member.object === chain[chain.length - 1])?.parent : undefined;
   // Omitted, or a lock that is not on this chain: the same chain and the same anchor as before.
   const cut = stop;

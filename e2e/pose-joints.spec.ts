@@ -145,6 +145,106 @@ test("Link, type a hinge, turn its ring, undo and save the assembled pose", asyn
 });
 
 
+/** The tip fixed on the hinged knee, as a crank is on its shaft, seen from above. Where the tip's middle is on the page. */
+async function crank(page: Page): Promise<{ knee: string; tip: string; at: { x: number; y: number } }> {
+  const { knee, tip } = await setup(page);
+  const panel = page.locator("#posePanel");
+  await page.locator("[data-pose-tool='link']").click();
+  await panel.locator(`[data-object='${knee}']`).click();
+  await panel.locator(`[data-object='${tip}']`).click();
+  await page.locator("[data-pose-tool='joint']").click();
+  await panel.locator(`[data-object='${knee}']`).click();
+  await panel.getByLabel("Joint kind").selectOption("hinge");
+  await page.locator("[data-pose-view='top']").click();
+  await page.locator("[data-pose-tool='select']").click();
+  const box = (await page.locator("#pose").boundingBox())!;
+  for (let y = 0.2; y < 0.85; y += 0.04) for (let x = 0.95; x > 0.3; x -= 0.03) {
+    const at = { x: box.x + box.width * x, y: box.y + box.height * y };
+    await page.mouse.click(at.x, at.y);
+    if ((await page.locator("#pose").getAttribute("data-picked")) === tip) return { knee, tip, at };
+  }
+  throw new Error("the tip is not in view");
+}
+const angleOf = async (page: Page, id: string) => {
+  const joint = (await downloadProject(page)).assemblies[0]!.members.find((row) => row.object === id)!.joint;
+  return joint?.kind === "hinge" ? joint.angle ?? 0 : Number.NaN;
+};
+const push = async (page: Page, at: { x: number; y: number }, by: [number, number], button: "left" | "right" = "left") => {
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down({ button });
+  await page.mouse.move(at.x + by[0], at.y + by[1], { steps: 10 });
+};
+
+test("Move pushes a part fixed on a hinged one: the hinge turns, the part stays on it, and Place still moves it off", async ({ page }) => {
+  const { knee, tip, at } = await crank(page);
+  const panel = page.locator("#posePanel");
+  // Turn says what to do instead of turning nothing in silence.
+  await expect(page.locator("#toolRail [data-pose-tool='turn']")).toHaveAttribute("data-tip", "Turn.\ntip.stl is fixed on overhang_ledge.stl 2: push it with Move (M), or pick overhang_ledge.stl 2.");
+  await expect(panel.locator("[data-pose-mover]")).toHaveText("Fixed on overhang_ledge.stl 2, which turns.");
+  await page.locator("[data-pose-tool='move']").click();
+  await expect(panel.locator("[data-pose-move-by='push']")).toHaveAttribute("aria-pressed", "true");
+  const before = await downloadProject(page);
+  const row = (doc: TestDocument, id: string) => doc.assemblies[0]!.members.find((member) => member.object === id)!;
+  await push(page, at, [0, -90]);
+  await page.mouse.up();
+  const after = await downloadProject(page);
+  const turned = await angleOf(page, knee);
+  expect(Math.abs(turned), "the push has turned the hinge").toBeGreaterThan(5);
+  expect(row(after, tip), "and the tip is fixed on it as before").toEqual(row(before, tip));
+  expect(after.objects.find((part) => part.id === tip)!.modelPose!.m).not.toEqual(before.objects.find((part) => part.id === tip)!.modelPose!.m);
+  expect(after.objects.map((part) => part.placement), "the print layout stays").toEqual(before.objects.map((part) => part.placement));
+  await expect(panel.locator("[data-pose-status]"), "a hand off the part is no news").toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => angleOf(page, knee), { message: "one step" }).toBe(0);
+  // Undo frames the parts anew: look from above again.
+  const again = async () => {
+    await page.locator("[data-pose-view='top']").click();
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  };
+  await again();
+
+  // Esc in a push takes it back and stays in Move; the right button pushes too, so nothing leaves its joint by accident.
+  await push(page, at, [0, -90]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await again();
+  expect(await angleOf(page, knee)).toBe(0);
+  await expect(page.locator("#toolRail [data-pose-tool='move']")).toHaveAttribute("aria-pressed", "true");
+  await push(page, at, [0, 90], "right");
+  await page.mouse.up({ button: "right" });
+  expect(Math.sign(await angleOf(page, knee)), "the other way").toBe(-Math.sign(turned));
+  expect(row(await downloadProject(page), tip)).toEqual(row(before, tip));
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => angleOf(page, knee)).toBe(0);
+  await again();
+
+  // Place: the drag takes the part elsewhere, and the hinge stands still.
+  await panel.locator("[data-pose-move-by='place']").click();
+  await expect(panel.locator("[data-pose-move-by='place']")).toHaveAttribute("aria-pressed", "true");
+  await push(page, at, [0, -60]);
+  await page.mouse.up();
+  const placed = await downloadProject(page);
+  expect(await angleOf(page, knee)).toBe(0);
+  expect(row(placed, tip).offset).not.toEqual(row(before, tip).offset);
+  // The root is held by no joint: no choice, and a drag places it.
+  await panel.locator("[data-object='part']").click();
+  await expect(panel.locator("[data-pose-move-by]")).toHaveCount(0);
+});
+
+test("Reach starts at the joint that carries the grabbed part", async ({ page }) => {
+  const { knee, tip, at } = await crank(page);
+  await page.locator("[data-pose-tool='reach']").click();
+  await push(page, at, [0, -90]);
+  await page.mouse.up();
+  expect(Math.abs(await angleOf(page, knee))).toBeGreaterThan(5);
+  // Turn stays on when a part is picked that it cannot turn, and says so.
+  const panel = page.locator("#posePanel");
+  await panel.locator(`[data-object='${knee}']`).click();
+  await page.locator("[data-pose-tool='turn']").click();
+  await panel.locator(`[data-object='${tip}']`).click();
+  await expect(panel.locator("[data-pose-status]")).toHaveText("Turn: tip.stl is fixed on overhang_ledge.stl 2: push it with Move (M), or pick overhang_ledge.stl 2.");
+});
+
 test("Make rest preserves the pose and shifts limits; ball joints offer three rings", async ({ page }) => {
   const { knee } = await setup(page);
   const panel = page.locator("#posePanel");

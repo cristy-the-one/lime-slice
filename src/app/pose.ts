@@ -1,6 +1,6 @@
 import * as THREE from "three";
 /** Pose stage: select, link and edit joints without changing the print layout. */
-import { assemblyOf, bodyOf, couplingNames, drives, freshAssemblyId, jointAt, memberFields, memberPose, readJoint, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withCouplings, withFound, withMember, type Assembly, type DeclaredKind, type Joint, type Member } from "../assembly.ts";
+import { assemblyOf, bodyOf, couplingNames, drives, freshAssemblyId, jointAt, memberFields, memberPose, movedBy, readJoint, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withCouplings, withFound, withMember, type Assembly, type DeclaredKind, type Joint, type Member } from "../assembly.ts";
 import { gearsInTree, type WorldGear } from "../gear-pair.ts";
 import { couplingLine, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Turned } from "../gear-train.ts";
 import { modelTrees } from "./model-trees.ts";
@@ -31,7 +31,7 @@ import { assembledParts, liveAssemblies, setSpringSolver, syncAssemblyView, take
 import { createCollisionReview } from "./pose-collision-review.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
-import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, setMoveFrame } from "./pose-move.ts";
+import { alignMove, appendMoveCard, heldMoveCard, highlightAlign, keepMoveCard, moveFieldChanged, moveTurnHandle, onPoseMove, poseSettleChanged, pushes, setMoveBy, setMoveFrame, type MoveBy } from "./pose-move.ts";
 import { isAlignRelation } from "../place-snap.ts";
 import { fx } from "./fx.ts";
 import { cancelEdit, holdEdit, noteEdit, flushEdit, redoUserEdit, undoUserEdit } from "./history.ts";
@@ -184,7 +184,10 @@ function turnCommandReason(): string | null {
   if (!row.member.joint) {
     // A seated spring takes no joint: it follows its seats, so what turns it is the part that drives them.
     const seated = springSeatOf(row.assembly, row.member.object);
-    return seated ? springKeySentence(row.assembly, seated, loopNames, poseOf, "drive") : "Give it a joint: Joint (J).";
+    if (seated) return springKeySentence(row.assembly, seated, loopNames, poseOf, "drive");
+    // One fixed on a part that moves is pushed, as a crank is: the joint under it makes that a turn.
+    const mover = movedBy(row.assembly, row.member.object);
+    return mover ? `${loopNames(row.member.object)} is fixed on ${loopNames(mover.object)}: push it with Move (M), or pick ${loopNames(mover.object)}.` : "Give it a joint: Joint (J).";
   }
   return null;
 }
@@ -1095,6 +1098,14 @@ function plantControlReason(): string | null {
   }
   return null;
 }
+/** Push or Place, from the palette: opens Move with that chosen. */
+export function runPoseMoveBy(by: MoveBy): void {
+  if (state.stage !== "pose") return;
+  if (!view) showPose();
+  setMoveBy(by);
+  if (tool === "move") renderPanel();
+  else setTool("move");
+}
 /** The palette's Plant, and the Reach panel's button. Opens Reach, then arms the next click. */
 export function runPosePlant(): void {
   if (state.stage !== "pose") return;
@@ -1203,7 +1214,8 @@ function reach(event: ReachEvent): boolean | void {
     const wasDragging = dragging;
     dragging = false; reachStart = null;
     if (wasDragging) { if (cancelled) cancelEdit(); else flushEdit(); }
-    message = cancelled ? "Reach cancelled." : reachStatus(reachDistance, reachStopped);
+    // A push goes as far as the joints let it: the hand is seldom where the part is, and that is no news.
+    message = tool === "move" ? (cancelled ? "" : reachStopped ?? "") : cancelled ? "Reach cancelled." : reachStatus(reachDistance, reachStopped);
     refreshPoseConsumers();
     return;
   }
@@ -1272,6 +1284,7 @@ function mount(): PoseView | null {
   view.onPlantMark(removePlant);
   view.onMove((event) => poseMove(event));
   view.setMove(tool === "move");
+  view.setPushed(pushes);
   // The tool rail and the view buttons are heard in wire.ts (pickPoseTool, pickPoseView): they are on screen before
   // this module has loaded.
   document.querySelector("#posePanel")?.addEventListener("click", panelClick);
@@ -1714,8 +1727,10 @@ function fillPanel(panel: HTMLElement): void {
       if (!libraryShas.has(animation.plugin.sha)) button(actions, "Keep in library…", "animation-library").dataset.tip = "Keep this animation in your plugin library, so it plays on any assembly, its member names chosen there.";
     }
   } else addText(panel, "p", "No animation plugins in this project or library.");
-  if (message) {
-    const note = addText(panel, "p", message);
+  // Turn stays on when a part is picked that it cannot turn: said here, or a drag that only turns the view says nothing.
+  const still = !message && tool === "turn" && state.plate.selectedId ? turnCommandReason() : null;
+  if (message || still) {
+    const note = addText(panel, "p", message || `Turn: ${still}`);
     note.dataset.poseStatus = "";
     note.setAttribute("role", "status");
   }
@@ -1768,6 +1783,8 @@ function fillPanel(panel: HTMLElement): void {
       field(panel, "Minimum mm", "min", joint.min, "Free"); field(panel, "Maximum mm", "max", joint.max, "Free");
     } else field(panel, "Cone °", "cone", joint.cone, "Free");
   }
+  const mover = joint ? null : movedBy(row.assembly, row.member.object);
+  if (mover?.joint) addText(panel, "p", `Fixed on ${loopNames(mover.object)}, which ${mover.joint.kind === "slide" ? "slides" : "turns"}.`).dataset.poseMover = mover.object;
   fromContactSection(panel, row.assembly, row.member, seatedReason);
   if (tool === "joint") {
     springSeatSection(panel, row.member.object);
@@ -2990,6 +3007,7 @@ function panelClick(event: Event): void {
     if (target.dataset.poseColourOf) setColour(target.dataset.poseColourOf, null);
     return;
   }
+  if (target.dataset.poseAction === "move-by") { runPoseMoveBy(target.dataset.poseMoveBy === "place" ? "place" : "push"); return; }
   if (target.dataset.poseAction === "move-frame") {
     const frame = target.dataset.placeFrame;
     if (frame === "part" || frame === "model") setMoveFrame(frame);

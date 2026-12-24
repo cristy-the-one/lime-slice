@@ -7,6 +7,7 @@ import {
   changedNames,
   resolveForParameters,
   memberPose,
+  movedBy,
   readAssemblies,
   readsAny,
   solveAssembly,
@@ -173,6 +174,29 @@ eq("an export writes the root first, then the members in order, each named after
   { object: "h3", name: "hook-3" },
   { object: "x", name: "part" },
 ]);
+
+// A crank fixed on a hinged shaft is moved by the shaft, and a handle on the crank too.
+{
+  const at = { offset: [0, 0, 0] as [number, number, number], turn: [0, 0, 0] as [number, number, number] };
+  const hinge = { kind: "hinge" as const, pivot: [0, 0, 0] as [number, number, number], axis: [1, 0, 0] as [number, number, number] };
+  const machine: Assembly = {
+    id: "a", name: "machine",
+    members: [
+      { object: "frame", parent: null, ...at },
+      { object: "foot", parent: "frame", ...at },
+      { object: "shaft", parent: "frame", ...at, joint: hinge },
+      { object: "crank", parent: "shaft", ...at },
+      { object: "handle", parent: "crank", ...at, held: true },
+      { object: "spring", parent: "shaft", ...at },
+    ],
+    springs: [{ id: "s1", spring: "spring", from: { member: "frame", at: [0, 0, 0] }, to: { member: "shaft", at: [0, 0, 9] } }],
+  };
+  const mover = (id: string) => movedBy(machine, id)?.object ?? null;
+  const got = ["shaft", "crank", "handle", "foot", "frame", "spring", "nobody"].map(mover);
+  if (JSON.stringify(got) !== JSON.stringify(["shaft", "shaft", "shaft", null, null, null, null])) { failed += 1; console.error("FAIL what moves a part", got); }
+  const turned: Assembly = { ...machine, members: machine.members.map((row) => (row.object === "frame" ? { ...row, joint: hinge } : row)) };
+  if (movedBy(turned, "foot")?.object !== "frame") { failed += 1; console.error("FAIL a root that turns on the plate takes its parts along"); }
+}
 
 if (failed) {
   console.error(`${failed} failed`);
