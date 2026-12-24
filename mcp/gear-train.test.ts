@@ -47,6 +47,7 @@ assert.equal(coupled.ok, true, show(coupled));
 type Row = { driver: string; driven: string; gears: string[]; ratio: number };
 const rows = coupled.couplings as Row[];
 assert.deepEqual(rows.map((row) => [row.driver, row.driven, row.ratio]), [[pinion, wheel, -0.5]], show(coupled));
+assert.equal(coupled.meshes, 1, "and it is counted as a gear mesh");
 assert.equal(coupled.notCoupled, undefined, show(coupled));
 assert.equal(coupled.locked, undefined, show(coupled));
 const checked = coupled.checked as { frames: number; pairs: number; bad: unknown[] };

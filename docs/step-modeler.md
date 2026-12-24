@@ -300,7 +300,7 @@ Only over MCP and recipes (`lime_recipe` API 1.18; the ops and fields are in `do
 
 ### Meshes
 
-The kernel's display mesh, with a finer angle on curved faces and analytic normals, is made only when a request asks for it with `meshQuality: "display"`, and only the Model view asks; those replies carry `normals`. Anything committed to the plate, sliced or exported uses the same mesh as 7.1.2, and so do Stress and Auto ribs.
+The kernel's display mesh, with a finer angle on curved faces and analytic normals, is made only when a request asks for it with `meshQuality: "display"`, and only the Model view asks; those replies carry `normals`. Anything committed to the plate, sliced or exported uses the same mesh as 7.1.2, and so do Stress and Auto ribs. A face that closes on itself, as a loft with a point at both ends has, can come out of Open CASCADE's mesher flat on its own seam at some chords (0.046 to 0.051 mm). Its mesh closes and encloses nothing, so `mesh_faces` compares it with the surface it stands for and meshes such a face again a little finer; a face that stays flat refuses the step (`tests/closed_face_mesh.rs`).
 
 ### Open sheets on the plate
 

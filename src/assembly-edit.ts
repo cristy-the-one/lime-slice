@@ -12,7 +12,7 @@
 import { frameNote, placeFree, placeNumbers } from "./modeling/placing.ts";
 import { applyPose, poseScale, relativePose, type Affine, type ObjectFrame } from "./model-space.ts";
 import { orientEuler } from "./mesh-place.ts";
-import { poseChain, solvePose, turnHinge, type ReachResult } from "./pose.ts";
+import { poseChain, pullChain, solvePose, turnHinge, type ReachResult } from "./pose.ts";
 import type { ModelTree, Vec3 } from "./model-tree.ts";
 import { ratchetFromStamps } from "./plugins/clock-parts.ts";
 import { couplingLine, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, removeDeclared, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Prepared } from "./gear-train.ts";
@@ -525,7 +525,8 @@ function gearsMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>)
     ...(prepared.refused.length ? { notHinged: prepared.refused } : {}),
   } : {};
   const madeNote = prepared ? preparedLines(prepared, name).join(" ") : "";
-  return { ok: true, assembly: assembly.name, ...made, couplings, ...(notCoupled.length ? { notCoupled } : {}), ...(locked.length ? { locked } : {}), ...(checked ? { checked } : {}), ...(input.compact === true ? {} : { note: madeNote ? `${madeNote} ${note}` : note }) };
+  // `couplings` holds the declared ones too (they carry `kind`): `meshes` counts the gears' own.
+  return { ok: true, assembly: assembly.name, ...made, couplings, meshes: (assembly.couplings ?? []).filter((row) => row.kind === undefined).length, ...(notCoupled.length ? { notCoupled } : {}), ...(locked.length ? { locked } : {}), ...(checked ? { checked } : {}), ...(input.compact === true ? {} : { note: madeNote ? `${madeNote} ${note}` : note }) };
 }
 
 /** A coupling as a reply shows it: a gear mesh by its gears, a declared one by its kind and its parts. */
@@ -923,6 +924,7 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     trainNotes = { ...(afterSprings.slipped ? { slipped: afterSprings.slipped } : {}), ...(afterSprings.stopped ? { stopped: afterSprings.stopped } : {}) };
   }
   let reach: (ReachResult & { stopped?: string }) | { reason: string } | undefined;
+  let pulledAt: Vec3 | null = null;
   // Set only when plant lists at least one point. Omitted or empty stays solvePose, and the reply fields below stay today's.
   let plantReply: { plants: { object: string; distanceMm: number }[]; held: boolean; stopped?: string } | undefined;
   // The same Reach again toward another target, from the same start: a seated spring's clamp bisects with it.
@@ -933,6 +935,7 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
     if (![points.at, points.to].every((v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n)))) return refuse("bad-placement", "Reach needs two finite three-number points.");
     const centre = (id: string): Vec3 | undefined => (w.find(id) ? w.world.centre(id) : undefined);
     const nameOf = (id: string) => w.name(id);
+    pulledAt = points.at;
     const listed = points.plant;
     if (listed === undefined || (Array.isArray(listed) && listed.length === 0)) {
       // from omitted is the same call as before. A named part is the anchor and does not turn.
@@ -1036,7 +1039,7 @@ function poseMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   const moved = w.writeSolved(assembly, "", input.reply !== "angles");
   // A plant can turn a joint past the dragged chain (the ankle, under the knee), and a reach that closes a loop turns
   // the joints the loop sets. Those changed angles belong in the reply too.
-  const chainIds = [...poseChain([assembly], obj.id)];
+  const chainIds = [...new Set([...poseChain([assembly], obj.id), ...(pulledAt ? pullChain(original, obj.id, pulledAt, w.poseOf) : [])])];
   const watchAll = plantReply !== undefined || (reach !== undefined && (assembly.closures?.length ?? 0) > 0);
   const watched = watchAll ? [...new Set([...chainIds, ...assembly.members.map((row) => row.object)])] : chainIds;
   const angles: ({ object: string; angle: number } | { object: string; travel: number })[] = watched.flatMap((id) => {

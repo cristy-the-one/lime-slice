@@ -314,6 +314,32 @@ check("the fixture builds closed", closureGapMm(leg, poseOf) <= 1e-9, closureGap
   check("a fixed part still takes no angle", "issues" in angle && /no movable joint/.test(angle.issues[0]!.reason), "issues" in angle ? angle.issues[0]!.reason : "accepted");
 }
 
+// A grip that spins on its own pin on a crank, the crank fixed on a hinged shaft (the snail, 2026-12-25: a pull on it moved
+// nothing). It goes with the crank. An arm on the same shaft is no grip, and neither is a geared part.
+{
+  const D = Math.PI / 180;
+  const on = (object: string, parent: string | null, offset: [number, number, number], joint?: Member["joint"]): Member => ({ object, parent, offset, turn: [0, 0, 0], ...(joint ? { joint } : {}) });
+  const spin = { kind: "hinge" as const, pivot: [0, 0, 0] as [number, number, number], axis: [0, 0, 1] as [number, number, number], angle: 0 };
+  const poseOf = () => ({ m: [1, 0, 0, 0, 1, 0, 0, 0, 1] as [number, number, number, number, number, number, number, number, number], t: [0, 0, 0] as [number, number, number] });
+  const crank: Assembly = { id: "g", name: "g", members: [on("frame", null, [0, 0, 0]), on("shaft", "frame", [0, 0, 0], spin), on("crank", "shaft", [0, 0, 0]), on("grip", "crank", [22, 0, 0], spin), on("arm", "crank", [22, 0, 0], spin)] };
+  const at = (deg: number, r = 22): [number, number, number] => [r * Math.cos(deg * D), r * Math.sin(deg * D), 0];
+  const angle = (assembly: Assembly, id: string) => { const joint = assembly.members.find((row) => row.object === id)!.joint; return joint?.kind === "hinge" ? joint.angle ?? 0 : NaN; };
+  const middle = solvePose(crank, poseOf, "grip", [0, 0, 0], at(90));
+  check("a pull on a grip's middle turns its crank", !("reason" in middle) && middle.reached && Math.abs(angle(middle.assembly, "shaft") - 90) < 0.2 && angle(middle.assembly, "grip") === 0, "reason" in middle ? middle.reason : `${angle(middle.assembly, "shaft")} ${middle.distance}`);
+  // Where a hand takes it: on its outside, 5 mm from its pin.
+  const edge = solvePose(crank, poseOf, "grip", [5, 0, 0], at(120, 27));
+  check("and so does one on its outside", !("reason" in edge) && edge.reached && Math.abs(angle(edge.assembly, "shaft") - 120) < 0.2 && angle(edge.assembly, "grip") === 0, "reason" in edge ? edge.reason : `${angle(edge.assembly, "shaft")} ${angle(edge.assembly, "grip")}`);
+  const tip = solvePose(crank, poseOf, "arm", [40, 0, 0], [22, 40, 0]);
+  check("an arm on the same crank bends at its own hinge, and the crank stands", !("reason" in tip) && tip.reached && Math.abs(angle(tip.assembly, "arm") - 90) < 0.2 && angle(tip.assembly, "shaft") === 0, "reason" in tip ? tip.reason : `${angle(tip.assembly, "arm")} ${angle(tip.assembly, "shaft")}`);
+  const short = solvePose({ ...crank, members: crank.members.map((row) => row.object === "grip" ? { ...row, joint: { ...spin, min: -45, max: 45 } } : row) }, poseOf, "grip", [5, 0, 0], [22 + 5 * Math.cos(30 * D), 2.5, 0]);
+  check("a short toe with stops is an arm too", !("reason" in short) && short.reached && Math.abs(angle(short.assembly, "grip") - 30) < 0.5 && angle(short.assembly, "shaft") === 0, "reason" in short ? short.reason : `${angle(short.assembly, "grip")} ${angle(short.assembly, "shaft")}`);
+  const kept = solvePose(crank, poseOf, "grip", [5, 0, 0], [22, 5, 0], undefined, { from: "grip" });
+  check("a reach told where to stop is asked nothing else", "reason" in kept, "reason" in kept ? "" : "it moved");
+  const parts = crank.members.map((row) => ({ id: row.object, name: row.object, modelPose: poseOf(), hasMesh: true })) as unknown as Parameters<typeof placeEdit>[0]["parts"];
+  const placed = placeEdit({ assemblies: [crank], parts, params: {}, box: () => null, centre: () => undefined }, parts.find((row) => row.id === "grip")!, { object: "grip", reach: { at: [0, 0, 0], to: at(90) } });
+  check("the reply names the shaft's angle", placed.ok && placed.reply.reached === true && JSON.stringify(placed.reply.angles).includes('"shaft"'), placed.ok ? JSON.stringify(placed.reply.angles) : placed.reason);
+}
+
 if (failed) {
   console.error(`${failed} pose-loop-path checks failed`);
   process.exit(1);
