@@ -9,7 +9,7 @@ import { isBoreShape } from "./model-gear.ts";
 import { isPartKind } from "./model-part.ts";
 import { readLoftDrawing } from "./sketch/loft-file.ts";
 import { readSketch } from "./sketch/model.ts";
-import { SPLINE_THROUGH_MAX } from "./sketch/geom.ts";
+import { LOOPS_MAX, LOOP_SEGMENTS_MAX, SPLINE_THROUGH_MAX } from "./sketch/geom.ts";
 import { isRigid, type Affine } from "./model-space.ts";
 import { MAX_PIECES_HARD_STOP, type CutInput, type Labels, type Profile, type Target } from "./modeling/partition.ts";
 import { isEdgeStep, jumped, opLabel, partsOf, rootLabel, type PartitionModelOp, type BooleanKind, type Curve3D, type Curve3DSegment, type DraftNeutral, type EdgePick, type EdgeRef, type EdgeSig, type FaceRef, type FeatureOp, type FilletContinuity, type Fingerprint, type JoinTool, type LoftBoundary, type LoftSection, type ModelOp, type ModelRoot, type ModelTree, type ModelNode, type NodeId, type PlateMesh, type PluginPins, type PluginStamp, type RunMark, type ProfileLoop, type ProfileSegment, type SheetMode, type SheetSpec, type SurfaceBoundary, type SurfaceContinuity, type SweepMode, type SweepTransition, type ThickenDirection, type TrimKeep, type Vec2, type Vec3 } from "./model-tree.ts";
@@ -469,7 +469,7 @@ function readOpBody(value: unknown): SavedOp | undefined {
         if (!shape) return undefined;
         profile = parsed as Vec2[];
       } else if (value.smooth !== undefined || value.corners !== undefined) {
-        shape = readProfileShape(value, 200);
+        shape = readProfileShape(value, LOOP_SEGMENTS_MAX);
         if (!shape) return undefined;
       }
       if (!loops && !profile) return undefined;
@@ -1099,10 +1099,10 @@ function readUpTo(raw: unknown): number | FaceRef | null | undefined {
  */
 function readLoops(value: unknown): ProfileLoop[] | null | undefined {
   if (value === undefined || (Array.isArray(value) && value.length === 0)) return undefined;
-  if (!Array.isArray(value) || value.length > 32) return null;
+  if (!Array.isArray(value) || value.length > LOOPS_MAX) return null;
   const loops: ProfileLoop[] = [];
   for (const raw of value) {
-    if (!isRecord(raw) || !Array.isArray(raw.segments) || raw.segments.length < 1 || raw.segments.length > 200) return null;
+    if (!isRecord(raw) || !Array.isArray(raw.segments) || raw.segments.length < 1 || raw.segments.length > LOOP_SEGMENTS_MAX) return null;
     const start = pair(raw.start);
     if (!start) return null;
     const segments: ProfileSegment[] = [];
@@ -1225,7 +1225,7 @@ function readSectionItem(raw: unknown): LoftSection | null {
     section.profile = profile as Vec2[];
     Object.assign(section, shape);
   } else if (raw.smooth !== undefined || raw.corners !== undefined) {
-    const shape = readProfileShape(raw, 200);
+    const shape = readProfileShape(raw, LOOP_SEGMENTS_MAX);
     if (!shape) return null;
     Object.assign(section, shape);
   }

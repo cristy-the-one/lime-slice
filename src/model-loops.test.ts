@@ -5,6 +5,8 @@
 import { extrudeOp, loftOp, revolveOp } from "./model-request.ts";
 import { readSavedTree, savedTree } from "./model-tree-file.ts";
 import { newTree, opLabel, withChild, type ModelOp, type ProfileLoop, type Vec2, type Vec3 } from "./model-tree.ts";
+import { readLoopsField } from "./modeling/bake.ts";
+import { LOOPS_MAX, LOOP_SEGMENTS_MAX } from "./sketch/geom.ts";
 import { validateTool } from "../mcp/schema.ts";
 
 let failed = 0;
@@ -66,6 +68,28 @@ eq("an old profile file has no loops key", read && "loops" in (read.nodes[1]!.op
 const damaged = JSON.parse(JSON.stringify(json));
 (damaged.nodes[2].op.loops[0].segments[0] as { kind: string }).kind = "curve";
 eq("a damaged segment drops the tree", readSavedTree(damaged), null);
+
+// What builds is read back. The reader had smaller limits of its own (200 segments, 32 loops): a part past them opened
+// with no history, in the window and over MCP, and the next save left it out of the file (found on 8.11.0).
+const ring = (n: number, at = 0): ProfileLoop => {
+  const on = (k: number): Vec2 => [at + Math.cos((2 * Math.PI * k) / n), Math.sin((2 * Math.PI * k) / n)];
+  return { start: on(0), segments: Array.from({ length: n }, (_, k) => ({ kind: "line" as const, to: k === n - 1 ? on(0) : on(k + 1) })) };
+};
+const reads = (loops: ProfileLoop[]): boolean => {
+  const copy = JSON.parse(JSON.stringify(json));
+  copy.nodes[2].op.loops = loops;
+  return readSavedTree(copy)?.nodes.length === 3;
+};
+const plate = (n: number) => Array.from({ length: n }, (_, k) => ring(3, 4 * k));
+for (const [what, loops, fits] of [
+  ["201 segments", [ring(201)], true], ["33 loops", plate(33), true],
+  ["the most segments", [ring(LOOP_SEGMENTS_MAX)], true], ["the most loops", plate(LOOPS_MAX), true],
+  ["one segment too many", [ring(LOOP_SEGMENTS_MAX + 1)], false], ["one loop too many", plate(LOOPS_MAX + 1), false],
+] as const) {
+  eq(`${what}: the builder ${fits ? "takes" : "refuses"} it`, !("reason" in readLoopsField(loops)), fits);
+  eq(`${what}: the reader does the same`, reads([...loops]), fits);
+  if (fits) eq(`${what}: the schema lets it through`, validateTool("model_apply", { object: "obj_1", op: { kind: "extrude", op: "fuse", depth: 5, loops } }), null);
+}
 
 const square = {
   kind: "extrude",
