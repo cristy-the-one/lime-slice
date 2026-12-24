@@ -193,7 +193,7 @@ export function mountPlacing(host: PlacingHost): Placing {
     const line = short != null && there ? thing.gap(there.numbers, numbers) : null;
     host.view()?.setAlign(line ? [posed(line[0]), posed(line[1])] : null);
     const refused = session.answer && "refused" in session.answer ? session.answer.refused : null;
-    host.readout(refused ?? liveNote(thing, numbers, short));
+    host.readout(refused ?? liveNote(thing, short == null && there ? there.numbers : numbers, short));
     // The same under the box: that is where the eyes are.
     hud?.setNote(refused ?? (short != null ? shortNote(thing, short) : ""));
     host.publish(thing, numbers, short);
@@ -209,6 +209,8 @@ export function mountPlacing(host: PlacingHost): Placing {
     if (mine !== gen || live !== session) return false;
     if (got.ok) {
       session.answer = thing.settled(got.settled) ?? { op: thing.op(numbers, false), numbers: [...numbers], short: null };
+      // It only goes one of the ways it was asked for: the box shows that one, not the pointer.
+      if (session.answer.short == null && !session.typing) hud?.setValues(thing.fields(session.answer.numbers, turned).map((field) => field.value));
       host.setPreview(got.shape);
     } else {
       const nearest = thing.nearest(got.nearest);

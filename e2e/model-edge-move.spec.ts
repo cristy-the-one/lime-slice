@@ -217,6 +217,19 @@ test("past the limit the drag says where it settles, and the release applies tha
   expect(applied).toEqual([{ kind: "moveEdges", edges: [6], offset: [0, 0, 2.5] }]);
 });
 
+// An edge of a bevel that runs round corners only goes along one face: what the pointer asks for beside that is no shortfall.
+test("an edge that only goes along its face says how far it goes, and calls nothing short", async ({ page }) => {
+  const { applied } = await openBox(page, (op) => (op.kind === "moveEdges" ? { ok: true, settled: { offset: [0, 0, 2.5], shortMm: 0, along: true } } : { ok: true }));
+  const at = await onFarEdge(page);
+  await pull(page, at, 60);
+  await expect(readout(page)).toHaveText("Move edge 2.5 mm.");
+  await expect(canvas(page)).not.toHaveAttribute("data-edge-move-short", /./);
+  await expect.poll(async () => (await box(page).locator("input").evaluateAll((all) => all.map((one) => Number((one as HTMLInputElement).value)))).sort(), "and the box shows that").toEqual([0, 2.5]);
+  await page.mouse.up();
+  await expect(readout(page)).toHaveText("Moved edge 2.5 mm · Tab to edit");
+  expect(applied).toEqual([{ kind: "moveEdges", edges: [6], offset: [0, 0, 2.5] }]);
+});
+
 test("a move the kernel refuses leaves the part alone, and Esc drops one", async ({ page }) => {
   const why = "This edge has nowhere to go that way: the part would break or cross itself.";
   const { applied } = await openBox(page, () => ({ ok: false, error: why }));

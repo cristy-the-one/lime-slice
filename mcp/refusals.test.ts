@@ -141,6 +141,8 @@ const call = (name: string, args: unknown = {}) => session.call(name, args);
   const sentences = [...kernel.matchAll(/"(This face [^"]*hold Alt[^"]*)"/g)].map((row) => row[1]!);
   check("the kernel has sentences that name Alt", sentences.length >= 2, sentences);
   for (const sentence of sentences) check("a caller without keys is told the step", !/Alt/.test(callersReason(sentence)) && /faceExtrude \{face, distance\}/.test(callersReason(sentence)), callersReason(sentence));
+  const prisms = [...kernel.matchAll(/"(Alt adds a prism[^"]*)"/g)].map((row) => row[1]!);
+  check("nor is one told to drag without Alt", prisms.length === 2 && prisms.every((sentence) => !/Alt|[Dd]rag/.test(callersReason(sentence)) && /moveFaces \{faces/.test(callersReason(sentence))), prisms.map(callersReason));
   check("any other reason is unchanged", callersReason("Nothing to undo.") === "Nothing to undo.");
 }
 

@@ -566,6 +566,7 @@ fn an_edge_of_a_bevel_moves_the_bevel_all_the_way_round() {
         settled["settle"] = json!(true);
         let got = made(ask(settled), "settled");
         assert!((volume(&got) - beveled(1.5, 2.1)).abs() < 1e-3, "settled: {}", volume(&got));
+        assert!(got["settled"]["along"] == json!(true) && got["settled"]["shortMm"].as_f64().unwrap() < 1e-6, "{}", got["settled"]);
         // Past what the corners leave room for it stops short.
         let mut far = edge(high, [0.0, 30.0, 0.0]);
         far["settle"] = json!(true);

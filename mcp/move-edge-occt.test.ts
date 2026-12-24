@@ -55,7 +55,7 @@ const boundsOf = async (object: string) => (await call("model_describe", { objec
 
 /** The straight edge whose middle is at `point`, as edges_find reads it. */
 async function edgeAt(object: string, point: number[]): Promise<number[]> {
-  const found = await call("edges_find", { object });
+  const found = await call("edges_find", { object, limit: 100 });
   const rows = (found.edges ?? []) as { index: number; start: number[]; end: number[] }[];
   const hit = rows.filter((row) => Math.hypot(...point.map((value, i) => (row.start[i]! + row.end[i]!) / 2 - value)) < 0.01);
   check(`one edge at ${JSON.stringify(point)}`, hit.length === 1, found);
@@ -187,6 +187,8 @@ const eighth = String((await call("solid_new", { primitive: "box", dx: 40, dy: 3
   const askew = await call("model_probe", { object: eighth, op: { kind: "moveEdges", edges: lowEdge, offset: [0, -1, -0.6] } });
   const along = askew.nearest as number[] | undefined;
   check("off its face it is refused, naming the place along it", askew.ok === false && String(askew.reason).includes("settle: true goes there") && near(along?.[1] ?? 9, 0) && near(along?.[2] ?? 9, -0.6), askew);
+  const slid = await call("model_probe", { object: eighth, op: { kind: "moveEdges", edges: lowEdge, offset: [0, -1, -0.6], settle: true } });
+  check("settle takes the part along the face, and does not call that short", slid.ok === true && (slid.settled as { along?: boolean; shortMm?: number } | undefined)?.along === true && String(slid.reason).startsWith("This edge only goes along its face"), slid);
   const deeper = await call("model_apply", { object: eighth, probe: true, op: { kind: "moveEdges", edges: lowEdge, offset: [0, 0, -0.6] } });
   check("down its face it takes the bevel along all the way round", deeper.ok === true && near(await volume(eighth), plate(32, 1.5, 2.1)), deeper);
 }
@@ -201,7 +203,7 @@ let raised = 0;
   const refused = await call("model_probe", { object: ninth, op: pull });
   check("a pull its neighbours cannot follow names ops, and no key", refused.ok === false && String(refused.reason).includes("settle: true") && String(refused.reason).includes("faceExtrude") && !/\bAlt\b/.test(String(refused.reason)), refused);
   const probed = await call("model_probe", { object: ninth, op: { ...pull, settle: true } });
-  check("a probe says how far short it settles", probed.ok === true && /^The part would break there, so the face settles 5(\.0\d*)? mm short\.$/.test(String(probed.text ?? probed.note)), probed);
+  check("a probe says how far short it settles", probed.ok === true && /^The part would break there, so the face settles 5(\.0\d*)? mm short\.$/.test(String(probed.reason)), probed);
   const settled = await call("model_apply", { object: ninth, probe: true, op: { ...pull, settle: true } });
   raised = (settled.settled as { distances?: number[] } | undefined)?.distances?.[0] ?? 0;
   check("settle goes as far as they do", settled.ok === true && raised > 9.9 && raised <= 10 && near(await volume(ninth), 18_000 + 600 * raised), settled);

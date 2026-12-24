@@ -53,8 +53,8 @@ constexpr double kBudget = 1.0;
 
 const char* kNotMovable =
     "Only a straight edge between two flat faces, or a round rim between a flat face and a round wall, can be moved.";
-const char* kBandGoesAlong = "This edge belongs to a bevel that runs round the corners in one piece. It moves along the face it lies on, and the bevel goes with it all the way round.";
-const char* kBandTilts = "This edge belongs to a bevel that runs round the corners in one piece, so one end of it cannot stay. Move the whole edge, and the bevel goes with it all the way round.";
+const char* kBandGoesAlong = "This edge belongs to a bevel that runs round the corners in one piece. It moves only in the face beside the bevel, across the edge, and takes the bevel along all the way round.";
+const char* kBandTilts = "This edge belongs to a bevel that runs round the corners in one piece, so one end of it cannot stay. Move the whole edge in the face beside the bevel: the bevel goes along all the way round.";
 const char* kBesideRound = "A face beside this edge runs into a round that cannot be taken off and put back here. Change the round in its own step first.";
 const char* kShareFace = "Two of these edges are on one face. Move them one at a time.";
 const char* kNotParallel = "Edges that move together must be straight and parallel. Move these one at a time.";
@@ -682,7 +682,8 @@ TopoDS_Edge sharp_edge(const TopoDS_Shape& solid, const TopoDS_Edge& edge, const
 }
 
 /// Moves an edge of a bevel that runs round a corner as one band, which can only change all the way round: along the face
-/// it lies on, the band reaches farther there or less far. Null with no error when the edge is on no such band.
+/// it lies on, the band reaches farther there or less far. Null with no error when the edge is on no such band. `nearest`
+/// with a shape says that part of the offset led off that face.
 TopoDS_Shape move_band_edge(
     const TopoDS_Shape& solid, const TopoDS_Edge& edge, const gp_Vec& offset, bool tilts, bool may_settle, gp_Vec& placed, bool& nearest, std::string& error) {
     const std::vector<TopoDS_Face> beside = faces_beside(solid, edge);
@@ -729,6 +730,8 @@ TopoDS_Shape move_band_edge(
             return {};
         }
         placed = away * found.a;
+        // On a place it did settle at: that is as far as asked along the face, and what was asked across it does not count.
+        nearest = !on_face;
         if (!there && !may_settle) {
             nearest = true;
             error = on_face ? kBreaks : kBandGoesAlong;

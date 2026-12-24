@@ -830,9 +830,20 @@ pub(super) fn build(
                 )
             });
             let placed = placed.map(trimmed);
-            let short = (0..3).map(|i| (offset[i] - placed[i]).powi(2)).sum::<f64>().sqrt();
             if built.is_ok() && *settle {
-                report = (short > 1e-6).then(|| ("settled", json!({ "offset": placed, "shortMm": short })));
+                // Along one face only: short is what is missing there.
+                let along = nearest != 0;
+                let far = placed.iter().map(|v| v * v).sum::<f64>().sqrt();
+                let short = if along {
+                    ((0..3).map(|i| offset[i] * placed[i]).sum::<f64>() / far - far).abs()
+                } else {
+                    (0..3).map(|i| (offset[i] - placed[i]).powi(2)).sum::<f64>().sqrt()
+                };
+                let mut settled = json!({ "offset": placed, "shortMm": trimmed(short) });
+                if along {
+                    settled["along"] = json!(true);
+                }
+                report = (along || short > 1e-6).then_some(("settled", settled));
                 stored = Some(Op::MoveEdges {
                     edges: edges.clone(),
                     offset: placed,
