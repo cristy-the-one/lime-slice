@@ -225,6 +225,8 @@ export function actionReason(id: string): string | null {
   if (modelTool) return state.stage === "model" ? null : `${modelTool} is in Model.`;
   switch (id) {
     case "pose-move":
+    case "pose-move-push":
+    case "pose-move-place":
       return state.stage === "pose" ? null : "Move is in Pose.";
     case "pose-turn":
       if (state.stage !== "pose") return "Turn joint is in Pose.";

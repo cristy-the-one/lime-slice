@@ -157,10 +157,10 @@ function mountToolRail(hooks: ChromeHooks) {
   place.append(caption("Place"), move, rotate, scale, pivot, lay, sep(), caption("View"));
   const pose = railSet("pose", "Pose");
   for (const [id, icon, label, tip] of [
-    ["move", Move3d, "Move", "Move a part in design space, including a free part. It snaps to the other parts; Alt turns that off. Shift snaps to 1 mm and 15°. Right-drag turns it."],
+    ["move", Move3d, "Move", "Move a part in design space, including a free part. It snaps to the other parts; Alt turns that off. Shift snaps to 1 mm and 15°. Right-drag turns it. A part that a joint holds is pushed: it turns or slides as in the hand."],
     ["select", MousePointer2, "Select", "Select a part in the view. A drag here turns the camera."],
     ["turn", Rotate3d, "Turn", "Turn"],
-    ["reach", Grab, "Reach", "Drag a point on a part to move its jointed chain (inverse kinematics)."],
+    ["reach", Grab, "Reach", "Drag a point on a part to move its jointed chain (inverse kinematics). A part fixed on a jointed one, as a handle on a crank, moves it too."],
     ["joint", Crosshair, "Joint", "Select a member and enter its joint in the Pose panel."],
     ["link", Waypoints, "Link", "Link two parts to pose them together. Click a parent, then a child."],
   ] as const) {

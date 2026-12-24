@@ -561,6 +561,21 @@ export function bodyOf(assembly: Assembly, object: string): Body | null {
   return null;
 }
 
+/**
+ * The member whose joint turns or slides `object`: itself, or the nearest one above that it rides on without a joint.
+ * Null when it stands still with the root, and for a seated spring, which follows its seats.
+ */
+export function movedBy(assembly: Assembly, object: string): Member | null {
+  if (assembly.springs?.some((row) => row.spring === object)) return null;
+  const memberOf = (id: string) => assembly.members.find((row) => row.object === id);
+  const seen = new Set<string>();
+  for (let at = memberOf(object); at && !seen.has(at.object); at = at.parent === null ? undefined : memberOf(at.parent)) {
+    seen.add(at.object);
+    if (at.joint) return at.parent !== null || turnsOnPlate(at) ? at : null;
+  }
+  return null;
+}
+
 /** What a body's hinge sits on: the first jointed member above it, or the root. A fixed body is the root's frame. */
 export function frameOf(assembly: Assembly, body: string): string | null {
   const memberOf = (id: string) => assembly.members.find((row) => row.object === id);

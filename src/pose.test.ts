@@ -85,7 +85,22 @@ check("an antipodal ball turn clamps without losing its axis", Math.abs(Math.aco
 const jointedFoot: Member = { ...foot, joint: { kind: "ball", pivot: [0, 0, 0] } };
 const tintAssembly: Assembly = { ...assembly, members: [root, knee, jointedFoot] };
 check("chain tint stops before the fixed anchor", JSON.stringify([...poseChain([tintAssembly], "foot")]) === JSON.stringify(["foot", "knee"]));
-check("a fixed selected part has no movable chain", poseChain([assembly], "foot").size === 0);
+check("a part fixed on a jointed one moves by that one's chain", JSON.stringify([...poseChain([assembly], "foot")]) === JSON.stringify(["knee"]));
+check("a part fixed on the root has no movable chain", poseChain([withCarrier], "carrier").size === 0);
+{
+  // The foot is grabbed, and it rides on the knee: the knee turns until the grabbed point is nearest to the hand.
+  const stood = solveAssembly(assembly, (id) => id === "body" ? bodyPose : undefined).poses;
+  const kneeRow = assembly.members.find((row) => row.object === "knee")!;
+  const at: [number, number, number] = [3, 1, 2];
+  const turned = turnHinge(kneeRow, 12);
+  if ("reason" in turned) throw Error(turned.reason);
+  const there = { ...assembly, members: assembly.members.map((row) => (row.object === "knee" ? turned : row)) };
+  const target = applyPose(solveAssembly(there, (id) => stood.get(id)).poses.get("foot")!, at);
+  const pushed = solvePose(assembly, (id) => stood.get(id), "foot", at, target);
+  if ("reason" in pushed) throw Error(pushed.reason);
+  check("a push on a riding part turns the joint under it", pushed.reached && near(pushed.point, target) && near(pushed.poses.get("foot")!.t, solveAssembly(there, (id) => stood.get(id)).poses.get("foot")!.t));
+  check("and leaves it fixed where it was on that part", JSON.stringify(pushed.assembly.members.find((row) => row.object === "foot")) === JSON.stringify(assembly.members.find((row) => row.object === "foot")));
+}
 check("an unknown selection has no chain", poseChain([assembly], "missing").size === 0);
 check("link refuses a member outside the assembly", "reason" in linked(flat, "missing", "knee", (id) => flatPoses.get(id)));
 check("invalid hinge axis is dropped", readJoint({ kind: "hinge", pivot: [0, 0, 0], axis: [0, 0, 0] }) === undefined);

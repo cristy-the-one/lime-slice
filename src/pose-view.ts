@@ -129,6 +129,8 @@ export interface PoseView {
   setMove(on: boolean): void;
   onMove(cb: ((event: MoveEvent) => void) | null): void;
   cancelMove(): void;
+  /** Whether a drag of this part with Move is a push: it is then reported as a Reach. */
+  setPushed(cb: ((id: string) => boolean) | null): void;
 }
 
 /** Edges sharper than this crease are outlined. Model's ghost outlines a mesh tool at the same angle. */
@@ -910,6 +912,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
 
   // Move: a drag on a part translates it on a horizontal plane; a right-drag turns it. A short press still picks.
   type MovePending = { pointer: number; x: number; y: number; button: number; object: string; point: THREE.Vector3; axis: MoveAxis };
+  let pushed: ((id: string) => boolean) | null = null;
   let movePending: MovePending | null = null;
   let moveDrag: { pointer: number; kind: "move" | "turn"; object: string; point: THREE.Vector3; plane: THREE.Plane; axis: MoveAxis; x0: number; x: number; shift: boolean } | null = null;
   /** A turn grab's change: the degrees from where the current axis began, with Shift's snap shown on the rings. */
@@ -951,7 +954,8 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (viewHelperHit(viewHelper, canvas, ev)) return;
     rayAt(ev.clientX, ev.clientY);
     const hit = raycaster.intersectObjects(group.children, false).find((row) => typeof row.object.userData.id === "string");
-    if (!hit) return;
+    // A part a joint holds is pushed: the handler below follows the hand, in the plane that faces the view.
+    if (!hit || pushed?.(hit.object.userData.id as string)) return;
     movePending = { pointer: ev.pointerId, x: ev.clientX, y: ev.clientY, button: ev.button, object: hit.object.userData.id as string, point: hit.point.clone(), axis: "z" };
     controls.enabled = false;
     canvas.setPointerCapture(ev.pointerId);
@@ -1186,10 +1190,19 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     if (!turnDrag && canvas.dataset.turnHover !== undefined) rings.highlight(-1);
   });
   let reachDrag: { pointer: number; plane: THREE.Plane } | null = null;
+  // Esc takes a push back and stays in Move, as it does for any other Move drag.
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !reachDrag || !moveEnabled) return;
+    finishReach(true);
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }, true);
   canvas.addEventListener("pointerdown", (ev) => {
-    if (!reachEnabled || ev.button !== 0 || !reachCb) return;
+    const pushing = !reachEnabled && moveEnabled;
+    if (!(reachEnabled || pushing) || !(ev.button === 0 || (pushing && ev.button === 2)) || !reachCb) return;
+    if (pushing && (moveDrag || movePending || viewHelperHit(viewHelper, canvas, ev))) return;
     rayAt(ev.clientX, ev.clientY);
-    const markHit = raycaster.intersectObjects(marks.children, false).find((row) => typeof row.object.userData.plant === "number");
+    const markHit = pushing ? undefined : raycaster.intersectObjects(marks.children, false).find((row) => typeof row.object.userData.plant === "number");
     if (markHit) {
       plantMarkCb?.(markHit.object.userData.plant as number);
       ev.preventDefault(); ev.stopImmediatePropagation();
@@ -1197,6 +1210,7 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     }
     const hit = raycaster.intersectObjects(group.children, false).find((row) => typeof row.object.userData.id === "string");
     if (!hit) return;
+    if (pushing && !pushed?.(hit.object.userData.id as string)) return;
     const point = hit.point.clone();
     const accepted = reachCb({ phase: "start", object: hit.object.userData.id as string, point: point.toArray() as [number, number, number] });
     if (accepted === false) return;
@@ -1404,5 +1418,6 @@ export function createPoseView(canvas: HTMLCanvasElement): PoseView {
     },
     onMove(cb) { moveCb = cb; },
     cancelMove() { finishMove(true); },
+    setPushed(cb) { pushed = cb; },
   };
 }

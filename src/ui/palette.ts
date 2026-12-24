@@ -755,6 +755,13 @@ export function runCommand(id: string) {
       document.querySelector<HTMLButtonElement>("#contextBarRestore")?.click();
       return;
     }
+    // Chosen on the Move card, which shows them for a part a joint holds: the command opens Move too.
+    case "pose-move-push":
+      void import("../app/pose.ts").then(({ runPoseMoveBy }) => runPoseMoveBy("push"));
+      return;
+    case "pose-move-place":
+      void import("../app/pose.ts").then(({ runPoseMoveBy }) => runPoseMoveBy("place"));
+      return;
     case "pose-plant":
       void import("../app/pose.ts").then(({ runPosePlant }) => runPosePlant());
       return;

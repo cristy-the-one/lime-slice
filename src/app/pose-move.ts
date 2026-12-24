@@ -2,7 +2,7 @@
  * Pose's Move: one part, free or in an assembly, in design space (model pose). The print layout stays.
  * A drag or a typed field is one undo step. Snap follows the other parts; Alt turns it off; Shift is 1 mm and 15°.
  */
-import { assemblyOf, samePose } from "../assembly.ts";
+import { assemblyOf, movedBy, samePose } from "../assembly.ts";
 import { setSettleOn, settleOn } from "../bed-rest-pref.ts";
 import { snapStep } from "../gizmo-math.ts";
 import { boundsOf } from "../mesh-place.ts";
@@ -37,6 +37,26 @@ export type MoveEvent =
   | { phase: "change"; kind: "turn"; axis: GrabAxis; degrees: number; shift: boolean }
   | { phase: "end" }
   | { phase: "cancel" };
+
+/**
+ * What a drag does to a part that a joint holds, itself or the part it is fixed on. "push": it goes where the joints let
+ * it, as in the hand, so a pushed crank turns its shaft. "place": it goes to another place, and its joint with it.
+ */
+export type MoveBy = "push" | "place";
+let moveBy: MoveBy = "push";
+export function setMoveBy(next: MoveBy): void {
+  moveBy = next;
+}
+/** The part whose joint holds `id`, or null when it stands still or is in no assembly. */
+function heldBy(id: string): string | null {
+  const assembly = assemblyOf(liveAssemblies(), id);
+  return (assembly && movedBy(assembly, id)?.object) ?? null;
+}
+/** Whether a drag of `id` with Move is a push, which Pose solves as a Reach. A root that turns on the plate is placed. */
+export function pushes(id: string): boolean {
+  const mover = moveBy === "push" ? heldBy(id) : null;
+  return mover !== null && assemblyOf(liveAssemblies(), mover)?.members.find((row) => row.object === mover)?.parent !== null;
+}
 
 const turns = new Map<string, Turn>();
 
@@ -322,6 +342,30 @@ export function appendMoveCard(panel: HTMLElement): void {
   const pose = modelPoseOf(obj);
   const fields = placeFields(pose, pivotOf(obj), shownTurnFor(obj.id, pose));
   const member = assemblyOf(liveAssemblies(), obj.id);
+  const mover = heldBy(obj.id);
+  if (mover) {
+    const how = document.createElement("div");
+    how.id = "poseMoveBy";
+    how.className = "modes";
+    how.setAttribute("role", "group");
+    how.setAttribute("aria-label", "A drag does");
+    const by = mover === obj.id ? "Its joint" : `${objectOf(mover)?.name ?? "The part under it"}'s joint`;
+    for (const [value, label, tip] of [
+      ["push", "Push", `A drag pushes the part. ${by} holds it, so it turns or slides as it would in the hand.`],
+      ["place", "Place", "A drag takes the part to another place, where its joint then is."],
+    ] as const) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn mode";
+      button.dataset.poseMoveBy = value;
+      button.dataset.poseAction = "move-by";
+      button.textContent = label;
+      button.dataset.tip = tip;
+      button.setAttribute("aria-pressed", String(moveBy === value));
+      how.append(button);
+    }
+    card.append(how);
+  }
   if (member) {
     const frame = obj.frame === "part" ? "part" : "model";
     const row = document.createElement("div");
@@ -335,7 +379,7 @@ export function appendMoveCard(panel: HTMLElement): void {
     ] as const) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "btn";
+      button.className = "btn mode";
       button.dataset.placeFrame = value;
       button.dataset.poseAction = "move-frame";
       button.textContent = label;
