@@ -524,3 +524,38 @@ console.log("pose animation: interpolation, holds, names, validation, slerp and 
   await assert.rejects(sampleAnimationSliced(spec, clashRig, poseOf, clashParts, { signal: abort.signal, onProgress: (frame) => { if (frame === 3) abort.abort(); } }), new RegExp(CANCELLED));
   console.log("sampleAnimation progress, slices and clone equality: ok");
 }
+
+// --- Parts that come in one by one (docs/plan-build-wins.md, W5): apart needs no joint and moves that member only; hide
+// takes a member out of the picture, the framing and the crossing check until show brings it back.
+{
+  const box = (at: number) => cube.map((v, i) => (i % 3 === 0 ? v + at : v));
+  const pair: Assembly = { id: "pair", name: "Pair", members: [
+    { object: "base", parent: null, offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: "lid", parent: "base", offset: [0, 0, 0], turn: [0, 0, 0] },
+    { object: "knob", parent: "lid", offset: [0, 0, 0], turn: [0, 0, 0] },
+  ] };
+  const pairParts: AnimationPart[] = [{ object: "base", name: "Base", positions: cube }, { object: "lid", name: "Lid", positions: box(100) }, { object: "knob", name: "Knob", positions: box(200) }];
+  const place = (r: ReturnType<typeof sampleAnimation>, k: number, id: string) => { assert.ok("frames" in r, JSON.stringify(r)); return [...r.frames[k]!.poses.get(id)!.t]; };
+  const come = sampleAnimation({ fps: 4, keys: [{ t: 0, hide: ["Lid", "Knob"] }, { t: 0.5, show: ["Lid"], apart: { Lid: [0, 0, 40] } }, { t: 1, apart: { Lid: [0, 0, 0] } }] }, pair, poseOf, pairParts);
+  assert.ok("frames" in come, JSON.stringify(come));
+  assert.deepEqual(come.frames.map((frame) => [...(frame.hidden ?? [])]), [["lid", "knob"], ["lid", "knob"], ["knob"], ["knob"], ["knob"]]);
+  assert.deepEqual([2, 3, 4].map((k) => place(come, k, "lid")), [[0, 0, 40], [0, 0, 20], [0, 0, 0]]);
+  assert.deepEqual(place(come, 2, "knob"), [0, 0, 0], "what sits on it stays where it is");
+  assert.equal(come.bounds!.max[0], Math.max(...cube.filter((_, i) => i % 3 === 0)) + 100, "a part that never shows does not widen the picture");
+  // A joint key beside it works as ever, and a first apart key later than 0 starts from home.
+  const both = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Finger: 0 } }, { t: 1, set: { Finger: 40 }, apart: { "Finger-2": [8, 0, 0] } }] }, rig, poseOf, parts);
+  const alone = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Finger: 0 } }, { t: 1, set: { Finger: 40 } }] }, rig, poseOf, parts);
+  for (let k = 0; k < 5; k++) assert.deepEqual(place(both, k, "tip"), place(alone, k, "tip").map((v, i) => (i === 0 ? v + 2 * k : v)));
+  // Two parts in one place cross; hidden, or apart, they do not.
+  const same: AnimationPart[] = [{ object: "base", name: "Base", positions: cube }, { object: "lid", name: "Lid", positions: cube }, { object: "knob", name: "Knob", positions: box(200) }];
+  const crossings = (keys: PoseAnimation["keys"]) => { const r = sampleAnimation({ fps: 4, keys }, { ...pair, members: pair.members.map((row) => (row.object === "lid" ? { ...row, offset: [1, 1, 1] } : row)) }, poseOf, same); assert.ok("frames" in r, JSON.stringify(r)); return r.warnings.length; };
+  assert.equal(crossings([{ t: 0 }, { t: 1 }]), 1);
+  assert.equal(crossings([{ t: 0, hide: ["Lid"] }, { t: 1 }]), 0);
+  assert.equal(crossings([{ t: 0, apart: { Lid: [0, 0, 500] } }, { t: 1 }]), 0);
+  // Refused: a name nobody has, a move that is not three numbers, lists that are none.
+  for (const [key, says] of [[{ apart: { Nobody: [0, 0, 1] } }, "No member matches Nobody."], [{ apart: { Lid: [0, 1] } }, "Lid: apart takes three finite numbers, in mm."], [{ hide: ["Nobody"] }, "No member matches Nobody."], [{ show: "Lid" }, "hide and show are lists of member names."], [{ apart: ["Lid"] }, "apart maps member names to three numbers, in mm."]] as const) {
+    const r = sampleAnimation({ fps: 4, keys: [{ t: 0, ...(key as object) }] }, pair, poseOf, pairParts);
+    assert.ok("issues" in r && r.issues[0]!.reason === says, JSON.stringify(r));
+  }
+  console.log("apart, hide and show: ok");
+}

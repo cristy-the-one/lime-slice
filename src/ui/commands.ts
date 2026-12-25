@@ -264,6 +264,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "pose-collisions", label: "Collisions", group: "Pose", when: ["pose"], target: "[data-pose-collisions]", layouts: ["desktop"], keywords: "assembly check review interference overlap measure" },
   { id: "pose-fit", label: "Meant to be tight", group: "Pose", when: ["pose"], target: "[data-pose-fit]", layouts: ["desktop"], keywords: "assembly fit pressed press glued glue threaded thread snapped snap collision ignore interference overlap" },
   { id: "pose-can-assemble", label: "Can it go together?", group: "Pose", when: ["pose"], target: "[data-pose-together]", layouts: ["desktop"], keywords: "assembly assemble build order fit take apart disassemble locked check" },
+  { id: "pose-build-steps", label: "Build steps", group: "Pose", when: ["pose"], target: "[data-pose-build]", layouts: ["desktop"], keywords: "assembly assemble instructions manual order put together parts list exploded" },
   { id: "ungroup-assembly", label: "Ungroup assembly", group: "Pose", keywords: "ungroup detach assembly pose" },
   { id: "edit-in-pose", label: "Edit in Pose", group: "Pose", keywords: "assembly pose link joints" },
   { id: "pose-animation-play", label: "Play", group: "Pose", target: '[data-pose-action="animation-play"]', keywords: "animation pause" },

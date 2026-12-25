@@ -11,8 +11,13 @@
  *
  * The columns see the whole way but only every `pixel` mm across. So each pull is run once more through the crossing
  * check that Pose and the animations use, at places along the way; a pair it finds crossing blocks that pull.
+ *
+ * Of what can leave, a part that leaves the rest hanging together goes first, so that turned round nothing is put in the
+ * air: the post before the ring on it. The first part is what the others stand on. It never leaves: where only it could,
+ * the others leave it the other way, which is the same pull.
  */
 import { interference, MESH_TOLERANCE_MM, treeOf } from "./interference.ts";
+import { meshDistanceWithin } from "./contact.ts";
 import { applyPose, inversePose, posedBounds, thenPose, turnDir, type Affine } from "./model-space.ts";
 
 export type Dir = [number, number, number];
@@ -59,6 +64,8 @@ export interface ApartAnswer {
   locked: ApartLock[];
   /** Pairs that cross where they stand and are not said to be meant so: a press fit, a thread, a mistake. The crossing check of a pull leaves them out, so one can hide a locked part. */
   tight: [string, string][];
+  /** Pairs that touch where they stand, tight ones and fits among them. */
+  touching: [string, string][];
 }
 
 export interface ApartOptions {
@@ -68,6 +75,8 @@ export interface ApartOptions {
    * pulled sideways through its wall.
    */
   fits?: readonly (readonly [string, string])[];
+  /** What each part is alike with, by its id (`buildParts` in build-steps.ts): of what can leave as well, like parts go one after another. */
+  alike?: ReadonlyMap<string, string>;
 }
 
 /** Solid this deep over another part's is contact: meshes, clearances and a thread's bite. */
@@ -287,6 +296,13 @@ class Bench {
     return { line, back: false };
   }
 
+  /** Whether two parts touch, or nearly: within what a clearance leaves. */
+  touches(i: number, j: number): boolean {
+    const a = this.placed[i]!, b = this.placed[j]!;
+    if ([0, 1, 2].some((k) => a.min[k]! > b.max[k]! + NEAR_MM || b.min[k]! > a.max[k]! + NEAR_MM)) return false;
+    return meshDistanceWithin(a.part, b.part, NEAR_MM, NEAR_MM) !== null;
+  }
+
   /** How far part `i` goes along `d`, by the boxes, until it is past part `j`: 0 when it never meets it. */
   past(i: number, j: number, d: Dir): number {
     const a = this.placed[i]!, b = this.placed[j]!;
@@ -431,7 +447,7 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
   const bench = new Bench(parts);
   const { placed, tight } = bench;
   const of = placed.length, idOf = (i: number) => placed[i]!.id;
-  if (of < 2) return { steps, locked, tight: [] };
+  if (of < 2) return { steps, locked, tight: [], touching: [] };
 
   // --- Pairs that cross where they stand.
   const place = new Map(placed.map((row, i) => [row.id, i]));
@@ -441,10 +457,29 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
     tight.add(bench.pair(i, j));
     bench.fitted.add(bench.pair(i, j));
   }
+  /** Each part's neighbours: what it touches, or is meant to be tight with. */
+  const beside: Set<number>[] = placed.map(() => new Set());
   for (let i = 0; i < of; i += 1) {
-    for (let j = i + 1; j < of; j += 1) if (!tight.has(bench.pair(i, j)) && bench.crossing(i, j, [0, 0, 0], 0, false)) tight.add(bench.pair(i, j));
+    for (let j = i + 1; j < of; j += 1) {
+      if (!tight.has(bench.pair(i, j)) && bench.crossing(i, j, [0, 0, 0], 0, false)) tight.add(bench.pair(i, j));
+      if (!tight.has(bench.pair(i, j)) && !bench.touches(i, j)) continue;
+      beside[i]!.add(j);
+      beside[j]!.add(i);
+    }
     yield { out: 0, of };
   }
+  /** In how many heaps `set` stands, each hanging together. */
+  const heaps = (set: readonly number[]): number => {
+    const todo = new Set(set);
+    let count = 0;
+    for (const first of set) {
+      if (!todo.delete(first)) continue;
+      count += 1;
+      const near = [first];
+      while (near.length) for (const j of beside[near.pop()!]!) if (todo.delete(j)) near.push(j);
+    }
+    return count;
+  };
 
   const { base } = bench;
 
@@ -492,16 +527,35 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
     const left = new Set(sets.pop()!);
     /** Each part's own ways out, from its contacts with what is left. */
     const own = new Map<number, Way[]>();
+    /** What the part that left last is alike with, and the way it went. */
+    let last: { alike: string; way: Dir } | null = null;
     while (left.size > 1) {
-      type Pull = { set: number[]; way: Way; far: number };
+      type Pull = { set: number[]; way: Way; far: number; effort: number; heaps: number; other: number };
       let best: Pull | null = null;
+      const whole = [...left];
+      const together = heaps(whole);
+      /** How many more heaps there are once `set` has left: what hung on it alone, and what of it hung on the rest alone. */
+      const loose = (set: readonly number[], rest: readonly number[]): number => {
+        const count = () => Math.max(0, heaps(rest) - together) + heaps(set) - 1;
+        if (set.length > 1) return count();
+        let known = without.get(set[0]!);
+        if (known === undefined) without.set(set[0]!, (known = count()));
+        return known;
+      };
+      const without = new Map<number, number>();
       const better = (way: Way, i: number, most: number) => {
         const set = group(way, i, left, Math.min(best?.set.length ?? Infinity, most));
         if (!set) return;
-        const far = travel(set, [...left].filter((j) => !set.includes(j)), wayOf(way));
-        // The first part is what the others stand on: it leaves only when nothing else can.
-        const than = best && (set.length - best.set.length || Number(set.includes(0)) - Number(best.set.includes(0)) || (Math.abs(far - best.far) < 1e-6 ? 0 : far - best.far));
-        if (than === null || than < 0) best = { set, way, far };
+        const rest = whole.filter((j) => !set.includes(j));
+        const far = travel(set, rest, wayOf(way));
+        if (best && (set.length > best.set.length || (set.length === best.set.length && set.includes(0) && !best.set.includes(0)))) return;
+        const apart = loose(set, rest);
+        const d = wayOf(way);
+        const other = !last || set.length > 1 || options.alike?.get(idOf(set[0]!)) !== last.alike ? 2 : dot(d, last.way) > SAME ? 0 : 1;
+        // A part is easily put on from above, less so from below.
+        const effort = far * (d[2] > 0.9 ? 0.5 : d[2] < -0.9 ? 2 : 1);
+        const than = best && (set.length - best.set.length || Number(set.includes(0)) - Number(best.set.includes(0)) || apart - best.heaps || other - best.other || (Math.abs(effort - best.effort) < 1e-6 ? 0 : effort - best.effort));
+        if (than === null || than < 0) best = { set, way, far, effort, heaps: apart, other };
       };
       const ownWays = (i: number) => {
         let ways = own.get(i);
@@ -509,17 +563,20 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
         return ways;
       };
       // One part along an axis; else one part along a way of its own; else the smallest group, half of what is left at most.
-      // Of those the one with the shortest way, so what is on the outside goes first.
-      for (const i of left) for (const way of base) better(way, i, 1);
+      // Of those the one that leaves the rest hanging together, then one like the last, then the one with the least effort,
+      // so what is on the outside goes first.
+      // Of those that leave as well, the last in the list goes first: turned round, screw 1 comes before screw 2.
+      whole.reverse();
+      for (const i of whole) for (const way of base) better(way, i, 1);
       if (!best) {
-        for (const i of left) {
+        for (const i of whole) {
           for (const way of ownWays(i)) better(way, i, 1);
           yield { out, of };
         }
       }
       if (!best) {
         const most = Math.floor(left.size / 2);
-        for (const i of left) {
+        for (const i of whole) {
           for (const way of [...base, ...ownWays(i)]) better(way, i, most);
           yield { out, of };
         }
@@ -528,24 +585,28 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
         locked.push({ parts: [...left].map(idOf), holds: holdsIn([...left]) });
         break;
       }
-      const { set, way, far }: Pull = best;
-      const rest = [...left].filter((j) => !set.includes(j));
-      const hit = caught(set, rest, wayOf(way), far);
+      const { set: found, way: along, far }: Pull = best;
+      const others = [...left].filter((j) => !found.includes(j));
+      const hit = caught(found, others, wayOf(along), far);
       yield { out, of };
       if (hit) {
-        bench.hold(way, hit[0], hit[1]);
+        bench.hold(along, hit[0], hit[1]);
         continue;
       }
+      // The first part stays: the others leave it the other way.
+      const [set, rest, way] = found.includes(0) ? [others, found, { line: along.line, back: !along.back }] : [found, others, along];
       for (const i of set) left.delete(i);
       // A part that lost a neighbour may have a way it did not have.
       for (const i of [...own.keys()]) if (!left.has(i) || set.some((j) => bench.past(i, j, [0, 0, 0]) > 0)) own.delete(i);
       steps.push({ parts: set.map(idOf), rest: rest.map(idOf), direction: wayOf(way), travelMm: far });
+      const alike = set.length === 1 ? options.alike?.get(idOf(set[0]!)) : undefined;
+      last = alike === undefined ? null : { alike, way: wayOf(way) };
       if (set.length > 1) sets.push(set);
       else out += 1;
     }
     if (left.size === 1) out += 1;
   }
-  return { steps, locked, tight: [...tight].filter((key) => !bench.fitted.has(key)).map((key): [string, string] => [idOf(Math.floor(key / of)), idOf(key % of)]) };
+  return { steps, locked, tight: [...tight].filter((key) => !bench.fitted.has(key)).map((key): [string, string] => [idOf(Math.floor(key / of)), idOf(key % of)]), touching: beside.flatMap((near, i) => [...near].filter((j) => j > i).map((j): [string, string] => [idOf(i), idOf(j)])) };
 }
 
 /** `takeApartSteps` run through. */

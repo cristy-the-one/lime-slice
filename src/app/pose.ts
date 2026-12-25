@@ -33,6 +33,8 @@ import { assembledParts, liveAssemblies, setSpringSolver, syncAssemblyView, take
 import { heldField, putBack, watchTyping } from "./panel-hold.ts";
 import { createCollisionReview } from "./pose-collision-review.ts";
 import { createTogetherCheck } from "./pose-together.ts";
+import { createBuildSteps, stepCaption, type Build } from "./pose-build.ts";
+import type { BuildStep } from "../build-steps.ts";
 import { posePartsList, showSelectedPart } from "./pose-parts.ts";
 import * as springSolver from "./spring-solver.ts";
 import { springCtx, springOf } from "./spring-solver.ts";
@@ -271,6 +273,38 @@ export function runPoseSeatBearing(): void {
   message = "";
   renderPanel();
 }
+/** An assembly's parts for a movement the window makes itself: their meshes where they stand on their own zero. */
+function playedParts(assembly: Assembly): AnimationPart[] {
+  return assembly.members.flatMap((member) => {
+    const part = state.plate.objects.find((item) => item.id === member.object);
+    if (!part) return [];
+    const seat = meshSeat(part.bytes) ?? 0;
+    const positions = part.sourcePos.slice();
+    if (seat) for (let i = 2; i < positions.length; i += 3) positions[i] += seat;
+    return [{ object: part.id, name: part.name, positions, spring: springOf(part.id), bearing: bearingOf(part.id) }];
+  });
+}
+/** Plays an assembly's build steps, or says why it cannot. */
+async function playBuild(live: Assembly, steps: BuildStep[], sizeMm: number): Promise<string | null> {
+  const [{ sampleAnimation }, { buildAnimation }] = await Promise.all([import("../pose-anim.ts"), import("../build-steps.ts")]);
+  if (state.stage !== "pose") return null;
+  stopAnimation();
+  const original = structuredClone(live), poses = new Map(original.members.map((member) => [member.object, poseOf(member.object)]));
+  const parts = playedParts(original), names = new Map(parts.map((part) => [part.object, part.name]));
+  const show = buildAnimation(steps, memberNamesOf(original.members, (id) => names.get(id)), sizeMm), spec = show.animation;
+  // The check has already pushed every part along its way with the crossing check on.
+  const result = sampleAnimation(spec, original, (id) => poses.get(id), parts, { interference: false });
+  if ("issues" in result) return `The build steps cannot be shown: ${result.issues.map((issue) => issue.reason).join("; ")}`;
+  animation = {
+    result, spec, original, poses, parts, clock: new PosePlayback(result.frames.length, result.fps, false), assembly: original.id,
+    plugin: { sha: "", text: "", name: "build-steps", source: "", api: RECIPE_API.join("."), params: {} }, build: { steps, show },
+  };
+  message = "";
+  animation.clock.play(performance.now());
+  animationDrawn = -1;
+  animationTick();
+  return null;
+}
 /** Palette command `pose-spin`: spins the selected hinge (or seated bearing's shaft) at `spinRpm` via PosePlayback. */
 export async function runPoseSpin(rpmOverride?: number): Promise<void> {
   if (state.stage !== "pose") return;
@@ -284,14 +318,7 @@ export async function runPoseSpin(rpmOverride?: number): Promise<void> {
   stopAnimation();
   const snapshot = structuredClone(target.assembly);
   const poses = new Map(snapshot.members.map((member) => [member.object, poseOf(member.object)]));
-  const parts: AnimationPart[] = snapshot.members.flatMap((member) => {
-    const part = state.plate.objects.find((item) => item.id === member.object);
-    if (!part) return [];
-    const seat = meshSeat(part.bytes) ?? 0;
-    const positions = part.sourcePos.slice();
-    if (seat) for (let i = 2; i < positions.length; i += 3) positions[i] += seat;
-    return [{ object: part.id, name: part.name, positions, spring: springOf(part.id), bearing: bearingOf(part.id) }];
-  });
+  const parts = playedParts(snapshot);
   const spec = buildSpinAnimation(snapshot, target.member, rpm, parts);
   if ("reason" in spec) { message = spec.reason; renderPanel(); return; }
   const { sampleAnimation } = await import("../pose-anim.ts");
@@ -432,6 +459,7 @@ let plantArmed = false;
 const collisions = createCollisionReview(syncPose, (parts) => view?.outlineParts(parts), setFit);
 setFitReason(() => (animation ? "Stop the animation to check the assembled pose." : collisions.fitReason()));
 const together = createTogetherCheck(() => { if (state.stage === "pose") renderPanel(); }, (parts) => view?.outlineParts(parts));
+const buildRow = createBuildSteps({ together, redraw: () => { if (state.stage === "pose") renderPanel(); }, play: playBuild, stop: () => { stopAnimation(); message = ""; syncPose(); } });
 let pickSerial = 0;
 let animationFiles: PluginFileInfo[] = [];
 let animationChoice = "";
@@ -446,7 +474,7 @@ let animationRun = 0;
 const animationMembers = new Map<string, Record<string, string>>();
 /** The code the plugin library holds, by hash: an animation played from other code can be kept there. */
 let libraryShas = new Set<string>();
-export interface PoseAnimationState { result: AnimationResult; spec: PoseAnimation; camera?: unknown; original: Assembly; poses: Map<string, Affine | undefined>; parts: AnimationPart[]; clock: PosePlayback; assembly: string; plugin: { sha: string; text: string; name: string; source: string; api: string; params: Record<string, unknown> }; swatches?: Map<string, string>; background?: string | undefined; used?: string[]; colourOnly?: string[]; motion?: true; spin?: { member: string; rpm: number; turnsWith: string[]; periods: ReadonlyMap<string, number> } }
+export interface PoseAnimationState { result: AnimationResult; spec: PoseAnimation; camera?: unknown; original: Assembly; poses: Map<string, Affine | undefined>; parts: AnimationPart[]; clock: PosePlayback; assembly: string; plugin: { sha: string; text: string; name: string; source: string; api: string; params: Record<string, unknown> }; swatches?: Map<string, string>; background?: string | undefined; used?: string[]; colourOnly?: string[]; motion?: true; spin?: { member: string; rpm: number; turnsWith: string[]; periods: ReadonlyMap<string, number> }; /** Build steps: what plays, and the frame a single step stops at. */ build?: Build & { until?: number } }
 let animation: PoseAnimationState | null = null;
 /** "Until contact" (docs/plan-contact-poses.md): the solve running, and what the last one said, for the part it ran on. */
 let contactBusy = false;
@@ -481,6 +509,7 @@ let progressRequest = 0;
 let controls: ReturnType<typeof transport> | null = null;
 function togglePlayback(): void {
   if (!animation) return;
+  delete animation.build?.until;
   if (animation.clock.playing) {
     animation.clock.pause(performance.now());
     stopTicking();
@@ -493,9 +522,22 @@ function togglePlayback(): void {
 }
 function seekPlayback(index: number): void {
   if (!animation) return;
+  delete animation.build?.until;
   stopTicking();
   animationDrawn = animation.clock.seek(index);
   syncPose();
+}
+/** Plays one build step and stands still when its parts do. */
+function playStep(index: number): void {
+  const build = animation?.build, time = build?.show.times[index];
+  if (!animation || !time) return;
+  const at = (seconds: number) => Math.round(seconds * animation!.result.fps);
+  stopTicking();
+  animation.clock.seek(at(time.from));
+  animation.clock.play(performance.now());
+  build.until = at(time.to);
+  animationDrawn = -1;
+  animationTick();
 }
 function stopAnimation(): void {
   controls?.remove();
@@ -518,7 +560,12 @@ let animationDrawn = -1;
 let animationCycles = -1;
 function animationTick(): void {
   if (!animation || state.stage !== "pose") { stopAnimation(); return; }
-  const frame = animation.clock.frame(performance.now());
+  let frame = animation.clock.frame(performance.now());
+  const until = animation.build?.until;
+  if (until !== undefined && frame >= until) {
+    delete animation.build!.until;
+    frame = animation.clock.seek(until);
+  }
   const cycles = animation.clock.cycles;
   // The display refreshes more often than the animation steps: a tick inside the same frame has nothing to draw.
   if (frame !== animationDrawn || cycles !== animationCycles || !animation.clock.playing) {
@@ -1494,7 +1541,7 @@ export function syncPose(): void {
   // Drawing only: a part with a solid and no normals yet asks for them once, when the app is idle.
   warmShadingLater();
   const keep = new Set<Float32Array>(springState.keep);
-  const shown = frame && sceneShift ? placed.parts.map((part) => {
+  const shown = frame && sceneShift ? placed.parts.filter((part) => !frame.hidden?.has(part.id)).map((part) => {
     const pose = frame.poses.get(part.id), object = state.plate.objects.find((item) => item.id === part.id);
     if (!pose || !object) return part;
     // A frame keeps only each spring's length; its mesh is made here, as it is drawn, through the byte-capped cache.
@@ -1628,7 +1675,7 @@ function drawProgress(): void {
 /** What the palette's animation commands can do. Published even when the panel is not on screen. */
 function publishAnimationFacts(): void {
   const file = animationFiles.find((item) => item.plugin === animationChoice);
-  const ready = !!animation && !animation.motion;
+  const ready = !!animation && !animation.motion && !animation.build;
   setAnimationFacts({
     plugins: animationFiles.length > 0,
     assembly: !!selected() && !!file,
@@ -1654,7 +1701,7 @@ function renderPanel(): void {
     controls?.remove();
     controls = transport(animation.clock, !!animation.motion, togglePlayback, seekPlayback, () => {
       stopAnimation(); message = ""; syncPose();
-    });
+    }, animation.build && stepCaption(animation.build, playStep));
   }
   if (animation) controls?.update(animation.clock.frame(performance.now()));
   publishAnimationFacts();
@@ -1684,7 +1731,10 @@ function fillPanel(panel: HTMLElement): void {
   if (tool === "reach") plantSection(panel);
   if (assemblies.some((assembly) => assembly.members.length > 1)) {
     collisions.controls(panel, !!animation);
-    together.controls(panel, !!animation, assemblies, () => currentSpringOverrides(assemblies).overrides);
+    const overrides = () => currentSpringOverrides(assemblies).overrides;
+    together.controls(panel, !!animation, assemblies, overrides);
+    const linked = assemblies.filter((assembly) => assembly.members.length > 1), picked = selected()?.assembly.id;
+    buildRow.controls(panel, animation?.build ? "steps" : animation ? "animation" : null, linked.find((assembly) => assembly.id === (animation?.assembly ?? picked)) ?? linked[0]!, assemblies, overrides);
   }
   // The pose is what an export writes: STEP AP242 assembly, glTF, 3MF, STL, OBJ, or Pose sheet.
   if (assemblies.length) {
@@ -1730,7 +1780,7 @@ function fillPanel(panel: HTMLElement): void {
     if (preparing) progressBlock(panel);
     const actions = document.createElement("div"); actions.className = "pose-buttons"; if (!preparing) panel.append(actions);
     if (!preparing && !animation) button(actions, "Play", "animation-play");
-    if (animation && !preparing && !animation.motion && !animation.spin) {
+    if (animation && !preparing && !animation.motion && !animation.spin && !animation.build) {
       button(actions, "Keep this frame", "animation-keep"); button(actions, "Save animation…", "animation-save");
       const exportFrame = button(actions, "Export…", "pose-export");
       exportFrame.dataset.assembly = animation.assembly;

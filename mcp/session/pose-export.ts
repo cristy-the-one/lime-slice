@@ -30,6 +30,7 @@ import {
   type PoseExportConfig,
   type PoseExportFormat,
   type SpringExportRow,
+  withoutHidden,
 } from "../../src/pose-export.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
 import { bearingParamsOfTree, solveBearings } from "../../src/pose-bearings.ts";
@@ -243,7 +244,7 @@ export async function writePoseAssembly(
     }
     const idx = Math.min(sampled.frames.length - 1, Math.max(0, Math.round(rawFrame.t * sampled.fps)));
     const picked = sampled.frames[idx]!;
-    exportAssembly = picked.assembly;
+    exportAssembly = withoutHidden(picked.assembly, picked.hidden);
     poseMap = picked.poses;
     colorMap = picked.colors;
     frameBearings = picked.bearings;

@@ -31,8 +31,10 @@ export function memberNamesOf(members: readonly { object: string }[], nameOf: (o
   return names;
 }
 
-/** The members a name or pattern matches, in rig order. */
+/** The members a name or pattern matches, in rig order. A name comes before a pattern, so "Left|Right" can be a part's name. */
 export function membersMatching<T extends Named>(rig: readonly T[], pattern: string): T[] {
+  const named = rig.find((row) => row.name === pattern);
+  if (named) return [named];
   const match = nameMatcher(pattern);
   return rig.filter((row) => match(row.name));
 }

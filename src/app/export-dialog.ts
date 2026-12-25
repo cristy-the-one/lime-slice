@@ -43,6 +43,7 @@ import {
   type PoseExportConfig,
   type PoseExportFormat,
   type SpringExportRow,
+  withoutHidden,
 } from "../pose-export.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { liveAssemblies } from "./assemblies.ts";
@@ -501,7 +502,7 @@ export function showExport(preset: ExportPreset = {}): void {
               ? spinBearingAnglesAt(matched.anim.result, matched.frameIndex, matched.anim.clock.cycles, bearingOf, matched.anim.spin.periods)
               : frame.bearings;
           }
-          exportAssembly = frame ? frame.assembly : asm;
+          exportAssembly = frame ? withoutHidden(frame.assembly, frame.hidden) : asm;
           const memberIndex = new Map(exportAssembly.members.map((member, index) => [member.object, index] as const));
           for (const member of exportAssembly.members) {
             const obj = byId.get(member.object);

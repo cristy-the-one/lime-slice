@@ -4,6 +4,7 @@
  * in.
  */
 import { assemblyOf } from "../../src/assembly.ts";
+import { alikeOf, buildParts } from "../../src/build-steps.ts";
 import { fitPairs } from "../../src/fits.ts";
 import { takeApartSteps, type ApartAnswer, type Dir } from "../../src/take-apart.ts";
 import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, tightSentence } from "../../src/take-apart-words.ts";
@@ -29,7 +30,8 @@ export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Recor
   const nameOf = (id: string) => names.get(id) ?? id;
   const fits = fitPairs(assembly, new Set(names.keys()));
   const signal = s.callContext.getStore()?.signal;
-  const run = takeApartSteps(members.map(({ part, positions, pose }) => ({ id: part.id, positions, pose })), { fits });
+  const parts = members.map(({ part, positions, pose }) => ({ id: part.id, name: nameOf(part.id), positions, pose }));
+  const run = takeApartSteps(parts, { fits, alike: alikeOf(buildParts(parts)) });
   let answer: ApartAnswer;
   for (let last = Date.now(); ; ) {
     const next = run.next();

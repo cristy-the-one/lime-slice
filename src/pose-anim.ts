@@ -13,11 +13,17 @@ import { solveBearings, type BearingUnwrapState } from "./pose-bearings.ts";
 import type { BearingParams } from "./model-bearing.ts";
 import type { SpringParams } from "./model-spring.ts";
 import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
-import { memberNamesOf, nameMatcher } from "./anim-members.ts";
+import { memberNamesOf, membersMatching } from "./anim-members.ts";
 
 export type Quaternion = [number, number, number, number];
 export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: number } | { rotation: Quaternion } | { reach: { at: Vec3; to: Vec3; from?: string } };
-export interface PoseKey { t: number; line?: number; ease?: "linear" | "inOut"; hold?: number; set?: Record<string, Aim>; rest?: boolean; colors?: Record<string, string> }
+/**
+ * `apart` and `hide`/`show` move no joint and need none (docs/plan-build-wins.md, W5: parts that come in one by one).
+ * `apart` is how far a member stands from where its joints put it, mm along model space's axes: that member only, not
+ * what sits on it. It runs from key to key as an angle does. `hide` takes members out of the picture at the key's time,
+ * and out of the crossing check, until `show` brings them back.
+ */
+export interface PoseKey { t: number; line?: number; ease?: "linear" | "inOut"; hold?: number; set?: Record<string, Aim>; rest?: boolean; colors?: Record<string, string>; apart?: Record<string, Vec3>; hide?: string[]; show?: string[] }
 export interface PoseAnimation { fps: number; keys: PoseKey[]; colors?: Record<string, string>; background?: string }
 /** A background as a script, a tool call or the save dialog gives it. */
 export const BACKGROUND_REFUSAL = "A background is a colour written #rrggbb, such as #e07040.";
@@ -41,7 +47,7 @@ export interface FrameSpring { length: number; force: number; solidHeight: numbe
 export interface FrameBearing { seatId: string; innerAngleDeg: number; cageAngleDeg: number; ballSpinDeg: number }
 /** Bytes of spring triangles the sampler's crossing check keeps while it runs (docs/plan-spring.md §4). */
 export const SAMPLER_SPRING_BYTES = 16 * 1024 * 1024;
-export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; springs?: Map<string, FrameSpring>; bearings?: Map<string, FrameBearing> }
+export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; springs?: Map<string, FrameSpring>; bearings?: Map<string, FrameBearing>; /** Members that are not there on this frame (`PoseKey.hide`). */ hidden?: ReadonlySet<string> }
 export interface AnimationSpringSummary { object: string; name: string; shortestMm: number; shortestFrame: number; minLength: number; solidHeight: number; stopMm: number; freeLength: number }
 /**
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
@@ -49,7 +55,7 @@ export interface AnimationSpringSummary { object: string; name: string; shortest
  * (`src/fits.ts`) it left out without being told.
  */
 export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string }; fitsLeftOut?: number; springs?: AnimationSpringSummary[] }
-type Value = { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
+type Value = { kind: "apart"; by: Vec3 } | { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const finiteVec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n));
@@ -80,8 +86,7 @@ export function animationRig(assembly: Assembly, parts: readonly AnimationPart[]
 
 /** A glob union; names with no matching member are not silently ignored. */
 export function rigGroup(rig: readonly RigMember[], pattern: string): RigMember[] {
-  const match = nameMatcher(pattern);
-  return rig.filter((row) => match(row.name));
+  return membersMatching(rig, pattern);
 }
 
 /**
@@ -170,6 +175,7 @@ function atTime(points: Point[], time: number, activeTime: (time: number) => num
   let f = Math.max(0, Math.min(1, (activeTime(time) - from) / (to - from)));
   if (after.ease === "inOut") f = f * f * (3 - 2 * f);
   if (after.value.kind === "reach" && before.value.kind !== "reach") return { ...after.value, blend: f, segment: after.key };
+  if (before.value.kind === "apart" && after.value.kind === "apart") return { kind: "apart", by: pointLerp(before.value.by, after.value.by, f) };
   if (before.value.kind === "angle" && after.value.kind === "angle") return { kind: "angle", value: lerp(before.value.value, after.value.value, f) };
   if (before.value.kind === "travel" && after.value.kind === "travel") return { kind: "travel", value: lerp(before.value.value, after.value.value, f) };
   if (before.value.kind === "rotation" && after.value.kind === "rotation") return { kind: "rotation", value: slerp(before.value.value, after.value.value, f) };
@@ -226,7 +232,7 @@ export function frameTiming(sampled: { frames: { time: number }[]; keys: { t: nu
  * otherwise hold its start pose for two frames at every pass, a visible stutter. A one-frame animation never ends where
  * it starts in this sense.
  */
-export function endsWhereItStarts(frames: readonly Pick<AnimationFrame, "poses" | "colors">[]): boolean {
+export function endsWhereItStarts(frames: readonly Pick<AnimationFrame, "poses" | "colors" | "hidden">[]): boolean {
   if (frames.length < 2) return false;
   const first = frames[0]!, last = frames[frames.length - 1]!;
   if (first.poses.size !== last.poses.size || first.colors.size !== last.colors.size) return false;
@@ -235,7 +241,7 @@ export function endsWhereItStarts(frames: readonly Pick<AnimationFrame, "poses" 
     if (!b || !a.m.every((v, k) => Math.abs(v - b.m[k]!) <= 1e-9) || !a.t.every((v, k) => Math.abs(v - b.t[k]!) <= 1e-6)) return false;
   }
   for (const [id, color] of first.colors) if (last.colors.get(id) !== color) return false;
-  return true;
+  return (first.hidden?.size ?? 0) === (last.hidden?.size ?? 0) && [...(first.hidden ?? [])].every((id) => last.hidden?.has(id));
 }
 
 /** How far sampling has come: `frame` frames of `count` are ready. */
@@ -308,6 +314,8 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const members = new Map(original.members.map((member) => [member.object, member]));
   const keyed = new Map<string, Map<number, Point>>();
   const colorEvents: { time: number; id: string; color: string }[] = [];
+  const apartKeys = new Map<string, Map<number, Point>>();
+  const hideEvents: { time: number; id: string; hidden: boolean }[] = [];
   const colorKeys = new Set<string>();
   const addColors = (raw: Record<string, string>, time: number, line?: number) => {
     for (const [pattern, color] of Object.entries(raw)) {
@@ -372,6 +380,26 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     if (key.colors !== undefined) {
       if (record(key.colors)) addColors(key.colors as Record<string, string>, key.t, key.line);
       else issue("Key colours must map member names to colours.");
+    }
+    if (key.apart !== undefined && !record(key.apart)) issue("apart maps member names to three numbers, in mm.");
+    else for (const [pattern, by] of Object.entries(key.apart ?? {})) {
+      const matched = rigGroup(rig, pattern);
+      if (!matched.length) { issue(`No member matches ${pattern}.`); continue; }
+      if (!finiteVec(by)) { issue(`${pattern}: apart takes three finite numbers, in mm.`); continue; }
+      for (const row of matched) {
+        const track = apartKeys.get(row.object) ?? new Map<number, Point>();
+        track.set(key.t, { time: key.t, until: key.t + (key.hold ?? 0), ease: key.ease ?? "linear", value: { kind: "apart", by: [...by] as Vec3 }, key: index });
+        apartKeys.set(row.object, track);
+      }
+    }
+    for (const [list, hidden] of [[key.show, false], [key.hide, true]] as const) {
+      if (list === undefined) continue;
+      if (!Array.isArray(list) || !list.every((name) => typeof name === "string")) { issue("hide and show are lists of member names."); continue; }
+      for (const pattern of list) {
+        const matched = rigGroup(rig, pattern);
+        if (!matched.length) issue(`No member matches ${pattern}.`);
+        for (const row of matched) hideEvents.push({ time: key.t, id: row.object, hidden });
+      }
     }
     if (key.set !== undefined && !record(key.set)) { issue("A key's poses must map member names to aims."); return; }
     const explicit = Object.entries(key.set ?? {});
@@ -473,9 +501,19 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   // Every keyed body is driven on its own: a clutch whose driven side holds one slips (docs/plan-coupling-kinds.md).
   const separate = new Set(tracked);
   let assembly = structuredClone(original), bounds: Bounds | null = null;
+  let lastPoses: Map<string, Affine> | undefined;
   const reachStarts = new Map<string, Vec3>();
   const frames: AnimationFrame[] = [];
   colorEvents.sort((a, b) => a.time - b.time);
+  hideEvents.sort((a, b) => a.time - b.time);
+  const apartTracks = new Map<string, Point[]>();
+  for (const [id, byTime] of apartKeys) {
+    const points = [...byTime.values()].sort((a, b) => a.time - b.time);
+    if (points[0]!.time > 0) points.unshift({ time: 0, until: 0, ease: "linear", value: { kind: "apart", by: [0, 0, 0] }, key: -1 });
+    apartTracks.set(id, points);
+  }
+  let hidden: ReadonlySet<string> = new Set<string>();
+  let hideIndex = 0;
   const colors = new Map<string, string>();
   let colorIndex = 0;
   const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: partBox(part.positions) }] : []; });
@@ -511,6 +549,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     for (const [id, points] of tracks) {
       const value = atTime(points, time, activeTime), member = assembly.members.find((row) => row.object === id)!;
       if (value.kind === "reach") { reaches.push({ id, value }); continue; }
+      if (value.kind === "apart") continue;
       locked.add(id);
       if (value.kind === "travel") {
         const current = member.joint?.kind === "slide" ? member.joint.travel ?? 0 : 0;
@@ -709,7 +748,18 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         }
       }
     }
-    const poses = solveAssembly(assembly, poseOf).poses;
+    // Nothing turned since the last frame: its poses are this one's, and one long build does not hold each part's place anew.
+    const poses = assembly === settled && lastPoses ? lastPoses : solveAssembly(assembly, poseOf).poses;
+    lastPoses = poses;
+    if (hideEvents[hideIndex] && hideEvents[hideIndex]!.time <= time) {
+      const now = new Set(hidden);
+      for (; hideEvents[hideIndex] && hideEvents[hideIndex]!.time <= time; hideIndex++) {
+        const event = hideEvents[hideIndex]!;
+        if (event.hidden) now.add(event.id);
+        else now.delete(event.id);
+      }
+      hidden = now;
+    }
     const goalsNow = reachKeys.get(time) ?? [];
     for (const { id, key: index, reach } of goalsNow) {
       const pose = poses.get(id); if (!pose) continue;
@@ -746,12 +796,20 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     }
     const frame = frameNumbers.get(time);
     if (frame === undefined) continue;
+    let shown = poses;
+    for (const [id, points] of apartTracks) {
+      const value = atTime(points, time, activeTime), pose = poses.get(id);
+      if (value.kind !== "apart" || !pose || value.by.every((mm) => mm === 0)) continue;
+      if (shown === poses) shown = new Map(poses);
+      shown.set(id, { m: pose.m, t: [pose.t[0] + value.by[0], pose.t[1] + value.by[1], pose.t[2] + value.by[2]] });
+    }
+    const there = hidden.size ? new Map([...shown].filter(([id]) => !hidden.has(id))) : shown;
     for (const part of usable) {
-      const pose = poses.get(part.id); if (!pose) continue;
+      const pose = there.get(part.id); if (!pose) continue;
       const one = boxUnder(part.box, pose);
       bounds = bounds ? { min: bounds.min.map((v, i) => Math.min(v, one.min[i]!)) as Vec3, max: bounds.max.map((v, i) => Math.max(v, one.max[i]!)) as Vec3 } : one;
     }
-    crossings?.frame(frame, time, poses, frameLengths);
+    crossings?.frame(frame, time, there, frameLengths);
     let frameBearings: Map<string, FrameBearing> | undefined;
     if (assembly.bearings?.length) {
       const solvedB = solveBearings(assembly, (id) => poses.get(id) ?? poseOf(id), bearingOf, rigName, bearingUnwrap);
@@ -763,7 +821,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
       }
     }
     // The assembly is replaced, never written to, from one time to the next, so a frame can hold it as it is.
-    frames.push({ time, assembly, poses, colors: new Map(colors), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
+    frames.push({ time, assembly, poses: shown, ...(hidden.size ? { hidden } : {}), colors: new Map(colors), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
     yield { frame: frames.length, count };
   }
   const springSummaries: AnimationSpringSummary[] = [];

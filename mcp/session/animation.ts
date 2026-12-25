@@ -256,7 +256,7 @@ export function framePieces(parts: readonly AnimationPart[], frame: AnimationFra
     const frameBearing = frame.bearings?.get(part.object);
     const bearingMesh = part.bearing && frameBearing ? bearingGhostMesh({ ...part.bearing, phase: part.bearing.phase + frameBearing.cageAngleDeg }) : null;
     const positions = spring ?? bearingMesh ?? part.positions!, pose = frame.poses.get(part.object);
-    const mesh = pose ? posedPositions(positions, pose) : positions;
+    const mesh = frame.hidden?.has(part.object) ? new Float32Array(0) : pose ? posedPositions(positions, pose) : positions;
     const end = start + mesh.length / 9;
     // docs/plan-kicad-parts.md D3: the call's partColours, the script's colour at this frame, the part's own, the palette.
     const color = frame.colors.get(part.object) ?? part.colour;
@@ -404,6 +404,7 @@ function partsBox(sampled: AnimationResult, parts: readonly AnimationPart[], ids
     if (!positions || positions.length < 9) continue;
     const own = boundsOf(positions);
     for (const frame of sampled.frames) {
+      if (frame.hidden?.has(id)) continue;
       const pose = frame.poses.get(id);
       const one = pose ? boxUnder(own, pose) : own;
       box = box ? { min: box.min.map((v, i) => Math.min(v, one.min[i]!)) as Bounds["min"], max: box.max.map((v, i) => Math.max(v, one.max[i]!)) as Bounds["max"] } : one;

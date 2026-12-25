@@ -1,8 +1,7 @@
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
-import { linkInPose } from "./link-in-pose";
-import { LOCKED_RING, LOOSE_RING, stl, tube } from "../src/take-apart-shapes.ts";
+import { openLinked } from "./link-in-pose";
+import { LOCKED_RING, LOOSE_RING, tube } from "../src/take-apart-shapes.ts";
 
 /**
  * "Can it go together?" in Pose (docs/plan-build-wins.md, W2): a ring closed round a dumbbell is named, with its play, and
@@ -10,25 +9,8 @@ import { LOCKED_RING, LOOSE_RING, stl, tube } from "../src/take-apart-shapes.ts"
  */
 const shots = process.env.LIME_SHOTS;
 
-/** The three parts, added as files and linked to the stand where their files put them. Pose is open after it. */
-async function openWith(page: Page, parts: Record<string, Float32Array>): Promise<Record<string, string>> {
-  await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
-  const ids: Record<string, string> = {};
-  for (const [name, positions] of Object.entries(parts)) {
-    await page.locator("#plateAddFile").setInputFiles({ name: `${name}.stl`, mimeType: "model/stl", buffer: Buffer.from(stl(positions)) });
-    await expect(page.locator("#objectList .obj")).toHaveCount(Object.keys(ids).length + 1);
-    ids[name] = (await page.locator("#prepare").getAttribute("data-plate-selected"))!;
-  }
-  await linkInPose(page, ids.Dumbbell!, ids.Stand!);
-  await linkInPose(page, ids.Ring!, ids.Stand!);
-  await page.locator("#tabPose").click();
-  return ids;
-}
+/** The ring, the dumbbell and the stand they are linked to. Pose is open after it. */
+const openWith = (page: Page, parts: Record<string, Float32Array>) => openLinked(page, parts, { Dumbbell: "Stand", Ring: "Stand" });
 const group = (page: Page) => page.getByRole("group", { name: "Can it go together?", exact: true });
 const card = (page: Page) => page.getByRole("dialog", { name: "Can it go together?" });
 
