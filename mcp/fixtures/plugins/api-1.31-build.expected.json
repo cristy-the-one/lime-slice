@@ -1,0 +1,83 @@
+{
+  "run": {},
+  "api": "1.31",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 10,
+        "dy": 8,
+        "dz": 4
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-5,-4,0],\"size\":[10,8,4],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null"
+  ],
+  "fingerprint": {
+    "volumeMm3": 320,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "animation": {
+      "fps": 12,
+      "keys": [
+        {
+          "t": 0,
+          "line": 6,
+          "rest": false,
+          "set": {},
+          "colors": {},
+          "ease": "linear",
+          "hold": 0,
+          "hide": [
+            "*"
+          ],
+          "show": [
+            "Base"
+          ]
+        },
+        {
+          "t": 1,
+          "line": 7,
+          "rest": false,
+          "set": {},
+          "colors": {},
+          "ease": "linear",
+          "hold": 0,
+          "apart": {
+            "Lid": [
+              0,
+              0,
+              40
+            ]
+          },
+          "show": [
+            "Lid"
+          ]
+        },
+        {
+          "t": 2,
+          "line": 8,
+          "rest": false,
+          "set": {},
+          "colors": {},
+          "ease": "inOut",
+          "hold": 0,
+          "apart": {
+            "Lid": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "colors": {}
+    }
+  },
+  "log": []
+}

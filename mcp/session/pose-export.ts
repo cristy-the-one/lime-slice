@@ -33,6 +33,7 @@ import {
   withoutHidden,
 } from "../../src/pose-export.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
+import { exportBuildSteps } from "./together.ts";
 import { bearingParamsOfTree, solveBearings } from "../../src/pose-bearings.ts";
 import { bearingGhostMesh, type BearingParams } from "../../src/model-bearing.ts";
 import { springExportReply, springExportNote } from "./history.ts";
@@ -50,7 +51,7 @@ import { CHORD, posedPositions, shownName, type CallMeta, type PlateObject, type
 import { paletteWarning, partColourOf, type ColourFrom } from "../../src/part-colour.ts";
 import type { Session } from "../session.ts";
 
-const VALID_FORMATS = new Set<PoseExportFormat>(["step", "glb", "3mf", "stl", "obj", "pose"]);
+const VALID_FORMATS = new Set<PoseExportFormat>(["step", "glb", "3mf", "stl", "obj", "pose", "steps"]);
 
 /** Assembly id, name, or a member handle. Empty falls back to the selection, then the only assembly. */
 export function resolveTargetAssembly(session: Session, raw: unknown): Assembly | null {
@@ -209,7 +210,12 @@ export async function writePoseAssembly(
 ): Promise<Record<string, unknown>> {
   const format = typeof input.format === "string" ? (input.format as PoseExportFormat) : ("" as PoseExportFormat);
   if (!VALID_FORMATS.has(format)) {
-    return refuse("bad-argument", "format must be one of step, glb, 3mf, stl, obj, pose.");
+    return refuse("bad-argument", "format must be one of step, glb, 3mf, stl, obj, pose, steps.");
+  }
+  // The build steps are of an assembly as it stands, not of a frame.
+  if (format === "steps") {
+    if (input.frame !== undefined || input.animation !== undefined) return refuse("bad-argument", "steps is the assembly as it stands: leave out frame and animation.");
+    return exportBuildSteps(this, assembly, typeof input.path === "string" && input.path.trim() ? input.path.trim() : poseExportFileName(assembly.name, format, { kind: "now" }));
   }
 
   const stepMode = input.step === "flat" ? "flat" : "tree";

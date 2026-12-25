@@ -5,7 +5,6 @@
  */
 import { fitOf, type Assembly, type FitKind } from "./assembly.ts";
 import { posedBounds, type Affine } from "./model-space.ts";
-import { partStem } from "./modeling/partition-export.ts";
 import type { PoseAnimation, PoseKey } from "./pose-anim.ts";
 import type { ApartAnswer, Dir } from "./take-apart.ts";
 
@@ -42,12 +41,15 @@ export interface BuildPart {
   volume: number;
 }
 
-const same = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.9998;
+const same = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.99999;
 const flip = (d: Dir): Dir => [0 - d[0], 0 - d[1], 0 - d[2]];
+
+/** A part's name without the ending of the file it came from: "Lid.stl 2" is "Lid 2". */
+const spoken = (name: string) => name.replace(/\.(stl|step|stp|obj|3mf)(?=\s|$)/gi, "");
 
 /** "Screw 3" and "Screw (12)" are screws; "Tree 2.1 planet" and "Tree 3.4 planet" are planets of trees. */
 export function plainName(name: string): string {
-  return partStem(name).split(/[\s_\-–]+/).filter((word) => !/^[(#]?\d+([.,]\d+)*[)]?$/.test(word)).join(" ") || name;
+  return spoken(name).split(/[\s_\-–]+/).filter((word) => !/^[(#]?\d+([.,]\d+)*[)]?$/.test(word)).join(" ") || name;
 }
 
 /** The name like parts go by together: the words they share, so the planets of tree 3 alone stay "Tree 3 planet". */
@@ -85,7 +87,7 @@ export function buildParts(parts: readonly { id: string; name: string; positions
     const known = firsts.get(plain) ?? [];
     let first = known.find((one) => near(one.area, area) && near(one.volume, volume));
     if (!first) firsts.set(plain, [...known, (first = { id, area, volume })]);
-    return { id, name: partStem(name), alike: first.id, volume };
+    return { id, name: spoken(name), alike: first.id, volume };
   });
 }
 
@@ -212,6 +214,12 @@ const STEP_S: [number, number] = [0.6, 1.6];
 const MOVING = 0.75;
 /** How far clear of the rest a part starts, as a part of the assembly's size. */
 const CLEAR = 0.15;
+const stepSeconds = (steps: number) => Math.min(STEP_S[1], Math.max(STEP_S[0], BUILD_S / steps));
+/**
+ * How far off a step's parts start. Like parts come together: the same way and as far, so they keep their distance to each
+ * other. A little farther than what is in their way, so that a part with nothing in its way is seen to come in as well.
+ */
+const farOff = (step: BuildStep, sizeMm: number) => Math.min(sizeMm, Math.max(...step.moves.map((move) => move.travelMm)) + sizeMm * CLEAR);
 /** How long the finished assembly stands at the end. */
 const DONE_S = 1.5;
 
@@ -223,7 +231,7 @@ const DONE_S = 1.5;
 export function buildAnimation(steps: readonly BuildStep[], names: ReadonlyMap<string, string>, sizeMm: number, fps = 24): BuildShow {
   const name = (id: string) => names.get(id)!;
   // Whole frames, so a step begins on the frame its parts appear on.
-  const frames = Math.max(4, Math.round(Math.min(STEP_S[1], Math.max(STEP_S[0], BUILD_S / steps.length)) * fps)), moving = Math.round(frames * MOVING);
+  const frames = Math.max(4, Math.round(stepSeconds(steps.length) * fps)), moving = Math.round(frames * MOVING);
   const keys: PoseKey[] = [], times: BuildShow["times"] = [];
   let shown = new Set<string>();
   for (const [index, step] of steps.entries()) {
@@ -234,9 +242,7 @@ export function buildAnimation(steps: readonly BuildStep[], names: ReadonlyMap<s
     const show = index === 0 ? [] : [...after].filter((id) => !shown.has(id));
     const key: PoseKey = { t: from, ...(hide.length ? { hide: hide.map(name) } : {}), ...(show.length ? { show: show.map(name) } : {}) };
     if (step.kind === "add") {
-      // Like parts of one step come together: the same way and as far, so they keep their distance to each other. From a
-      // little farther off than what is in their way, so that a part with nothing in its way is seen to come in as well.
-      const far = Math.min(sizeMm, Math.max(...step.moves.map((move) => move.travelMm)) + sizeMm * CLEAR);
+      const far = farOff(step, sizeMm);
       const at = (mm: number) => Object.fromEntries(step.moves.flatMap((move) => move.parts.map((id) => [name(id), move.direction.map((v) => round(-v * mm)) as [number, number, number]])));
       key.apart = at(far);
       // A group stood where it was put together until now: it jumps out in one frame, it does not drift there.
@@ -249,3 +255,60 @@ export function buildAnimation(steps: readonly BuildStep[], names: ReadonlyMap<s
   return { animation: { fps, keys }, times };
 }
 const round = (v: number) => Math.round(v * 1000) / 1000 + 0;
+
+/** Text as a Rust string. */
+const quoted = (text: string) => JSON.stringify(text).replace(/\\u([0-9a-f]{4})/gi, "\\u{$1}").replace(/\\[bf]/g, " ");
+
+/**
+ * The same build as an animation script: a table with a row a step, to correct by hand, and the few lines that play it.
+ * `names` and `sizeMm` as for `buildAnimation`.
+ */
+export function buildScript(title: string, steps: readonly BuildStep[], names: ReadonlyMap<string, string>, sizeMm: number): string {
+  const line = (text: string) => text.replace(/\s+/g, " ").trim();
+  const rows = steps.map((step, index) => {
+    const parts = step.moves.flatMap((move) => move.parts).map((id) => quoted(names.get(id)!)).join(", ");
+    const far = step.kind === "add" ? farOff(step, sizeMm) : 0;
+    const off = step.moves[0]!.direction.map((v) => { const mm = Math.round(-v * far * 100) / 100 + 0; return Number.isInteger(mm) ? `${mm}.0` : String(mm); });
+    return `        // ${index + 1}. ${line(step.text)}\n        (vec![${parts}], [${off.join(", ")}], ${step.kind !== "add"}),`;
+  });
+  return `//! title: ${line(title)}
+//! description: Puts the assembly together one step at a time, each part sliding home along its own straight line.
+//! kind: animation
+//! api: 1.31
+// Made by Lime Slice from the order "Can it go together?" found. A row is a step: what comes in, how far off it starts
+// (mm along x, y and z), and whether it starts afresh: the picture is cleared first, for a group put together on the side.
+use lime_recipe::anim::{Animation, Ease, Pose};
+use lime_recipe::Session;
+
+fn main() {
+    let mut s = Session::start();
+    let fps = s.count("fps", 24).range(4, 60).label("Frames a second").get();
+    let seconds = s.number("seconds", ${stepSeconds(steps.length).toFixed(2)}).range(0.2, 20.0).label("Seconds a step").get();
+    let steps: Vec<(Vec<&str>, [f64; 3], bool)> = vec![
+${rows.join("\n")}
+    ];
+    // Whole frames, so a step begins on the frame its parts appear on.
+    let frames = (seconds * fps as f64).round().max(4.0);
+    let moving = (frames * ${MOVING}).round();
+    let at = |frame: f64| frame / fps as f64;
+    let mut a = Animation::new(fps);
+    for (index, (parts, off, afresh)) in steps.iter().enumerate() {
+        let from = index as f64 * frames;
+        let mut begin = if *afresh { Pose::new().hide("*") } else { Pose::new() };
+        let still = [0.0, 0.0, 0.0];
+        let (mut before, mut home) = (Pose::new(), Pose::new());
+        for name in parts.iter() {
+            begin = begin.show(name).apart(name, *off);
+            before = before.apart(name, still);
+            home = home.apart(name, still);
+        }
+        // A group stood where it was put together until now: it jumps out in one frame, it does not drift there.
+        if index > 0 && parts.len() > 1 { a.key(at(from - 1.0), before); }
+        a.key(at(from), begin);
+        a.key(at(from + moving), home).ease(Ease::InOut);
+    }
+    a.key(at(steps.len() as f64 * frames) + ${DONE_S.toFixed(1)}, Pose::new());
+    s.animate(&a).unwrap_or_else(|r| s.refuse(&r.reason));
+}
+`;
+}

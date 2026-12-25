@@ -1,6 +1,6 @@
 # Plan: rebuild only what changed, and "Can it go together?"
 
-Status: approved by the owner on 2026-12-24, with fast rebuilds first (D1: W1, then W2, W3, W4, W5) and D2 to D5 as recommended. W1 shipped in 8.12.0 (#1124, #1126); W2 is #1127; W3 is #1129; W4 is built (section 4). Written 2026-12-24 against `main` at `37e958d5` (8.11.0 plus #1117 and #1118). Docs only.
+Status: approved by the owner on 2026-12-24, with fast rebuilds first (D1: W1, then W2, W3, W4, W5) and D2 to D5 as recommended. W1 shipped in 8.12.0 (#1124, #1126); W2 is #1127; W3 is #1129; W4 is #1131 (section 4), in 9.1.0; W5 is built (section 5). Written 2026-12-24 against `main` at `37e958d5` (8.11.0 plus #1117 and #1118). Docs only.
 
 The owner compared Lime Slice with 3D Builds after building the same kind of machine, a 97-part crane driven by a handle, and asked for the biggest wins only, done our own way. This plan takes five. Section 7 lists what it leaves out, and why.
 
@@ -130,16 +130,25 @@ Made from W2's order; nobody writes it.
 - **Parts list:** name, count (like parts are one row), material, weight, and printed or bought (`dontPrint` already says which).
 - **One page to print:** the list, then a picture and a sentence per step.
 
+As built: **Build steps**, below **Can it go together?**, uses its answer and plays it. The sentence is over the transport, with a way to the step before and after; one step plays and stops.
+
+- **The order** (`src/build-steps.ts`). W2's order read badly turned round: it put screws in the air and pushed the deck up to them. The solver now takes off a group rather than leave parts hanging, stands a group on the part with the largest footprint, lets like parts follow each other and prefers a pull upwards. The crane's order became its owner's own: sun and disc, the bird with its legs, the mast through the deck, then those together. It costs no time (crane 5 s; 260 parts 11 s).
+- **Steps.** Like parts that go in the same way are one step, also when each goes on one of a kind ("Slide 6 × Tree star, each onto its Tree shaft"). A fit gives the verb: press, glue, screw, snap. 260 parts are some 125 steps. Parts that do not come apart are one piece, so a locked pair does not stop the rest; only an assembly from which nothing comes off has no steps.
+- **Animation.** A key can now move a member away from where its joints put it (`apart`) and take it out of the picture (`hide`, `show`): recipe API 1.31. The window plays the build at once; **Keep in library…** and `pose_animate {buildSteps}` write it as a script with a row a step.
+- **The page** (`src/build-page.ts`, `src/build-pictures.ts`), in Export as **Build steps**: one HTML file, no script and nothing to fetch. The pictures are drawn without a graphics card, so window and server make the same page: what is there is pale, what comes in is in colour with an arrow from its leading end, seen from the side it comes from. The crane, 97 parts, takes 12 s and 7 MB.
+
+Not done: the order follows the shapes alone. It does not know that a glued part has to dry, or that a hand needs room.
+
 ## 6. The six questions
 
 | | W1 | W2 | W3 | W4 | W5 |
 |---|---|---|---|---|---|
 | Stage | app level | Pose | see D3 | Pose | Pose |
-| Home | the rerun itself, no new control | the checks beside Crossings | the part's row | the crossing's row | the Animate panel; Export for the page |
+| Home | the rerun itself, no new control | the checks beside Crossings | the part's row | the crossing's row | its row below "Can it go together?"; Export for the page |
 | Command | none | `pose-can-assemble`, "Can it go together?" | `part-material`, "Material" | `pose-fit`, "Meant to be tight" | `pose-build-steps`, "Build steps" |
-| Cannot run when | nothing kept: it builds as today | fewer than two parts | no part selected | no pair selected | W2 finds a locked part |
+| Cannot run when | nothing kept: it builds as today | fewer than two parts | no part selected | no pair selected | nothing comes off, or another animation plays |
 | Word | "reused" in the run's report | go together, locked | material | fit | build steps |
-| Undo | the rerun's one step | changes nothing | one step | one step | one step |
+| Undo | the rerun's one step | changes nothing | one step | one step | changes nothing |
 
 ## 7. Left out, and why
 
@@ -167,6 +176,6 @@ Each is a test before its step is called done:
 - W2: a pin in a hole comes out along the hole only; a ring closed round a dumbbell is locked and named; two like plates with a shaft between them come apart in the right order; a slanted peg leaves along its own axis; a wheel and its grub screw leave as a group.
 - W3: a steel rod's weight against volume times density, and a pendulum's period with a steel bob.
 - W4: a pressed pair no longer listed, still so after save, open, rename and rerun.
-- W5: the steps of the W2 fixtures, played with the crossing check on, touch nothing.
+- W5: the steps of the W2 fixtures, played with the crossing check on, touch nothing. As a script they play the same, frame for frame.
 
 Fixtures are made for the tests. The owner's projects stay on the owner's machine.

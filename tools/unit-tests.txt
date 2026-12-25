@@ -82,6 +82,7 @@ mcp/assembly-bulk.test.ts # os
 mcp/assembly-link.test.ts # os
 mcp/pose.test.ts # os
 mcp/assembly-together.test.ts # os
+mcp/build-steps.test.ts # os
 mcp/assembly-dowels.test.ts # os
 mcp/pose-loops.test.ts # os
 mcp/springs.test.ts # os

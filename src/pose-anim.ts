@@ -21,7 +21,8 @@ export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: numb
  * `apart` and `hide`/`show` move no joint and need none (docs/plan-build-wins.md, W5: parts that come in one by one).
  * `apart` is how far a member stands from where its joints put it, mm along model space's axes: that member only, not
  * what sits on it. It runs from key to key as an angle does. `hide` takes members out of the picture at the key's time,
- * and out of the crossing check, until `show` brings them back.
+ * and out of the crossing check, until `show` brings them back. In one key `show` has the last word, so `hide: ["*"]` with
+ * a `show` leaves only what it names.
  */
 export interface PoseKey { t: number; line?: number; ease?: "linear" | "inOut"; hold?: number; set?: Record<string, Aim>; rest?: boolean; colors?: Record<string, string>; apart?: Record<string, Vec3>; hide?: string[]; show?: string[] }
 export interface PoseAnimation { fps: number; keys: PoseKey[]; colors?: Record<string, string>; background?: string }
@@ -392,7 +393,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         apartKeys.set(row.object, track);
       }
     }
-    for (const [list, hidden] of [[key.show, false], [key.hide, true]] as const) {
+    for (const [list, hidden] of [[key.hide, true], [key.show, false]] as const) {
       if (list === undefined) continue;
       if (!Array.isArray(list) || !list.every((name) => typeof name === "string")) { issue("hide and show are lists of member names."); continue; }
       for (const pattern of list) {

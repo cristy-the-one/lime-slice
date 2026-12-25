@@ -17,6 +17,7 @@ import { resolveWrite } from "../workspace.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
 import { SESSION_URL } from "../session-url.ts";
 import { CHORD, joinedPositions, posedPositions, resolvePartRef, shownName, type CallMeta, type ToolHandler } from "./shared.ts";
+import { buildStepsScript } from "./together.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
 import { bearingParamsOfTree } from "../../src/pose-bearings.ts";
 import { bearingGhostMesh } from "../../src/model-bearing.ts";
@@ -38,10 +39,10 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   if (!assembly) return refuse("bad-assembly", "That part does not belong to an assembly.");
   const asked = input.background === undefined ? undefined : readBackground(input.background);
   if (asked && "reason" in asked) return refuse("bad-argument", asked.reason);
-  const choices = [input.source, input.path, input.plugin].filter((value) => typeof value === "string");
-  if (choices.length !== 1) return refuse("conflicting-arguments", "Pass exactly one of source, path or plugin.");
+  const choices = [input.source, input.path, input.plugin].filter((value) => typeof value === "string").length + (input.buildSteps === true ? 1 : 0);
+  if (choices !== 1) return refuse("conflicting-arguments", "Pass exactly one of source, path, plugin or buildSteps.");
   let source = typeof input.source === "string" ? input.source : "";
-  let defaultName = typeof input.plugin === "string" ? input.plugin : "animation";
+  let defaultName = typeof input.plugin === "string" ? input.plugin : input.buildSteps === true ? "build-steps" : "animation";
   let pluginCopy: { sha256: string; text: string } | undefined;
   let savedParams: Record<string, unknown> = {};
   let api: string | undefined;
@@ -51,6 +52,12 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     const file = recipeSourceFile(input.path);
     if ("reason" in file) return refuse("recipe-source", file.reason);
     source = file.text; defaultName = file.stem;
+  }
+  if (input.buildSteps === true) {
+    // The order "Can it go together?" finds, as a script like any other: checked, drawn and kept the same way.
+    const script = await buildStepsScript(this, assembly);
+    if (typeof script !== "string") return script;
+    source = script;
   }
   if (typeof input.plugin === "string") {
     const kept = this.animations.get(input.plugin);

@@ -542,6 +542,8 @@ console.log("pose animation: interpolation, holds, names, validation, slerp and 
   assert.deepEqual([2, 3, 4].map((k) => place(come, k, "lid")), [[0, 0, 40], [0, 0, 20], [0, 0, 0]]);
   assert.deepEqual(place(come, 2, "knob"), [0, 0, 0], "what sits on it stays where it is");
   assert.equal(come.bounds!.max[0], Math.max(...cube.filter((_, i) => i % 3 === 0)) + 100, "a part that never shows does not widen the picture");
+  const only = sampleAnimation({ fps: 4, keys: [{ t: 0, hide: ["*"], show: ["Lid"] }] }, pair, poseOf, pairParts);
+  assert.ok("frames" in only && [...only.frames[0]!.hidden!].join() === "base,knob", "show has the last word in a key");
   // A joint key beside it works as ever, and a first apart key later than 0 starts from home.
   const both = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Finger: 0 } }, { t: 1, set: { Finger: 40 }, apart: { "Finger-2": [8, 0, 0] } }] }, rig, poseOf, parts);
   const alone = sampleAnimation({ fps: 4, keys: [{ t: 0, set: { Finger: 0 } }, { t: 1, set: { Finger: 40 } }] }, rig, poseOf, parts);

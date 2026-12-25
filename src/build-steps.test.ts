@@ -75,7 +75,7 @@ assert.equal(sharedName(["Left cap", "Right"]), "Left cap");
 // One shape made twice, each its own way, is one kind; a mirror or a longer one under another name is not.
 const kinds = buildParts([{ id: "a", name: "Pin 1", positions: rod(3, 0, 10) }, { id: "b", name: "Pin 2", positions: quarter(rod(3, 5, 15)) }, { id: "c", name: "Pin 3", positions: rod(3, 0, 11) }, { id: "d", name: "Peg", positions: rod(3, 0, 10) }]);
 assert.deepEqual(kinds.map((part) => part.alike), ["a", "a", "c", "d"]);
-assert.deepEqual(buildParts([{ id: "a", name: "Lid.stl 2", positions: base }, { id: "b", name: "M3.5 nut.STL", positions: base }]).map((part) => part.name), ["Lid 2", "M3.5 nut"]);
+assert.deepEqual(buildParts([{ id: "a", name: "Lid.stl 2", positions: base }, { id: "b", name: "M3.5 nut.STL", positions: base }, { id: "c", name: 'Größe 3/8" 5:1', positions: base }]).map((part) => part.name), ["Lid 2", "M3.5 nut", 'Größe 3/8" 5:1']);
 
 // Played: every part is there at the end, where it stands; nothing touches on the way; a group is alone while it is built.
 for (const [label, built] of Object.entries({ ring, screws, caps, grub, locked })) {

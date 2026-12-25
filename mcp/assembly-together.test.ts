@@ -19,7 +19,8 @@ const check = (name: string, ok: boolean, detail: unknown = "") => {
   console.error(`FAIL ${name}: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
 };
 type Reply = Record<string, unknown>;
-interface Step { parts: string[]; names: string[]; direction: [number, number, number]; travelMm: number }
+/** The first of an assembly or of a group is put down: it has no way. */
+interface Step { says: string; parts: string[]; direction?: [number, number, number]; travelMm?: number }
 
 /** A session with the three parts linked where their files put them, and their handles by name. */
 async function made(shapes: Record<string, Float32Array>) {
@@ -51,7 +52,7 @@ async function made(shapes: Record<string, Float32Array>) {
   const hold = lock.holds[0]!;
   check("and in numbers", [...lock.parts].sort().join() === [ids.Dumbbell, ids.Ring].sort().join() && Math.abs(hold.direction[2]!) === 1 && hold.playMm.every((mm) => Math.abs(mm - 9) < 0.15) && // The dumbbell goes, the ring stays: it catches on the ring's own faces.
     hold.atMm.every((at) => !!at && (Math.abs(at[2]! - 37) < 0.2 || Math.abs(at[2]! - 43) < 0.2)), lock);
-  check("what is not locked still has its step", (got.steps as Step[]).length === 1, got.steps);
+  check("what is not locked still has its step, and the locked ones go in as one piece", (got.steps as Step[]).map((step) => step.says).join(" ") === "Start with Stand. Slide Dumbbell and Ring, already together, onto Stand, from above.", got.steps);
   check("the note says what is not tried", String(got.note).includes("printed together"), got.note);
   check("nothing moved", session.objects.every((obj) => obj.modelPose.t.every((v) => v === 0)), session.objects.map((obj) => obj.modelPose.t));
   const both = await call("model_check", { object: ids.Ring, assembly: true, interference: true });
@@ -64,20 +65,21 @@ async function made(shapes: Record<string, Float32Array>) {
   check("loose parts go together", got.together === true && got.says === "All 3 parts can be fitted." && got.locked === undefined, got);
   // The order played back: each row's parts come in from travelMm away, past what is already there.
   const steps = got.steps as Step[];
-  const home = new Set(session.objects.map((obj) => obj.id).filter((id) => !steps.some((step) => step.parts.includes(id))));
+  const home = new Set<string>();
   const met: string[] = [];
   for (const step of steps) {
     for (let k = 0; k <= 20; k += 1) {
-      const back = step.travelMm * (1 - k / 20);
+      const back = (step.travelMm ?? 0) * (1 - k / 20);
       for (const id of step.parts) for (const other of home) {
         const [a, b] = [session.find(id)!, session.find(other)!];
-        const pose = { m: a.modelPose.m, t: a.modelPose.t.map((v, axis) => v - step.direction[axis]! * back) as [number, number, number] };
+        const pose = { m: a.modelPose.m, t: a.modelPose.t.map((v, axis) => v - (step.direction?.[axis] ?? 0) * back) as [number, number, number] };
         if (interference({ positions: a.source, pose }, { positions: b.source, pose: b.modelPose }, { toleranceMm: 0.05 }).verdict === "crossing") met.push(`${a.name} meets ${b.name} ${back.toFixed(1)} mm from home`);
       }
     }
     for (const id of step.parts) home.add(id);
   }
-  check("the order builds it, and nothing is in the way", steps.length === 2 && home.size === 3 && met.length === 0, { steps, met });
+  check("the order builds it, and nothing is in the way", steps.length === 3 && home.size === 3 && met.length === 0, { steps, met });
+  check("and says it", steps.map((step) => step.says).join(" ") === "Start with Stand. Slide Dumbbell onto Stand, from above. Slide Ring onto Stand, from above.", steps);
 }
 
 if (failed) {

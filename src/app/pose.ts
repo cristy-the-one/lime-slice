@@ -286,18 +286,22 @@ function playedParts(assembly: Assembly): AnimationPart[] {
 }
 /** Plays an assembly's build steps, or says why it cannot. */
 async function playBuild(live: Assembly, steps: BuildStep[], sizeMm: number): Promise<string | null> {
-  const [{ sampleAnimation }, { buildAnimation }] = await Promise.all([import("../pose-anim.ts"), import("../build-steps.ts")]);
+  const [{ sampleAnimation }, { buildAnimation, buildScript }] = await Promise.all([import("../pose-anim.ts"), import("../build-steps.ts")]);
   if (state.stage !== "pose") return null;
   stopAnimation();
   const original = structuredClone(live), poses = new Map(original.members.map((member) => [member.object, poseOf(member.object)]));
   const parts = playedParts(original), names = new Map(parts.map((part) => [part.object, part.name]));
-  const show = buildAnimation(steps, memberNamesOf(original.members, (id) => names.get(id)), sizeMm), spec = show.animation;
+  const members = memberNamesOf(original.members, (id) => names.get(id));
+  const show = buildAnimation(steps, members, sizeMm), spec = show.animation;
+  // The same as a script, for Keep in library: a table with a row a step, to correct by hand.
+  const source = buildScript(`${original.name} build steps`, steps, members, sizeMm), sha = await bodySha256(source);
+  if (state.stage !== "pose") return null;
   // The check has already pushed every part along its way with the crossing check on.
   const result = sampleAnimation(spec, original, (id) => poses.get(id), parts, { interference: false });
   if ("issues" in result) return `The build steps cannot be shown: ${result.issues.map((issue) => issue.reason).join("; ")}`;
   animation = {
     result, spec, original, poses, parts, clock: new PosePlayback(result.frames.length, result.fps, false), assembly: original.id,
-    plugin: { sha: "", text: "", name: "build-steps", source: "", api: RECIPE_API.join("."), params: {} }, build: { steps, show },
+    plugin: { sha, text: "", name: "build-steps", source, api: RECIPE_API.join("."), params: {} }, used: [...members.values()], build: { steps, show },
   };
   message = "";
   animation.clock.play(performance.now());
@@ -1741,6 +1745,7 @@ function fillPanel(panel: HTMLElement): void {
       const page = button(actions, "Save as a page…", "pose-export"); page.dataset.format = "steps"; page.dataset.assembly = animation.assembly;
       page.dataset.tip = "Export the parts list and a picture and a sentence for every step, as one page to print.";
       button(actions, "Save animation…", "animation-save").dataset.tip = "Save the build as a GIF, an animated PNG or PNG frames.";
+      if (!libraryShas.has(animation.plugin.sha)) button(actions, "Keep in library…", "animation-library").dataset.tip = "Keep the build as an animation script in your plugin library: a row a step, so the order can be corrected by hand.";
     }
   }
   // The pose is what an export writes: STEP AP242 assembly, glTF, 3MF, STL, OBJ, or Pose sheet.

@@ -90,7 +90,9 @@ Some parts are meant to overlap a little: a pressed pin, a glued inlay, a thread
 
 **Can it go together?**, below Collisions, tells you before you print whether an assembly can be put together. It takes the parts apart one straight pull at a time and answers in one line: every part can be fitted, or how many are locked. **Review** then names the parts that hold each other and how much play they have; select a row to outline them. Nothing moves. Parts that are printed together, or turned or bent into place, count as locked, which is fine if you meant it. An agent asks the same with `model_check {assembly: true}` and also gets an order to build in.
 
-**File → Export** writes an assembly as STEP, glTF, 3MF, STL, OBJ or a pose sheet.
+**Build steps**, right below, puts the assembly together in front of you: one part at a time, in an order where every part goes in with one straight push. Groups that belong together are built on the side first, and like parts go in together. Each step says what it does ("Press Pin into Plate, from above"), and the arrows play one step at a time. **Save as a page…** writes it all as one file to print or send: the parts list with counts, materials and weights, then a picture and a sentence for every step. **Save animation…** records the build, and **Keep in library…** keeps it as a script with a row a step, so you can correct the order by hand. An agent does the same with `export {format: "steps"}` and `pose_animate {buildSteps: true}`.
+
+**File → Export** writes an assembly as STEP, glTF, 3MF, STL, OBJ, a pose sheet, or its build steps.
 
 ### Plugins and recipes
 
