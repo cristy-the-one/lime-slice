@@ -91,10 +91,19 @@ export function buildParts(parts: readonly { id: string; name: string; positions
   });
 }
 
-/** The largest side of parts as they stand, in mm. */
+/** The box of parts as they stand. */
+export function assemblyBox(parts: readonly { positions: Float32Array; pose: Affine }[]): { min: Dir; max: Dir } {
+  const min: Dir = [Infinity, Infinity, Infinity], max: Dir = [-Infinity, -Infinity, -Infinity];
+  for (const part of parts) {
+    const box = posedBounds(part.positions, part.pose);
+    if (box) for (const k of [0, 1, 2] as const) { min[k] = Math.min(min[k], box.min[k]!); max[k] = Math.max(max[k], box.max[k]!); }
+  }
+  return { min, max };
+}
+/** Its largest side, in mm. */
 export function assemblySize(parts: readonly { positions: Float32Array; pose: Affine }[]): number {
-  const boxes = parts.flatMap((part) => posedBounds(part.positions, part.pose) ?? []);
-  return Math.max(0, ...[0, 1, 2].map((k) => Math.max(...boxes.map((box) => box.max[k]!)) - Math.min(...boxes.map((box) => box.min[k]!))));
+  const { min, max } = assemblyBox(parts);
+  return Math.max(0, max[0] - min[0], max[1] - min[1], max[2] - min[2]);
 }
 
 /** What the solver keeps together (`ApartOptions.alike`). */

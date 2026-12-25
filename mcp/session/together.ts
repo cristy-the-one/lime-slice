@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { memberNamesOf } from "../../src/anim-members.ts";
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { buildPage } from "../../src/build-page.ts";
-import { alikeOf, assemblySize, buildParts, buildScript, buildSteps, type BuildPart, type BuildStep } from "../../src/build-steps.ts";
+import { alikeOf, assemblyBox, assemblySize, buildParts, buildScript, buildSteps, type BuildPart, type BuildStep } from "../../src/build-steps.ts";
 import { fitPairs } from "../../src/fits.ts";
 import { colourRgb, partColourOf } from "../../src/part-colour.ts";
 import { takeApartSteps, type ApartAnswer, type Dir } from "../../src/take-apart.ts";
@@ -37,10 +37,10 @@ export interface Taken {
   nameOf: (id: string) => string;
 }
 
-/** Takes `assembly` apart, or refuses. `call`: what the caller says it was doing when it is cancelled. */
-export async function takenApart(s: Session, assembly: Assembly, call: string): Promise<Taken | { ok: false }> {
+/** Takes `assembly` apart, or says why not (`refused`). `call`: what the caller says it was doing when it is cancelled. */
+export async function takenApart(s: Session, assembly: Assembly, call: string): Promise<Taken | { refused: Record<string, unknown> }> {
   const { members } = assembledMembers(s, assembly);
-  if (members.length < 2) return refuse("no-assembly", "This assembly has fewer than two parts to put together.", undefined, NEXT.assembly) as { ok: false };
+  if (members.length < 2) return { refused: refuse("no-assembly", "This assembly has fewer than two parts to put together.", undefined, NEXT.assembly) };
   const names = new Map(members.map(({ part }) => [part.id, shownName(part.name)]));
   const nameOf = (id: string) => names.get(id) ?? id;
   const fits = fitPairs(assembly, new Set(names.keys()));
@@ -55,7 +55,7 @@ export async function takenApart(s: Session, assembly: Assembly, call: string): 
     s.noteStage(`assembly: ${next.value.out} of ${next.value.of} parts out`, next.value.out / next.value.of);
     await eventLoopTurn();
     last = Date.now();
-    if (signal?.aborted) return refuse("cancelled", `${call} was cancelled after ${next.value.out} of ${next.value.of} parts; nothing moved.`) as { ok: false };
+    if (signal?.aborted) return { refused: refuse("cancelled", `${call} was cancelled after ${next.value.out} of ${next.value.of} parts; nothing moved.`) };
   }
 }
 
@@ -70,7 +70,7 @@ export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Recor
   const assembly = assemblyOf(s.liveAssemblies(), obj.id);
   if (!assembly) return refuse("no-assembly", "This part is in no assembly. model_place {to} puts it in one.", undefined, NEXT.assembly);
   const taken = await takenApart(s, assembly, "model_check {assembly}");
-  if ("ok" in taken) return taken;
+  if ("refused" in taken) return taken.refused;
   const { members, built, answer, fits, nameOf } = taken;
   const locked = answer.locked.length > 0;
   const tight = tightSentence(answer);
@@ -104,7 +104,7 @@ export async function assemblyCheck(s: Session, obj: PlateObject): Promise<Recor
 /** `export {scope: "assembly", format: "steps"}`: the parts list, and a picture and a sentence a step, as one HTML page. */
 export async function exportBuildSteps(s: Session, assembly: Assembly, path: string): Promise<Record<string, unknown>> {
   const taken = await takenApart(s, assembly, "export {format: \"steps\"}");
-  if ("ok" in taken) return taken;
+  if ("refused" in taken) return taken.refused;
   const filament = s.filament(), signal = s.callContext.getStore()?.signal;
   const place = new Map(assembly.members.map((member, index) => [member.object, index]));
   const run = buildPage({
@@ -135,13 +135,17 @@ export async function exportBuildSteps(s: Session, assembly: Assembly, path: str
   }
 }
 
-/** `pose_animate {buildSteps: true}`: the build as an animation script, or why there is none. */
-export async function buildStepsScript(s: Session, assembly: Assembly): Promise<string | Record<string, unknown>> {
+/**
+ * `pose_animate {buildSteps: true}`: the build as an animation script, and the box to frame it on: the finished assembly
+ * with a little room, so that parts come in from outside the picture. `refused` when there is none.
+ */
+export async function buildStepsScript(s: Session, assembly: Assembly): Promise<{ source: string; fit: { min: number[]; max: number[] } } | { refused: Record<string, unknown> }> {
   const taken = await takenApart(s, assembly, "pose_animate {buildSteps}");
-  if ("ok" in taken) return taken;
+  if ("refused" in taken) return taken;
   const steps = buildSteps(taken.answer, assembly, taken.built);
-  if (!steps) return refuse("bad-assembly", NO_STEPS);
+  if (!steps) return { refused: refuse("bad-assembly", NO_STEPS) };
   // The names the rig gives its members, as every animation names them.
   const names = memberNamesOf(assembly.members, (id) => s.find(id)?.name);
-  return buildScript(`${assembly.name} build steps`, steps, names, assemblySize(taken.members));
+  const size = assemblySize(taken.members), box = assemblyBox(taken.members);
+  return { source: buildScript(`${assembly.name} build steps`, steps, names, size), fit: { min: box.min.map((v) => v - 0.1 * size), max: box.max.map((v) => v + 0.1 * size) } };
 }

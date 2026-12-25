@@ -107,8 +107,10 @@ assert.equal(played.frames, ours.frames.length);
 const { runAnimation } = await import("./animation-run.ts");
 const { buildStepsScript } = await import("./session/together.ts");
 const script = await buildStepsScript(session, assembly);
-assert.equal(typeof script, "string", JSON.stringify(script));
-const run = await runAnimation(session.recipeHost!, script as string, {}, assembly, (id) => session.find(id)?.modelPose, parts);
+assert.ok("source" in script, JSON.stringify(script));
+// Filmed on the finished assembly with a little room: the cup is 74 mm long.
+assert.ok(Math.abs(script.fit.max[0]! - script.fit.min[0]! - 74 * 1.2) < 0.01, JSON.stringify(script.fit));
+const run = await runAnimation(session.recipeHost!, script.source, {}, assembly, (id) => session.find(id)?.modelPose, parts);
 assert.ok(run.ok, JSON.stringify(run));
 /** What a frame shows and where, to a hundredth of a millimetre: the script's table is written to that. */
 const shown = (frame: AnimationFrame) => [...frame.poses].filter(([id]) => !frame.hidden?.has(id));
@@ -120,6 +122,8 @@ for (const [k, frame] of run.result.frames.entries()) {
   for (const [i, [, pose]] of theirs.entries()) most = Math.max(most, ...pose.t.map((v, axis) => Math.abs(v - mine[i]![1].t[axis]!)));
 }
 assert.ok(most < 0.01, `the script and the window differ by ${most} mm`);
+const film = await call("pose_animate", { object: ids.Cup, buildSteps: true, params: { seconds: 0.2, fps: 10 }, longEdge: 160, out: { gif: "cup.gif" } });
+assert.ok(film.ok === true && existsSync(join(workspace, "cup.gif")), JSON.stringify(film).slice(0, 400));
 // Kept, it plays again by its name, and a frame of it is the assembly so far.
 const again = await call("pose_animate", { object: ids.Cup, plugin: "cup-build", params: { seconds: 1 } });
 assert.ok(again.ok === true && Number(again.frames) < Number(played.frames), JSON.stringify(again).slice(0, 300));

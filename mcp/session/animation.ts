@@ -56,8 +56,9 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   if (input.buildSteps === true) {
     // The order "Can it go together?" finds, as a script like any other: checked, drawn and kept the same way.
     const script = await buildStepsScript(this, assembly);
-    if (typeof script !== "string") return script;
-    source = script;
+    if ("refused" in script) return script.refused;
+    source = script.source;
+    if (input.out !== undefined) input = { ...input, fit: input.fit ?? script.fit };
   }
   if (typeof input.plugin === "string") {
     const kept = this.animations.get(input.plugin);

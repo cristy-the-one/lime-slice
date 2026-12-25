@@ -5,6 +5,7 @@
 import type { Assembly } from "../assembly.ts";
 import { buildSteps, stepAt, type BuildShow, type BuildStep } from "../build-steps.ts";
 import { NO_STEPS } from "../take-apart-words.ts";
+import { html, setHtml } from "../ui/html.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import type { createTogetherCheck } from "./pose-together.ts";
 import { reviewButton } from "./pose-review-card.ts";
@@ -80,7 +81,7 @@ export function stepCaption(build: Build, playStep: (index: number) => void): { 
     node.type = "button";
     node.setAttribute("aria-label", label);
     node.dataset.tip = label;
-    node.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+    setHtml(node, html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`);
     return node;
   };
   const back = arrow("Previous step", "m10 3-5 5 5 5"), next = arrow("Next step", "m6 3 5 5-5 5");

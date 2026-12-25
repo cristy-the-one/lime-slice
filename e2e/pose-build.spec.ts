@@ -22,6 +22,9 @@ test("the steps play one after another, and each can be played on its own", asyn
   expect(Object.keys(stands).sort()).toEqual(Object.values(ids).sort());
   await row(page).getByRole("button", { name: "Show" }).click();
   await expect(caption(page)).toContainText("1 of 3 Start with Stand.");
+  // The mouse is still where the button was; what the old one said is gone with it.
+  await expect(page.getByRole("tooltip").filter({ hasText: "Put the assembly together" })).toBeHidden();
+  await expect(page.getByRole("tooltip").filter({ hasText: "working out the order" })).toBeHidden();
   // The check it rests on has its answer now, and the row above says it.
   await expect(page.getByRole("group", { name: "Can it go together?", exact: true }).getByRole("status")).toHaveText("All 3 parts can be fitted.");
   // The post stands before the ring goes on it.

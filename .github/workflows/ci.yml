@@ -1273,6 +1273,7 @@ jobs:
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/springs.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/animation-plugin.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/animation-keep.test.ts
+          LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/build-steps.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/recipe-cancel.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/nothing-silent.test.ts
           LIME_RECIPE_REQUIRED=1 node --experimental-strip-types mcp/clock-couple.test.ts
