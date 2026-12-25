@@ -835,21 +835,10 @@ double mesh_angle_of(double chord) {
     return 0.20 + t * (0.35 - 0.20);
 }
 
-/// The mesh of a flat face from its points and wire segments (src/flat_mesh.rs: spade's constrained Delaunay
-/// triangulation, every test decided by Shewchuk's adaptive exact predicates): `n` x, y pairs, `nf` frontier segments
-/// (the face on one side), `ni` inner segments (the face on both sides) in; the triangles inside the face out, each
-/// counterclockwise, and their count, or -1. The Rust side hands it over before its first call into the kernel; until
-/// then every face is Watson's.
-using FlatFaceMesh = int (*)(
-    const double* xy,
-    int n,
-    const int* frontier,
-    int nf,
-    const int* inner,
-    int ni,
-    int* triangles,
-    int capacity);
+/// The exact triangulation of a face (kernel.h). The Rust side hands it over before its first call into the kernel;
+/// until then every flat face is Watson's.
 std::atomic<FlatFaceMesh> g_flat_face_mesh{nullptr};
+FlatFaceMesh flat_face_mesh() { return g_flat_face_mesh.load(); }
 
 /// A flat face with at least this many holes is meshed by FlatBaseMeshAlgo; -1 sends every face to Watson. The Rust
 /// side sets its count (FLAT_MESHER_HOLES in src/lib.rs) when it hands over the mesh.
@@ -1286,88 +1275,19 @@ void mesh_once(const TopoDS_Shape& shape, double chord, double angle) {
     mesher.Perform(context);
 }
 
-/// Whether the mesh of a face that closes on itself fell onto its seam. For some chords (0.046 to 0.051 mm on a loft with
-/// a point at both ends) Open CASCADE puts no point inside such a face and joins the two sides of its seam, which are one
-/// curve: every triangle is flat, the mesh closes, and it encloses nothing. The face's surface, taken at 8 by 8 places,
-/// says how much there should be; a trimmed face has less of it, never next to none.
-bool fell_onto_seam(const TopoDS_Face& face) {
-    const BRepAdaptor_Surface surface(face, false);
-    if (surface.GetType() == GeomAbs_Plane || !(surface.IsUClosed() || surface.IsVClosed())) return false;
-    TopLoc_Location location;
-    const Handle(Poly_Triangulation)& mesh = BRep_Tool::Triangulation(face, location);
-    if (mesh.IsNull() || mesh->NbTriangles() == 0) return false;
-    double meshed = 0.0;
-    for (int t = 1; t <= mesh->NbTriangles(); ++t) {
-        int a = 0, b = 0, c = 0;
-        mesh->Triangle(t).Get(a, b, c);
-        const gp_Pnt at = mesh->Node(a);
-        meshed += 0.5 * gp_Vec(at, mesh->Node(b)).Crossed(gp_Vec(at, mesh->Node(c))).Magnitude();
-    }
-    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
-    BRepTools::UVBounds(face, u0, u1, v0, v1);
-    constexpr int kSteps = 8;
-    std::array<std::array<gp_Pnt, kSteps + 1>, kSteps + 1> at;
-    for (int i = 0; i <= kSteps; ++i) {
-        for (int j = 0; j <= kSteps; ++j) {
-            at[static_cast<size_t>(i)][static_cast<size_t>(j)] = surface.Value(u0 + (u1 - u0) * i / kSteps, v0 + (v1 - v0) * j / kSteps);
-        }
-    }
-    double real = 0.0;
-    for (size_t i = 0; i < kSteps; ++i) {
-        for (size_t j = 0; j < kSteps; ++j) {
-            real += 0.5 * gp_Vec(at[i][j], at[i + 1][j + 1]).Crossed(gp_Vec(at[i + 1][j], at[i][j + 1])).Magnitude();
-        }
-    }
-    return meshed < 0.01 * real;
-}
-
-/// Mesh `shape`, and once more, finer, what fell onto its seam (`fell_onto_seam`): alone when no other face shares an
-/// edge with it, else with all of `shape`, so the faces still meet point for point. False when a face is left flat after
-/// that. With `part_of_solid`, false also when more than such a face alone has to be meshed again: the rest of the solid
-/// must take part. Every curved face meshed here is then held to its surface (true_mesh.cpp); one that kept its mesh was
-/// held when that mesh was made.
-bool mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5, bool part_of_solid = false) {
+/// Mesh `shape`, and hold every curved face meshed here to its surface (true_mesh.cpp); one that kept its mesh was held when
+/// that mesh was made. False when a face that closes on itself is left lying flat on its seam.
+bool mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5) {
     NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> kept;
     for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
         if (mesh_kept(TopoDS::Face(faces.Current()), chord, angle)) kept.Add(faces.Current());
     }
     mesh_once(shape, chord, angle);
-    for (const double finer : {0.8, 0.64, 0.5, 0.0}) {
-        std::vector<TopoDS_Face> flat;
-        for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
-            const TopoDS_Face face = TopoDS::Face(faces.Current());
-            if (fell_onto_seam(face)) flat.push_back(face);
-        }
-        if (flat.empty()) {
-            for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
-                if (!kept.Contains(faces.Current())) hold_mesh_to_surface(TopoDS::Face(faces.Current()), chord);
-            }
-            return true;
-        }
-        if (finer == 0.0) return false;
-        NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> beside;
-        TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, beside);
-        const bool alone = std::all_of(flat.begin(), flat.end(), [&](const TopoDS_Face& face) {
-            for (TopExp_Explorer edges(face, TopAbs_EDGE); edges.More(); edges.Next()) {
-                for (const TopoDS_Shape& other : beside.FindFromKey(edges.Current())) {
-                    if (!other.IsSame(face)) return false;
-                }
-            }
-            return true;
-        });
-        if (!alone && part_of_solid) return false;
-        if (alone) {
-            for (const TopoDS_Face& face : flat) {
-                BRepTools::Clean(face);
-                mesh_once(face, chord * finer, angle);
-            }
-        } else {
-            BRepTools::Clean(shape);
-            kept.Clear();
-            mesh_once(shape, chord * finer, angle);
-        }
+    bool whole = true;
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        if (!kept.Contains(faces.Current()) && hold_mesh_to_surface(TopoDS::Face(faces.Current()), chord).flat) whole = false;
     }
-    return false;
+    return whole;
 }
 
 /// Mesh only the faces a step made and the faces beside them, when every other face keeps the mesh it shares with the
@@ -1404,7 +1324,7 @@ bool mesh_around_made(Held& held, double chord) {
             builder.Add(around, held.faces(index));
         }
     }
-    return mesh_faces(around, chord, 0.5, true);
+    return mesh_faces(around, chord);
 }
 
 /// Build `held.display_faces` and `held.display_edges` incrementally by copying and meshing only `made` and the
@@ -1516,7 +1436,7 @@ bool display_faces_around_made(Held& held, double chord, double angle) {
             }
         }
     }
-    if (!mesh_faces(copy.Shape(), chord, angle, true)) {
+    if (!mesh_faces(copy.Shape(), chord, angle)) {
         return false;
     }
 
@@ -1610,7 +1530,7 @@ Mesh tessellate(Held& held, double chord, bool display, bool plate_normals) {
             g_stats.full_meshes += 1;
             // In parallel: faces mesh apart, after their shared edges, so the mesh is the same as one thread's.
             if (!mesh_faces(held.shape, chord)) {
-                throw Standard_Failure("Open CASCADE could not mesh this solid: a face that closes on itself came out flat, at four chords. Change the step's shape a little, such as a section of a loft or its end.");
+                throw Standard_Failure("Open CASCADE could not mesh this solid: a face that closes on itself came out flat. Change the step's shape a little, such as a section of a loft or its end.");
             }
         }
         const double initial_ms =

@@ -1,7 +1,7 @@
 //! A face that closes on itself is meshed on its own surface, never flat onto its seam. A loft with a point at both ends is
 //! one such face. At chords from 0.046 to 0.051 mm Open CASCADE 8.0.2 put no point inside this one and joined the two sides
 //! of its seam: the mesh closed, enclosed nothing, and was sliced and exported (found on 8.12.0, whose chord is 0.05 mm).
-//! A chord a little off that range is meshed right, so such a face is meshed again, finer (`fell_onto_seam`, kernel.cpp).
+//! Such a face is now meshed again from its outline (`hold_mesh_to_surface`, cpp/true_mesh.cpp; tests/true_mesh.rs).
 //! `LIME_REQUIRE_OCCT=1` makes a missing kernel a failure.
 
 use base64::Engine;
