@@ -51,7 +51,7 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
     ids.add(row.object);
     const obj = this.find(row.object);
     const base = row.base as Record<string, unknown>;
-    if (!obj || shownName(obj.name) !== base.name || obj.scale * 100 !== base.scalePercent || obj.centered !== base.centered || this.meshHashOf(obj.bytes) !== base.meshHash || JSON.stringify(obj.offset) !== JSON.stringify(base.offset) || JSON.stringify(obj.orient) !== JSON.stringify(base.orient)) return refuse("tandem-conflict", `The MCP version of ${row.object} no longer matches the desktop baseline; reconcile it first.`);
+    if (!obj || shownName(obj.name) !== base.name || obj.scale * 100 !== base.scalePercent || obj.centered !== base.centered || this.placedHashOf(obj) !== base.meshHash || JSON.stringify(obj.offset) !== JSON.stringify(base.offset) || JSON.stringify(obj.orient) !== JSON.stringify(base.orient)) return refuse("tandem-conflict", `The MCP version of ${row.object} no longer matches the desktop baseline; reconcile it first.`);
     // A rename in the window comes with the placement; a name the person left alone keeps its full length here.
     const name = typeof row.name === "string" ? cleanObjectName(row.name) : null;
     if (!name) return refuse("bad-argument", "The desktop change summary is invalid.");

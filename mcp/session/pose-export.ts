@@ -10,6 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { IDENTITY_POSE, posedBounds, seatLift, type Affine } from "../../src/model-space.ts";
 import { exportFacts, nodeTreeOf } from "../../src/export-facts.ts";
+import { placedMeshHash } from "../../src/mesh-place.ts";
 import { gotoRequest } from "../../src/model-request.ts";
 import { solidView } from "../../src/modeling/model-calls.ts";
 import { animationRig, type AnimationPart, type AnimationResult, type FrameBearing } from "../../src/pose-anim.ts";
@@ -81,9 +82,9 @@ export function resolveTargetAssembly(session: Session, raw: unknown): Assembly 
 }
 
 function partKeyOf(session: Session, part: PlateObject, keyFallback: string): string {
-  if (part.bytes.byteLength > 0) return session.meshHashOf(part.bytes);
+  if (part.bytes.byteLength > 0) return session.placedHashOf(part);
   if (part.solid && part.solid.positions.length >= 9) return session.meshKeyOf(part.solid.positions);
-  if (part.source.length >= 9) return session.meshKeyOf(part.source);
+  if (part.source.length >= 9) return placedMeshHash(session.meshKeyOf(part.source), part.seatMm);
   return keyFallback;
 }
 

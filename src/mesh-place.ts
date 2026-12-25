@@ -533,3 +533,13 @@ function storeZip(files: [string, string][]) {
   }
   return out;
 }
+
+/**
+ * A plate mesh by its shape and its height. The bytes are stored lowered onto Z = 0, with how far beside them (`seatMm`), so
+ * their hash alone names two parts of one shape at two heights as one: exports and the live mirror then drew the second
+ * where the first is (found 2026-12-25, the windows of two storeys). To a ten-thousandth of a millimetre.
+ */
+export function placedMeshHash(hash: string, seatMm: number | undefined): string {
+  const seat = Number((seatMm ?? 0).toFixed(4));
+  return seat ? `${hash}@${seat}` : hash;
+}

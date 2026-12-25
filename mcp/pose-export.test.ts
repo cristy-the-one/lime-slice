@@ -344,6 +344,28 @@ fn main() {
   );
 }
 
+// Two parts of one shape at two heights in their own frames (found 2026-12-25): each is written where it is, by the file's
+// own numbers and not the reply's, which measured the model and was right all along.
+{
+  await call("project_create", {});
+  const floor = String((await call("solid_new", { primitive: "box", dx: 40, dy: 40, dz: 2, name: "Floor" })).object);
+  for (const [name, z] of [["Low", 10], ["High", 30]] as const) {
+    const made = await call("solid_new", { name, feature: { kind: "extrude", op: "fuse", profile: [[0, 0], [10, 0], [10, 5], [0, 5]], depth: 4, origin: [0, 0, z] } });
+    check(`${name} is made at its height`, made.ok === true, show(made));
+    await call("model_place", { object: made.object, to: floor, x: 0, y: 0, z: 0, assembly: "Storeys" });
+  }
+  for (const step of ["tree", "flat"]) {
+    const out = await call("pose_export", { assembly: "Storeys", format: "step", step, path: `storeys-${step}.step` });
+    const zs = out.ok === true ? new Set([...readFileSync(String(out.path), "utf8").matchAll(/CARTESIAN_POINT\s*\(\s*'[^']*'\s*,\s*\(([^)]*)\)/g)].map((row) => Math.round(Number(row[1]!.split(",")[2]) * 100) / 100)) : new Set<number>();
+    check(`STEP ${step}: the upper of two like parts is at its own height`, [10, 14, 30, 34].every((z) => zs.has(z)), show([...zs]));
+  }
+  const upper = await call("pose_export", { assembly: "Storeys", format: "stl", stl: "each", path: "storeys.zip" });
+  const files = upper.ok === true ? unzipSync(readFileSync(String(upper.path))) : {};
+  const high = Object.keys(files).find((name) => name.includes("High"));
+  const box = high ? parseBinaryStlBounds(files[high]!).box : undefined;
+  check("STL: and so it is in a mesh", !!box && Math.abs(box.min[2]! - 30) < 0.01 && Math.abs(box.max[2]! - 34) < 0.01, show(box));
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);

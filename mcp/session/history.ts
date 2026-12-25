@@ -738,7 +738,7 @@ async function writeAssemblyStep(
     const tree = await this.opened(part);
     if ("reason" in tree) return refuse("model-unavailable", `${shownName(part.name)}: ${tree.reason} A STEP assembly holds solids only.`);
     const partKey = part.bytes.byteLength > 0
-      ? this.meshHashOf(part.bytes)
+      ? this.placedHashOf(part)
       : part.solid && part.solid.positions.length >= 9
         ? this.meshKeyOf(part.solid.positions)
         : `${tree.key}:${tree.current}`;
