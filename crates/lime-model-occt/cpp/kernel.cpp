@@ -1324,8 +1324,13 @@ bool fell_onto_seam(const TopoDS_Face& face) {
 /// Mesh `shape`, and once more, finer, what fell onto its seam (`fell_onto_seam`): alone when no other face shares an
 /// edge with it, else with all of `shape`, so the faces still meet point for point. False when a face is left flat after
 /// that. With `part_of_solid`, false also when more than such a face alone has to be meshed again: the rest of the solid
-/// must take part.
+/// must take part. Every curved face meshed here is then held to its surface (true_mesh.cpp); one that kept its mesh was
+/// held when that mesh was made.
 bool mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5, bool part_of_solid = false) {
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> kept;
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        if (mesh_kept(TopoDS::Face(faces.Current()), chord, angle)) kept.Add(faces.Current());
+    }
     mesh_once(shape, chord, angle);
     for (const double finer : {0.8, 0.64, 0.5, 0.0}) {
         std::vector<TopoDS_Face> flat;
@@ -1333,7 +1338,12 @@ bool mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5, boo
             const TopoDS_Face face = TopoDS::Face(faces.Current());
             if (fell_onto_seam(face)) flat.push_back(face);
         }
-        if (flat.empty()) return true;
+        if (flat.empty()) {
+            for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+                if (!kept.Contains(faces.Current())) hold_mesh_to_surface(TopoDS::Face(faces.Current()), chord);
+            }
+            return true;
+        }
         if (finer == 0.0) return false;
         NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> beside;
         TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, beside);
@@ -1353,6 +1363,7 @@ bool mesh_faces(const TopoDS_Shape& shape, double chord, double angle = 0.5, boo
             }
         } else {
             BRepTools::Clean(shape);
+            kept.Clear();
             mesh_once(shape, chord * finer, angle);
         }
     }

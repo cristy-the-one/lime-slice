@@ -103,6 +103,20 @@ void watch_faults();
     OCC_CATCH_SIGNALS
 #endif
 
+/// What `hold_mesh_to_surface` found and did: the farthest a side between two triangles was from the surface, and is now,
+/// the sides it turned and the points it added inside the face.
+struct MeshHeld {
+    double before = 0.0;
+    double after = 0.0;
+    int turned = 0;
+    int added = 0;
+    int surface = 0;
+};
+
+/// Keep a curved face's mesh within `chord` of its surface (true_mesh.cpp). The points on its edges stay as they are, so
+/// it still meets the faces beside it.
+MeshHeld hold_mesh_to_surface(const TopoDS_Face& face, double chord);
+
 /// One shape with what was computed from it once. A shape never changes, so its volume, its face
 /// and edge numbering, and its description stay valid for as long as a tree node holds it.
 struct Held {
