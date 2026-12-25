@@ -1,6 +1,6 @@
 # Lime Slice
 
-**Version 9.0.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
+**Version 9.1.0** · [Download an installer](https://github.com/cristy-the-one/lime-slice/releases) · [Try a sample](#samples) · [Run from source](#run-from-source)
 
 Lime Slice brings solid modelling, mechanical assemblies and filament slicing into one window. Sketch a part or open an STL, 3MF or STEP file. Check how it moves in **Pose**, arrange the print in **Prepare**, then inspect the toolpaths in **Preview** before exporting G-code for a flat bed or a 45° belt.
 
@@ -85,6 +85,8 @@ The escapement was built and run over MCP with `motion_run`. Starting from rest,
 ![Animated valve assembly with a spring following the sliding retainer.](docs/screenshots/clip-valve-spring.gif)
 
 In **Pose**, choose **Collisions → Check** to find overlapping parts. **Review** lists the pairs. Select a pair to outline it in amber while keeping the part colours, or choose **Measure** to check shared volumes. **Auto** repeats the check after edits. It starts off and is remembered on this device. MCP can check interference either way.
+
+Some parts are meant to overlap a little: a pressed pin, a glued inlay, a thread, a snap. Say so once with **Meant to be tight** on the pair's row (Pressed, Glued, Threaded or Snapped), and the pair is left out from then on: here, in animations and in **Can it go together?**. The review lists these pairs under the collisions, and a part that has one names it in its panel; both can take it back. An agent says the same with `model_place {fit}`, a recipe with `s.fit`.
 
 **Can it go together?**, below Collisions, tells you before you print whether an assembly can be put together. It takes the parts apart one straight pull at a time and answers in one line: every part can be fitted, or how many are locked. **Review** then names the parts that hold each other and how much play they have; select a row to outline them. Nothing moves. Parts that are printed together, or turned or bent into place, count as locked, which is fine if you meant it. An agent asks the same with `model_check {assembly: true}` and also gets an order to build in.
 
@@ -266,7 +268,7 @@ These builds are unsigned. macOS Gatekeeper and Windows SmartScreen will warn, a
 | `TAURI_SIGNING_PRIVATE_KEY` | Updater minisign private key |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that updater key |
 
-A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (9.0.0). Publishing that draft is a separate step.
+A Windows Authenticode certificate is not configured either. A manual run creates or updates the draft release `v<app version>` from `src-tauri/tauri.conf.json` (9.1.0). Publishing that draft is a separate step.
 
 ## Samples
 

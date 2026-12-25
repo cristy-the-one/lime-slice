@@ -451,6 +451,7 @@ src/dont-print.test.ts
 mcp/dont-print.test.ts # os
 src/part-material.test.ts
 mcp/part-material.test.ts # os
+mcp/fits.test.ts # os
 tools/ci/what-changed.test.mjs
 tools/ci/unit-os.test.mjs
 tools/ci/slice-suite.test.mjs

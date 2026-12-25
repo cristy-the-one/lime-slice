@@ -17,8 +17,9 @@ import type { ModelTree, Vec3 } from "./model-tree.ts";
 import { ratchetFromStamps } from "./plugins/clock-parts.ts";
 import { couplingLine, crossedNotes, declareCoupling, findCouplings, prepareTrain, preparedLines, removeDeclared, trainCheck, trainScales, trainTurn, type DeclareSpec, type GearPart, type Prepared } from "./gear-train.ts";
 import { gearsInTree, type WorldGear } from "./gear-pair.ts";
-import { assemblyOf, attached, DECLARED_KINDS, freshAssemblyId, jointAt, memberFields, memberPose, readJoint, reparentJoint, rerooted, rootOf, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withFound, withMember, withRootAt, withSprings, type Assembly, type Coupling, type Member, type MemberExprs } from "./assembly.ts";
+import { assemblyOf, attached, DECLARED_KINDS, FIT_KINDS, fitOf, freshAssemblyId, jointAt, memberFields, memberPose, readJoint, reparentJoint, rerooted, rootOf, rotationQuaternion, samePose, solveAssembly, turnsOnPlate, withFit, withFound, withMember, withRootAt, withSprings, type Assembly, type Coupling, type Member, type MemberExprs } from "./assembly.ts";
 import { closeLoop, closureGapMm, removeLoop } from "./pose-loops.ts";
+import { fitSentence, readFitKind } from "./fits.ts";
 import { solvePlanted, type Plant } from "./pose-plant.ts";
 import { followSpringsTurn, removeSpringSeats, seatSpring, solveSprings, springKeySentence, springMoveNotes, springNote, springParamsOfTree, springReply, springSolidWords, seatedSpringLength, type SolvedSpring } from "./pose-springs.ts";
 import { isValidBearingFrictionMu } from "./model-bearing.ts";
@@ -264,7 +265,7 @@ export function placeManyEdit(world: AssemblyWorld, input: Record<string, unknow
 function modelPlaceMany(w: Work, input: Record<string, unknown>): Reply {
   const ids = input.objects as string[];
   if (typeof input.to !== "string") return refuse("bad-placement", "Give to: the part these objects join.");
-  if (input.object !== undefined || PLACE_KEYS.some((key) => input[key] !== undefined) || input.frame !== undefined || input.joint !== undefined || input.angle !== undefined || input.travel !== undefined || input.reach !== undefined || input.until !== undefined || input.root !== undefined || input.reply !== undefined || input.loop !== undefined || input.unloop !== undefined || input.spring !== undefined) return refuse("conflicting-arguments", "With objects, give to and optionally assembly or compact; their current poses are kept.");
+  if (input.object !== undefined || PLACE_KEYS.some((key) => input[key] !== undefined) || input.frame !== undefined || input.joint !== undefined || input.angle !== undefined || input.travel !== undefined || input.reach !== undefined || input.until !== undefined || input.root !== undefined || input.reply !== undefined || input.loop !== undefined || input.unloop !== undefined || input.spring !== undefined || input.fit !== undefined) return refuse("conflicting-arguments", "With objects, give to and optionally assembly or compact; their current poses are kept.");
   if (new Set(ids).size !== ids.length) return refuse("bad-placement", "Each object can appear only once.");
   const parent = w.find(input.to);
   if (!parent) return refuse("no-object", `to: ${UNKNOWN_PART}`, "plate");
@@ -309,6 +310,7 @@ function modelPlace(w: Work, obj: AssemblyPart, input: Record<string, unknown>):
   if (input.loop !== undefined || input.unloop !== undefined) return loopMember(w, obj, input);
   if (input.spring !== undefined) return springMember(w, obj, input);
   if (input.bearing !== undefined) return bearingMember(w, obj, input);
+  if (input.fit !== undefined) return fitMember(w, obj, input);
   if (input.joint !== undefined || input.angle !== undefined || input.travel !== undefined || input.reach !== undefined) return poseMember(w, obj, input);
   if (input.frame !== undefined && input.frame !== "part" && input.frame !== "model") return refuse("bad-frame", 'frame is "part" or "model".');
   const assemblies = w.assemblies;
@@ -728,6 +730,38 @@ function springMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>
     spring: springReply(seated.solved, names),
     ...moved,
     ...(input.compact === true ? {} : { note: springNote(seated.solved, names) }),
+  };
+}
+
+/**
+ * fit: {to, kind} says that this part and `to` are meant to be tight (docs/plan-build-wins.md, W4), so the crossing checks
+ * leave the pair out; {to, remove: true} takes that back. One undo step. Nothing moves.
+ */
+function fitMember(w: Work, obj: AssemblyPart, input: Record<string, unknown>): Reply {
+  if (Object.keys(input).some((key) => !["object", "fit", "compact"].includes(key))) return refuse("conflicting-arguments", "Give fit on its own.");
+  const given = input.fit as Record<string, unknown> | null;
+  if (!given || typeof given !== "object" || Array.isArray(given) || typeof given.to !== "string") return refuse("bad-argument", "fit is {to, kind}, or {to, remove: true}.");
+  const other = w.find(given.to);
+  if (!other) return refuse("no-object", `to: ${UNKNOWN_PART}`, "plate");
+  if (other.id === obj.id) return refuse("bad-argument", "A fit is between two parts.");
+  const kind = readFitKind(given.kind);
+  if (given.remove === true ? given.kind !== undefined : kind === null) return refuse("bad-argument", `fit needs kind: ${FIT_KINDS.join(", ")}; or remove: true on its own.`);
+  const mine = assemblyOf(w.assemblies, obj.id);
+  if (!mine || !mine.members.some((row) => row.object === other.id)) return refuse("bad-assembly", "Both parts of a fit are in one assembly.", "assembly");
+  const was = fitOf(mine, obj.id, other.id);
+  if (given.remove === true && !was) return refuse("bad-assembly", `${obj.name} and ${other.name} have no fit.`);
+  const next = withFit(mine, obj.id, other.id, given.remove === true ? null : kind);
+  if (next !== mine) {
+    w.remember("Fit");
+    w.setAssemblies(w.assemblies.map((row) => (row.id === mine.id ? next : row)));
+    w.dirty = true;
+  }
+  return {
+    ok: true,
+    assembly: next.name,
+    ...(given.remove === true ? { removed: [obj.id, other.id] } : { fit: { a: obj.id, b: other.id, names: [obj.name, other.name], kind } }),
+    fits: (next.fits ?? []).map((row) => ({ ...row, names: [w.name(row.a), w.name(row.b)] })),
+    ...(input.compact === true ? {} : { note: given.remove === true ? "The crossing checks look at this pair again." : `${fitSentence(obj.name, other.name, kind!)} The crossing checks leave the pair out.` }),
   };
 }
 

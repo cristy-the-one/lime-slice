@@ -40,7 +40,8 @@ import { gearRefusal } from "../../src/model-gear.ts";
 import { typedDir, typedPoint, typedView } from "../../src/modeling/typed-view.ts";
 import { gearPairRows, gearsInTree } from "../../src/gear-pair.ts";
 import { CONTACT_MM, exactVerdict, interference, MESH_TOLERANCE_MM, SLIVER_MM3 } from "../../src/interference.ts";
-import { assemblyOf, drives, jointAt, solveAssembly, type Assembly } from "../../src/assembly.ts";
+import { assemblyOf, drives, fitOf, jointAt, solveAssembly, type Assembly } from "../../src/assembly.ts";
+import { fitPairs, leftOutSentence } from "../../src/fits.ts";
 import { gapSentence } from "../../src/measure-gap.ts";
 import { firstContactSteps, KERNEL_CALLS, kernelContact, meshDistance, meshDistanceWithin, pairClearance, type ContactPart, type KernelVerdict } from "../../src/contact.ts";
 import { trainTurn } from "../../src/gear-train.ts";
@@ -176,9 +177,9 @@ async function interferenceCheck(this: Session, obj: PlateObject, exact: boolean
     ...cheap,
     pass: "exact",
     ...(crossingsOnly ? { pairs: rows.filter((row) => row.verdict !== "touch" || row.nested || row.exact === false) } : {}),
-    note: crossing > 0
-      ? `${crossing} pair${crossing === 1 ? "" : "s"} share volume. Nothing is blocked: a press fit is meant to cross.`
-      : `No pair shares volume. A common volume under ${SLIVER_MM3} mm³, or a millionth of the smaller part, is a touch.`,
+    note: (crossing > 0
+      ? `${crossing} pair${crossing === 1 ? "" : "s"} share volume. Nothing is blocked: a press fit is meant to cross, and model_place {fit} says so once.`
+      : `No pair shares volume. A common volume under ${SLIVER_MM3} mm³, or a millionth of the smaller part, is a touch.`) + (typeof cheap.fitsLeftOut === "number" ? ` ${leftOutSentence(cheap.fitsLeftOut)}` : ""),
   };
 }
 
@@ -417,7 +418,7 @@ function movedMembers(before: Map<string, Affine>, after: Map<string, Affine>, i
  * for finding them), and stop at the first angle where it or anything that moves with it shares volume with a part that
  * does not move. Only those pairs, a moving part with a still one, are compared. The mesh pass finds candidates; the
  * kernel measures them, as model_check {interference, exact} does. Pairs that already cross where the hinge stands (a
- * press or friction fit) are left out, as model_place {until} leaves them, and so are the pairs `ignore` names. The
+ * press or friction fit) are left out, as model_place {until} leaves them, and so are the fits and the pairs `ignore` names. The
  * crossing is then bisected to `tolerance` degrees. The sweep gives the event loop a turn every SWEEP_SLICE_MS, so a
  * long one sends progress, goes on as a job, and stops on cancel. Poses are put back as they were on every way out, and
  * nothing is undoable.
@@ -524,7 +525,9 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
     last = Date.now();
     return signal?.aborted === true;
   };
-  const skipped = new Set<string>(named.keys());
+  // The pairs meant to be tight are left out without being named.
+  const meant = fitPairs(sweepAssembly).filter(([a, b]) => !named.has(pairKey(a, b)));
+  const skipped = new Set<string>([...named.keys(), ...meant.map(([a, b]) => pairKey(a, b))]);
   let evaluations = 0;
   const crossing = async (angle: number): Promise<{ pairs: Record<string, unknown>[]; solid?: SolvedSpring } | { reason: string } | typeof cancelled> => {
     if (await breathe()) return cancelled;
@@ -606,6 +609,7 @@ async function jointSweep(this: Session, host: PlateObject, spec: Record<string,
     const ignored = [
       ...fits.map((row) => ({ a: row.a, b: row.b, names: row.names, why: "crosses where the hinge stands" })),
       ...[...named.values()].map(([a, b]) => ({ a, b, names: [nameOf(a), nameOf(b)], why: "named in sweep.ignore" })),
+      ...meant.map(([a, b]) => ({ a, b, names: [nameOf(a), nameOf(b)], why: "meant to be tight" })),
     ];
     const ignoredNote = ignored.length
       ? ` Left out: ${ignored.map((row) => `${(row.names as string[]).join(" with ")} (${row.why})`).join("; ")}.${fits.length ? " A pair that already crosses where the hinge stands is taken as a fit meant to cross." : ""}`
@@ -915,10 +919,15 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
   const { members, springs } = assembledMembers(this, assembly);
   const pairs: Record<string, unknown>[] = [];
   let clear = 0;
+  let fitted = 0;
   for (let i = 0; i < members.length; i += 1) {
     for (let j = i + 1; j < members.length; j += 1) {
       const a = members[i]!;
       const b = members[j]!;
+      if (fitOf(assembly, a.part.id, b.part.id)) {
+        fitted += 1;
+        continue;
+      }
       const result = interference(a, b, { toleranceMm });
       // The mesh pass answers touch for any pair whose boxes meet and whose triangles do not cross. A touch here is
       // contact: the meshes come within toleranceMm of each other. Two parts whose boxes meet but whose meshes stay
@@ -948,10 +957,11 @@ function meshInterference(this: Session, obj: PlateObject, toleranceMm = CONTACT
     toleranceMm,
     pairs,
     clearPairs: clear,
+    ...(fitted ? { fitsLeftOut: fitted } : {}),
     ...(springs.size ? { springs: [...springs.values()].map((row) => ({ object: row.solved.spring, name: shownName(this.find(row.solved.spring)?.name ?? row.solved.spring), lengthMm: Math.round(row.solved.length * 100) / 100 })) } : {}),
     note: (crossing > 0
-      ? `${crossing} pair${crossing === 1 ? "" : "s"} share volume by the mesh: the meshes overlap deeper than ${toleranceMm} mm. Nothing is blocked: a press fit is meant to cross.`
-      : `No pair shares volume by the mesh. A touch is two parts whose meshes come within ${toleranceMm} mm of each other (gapMm) or overlap no deeper than that: faces or edges resting on each other. Parts farther apart are clear.`) + (springs.size ? " Seated springs are checked at the length their seats give them here." : "") + [...springs.values()].filter((row) => !row.mesh).map((row) => ` ${shownName(this.find(row.solved.spring)?.name ?? row.solved.spring)} is drawn at its print length: its mesh at ${row.solved.length.toFixed(2)} mm did not build, so it was not checked.`).join(""),
+      ? `${crossing} pair${crossing === 1 ? "" : "s"} share volume by the mesh: the meshes overlap deeper than ${toleranceMm} mm. Nothing is blocked: a press fit is meant to cross, and model_place {fit} says so once.`
+      : `No pair shares volume by the mesh. A touch is two parts whose meshes come within ${toleranceMm} mm of each other (gapMm) or overlap no deeper than that: faces or edges resting on each other. Parts farther apart are clear.`) + (fitted ? ` ${leftOutSentence(fitted)}` : "") + (springs.size ? " Seated springs are checked at the length their seats give them here." : "") + [...springs.values()].filter((row) => !row.mesh).map((row) => ` ${shownName(this.find(row.solved.spring)?.name ?? row.solved.spring)} is drawn at its print length: its mesh at ${row.solved.length.toFixed(2)} mm did not build, so it was not checked.`).join(""),
   };
 }
 

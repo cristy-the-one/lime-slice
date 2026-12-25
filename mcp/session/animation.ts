@@ -115,7 +115,7 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   // Checked already: the tool's by readBackground above, the script's by sampleAnimation.
   const scripted = result.background ? readBackground(result.background) : undefined;
   const background = asked && "rgb" in asked ? asked.rgb : scripted && "rgb" in scripted ? scripted.rgb : BACKGROUND;
-  const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(sampled.springs?.length ? { springs: sampled.springs } : {}), ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
+  const summary = { ok: true, frames: sampled.frames.length, durationS: sampled.durationS, fps: sampled.fps, keys: sampled.keys, ...(sampled.springs?.length ? { springs: sampled.springs } : {}), ...(warnings.length ? { warnings } : {}), ...(timing ? { frameTiming: timing } : {}), ...(sampled.ignored ? { ignored: sampled.ignored } : {}), ...(sampled.fitsLeftOut ? { fitsLeftOut: sampled.fitsLeftOut } : {}), ...(result.notes.length ? { notes: result.notes } : {}) };
   // reply:"summary" is taken from this same reply. slip is read off the sample so it is not added to the default reply until a run reports it.
   const slip = (sampled as { slip?: unknown }).slip;
   const finish = (full: Record<string, unknown>) => input.reply === "summary" && full.ok !== false ? animationSummary(full, slip) : full;

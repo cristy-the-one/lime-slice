@@ -16,6 +16,8 @@ import { NEXT, refuse } from "../refusals.ts";
 import { bridgeFeatures, bridgeHumanContext, bridgeReceipts, bridgeStatus, PRIVATE_SESSION } from "../bridge-client.ts";
 import { BRIDGE_LIVE_FEATURE } from "../../src/bridge.ts";
 import { tandemEarlier } from "../tandem-receipts.ts";
+import { fitOf, withFit, type FitKind } from "../../src/assembly.ts";
+import { readFitKind } from "../../src/fits.ts";
 import { cleanObjectName } from "../../src/object-name.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
 import { readPartMaterial, type PartMaterial } from "../../src/part-material.ts";
@@ -66,8 +68,21 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
     if (weighed && (obj.material ?? "") !== base.material) return refuse("tandem-conflict", `The material of ${shownName(obj.name)} was changed here too. Check plate_list, then pull again.`);
     updates.push({ ...(switched ? { dontPrint: row.dontPrint as boolean } : {}), ...(weighed ? { material } : {}), obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered, name: row.name === base.name ? obj.name : name });
   }
-  if (updates.length === 0) return { ok: true, changed: [] };
+  // The pairs a person marked as meant to be tight, or took back (docs/plan-build-wins.md, W4). An older window sends none.
+  const said: { assembly: string; a: string; b: string; kind: FitKind | null }[] = [];
+  for (const raw of Array.isArray(human.fitChanges) ? human.fitChanges : []) {
+    const row = (raw ?? {}) as Record<string, unknown>;
+    const kind = row.kind === null ? null : readFitKind(row.kind);
+    if (typeof row.a !== "string" || typeof row.b !== "string" || (kind === null && row.kind !== null)) return refuse("bad-argument", "The desktop change summary is invalid.");
+    const [a, b] = [row.a, row.b];
+    const assembly = this.liveAssemblies().find((one) => [a, b].every((id) => one.members.some((member) => member.object === id)));
+    const now = fitOf(assembly, a, b)?.kind ?? null;
+    if (!assembly || (now !== kind && now !== row.was)) return refuse("tandem-conflict", `The fit between ${shownName(this.find(a)?.name ?? a)} and ${shownName(this.find(b)?.name ?? b)} was changed here too. Check plate_list, then pull again.`);
+    if (now !== kind) said.push({ assembly: assembly.id, a, b, kind });
+  }
+  if (updates.length === 0 && said.length === 0) return { ok: true, changed: [] };
   this.remember("Tandem human placements");
+  for (const { assembly, a, b, kind } of said) this.assemblies = this.assemblies.map((row) => (row.id === assembly ? withFit(row, a, b, kind) : row));
   for (const update of updates) Object.assign(update.obj, { offset: update.offset, orient: update.orient, scale: update.scale, centered: update.centered, name: update.name });
   for (const { obj, dontPrint, material } of updates) {
     if (material === null) delete obj.material;
@@ -76,7 +91,7 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
     else if (dontPrint === false) delete obj.dontPrint;
   }
   this.relink();
-  return { ok: true, changed: updates.map((update) => update.obj.id) };
+  return { ok: true, changed: updates.map((update) => update.obj.id), ...(said.length ? { fits: said.map(({ a, b, kind }) => ({ a, b, kind })) } : {}) };
 }
 
 async function sessionInfo(this: Session, verbose = false): Promise<Record<string, unknown>> {

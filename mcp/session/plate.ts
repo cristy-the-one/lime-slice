@@ -29,6 +29,7 @@ import { matchShellSolids, type SolidBounds } from "../shell-solids.ts";
 import { skpImport } from "./skp.ts";
 import { offsetInPlace, pieceFileName, separateBy, solidNames, stepSolidHint } from "../../src/step-solids.ts";
 import { assemblyOf } from "../../src/assembly.ts";
+import { fitsOfPart } from "../../src/fits.ts";
 import { animationsNaming, animationsNamingLine, cleanObjectName } from "../../src/object-name.ts";
 import { BOUGHT_NOT_PRINTED } from "../../src/bought-part.ts";
 import { askedMaterial, densityOf, FILAMENT, type PartMaterial } from "../../src/part-material.ts";
@@ -441,6 +442,7 @@ function plateList(this: Session, input: Record<string, unknown>): Record<string
       ...(aligned !== null ? { aligned } : {}),
       ...((group?.closures ?? []).some((closure) => closure.a.member === obj.id || closure.b.member === obj.id) ? { loops: (group?.closures ?? []).filter((closure) => closure.a.member === obj.id || closure.b.member === obj.id).map((closure) => structuredClone(closure)) } : {}),
       ...((group?.springs ?? []).some((s) => s.spring === obj.id) ? { springs: (group?.springs ?? []).filter((s) => s.spring === obj.id).map(({ basis: _basis, ...seat }) => structuredClone(seat)) } : {}),
+      ...(fitsOfPart(group, obj.id).length ? { fits: fitsOfPart(group, obj.id).map(({ fit, other }) => ({ to: other, name: shownName(this.find(other)?.name ?? other), kind: fit.kind })) } : {}),
       scalePercent: obj.scale * 100,
       ...(obj.glass ? { glass: true } : {}),
       ...(obj.color ? { colour: obj.color } : {}),

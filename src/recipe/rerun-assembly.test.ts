@@ -68,6 +68,26 @@ eq("a ratchet's click names the old handle", rows[2]!.click?.object, "o4");
   eq("two lost loops, by name", lostLoopsSentence([pin("a", "o1", "o2"), pin("b", "o3", "hand")], (id) => ({ o1: "Rod", o2: "Wing", o3: "Cam", hand: "Hand" })[id] ?? id), "The rerun dropped 2 loops the recipe does not close: Rod to Wing, Cam to Hand.");
 }
 
+// --- Springs, bearings and fits. The new run's come through under the old handles. What a person seated or marked by hand
+// stays, also between two parts of the run; where the run says something else about the same parts, the run is right.
+{
+  const at = [0, 0, 0] as [number, number, number];
+  const spring = (id: string, part: string, from: string, to: string) => ({ id, spring: part, from: { member: from, at }, to: { member: to, at } });
+  const outside = [member("hand", "o0"), member("coil", "o0", false)];
+  const before: Assembly = {
+    ...old, members: [...old.members, ...outside],
+    springs: [spring("spring_1", "o4", "o1", "o2"), spring("spring_2", "coil", "o1", "hand")],
+    bearings: [{ id: "bearing_1", bearing: "o3", inner: "o1" }],
+    fits: [{ a: "o1", b: "o2", kind: "glued" }, { a: "o3", b: "o1", kind: "pressed" }, { a: "hand", b: "o3", kind: "snapped" }, { a: "o2", b: "gone", kind: "pressed" }],
+  } as unknown as Assembly;
+  const now: Assembly = { ...built, couplings: [], springs: [spring("spring_1", "n4", "n0", "n2")], fits: [{ a: "n2", b: "n1", kind: "pressed" }] } as unknown as Assembly;
+  const row = rerunAssemblies([before, now], renamed)[0]!;
+  eq("a rerun keeps the run's own spring seat, and one seated by hand", row.springs?.map((seat) => [seat.id, seat.spring, seat.from.member, seat.to.member]), [["spring_1", "o4", "o0", "o2"], ["spring_2", "coil", "o1", "hand"]]);
+  eq("a bearing seated by hand stays", row.bearings?.map((seat) => [seat.bearing, seat.inner]), [["o3", "o1"]]);
+  eq("the run's fit stands, the ones set by hand stay, one with a part that is gone goes", row.fits, [{ a: "o2", b: "o1", kind: "pressed" }, { a: "o3", b: "o1", kind: "pressed" }, { a: "hand", b: "o3", kind: "snapped" }]);
+  eq("nothing set, no fields", Object.keys(rerunAssemblies([old, { ...built, couplings: [] }], renamed)[0]!).sort(), ["id", "members", "name"]);
+}
+
 if (failed > 0) {
   console.error(`${failed} failed`);
   process.exit(1);

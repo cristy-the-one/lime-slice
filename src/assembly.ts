@@ -185,6 +185,35 @@ export interface Assembly {
    * An older app ignores the field. The project version stays 4.
    */
   bearings?: BearingSeat[];
+  /**
+   * Pairs that are meant to be tight (docs/plan-build-wins.md, W4): said once by a person or a call, and no crossing
+   * check complains about them again. An older app ignores the field. The project version stays 4.
+   */
+  fits?: Fit[];
+}
+
+/** How two parts hold each other. */
+export type FitKind = "pressed" | "glued" | "threaded" | "snapped";
+export const FIT_KINDS: readonly FitKind[] = ["pressed", "glued", "threaded", "snapped"];
+
+/** Two members that are meant to be tight. Which is named first says nothing. */
+export interface Fit {
+  a: string;
+  b: string;
+  kind: FitKind;
+}
+
+/** The fit between two members, whichever is named first. */
+export function fitOf(assembly: Pick<Assembly, "fits"> | undefined, a: string, b: string): Fit | undefined {
+  return assembly?.fits?.find((row) => (row.a === a && row.b === b) || (row.a === b && row.b === a));
+}
+
+/** `assembly` with the fit between `a` and `b` set to `kind`, or taken off with null. The others keep their order. */
+export function withFit(assembly: Assembly, a: string, b: string, kind: FitKind | null): Assembly {
+  const was = fitOf(assembly, a, b);
+  if (kind === null) return was ? withFits(assembly, assembly.fits!.filter((row) => row !== was)) : assembly;
+  if (was?.kind === kind) return assembly;
+  return withFits(assembly, was ? assembly.fits!.map((row) => (row === was ? { ...was, kind } : row)) : [...(assembly.fits ?? []), { a, b, kind }]);
 }
 
 /** A seated bearing in an assembly (docs/plan-bearings.md §3 B5, §4 B7). */
@@ -513,7 +542,7 @@ export function withoutMember(assembly: Assembly, object: string, poseOf: PoseOf
   let members = assembly.members.filter((member) => member.object !== object);
   if (parent === null) {
     const heir = children.find((member) => member.object === newRoot) ?? children[0];
-    if (!heir) return members.length >= 2 ? dropClosure(withCouplings({ ...assembly, members }, assembly.couplings?.filter((row) => !touches(row, [object]))), object) : null;
+    if (!heir) return members.length >= 2 ? dropFits(dropClosure(withCouplings({ ...assembly, members }, assembly.couplings?.filter((row) => !touches(row, [object]))), object), object) : null;
     parent = heir.object;
     members = members.map((member) => (member === heir ? { object: member.object, parent: null, offset: [0, 0, 0], turn: [0, 0, 0], ...(member.held ? { held: true as const } : {}) } : member));
   }
@@ -524,7 +553,7 @@ export function withoutMember(assembly: Assembly, object: string, poseOf: PoseOf
     const joint = reparentJoint(member.joint, oldParent, parentPose);
     return { object: member.object, parent, ...memberFields(relativePose(parentPose, poseOf(member.object) ?? IDENTITY_POSE)), ...(joint ? { joint } : {}), ...(member.held ? { held: true as const } : {}) };
   });
-  return members.length >= 2 ? dropBearing(dropSpring(dropClosure(withCouplings({ ...assembly, members }, assembly.couplings?.filter((row) => !touches(row, [object]))), object), object), object) : null;
+  return members.length >= 2 ? dropFits(dropBearing(dropSpring(dropClosure(withCouplings({ ...assembly, members }, assembly.couplings?.filter((row) => !touches(row, [object]))), object), object), object), object) : null;
 }
 
 /** A loop naming `gone` is dropped with that member, as a coupling that no longer fits is. */
@@ -540,6 +569,11 @@ function dropSpring(assembly: Assembly, gone: string): Assembly {
 /** A seated bearing whose bearing or inner member is gone is dropped with that member. */
 function dropBearing(assembly: Assembly, gone: string): Assembly {
   return withBearings(assembly, assembly.bearings?.filter((row) => row.bearing !== gone && row.inner !== gone));
+}
+
+/** A fit with a member that is gone is dropped with it. */
+function dropFits(assembly: Assembly, gone: string): Assembly {
+  return withFits(assembly, assembly.fits?.filter((row) => row.a !== gone && row.b !== gone));
 }
 
 export type Body = { body: string; fixed: boolean } | { reason: string };
@@ -682,6 +716,23 @@ export function withSprings(assembly: Assembly, springs: SpringSeats[] | undefin
 export function withBearings(assembly: Assembly, bearings: BearingSeat[] | undefined): Assembly {
   const { bearings: _old, ...rest } = assembly;
   return bearings && bearings.length > 0 ? { ...rest, bearings } : rest;
+}
+
+/** `rows` and then `more`, loops or seats of two assemblies in one list: an id that is taken gets a number behind it. */
+export function freshRows<T extends { id: string }>(rows: readonly T[] | undefined, more: readonly T[] | undefined): T[] {
+  const out = [...(rows ?? [])];
+  for (const row of more ?? []) {
+    let id = row.id;
+    for (let n = 1; out.some((other) => other.id === id); n += 1) id = `${row.id}_${n}`;
+    out.push(id === row.id ? row : { ...row, id });
+  }
+  return out;
+}
+
+/** `assembly` with `fits`, the field left out when there are none. */
+export function withFits(assembly: Assembly, fits: Fit[] | undefined): Assembly {
+  const { fits: _old, ...rest } = assembly;
+  return fits && fits.length > 0 ? { ...rest, fits } : rest;
 }
 
 /**
@@ -865,6 +916,19 @@ function readClosures(value: unknown): Closure[] | undefined {
     out.push({ id: row.id, kind: row.kind, a, b });
   }
   return out.length ? out : undefined;
+}
+
+/** The fits a file keeps: a damaged row, one of a part with itself, and a second one of the same pair are left out. */
+function readFits(value: unknown): Fit[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const fits: Fit[] = [];
+  for (const item of value) {
+    const row = (item ?? {}) as Partial<Fit>;
+    if (typeof row.a !== "string" || typeof row.b !== "string" || !row.a || !row.b || row.a === row.b) continue;
+    if (!FIT_KINDS.includes(row.kind as FitKind) || fitOf({ fits }, row.a, row.b)) continue;
+    fits.push({ a: row.a, b: row.b, kind: row.kind as FitKind });
+  }
+  return fits.length ? fits : undefined;
 }
 
 function readClosureEnd(value: unknown, wantAlong: boolean): { member: string; at: Vec3; along?: Vec3 } | null {
@@ -1095,7 +1159,7 @@ export function readAssemblies(
     if (out.some((assembly) => assembly.id === row.id)) continue;
     const members = row.members.map(readMember);
     if (members.some((member) => member === null) || !wellFormed(members as Member[])) continue;
-    let assembly: Assembly | null = withBearings(withSprings(withClosures(withCouplings({ id: row.id, name: row.name, members: members as Member[] }, readCouplings(row.couplings)), readClosures(row.closures)), readSprings(row.springs)), readBearings(row.bearings));
+    let assembly: Assembly | null = withFits(withBearings(withSprings(withClosures(withCouplings({ id: row.id, name: row.name, members: members as Member[] }, readCouplings(row.couplings)), readClosures(row.closures)), readSprings(row.springs)), readBearings(row.bearings)), readFits(row.fits));
     for (const member of members as Member[]) {
       if (!assembly) break;
       if (claimed.has(member.object) || !objects.some((obj) => obj.id === member.object)) assembly = withoutMember(assembly, member.object, poseOf);
@@ -1133,6 +1197,10 @@ export function readAssemblies(
         const member = assembly!.members.find((m) => m.object === row.bearing);
         return !!member && !member.joint;
       }));
+    }
+    if (assembly.fits) {
+      const have = new Set(assembly.members.map((member) => member.object));
+      assembly = withFits(assembly, assembly.fits.filter((row) => have.has(row.a) && have.has(row.b)));
     }
     for (const member of assembly.members) claimed.add(member.object);
     out.push(assembly);

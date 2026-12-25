@@ -1,6 +1,6 @@
 # Plan: rebuild only what changed, and "Can it go together?"
 
-Status: approved by the owner on 2026-12-24, with fast rebuilds first (D1: W1, then W2, W3, W4, W5) and D2 to D5 as recommended. W1 shipped in 8.12.0 (#1124, #1126); W2 is #1127; W3 is built (section 4). Written 2026-12-24 against `main` at `37e958d5` (8.11.0 plus #1117 and #1118). Docs only.
+Status: approved by the owner on 2026-12-24, with fast rebuilds first (D1: W1, then W2, W3, W4, W5) and D2 to D5 as recommended. W1 shipped in 8.12.0 (#1124, #1126); W2 is #1127; W3 is #1129; W4 is built (section 4). Written 2026-12-24 against `main` at `37e958d5` (8.11.0 plus #1117 and #1118). Docs only.
 
 The owner compared Lime Slice with 3D Builds after building the same kind of machine, a 97-part crane driven by a handle, and asked for the biggest wins only, done our own way. This plan takes five. Section 7 lists what it leaves out, and why.
 
@@ -113,6 +113,14 @@ The clock's two were checked by hand against the crossing check: each shaft has 
 As built: the weight button under Don't print opens the list (`src/app/part-material-menu.ts`), and the row names a material that is not the filament. The words and densities are in `src/part-material.ts`. `s.material` is recipe API 1.29. A density given to `model_mass` or `motion_run` still weighs every part at it. A rerun keeps the recipe's material, and the person's where the recipe sets none, as it does a colour.
 
 **W4.** A pair of parts gets a **Fit**: pressed, glued, threaded or snapped. The crossings list offers it on the row that complains: "Meant to be tight". It is saved in the project, follows a rename, and survives a rerun of the recipe. The crossing check leaves the pair out and says how many it left out. Today only an animation's own check can leave pairs out, one call at a time (`ignore` in `src/pose-anim-sample.ts`).
+
+As built: each row of **Collisions → Review** has a choice, **Meant to be tight**: Pressed, Glued, Threaded or Snapped. A marked pair moves to a list of its own below the collisions, where it can be changed or taken back, and the selected part's panel names its fits.
+
+- Kept as `fits` on the assembly (`src/assembly.ts`, words in `src/fits.ts`), by the parts' ids, so a rename changes nothing. An older app ignores the field.
+- The crossing check, joint sweeps, animations and **Can it go together?** leave the pair out, and each says how many it left out.
+- In **Can it go together?** a marked pair does come apart, whatever has to bend or be squeezed, but only along its easiest way: the one with the narrowest band in the way. A pin is not pulled sideways through its wall.
+- A rerun keeps the fits the recipe sets and the ones a person set; where both name a pair, the recipe's kind stands. `s.fit` is recipe API 1.30, `model_place {fit}` the tool.
+- A marked pair is not looked at again, so one that later crosses by too much is not reported. The list shows what is marked.
 
 ## 5. W5: build steps and parts list
 

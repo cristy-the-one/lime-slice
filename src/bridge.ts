@@ -13,7 +13,7 @@ import type { Affine, ObjectFrame } from "./model-space.ts";
 import { boxesOverlapXY, parkClear, placeObject, type PlateFileObject, type PlateObject } from "./plate.ts";
 import { savedToolObjects, treeBody } from "./saved-tree-body.ts";
 import type { SavedTree } from "./model-tree-file.ts";
-import type { Assembly } from "./assembly.ts";
+import { fitOf, withFit, withFits, type Assembly, type FitKind } from "./assembly.ts";
 
 /** Shown when a message names a mesh this window was never sent. The server sends it again on its next tool. */
 export const BRIDGE_RESEND = "The MCP session changed a part this window has not received yet. It arrives with the session's next step.";
@@ -882,6 +882,31 @@ export function releaseBridge(queue: readonly BridgeMessage[], poseHud: string):
   return { ready: [...queue], waiting: [] };
 }
 
+export interface BridgeFitChange {
+  a: string;
+  b: string;
+  /** The fit in the window now, and the one MCP last sent: null for none. */
+  kind: FitKind | null;
+  was: FitKind | null;
+}
+
+/** The fits a person set, changed or took off since MCP's list `base`, between parts that share an assembly in both. */
+export function bridgeFitChanges(here: readonly Assembly[], base: ReadonlyMap<string, string>): BridgeFitChange[] {
+  const out: BridgeFitChange[] = [];
+  for (const text of base.values()) {
+    const sent = JSON.parse(text) as Assembly, parts = new Set(sent.members.map((member) => member.object));
+    for (const row of here) {
+      const both = new Set(row.members.map((member) => member.object).filter((id) => parts.has(id)));
+      for (const fit of row.fits ?? []) {
+        const was = fitOf(sent, fit.a, fit.b)?.kind ?? null;
+        if (both.has(fit.a) && both.has(fit.b) && was !== fit.kind) out.push({ a: fit.a, b: fit.b, kind: fit.kind, was });
+      }
+      for (const fit of sent.fits ?? []) if (both.has(fit.a) && both.has(fit.b) && !fitOf(row, fit.a, fit.b)) out.push({ a: fit.a, b: fit.b, kind: null, was: fit.kind });
+    }
+  }
+  return out;
+}
+
 /**
  * The window's assemblies after MCP's (2026-12-02 review of the live mirror: MCP's first snapshot wiped the person's
  * own). Both lists are read as a project file's are (`readAssemblies`) before they come here. `base` is MCP's list as the
@@ -894,6 +919,8 @@ export function releaseBridge(queue: readonly BridgeMessage[], poseHud: string):
  *   dropped when MCP removed it). When it was not exactly MCP's last version (the person linked their part to MCP's, or
  *   edited it), it is reported in `replaced` (`human-edits`), and the caller keeps the window's list as the undo step.
  * - Any other window assembly holding MCP's parts stays as the window has it (a person's edit MCP did not touch).
+ * - The pairs a person marked as meant to be tight, or took back, stay so in MCP's version too (`bridgeFitChanges`), where
+ *   MCP has not said something else about the pair since. An assembly that differed in those only is not reported.
  * MCP's assemblies come first, so a part claimed by two is MCP's (`readAssemblies` keeps the first).
  */
 export function bridgeMergeAssemblies(here: readonly Assembly[], incoming: readonly Assembly[], base: ReadonlyMap<string, string>, owned: ReadonlySet<string>): { assemblies: Assembly[]; changed: boolean; replaced: BridgeReplaced[] } {
@@ -923,13 +950,18 @@ export function bridgeMergeAssemblies(here: readonly Assembly[], incoming: reado
       kept.push(row);
       continue;
     }
-    if (base.get(row.id) !== json(row)) replaced.push({ object: row.id, name: `${row.name} (assembly)`, kind: "human-edits" });
+    const sent = base.get(row.id);
+    if (sent === undefined || json(withFits(JSON.parse(sent) as Assembly, undefined)) !== json(withFits(row, undefined))) replaced.push({ object: row.id, name: `${row.name} (assembly)`, kind: "human-edits" });
   }
   // A kept window assembly wins over MCP's unchanged one of the same id (the person's edit MCP did not touch).
   const keptIds = new Set(kept.filter((row) => row.members.some((member) => owned.has(member.object))).map((row) => row.id));
   const fromMcp = incoming.filter((row) => !keptIds.has(row.id) || changedIds.has(row.id));
   const taken = new Set(fromMcp.map((row) => row.id));
-  const out = [...fromMcp];
+  const said = bridgeFitChanges(here, base);
+  const out = fromMcp.map((row) => said.reduce((all, fit) => {
+    const both = [fit.a, fit.b].every((id) => all.members.some((member) => member.object === id));
+    return both && (fitOf(all, fit.a, fit.b)?.kind ?? null) === fit.was ? withFit(all, fit.a, fit.b, fit.kind) : all;
+  }, row));
   for (const row of kept) {
     if (keptIds.has(row.id) && taken.has(row.id)) continue;
     let id = row.id;

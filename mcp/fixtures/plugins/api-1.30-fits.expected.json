@@ -1,0 +1,94 @@
+{
+  "run": {},
+  "api": "1.30",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 30,
+        "dy": 30,
+        "dz": 10,
+        "name": "Block"
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "cylinder",
+        "radius": 3,
+        "height": 20,
+        "name": "Pin"
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 30,
+        "dy": 30,
+        "dz": 2,
+        "name": "Cap"
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "to": "obj_1",
+        "x": 0,
+        "y": 0,
+        "z": 2,
+        "turnX": 0,
+        "turnY": 0,
+        "turnZ": 0
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_3",
+        "to": "obj_1",
+        "x": 0,
+        "y": 0,
+        "z": 10,
+        "turnX": 0,
+        "turnY": 0,
+        "turnZ": 0
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_2",
+        "fit": {
+          "to": "obj_1",
+          "kind": "pressed"
+        }
+      }
+    },
+    {
+      "tool": "model_place",
+      "args": {
+        "object": "obj_3",
+        "fit": {
+          "to": "obj_1",
+          "kind": "glued"
+        }
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-15,-15,0],\"size\":[30,30,10],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null"
+  ],
+  "fingerprint": {
+    "volumeMm3": 9000,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "fitAnswered": 1
+  },
+  "log": []
+}

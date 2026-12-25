@@ -5,6 +5,7 @@ import { applyPose, boxUnder, inversePose, thenPose, type Affine } from "./model
 import type { Vec3 } from "./model-tree.ts";
 import { alignedHinge, poseChain, pullChain, solvePose, turnBall, turnHinge } from "./pose.ts";
 import { interference, MESH_TOLERANCE_MM } from "./interference.ts";
+import { fitPairs } from "./fits.ts";
 import { trainOf, trainTurn } from "./gear-train.ts";
 import { loopFollowerIds, loopKeyRefusals, loopSentence, solveLoops, walkLoops } from "./pose-loops.ts";
 import { clampSpringMove, passThroughSteps, solveSprings, springKeySentence, springMeshForLength, springSolidWords, SpringMeshCache, type SolvedSpring } from "./pose-springs.ts";
@@ -44,9 +45,10 @@ export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<s
 export interface AnimationSpringSummary { object: string; name: string; shortestMm: number; shortestFrame: number; minLength: number; solidHeight: number; stopMm: number; freeLength: number }
 /**
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
- * that says so. Present only when the check ran and a pair was named.
+ * that says so. Present only when the check ran and a pair was named. `fitsLeftOut`: how many pairs meant to be tight
+ * (`src/fits.ts`) it left out without being told.
  */
-export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string }; springs?: AnimationSpringSummary[] }
+export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string }; fitsLeftOut?: number; springs?: AnimationSpringSummary[] }
 type Value = { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
 type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -480,6 +482,8 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const centre = partCentre;
   const checkPairs = options.interference !== false;
   const skipped = "pairs" in ignore ? ignore : { pairs: [], names: [] };
+  // Pairs meant to be tight are left out on every frame, without being named by the call.
+  const meant = fitPairs(original, new Set(usable.map((part) => part.id)));
   const springOf = (id: string): SpringParams | null => partById.get(id)?.spring ?? null;
   const bearingOf = (id: string): BearingParams | null => partById.get(id)?.bearing ?? null;
   const bearingUnwrap: BearingUnwrapState = new Map();
@@ -491,7 +495,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   let lastSprings: SolvedSpring[] = original.springs?.length ? solveSprings(original, poseOf, (id) => partById.get(id)?.spring ?? null).springs : [];
   // The 1-based frame a time falls on, or the first frame after it when it is a key's time between frames.
   const frameAt = (time: number) => { const at = frameTimesNow.findIndex((t) => t >= time - 1e-9); return (at < 0 ? frameTimesNow.length - 1 : at) + 1; };
-  const crossings = checkPairs ? crossingCheck(original, poseOf, parts, partBox, options.toleranceMm ?? MESH_TOLERANCE_MM, skipped.pairs) : null;
+  const crossings = checkPairs ? crossingCheck(original, poseOf, parts, partBox, options.toleranceMm ?? MESH_TOLERANCE_MM, [...skipped.pairs, ...meant]) : null;
   // Solve at key times too: a key between exported frames must report its own target, not a later sample.
   const frameNumbers = new Map(frameTimesNow.map((time, frame) => [time, frame]));
   const times = [...new Set([...frameTimesNow, ...keys.map((key) => key.t)])].sort((a, b) => a - b);
@@ -786,7 +790,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   }
   if (crossings) warnings.push(...crossings.warnings(frames.length));
   // The time of the last frame: what a player that shows a frame every 1/fps reaches, the end rounded up to the grid.
-  return { frames, fps: animation.fps, durationS: frameTimesNow[count - 1]!, bounds, keys, warnings, interferenceChecked: checkPairs && usable.length === original.members.length, ...(checkPairs && skipped.names.length ? { ignored: { pairs: skipped.names, reason: ignoredSentence(skipped.names) } } : {}), ...(springSummaries.length ? { springs: springSummaries } : {}) };
+  return { frames, fps: animation.fps, durationS: frameTimesNow[count - 1]!, bounds, keys, warnings, interferenceChecked: checkPairs && usable.length === original.members.length, ...(checkPairs && skipped.names.length ? { ignored: { pairs: skipped.names, reason: ignoredSentence(skipped.names) } } : {}), ...(checkPairs && meant.length ? { fitsLeftOut: meant.length } : {}), ...(springSummaries.length ? { springs: springSummaries } : {}) };
 }
 
 /**
@@ -800,7 +804,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
  * measures a pose's common volume. Two parts that already overlap at rest (as the plate holds them, before any key),
  * and stand on a frame as they stood at rest to each other, are one warning with `atRest`: the same overlap, not one a
  * frame. Frames where they have moved and still cross are counted as crossings. The pairs in `ignore` (member handles)
- * are never tested: the caller named them as fits that overlap by design.
+ * are never tested: the caller named them as fits that overlap by design, or the assembly says they are.
  */
 function crossingCheck(original: Assembly, poseOf: PoseOf, parts: readonly AnimationPart[], partBox: (positions: Float32Array) => Bounds, tolerance: number, ignore: readonly [string, string][] = []) {
   const skip = new Set(ignore.map((pair) => [...pair].sort().join("\u0000")));

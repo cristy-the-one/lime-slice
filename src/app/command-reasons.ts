@@ -56,6 +56,13 @@ export function setDeleteFaceReason(why: () => string | null): void {
   deleteFaceWhy = why;
 }
 
+/** Why no pair can be marked as meant to be tight. Pose hands this over once it is loaded. */
+let fitWhy: () => string | null = () => "Check the collisions first: a pair is picked from their list.";
+
+export function setFitReason(why: () => string | null): void {
+  fitWhy = why;
+}
+
 /** Why Turn cannot run on the selected part, published by Pose. */
 export interface TurnFacts {
   reason: string | null;
@@ -280,6 +287,8 @@ export function actionReason(id: string): string | null {
       if (state.stage !== "pose") return "Colour is in Pose.";
       if (!state.plate.selectedId) return "Select a part.";
       return null;
+    case "pose-fit":
+      return state.stage === "pose" ? fitWhy() : "Pairs that are meant to be tight are marked in Pose.";
     case "pose-plant":
       if (state.stage !== "pose") return "Plant is in Pose.";
       if (!plantFacts.reachTool) return null;

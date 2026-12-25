@@ -6,6 +6,8 @@ export interface ReviewRow {
   parts: readonly string[];
   /** The row's own marks. */
   data?: Record<string, string>;
+  /** A control at the row's end. */
+  aside?: HTMLElement;
 }
 
 export function reviewButton(label: string): HTMLButtonElement {
@@ -26,6 +28,8 @@ export function reviewCard(about: {
   /** Names the list of rows. */
   list: string;
   rows: readonly ReviewRow[];
+  /** A second list under the first, below its own title. */
+  more?: { title: string; rows: readonly ReviewRow[] };
   /** Buttons before Close. */
   actions?: readonly HTMLElement[];
   outline(parts: readonly string[] | null): void;
@@ -44,12 +48,17 @@ export function reviewCard(about: {
   head.append(title, ...(about.actions ?? []), dismiss);
   const hint = document.createElement("p");
   hint.textContent = about.hint;
-  const list = document.createElement("div");
-  list.className = "pose-collision-list";
-  list.setAttribute("role", "group");
-  list.setAttribute("aria-label", about.list);
+  const lists = document.createElement("div");
+  lists.className = "pose-collision-list";
+  /** A list of its own: the scrolling box itself when it holds no other. */
+  const listOf = (label: string, list: HTMLElement): HTMLElement => {
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", label);
+    if (list !== lists) lists.append(list);
+    return list;
+  };
   let active: HTMLButtonElement | undefined;
-  for (const row of about.rows) {
+  const add = (list: HTMLElement, row: ReviewRow) => {
     const node = reviewButton(row.text);
     Object.assign(node.dataset, row.data);
     node.setAttribute("aria-pressed", "false");
@@ -59,9 +68,28 @@ export function reviewCard(about: {
       active?.setAttribute("aria-pressed", "true");
       about.outline(active ? row.parts : null);
     };
-    list.append(node);
+    if (!row.aside) {
+      list.append(node);
+      return;
+    }
+    const line = document.createElement("div");
+    line.className = "pose-review-line";
+    line.append(node, row.aside);
+    list.append(line);
+  };
+  const more = about.more?.rows.length ? about.more : undefined;
+  if (about.rows.length || !more) {
+    const list = listOf(about.list, more ? document.createElement("div") : lists);
+    for (const row of about.rows) add(list, row);
   }
-  card.append(head, hint, list);
+  if (more) {
+    const title = document.createElement("h4");
+    title.textContent = more.title;
+    lists.append(title);
+    const list = listOf(more.title, document.createElement("div"));
+    for (const row of more.rows) add(list, row);
+  }
+  card.append(head, hint, lists);
   const close = (restoreFocus = false) => {
     if (shown?.card !== card) return;
     shown = null;

@@ -518,7 +518,9 @@ pub struct Part {
 /// `gull_wing`, `pin1_mark`, `pin1_pocket`, `attach`, `terminal_pockets` and `fit_to_footprint`.
 /// 1.29: what a part is made of (docs/plan-build-wins.md, W3). `Session::material` sends `object_place {object, material}`:
 /// a material by name or a density in g/cm³, for `model_mass`, `motion_run` and Pose's weights. The slice never reads it.
-pub const API: (u32, u32) = (1, 29);
+/// 1.30: two parts that are meant to be tight (docs/plan-build-wins.md, W4). `Session::fit` sends `model_place {object, fit}`:
+/// pressed, glued, threaded or snapped, and every crossing check leaves the pair out.
+pub const API: (u32, u32) = (1, 30);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1799,6 +1801,15 @@ impl Session {
     #[track_caller]
     pub fn material(&mut self, part: &Part, material: impl Into<Json>) -> Result<Json, Refusal> {
         self.call("object_place", Json::obj().set("object", part.object.as_str()).set("material", material))
+    }
+
+    /// Says that `part` and `to`, two parts of one assembly, are meant to be tight (API 1.30): `model_place {object: part,
+    /// fit: {to, kind}}`, with kind `"pressed"`, `"glued"`, `"threaded"` or `"snapped"`. The crossing checks then leave the
+    /// pair out, on every frame of an animation too, and "Can it go together?" takes it to come apart. Call it after both are
+    /// attached. A rerun keeps the fits set here and the ones a person set.
+    #[track_caller]
+    pub fn fit(&mut self, part: &Part, to: &Part, kind: &str) -> Result<Json, Refusal> {
+        self.call("model_place", Json::obj().set("object", part.object.as_str()).set("fit", Json::obj().set("to", to.object.as_str()).set("kind", kind)))
     }
 
     /// Couples the gears of `part`'s assembly that mesh (API 1.16): `model_place {object, gears: "couple"}`, with the
@@ -7804,7 +7815,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 29));
+        assert_eq!(API, (1, 30));
     }
 
     /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.

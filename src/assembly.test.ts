@@ -134,6 +134,10 @@ eq("a loop leaves it out", readAssemblies([{ ...chain, members: [root, { ...hook
 const lost = readAssemblies([chain], [objects[0]!, objects[2]!]);
 eq("a member whose object is gone is dropped, its child re-seated", lost.map((assembly) => assembly.members.map((member) => [member.object, member.parent, member.offset])), [[["body", null, [0, 0, 0]], ["clip", "body", [115, 4, 36]]]]);
 eq("an object in two assemblies stays in the first", readAssemblies([chain, { id: "a2", name: "again", members: [{ ...root, object: "clip" }, { ...hook, parent: "clip" }, { object: "lid", parent: "clip", offset: [0, 0, 0], turn: [0, 0, 0] }] }], [...objects, { id: "lid" }]).map((assembly) => assembly.members.map((member) => member.object)), [["body", "hook", "clip"]]);
+const tight = (fits: unknown) => readAssemblies([{ ...chain, fits }], objects)[0]?.fits;
+eq("a fit reads back", tight([{ a: "hook", b: "body", kind: "glued" }]), [{ a: "hook", b: "body", kind: "glued" }]);
+eq("a damaged fit, one with itself or a part that is gone, and a second one of a pair are left out", tight([{ a: "hook", b: "body", kind: "pressed" }, { a: "body", b: "hook", kind: "glued" }, { a: "hook", b: "hook", kind: "glued" }, { a: "hook", b: "gone", kind: "glued" }, { a: "hook", b: "clip", kind: "welded" }, { a: "hook" }, null, 7]), [{ a: "hook", b: "body", kind: "pressed" }]);
+eq("no fits, no field", [tight([]), tight("pressed")], [undefined, undefined]);
 eq("blank expression text is dropped", readAssemblies([{ ...chain, members: [root, { ...hook, exprs: { offset: ["", null, null] } }, clip] }], objects)[0]?.members[1]?.exprs, undefined);
 
 // M5: a part moved by hand. The root carries its assembly; a member keeps the place it was put, as plain numbers.

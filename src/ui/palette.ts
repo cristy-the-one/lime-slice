@@ -781,6 +781,9 @@ export function runCommand(id: string) {
     case "pose-seat-bearing":
       void import("../app/pose.ts").then(({ runPoseSeatBearing }) => runPoseSeatBearing());
       return;
+    case "pose-fit":
+      void import("../app/pose.ts").then(({ pickFit }) => pickFit());
+      return;
     case "pose-spin":
       void import("../app/pose.ts").then(({ runPoseSpin }) => runPoseSpin());
       return;
