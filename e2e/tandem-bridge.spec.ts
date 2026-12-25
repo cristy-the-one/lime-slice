@@ -736,6 +736,14 @@ test("a run of hundreds of snapshots leaves the window to the person: it answers
   await page.locator("#placeX").press("Enter");
   await expect.poll(async () => (await context(page)).humanChanges.length).toBe(1);
 
+  // A message fades after some seconds, which a slow machine needs to draw 120 parts: each is noted as it comes.
+  await page.evaluate(() => {
+    const said: string[] = ((window as unknown as { __said: string[] }).__said = []);
+    new MutationObserver((changes) => {
+      for (const node of changes.flatMap((change) => [...change.addedNodes])) if (node instanceof HTMLElement) for (const toast of node.matches(".toast") ? [node] : node.querySelectorAll(".toast")) said.push(toast.textContent ?? "");
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+
   // The run: 400 snapshots at once, each with one more change, up to 120 parts, the Mast redrawn along the way.
   const COUNT = 400;
   await page.evaluate(({ count, cube, post, meshes, history, first }) => {
@@ -765,8 +773,10 @@ test("a run of hundreds of snapshots leaves the window to the person: it answers
   await page.locator("#tabPrepare").click();
   await expect(page.locator("[data-plate-select]")).toHaveCount(120);
   await expect.poll(() => tip(page, "obj_1")).toContain(`${post.count} triangles`);
-  await expect(page.locator(".toast", { hasText: "Assistant:" })).toHaveCount(1);
-  await expect(page.locator(".toast", { hasText: "Assistant: recipe run" })).toBeVisible();
+  // One message for the whole run, whether it is still on screen or not.
+  const said = await page.evaluate(() => (window as unknown as { __said: string[] }).__said.filter((text) => text.includes("Assistant:")));
+  expect(said).toHaveLength(1);
+  expect(said[0]).toContain("Assistant: recipe run");
 
   // One Ctrl+Z takes the run off the Mast; the parts it made stay. The next is the person's own move.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
