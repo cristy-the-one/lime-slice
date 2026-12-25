@@ -120,6 +120,31 @@ Found by the owner on the installed 7.10.1, three times: the window was on Pose,
 
 Proof: `e2e/tandem-bridge.spec.ts` (from Model, Pose, Prepare, Preview and G-code, a mirrored `solid_new` and `model_place {angle}` leave the stage and the selection as they were, and Pose shows the turned arm, Prepare the new part, Preview and G-code a slice marked out of date; a saved layout MCP opens, a duplicate and an unmarked new part keep MCP's places over the person's; the person's two boxes with two new MCP parts: no overlap, the boxes unmoved, the receipt's `parked`, MCP's later snapshot at those places changes nothing, `object_place` stands; glass over a person's own glass flag is one Ctrl+Z), `src/bridge.test.ts` (`bridgeParkNew`, a full plate and a part larger than the bed included, `bridgeWithPlaces`), `mcp/tandem-park.test.ts` (a stand-in window that parks: `plate_list` and the next snapshot have the window's places, `object_place` stands, a stale place is not taken; a duplicate and a part on a plate link are never marked), `src-tauri/src/bridge.rs` (the receipt's `parked`). Not tried against the installed app.
 
+### A big recipe and a window that keeps up (2026-12-25, after 8.13.0, as built)
+
+Found by the owner: a Christmas carousel of 260 parts, built by a recipe over MCP, rendered and exported there without trouble, but the window froze (Model and Pose empty, the tabs dead) and at last ran out of memory. The scene is not big: 806,000 triangles, 38 MB, and opened from its file it takes 2 s and answers each tab within 0.3 s. The link was the fault, in three ways, all measured on a recording of that run:
+
+- **Every call of the recipe sent the whole plate.** One run is 1,148 snapshots, 349 MB; of 181,664 part rows 789 were new. Now a step of a run or a plan is sent only when the window has answered for the last one (`mcp/bridge-pace.ts`), and at most ten times a second. What is not sent is owed: a snapshot says how the plate stands, so the next one carries it, histories of commits and `placedByDefault` included. The call that ends the run sends the rest; a run that failed, or a plan, sends the plate as it then stands (`settleSteps`). Settings are changes, not a state, and always go. A step says no `activity` of its own: its call has. The run of 260 parts is now about 90 snapshots, and the run itself is faster (88 to 73 s, a rerun 17 to 9 s).
+- **The window worked through them one by one.** Now those that wait are folded into one (`foldBridge`): the newer says how everything stands, and the older adds only what was sent once (meshes, histories, assemblies, the default spot). Each folded snapshot still gets its receipt. After showing one the window rests longer than it took (`bridgeRest`), so more than half its time is the person's. This helps with an older server too.
+- **It never let a shape go.** `pinned` and `held` in `src/plate.ts` kept every shape a part ever had, in two copies. `releasePlateMeshes` keeps what a part or an undo step can still show. What only undo steps hold is packed once it is over 64 MB (`packPlateMeshes`, `src/mesh-pack.ts`), like parts once, and unpacked by the Undo that needs it: with every one of the 260 parts reshaped 45 times, and all 40 steps kept, the window holds 706 MB instead of 6.2 GB.
+
+The server had its own share: its 32 plate steps kept every part whole and anew after each run, and each autosave kept the whole project, because Node never frees a `Blob` that was read as a stream. Steps now share equal shapes and pack old ones over 128 MB (`mcp/plate-keep.ts`), and packing goes without a `Blob` (`src/pack-bytes.ts`). Twelve runs ended at 3.2 GB, 205 MB more each time; now it stays at 1.2 GB.
+
+Two things the window did for parts MCP had only mirrored are gone too: leaving Model no longer writes the solid of every part (a save does it), and shading waits until MCP is done. The window's engine worked 190 s during four runs, now 19.
+
+**A run is one undo step.** Each snapshot that redrew a part was a named step of its own, so a run pushed the person's own 40 steps out of the list. Its snapshots now name their run (`run`), and all of them are one step, "Assistant: recipe run". A part the run made is not in it. Two runs are never folded into one snapshot, or the second's step would begin in the middle of the first. The automatic split plane that MCP's parts move is no step of the person's either (`rebaseSplit`).
+
+**Cost of one snapshot.** The panel is drawn once, not twice; the tool row is fitted with the next frame; a part's box (`src/pivot.ts`), Orient's rows and the trees that hold a mesh (`reachableTrees`) are looked up; Undo puts back only the shapes that differ (1.2 s to 0.2 s on this scene).
+
+| The recipe run four times against the window | 8.13.0 | now |
+|---|---|---|
+| Longest wait for an answer | none within 12 minutes, then stopped | 0.9 s, pressing a tab every 1.5 s |
+| Usual wait | none came | 0.1 s |
+| Snapshots | 4,591 | about 130 |
+| The window's memory afterwards | grew with each run, 27 GB on the owner's machine | 280 MB after eight runs |
+
+Proof: `src/bridge.test.ts` (folding, and that the plate is the same as when each is shown), `mcp/bridge-pace.test.ts` (a slow window: a plan of 80 steps, a recipe, one that fails), `src/plate-mesh-pin.test.ts` and `src/mesh-pack.test.ts` (what is let go, and that packed shapes come back byte for byte), `mcp/plate-keep.test.ts` (the server's steps, and that packing keeps nothing), `e2e/tandem-bridge.spec.ts` (400 snapshots at once while the person goes to Pose; one Ctrl+Z takes the run back, the next their own move).
+
 ### Not built: the receipt without polling
 
 Today a call that changes the plate posts its snapshot and then reads the whole receipts list (`GET /tandem-receipts`, up to 64 rows) every 100 ms for up to 1.5 s (`RECEIPT_WAIT_MS` and `POLL_MS` in `mcp/tandem-receipts.ts`, called from `runOpenCall` in `mcp/session.ts`): up to 15 requests a call, and a reply that comes up to 100 ms after the window answered. The MCP speed round (docs/mcp-server.md, Lean replies) left this out, because the server side alone cannot shorten it: the window writes a receipt after the POST has returned, and only the app can tell a waiting client when it arrives. What the app's bridge (`src-tauri/src/bridge.rs`) needs:

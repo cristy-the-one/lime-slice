@@ -723,6 +723,61 @@ test("a window's own assembly, joint and place stay when MCP starts a project an
 // Review of #981: the window tests fed hand-built messages. These are the messages a real MCP session sent
 // (mcp/tandem-fixture.test.ts records them, and fails when the session's output drifts from the file), fed to the
 // window's own code: what the window then holds is checked, not only that it answered.
+// Found with 8.13.0 on 2026-12-25 (a carousel of 260 parts built by a recipe): the window worked through a snapshot for each
+// of the recipe's calls, one by one, answered nothing for minutes, and kept every shape until it ran out of memory. Each
+// was an undo step too, so the person's own 40 were gone.
+test("a run of hundreds of snapshots leaves the window to the person: it answers, takes them as one undo step, and their own steps stay", async ({ page }) => {
+  await openWithBridge(page);
+  await emit(page, { tool: "solid_new", session: "s1", seq: 1, ok: true, objectId: "obj_1", plate: [row("obj_1", "Mast", 0)], meshes, modelHistories: { obj_1: before } });
+  expect((await receipt(page, 1)).outcome).toBe("applied");
+  // The person's own step: the Mast at X 60.
+  await page.locator('[data-plate-select="obj_1"]').click();
+  await page.locator("#placeX").fill("60");
+  await page.locator("#placeX").press("Enter");
+  await expect.poll(async () => (await context(page)).humanChanges.length).toBe(1);
+
+  // The run: 400 snapshots at once, each with one more change, up to 120 parts, the Mast redrawn along the way.
+  const COUNT = 400;
+  await page.evaluate(({ count, cube, post, meshes, history, first }) => {
+    const w = window as unknown as { __emitBridge: (p: unknown) => void; __arrived: number };
+    const line = new MessageChannel();
+    w.__arrived = 0;
+    // Each arrives as an event of its own, as the desktop app hands them over.
+    line.port1.onmessage = (event) => { w.__arrived += 1; w.__emitBridge(JSON.parse(event.data as string)); };
+    for (let n = 1; n <= count; n += 1) {
+      const parts = Math.min(120, n);
+      const plate = Array.from({ length: parts }, (_, at) => at === 0
+        ? { ...first, meshHash: n >= 50 ? post : cube }
+        : { ...first, object: `new_${at}`, name: `Row ${at}`, offset: { x: 10 + (at % 12) * 22 + (n > 200 ? 3 : 0), y: 10 + Math.floor(at / 12) * 22, z: 0 }, meshHash: cube });
+      line.port2.postMessage(JSON.stringify({ tool: n === count ? "recipe_run" : "model_apply", run: "run-1", session: "s1", seq: 1 + n, ok: true, objectId: "obj_1", plate, ...(n === 50 ? { meshes, modelHistories: { obj_1: history } } : n < 121 ? { meshes } : {}) }));
+    }
+  }, { count: COUNT, cube: H, post: post.hash, meshes: { ...meshes, [post.hash]: post.mesh }, history: after, first: row("obj_1", "Mast", 0) });
+
+  // While they come, the window answers and goes where it is told.
+  const asked = Date.now();
+  await page.locator("#tabPose").click();
+  await expect(page.locator("#tabPose")).toHaveAttribute("aria-selected", "true");
+  expect(Date.now() - asked, "ms until Pose was open").toBeLessThan(5000);
+  expect((await receipt(page, 1 + COUNT)).outcome).toBe("applied");
+  // Every snapshot has its answer, folded or not: MCP waits for each by its number.
+  const answered = await page.evaluate(() => new Set((window as unknown as { __receipts: Receipt[] }).__receipts.filter((r) => r.outcome === "applied" || r.outcome === "diverged").map((r) => r.seq)).size);
+  expect(answered).toBe(1 + COUNT);
+  await page.locator("#tabPrepare").click();
+  await expect(page.locator("[data-plate-select]")).toHaveCount(120);
+  await expect.poll(() => tip(page, "obj_1")).toContain(`${post.count} triangles`);
+  await expect(page.locator(".toast", { hasText: "Assistant:" })).toHaveCount(1);
+  await expect(page.locator(".toast", { hasText: "Assistant: recipe run" })).toBeVisible();
+
+  // One Ctrl+Z takes the run off the Mast; the parts it made stay. The next is the person's own move.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => tip(page, "obj_1")).toContain(`${cube.count} triangles`);
+  await expect(page.locator("[data-plate-select]")).toHaveCount(120);
+  await expect(page.locator("#placeX")).toHaveValue("60.0");
+  await page.keyboard.press("Control+z");
+  await expect(page.locator("#placeX")).toHaveValue("110.0");
+});
+
 test("a real MCP session's messages build the same valve in the window: parts, link, slide, seated spring, travel, glass", async ({ page }) => {
   const warnings = tandemWarnings(page);
   const recorded = JSON.parse(fs.readFileSync(path.resolve("e2e/fixtures/tandem-session.json"), "utf8")) as { parts: { block: string; retainer: string; spring: string }; messages: { seq: number }[] };

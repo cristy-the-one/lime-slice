@@ -1,4 +1,4 @@
-import { BRIDGE_RESEND, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryKept, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
+import { BRIDGE_RESEND, bridgeRest, foldBridge, bridgeBaseline, bridgeHasPlateUpdate, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeConflict, bridgeDrifted, bridgeHistoryKept, bridgeHistoryRelation, bridgeHoldReason, bridgeHolds, bridgeOverrides, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, bridgeSavedRoot, bridgeShapeChanges, bridgeSwapLabel, type BridgeHistoryShape, bridgeHumanChanges, bridgeIsNew, bridgeMerge, bridgeNextBaseline, bridgePreserveHuman, bridgeProtectedModel, bridgeServerBaseline, bridgeSettings, bridgeTouched, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeMessage, type BridgePlateRow, type BridgeSeen, type MirrorObject } from "./bridge.ts";
 import { ID_MATRIX, rotZ, type Mat3 } from "./mesh-place.ts";
 import { parkClear } from "./plate.ts";
 
@@ -396,6 +396,38 @@ check("live: the undo step is named for MCP's change and the part, with no vendo
   const placed = bridgeWithPlaces(message, new Map([["obj_1", { x: 12, y: 13, z: 0 }]]));
   check("a parked row takes the window's place, the others stay", placed.plate![0]!.centered === false && placed.plate![0]!.offset.x === 12 && placed.plate![0]!.offset.y === 13 && placed.plate![1] === message.plate![1]);
   check("the place key tells MCP's place from the parked one", bridgePlateKey(message.plate![0]!) !== bridgePlateKey(placed.plate![0]!) && bridgePlateKey(message.plate![0]!) === bridgePlateKey({ ...message.plate![0]! }));
+}
+
+// --- Waiting snapshots become one (2026-12-25: a recipe of 260 parts sent 1,148 of them, and the window worked through each).
+{
+  const at = (object: string, meshHash: string, x = 0) => ({ object, name: object, scalePercent: 100, centered: false, offset: { x, y: 0, z: 0 }, orient: [1, 0, 0, 0, 1, 0, 0, 0, 1] as Mat3, meshHash });
+  const mesh = (name: string) => ({ fileName: name, bytesB64: "AAAA", positionsB64: Buffer.from(new Float32Array(9).buffer).toString("base64") });
+  const tree = (id: number) => ({ tree: { nodes: [], current: id, committed: id, nextId: id + 1 } }) as unknown as NonNullable<BridgeMessage["modelHistories"]>[string];
+  const first: BridgeMessage = { tool: "solid_new", session: "s", seq: 1, ok: true, run: "r", plate: [{ ...at("a", "h1"), placedByDefault: true }, at("gone", "g")], meshes: { h1: mesh("h1"), g: mesh("g") }, modelHistories: { a: tree(1), gone: tree(9) }, assemblies: [{ id: "asm" }], leftOut: [{ object: "b", name: "b", why: "no-shape" }] };
+  const second: BridgeMessage = { tool: "model_apply", session: "s", seq: 2, ok: true, run: "r", plate: [at("a", "h1"), at("b", "h2")], meshes: { h2: mesh("h2") }, modelHistories: { b: tree(2) } };
+  const third: BridgeMessage = { tool: "model_apply", session: "s", seq: 3, ok: true, run: "r", plate: [at("a", "h3", 5), at("b", "h2")], meshes: { h3: mesh("h3") } };
+  const both = foldBridge(first, second)!;
+  check("two waiting snapshots are one: the newer's parts, and what only the older carried", both.seq === 2 && both.plate!.length === 2 && Object.keys(both.meshes!).sort().join() === "h1,h2" && Object.keys(both.modelHistories!).sort().join() === "a,b" && JSON.stringify(both.assemblies) === '[{"id":"asm"}]');
+  check("a part that is gone again leaves nothing behind", !("g" in both.meshes!) && !("gone" in both.modelHistories!));
+  check("the default spot is remembered while the part stands on it", both.plate![0]!.placedByDefault === true && foldBridge(both, third)!.plate![0]!.placedByDefault === undefined);
+  check("a part left out and sent since is no longer left out", both.leftOut === undefined);
+  const all = foldBridge(both, third)!;
+  check("a replaced shape and its history go, the new shape has no older history", Object.keys(all.meshes!).sort().join() === "h2,h3" && Object.keys(all.modelHistories!).join() === "b");
+  check("every folded snapshot is named, for its receipt", all.folded!.join() === "1,2" && all.seq === 3);
+  let line: BridgeMessage[] = [];
+  for (let n = 1; n <= 500; n += 1) line = parkBridge(line, { ...third, seq: n });
+  check("a flood waits as one snapshot", line.length === 1 && line[0]!.seq === 500 && line[0]!.folded!.length === 499);
+  // The same parts in the end, whether each snapshot is shown or only the folded one.
+  const shown = [first, second, third].reduce((state, message) => { const next = mirrorPlate(state.plate, message, state.seen, state.owned); return { plate: next.plate.map((row) => ({ ...row, mesh: undefined, extra: null })), seen: next.seen, owned: next.owned }; }, { plate: [] as MirrorObject<null>[], seen: { session: "", seq: 0 } as BridgeSeen, owned: new Set<string>() });
+  const once = mirrorPlate<null>([], all, { session: "", seq: 0 });
+  const plain = (rows: readonly MirrorObject<unknown>[]) => JSON.stringify(rows.map((row) => [row.id, row.meshHash, row.offset]));
+  check("the plate is the same as when each was shown", once.missing === null && shown.plate.length === 2 && plain(shown.plate) === plain(once.plate));
+  check("settings stay a message of their own", foldBridge(first, { tool: "settings_set", session: "s", seq: 2, ok: true, settings: { layerHeight: 0.2 }, plate: [] }) === null);
+  check("another server's is not mixed in", foldBridge(first, { ...second, session: "t" }) === null);
+  check("two runs are two undo steps, so never one snapshot", foldBridge(first, { ...second, run: "q" }) === null && foldBridge(first, { ...second, run: undefined }) === null);
+  check("a read between them changes nothing", foldBridge(first, { tool: "plate_list", session: "s", seq: 2, ok: true, plate: [] }) === first && foldBridge({ ...second, seq: 2, ok: false }, third) === third);
+  check("after a snapshot the window rests longer than it took, so clicks get the larger share", bridgeRest(5) === 0 && bridgeRest(400) === 600 && bridgeRest(20) === 100 && bridgeRest(60_000) === 5000);
+  check("a run's undo step has the run's name", bridgeSwapLabel(third, ["Tree 4 star"]) === "Assistant: recipe run");
 }
 
 if (failed) {

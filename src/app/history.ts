@@ -4,7 +4,9 @@ import { presetKeys } from "../presets";
 import { KLIPPER_NUMBERS, saveProfile } from "../profiles";
 import { restoreFan, snapFan, withFan } from "../fan";
 import { emptyOverrides } from "../overrides";
-import { emptyPlate, meshTokenOf, pinPlateMeshes, prints, recallPlateMeshes, revivePlate, snapPlate, type MeshPin, type PlateSnap } from "../plate";
+import { emptyPlate, meshTokenOf, packPlateMeshes, pinPlateMeshes, prints, recallPlateMeshes, releasePlateMeshes, revivePlate, snapPlate, type MeshPin, type PlateSnap } from "../plate";
+import type { PlateMesh } from "../model-tree";
+import { modelTrees } from "./model-trees";
 import { bridgeTouched, type BridgeTouchRow } from "../bridge-touch";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync";
 import { loadMachineLibrary, storeMachineLibrary } from "./machine-library";
@@ -115,6 +117,49 @@ export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"]
   for (const snap of history.undo) rebase(snap);
   for (const snap of history.redo) rebase(snap);
   rebase(history.pending);
+}
+
+/**
+ * The automatic split plane went from `from` to `to` because MCP's parts changed the plate: every step that had it at
+ * `from` has it at `to`. Left alone it made a step of the person's that changed nothing they could see, and a Ctrl+Z
+ * that seemed to do nothing (found 2026-12-25).
+ */
+export function rebaseSplit(from: number, to: number) {
+  if (from === to) return;
+  for (const snap of [...history.undo, ...history.redo, history.pending]) if (snap && !snap.splitCustom && snap.settings.atMm === from) snap.settings.atMm = to;
+}
+
+/** Let go of the meshes that no part and no step here can bring back (`releasePlateMeshes`). Not between `captureEdit` and its step. */
+export function releaseMeshes() {
+  const tokens = new Set<string>(), ids = new Set<string>();
+  for (const snap of [...history.undo, ...history.redo, history.pending]) {
+    for (const pin of snap?.meshPins ?? []) tokens.add(pin.token);
+    for (const row of snap?.plate?.objects ?? []) ids.add(row.id);
+  }
+  for (const obj of state.plate.objects) {
+    tokens.add(meshTokenOf(obj.bytes));
+    ids.add(obj.id);
+  }
+  releasePlateMeshes(tokens, ids);
+  packSoon();
+}
+
+let packing = false;
+/** Pack the old shapes the steps hold, a moment later and off the page's own time (`packPlateMeshes`). */
+function packSoon() {
+  if (packing) return;
+  packing = true;
+  const live = () => new Set(state.plate.objects.map((obj) => meshTokenOf(obj.bytes)));
+  const holders = () => {
+    const found = new Map<string, PlateMesh[]>();
+    for (const tree of modelTrees.values()) {
+      for (const { mesh } of tree.nodes.values()) if (mesh) found.set(mesh.token, [...(found.get(mesh.token) ?? []), mesh]);
+    }
+    return found;
+  };
+  window.setTimeout(() => {
+    void packPlateMeshes(live, holders).catch((err: unknown) => console.warn("Old shapes stay unpacked:", err)).finally(() => { packing = false; });
+  }, 500);
 }
 
 /** The state now, as a step would keep it. Take it before a change that `recordForeignStep` then makes undoable. */
@@ -307,7 +352,8 @@ export function noteEdit() {
     settling = false;
     commitNow(capture());
     fx.releaseModelTrees?.();
-    }, 280);
+    releaseMeshes();
+  }, 280);
 }
 
 /**
@@ -327,8 +373,9 @@ export function flushEdit() {
   settling = false;
   held = false;
   commitNow(capture());
-  // A step that lands can push the oldest one out or clear the redo steps, and their trees with them.
+  // A step that lands can push the oldest one out or clear the redo steps, and their trees and meshes with them.
   fx.releaseModelTrees?.();
+  releaseMeshes();
 }
 
 /** Start a gesture that every `noteEdit` extends until `flushEdit` or `cancelEdit`: one grab, however slowly it is dragged. */

@@ -234,6 +234,7 @@ function remember(this: Session, label: string): void {
   this.undoStack.push(this.capture(label));
   if (this.undoStack.length > 32) this.undoStack.shift();
   this.redoStack = [];
+  this.plateKeep.soon();
 }
 
 function plateUndo(this: Session): Record<string, unknown> {
@@ -241,6 +242,7 @@ function plateUndo(this: Session): Record<string, unknown> {
   if (!snap) return refuse("nothing-to-undo", "Nothing to undo.");
   this.redoStack.push(this.capture(snap.label));
   this.install(snap);
+  this.plateKeep.soon();
   return { ok: true, label: snap.label };
 }
 
@@ -249,6 +251,7 @@ function plateRedo(this: Session): Record<string, unknown> {
   if (!snap) return refuse("nothing-to-redo", "Nothing to redo.");
   this.undoStack.push(this.capture(snap.label));
   this.install(snap);
+  this.plateKeep.soon();
   return { ok: true, label: snap.label };
 }
 

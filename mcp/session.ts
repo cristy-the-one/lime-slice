@@ -25,6 +25,8 @@ import type { PrintOrder } from "../src/settings-rules.ts";
 import type { LayerAction } from "../src/layer-actions.ts";
 import { builtinLibrary, type MachineLibrary } from "../src/ui/machine-library.ts";
 import { systemOpener, type AppOpener } from "./app-open.ts";
+import { BridgePace } from "./bridge-pace.ts";
+import { PlateKeep } from "./plate-keep.ts";
 import { bridgeFeatures, bridgeTarget, learnBridgeFeatures, mirror, warmBridgeIdentity, type BridgeLink } from "./bridge-client.ts";
 import { RECEIPT_WAIT_MS, tandemEarlier, tandemOutcome, type TandemParked } from "./tandem-receipts.ts";
 import { ProtocolError, type Engine } from "./engine.ts";
@@ -164,12 +166,18 @@ export class Session {
   lastFuseTrace: Record<string, unknown> | null = null;
   undoStack: PlateSnap[] = [];
   redoStack: PlateSnap[] = [];
+  /** Keeps equal shapes of the steps once and packs the old ones (mcp/plate-keep.ts). */
+  readonly plateKeep = new PlateKeep(() => this.objects, () => [...this.undoStack, ...this.redoStack]);
   bridgeSeq = 0;
   /** Latest plate snapshot generated for the desktop; a pull must not race its delivery. */
   bridgePlateSeq = 0;
   /** This process on the bridge. The desktop starts its sequence again when it changes. */
   readonly bridgeSession = randomUUID();
   readonly bridgeLink: BridgeLink = { known: new Set(), resync: () => this.resyncBridge() };
+  /** The recipe run going on, as its snapshots name it to the window; null outside one. */
+  bridgeRun: string | null = null;
+  /** When a step of a run is shown in the window, and what the ones not shown left to say. */
+  readonly bridgePace = new BridgePace(this.bridgeSession);
   /** Object ids included in a plate snapshot, independently of shared mesh hashes. */
   readonly bridgeObjectIds = new Set<string>();
   /** What the last model_commit put on the plate, for the desktop's undo step. */
@@ -473,7 +481,10 @@ export class Session {
     const changes = !annotationsFor(name).readOnlyHint && (changesPlate(name) || (name === "model_params" && (input.rebuild === true || input.set !== undefined || input.about !== undefined || input.clear === true)));
     // Let Preview stand down while MCP runs or waits for a requested slice, in any desktop view.
     // These messages are fire-and-forget and independent of autosave and plate receipts.
-    const activity = !this.isolated && (changes || name === "slice_start" || name === "slice_wait") ? crypto.randomUUID() : null;
+    // A step of a run or of a plan is part of a call that has said so already.
+    const step = inPlan || this.recipeDepth > 0;
+    const runBefore = this.bridgeRun;
+    const activity = !this.isolated && !step && (changes || name === "slice_start" || name === "slice_wait") ? crypto.randomUUID() : null;
     if (activity) void mirror({ activity: { id: activity, phase: "start", tool: name, ...(typeof input.object === "string" ? { object: input.object } : {}) } });
     // The plate as it stood before a call that can run long is on disk before it starts; others rely on the save after.
     const long = LONG_CALLS.has(name) || (name === "model_apply" && isComposite((input.op as { kind?: unknown } | undefined)?.kind));
@@ -503,12 +514,17 @@ export class Session {
       // report a temporary no-shape gap (or send a stale committed mesh). The
       // next read or the run's final commit flushes the pending meshes.
       if (!this.isolated && !(this.meshDeferNow && this.meshPending.size > 0)) {
-        if (bridgeTarget()) {
+        if (bridgeTarget() && step && !this.showStep(name, input, value)) {
+          // Owed: the next snapshot of the run, or the one at its end, has it.
+        } else if (bridgeTarget()) {
           await learnBridgeFeatures();
+          const began = performance.now();
           const { payload, carriedAll } = this.bridgePayload(name, input, value);
           this.lastBridge = payload;
           const sent = mirror(payload, this.bridgeLink, carriedAll);
-          if (changes && bridgeHasPlateUpdate(payload as BridgeMessage)) {
+          if (step) void this.bridgePace.sent(this.bridgeSeq, sent, performance.now() - began);
+          else if (this.inflight === 1) this.settleSteps(payload as BridgeMessage);
+          if (changes && !(step && this.recipeDepth > 0) && bridgeHasPlateUpdate(payload as BridgeMessage)) {
             // Wait briefly for the window's own answer, so the reply says whether the change is in the app (section 2).
             // A step of a plan does not wait; its outcome comes with the next reply.
             receipt = await tandemOutcome(this, this.bridgeSeq, sent, inPlan ? 0 : RECEIPT_WAIT_MS, LIVE_PLATE_TOOLS.has(String(payload.tool)) ? { needs: BRIDGE_LIVE_FEATURE } : {});
@@ -532,6 +548,8 @@ export class Session {
       throw err;
     }).finally(() => {
       this.inflight -= 1;
+      // The call that started a recipe run has shown its end.
+      if (!runBefore) this.bridgeRun = null;
       this.finishActivity(name, activity);
       if (changes && !this.isolated) {
         this.autosaveDirty = true;
@@ -858,7 +876,7 @@ export class Session {
           ...(name === "settings_set" && Array.isArray(value.changed) ? { values: changedValues(value.changed) } : {}),
         }
       : undefined;
-    const bridgeTool = name === "object_select" && typeof input.name === "string" ? "plate_sync" : name;
+    const bridgeTool = name === "plate_state" || (name === "object_select" && typeof input.name === "string") ? "plate_sync" : name;
     // A window older than the live mirror ignores a Model or assembly snapshot: nothing it carries counts as sent.
     const plateSnapshot = bridgeHasPlateUpdate({ tool: bridgeTool, ok: value.ok === true, plate: [] }) && (!LIVE_PLATE_TOOLS.has(bridgeTool) || ctx.live);
     const meshes: Record<string, unknown> = {};
@@ -880,7 +898,8 @@ export class Session {
     // move off the person's parts (`placedByDefault`). A part from a saved project, a resend, a duplicate, a split or a
     // redo keeps the place MCP sends, and so does any part on a plate link.
     const made = DEFAULT_PLACE_TOOLS.has(name) && value.ok === true && typeof value.object === "string" ? value.object : null;
-    const byDefault = (row: PlateObject) => row.id === made && !ctx.objectIds.has(row.id) && row.centered && row.scale === 1
+    const owed = this.bridgePace;
+    const byDefault = (row: PlateObject) => (row.id === made || owed.made.has(row.id)) && !ctx.objectIds.has(row.id) && row.centered && row.scale === 1
       && row.offset.x === 0 && row.offset.y === 0 && row.offset.z === 0 && row.orient.every((value, at) => value === (at % 4 === 0 ? 1 : 0))
       && !row.chain && !this.objects.some((other) => other.chain?.parent === row.id);
     for (const row of this.objects) {
@@ -921,7 +940,7 @@ export class Session {
       // Pin 2 may now take Pin 1's shape even though it previously had another.
       const newShape = kept !== hash;
       // Shape and history travel together, so the window takes both (a commit, a new part, an uncommitted edit).
-      const history = plateSnapshot && (name === "plate_sync" || (name === "model_commit" && row.id === obj?.id) || newShape) ? this.bridgeHistoryOf(row, shown.live) : null;
+      const history = plateSnapshot && (name === "plate_sync" || (name === "model_commit" && row.id === obj?.id) || owed.histories.has(row.id) || newShape) ? this.bridgeHistoryOf(row, shown.live) : null;
       const needsMesh = newShape && !(hash in meshes);
       const cost = (needsMesh ? meshCost(shown) : 0) + (history ? history.cost : 0);
       if (plateSnapshot && cost > budget) {
@@ -968,6 +987,7 @@ export class Session {
       ...(plateSnapshot && Object.keys(meshes).length > 0 ? { meshes } : {}),
       ...(obj ? { objectId: obj.id, objectName: obj.name } : {}),
       ok: value.ok === true,
+      ...(this.bridgeRun ? { run: this.bridgeRun } : {}),
       ...(settings ? { settings } : {}),
       ...(commit ? { commit } : {}),
       ...(Object.keys(modelHistories).length ? { modelHistories } : {}),
@@ -1024,6 +1044,7 @@ export class Session {
     this.bridgeSeq += 1;
     const built = this.buildBridge(name, input, value, this.bridgeSeq, this.bridgeBook());
     this.keepBridge(this.bridgeSeq, built);
+    if (built.plateSnapshot) this.bridgePace.paid();
     if (built.plateSnapshot) {
       const rows = (built.payload.plate ?? []) as BridgePlateRow[];
       this.tandemSentPlaces.set(this.bridgeSeq, new Map(rows.map((row) => [row.object, bridgePlateKey(row)])));
@@ -1084,6 +1105,36 @@ export class Session {
     }
     this._lastBridge = null;
     this._pendingBridge = () => this.buildBridge(name, input, value, seq, before).payload;
+  }
+
+  /**
+   * Whether this step of a run goes to the window by itself. Settings always do: they are changes, not a state. A step
+   * that changes nothing there never does. The rest go when the window has shown the last one, else they are owed.
+   */
+  showStep(name: string, input: Record<string, unknown>, value: Record<string, unknown>): boolean {
+    if ((name === "settings_apply" || name === "settings_set") && value.ok === true && value.dryRun !== true) return true;
+    const tool = name === "object_select" && typeof input.name === "string" ? "plate_sync" : name;
+    if (!bridgeHasPlateUpdate({ tool, ok: value.ok === true, plate: [] })) return false;
+    const object = typeof input.object === "string" ? this.find(input.object)?.id ?? null : null;
+    const made = DEFAULT_PLACE_TOOLS.has(name) && typeof value.object === "string";
+    this.bridgePace.owe(name, made ? String(value.object) : object, made);
+    return this.bridgePace.ready();
+  }
+
+  /**
+   * A run or a plan ended: the window is told how the plate stands when a step was not shown there, or when the run
+   * failed after some were (it was taken back). `own` is the ending call's own snapshot, which says it already when it
+   * is one of the plate.
+   */
+  settleSteps(own: BridgeMessage | null): void {
+    const { stale, unsent } = this.bridgePace;
+    this.bridgePace.stale = false;
+    if (this.isolated || !bridgeTarget() || (own ? !stale || bridgeHasPlateUpdate(own) : !unsent)) return;
+    const { payload, carriedAll } = this.bridgePayload("plate_state", {}, { ok: true });
+    this.lastBridge = payload;
+    void mirror(payload, this.bridgeLink, carriedAll);
+    this.tandemPending.push({ seq: this.bridgeSeq, at: Date.now() });
+    if (this.tandemPending.length > 16) this.tandemPending.shift();
   }
 
   /** A new desktop answered: send it the whole plate with every mesh. */

@@ -121,6 +121,7 @@ src/foreign-3mf.test.ts
 src/bed-offset.test.ts
 src/plate.test.ts
 src/plate-mesh-pin.test.ts
+src/mesh-pack.test.ts
 src/file-drop.test.ts
 src/skp-note.test.ts
 mcp/skp-import.test.ts # os
@@ -215,6 +216,8 @@ mcp/tandem-live.test.ts # os
 mcp/tandem-mirror.test.ts # os
 mcp/tandem-fixture.test.ts # os
 mcp/tandem-park.test.ts # os
+mcp/bridge-pace.test.ts # os
+mcp/plate-keep.test.ts # os
 mcp/beta-identity.test.ts # os
 mcp/recipe-followups.test.ts # os
 mcp/schema.test.ts

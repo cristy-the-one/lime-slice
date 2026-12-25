@@ -68,14 +68,23 @@ export function hypot3(v: Vec3): number {
 /** The source scaled and turned about its bounds centre, then seated, matching `placeMesh` before the bed shift. */
 interface ParkedFrame {
   centre: Vec3;
-  /** Settled positions, float32, the same numbers `placeMesh` shifts onto the bed. */
-  settled: Float32Array;
   seat: number;
   min: Vec3;
   max: Vec3;
 }
 
+/** The last frame of each mesh: the panel and the view ask for every part's at each redraw, and a mesh is never written in place. */
+const parkedFrames = new WeakMap<Float32Array, { orient: Mat3; scale: number; frame: ParkedFrame }>();
+
 function parkFrame(source: Float32Array, orient: Mat3, scale: number): ParkedFrame {
+  const kept = parkedFrames.get(source);
+  if (kept && kept.scale === scale && kept.orient.every((value, at) => value === orient[at])) return kept.frame;
+  const frame = freshFrame(source, orient, scale);
+  parkedFrames.set(source, { orient: [...orient] as Mat3, scale, frame });
+  return frame;
+}
+
+function freshFrame(source: Float32Array, orient: Mat3, scale: number): ParkedFrame {
   const centre = centreOf(source);
   const out = new Float32Array(source.length);
   for (let i = 0; i < source.length; i += 3) {
@@ -99,7 +108,7 @@ function parkFrame(source: Float32Array, orient: Mat3, scale: number): ParkedFra
       if (value > max[axis]) max[axis] = value;
     }
   }
-  return { centre, settled: out, seat, min, max };
+  return { centre, seat, min, max };
 }
 
 function bedShift(frame: ParkedFrame, bedX: number, bedY: number, centered: boolean, offset: MeshShift): MeshShift {

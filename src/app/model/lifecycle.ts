@@ -79,7 +79,7 @@ export function leaveModel() {
   // An open sketch is finished and kept as a card, so its keys and its view do not follow into Prepare.
   closeSketchSession();
   endModelVisit();
-  void writeSteps();
+  void writeSteps(true);
   // Prepare's list notes a part split for an export target, which Model's steps decide.
   refreshObjectList();
 }

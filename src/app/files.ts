@@ -283,6 +283,8 @@ function publishPivots() {
 
 export function syncPlateView() {
   const { bedX, bedY } = state.profile;
+  forgetGone(placed);
+  forgetGone(objectMeshes);
   pruneHidden(state.plate.objects.map((obj) => obj.id), state.plate.selectedId);
   const entries = boundEntries(state.plate, bedX, bedY).filter((entry) => !isHidden(entry.id));
   fx.prepare.setPlate(entries, visibleParts(bedParts(state.plate.objects, state.plate.selectedId, bedX, bedY)));
@@ -415,6 +417,13 @@ export function livePlate(): PlateObject[] {
     seamPaint: state.seamPaint,
     reinforcement: state.reinforcement,
   });
+}
+
+/** Drop what is kept for objects that are gone: a run of MCP's makes hundreds and takes them away again. */
+function forgetGone(kept: Map<string, unknown>): void {
+  if (kept.size <= state.plate.objects.length) return;
+  const ids = new Set(state.plate.objects.map((obj) => obj.id));
+  for (const id of kept.keys()) if (!ids.has(id)) kept.delete(id);
 }
 
 /** One object's placement on the bed, kept until its pose or mesh changes. */

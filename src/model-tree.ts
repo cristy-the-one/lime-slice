@@ -1151,13 +1151,24 @@ export interface TreeRef {
  */
 export function reachableTrees(trees: ReadonlyMap<string, ModelTree>, refs: Iterable<TreeRef>): Set<string> {
   const queue: string[] = [];
-  const holds = (tree: ModelTree, token: string) => [...tree.nodes.values()].some((node) => node.mesh?.token === token);
+  // Every undo step names every part, so the trees that hold a mesh are looked up, not searched for: with 260 parts and a
+  // full undo list the search took over a second at each click (2026-12-25).
+  const holding = new Map<string, string[]>();
+  for (const tree of trees.values()) {
+    for (const token of new Set([...tree.nodes.values()].flatMap((node) => (node.mesh ? [node.mesh.token] : [])))) {
+      const held = holding.get(token);
+      if (held) held.push(tree.key);
+      else holding.set(token, [tree.key]);
+    }
+  }
+  const asked = new Set<string>();
   for (const ref of refs) {
+    const name = `${ref.id}\n${ref.key ?? ""}\n${ref.token ?? ""}`;
+    if (asked.has(name)) continue;
+    asked.add(name);
     if (ref.key) queue.push(ref.key);
     if (!ref.token) continue;
-    for (const tree of trees.values()) {
-      if ((!ref.key || tree.key.startsWith(`${ref.id}#`)) && holds(tree, ref.token)) queue.push(tree.key);
-    }
+    for (const key of holding.get(ref.token) ?? []) if (!ref.key || key.startsWith(`${ref.id}#`)) queue.push(key);
   }
   const keep = new Set<string>();
   for (let key = queue.pop(); key !== undefined; key = queue.pop()) {

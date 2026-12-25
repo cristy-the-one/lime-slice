@@ -137,16 +137,18 @@ export async function exportPieceFiles(row?: RowKey) {
 
 /**
  * Write the solid (`brep`) of each plate object's step that has none yet, and give it to every plate object
- * and Prepare step with that mesh. Returns the mesh tokens the engine could not write.
+ * and Prepare step with that mesh. Returns the mesh tokens the engine could not write. `opened`: only of the parts whose
+ * history the engine holds already, which is what a visit to Model can have changed. A save writes the rest: leaving
+ * Model with 260 parts MCP had mirrored replayed and wrote every one of them, minutes of the engine's time (2026-12-25).
  */
-export async function writeSteps(): Promise<string[]> {
+export async function writeSteps(opened = false): Promise<string[]> {
   const failedTokens: string[] = [];
   const asked = new Set<string>();
   for (const obj of state.plate.objects) {
     const token = meshTokenOf(obj.bytes);
     const tree = treeFor(obj.id, obj.modelTree, token);
     const node = tree ? nodeWithMesh(tree, token) : null;
-    if (!tree || node == null || stepKnown.has(token) || asked.has(token)) continue;
+    if (!tree || node == null || stepKnown.has(token) || asked.has(token) || (opened && unopened.has(tree.key))) continue;
     asked.add(token);
     if (typeof (await writeStep(token, tree.key, node)) === "string") failedTokens.push(token);
   }

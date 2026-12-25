@@ -14,6 +14,8 @@
  * Duplicate copies the selected object only.
  */
 import type { ChainLink, JointLimits } from "./chain.ts";
+import { packMesh, unpackMesh, type PackedMesh } from "./mesh-pack.ts";
+import { meshKeyHex } from "./slice-action.ts";
 import type { PartMaterial } from "./part-material.ts";
 import { copyLimits, saneChains } from "./chain.ts";
 import { layFlatMatrix } from "./bed-rest.ts";
@@ -306,8 +308,8 @@ const held = new Map<string, HeldGeo>();
 const tokenOf = new WeakMap<ArrayBuffer, string>();
 /** How far each mesh, by token, was lowered onto Z = 0 when it was read. */
 const seats = new Map<string, number>();
-/** Bytes captured for undo. Not cleared with the live session, so a step can still restore them. */
-const pinned = new Map<string, HeldGeo>();
+/** Bytes captured for undo. Not cleared with the live session, so a step can still restore them. Packed once they are old and many (`packPlateMeshes`). */
+const pinned = new Map<string, HeldGeo | { fileName: string; packed: PackedMesh }>();
 let pinSeq = 0;
 let seq = 0;
 
@@ -451,12 +453,80 @@ export function pinPlateMeshes(plate: PlateState): MeshPin[] {
 export function recallPlateMeshes(pins: readonly MeshPin[] | undefined) {
   if (!pins) return;
   for (const pin of pins) {
+    const live = held.get(pin.id);
+    // The part has this very mesh now: its buffers stay, and with them all that is drawn and worked out from them.
+    if (live && tokenOf.get(live.bytes) === pin.token) continue;
     const geo = pinned.get(pin.token);
     if (!geo) continue;
-    const copy = copyHeld(geo);
+    const copy = "packed" in geo ? { ...thawedMesh(pin.token, geo.packed), fileName: geo.fileName } : copyHeld(geo);
     tokenOf.set(copy.bytes, pin.token);
     held.set(pin.id, copy);
   }
+}
+
+/** Unpacked shapes still in use somewhere, so one asked for twice is one. */
+const thawed = new Map<string, WeakRef<{ bytes: ArrayBuffer; sourcePos: Float32Array }>>();
+/** Packed shapes by what is in them: 36 like parts are kept once. */
+const packedOf = new Map<string, WeakRef<PackedMesh>>();
+
+/** The buffers of a packed shape. */
+function thawedMesh(token: string, packed: PackedMesh): { bytes: ArrayBuffer; sourcePos: Float32Array } {
+  const kept = thawed.get(token)?.deref();
+  if (kept) return kept;
+  const mesh = unpackMesh(packed);
+  tokenOf.set(mesh.bytes, token);
+  thawed.set(token, new WeakRef(mesh));
+  return mesh;
+}
+
+/** How much of old, unpacked shapes may lie about: under it nothing is packed, and Undo puts back what is there. */
+const COLD_LIMIT = 64 * 1024 * 1024;
+
+/**
+ * Pack the shapes only undo steps hold, the oldest first, until the rest is under `limit`. `live` names the ones on the
+ * plate; `holders` gives everything else that holds a shape, by its token (the steps of Model histories): their buffers
+ * go too, and come back when read. One at a time, and the page gets its turn after each. Says how many it packed.
+ */
+export async function packPlateMeshes(live: () => ReadonlySet<string>, holders: () => ReadonlyMap<string, readonly { bytes: ArrayBuffer; sourcePos: Float32Array }[]>, limit = COLD_LIMIT): Promise<number> {
+  let done = 0;
+  for (;;) {
+    const here = live();
+    const cold = [...pinned].filter((row): row is [string, HeldGeo] => !("packed" in row[1]) && !here.has(row[0]));
+    if (cold.reduce((sum, [, geo]) => sum + geo.bytes.byteLength + geo.sourcePos.byteLength, 0) <= limit) return done;
+    const others = holders();
+    for (const [token, geo] of cold.slice(0, 40)) {
+      const key = `${geo.bytes.byteLength}:${geo.sourcePos.length}:${meshKeyHex(new Uint8Array(geo.bytes))}`;
+      let packed = packedOf.get(key)?.deref();
+      if (!packed) {
+        packed = await packMesh(geo.bytes, geo.sourcePos);
+        packedOf.set(key, new WeakRef(packed));
+      }
+      // Meanwhile an undo may have shown it, or the step that held it may be gone.
+      if (pinned.get(token) !== geo || live().has(token)) continue;
+      const kept = packed;
+      pinned.set(token, { fileName: geo.fileName, packed: kept });
+      // Each holds the packed shape itself: a step of a history can outlive the undo step.
+      for (const mesh of others.get(token) ?? []) {
+        Object.defineProperty(mesh, "bytes", { configurable: true, enumerable: true, get: () => thawedMesh(token, kept).bytes });
+        Object.defineProperty(mesh, "sourcePos", { configurable: true, enumerable: true, get: () => thawedMesh(token, kept).sourcePos });
+      }
+      done += 1;
+    }
+  }
+}
+
+/**
+ * Let go of every mesh but those with a token in `tokens`, and of the live ones of objects not in `ids`: what no part and
+ * no undo step can show again. Without this each shape a part ever had stayed for as long as the window was open, two
+ * copies of it, and an afternoon of recipe runs filled 27 GB (found 2026-12-25). Says how many it let go.
+ */
+export function releasePlateMeshes(tokens: ReadonlySet<string>, ids: ReadonlySet<string>): number {
+  let gone = 0;
+  for (const token of pinned.keys()) if (!tokens.has(token) && pinned.delete(token)) gone += 1;
+  for (const [token, mesh] of thawed) if (!pinned.has(token) || !mesh.deref()) thawed.delete(token);
+  for (const [key, mesh] of packedOf) if (!mesh.deref()) packedOf.delete(key);
+  for (const id of held.keys()) if (!ids.has(id) && held.delete(id)) gone += 1;
+  return gone;
 }
 
 export function settingsEmpty(settings: PlateObjectSettings | undefined): boolean {

@@ -287,7 +287,7 @@ export function renderChrome() {
   `;
   restoreFindCaret(findFocused, selStart, selEnd);
   if (focused) document.querySelector<HTMLInputElement>(`#${focused.id}`)?.focus({ preventScroll: true });
-  fitObjectTools();
+  fitToolsSoon();
   applyFilter();
   syncFindStuck();
   paintPrepareTurn();
@@ -804,6 +804,20 @@ function watchSettingsDock() {
   if (!dock) return;
   dockObserved = true;
   new ResizeObserver(() => fitObjectTools()).observe(dock);
+}
+
+let fitAsked = false;
+/**
+ * The same with the next frame, before it is painted: measuring makes the browser lay the whole panel out at once, and a
+ * change can draw the panel more than once.
+ */
+function fitToolsSoon() {
+  if (fitAsked) return;
+  fitAsked = true;
+  requestAnimationFrame(() => {
+    fitAsked = false;
+    fitObjectTools();
+  });
 }
 
 /** Keep the object tools on one line. What does not fit moves into the ⋯ menu. */

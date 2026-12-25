@@ -28,7 +28,7 @@ import { decodeSolid } from "../model-reply";
 import { meshTokenOf, type PlateObject } from "../plate";
 import { giveShading, hasShadeSource, plateNormalsOf, reachFor } from "../plate-shading-carry";
 import { isStepName } from "./settings";
-import { state } from "./state";
+import { session, state } from "./state";
 import { treeCall } from "./step-solids";
 
 /** Past this many plate-mesh triangles a part is not asked (it is creased from its own triangles): meshing it again would hold the kernel too long. */
@@ -87,7 +87,8 @@ function schedule() {
   const tryNow = () => {
     const quietFor = performance.now() - lastInput;
     const shown = state.stage === "prepare" || state.stage === "pose";
-    if (!shown || document.hidden || quietFor < QUIET_MS) {
+    // Nor while MCP works: a run makes and replaces hundreds of parts, and its kernel wants the processor.
+    if (!shown || document.hidden || session.bridgeBusy || quietFor < QUIET_MS) {
       later(tryNow, Math.max(250, QUIET_MS - quietFor));
       return;
     }
@@ -102,7 +103,9 @@ async function runOne() {
   if (!job) return;
   running = true;
   try {
-    if (!hasShadeSource(job.positions)) await shadeOne(job).catch(() => undefined);
+    // A mesh that left the plate meanwhile needs none; should an undo bring it back, it is asked then.
+    if (!state.plate.objects.some((obj) => obj.sourcePos === job.positions)) asked.delete(job.token);
+    else if (!hasShadeSource(job.positions)) await shadeOne(job).catch(() => undefined);
     done += 1;
     publish();
   } finally {

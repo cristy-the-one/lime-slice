@@ -806,6 +806,8 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   const plateBefore = nested ? null : this.capture(`Recipe ${name}`);
   if (!nested) this.recipeRemembered = false;
   this.recipeDepth += 1;
+  // One undo step in the window, a run started over one by one included.
+  if (!nested) this.bridgeRun ??= randomUUID();
   if (!nested) {
     this.kernelTap = tap;
     // A run started over one by one goes on counting: it is handed what its first pass built.
@@ -1185,6 +1187,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   if (plateBefore && this.recipeRemembered) {
     this.undoStack.push(plateBefore);
     if (this.undoStack.length > 32) this.undoStack.shift();
+    this.plateKeep.soon();
     this.redoStack = [];
   }
   this.recipeRemembered = false;
@@ -1383,7 +1386,16 @@ async function takeOver(this: Session, oldId: string, newId: string, keepPlace: 
   const made = this.find(newId);
   if (!old || !made) return;
   // A rebuilt plugin part keeps the old object, its tree open, for one model_undo.
-  if (keepOld && made.tree) made.rebuiltFrom = { prior: old, tip: made.tree.current };
+  if (keepOld && made.tree) {
+    made.rebuiltFrom = { prior: old, tip: made.tree.current };
+    // As many rebuilds back as there are plate steps, not every one since the session began.
+    let back: PlateObject | undefined = made;
+    for (let n = 0; back && n < 32; n += 1) back = back.rebuiltFrom?.prior;
+    if (back?.rebuiltFrom) {
+      await this.closeTree(back.rebuiltFrom.prior);
+      delete back.rebuiltFrom;
+    }
+  }
   else await this.closeTree(old);
   const at = this.objects.indexOf(old);
   this.objects.splice(this.objects.indexOf(made), 1);
