@@ -153,6 +153,49 @@ const badScript = await call("pose_animate", { object: finger, source: source.re
 assert.equal(badScript.ok, false);
 assert.equal(badScript.code, "animation-refused");
 assert.ok(JSON.stringify(badScript).includes("#rrggbb"));
+// Colours and a background that fade (recipe API 1.32), each half way at half time, in the PNG frames and the GIF. The day
+// comes back at the end, a cut, and the finger stays red, so the GIF leaves no frame out.
+{
+  const film = `use lime_recipe::{anim::*, Session};
+fn main() {
+  let mut s = Session::start();
+  let mut a = Animation::new(4);
+  a.background("#a0c0e0");
+  a.key(0.0, Pose::new().colour("Finger", "#200000"));
+  a.key(1.0, Pose::new().colour("Finger", "#a00000").background("#204060").fade());
+  a.key(1.25, Pose::new().background("#a0c0e0"));
+  s.animate(&a).unwrap();
+}`;
+  const skies = ["a0c0e0", "80a0c0", "6080a0", "406080", "204060", "a0c0e0"].map((hex) => [0, 2, 4].map((k) => parseInt(hex.slice(k, k + 2), 16)));
+  const made = await call("pose_animate", { object: finger, source: film, longEdge: 64, out: { gif: "sunset.gif", apng: "sunset.png", frames: "sunset" } });
+  assert.equal(made.ok, true, JSON.stringify(made));
+  assert.equal(made.warnings, undefined, JSON.stringify(made));
+  const frame = (dir: string, i: number) => join(workspace, dir, `frame-00${i + 1}.png`);
+  assert.deepEqual(skies.map((_, i) => pngCorner(frame("sunset", i))), skies);
+  const gif = readGif(readFileSync(join(workspace, "sunset.gif")));
+  assert.deepEqual(gif.frames.map((one) => [...one.subarray(0, 3)]), skies, "the GIF holds every frame's background exactly");
+  assert.equal(gif.localPalettes, 4, "the frames on the first one's background share its palette");
+  // The reddest pixel of a frame: the finger's lit face. A fade of the same light is linear in it.
+  const reddest = (file: string) => { const png = readFileSync(file), raw = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33))); let most = 0; for (let i = 0; i < raw.length; i += 193) for (let x = i + 1; x < i + 193; x += 3) if (raw[x + 1]! < 8 && raw[x + 2]! < 8) most = Math.max(most, raw[x]!); return most; };
+  const reds = [0, 2, 4].map((i) => reddest(frame("sunset", i)));
+  assert.ok(reds[2]! > 3 * reds[0]! && Math.abs(reds[1]! - (reds[0]! + reds[2]!) / 2) <= 2, `the finger is half way at half time: ${reds}`);
+  // The call's background is every frame's, and the GIF is on the one palette again.
+  const one = await call("pose_animate", { object: finger, source: film, background: "#336699", longEdge: 64, out: { gif: "one-sky.gif", frames: "one-sky" } });
+  assert.equal(one.ok, true, JSON.stringify(one));
+  assert.deepEqual(skies.map((_, i) => pngCorner(frame("one-sky", i))), skies.map(() => [0x33, 0x66, 0x99]));
+  assert.equal(readGif(readFileSync(join(workspace, "one-sky.gif"))).localPalettes, 0);
+  // A background with none to fade from is refused, with the line of its key.
+  const nothing = await call("pose_animate", { object: finger, source: film.replace('  a.background("#a0c0e0");\n', "") });
+  assert.equal(nothing.code, "animation-refused", JSON.stringify(nothing));
+  assert.deepEqual(nothing.issues, [{ line: 6, reason: "This background has none to fade from: give the animation one, or an earlier key." }]);
+  // A finger of glass in front of the plate it turns on: the sky shows through it in the frames.
+  assert.equal((await call("model_place", { object: finger, glass: true })).ok, true);
+  const clear = await call("pose_animate", { object: finger, source: film, longEdge: 64, out: { frames: "clear" } });
+  assert.equal(clear.ok, true, JSON.stringify(clear));
+  assert.equal(reddest(frame("clear", 4)), 0, "no pixel is the finger's colour alone");
+  assert.equal((await call("model_place", { object: finger, glass: false })).ok, true);
+  console.log("pose-animate: fading colours, a changing background and glass passed");
+}
 // A long export (docs/plan-mcp-reliability.md, item 1). It used to draw and encode every frame in one synchronous run:
 // the server answered nothing, not even a cancel, until it was done, and a client that gave up restarted it. Past the
 // reply time it is now a job: the server answers other calls while it draws, slice_wait returns its result, and

@@ -656,6 +656,7 @@ export function showExport(preset: ExportPreset = {}): void {
               id: row.object, name: row.name, positions: ordered.parts[row.partIndex]!.positions, pose: row.pose, rgb: colourRgb(colors.get(row.object)!),
               ...(byId.get(row.object)?.material !== undefined ? { material: byId.get(row.object)!.material! } : {}),
               ...(byId.get(row.object)?.dontPrint ? { bought: true } : {}),
+              ...(row.glass ? { glass: true as const } : {}),
             })),
             filament: { ...(filament ? { name: filament } : {}), densityGCm3: state.profile.filamentDensityGCm3 },
             ...(preset.apart && preset.assemblyId === exportAssembly.id ? { known: preset.apart } : {}),

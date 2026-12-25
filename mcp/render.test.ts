@@ -250,6 +250,67 @@ for (const bad of ["red", "#abc", "12ab56", "#12ab5g", "#12ab566", ""]) {
   check("pose_animate's frame draws its seated spring smooth, at the frame's length", pieces.smoothSpans.length === 1 && pieces.smoothSpans[0]!.start === 1 && pieces.smoothSpans[0]!.end === 1 + springTris && pieces.tints[1]!.start === 1, JSON.stringify({ spans: pieces.smoothSpans, tints: pieces.tints.map(({ start, end }) => [start, end]) }));
 }
 
+// A part of glass (RenderOptions.glass) shows what is behind it, as Pose draws it; without one nothing changes.
+{
+  const merged = (...list: Float32Array[]) => { const out = new Float32Array(list.reduce((n, one) => n + one.length, 0)); let at = 0; for (const one of list) { out.set(one, at); at += one.length; } return out; };
+  const fish = box([-6, -3, 3], [6, 3, 7]), pond = box([-20, -20, 0], [20, 20, 10]), rock = box([-20, -26, 0], [0, -22, 10]);
+  const scene = merged(fish, pond, rock), n = fish.length / 9;
+  const partTints = [{ start: 0, end: n, rgb: [240, 120, 20] as [number, number, number] }, { start: n, end: 2 * n, rgb: [80, 120, 170] as [number, number, number] }, { start: 2 * n, end: 3 * n, rgb: [60, 60, 60] as [number, number, number] }];
+  const drawn = (camera: "top" | "front" | "iso", glass: boolean, more = {}) => renderMesh(scene, camera, 128, undefined, { partTints, pixels: true, background: [255, 255, 255], ...(glass ? { glass: [{ start: n, end: 2 * n }] } : {}), ...more });
+  const at = (picture: { rgb?: Uint8Array }, x: number, y: number) => [...picture.rgb!.subarray((y * 128 + x) * 3, (y * 128 + x) * 3 + 3)] as [number, number, number];
+  const warm = (picture: { rgb?: Uint8Array }) => { let count = 0; for (let i = 0; i < picture.rgb!.length; i += 3) if (picture.rgb![i]! > picture.rgb![i + 2]! + 20) count += 1; return count; };
+  for (const camera of ["top", "iso"] as const) {
+    check(`${camera}: a solid pond hides its fish`, warm(drawn(camera, false)) === 0, String(warm(drawn(camera, false))));
+    check(`${camera}: a pond of glass shows it`, warm(drawn(camera, true)) > 200, String(warm(drawn(camera, true))));
+  }
+  // From above: two faces of glass over the paper beside the fish, one over the fish and none over the rock. The middle of
+  // the picture is the scene's middle, y = -3.
+  const top = drawn("top", true), solid = drawn("top", false);
+  const over = (under: number[], layers: number, hue: number[]) => under.map((v, k) => v * (1 - 0.28) ** layers + hue[k]! * (1 - (1 - 0.28) ** layers));
+  const plain = at(top, 90, 60), pondSolid = at(solid, 90, 60);
+  check("the paper shows through the glass", plain[0] > pondSolid[0] + 60 && plain[0] < 240 && plain[2] > plain[0], `${plain} against ${pondSolid} solid`);
+  const fishOpen = at(renderMesh(scene.subarray(0, fish.length), "top", 128, undefined, { partTints: partTints.slice(0, 1), pixels: true, fit: { min: [-20, -26, 0], max: [20, 20, 10] } }), 64, 56), fishSeen = at(top, 64, 56);
+  // One face lies over the fish. Its own colour is not known here, but it is within the two extremes of the light on it.
+  const dark = over(fishOpen, 1, [0, 0, 0]), light = over(fishOpen, 1, [255, 255, 255]);
+  check("the fish keeps 72 % of its light under one face of glass", fishSeen.every((v, k) => v >= dark[k]! - 1 && v <= light[k]! + 1), `${fishSeen} from ${fishOpen}`);
+  check("a flat face of glass is one even colour: no triangle's edge is laid on twice", (() => { for (let y = 25; y < 45; y += 1) for (let x = 45; x < 85; x += 1) if (at(top, x, y).join() !== at(top, 45, 25).join()) return false; return true; })());
+  // Glass behind a solid part is hidden by it: from the front the rock covers the pond's left half.
+  check("glass behind a solid part does not show over it", at(drawn("front", true), 40, 64).join() === at(drawn("front", false), 40, 64).join(), `${at(drawn("front", true), 40, 64)}`);
+  check("the pond keeps its outline", (() => { let least = 765; for (let x = 100; x < 128; x += 1) { const p = at(top, x, 60); least = Math.min(least, p[0] + p[1] + p[2]); } return least < 0.6 * (plain[0] + plain[1] + plain[2]); })());
+  check("GIF-only pixels match with glass too", Buffer.from(renderRgb(scene, "iso", 128, { partTints, background: [255, 255, 255], glass: [{ start: n, end: 2 * n }] })).equals(drawn("iso", true).rgb!));
+  const cut = { section: { point: [0, 0, 5] as [number, number, number], normal: [0, -1, 0] as [number, number, number] } };
+  check("a section draws glass solid", Buffer.from(drawn("iso", true, cut).png).equals(drawn("iso", false, cut).png));
+  check("no part of glass, the same picture", Buffer.from(drawn("iso", false, { glass: [] }).png).equals(drawn("iso", false).png));
+
+  // The tools: model_place {glass} marks the part, and render_view and an animation's frame draw it so.
+  const s = new Session(fakeEngine());
+  const solidNew = async (dx: number, dy: number, dz: number, name: string, colour: string) => String((await s.call("solid_new", { primitive: "box", dx, dy, dz, name, colour })).object);
+  const water = await solidNew(40, 40, 10, "Water", "#5078aa"), koi = await solidNew(12, 6, 4, "Koi", "#f07814");
+  check("the fish is in the pond", (await s.call("model_place", { object: koi, to: water, z: 3 })).ok === true);
+  const seen = async (input: Record<string, unknown>) => {
+    const made = await s.call("render_view", { view: "assembly", object: water, camera: "top", longEdge: 128, inline: false, ...input });
+    if (made.ok !== true) return -1;
+    const raw = rawRows(readFileSync(String(made.path))), wide = Number(made.width);
+    let count = 0;
+    for (let y = 0; y < Number(made.height); y += 1) for (let x = 0; x < wide; x += 1) { const i = y * (wide * 3 + 1) + 1 + x * 3; if (raw[i]! > raw[i + 2]! + 20) count += 1; }
+    return count;
+  };
+  check("render_view hides the fish in a solid pond", await seen({}) === 0, String(await seen({})));
+  const bed = async () => readFileSync(String((await s.call("render_view", { view: "print", object: water, camera: "iso", longEdge: 128, inline: false })).path));
+  const printed = await bed();
+  const said = await s.call("model_place", { object: water, glass: true });
+  check("model_place says where glass shows", said.ok === true && String(said.note).includes("in renders"), JSON.stringify(said));
+  check("render_view shows it through the glass", await seen({}) > 200, String(await seen({})));
+  check("the bed as it prints stays solid", (await bed()).equals(printed));
+  const alone = await s.call("render_view", { object: water, camera: "top", longEdge: 64, background: "#000000", inline: false });
+  const inside = rawRows(readFileSync(String(alone.path))), middle = 32 * (64 * 3 + 1) + 1 + 20 * 3;
+  check("a part of glass on its own shows the background through it", alone.ok === true && inside[middle + 2]! > 20 && inside[middle + 2]! < 110, `${[...inside.subarray(middle, middle + 3)]}`);
+  const still = { time: 0, assembly: { id: "a", name: "A", members: [] }, poses: new Map(), colors: new Map() } as unknown as AnimationFrame;
+  const pieces = framePieces([{ object: "koi", name: "Koi", positions: fish }, { object: "water", name: "Water", positions: pond, glass: true }], still);
+  check("an animation's frame says which parts are glass", JSON.stringify(pieces.glass) === JSON.stringify([{ start: n, end: 2 * n }]), JSON.stringify(pieces.glass));
+  check("a hidden part of glass is not drawn", framePieces([{ object: "water", name: "Water", positions: pond, glass: true }], { ...still, hidden: new Set(["water"]) }).glass.length === 0);
+}
+
 if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);

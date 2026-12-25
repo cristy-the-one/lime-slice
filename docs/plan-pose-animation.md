@@ -243,6 +243,30 @@ The shared sampler resolves named members and wildcard groups, validates all key
 
 `Animation::background("#rrggbb")` is recipe API 1.9: a new builder, so a new minor (`plan-recipe-plugins.md` D12), and it is sent only when set, so a 1.8 animation sends the same call. `sampleAnimation` refuses any other form for both hosts. `pose_animate {background}` overrides the script; `render_view {background}` takes the same check. Neither is saved with the project: the script's colour is, as source. Save animation has a Background swatch, starting at the script's colour, else the stage colour; the view follows it, and leaving without saving puts it back. A chosen background also hides the bed reference, in the view and in the frames, so the colour is the whole backdrop; with none, Pose looks as it did and MCP frames stay pale (`#f8f8ff`). `animatedGif` gives the background the palette entry it falls in, exactly, so the shared palette holds it in every frame.
 
+### As built: colours that fade, and a background at a key (recipe API 1.32)
+
+A film of a garden by day and by night needed a key a frame with every colour in it, since a key's colour is a cut, and that passed the 1 MiB a recipe's line may have; and every frame was drawn twice, since an animation had one background. Two words on a key end both:
+
+- `Pose::fade()` (`fade: true` in the call) has the key's colours run there from the last key's, over the time between and with the key's ease and the holds, as an angle does. Without it they are a cut, as before. A colour runs from the last key that set it for that member, else from the palette (`Animation::colour`), else from the part's own colour, else from its palette colour, so Pose and the MCP frames start from the same one. The colours are mixed channel by channel, so half way from black to white is `#808080`.
+- `Pose::background("#rrggbb")` (`background` on the key) sets the frames' background from that key on, a cut, or with `fade` a fade the same way. It needs one to run from: `Animation::background`, which is the background before the first such key, or an earlier key's; with neither the animation is refused with the key's line.
+
+`fade` is one word for the whole key and not one a colour: a colour that is to cut gets a key of its own at the same time. A key that uses neither sends the call it always sent, and a frame then carries no background of its own.
+
+`pose_animate {background}` is still every frame's, over the keys'. In the window Play shows each frame on its own background; the Background swatch in Save animation starts at the first frame's and says that the animation changes it, and a colour picked there is used all through, in the view too. The GIF's one palette holds the first frame's background exactly; a frame with another brings a palette of its own that holds its own, and is written whole. A GIF or Animated PNG leaves its last frame out only when the background, too, is the first one's.
+
+| Question | Answer |
+|---|---|
+| Stage | Pose |
+| Home | the animation's script; a colour picked in Save animation overrides it, as before |
+| Command | no new one |
+| Cannot run when | a background fades from nothing: refused with the line |
+| Word | "fade" and "background", in the script, the call, the guide and this plan |
+| Undo | changes nothing |
+
+### As built: glass in renders
+
+A part marked Glass was see-through in Pose alone: a pond hid its fish in every render. `render_view`, `pose_animate`, `motion_run` and the build steps' pictures now draw it as Pose does (`GLASS` in `src/part-colour.ts`): each of its faces lays its colour, a little cooler, at 28 % over what is behind it, and its outline stays (`glassLayers` in `mcp/render.ts`). Glass behind a solid part is hidden by it. Two pictures keep it solid: `render_view {view: "print"}`, since Prepare draws the bed so, and a `section`, which is there to show a wall. A picture without glass is the same to the byte.
+
 ## Time limit
 
 An animation script has 30 s of its own time, as any recipe (`ANIMATION_LIMITS`, `src/recipe/host.ts`). The time the host spends answering its calls is not counted: sampling the frames, with the check for parts that cross in each, is the host's work and for a long animation of a large assembly it is most of the run. Until 6.7.1 one 30 s limit covered both, in the app and over MCP, so such an animation was stopped with "The recipe ran past its 30 s limit and was stopped." although the script had run for a moment. A run as a whole is stopped after half an hour of wall time (`wallS`, enforced by the app's runner).

@@ -5,6 +5,7 @@
  */
 import type { BuildStep } from "./build-steps.ts";
 import { posedBounds, type Affine } from "./model-space.ts";
+import { GLASS, glassRgb } from "./part-colour.ts";
 import type { Dir } from "./take-apart.ts";
 
 export interface PicturePart {
@@ -12,6 +13,8 @@ export interface PicturePart {
   positions: Float32Array;
   pose: Affine;
   rgb: readonly [number, number, number];
+  /** A part of glass (`PlateObject.glass`): what is behind it shows, as in Pose. */
+  glass?: true;
 }
 
 /** Drawn this many times larger and shrunk, so lines and edges are smooth. */
@@ -24,6 +27,8 @@ const BEHIND = 0.4;
 /** The darkest a part is drawn: black would swallow its own lines. */
 const DARKEST = 44;
 const ARROW: readonly [number, number, number] = [214, 40, 40];
+/** What a part of glass covers of the rest: its near face and its far one, each as Pose draws it. */
+const THROUGH = 1 - (1 - GLASS.opacity) ** 2;
 
 const dot = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = (a: Dir): Dir => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
@@ -142,8 +147,11 @@ function draw(there: readonly PicturePart[], coming: readonly { part: PicturePar
   const scale = Math.min((w - 2 * margin) / Math.max(1e-6, box.x1 - box.x0), (h - 2 * margin) / Math.max(1e-6, box.y1 - box.y0));
   const frame: Frame = { look, width: w, height: h, scale, midX: (box.x0 + box.x1) / 2, midY: (box.y0 + box.y1) / 2 };
   const old = layer(w * h), fresh = layer(w * h);
-  there.forEach((part, i) => paint(old, frame, part, i, [0, 0, 0]));
-  coming.forEach(({ part, shift }, i) => paint(fresh, frame, part, i, shift));
+  there.forEach((part, i) => { if (!part.glass) paint(old, frame, part, i, [0, 0, 0]); });
+  coming.forEach(({ part, shift }, i) => { if (!part.glass) paint(fresh, frame, part, i, shift); });
+  /** A new part's colour in its light, and one that is there already, paler. */
+  const bright = (v: number, light: number) => Math.min(PAPER, (DARKEST + (v * (PAPER - DARKEST)) / PAPER) * light);
+  const pale = (v: number, light: number) => Math.min(PAPER, (PAPER + (v - PAPER) * PALE) * (0.72 + 0.28 * light));
   const fine = new Uint8Array(w * h * 3).fill(PAPER);
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
@@ -152,15 +160,38 @@ function draw(there: readonly PicturePart[], coming: readonly { part: PicturePar
       const px = [PAPER, PAPER, PAPER];
       if (a >= 0) {
         const light = lit(old.facing, at * 3), line = lineAt(old, w, h, x, y) * 0.45;
-        for (let k = 0; k < 3; k += 1) px[k] = Math.min(PAPER, (PAPER + (there[a]!.rgb[k]! - PAPER) * PALE) * (0.72 + 0.28 * light)) * (1 - line);
+        for (let k = 0; k < 3; k += 1) px[k] = pale(there[a]!.rgb[k]!, light) * (1 - line);
       }
       if (b >= 0) {
         const light = lit(fresh.facing, at * 3), line = lineAt(fresh, w, h, x, y) * 0.85;
         const over = a < 0 || fresh.depth[at]! >= old.depth[at]! - 0.5 ? 1 : BEHIND;
-        for (let k = 0; k < 3; k += 1) px[k] = px[k]! * (1 - over) + Math.min(PAPER, (DARKEST + (coming[b]!.part.rgb[k]! * (PAPER - DARKEST)) / PAPER) * light) * (1 - line) * over;
+        for (let k = 0; k < 3; k += 1) px[k] = px[k]! * (1 - over) + bright(coming[b]!.part.rgb[k]!, light) * (1 - line) * over;
       }
       fine[at * 3] = px[0]!; fine[at * 3 + 1] = px[1]!; fine[at * 3 + 2] = px[2]!;
     }
+  }
+  // The parts of glass over all that, the farthest first: each on its own, so that one shows through another.
+  const clear = [...there.map((part) => ({ part, shift: [0, 0, 0] as Dir, isNew: false })), ...coming.map((one) => ({ ...one, isNew: true }))]
+    .flatMap((one) => { const box = one.part.glass ? seen(one.part, look, one.shift) : null; return box ? [{ ...one, box }] : []; });
+  const middle = ({ part, shift }: (typeof clear)[number]) => { const { min, max } = posedBounds(part.positions, part.pose)!; return dot([(min[0] + max[0]) / 2 + shift[0], (min[1] + max[1]) / 2 + shift[1], (min[2] + max[2]) / 2 + shift[2]], look.eye); };
+  const own = clear.length ? layer(w * h) : null;
+  for (const one of clear.sort((a, b) => middle(a) - middle(b))) {
+    paint(own!, frame, one.part, 0, one.shift);
+    const x0 = Math.max(0, Math.floor((one.box.x0 - frame.midX) * scale + w / 2) - 1), x1 = Math.min(w - 1, Math.ceil((one.box.x1 - frame.midX) * scale + w / 2) + 1);
+    const y0 = Math.max(0, Math.floor(h / 2 - (one.box.y1 - frame.midY) * scale) - 1), y1 = Math.min(h - 1, Math.ceil(h / 2 - (one.box.y0 - frame.midY) * scale) + 1);
+    const hue = glassRgb(one.part.rgb);
+    for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) {
+      const at = y * w + x, z = own!.depth[at]!;
+      if (own!.part[at]! < 0 || z < fresh.depth[at]! - 0.5) continue;
+      const behind = z < old.depth[at]! - 0.5;
+      if (behind && !one.isNew) continue;
+      const light = lit(own!.facing, at * 3), shows = behind ? BEHIND : 1, line = lineAt(own!, w, h, x, y) * (one.isNew ? 0.85 : 0.45) * shows;
+      for (let k = 0; k < 3; k += 1) {
+        const px = fine[at * 3 + k]! * (1 - THROUGH * shows) + (one.isNew ? bright(hue[k]!, light) : pale(hue[k]!, light)) * THROUGH * shows;
+        fine[at * 3 + k] = px * (1 - line);
+      }
+    }
+    for (let y = y0; y <= y1; y += 1) { own!.depth.fill(-Infinity, y * w + x0, y * w + x1 + 1); own!.part.fill(-1, y * w + x0, y * w + x1 + 1); }
   }
   const on = (p: Dir): [number, number] => [(dot(p, look.right) - frame.midX) * scale + w / 2, h / 2 - (dot(p, look.up) - frame.midY) * scale];
   const lines = arrows.map(([from, to]) => [on(from), on(to)] as const).filter(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]) > 8 * FINER);

@@ -115,7 +115,7 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
     );
     // A seated spring is drawn at each frame's length (docs/plan-spring.md §4): the sampler solves it from its numbers.
     const spring = springParamsOfTree(part.tree);
-    drawn.push({ object: part.id, name: part.name, positions: solid ? part.solid!.positions : posedPositions(part.source, seatLift(part.seatMm)), ...(spring ? { spring } : {}), ...(part.color ? { colour: part.color } : {}) });
+    drawn.push({ object: part.id, name: part.name, positions: solid ? part.solid!.positions : posedPositions(part.source, seatLift(part.seatMm)), ...(spring ? { spring } : {}), ...(part.color ? { colour: part.color } : {}), ...(part.glass ? { glass: true as const } : {}) });
   }
   const nameOf = (id: string) => shownName(this.find(id)?.name ?? id);
   const prepared = prepareMotion(assembly, parts, spec, nameOf);

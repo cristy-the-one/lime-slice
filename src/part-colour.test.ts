@@ -7,8 +7,11 @@ import { strict as assert } from "node:assert";
 
 import { ID_MATRIX, type RigidPose } from "./mesh-place.ts";
 import { addedCopy, addedMesh, addedSplit, oneObjectPlate, plateFileIsVersion2, revivePlate, slicePlateFields, snapPlate, withColor, type PlateState } from "./plate.ts";
+import * as THREE from "three";
 import {
   colourRgb,
+  GLASS,
+  glassRgb,
   isPartColour,
   paletteColour,
   paletteWarning,
@@ -112,5 +115,11 @@ const damaged = await decodeProject(JSON.stringify(doc));
 assert.ok(damaged.ok, "a damaged colour does not stop the file");
 assert.equal(damaged.project.objects?.[1]?.color, undefined, "and is left out");
 assert.equal((await plainDocument(await encodeProject(reopened.project))).version, version, "the project version stays");
+
+// Glass: the renders' colour is the one three.js mixes for Pose (`paintGlass` in src/pose-view.ts).
+for (const hex of ["#000000", "#ffffff", "#4e79a7", "#f28e2b", "#0a0208"]) {
+  const pose = new THREE.Color(hex).lerp(new THREE.Color(GLASS.tint), GLASS.mix).getHexString();
+  assert.equal(rgbColour(glassRgb(colourRgb(hex))), `#${pose}`, `${hex} as glass`);
+}
 
 console.log("part-colour: ok");

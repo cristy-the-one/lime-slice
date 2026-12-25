@@ -159,7 +159,8 @@ seats first), in the window and over MCP.
 
 Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.rig().unwrap(); rig.group("Petal *")`,
 `Animation::new(fps)`, `a.key(t, Pose::new().set(name, deg).colour(name,"#hex")).ease(Ease::InOut)`, `.hold(s)`,
-`a.camera(Camera::looking(x,y,z))`, `a.background("#…")`, `s.animate(&a)`.
+`a.camera(Camera::looking(x,y,z))`, `a.background("#…")`, `s.animate(&a)`. A key's colour is a cut; with `//! api: 1.32`
+`Pose::new().colour(name,"#hex").background("#hex").fade()` runs both there from the last key's (a sunset is two keys).
 - `pose_animate {object, path}` **without `out`** = free collision check of every frame (warnings: pair, frames).
   Iterate params until warnings are empty, then export `out:{gif, frames}`, `fit:{min,max}`, `longEdge`.
 - Keep with `keep:{title, description}`. Member names written literally become required members — take them as text params.
@@ -176,7 +177,7 @@ Animation = a lust script `//! kind: animation`, `//! api: 1.17`: `let rig = s.r
 - Bearings (7.11.0): a recipe (API 1.22) makes one with `ops::bearing(nominal)`, seats it with `s.bearing_seat(&bearing, &inner)`, and reads sizes from `horology::bearing`; `samples/recipes/spool_holder.rs` is a spool holder on two 608s. A new reference bearing starts as Don't print: it stays in its assembly and is left out of the slice. `variant: "print"` prints.
 - A reach stops at `from`, or at a joint keyed in that frame; with neither, it climbs to the first fixed part.
 - A reach can plant: `model_place {reach:{at, to, plant:[{object, at}]}}` holds each point where it stands, then reaches; leave plant out, or send [], and the reply is unchanged.
-- From 7.7.0 `model_place {glass:true}` draws a part see-through in Pose (saved with the project; drawing only).
+- From 7.7.0 `model_place {glass:true}` draws a part see-through in Pose, and from the release with recipe API 1.32 in renders and animation frames too (saved with the project; drawing only).
 - Part colour: `model_place {object, colour:"#1c1c1e"}` (or `solid_new {colour}`, or `s.colour(&part, "#1c1c1e")` in a recipe, API 1.23) is the part's colour in Pose, renders, frames and every STEP, glb, 3MF and OBJ. A STEP carries it on each solid, as KiCad reads it. An export's reply lists `colours` with `colourFrom`; parts with none are written in palette colours and named in a warning. `partColours` takes patterns like `"Lead *"`.
 - KiCad model: `model_check {object, kicad:{footprint:"X.kicad_mod"}}` checks the part or its assembly against the footprint (seating plane, a foot on every pad, with pad N paired to Pin N when the leads are named, origin on the anchor, colours, courtyard) and names the `model_place` call that fixes a turn or move; nothing moves. guide {topic:"kicad"}.
 - MP4: `ffmpeg -framerate 20 -i frames/frame-%03d.png -c:v libx264 -pix_fmt yuv420p out.mp4` (ffmpeg via winget).

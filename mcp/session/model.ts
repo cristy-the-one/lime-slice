@@ -110,7 +110,7 @@ const MODEL_TOOLS: Record<string, ObjectToolHandler> = {
 };
 
 /**
- * `model_place {glass}` and `{colour}`, the part's looks: drawn see-through in Pose (or opaque again), and its display
+ * `model_place {glass}` and `{colour}`, the part's looks: drawn see-through in Pose and renders (or opaque again), and its display
  * colour (`#rrggbb`, or null for none; docs/plan-kicad-parts.md D1). Alone they are one Undo step; with the pose's own
  * numbers the pose is placed first, and its step takes the looks back too. Neither is read by the slice.
  */
@@ -133,7 +133,7 @@ function placeLooks(s: Session, obj: PlateObject, input: Record<string, unknown>
   else if (colour === null) delete obj.color;
   s.autosaveDirty = true;
   const notes: string[] = [];
-  if (typeof glass === "boolean") notes.push(glass ? "Drawn see-through in Pose." : "Drawn opaque in Pose.");
+  if (typeof glass === "boolean") notes.push(glass ? "Drawn see-through in Pose and in renders." : "Drawn opaque.");
   if (colour !== undefined) notes.push(colour ? `Drawn ${colour} in Pose, renders and frames, and written so in every export.` : "No colour of its own: it takes the palette.");
   notes.push("Printing is not changed.");
   return { ...reply, ...(typeof glass === "boolean" ? { glass } : {}), ...(colour !== undefined ? { colour } : {}), ...(others.length === 0 ? { note: notes.join(" ") } : {}) };

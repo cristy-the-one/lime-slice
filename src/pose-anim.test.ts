@@ -561,3 +561,50 @@ console.log("pose animation: interpolation, holds, names, validation, slerp and 
   }
   console.log("apart, hide and show: ok");
 }
+// A key's colours and background are a cut, or with `fade` run there from the last key's as an angle does (recipe API 1.32).
+{
+  const frames = (keys: PoseAnimation["keys"], more: Partial<PoseAnimation> = {}, own: AnimationPart[] = parts) => {
+    const r = sampleAnimation({ fps: 4, ...more, keys }, rig, poseOf, own);
+    if ("issues" in r) throw Error(JSON.stringify(r.issues));
+    return r.frames;
+  };
+  const colours = (list: ReturnType<typeof frames>, id = "tip") => list.map((frame) => frame.colors.get(id));
+  const night = { t: 1, colors: { "Finger-2": "#FFFFFF" } };
+  assert.deepEqual(colours(frames([{ t: 0, colors: { "Finger-2": "#000000" } }, night])), ["#000000", "#000000", "#000000", "#000000", "#ffffff"], "a cut");
+  const faded = frames([{ t: 0, colors: { "Finger-2": "#000000" } }, { ...night, fade: true }]);
+  assert.deepEqual(colours(faded), ["#000000", "#404040", "#808080", "#bfbfbf", "#ffffff"], "half way at half time");
+  assert.deepEqual(colours(faded, "upper"), [undefined, undefined, undefined, undefined, undefined], "another member is left alone");
+  assert.ok(faded.every((frame) => !("background" in frame)));
+  // As an angle: with the key's ease, held through a hold, from the last key that set it, not the last key.
+  assert.equal(colours(frames([{ t: 0, colors: { "Finger-2": "#000000" } }, { ...night, fade: true, ease: "inOut" }]))[1], "#282828");
+  assert.deepEqual(colours(frames([{ t: 0, hold: 0.5, colors: { "Finger-2": "#000000" } }, { ...night, fade: true }])), ["#000000", "#000000", "#000000", "#808080", "#ffffff"]);
+  assert.deepEqual(colours(frames([{ t: 0, colors: { "Finger-2": "#000000" } }, { t: 0.5, set: { Finger: 10 } }, { ...night, fade: true }])), colours(faded));
+  // After a fade, a cut; and a member that fades and one that cuts at the same time, by two keys.
+  assert.deepEqual(colours(frames([{ t: 0, colors: { "Finger-2": "#000000" } }, { ...night, t: 0.5, fade: true }, { t: 1, colors: { "Finger-2": "#ff0000" } }])), ["#000000", "#808080", "#ffffff", "#ffffff", "#ff0000"]);
+  const both = frames([{ t: 0, colors: { "*": "#000000" } }, { ...night, fade: true }, { t: 1, colors: { Finger: "#ffffff" } }]);
+  assert.deepEqual([colours(both)[2], colours(both, "upper")[2], colours(both, "upper")[4]], ["#808080", "#000000", "#ffffff"]);
+  // With no colour before it: the script's palette, else the part's own colour, else the palette's by its place.
+  assert.equal(colours(frames([{ t: 0 }, { ...night, fade: true }], { colors: { "Finger*": "#000000" } }))[2], "#808080");
+  assert.deepEqual(colours(frames([{ t: 0 }, { ...night, fade: true }], {}, parts.map((part) => (part.object === "tip" ? { ...part, colour: "#000000" } : part)))).slice(0, 3), ["#000000", "#404040", "#808080"]);
+  assert.equal(colours(frames([{ t: 0 }, { ...night, fade: true }]))[0], "#59a14f", "the third part of the palette");
+
+  // The background the same way. Without one at a key no frame carries it: the script's is every frame's.
+  const behind = (keys: PoseAnimation["keys"], more: Partial<PoseAnimation> = {}) => frames(keys, more).map((frame) => frame.background);
+  assert.deepEqual(behind([{ t: 0 }, { t: 1 }], { background: "#112233" }), Array(5).fill(undefined));
+  assert.deepEqual(behind([{ t: 0 }, { t: 0.5, background: "#0B1030" }, { t: 1 }]), [undefined, undefined, "#0b1030", "#0b1030", "#0b1030"]);
+  assert.deepEqual(behind([{ t: 0 }, { t: 1, background: "#ffffff", fade: true }], { background: "#000000" }), ["#000000", "#404040", "#808080", "#bfbfbf", "#ffffff"]);
+  assert.deepEqual(behind([{ t: 0, background: "#000000" }, { t: 1, background: "#ffffff", fade: true }]), ["#000000", "#404040", "#808080", "#bfbfbf", "#ffffff"]);
+  // A loop's last frame is left out only when it is on the first one's background too.
+  const { endsWhereItStarts } = await import("./pose-anim.ts");
+  assert.equal(endsWhereItStarts(frames([{ t: 0, background: "#000000" }, { t: 1, background: "#ffffff" }])), false);
+  assert.equal(endsWhereItStarts(frames([{ t: 0, background: "#000000" }, { t: 0.5, background: "#ffffff" }, { t: 1, background: "#000000", fade: true }])), true);
+  // Refused, with the key's line: a background that is no colour, or that has none to fade from.
+  for (const [key, says] of [[{ background: "red" }, "A background is a colour written #rrggbb, such as #e07040."], [{ background: "#ffffff", fade: true }, "This background has none to fade from: give the animation one, or an earlier key."], [{ fade: 1 }, "fade is true or false."]] as const) {
+    const r = sampleAnimation({ fps: 4, keys: [{ t: 0 }, { t: 1, line: 7, ...(key as object) }] }, rig, poseOf, parts);
+    assert.ok("issues" in r && r.issues.length === 1 && r.issues[0]!.reason === says && r.issues[0]!.line === 7, JSON.stringify(r));
+  }
+  // Another frame rate shows the same film: the frames both have are the same.
+  const twice = frames([{ t: 0, colors: { "Finger-2": "#000000" }, background: "#102030" }, { ...night, background: "#ffe0c0", fade: true }], { fps: 8 });
+  assert.deepEqual(twice.filter((_, i) => i % 2 === 0).map((frame) => [frame.colors.get("tip"), frame.background]), frames([{ t: 0, colors: { "Finger-2": "#000000" }, background: "#102030" }, { ...night, background: "#ffe0c0", fade: true }]).map((frame) => [frame.colors.get("tip"), frame.background]));
+  console.log("fade and background: ok");
+}

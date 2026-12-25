@@ -279,7 +279,7 @@ export interface PlateObject {
   commitWarning?: string;
   /** --- Organic surfaces S4: the committed shape is an open sheet (mcp/session/sheet.ts). Slice and the exports stop on it. */
   sheet?: true;
-  /** A part of glass: Pose draws it see-through (`PlateObject.glass` in the app). `model_place {glass}` sets it; saved with the project. */
+  /** A part of glass: Pose, renders and animation frames draw it see-through (`PlateObject.glass` in the app). `model_place {glass}` sets it; saved with the project. */
   glass?: true;
   /**
    * The part's display colour, `#rrggbb` (`PlateObject.color` in the app, docs/plan-kicad-parts.md D1): renders, frames

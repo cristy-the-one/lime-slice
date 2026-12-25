@@ -14,6 +14,7 @@ import type { BearingParams } from "./model-bearing.ts";
 import type { SpringParams } from "./model-spring.ts";
 import { frameGoals, solvePlanted, type FrameReach, type Plant } from "./pose-plant.ts";
 import { memberNamesOf, membersMatching } from "./anim-members.ts";
+import { mixColours, partColourOf } from "./part-colour.ts";
 
 export type Quaternion = [number, number, number, number];
 export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: number } | { rotation: Quaternion } | { reach: { at: Vec3; to: Vec3; from?: string } };
@@ -23,15 +24,19 @@ export type Aim = number | "rest" | "aligned" | "min" | "max" | { fraction: numb
  * what sits on it. It runs from key to key as an angle does. `hide` takes members out of the picture at the key's time,
  * and out of the crossing check, until `show` brings them back. In one key `show` has the last word, so `hide: ["*"]` with
  * a `show` leaves only what it names.
+ *
+ * A key's `colors` and its `background` change at its time, a cut. With `fade` they run there from the last key that set
+ * each, over the time between and with the key's `ease`, as an angle does: a member no earlier key or palette colours from
+ * its own colour, else its palette colour; a background from the script's.
  */
-export interface PoseKey { t: number; line?: number; ease?: "linear" | "inOut"; hold?: number; set?: Record<string, Aim>; rest?: boolean; colors?: Record<string, string>; apart?: Record<string, Vec3>; hide?: string[]; show?: string[] }
+export interface PoseKey { t: number; line?: number; ease?: "linear" | "inOut"; hold?: number; set?: Record<string, Aim>; rest?: boolean; colors?: Record<string, string>; background?: string; fade?: boolean; apart?: Record<string, Vec3>; hide?: string[]; show?: string[] }
 export interface PoseAnimation { fps: number; keys: PoseKey[]; colors?: Record<string, string>; background?: string }
 /** A background as a script, a tool call or the save dialog gives it. */
 export const BACKGROUND_REFUSAL = "A background is a colour written #rrggbb, such as #e07040.";
 export const isBackground = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 /** `positions` and `centre` are in the part frame, before its model pose. */
 /** `chordMm`: a solid's kernel mesh carries the chord it was made at, for contact reads (src/contact.ts `ContactPart`). */
-export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null; bearing?: BearingParams | null; /** The part's own display colour, `#rrggbb` (`PlateObject.color`): frames draw it where the script and the call colour nothing. */ colour?: string }
+export interface AnimationPart { object: string; name: string; positions?: Float32Array; centre?: Vec3; chordMm?: number; spring?: SpringParams | null; bearing?: BearingParams | null; /** The part's own display colour, `#rrggbb` (`PlateObject.color`): frames draw it where the script and the call colour nothing. */ colour?: string; /** A part of glass (`PlateObject.glass`): the server's frames draw it see-through, as Pose does. */ glass?: true }
 export interface RigMember { object: string; name: string; parent: string | null; joint: Member["joint"]; aligned?: number }
 export interface AnimationIssue { line?: number; reason: string }
 /**
@@ -48,7 +53,7 @@ export interface FrameSpring { length: number; force: number; solidHeight: numbe
 export interface FrameBearing { seatId: string; innerAngleDeg: number; cageAngleDeg: number; ballSpinDeg: number }
 /** Bytes of spring triangles the sampler's crossing check keeps while it runs (docs/plan-spring.md §4). */
 export const SAMPLER_SPRING_BYTES = 16 * 1024 * 1024;
-export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; springs?: Map<string, FrameSpring>; bearings?: Map<string, FrameBearing>; /** Members that are not there on this frame (`PoseKey.hide`). */ hidden?: ReadonlySet<string> }
+export interface AnimationFrame { time: number; assembly: Assembly; poses: Map<string, Affine>; colors: Map<string, string>; /** The background on this frame, `#rrggbb`: only where a key sets one, else the script's own (`PoseAnimation.background`) is every frame's. */ background?: string; springs?: Map<string, FrameSpring>; bearings?: Map<string, FrameBearing>; /** Members that are not there on this frame (`PoseKey.hide`). */ hidden?: ReadonlySet<string> }
 export interface AnimationSpringSummary { object: string; name: string; shortestMm: number; shortestFrame: number; minLength: number; solidHeight: number; stopMm: number; freeLength: number }
 /**
  * `ignored`: the pairs the caller left out of the crossing check (`SampleOptions.ignore`), by member name, and a sentence
@@ -56,8 +61,9 @@ export interface AnimationSpringSummary { object: string; name: string; shortest
  * (`src/fits.ts`) it left out without being told.
  */
 export interface AnimationResult { frames: AnimationFrame[]; fps: number; durationS: number; bounds: Bounds | null; keys: { t: number; line?: number; reached?: boolean; distanceMm?: number; clamped?: string[]; frame?: true; goals?: { member: string; kind: "reach" | "plant" | "loop"; leftover: number; name?: string }[] }[]; warnings: AnimationWarning[]; interferenceChecked: boolean; ignored?: { pairs: [string, string][]; reason: string }; fitsLeftOut?: number; springs?: AnimationSpringSummary[] }
-type Value = { kind: "apart"; by: Vec3 } | { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
-type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number };
+type Value = { kind: "apart"; by: Vec3 } | { kind: "colour"; hex: string } | { kind: "angle"; value: number } | { kind: "travel"; value: number } | { kind: "rotation"; value: Quaternion } | { kind: "reach"; at: Vec3; to: Vec3; from?: string; blend?: number; segment?: number };
+/** `cut`: the value before it stands until its time, with nothing in between. */
+type Point = { time: number; until: number; ease: "linear" | "inOut"; value: Value; key: number; cut?: true };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const finiteVec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && Number.isFinite(n));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -170,13 +176,14 @@ function atTime(points: Point[], time: number, activeTime: (time: number) => num
     else lo = mid + 1;
   }
   const before = points[lo - 1]!, after = points[lo];
-  if (!after) return before.value;
+  if (!after || after.cut) return before.value;
   const from = activeTime(before.until), to = activeTime(after.time);
   if (time <= before.until || to <= from) return before.value;
   let f = Math.max(0, Math.min(1, (activeTime(time) - from) / (to - from)));
   if (after.ease === "inOut") f = f * f * (3 - 2 * f);
   if (after.value.kind === "reach" && before.value.kind !== "reach") return { ...after.value, blend: f, segment: after.key };
   if (before.value.kind === "apart" && after.value.kind === "apart") return { kind: "apart", by: pointLerp(before.value.by, after.value.by, f) };
+  if (before.value.kind === "colour" && after.value.kind === "colour") return { kind: "colour", hex: mixColours(before.value.hex, after.value.hex, f) };
   if (before.value.kind === "angle" && after.value.kind === "angle") return { kind: "angle", value: lerp(before.value.value, after.value.value, f) };
   if (before.value.kind === "travel" && after.value.kind === "travel") return { kind: "travel", value: lerp(before.value.value, after.value.value, f) };
   if (before.value.kind === "rotation" && after.value.kind === "rotation") return { kind: "rotation", value: slerp(before.value.value, after.value.value, f) };
@@ -229,14 +236,14 @@ export function frameTiming(sampled: { frames: { time: number }[]; keys: { t: nu
 
 /**
  * Whether the last frame shows what the first does: the same parts, every pose within 1e-9 (rotation) and 1e-6 mm, and
- * the same colours. A GIF loops, so such a last frame is left out of it: a gear train keyed through whole turns would
+ * the same colours and background. A GIF loops, so such a last frame is left out of it: a gear train keyed through whole turns would
  * otherwise hold its start pose for two frames at every pass, a visible stutter. A one-frame animation never ends where
  * it starts in this sense.
  */
-export function endsWhereItStarts(frames: readonly Pick<AnimationFrame, "poses" | "colors" | "hidden">[]): boolean {
+export function endsWhereItStarts(frames: readonly Pick<AnimationFrame, "poses" | "colors" | "hidden" | "background">[]): boolean {
   if (frames.length < 2) return false;
   const first = frames[0]!, last = frames[frames.length - 1]!;
-  if (first.poses.size !== last.poses.size || first.colors.size !== last.colors.size) return false;
+  if (first.poses.size !== last.poses.size || first.colors.size !== last.colors.size || first.background !== last.background) return false;
   for (const [id, a] of first.poses) {
     const b = last.poses.get(id);
     if (!b || !a.m.every((v, k) => Math.abs(v - b.m[k]!) <= 1e-9) || !a.t.every((v, k) => Math.abs(v - b.t[k]!) <= 1e-6)) return false;
@@ -314,28 +321,31 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const rig = animationRig(original, parts), partById = new Map(parts.map((part) => [part.object, part]));
   const members = new Map(original.members.map((member) => [member.object, member]));
   const keyed = new Map<string, Map<number, Point>>();
-  const colorEvents: { time: number; id: string; color: string }[] = [];
+  const colourKeys = new Map<string, Map<number, Point>>(), backgroundKeys = new Map<number, Point>();
   const apartKeys = new Map<string, Map<number, Point>>();
   const hideEvents: { time: number; id: string; hidden: boolean }[] = [];
-  const colorKeys = new Set<string>();
-  const addColors = (raw: Record<string, string>, time: number, line?: number) => {
+  /** A colour at a key; at time -1, one the script gives for the whole animation, which a fade leaves from the start. */
+  const colourPoint = (hex: string, time: number, index: number, key?: PoseKey): Point => ({ time, until: time < 0 ? 0 : time + (key?.hold ?? 0), ease: key?.ease ?? "linear", value: { kind: "colour", hex: hex.toLowerCase() }, key: index, ...(key?.fade === true ? {} : { cut: true as const }) });
+  const addColors = (raw: Record<string, string>, time: number, index: number, key?: PoseKey) => {
+    const line = key?.line;
     for (const [pattern, color] of Object.entries(raw)) {
       const match = rigGroup(rig, pattern);
       if (!match.length) { issues.push({ ...(line !== undefined ? { line } : {}), reason: `No member matches ${pattern}.` }); continue; }
       if (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)) { issues.push({ ...(line !== undefined ? { line } : {}), reason: `${pattern}: a colour needs six hex digits, such as #e07040.` }); continue; }
       for (const row of match) {
-        const id = `${time}:${row.object}`;
-        if (colorKeys.has(id)) warnings.push({ ...(line !== undefined ? { line } : {}), reason: `${row.name} has two colours at ${time}; the later key wins.` });
-        colorKeys.add(id);
-        colorEvents.push({ time, id: row.object, color: color.toLowerCase() });
+        const track = colourKeys.get(row.object) ?? new Map<number, Point>();
+        if (track.has(time)) warnings.push({ ...(line !== undefined ? { line } : {}), reason: `${row.name} has two colours at ${time}; the later key wins.` });
+        track.set(time, colourPoint(color, time, index, key));
+        colourKeys.set(row.object, track);
       }
     }
   };
   if (animation.colors !== undefined) {
-    if (record(animation.colors)) addColors(animation.colors as Record<string, string>, -1);
+    if (record(animation.colors)) addColors(animation.colors as Record<string, string>, -1, -1);
     else issues.push({ reason: "The palette must map member names to colours." });
   }
   if (animation.background !== undefined && !isBackground(animation.background)) issues.push({ reason: BACKGROUND_REFUSAL });
+  else if (animation.background !== undefined) backgroundKeys.set(-1, colourPoint(animation.background, -1, -1));
   const ignore = readIgnore(rig, options.ignore);
   if ("reason" in ignore) issues.push({ reason: ignore.reason });
   if (!Number.isInteger(animation.fps) || animation.fps < 4 || animation.fps > 30) issues.push({ reason: "Frames per second must be a whole number from 4 to 30." });
@@ -378,9 +388,14 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     if (!Number.isFinite(key.t) || key.t < 0 || !Number.isFinite(key.hold ?? 0) || (key.hold ?? 0) < 0 || (key.ease !== undefined && key.ease !== "linear" && key.ease !== "inOut")) { issue("A key needs a finite nonnegative time and hold, and a supported easing."); return; }
     end = Math.max(end, key.t + (key.hold ?? 0));
     if (key.hold) holds.push({ start: key.t, end: key.t + key.hold, ...(key.line !== undefined ? { line: key.line } : {}) });
+    if (key.fade !== undefined && typeof key.fade !== "boolean") issue("fade is true or false.");
     if (key.colors !== undefined) {
-      if (record(key.colors)) addColors(key.colors as Record<string, string>, key.t, key.line);
+      if (record(key.colors)) addColors(key.colors as Record<string, string>, key.t, index, key);
       else issue("Key colours must map member names to colours.");
+    }
+    if (key.background !== undefined) {
+      if (isBackground(key.background)) backgroundKeys.set(key.t, colourPoint(key.background, key.t, index, key));
+      else issue(BACKGROUND_REFUSAL);
     }
     if (key.apart !== undefined && !record(key.apart)) issue("apart maps member names to three numbers, in mm.");
     else for (const [pattern, by] of Object.entries(key.apart ?? {})) {
@@ -486,6 +501,24 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     }
   }
   if (original.closures?.length) for (const reason of loopKeyRefusals(original, named, rigName, poseOf)) issues.push({ reason });
+  // The colours in order. A member that fades to its first one starts from what it is drawn in without a script.
+  const inOrder = (byTime: Map<number, Point>) => [...byTime.values()].sort((a, b) => a.time - b.time);
+  const colourTracks = new Map<string, Point[]>();
+  for (const [id, byTime] of colourKeys) {
+    const points = inOrder(byTime);
+    if (!points[0]!.cut && points[0]!.time > 0) points.unshift(colourPoint(partColourOf({ part: partById.get(id)?.colour, index: rig.findIndex((row) => row.object === id) }).colour, -1, -1));
+    colourTracks.set(id, points);
+  }
+  // Without a key that sets one, the background is the script's alone, and no frame carries it.
+  const backgroundTrack = [...backgroundKeys.keys()].some((time) => time >= 0) ? inOrder(backgroundKeys) : [];
+  if (backgroundTrack[0] && !backgroundTrack[0].cut && backgroundTrack[0].time > 0) {
+    const line = keys[backgroundTrack[0].key]?.line;
+    issues.push({ ...(line !== undefined ? { line } : {}), reason: "This background has none to fade from: give the animation one, or an earlier key." });
+  }
+  const colourAt = (points: Point[], time: number): string | undefined => {
+    const value = points[0] && points[0].time <= time ? atTime(points, time, activeTime) : undefined;
+    return value?.kind === "colour" ? value.hex : undefined;
+  };
   const plants = options.plants ?? [];
   if (plants.some((plant) => !members.has(plant.member) || ![...plant.at, ...plant.world].every((value) => typeof value === "number" && Number.isFinite(value)))) issues.push({ reason: "A plant is in the same assembly as the drag." });
   if (issues.length) return { issues };
@@ -505,7 +538,6 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   let lastPoses: Map<string, Affine> | undefined;
   const reachStarts = new Map<string, Vec3>();
   const frames: AnimationFrame[] = [];
-  colorEvents.sort((a, b) => a.time - b.time);
   hideEvents.sort((a, b) => a.time - b.time);
   const apartTracks = new Map<string, Point[]>();
   for (const [id, byTime] of apartKeys) {
@@ -515,8 +547,6 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   }
   let hidden: ReadonlySet<string> = new Set<string>();
   let hideIndex = 0;
-  const colors = new Map<string, string>();
-  let colorIndex = 0;
   const usable = original.members.flatMap((member) => { const part = partById.get(member.object); return part?.positions && part.positions.length >= 9 ? [{ id: member.object, positions: part.positions, box: partBox(part.positions) }] : []; });
   const centre = partCentre;
   const checkPairs = options.interference !== false;
@@ -540,9 +570,6 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
   const times = [...new Set([...frameTimesNow, ...keys.map((key) => key.t)])].sort((a, b) => a - b);
   yield { frame: 0, count };
   for (const time of times) {
-    while (colorIndex < colorEvents.length && colorEvents[colorIndex]!.time <= time) {
-      const event = colorEvents[colorIndex++]!; colors.set(event.id, event.color);
-    }
     const settled = assembly;
     const reaches: { id: string; value: Extract<Value, { kind: "reach" }> }[] = [];
     // A joint this frame set to an angle, a travel or a rotation stays there: no reach turns it.
@@ -550,7 +577,7 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
     for (const [id, points] of tracks) {
       const value = atTime(points, time, activeTime), member = assembly.members.find((row) => row.object === id)!;
       if (value.kind === "reach") { reaches.push({ id, value }); continue; }
-      if (value.kind === "apart") continue;
+      if (value.kind === "apart" || value.kind === "colour") continue;
       locked.add(id);
       if (value.kind === "travel") {
         const current = member.joint?.kind === "slide" ? member.joint.travel ?? 0 : 0;
@@ -821,8 +848,11 @@ export function* sampleAnimationSteps(animation: PoseAnimation, original: Assemb
         }
       }
     }
+    const colors = new Map<string, string>();
+    for (const [id, points] of colourTracks) { const hex = colourAt(points, time); if (hex) colors.set(id, hex); }
+    const background = colourAt(backgroundTrack, time);
     // The assembly is replaced, never written to, from one time to the next, so a frame can hold it as it is.
-    frames.push({ time, assembly, poses: shown, ...(hidden.size ? { hidden } : {}), colors: new Map(colors), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
+    frames.push({ time, assembly, poses: shown, ...(hidden.size ? { hidden } : {}), colors, ...(background ? { background } : {}), ...(frameSprings ? { springs: frameSprings } : {}), ...(frameBearings ? { bearings: frameBearings } : {}) });
     yield { frame: frames.length, count };
   }
   const springSummaries: AnimationSpringSummary[] = [];

@@ -238,6 +238,23 @@ check from its key on, until `show`. `pose_animate {buildSteps: true}` writes su
 together?" found; with `keep` it is a plugin to correct by hand. The corpus plugin is
 `mcp/fixtures/plugins/api-1.31-build.rs`.
 
+## Colours that fade, and a background that changes (API 1.32)
+
+A key's colours change at the key, a cut. `fade` has them run there from the last key's, over the time between and with the
+key's ease, as an angle does; `background` sets the frames' background at a key, cut or faded the same way:
+
+```rust
+a.background("#a8d8ff");
+a.key(0.0, Pose::new().colour("Lamp", "#404048"));
+a.key(6.0, Pose::new().colour("Lamp", "#ffd890").background("#0b1030").fade()).ease(Ease::InOut);
+```
+
+`fade` is for the whole key: give a colour that is to cut a key of its own at the same time. A colour runs from the last key
+that set it for that member, wherever that is, so a key with the same colour marks where a fade starts. A member no key and no
+`Animation::colour` has coloured yet runs from its own colour, else its palette colour. A background has to have one to run
+from. Half way is the middle of the two colours, channel by channel. The corpus plugin is
+`mcp/fixtures/plugins/api-1.32-fade.rs`.
+
 ## Part colour (API 1.23)
 
 `Session::colour(&part, "#1c1c1e")` sends `model_place {object: part, colour: "#1c1c1e"}`: a part this run made gets

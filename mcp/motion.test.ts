@@ -148,6 +148,12 @@ check("findStart is a field", validateTool("motion_run", { object: wheel, escape
   const plainBob = painted.ok === true ? count(first("painted-frames"), magenta) : 0, fitBob = framed.ok === true ? count(first("framed-frames"), magenta) : 0;
   check(`partColours paints the bob (${plainBob} magenta pixels; none in the plain run)`, painted.ok === true && plainBob > 10 && count(first("run-frames"), magenta) === 0, painted);
   check(`fit on the bob frames it: ${fitBob} magenta pixels against ${plainBob}`, framed.ok === true && fitBob > 2 * plainBob, framed);
+  // A bob of glass is see-through in a run's frames too: the paper lights it from behind.
+  const deep = ([r, g, b]: [number, number, number]) => r > g + 130 && b > g + 130;
+  await call("model_place", { object: bob, glass: true });
+  const clear = await wait(await call("motion_run", { ...run, partColours: { [bob]: "#ff00ff" }, fit: [bob], out: { frames: "clear-frames" } }));
+  check(`a part of glass is drawn see-through (${count(first("framed-frames"), deep)} deep magenta pixels solid, ${count(first("clear-frames"), deep)} as glass)`, clear.ok === true && count(first("framed-frames"), deep) > 100 && count(first("clear-frames"), deep) === 0 && count(first("clear-frames"), ([r, g, b]) => r > g + 30 && b > g + 30) > 100, clear);
+  await call("model_place", { object: bob, glass: false });
   const unknown = await call("motion_run", { ...run, fit: ["Nope"], out: { frames: "never" } });
   check(`a fit on no part is refused before the run: "${unknown.reason}"`, unknown.ok === false && unknown.code === "bad-view" && unknown.reason === 'fit: no part named "Nope" is in this assembly.', unknown);
   const unused = await call("motion_run", { ...run, partColours: { [bob]: "#ff00ff" } });
