@@ -59,6 +59,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "placedByDefault": true,
      "meshHash": "10b2591838efc27d"
     }
@@ -157,6 +158,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "10b2591838efc27d"
     },
     {
@@ -201,6 +203,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "placedByDefault": true,
      "meshHash": "dc4870f78b83df48"
     }
@@ -299,6 +302,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "10b2591838efc27d"
     },
     {
@@ -343,6 +347,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "dc4870f78b83df48"
     },
     {
@@ -387,6 +392,7 @@
      "glass": false,
      "color": "",
      "dontPrint": true,
+     "material": "",
      "placedByDefault": true,
      "meshHash": "ca6a31748e85dd85"
     }
@@ -491,6 +497,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "10b2591838efc27d"
     },
     {
@@ -536,6 +543,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "dc4870f78b83df48"
     },
     {
@@ -580,6 +588,7 @@
      "glass": false,
      "color": "",
      "dontPrint": true,
+     "material": "",
      "meshHash": "ca6a31748e85dd85"
     }
    ],
@@ -670,6 +679,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "10b2591838efc27d"
     },
     {
@@ -715,6 +725,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "dc4870f78b83df48"
     },
     {
@@ -759,6 +770,7 @@
      "glass": false,
      "color": "",
      "dontPrint": true,
+     "material": "",
      "meshHash": "ca6a31748e85dd85"
     }
    ],
@@ -865,6 +877,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "10b2591838efc27d"
     },
     {
@@ -910,6 +923,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "dc4870f78b83df48"
     },
     {
@@ -955,6 +969,7 @@
      "glass": false,
      "color": "",
      "dontPrint": true,
+     "material": "",
      "meshHash": "ca6a31748e85dd85"
     }
    ],
@@ -1109,6 +1124,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "10b2591838efc27d"
     },
     {
@@ -1154,6 +1170,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "dc4870f78b83df48"
     },
     {
@@ -1199,6 +1216,7 @@
      "glass": false,
      "color": "",
      "dontPrint": true,
+     "material": "",
      "meshHash": "ca6a31748e85dd85"
     }
    ],
@@ -1353,6 +1371,7 @@
      "glass": false,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "10b2591838efc27d"
     },
     {
@@ -1398,6 +1417,7 @@
      "glass": true,
      "color": "",
      "dontPrint": false,
+     "material": "",
      "meshHash": "dc4870f78b83df48"
     },
     {
@@ -1443,6 +1463,7 @@
      "glass": false,
      "color": "",
      "dontPrint": true,
+     "material": "",
      "meshHash": "ca6a31748e85dd85"
     }
    ],
