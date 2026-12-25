@@ -445,6 +445,10 @@ pub(super) enum Request {
     /// Debug builds only: `BRepCheck_Analyzer`, whether every edge lies on two faces, and the solid and shell counts.
     #[cfg(lime_occt_test_hooks)]
     TestCheck { key: String, node: NodeId },
+    /// Debug builds only: the gaps from the largest solid of step `node` to the others, as a probe reports them and by Open
+    /// CASCADE's distance between two solids.
+    #[cfg(lime_occt_test_hooks)]
+    TestGaps { key: String, node: NodeId },
     #[cfg(lime_occt_test_hooks)]
     TestText {
         key: String,

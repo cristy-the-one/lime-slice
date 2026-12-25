@@ -222,7 +222,7 @@ async function once(c: Case): Promise<Result> {
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 const seconds = (ms: number) => (ms / 1000).toFixed(2);
-const keys = ["booleanMs", "volumeMs", "meshMs", "readoutMs", "describeMs", "otherMs"];
+const keys = ["booleanMs", "volumeMs", "meshMs", "readoutMs", "describeMs", "piecesMs", "otherMs"];
 
 const report: Record<string, unknown> = {};
 let failed = false;

@@ -449,6 +449,12 @@ impl Store {
                 Ok(Answer::Plain(text))
             }
             #[cfg(lime_occt_test_hooks)]
+            Request::TestGaps { key, node } => {
+                self.ensure(&key, node)?;
+                let shape = doc_in(&mut self.docs, &key)?.shape(node);
+                Ok(Answer::Plain(shape.test_gaps().map_err(Failure::Message)?))
+            }
+            #[cfg(lime_occt_test_hooks)]
             Request::TestCheck { key, node } => {
                 self.ensure(&key, node)?;
                 let shape = doc_in(&mut self.docs, &key)?.shape(node);

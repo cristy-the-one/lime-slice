@@ -392,6 +392,7 @@ struct Stats {
     std::atomic<long long> display_mesh_us{0};
     std::atomic<long long> readout_us{0};
     std::atomic<long long> describe_us{0};
+    std::atomic<long long> pieces_us{0};
     /// Flat faces with many holes meshed from the exact triangulation (mesh_faces), and those it failed on, which
     /// Watson meshed instead.
     std::atomic<long> flat_faces{0};
@@ -408,6 +409,7 @@ struct CallPhases {
     long long mesh_us = 0;
     long long readout_us = 0;
     long long describe_us = 0;
+    long long pieces_us = 0;
     long long builds = 0;
     long long meshes = 0;
 };
@@ -474,6 +476,8 @@ private:
             g_call->readout_us += us;
         } else if (&total == &g_stats.describe_us) {
             g_call->describe_us += us;
+        } else if (&total == &g_stats.pieces_us) {
+            g_call->pieces_us += us;
         }
     }
 
@@ -6939,9 +6943,79 @@ void box_json(std::ostringstream& out, const BoxRow& row) {
         << row.hi[2] << "]";
 }
 
+/// How far other solids are from one body: what `BRepExtrema_DistShapeShape(body, piece)` answers, for many pieces of one
+/// body. That call asks of every corner of the two solids whether it lies inside the other, with a new classifier of the
+/// whole body for every three corners, and makes the boxes of all the body's faces, edges and corners again for every
+/// piece. On a body of 1,000 faces that is 0.2 s a piece, and a cut that leaves a ragged part in pieces took longer to
+/// say where they are than to build. Here the body is prepared once, and the distance is Open CASCADE's own.
+class BodyGaps {
+public:
+    explicit BodyGaps(const TopoDS_Shape& body) : body_(body), inside_body_(body) {
+        BRepBndLib::Add(body, box_);
+        distance_.LoadS1(skin_of(body));
+    }
+
+    /// The gap to `piece`: 0 when they touch or one lies inside the other, -1 when Open CASCADE finds no distance.
+    double to(const TopoDS_Shape& piece) {
+        distance_.LoadS2(skin_of(piece));
+        if (!distance_.Perform() || distance_.NbSolution() < 1) {
+            return -1.0;
+        }
+        const double gap = distance_.Value();
+        if (gap <= Precision::Confusion()) {
+            return gap;
+        }
+        Bnd_Box box;
+        BRepBndLib::Add(piece, box);
+        BRepClass3d_SolidClassifier inside_piece(piece);
+        return a_shell_inside(piece, inside_body_, box_) || a_shell_inside(body_, inside_piece, box) ? 0.0 : gap;
+    }
+
+private:
+    /// The faces of a solid with no solid around them, so the distance is from surface to surface and asks nothing of
+    /// the inside.
+    static TopoDS_Shape skin_of(const TopoDS_Shape& solid) {
+        BRep_Builder builder;
+        TopoDS_Compound skin;
+        builder.MakeCompound(skin);
+        for (TopExp_Explorer face(solid, TopAbs_FACE); face.More(); face.Next()) {
+            builder.Add(skin, face.Current());
+        }
+        return skin;
+    }
+
+    /// Whether a shell of `solid` lies inside the solid that `inside` classifies, whose box is `box`. The two skins do not
+    /// meet, so a shell is all on one side, and the first of its corners that is clear of the other skin tells which.
+    static bool a_shell_inside(const TopoDS_Shape& solid, BRepClass3d_SolidClassifier& inside, const Bnd_Box& box) {
+        for (TopExp_Explorer shell(solid, TopAbs_SHELL); shell.More(); shell.Next()) {
+            for (TopExp_Explorer corner(shell.Current(), TopAbs_VERTEX); corner.More(); corner.Next()) {
+                const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(corner.Current()));
+                if (box.IsOut(at)) {
+                    break;
+                }
+                // The tolerance Open CASCADE's own distance classifies a corner with.
+                inside.Perform(at, 0.001);
+                if (inside.State() == TopAbs_IN) {
+                    return true;
+                }
+                if (inside.State() == TopAbs_OUT) {
+                    break;
+                }
+            }
+        }
+        return false;
+    }
+
+    TopoDS_Shape body_;
+    BRepClass3d_SolidClassifier inside_body_;
+    Bnd_Box box_;
+    BRepExtrema_DistShapeShape distance_;
+};
+
 }  // namespace
 
 std::string piece_report(const TopoDS_Shape& from, const TopoDS_Shape& built) {
+    const Timed timed(g_stats.pieces_us);
     try {
         std::ostringstream out;
         out.imbue(std::locale::classic());
@@ -6972,16 +7046,13 @@ std::string piece_report(const TopoDS_Shape& from, const TopoDS_Shape& built) {
         }
         if (loose && solids.size() > 1) {
             out << (first ? "" : ",") << "\"pieces\":[";
+            BodyGaps gaps(solids[0].second);
             for (size_t i = 1; i < solids.size() && i < 9; ++i) {
                 BoxRow row;
                 if (!box_row(solids[i].second, row)) {
                     continue;
                 }
-                double gap = -1.0;
-                BRepExtrema_DistShapeShape distance(solids[0].second, solids[i].second);
-                if (distance.IsDone() && distance.NbSolution() > 0) {
-                    gap = distance.Value();
-                }
+                const double gap = gaps.to(solids[i].second);
                 out << (i > 1 ? ",{" : "{");
                 box_json(out, row);
                 out << ",\"volumeMm3\":" << solids[i].first << ",\"gapMm\":" << gap << "}";
@@ -6993,6 +7064,38 @@ std::string piece_report(const TopoDS_Shape& from, const TopoDS_Shape& built) {
         return {};
     }
 }
+
+#ifdef LIME_OCCT_TEST_HOOKS
+std::string gap_paths_json(const TopoDS_Shape& shape) {
+    std::vector<std::pair<double, TopoDS_Shape>> solids;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        solids.emplace_back(volume_of(it.Current()), it.Current());
+    }
+    if (solids.empty()) {
+        return "{\"prepared\":[],\"plain\":[]}";
+    }
+    std::sort(solids.begin(), solids.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::ostringstream prepared;
+    std::ostringstream plain;
+    for (std::ostringstream* text : {&prepared, &plain}) {
+        text->imbue(std::locale::classic());
+        text->precision(17);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    BodyGaps gaps(solids[0].second);
+    for (size_t i = 1; i < solids.size(); ++i) {
+        prepared << (i > 1 ? "," : "") << gaps.to(solids[i].second);
+    }
+    const auto middle = std::chrono::steady_clock::now();
+    for (size_t i = 1; i < solids.size(); ++i) {
+        BRepExtrema_DistShapeShape distance(solids[0].second, solids[i].second);
+        plain << (i > 1 ? "," : "") << (distance.IsDone() && distance.NbSolution() > 0 ? distance.Value() : -1.0);
+    }
+    const auto end = std::chrono::steady_clock::now();
+    return "{\"prepared\":[" + prepared.str() + "],\"plain\":[" + plain.str() + "],\"preparedUs\":" +
+           std::to_string(steady_us(start, middle)) + ",\"plainUs\":" + std::to_string(steady_us(middle, end)) + "}";
+}
+#endif
 
 TopoDS_Shape build_extrude(
     const TopoDS_Shape& current,
@@ -16129,6 +16232,7 @@ struct LimeKernelPhaseUs {
     long long mesh_us;
     long long readout_us;
     long long describe_us;
+    long long pieces_us;
     long long builds;
     long long meshes;
 };
@@ -16148,6 +16252,7 @@ extern "C" void lime_model_occt_timing_end(LimeKernelPhaseUs* out) {
         out->mesh_us = g_call_phases.mesh_us;
         out->readout_us = g_call_phases.readout_us;
         out->describe_us = g_call_phases.describe_us;
+        out->pieces_us = g_call_phases.pieces_us;
         out->builds = g_call_phases.builds;
         out->meshes = g_call_phases.meshes;
     }
@@ -16185,6 +16290,7 @@ extern "C" char* lime_model_occt_stats() {
         {"displayMeshUs", &g_stats.display_mesh_us},
         {"readoutUs", &g_stats.readout_us},
         {"describeUs", &g_stats.describe_us},
+        {"piecesUs", &g_stats.pieces_us},
     };
     for (const auto& [name, total] : timings) {
         out += ",\"";

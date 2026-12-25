@@ -5047,6 +5047,16 @@ char* lime_tree_test_volume_paths(const LimeShape* shape) {
     }
 }
 
+/// Debug builds only. The gaps from the step's largest solid to the others, both ways, as JSON. Null when that fails.
+char* lime_tree_test_gaps(const LimeShape* shape) {
+    try {
+        LIME_CATCH_FAULTS;
+        return alloc(gap_paths_json(shape->held.shape));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
 LimeShape* lime_tree_test_nurbs(const LimeShape* shape, char** error) {
     try {
         LIME_CATCH_FAULTS;

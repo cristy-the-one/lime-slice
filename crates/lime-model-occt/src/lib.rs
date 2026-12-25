@@ -185,7 +185,8 @@ pub use tree::{set_kept_limit, set_kept_mode, KeptMode};
 /// (the same for Model view display meshes), and `descriptions` (shapes whose faces and edges
 /// were measured for a reply). Then the microseconds spent in `booleanUs` (booleans), `volumeUs`
 /// (volume integrations), `meshUs` (meshing), `displayMeshUs` (display meshing), `readoutUs`
-/// (reading a mesh out), and `describeUs` (measuring faces and edges). For tests and benches.
+/// (reading a mesh out), `describeUs` (measuring faces and edges), and `piecesUs` (where a step left pieces and hollows).
+/// For tests and benches.
 pub fn stats() -> String {
     #[cfg(lime_occt)]
     {
@@ -259,10 +260,11 @@ pub unsafe extern "C" fn lime_occt_tree(request: *const c_char) -> *mut c_char {
 const TIMING_PREFIX: &str = "{\"timing\":true,";
 
 /// One call, with `kernelUs` added to its answer: the microseconds the call spent in the bridge (`us`,
-/// `std::time::Instant`), and of those in booleans, volume integration, meshing, reading the mesh out, and
-/// measuring faces and edges. Those phases are this thread's own, from `std::chrono::steady_clock` in the
-/// kernel, so a phase ending on another thread is not included. What is in `us` and in none of the others is
-/// the rest of the bridge: building the tools, checks, the history store, and the reply's text.
+/// `std::time::Instant`), and of those in booleans, volume integration, meshing, reading the mesh out, measuring
+/// faces and edges, and saying where a step left pieces and hollows (`piecesUs`). Those phases are this
+/// thread's own, from `std::chrono::steady_clock` in the kernel, so a phase ending on another thread is not
+/// included. What is in `us` and in none of the others is the rest of the bridge: building the tools, checks,
+/// the history store, and the reply's text.
 fn timed_tree(request: &str) -> String {
     #[cfg(lime_occt)]
     let mut close = native::TimingClose::begin();
@@ -274,12 +276,13 @@ fn timed_tree(request: &str) -> String {
     #[cfg(not(lime_occt))]
     let phases = PhaseUs::default();
     let kernel = format!(
-        "{{\"us\":{us},\"booleanUs\":{},\"volumeUs\":{},\"meshUs\":{},\"readoutUs\":{},\"describeUs\":{},\"builds\":{},\"meshes\":{}}}",
+        "{{\"us\":{us},\"booleanUs\":{},\"volumeUs\":{},\"meshUs\":{},\"readoutUs\":{},\"describeUs\":{},\"piecesUs\":{},\"builds\":{},\"meshes\":{}}}",
         phases.boolean_us,
         phases.volume_us,
         phases.mesh_us,
         phases.readout_us,
         phases.describe_us,
+        phases.pieces_us,
         phases.builds,
         phases.meshes,
     );
@@ -294,6 +297,7 @@ struct PhaseUs {
     mesh_us: u64,
     readout_us: u64,
     describe_us: u64,
+    pieces_us: u64,
     builds: u64,
     meshes: u64,
 }
@@ -372,6 +376,7 @@ mod native {
         mesh_us: i64,
         readout_us: i64,
         describe_us: i64,
+        pieces_us: i64,
         builds: i64,
         meshes: i64,
     }
@@ -405,6 +410,7 @@ mod native {
                 mesh_us: 0,
                 readout_us: 0,
                 describe_us: 0,
+                pieces_us: 0,
                 builds: 0,
                 meshes: 0,
             };
@@ -416,6 +422,7 @@ mod native {
                 mesh_us: us(raw.mesh_us),
                 readout_us: us(raw.readout_us),
                 describe_us: us(raw.describe_us),
+                pieces_us: us(raw.pieces_us),
                 builds: us(raw.builds),
                 meshes: us(raw.meshes),
             }

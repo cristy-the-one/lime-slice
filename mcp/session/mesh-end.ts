@@ -2,10 +2,11 @@
  * recipe_run's kernel timing (`profile: true`) and meshing once at the end (`meshAtEnd: true`, or `s.mesh_at_end()`).
  *
  * The timing: each tree call of a profiled run puts `timing` first in its body, and the bridge answers with `kernelUs`,
- * the microseconds it spent in booleans, volume integration, meshing, reading the mesh out and measuring faces, taken
- * from the kernel's own counters (`crates/lime-model-occt/src/lib.rs`). `treeCall` hands each answer to the run's
- * `KernelTap`, which keeps it per recipe call and in total. A bridge that does not know `timing` simply leaves it out,
- * and the profile then says only how long the engine took.
+ * the microseconds it spent in booleans, volume integration, meshing, reading the mesh out, measuring faces and saying
+ * where a step left pieces and hollows (`piecesUs`; an older bridge leaves it out), taken from the kernel's own counters
+ * (`crates/lime-model-occt/src/lib.rs`). `treeCall` hands each answer to the run's `KernelTap`, which keeps it per recipe
+ * call and in total. A bridge that does not know `timing` simply leaves it out, and the profile then says only how long
+ * the engine took.
  *
  * The mesh: a plain model_apply (a boolean with a primitive, or an extrude with its own plane) of such a run asks the
  * engine for no mesh, and the part keeps a solid with its volume, fingerprint and box and no faces (`lightSolid`). Any
@@ -32,6 +33,7 @@ export interface KernelUs {
   meshUs: number;
   readoutUs: number;
   describeUs: number;
+  piecesUs: number;
   builds: number;
   meshes: number;
 }
@@ -55,7 +57,7 @@ export interface KernelTap {
 }
 
 export function newKernelUs(): KernelUs {
-  return { us: 0, booleanUs: 0, volumeUs: 0, meshUs: 0, readoutUs: 0, describeUs: 0, builds: 0, meshes: 0 };
+  return { us: 0, booleanUs: 0, volumeUs: 0, meshUs: 0, readoutUs: 0, describeUs: 0, piecesUs: 0, builds: 0, meshes: 0 };
 }
 
 export function newSink(): KernelSink {
@@ -101,7 +103,7 @@ export function kernelRow(sink: KernelSink): Record<string, number> | undefined 
   const k = sink.kernel;
   const row: Record<string, number> = { engineMs: ms(sink.engineMs), requests: sink.requests };
   if (sink.timed === 0) return row;
-  const counted = k.booleanUs + k.volumeUs + k.meshUs + k.readoutUs + k.describeUs;
+  const counted = k.booleanUs + k.volumeUs + k.meshUs + k.readoutUs + k.describeUs + k.piecesUs;
   return {
     ...row,
     kernelMs: fromUs(k.us),
@@ -110,6 +112,7 @@ export function kernelRow(sink: KernelSink): Record<string, number> | undefined 
     meshMs: fromUs(k.meshUs),
     readoutMs: fromUs(k.readoutUs),
     describeMs: fromUs(k.describeUs),
+    piecesMs: fromUs(k.piecesUs),
     otherMs: fromUs(Math.max(0, k.us - counted)),
     booleans: k.builds,
     meshes: k.meshes,
@@ -121,8 +124,9 @@ export function kernelRow(sink: KernelSink): Record<string, number> | undefined 
  * the recipe's own code and its start (`recipeMs`: the run less its calls), the host's work in the calls (`hostMs`:
  * the session's checks, baking and reading of replies, and the pipe to the recipe), the hop to the engine and back
  * (`engineHopMs`), and in the kernel the booleans, the meshing (building the mesh and reading it out), and the rest
- * (`kernelOtherMs`: volume integration, measuring faces and edges, building the tools and the history store). Without
- * the kernel's timing the kernel parts are left out and the engine's whole time is `engineMs`.
+ * (`kernelOtherMs`: volume integration, measuring faces and edges, saying where a cut left pieces, building the tools
+ * and the history store). Without the kernel's timing the kernel parts are left out and the engine's whole time is
+ * `engineMs`.
  */
 export function splitOf(runMs: number, callsMs: number, all: KernelSink): Record<string, number> {
   const recipeMs = Math.max(0, runMs - callsMs);

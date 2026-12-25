@@ -114,7 +114,7 @@ function tapped(engine: Engine): { session: Session; bodies: Row[]; call: (name:
   const split = profile.split as Row;
   check("the profile has the split: recipe, host, engine hop, kernel booleans, kernel meshing, kernel other", ["recipeMs", "hostMs", "engineHopMs", "kernelBooleanMs", "kernelMeshMs", "kernelOtherMs"].every((key) => typeof split[key] === "number" && split[key] >= 0), split);
   check("its parts add up to the run time, to within a millisecond", Math.abs(sum(split) - Number(every.runMs)) <= 1, { split, runMs: every.runMs });
-  check("the kernel's own counters are there", profile.kernel?.booleans >= 16 && profile.kernel?.meshes === 8 && profile.kernel?.booleanMs > 0 && profile.kernel?.meshMs > 0 && typeof profile.kernel?.otherMs === "number", profile.kernel);
+  check("the kernel's own counters are there", profile.kernel?.booleans >= 16 && profile.kernel?.meshes === 8 && profile.kernel?.booleanMs > 0 && profile.kernel?.meshMs > 0 && typeof profile.kernel?.piecesMs === "number" && typeof profile.kernel?.otherMs === "number", profile.kernel);
   const line = (profile.lines as Row[]).find((row) => row.tool === "model_apply");
   check("each line says its kernel time, boolean time and mesh time", !!line && typeof line.kernelMs === "number" && typeof line.booleanMs === "number" && typeof line.meshMs === "number" && line.ms >= 0, profile.lines);
   check("a run without profile asks for no timing and its reply has none", (await call("recipe_run", { source: recipe(), name: "boss2" })).profile === undefined && bodies.every((b) => b.timing === undefined));
