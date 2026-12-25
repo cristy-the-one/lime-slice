@@ -145,6 +145,11 @@ pub fn set_kept_mode(mode: KeptMode) {
     lock().kept.mode = mode;
 }
 
+/// How much memory the kept steps may take, in bytes, or None for a share of the machine's. For tests.
+pub fn set_kept_limit(bytes: Option<usize>) {
+    lock().kept.most = bytes;
+}
+
 /// Answer one JSON request. See `docs/step-modeler.md` for the calls.
 pub fn call(request: &str) -> String {
     let result = dispatch(request);
@@ -182,6 +187,7 @@ fn dispatch(request: &str) -> Result<Answer, Failure> {
     let mut store = lock();
     store.display = display;
     store.reuse = any.reuse;
+    store.kept.begin(any.run.filter(|_| any.reuse));
     let transient = matches!(
         &request,
         Request::MeshStep { .. }
@@ -210,13 +216,16 @@ fn dispatch(request: &str) -> Result<Answer, Failure> {
 }
 
 /// What any call may say, read apart from `Request`. `meshQuality`: "display" asks for the Model view's display mesh.
-/// `reuse`: a recipe's call, which is handed a step built before with the same history, and keeps the ones it builds.
+/// `reuse`: a recipe's call, which is handed a step built before with the same history, and keeps the ones it builds. `run`:
+/// which run of a recipe it is part of, a number that grows from run to run.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AnyCall {
     mesh_quality: Option<String>,
     #[serde(default)]
     reuse: bool,
+    #[serde(default)]
+    run: Option<u64>,
 }
 
 fn lock() -> std::sync::MutexGuard<'static, Store> {

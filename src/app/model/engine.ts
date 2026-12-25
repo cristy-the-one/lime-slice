@@ -100,21 +100,26 @@ export async function treeCall(key: string, node: NodeId, request: Body): Promis
 
 /** Whether a plugin ran since the engine last let go of the steps it keeps. */
 let stepsKept = false;
+let runs = 0;
 
 /**
- * The engine as a plugin's run uses it: a step built before with the same history is handed back instead of built again
- * (docs/plan-build-wins.md, W1), so a rebuild with other values builds only from where the values make a difference.
+ * The engine for one run of a plugin: a step built before with the same history is handed back instead of built again
+ * (docs/plan-build-wins.md, W1), so a rebuild with other values builds only from where the values make a difference. The
+ * run's number lets the engine let go first of what no recent run used.
  */
-export const pluginEngine = {
-  tree: (key: string, node: NodeId, request: Body): Promise<Body> => {
-    stepsKept = true;
-    return treeCall(key, node, { ...request, reuse: true });
-  },
-  open: (request: Body): Promise<Body> => {
-    stepsKept = true;
-    return post({ ...request, reuse: true });
-  },
-};
+export function pluginEngine() {
+  const run = (runs += 1);
+  return {
+    tree: (key: string, node: NodeId, request: Body): Promise<Body> => {
+      stepsKept = true;
+      return treeCall(key, node, { ...request, reuse: true, run });
+    },
+    open: (request: Body): Promise<Body> => {
+      stepsKept = true;
+      return post({ ...request, reuse: true, run });
+    },
+  };
+}
 
 /** Another project: what the engine kept of this one's plugins goes. */
 export async function forgetSteps(): Promise<void> {

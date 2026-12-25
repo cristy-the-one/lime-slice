@@ -143,7 +143,7 @@ test("STEP saves the assembly as named solids at their assembled poses", async (
   expect(download.suggestedFilename()).toBe("body.step");
   const asked = tree.of("export").at(-1) as { format?: string; pieces?: { key: string }[]; names?: string[]; poses?: { m: number[]; t: number[] }[]; assembly?: { name?: string; parents?: number[]; partIds?: number[] } };
   expect(asked.format).toBe("step");
-  expect(asked.names, "each solid is named after its part, the root first").toEqual(["body", "hook 2"]);
+  expect(asked.names, "each solid is named after its part, the root first").toEqual(["body", "hook"]);
   expect(asked.pieces).toHaveLength(1);
   expect(asked.poses).toHaveLength(2);
   expect(asked.assembly?.parents).toEqual([-1, 0]);

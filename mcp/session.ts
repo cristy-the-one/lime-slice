@@ -267,7 +267,7 @@ export class Session {
   /** Recipes running now: their calls are recipe_run's, so the tool groups do not gate them. */
   recipeDepth = 0;
   /** The steps the last recipe asked the modeler for, new solids too, and those handed back as built before (`treeCall`). */
-  recipeSteps = { asked: 0, reused: 0 };
+  recipeSteps = { asked: 0, reused: 0, run: 0 };
   /**
    * --- API 1.16. A plate step (a place, a joint, Couple gears) a recipe made while it ran: not a step of its own, since
    * the whole run is one (`recipeRun` keeps the plate as it stood before the run as that one step).

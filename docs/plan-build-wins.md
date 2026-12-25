@@ -74,7 +74,7 @@ Target: a rerun of the crane with nothing changed in under 5 s, and one changed 
 | Again, nothing changed | 68 s | 2.6 to 4.5 s |
 | One cap changed | 77 s | 2.5 to 4.3 s |
 
-What is kept lives with the open project, in memory: the first run after opening a project builds everything, as before. A rebuild of a plugin step on a part made by hand is not covered either.
+What is kept lives with the open project, in memory: the first run after opening a project builds everything, as before. Until 9.2.0 it held 384 MB and let go of the least recently used, which for a project a little larger meant that nothing was handed back; it now holds an eighth of the machine's memory, up to 2 GB, and keeps what is dear to build. A rebuild of a plugin step on a part made by hand is not covered either.
 
 ## 3. W2: Can it go together?
 
