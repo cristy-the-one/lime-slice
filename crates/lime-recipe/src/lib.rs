@@ -516,7 +516,9 @@ pub struct Part {
 /// A plan is the box or profile and the datums; it calls nothing, so lust and rustc agree. The session wrappers
 /// build them: `chip_body` (and its overcoat), `moulded_body`, `exposed_pad`, `end_cap`, `no_lead_pad`,
 /// `gull_wing`, `pin1_mark`, `pin1_pocket`, `attach`, `terminal_pockets` and `fit_to_footprint`.
-pub const API: (u32, u32) = (1, 28);
+/// 1.29: what a part is made of (docs/plan-build-wins.md, W3). `Session::material` sends `object_place {object, material}`:
+/// a material by name or a density in g/cm³, for `model_mass`, `motion_run` and Pose's weights. The slice never reads it.
+pub const API: (u32, u32) = (1, 29);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -1788,6 +1790,15 @@ impl Session {
     #[track_caller]
     pub fn colour(&mut self, part: &Part, hex: &str) -> Result<Json, Refusal> {
         self.call("model_place", Json::obj().set("object", part.object.as_str()).set("colour", hex))
+    }
+
+    /// Says what `part` is made of (API 1.29): `object_place {object: part, material}`. A name (`"steel"`, `"stainless
+    /// steel"`, `"brass"`, `"aluminium"`, `"glass"`, `"wood"`, `"rubber"`), `"filament"` for the selected one, or a density
+    /// in g/cm³ (`7.2`). `model_mass`, `motion_run` and Pose weigh the part as that; the slice never reads it. Only a part this
+    /// run made, as for `colour`; anything else is refused with the tool's sentence. A rerun keeps the material set here; one it does not set stays the person's.
+    #[track_caller]
+    pub fn material(&mut self, part: &Part, material: impl Into<Json>) -> Result<Json, Refusal> {
+        self.call("object_place", Json::obj().set("object", part.object.as_str()).set("material", material))
     }
 
     /// Couples the gears of `part`'s assembly that mesh (API 1.16): `model_place {object, gears: "couple"}`, with the
@@ -7793,7 +7804,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 28));
+        assert_eq!(API, (1, 29));
     }
 
     /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.

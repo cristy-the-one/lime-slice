@@ -31,6 +31,7 @@ import { offsetInPlace, pieceFileName, separateBy, solidNames, stepSolidHint } f
 import { assemblyOf } from "../../src/assembly.ts";
 import { animationsNaming, animationsNamingLine, cleanObjectName } from "../../src/object-name.ts";
 import { BOUGHT_NOT_PRINTED } from "../../src/bought-part.ts";
+import { askedMaterial, densityOf, FILAMENT, type PartMaterial } from "../../src/part-material.ts";
 import { alignedHinge } from "../../src/pose.ts";
 import { resolveReadAsync } from "../workspace.ts";
 import { type Job, ModelRunaway, OVERLAP, type PlateObject, type PlateSnap, STEP, type SnapObject, type ToolHandler, UNKNOWN_OBJECT, positionsFrom, shownName, xyGap } from "./shared.ts";
@@ -116,6 +117,7 @@ function snapObject(this: Session, obj: PlateObject): SnapObject {
     ...(obj.glass ? { glass: true as const } : {}),
     ...(obj.color ? { color: obj.color } : {}),
     ...(obj.dontPrint ? { dontPrint: true as const } : {}),
+    ...(obj.material !== undefined ? { material: obj.material } : {}),
     modelPose: { m: [...obj.modelPose.m] as Affine["m"], t: [...obj.modelPose.t] as Affine["t"] },
     workplane: { source: obj.workplane.source, origin: [...obj.workplane.origin] as Workplane["origin"], turn: [...obj.workplane.turn] as Workplane["turn"] },
     supportEdits: obj.supportEdits.map((entry) => structuredClone(entry)),
@@ -181,6 +183,8 @@ function install(this: Session, snap: PlateSnap): void {
       else delete kept.color;
       if (row.dontPrint) kept.dontPrint = true;
       else delete kept.dontPrint;
+      if (row.material !== undefined) kept.material = row.material;
+      else delete kept.material;
       kept.scale = row.scale;
       kept.centered = row.centered;
       kept.offset = { ...row.offset };
@@ -438,6 +442,7 @@ function plateList(this: Session, input: Record<string, unknown>): Record<string
       ...(obj.glass ? { glass: true } : {}),
       ...(obj.color ? { colour: obj.color } : {}),
       ...(obj.dontPrint ? { dontPrint: true } : {}),
+      ...(obj.material !== undefined ? { material: obj.material } : {}),
       ...(obj.sheet ? { sheet: true, sheetNote: "Open sheet: not printed. Thicken it or sew it shut to make a solid." } : {}),
       notes: this.plateNotes(obj, placed.bounds),
     };
@@ -505,10 +510,14 @@ function relink(this: Session): void {
 function objectPlace(this: Session, input: Record<string, unknown>): Record<string, unknown> {
   const obj = this.find(String(input.object));
   if (!obj) return refuse("no-object", UNKNOWN_OBJECT, undefined, NEXT.plate);
-  const { dontPrint, ...fields } = input;
-  if (typeof dontPrint === "boolean" && Object.keys(fields).length === 1) {
-    if (prints(obj) === dontPrint) this.remember(dontPrint ? "Don't print" : "Print");
-    return { ok: true, ...setDontPrint(obj, dontPrint) };
+  const { dontPrint, material: asked, ...fields } = input;
+  const material = asked === undefined ? undefined : askedMaterial(asked);
+  if (material && typeof material === "object") return refuse("bad-argument", material.reason);
+  // Neither moves the part: alone, they are a step of their own.
+  if ((typeof dontPrint === "boolean" || material !== undefined) && Object.keys(fields).length === 1) {
+    const switched = typeof dontPrint === "boolean" && prints(obj) === dontPrint;
+    if (switched || (material !== undefined && (obj.material ?? null) !== material)) this.remember(!switched ? "Material" : dontPrint ? "Don't print" : "Print");
+    return { ok: true, ...setPlateFields(this, obj, dontPrint, material) };
   }
   this.remember("Place");
   const printer = this.printer();
@@ -531,9 +540,20 @@ function objectPlace(this: Session, input: Record<string, unknown>): Record<stri
     obj.centered = place.centered;
     obj.offset = place.offset;
     this.relink();
-    if (typeof dontPrint === "boolean") Object.assign(reply, setDontPrint(obj, dontPrint));
+    if (typeof dontPrint === "boolean" || material !== undefined) Object.assign(reply, setPlateFields(this, obj, dontPrint, material));
   }
   return reply;
+}
+
+/** Don't print and the material as one call gives them, and what they mean in its reply. */
+function setPlateFields(session: Session, obj: PlateObject, dontPrint: unknown, material: PartMaterial | null | undefined): Record<string, unknown> {
+  const print = typeof dontPrint === "boolean" ? setDontPrint(obj, dontPrint) : null;
+  if (material === undefined) return print ?? {};
+  if (material === null) delete obj.material;
+  else obj.material = material;
+  const densityGCm3 = densityOf(obj, session.filament().densityGCm3);
+  const note = `${material === null ? "Weighed as the selected filament" : `Weighed as ${typeof material === "number" ? "typed" : material}`}, ${densityGCm3} g/cm³, by model_mass and motion_run. The slice does not change.`;
+  return { ...(print ?? { object: obj.id }), material: material ?? FILAMENT, densityGCm3, note: print ? `${String(print.note)} ${note}` : note };
 }
 
 /** Sets "Don't print" on a part, and says what that means in the reply. */
@@ -738,6 +758,7 @@ function objectDuplicate(this: Session, input: Record<string, unknown>): Record<
       ...(source.glass ? { glass: true as const } : {}),
       ...(source.color ? { color: source.color } : {}),
       ...(source.dontPrint ? { dontPrint: true as const } : {}),
+      ...(source.material !== undefined ? { material: source.material } : {}),
       ...(source.jointLimits ? { jointLimits: structuredClone(source.jointLimits) } : {}),
     };
     delete copy.chain;

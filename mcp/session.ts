@@ -902,6 +902,7 @@ export class Session {
         glass: row.glass === true,
         color: row.color ?? "",
         dontPrint: row.dontPrint === true,
+        material: row.material ?? "",
         ...(row.sim ? { sim: structuredClone(row.sim) } : {}),
         ...(byDefault(row) ? { placedByDefault: true } : {}),
       };

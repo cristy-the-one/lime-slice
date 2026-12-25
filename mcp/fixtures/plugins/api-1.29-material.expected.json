@@ -1,0 +1,75 @@
+{
+  "run": {},
+  "api": "1.29",
+  "calls": [
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "box",
+        "dx": 60,
+        "dy": 8,
+        "dz": 4,
+        "name": "Arm"
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "cylinder",
+        "radius": 1.5,
+        "height": 85,
+        "name": "Rod"
+      }
+    },
+    {
+      "tool": "solid_new",
+      "args": {
+        "primitive": "cylinder",
+        "radius": 10,
+        "height": 12,
+        "name": "Bob"
+      }
+    },
+    {
+      "tool": "object_place",
+      "args": {
+        "object": "obj_2",
+        "material": "steel"
+      }
+    },
+    {
+      "tool": "object_place",
+      "args": {
+        "object": "obj_3",
+        "material": 11.3
+      }
+    },
+    {
+      "tool": "object_place",
+      "args": {
+        "object": "obj_1",
+        "material": "wood"
+      }
+    },
+    {
+      "tool": "object_place",
+      "args": {
+        "object": "obj_1",
+        "material": "filament"
+      }
+    }
+  ],
+  "ops": [
+    "{\"primitive\":\"box\",\"origin\":[-30,-4,0],\"size\":[60,8,4],\"radius\":0,\"height\":0,\"turn\":[0,0,0]}",
+    "null"
+  ],
+  "fingerprint": {
+    "volumeMm3": 1920,
+    "faces": 6,
+    "edges": 12
+  },
+  "metrics": {
+    "materialAnswered": 1
+  },
+  "log": []
+}

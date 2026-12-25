@@ -18,6 +18,7 @@ import { BRIDGE_LIVE_FEATURE } from "../../src/bridge.ts";
 import { tandemEarlier } from "../tandem-receipts.ts";
 import { cleanObjectName } from "../../src/object-name.ts";
 import type { Mat3 } from "../../src/mesh-place.ts";
+import { readPartMaterial, type PartMaterial } from "../../src/part-material.ts";
 
 /** Why the desktop holds parts back and what clears each, or "" when none is. Older desktops send only `conflict`. */
 function heldParts(human: Record<string, unknown>): string {
@@ -39,12 +40,12 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
   if (this.inflight !== 1) return refuse("tandem-busy", "Another MCP operation is still running. Wait for it before pulling.");
   if (human.gesture !== false || human.editing !== false) return refuse("tandem-busy", "Finish the active desktop edit before pulling its placements.");
   if (human.humanChangesTruncated !== false || !Array.isArray(human.humanChanges)) return refuse("tandem-unavailable", "The desktop change summary is unavailable or incomplete.");
-  const updates: Array<{ obj: NonNullable<ReturnType<Session["find"]>>; offset: { x: number; y: number; z: number }; orient: Mat3; scale: number; centered: boolean; name: string; dontPrint?: boolean }> = [];
+  const updates: Array<{ obj: NonNullable<ReturnType<Session["find"]>>; offset: { x: number; y: number; z: number }; orient: Mat3; scale: number; centered: boolean; name: string; dontPrint?: boolean; material?: PartMaterial | null }> = [];
   const ids = new Set<string>();
   for (const raw of human.humanChanges) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return refuse("bad-argument", "The desktop change summary is invalid.");
     const row = raw as Record<string, unknown>;
-    if (typeof row.object !== "string" || ids.has(row.object) || row.removed || row.meshChanged !== false || !row.base || typeof row.base !== "object" || Array.isArray(row.base)) return refuse("tandem-unsupported", "Tandem can currently pull placements, names and Don't print only; removals, meshes and invalid changes need manual reconciliation.");
+    if (typeof row.object !== "string" || ids.has(row.object) || row.removed || row.meshChanged !== false || !row.base || typeof row.base !== "object" || Array.isArray(row.base)) return refuse("tandem-unsupported", "Tandem can currently pull placements, names, Don't print and materials only; removals, meshes and invalid changes need manual reconciliation.");
     ids.add(row.object);
     const obj = this.find(row.object);
     const base = row.base as Record<string, unknown>;
@@ -58,12 +59,19 @@ async function tandemPull(this: Session): Promise<Record<string, unknown>> {
     // Don't print comes over only when the person set it in the window, and only over the value the window last had.
     const switched = typeof row.dontPrint === "boolean";
     if (switched && (obj.dontPrint === true) !== base.dontPrint) return refuse("tandem-conflict", `Don't print on ${shownName(obj.name)} was changed here too. Check plate_list, then pull again.`);
-    updates.push({ ...(switched ? { dontPrint: row.dontPrint as boolean } : {}), obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered, name: row.name === base.name ? obj.name : name });
+    // The material the same way: "" is the filament.
+    const weighed = row.material !== undefined;
+    const material = row.material === "" ? null : readPartMaterial(row.material);
+    if (weighed && material === null && row.material !== "") return refuse("bad-argument", "The desktop change summary is invalid.");
+    if (weighed && (obj.material ?? "") !== base.material) return refuse("tandem-conflict", `The material of ${shownName(obj.name)} was changed here too. Check plate_list, then pull again.`);
+    updates.push({ ...(switched ? { dontPrint: row.dontPrint as boolean } : {}), ...(weighed ? { material } : {}), obj, offset: { x: offset.x as number, y: offset.y as number, z: offset.z as number }, orient: [...orient] as Mat3, scale: (row.scalePercent as number) / 100, centered: row.centered, name: row.name === base.name ? obj.name : name });
   }
   if (updates.length === 0) return { ok: true, changed: [] };
   this.remember("Tandem human placements");
   for (const update of updates) Object.assign(update.obj, { offset: update.offset, orient: update.orient, scale: update.scale, centered: update.centered, name: update.name });
-  for (const { obj, dontPrint } of updates) {
+  for (const { obj, dontPrint, material } of updates) {
+    if (material === null) delete obj.material;
+    else if (material !== undefined) obj.material = material;
     if (dontPrint === true) obj.dontPrint = true;
     else if (dontPrint === false) delete obj.dontPrint;
   }

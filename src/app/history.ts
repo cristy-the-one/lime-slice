@@ -38,7 +38,7 @@ export function onPlateTouched(listener: ((ids: readonly string[]) => void) | nu
 
 function touchRows(plate: PlateSnap | undefined, pins: readonly MeshPin[] | undefined): BridgeTouchRow[] {
   const tokens = new Map((pins ?? []).map((pin) => [pin.id, pin.token]));
-  return (plate?.objects ?? []).map((obj) => ({ id: obj.id, name: obj.name, orient: obj.orient, partScale: obj.partScale, centered: obj.centered, offset: obj.offset, mesh: tokens.get(obj.id), dontPrint: !prints(obj) }));
+  return (plate?.objects ?? []).map((obj) => ({ id: obj.id, name: obj.name, orient: obj.orient, partScale: obj.partScale, centered: obj.centered, offset: obj.offset, mesh: tokens.get(obj.id), dontPrint: !prints(obj), material: obj.material }));
 }
 
 function noteTouched(before: EditSnap | null | undefined, after: EditSnap | null | undefined) {
@@ -52,7 +52,7 @@ export function pendingTouched(): string[] {
   const start = history.pending;
   if (!start) return [];
   syncPlateFromState();
-  const live = state.plate.objects.map((obj) => ({ id: obj.id, name: obj.name, orient: obj.orient, partScale: obj.partScale, centered: obj.centered, offset: obj.offset, mesh: meshTokenOf(obj.bytes), dontPrint: !prints(obj) }));
+  const live = state.plate.objects.map((obj) => ({ id: obj.id, name: obj.name, orient: obj.orient, partScale: obj.partScale, centered: obj.centered, offset: obj.offset, mesh: meshTokenOf(obj.bytes), dontPrint: !prints(obj), material: obj.material }));
   return bridgeTouched(touchRows(start.plate, start.meshPins), live);
 }
 
@@ -61,11 +61,11 @@ export function pendingTouched(): string[] {
  * open, takes them as if they had always been there. So Undo takes back only what the person did, and never undoes MCP's
  * parts or moves in the window, and a gesture open while a snapshot lands does not count MCP's changes as the person's.
  * `set` is each changed or added object as the plate has it now, with its mesh pin; `removed` the objects that went.
- * `posed` names the objects whose place in Model's shared space (or glass) MCP changed, `switched` those whose Don't print it changed: every step takes that too.
+ * `posed` names the objects whose place in Model's shared space (or glass) MCP changed, `switched` those whose Don't print it changed, `weighed` those whose material: every step takes that too.
  * `assemblies`, when MCP changed them, merges MCP's into each step's own the way the window's were merged.
  */
-export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"][number]; pin: MeshPin }>, removed: ReadonlySet<string>, more: { posed?: ReadonlySet<string>; switched?: ReadonlySet<string>; assemblies?: (old: NonNullable<EditSnap["assemblies"]>) => NonNullable<EditSnap["assemblies"]> } = {}) {
-  const { posed, switched, assemblies } = more;
+export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"][number]; pin: MeshPin }>, removed: ReadonlySet<string>, more: { posed?: ReadonlySet<string>; switched?: ReadonlySet<string>; weighed?: ReadonlySet<string>; assemblies?: (old: NonNullable<EditSnap["assemblies"]>) => NonNullable<EditSnap["assemblies"]> } = {}) {
+  const { posed, switched, weighed, assemblies } = more;
   if (set.size === 0 && removed.size === 0 && !assemblies) return;
   const rebase = (snap: EditSnap | null) => {
     // Each step's own assemblies, merged with MCP's as the window's were: the person's assemblies there stay.
@@ -89,6 +89,10 @@ export function rebaseEdits(set: ReadonlyMap<string, { row: PlateSnap["objects"]
         if (switched?.has(row.id)) {
           if (next.row.dontPrint) moved.dontPrint = true;
           else delete moved.dontPrint;
+        }
+        if (weighed?.has(row.id)) {
+          if (next.row.material !== undefined) moved.material = next.row.material;
+          else delete moved.material;
         }
         // An assembly edit from MCP moved its place in Model's shared space: no step of the person's takes that back.
         if (!posed?.has(row.id)) return moved;

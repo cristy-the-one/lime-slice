@@ -265,6 +265,9 @@ export function actionReason(id: string): string | null {
     case "plate-dont-print":
       if (state.stage !== "prepare") return "Don't print is in Prepare.";
       return state.plate.selectedId ? null : "Select a part first.";
+    case "part-material":
+      if (state.stage !== "prepare") return "Material is in Prepare.";
+      return state.plate.selectedId ? null : "Select a part first.";
     case "slice":
     case "force-slice":
     case "export":

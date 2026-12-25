@@ -14,6 +14,7 @@
  * Duplicate copies the selected object only.
  */
 import type { ChainLink, JointLimits } from "./chain.ts";
+import type { PartMaterial } from "./part-material.ts";
 import { copyLimits, saneChains } from "./chain.ts";
 import { layFlatMatrix } from "./bed-rest.ts";
 import type { SavedTree } from "./model-tree-file.ts";
@@ -145,6 +146,8 @@ export interface PlateFileObject {
   color?: string;
   /** "Don't print" (`PlateObject.dontPrint`). Omitted when the part prints; an older app ignores it and prints the part. */
   dontPrint?: true;
+  /** What the part is made of (`PlateObject.material`). Omitted for the filament; an older app ignores it and weighs it as filament. */
+  material?: PartMaterial;
 }
 
 /** One solid on the plate. Geometry stays in the session, not in the undo JSON. */
@@ -204,6 +207,11 @@ export interface PlateObject {
    * files, the bed checks and Arrange. Absent prints. Read it through `printedObjects`, never by itself.
    */
   dontPrint?: true;
+  /**
+   * What the part is made of, for its weight (docs/plan-build-wins.md, W3): mass, balance and a run in time. The slice
+   * never reads it. Absent is the selected filament. Read it through `densityOf` (`src/part-material.ts`).
+   */
+  material?: PartMaterial;
 }
 
 export interface PlateState {
@@ -239,6 +247,7 @@ export interface PlateSnapObject {
   glass?: true;
   color?: string;
   dontPrint?: true;
+  material?: PartMaterial;
 }
 
 export interface PlateSnap {
@@ -472,6 +481,7 @@ export function plateFileIsVersion2(objects: {
   glass?: true;
   color?: string;
   dontPrint?: true;
+  material?: PartMaterial;
 }[]): boolean {
   if (objects.length !== 1) return objects.length > 1;
   const one = objects[0];
@@ -491,7 +501,8 @@ export function plateFileIsVersion2(objects: {
     one?.sheet === true ||
     one?.glass === true ||
     typeof one?.color === "string" ||
-    one?.dontPrint === true
+    one?.dontPrint === true ||
+    one?.material !== undefined
   );
 }
 
@@ -707,6 +718,7 @@ export function addedCopy(plate: PlateState): PlateState | null {
     ...(source.glass ? { glass: true as const } : {}),
     ...(source.color ? { color: source.color } : {}),
     ...(source.dontPrint ? { dontPrint: true as const } : {}),
+    ...(source.material !== undefined ? { material: source.material } : {}),
     ...(source.jointLimits ? { jointLimits: copyLimits(source.jointLimits) } : {}),
     ...(source.frame ? { frame: source.frame } : {}),
     // Kept in the part's own frame, the workplane moves over with the copy's pose.
@@ -849,6 +861,7 @@ export function addedSplit(plate: PlateState, mesh: IncomingMesh): PlateState | 
     ...(parent.frame ? { frame: parent.frame } : {}),
     ...(parent.workplane ? { workplane: copyWorkplane(parent.workplane) } : {}),
     ...(parent.dontPrint ? { dontPrint: true as const } : {}),
+    ...(parent.material !== undefined ? { material: parent.material } : {}),
     // A piece of a coloured part is the same colour (docs/plan-kicad-parts.md, section 3).
     ...(parent.color ? { color: parent.color } : {}),
   };
@@ -999,6 +1012,7 @@ export function snapPlate(plate: PlateState): PlateSnap {
       ...(obj.glass ? { glass: true as const } : {}),
       ...(obj.color ? { color: obj.color } : {}),
       ...(obj.dontPrint ? { dontPrint: true as const } : {}),
+      ...(obj.material !== undefined ? { material: obj.material } : {}),
     })),
   };
 }
@@ -1038,6 +1052,7 @@ export function revivePlate(snap: PlateSnap): PlateState | null {
       ...(row.glass ? { glass: true as const } : {}),
       ...(row.color ? { color: row.color } : {}),
       ...(row.dontPrint ? { dontPrint: true as const } : {}),
+      ...(row.material !== undefined ? { material: row.material } : {}),
     });
   }
   const selectedId = objects.some((obj) => obj.id === snap.selectedId) ? snap.selectedId : objects[0]?.id ?? null;
@@ -1075,6 +1090,7 @@ export function assemblePlate(rows: Array<PlateFileObject & { bytes: ArrayBuffer
       ...(row.glass ? { glass: true as const } : {}),
       ...(row.color ? { color: row.color } : {}),
       ...(row.dontPrint ? { dontPrint: true as const } : {}),
+      ...(row.material !== undefined ? { material: row.material } : {}),
     };
     if (row.meshSeatMm !== undefined) setMeshSeat(row.bytes, row.meshSeatMm);
     // A Model step's mesh was saved as an STL already lowered, so reading it says 0; from a file before seats, Model learns it again.
@@ -1475,6 +1491,7 @@ export function replaceWithShells(plate: PlateState, id: string, worlds: readonl
       // A shell of an open sheet is a piece of that sheet.
       ...(parent.sheet ? { sheet: true as const } : {}),
       ...(parent.dontPrint ? { dontPrint: true as const } : {}),
+      ...(parent.material !== undefined ? { material: parent.material } : {}),
     };
     setMeshSeat(piece.bytes, 0);
     hold(piece);
@@ -1533,6 +1550,7 @@ export function replaceWithSolids(plate: PlateState, id: string, pieces: readonl
       ...(parent.modelPose ? { modelPose: parent.modelPose } : {}),
       ...(parent.frame ? { frame: parent.frame } : {}),
       ...(parent.dontPrint ? { dontPrint: true as const } : {}),
+      ...(parent.material !== undefined ? { material: parent.material } : {}),
       // A piece opened from an import takes its solid's colour; Separate keeps the part's own (milestone 1).
       ...(piece.color ?? parent.color ? { color: piece.color ?? parent.color } : {}),
     };

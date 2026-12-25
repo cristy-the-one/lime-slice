@@ -39,6 +39,7 @@ import {
 import { setModelCardPreview } from "../../ui/model-chrome";
 import { readRow, type RowKey } from "../../model-history";
 import { addedSolid, meshTokenOf, modelPoseOf, setMeshSeat, withColor, withFrame } from "../../plate";
+import { withMaterial } from "../../part-material.ts";
 import type { Assembly } from "../../assembly";
 import { addBuiltAssemblies, syncAssemblyView } from "../assemblies";
 import { refreshObjectList } from "../settings";
@@ -286,6 +287,8 @@ function addMadeObjects(rows: readonly MadeRow[], show: MadeRow, title: string, 
     if (row.part.frame === "part") state.plate = withFrame(state.plate, row.part.id, "part");
     // Its colour, as the run set it (s.colour, model_place {colour}).
     if (row.part.color) state.plate = withColor(state.plate, [row.part.id], row.part.color);
+    // What it is made of, as the run set it (s.material).
+    if (row.part.material !== undefined) state.plate = { ...state.plate, objects: state.plate.objects.map((obj) => (obj.id === row.part.id ? withMaterial(obj, row.part.material!) : obj)) };
   }
   // --- docs/plan-plugin-recipes.md, section 6. The run's assemblies join the project in this same step, solved.
   if (assemblies.length) addBuiltAssemblies(assemblies);

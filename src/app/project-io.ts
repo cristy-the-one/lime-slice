@@ -329,6 +329,7 @@ function fileObjects({ trees, tools, pieces }: Awaited<ReturnType<typeof history
     if (obj.glass) row.glass = true;
     if (obj.color) row.color = obj.color;
     if (obj.dontPrint) row.dontPrint = true;
+    if (obj.material !== undefined) row.material = obj.material;
     const seat = meshSeat(obj.bytes);
     if (seat !== undefined) row.meshSeatMm = seat;
     const saved = trees.get(obj.id);

@@ -11,6 +11,7 @@ import { DEFAULTS, LIMITS, motionJob, prepareMotion, type MotionSpec } from "../
 import { bearingParamsOfTree } from "../../src/pose-bearings.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
 import type { DynPart } from "../../src/dynamics.ts";
+import { materialPhrase } from "../../src/part-material.ts";
 import { eventLoopTurn } from "../animation-run.ts";
 import { join } from "node:path";
 import { BACKGROUND, readBackground, readCamera } from "../render.ts";
@@ -105,10 +106,12 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
     if (!part) return refuse("bad-assembly", `Assembly member ${row.object} is missing.`);
     const solid = !!part.solid && part.solid.positions.length >= 9;
     const bearing = bearingParamsOfTree(part.tree);
+    // A density given weighs every part at it, as in model_mass; else a part of a material of its own weighs as that.
+    const material = input.density === undefined && part.material !== undefined ? { material: part.material } : {};
     parts.push(
       solid
-        ? { object: part.id, name: shownName(part.name), positions: part.solid!.positions, pose: part.modelPose, ...(bearing ? { bearing } : {}) }
-        : { object: part.id, name: shownName(part.name), positions: part.source, pose: thenPose(seatLift(part.seatMm), part.modelPose), frame: part.modelPose, ...(bearing ? { bearing } : {}) },
+        ? { object: part.id, name: shownName(part.name), positions: part.solid!.positions, pose: part.modelPose, ...material, ...(bearing ? { bearing } : {}) }
+        : { object: part.id, name: shownName(part.name), positions: part.source, pose: thenPose(seatLift(part.seatMm), part.modelPose), frame: part.modelPose, ...material, ...(bearing ? { bearing } : {}) },
     );
     // A seated spring is drawn at each frame's length (docs/plan-spring.md §4): the sampler solves it from its numbers.
     const spring = springParamsOfTree(part.tree);
@@ -140,7 +143,8 @@ async function motionRun(this: Session, input: Input, meta?: CallMeta): Promise<
   if ("reason" in report) return refuse("motion-refused", report.reason);
   const { animation, ...answer } = report;
   const springNotes = assembly.springs?.length ? [...(Array.isArray(answer.notes) ? answer.notes : []), "Springs carry no force in a run."] : undefined;
-  const reply: Record<string, unknown> = { ...answer, ...(springNotes ? { notes: springNotes } : {}), ...(input.keys === true && animation ? { animation } : {}) };
+  const own = parts.some((part) => part.material !== undefined);
+  const reply: Record<string, unknown> = { ...answer, ...(own ? { weighed: materialPhrase(parts, filament) } : {}), ...(springNotes ? { notes: springNotes } : {}), ...(input.keys === true && animation ? { animation } : {}) };
   if (!out) return reply;
   if (!animation) return refuse("motion-refused", "The run has no hinge to key, so it has no frames to draw.");
   if (!out.gif && !out.apng && !out.frames) return refuse("missing-argument", "out needs gif, apng or frames.");

@@ -3,10 +3,11 @@
  * The headless MCP server does not import this file.
  */
 import { readAssemblies } from "../assembly.ts";
-import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryKept, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHistoryShape, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
+import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeMaterial, bridgeMaterialDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryKept, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHistoryShape, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
 import type { Mat3 } from "../mesh-place.ts";
 import { isIdentity } from "../model-space.ts";
 import { bridgedObject, emptyPlate, mirroredPlate, pinPlateMeshes, prints, setMeshSeat, snapPlate, withDontPrint, type PlateObject } from "../plate.ts";
+import { readPartMaterial, withMaterial } from "../part-material.ts";
 import { isTauri } from "../platform.ts";
 import { fnv1aHex } from "../slice-action.ts";
 import type { SavedTree } from "../model-tree-file.ts";
@@ -209,6 +210,7 @@ function desktopRows(): MirrorObject<PlateObject>[] {
     orient: [...obj.orient] as Mat3,
     meshHash: hashOf(obj.bytes),
     dontPrint: !prints(obj),
+    material: obj.material ?? "",
     extra: obj,
   }));
 }
@@ -262,7 +264,7 @@ function pruneTouched(current: readonly MirrorObject<PlateObject>[]): void {
   for (const id of touched) {
     const before = baseline.get(id);
     const now = here.get(id);
-    if (!before || (now && samePose(now, { ...before, extra: now.extra }) && now.meshHash === before.meshHash && !bridgeDontPrintDiffers(now, before))) touched.delete(id);
+    if (!before || (now && samePose(now, { ...before, extra: now.extra }) && now.meshHash === before.meshHash && !bridgeDontPrintDiffers(now, before) && !bridgeMaterialDiffers(now, before))) touched.delete(id);
   }
 }
 
@@ -347,6 +349,8 @@ function apply(raw: BridgeMessage): void {
   const colorChanged = colorMoved.length > 0 || result.plate.some((row) => !row.extra && !!colorOf.get(row.id));
   // Don't print (object_place {dontPrint}): taken where MCP changed it, so there is never a person's choice to replace.
   const dontPrintOf = fresh ? bridgeDontPrint(message, current, sameServer ? baseline : null) : new Map<string, boolean>();
+  // What a part is made of (object_place {material}): the same.
+  const materialOf = fresh ? bridgeMaterial(message, current, sameServer ? baseline : null) : new Map<string, string | number>();
   const placeSwaps = [...new Set([...posedSwaps, ...glassSwaps])];
   const replaced: BridgeReplaced[] = [
     ...overridden,
@@ -394,7 +398,7 @@ function apply(raw: BridgeMessage): void {
   };
   // The window as it stands, for the undo step a swap makes: taken before anything below changes it.
   const before = result.applied && (swaps.length || placeSwaps.length || assembliesSwapped) ? captureEdit() : null;
-  const plateChanged = result.plate.length !== current.length || posed.size > 0 || assembliesChanged || glassChanged || colorChanged || dontPrintOf.size > 0 || result.plate.some((obj, at) => obj.mesh || obj.extra !== current[at]?.extra || !samePose(obj, current[at]));
+  const plateChanged = result.plate.length !== current.length || posed.size > 0 || assembliesChanged || glassChanged || colorChanged || dontPrintOf.size > 0 || materialOf.size > 0 || result.plate.some((obj, at) => obj.mesh || obj.extra !== current[at]?.extra || !samePose(obj, current[at]));
   if (!plateChanged) {
     if (settings || leftOut.length) {
       markStale();
@@ -406,7 +410,8 @@ function apply(raw: BridgeMessage): void {
   const objects = result.plate.map((row) => {
     const taken = toPlateObject(row, posed);
     const off = dontPrintOf.get(row.id);
-    const object = off === undefined ? taken : withDontPrint(taken, off);
+    const switched = off === undefined ? taken : withDontPrint(taken, off);
+    const object = materialOf.has(row.id) ? withMaterial(switched, readPartMaterial(materialOf.get(row.id))) : switched;
     const glass = glassOf.get(row.id);
     const color = colorOf.get(row.id);
     const glassSame = glass === undefined || (object.glass === true) === glass;
@@ -475,14 +480,14 @@ function apply(raw: BridgeMessage): void {
   modelApi()?.followSelection();
   keepWrittenPoses(result.plate, result.owned);
   session.projectDirty = dirty;
-  // MCP's places, glass, Don't print and assemblies are no step of the person's: every kept step takes them, as it takes MCP's parts
+  // MCP's places, glass, Don't print, materials and assemblies are no step of the person's: every kept step takes them, as it takes MCP's parts
   // and moves. What a snapshot replaced of the person's is the exception: its undo step brings that back, so neither it
   // nor, when assemblies were replaced, any place MCP changed is written into the steps.
   const kept = new Set([...swaps, ...placeSwaps, ...(assembliesSwapped ? posed : [])]);
   const stepAssemblies = incoming && assembliesChanged && !assembliesSwapped
     ? (old: unknown[]) => bridgeMergeAssemblies(readAssemblies(old, parts), incoming, previousAssemblies, result.owned).assemblies
     : undefined;
-  rebaseOnto(current, kept, new Set([...posed, ...glassMoved, ...colorMoved].filter((id) => !kept.has(id))), stepAssemblies, new Set(dontPrintOf.keys()));
+  rebaseOnto(current, kept, new Set([...posed, ...glassMoved, ...colorMoved].filter((id) => !kept.has(id))), stepAssemblies, new Set(dontPrintOf.keys()), new Set(materialOf.keys()));
   renderChrome();
   accept();
   if (label) sayReplaced(label, replaced);
@@ -530,18 +535,18 @@ function movesHere(row: MirrorObject<PlateObject> | undefined): boolean {
  * Undo takes back only their own edits and never MCP's parts or moves. The parts in `swapped` are the exception: the
  * snapshot's own undo step puts the window's version of them back, so no step takes MCP's version of them as given.
  */
-function rebaseOnto(before: readonly MirrorObject<PlateObject>[], swapped: ReadonlySet<string> = new Set(), posed: ReadonlySet<string> = new Set(), assemblies?: (old: unknown[]) => unknown[], switched: ReadonlySet<string> = new Set()): void {
+function rebaseOnto(before: readonly MirrorObject<PlateObject>[], swapped: ReadonlySet<string> = new Set(), posed: ReadonlySet<string> = new Set(), assemblies?: (old: unknown[]) => unknown[], switched: ReadonlySet<string> = new Set(), weighed: ReadonlySet<string> = new Set()): void {
   const was = new Map(before.map((row) => [row.id, row]));
   const now = desktopRows();
   const ids = new Set(now.filter((row) => {
     const old = was.get(row.id);
-    return !swapped.has(row.id) && (!old || old.meshHash !== row.meshHash || !samePose(row, old) || posed.has(row.id) || switched.has(row.id));
+    return !swapped.has(row.id) && (!old || old.meshHash !== row.meshHash || !samePose(row, old) || posed.has(row.id) || switched.has(row.id) || weighed.has(row.id));
   }).map((row) => row.id));
   const removed = new Set(before.filter((row) => !swapped.has(row.id) && !now.some((item) => item.id === row.id)).map((row) => row.id));
   if (ids.size === 0 && removed.size === 0 && !assemblies) return;
   const plate = { ...state.plate, objects: state.plate.objects.filter((obj) => ids.has(obj.id)) };
   const pins = new Map(pinPlateMeshes(plate).map((pin) => [pin.id, pin]));
-  rebaseEdits(new Map(snapPlate(plate).objects.map((row) => [row.id, { row, pin: pins.get(row.id)! }])), removed, { posed, switched, ...(assemblies ? { assemblies } : {}) });
+  rebaseEdits(new Map(snapPlate(plate).objects.map((row) => [row.id, { row, pin: pins.get(row.id)! }])), removed, { posed, switched, weighed, ...(assemblies ? { assemblies } : {}) });
 }
 
 /**

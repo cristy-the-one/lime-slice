@@ -24,6 +24,7 @@ import type { PaintDisk } from "../../src/support-paint.ts";
 import type { SeamDisk } from "../../src/seam-paint.ts";
 import type { ReinforceRegion } from "../../src/reinforcement.ts";
 import { settingsEmpty, type PlateObjectSettings } from "../../src/plate.ts";
+import type { PartMaterial } from "../../src/part-material.ts";
 import { cloneStudy, type ObjectStudy } from "../../src/sim/study.ts";
 import type { Workplane } from "../../src/workplane.ts";
 import { plateFileIsVersion2 } from "../../src/plate.ts";
@@ -134,6 +135,7 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
         glass: obj.glass,
         color: obj.color,
         dontPrint: obj.dontPrint,
+        material: obj.material,
       }))
     : [{
         id: undefined as string | undefined,
@@ -160,6 +162,7 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
         glass: undefined as true | undefined,
         color: undefined as string | undefined,
         dontPrint: undefined as true | undefined,
+        material: undefined as PartMaterial | undefined,
       }];
   const objects: { object: string; name: string }[] = [];
   for (const row of rows) {
@@ -199,6 +202,7 @@ async function projectOpen(this: Session, path: string): Promise<Record<string, 
     // The part's display colour (`PlateObject.color`), as src/project-envelope.ts reads it.
     if (row.color) obj.color = row.color;
     if (row.dontPrint === true) obj.dontPrint = true;
+    if (row.material !== undefined) obj.material = row.material;
     objects.push({ object: obj.id, name: shownName(obj.name) });
   }
   // A tool a saved join took off the plate comes back off the plate, with its history, so model_undo of that join can
@@ -367,6 +371,7 @@ function fileObject(this: Session, obj: PlateObject): NonNullable<LimeProject["o
   if (obj.glass) row.glass = true;
   if (obj.color) row.color = obj.color;
   if (obj.dontPrint) row.dontPrint = true;
+  if (obj.material !== undefined) row.material = obj.material;
   return row;
 }
 

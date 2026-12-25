@@ -1,5 +1,6 @@
-import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Plus, Printer, PrinterX, RotateCw, createElement, type IconNode } from "lucide";
+import { ArrowDownToLine, Copy, Crosshair, LayoutGrid, Plus, Printer, PrinterX, RotateCw, Weight, createElement, type IconNode } from "lucide";
 import { SHEET_OBJECT_NOTE } from "../model-sheet";
+import { materialName } from "../part-material.ts";
 import { BOUGHT_NOT_PRINTED, BOUGHT_PRINTED, usuallyBoughtTree } from "../bought-part";
 import { ROOT } from "../model-tree-path";
 import { modelTrees } from "./model-trees";
@@ -956,6 +957,8 @@ function objectListHtml(): Html | "" {
         : html`<button class="btn obj-eye" type="button" data-prep-eye="${obj.id}" aria-pressed="${off ? "true" : "false"}" aria-label="${off ? "Show" : "Hide"} ${obj.name}" data-tip="${off ? "Show" : "Hide"} ${obj.name} in the 3D view (Alt-click: only this one).${printing ? " It is still printed." : ""}">${off ? EYE_SHUT : EYE_OPEN}</button>`;
     // Present with one part too. A stale slice is the toggle's only effect outside this list and the faded part.
     const printToggle = html`<button class="btn obj-print" type="button" data-dont-print="${obj.id}" aria-pressed="${printing ? "false" : "true"}" aria-label="Don't print ${obj.name}" data-tip="${printing ? `Don't print: leave ${obj.name} out of the slice and the print layout. It stays in Model and Pose.` : `${obj.name} is not printed. Click to print it again.`}">${raw(icon(printing ? Printer : PrinterX))}</button>`;
+    const made = obj.material === undefined ? null : materialName(obj.material);
+    const materialButton = html`<button class="btn obj-material" type="button" data-part-material="${obj.id}" data-set="${made ? "true" : "false"}" aria-haspopup="menu" aria-expanded="false" aria-label="Material of ${obj.name}" data-tip="Material: ${made ?? "the filament"}. What ${obj.name} weighs in Pose and in a run. The slice does not change.">${raw(icon(Weight))}</button>`;
     const chainOpen = chainHead && session.chainRoot === obj.id;
     return html`
       ${chainHead ? html`<div class="obj-group" role="listitem" data-chain-head="${obj.id}" data-selected="${chainOpen ? "true" : "false"}">
@@ -967,9 +970,11 @@ function objectListHtml(): Html | "" {
           <b>${obj.name}</b>
           <span>${boundsSize(part.bounds)} mm</span>
           ${printing ? "" : html`<span class="obj-not-printed">Not printed</span>`}
+          ${made ? html`<span class="obj-made-of">${made}</span>` : ""}
           ${marks ? html`<span class="obj-marks">${marks}</span>` : ""}
           ${notes.length ? html`<em class="obj-note">${notes.join("; ")}</em>` : ""}        </button>
         <div class="obj-actions">
+          ${materialButton}
           ${printToggle}
           ${eye}
           ${link}

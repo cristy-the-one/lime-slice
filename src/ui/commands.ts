@@ -230,6 +230,7 @@ export const COMMANDS: CommandSpec[] = [
   { id: "plate-duplicate", label: "Duplicate object", group: "Plate", keys: ["Ctrl+D"], when: "prepare", target: "#plateDuplicate", keywords: "copy" },
   { id: "plate-rename", label: "Rename object", group: "Plate", keys: ["F2"], when: ["prepare", "pose"], keywords: "name part title call" },
   { id: "plate-dont-print", label: "Don't print", group: "Plate", when: "prepare", keywords: "skip exclude leave out bought part not printed print again" },
+  { id: "part-material", label: "Material", group: "Plate", when: "prepare", keywords: "steel stainless brass aluminium aluminum glass wood rubber density weight mass filament made of" },
   { id: "plate-remove", label: "Remove object", group: "Plate", keys: ["Del", "Backspace"], when: "objects", keywords: "delete" },
   { id: "add-height-range", label: "Add height range", group: "Plate", target: "#heightAdd", keywords: "modifier override z" },
   { id: "add-modifier-box", label: "Add box modifier", group: "Plate", target: "#volumeBox", keywords: "volume box" },

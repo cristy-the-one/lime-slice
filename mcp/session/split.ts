@@ -431,6 +431,7 @@ function partitionPiece(this: Session, obj: PlateObject, entry: Record<string, u
     reinforcement: [],
     objectSettings: { ...obj.objectSettings },
     ...(obj.dontPrint ? { dontPrint: true as const } : {}),
+    ...(obj.material !== undefined ? { material: obj.material } : {}),
     platedNode: null,
   });
   return id;

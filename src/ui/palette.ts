@@ -16,6 +16,7 @@ import {
   saveSettingsProfile,
   selectedProfileId,
 } from "../app/profile-actions";
+import { openMaterialMenu } from "../app/part-material-menu.ts";
 import { assemblyCommandReason, removePlateObject, runEditInPose, runUngroupAssembly, toggleDontPrint } from "../app/plate-actions";
 import { pickAddedMesh } from "../app/files";
 import { newProject } from "../app/new-project";
@@ -487,6 +488,9 @@ export function runCommand(id: string) {
       return;
     case "plate-dont-print":
       toggleDontPrint(state.plate.selectedId);
+      return;
+    case "part-material":
+      openMaterialMenu();
       return;
     case "plate-remove":
       if (state.plate.selectedId) removePlateObject(state.plate.selectedId);

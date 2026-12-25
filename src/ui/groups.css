@@ -524,6 +524,22 @@ table.params th:first-child, table.params td:first-child { text-align: left; fon
 #objectList .obj-print { position: absolute; top: 4px; right: 4px; width: 28px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 #objectList .obj-row:has(.obj-eye) .obj-print { right: 34px; }
 #objectList .obj-print[aria-pressed="true"] { color: var(--warn); }
+/* What the part is made of, under Don't print: the two that say how a part comes to be. A name keeps its width. */
+#objectList .obj-material { position: absolute; top: 30px; right: 4px; width: 28px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#objectList .obj-row:has(.obj-eye) .obj-material { right: 34px; }
+#objectList .obj-material[data-set="true"] { color: var(--accent); }
+.obj-material-menu {
+  position: fixed; z-index: 45; display: grid; min-width: 190px; padding: 4px;
+  background: var(--panel); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-pop);
+  font-size: var(--fs-2);
+}
+.obj-material-menu button, .obj-material-menu label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); height: 26px; padding: 0 var(--space-2); border-radius: var(--radius-sm); color: var(--text); }
+.obj-material-menu button { border: 0; background: transparent; text-align: left; font: inherit; }
+.obj-material-menu button:hover, .obj-material-menu button:focus-visible { background: var(--surface-3); }
+.obj-material-menu button[aria-checked="true"] { background: var(--selection); box-shadow: inset 2px 0 var(--accent); }
+.obj-material-menu button span:last-child { color: var(--text-dim); font-family: var(--font-mono); }
+.obj-material-menu label { height: 32px; margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0; }
+.obj-material-menu input { width: 72px; height: 24px; text-align: right; }
 .obj-select .obj-not-printed { color: var(--warn); }
 #objectList .obj-eye[aria-pressed="true"] { color: var(--text-faint); }
 #objectList .obj-eye:disabled { opacity: 0.4; cursor: default; }
