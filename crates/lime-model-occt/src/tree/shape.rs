@@ -27,7 +27,7 @@ use super::ffi::{
 };
 #[cfg(lime_occt_test_hooks)]
 use super::ffi::{
-    lime_tree_eval_nurbs_curve, lime_tree_eval_nurbs_surface, lime_tree_test_fault, lime_tree_test_mesh,
+    lime_tree_eval_nurbs_curve, lime_tree_eval_nurbs_surface, lime_tree_test_fault, lime_tree_test_gaps, lime_tree_test_mesh,
     lime_tree_test_nurbs, lime_tree_test_place, lime_tree_test_seams, lime_tree_test_text,
     lime_tree_test_timing, lime_tree_test_volume_paths,
 };
@@ -292,6 +292,14 @@ impl Shape {
     #[cfg(lime_occt_test_hooks)]
     pub(super) fn test_seams(&self) -> String {
         take_text(unsafe { lime_tree_test_seams(self.raw()) }).unwrap_or_else(|| "{}".into())
+    }
+
+    /// Debug builds only: how far the largest solid is from each other one, as a probe's report measures it and by Open
+    /// CASCADE's distance between the two solids.
+    #[cfg(lime_occt_test_hooks)]
+    pub(super) fn test_gaps(&self) -> Result<String, String> {
+        // SAFETY: `self` is held for this call.
+        take_text(unsafe { lime_tree_test_gaps(self.raw()) }).ok_or_else(|| "Open CASCADE failed".into())
     }
 
     /// Debug builds only: the cheap checks of a text build against the exact ones, on the face nearest `point`.

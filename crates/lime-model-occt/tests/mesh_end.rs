@@ -131,7 +131,7 @@ fn a_request_that_starts_with_the_marker_is_timed() {
         kernel["meshUs"].as_u64().unwrap() > 0,
         "the mesh was timed: {timed}"
     );
-    let counted: u64 = ["booleanUs", "volumeUs", "meshUs", "readoutUs", "describeUs"]
+    let counted: u64 = ["booleanUs", "volumeUs", "meshUs", "readoutUs", "describeUs", "piecesUs"]
         .iter()
         .map(|name| kernel[name].as_u64().unwrap())
         .sum();
@@ -167,7 +167,7 @@ fn boolean_us_is_not_a_whole_millisecond() {
         assert!(timed.get("error").is_none(), "{timed}");
         let kernel = &timed["kernelUs"];
         let boolean = kernel["booleanUs"].as_u64().expect("booleanUs");
-        let counted: u64 = ["booleanUs", "volumeUs", "meshUs", "readoutUs", "describeUs"]
+        let counted: u64 = ["booleanUs", "volumeUs", "meshUs", "readoutUs", "describeUs", "piecesUs"]
             .iter()
             .map(|name| kernel[name].as_u64().unwrap())
             .sum();

@@ -361,7 +361,7 @@ fn a_fault_inside_nested_timers_leaves_the_timing_sound() {
                 .as_u64()
                 .unwrap_or_else(|| panic!("{name} is a count of microseconds: {kernel}"))
         };
-        let phases = ["booleanUs", "volumeUs", "meshUs", "readoutUs", "describeUs"];
+        let phases = ["booleanUs", "volumeUs", "meshUs", "readoutUs", "describeUs", "piecesUs"];
         let counted: u64 = phases.iter().map(|name| phase(name)).sum();
         // Each phase excludes the phases inside it, so together they fit in the call (with the 50 µs mesh_end.rs allows
         // between the two clocks). A volume counted again in its boolean would not.

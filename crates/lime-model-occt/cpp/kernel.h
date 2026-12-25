@@ -1437,6 +1437,11 @@ std::string text_checks_json(const TopoDS_Shape& shape, const double point[3]);
 /// mass, so a test can see whether they are the same value. `stored` is the mass the step kept.
 std::string volume_paths_json(const TopoDS_Shape& shape, double stored);
 
+/// Debug builds only. The gap from the largest solid of `shape` to each other one, from the largest down, as
+/// `piece_report` measures it (`prepared`) and by `BRepExtrema_DistShapeShape` on the two solids (`plain`), with the
+/// microseconds each took.
+std::string gap_paths_json(const TopoDS_Shape& shape);
+
 /// Debug builds only. Points of the same `Geom_BSplineCurve` a profile NURBS edge is built from, one xyz per parameter.
 /// Empty knots mean the clamped or periodic vector `nurbs-eval.ts` builds. Not an MCP tool.
 bool eval_nurbs_curve(
