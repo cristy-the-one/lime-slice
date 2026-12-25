@@ -403,6 +403,24 @@ test("Align to... on top stacks the part on the other", async ({ page }) => {
   await expect.poll(() => field(page, "#poseMoveZ")).toBeCloseTo(20, 2);
 });
 
+// The panel is built again whenever something in Pose changes, also by itself when a late read lands: what was picked in
+// the Align row must still be picked when the button is pressed.
+test("what is picked in Align to... stays through a redraw of the panel", async ({ page }) => {
+  await openSmall(page);
+  await page.locator("#tabPose").click();
+  await page.keyboard.press("M");
+  const how = page.locator("#poseAlignHow"), to = page.locator("#poseAlignTo");
+  await how.selectOption("on-top");
+  const picked = await to.inputValue();
+  await how.evaluate((node) => node.setAttribute("data-before", ""));
+  await page.locator("[data-pose-glass]").click();
+  await expect(page.locator("#poseAlignHow[data-before]"), "the row was built again").toHaveCount(0);
+  await expect(how).toHaveValue("on-top");
+  await expect(to).toHaveValue(picked);
+  await page.locator("#poseAlignGo").click();
+  await expect.poll(() => field(page, "#poseMoveZ")).toBeCloseTo(20, 2);
+});
+
 test("Ctrl in Model no longer moves the part in design space", async ({ page }) => {
   await openSmall(page);
   await topView(page);
