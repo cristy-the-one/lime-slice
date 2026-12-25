@@ -127,6 +127,10 @@ export interface BridgeMessage {
    * the window keeps its last version of each and marks its slice stale. At most 20, text only.
    */
   leftOut?: BridgeLeftOut[];
+  /** The recipe run this snapshot is a part of: all of a run's snapshots are one undo step in the window. */
+  run?: string;
+  /** Never sent: the snapshots the window folded into this one while they waited (`foldBridge`). Each gets its receipt. */
+  folded?: number[];
 }
 
 /** A part a snapshot could not carry, and why: `too-large` (over the message's mesh bound) or `no-shape`. */
@@ -512,6 +516,8 @@ export function bridgeSavedRoot(tree: { rootPrimitive?: unknown; rootFeature?: u
  * names no vendor, since any MCP client can drive it; the step says what was done, from MCP's `change` or the tool.
  */
 export function bridgeSwapLabel(message: BridgeMessage, names: readonly string[]): string {
+  // A run changes hundreds of parts one after another: its step says so, and not where it began.
+  if (message.run) return "Assistant: recipe run";
   const what = (message.change?.trim() || (message.tool ?? "change").replaceAll("_", " ")).slice(0, 80);
   const parts = names.length === 0 ? "" : names.length <= 2 ? names.join(" and ") : `${names[0]} and ${names.length - 1} more parts`;
   return `Assistant: ${what}${parts ? ` on ${parts}` : ""}`;
@@ -809,9 +815,65 @@ function decodeMesh(mesh: BridgeMesh | undefined): MirrorObject["mesh"] | null {
   };
 }
 
-/** Keep a mirror until the gesture ends. Nothing is dropped for being old. */
+/**
+ * Two waiting snapshots of one server as one, or null when they must stay two. Each snapshot lists the whole plate, so the
+ * newer one says how everything stands; from the older one it needs only what was sent once and is still wanted: meshes,
+ * histories, the assemblies, and which parts MCP dropped on its default spot. A big recipe sends hundreds of snapshots
+ * faster than a window can show them (found 2026-12-25 with 260 parts: the window worked through 1,148 of them one by
+ * one and answered nothing for minutes). A snapshot with settings stays by itself: settings are changes, not a state.
+ */
+export function foldBridge(older: BridgeMessage, newer: BridgeMessage): BridgeMessage | null {
+  if (older.activity || newer.activity || bridgeSettings(older) || bridgeSettings(newer)) return null;
+  if (typeof older.seq !== "number" || typeof newer.seq !== "number") return null;
+  if ((older.session ?? "") !== (newer.session ?? "") || newer.seq <= older.seq) return null;
+  // A read, or a call that failed, changes nothing here.
+  if (!bridgeHasPlateUpdate(newer)) return older;
+  if (!bridgeHasPlateUpdate(older)) return newer;
+  // A run is one undo step from its first snapshot on, so its first must not swallow the end of what came before.
+  if ((older.run ?? "") !== (newer.run ?? "")) return null;
+  const before = new Map(older.plate!.map((row) => [row.object, row]));
+  const meshes: Record<string, BridgeMesh> = {};
+  const histories: NonNullable<BridgeMessage["modelHistories"]> = {};
+  const plate = newer.plate!.map((row) => {
+    const was = before.get(row.object), hash = row.meshHash ?? "";
+    const mesh = newer.meshes?.[hash] ?? older.meshes?.[hash];
+    if (mesh) meshes[hash] = mesh;
+    // A history belongs to the shape it came with: an older one is not kept for a newer shape.
+    const history = newer.modelHistories?.[row.object] ?? (was && (was.meshHash ?? "") === hash ? older.modelHistories?.[row.object] : undefined);
+    if (history) histories[row.object] = history;
+    return was?.placedByDefault && !row.placedByDefault && bridgePlateKey(was) === bridgePlateKey(row) ? { ...row, placedByDefault: true } : row;
+  });
+  const standing = new Map(newer.plate!.map((row) => [row.object, row.meshHash ?? ""]));
+  const leftOut = [
+    // Named once by the server: still left out while the part has the shape it had then.
+    ...(older.leftOut ?? []).filter((row) => standing.get(row.object) === (before.get(row.object)?.meshHash ?? "") && !newer.leftOut?.some((item) => item.object === row.object)),
+    ...(newer.leftOut ?? []),
+  ];
+  const { meshes: _meshes, modelHistories: _histories, leftOut: _left, assemblies: _assemblies, ...rest } = newer;
+  const assemblies = newer.assemblies ?? older.assemblies;
+  return {
+    ...rest,
+    plate,
+    ...(Object.keys(meshes).length ? { meshes } : {}),
+    ...(Object.keys(histories).length ? { modelHistories: histories } : {}),
+    ...(assemblies ? { assemblies } : {}),
+    ...(leftOut.length ? { leftOut } : {}),
+    folded: [...(older.folded ?? []), older.seq, ...(newer.folded ?? [])],
+  };
+}
+
+/** Keep a mirror until the window can take it, folded into the one that waits already. Nothing is dropped for being old. */
 export function parkBridge(queue: BridgeMessage[], message: BridgeMessage): BridgeMessage[] {
-  return [...queue, message];
+  const last = queue.at(-1), one = last && foldBridge(last, message);
+  return one ? [...queue.slice(0, -1), one] : [...queue, message];
+}
+
+/**
+ * How long the window rests after a snapshot that took `ms` to show: longer than that, so whatever MCP does, more than
+ * half of the window's time is the person's.
+ */
+export function bridgeRest(ms: number): number {
+  return ms < 16 ? 0 : Math.min(5000, Math.max(100, ms * 1.5));
 }
 
 /** New arrays, never `queue` itself: the caller empties its queue in place and must not empty `ready` with it. */

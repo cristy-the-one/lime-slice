@@ -126,6 +126,8 @@ function planRun(this: Session, args: unknown, meta?: CallMeta): Promise<Record<
   const stop = new AbortController();
   const ctx: CallMeta = { progressToken: meta?.progressToken, signal: stop.signal, planJob: `job_${++this.jobSeq}` };
   const work = this.callContext.run(ctx, () => this.runPlan(steps, ctx, results === "all" || results === "last" || Array.isArray(results) ? (results as "all" | "last" | number[] | string[]) : undefined));
+  // What the steps changed and did not show by themselves goes to the window with the plan's end.
+  void work.then(() => this.settleSteps(null), () => this.settleSteps(null));
   return this.detachable("plan_run", args as Record<string, unknown>, work, ctx, stop, meta?.signal);
 }
 

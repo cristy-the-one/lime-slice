@@ -3,7 +3,7 @@
  * The headless MCP server does not import this file.
  */
 import { readAssemblies } from "../assembly.ts";
-import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeMaterial, bridgeMaterialDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryKept, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHistoryShape, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
+import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeMaterial, bridgeMaterialDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryKept, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeRest, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHistoryShape, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
 import type { Mat3 } from "../mesh-place.ts";
 import { isIdentity } from "../model-space.ts";
 import { bridgedObject, emptyPlate, mirroredPlate, pinPlateMeshes, prints, setMeshSeat, snapPlate, withDontPrint, type PlateObject } from "../plate.ts";
@@ -12,9 +12,9 @@ import { isTauri } from "../platform.ts";
 import { fnv1aHex } from "../slice-action.ts";
 import type { SavedTree } from "../model-tree-file.ts";
 import { pushToast } from "../ui/toasts.ts";
-import { place } from "./files.ts";
+import { applyPlace, place } from "./files.ts";
 import { fx } from "./fx.ts";
-import { captureEdit, newestEdits, onPlateTouched, pendingTouched, rebaseEdits, recordForeignStep, undoUserEdit } from "./history.ts";
+import { captureEdit, newestEdits, onPlateTouched, pendingTouched, rebaseEdits, rebaseSplit, recordForeignStep, releaseMeshes, undoUserEdit } from "./history.ts";
 import { mountBridgeLight } from "./bridge-light.ts";
 import { loadModel, modelApi } from "./workspaces.ts";
 import { applySelectedToState, syncPlateFromState } from "./plate-sync.ts";
@@ -136,6 +136,20 @@ function watchTyping(): void {
   document.addEventListener("focusout", done, true);
 }
 
+/**
+ * The recipe run of MCP's whose snapshots come now: the parts that stood here before it, and its undo step once it has
+ * one. A run is one step, however many snapshots it takes: a step for each filled the undo list (40 steps) with its own
+ * and pushed the person's out (found 2026-12-25). A part the run made is not in that step: there is no earlier version of it.
+ */
+let run: { id: string; had: ReadonlySet<string>; step: unknown } | null = null;
+
+/** Set while the window rests after a snapshot (`bridgeRest`): it takes no other until then, and clicks get their turn. */
+let resting: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Show a message at once when the window is free. Those that come while it rests are folded into one, so a click made
+ * meanwhile is answered between two snapshots, not after all of them.
+ */
 function applyMessage(message: BridgeMessage): void {
   waiting.splice(0, waiting.length, ...parkBridge(waiting, message));
   void flush();
@@ -152,12 +166,14 @@ function receipt(message: BridgeMessage, outcome: Outcome, extra: { held?: reado
   const held = (extra.held ?? []).slice(0, 20).map((row) => ({ object: row.object, name: row.name, kind: row.kind }));
   const replaced = (extra.replaced ?? []).slice(0, 20).map((row) => ({ object: row.object, name: row.name, kind: row.kind }));
   const parkedRows = (extra.parked ?? []).slice(0, 20).map((row) => ({ object: row.object, name: row.name, offset: { ...row.offset } }));
+  // The snapshots folded into this one are answered with it. The server waits for each by its number.
+  for (const seq of message.folded ?? []) receipt({ ...message, seq, folded: undefined }, outcome, extra);
   const args = { session: message.session, seq: message.seq, outcome, ...(held.length ? { held } : {}), ...(replaced.length ? { replaced } : {}), ...(extra.reason ? { reason: extra.reason } : {}), ...(parkedRows.length ? { parked: parkedRows } : {}) };
   void import("@tauri-apps/api/core").then(({ invoke }) => invoke("bridge_receipt", args)).catch(() => {});
 }
 
 async function flush(): Promise<void> {
-  if (processing) return;
+  if (processing || resting !== undefined) return;
   processing = true;
   // Reads such as plate_list also interrupt the quiet period. They leave any running slice alone.
   if (waiting.some(bridgeHasPlateUpdate)) syncBridgeBusy();
@@ -174,6 +190,7 @@ async function flush(): Promise<void> {
     toldWaiting.add(message);
     receipt(message, "waiting", { reason });
   }
+  const began = performance.now();
   for (const message of released.ready) {
     try {
       apply(message);
@@ -182,6 +199,13 @@ async function flush(): Promise<void> {
       // A mirror never stops the window. Say what went wrong, so it is not a silent empty plate.
       pushToast(`The MCP mirror could not be shown: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
+  }
+  const rest = released.ready.length ? bridgeRest(performance.now() - began) : 0;
+  if (rest > 0) {
+    resting = setTimeout(() => {
+      resting = undefined;
+      if (waiting.length) void flush();
+    }, rest);
   }
   if (waiting.length > 0 && timer === undefined) {
     timer = setTimeout(() => {
@@ -300,7 +324,9 @@ function apply(raw: BridgeMessage): void {
   const human = humanTouched();
   // MCP's version of every part applies (wave 8: live, every time, never held back). What it overwrites here, a Model
   // history or the person's own edits, becomes one named undo step, and the receipt names what was the person's.
-  const { swaps, replaced: overridden } = bridgeOverrides(current, message, seen, baseline, owned, { hasModel: (row) => !!row.extra?.modelTree, touched: human, historyBehind: (id) => historyBehind(message, id) });
+  const { swaps: overwritten, replaced: overridden } = bridgeOverrides(current, message, seen, baseline, owned, { hasModel: (row) => !!row.extra?.modelTree, touched: human, historyBehind: (id) => historyBehind(message, id) });
+  if (bridgeHasPlateUpdate(raw)) run = !raw.run ? null : run?.id === raw.run ? run : { id: raw.run, had: new Set(current.map((row) => row.id)), step: null };
+  const swaps = run ? overwritten.filter((id) => run!.had.has(id)) : overwritten;
   const merged = bridgeMerge(current, message, seen, baseline, [], human);
   const result = mirrorPlate(current, merged.message, seen, owned);
   // MCP placed its new parts as if its plate were the window's: one dropped on the person's parts goes to free plate
@@ -397,7 +423,8 @@ function apply(raw: BridgeMessage): void {
     receipt(message, !result.applied ? "stale" : merged.diverged ? "diverged" : "applied", { replaced: result.applied ? replaced : [], parked: result.applied ? parkedRows : [] });
   };
   // The window as it stands, for the undo step a swap makes: taken before anything below changes it.
-  const before = result.applied && (swaps.length || placeSwaps.length || assembliesSwapped) ? captureEdit() : null;
+  const newest = newestEdits(), inRun = !!run?.step && newest.undo === run.step && !newest.pending;
+  const before = result.applied && !inRun && (swaps.length || placeSwaps.length || assembliesSwapped) ? captureEdit() : null;
   const plateChanged = result.plate.length !== current.length || posed.size > 0 || assembliesChanged || glassChanged || colorChanged || dontPrintOf.size > 0 || materialOf.size > 0 || result.plate.some((obj, at) => obj.mesh || obj.extra !== current[at]?.extra || !samePose(obj, current[at]));
   if (!plateChanged) {
     if (settings || leftOut.length) {
@@ -465,14 +492,18 @@ function apply(raw: BridgeMessage): void {
     const names = [...new Set([...swaps, ...placeSwaps])].map((id) => result.plate.find((row) => row.id === id)?.name ?? current.find((row) => row.id === id)?.name ?? id);
     label = bridgeSwapLabel(message, [...names, ...(assemblyMerge?.replaced ?? []).map((row) => row.name)]);
     recordForeignStep(before, label);
+    if (run) run.step = newestEdits().undo;
     // In Model on a swapped part, Model's Undo takes this step too, back to the window's tree.
     const open = state.plate.selectedId;
     if (open && swaps.includes(open) && state.plate.objects.some((obj) => obj.id === open && obj.modelTree)) modelApi()?.noteBridgeSwap(open);
   }
   modelApi()?.releaseModelTrees();
   // Redraw where the person is: "transform", not "load", which frames the camera on the selection and resets a split
-  // plane, as opening a file does. A window that had no parts has no view to keep: its first parts are framed.
-  place(current.length === 0 ? "load" : "transform");
+  // plane, as opening a file does. A window that had no parts has no view to keep: its first parts are framed. The panel
+  // is drawn once, at the end.
+  const split = state.atMm;
+  applyPlace(false, current.length === 0 ? "load" : "transform");
+  rebaseSplit(split, state.atMm);
   markStale();
   // The stage is the person's. The one exception is a window with nothing on it, on a stage that shows a slice: there
   // is no slice and no work to leave, so the first parts show on the plate, as an opened file's do.
@@ -488,6 +519,8 @@ function apply(raw: BridgeMessage): void {
     ? (old: unknown[]) => bridgeMergeAssemblies(readAssemblies(old, parts), incoming, previousAssemblies, result.owned).assemblies
     : undefined;
   rebaseOnto(current, kept, new Set([...posed, ...glassMoved, ...colorMoved].filter((id) => !kept.has(id))), stepAssemblies, new Set(dontPrintOf.keys()), new Set(materialOf.keys()));
+  // Every step has what it needs of MCP's change now: the shapes it replaced for good can go.
+  releaseMeshes();
   renderChrome();
   accept();
   if (label) sayReplaced(label, replaced);
@@ -657,6 +690,9 @@ export function resetBridgeMirror(): void {
   showActivity();
   if (timer !== undefined) clearTimeout(timer);
   timer = undefined;
+  if (resting !== undefined) clearTimeout(resting);
+  resting = undefined;
+  run = null;
   void announce();
 }
 

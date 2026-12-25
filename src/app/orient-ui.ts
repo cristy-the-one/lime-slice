@@ -44,6 +44,18 @@ function rowButton(row: OrientScore, current: boolean, reason: string | null) {
   return html`<button type="button" class="${reason ? "btn orient-row is-disabled" : "btn orient-row"}" data-orient-row data-rot-x="${row.rotX}" data-rot-y="${row.rotY}" data-rot-z="${row.rotZ}" aria-pressed="${current ? "true" : "false"}" aria-label="${`Orient ${angles}`}"${reason ? html` aria-disabled="true" data-tip="${reason}"` : ""}><span class="orient-angles">${angles}</span><span class="orient-scores">${scores}</span></button>`;
 }
 
+/** The rows of the part shown last: every redraw of the panel asks for them, and only another part, printer or layer changes them. */
+let scored: { positions: Float32Array; asked: string; rows: OrientScore[] } | null = null;
+
+function rowsOf(positions: Float32Array): OrientScore[] {
+  const printer = printerOf();
+  const asked = JSON.stringify([state.partScale, printer, state.layerHeight, state.profile.nozzleDiameter, state.profile.filamentDensityGCm3]);
+  if (scored?.positions !== positions || scored.asked !== asked) {
+    scored = { positions, asked, rows: orientRows(positions, state.partScale, printer, state.layerHeight, state.profile.nozzleDiameter, state.profile.filamentDensityGCm3) };
+  }
+  return scored.rows;
+}
+
 /** Fill the Orient section. No host means the place panel is not on screen. */
 export function paintOrient(): void {
   const host = document.querySelector<HTMLElement>("#orientSection");
@@ -55,7 +67,7 @@ export function paintOrient(): void {
     setHtml(host, html`<div class="orient-head">Orient</div><p class="meta">${reason ?? "Select a part to orient."}</p>`);
     return;
   }
-  const rows = orientRows(state.sourcePos, state.partScale, printerOf(), state.layerHeight, state.profile.nozzleDiameter, state.profile.filamentDensityGCm3);
+  const rows = rowsOf(state.sourcePos);
   setHtml(host, html`
     <div class="orient-head">Orient</div>
     <div class="orient-rows">${rows.map((row) => rowButton(row, sameTurn(state.orient, row.orient), reason))}</div>

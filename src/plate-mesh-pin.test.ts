@@ -3,6 +3,7 @@ import {
   meshTokenOf,
   pinPlateMeshes,
   recallPlateMeshes,
+  releasePlateMeshes,
   resetHeldGeometry,
   revivePlate,
   snapPlate,
@@ -96,6 +97,19 @@ check("clearing the live meshes keeps undo pins", afterReset != null && sameByte
 
 const editedPins = pinPlateMeshes(edited);
 check("a replaced mesh is a different undo step", editedPins[0]?.token !== pins[0]?.token);
+
+// --- What no part and no step can show again is let go (2026-12-25: every shape a part ever had stayed, 27 GB of them).
+{
+  const id = snap.objects[0]!.id;
+  recallPlateMeshes(pins);
+  const live = revivePlate(snap)!.objects[0]!;
+  recallPlateMeshes(pins);
+  check("a part that has the step's mesh already keeps its buffers", revivePlate(snap)!.objects[0]!.bytes === live.bytes && revivePlate(snap)!.objects[0]!.sourcePos === live.sourcePos);
+  check("a mesh a step names is kept", releasePlateMeshes(new Set([pins[0]!.token]), new Set([id])) >= 1 && (recallPlateMeshes(pins), sameBytes(revivePlate(snap)!.objects[0]!.bytes, [1, 2, 3])));
+  check("one that nothing names is gone, and only once", releasePlateMeshes(new Set(), new Set()) === 2 && releasePlateMeshes(new Set(), new Set()) === 0);
+  recallPlateMeshes(pins);
+  check("so nothing brings it back", (revivePlate(snap)?.objects.length ?? 0) === 0);
+}
 
 function historySnap(token: string): EditSnap {
   return {

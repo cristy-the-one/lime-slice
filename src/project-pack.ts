@@ -21,6 +21,7 @@
  * only when the file has some (`readModelSections` in ./project-model.ts).
  */
 import { base64ToBytes, bytesToBase64Async } from "./base64.ts";
+import { through } from "./pack-bytes.ts";
 import { parseProjectDocWith, projectWire, type LimeProject, type Migration, type ModelSectionReader, type ProjectResult, migrations, PROJECT_VERSION } from "./project-envelope.ts";
 
 export const ENCODING_GZIP = "gzip+base64";
@@ -33,12 +34,6 @@ const isRow = (value: unknown): value is Row => !!value && typeof value === "obj
 /** True where the platform can compress and decompress gzip. */
 export function canCompress(): boolean {
   return typeof CompressionStream === "function" && typeof DecompressionStream === "function";
-}
-
-async function through(bytes: Uint8Array, transform: CompressionStream | DecompressionStream): Promise<Uint8Array> {
-  const source = new Blob([bytes as BlobPart]).stream() as ReadableStream<Uint8Array>;
-  const out = source.pipeThrough(transform as unknown as ReadableWritablePair<Uint8Array, Uint8Array>);
-  return new Uint8Array(await new Response(out).arrayBuffer());
 }
 
 export const gzip = (bytes: Uint8Array) => through(bytes, new CompressionStream("gzip"));
