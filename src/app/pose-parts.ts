@@ -161,6 +161,9 @@ function found(): string[] {
   return groups().flatMap((group) => rowsOf(group.members)).filter((row) => row.hits.length).map((row) => row.id);
 }
 
+/** The rows on screen, as they were written. */
+let drawn = "";
+
 function drawTree(): void {
   if (!parts) return;
   const { field, count, tree } = parts;
@@ -191,9 +194,14 @@ function drawTree(): void {
     else add(list, "p", group.name, "pose-free");
     for (const row of rows) drawRow(list, row, picked, above);
   }
-  tree.replaceChildren(...list.childNodes);
-  tree.scrollTop = top;
-  if (back) tree.querySelector<HTMLElement>(back)?.focus({ preventScroll: true });
+  // Rows that read the same stay: a press that began on one has to end on it to be a click.
+  const rows = list.innerHTML;
+  if (rows !== drawn) {
+    drawn = rows;
+    tree.replaceChildren(...list.childNodes);
+    tree.scrollTop = top;
+    if (back) tree.querySelector<HTMLElement>(back)?.focus({ preventScroll: true });
+  }
   const total = state.plate.objects.length;
   count.hidden = !words.trim();
   const said = !words.trim() ? "" : hits ? `${hits} of ${total} ${total === 1 ? "part" : "parts"}. Enter goes to ${hits === 1 ? "it" : "the next"}.` : `No part is called “${words.trim()}”.`;

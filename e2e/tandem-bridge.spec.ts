@@ -844,9 +844,14 @@ test("an MCP travel over the person's own travel of the same part applies, is re
   await page.locator("#posePanel [data-pose-field='travel']").press("Enter");
   await page.locator("#posePanel [data-pose-field='travel']").blur();
   await expect.poll(lift).toBeCloseTo(27, 1);
+  // The field has the focus again, with nothing typed in it: it shows what MCP sets, and keeps the focus.
+  const travel = page.locator("#posePanel [data-pose-field='travel']");
+  await travel.click();
   // MCP slides it 5 mm: MCP's applies, and the receipt says what of the person's it replaced.
   await emit(page, { tool: "model_place", session: "s1", seq: 2, ok: true, objectId: "obj_2", plate: [part("obj_1", "Block", -40, 0), { ...part("obj_2", "Retainer", 40, 25), frame: "part" }], assemblies: valve(5) });
   const travelled = await receipt(page, 2);
+  await expect(travel).toHaveValue("5");
+  await expect(travel).toBeFocused();
   expect(travelled.outcome).toBe("applied");
   expect(travelled.replaced?.map((row) => row.kind)).toEqual(expect.arrayContaining(["human-edits"]));
   expect(travelled.replaced?.map((row) => row.object)).toEqual(expect.arrayContaining(["obj_2"]));
