@@ -283,7 +283,7 @@ const parkedBounds = placeObject(parked!.objects[1]!, bed, bed).bounds;
 check("a new part sits one gap to the right of a part at the origin, off the bed's front edge", near(parkedBounds.min[0], 22) && near(parkedBounds.min[1], ARRANGE_EDGE_MM) && near(parkedBounds.min[2], 0));
 check("the part already on the bed stays put", parked!.objects[0] === atOrigin);
 check("the new part is selected", parked!.selectedId === parked!.objects[1]!.id && parked!.selectedId !== "a");
-check("a repeated file name is numbered and the file name stays the file's", parked!.objects[1]!.name === "cube.stl 2" && parked!.objects[1]!.fileName === "cube.stl");
+check("a repeated file name is numbered, a new one is not, and the file name stays the file's", parked!.objects[1]!.name === "cube.stl 2" && addedMesh({ objects: [atOrigin], selectedId: "a" }, incoming("pin.stl", cube(20), 0.05), bed, bed)!.objects[1]!.name === "pin.stl" && parked!.objects[1]!.fileName === "cube.stl");
 check("a new part is unscaled, unturned, and has no overrides", parked!.objects[1]!.partScale === 1 && parked!.objects[1]!.orient.every((value, index) => value === ID_MATRIX[index]) && Object.keys(parked!.objects[1]!.settings).length === 0);
 check("the new part keeps the tolerance it was read with", parked!.objects[1]!.stepTolerance === 0.05);
 check("the new part's mesh is not the one already there", parked!.objects[1]!.sourcePos !== atOrigin.sourcePos);

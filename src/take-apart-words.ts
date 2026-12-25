@@ -13,6 +13,9 @@ function listed(names: readonly string[]): string {
   return shown.length ? `${shown.join(", ")} and ${last}` : last;
 }
 
+/** Why an assembly has no build steps. */
+export const NO_STEPS = "No part of this assembly comes off, so there is no order to put it together in.";
+
 /** How many parts are locked. */
 export function lockedParts(answer: ApartAnswer): number {
   return answer.locked.reduce((sum, lock) => sum + lock.parts.length, 0);
@@ -22,8 +25,7 @@ export function lockedParts(answer: ApartAnswer): number {
 export function apartSentence(answer: ApartAnswer, count: number): string {
   const locked = lockedParts(answer);
   if (locked) return `${locked} of ${count} parts are locked.`;
-  const steps = answer.steps.length;
-  return `${count === 2 ? "Both" : `All ${count}`} parts can be fitted, in ${steps} ${steps === 1 ? "step" : "steps"}.`;
+  return `${count === 2 ? "Both" : `All ${count}`} parts can be fitted.`;
 }
 
 /** One line for each pair that holds each other, and for what is caught with it; and the parts the line is about. */

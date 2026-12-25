@@ -183,8 +183,8 @@ test("Move pushes a part fixed on a hinged one: the hinge turns, and the part st
   const { knee, tip, at } = await crank(page);
   const panel = page.locator("#posePanel");
   // Turn says what to do instead of turning nothing in silence.
-  await expect(page.locator("#toolRail [data-pose-tool='turn']")).toHaveAttribute("data-tip", "Turn.\ntip.stl is fixed on overhang_ledge.stl 2: push it with Move (M), or pick overhang_ledge.stl 2.");
-  await expect(panel.locator("[data-pose-mover]")).toHaveText("Fixed on overhang_ledge.stl 2, which turns.");
+  await expect(page.locator("#toolRail [data-pose-tool='turn']")).toHaveAttribute("data-tip", "Turn.\ntip.stl is fixed on overhang_ledge.stl: push it with Move (M), or pick overhang_ledge.stl.");
+  await expect(panel.locator("[data-pose-mover]")).toHaveText("Fixed on overhang_ledge.stl, which turns.");
   await page.locator("[data-pose-tool='move']").click();
   await expect(panel.locator("[data-pose-move-by='push']")).toHaveAttribute("aria-pressed", "true");
   const before = await downloadProject(page);
@@ -249,7 +249,7 @@ test("Reach starts at the joint that carries the grabbed part", async ({ page })
   await panel.locator(`[data-object='${knee}']`).click();
   await page.locator("[data-pose-tool='turn']").click();
   await panel.locator(`[data-object='${tip}']`).click();
-  await expect(panel.locator("[data-pose-status]")).toHaveText("Turn: tip.stl is fixed on overhang_ledge.stl 2: push it with Move (M), or pick overhang_ledge.stl 2.");
+  await expect(panel.locator("[data-pose-status]")).toHaveText("Turn: tip.stl is fixed on overhang_ledge.stl: push it with Move (M), or pick overhang_ledge.stl.");
 });
 
 test("Make rest preserves the pose and shifts limits; ball joints offer three rings", async ({ page }) => {

@@ -4,13 +4,12 @@
  */
 import type { Assembly } from "../assembly.ts";
 import { buildSteps, stepAt, type BuildShow, type BuildStep } from "../build-steps.ts";
+import { NO_STEPS } from "../take-apart-words.ts";
 import type { MeshOverride } from "./assemblies.ts";
 import type { createTogetherCheck } from "./pose-together.ts";
 import { reviewButton } from "./pose-review-card.ts";
 
 export interface Build { steps: BuildStep[]; show: BuildShow }
-
-const NOTHING = "No part of this assembly comes off, so there is no order to put it together in.";
 
 export function createBuildSteps(hooks: {
   together: ReturnType<typeof createTogetherCheck>;
@@ -34,7 +33,7 @@ export function createBuildSteps(hooks: {
     // Without an answer it was stopped, or the parts moved meanwhile, or it failed: the check's own line says which.
     if (row) {
       const steps = buildSteps(row.answer, assembly, row.built);
-      failed = steps ? await hooks.play(assembly, steps, row.sizeMm) : NOTHING;
+      failed = steps ? await hooks.play(assembly, steps, row.sizeMm) : NO_STEPS;
     }
     hooks.redraw();
   }
@@ -53,7 +52,7 @@ export function createBuildSteps(hooks: {
     if (failed) status.className = "warn-text";
     trigger = reviewButton(playing === "steps" ? "Stop" : "Show");
     trigger.dataset.poseBuild = "";
-    const why = playing === "animation" ? "Stop the animation to see the build steps." : none ? NOTHING : asked ? "The check above is working out the order." : null;
+    const why = playing === "animation" ? "Stop the animation to see the build steps." : none ? NO_STEPS : asked ? "The check above is working out the order." : null;
     trigger.disabled = why !== null;
     trigger.dataset.tip = why ?? (playing === "steps" ? "Stop and show the assembly as it stands." : "Put the assembly together one part at a time, in an order where every part goes in with one straight push. Nothing moves in the project.");
     trigger.onclick = () => {

@@ -9,7 +9,8 @@ import { IDENTITY_POSE, type Affine } from "./model-space.ts";
 export { exportCommandReason, type ExportAvailability, type ExportCommandId } from "./export-reason.ts";
 
 export type ExportScope = "part" | "assembly" | "plate-assembled" | "plate-print";
-export type ExportFormat = "step" | "stl" | "3mf" | "obj" | "glb" | "pose";
+/** `steps`: the build steps as a page to print (docs/plan-build-wins.md, W5). */
+export type ExportFormat = "step" | "stl" | "3mf" | "obj" | "glb" | "pose" | "steps";
 
 export const SCOPE_LABELS: Record<ExportScope, string> = {
   part: "Selected part",
@@ -22,7 +23,7 @@ export const EXPORT_SCOPES: readonly ExportScope[] = ["part", "assembly", "plate
 
 const FORMATS: Record<ExportScope, readonly ExportFormat[]> = {
   part: ["step", "stl", "3mf", "obj", "glb"],
-  assembly: ["step", "glb", "3mf", "stl", "obj", "pose"],
+  assembly: ["step", "glb", "3mf", "stl", "obj", "pose", "steps"],
   "plate-assembled": ["step", "glb", "3mf", "stl", "obj", "pose"],
   "plate-print": ["3mf", "stl"],
 };

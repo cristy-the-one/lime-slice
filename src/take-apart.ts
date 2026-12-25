@@ -13,8 +13,8 @@
  * check that Pose and the animations use, at places along the way; a pair it finds crossing blocks that pull.
  *
  * Of what can leave, a part that leaves the rest hanging together goes first, so that turned round nothing is put in the
- * air: the post before the ring on it. The first part is what the others stand on. It never leaves: where only it could,
- * the others leave it the other way, which is the same pull.
+ * air: the post before the ring on it. The others stand on the first part, those of a group on the one with the largest footprint. That one never
+ * leaves: where only it could, the others leave it the other way, which is the same pull.
  */
 import { interference, MESH_TOLERANCE_MM, treeOf } from "./interference.ts";
 import { meshDistanceWithin } from "./contact.ts";
@@ -523,8 +523,11 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
 
   let out = 0;
   const sets: number[][] = [placed.map((_, i) => i)];
+  const footprint = (i: number) => (placed[i]!.max[0] - placed[i]!.min[0]) * (placed[i]!.max[1] - placed[i]!.min[1]);
   while (sets.length) {
     const left = new Set(sets.pop()!);
+    /** What the others of the set stand on. */
+    const stand = left.has(0) ? 0 : [...left].reduce((most, i) => (footprint(i) > footprint(most) ? i : most));
     /** Each part's own ways out, from its contacts with what is left. */
     const own = new Map<number, Way[]>();
     /** What the part that left last is alike with, and the way it went. */
@@ -543,18 +546,20 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
         return known;
       };
       const without = new Map<number, number>();
+      /** Nothing is left hanging in the air by the best pull so far. */
+      const clean = () => best !== null && best.heaps === 0;
       const better = (way: Way, i: number, most: number) => {
-        const set = group(way, i, left, Math.min(best?.set.length ?? Infinity, most));
+        const set = group(way, i, left, clean() ? Math.min(best!.set.length, most) : most);
         if (!set) return;
         const rest = whole.filter((j) => !set.includes(j));
-        const far = travel(set, rest, wayOf(way));
-        if (best && (set.length > best.set.length || (set.length === best.set.length && set.includes(0) && !best.set.includes(0)))) return;
         const apart = loose(set, rest);
+        if (clean() && apart > 0) return;
+        const far = travel(set, rest, wayOf(way));
         const d = wayOf(way);
         const other = !last || set.length > 1 || options.alike?.get(idOf(set[0]!)) !== last.alike ? 2 : dot(d, last.way) > SAME ? 0 : 1;
         // A part is easily put on from above, less so from below.
         const effort = far * (d[2] > 0.9 ? 0.5 : d[2] < -0.9 ? 2 : 1);
-        const than = best && (set.length - best.set.length || Number(set.includes(0)) - Number(best.set.includes(0)) || apart - best.heaps || other - best.other || (Math.abs(effort - best.effort) < 1e-6 ? 0 : effort - best.effort));
+        const than = best && (Math.min(1, apart) - Math.min(1, best.heaps) || set.length - best.set.length || Number(set.includes(stand)) - Number(best.set.includes(stand)) || apart - best.heaps || other - best.other || (Math.abs(effort - best.effort) < 1e-6 ? 0 : effort - best.effort));
         if (than === null || than < 0) best = { set, way, far, effort, heaps: apart, other };
       };
       const ownWays = (i: number) => {
@@ -562,19 +567,19 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
         if (!ways) own.set(i, (ways = bench.open(i, [...left].filter((j) => j !== i)).map((d) => bench.way(d))));
         return ways;
       };
-      // One part along an axis; else one part along a way of its own; else the smallest group, half of what is left at most.
-      // Of those the one that leaves the rest hanging together, then one like the last, then the one with the least effort,
-      // so what is on the outside goes first.
+      // One part along an axis; else one part along a way of its own; else the smallest group, half of what is left at most:
+      // the first of these that leaves nothing hanging in the air, or, when none does, the first there is. Of several, one
+      // like the last, then the one with the least effort, so what is on the outside goes first.
       // Of those that leave as well, the last in the list goes first: turned round, screw 1 comes before screw 2.
       whole.reverse();
       for (const i of whole) for (const way of base) better(way, i, 1);
-      if (!best) {
+      if (!clean()) {
         for (const i of whole) {
           for (const way of ownWays(i)) better(way, i, 1);
           yield { out, of };
         }
       }
-      if (!best) {
+      if (!clean()) {
         const most = Math.floor(left.size / 2);
         for (const i of whole) {
           for (const way of [...base, ...ownWays(i)]) better(way, i, most);
@@ -593,8 +598,8 @@ export function* takeApartSteps(parts: readonly ApartPart[], options: ApartOptio
         bench.hold(along, hit[0], hit[1]);
         continue;
       }
-      // The first part stays: the others leave it the other way.
-      const [set, rest, way] = found.includes(0) ? [others, found, { line: along.line, back: !along.back }] : [found, others, along];
+      // What the others stand on stays: they leave it the other way.
+      const [set, rest, way] = found.includes(stand) ? [others, found, { line: along.line, back: !along.back }] : [found, others, along];
       for (const i of set) left.delete(i);
       // A part that lost a neighbour may have a way it did not have.
       for (const i of [...own.keys()]) if (!left.has(i) || set.some((j) => bench.past(i, j, [0, 0, 0]) > 0)) own.delete(i);

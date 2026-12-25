@@ -5,6 +5,7 @@
  */
 import { fitOf, type Assembly, type FitKind } from "./assembly.ts";
 import { posedBounds, type Affine } from "./model-space.ts";
+import { partStem } from "./modeling/partition-export.ts";
 import type { PoseAnimation, PoseKey } from "./pose-anim.ts";
 import type { ApartAnswer, Dir } from "./take-apart.ts";
 
@@ -44,12 +45,9 @@ export interface BuildPart {
 const same = (a: Dir, b: Dir) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.9998;
 const flip = (d: Dir): Dir => [0 - d[0], 0 - d[1], 0 - d[2]];
 
-/** A part's name without the ending of the file it came from: "Lid.stl 2" is "Lid 2". */
-const spoken = (name: string) => name.replace(/\.(stl|step|stp|obj|3mf)(?=\s|$)/gi, "");
-
 /** "Screw 3" and "Screw (12)" are screws; "Tree 2.1 planet" and "Tree 3.4 planet" are planets of trees. */
 export function plainName(name: string): string {
-  return spoken(name).split(/[\s_\-–]+/).filter((word) => !/^[(#]?\d+([.,]\d+)*[)]?$/.test(word)).join(" ") || name;
+  return partStem(name).split(/[\s_\-–]+/).filter((word) => !/^[(#]?\d+([.,]\d+)*[)]?$/.test(word)).join(" ") || name;
 }
 
 /** The name like parts go by together: the words they share, so the planets of tree 3 alone stay "Tree 3 planet". */
@@ -87,7 +85,7 @@ export function buildParts(parts: readonly { id: string; name: string; positions
     const known = firsts.get(plain) ?? [];
     let first = known.find((one) => near(one.area, area) && near(one.volume, volume));
     if (!first) firsts.set(plain, [...known, (first = { id, area, volume })]);
-    return { id, name: spoken(name), alike: first.id, volume };
+    return { id, name: partStem(name), alike: first.id, volume };
   });
 }
 
@@ -129,12 +127,12 @@ export function buildSteps(answer: ApartAnswer, assembly: Assembly, parts: reado
   const by = new Map(parts.map((part) => [part.id, part]));
   const name = (id: string) => by.get(id)?.name ?? id;
   const alike = (id: string | null) => (id === null ? null : by.get(id)?.alike ?? id);
-  /** The largest first. */
-  const sized = (ids: readonly string[]) => [...ids].sort((a, b) => (by.get(b)?.volume ?? 0) - (by.get(a)?.volume ?? 0));
   const parentOf = new Map(assembly.members.map((member) => [member.object, member.parent]));
 
   const touching = new Set(answer.touching.flatMap(([a, b]) => [`${a} ${b}`, `${b} ${a}`]));
 
+  /** The largest first. */
+  const sized = (ids: readonly string[]) => [...ids].sort((a, b) => (by.get(b)?.volume ?? 0) - (by.get(a)?.volume ?? 0));
   /** Of what is there, the part these go on: one they have a fit with, one they sit on and touch, any they touch, or are linked to. */
   const ontoOf = (moving: readonly string[], there: readonly string[]): { id: string; fit: FitKind | null } | null => {
     for (const id of moving) for (const other of there) {
@@ -143,7 +141,7 @@ export function buildSteps(answer: ApartAnswer, assembly: Assembly, parts: reado
     }
     const linked = [...moving.map((id) => parentOf.get(id)).filter((id): id is string => !!id && there.includes(id)), ...there.filter((id) => moving.includes(parentOf.get(id) ?? ""))];
     const met = (id: string) => moving.some((other) => touching.has(`${other} ${id}`));
-    const on = linked.find(met) ?? there.find(met) ?? linked[0] ?? (there.length === 1 ? there[0] : undefined);
+    const on = linked.find(met) ?? sized(there).find(met) ?? linked[0] ?? (there.length === 1 ? there[0] : undefined);
     return on === undefined ? null : { id: on, fit: null };
   };
 

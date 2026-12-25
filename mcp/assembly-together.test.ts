@@ -61,7 +61,7 @@ async function made(shapes: Record<string, Float32Array>) {
   const { session, call, ids } = await made(LOOSE_RING);
   for (const name of ["Dumbbell", "Ring"]) await call("model_place", { object: ids[name], to: ids.Stand });
   const got = await call("model_check", { object: ids.Stand, assembly: true });
-  check("loose parts go together", got.together === true && got.says === "All 3 parts can be fitted, in 2 steps." && got.locked === undefined, got);
+  check("loose parts go together", got.together === true && got.says === "All 3 parts can be fitted." && got.locked === undefined, got);
   // The order played back: each row's parts come in from travelMm away, past what is already there.
   const steps = got.steps as Step[];
   const home = new Set(session.objects.map((obj) => obj.id).filter((id) => !steps.some((step) => step.parts.includes(id))));

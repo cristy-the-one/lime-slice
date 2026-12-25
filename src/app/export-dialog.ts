@@ -45,14 +45,19 @@ import {
   type SpringExportRow,
   withoutHidden,
 } from "../pose-export.ts";
+import { selection } from "../ui/machine-library.ts";
 import { pushToast } from "../ui/toasts.ts";
 import { liveAssemblies } from "./assemblies.ts";
 import { plateExportFacts } from "./export-availability.ts";
 import { export3mf, exportPrintLayoutStl, livePlate, printFileStem } from "./files.ts";
 import { saveBytes, saveBytesToFolder } from "./save-bytes.ts";
 import { state } from "./state.ts";
+import { loadMachineLibrary } from "./machine-library.ts";
 import { loadModel, modelApi } from "./workspaces.ts";
 import type { PoseAnimationState } from "./pose.ts";
+import type { ApartAnswer } from "../take-apart.ts";
+import type { PageAsk, PageReply } from "../build-page-worker.ts";
+import { colourRgb } from "../part-colour.ts";
 
 export interface ExportPreset {
   scope?: ExportScope;
@@ -64,6 +69,8 @@ export interface ExportPreset {
   /** A filled-in file name, used until the person changes scope or format. */
   fileName?: string;
   animation?: PoseAnimationState | null;
+  /** What "Can it go together?" answered for the assembly as it stands, so the build steps need not ask again. */
+  apart?: ApartAnswer;
   animationTitle?: string;
   frameIndex?: number;
   /** Pose's Export… opens on the stopped frame when an animation is showing. */
@@ -77,6 +84,7 @@ const FORMAT_LABELS: Record<ExportFormat, string> = {
   stl: "STL (.stl)",
   obj: "OBJ + MTL (.obj)",
   pose: "Pose sheet (.json)",
+  steps: "Build steps, a page to print (.html)",
 };
 
 const MESH_FORMATS = new Set<ExportFormat>(["glb", "3mf", "stl", "obj"]);
@@ -282,7 +290,8 @@ export function showExport(preset: ExportPreset = {}): void {
   };
 
   const currentConfig = (): PoseExportConfig => {
-    if (currentScope() !== "assembly") return { kind: "now" };
+    // The build steps are of the assembly as it stands, whatever frame is on show.
+    if (currentScope() !== "assembly" || formatSelect.value === "steps") return { kind: "now" };
     const matched = configSelect.value === "frame" ? matchingAnimation() : null;
     return matched
       ? { kind: "frame", animation: matched.title, frameIndex: matched.frameIndex, timeS: matched.timeS }
@@ -359,7 +368,7 @@ export function showExport(preset: ExportPreset = {}): void {
     const fmt = formatSelect.value as ExportFormat;
     const matched = scope === "assembly" ? matchingAnimation() : null;
     assemblyRow.hidden = scope !== "assembly";
-    configRow.hidden = scope !== "assembly";
+    configRow.hidden = scope !== "assembly" || fmt === "steps";
     formatRow.hidden = false;
     stepRow.hidden = fmt !== "step" || scope === "part" || scope === "plate-print";
     animRow.hidden = scope !== "assembly" || fmt !== "glb" || !matched;
@@ -403,11 +412,15 @@ export function showExport(preset: ExportPreset = {}): void {
     refreshFileName(true);
   });
 
+  /** Stops the page of build steps being made. */
+  let stopPage: (() => void) | null = null;
   cancelBtn.addEventListener("click", () => {
-    if (!exportBtn.disabled) dialog.close();
+    if (stopPage) stopPage();
+    else if (!exportBtn.disabled) dialog.close();
   });
   dialog.addEventListener("cancel", (event) => {
     if (exportBtn.disabled) event.preventDefault();
+    stopPage?.();
   });
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
 
@@ -581,7 +594,7 @@ export function showExport(preset: ExportPreset = {}): void {
           return obj.bytes.byteLength > 0 ? meshTokenOf(obj.bytes) : obj.id;
         };
 
-        if (MESH_FORMATS.has(fmt)) {
+        if (MESH_FORMATS.has(fmt) || fmt === "steps") {
           if (modelLoader && springRows.size) {
             const springMeshes = await modelLoader.springExportMeshes(springRows.values(), chordMm, springName);
             if (typeof springMeshes === "string") {
@@ -602,7 +615,7 @@ export function showExport(preset: ExportPreset = {}): void {
               continue;
             }
             let positions: Float32Array | null = null;
-            if (Math.abs(chordMm - (obj.stepTolerance || 0.05)) > 1e-6) {
+            if (fmt !== "steps" && Math.abs(chordMm - (obj.stepTolerance || 0.05)) > 1e-6) {
               modelLoader ??= await loadModel();
               positions = await modelLoader.tessellateSolidAtChord(obj, chordMm);
             }
@@ -632,6 +645,45 @@ export function showExport(preset: ExportPreset = {}): void {
         const poseProblem = orderedPoseProblem(ordered, glbAnim ? { name: glbAnim.title, sampled: glbAnim.anim.result } : undefined);
         if (poseProblem) {
           status.textContent = poseProblem;
+          return;
+        }
+
+        if (fmt === "steps") {
+          const filament = selection(loadMachineLibrary())?.filament.name;
+          const ask: PageAsk = {
+            assembly: exportAssembly,
+            parts: ordered.members.map((row) => ({
+              id: row.object, name: row.name, positions: ordered.parts[row.partIndex]!.positions, pose: row.pose, rgb: colourRgb(colors.get(row.object)!),
+              ...(byId.get(row.object)?.material !== undefined ? { material: byId.get(row.object)!.material! } : {}),
+              ...(byId.get(row.object)?.dontPrint ? { bought: true } : {}),
+            })),
+            filament: { ...(filament ? { name: filament } : {}), densityGCm3: state.profile.filamentDensityGCm3 },
+            ...(preset.apart && preset.assemblyId === exportAssembly.id ? { known: preset.apart } : {}),
+          };
+          cancelBtn.disabled = false;
+          const page = await new Promise<Extract<PageReply, { html: string } | { reason: string }> | null>((resolve) => {
+            const worker = new Worker(new URL("../build-page-worker.ts", import.meta.url), { type: "module" });
+            const end = (reply: Parameters<typeof resolve>[0]) => { stopPage = null; worker.terminate(); resolve(reply); };
+            stopPage = () => end(null);
+            worker.onmessage = ({ data }: MessageEvent<PageReply>) => {
+              if ("out" in data) status.textContent = `Working out the order: ${data.out} of ${data.of} parts out…`;
+              else if ("drawn" in data) status.textContent = `Drawing: ${data.drawn} of ${data.of} pictures…`;
+              else end(data);
+            };
+            worker.onerror = () => end({ reason: "The page could not be made. Press Export again." });
+            worker.postMessage(ask);
+          });
+          if (!page) {
+            status.textContent = "Stopped: nothing was saved.";
+            return;
+          }
+          if ("reason" in page) {
+            status.textContent = page.reason;
+            return;
+          }
+          await saveBytes(new TextEncoder().encode(page.html), fileName, "html", "text/html");
+          pushToast(`Saved ${fileName}: ${page.parts} parts in ${page.steps} steps. Open it in a browser to read or print it.`, "info");
+          dialog.close();
           return;
         }
 

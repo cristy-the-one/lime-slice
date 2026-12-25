@@ -16,7 +16,7 @@ import { springCoilGap, springForce, springPitch, springRootAt, type SpringParam
 import { springSolidWords, type SolvedSpring } from "./pose-springs.ts";
 import type { AnimationResult } from "./pose-anim.ts";
 
-export type PoseExportFormat = "step" | "glb" | "3mf" | "stl" | "obj" | "pose";
+export type PoseExportFormat = "step" | "glb" | "3mf" | "stl" | "obj" | "pose" | "steps";
 
 export type PoseExportConfig =
   | { kind: "now" }
@@ -78,6 +78,7 @@ export function poseExportFileName(
   stlMode: "one" | "each" = "one",
 ): string {
   const stem = (exportStem(assemblyName) || "assembly").replace(/\s+/g, "-").toLowerCase();
+  if (format === "steps") return `${stem}-build-steps.html`;
   const suffix = config.kind === "frame" ? `frame-${config.frameIndex + 1}` : "pose";
   const ext = format === "pose" ? "json" : format === "stl" && stlMode === "each" ? "zip" : format;
   return `${stem}-${suffix}.${ext}`;

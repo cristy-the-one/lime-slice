@@ -73,7 +73,7 @@ test("a pair said to be pressed stops being a collision, and is taken back the s
 
   // What it was asked for: nothing is said to cross, and the pair is taken to come apart.
   await together(page).getByRole("button", { name: "Check" }).click();
-  await expect(together(page).getByRole("status")).toHaveText("All 3 parts can be fitted, in 2 steps. 1 pair meant to be tight is taken to come apart.");
+  await expect(together(page).getByRole("status")).toHaveText("All 3 parts can be fitted. 1 pair meant to be tight is taken to come apart.");
 
   // One Undo step, and an answer given with the fit goes with it.
   await undo(page, "Control+z");

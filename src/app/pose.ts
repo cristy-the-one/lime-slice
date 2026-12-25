@@ -1675,11 +1675,12 @@ function drawProgress(): void {
 /** What the palette's animation commands can do. Published even when the panel is not on screen. */
 function publishAnimationFacts(): void {
   const file = animationFiles.find((item) => item.plugin === animationChoice);
-  const ready = !!animation && !animation.motion && !animation.build;
+  const ready = !!animation && !animation.motion;
   setAnimationFacts({
     plugins: animationFiles.length > 0,
     assembly: !!selected() && !!file,
     ready,
+    steps: !!animation?.build,
     preparing: !!preparing,
     inLibrary: !!animation && libraryShas.has(animation.plugin.sha),
   });
@@ -1735,12 +1736,18 @@ function fillPanel(panel: HTMLElement): void {
     together.controls(panel, !!animation, assemblies, overrides);
     const linked = assemblies.filter((assembly) => assembly.members.length > 1), picked = selected()?.assembly.id;
     buildRow.controls(panel, animation?.build ? "steps" : animation ? "animation" : null, linked.find((assembly) => assembly.id === (animation?.assembly ?? picked)) ?? linked[0]!, assemblies, overrides);
+    if (animation?.build) {
+      const actions = document.createElement("div"); actions.className = "pose-buttons"; panel.append(actions);
+      const page = button(actions, "Save as a page…", "pose-export"); page.dataset.format = "steps"; page.dataset.assembly = animation.assembly;
+      page.dataset.tip = "Export the parts list and a picture and a sentence for every step, as one page to print.";
+      button(actions, "Save animation…", "animation-save").dataset.tip = "Save the build as a GIF, an animated PNG or PNG frames.";
+    }
   }
   // The pose is what an export writes: STEP AP242 assembly, glTF, 3MF, STL, OBJ, or Pose sheet.
   if (assemblies.length) {
     const exports = document.createElement("div"); exports.className = "pose-buttons"; panel.append(exports);
     const openExport = button(exports, "Export…", "pose-export");
-    openExport.dataset.tip = "Export the posed assembly (or the stopped animation frame) as STEP, glTF, 3MF, STL, OBJ or Pose sheet.";
+    openExport.dataset.tip = "Export the posed assembly (or the stopped animation frame) as STEP, glTF, 3MF, STL, OBJ, a pose sheet, or build steps to print.";
     for (const assembly of assemblies) {
       const save = button(exports, assemblies.length === 1 ? "Save pose as STEP" : `Save ${assembly.name} as STEP`, "step");
       save.dataset.assembly = assembly.id;
@@ -3098,11 +3105,11 @@ function panelClick(event: Event): void {
       syncPose();
       renderPanel();
     }
-    const title = current ? (animationFiles.find((item) => item.plugin === current.plugin.name)?.title ?? current.plugin.name) : undefined;
+    const title = current ? (current.build ? "Build steps" : animationFiles.find((item) => item.plugin === current.plugin.name)?.title ?? current.plugin.name) : undefined;
     const assemblyId = target.dataset.assembly || current?.assembly || selected()?.assembly.id || liveAssemblies()[0]?.id;
     void import("./pose-export-dialog.ts").then(({ showPoseExport }) => {
       if (state.stage !== "pose") return;
-      showPoseExport({ assemblyId, animation: current, animationTitle: title, frameIndex });
+      showPoseExport({ assemblyId, animation: current, animationTitle: title, frameIndex, ...(target.dataset.format === "steps" ? { steps: true } : {}), ...(assemblyId ? { apart: together.known(assemblyId)?.answer } : {}) });
     });
     return;
   }
