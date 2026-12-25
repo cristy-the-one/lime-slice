@@ -4,7 +4,6 @@
  */
 import type { Assembly } from "../assembly.ts";
 import { fitPairs } from "../fits.ts";
-import type { ApartAnswer } from "../take-apart.ts";
 import { APART_LIMITS, apartFitSentence, apartRows, apartSentence, lockedParts, tightSentence } from "../take-apart-words.ts";
 import type { ApartJob, ApartReply } from "../take-apart-worker.ts";
 import type { MeshOverride } from "./assemblies.ts";
@@ -12,7 +11,9 @@ import { checkedParts } from "./pose-clashes.ts";
 import { reviewButton, reviewCard } from "./pose-review-card.ts";
 
 type Checked = ReturnType<typeof checkedParts>;
-interface Found { name: string; count: number; answer: ApartAnswer }
+/** What the worker says of one assembly: the answer, and what the build steps need of its parts. */
+type Said = Pick<Extract<ApartReply, { answer: unknown }>, "answer" | "built" | "sizeMm">;
+export interface Together extends Said { id: string; name: string; count: number }
 
 export function createTogetherCheck(redraw: () => void, outline: (parts: readonly string[] | null) => void) {
   let checked: Checked | null = null;
@@ -20,8 +21,8 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   let fits: [string, string][] = [];
   const fitsNow = (assemblies: readonly Assembly[]) => assemblies.flatMap((assembly) => fitPairs(assembly));
   /** The check under way: what it says, and how to stop it. */
-  let running: { text: string; stop(): void } | null = null;
-  let found: Found[] | null = null;
+  let running: { text: string; stop(): void; done: Promise<void> } | null = null;
+  let found: Together[] | null = null;
   let failed: string | null = null;
   let names = new Map<string, string>();
   let card: ReturnType<typeof reviewCard> | undefined;
@@ -52,17 +53,17 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
   }
 
   /** One assembly's answer from the worker, or null when it was stopped. */
-  function ask(job: ApartJob, progress: (text: string) => void): { answer: Promise<ApartAnswer | null>; stop(): void } {
+  function ask(job: ApartJob, progress: (text: string) => void): { answer: Promise<Said | null>; stop(): void } {
     const worker = new Worker(new URL("../take-apart-worker.ts", import.meta.url), { type: "module" });
     let stop = () => {};
-    const answer = new Promise<ApartAnswer | null>((resolve, reject) => {
+    const answer = new Promise<Said | null>((resolve, reject) => {
       const end = () => { worker.terminate(); };
       stop = () => { end(); resolve(null); };
       worker.onmessage = (event: MessageEvent<ApartReply>) => {
         if (!("answer" in event.data)) { progress(`${event.data.out} of ${event.data.of} parts out…`); return; }
         end();
         document.getElementById("posePanel")?.setAttribute("data-together-ms", String(Math.round(event.data.ms)));
-        resolve(event.data.answer);
+        resolve(event.data);
       };
       worker.onerror = () => { end(); reject(new Error("The check stopped. Press Check again.")); };
       worker.postMessage(job, job.parts.map((part) => part.positions.buffer as ArrayBuffer));
@@ -70,25 +71,26 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
     return { answer, stop: () => stop() };
   }
 
-  async function run(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>): Promise<void> {
+  /** `quiet`: asked for the build steps, so what is locked does not open its card and the focus stays where it is. */
+  async function run(assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>, quiet = false): Promise<void> {
     drop();
     const mine = checked = checkedParts(assemblies, overrides);
     fits = fitsNow(assemblies);
     names = new Map(mine.groups.flat().map(({ obj }) => [obj.id, obj.name]));
-    const out: Found[] = [];
-    let stop = () => {};
-    running = { text: "Checking…", stop: () => stop() };
+    const out: Together[] = [];
+    let stop = () => {}, end = () => {};
+    running = { text: "Checking…", stop: () => { stop(); end(); }, done: new Promise((resolve) => { end = resolve; }) };
     redraw();
     try {
       for (const [at, group] of mine.groups.entries()) {
         if (group.length < 2) continue;
         // A copy: the worker takes the meshes it is sent.
-        const job: ApartJob = { parts: group.map(({ obj, positions, pose }) => ({ id: obj.id, positions: positions.slice(), pose })), fits: fitPairs(assemblies[at]) };
+        const job: ApartJob = { parts: group.map(({ obj, positions, pose }) => ({ id: obj.id, name: obj.name, positions: positions.slice(), pose })), fits: fitPairs(assemblies[at]) };
         const asked = ask(job, say);
         stop = asked.stop;
-        const answer = await asked.answer;
-        if (!answer || checked !== mine) return;
-        out.push({ name: assemblies[at]!.name, count: group.length, answer });
+        const said = await asked.answer;
+        if (!said || checked !== mine) return;
+        out.push({ id: assemblies[at]!.id, name: assemblies[at]!.name, count: group.length, answer: said.answer, built: said.built, sizeMm: said.sizeMm });
       }
       found = out;
     } catch (error) {
@@ -96,21 +98,32 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
       failed = error instanceof Error ? error.message : String(error);
     }
     running = null;
+    end();
     redraw();
+    if (quiet) return;
     if (found?.some((row) => row.answer.locked.length)) open(found);
     else trigger?.focus({ preventScroll: true });
   }
 
+  /** The answer for one assembly as it stands: the one that is there, or a check of its own. Null when it was stopped or failed. */
+  async function answerFor(id: string, assemblies: readonly Assembly[], overrides: ReadonlyMap<string, MeshOverride>): Promise<Together | null> {
+    sync(assemblies, overrides);
+    if (running) await running.done;
+    else if (!found) await run(assemblies, overrides, true);
+    return found?.find((row) => row.id === id) ?? null;
+  }
+  const known = (id: string): Together | undefined => found?.find((row) => row.id === id);
+
   /** What the answer cannot vouch for, said beside it. */
-  const doubt = (rows: readonly Found[]) => {
+  const doubt = (rows: readonly Together[]) => {
     const said = rows.map((row) => tightSentence(row.answer)).filter((text) => text !== null);
     if (said.length) said.push("See Collisions.");
     if (fits.length) said.push(apartFitSentence(fits.length));
     return said.join(" ");
   };
-  const sentence = (rows: readonly Found[]) => rows.map((row) => `${rows.length > 1 ? `${row.name}: ` : ""}${apartSentence(row.answer, row.count)}`).join(" ");
+  const sentence = (rows: readonly Together[]) => rows.map((row) => `${rows.length > 1 ? `${row.name}: ` : ""}${apartSentence(row.answer, row.count)}`).join(" ");
 
-  function open(rows: readonly Found[]): void {
+  function open(rows: readonly Together[]): void {
     const nameOf = (id: string) => names.get(id) ?? id;
     card = reviewCard({
       label: "Can it go together?",
@@ -159,5 +172,5 @@ export function createTogetherCheck(redraw: () => void, outline: (parts: readonl
     panel.append(group);
   }
 
-  return { close, drop, sync, controls };
+  return { close, drop, sync, controls, answerFor, known };
 }

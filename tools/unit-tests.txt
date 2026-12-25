@@ -54,6 +54,7 @@ src/pose-loops.test.ts
 src/pose-springs.test.ts
 src/pose-tree.test.ts
 src/take-apart.test.ts
+src/build-steps.test.ts
 src/pose-spring-moves.test.ts
 src/model-bearing.test.ts
 src/pose-bearings.test.ts
@@ -81,6 +82,8 @@ mcp/assembly-bulk.test.ts # os
 mcp/assembly-link.test.ts # os
 mcp/pose.test.ts # os
 mcp/assembly-together.test.ts # os
+mcp/build-steps.test.ts # os
+mcp/same-shape.test.ts # os
 mcp/assembly-dowels.test.ts # os
 mcp/pose-loops.test.ts # os
 mcp/springs.test.ts # os

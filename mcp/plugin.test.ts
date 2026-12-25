@@ -79,7 +79,12 @@ check("a run kept with its own defaults is the check: the recipe is not built a 
   const lib = join(library, "bolt-circle-flange.rs");
   const proven = readFileSync(lib, "utf8");
   unlinkSync(lib);
+  // The check builds the part a second time: the job says that it does, and how far it is.
+  const stages: string[] = [], before = session.onProgress;
+  session.onProgress = (_job, _share, stage) => { stages.push(stage); };
   const again = await call("recipe_run", { source: flange(), name: "flange_again", params: { holes: 7 }, keep: { title: "Bolt-circle flange", description: "A round flange with bolt holes on a circle and an optional centre bore." } });
+  session.onProgress = before;
+  check("a keep that builds again with the defaults says so while it runs", stages.some((stage) => /^checking the plugin with its defaults: recipe plugin_check: call \d+/.test(stage)), stages.slice(-4));
   check("a run kept with another value is checked with the defaults", again.ok === true && !!again.kept, again);
   check("the default check for a new-part plugin runs on an empty plate", checkPlateSize === 0, checkPlateSize);
   const strip = (text: string) => text.replace(/^\/\/! built: .*$/m, "//! built:");

@@ -1,8 +1,7 @@
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { autoSliceOff } from "./auto-slice";
-import { linkInPose } from "./link-in-pose";
-import { LOCKED_RING, LOOSE_RING, stl, tube } from "../src/take-apart-shapes.ts";
+import { openLinked } from "./link-in-pose";
+import { LOCKED_RING, LOOSE_RING, tube } from "../src/take-apart-shapes.ts";
 
 /**
  * "Can it go together?" in Pose (docs/plan-build-wins.md, W2): a ring closed round a dumbbell is named, with its play, and
@@ -10,25 +9,8 @@ import { LOCKED_RING, LOOSE_RING, stl, tube } from "../src/take-apart-shapes.ts"
  */
 const shots = process.env.LIME_SHOTS;
 
-/** The three parts, added as files and linked to the stand where their files put them. Pose is open after it. */
-async function openWith(page: Page, parts: Record<string, Float32Array>): Promise<Record<string, string>> {
-  await page.addInitScript(() => localStorage.setItem("lime-slice-theme", "dark"));
-  await page.route("**/api/health", (route) => route.fulfill({ json: { ok: true } }));
-  await page.route("**/api/jobs**", (route) => route.fulfill({ status: 404, json: { error: "not found" } }));
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/");
-  await autoSliceOff(page);
-  const ids: Record<string, string> = {};
-  for (const [name, positions] of Object.entries(parts)) {
-    await page.locator("#plateAddFile").setInputFiles({ name: `${name}.stl`, mimeType: "model/stl", buffer: Buffer.from(stl(positions)) });
-    await expect(page.locator("#objectList .obj")).toHaveCount(Object.keys(ids).length + 1);
-    ids[name] = (await page.locator("#prepare").getAttribute("data-plate-selected"))!;
-  }
-  await linkInPose(page, ids.Dumbbell!, ids.Stand!);
-  await linkInPose(page, ids.Ring!, ids.Stand!);
-  await page.locator("#tabPose").click();
-  return ids;
-}
+/** The ring, the dumbbell and the stand they are linked to. Pose is open after it. */
+const openWith = (page: Page, parts: Record<string, Float32Array>) => openLinked(page, parts, { Dumbbell: "Stand", Ring: "Stand" });
 const group = (page: Page) => page.getByRole("group", { name: "Can it go together?", exact: true });
 const card = (page: Page) => page.getByRole("dialog", { name: "Can it go together?" });
 
@@ -61,7 +43,7 @@ test("an assembly that can be put together says so in one line, and the line goe
   await page.keyboard.press("Control+k");
   await page.locator("#paletteInput").fill("go together");
   await page.keyboard.press("Enter");
-  await expect(group(page).getByRole("status")).toHaveText("All 3 parts can be fitted, in 2 steps.");
+  await expect(group(page).getByRole("status")).toHaveText("All 3 parts can be fitted.");
   await expect(card(page), "nothing to review").toHaveCount(0);
   await expect(group(page).getByRole("button", { name: "Check" })).toBeEnabled();
   // The last link undone, the ring is no part of the assembly: the answer was about another one.
@@ -69,7 +51,7 @@ test("an assembly that can be put together says so in one line, and the line goe
   await page.keyboard.press("Control+z");
   await expect(group(page).getByRole("status")).toHaveText("Can it go together?");
   await group(page).getByRole("button", { name: "Check" }).click();
-  await expect(group(page).getByRole("status")).toHaveText("Both parts can be fitted, in 1 step.");
+  await expect(group(page).getByRole("status")).toHaveText("Both parts can be fitted.");
 });
 
 test("a long check says how far it is and stops when asked", async ({ page }) => {
@@ -99,7 +81,7 @@ test("parts that overlap already are said beside the answer: one can hide a lock
   // The ring is pressed on: its hole is smaller than the post.
   await openWith(page, { ...LOOSE_RING, Ring: tube(2.8, 9, 37, 43) });
   await group(page).getByRole("button", { name: "Check" }).click();
-  await expect(group(page).getByRole("status")).toHaveText("All 3 parts can be fitted, in 2 steps. 1 pair crosses already where it stands, which can hide a locked part. See Collisions.");
+  await expect(group(page).getByRole("status")).toHaveText("All 3 parts can be fitted. 1 pair crosses already where it stands, which can hide a locked part. See Collisions.");
   await page.getByRole("group", { name: "Collisions", exact: true }).getByRole("button", { name: "Check" }).click();
   await expect(page.getByRole("group", { name: "Collisions", exact: true })).toContainText("1 collision");
 });

@@ -520,7 +520,10 @@ pub struct Part {
 /// a material by name or a density in g/cm³, for `model_mass`, `motion_run` and Pose's weights. The slice never reads it.
 /// 1.30: two parts that are meant to be tight (docs/plan-build-wins.md, W4). `Session::fit` sends `model_place {object, fit}`:
 /// pressed, glued, threaded or snapped, and every crossing check leaves the pair out.
-pub const API: (u32, u32) = (1, 30);
+/// 1.31: parts that come in one by one (docs/plan-build-wins.md, W5). `anim::Pose::apart` moves one member away from where
+/// its joints put it, in mm; `hide` takes members out of the picture and the crossing check until `show`. A key that uses
+/// none of them sends the call it always sent.
+pub const API: (u32, u32) = (1, 31);
 
 /// What a nested plugin run made (API 1.16): the plugin and the version that ran, the part it ended on (`done`), every
 /// part it made and left on the plate, in the order made, and the numbers it ended with. The parts are this run's from
@@ -7815,7 +7818,7 @@ mod tests {
             r#"{"name":"edge","kind":"choice","default":"fillet","options":["fillet","chamfer"]}"#
         );
         assert_eq!(s.text("label", "LIME").max_len(20).spec.to_json().to_string(), r#"{"name":"label","kind":"text","default":"LIME","maxLen":20}"#);
-        assert_eq!(API, (1, 30));
+        assert_eq!(API, (1, 31));
     }
 
     /// API 1.26 (docs/plan-kicad-parts.md D12): a number param's provenance rides in its declaration.
@@ -11676,15 +11679,23 @@ pub mod anim {
 
     /// A sparse pose: unmentioned joints keep the value interpolated by the host.
     #[derive(Clone, Debug, PartialEq)]
-    pub struct Pose { rest: bool, set: Vec<(String, Aim)>, colors: Vec<(String, String)> }
+    pub struct Pose { rest: bool, set: Vec<(String, Aim)>, colors: Vec<(String, String)>, apart: Vec<(String, [f64; 3])>, hide: Vec<String>, show: Vec<String> }
     impl Default for Pose { fn default() -> Self { Self::new() } }
     impl Pose {
-        pub fn new() -> Self { Pose { rest: false, set: Vec::new(), colors: Vec::new() } }
-        pub fn rest() -> Self { Pose { rest: true, set: Vec::new(), colors: Vec::new() } }
+        pub fn new() -> Self { Pose { rest: false, set: Vec::new(), colors: Vec::new(), apart: Vec::new(), hide: Vec::new(), show: Vec::new() } }
+        pub fn rest() -> Self { let mut pose = Pose::new(); pose.rest = true; pose }
         pub fn set(mut self, name: &str, aim: impl Into<Aim>) -> Self { self.set.push((name.to_string(), aim.into())); self }
         pub fn set_all(mut self, group: &Group, aim: Aim) -> Self { self.set.push((group.pattern.clone(), aim)); self }
         /// A colour change at this key is a cut, not an interpolation.
         pub fn colour(mut self, name: &str, hex: &str) -> Self { self.colors.push((name.to_string(), hex.to_string())); self }
+        /// How far a member stands from where its joints put it, in mm along x, y and z (API 1.31): that member only, not
+        /// what sits on it. It needs no joint, and runs from key to key as an angle does.
+        pub fn apart(mut self, name: &str, mm: [f64; 3]) -> Self { self.apart.push((name.to_string(), mm)); self }
+        /// The member is not there from this key on (API 1.31): not in the picture, nor in the crossing check. A pattern
+        /// takes several, and `show` in the same key has the last word: `.hide("*").show("Base")` leaves the base alone.
+        pub fn hide(mut self, name: &str) -> Self { self.hide.push(name.to_string()); self }
+        /// A hidden member is there again from this key on (API 1.31).
+        pub fn show(mut self, name: &str) -> Self { self.show.push(name.to_string()); self }
         /// The pose a read of the rig is taken at (API 1.15): rest and the named aims, as a key at time 0 would pose them.
         pub(crate) fn read_json(&self) -> Json {
             let (set, _) = self.json();
@@ -11713,7 +11724,15 @@ pub mod anim {
         pub fn hold(&mut self, seconds: f64) -> &mut Self { self.hold = seconds; self }
         fn json(&self) -> Json {
             let (set, colors) = self.pose.json();
-            Json::obj().set("t", self.t).set("line", self.line).set("rest", self.pose.rest).set("set", set).set("colors", colors).set("ease", self.ease.name()).set("hold", self.hold)
+            let mut out = Json::obj().set("t", self.t).set("line", self.line).set("rest", self.pose.rest).set("set", set).set("colors", colors).set("ease", self.ease.name()).set("hold", self.hold);
+            if !self.pose.apart.is_empty() {
+                let mut apart = Json::obj();
+                for (name, mm) in &self.pose.apart { apart = apart.set(name, *mm); }
+                out = out.set("apart", apart);
+            }
+            if !self.pose.hide.is_empty() { out = out.set("hide", Json::arr(self.pose.hide.clone())); }
+            if !self.pose.show.is_empty() { out = out.set("show", Json::arr(self.pose.show.clone())); }
+            out
         }
     }
     /// Keys and presentation for one animation; no pose is changed until the host runs it.
@@ -11770,6 +11789,21 @@ mod animation_tests {
         assert!(anim.to_json().at("background").is_none(), "a 1.8 animation must send the same call as before");
         anim.background("#204060");
         assert_eq!(anim.to_json().at("background").and_then(Json::as_str), Some("#204060"));
+    }
+
+    #[test]
+    fn apart_hide_and_show_are_sent_only_when_used() {
+        let mut anim = Animation::new(12);
+        anim.key(0.0, Pose::new().hide("Lid").hide("Knob"));
+        anim.key(1.0, Pose::new().show("Lid").apart("Lid", [0.0, 0.0, 40.0]));
+        anim.key(2.0, Pose::new().colour("Lid", "#ff0000"));
+        let data = anim.to_json();
+        assert_eq!(data.at("keys.0.hide.1").and_then(Json::as_str), Some("Knob"));
+        assert_eq!(data.at("keys.1.show.0").and_then(Json::as_str), Some("Lid"));
+        assert_eq!(data.at("keys.1.apart.Lid").and_then(Json::as_f64s), Some(vec![0.0, 0.0, 40.0]));
+        for name in ["apart", "hide", "show"] {
+            assert!(data.at(&format!("keys.2.{name}")).is_none(), "a 1.30 key must send the same call as before");
+        }
     }
 
     #[test]

@@ -124,6 +124,11 @@ export function assemblyCommandReason(id: string): string | null {
     if (document.querySelector("[data-pose-together]:disabled")) return "Stop the animation to check the assembled pose.";
     return null;
   }
+  if (id === "pose-build-steps") {
+    if (state.stage !== "pose") return "See an assembly's build steps in Pose.";
+    if (!liveAssemblies().some((row) => row.members.length > 1)) return "Link two parts in Pose first.";
+    return document.querySelector<HTMLElement>("[data-pose-build]:disabled")?.dataset.tip ?? null;
+  }
   if (id === "pose-find-part") return state.stage !== "pose" ? "Find a part in Pose." : state.plate.objects.length ? null : "There are no parts yet.";
   if (id === "ungroup-assembly") {
     if (state.stage !== "pose") return "Ungroup is in Pose. Select a member of the assembly.";

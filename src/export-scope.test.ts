@@ -30,7 +30,7 @@ check("a member opens on its assembly", defaultScope({ selectedId: "arm", member
 
 const expected: Record<ExportScope, string> = {
   part: "step,stl,3mf,obj,glb",
-  assembly: "step,glb,3mf,stl,obj,pose",
+  assembly: "step,glb,3mf,stl,obj,pose,steps",
   "plate-assembled": "step,glb,3mf,stl,obj,pose",
   "plate-print": "3mf,stl",
 };

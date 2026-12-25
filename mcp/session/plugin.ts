@@ -90,6 +90,9 @@ async function pluginCheck(this: Session, body: string, objectHint: string | und
     block = object = made.object;
   }
   const selected = this.selected;
+  // The part is built a second time here, which can take as long as the run did: the job says so, and how far it is.
+  const said = "checking the plugin with its defaults";
+  this.noteStage(said, 0);
   const part = object && !block ? this.find(object) : null;
   const tip = part?.tree?.current ?? null;
   const back = part && tip !== null && objectFrom !== null && objectFrom !== tip && part.tree?.nodes.has(objectFrom);
@@ -111,6 +114,7 @@ async function pluginCheck(this: Session, body: string, objectHint: string | und
       scratch.params = { ...this.params };
       scratch.paramText = { ...this.paramText };
       scratch.recipeHost = this.recipeHost;
+      scratch.noteStage = (stage, fraction) => this.noteStage(`${said}: ${stage}`, fraction);
       try {
         dry = await scratch.recipeRun({ source: body, name: "plugin_check", mode: "dry", timeoutS, profile: true });
       } finally {

@@ -17,6 +17,7 @@ import { resolveWrite } from "../workspace.ts";
 import { meantName, NEXT, refuse } from "../refusals.ts";
 import { SESSION_URL } from "../session-url.ts";
 import { CHORD, joinedPositions, posedPositions, resolvePartRef, shownName, type CallMeta, type ToolHandler } from "./shared.ts";
+import { buildStepsScript } from "./together.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
 import { bearingParamsOfTree } from "../../src/pose-bearings.ts";
 import { bearingGhostMesh } from "../../src/model-bearing.ts";
@@ -38,10 +39,10 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
   if (!assembly) return refuse("bad-assembly", "That part does not belong to an assembly.");
   const asked = input.background === undefined ? undefined : readBackground(input.background);
   if (asked && "reason" in asked) return refuse("bad-argument", asked.reason);
-  const choices = [input.source, input.path, input.plugin].filter((value) => typeof value === "string");
-  if (choices.length !== 1) return refuse("conflicting-arguments", "Pass exactly one of source, path or plugin.");
+  const choices = [input.source, input.path, input.plugin].filter((value) => typeof value === "string").length + (input.buildSteps === true ? 1 : 0);
+  if (choices !== 1) return refuse("conflicting-arguments", "Pass exactly one of source, path, plugin or buildSteps.");
   let source = typeof input.source === "string" ? input.source : "";
-  let defaultName = typeof input.plugin === "string" ? input.plugin : "animation";
+  let defaultName = typeof input.plugin === "string" ? input.plugin : input.buildSteps === true ? "build-steps" : "animation";
   let pluginCopy: { sha256: string; text: string } | undefined;
   let savedParams: Record<string, unknown> = {};
   let api: string | undefined;
@@ -51,6 +52,13 @@ async function poseAnimate(this: Session, input: Record<string, unknown>, meta?:
     const file = recipeSourceFile(input.path);
     if ("reason" in file) return refuse("recipe-source", file.reason);
     source = file.text; defaultName = file.stem;
+  }
+  if (input.buildSteps === true) {
+    // The order "Can it go together?" finds, as a script like any other: checked, drawn and kept the same way.
+    const script = await buildStepsScript(this, assembly);
+    if ("refused" in script) return script.refused;
+    source = script.source;
+    if (input.out !== undefined) input = { ...input, fit: input.fit ?? script.fit };
   }
   if (typeof input.plugin === "string") {
     const kept = this.animations.get(input.plugin);
@@ -256,7 +264,7 @@ export function framePieces(parts: readonly AnimationPart[], frame: AnimationFra
     const frameBearing = frame.bearings?.get(part.object);
     const bearingMesh = part.bearing && frameBearing ? bearingGhostMesh({ ...part.bearing, phase: part.bearing.phase + frameBearing.cageAngleDeg }) : null;
     const positions = spring ?? bearingMesh ?? part.positions!, pose = frame.poses.get(part.object);
-    const mesh = pose ? posedPositions(positions, pose) : positions;
+    const mesh = frame.hidden?.has(part.object) ? new Float32Array(0) : pose ? posedPositions(positions, pose) : positions;
     const end = start + mesh.length / 9;
     // docs/plan-kicad-parts.md D3: the call's partColours, the script's colour at this frame, the part's own, the palette.
     const color = frame.colors.get(part.object) ?? part.colour;
@@ -404,6 +412,7 @@ function partsBox(sampled: AnimationResult, parts: readonly AnimationPart[], ids
     if (!positions || positions.length < 9) continue;
     const own = boundsOf(positions);
     for (const frame of sampled.frames) {
+      if (frame.hidden?.has(id)) continue;
       const pose = frame.poses.get(id);
       const one = pose ? boxUnder(own, pose) : own;
       box = box ? { min: box.min.map((v, i) => Math.min(v, one.min[i]!)) as Bounds["min"], max: box.max.map((v, i) => Math.max(v, one.max[i]!)) as Bounds["max"] } : one;

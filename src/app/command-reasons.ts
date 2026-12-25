@@ -13,6 +13,8 @@ export interface AnimationFacts {
   assembly: boolean;
   /** A frame animation is on screen, so Stop, Keep, Save and Keep in library can run. */
   ready: boolean;
+  /** Those are build steps: they move no joint, so no frame is a pose to keep. */
+  steps: boolean;
   preparing: boolean;
   /** The playing animation's file is already in the plugin library. */
   inLibrary: boolean;
@@ -22,6 +24,7 @@ const EMPTY_ANIMATION: AnimationFacts = {
   plugins: false,
   assembly: false,
   ready: false,
+  steps: false,
   preparing: false,
   inLibrary: false,
 };
@@ -322,6 +325,7 @@ export function actionReason(id: string): string | null {
     case "pose-animation-keep":
       if (state.stage !== "pose") return "Keep this frame is in Pose.";
       if (!animationFacts.ready) return "Play an animation first.";
+      if (animationFacts.steps) return "Build steps move no joint, so there is no pose to keep.";
       return null;
     case "pose-animation-save":
       if (state.stage !== "pose") return "Save animation is in Pose.";

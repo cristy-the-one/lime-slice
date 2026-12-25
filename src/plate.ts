@@ -818,7 +818,7 @@ export interface IncomingMesh {
  */
 export function addedMesh(plate: PlateState, mesh: IncomingMesh, bedX: number, bedY: number): PlateState | null {
   if (plate.objects.length === 0) return null;
-  const placed = parkClear(freshObject(freshPlateId(), nextObjectName(plate.objects, mesh.name), mesh), plate.objects, bedX, bedY);
+  const placed = parkClear(freshObject(freshPlateId(), plate.objects.some((obj) => obj.name === mesh.name) ? nextObjectName(plate.objects, mesh.name) : mesh.name, mesh), plate.objects, bedX, bedY);
   hold(placed);
   return { objects: [...plate.objects, placed], selectedId: placed.id };
 }

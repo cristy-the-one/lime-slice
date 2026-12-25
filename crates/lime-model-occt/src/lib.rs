@@ -8,6 +8,9 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 
 #[cfg(lime_occt)]
+mod memory;
+
+#[cfg(lime_occt)]
 mod tree;
 
 // Text from real fonts: reading and layout need no Open CASCADE, so they are built and tested without it.
@@ -173,7 +176,7 @@ pub fn set_tree_limits(shapes: usize, replies: usize) {
 /// `LIME_KEPT_STEPS` says `off` or `verify`. For tests and measurements: `Verify` builds each such step again and says in
 /// `keptSteps` where the two differ.
 #[cfg(lime_occt)]
-pub use tree::{set_kept_mode, KeptMode};
+pub use tree::{set_kept_limit, set_kept_mode, KeptMode};
 
 /// The linked Open CASCADE `version`, and kernel work since the library loaded: `builds`
 /// (booleans, cuts, blends, splits), `volumes` (volume integrations), `tessellations` (replies

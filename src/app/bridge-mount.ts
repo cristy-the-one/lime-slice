@@ -6,7 +6,8 @@ import { readAssemblies } from "../assembly.ts";
 import { bridgeDontPrint, bridgeDontPrintDiffers, bridgeFitChanges, bridgeMaterial, bridgeMaterialDiffers, bridgeDrifted, bridgeHasPlateUpdate, bridgeParkNew, bridgePlateKey, bridgeWithPlaces, type BridgeParked, bridgeHistoryKept, bridgeIsNew, bridgeHumanChanges, bridgeMerge, bridgeMergeAssemblies, bridgeModelPoseChanges, bridgeNextBaseline, bridgeOverrides, bridgeRest, bridgeSavedRoot, bridgeSettings, bridgeShapeChanges, bridgeSwapLabel, decodeBridgeHistory, mirrorPlate, parkBridge, releaseBridge, type BridgeHistoryShape, type BridgeHold, type BridgeMessage, type BridgeReplaced, type BridgeSeen, type MirrorObject } from "../bridge.ts";
 import type { Mat3 } from "../mesh-place.ts";
 import { isIdentity } from "../model-space.ts";
-import { bridgedObject, emptyPlate, mirroredPlate, pinPlateMeshes, prints, setMeshSeat, snapPlate, withDontPrint, type PlateObject } from "../plate.ts";
+import { placedMeshHash } from "../mesh-place.ts";
+import { bridgedObject, emptyPlate, meshSeat, meshTokenOf, mirroredPlate, pinPlateMeshes, prints, setMeshSeat, snapPlate, withDontPrint, type PlateObject } from "../plate.ts";
 import { readPartMaterial, withMaterial } from "../part-material.ts";
 import { isTauri } from "../platform.ts";
 import { fnv1aHex } from "../slice-action.ts";
@@ -48,7 +49,8 @@ const parked = new Map<string, { from: string; offset: BridgeParked }>();
 /** Snapshots already reported as waiting, so the receipt says it once. */
 const toldWaiting = new WeakSet<BridgeMessage>();
 /** A mesh hash per buffer, so a big part is hashed once and not on every message. */
-const hashes = new WeakMap<ArrayBuffer, string>();
+/** Each mesh's hash by its token, which a copy for undo keeps: the one MCP sent it under, else its own. */
+const hashes = new Map<string, string>();
 let refreshHumanContext: (() => void) | undefined;
 const activity = new Map<string, { tool: string; object?: string; timer: ReturnType<typeof setTimeout> }>();
 
@@ -86,10 +88,11 @@ function receiveActivity(value: NonNullable<BridgeMessage["activity"]>): void {
 }
 
 function hashOf(bytes: ArrayBuffer): string {
-  let hash = hashes.get(bytes);
+  const token = meshTokenOf(bytes);
+  let hash = hashes.get(token);
   if (!hash) {
-    hash = fnv1aHex(new Uint8Array(bytes));
-    hashes.set(bytes, hash);
+    hash = placedMeshHash(fnv1aHex(new Uint8Array(bytes)), meshSeat(bytes));
+    hashes.set(token, hash);
   }
   return hash;
 }
@@ -620,7 +623,7 @@ function toPlateObject(row: MirrorObject<PlateObject>, posed: ReadonlySet<string
   // Model's shared space is MCP's when MCP changed it (an assembly edit), else the window's.
   if (!row.mesh) return posed.has(row.id) ? withModelPlace({ ...row.extra!, ...pose }, row) : { ...row.extra!, ...pose };
   const bytes = row.mesh.bytes.buffer.slice(row.mesh.bytes.byteOffset, row.mesh.bytes.byteOffset + row.mesh.bytes.byteLength) as ArrayBuffer;
-  hashes.set(bytes, row.meshHash);
+  hashes.set(meshTokenOf(bytes), row.meshHash);
   if (row.mesh.seatMm !== undefined) setMeshSeat(bytes, row.mesh.seatMm);
   const incoming = {
     name: row.name,

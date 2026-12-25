@@ -10,6 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { assemblyOf, type Assembly } from "../../src/assembly.ts";
 import { IDENTITY_POSE, posedBounds, seatLift, type Affine } from "../../src/model-space.ts";
 import { exportFacts, nodeTreeOf } from "../../src/export-facts.ts";
+import { placedMeshHash } from "../../src/mesh-place.ts";
 import { gotoRequest } from "../../src/model-request.ts";
 import { solidView } from "../../src/modeling/model-calls.ts";
 import { animationRig, type AnimationPart, type AnimationResult, type FrameBearing } from "../../src/pose-anim.ts";
@@ -30,8 +31,10 @@ import {
   type PoseExportConfig,
   type PoseExportFormat,
   type SpringExportRow,
+  withoutHidden,
 } from "../../src/pose-export.ts";
 import { springParamsOfTree } from "../../src/pose-springs.ts";
+import { exportBuildSteps } from "./together.ts";
 import { bearingParamsOfTree, solveBearings } from "../../src/pose-bearings.ts";
 import { bearingGhostMesh, type BearingParams } from "../../src/model-bearing.ts";
 import { springExportReply, springExportNote } from "./history.ts";
@@ -49,7 +52,7 @@ import { CHORD, posedPositions, shownName, type CallMeta, type PlateObject, type
 import { paletteWarning, partColourOf, type ColourFrom } from "../../src/part-colour.ts";
 import type { Session } from "../session.ts";
 
-const VALID_FORMATS = new Set<PoseExportFormat>(["step", "glb", "3mf", "stl", "obj", "pose"]);
+const VALID_FORMATS = new Set<PoseExportFormat>(["step", "glb", "3mf", "stl", "obj", "pose", "steps"]);
 
 /** Assembly id, name, or a member handle. Empty falls back to the selection, then the only assembly. */
 export function resolveTargetAssembly(session: Session, raw: unknown): Assembly | null {
@@ -79,9 +82,9 @@ export function resolveTargetAssembly(session: Session, raw: unknown): Assembly 
 }
 
 function partKeyOf(session: Session, part: PlateObject, keyFallback: string): string {
-  if (part.bytes.byteLength > 0) return session.meshHashOf(part.bytes);
+  if (part.bytes.byteLength > 0) return session.placedHashOf(part);
   if (part.solid && part.solid.positions.length >= 9) return session.meshKeyOf(part.solid.positions);
-  if (part.source.length >= 9) return session.meshKeyOf(part.source);
+  if (part.source.length >= 9) return placedMeshHash(session.meshKeyOf(part.source), part.seatMm);
   return keyFallback;
 }
 
@@ -208,7 +211,12 @@ export async function writePoseAssembly(
 ): Promise<Record<string, unknown>> {
   const format = typeof input.format === "string" ? (input.format as PoseExportFormat) : ("" as PoseExportFormat);
   if (!VALID_FORMATS.has(format)) {
-    return refuse("bad-argument", "format must be one of step, glb, 3mf, stl, obj, pose.");
+    return refuse("bad-argument", "format must be one of step, glb, 3mf, stl, obj, pose, steps.");
+  }
+  // The build steps are of an assembly as it stands, not of a frame.
+  if (format === "steps") {
+    if (input.frame !== undefined || input.animation !== undefined) return refuse("bad-argument", "steps is the assembly as it stands: leave out frame and animation.");
+    return exportBuildSteps(this, assembly, typeof input.path === "string" && input.path.trim() ? input.path.trim() : poseExportFileName(assembly.name, format, { kind: "now" }));
   }
 
   const stepMode = input.step === "flat" ? "flat" : "tree";
@@ -243,7 +251,7 @@ export async function writePoseAssembly(
     }
     const idx = Math.min(sampled.frames.length - 1, Math.max(0, Math.round(rawFrame.t * sampled.fps)));
     const picked = sampled.frames[idx]!;
-    exportAssembly = picked.assembly;
+    exportAssembly = withoutHidden(picked.assembly, picked.hidden);
     poseMap = picked.poses;
     colorMap = picked.colors;
     frameBearings = picked.bearings;

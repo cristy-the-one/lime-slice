@@ -2,7 +2,7 @@ import type { PosePlayback } from "../pose-playback.ts";
 import "./pose-transport.css";
 
 /** Keep the same controls through seeks and panel refreshes so focus and pointer capture survive. */
-export function transport(clock: PosePlayback, motion: boolean, toggle: () => void, seek: (index: number) => void, stop: () => void) {
+export function transport(clock: PosePlayback, motion: boolean, toggle: () => void, seek: (index: number) => void, stop: () => void, caption?: { bar: HTMLElement; update(frame: number): void }) {
   const bar = document.createElement("div");
   bar.className = "stage-chip pose-transport";
   bar.setAttribute("role", "group");
@@ -34,6 +34,10 @@ export function transport(clock: PosePlayback, motion: boolean, toggle: () => vo
     clock.configure(performance.now(), !clock.loop, clock.rate);
     repeat.setAttribute("aria-pressed", String(clock.loop));
   };
+  if (caption) {
+    bar.classList.add("with-steps");
+    bar.prepend(caption.bar);
+  }
   document.getElementById("poseBody")!.append(bar);
   function update(frame: number) {
     const action = clock.playing ? "Pause" : "Play";
@@ -47,6 +51,7 @@ export function transport(clock: PosePlayback, motion: boolean, toggle: () => vo
     slider.value = String(frame);
     slider.setAttribute("aria-valuetext", value);
     label.textContent = value;
+    caption?.update(frame);
   }
   return { clock, update, remove: () => bar.remove() };
 }

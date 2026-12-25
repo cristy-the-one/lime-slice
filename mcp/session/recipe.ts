@@ -53,6 +53,9 @@ import { optionalFootprint } from "../../src/plugins/kicad-parts.ts";
 import { FOOTPRINT_NONE, footprintChanged, type FootprintsRead } from "../../src/recipe/footprint.ts";
 import { addSink, ensureMeshes, kernelRow, newSink, newTap, skipsMesh, splitOf, type KernelSink } from "./mesh-end.ts";
 
+/** Runs of recipes since this process began, whichever session started them: they share one kernel, which keeps the steps of the last ones. */
+let recipeRuns = 0;
+
 /**
  * recipe_run: lust builds the recipe in a warm slot (applying its safe fixes), then runs it with each call it makes
  * going through runCall as a plan step does. The run is one transaction: a refusal the recipe does not handle, a
@@ -811,7 +814,7 @@ async function recipeRun(this: Session, input: Record<string, unknown>, meta?: C
   if (!nested) {
     this.kernelTap = tap;
     // A run started over one by one goes on counting: it is handed what its first pass built.
-    if (!replaying) this.recipeSteps = { asked: 0, reused: 0 };
+    if (!replaying) this.recipeSteps = { asked: 0, reused: 0, run: (recipeRuns += 1) };
   }
   if (!nested) deadline = Date.now() + limits.timeoutS * 1000;
   let out;

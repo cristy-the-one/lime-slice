@@ -2,8 +2,9 @@
 
 #![cfg(lime_occt)]
 
-use lime_model_occt::{set_kept_mode, KeptMode};
+use lime_model_occt::{set_kept_limit, set_kept_mode, KeptMode};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 /// The store is one for the process, and these tests count what it builds: one at a time, each from an empty store.
@@ -11,6 +12,7 @@ fn alone(mode: KeptMode) -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
     let held = ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     set_kept_mode(mode);
+    set_kept_limit(None);
     ok(json!({ "call": "forgetSteps" }));
     held
 }
@@ -211,6 +213,62 @@ fn a_step_built_again_after_its_solid_was_let_go_keeps_its_place() {
         "nodes": nodes, "current": 3, "seed": { "node": 3, "dataB64": data } }));
     apply("a", 3, 4, hole(35.0));
     assert!(!reused(&apply("b", 3, 4, hole(35.0))));
+}
+
+/// One more run of a recipe that makes `parts` parts of one shape each, `from` on: a plate with eight holes, one a step. How
+/// many of its steps were handed back.
+fn row_of_plates(from: u64, parts: u64) -> usize {
+    static RUNS: AtomicU64 = AtomicU64::new(1);
+    let run = RUNS.fetch_add(1, Ordering::Relaxed);
+    let mut handed = 0;
+    for part in from..from + parts {
+        let key = format!("run-{run}-{part}");
+        let size = 40.0 + part as f64;
+        let call = |mut request: Value| {
+            request["run"] = json!(run);
+            recipe(request)
+        };
+        let root = call(json!({ "call": "open", "key": key, "primitive": { "primitive": "box", "origin": [0, 0, 0], "size": [size, 30, 10] } }));
+        handed += usize::from(reused(&root));
+        for step in 0..8_u64 {
+            handed += usize::from(reused(&call(json!({ "call": "apply", "key": key, "parent": step, "node": step + 1, "op": hole(3.0 + 4.0 * step as f64) }))));
+        }
+        ok(json!({ "call": "close", "key": key }));
+    }
+    handed
+}
+
+/// A project that wants a little more than the store holds: found with 700 MB for 384, where every step had been let go just
+/// before the rerun asked for it, and not one was handed back.
+#[test]
+fn a_project_larger_than_the_store_is_still_handed_most_of_it() {
+    let _alone = alone(KeptMode::On);
+    row_of_plates(0, 24);
+    let all = ok(json!({ "call": "keptSteps" }));
+    let (steps, bytes) = (all["steps"].as_u64().expect("steps") as usize, all["bytes"].as_u64().expect("bytes") as usize);
+    ok(json!({ "call": "forgetSteps" }));
+    set_kept_limit(Some(bytes * 7 / 10));
+    assert_eq!(row_of_plates(0, 24), 0);
+    for run in 1..4 {
+        let handed = row_of_plates(0, 24);
+        assert!(handed * 3 > steps, "rerun {run}: {handed} of {steps} steps handed back from a store that holds seven tenths");
+    }
+    let now = ok(json!({ "call": "keptSteps" }));
+    assert!(now["bytes"].as_u64() <= now["limit"].as_u64(), "{now}");
+    set_kept_limit(None);
+}
+
+/// What an older version of the recipe left does not stand in the way of the one worked on now.
+#[test]
+fn steps_no_recent_run_used_go_first() {
+    let _alone = alone(KeptMode::On);
+    row_of_plates(0, 24);
+    let bytes = ok(json!({ "call": "keptSteps" }))["bytes"].as_u64().expect("bytes") as usize;
+    set_kept_limit(Some(bytes * 13 / 10));
+    row_of_plates(100, 24);
+    row_of_plates(100, 24);
+    assert_eq!(row_of_plates(100, 24), 24 * 9, "the whole recipe fits, so the third run of it builds nothing");
+    set_kept_limit(None);
 }
 
 #[test]

@@ -612,7 +612,7 @@ async function forgetObjects(this: Session): Promise<void> {
   this.piecesOffPlate = [];
   // What the modeler kept of this project's recipes goes with it (docs/plan-build-wins.md, D4).
   if (this.recipeSteps.asked > 0) await this.treeCall({ call: "forgetSteps" }).catch(() => null);
-  this.recipeSteps = { asked: 0, reused: 0 };
+  this.recipeSteps = { asked: 0, reused: 0, run: this.recipeSteps.run };
 }
 
 /** The object, on the plate or taken off it by a join or an undone split to print, whose tree has this engine key. */

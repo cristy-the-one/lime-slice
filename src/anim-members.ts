@@ -31,8 +31,10 @@ export function memberNamesOf(members: readonly { object: string }[], nameOf: (o
   return names;
 }
 
-/** The members a name or pattern matches, in rig order. */
+/** The members a name or pattern matches, in rig order. A name comes before a pattern, so "Left|Right" can be a part's name. */
 export function membersMatching<T extends Named>(rig: readonly T[], pattern: string): T[] {
+  const named = rig.find((row) => row.name === pattern);
+  if (named) return [named];
   const match = nameMatcher(pattern);
   return rig.filter((row) => match(row.name));
 }
@@ -48,6 +50,14 @@ export const MEMBER_NAME_MAX = 120;
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
+/** The members a key poses, moves apart, hides or shows. */
+function posedIn(key: Record<string, unknown>): string[] {
+  return [
+    ...[key.set, key.apart].flatMap((value) => (record(value) ? Object.keys(value) : [])),
+    ...[key.hide, key.show].flatMap((value) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : [])),
+  ];
+}
+
 /**
  * The member names or patterns one call of an animation script sends: an `animate` call's key poses, key colours and
  * palette, and a rig read's members and the pose it is taken at. Empty for any other call.
@@ -57,7 +67,7 @@ export function namesInCall(tool: string, args: Record<string, unknown>): string
   const keysOf = (value: unknown) => { if (record(value)) out.push(...Object.keys(value)); };
   if (tool === "animate") {
     keysOf(args.colors);
-    if (Array.isArray(args.keys)) for (const key of args.keys) if (record(key)) { keysOf(key.set); keysOf(key.colors); }
+    if (Array.isArray(args.keys)) for (const key of args.keys) if (record(key)) { out.push(...posedIn(key)); keysOf(key.colors); }
   } else if (tool === "rig_contact" || tool === "rig_clearance" || tool === "rig_angle") {
     for (const field of ["member", "a", "b", "against"]) if (typeof args[field] === "string") out.push(args[field] as string);
     if (record(args.pose)) keysOf(args.pose.set);
@@ -83,7 +93,7 @@ export function colourNamesInCall(tool: string, args: Record<string, unknown>): 
 export function posedNamesInCall(tool: string, args: Record<string, unknown>): string[] {
   const posed: string[] = [];
   if (tool === "animate") {
-    if (Array.isArray(args.keys)) for (const key of args.keys) if (record(key) && record(key.set)) posed.push(...Object.keys(key.set));
+    if (Array.isArray(args.keys)) for (const key of args.keys) if (record(key)) posed.push(...posedIn(key));
   } else posed.push(...namesInCall(tool, args));
   return posed.filter((name) => name.trim() !== "");
 }

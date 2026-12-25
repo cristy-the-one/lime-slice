@@ -21,7 +21,7 @@ import { Session } from "./session.ts";
   const byName = await names.call("pose_animate", { object: "Finger" });
   assert.equal(byName.ok, false, JSON.stringify(byName));
   assert.equal(byName.code, "conflicting-arguments", JSON.stringify(byName));
-  assert.equal(byName.reason, "Pass exactly one of source, path or plugin.");
+  assert.equal(byName.reason, "Pass exactly one of source, path, plugin or buildSteps.");
   assert.equal(JSON.stringify(byName), JSON.stringify(byId), "a unique part name resolves to that member");
   const pinA = await made("Pin");
   const pinB = await made("Pin");

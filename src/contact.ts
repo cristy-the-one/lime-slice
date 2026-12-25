@@ -221,14 +221,15 @@ export function meshDistance(a: Placed, b: Placed): number {
  * `meshDistance` when it is at most `limitMm`, else null. The search starts with `limitMm` as its bound, so pairs farther
  * apart than that are pruned at the top of the trees, and only the triangles of `b` it reaches are moved into `a`'s
  * frame. Within the limit the answer is `meshDistance`'s, number for number: the least of the same triangle distances.
+ * With `enoughMm` the search ends at the first distance no larger than that: with the limit itself, it only says whether.
  */
-export function meshDistanceWithin(a: Placed, b: Placed, limitMm: number): number | null {
+export function meshDistanceWithin(a: Placed, b: Placed, limitMm: number, enoughMm = 0): number | null {
   const ta = treeOf(a.positions), tb = treeOf(b.positions);
   if (ta.nodes === 0 || tb.nodes === 0 || !(limitMm >= 0)) return null;
   const rel = thenPose(b.pose, inversePose(a.pose));
   const scale = poseScale(a.pose);
   // Distances are taken in a's own frame; the limit is in model mm.
-  const limit = limitMm / scale;
+  const limit = limitMm / scale, enough = enoughMm / scale;
   const boxes = new Map<number, number[]>();
   const moved = new Map<number, [V, V, V]>();
   const boxOf = (n: number): number[] => {
@@ -269,7 +270,7 @@ export function meshDistanceWithin(a: Placed, b: Placed, limitMm: number): numbe
   // Strictly above the limit, so a distance exactly at it is still found.
   let best = limit + Math.max(1e-12, limit * 1e-12);
   const visit = (na: number, nb: number, bound: number): void => {
-    if (best <= 0 || bound >= best) return;
+    if (best <= enough || bound >= best) return;
     const leafA = ta.left[na]! < 0, leafB = tb.left[nb]! < 0;
     if (leafA && leafB) {
       for (let i = ta.start[na]!; i < ta.end[na]!; i += 1) {
@@ -277,7 +278,7 @@ export function meshDistanceWithin(a: Placed, b: Placed, limitMm: number): numbe
         for (let j = tb.start[nb]!; j < tb.end[nb]!; j += 1) {
           const d = triangleDistance(t, triB(tb.order[j]!));
           if (d < best) best = d;
-          if (best <= 0) return;
+          if (best <= enough) return;
         }
       }
       return;

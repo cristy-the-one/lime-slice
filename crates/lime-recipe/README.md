@@ -222,6 +222,22 @@ one assembly. `model_check {interference}`, sweeps and animations then leave the
 "Can it go together?" takes the pair to come apart. A rerun keeps the fits the recipe sets, and leaves the ones a person
 set. The corpus plugin is `mcp/fixtures/plugins/api-1.30-fits.rs`.
 
+## Parts that come in one by one (API 1.31)
+
+Three calls on an animation's `Pose` (docs/plan-build-wins.md, W5), for a build or an exploded view. None needs a joint:
+
+```rust
+a.key(0.0, Pose::new().hide("Lid"));
+a.key(1.0, Pose::new().show("Lid").apart("Lid", [0.0, 0.0, 40.0]));
+a.key(2.0, Pose::new().apart("Lid", [0.0, 0.0, 0.0])).ease(Ease::InOut);
+```
+
+`apart` is how far a member stands from where its joints put it, in mm along x, y and z. It moves that member only, not what
+sits on it, and runs from key to key as an angle does. `hide` takes members out of the picture, the framing and the crossing
+check from its key on, until `show`. `pose_animate {buildSteps: true}` writes such a script from the order "Can it go
+together?" found; with `keep` it is a plugin to correct by hand. The corpus plugin is
+`mcp/fixtures/plugins/api-1.31-build.rs`.
+
 ## Part colour (API 1.23)
 
 `Session::colour(&part, "#1c1c1e")` sends `model_place {object: part, colour: "#1c1c1e"}`: a part this run made gets

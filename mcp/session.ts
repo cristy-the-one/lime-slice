@@ -11,7 +11,7 @@ import { bytesToBase64 } from "../src/base64.ts";
 import { BRIDGE_LIVE_FEATURE, bridgeHasPlateUpdate, bridgePlateKey, LIVE_PLATE_TOOLS, type BridgeLeftOut, type BridgeMessage, type BridgePlateRow } from "../src/bridge.ts";
 import { readAssemblies } from "../src/assembly.ts";
 import { closeCracks } from "../src/mesh-check.ts";
-import { settleBy } from "../src/mesh-place.ts";
+import { placedMeshHash, settleBy } from "../src/mesh-place.ts";
 import { fnv1aHex, meshKeyHex } from "../src/slice-action.ts";
 import type { Mat3 } from "../src/mesh-place.ts";
 import type { SolidView } from "../src/modeling/model-calls.ts";
@@ -267,7 +267,7 @@ export class Session {
   /** Recipes running now: their calls are recipe_run's, so the tool groups do not gate them. */
   recipeDepth = 0;
   /** The steps the last recipe asked the modeler for, new solids too, and those handed back as built before (`treeCall`). */
-  recipeSteps = { asked: 0, reused: 0 };
+  recipeSteps = { asked: 0, reused: 0, run: 0 };
   /**
    * --- API 1.16. A plate step (a place, a joint, Couple gears) a recipe made while it ran: not a step of its own, since
    * the whole run is one (`recipeRun` keeps the plate as it stood before the run as that one step).
@@ -935,7 +935,7 @@ export class Session {
         }
         continue;
       }
-      const hash = this.meshHashOf(shown.bytes);
+      const hash = this.placedHashOf(shown);
       // The window retains a mesh per object, not a global cache by hash.
       // Pin 2 may now take Pin 1's shape even though it previously had another.
       const newShape = kept !== hash;
@@ -975,7 +975,7 @@ export class Session {
     const sendAssemblies = assemblies !== null && (assemblies !== ctx.assemblies || name === "plate_sync") && (assemblies !== "[]" || hadSome);
     if (assemblies !== null) next.assemblies = assemblies;
     const commit = name === "model_commit" && value.ok === true && obj && obj.bytes.byteLength > 0
-      ? { object: obj.id, meshHash: this.meshHashOf(obj.bytes) }
+      ? { object: obj.id, meshHash: this.placedHashOf(obj) }
       : null;
     const change = commit && this.commitChange?.object === obj?.id ? this.commitChange?.change : undefined;
     const payload = {
@@ -1097,7 +1097,7 @@ export class Session {
       this.bridgeRowHash.clear();
       for (const row of this.objects) {
         if (row.bytes.byteLength === 0) continue;
-        const hash = this.meshHashOf(row.bytes);
+        const hash = this.placedHashOf(row);
         known.add(hash);
         this.bridgeObjectIds.add(row.id);
         this.bridgeRowHash.set(row.id, hash);
@@ -1146,6 +1146,12 @@ export class Session {
     void mirror(payload, this.bridgeLink, true);
   }
 
+  /** A part's mesh as it lies in its own frame: what an export shares between parts, and what the window is told it has. */
+  placedHashOf(mesh: { bytes: Uint8Array; seatMm: number }): string {
+    return placedMeshHash(this.meshHashOf(mesh.bytes), mesh.seatMm);
+  }
+
+  /** The bytes alone: the shape, whatever its height (`placedHashOf`). */
   meshHashOf(bytes: Uint8Array): string {
     let hash = this.meshHashes.get(bytes);
     if (!hash) {

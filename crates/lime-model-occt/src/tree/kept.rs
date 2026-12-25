@@ -7,12 +7,18 @@
 //! Parts made by the same steps are built once.
 //!
 //! What is kept is the solid itself, shared and not copied, with its mesh as it was answered. It is let go when the
-//! project closes (`forget`) and, least recently used first, past `KEPT_BYTES`.
+//! project closes (`forget`) and, past a share of the machine's memory (`limit`), a step at a time: first those that
+//! neither this run of a recipe nor the last one used, then those that are the cheapest to build for their size.
+//!
+//! Not the least recently used: a rerun asks for the steps in the order they were made, so in a store that is a little too
+//! small each step had just been let go when it was needed again, and nothing at all was handed back (found 2026-12-25 on a
+//! garden of 109 parts that wants 700 MB, where the store held 384).
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use super::build::Built;
 use super::ops::{Op, ToolRef};
@@ -55,8 +61,40 @@ impl Print {
     }
 }
 
-/// About how much memory the kept steps may take.
-const KEPT_BYTES: usize = 384 << 20;
+/// The least and the most memory the kept steps may take, and the share of the machine's in between.
+const LEAST_BYTES: usize = 384 << 20;
+const MOST_BYTES: usize = 2 << 30;
+const MEMORY_SHARE: u64 = 8;
+
+fn machine_limit() -> usize {
+    static LIMIT: LazyLock<usize> = LazyLock::new(|| {
+        let share = crate::memory::installed().map_or(0, |bytes| bytes / MEMORY_SHARE);
+        usize::try_from(share).unwrap_or(MOST_BYTES).clamp(LEAST_BYTES, MOST_BYTES)
+    });
+    *LIMIT
+}
+
+/// How much a step is worth keeping, and which run used it last.
+#[derive(Clone, Copy, Default)]
+struct Rank {
+    run: u64,
+    /// The time it took to build, for each byte it takes, on top of what the last step let go was worth: so a step that is
+    /// not asked for again sinks as others come and go.
+    worth: f64,
+}
+
+/// A step's own weight in that, from its trail, 1/16 to 16. Steps that all cost the same would otherwise go in the order
+/// they came, which is the order they are needed in; so some of them stay for good, and those are handed back each time.
+fn lot(trail: &Trail) -> f64 {
+    (f64::from(trail[0]) / 255.0 * 8.0 - 4.0).exp2()
+}
+
+/// The order things are let go in: what neither this run nor the last one used, then what is worth the least.
+fn first_out(a: &Rank, b: &Rank, run: u64) -> std::cmp::Ordering {
+    let recent = |rank: &Rank| rank.run + 1 >= run;
+    recent(a).cmp(&recent(b)).then(a.worth.total_cmp(&b.worth))
+}
+
 /// A face's share of that, with its surface, its edges and their curves. A step's solid shares the faces the step left
 /// alone with the solid it was built on, so only those the step made are counted.
 const FACE_BYTES: usize = 6 << 10;
@@ -182,12 +220,13 @@ pub(super) struct KeptStep {
     counted: bool,
     pub(super) print: Option<Print>,
     bodies: Vec<KeptBody>,
-    used: u64,
+    cost_ms: f64,
+    rank: Rank,
 }
 
 impl KeptStep {
     pub(super) fn new(op: Option<Op>, shape: Shape, owners: Vec<NodeId>, report: Option<(&'static str, Value)>) -> KeptStep {
-        KeptStep { op, shape, owners, report, counted: true, print: None, bodies: Vec::new(), used: 0 }
+        KeptStep { op, shape, owners, report, counted: true, print: None, bodies: Vec::new(), cost_ms: 0.0, rank: Rank::default() }
     }
 
     pub(super) fn printed(self, print: Option<Print>) -> KeptStep {
@@ -205,14 +244,28 @@ impl KeptStep {
     }
 }
 
+struct RankedProbe {
+    probe: KeptProbe,
+    cost_ms: f64,
+    rank: Rank,
+}
+
 #[derive(Default)]
 pub(super) struct Kept {
     pub(super) mode: KeptMode,
+    /// How much memory it may take, when a test says so.
+    pub(super) most: Option<usize>,
     steps: HashMap<Trail, KeptStep>,
-    probes: HashMap<Trail, (u64, KeptProbe)>,
+    probes: HashMap<Trail, RankedProbe>,
     answers: HashMap<Trail, String>,
     bytes: usize,
-    clock: u64,
+    /// The recipe's run under way, as its calls number it, and how many runs there were.
+    asked_run: u64,
+    run: u64,
+    /// What the last thing let go was worth.
+    floor: f64,
+    /// When the call under way began, or last kept something: what is built since then took this long.
+    since: Option<Instant>,
     /// Steps handed back, and steps built, since the last `forget`.
     pub(super) reused: u64,
     pub(super) built: u64,
@@ -225,14 +278,36 @@ impl Kept {
         self.mode != KeptMode::Off
     }
 
-    /// The step built before with this trail. It is now the most recently used.
+    /// A call begins. `run`: the number of the recipe's run it is part of, which only grows.
+    pub(super) fn begin(&mut self, run: Option<u64>) {
+        self.since = Some(Instant::now());
+        if let Some(asked) = run.filter(|&asked| asked > self.asked_run) {
+            self.asked_run = asked;
+            self.run += 1;
+        }
+    }
+
+    /// The time since the call began or last kept something, in milliseconds.
+    fn spent(&mut self) -> f64 {
+        let now = Instant::now();
+        let ms = self.since.map_or(0.0, |since| (now - since).as_secs_f64() * 1000.0);
+        self.since = Some(now);
+        ms
+    }
+
+    fn rank(&self, trail: &Trail, cost_ms: f64, bytes: usize) -> Rank {
+        Rank { run: self.run, worth: self.floor + cost_ms.max(0.01) / bytes.max(1) as f64 * lot(trail) }
+    }
+
+    /// The step built before with this trail. It now counts as this run's.
     pub(super) fn step(&mut self, trail: &Trail) -> Option<&KeptStep> {
         if !self.on() {
             return None;
         }
-        self.clock += 1;
+        let step = self.steps.get(trail)?;
+        let rank = self.rank(trail, step.cost_ms, step.bytes());
         let step = self.steps.get_mut(trail)?;
-        step.used = self.clock;
+        step.rank = rank;
         Some(step)
     }
 
@@ -245,8 +320,8 @@ impl Kept {
         if !self.on() {
             return;
         }
-        self.clock += 1;
-        step.used = self.clock;
+        step.cost_ms = self.spent();
+        step.rank = self.rank(&trail, step.cost_ms, step.bytes());
         self.bytes += step.bytes();
         if let Some(old) = self.steps.insert(trail, step) {
             self.bytes = self.bytes.saturating_sub(old.bytes());
@@ -260,9 +335,11 @@ impl Kept {
 
     /// The answer of a step that is kept, for the next time it is asked for.
     pub(super) fn put_body(&mut self, trail: &Trail, chord: u64, display: bool, body: &Arc<BinObject>) {
+        let spent = self.spent();
         let Some(step) = self.steps.get_mut(trail) else {
             return;
         };
+        step.cost_ms += spent;
         let more = body.bytes();
         let before = step.bytes();
         step.bodies.retain(|kept| kept.chord != chord || kept.display != display);
@@ -275,20 +352,22 @@ impl Kept {
         if !self.on() {
             return None;
         }
-        self.clock += 1;
-        let (used, probe) = self.probes.get_mut(trail)?;
-        *used = self.clock;
-        Some(probe)
+        let kept = self.probes.get(trail)?;
+        let rank = self.rank(trail, kept.cost_ms, kept.probe.bytes());
+        let kept = self.probes.get_mut(trail)?;
+        kept.rank = rank;
+        Some(&kept.probe)
     }
 
     pub(super) fn put_probe(&mut self, trail: Trail, probe: KeptProbe) {
         if !self.on() {
             return;
         }
-        self.clock += 1;
-        self.bytes += probe.bytes();
-        if let Some((_, old)) = self.probes.insert(trail, (self.clock, probe)) {
-            self.bytes = self.bytes.saturating_sub(old.bytes());
+        let (cost_ms, bytes) = (self.spent(), probe.bytes());
+        let rank = self.rank(&trail, cost_ms, bytes);
+        self.bytes += bytes;
+        if let Some(old) = self.probes.insert(trail, RankedProbe { probe, cost_ms, rank }) {
+            self.bytes = self.bytes.saturating_sub(old.probe.bytes());
         }
     }
 
@@ -315,34 +394,42 @@ impl Kept {
 
     /// Everything goes: another project, or a test that starts afresh.
     pub(super) fn forget(&mut self) {
-        *self = Kept { mode: self.mode, ..Kept::default() };
+        *self = Kept { mode: self.mode, most: self.most, asked_run: self.asked_run, ..Kept::default() };
+    }
+
+    fn limit(&self) -> usize {
+        self.most.unwrap_or_else(machine_limit)
     }
 
     pub(super) fn evict(&mut self) {
-        if self.bytes <= KEPT_BYTES {
+        let limit = self.limit();
+        if self.bytes <= limit {
             return;
         }
-        let mut oldest: Vec<(u64, Trail)> = self
+        let mut out: Vec<(Rank, Trail)> = self
             .steps
             .iter()
-            .map(|(trail, step)| (step.used, *trail))
-            .chain(self.probes.iter().map(|(trail, (used, _))| (*used, *trail)))
+            .map(|(trail, step)| (step.rank, *trail))
+            .chain(self.probes.iter().map(|(trail, kept)| (kept.rank, *trail)))
             .collect();
-        oldest.sort_unstable();
+        out.sort_unstable_by(|(a, _), (b, _)| first_out(a, b, self.run));
         // Down to nine tenths, so a full store does not sort itself at every step.
-        for (_, trail) in oldest {
-            if self.bytes <= KEPT_BYTES / 10 * 9 {
+        for (rank, trail) in out {
+            if self.bytes <= limit / 10 * 9 {
                 break;
             }
             let gone = self.steps.remove(&trail).map(|step| step.bytes());
-            let gone = gone.or_else(|| self.probes.remove(&trail).map(|(_, probe)| probe.bytes()));
+            let gone = gone.or_else(|| self.probes.remove(&trail).map(|kept| kept.probe.bytes()));
             self.bytes = self.bytes.saturating_sub(gone.unwrap_or(0));
+            if rank.run + 1 >= self.run {
+                self.floor = self.floor.max(rank.worth);
+            }
         }
     }
 
     pub(super) fn stats(&self) -> Value {
         json!({
-            "steps": self.steps.len(), "probes": self.probes.len(), "bytes": self.bytes, "answers": self.answers.len(),
+            "steps": self.steps.len(), "probes": self.probes.len(), "bytes": self.bytes, "limit": self.limit(), "answers": self.answers.len(),
             "reused": self.reused, "built": self.built, "differs": self.differs,
         })
     }

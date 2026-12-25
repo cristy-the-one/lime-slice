@@ -16,7 +16,7 @@ import { springCoilGap, springForce, springPitch, springRootAt, type SpringParam
 import { springSolidWords, type SolvedSpring } from "./pose-springs.ts";
 import type { AnimationResult } from "./pose-anim.ts";
 
-export type PoseExportFormat = "step" | "glb" | "3mf" | "stl" | "obj" | "pose";
+export type PoseExportFormat = "step" | "glb" | "3mf" | "stl" | "obj" | "pose" | "steps";
 
 export type PoseExportConfig =
   | { kind: "now" }
@@ -78,6 +78,7 @@ export function poseExportFileName(
   stlMode: "one" | "each" = "one",
 ): string {
   const stem = (exportStem(assemblyName) || "assembly").replace(/\s+/g, "-").toLowerCase();
+  if (format === "steps") return `${stem}-build-steps.html`;
   const suffix = config.kind === "frame" ? `frame-${config.frameIndex + 1}` : "pose";
   const ext = format === "pose" ? "json" : format === "stl" && stlMode === "each" ? "zip" : format;
   return `${stem}-${suffix}.${ext}`;
@@ -198,6 +199,25 @@ export function poseTransformProblem(pose: Affine): string | null {
     return "A part's pose must be a turn and a move, with no shear or mirror.";
   }
   return null;
+}
+
+/**
+ * `assembly` as it is on a frame where some members are not there yet (`AnimationFrame.hidden`): they are left out, and
+ * what sat on one sits on what that sat on. The first one there takes the place of a root that is not.
+ */
+export function withoutHidden(assembly: Assembly, hidden: ReadonlySet<string> | undefined): Assembly {
+  if (!hidden?.size) return assembly;
+  const parentOf = new Map(assembly.members.map((member) => [member.object, member.parent]));
+  const members = assembly.members.filter((member) => !hidden.has(member.object));
+  const root = members.find((member) => member.parent === null)?.object ?? members[0]?.object;
+  return {
+    ...assembly,
+    members: members.map((member) => {
+      let parent = member.parent;
+      while (parent !== null && hidden.has(parent)) parent = parentOf.get(parent) ?? null;
+      return { ...member, parent: member.object === root ? null : parent ?? root! };
+    }),
+  };
 }
 
 /** Validates every member's pose (and every sampled animation frame when given) before export. */
@@ -665,6 +685,20 @@ export function encodePoseGlb(ordered: OrderedPoseExport, animation?: GlbAnimati
     nodes.push(node);
   }
 
+  // A member that is not there on some frames: its mesh goes on a node of its own under it, which the animation scales
+  // to nothing, so what sits on the member keeps its size.
+  const blinks = new Map<number, number>();
+  if (animation && animation.sampled.frames.length >= 2) {
+    for (const [i, row] of ordered.members.entries()) {
+      const node = nodes[i + 1]!;
+      if (node.mesh === undefined || !animation.sampled.frames.some((frame) => frame.hidden?.has(row.object))) continue;
+      node.children = [...((node.children as number[] | undefined) ?? []), nodes.length];
+      blinks.set(i, nodes.length);
+      nodes.push({ name: `${row.name} shape`, mesh: node.mesh });
+      delete node.mesh;
+    }
+  }
+
   // Optional kept animation (decision 1): linear channels per moving member.
   const animations: Record<string, unknown>[] = [];
   if (animation && animation.sampled.frames.length >= 2) {
@@ -710,7 +744,12 @@ export function encodePoseGlb(ordered: OrderedPoseExport, animation?: GlbAnimati
         tBuf[k * 3] = tx; tBuf[k * 3 + 1] = ty; tBuf[k * 3 + 2] = tz;
         qBuf[k * 4] = qx; qBuf[k * 4 + 1] = qy; qBuf[k * 4 + 2] = qz; qBuf[k * 4 + 3] = qw;
       }
-      const nodeIdx = i + 1;
+      const nodeIdx = i + 1, blink = blinks.get(i);
+      if (blink !== undefined) {
+        const sizes = Float32Array.from(frames.flatMap((frame) => { const size = frame.hidden?.has(row.object) ? 0 : 1; return [size, size, size]; }));
+        channels.push({ sampler: samplers.length, target: { node: blink, path: "scale" } });
+        samplers.push({ input: timeAcc, interpolation: "STEP", output: addFloatAccessor(sizes, "VEC3") });
+      }
       if (tMoves) {
         const outAcc = addFloatAccessor(tBuf, "VEC3");
         const samplerIdx = samplers.length;

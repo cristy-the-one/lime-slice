@@ -25,8 +25,11 @@ export function mountTooltips(root: ParentNode = document) {
   let host: HTMLElement | null = null;
   let timer = 0;
 
+  // A panel that is drawn again puts a new button in the old one's place, and no event says so: the tip goes with its button.
+  const gone = new MutationObserver(() => { if (host && !host.isConnected) hide(); });
   const hide = () => {
     window.clearTimeout(timer);
+    gone.disconnect();
     host = null;
     tip.dataset.open = "false";
   };
@@ -71,6 +74,7 @@ export function mountTooltips(root: ParentNode = document) {
       tip.append(kbd);
     }
     tip.dataset.open = "true";
+    gone.observe(document.body, { childList: true, subtree: true });
     const inRail = el.closest("#toolRail") != null;
     // A History row's tip sits beside it, off the rows below.
     const inHistory = el.closest("#modelHistoryTree") != null;

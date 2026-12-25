@@ -80,7 +80,7 @@ async function keep(context: KeepContext, title: string, description: string): P
   markProjectDirty();
   await loadLibrary();
   const names = members.memberParams.length ? ` Its member ${members.memberParams.length === 1 ? "parameter" : "parameters"} ${members.memberParams.join(", ")} ${members.memberParams.length === 1 ? "lists" : "list"} the members of whichever assembly is selected.` : "";
-  const fixed = members.memberNames.length ? ` It names ${members.memberNames.join(", ")} as written, so an assembly needs ${members.memberNames.length === 1 ? "a member of that name" : "members of those names"}.` : "";
+  const fixed = members.memberNames.length ? ` It names ${members.memberNames.length > 4 ? `${members.memberNames.slice(0, 3).join(", ")} and ${members.memberNames.length - 3} more` : members.memberNames.join(", ")} as written, so an assembly needs ${members.memberNames.length === 1 ? "a member of that name" : "members of those names"}.` : "";
   return { id: plan.id, said: `Kept “${title}” as animation ${plan.id} v${plan.version}${plan.same ? " (your library already had this code)" : ""} in your plugin library.${names}${fixed}` };
 }
 
